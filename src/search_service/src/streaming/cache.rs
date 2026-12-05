@@ -19,7 +19,7 @@ use ::search::{CachedQueryResponse, MultiCachedQueryResponse, QueryDelta, Search
 use config::{
     cluster::LOCAL_NODE,
     meta::{
-        search::{Request, ScanStats, StreamResponses, TimeOffset},
+        search::{Request, ScanStats, TimeOffset},
         self_reporting::usage::{RequestStats, UsageType},
         sql::OrderBy,
     },
@@ -280,40 +280,27 @@ async fn send_cached_responses(
         cached.cached_response.result_cache_ratio,
     );
 
-    ctx.apply_result_array_vrl(&mut cached.cached_response, trace_id);
-
-    let response = StreamResponses::SearchResponse {
-        results: cached.cached_response.clone(),
-        streaming_aggs: false,
-        streaming_id: None,
-        time_offset: TimeOffset {
-            start_time: cached.response_start_time,
-            end_time: cached.response_end_time,
-        },
+    let time_offset = TimeOffset {
+        start_time: cached.response_start_time,
+        end_time: cached.response_end_time,
     };
-
-    if ctx.sender.send(Ok(response)).await.is_err() {
-        log::warn!("[trace_id {trace_id}] Sender is closed, stop sending cached search response");
+    if !ctx
+        .emit
+        .page(cached.cached_response.clone(), false, None, time_offset)
+        .await
+    {
         return Ok(());
     }
 
-    {
-        let percent = super::utils::calculate_progress_percentage(
-            cached.response_start_time,
-            cached.response_end_time,
-            req.query.start_time,
-            req.query.end_time,
-            cache_order_by,
-        );
-        if ctx
-            .sender
-            .send(Ok(StreamResponses::Progress { percent }))
-            .await
-            .is_err()
-        {
-            log::warn!("[trace_id {trace_id}] Sender is closed, stop sending progress");
-            return Ok(());
-        }
+    let percent = super::utils::calculate_progress_percentage(
+        cached.response_start_time,
+        cached.response_end_time,
+        req.query.start_time,
+        req.query.end_time,
+        cache_order_by,
+    );
+    if !ctx.emit.progress(percent).await {
+        return Ok(());
     }
 
     let num_fn = req.query.query_fn.is_some() as u16;

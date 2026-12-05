@@ -21,7 +21,7 @@ use config::{
     meta::{
         search::{
             PARTIAL_ERROR_RESPONSE_MESSAGE, Response, SearchEventType, SearchPartitionRequest,
-            SearchPartitionResponse, StreamResponses, TimeOffset,
+            SearchPartitionResponse, TimeOffset,
         },
         sql::OrderBy,
         stream::StreamType,
@@ -206,21 +206,18 @@ pub(crate) async fn search_window(
             accumulated_results.push(SearchResultType::Search(search_res.clone()));
         }
 
-        ctx.apply_result_array_vrl(&mut search_res, &trace_id);
         let (order_by, order_by_metadata) =
             (search_res.order_by, search_res.order_by_metadata.clone());
-
-        let response = StreamResponses::SearchResponse {
-            results: search_res,
-            streaming_aggs: is_streaming_aggs,
-            streaming_id: partition_resp.streaming_id.clone(),
-            time_offset: TimeOffset {
-                start_time,
-                end_time,
-            },
+        let time_offset = TimeOffset {
+            start_time,
+            end_time,
         };
-        if ctx.sender.send(Ok(response)).await.is_err() {
-            log::warn!("[trace_id {trace_id}] Sender is closed, stop sending response");
+        let streaming_id = partition_resp.streaming_id.clone();
+        if !ctx
+            .emit
+            .page(search_res, is_streaming_aggs, streaming_id, time_offset)
+            .await
+        {
             return Ok(());
         }
 
@@ -250,13 +247,7 @@ pub(crate) async fn search_window(
             page.window.1,
             &page.order,
         );
-        if ctx
-            .sender
-            .send(Ok(StreamResponses::Progress { percent }))
-            .await
-            .is_err()
-        {
-            log::warn!("[trace_id {trace_id}] Sender is closed, stop sending progress");
+        if !ctx.emit.progress(percent).await {
             return Ok(());
         }
 
@@ -369,7 +360,6 @@ async fn run_partition(
     );
     res.set_trace_id(trace_id.to_string());
     crate::cache::add_partial_error_message(&mut res);
-    res.is_histogram_eligible = ctx.is_histogram_eligible;
     Ok(res)
 }
 
@@ -390,7 +380,7 @@ async fn send_partial_search_resp(
     } else {
         format!("{PARTIAL_ERROR_RESPONSE_MESSAGE} \n {error}")
     };
-    let mut s_resp = Response {
+    let s_resp = Response {
         is_partial: true,
         function_error: vec![error],
         new_start_time: Some(new_start_time),
@@ -400,16 +390,9 @@ async fn send_partial_search_resp(
         trace_id: trace_id.to_string(),
         ..Default::default()
     };
-    ctx.apply_result_array_vrl(&mut s_resp, trace_id);
-
-    let response = StreamResponses::SearchResponse {
-        results: s_resp,
-        streaming_aggs: is_streaming_aggs,
-        streaming_id: None,
-        time_offset: TimeOffset {
-            start_time: new_start_time,
-            end_time: new_end_time,
-        },
+    let time_offset = TimeOffset {
+        start_time: new_start_time,
+        end_time: new_end_time,
     };
     log::info!(
         "[HTTP2_STREAM]: trace_id: {trace_id} Sending partial search response for {} {}",
@@ -417,20 +400,19 @@ async fn send_partial_search_resp(
         ctx.stream_type
     );
 
-    if ctx.sender.send(Ok(response)).await.is_err() {
-        log::warn!("[trace_id {trace_id}] Sender is closed, stop sending partial search response");
-        return Ok(());
-    }
-
+    ctx.emit
+        .page(s_resp, is_streaming_aggs, None, time_offset)
+        .await;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use config::meta::sql::OrderBy;
+    use config::meta::{search::StreamResponses, sql::OrderBy};
     use tokio::sync::mpsc;
 
     use super::*;
+    use crate::streaming::emit::Emitter;
 
     fn slice_with(n: usize) -> Response {
         Response {
@@ -463,10 +445,8 @@ mod tests {
             user_id: "test-user".to_string(),
             stream_type: StreamType::Logs,
             all_streams: "test-stream".to_string(),
-            sender,
             fallback_order_by_col: None,
-            result_array_vrl: None,
-            is_histogram_eligible: None,
+            emit: Emitter::new("test-123".to_string(), sender),
         }
     }
 

@@ -25,7 +25,7 @@ use config::{
     cluster::LOCAL_NODE,
     meta::{
         function::{RESULT_ARRAY, VRLResultResolver},
-        search::{Request, Response, ScanStats, SearchEventType, StreamResponses, TimeOffset},
+        search::{Request, ScanStats, SearchEventType, StreamResponses, TimeOffset},
         sql::OrderBy,
         stream::StreamType,
     },
@@ -40,6 +40,7 @@ use vector_enrichment::TableRegistry;
 
 use self::{
     cache::{search_around_cache, summarize_results, write_first_page_to_cache},
+    emit::Emitter,
     execution::search_uncached,
     plan::SearchPlan,
 };
@@ -51,6 +52,7 @@ use crate::{
 
 pub mod cache;
 pub mod collect;
+mod emit;
 pub mod execution;
 mod plan;
 pub mod sorting;
@@ -82,25 +84,8 @@ pub(crate) struct StreamCtx {
     pub(crate) stream_type: StreamType,
     /// Comma-joined stream names, recorded in usage rows.
     pub(crate) all_streams: String,
-    pub(crate) sender: mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
     pub(crate) fallback_order_by_col: Option<String>,
-    /// A `#ResultArray#` VRL, run on each response's hits instead of inside the search.
-    pub(crate) result_array_vrl: Option<String>,
-    pub(crate) is_histogram_eligible: Option<bool>,
-}
-
-impl StreamCtx {
-    pub(crate) fn apply_result_array_vrl(&self, res: &mut Response, trace_id: &str) {
-        if self.result_array_vrl.is_some() {
-            res.hits = search_cache::apply_vrl_to_response(
-                self.result_array_vrl.clone(),
-                res,
-                &self.org_id,
-                &self.all_streams,
-                trace_id,
-            );
-        }
-    }
+    pub(crate) emit: Emitter,
 }
 
 /// Runs one streaming search, sending its events on `sender`; the caller instruments the future.
@@ -125,22 +110,15 @@ pub async fn process_search_stream_request(
         "[HTTP2_STREAM trace_id {trace_id}] Received HTTP/2 stream request for org_id: {org_id}",
     );
 
-    // Send a progress: 0 event as an indicator of search initiation
-    if sender
-        .send(Ok(StreamResponses::Progress { percent: 0 }))
-        .await
-        .is_err()
-    {
-        log::warn!(
-            "[HTTP2_STREAM trace_id {trace_id}] Sender is closed, stop sending progress event to client",
-        );
-    }
+    let emit = Emitter::new(trace_id.clone(), sender);
+    // Progress 0 tells the client the search started.
+    emit.progress(0).await;
 
     let plan = match SearchPlan::build(&mut req, &org_id, stream_type, probe_truncation).await {
         Ok(v) => v,
         Err(e) => {
             log::error!("[HTTP2_STREAM trace_id {trace_id}] Error parsing sql: {e:?}");
-            return Err(send_failure(&sender, &trace_id, e).await);
+            return Err(emit.fail(e).await);
         }
     };
 
@@ -164,17 +142,21 @@ pub async fn process_search_stream_request(
         get_max_query_range(&plan.stream_names, &org_id, &user_id, stream_type).await
     };
 
+    let is_histogram_eligible =
+        is_eligible_for_histogram(&req.query.sql, is_multi_stream_search).ok();
     let ctx = StreamCtx {
         trace_id: trace_id.clone(),
         org_id: org_id.clone(),
         user_id: user_id.clone(),
         stream_type,
         all_streams: all_streams.clone(),
-        sender: sender.clone(),
         fallback_order_by_col,
-        result_array_vrl,
-        is_histogram_eligible: is_eligible_for_histogram(&req.query.sql, is_multi_stream_search)
-            .ok(),
+        emit: emit.with_page_rules(
+            org_id.clone(),
+            all_streams,
+            result_array_vrl,
+            is_histogram_eligible,
+        ),
     };
     let searched = run_stream_search(
         &ctx,
@@ -188,7 +170,7 @@ pub async fn process_search_stream_request(
     .await;
     let (accumulated_stats, accumulated_records) = match searched {
         Ok(v) => v,
-        Err(e) => return Err(send_failure(&sender, &trace_id, e).await),
+        Err(e) => return Err(ctx.emit.fail(e).await),
     };
 
     #[allow(unused_mut)]
@@ -224,12 +206,7 @@ pub async fn process_search_stream_request(
         )
     );
 
-    // Send a completion signal
-    if sender.send(Ok(StreamResponses::Done)).await.is_err() {
-        log::warn!(
-            "[HTTP2_STREAM trace_id {trace_id}] Sender is closed, stop sending completion message to client",
-        );
-    }
+    ctx.emit.done().await;
     Ok(())
 }
 
@@ -599,21 +576,6 @@ async fn run_stream_search(
         .inspect_err(|e| {
             log::error!("[HTTP2_STREAM trace_id {trace_id}] Error writing results to cache: {e}")
         })
-}
-
-/// Sends the error that ended the run and returns its status and message.
-async fn send_failure(
-    sender: &mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
-    trace_id: &str,
-    e: infra::errors::Error,
-) -> (u16, String) {
-    let failure = (e.http_status(), e.to_string());
-    if sender.send(Err(e)).await.is_err() {
-        log::warn!(
-            "[HTTP2_STREAM trace_id {trace_id}] Sender is closed, stop sending message to client",
-        );
-    }
-    failure
 }
 
 /// Synchronous VRL compilation and execution for multi-stream results.
