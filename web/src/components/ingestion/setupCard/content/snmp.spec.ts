@@ -45,7 +45,7 @@ const fill = (variant: RichCardStepVariant, values: Record<string, string>) =>
   );
 
 const URL_TOKEN = "https://o2.example.com/api/acme/ ZGV2QGFjbWUuaW86c2VjcmV0";
-const CONFIG_ONLY = `curl -O ${SNMP_SCRIPT} \\\n  && (umask 077 && rm -f snmp-telegraf.conf.new && bash install.sh ${URL_TOKEN} --config-only`;
+const CONFIG_ONLY = `curl -O ${SNMP_SCRIPT} \\\n  && SNMP_CFG=$(mktemp -d) \\\n  && (umask 077 && bash install.sh ${URL_TOKEN} --config-only`;
 
 describe("snmpCard", () => {
   it("is registered under the snmp slug", () => {
@@ -133,16 +133,15 @@ describe("snmpCard", () => {
     }
   });
 
-  it("chains generate, apply and restart on Kubernetes, then deletes the local config", () => {
+  it("chains generate, apply and restart on Kubernetes in a temp dir, then deletes it", () => {
     expect(fill(leaf("kubernetes", "v2c"), { devices: "10.0.0.1" })).toBe(
-      `${CONFIG_ONLY} --devices '10.0.0.1' > snmp-telegraf.conf.new) \\\n` +
-        "  && mv snmp-telegraf.conf.new snmp-telegraf.conf \\\n" +
+      `${CONFIG_ONLY} --devices '10.0.0.1' > "$SNMP_CFG/telegraf.conf") \\\n` +
         "  && kubectl create namespace openobserve-snmp --dry-run=client -o yaml | kubectl apply -f - \\\n" +
-        "  && kubectl -n openobserve-snmp create secret generic openobserve-snmp --from-file=telegraf.conf=snmp-telegraf.conf \\\n" +
+        '  && kubectl -n openobserve-snmp create secret generic openobserve-snmp --from-file=telegraf.conf="$SNMP_CFG/telegraf.conf" \\\n' +
         "    --dry-run=client -o yaml | kubectl apply --server-side -f - \\\n" +
         `  && kubectl apply -f ${SNMP_K8S_MANIFEST} \\\n` +
         "  && kubectl -n openobserve-snmp rollout restart deploy/openobserve-snmp \\\n" +
-        "  && rm snmp-telegraf.conf",
+        '  && rm -rf "$SNMP_CFG"',
     );
   });
 
@@ -267,7 +266,8 @@ describe("snmpCard", () => {
       for (const id of ["docker", "kubernetes"]) {
         expect(run(id)).not.toContain("rm snmp-telegraf.conf");
         expect(run(id)).not.toContain("install.sh");
-        if (id === "kubernetes") expect(fill(leaf(id, "v2c"), { devices: "x" })).toContain(run(id));
+        if (id === "kubernetes")
+          expect(fill(leaf(id, "v2c"), { devices: "x" })).not.toContain("snmp-telegraf.conf");
       }
     });
   });
@@ -301,7 +301,7 @@ describe("snmpCard", () => {
     const run: Record<string, string> = {
       linux: `  curl -O ${SNMP_SCRIPT} \\\n    && chmod +x install.sh \\\n    && sudo ./install.sh ${URL_TOKEN} --devices-file snmp-devices.conf\nfi`,
       docker: `    && ./install.sh ${URL_TOKEN} --docker --devices-file snmp-devices.conf\nfi`,
-      kubernetes: `    && (umask 077 && rm -f snmp-telegraf.conf.new && bash install.sh ${URL_TOKEN} --config-only --devices-file snmp-devices.conf > snmp-telegraf.conf.new) \\`,
+      kubernetes: `    && (umask 077 && bash install.sh ${URL_TOKEN} --config-only --devices-file snmp-devices.conf > "$SNMP_CFG/telegraf.conf") \\`,
     };
     const split = (raw: string) => {
       const [first, rest] = raw.split("\nelse\n");
@@ -331,8 +331,7 @@ describe("snmpCard", () => {
         expect(rest.endsWith("\nfi")).toBe(true);
         expect(rest).not.toContain("snmp-devices.conf <<");
         expect(v.code.raw).not.toContain("chmod 600");
-        if (p === "kubernetes")
-          expect(rest).toContain("(umask 077 && rm -f snmp-telegraf.conf.new && bash install.sh");
+        if (p === "kubernetes") expect(rest).toContain("(umask 077 && bash install.sh");
         expect(v.code.raw).not.toContain("{flags}");
         expect(v.code.raw).not.toContain("--devices '");
         expect(v.note).toBe(i18n.global.t("deviceSources.snmpDevicesFileNote"));

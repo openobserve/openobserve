@@ -52,17 +52,17 @@ const LINUX_INSTALL = `curl -O ${SNMP_SCRIPT} \\
   && sudo ./install.sh {url}/api/{org}/ {token}{flags}`;
 
 const DOWNLOAD = `curl -O ${SNMP_SCRIPT}`;
-const GENERATE = `(umask 077 && rm -f snmp-telegraf.conf.new && bash install.sh {url}/api/{org}/ {token} --config-only{flags} > snmp-telegraf.conf.new) \\
-  && mv snmp-telegraf.conf.new snmp-telegraf.conf`;
+const GENERATE = `(umask 077 && bash install.sh {url}/api/{org}/ {token} --config-only{flags} > "$SNMP_CFG/telegraf.conf")`;
 
 const DOCKER_INSTALL = `${DOWNLOAD} \\
   && chmod +x install.sh \\
   && ./install.sh {url}/api/{org}/ {token} --docker{flags}`;
-// The secret holds the config, so the chain removes the local copy that carries the token.
+// Generated in a temp dir so a hand-written snmp-telegraf.conf beside it survives; the token goes with the dir.
 const K8S_INSTALL = `${DOWNLOAD} \\
+  && SNMP_CFG=$(mktemp -d) \\
   && ${GENERATE} \\
-  && ${K8S_APPLY} \\
-  && rm snmp-telegraf.conf`;
+  && ${K8S_APPLY.replace("telegraf.conf=snmp-telegraf.conf", 'telegraf.conf="$SNMP_CFG/telegraf.conf"')} \\
+  && rm -rf "$SNMP_CFG"`;
 
 const POLL_BODY = `  agent_host_tag = "agent_host"
   timeout = "5s"

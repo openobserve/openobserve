@@ -52,17 +52,17 @@ const LINUX_INSTALL = `curl -O ${REDFISH_SCRIPT} \\
   && sudo ./install.sh {url}/api/{org}/ {token}{flags}`;
 
 const DOWNLOAD = `curl -O ${REDFISH_SCRIPT}`;
-const GENERATE = `(umask 077 && rm -f redfish-telegraf.conf.new && bash install.sh {url}/api/{org}/ {token} --config-only{flags} > redfish-telegraf.conf.new) \\
-  && mv redfish-telegraf.conf.new redfish-telegraf.conf`;
+const GENERATE = `(umask 077 && bash install.sh {url}/api/{org}/ {token} --config-only{flags} > "$REDFISH_CFG/telegraf.conf")`;
 
 const DOCKER_INSTALL = `${DOWNLOAD} \\
   && chmod +x install.sh \\
   && ./install.sh {url}/api/{org}/ {token} --docker{flags}`;
-// The secret holds the config, so the chain removes the local copy that carries the token.
+// Generated in a temp dir so a hand-written redfish-telegraf.conf beside it survives; the token goes with the dir.
 const K8S_INSTALL = `${DOWNLOAD} \\
+  && REDFISH_CFG=$(mktemp -d) \\
   && ${GENERATE} \\
-  && ${K8S_APPLY} \\
-  && rm redfish-telegraf.conf`;
+  && ${K8S_APPLY.replace("telegraf.conf=redfish-telegraf.conf", 'telegraf.conf="$REDFISH_CFG/telegraf.conf"')} \\
+  && rm -rf "$REDFISH_CFG"`;
 
 const MANUAL_BODY = `  timeout = "10s"
   ## Only for a BMC with a self-signed certificate: uncomment to skip verifying it.

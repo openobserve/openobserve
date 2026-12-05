@@ -8207,7 +8207,7 @@
     "redfishManualHint": "Prefer to write the Telegraf config yourself? Use the [Manual](#manual) setup instead.",
     "redfishConfigTitle": "Write the Telegraf config",
     "redfishConfigDesc": "Save this as `redfish-telegraf.conf`. Add one `inputs.redfish` block per BMC with its address, login and system id.",
-    "redfishConfigNote": "To check certificates, remove `insecure_skip_verify` and set `tls_ca` to your CA file. Failed logins can lock a BMC account, so test one BMC before listing many.",
+    "redfishConfigNote": "Certificates are verified by default. For a BMC with a self-signed certificate, uncomment `insecure_skip_verify`; for a private CA, set `tls_ca` to your CA file. Failed logins can lock a BMC account, so test one BMC before listing many.",
     "redfishRunTitle": "Run Telegraf",
     "redfishRunDesc": "Start Telegraf with the config from the previous step.",
     "redfishRunLinuxNote": "This replaces the whole `telegraf.conf`, including a source set up this way before; the first run keeps the package's original as `telegraf.conf.orig`. To keep an existing config or run several sources on one host, use the script, which runs a separate `openobserve-redfish` service.",

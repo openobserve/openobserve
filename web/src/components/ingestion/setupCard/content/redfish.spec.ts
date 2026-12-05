@@ -45,7 +45,7 @@ const fill = (variant: RichCardStepVariant, values: Record<string, string>) =>
   );
 
 const URL_TOKEN = "https://o2.example.com/api/acme/ ZGV2QGFjbWUuaW86c2VjcmV0";
-const CONFIG_ONLY = `curl -O ${REDFISH_SCRIPT} \\\n  && (umask 077 && rm -f redfish-telegraf.conf.new && bash install.sh ${URL_TOKEN} --config-only`;
+const CONFIG_ONLY = `curl -O ${REDFISH_SCRIPT} \\\n  && REDFISH_CFG=$(mktemp -d) \\\n  && (umask 077 && bash install.sh ${URL_TOKEN} --config-only`;
 const LOGIN = { devices: "10.0.0.11,10.0.0.12", username: "mon", password: "pw", systemId: "1" };
 const LOGIN_FLAGS =
   " --devices '10.0.0.11,10.0.0.12' --username 'mon' --password 'pw' --system-id '1'";
@@ -136,16 +136,15 @@ describe("redfishCard", () => {
     }
   });
 
-  it("chains generate, apply and restart on Kubernetes, then deletes the local config", () => {
+  it("chains generate, apply and restart on Kubernetes in a temp dir, then deletes it", () => {
     expect(fill(leaf("kubernetes", "verified"), LOGIN)).toBe(
-      `${CONFIG_ONLY}${LOGIN_FLAGS} > redfish-telegraf.conf.new) \\\n` +
-        "  && mv redfish-telegraf.conf.new redfish-telegraf.conf \\\n" +
+      `${CONFIG_ONLY}${LOGIN_FLAGS} > "$REDFISH_CFG/telegraf.conf") \\\n` +
         "  && kubectl create namespace openobserve-redfish --dry-run=client -o yaml | kubectl apply -f - \\\n" +
-        "  && kubectl -n openobserve-redfish create secret generic openobserve-redfish --from-file=telegraf.conf=redfish-telegraf.conf \\\n" +
+        '  && kubectl -n openobserve-redfish create secret generic openobserve-redfish --from-file=telegraf.conf="$REDFISH_CFG/telegraf.conf" \\\n' +
         "    --dry-run=client -o yaml | kubectl apply --server-side -f - \\\n" +
         `  && kubectl apply -f ${REDFISH_K8S_MANIFEST} \\\n` +
         "  && kubectl -n openobserve-redfish rollout restart deploy/openobserve-redfish \\\n" +
-        "  && rm redfish-telegraf.conf",
+        '  && rm -rf "$REDFISH_CFG"',
     );
   });
 
@@ -205,7 +204,9 @@ describe("redfishCard", () => {
         expect(run(id)).not.toContain("rm redfish-telegraf.conf");
         expect(run(id)).not.toContain("install.sh");
         if (id === "kubernetes")
-          expect(fill(leaf(id, "verified"), { devices: "x" })).toContain(run(id));
+          expect(fill(leaf(id, "verified"), { devices: "x" })).not.toContain(
+            "redfish-telegraf.conf",
+          );
       }
     });
   });
@@ -239,7 +240,7 @@ describe("redfishCard", () => {
     const run: Record<string, string> = {
       linux: `  curl -O ${REDFISH_SCRIPT} \\\n    && chmod +x install.sh \\\n    && sudo ./install.sh ${URL_TOKEN} --devices-file redfish-devices.conf\nfi`,
       docker: `    && ./install.sh ${URL_TOKEN} --docker --devices-file redfish-devices.conf\nfi`,
-      kubernetes: `    && (umask 077 && rm -f redfish-telegraf.conf.new && bash install.sh ${URL_TOKEN} --config-only --devices-file redfish-devices.conf > redfish-telegraf.conf.new) \\`,
+      kubernetes: `    && (umask 077 && bash install.sh ${URL_TOKEN} --config-only --devices-file redfish-devices.conf > "$REDFISH_CFG/telegraf.conf") \\`,
     };
     const split = (raw: string) => {
       const [first, rest] = raw.split("\nelse\n");
