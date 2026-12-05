@@ -17739,7 +17739,8 @@
       "sectionDesc": "Voyez qui se connecte avec SSO et comment, révoquez les méthodes des utilisateurs partis et corrigez les connexions échouées.",
       "droppedAttempts": "{count} tentative plus ancienne n'est pas affichée (limite {limit}) | {count} tentatives plus anciennes ne sont pas affichées (limite {limit})",
       "verifiedByDns": "Vérifié par enregistrement DNS"
-    }
+    },
+    "autobotDesc": "Permissions, partage des chats et ce que le modèle peut voir"
   },
   "reports": {
     "history": {
@@ -19020,7 +19021,7 @@
     "header": "Ensembles d'outils IA",
     "name": "Nom",
     "nameRequired": "Le nom est obligatoire",
-    "nameInvalid": "Utilisez des lettres minuscules, des chiffres et des traits d'union simples, sans trait d'union au début ni à la fin (par ex. datadog-prod)",
+    "nameInvalid": "Utilisez des lettres minuscules, des chiffres et des traits d'union simples, ni au début ni à la fin (ex. search-prod)",
     "nameTooLong": "Le nom ne doit pas dépasser 64 caractères",
     "kind": "Type",
     "kindRequired": "Le type est obligatoire",
@@ -19152,7 +19153,8 @@
       "automationAudit": "Chaque exécution d'automatisation écrit un événement d'audit {event}.",
       "automationNeedsManage": "Nécessite la permission de gestion sur chaque secret de cet ensemble d'outils (manquants : {names}).",
       "headerPicker": "Insérer un secret dans l'en-tête {index}"
-    }
+    },
+    "mcpUrlInvalid": "L'URL du point de terminaison doit être une URL http:// ou https:// valide"
   },
   "cipherKey": {
     "configuration": "Configuration",
@@ -24988,6 +24990,7 @@
       "actions": "Actions",
       "llmProviders": "Fournisseurs de LLM",
       "aiToolsets": "Ensembles d'outils d'IA",
+      "aiMemory": "Mémoire IA",
       "orgManagement": "Gestion de l'organisation",
       "userManagement": "Gestion des utilisateurs",
       "rumErrors": "RUM — Suivi des erreurs",
@@ -25109,6 +25112,7 @@
       "actionsRefresh": "Actualiser la liste",
       "llmProvidersRefresh": "Actualiser la liste",
       "aiToolsetsRefresh": "Actualiser la liste",
+      "aiMemoryRefresh": "Actualiser la liste",
       "orgManagementRefresh": "Actualiser la liste",
       "userManagementRefresh": "Actualiser la liste",
       "rumErrorsRefresh": "Actualiser la liste",
@@ -36249,10 +36253,6 @@
       "undone": "Annulé · {name} restauré",
       "you": "vous"
     },
-    "activity": {
-      "next": "Suivant",
-      "previous": "Précédent"
-    },
     "announce": {
       "approval": "En attente de votre approbation : {title}.",
       "approvalExpires": "En attente de votre approbation : {title}. Expire dans {duration}.",
@@ -37759,12 +37759,49 @@
     },
     "settings": {
       "data": {
-        "level": "Données partagées avec le modèle",
+        "level": "Ce que le modèle peut voir",
         "levelAggregates": "Schéma et agrégats",
         "levelRaw": "Schéma, agrégats et lignes brutes",
-        "levelSchema": "Schéma uniquement"
+        "levelRawDefault": "Toutes les données accessibles (par défaut)",
+        "levelSchema": "Schéma uniquement",
+        "levelStructureOnly": "Structure des flux uniquement",
+        "levelStructureAndSummaries": "Structure et résumés",
+        "title": "Données envoyées au modèle",
+        "description": "Choisissez ce que le modèle peut voir parmi les données auxquelles chaque membre a accès.",
+        "aboutProvider": "Les réponses sont générées par {provider}.",
+        "aboutRedaction": "Les règles de masquage des données sensibles sont appliquées en premier.",
+        "levelSchemaLine": "Noms des flux et des champs uniquement.",
+        "levelAggregatesLine": "Inclut les comptages et les percentiles.",
+        "levelRawLine": "Inclut les lignes de logs et les attributs de Span.",
+        "notice": "Le modèle peut voir des enregistrements individuels jusqu'à ce que l'agent soit mis à jour pour prendre en charge d'autres options.",
+        "aboutProviderRedaction": "Les réponses sont générées par {provider}. Les règles de masquage des données sensibles sont appliquées en premier."
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
+      "forbidden": "Vous n'avez pas accès à ces paramètres.",
+      "unsupported": "Per-organization @:{'brand.autobot'} settings need a newer server version.",
+      "saved": "@:{'brand.autobot'} settings saved",
+      "policy": {
+        "title": "Permissions et partage des chats",
+        "description": "Choose what @:{'brand.autobot'} can do and how members can share chats.",
+        "tier": "Mode de permissions",
+        "tierRead": "Lecture seule",
+        "tierReadLine": "@:{'brand.autobot'} can inspect data and run queries. Changes are blocked.",
+        "tierPropose": "Mode plan",
+        "tierProposeLine": "@:{'brand.autobot'} can suggest changes. You apply them yourself.",
+        "tierAct": "Demander l'approbation (par défaut)",
+        "tierActLine": "Approuvez un outil une fois, pour ce chat ou pour les chats futurs. Les suppressions nécessitent toujours une approbation.",
+        "tierNeedsAgent": "Le mode par défaut s'applique jusqu'à ce que l'agent soit mis à jour pour prendre en charge d'autres options.",
+        "orgSharing": "Partager les chats dans cette organisation",
+        "orgSharingLine": "Les membres disposant de l'accès au partage peuvent partager des chats avec d'autres personnes de cette organisation.",
+        "publicSharing": "Liens de chat publics",
+        "publicSharingLine": "Les membres disposant de l'accès au partage peuvent créer des liens qui ouvrent un chat sans connexion.",
+        "publicSharingDeploymentOff": "Les liens publics sont désactivés pour ce déploiement.",
+        "publicOff": {
+          "title": "Désactiver les liens publics ?",
+          "message": "{count} lien existant cessera de fonctionner. | {count} liens existants cesseront de fonctionner.",
+          "confirm": "Désactiver les liens publics"
+        }
+      }
     },
     "runs": {
       "agent": {
@@ -38666,10 +38703,6 @@
     "none": "—",
     "noMemories": "Aucune mémoire pour l'instant",
     "noMemoriesHint": "La mémoire de l'organisation et la mémoire de chaque ensemble d'outils MCP apparaissent ici.",
-    "noAccess": "You can't read these memories",
-    "noAccessHint": "Your role doesn't allow reading org memory or toolset memory.",
-    "noAccessPendingHint": "Your role doesn't allow reading org memory or toolset memory. You can still review changes the AI proposed with Review pending.",
-    "someHidden": "Some memories are hidden because your role can't read them.",
     "noPendingHint": "Les modifications proposées par l'IA apparaissent ici pour révision.",
     "noHistory": "Aucun historique pour l'instant",
     "noHistoryHint": "Les modifications enregistrées et proposées pour cette mémoire apparaissent ici.",
@@ -38689,6 +38722,7 @@
     "sizeLimit": "Limite de taille (KiB)",
     "sizeLimitUser": "Limite de taille par utilisateur (KiB)",
     "sizeInvalid": "Saisissez une taille supérieure à 0",
+    "sizeOutOfRange": "Saisissez une taille comprise entre {min} et {max} Kio",
     "sizeHint": "{size} sur {max} utilisés",
     "placeholder": "Rien n'est encore enregistré. Rédigez les notes que l'IA doit lire à chaque conversation.",
     "placeholderCleared": "Notes are empty. Write notes the AI should read in every chat.",
@@ -38699,7 +38733,9 @@
       "auto": "L'IA enregistre les modifications immédiatement, sans approbation.",
       "off": "L'IA ne peut pas modifier cette mémoire."
     },
-    "notesHint": "L’IA lit la mémoire de l’organisation et celle de chaque ensemble d’outils à chaque conversation, même lorsqu’elle n’utilise pas cet ensemble d’outils."
+    "notesHint": "L’IA lit la mémoire de l’organisation et celle de chaque ensemble d’outils à chaque conversation, même lorsqu’elle n’utilise pas cet ensemble d’outils.",
+    "about": "À propos de la mémoire",
+    "authorAgent": "Agent IA"
   },
   "aiFactory": {
     "title": "AI Factory",

@@ -17739,7 +17739,8 @@
       "sectionDesc": "誰がどのように SSO でサインインしているかを確認し、退職したユーザーの認証方法を取り消し、失敗したサインインを修正します。",
       "droppedAttempts": "{count} 件の古い試行は表示されていません（上限 {limit}） | {count} 件の古い試行は表示されていません（上限 {limit}）",
       "verifiedByDns": "DNS レコードで確認済み"
-    }
+    },
+    "autobotDesc": "権限、チャット共有、モデルが参照できる内容"
   },
   "reports": {
     "history": {
@@ -19020,7 +19021,7 @@
     "header": "AI ツールセット",
     "name": "名前",
     "nameRequired": "名前が必要です",
-    "nameInvalid": "小文字、数字、単一のハイフンを使用し、先頭と末尾には置かないでください（例: datadog-prod）",
+    "nameInvalid": "小文字、数字、単一のハイフンのみ使用できます。先頭と末尾には使用できません（例: search-prod）",
     "nameTooLong": "名前は64文字以内で入力してください",
     "kind": "タイプ",
     "kindRequired": "タイプは必須です",
@@ -19152,7 +19153,8 @@
       "automationAudit": "自動化を実行するたびに {event} 監査イベントが書き込まれます。",
       "automationNeedsManage": "このツールセット内のすべてのシークレットに対する manage 権限が必要です (不足: {names})。",
       "headerPicker": "ヘッダー {index} にシークレットを挿入"
-    }
+    },
+    "mcpUrlInvalid": "エンドポイント URL は有効な http:// または https:// の URL である必要があります"
   },
   "cipherKey": {
     "configuration": "構成",
@@ -24988,6 +24990,7 @@
       "actions": "アクション",
       "llmProviders": "LLM プロバイダー",
       "aiToolsets": "AI ツールセット",
+      "aiMemory": "AI メモリ",
       "orgManagement": "組織管理",
       "userManagement": "ユーザー管理",
       "rumErrors": "RUM — エラートラッキング",
@@ -25109,6 +25112,7 @@
       "actionsRefresh": "リストを更新",
       "llmProvidersRefresh": "リストを更新",
       "aiToolsetsRefresh": "リストを更新",
+      "aiMemoryRefresh": "リストを更新",
       "orgManagementRefresh": "リストを更新",
       "userManagementRefresh": "リストを更新",
       "rumErrorsRefresh": "リストを更新",
@@ -36249,10 +36253,6 @@
       "undone": "元に戻しました · {name} を復元しました",
       "you": "あなた"
     },
-    "activity": {
-      "next": "次へ",
-      "previous": "前へ"
-    },
     "announce": {
       "approval": "承認待ち: {title}。",
       "approvalExpires": "承認待ち: {title}。{duration} 後に期限切れになります。",
@@ -37759,12 +37759,49 @@
     },
     "settings": {
       "data": {
-        "level": "モデルと共有するデータ",
+        "level": "モデルが参照できる内容",
         "levelAggregates": "スキーマと集計値",
         "levelRaw": "スキーマ、集計値、生データ行",
-        "levelSchema": "スキーマのみ"
+        "levelRawDefault": "アクセス可能なすべてのデータ（デフォルト）",
+        "levelSchema": "スキーマのみ",
+        "levelStructureOnly": "ストリーム構造のみ",
+        "levelStructureAndSummaries": "構造とサマリー",
+        "title": "モデルに送信されるデータ",
+        "description": "各メンバーがアクセスできるデータのうち、モデルが参照できる範囲を選択します。",
+        "aboutProvider": "回答は {provider} によって生成されます。",
+        "aboutRedaction": "機密データのマスキングルールが先に適用されます。",
+        "levelSchemaLine": "ストリーム名とフィールド名のみ。",
+        "levelAggregatesLine": "件数とパーセンタイルを含みます。",
+        "levelRawLine": "ログ行とスパン属性を含みます。",
+        "notice": "エージェントが他のオプションに対応するよう更新されるまで、モデルは個々のレコードを参照できます。",
+        "aboutProviderRedaction": "回答は {provider} によって生成されます。機密データのマスキングルールが先に適用されます。"
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
+      "forbidden": "これらの設定へのアクセス権がありません。",
+      "unsupported": "Per-organization @:{'brand.autobot'} settings need a newer server version.",
+      "saved": "@:{'brand.autobot'} settings saved",
+      "policy": {
+        "title": "権限とチャット共有",
+        "description": "Choose what @:{'brand.autobot'} can do and how members can share chats.",
+        "tier": "権限モード",
+        "tierRead": "読み取り専用",
+        "tierReadLine": "@:{'brand.autobot'} can inspect data and run queries. Changes are blocked.",
+        "tierPropose": "プランモード",
+        "tierProposeLine": "@:{'brand.autobot'} can suggest changes. You apply them yourself.",
+        "tierAct": "承認を求める（デフォルト）",
+        "tierActLine": "ツールを1回だけ、このチャットのみ、または今後のチャットに対して承認できます。削除操作は常に承認が必要です。",
+        "tierNeedsAgent": "エージェントが他のオプションに対応するよう更新されるまで、デフォルトモードが適用されます。",
+        "orgSharing": "この組織内でチャットを共有",
+        "orgSharingLine": "共有アクセス権を持つメンバーは、この組織内の他のメンバーとチャットを共有できます。",
+        "publicSharing": "公開チャットリンク",
+        "publicSharingLine": "共有アクセス権を持つメンバーは、サインインせずにチャットを開けるリンクを作成できます。",
+        "publicSharingDeploymentOff": "このデプロイメントでは公開リンクは無効です。",
+        "publicOff": {
+          "title": "公開リンクを無効にしますか？",
+          "message": "{count} 件の既存リンクが機能しなくなります。 | {count} 件の既存リンクが機能しなくなります。",
+          "confirm": "公開リンクを無効にする"
+        }
+      }
     },
     "runs": {
       "agent": {
@@ -38666,10 +38703,6 @@
     "none": "—",
     "noMemories": "メモリはまだありません",
     "noMemoriesHint": "組織メモリと各 MCP ツールセットのメモリがここに表示されます。",
-    "noAccess": "You can't read these memories",
-    "noAccessHint": "Your role doesn't allow reading org memory or toolset memory.",
-    "noAccessPendingHint": "Your role doesn't allow reading org memory or toolset memory. You can still review changes the AI proposed with Review pending.",
-    "someHidden": "Some memories are hidden because your role can't read them.",
     "noPendingHint": "AI が提案した変更は、レビュー用にここに表示されます。",
     "noHistory": "履歴はまだありません",
     "noHistoryHint": "このメモリに対する保存済みの変更と提案された変更がここに表示されます。",
@@ -38689,6 +38722,7 @@
     "sizeLimit": "サイズ上限 (KiB)",
     "sizeLimitUser": "ユーザーごとのサイズ上限 (KiB)",
     "sizeInvalid": "0 より大きいサイズを入力してください",
+    "sizeOutOfRange": "{min}～{max} KiB のサイズを入力してください",
     "sizeHint": "{size} / {max} 使用中",
     "placeholder": "まだ何も保存されていません。AI が毎回のチャットで読むノートを記述してください。",
     "placeholderCleared": "Notes are empty. Write notes the AI should read in every chat.",
@@ -38699,7 +38733,9 @@
       "auto": "AI が承認なしで変更をすぐに保存します。",
       "off": "AI はこのメモリを変更できません。"
     },
-    "notesHint": "AI は、ツールセットを使用しない場合でも、すべてのチャットで組織メモリと各ツールセットのメモリを読み取ります。"
+    "notesHint": "AI は、ツールセットを使用しない場合でも、すべてのチャットで組織メモリと各ツールセットのメモリを読み取ります。",
+    "about": "メモリについて",
+    "authorAgent": "AI エージェント"
   },
   "aiFactory": {
     "title": "AI Factory",

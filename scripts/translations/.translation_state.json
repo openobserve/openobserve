@@ -1281,9 +1281,11 @@
     }
   },
   "aiMemory": {
+    "about": "f854f2db198cb318",
     "accept": "89713b9c9c1b8f65",
     "accepted": "4d9e457f096df105",
     "agentWrites": "7d7d94fc560da6ff",
+    "authorAgent": "92c7d7f84c3ecbd9",
     "auto": "0286249762f7c943",
     "changeAdd": "f1f88d93ab0c1b04",
     "changeMore": "ecccea94c62457a7",
@@ -1329,9 +1331,6 @@
       "off": "2e1bc1d39535ce3d",
       "review": "d835fa661c2b2c23"
     },
-    "noAccess": "7707df88c0518065",
-    "noAccessHint": "e490cc33bef084f7",
-    "noAccessPendingHint": "f10fe4bab6c58ea7",
     "noHistory": "94fe92a1ed510a17",
     "noHistoryHint": "671e4bfcf0b277da",
     "noMemories": "4084515733777d0c",
@@ -1372,7 +1371,7 @@
     "sizeInvalid": "1c15b8f4fab7eefa",
     "sizeLimit": "208cd608ba68ab54",
     "sizeLimitUser": "3581743ad3f52cbf",
-    "someHidden": "06e0d353fce5d28e",
+    "sizeOutOfRange": "834bc2147b375400",
     "submitForApproval": "beec6c108c0009ae",
     "subtitle": "0ab0f07380c8a9a2",
     "takeCurrent": "2445bbfe7e9b2fbe",
@@ -3167,9 +3166,10 @@
     "listAllowed": "eabc01f12ec3e7cb",
     "listWrite": "b4575a3467a2133b",
     "mcpUrl": "2578179d177903e1",
+    "mcpUrlInvalid": "62c8b4c6309b18f5",
     "mcpUrlRequired": "8d6beaddecf79579",
     "name": "dcd1d5223f73b3a9",
-    "nameInvalid": "a628c9159ea827ba",
+    "nameInvalid": "237c9e56a47ef9d6",
     "nameRequired": "604fd1b2e29c688a",
     "nameTooLong": "71d679a3527b8bd4",
     "noToolsMatch": "cfce9f7994f6f1c7",
@@ -7770,10 +7770,6 @@
       "undone": "927a2c0234683a5e",
       "you": "bb0347a468d97e98"
     },
-    "activity": {
-      "next": "1ff57a29d7c9d11b",
-      "previous": "a57b08a480b822a0"
-    },
     "agent": {
       "announceChosen": "383d4a422e0127f9",
       "clause": "8fd36821f63fca02",
@@ -9410,12 +9406,49 @@
     },
     "settings": {
       "data": {
-        "level": "ee79acae48063a13",
+        "aboutProvider": "4911659602fe54d4",
+        "aboutProviderRedaction": "84490c2f90e8f1f4",
+        "aboutRedaction": "fc7302fb6dfc60b3",
+        "description": "d1da28d42066e5aa",
+        "level": "0ac3977655896fd4",
         "levelAggregates": "91ad9aa9efdd0964",
+        "levelAggregatesLine": "b0006ec0d8059390",
         "levelRaw": "8701fc9fa810ddb6",
-        "levelSchema": "4a3e2144fec6df90"
+        "levelRawDefault": "9f0db033351d3e32",
+        "levelRawLine": "1be6671e863a71d6",
+        "levelSchema": "4a3e2144fec6df90",
+        "levelSchemaLine": "5e4a5559dbf5d3b4",
+        "levelStructureAndSummaries": "797c945c9f016711",
+        "levelStructureOnly": "617d6700d00ce435",
+        "notice": "073c90dc3f40ba8c",
+        "title": "4a9c3fda30c031f5"
       },
-      "offInDeployment": "35a5765da510e0fc"
+      "forbidden": "49d9573da778886f",
+      "offInDeployment": "35a5765da510e0fc",
+      "policy": {
+        "description": "1edbd3381af02ece",
+        "orgSharing": "dcb5722dd3899af9",
+        "orgSharingLine": "d0b57517a469e006",
+        "publicOff": {
+          "confirm": "7166198c4ebb9e82",
+          "message": "c40ccf782c2ce4d0",
+          "title": "b19c2106e03398c5"
+        },
+        "publicSharing": "26fa77cc4eb6eca6",
+        "publicSharingDeploymentOff": "981c680016a9f708",
+        "publicSharingLine": "37c970dc83146d8c",
+        "tier": "c7a8e6db5cbb4c71",
+        "tierAct": "f8f12a7734c3671a",
+        "tierActLine": "8eda0a61ec106548",
+        "tierNeedsAgent": "9d49c02db37c3f34",
+        "tierPropose": "3ca7d842d1209b4d",
+        "tierProposeLine": "2c0c407bf7139af6",
+        "tierRead": "72bb90897ab1eadc",
+        "tierReadLine": "52061e392176ee30",
+        "title": "f84c43a7487e8b29"
+      },
+      "saved": "1a7359de758ead29",
+      "unsupported": "4d1d428c390c3f3a"
     },
     "share": {
       "allLinks": "f1051a64536ecdc4",
@@ -32643,6 +32676,7 @@
     "allUsersBlockedMessage": "8eed6e8fc3423ab1",
     "allowAllUsersFromDomain": "fe38f6a44fe6da62",
     "allowOnlySpecificUsers": "c3a1568d7d27e3ef",
+    "autobotDesc": "d3a83981d31da263",
     "blockAllUsersFromDomain": "5b4b84d5c264ded4",
     "blockSpecificUsers": "098c348f4715113c",
     "blockedEmailPlaceholder": "28a2e2ccf1fb122c",
@@ -33571,6 +33605,7 @@
   "shortcuts": {
     "actions": {
       "actionsRefresh": "3cf8d66227384dc2",
+      "aiMemoryRefresh": "3cf8d66227384dc2",
       "aiToolsetsRefresh": "3cf8d66227384dc2",
       "alertDestinationsAdd": "d0eb0b5fd8a15847",
       "alertDestinationsRefresh": "3cf8d66227384dc2",
@@ -33749,6 +33784,7 @@
     "noResults": "e91144ad355940a4",
     "pages": {
       "actions": "ff8059dc6752afdd",
+      "aiMemory": "b6d8a137cc8f64f4",
       "aiToolsets": "0aa1a5581c350514",
       "alertDestinations": "6633388ee3763f96",
       "alertIncidents": "553157fda7ce1e38",

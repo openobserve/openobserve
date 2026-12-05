@@ -17739,7 +17739,8 @@
       "sectionDesc": "누가 어떻게 SSO로 로그인하는지 확인하고, 떠난 사용자의 로그인 방법을 취소하며, 실패한 로그인을 해결하세요.",
       "droppedAttempts": "이전 시도 {count}개는 표시되지 않습니다 (제한 {limit}) | 이전 시도 {count}개는 표시되지 않습니다 (제한 {limit})",
       "verifiedByDns": "DNS 레코드로 확인됨"
-    }
+    },
+    "autobotDesc": "권한, 채팅 공유, 모델이 볼 수 있는 항목"
   },
   "reports": {
     "history": {
@@ -19020,7 +19021,7 @@
     "header": "AI 툴셋",
     "name": "이름",
     "nameRequired": "이름은 필수",
-    "nameInvalid": "소문자, 숫자, 단일 하이픈을 사용하세요. 하이픈은 시작이나 끝에 올 수 없습니다(예: datadog-prod).",
+    "nameInvalid": "소문자, 숫자, 단일 하이픈을 사용하되 시작이나 끝에는 사용하지 마세요 (예: search-prod)",
     "nameTooLong": "이름은 64자를 초과할 수 없습니다.",
     "kind": "타입",
     "kindRequired": "유형은 필수입니다",
@@ -19152,7 +19153,8 @@
       "automationAudit": "각 자동화 실행은 {event} 감사 이벤트를 기록합니다.",
       "automationNeedsManage": "이 도구 세트의 모든 시크릿에 대한 관리 권한이 필요합니다 (누락: {names}).",
       "headerPicker": "헤더 {index}에 시크릿 삽입"
-    }
+    },
+    "mcpUrlInvalid": "엔드포인트 URL은 유효한 http:// 또는 https:// URL이어야 합니다"
   },
   "cipherKey": {
     "configuration": "구성",
@@ -24988,6 +24990,7 @@
       "actions": "액션",
       "llmProviders": "LLM 공급자",
       "aiToolsets": "AI 툴셋",
+      "aiMemory": "AI 메모리",
       "orgManagement": "조직 관리",
       "userManagement": "사용자 관리",
       "rumErrors": "RUM — 오류 추적",
@@ -25109,6 +25112,7 @@
       "actionsRefresh": "목록 새로 고침",
       "llmProvidersRefresh": "목록 새로 고침",
       "aiToolsetsRefresh": "목록 새로 고침",
+      "aiMemoryRefresh": "목록 새로고침",
       "orgManagementRefresh": "목록 새로 고침",
       "userManagementRefresh": "목록 새로 고침",
       "rumErrorsRefresh": "목록 새로 고침",
@@ -36249,10 +36253,6 @@
       "undone": "실행 취소됨 · {name} 복원됨",
       "you": "나"
     },
-    "activity": {
-      "next": "다음",
-      "previous": "이전"
-    },
     "announce": {
       "approval": "승인 대기 중: {title}.",
       "approvalExpires": "승인 대기 중: {title}. {duration} 후 만료됩니다.",
@@ -37759,12 +37759,49 @@
     },
     "settings": {
       "data": {
-        "level": "모델과 공유되는 데이터",
+        "level": "모델이 볼 수 있는 항목",
         "levelAggregates": "스키마 및 집계",
         "levelRaw": "스키마, 집계 및 원시 행",
-        "levelSchema": "스키마만"
+        "levelRawDefault": "접근 가능한 모든 데이터 (기본값)",
+        "levelSchema": "스키마만",
+        "levelStructureOnly": "스트림 구조만",
+        "levelStructureAndSummaries": "구조 및 요약",
+        "title": "모델로 전송되는 데이터",
+        "description": "각 구성원이 접근할 수 있는 데이터 중 모델이 볼 수 있는 항목을 선택하세요.",
+        "aboutProvider": "답변은 {provider}에서 생성됩니다.",
+        "aboutRedaction": "민감한 데이터 마스킹 규칙이 먼저 적용됩니다.",
+        "levelSchemaLine": "스트림 및 필드 이름만.",
+        "levelAggregatesLine": "개수와 백분위수를 포함합니다.",
+        "levelRawLine": "로그 행과 스팬 속성을 포함합니다.",
+        "notice": "에이전트가 다른 옵션을 지원하도록 업데이트될 때까지 모델은 개별 레코드를 볼 수 있습니다.",
+        "aboutProviderRedaction": "답변은 {provider}에서 생성됩니다. 민감한 데이터 마스킹 규칙이 먼저 적용됩니다."
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
+      "forbidden": "이 설정에 접근할 권한이 없습니다.",
+      "unsupported": "Per-organization @:{'brand.autobot'} settings need a newer server version.",
+      "saved": "@:{'brand.autobot'} settings saved",
+      "policy": {
+        "title": "권한 및 채팅 공유",
+        "description": "Choose what @:{'brand.autobot'} can do and how members can share chats.",
+        "tier": "권한 모드",
+        "tierRead": "읽기 전용",
+        "tierReadLine": "@:{'brand.autobot'} can inspect data and run queries. Changes are blocked.",
+        "tierPropose": "계획 모드",
+        "tierProposeLine": "@:{'brand.autobot'} can suggest changes. You apply them yourself.",
+        "tierAct": "승인 요청 (기본값)",
+        "tierActLine": "도구를 한 번만, 이 채팅에 대해, 또는 향후 채팅에 대해 승인합니다. 삭제는 항상 승인이 필요합니다.",
+        "tierNeedsAgent": "에이전트가 다른 옵션을 지원하도록 업데이트될 때까지 기본 모드가 적용됩니다.",
+        "orgSharing": "이 조직에서 채팅 공유",
+        "orgSharingLine": "공유 권한이 있는 구성원은 이 조직의 다른 구성원과 채팅을 공유할 수 있습니다.",
+        "publicSharing": "공개 채팅 링크",
+        "publicSharingLine": "공유 권한이 있는 구성원은 로그인 없이 채팅을 열 수 있는 링크를 만들 수 있습니다.",
+        "publicSharingDeploymentOff": "이 배포에서는 공개 링크가 꺼져 있습니다.",
+        "publicOff": {
+          "title": "공개 링크를 끄시겠습니까?",
+          "message": "{count}개의 기존 링크가 작동하지 않게 됩니다. | {count}개의 기존 링크가 작동하지 않게 됩니다.",
+          "confirm": "공개 링크 끄기"
+        }
+      }
     },
     "runs": {
       "agent": {
@@ -38666,10 +38703,6 @@
     "none": "—",
     "noMemories": "아직 메모리가 없습니다",
     "noMemoriesHint": "조직 메모리와 각 MCP 도구 모음의 메모리가 여기에 표시됩니다.",
-    "noAccess": "You can't read these memories",
-    "noAccessHint": "Your role doesn't allow reading org memory or toolset memory.",
-    "noAccessPendingHint": "Your role doesn't allow reading org memory or toolset memory. You can still review changes the AI proposed with Review pending.",
-    "someHidden": "Some memories are hidden because your role can't read them.",
     "noPendingHint": "AI가 제안한 변경 사항이 검토를 위해 여기에 표시됩니다.",
     "noHistory": "아직 기록이 없습니다",
     "noHistoryHint": "이 메모리에 대해 저장된 변경 사항과 제안된 변경 사항이 여기에 표시됩니다.",
@@ -38689,6 +38722,7 @@
     "sizeLimit": "크기 제한(KiB)",
     "sizeLimitUser": "사용자당 크기 제한(KiB)",
     "sizeInvalid": "0보다 큰 크기를 입력하세요",
+    "sizeOutOfRange": "{min}~{max} KiB 사이의 크기를 입력하세요",
     "sizeHint": "{max} 중 {size} 사용됨",
     "placeholder": "아직 저장된 내용이 없습니다. AI가 모든 채팅에서 읽어야 할 노트를 작성하세요.",
     "placeholderCleared": "Notes are empty. Write notes the AI should read in every chat.",
@@ -38699,7 +38733,9 @@
       "auto": "AI가 승인 없이 변경 사항을 즉시 저장합니다.",
       "off": "AI는 이 메모리를 변경할 수 없습니다."
     },
-    "notesHint": "AI는 해당 도구 세트를 사용하지 않더라도 모든 채팅에서 조직 메모리와 모든 도구 세트의 메모리를 읽습니다."
+    "notesHint": "AI는 해당 도구 세트를 사용하지 않더라도 모든 채팅에서 조직 메모리와 모든 도구 세트의 메모리를 읽습니다.",
+    "about": "메모리 정보",
+    "authorAgent": "AI 에이전트"
   },
   "aiFactory": {
     "title": "AI 팩토리",

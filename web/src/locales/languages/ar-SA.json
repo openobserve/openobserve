@@ -17739,7 +17739,8 @@
       "sectionDesc": "اطّلع على من يسجّل الدخول عبر SSO وكيفية ذلك، وألغِ طرق المستخدمين المغادرين، وأصلح محاولات تسجيل الدخول الفاشلة.",
       "droppedAttempts": "لا تُعرض {count} محاولة أقدم (الحد الأقصى {limit}) | لا تُعرض {count} محاولات أقدم (الحد الأقصى {limit})",
       "verifiedByDns": "تم التحقق عبر سجل DNS"
-    }
+    },
+    "autobotDesc": "الأذونات ومشاركة الدردشة وما يمكن للنموذج رؤيته"
   },
   "reports": {
     "history": {
@@ -19020,7 +19021,7 @@
     "header": "مجموعات أدوات الذكاء الاصطناعي",
     "name": "الاسم",
     "nameRequired": "الاسم مطلوب",
-    "nameInvalid": "استخدم أحرفًا صغيرة وأرقامًا وشرطات مفردة، ليس في البداية أو النهاية (مثل datadog-prod)",
+    "nameInvalid": "استخدم أحرفًا لاتينية صغيرة وأرقامًا وشرطات مفردة، لا في البداية أو النهاية (مثال: search-prod)",
     "nameTooLong": "يجب ألا يتجاوز الاسم 64 حرفًا",
     "kind": "النوع",
     "kindRequired": "النوع مطلوب",
@@ -19152,7 +19153,8 @@
       "automationAudit": "يُسجّل كل تشغيل للأتمتة حدث تدقيق {event}.",
       "automationNeedsManage": "يتطلب صلاحية الإدارة على كل سر في مجموعة الأدوات هذه (المفقود: {names}).",
       "headerPicker": "إدراج سر في الترويسة {index}"
-    }
+    },
+    "mcpUrlInvalid": "يجب أن يكون عنوان URL لنقطة النهاية عنوانًا صالحًا بصيغة http:// أو https://"
   },
   "cipherKey": {
     "configuration": "التكوين",
@@ -24988,6 +24990,7 @@
       "actions": "الإجراءات",
       "llmProviders": "مزودو LLM",
       "aiToolsets": "مجموعات أدوات الذكاء الاصطناعي",
+      "aiMemory": "ذاكرة الذكاء الاصطناعي",
       "orgManagement": "إدارة المؤسسة",
       "userManagement": "إدارة المستخدمين",
       "rumErrors": "RUM — تتبع الأخطاء",
@@ -25109,6 +25112,7 @@
       "actionsRefresh": "تحديث القائمة",
       "llmProvidersRefresh": "تحديث القائمة",
       "aiToolsetsRefresh": "تحديث القائمة",
+      "aiMemoryRefresh": "تحديث القائمة",
       "orgManagementRefresh": "تحديث القائمة",
       "userManagementRefresh": "تحديث القائمة",
       "rumErrorsRefresh": "تحديث القائمة",
@@ -36249,10 +36253,6 @@
       "undone": "تم التراجع · تمت استعادة {name}",
       "you": "أنت"
     },
-    "activity": {
-      "next": "التالي",
-      "previous": "السابق"
-    },
     "announce": {
       "approval": "بانتظار موافقتك: {title}.",
       "approvalExpires": "بانتظار موافقتك: {title}. تنتهي الصلاحية خلال {duration}.",
@@ -37759,12 +37759,49 @@
     },
     "settings": {
       "data": {
-        "level": "البيانات المشاركة مع النموذج",
+        "level": "ما يمكن للنموذج رؤيته",
         "levelAggregates": "المخطط والتجميعات",
         "levelRaw": "المخطط والتجميعات والصفوف الخام",
-        "levelSchema": "المخطط فقط"
+        "levelRawDefault": "جميع البيانات المتاحة (افتراضي)",
+        "levelSchema": "المخطط فقط",
+        "levelStructureOnly": "بنية التدفق فقط",
+        "levelStructureAndSummaries": "البنية والملخصات",
+        "title": "البيانات المرسلة إلى النموذج",
+        "description": "اختر ما يمكن للنموذج رؤيته من البيانات التي يمكن لكل عضو الوصول إليها.",
+        "aboutProvider": "يتم إنشاء الإجابات بواسطة {provider}.",
+        "aboutRedaction": "تُطبّق قواعد تنقيح البيانات الحساسة أولًا.",
+        "levelSchemaLine": "أسماء التدفقات والحقول فقط.",
+        "levelAggregatesLine": "يتضمن العدّات والمئينات.",
+        "levelRawLine": "يتضمن صفوف السجلات وسمات الامتدادات.",
+        "notice": "يمكن للنموذج رؤية السجلات الفردية حتى يتم تحديث الوكيل لدعم خيارات أخرى.",
+        "aboutProviderRedaction": "يتم إنشاء الإجابات بواسطة {provider}. تُطبّق قواعد تنقيح البيانات الحساسة أولًا."
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
+      "forbidden": "ليس لديك حق الوصول إلى هذه الإعدادات.",
+      "unsupported": "Per-organization @:{'brand.autobot'} settings need a newer server version.",
+      "saved": "@:{'brand.autobot'} settings saved",
+      "policy": {
+        "title": "الأذونات ومشاركة الدردشة",
+        "description": "Choose what @:{'brand.autobot'} can do and how members can share chats.",
+        "tier": "وضع الأذونات",
+        "tierRead": "للقراءة فقط",
+        "tierReadLine": "@:{'brand.autobot'} can inspect data and run queries. Changes are blocked.",
+        "tierPropose": "وضع الخطة",
+        "tierProposeLine": "@:{'brand.autobot'} can suggest changes. You apply them yourself.",
+        "tierAct": "اطلب الموافقة (افتراضي)",
+        "tierActLine": "وافق على أداة مرة واحدة، لهذه الدردشة، أو للدردشات المستقبلية. تتطلب عمليات الحذف الموافقة دائمًا.",
+        "tierNeedsAgent": "يُطبّق الوضع الافتراضي حتى يتم تحديث الوكيل لدعم خيارات أخرى.",
+        "orgSharing": "مشاركة الدردشات في هذه المؤسسة",
+        "orgSharingLine": "يمكن للأعضاء الذين لديهم صلاحية المشاركة مشاركة الدردشات مع آخرين في هذه المؤسسة.",
+        "publicSharing": "روابط الدردشة العامة",
+        "publicSharingLine": "يمكن للأعضاء الذين لديهم صلاحية المشاركة إنشاء روابط تفتح دردشة دون تسجيل الدخول.",
+        "publicSharingDeploymentOff": "الروابط العامة معطّلة في هذا النشر.",
+        "publicOff": {
+          "title": "هل تريد إيقاف الروابط العامة؟",
+          "message": "{count} رابط موجود سيتوقف عن العمل. | {count} روابط موجودة ستتوقف عن العمل.",
+          "confirm": "إيقاف الروابط العامة"
+        }
+      }
     },
     "runs": {
       "agent": {
@@ -38666,10 +38703,6 @@
     "none": "—",
     "noMemories": "لا توجد ذاكرات بعد",
     "noMemoriesHint": "تظهر هنا ذاكرة المؤسسة وذاكرة كل مجموعة أدوات MCP.",
-    "noAccess": "You can't read these memories",
-    "noAccessHint": "Your role doesn't allow reading org memory or toolset memory.",
-    "noAccessPendingHint": "Your role doesn't allow reading org memory or toolset memory. You can still review changes the AI proposed with Review pending.",
-    "someHidden": "Some memories are hidden because your role can't read them.",
     "noPendingHint": "تظهر هنا التغييرات التي يقترحها الذكاء الاصطناعي للمراجعة.",
     "noHistory": "لا يوجد سجل بعد",
     "noHistoryHint": "تظهر هنا التغييرات المحفوظة والمقترحة على هذه الذاكرة.",
@@ -38689,6 +38722,7 @@
     "sizeLimit": "حد الحجم (KiB)",
     "sizeLimitUser": "حد الحجم لكل مستخدم (KiB)",
     "sizeInvalid": "أدخل حجمًا أكبر من 0",
+    "sizeOutOfRange": "أدخل حجمًا من {min} إلى {max} KiB",
     "sizeHint": "تم استخدام {size} من {max}",
     "placeholder": "لم يتم حفظ أي شيء بعد. اكتب ملاحظات يقرأها الذكاء الاصطناعي في كل محادثة.",
     "placeholderCleared": "Notes are empty. Write notes the AI should read in every chat.",
@@ -38699,7 +38733,9 @@
       "auto": "يحفظ الذكاء الاصطناعي التغييرات فورًا، دون موافقة.",
       "off": "لا يمكن للذكاء الاصطناعي تغيير هذه الذاكرة."
     },
-    "notesHint": "يقرأ الذكاء الاصطناعي ذاكرة المؤسسة وذاكرة كل مجموعة أدوات في كل محادثة، حتى عندما لا يستخدم مجموعة الأدوات تلك."
+    "notesHint": "يقرأ الذكاء الاصطناعي ذاكرة المؤسسة وذاكرة كل مجموعة أدوات في كل محادثة، حتى عندما لا يستخدم مجموعة الأدوات تلك.",
+    "about": "حول الذاكرة",
+    "authorAgent": "وكيل الذكاء الاصطناعي"
   },
   "aiFactory": {
     "title": "مصنع الذكاء الاصطناعي",

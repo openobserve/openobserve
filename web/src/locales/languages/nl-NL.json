@@ -17739,7 +17739,8 @@
       "sectionDesc": "Zie wie en hoe er met SSO inlogt, trek de methoden in van gebruikers die zijn vertrokken en los mislukte aanmeldingen op.",
       "droppedAttempts": "{count} oudere poging wordt niet getoond (limiet {limit}) | {count} oudere pogingen worden niet getoond (limiet {limit})",
       "verifiedByDns": "Geverifieerd via DNS-record"
-    }
+    },
+    "autobotDesc": "Machtigingen, chat delen en wat het model kan zien"
   },
   "reports": {
     "history": {
@@ -19020,7 +19021,7 @@
     "header": "AI-toolsets",
     "name": "Naam",
     "nameRequired": "Naam is verplicht",
-    "nameInvalid": "Gebruik kleine letters, cijfers en enkele koppeltekens, niet aan het begin of einde (bijv. datadog-prod)",
+    "nameInvalid": "Gebruik kleine letters, cijfers en enkele koppeltekens, niet aan het begin of einde (bijv. search-prod)",
     "nameTooLong": "Naam mag maximaal 64 tekens bevatten",
     "kind": "Typ",
     "kindRequired": "Type is vereist",
@@ -19152,7 +19153,8 @@
       "automationAudit": "Elke uitvoering van een automatisering schrijft een {event}-auditgebeurtenis.",
       "automationNeedsManage": "Vereist beheerrechten op elk secret in deze toolset (ontbreekt: {names}).",
       "headerPicker": "Voeg een secret toe aan header {index}"
-    }
+    },
+    "mcpUrlInvalid": "De endpoint-URL moet een geldige http://- of https://-URL zijn"
   },
   "cipherKey": {
     "configuration": "Configuratie",
@@ -24988,6 +24990,7 @@
       "actions": "Acties",
       "llmProviders": "LLM-aanbieders",
       "aiToolsets": "AI-toolsets",
+      "aiMemory": "AI-geheugen",
       "orgManagement": "Beheer van de organisatie",
       "userManagement": "Gebruikersbeheer",
       "rumErrors": "RUM — Foutopsporing",
@@ -25109,6 +25112,7 @@
       "actionsRefresh": "Lijst verversen",
       "llmProvidersRefresh": "Lijst verversen",
       "aiToolsetsRefresh": "Lijst verversen",
+      "aiMemoryRefresh": "Lijst vernieuwen",
       "orgManagementRefresh": "Lijst verversen",
       "userManagementRefresh": "Lijst verversen",
       "rumErrorsRefresh": "Lijst verversen",
@@ -36249,10 +36253,6 @@
       "undone": "Ongedaan gemaakt · {name} hersteld",
       "you": "jij"
     },
-    "activity": {
-      "next": "Volgende",
-      "previous": "Vorige"
-    },
     "announce": {
       "approval": "Wacht op je goedkeuring: {title}.",
       "approvalExpires": "Wacht op je goedkeuring: {title}. Verloopt over {duration}.",
@@ -37759,12 +37759,49 @@
     },
     "settings": {
       "data": {
-        "level": "Gegevens die met het model worden gedeeld",
+        "level": "Wat het model kan zien",
         "levelAggregates": "Schema en aggregaties",
         "levelRaw": "Schema, aggregaties en ruwe rijen",
-        "levelSchema": "Alleen schema"
+        "levelRawDefault": "Alle toegankelijke gegevens (standaard)",
+        "levelSchema": "Alleen schema",
+        "levelStructureOnly": "Alleen streamstructuur",
+        "levelStructureAndSummaries": "Structuur en samenvattingen",
+        "title": "Gegevens die naar het model worden verzonden",
+        "description": "Kies wat het model kan zien van de gegevens waartoe elk lid toegang heeft.",
+        "aboutProvider": "Antwoorden worden gegenereerd door {provider}.",
+        "aboutRedaction": "Regels voor het redigeren van gevoelige gegevens worden eerst toegepast.",
+        "levelSchemaLine": "Alleen stream- en veldnamen.",
+        "levelAggregatesLine": "Bevat aantallen en percentielen.",
+        "levelRawLine": "Bevat logregels en span-attributen.",
+        "notice": "Het model kan afzonderlijke records zien totdat de agent wordt bijgewerkt om andere opties te ondersteunen.",
+        "aboutProviderRedaction": "Antwoorden worden gegenereerd door {provider}. Regels voor het redigeren van gevoelige gegevens worden eerst toegepast."
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
+      "forbidden": "Je hebt geen toegang tot deze instellingen.",
+      "unsupported": "Per-organization @:{'brand.autobot'} settings need a newer server version.",
+      "saved": "@:{'brand.autobot'} settings saved",
+      "policy": {
+        "title": "Machtigingen en chat delen",
+        "description": "Choose what @:{'brand.autobot'} can do and how members can share chats.",
+        "tier": "Machtigingsmodus",
+        "tierRead": "Alleen-lezen",
+        "tierReadLine": "@:{'brand.autobot'} can inspect data and run queries. Changes are blocked.",
+        "tierPropose": "Planmodus",
+        "tierProposeLine": "@:{'brand.autobot'} can suggest changes. You apply them yourself.",
+        "tierAct": "Vragen om goedkeuring (standaard)",
+        "tierActLine": "Keur een tool één keer goed, voor deze chat of voor toekomstige chats. Verwijderingen vereisen altijd goedkeuring.",
+        "tierNeedsAgent": "De standaardmodus geldt totdat de agent wordt bijgewerkt om andere opties te ondersteunen.",
+        "orgSharing": "Chats delen binnen deze organisatie",
+        "orgSharingLine": "Leden met deeltoegang kunnen chats delen met anderen in deze organisatie.",
+        "publicSharing": "Openbare chatlinks",
+        "publicSharingLine": "Leden met deeltoegang kunnen links maken waarmee een chat wordt geopend zonder in te loggen.",
+        "publicSharingDeploymentOff": "Openbare links zijn uitgeschakeld voor deze deployment.",
+        "publicOff": {
+          "title": "Openbare links uitschakelen?",
+          "message": "{count} bestaande link werkt niet meer. | {count} bestaande links werken niet meer.",
+          "confirm": "Openbare links uitschakelen"
+        }
+      }
     },
     "runs": {
       "agent": {
@@ -38666,10 +38703,6 @@
     "none": "—",
     "noMemories": "Nog geen geheugens",
     "noMemoriesHint": "Het geheugen van de organisatie en van elke MCP-toolset verschijnt hier.",
-    "noAccess": "You can't read these memories",
-    "noAccessHint": "Your role doesn't allow reading org memory or toolset memory.",
-    "noAccessPendingHint": "Your role doesn't allow reading org memory or toolset memory. You can still review changes the AI proposed with Review pending.",
-    "someHidden": "Some memories are hidden because your role can't read them.",
     "noPendingHint": "Wijzigingen die de AI voorstelt, verschijnen hier ter beoordeling.",
     "noHistory": "Nog geen geschiedenis",
     "noHistoryHint": "Opgeslagen en voorgestelde wijzigingen aan dit geheugen verschijnen hier.",
@@ -38689,6 +38722,7 @@
     "sizeLimit": "Groottelimiet (KiB)",
     "sizeLimitUser": "Groottelimiet per gebruiker (KiB)",
     "sizeInvalid": "Voer een grootte groter dan 0 in",
+    "sizeOutOfRange": "Voer een grootte in van {min} tot {max} KiB",
     "sizeHint": "{size} van {max} gebruikt",
     "placeholder": "Nog niets opgeslagen. Schrijf notities die de AI in elke chat moet lezen.",
     "placeholderCleared": "Notes are empty. Write notes the AI should read in every chat.",
@@ -38699,7 +38733,9 @@
       "auto": "De AI slaat wijzigingen direct op, zonder goedkeuring.",
       "off": "De AI kan dit geheugen niet wijzigen."
     },
-    "notesHint": "De AI leest de org-memory en de memory van elke toolset in elke chat, zelfs als die toolset niet wordt gebruikt."
+    "notesHint": "De AI leest de org-memory en de memory van elke toolset in elke chat, zelfs als die toolset niet wordt gebruikt.",
+    "about": "Over geheugen",
+    "authorAgent": "AI-agent"
   },
   "aiFactory": {
     "title": "AI Factory",

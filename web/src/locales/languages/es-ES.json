@@ -17739,7 +17739,8 @@
       "sectionDesc": "Consulta quién inicia sesión con SSO y cómo, revoca los métodos de los usuarios que se han ido y soluciona los inicios de sesión fallidos.",
       "droppedAttempts": "{count} intento anterior no se muestra (límite {limit}) | {count} intentos anteriores no se muestran (límite {limit})",
       "verifiedByDns": "Verificado mediante registro DNS"
-    }
+    },
+    "autobotDesc": "Permisos, uso compartido de chats y qué puede ver el modelo"
   },
   "reports": {
     "history": {
@@ -19020,7 +19021,7 @@
     "header": "Conjuntos de herramientas de IA",
     "name": "Nombre",
     "nameRequired": "El nombre es obligatorio",
-    "nameInvalid": "Usa minúsculas, dígitos y guiones simples, no al principio ni al final (p. ej., datadog-prod)",
+    "nameInvalid": "Usa letras minúsculas, dígitos y guiones individuales, no al principio ni al final (p. ej., search-prod)",
     "nameTooLong": "El nombre no debe superar los 64 caracteres",
     "kind": "Tipo",
     "kindRequired": "El tipo es obligatorio",
@@ -19152,7 +19153,8 @@
       "automationAudit": "Cada ejecución de automatización escribe un evento de auditoría {event}.",
       "automationNeedsManage": "Requiere permiso de administración sobre cada secreto de este conjunto de herramientas (faltan: {names}).",
       "headerPicker": "Insertar un secreto en el encabezado {index}"
-    }
+    },
+    "mcpUrlInvalid": "La URL del endpoint debe ser una URL válida http:// o https://"
   },
   "cipherKey": {
     "configuration": "Configuración",
@@ -24988,6 +24990,7 @@
       "actions": "Acciones",
       "llmProviders": "Proveedores de LLM",
       "aiToolsets": "Conjuntos de herramientas de IA",
+      "aiMemory": "Memoria de IA",
       "orgManagement": "Administración de la organización",
       "userManagement": "Gestión de usuarios",
       "rumErrors": "RUM — Seguimiento de errores",
@@ -25109,6 +25112,7 @@
       "actionsRefresh": "Actualizar lista",
       "llmProvidersRefresh": "Actualizar lista",
       "aiToolsetsRefresh": "Actualizar lista",
+      "aiMemoryRefresh": "Actualizar lista",
       "orgManagementRefresh": "Actualizar lista",
       "userManagementRefresh": "Actualizar lista",
       "rumErrorsRefresh": "Actualizar lista",
@@ -36249,10 +36253,6 @@
       "undone": "Deshecho · {name} restaurado",
       "you": "tú"
     },
-    "activity": {
-      "next": "Siguiente",
-      "previous": "Anterior"
-    },
     "announce": {
       "approval": "Esperando tu aprobación: {title}.",
       "approvalExpires": "Esperando tu aprobación: {title}. Caduca en {duration}.",
@@ -37759,12 +37759,49 @@
     },
     "settings": {
       "data": {
-        "level": "Datos compartidos con el modelo",
+        "level": "Qué puede ver el modelo",
         "levelAggregates": "Esquema y agregados",
         "levelRaw": "Esquema, agregados y filas sin procesar",
-        "levelSchema": "Solo esquema"
+        "levelRawDefault": "Todos los datos accesibles (predeterminado)",
+        "levelSchema": "Solo esquema",
+        "levelStructureOnly": "Solo estructura del stream",
+        "levelStructureAndSummaries": "Estructura y resúmenes",
+        "title": "Datos enviados al modelo",
+        "description": "Elige qué puede ver el modelo de los datos a los que puede acceder cada miembro.",
+        "aboutProvider": "Las respuestas las genera {provider}.",
+        "aboutRedaction": "Se aplican primero las reglas de ocultación de datos sensibles.",
+        "levelSchemaLine": "Solo nombres de stream y de campos.",
+        "levelAggregatesLine": "Incluye recuentos y percentiles.",
+        "levelRawLine": "Incluye filas de logs y atributos de span.",
+        "notice": "El modelo puede ver registros individuales hasta que el agente se actualice para admitir otras opciones.",
+        "aboutProviderRedaction": "Las respuestas las genera {provider}. Se aplican primero las reglas de ocultación de datos sensibles."
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
+      "forbidden": "No tienes acceso a estos ajustes.",
+      "unsupported": "Per-organization @:{'brand.autobot'} settings need a newer server version.",
+      "saved": "@:{'brand.autobot'} settings saved",
+      "policy": {
+        "title": "Permisos y uso compartido de chats",
+        "description": "Choose what @:{'brand.autobot'} can do and how members can share chats.",
+        "tier": "Modo de permisos",
+        "tierRead": "Solo lectura",
+        "tierReadLine": "@:{'brand.autobot'} can inspect data and run queries. Changes are blocked.",
+        "tierPropose": "Modo de planificación",
+        "tierProposeLine": "@:{'brand.autobot'} can suggest changes. You apply them yourself.",
+        "tierAct": "Pedir aprobación (predeterminado)",
+        "tierActLine": "Aprueba una herramienta una vez, para este chat o para chats futuros. Las eliminaciones siempre requieren aprobación.",
+        "tierNeedsAgent": "El modo predeterminado se aplica hasta que el agente se actualice para admitir otras opciones.",
+        "orgSharing": "Compartir chats en esta organización",
+        "orgSharingLine": "Los miembros con acceso para compartir pueden compartir chats con otras personas de esta organización.",
+        "publicSharing": "Enlaces públicos de chats",
+        "publicSharingLine": "Los miembros con acceso para compartir pueden crear enlaces que abren un chat sin iniciar sesión.",
+        "publicSharingDeploymentOff": "Los enlaces públicos están desactivados en esta implementación.",
+        "publicOff": {
+          "title": "¿Desactivar los enlaces públicos?",
+          "message": "{count} enlace existente dejará de funcionar. | {count} enlaces existentes dejarán de funcionar.",
+          "confirm": "Desactivar enlaces públicos"
+        }
+      }
     },
     "runs": {
       "agent": {
@@ -38666,10 +38703,6 @@
     "none": "—",
     "noMemories": "Aún no hay memorias",
     "noMemoriesHint": "La memoria de la organización y la de cada conjunto de herramientas MCP aparecen aquí.",
-    "noAccess": "You can't read these memories",
-    "noAccessHint": "Your role doesn't allow reading org memory or toolset memory.",
-    "noAccessPendingHint": "Your role doesn't allow reading org memory or toolset memory. You can still review changes the AI proposed with Review pending.",
-    "someHidden": "Some memories are hidden because your role can't read them.",
     "noPendingHint": "Los cambios que propone la IA aparecen aquí para su revisión.",
     "noHistory": "Aún no hay historial",
     "noHistoryHint": "Los cambios guardados y propuestos en esta memoria aparecen aquí.",
@@ -38689,6 +38722,7 @@
     "sizeLimit": "Límite de tamaño (KiB)",
     "sizeLimitUser": "Límite de tamaño por usuario (KiB)",
     "sizeInvalid": "Introduce un tamaño mayor que 0",
+    "sizeOutOfRange": "Introduce un tamaño entre {min} y {max} KiB",
     "sizeHint": "{size} de {max} usados",
     "placeholder": "Aún no hay nada guardado. Escribe notas que la IA deba leer en cada chat.",
     "placeholderCleared": "Notes are empty. Write notes the AI should read in every chat.",
@@ -38699,7 +38733,9 @@
       "auto": "La IA guarda los cambios de inmediato, sin aprobación.",
       "off": "La IA no puede cambiar esta memoria."
     },
-    "notesHint": "La IA lee la memoria de la organización y la de cada conjunto de herramientas en cada chat, incluso cuando no usa ese conjunto de herramientas."
+    "notesHint": "La IA lee la memoria de la organización y la de cada conjunto de herramientas en cada chat, incluso cuando no usa ese conjunto de herramientas.",
+    "about": "Acerca de la memoria",
+    "authorAgent": "Agente de IA"
   },
   "aiFactory": {
     "title": "Fábrica de IA",
