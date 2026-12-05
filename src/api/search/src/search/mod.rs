@@ -51,7 +51,7 @@ use search::{
     sql::visitor::pickup_where::pickup_where, utils::is_permissable_function_error,
 };
 use search_service as SearchService;
-use search_service::query_range::get_settings_max_query_range;
+use search_service::query_range::get_max_query_range;
 use tracing::{Instrument, Span};
 use transform as functions;
 use usage_reporting::{http_report_metrics, report_request_usage_stats};
@@ -212,28 +212,18 @@ pub async fn search(
         return refusal.response;
     }
 
-    // get stream settings
+    let max_query_range = get_max_query_range(&stream_names, org_id, user_id, stream_type).await;
+    if let Some(clamped) = config::utils::query_range::clamp_start_time(
+        req.query.start_time,
+        req.query.end_time,
+        max_query_range,
+    ) {
+        req.query.start_time = clamped;
+        range_error = format!(
+            "Query duration is modified due to query range restriction of {max_query_range} hours"
+        );
+    }
     for stream_name in &stream_names {
-        if let Some(settings) = infra::schema::get_settings(org_id, stream_name, stream_type).await
-        {
-            let max_query_range =
-                get_settings_max_query_range(settings.max_query_range, org_id, Some(user_id)).await;
-            // Enrichment tables have no retention and must be searched in full; skip the clamp.
-            if stream_type != StreamType::EnrichmentTables
-                && let Some(clamped) = config::utils::query_range::clamp_start_time(
-                    req.query.start_time,
-                    req.query.end_time,
-                    max_query_range,
-                )
-            {
-                req.query.start_time = clamped;
-                range_error = format!(
-                    "Query duration is modified due to query range restriction of {max_query_range} hours"
-                );
-            }
-        }
-
-        // Validate query fields if requested
         if validate_query
             && let Err(e) =
                 utils::validate_query_fields(org_id, stream_name, stream_type, &req.query.sql).await
@@ -1740,23 +1730,13 @@ pub async fn result_schema(
         return refusal.response;
     }
 
-    // get stream settings
-    for stream_name in &stream_names {
-        if let Some(settings) = infra::schema::get_settings(org_id, stream_name, stream_type).await
-        {
-            let max_query_range =
-                get_settings_max_query_range(settings.max_query_range, org_id, Some(user_id)).await;
-            // Enrichment tables have no retention and must be searched in full; skip the clamp.
-            if stream_type != StreamType::EnrichmentTables
-                && let Some(clamped) = config::utils::query_range::clamp_start_time(
-                    req.query.start_time,
-                    req.query.end_time,
-                    max_query_range,
-                )
-            {
-                req.query.start_time = clamped;
-            }
-        }
+    let max_query_range = get_max_query_range(&stream_names, org_id, user_id, stream_type).await;
+    if let Some(clamped) = config::utils::query_range::clamp_start_time(
+        req.query.start_time,
+        req.query.end_time,
+        max_query_range,
+    ) {
+        req.query.start_time = clamped;
     }
 
     let query: proto::cluster_rpc::SearchQuery = match req.query.clone().try_into() {

@@ -55,6 +55,7 @@ pub fn get_max_query_range_by_user_role(stream_max_query_range: i64, user: &User
 }
 
 /// The maximum query range of `stream_names` in hours; 0 is unlimited.
+/// The strictest stream wins, so a query cannot widen one stream's limit by reading another.
 pub async fn get_max_query_range(
     stream_names: &[String],
     org_id: &str,
@@ -74,21 +75,39 @@ pub async fn get_max_query_range(
     )
     .await
     .into_iter()
-    .filter_map(|settings| {
-        settings.map(|settings| match &user {
-            Some(user) => get_max_query_range_by_user_role(settings.max_query_range, user),
-            None => settings.max_query_range,
-        })
+    .flatten()
+    .map(|settings| match &user {
+        Some(user) => get_max_query_range_by_user_role(settings.max_query_range, user),
+        None => get_default_max_query_range(settings.max_query_range),
     })
-    .max()
+    .reduce(strictest)
     .unwrap_or(0)
+}
+
+/// The stricter of two limits in hours, where 0 or less is unlimited.
+fn strictest(a: i64, b: i64) -> i64 {
+    match (a, b) {
+        (a, b) if a <= 0 => b.max(0),
+        (a, b) if b <= 0 => a,
+        (a, b) => a.min(b),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use config::meta::stream::StreamType;
 
-    use super::get_max_query_range;
+    use super::{get_max_query_range, strictest};
+
+    #[test]
+    fn the_strictest_limit_wins_and_zero_is_unlimited() {
+        assert_eq!(strictest(5, 2), 2);
+        assert_eq!(strictest(0, 3), 3);
+        assert_eq!(strictest(4, 0), 4);
+        assert_eq!(strictest(0, 0), 0);
+        assert_eq!(strictest(-1, 6), 6);
+        assert_eq!(strictest(6, -1), 6);
+    }
 
     #[tokio::test]
     async fn enrichment_tables_have_no_max_query_range() {
