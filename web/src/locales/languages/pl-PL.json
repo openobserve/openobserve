@@ -9383,7 +9383,6 @@
     "alertListSort": "Sortuj według",
     "alertListSortState": "Stan",
     "alertListSortName": "Nazwa",
-    "alertListSortTime": "Ostatnio wyzwolony",
     "alertListMax": "Maksymalna liczba alertów",
     "alertListEmpty": "Żaden alert nie pasuje do filtrów tego panelu",
     "flameGraphStackField": "Pole stosu",

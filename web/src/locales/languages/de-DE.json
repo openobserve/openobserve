@@ -9383,7 +9383,6 @@
     "alertListSort": "Sortieren nach",
     "alertListSortState": "Zustand",
     "alertListSortName": "Name",
-    "alertListSortTime": "Zuletzt ausgelöst",
     "alertListMax": "Maximale Alarme",
     "alertListEmpty": "Keine Alarme entsprechen den Filtern dieses Panels",
     "flameGraphStackField": "Stack-Feld",

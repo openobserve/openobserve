@@ -9383,7 +9383,6 @@
     "alertListSort": "Sorteren op",
     "alertListSortState": "Status",
     "alertListSortName": "Naam",
-    "alertListSortTime": "Laatst geactiveerd",
     "alertListMax": "Maximaal aantal waarschuwingen",
     "alertListEmpty": "Geen waarschuwingen komen overeen met de filters van dit paneel",
     "flameGraphStackField": "Stackveld",

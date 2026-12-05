@@ -9383,7 +9383,6 @@
     "alertListSort": "排序方式",
     "alertListSortState": "状态",
     "alertListSortName": "名称",
-    "alertListSortTime": "最近触发",
     "alertListMax": "最大告警数",
     "alertListEmpty": "没有告警符合此面板的筛选条件",
     "flameGraphStackField": "堆栈字段",

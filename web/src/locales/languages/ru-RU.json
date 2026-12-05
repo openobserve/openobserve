@@ -9383,7 +9383,6 @@
     "alertListSort": "Сортировка",
     "alertListSortState": "Состояние",
     "alertListSortName": "Название",
-    "alertListSortTime": "Последнее срабатывание",
     "alertListMax": "Максимум оповещений",
     "alertListEmpty": "Нет оповещений, соответствующих фильтрам этой панели",
     "flameGraphStackField": "Поле стека",

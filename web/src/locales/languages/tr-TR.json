@@ -9383,7 +9383,6 @@
     "alertListSort": "Sıralama ölçütü",
     "alertListSortState": "Durum",
     "alertListSortName": "Ad",
-    "alertListSortTime": "Son tetiklenme",
     "alertListMax": "En fazla uyarı",
     "alertListEmpty": "Bu panelin filtreleriyle eşleşen uyarı yok",
     "flameGraphStackField": "Yığın alanı",

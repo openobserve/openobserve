@@ -9383,7 +9383,6 @@
     "alertListSort": "Ordina per",
     "alertListSortState": "Stato",
     "alertListSortName": "Nome",
-    "alertListSortTime": "Ultimo attivazione",
     "alertListMax": "Numero massimo di avvisi",
     "alertListEmpty": "Nessun avviso corrisponde ai filtri di questo pannello",
     "flameGraphStackField": "Campo stack",

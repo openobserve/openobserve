@@ -9383,7 +9383,6 @@
     "alertListSort": "Ordenar por",
     "alertListSortState": "Estado",
     "alertListSortName": "Nombre",
-    "alertListSortTime": "Última activación",
     "alertListMax": "Máximo de alertas",
     "alertListEmpty": "Ninguna alerta coincide con los filtros de este panel",
     "flameGraphStackField": "Campo de pila",
