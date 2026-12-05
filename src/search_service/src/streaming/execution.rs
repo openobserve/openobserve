@@ -15,16 +15,15 @@
 
 use std::time::Instant;
 
-use ::search::{
-    CachedQueryResponse, QueryDelta, SearchResultType,
-    datafusion::physical_plan::streaming_aggs_exec,
-};
+use ::search::datafusion::physical_plan::streaming_aggs_exec;
 use common::utils::http::get_work_group;
 use config::{
     cluster::LOCAL_NODE,
     meta::{
-        search::{Request, Response, SearchPartitionRequest, SearchPartitionResponse, TimeOffset},
-        sql::OrderBy,
+        search::{
+            Request, Response, ScanStats, SearchPartitionRequest, SearchPartitionResponse,
+            TimeOffset,
+        },
         stream::StreamType,
     },
 };
@@ -34,7 +33,6 @@ use usage_reporting::http_report_metrics;
 
 use super::{
     StreamCtx,
-    cache::{deltas_before_cache, report_cache_hit_usage},
     page::{PageState, partitions_newest_first},
     plan::SearchPlan,
     sorting::order_search_results,
@@ -45,77 +43,36 @@ use crate::{
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
 };
 
-/// One streaming page: the steps it runs in output order and the results it collects.
+/// One streaming page: the window it searches and the summary of what it found.
 pub(crate) struct StreamRun<'a> {
     ctx: &'a StreamCtx,
     req: Request,
     page: PageState,
-    steps: Vec<Step>,
     range_warning: Option<String>,
-    /// What the result cache stores and the summary counts, taken before each page's VRL.
-    results: Vec<SearchResultType>,
-    started_at: i64,
+    stats: ScanStats,
+    records: usize,
 }
 
 impl<'a> StreamRun<'a> {
-    /// Searches the planned window: the cached hits, if any, streamed in output order between the
-    /// uncached deltas around them.
-    pub(crate) fn new(
-        ctx: &'a StreamCtx,
-        req: &Request,
-        plan: &SearchPlan,
-        cached: Option<(CachedQueryResponse, Vec<QueryDelta>)>,
-        started_at: i64,
-    ) -> Self {
-        let mut page = PageState::new(req, plan.scan_order);
-        let steps = match cached {
-            None => vec![Step::Window(req.query.start_time, req.query.end_time)],
-            Some((cached, mut deltas)) => {
-                page.numbered = true;
-                match page.order {
-                    OrderBy::Desc => deltas.sort_by_key(|k| std::cmp::Reverse(k.delta_start_time)),
-                    OrderBy::Asc => deltas.sort_by_key(|k| k.delta_start_time),
-                }
-                log::info!(
-                    "[HTTP2_STREAM trace_id {}] Searching around cache {} - {}, deltas: {deltas:?}",
-                    ctx.trace_id,
-                    cached.response_start_time,
-                    cached.response_end_time,
-                );
-                let cached_at = deltas_before_cache(&deltas, &cached, &page.order);
-                let window = |d: &QueryDelta| Step::Window(d.delta_start_time, d.delta_end_time);
-                let mut steps: Vec<Step> = deltas[..cached_at].iter().map(window).collect();
-                steps.push(Step::Cached(Box::new(cached)));
-                steps.extend(deltas[cached_at..].iter().map(window));
-                steps
-            }
-        };
+    pub(crate) fn new(ctx: &'a StreamCtx, req: &Request, plan: &SearchPlan) -> Self {
         Self {
             ctx,
             req: req.clone(),
-            page,
-            steps,
+            page: PageState::new(req, plan.scan_order),
             range_warning: plan.range_warning.clone(),
-            results: Vec::new(),
-            started_at,
+            stats: ScanStats::default(),
+            records: 0,
         }
     }
 
-    /// Runs the steps until the page is full and returns the results collected.
-    pub(crate) async fn run(mut self) -> Result<Vec<SearchResultType>, infra::errors::Error> {
-        for step in std::mem::take(&mut self.steps) {
-            match step {
-                Step::Window(start_time, end_time) => {
-                    self.search_window(start_time, end_time).await?
-                }
-                Step::Cached(cached) => self.send_cached(*cached).await,
-            }
-            if self.page.is_full() {
-                log_reached_size(&self.ctx.trace_id, self.page.req_size);
-                break;
-            }
+    /// Runs the window until the page is full and returns its scan stats and record count.
+    pub(crate) async fn run(mut self) -> Result<(ScanStats, usize), infra::errors::Error> {
+        let (start_time, end_time) = (self.req.query.start_time, self.req.query.end_time);
+        self.search_window(start_time, end_time).await?;
+        if self.page.is_full() {
+            log_reached_size(&self.ctx.trace_id, self.page.req_size);
         }
-        Ok(self.results)
+        Ok((self.stats, self.records))
     }
 
     /// Searches one window partition by partition, streaming each result, until the page is full.
@@ -175,7 +132,10 @@ impl<'a> StreamRun<'a> {
             self.warn_if_clamped(&mut res);
             // Streaming aggs: only the last partition carries the merged result.
             if !streaming_aggs || last {
-                self.results.push(SearchResultType::Search(res.clone()));
+                self.stats.original_size += res.scan_size as i64;
+                self.stats.idx_scan_size += res.idx_scan_size as i64;
+                self.stats.records += res.scan_records as i64;
+                self.records += res.hits.len();
             }
 
             let time_offset = TimeOffset {
@@ -212,54 +172,7 @@ impl<'a> StreamRun<'a> {
         Ok(())
     }
 
-    /// Streams the cached hits as one page and writes the cache hit's usage row.
-    async fn send_cached(&mut self, mut cached: CachedQueryResponse) {
-        let ctx = self.ctx;
-        let start_timer = Instant::now();
-        let res = &mut cached.cached_response;
-        res.trace_id = ctx.trace_id.clone();
-        if res.order_by.is_none() && ctx.fallback_order_by_col.is_none() {
-            res.order_by = Some(self.page.order);
-        }
-        let rows = res.hits.len() as i64;
-        self.page.count(res, rows);
-        *res = order_search_results(std::mem::take(res), ctx.fallback_order_by_col.clone());
-        self.warn_if_clamped(res);
-        self.results.push(SearchResultType::Cached(res.clone()));
-
-        // A cache hit scans nothing, and its stored wait belongs to the query that filled it.
-        res.result_cache_ratio = 100;
-        res.scan_size = 0;
-        res.set_took(start_timer.elapsed().as_millis() as usize);
-        res.set_wait_in_queue(0);
-        log::info!(
-            "[HTTP2_STREAM trace_id {}] Sending cached search response, hits: {}",
-            ctx.trace_id,
-            res.hits.len(),
-        );
-
-        let time_offset = TimeOffset {
-            start_time: cached.response_start_time,
-            end_time: cached.response_end_time,
-        };
-        let page = cached.cached_response.clone();
-        if !ctx.emit.page(page, false, None, time_offset).await {
-            return;
-        }
-        let percent = calculate_progress_percentage(
-            cached.response_start_time,
-            cached.response_end_time,
-            self.req.query.start_time,
-            self.req.query.end_time,
-            &self.page.order,
-        );
-        if !ctx.emit.progress(percent).await {
-            return;
-        }
-        report_cache_hit_usage(ctx, &self.req, &cached.cached_response, self.started_at).await;
-    }
-
-    /// Every page of a clamped window reports the cut, cached pages too.
+    /// Every page of a clamped window reports the cut.
     fn warn_if_clamped(&self, res: &mut Response) {
         if let Some(warning) = &self.range_warning {
             apply_range_warning(res, warning, self.page.window.0, self.page.window.1);
@@ -277,13 +190,6 @@ impl<'a> StreamRun<'a> {
         self.page.partitions_run += 1;
         id
     }
-}
-
-/// One step of a page, in output order.
-enum Step {
-    /// An uncached window, from start to end time.
-    Window(i64, i64),
-    Cached(Box<CachedQueryResponse>),
 }
 
 /// Marks `res` partial when the stream's max query range shortened the window.
@@ -343,7 +249,7 @@ async fn get_partitions(
     Ok(res)
 }
 
-/// Runs one partition and writes its usage row; the run owns the result cache.
+/// Runs one partition and writes its usage row.
 async fn run_partition(
     ctx: &StreamCtx,
     trace_id: &str,

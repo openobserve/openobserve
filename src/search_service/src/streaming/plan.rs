@@ -24,14 +24,11 @@ use config::{
 
 use crate::{cache as search_cache, input::SearchInput, query_range::apply_range_limit};
 
-/// Everything a streaming search decides before it runs, for all its partitions and cached steps.
+/// Everything a streaming search decides before it runs, for all its partitions.
 pub(crate) struct SearchPlan {
     /// Comma-joined stream names in FROM order, recorded in usage rows.
     pub(crate) all_streams: String,
     pub(crate) scan_order: OrderBy,
-    pub(crate) cache_mode: search_cache::CacheMode,
-    /// Only the first page reads and writes the result cache.
-    pub(crate) first_page: bool,
     /// Set when the stream's max query range cut the window; every page then reports it.
     pub(crate) range_warning: Option<String>,
     /// A `#ResultArray#` VRL, run on each page's hits instead of inside the search.
@@ -54,7 +51,6 @@ impl SearchPlan {
             range_limit,
             ..
         } = input;
-        let cache_mode = search_cache::CacheMode::from_request(req);
         let (row_fn, result_array_vrl) =
             search_cache::split_query_fn(req.query.query_fn.as_deref());
         req.query.query_fn = row_fn;
@@ -72,13 +68,9 @@ impl SearchPlan {
         .await;
         let is_histogram_eligible = is_eligible_for_histogram(&req.query.sql).ok();
         crate::sql::Sql::normalize_query(&mut req.query)?;
-        let first_page =
-            req.query.from == 0 && !req.query.track_total_hits && req.query.streaming_id.is_none();
         Ok(Self {
             all_streams: stream_names.join(","),
             scan_order,
-            cache_mode,
-            first_page,
             range_warning,
             result_array_vrl,
             is_histogram_eligible,

@@ -296,7 +296,7 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 81] = [
     ("api/management/src/request/alerts/history_summary.rs", "get_alert_history_summary", Caller::Exempt("the org's own alert and anomaly run history; its routes stay open")),
     ("api/management/src/request/dashboards/reports_history.rs", "run_search", Caller::Exempt("the org's own report run history; its route stays open")),
     ("api/management/src/request/db_monitoring/service/common.rs", "run_events_search", Caller::Routed("db_monitoring::handler::")),
-    ("api/management/src/request/db_monitoring/service/common.rs", "stats_search_once", Caller::Routed("db_monitoring::handler::")),
+    ("api/management/src/request/db_monitoring/service/common.rs", "run_stats_search", Caller::Routed("db_monitoring::handler::")),
     ("api/management/src/request/db_monitoring/service/instance_metrics.rs", "run_metrics_search", Caller::Routed("db_monitoring::handler::")),
     ("api/management/src/request/gen_ai_health.rs", "run_sql", Caller::InHandler),
     ("api/management/src/request/security/audit.rs", "search_meta", Caller::Exempt("Security audit trail from the meta org audit stream; its route stays open")),

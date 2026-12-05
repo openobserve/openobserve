@@ -1132,7 +1132,7 @@ pub(crate) async fn check_query_fn_permissions(
     None
 }
 
-/// `clear_cache` rewrites a result-cache entry every user shares, so it needs edit rights.
+/// `clear_cache` rewrites an aggregation-cache entry every user shares, so it needs edit rights.
 #[cfg(feature = "enterprise")]
 pub(crate) async fn can_clear_cache(
     org_id: &str,

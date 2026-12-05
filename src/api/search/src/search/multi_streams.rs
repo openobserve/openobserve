@@ -1109,8 +1109,8 @@ async fn prepare_multi_stream(ctx: &SearchCtx, body: &[u8]) -> Result<MultiStrea
     }
     let clear_cache = get_clear_cache_from_request(&ctx.url_query);
     for req in queries.iter_mut() {
-        // Multi-stream search never reads the result cache (#9249); `clear_cache` still refreshes
-        // it.
+        // Multi-stream search never reads the aggregation cache (#9249); `clear_cache` still
+        // refreshes it.
         req.use_cache = false;
         req.clear_cache = clear_cache;
         req.search_type = search_type;

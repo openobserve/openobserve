@@ -156,7 +156,7 @@ fn split_page(mut response: SearchResponse, size: usize) -> TraceDetailsResponse
     }
 }
 
-/// The page query, `size + 1` rows; it bypasses the result cache, whose merge sorts through f64.
+/// The page query, `size + 1` rows.
 fn details_request(sql: String, size: usize, range: (i64, i64), timeout: i64) -> Request {
     Request {
         query: Query {

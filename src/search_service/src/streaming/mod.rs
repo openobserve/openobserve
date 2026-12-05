@@ -16,16 +16,15 @@
 //! Streaming search functionality
 //!
 //! This module contains all the components for handling streaming search requests,
-//! including caching, execution, sorting, and utility functions.
+//! including execution, sorting, and utility functions.
 
-mod cache;
 pub mod collect;
 mod emit;
 pub(crate) mod execution;
 mod page;
 mod plan;
 pub mod sorting;
-mod utils;
+pub(crate) mod utils;
 
 use std::{collections::HashMap, time::Instant};
 
@@ -47,12 +46,7 @@ use tokio::sync::mpsc;
 use tracing::Instrument;
 use vector_enrichment::TableRegistry;
 
-use self::{
-    cache::{summarize_results, write_results_to_cache},
-    emit::Emitter,
-    execution::StreamRun,
-    plan::SearchPlan,
-};
+use self::{emit::Emitter, execution::StreamRun, plan::SearchPlan};
 use crate::{
     cache as search_cache,
     input::SearchInput,
@@ -62,14 +56,12 @@ use crate::{
 /// Events buffered between a search and whoever reads its events.
 const EVENT_CHANNEL_SIZE: usize = 100;
 
-/// Request-wide inputs shared by every delta, partition and cached step of one streaming search.
+/// Request-wide inputs shared by every partition of one streaming search.
 pub(crate) struct StreamCtx {
     pub(crate) trace_id: String,
     pub(crate) org_id: String,
     pub(crate) user_id: String,
     pub(crate) stream_type: StreamType,
-    /// Comma-joined stream names, recorded in usage rows.
-    pub(crate) all_streams: String,
     pub(crate) fallback_order_by_col: Option<String>,
     /// The dashboard panel its usage rows name.
     pub(crate) dashboard_info: Option<DashboardInfo>,
@@ -119,7 +111,6 @@ pub(super) async fn run_planned(
         dashboard_info,
         ..
     } = input;
-    let started_at = chrono::Utc::now().timestamp_micros();
     let start = Instant::now();
     let (start_time, end_time) = (req.query.start_time, req.query.end_time);
     let emit = emit.with_page_rules(
@@ -133,12 +124,11 @@ pub(super) async fn run_planned(
         org_id,
         user_id,
         stream_type,
-        all_streams: plan.all_streams.clone(),
         fallback_order_by_col,
         dashboard_info,
         emit,
     };
-    let searched = run_stream_search(&ctx, &mut req, &plan, started_at).await;
+    let searched = run_stream_search(&ctx, &mut req, &plan).await;
     let (stats, records) = match searched {
         Ok(v) => v,
         Err(e) => return Err(ctx.emit.fail(e).await),
@@ -338,68 +328,21 @@ async fn merge_progress(
     }
 }
 
-/// Runs the search around the result cache, writes the first page back, and returns its summary.
+/// Runs the search and returns its summary.
 async fn run_stream_search(
     ctx: &StreamCtx,
     req: &mut Request,
     plan: &SearchPlan,
-    started_at: i64,
 ) -> Result<(ScanStats, usize), infra::errors::Error> {
-    let trace_id = ctx.trace_id.as_str();
     let row_fn = req.query.query_fn.clone();
-    let c_resp = if plan.first_page {
-        let (c_resp, _) = search_cache::prepare_cache_response(
-            trace_id,
-            &ctx.org_id,
-            ctx.stream_type,
-            req,
-            plan.cache_mode,
-            row_fn.as_deref(),
-        )
-        .await
-        .inspect_err(|e| {
-            log::error!("[HTTP2_STREAM trace_id {trace_id}] Failed to check cache: {e}")
-        })?;
-        Some(c_resp)
-    } else {
-        None
-    };
     search_cache::set_search_fn(&ctx.org_id, req, row_fn).await;
-
     let start = Instant::now();
-    let cached = c_resp.as_ref().and_then(|c| {
-        let cached = c.cached_response.clone()?;
-        let mut deltas = c.deltas.clone();
-        deltas.sort();
-        deltas.dedup();
-        (!cached.cached_response.hits.is_empty()).then_some((cached, deltas))
-    });
-    if let Some((cached, _)) = &cached {
-        log::info!(
-            "[HTTP2_STREAM trace_id {trace_id}] found cached records: {}, cache_time: {} - {}",
-            cached.cached_response.hits.len(),
-            cached.response_start_time,
-            cached.response_end_time,
-        );
-    }
-    let run = StreamRun::new(ctx, req, plan, cached, started_at);
-    let results = run.run().await?;
+    let summary = StreamRun::new(ctx, req, plan).run().await?;
     log::info!(
-        "[HTTP2_STREAM trace_id {trace_id}] search is done, took: {} ms",
+        "[HTTP2_STREAM trace_id {}] search is done, took: {} ms",
+        ctx.trace_id,
         start.elapsed().as_millis()
     );
-
-    let summary = summarize_results(&results);
-    if let Some(c_resp) = c_resp {
-        let (start_time, end_time) = (req.query.start_time, req.query.end_time);
-        write_results_to_cache(c_resp, start_time, end_time, results, req.clear_cache)
-            .await
-            .inspect_err(|e| {
-                log::error!(
-                    "[HTTP2_STREAM trace_id {trace_id}] Error writing results to cache: {e}"
-                )
-            })?;
-    }
     Ok(summary)
 }
 
