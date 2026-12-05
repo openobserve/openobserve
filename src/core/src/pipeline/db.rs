@@ -384,15 +384,6 @@ pub async fn clear_scheduled_pipelines_cache() {
     log::info!("[Pipeline] Scheduled pipelines cache cleared");
 }
 
-/// Finds the pipelines with the same source
-///
-/// Used to validate if a duplicate pipeline exists.
-pub async fn get_with_same_source_stream(
-    pipeline: &Pipeline,
-) -> Result<Vec<Pipeline>, PipelineError> {
-    Ok(db_pipeline::get_with_same_source_stream(pipeline).await?)
-}
-
 /// Lists all pipelines across all orgs.
 pub async fn list() -> Result<Vec<Pipeline>, PipelineError> {
     Ok(db_pipeline::list().await?)

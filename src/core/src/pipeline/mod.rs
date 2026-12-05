@@ -316,6 +316,20 @@ fn stream_in_use_by_another(
     })
 }
 
+/// Refuses a user realtime pipeline whose source another user realtime pipeline already reads.
+/// Evaluation pipelines are exempt: any number of them may read one stream.
+async fn refuse_stream_in_use(pipeline: &Pipeline) -> Result<(), PipelineError> {
+    if pipeline.is_user()
+        && let PipelineSource::Realtime(stream) = &pipeline.source
+        && pipeline::list_by_org(&pipeline.org)
+            .await
+            .is_ok_and(|list| stream_in_use_by_another(&list, pipeline, stream))
+    {
+        return Err(PipelineError::StreamInUse);
+    }
+    Ok(())
+}
+
 #[tracing::instrument(skip(pipeline))]
 pub async fn save_pipeline(pipeline: Pipeline) -> Result<(), PipelineError> {
     save_pipeline_checked(pipeline, None).await
@@ -345,15 +359,7 @@ pub async fn save_pipeline_checked(
 
     // Runs after validate(), which rebuilds source from the first node: checking
     // pipeline.source before that compares a value which is never persisted.
-    // Evaluation pipelines: any number allowed, no exclusivity check
-    if pipeline.is_user()
-        && let PipelineSource::Realtime(stream) = &pipeline.source
-        && pipeline::list_by_org(&pipeline.org)
-            .await
-            .is_ok_and(|list| stream_in_use_by_another(&list, &pipeline, stream))
-    {
-        return Err(PipelineError::StreamInUse);
-    }
+    refuse_stream_in_use(&pipeline).await?;
 
     // validate no JavaScript functions in pipeline
     validate_no_javascript_functions(&pipeline).await?;
@@ -449,12 +455,8 @@ pub async fn update_pipeline_checked(
     // additional checks when the source is changed
     let source_changed = existing_pipeline.source != pipeline.source;
     // check if the new source exists in another pipeline
-    if source_changed
-        && pipeline::get_with_same_source_stream(&pipeline)
-            .await
-            .is_ok()
-    {
-        return Err(PipelineError::StreamInUse);
+    if source_changed {
+        refuse_stream_in_use(&pipeline).await?;
     }
     run_check(check, &pipeline).await?;
 
@@ -923,14 +925,14 @@ mod tests {
         );
     }
 
-    fn realtime_pipeline(id: &str, org: &str) -> Pipeline {
+    fn realtime_pipeline(id: &str, org: &str, source: &str) -> Pipeline {
         let mut pipeline: Pipeline = serde_json::from_value(serde_json::json!({
             "pipeline_id": id,
             "name": id,
             "nodes": [
                 {
                     "id": "src",
-                    "data": {"node_type": "stream", "org_id": org, "stream_name": "overwrite_src", "stream_type": "logs"},
+                    "data": {"node_type": "stream", "org_id": org, "stream_name": source, "stream_type": "logs"},
                     "position": {"x": 0.0, "y": 0.0},
                     "io_type": "input"
                 },
@@ -956,11 +958,11 @@ mod tests {
         if !meta_store().await {
             return;
         }
-        let stored = realtime_pipeline("overwrite_rt_pl", "overwrite_org");
+        let stored = realtime_pipeline("overwrite_rt_pl", "overwrite_org", "overwrite_src");
         super::db::set(&stored).await.unwrap();
 
         let overwrite = save_user_pipeline_checked(stored.clone(), Some(&Reached)).await;
-        let other = realtime_pipeline("overwrite_rt_other", "overwrite_org");
+        let other = realtime_pipeline("overwrite_rt_other", "overwrite_org", "overwrite_src");
         let other = save_user_pipeline_checked(other, Some(&Reached)).await;
         super::delete_pipeline(&stored.id).await.unwrap();
         assert!(
@@ -970,6 +972,34 @@ mod tests {
         assert!(
             matches!(other, Err(PipelineError::StreamInUse)),
             "{other:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_realtime_source_moves_unless_another_user_pipeline_reads_it() {
+        use super::{PipelineError, update_pipeline_checked};
+
+        if !meta_store().await {
+            return;
+        }
+        let stored = realtime_pipeline("move_rt_pl", "move_org", "move_src");
+        super::db::set(&stored).await.unwrap();
+        let mut evaluation = realtime_pipeline("move_rt_eval", "move_org", "move_free_src");
+        evaluation.kind = PipelineKind::Evaluation;
+        super::db::set(&evaluation).await.unwrap();
+        let moved = realtime_pipeline("move_rt_pl", "move_org", "move_free_src");
+        let free = update_pipeline_checked(moved.clone(), Some(&Reached)).await;
+
+        let reader = realtime_pipeline("move_rt_reader", "move_org", "move_free_src");
+        super::db::set(&reader).await.unwrap();
+        let taken = update_pipeline_checked(moved, Some(&Reached)).await;
+        super::delete_pipeline(&stored.id).await.unwrap();
+        super::delete_pipeline(&reader.id).await.unwrap();
+        super::delete_pipeline(&evaluation.id).await.unwrap();
+        assert!(matches!(free, Err(PipelineError::Refused(_))), "{free:?}");
+        assert!(
+            matches!(taken, Err(PipelineError::StreamInUse)),
+            "{taken:?}"
         );
     }
 

@@ -50,7 +50,6 @@ pub trait PipelineTable: Sync + Send + 'static {
     async fn update(&self, pipeline: &Pipeline) -> Result<()>;
     async fn get_by_stream(&self, stream_params: &StreamParams) -> Result<Vec<Pipeline>>;
     async fn get_by_id(&self, pipeline_id: &str) -> Result<Decoded>;
-    async fn get_with_same_source_stream(&self, pipeline: &Pipeline) -> Result<Vec<Pipeline>>;
     async fn list(&self) -> Result<DecodedPipelines>;
     async fn list_by_org(&self, org: &str) -> Result<DecodedPipelines>;
     /// Deletes every pipeline of the org and returns their ids.
@@ -198,12 +197,6 @@ pub async fn get_by_id(pipeline_id: &str) -> Result<Pipeline> {
 #[inline]
 pub async fn get_decoded_by_id(pipeline_id: &str) -> Result<Decoded> {
     CLIENT.get_by_id(pipeline_id).await
-}
-
-/// Finds the pipelines with the same source and structure
-#[inline]
-pub async fn get_with_same_source_stream(pipeline: &Pipeline) -> Result<Vec<Pipeline>> {
-    CLIENT.get_with_same_source_stream(pipeline).await
 }
 
 /// Lists all pipelines; a row this version cannot read is logged and skipped.
