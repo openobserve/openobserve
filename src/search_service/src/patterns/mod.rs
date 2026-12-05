@@ -31,6 +31,7 @@ use crate::{
     cache,
     input::{RangeLimit, SearchInput},
     query_range::get_max_query_range,
+    streaming::collect,
 };
 
 /// Slices fetched at once: each read is bounded by its own limit, so round trips dominate and
@@ -140,7 +141,7 @@ async fn run_slices(
         let trace_id = format!("{}-{label}{i}", ctx.trace_id);
         let (org_id, user_id) = (ctx.org_id.to_string(), ctx.user_id.to_string());
         tokio::spawn(async move {
-            cache::search(SearchInput {
+            collect::search(SearchInput {
                 range_limit: RangeLimit::Skip,
                 ..SearchInput::new(&trace_id, &org_id, &user_id, StreamType::Logs, req)
             })

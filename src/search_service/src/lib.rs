@@ -122,14 +122,11 @@ pub enum UsageReport<'a> {
     ByType,
     /// Names the dashboard panel that ran the search, if any.
     Always(Option<&'a DashboardInfo>),
-    /// The caller writes the row, for example `cache::search` for its deltas.
-    Never,
 }
 
 impl UsageReport<'_> {
     fn reports(self, search_type: Option<search::SearchEventType>) -> bool {
         match self {
-            Self::Never => false,
             Self::Always(_) => true,
             Self::ByType => search_type.is_some_and(|t| {
                 !matches!(
@@ -1276,7 +1273,6 @@ mod tests {
         assert!(!UsageReport::ByType.reports(Some(T::UI)));
         assert!(!UsageReport::ByType.reports(Some(T::Alerts)));
         assert!(!UsageReport::ByType.reports(None));
-        assert!(!UsageReport::Never.reports(Some(T::SearchJob)));
         assert!(UsageReport::Always(None).reports(Some(T::Alerts)));
         assert!(UsageReport::Always(None).reports(None));
     }

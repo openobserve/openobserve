@@ -35,8 +35,8 @@ use config::meta::{
 };
 use openobserve_synthetics::RESULTS_STREAM;
 use search_service::{
-    cache,
     input::{RangeLimit, SearchInput},
+    streaming::collect,
 };
 use serde_json::Value;
 
@@ -115,7 +115,7 @@ async fn latest_result_per_check(
         ..Default::default()
     };
 
-    let resp = cache::search(SearchInput {
+    let resp = collect::search(SearchInput {
         range_limit: RangeLimit::Skip,
         ..SearchInput::new(&config::ider::ksuid(), org_id, "", StreamType::Logs, req)
     })

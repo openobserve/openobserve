@@ -53,8 +53,9 @@ use search::{
 };
 use search_service as SearchService;
 use search_service::{
-    cache, input::SearchInput, query_range::get_max_query_range,
-    streaming::collect::search_partition_mode,
+    input::SearchInput,
+    query_range::get_max_query_range,
+    streaming::{collect, collect::search_partition_mode},
 };
 use tracing::{Instrument, Span};
 use transform as functions;
@@ -211,7 +212,7 @@ pub async fn search(
     let res = if use_partition_mode {
         search_partition_mode(input).instrument(http_span).await
     } else {
-        cache::search(input).instrument(http_span).await
+        collect::search(input).instrument(http_span).await
     };
     match res {
         Ok(mut res) => {
@@ -799,7 +800,7 @@ async fn values_inner(ctx: &SearchCtx, stream_name: &str, http_span: Span) -> Re
         let mut req = req.clone();
         req.query.sql = sql;
 
-        let search_res = cache::search(SearchInput::new(
+        let search_res = collect::search(SearchInput::new(
             trace_id,
             org_id,
             user_id,

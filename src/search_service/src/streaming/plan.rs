@@ -36,6 +36,8 @@ pub(crate) struct SearchPlan {
     pub(crate) is_histogram_eligible: Option<bool>,
     /// The row count a probing caller cuts its folded result back to.
     pub(crate) row_cap: Option<usize>,
+    /// One search over the whole window: no partitions, paging or re-sorting.
+    pub(crate) whole_window: bool,
 }
 
 impl SearchPlan {
@@ -75,6 +77,7 @@ impl SearchPlan {
             result_array_vrl,
             is_histogram_eligible,
             row_cap,
+            whole_window: false,
         })
     }
 }

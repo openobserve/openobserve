@@ -1136,7 +1136,7 @@ pub async fn run_dbm_search(
 
     let trace_id = config::ider::generate();
     let resp = if use_cache {
-        search_service::cache::search(SearchInput {
+        search_service::streaming::collect::search(SearchInput {
             range_limit: RangeLimit::Skip,
             ..SearchInput::new(
                 &trace_id,

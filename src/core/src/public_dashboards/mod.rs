@@ -72,7 +72,7 @@ use infra::{
 };
 use materialize::{Capture, Class, Engine, PanelRun, Run};
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
-use search_service::{cache, input::SearchInput};
+use search_service::{input::SearchInput, streaming::collect};
 use sqlparser::{
     ast::{Expr, LimitClause, Statement, Value, ValueWithSpan},
     dialect::PostgreSqlDialect,
@@ -260,7 +260,7 @@ impl PanelSearch for SearchEngine {
             raw_streams: Some(search::RawStreams::default()),
             ..req.clone()
         };
-        cache::search(SearchInput {
+        collect::search(SearchInput {
             dashboard_info: info,
             ..SearchInput::new(trace_id, org, user, stream_type, req)
         })
@@ -2183,7 +2183,8 @@ fn promql_request(
     }
 }
 
-/// Whether the search runs `vrl` only over its final result, decoded as `cache::search` decodes it.
+/// Whether the search runs `vrl` only over its final result, decoded as `split_query_fn` decodes
+/// it.
 fn skips_vrl_in_search(vrl: &str) -> bool {
     let decoded = config::utils::base64::decode_url(vrl).unwrap_or_else(|_| vrl.to_string());
     search_service::cache::is_result_array_skip_vrl(&decoded)

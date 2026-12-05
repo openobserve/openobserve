@@ -25,7 +25,7 @@ use config::{
     utils::json,
 };
 use infra::errors::{Error, ErrorCodes};
-use search_service::{cache, input::SearchInput};
+use search_service::{input::SearchInput, streaming::collect};
 use serde::Serialize;
 use tokio::time::Instant;
 use utoipa::ToSchema;
@@ -248,7 +248,7 @@ impl LookupContext {
 
         let sql = query.sql(&self.trace_columns, &self.result_columns, ids);
         let request = query.request(sql, range, remaining);
-        let search = cache::search(SearchInput::new(
+        let search = collect::search(SearchInput::new(
             &trace_id,
             &self.org_id,
             &self.user_id,

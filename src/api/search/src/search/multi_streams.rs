@@ -38,8 +38,9 @@ use infra::errors;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search_service::{
-    self as SearchService, cache, input::SearchInput,
-    streaming::process_search_stream_request_multi,
+    self as SearchService,
+    input::SearchInput,
+    streaming::{collect, process_search_stream_request_multi},
 };
 use tokio::sync::mpsc;
 use tracing::Instrument;
@@ -285,14 +286,14 @@ pub async fn search_multi(
 
         let trace_id = trace_id.clone();
         // do search
-        let search_res = cache::search(SearchInput {
+        let search_res = collect::search(SearchInput {
             dashboard_info: dashboard_info.clone(),
             ..SearchInput::new(&trace_id, org_id, user_id, stream_type, req)
         })
         .instrument(http_span.clone())
         .await;
 
-        // `cache::search` already wrote this query's Search usage row.
+        // `collect::search` already wrote this query's Search usage row.
         match search_res {
             Ok(mut res) => {
                 res.set_trace_id(trace_id);

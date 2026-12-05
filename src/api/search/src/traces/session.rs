@@ -24,8 +24,8 @@ use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::{auth::UserEmail, traces};
 use search_service::{
-    cache,
     input::{RangeLimit, SearchInput},
+    streaming::collect,
 };
 use serde::Serialize;
 use tracing::{Instrument, Span};
@@ -281,7 +281,7 @@ pub async fn get_latest_sessions(
         ..Default::default()
     };
 
-    let resp_page = match cache::search(SearchInput {
+    let resp_page = match collect::search(SearchInput {
         range_limit: RangeLimit::Skip,
         ..SearchInput::new(
             &trace_id,
@@ -346,7 +346,7 @@ pub async fn get_latest_sessions(
     req.query.sql = build_latest_sessions_sql(&stream_name, &session_ids, &validated);
     req.query.from = 0;
     req.query.size = session_ids.len() as i64;
-    let resp_summary = match cache::search(SearchInput {
+    let resp_summary = match collect::search(SearchInput {
         range_limit: RangeLimit::Skip,
         ..SearchInput::new(
             &trace_id,
@@ -652,7 +652,7 @@ pub async fn get_session_details(
         req.query.start_time = caller.start_time;
         req.query.end_time = caller.end_time;
 
-        let resp_search = match cache::search(SearchInput {
+        let resp_search = match collect::search(SearchInput {
             range_limit: RangeLimit::Skip,
             ..SearchInput::new(
                 &trace_id,
@@ -862,7 +862,7 @@ async fn fetch_session_trace_hits(
     req.query.start_time = start_time;
     req.query.end_time = end_time;
 
-    let resp = cache::search(SearchInput {
+    let resp = collect::search(SearchInput {
         range_limit: RangeLimit::Skip,
         ..SearchInput::new(
             req_trace_id,
@@ -909,7 +909,7 @@ async fn fetch_session_trace_hits(
         req.query.start_time = start_time;
         req.query.end_time = end_time;
 
-        let svc_res = cache::search(SearchInput {
+        let svc_res = collect::search(SearchInput {
             range_limit: RangeLimit::Skip,
             ..SearchInput::new(
                 req_trace_id,

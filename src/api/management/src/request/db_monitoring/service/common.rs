@@ -903,7 +903,7 @@ pub(super) async fn run_stats_search(
     // The caller's identity carries the role-derived query-range limit and the attribution of
     // every search task and audit record; it does NOT authorize (see `can_read_stream`).
     let trace_id = config::ider::generate();
-    let resp = search_service::cache::search(SearchInput {
+    let resp = search_service::streaming::collect::search(SearchInput {
         range_limit: RangeLimit::Skip,
         ..SearchInput::new(
             &trace_id,
@@ -1746,7 +1746,7 @@ pub(super) async fn run_events_search(
     // function still does not authorize itself: every handler that reaches it
     // must check the caller's read permission on `stream` first.
     let trace_id = config::ider::generate();
-    let resp = search_service::cache::search(SearchInput {
+    let resp = search_service::streaming::collect::search(SearchInput {
         range_limit: RangeLimit::Skip,
         ..SearchInput::new(
             &trace_id,
@@ -4229,7 +4229,10 @@ mod tests {
         ];
         // A DBM read reaches the search layer through either entrypoint, and either can return
         // a partial response.
-        let entrypoints = ["crate::search::search(", "search_service::cache::search("];
+        let entrypoints = [
+            "crate::search::search(",
+            "search_service::streaming::collect::search(",
+        ];
         let mut total = 0;
         for (name, src) in modules {
             let code = src;

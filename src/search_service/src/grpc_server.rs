@@ -40,10 +40,9 @@ use {
 
 use crate as SearchService;
 use crate::{
-    cache,
     input::{RangeLimit, SearchInput},
     searcher::Searcher,
-    streaming::collect::search_partition_mode,
+    streaming::{collect, collect::search_partition_mode},
 };
 
 #[tonic::async_trait]
@@ -87,7 +86,7 @@ impl Search for Searcher {
                 res
             })
         } else {
-            cache::search(input).await
+            collect::search(input).await
         };
 
         match ret {

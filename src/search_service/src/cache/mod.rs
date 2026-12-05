@@ -13,176 +13,18 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use chrono::Utc;
-use common::utils::http::get_work_group;
 use config::{
-    cluster::LOCAL_NODE,
     meta::{
         function::{RESULT_ARRAY_SKIP_VRL, terminate_vrl},
         search::{self, PARTIAL_ERROR_RESPONSE_MESSAGE},
-        self_reporting::usage::{RequestStats, UsageType},
-        sql::resolve_stream_names,
         stream::StreamType,
     },
-    utils::{base64, json, sql::is_eligible_for_histogram},
+    utils::{base64, json},
 };
-use infra::errors::Error;
 use transform::{get_all_transform_keys, init_vrl_runtime};
-use usage_reporting::{http_report_metrics, report_request_usage_stats};
-
-use crate::{
-    self as SearchService,
-    input::{RangeLimit, SearchInput},
-    inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
-    query_range::apply_range_limit,
-};
 
 pub mod cacher;
 pub mod result_utils;
-
-#[tracing::instrument(name = "service:search:cacher:search", skip_all)]
-pub async fn search(input: SearchInput) -> Result<search::Response, Error> {
-    let SearchInput {
-        trace_id,
-        org_id,
-        user_id,
-        stream_type,
-        mut req,
-        range_limit,
-        dashboard_info,
-        ..
-    } = input;
-    let all_streams =
-        resolve_stream_names(&req.query.sql).map_err(|e| Error::Message(e.to_string()))?;
-    let stream_names = match range_limit {
-        RangeLimit::Apply => all_streams.clone(),
-        RangeLimit::Skip => Vec::new(),
-    };
-    let range_error = apply_range_limit(
-        &trace_id,
-        &org_id,
-        &user_id,
-        stream_type,
-        &stream_names,
-        &range_limit,
-        &mut req,
-    )
-    .await
-    .unwrap_or_default();
-    let (trace_id, org_id) = (trace_id.as_str(), org_id.as_str());
-    let user_id = (!user_id.is_empty()).then_some(user_id);
-    let start = std::time::Instant::now();
-    let started_at = Utc::now().timestamp_micros();
-
-    crate::Sql::normalize_query(&mut req.query)?;
-    crate::raw_streams::resolve_request(
-        trace_id,
-        org_id,
-        stream_type,
-        user_id.as_deref(),
-        &mut req,
-    )
-    .await;
-    let (query_fn, result_array_fn) = split_query_fn(req.query.query_fn.as_deref());
-    set_search_fn(org_id, &mut req, query_fn).await;
-
-    // This function writes the one Search usage row below.
-    let mut res = SearchService::search_with_usage(
-        trace_id,
-        org_id,
-        stream_type,
-        user_id.clone(),
-        &req,
-        SearchService::UsageReport::Never,
-    )
-    .await?;
-
-    log::info!(
-        "{}",
-        search_inspector_fields(
-            format!(
-                "[trace_id {trace_id}] search is done, took: {} ms",
-                start.elapsed().as_millis()
-            ),
-            SearchInspectorFieldsBuilder::new()
-                .trace_id(trace_id.to_string())
-                .org_id(org_id.to_string())
-                .node_name(LOCAL_NODE.name.clone())
-                .component("summary".to_string())
-                .search_role(crate::streaming::utils::search_role())
-                .sql(req.query.sql.clone())
-                .time_range((
-                    req.query.start_time.to_string(),
-                    req.query.end_time.to_string()
-                ))
-                .scan_size(res.scan_size as usize)
-                .scan_records(res.scan_records as usize)
-                .data_records(res.hits.len())
-                .duration(start.elapsed().as_millis() as usize)
-                .build()
-        )
-    );
-
-    let work_group = get_work_group(vec![res.work_group.clone()]);
-    let search_type = req.search_type.map(|t| t.to_string()).unwrap_or_default();
-    http_report_metrics(
-        start,
-        org_id,
-        stream_type,
-        "200",
-        "_search",
-        &search_type,
-        work_group.as_deref().unwrap_or_default(),
-    );
-
-    res.set_trace_id(trace_id.to_string());
-    res.set_took(start.elapsed().as_millis() as usize);
-
-    let req_stats = RequestStats {
-        records: res.hits.len() as i64,
-        response_time: start.elapsed().as_secs_f64() * 1000.0,
-        size: res.scan_size as f64,
-        scan_files: (res.scan_files > 0).then_some(res.scan_files as i64),
-        request_body: Some(req.query.sql.clone()),
-        function: req.query.query_fn.clone(),
-        user_email: user_id,
-        min_ts: Some(req.query.start_time),
-        max_ts: Some(req.query.end_time),
-        cached_ratio: Some(res.cached_ratio),
-        search_type: req.search_type,
-        search_event_context: req.search_event_context.clone(),
-        trace_id: Some(trace_id.to_string()),
-        took_wait_in_queue: Some(res.took_detail.wait_in_queue),
-        work_group,
-        dashboard_info,
-        peak_memory_usage: res.peak_memory_usage,
-        ..Default::default()
-    };
-    report_request_usage_stats(
-        req_stats,
-        org_id,
-        &all_streams.join(","),
-        stream_type,
-        UsageType::Search,
-        req.query.query_fn.is_some() as u16,
-        started_at,
-    )
-    .await;
-
-    add_partial_error_message(&mut res);
-    if !range_error.is_empty() {
-        res.is_partial = true;
-        res.function_error.push(range_error);
-        res.new_start_time = Some(req.query.start_time);
-        res.new_end_time = Some(req.query.end_time);
-    }
-    res.is_histogram_eligible = is_eligible_for_histogram(&req.query.sql).ok();
-    if result_array_fn.is_some() {
-        let stream_name = all_streams.first().map(String::as_str).unwrap_or_default();
-        res.hits = apply_vrl_to_response(result_array_fn, &mut res, org_id, stream_name, trace_id);
-    }
-    Ok(res)
-}
 
 /// Sets the VRL a search runs, with the trailing `.` it needs, and flags SQL calling a transform.
 pub(crate) async fn set_search_fn(

@@ -27,8 +27,8 @@ use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search_service::{
-    cache,
     input::{RangeLimit, SearchInput},
+    streaming::collect,
 };
 use serde::Serialize;
 use tracing::{Instrument, Span};
@@ -193,7 +193,7 @@ pub async fn get_trace_dag(
     let stream_type = StreamType::Traces;
     let user_id_opt = Some(user_id.to_string());
 
-    let search_res = cache::search(SearchInput {
+    let search_res = collect::search(SearchInput {
         range_limit: RangeLimit::Skip,
         ..SearchInput::new(
             &internal_trace_id,

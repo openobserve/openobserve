@@ -46,8 +46,8 @@ use infra::errors::{Error, Result};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search_service::{
-    cache,
     input::{RangeLimit, SearchInput},
+    streaming::collect,
 };
 use serde::Serialize;
 use tokio::time::Instant;
@@ -409,7 +409,7 @@ async fn search_index_window(
         raw_streams: None,
     };
     let internal_trace_id = config::ider::generate_trace_id();
-    let search = cache::search(SearchInput {
+    let search = collect::search(SearchInput {
         range_limit: RangeLimit::Skip,
         ..SearchInput::new(
             &internal_trace_id,

@@ -13,14 +13,22 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! Agent `mode: partition`: the SSE endpoint's streaming search entry, folded into one `Response`.
-//! The entry runs inside the caller's future, so dropping that future stops the search.
+//! The engine's fold sink: a streaming search run inside the caller's future and folded into
+//! one `Response`, so dropping that future stops the search.
 
 use config::meta::search::{CAPPED_RESULTS_MSG, Response, StreamResponses};
 use tokio::sync::mpsc;
 
 use super::{EVENT_CHANNEL_SIZE, emit::Emitter, plan::SearchPlan, run_planned};
 use crate::input::SearchInput;
+
+/// The one-shot search: the whole window as one search, returned as that search shaped it.
+#[tracing::instrument(name = "service:search:collect:search", skip_all)]
+pub async fn search(mut input: SearchInput) -> Result<Response, infra::errors::Error> {
+    let mut plan = SearchPlan::build(&mut input).await?;
+    plan.whole_window = true;
+    fold(input, plan).await
+}
 
 /// Entry point for `agent_options.mode = partition`: run the partitioned
 /// streaming search and return the folded single response.
@@ -32,6 +40,10 @@ pub async fn search_partition_mode(
     input.probe_truncation = true;
     // The search probes one row past the plan's row cap; the fold cuts it back.
     let plan = SearchPlan::build(&mut input).await?;
+    fold(input, plan).await
+}
+
+async fn fold(input: SearchInput, plan: SearchPlan) -> Result<Response, infra::errors::Error> {
     let (row_cap, range_warning) = (plan.row_cap, plan.range_warning.clone());
     let window = (input.req.query.start_time, input.req.query.end_time);
     let trace_id = input.trace_id.clone();
@@ -92,7 +104,6 @@ fn apply_row_cap(res: &mut Response, cap: usize) {
 // Streaming-aggs events carry the merged state so they replace data; plain pages append in order.
 fn fold_page(merged: &mut Option<Response>, mut results: Response, streaming_aggs: bool) {
     let Some(acc) = merged.as_mut() else {
-        results.total = results.hits.len();
         *merged = Some(results);
         return;
     };

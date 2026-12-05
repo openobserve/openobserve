@@ -49,6 +49,7 @@ pub(crate) struct StreamRun<'a> {
     req: Request,
     page: PageState,
     range_warning: Option<String>,
+    whole_window: bool,
     stats: ScanStats,
     records: usize,
 }
@@ -60,6 +61,7 @@ impl<'a> StreamRun<'a> {
             req: req.clone(),
             page: PageState::new(req, plan.scan_order),
             range_warning: plan.range_warning.clone(),
+            whole_window: plan.whole_window,
             stats: ScanStats::default(),
             records: 0,
         }
@@ -67,25 +69,37 @@ impl<'a> StreamRun<'a> {
 
     /// Runs the window until the page is full and returns its scan stats and record count.
     pub(crate) async fn run(mut self) -> Result<(ScanStats, usize), infra::errors::Error> {
-        let (start_time, end_time) = (self.req.query.start_time, self.req.query.end_time);
-        self.search_window(start_time, end_time).await?;
+        if self.whole_window {
+            self.search_whole().await?;
+        } else {
+            self.search_window().await?;
+        }
         if self.page.is_full() {
             log_reached_size(&self.ctx.trace_id, self.page.req_size);
         }
         Ok((self.stats, self.records))
     }
 
-    /// Searches one window partition by partition, streaming each result, until the page is full.
+    /// Searches the window as one partition and sends its result as the search shaped it.
+    async fn search_whole(&mut self) -> Result<(), infra::errors::Error> {
+        let start_timer = Instant::now();
+        let mut res = run_partition(self.ctx, &self.ctx.trace_id, &self.req).await?;
+        res.set_took(start_timer.elapsed().as_millis() as usize);
+        self.warn_if_clamped(&mut res);
+        self.record(&res);
+        let time_offset = TimeOffset {
+            start_time: self.req.query.start_time,
+            end_time: self.req.query.end_time,
+        };
+        self.ctx.emit.page(res, false, None, time_offset).await;
+        Ok(())
+    }
+
+    /// Searches the window partition by partition, streaming each result, until the page is full.
     #[tracing::instrument(name = "service:search:stream_execution:search_window", skip_all)]
-    async fn search_window(
-        &mut self,
-        start_time: i64,
-        end_time: i64,
-    ) -> Result<(), infra::errors::Error> {
+    async fn search_window(&mut self) -> Result<(), infra::errors::Error> {
         let ctx = self.ctx;
         let mut req = self.req.clone();
-        req.query.start_time = start_time;
-        req.query.end_time = end_time;
         let partition_resp = get_partitions(
             &ctx.trace_id,
             &ctx.org_id,
@@ -132,10 +146,7 @@ impl<'a> StreamRun<'a> {
             self.warn_if_clamped(&mut res);
             // Streaming aggs: only the last partition carries the merged result.
             if !streaming_aggs || last {
-                self.stats.original_size += res.scan_size as i64;
-                self.stats.idx_scan_size += res.idx_scan_size as i64;
-                self.stats.records += res.scan_records as i64;
-                self.records += res.hits.len();
+                self.record(&res);
             }
 
             let time_offset = TimeOffset {
@@ -170,6 +181,13 @@ impl<'a> StreamRun<'a> {
             streaming_aggs_exec::registry::remove_cache(streaming_id)
         }
         Ok(())
+    }
+
+    fn record(&mut self, res: &Response) {
+        self.stats.original_size += res.scan_size as i64;
+        self.stats.idx_scan_size += res.idx_scan_size as i64;
+        self.stats.records += res.scan_records as i64;
+        self.records += res.hits.len();
     }
 
     /// Every page of a clamped window reports the cut.

@@ -24,8 +24,8 @@ use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search_service::{
-    cache,
     input::{RangeLimit, SearchInput},
+    streaming::collect,
 };
 use serde::Serialize;
 use tracing::{Instrument, Span};
@@ -215,7 +215,7 @@ pub async fn get_latest_users(
         ..Default::default()
     };
 
-    let resp_search = match cache::search(SearchInput {
+    let resp_search = match collect::search(SearchInput {
         range_limit: RangeLimit::Skip,
         ..SearchInput::new(
             &trace_id,
@@ -296,7 +296,7 @@ pub async fn get_latest_users(
     req.query.size = all_trace_ids.len() as i64;
 
     let mut trace_details: HashMap<String, TraceDetail> = HashMap::new();
-    let resp = match cache::search(SearchInput {
+    let resp = match collect::search(SearchInput {
         range_limit: RangeLimit::Skip,
         ..SearchInput::new(
             &trace_id,
