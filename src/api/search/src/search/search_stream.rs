@@ -25,8 +25,6 @@ use axum::{
 };
 #[cfg(feature = "enterprise")]
 use axum::{http::StatusCode, response::IntoResponse};
-#[cfg(feature = "enterprise")]
-use common::utils::http::get_extract_patterns_from_request;
 use config::{
     get_config,
     meta::{
@@ -129,10 +127,6 @@ pub async fn search_http2_stream(
     let stream_type = get_stream_type_from_request(&query).unwrap_or_default();
     let is_ui_histogram = get_is_ui_histogram_from_request(&query);
     let is_multi_stream_search = get_is_multi_stream_search_from_request(&query);
-    #[cfg(feature = "enterprise")]
-    let extract_patterns = get_extract_patterns_from_request(&query);
-    #[cfg(not(feature = "enterprise"))]
-    let extract_patterns = false;
 
     // Parse the search request
     let mut req: config::meta::search::Request = match json::from_slice(&body) {
@@ -428,7 +422,7 @@ pub async fn search_http2_stream(
 
     #[cfg(feature = "enterprise")]
     // Check permissions for each stream
-    let permission_resource_type = stream_resource_type(req.search_type, extract_patterns);
+    let permission_resource_type = stream_resource_type(req.search_type);
 
     #[cfg(not(feature = "enterprise"))]
     if let Some(res) = crate::search::digest_query_refusal(&req.query.sql, stream_type, &trace_id) {
@@ -567,7 +561,6 @@ pub async fn search_http2_stream(
         fallback_order_by_col,
         audit_ctx,
         is_multi_stream_search,
-        extract_patterns,
         false,
     ));
 
@@ -979,8 +972,6 @@ pub async fn values_http2_stream(
     #[cfg(not(feature = "enterprise"))]
     let audit_ctx = None;
 
-    // Pattern extraction is not supported for values endpoint
-    let extract_patterns = false;
     // Spawn the search task to process the request
     tokio::spawn(process_search_stream_request(
         trace_id.clone(),
@@ -996,7 +987,6 @@ pub async fn values_http2_stream(
         None,
         audit_ctx,
         false,
-        extract_patterns,
         false,
     ));
 
@@ -1061,18 +1051,16 @@ async fn get_sql(
     search::sql::Sql::new(&query.clone().try_into()?, org_id, stream_type, search_type).await
 }
 
-/// The permission a stream search needs; Patterns and Insights have their own grants. [pure]
+/// The permission a stream search needs; Insights has its own grant. [pure]
 #[cfg(feature = "enterprise")]
 fn stream_resource_type(
     search_type: Option<config::meta::search::SearchEventType>,
-    extract_patterns: bool,
 ) -> StreamPermissionResourceType {
-    use config::meta::search::SearchEventType::Insights;
-
-    match (extract_patterns, search_type) {
-        (true, _) => StreamPermissionResourceType::PatternExtract,
-        (false, Some(Insights)) => StreamPermissionResourceType::Insights,
-        (false, _) => StreamPermissionResourceType::Search,
+    match search_type {
+        Some(config::meta::search::SearchEventType::Insights) => {
+            StreamPermissionResourceType::Insights
+        }
+        _ => StreamPermissionResourceType::Search,
     }
 }
 
@@ -1172,20 +1160,17 @@ mod tests {
         use super::{StreamPermissionResourceType as R, stream_resource_type};
 
         let cases = [
-            (None, false, "search"),
-            (Some(UI), false, "search"),
-            (Some(Insights), false, "insights"),
-            (None, true, "patterns"),
-            (Some(UI), true, "patterns"),
-            (Some(Insights), true, "patterns"),
+            (None, "search"),
+            (Some(UI), "search"),
+            (Some(Insights), "insights"),
         ];
-        for (search_type, extract_patterns, expected) in cases {
-            let got = match stream_resource_type(search_type, extract_patterns) {
+        for (search_type, expected) in cases {
+            let got = match stream_resource_type(search_type) {
                 R::Search => "search",
                 R::Insights => "insights",
                 R::PatternExtract => "patterns",
             };
-            assert_eq!(got, expected, "{search_type:?} patterns={extract_patterns}");
+            assert_eq!(got, expected, "{search_type:?}");
         }
     }
 }

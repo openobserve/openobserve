@@ -14,7 +14,6 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use config::{
-    TIMESTAMP_COL_NAME,
     meta::{
         function::RESULT_ARRAY, search::SearchPartitionRequest, sql::OrderBy, stream::StreamType,
     },
@@ -59,8 +58,7 @@ impl PartitionSqlContext {
         };
         let sql = Sql::new(&query, org_id, stream_type, None).await?;
 
-        let ts_column =
-            get_ts_col_order_by(&sql, TIMESTAMP_COL_NAME, sql.is_complex).map(|(v, _)| v);
+        let ts_column = get_ts_col_order_by(&sql).map(|(v, _)| v);
         let mode = match agg_cache_group_by_fields(trace_id, req, &sql).await {
             Some(fields) => PartitionMode::AggCache(fields),
             None if splits_rows_by_time(req, &sql, ts_column.as_deref()) => PartitionMode::ByTime,
@@ -122,7 +120,7 @@ fn splits_rows_by_time(req: &SearchPartitionRequest, sql: &Sql, ts_column: Optio
 #[cfg(test)]
 mod tests {
     use arrow_schema::{DataType, Field, Schema};
-    use config::meta::stream::StreamType;
+    use config::{TIMESTAMP_COL_NAME, meta::stream::StreamType};
 
     use super::*;
 

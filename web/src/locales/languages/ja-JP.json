@@ -15524,7 +15524,7 @@
       "finish": "完了",
       "interrupted": "セットアップが中断されました · {total} 件中 {made} 件完了",
       "installError": "セットアップが完了しませんでした。もう一度お試しください。",
-      "comeBack": "{total} 件中 {made} 件作成済み · この画面を閉じて作業を続けられます。ヘッダーのスターターパックから再度開けます。",
+      "comeBack": "{made} / {total} を作成済み · このダイアログを閉じて、このタブで作業を続けられます。ヘッダーのスターターパックから再度開けます。",
       "alertsOnTo": "作成中 · オン、{destination} に送信中",
       "emailMe": "{email} にメールを送信",
       "creatingOn": "作成中 · オン"
@@ -15647,7 +15647,7 @@
       "emptyText": "OpenObserve が認識しているソース（Kubernetes、ホスト、Docker、PostgreSQL、AWS など）からのデータを検出すると、パックが表示されます。データを送信してから、再確認してください。",
       "back": "戻る",
       "backToPacks": "パックに戻る",
-      "keepsGoing": "これは閉じてもかまいません。セットアップは続行されます。"
+      "keepsGoing": "このダイアログは閉じてかまいません。セットアップが終わるまで、このブラウザタブを開いたままにしてください。"
     },
     "viewPack": {
       "open": "開く",

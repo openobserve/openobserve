@@ -1,4 +1,7 @@
-"""Long histogram buckets sit on the histogram() origin grid in partitions and the cache (#16422)."""
+"""Long histogram buckets sit on the histogram() origin grid, cached or not (#16422).
+
+Since #17609 histograms split only on the streaming aggregation cache, which merges a bucket that spans slices.
+"""
 
 from __future__ import annotations
 
@@ -11,6 +14,7 @@ import pytest
 
 from support.client import OpenObserveClient
 from support.factories import unique_name
+from support.sse import read_sse_frames
 from support.wait import wait_until
 
 HISTOGRAM_ORIGIN_US = 978_307_200_000_000
@@ -41,13 +45,28 @@ def _origin_search(
     return body["hits"], body.get("result_cache_ratio", 0)
 
 
+def _stream_search(client: OpenObserveClient, sql: str, start: int, end: int) -> list[dict]:
+    """The final rows of one cached `_search_stream` call that the aggregation cache served."""
+    body = {"query": {"sql": sql, "start_time": start, "end_time": end, "from": 0, "size": -1}}
+    resp = client.post("_search_stream", params={"type": "logs", "search_type": "ui", "use_cache": "true"}, json=body)
+    assert resp.status_code == 200, f"{sql} [{start}, {end}): {resp.status_code} {resp.text[:500]}"
+    frames = read_sse_frames(resp)
+    assert not [d for e, d in frames if e == "error"], f"error frames: {frames}"
+    assert any(d.get("streaming_aggs") for e, d in frames if e == "search_response_metadata"), (
+        f"{sql} was not served by the aggregation cache: {frames}"
+    )
+    # Each streaming-aggs hits frame holds every bucket merged so far, so the last one is the answer.
+    hits = [d.get("hits", []) for e, d in frames if e == "search_response_hits"]
+    return hits[-1] if hits else []
+
+
 def _grid_case(now: int, days: int) -> GridCase:
     """The latest epoch-grid and origin-grid edges with every row offset before `now`, and a query end past their rows."""
     step = days * DAY_US
     latest = now - ROW_OFFSETS_US[-1]
     epoch_edge = latest // step * step
     origin_edge = HISTOGRAM_ORIGIN_US + (latest - HISTOGRAM_ORIGIN_US) // step * step
-    # Ending before the next edge keeps a newer edge out of the range, which would move the last partition cut.
+    # Ending before the next edge keeps the seeded edges the latest ones in range.
     end = min(now, epoch_edge + step - 1, origin_edge + step - 1)
     return GridCase(epoch_edge, origin_edge, end)
 
@@ -81,13 +100,13 @@ def origin_grid_stream(client: OpenObserveClient) -> Generator[tuple[str, list[i
 def test_long_histogram_buckets_sit_on_the_origin_grid_across_partitions(
     client: OpenObserveClient, origin_grid_stream: tuple[str, list[int], dict[int, GridCase]], days: int
 ):
-    """#16422: partitions and cache cut 7- and 30-day buckets on the epoch grid, so one bucket came back split across partitions."""
+    """#16422: 7- and 30-day buckets were cut on the epoch grid, so one bucket came back split in two."""
     stream, stamps, cases = origin_grid_stream
     case = cases[days]
     step = days * DAY_US
     sql = f"SELECT histogram(_timestamp, '{days} day') AS ts, count(*) AS c FROM \"{stream}\" GROUP BY ts ORDER BY ts DESC"
     end = case.end
-    # The cache drops the bucket before the last edge, so 30-day buckets need four edges in range to cache any.
+    # Over two days, so the aggregation cache takes the query however small the stream.
     start = end - 120 * DAY_US
 
     def key(ts: int) -> str:
@@ -103,39 +122,11 @@ def test_long_histogram_buckets_sit_on_the_origin_grid_across_partitions(
     )
     assert key(case.origin_edge) in expected, f"precondition: rows after the {days}-day origin edge: {expected}"
 
-    resp = client.post(
-        "_search_partition",
-        params={"type": "logs"},
-        json={"sql": sql, "start_time": start, "end_time": end, "size": 100},
-    )
-    assert resp.status_code == 200, resp.text
-    partitions = resp.json()["partitions"]
-    cuts = {edge for p in partitions for edge in p} - {start, end}
-    # The fixed build cuts at the origin-grid edge and the broken one at the epoch-grid edge; rows sit on both sides of each.
-    assert {case.epoch_edge, case.origin_edge} & cuts, (
-        f"precondition: a partition edge lies at a seeded {days}-day edge {case}: {partitions}"
-    )
-    per_partition = [_origin_search(client, sql, p_start, p_end, False)[0] for p_start, p_end in partitions]
-    keys = [hit["ts"] for hits in per_partition for hit in hits]
-    assert len(keys) == len(set(keys)), f"a bucket came back from more than one partition: {per_partition}"
-    merged = {hit["ts"]: hit["c"] for hits in per_partition for hit in hits}
-    assert merged == expected, f"partition buckets are off the histogram() origin grid: {merged}"
-
-    for use_cache in (False, True):
-        hits, _ = _origin_search(client, sql, start, end, use_cache)
-        assert {hit["ts"]: hit["c"] for hit in hits} == expected, f"use_cache={use_cache}: {hits}"
-        assert len(hits) == len(expected), f"use_cache={use_cache} repeated a bucket: {hits}"
-
-    def served_from_cache() -> tuple[list[dict], int] | None:
-        hits, ratio = _origin_search(client, sql, start, end, True)
-        return (hits, ratio) if ratio > 0 else None
-
-    # The cache file is written after the response, so only a repeat that reports a cache hit tests the cached buckets.
-    hits, _ = wait_until(
-        served_from_cache,
-        timeout=30,
-        interval=1,
-        msg=f"the {days}-day histogram was never answered from the result cache",
-    )
-    assert {hit["ts"]: hit["c"] for hit in hits} == expected, f"cached repeat: {hits}"
-    assert len(hits) == len(expected), f"the cached repeat repeated a bucket: {hits}"
+    hits, _ = _origin_search(client, sql, start, end, False)
+    assert {hit["ts"]: hit["c"] for hit in hits} == expected, f"uncached buckets are off the origin grid: {hits}"
+    assert len(hits) == len(expected), f"the uncached search repeated a bucket: {hits}"
+    # A repeat lets the second run read the slices the first one cached.
+    for run in ("first", "repeated"):
+        hits = _stream_search(client, sql, start, end)
+        assert {hit["ts"]: hit["c"] for hit in hits} == expected, f"{run} streamed buckets: {hits}"
+        assert len(hits) == len(expected), f"the {run} streamed search repeated a bucket: {hits}"
