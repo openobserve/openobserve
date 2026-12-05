@@ -16,9 +16,10 @@
 use std::time::Instant;
 
 use ::search::{
-    QueryDelta, SearchResultType, datafusion::physical_plan::streaming_aggs_exec,
+    SearchResultType, datafusion::physical_plan::streaming_aggs_exec,
     sql::rewriter::add_ordering_term::check_or_add_order_by_timestamp,
 };
+use common::utils::http::get_work_group;
 use config::{
     TIMESTAMP_COL_NAME,
     meta::{
@@ -34,6 +35,7 @@ use config::{
 use futures::StreamExt;
 use log;
 use tracing::Instrument;
+use usage_reporting::http_report_metrics;
 
 use super::{
     StreamCtx,
@@ -75,37 +77,77 @@ enum SliceFetch {
     BothEnds { newest: i64, oldest: i64 },
 }
 
-/// Do partitioned search without cache; `req.query` must already be `Sql::normalize_query`d.
-#[tracing::instrument(
-    name = "service:search:stream_execution:do_partitioned_search",
-    skip_all
-)]
-pub(crate) async fn do_partitioned_search(
+/// Size and range accounting shared by every window one streaming page searches.
+pub(crate) struct PageState {
+    /// Rows the page asks for; -1 is unlimited.
+    pub(crate) req_size: i64,
+    pub(crate) curr_res_size: i64,
+    /// Pagination restarts at the first partition and skips `from` rows across partitions.
+    hits_to_skip: i64,
+    /// The page window and its scan order, for progress events.
+    window: (i64, i64),
+    pub(crate) order: OrderBy,
+    /// Partition trace ids carry a number unless the page is one partition.
+    pub(crate) numbered: bool,
+    partitions_run: usize,
+    pub(crate) range_budget: Option<RangeBudget>,
+}
+
+impl PageState {
+    pub(crate) fn new(req: &config::meta::search::Request, req_order_by: OrderBy) -> Self {
+        // EXPLAIN hits are plan rows, which the requested result size must not cap.
+        let req_size = if is_explain_query(&req.query.sql) {
+            -1
+        } else {
+            req.query.size
+        };
+        let order = if partitions_newest_first(req) {
+            OrderBy::Desc
+        } else {
+            req_order_by
+        };
+        Self {
+            req_size,
+            curr_res_size: 0,
+            hits_to_skip: req.query.from,
+            window: (req.query.start_time, req.query.end_time),
+            order,
+            numbered: false,
+            partitions_run: 0,
+            range_budget: None,
+        }
+    }
+
+    pub(crate) fn is_full(&self) -> bool {
+        self.req_size != -1 && self.req_size != 0 && self.curr_res_size >= self.req_size
+    }
+
+    pub(crate) fn budget_spent(&self) -> bool {
+        self.range_budget.as_ref().is_some_and(|b| b.hours <= 0.0)
+    }
+}
+
+/// Hours of uncached data a page around a cached range may still scan.
+pub(crate) struct RangeBudget {
+    pub(crate) hours: f64,
+    /// The window reported as searched once the budget runs out.
+    pub(crate) partial_window: (i64, i64),
+}
+
+/// Searches the request window without the result cache, cut to the stream's max query range.
+pub(crate) async fn search_uncached(
     ctx: &StreamCtx,
     req: &mut config::meta::search::Request,
+    req_order_by: OrderBy,
     max_query_range: i64, // hours
-    req_order_by: &OrderBy,
-    // Routes to `fetch_extraction_sample`, which samples across the whole window
-    // instead of returning the newest-first page this function otherwise builds.
+    // Samples across the whole window instead of building the newest-first page.
     extract_patterns: bool,
     accumulated_results: &mut Vec<SearchResultType>,
 ) -> Result<(), infra::errors::Error> {
-    let (org_id, stream_type) = (ctx.org_id.as_str(), ctx.stream_type);
     let trace_id = ctx.trace_id.as_str();
-    // EXPLAIN hits are plan rows, which the requested result size must not cap.
-    let req_size = if is_explain_query(&req.query.sql) {
-        -1
-    } else {
-        req.query.size
-    };
-    // Pagination restarts from the first partition and skips `from` hits across partitions.
-    let mut hits_to_skip = req.query.from;
-
-    // limit the search by max_query_range
-    // Enrichment tables have no retention and must be searched in full (the request spans
-    // [creation_time .. now]); clamping the range would drop older enrichment data, so skip it.
+    // Enrichment tables have no retention and must be searched in full.
     let mut range_error = String::new();
-    if stream_type != StreamType::EnrichmentTables
+    if ctx.stream_type != StreamType::EnrichmentTables
         && let Some(clamped) = config::utils::query_range::clamp_start_time(
             req.query.start_time,
             req.query.end_time,
@@ -122,60 +164,51 @@ pub(crate) async fn do_partitioned_search(
         );
     }
 
-    // for new_start_time & new_end_time
-    let modified_start_time = req.query.start_time;
-    let modified_end_time = req.query.end_time;
-
-    let partition_resp = get_partitions(trace_id, org_id, stream_type, req, &ctx.user_id).await?;
-    let mut partitions = partition_resp.partitions;
-    if partitions.is_empty() {
-        return Ok(());
-    }
-
-    // check if `streaming_aggs` is supported
-    let is_streaming_aggs = partition_resp.streaming_aggs;
-    let mut use_cache = false;
-    if is_streaming_aggs {
-        req.query.streaming_output = true;
-        req.query.streaming_id = partition_resp.streaming_id.clone();
-        use_cache = req.use_cache;
-        log::info!(
-            "[HTTP2_STREAM] [trace_id: {}] [streaming_id: {}] is_streaming_aggs: {}, use_cache: {}",
-            trace_id,
-            partition_resp.streaming_id.clone().unwrap(),
-            is_streaming_aggs,
-            use_cache
-        );
-    }
-
-    let mut partition_order_by = req_order_by;
-    if partitions_newest_first(req) {
-        partitions.sort_by(|a, b| b[0].cmp(&a[0]));
-        partition_order_by = &OrderBy::Desc;
-    }
-
-    let mut curr_res_size = 0;
-
-    log::info!(
-        "[HTTP2_STREAM] Found {} partitions for trace_id: {}, partitions: {:?}",
-        partitions.len(),
-        trace_id,
-        &partitions
-    );
-
-    // Pattern extraction takes a dedicated path: it needs a sample spread across
-    // the window, not the newest-first page the code below produces.
-    if extract_patterns && req_size > 0 {
+    let mut page = PageState::new(req, req_order_by);
+    if extract_patterns && page.req_size > 0 {
         return fetch_extraction_sample(
             ctx,
             req,
-            req_size,
-            (modified_start_time, modified_end_time),
+            page.req_size,
+            page.window,
             &range_error,
             accumulated_results,
         )
         .await;
     }
+    search_window(ctx, req, &mut page, &range_error, accumulated_results).await
+}
+
+/// Searches `req`'s window partition by partition, streaming each result, until the page is full.
+#[tracing::instrument(name = "service:search:stream_execution:search_window", skip_all)]
+pub(crate) async fn search_window(
+    ctx: &StreamCtx,
+    req: &config::meta::search::Request,
+    page: &mut PageState,
+    range_error: &str,
+    accumulated_results: &mut Vec<SearchResultType>,
+) -> Result<(), infra::errors::Error> {
+    let trace_id = ctx.trace_id.as_str();
+    let mut req = req.clone();
+    let partition_resp =
+        get_partitions(trace_id, &ctx.org_id, ctx.stream_type, &req, &ctx.user_id).await?;
+    let mut partitions = partition_resp.partitions;
+    let is_streaming_aggs = partition_resp.streaming_aggs;
+    if is_streaming_aggs {
+        req.query.streaming_output = true;
+        req.query.streaming_id = partition_resp.streaming_id.clone();
+        log::info!(
+            "[HTTP2_STREAM trace_id {trace_id}] streaming aggs, streaming_id: {:?}",
+            partition_resp.streaming_id
+        );
+    }
+    if partitions_newest_first(&req) {
+        partitions.sort_by(|a, b| b[0].cmp(&a[0]));
+    }
+    log::info!(
+        "[HTTP2_STREAM trace_id {trace_id}] Found {} partitions: {partitions:?}",
+        partitions.len(),
+    );
 
     let partition_num = partitions.len();
     for (idx, &[start_time, end_time]) in partitions.iter().enumerate() {
@@ -183,79 +216,58 @@ pub(crate) async fn do_partitioned_search(
         req.query.start_time = start_time;
         req.query.end_time = end_time;
         req.query.streaming_slice_only &= is_streaming_aggs && idx + 1 != partition_num;
-
-        if req_size != -1 && !is_streaming_aggs {
-            req.query.size -= curr_res_size;
+        if page.req_size != -1 && !is_streaming_aggs {
+            req.query.size -= page.curr_res_size;
         }
-
-        // increase size to fetch hits_to_skip + requested hits; start from partition beginning
-        req.query.size += hits_to_skip;
+        // fetch the rows still to skip plus the requested ones, from the partition start
+        req.query.size += page.hits_to_skip;
         req.query.from = 0;
 
-        let trace_id = if partition_num == 1 {
+        let trace_id = if !page.numbered && partition_num == 1 {
             trace_id.to_string()
         } else {
-            format!("{trace_id}-{idx}")
+            format!("{trace_id}-{}", page.partitions_run)
         };
+        page.partitions_run += 1;
 
         let start_timer = Instant::now();
-        let mut search_res = do_search(
-            &trace_id,
-            org_id,
-            stream_type,
-            &req,
-            &ctx.user_id,
-            use_cache,
-            ctx.is_multi_stream_search,
-        )
-        .await?;
+        let mut search_res = run_partition(ctx, &trace_id, &req).await?;
 
         let mut total_hits = search_res.total as i64;
-
-        let skip_hits = std::cmp::min(hits_to_skip, total_hits);
+        let skip_hits = std::cmp::min(page.hits_to_skip, total_hits);
         if skip_hits > 0 {
             search_res.hits = search_res.hits[skip_hits as usize..].to_vec();
             search_res.total = search_res.hits.len();
             search_res.size = search_res.total as i64;
             total_hits = search_res.total as i64;
-            hits_to_skip -= skip_hits;
-            log::info!(
-                "[HTTP2_STREAM trace_id {trace_id}] Skipped {skip_hits} hits, remaining hits to skip: {hits_to_skip}, total hits for partition {idx}: {total_hits}",
-            );
+            page.hits_to_skip -= skip_hits;
         }
 
         if !is_streaming_aggs {
-            curr_res_size += total_hits;
-            if req_size > 0 && curr_res_size >= req_size {
-                log::info!(
-                    "[HTTP2_STREAM trace_id {trace_id}] Reached requested result size ({req_size}), truncating results",
-                );
-                let allowed = (req_size - (curr_res_size - total_hits)) as usize;
+            page.curr_res_size += total_hits;
+            if page.req_size > 0 && page.curr_res_size >= page.req_size {
+                let allowed = (page.req_size - (page.curr_res_size - total_hits)) as usize;
                 search_res.hits.truncate(allowed);
                 search_res.total = search_res.hits.len();
             }
         }
 
         search_res = order_search_results(search_res, ctx.fallback_order_by_col.clone());
-
-        // set took for this partition only (not cumulative)
         search_res.set_took(start_timer.elapsed().as_millis() as usize);
-
-        // check range error
-        apply_range_warning(
-            &mut search_res,
-            &range_error,
-            modified_start_time,
-            modified_end_time,
-        );
+        apply_range_warning(&mut search_res, range_error, page.window.0, page.window.1);
+        if let Some(budget) = page.range_budget.as_mut() {
+            budget.hours -= (end_time - start_time) as f64 / 3_600_000_000.0;
+        }
 
         // Streaming aggs: only the last partition carries the merged result.
-        if !is_streaming_aggs || idx == partitions.len() - 1 {
+        if !is_streaming_aggs || idx + 1 == partition_num {
             accumulated_results.push(SearchResultType::Search(search_res.clone()));
         }
 
         let mut search_res = values_top_k(ctx, &req, search_res, idx).await?;
         ctx.apply_result_array_vrl(&mut search_res, &trace_id);
+        let (order_by, order_by_metadata) =
+            (search_res.order_by, search_res.order_by_metadata.clone());
 
         let response = StreamResponses::SearchResponse {
             results: search_res,
@@ -266,53 +278,57 @@ pub(crate) async fn do_partitioned_search(
                 end_time,
             },
         };
-
         if ctx.sender.send(Ok(response)).await.is_err() {
             log::warn!("[trace_id {trace_id}] Sender is closed, stop sending response");
             return Ok(());
         }
 
-        // Send progress update
-        {
-            let percent = calculate_progress_percentage(
-                start_time,
-                end_time,
-                modified_start_time,
-                modified_end_time,
-                partition_order_by,
-            );
-            if ctx
-                .sender
-                .send(Ok(StreamResponses::Progress { percent }))
-                .await
-                .is_err()
-            {
-                log::warn!("[trace_id {trace_id}] Sender is closed, stop sending progress");
-                return Ok(());
-            }
-        }
-
-        let stop_values_search = req_size != -1
-            && req_size != 0
-            && req.search_type == Some(SearchEventType::Values)
-            && curr_res_size >= req_size;
-        if stop_values_search {
+        if let Some(budget) = page.range_budget.as_ref().filter(|b| b.hours <= 0.0) {
             log::info!(
-                "[HTTP2_STREAM trace_id {trace_id}] Reached requested result size ({req_size}), stopping search",
+                "[HTTP2_STREAM trace_id {trace_id}] Remaining query range is less than 0, stopping search",
             );
+            let (new_start_time, new_end_time) = budget.partial_window;
+            let _ = send_partial_search_resp(
+                ctx,
+                &trace_id,
+                "reached max query range limit",
+                new_start_time,
+                new_end_time,
+                order_by,
+                order_by_metadata,
+                is_streaming_aggs,
+            )
+            .await;
             break;
         }
 
-        // Stop if reached the requested result size and it is not a streaming aggs query
-        if req_size != -1 && req_size != 0 && curr_res_size >= req_size && !is_streaming_aggs {
+        let percent = calculate_progress_percentage(
+            start_time,
+            end_time,
+            page.window.0,
+            page.window.1,
+            &page.order,
+        );
+        if ctx
+            .sender
+            .send(Ok(StreamResponses::Progress { percent }))
+            .await
+            .is_err()
+        {
+            log::warn!("[trace_id {trace_id}] Sender is closed, stop sending progress");
+            return Ok(());
+        }
+
+        // Never true under streaming aggs, whose rows only count once the last partition merges.
+        if page.is_full() {
             log::info!(
-                "[HTTP2_STREAM trace_id {trace_id}] Reached requested result size ({req_size}), stopping search",
+                "[HTTP2_STREAM trace_id {trace_id}] Reached requested result size ({}), stopping search",
+                page.req_size
             );
             break;
         }
     }
 
-    // Remove the streaming_aggs cache
     if is_streaming_aggs && let Some(streaming_id) = &partition_resp.streaming_id {
         streaming_aggs_exec::registry::remove_cache(streaming_id)
     }
@@ -416,34 +432,11 @@ async fn run_slices(
     label: &str,
     reqs: Vec<config::meta::search::Request>,
 ) -> Vec<Result<Response, infra::errors::Error>> {
-    // Each task owns its inputs: borrowing across the spawn breaks the caller's Send bound.
-    let tasks = reqs.into_iter().enumerate().map(|(i, req)| {
-        let trace_id = format!("{}-{label}{i}", ctx.trace_id);
-        let org_id = ctx.org_id.clone();
-        let user_id = ctx.user_id.clone();
-        let (stream_type, multi) = (ctx.stream_type, ctx.is_multi_stream_search);
-        tokio::spawn(async move {
-            do_search(
-                &trace_id,
-                &org_id,
-                stream_type,
-                &req,
-                &user_id,
-                false,
-                multi,
-            )
-            .await
-        })
+    let searches = reqs.into_iter().enumerate().map(|(i, req)| async move {
+        run_partition(ctx, &format!("{}-{label}{i}", ctx.trace_id), &req).await
     });
-    futures::stream::iter(tasks)
+    futures::stream::iter(searches)
         .buffered(EXTRACTION_FETCH_CONCURRENCY)
-        .map(|joined| {
-            joined.unwrap_or_else(|e| {
-                Err(infra::errors::Error::Message(format!(
-                    "pattern extraction slice task failed: {e}"
-                )))
-            })
-        })
         .collect()
         .await
 }
@@ -925,269 +918,37 @@ pub(super) fn partitions_newest_first(req: &config::meta::search::Request) -> bo
         || (req.query.size == -1 && search_type != SearchEventType::UI)
 }
 
-/// Execute search for a specific partition
-#[tracing::instrument(name = "service:search:stream_execution:do_search", skip_all)]
-pub async fn do_search(
-    trace_id: &str,
-    org_id: &str,
-    stream_type: StreamType,
-    req: &config::meta::search::Request,
-    user_id: &str,
-    use_cache: bool,
-    is_multi_stream_search: bool,
-) -> Result<Response, infra::errors::Error> {
-    let mut req = req.clone();
-
-    req.use_cache = use_cache;
-    let res = SearchService::cache::search(
-        trace_id,
-        org_id,
-        stream_type,
-        Some(user_id.to_string()),
-        &req,
-        "".to_string(),
-        true,
-        None,
-        is_multi_stream_search,
-    )
-    .await;
-
-    res.map(handle_partial_response)
-}
-
-/// Handle partial response by adding appropriate error messages
-pub fn handle_partial_response(mut res: Response) -> Response {
-    if res.is_partial {
-        res.function_error = if res.function_error.is_empty() {
-            vec![PARTIAL_ERROR_RESPONSE_MESSAGE.to_string()]
-        } else {
-            res.function_error
-        };
-    }
-    res
-}
-
-/// Process a single delta (time range not covered by cache)
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn process_delta(
+/// Runs one partition and writes its usage row; the pipeline owns the result cache.
+async fn run_partition(
     ctx: &StreamCtx,
-    req: &mut config::meta::search::Request,
-    req_no: usize,
-    delta: &QueryDelta,
-    req_size: i64,
-    accumulated_results: &mut Vec<SearchResultType>,
-    curr_res_size: &mut i64,
-    remaining_query_range: &mut f64,
-    cache_req_duration: i64,
-    cache_order_by: &OrderBy,
-) -> Result<(), infra::errors::Error> {
-    let (org_id, stream_type) = (ctx.org_id.as_str(), ctx.stream_type);
-    let trace_id = ctx.trace_id.as_str();
-    log::info!("[HTTP2_STREAM]: Processing delta for trace_id: {trace_id}, delta: {delta:?}");
-    let mut req = req.clone();
-    let original_req_start_time = req.query.start_time;
-    let original_req_end_time = req.query.end_time;
-    req.query.start_time = delta.delta_start_time;
-    req.query.end_time = delta.delta_end_time;
-
-    let partition_resp = get_partitions(trace_id, org_id, stream_type, &req, &ctx.user_id).await?;
-    let mut partitions = partition_resp.partitions;
-    if partitions.is_empty() {
-        return Ok(());
-    }
-
-    // check if `streaming_aggs` is supported
-    let is_streaming_aggs = partition_resp.streaming_aggs;
-    if is_streaming_aggs {
-        req.query.streaming_output = true;
-        req.query.streaming_id = partition_resp.streaming_id.clone();
-    }
-
-    log::info!(
-        "[HTTP2_STREAM] Found {} partitions for trace_id: {}, partitions: {:?}",
-        partitions.len(),
+    trace_id: &str,
+    req: &config::meta::search::Request,
+) -> Result<Response, infra::errors::Error> {
+    let start = Instant::now();
+    let mut res = SearchService::search_with_usage(
         trace_id,
-        partitions
+        &ctx.org_id,
+        ctx.stream_type,
+        Some(ctx.user_id.clone()),
+        req,
+        SearchService::UsageReport::Always,
+    )
+    .await?;
+    let search_type = req.search_type.map(|t| t.to_string()).unwrap_or_default();
+    let work_group = get_work_group(vec![res.work_group.clone()]).unwrap_or_default();
+    http_report_metrics(
+        start,
+        &ctx.org_id,
+        ctx.stream_type,
+        "200",
+        "_search",
+        &search_type,
+        &work_group,
     );
-
-    if partitions_newest_first(&req) {
-        partitions.sort_by(|a, b| b[0].cmp(&a[0]));
-    }
-
-    let partition_num = partitions.len();
-    for (idx, &[start_time, end_time]) in partitions.iter().enumerate() {
-        let mut req = req.clone();
-        req.query.start_time = start_time;
-        req.query.end_time = end_time;
-        req.query.streaming_slice_only &= is_streaming_aggs && idx + 1 != partition_num;
-
-        if req_size != -1 {
-            req.query.size -= *curr_res_size;
-        }
-
-        // use cache for delta search
-        let start_timer = Instant::now();
-        let trace_id = format!("{trace_id}-{}", req_no + idx);
-        let mut search_res = do_search(
-            &trace_id,
-            org_id,
-            stream_type,
-            &req,
-            &ctx.user_id,
-            true,
-            ctx.is_multi_stream_search,
-        )
-        .await?;
-
-        let total_hits = search_res.total as i64;
-
-        *curr_res_size += total_hits;
-        if req.query.size > 0 && *curr_res_size >= req.query.size {
-            log::info!(
-                "[HTTP2_STREAM trace_id {trace_id}] Reached requested result size ({}), truncating results",
-                req.query.size
-            );
-            let excess_hits = *curr_res_size - req_size;
-            if total_hits > excess_hits && excess_hits > 0 {
-                search_res
-                    .hits
-                    .truncate((total_hits - excess_hits) as usize);
-                search_res.total = search_res.hits.len();
-            }
-        }
-
-        log::info!(
-            "[HTTP2_STREAM trace_id {trace_id}] Found {} hits",
-            search_res.hits.len(),
-        );
-
-        // for every partition, compute the queried range omitting the result cache ratio
-        let queried_range = calc_queried_range(start_time, end_time, search_res.result_cache_ratio);
-        *remaining_query_range -= queried_range;
-
-        // set took
-        search_res.set_took(start_timer.elapsed().as_millis() as usize);
-
-        // when searching with limit queries
-        // the limit in sql takes precedence over the requested size
-        // hence, the search result needs to be trimmed when the req limit is reached
-        if *curr_res_size > req_size {
-            let excess_hits = *curr_res_size - req_size;
-            let total_hits = search_res.hits.len() as i64;
-            if total_hits > excess_hits {
-                let cache_hits: usize = (total_hits - excess_hits) as usize;
-                search_res.hits.truncate(cache_hits);
-                search_res.total = cache_hits;
-            }
-        }
-
-        // Streaming aggs: only the last partition carries the merged result.
-        if !is_streaming_aggs || idx == partitions.len() - 1 {
-            accumulated_results.push(SearchResultType::Search(search_res.clone()));
-        }
-
-        // `result_cache_ratio` will be 0 for delta search
-        let result_cache_ratio = search_res.result_cache_ratio;
-        let mut search_res = values_top_k(ctx, &req, search_res, idx).await?;
-        ctx.apply_result_array_vrl(&mut search_res, &trace_id);
-        let (order_by, order_by_metadata) =
-            (search_res.order_by, search_res.order_by_metadata.clone());
-        let hits_len = search_res.hits.len();
-
-        let response = StreamResponses::SearchResponse {
-            results: search_res,
-            streaming_aggs: is_streaming_aggs,
-            streaming_id: partition_resp.streaming_id.clone(),
-            time_offset: TimeOffset {
-                start_time,
-                end_time,
-            },
-        };
-        log::debug!(
-            "[HTTP2_STREAM]: Sending search response for trace_id: {trace_id}, delta: {delta:?}, hits len: {hits_len}, result_cache_ratio: {result_cache_ratio}",
-        );
-        if ctx.sender.send(Ok(response)).await.is_err() {
-            log::warn!("[trace_id {trace_id}] Sender is closed, stop sending search response");
-            return Ok(());
-        }
-
-        // Stop if `remaining_query_range` is less than 0
-        if *remaining_query_range <= 0.00 {
-            log::info!(
-                "[HTTP2_STREAM trace_id {trace_id}] Remaining query range is less than 0, stopping search",
-            );
-            let (new_start_time, new_end_time) = (
-                original_req_end_time - cache_req_duration,
-                original_req_end_time,
-            );
-            // pass original start_time and end_time partition end time
-            let _ = send_partial_search_resp(
-                ctx,
-                &trace_id,
-                "reached max query range limit",
-                new_start_time,
-                new_end_time,
-                order_by,
-                order_by_metadata,
-                is_streaming_aggs,
-            )
-            .await;
-            break;
-        }
-
-        // Send progress update
-        {
-            let percent = calculate_progress_percentage(
-                start_time,
-                end_time,
-                original_req_start_time,
-                original_req_end_time,
-                cache_order_by,
-            );
-            if ctx
-                .sender
-                .send(Ok(StreamResponses::Progress { percent }))
-                .await
-                .is_err()
-            {
-                log::warn!("[trace_id {trace_id}] Sender is closed, stop sending progress");
-                return Ok(());
-            }
-        }
-
-        // Stop if reached the request result size
-        if req_size != -1 && *curr_res_size >= req_size {
-            log::info!(
-                "[HTTP2_STREAM trace_id {trace_id}] Reached requested result size ({req_size}), stopping search",
-            );
-            break;
-        }
-    }
-
-    // Remove the streaming_aggs cache
-    if is_streaming_aggs && let Some(streaming_id) = partition_resp.streaming_id {
-        streaming_aggs_exec::registry::remove_cache(&streaming_id)
-    }
-
-    Ok(())
-}
-
-/// Calculates the actual queried range for a search request, adjusted for the result cache ratio.
-///
-/// This function computes the effective queried time range in hours by considering the total time
-/// range (in microseconds) and reducing it based on the percentage of results cached.
-///
-/// # Parameters
-/// - `start_time` (`i64`): Start time in microseconds since the epoch.
-/// - `end_time` (`i64`): End time in microseconds since the epoch.
-/// - `result_cache_ratio` (`usize`): Percentage of results cached (0 to 100).
-///
-/// # Returns
-/// - `f64`: The effective queried range in hours, reduced by the cache ratio.
-pub fn calc_queried_range(start_time: i64, end_time: i64, result_cache_ratio: usize) -> f64 {
-    let result_cache_ratio = result_cache_ratio.min(100); // ensure ratio in between 0 and 100
-    let range = (end_time - start_time) as f64 / 3_600_000_000.0; // convert microseconds to hours
-    range * (1.0 - result_cache_ratio as f64 / 100.0)
+    res.set_trace_id(trace_id.to_string());
+    crate::cache::add_partial_error_message(&mut res);
+    res.is_histogram_eligible = ctx.is_histogram_eligible;
+    Ok(res)
 }
 
 /// Send a partial search response
@@ -1666,89 +1427,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_calc_queried_range_basic() {
-        let start_time = 1_000_000_000; // 1 second in microseconds
-        let end_time = 3_600_000_000; // 1 hour in microseconds
-
-        // 100% cache ratio should result in 0 hours queried
-        let result = calc_queried_range(start_time, end_time, 100);
-        assert_eq!(result, 0.0);
-
-        // 0% cache ratio should result in full range queried
-        let result = calc_queried_range(start_time, end_time, 0);
-        let expected = (end_time - start_time) as f64 / 3_600_000_000.0;
-        assert_eq!(result, expected);
-
-        // 50% cache ratio should result in half range queried
-        let result = calc_queried_range(start_time, end_time, 50);
-        let expected = (end_time - start_time) as f64 / 3_600_000_000.0 * 0.5;
-        assert_eq!(result, expected);
-    }
-
-    #[test]
-    fn test_calc_queried_range_edge_cases() {
-        // Same start and end time
-        let result = calc_queried_range(1_000_000_000, 1_000_000_000, 0);
-        assert_eq!(result, 0.0);
-
-        // Very small time range
-        let result = calc_queried_range(1_000_000_000, 1_000_001_000, 0);
-        let expected = 1_000.0 / 3_600_000_000.0;
-        assert_eq!(result, expected);
-
-        // Very large time range
-        let result = calc_queried_range(0, 86_400_000_000, 0); // 24 hours
-        assert_eq!(result, 24.0);
-    }
-
-    #[test]
-    fn test_calc_queried_range_cache_ratio_bounds() {
-        let start_time = 0;
-        let end_time = 3_600_000_000; // 1 hour
-
-        // Cache ratio > 100 should be clamped to 100
-        let result = calc_queried_range(start_time, end_time, 150);
-        assert_eq!(result, 0.0);
-
-        // Cache ratio < 0 should work (though unusual)
-        let result = calc_queried_range(start_time, end_time, 50);
-        let expected = 0.5; // 1 hour * 0.5
-        assert_eq!(result, expected);
-    }
-
-    #[test]
-    fn test_handle_partial_response_no_errors() {
-        let response = Response {
-            is_partial: true,
-            function_error: vec![],
-            trace_id: "test-123".to_string(),
-            ..Default::default()
-        };
-
-        let result = handle_partial_response(response.clone());
-
-        // Should add only the partial error message
-        assert_eq!(result.function_error.len(), 1);
-        assert_eq!(result.function_error[0], PARTIAL_ERROR_RESPONSE_MESSAGE);
-    }
-
-    #[test]
-    fn test_handle_partial_response_not_partial() {
-        let response = Response {
-            is_partial: false,
-            function_error: vec!["Custom error".to_string()],
-            trace_id: "test-123".to_string(),
-            ..Default::default()
-        };
-
-        let result = handle_partial_response(response.clone());
-
-        // Should not change the response
-        assert_eq!(result.function_error.len(), 1);
-        assert_eq!(result.function_error[0], "Custom error");
-    }
-
     fn test_ctx(sender: mpsc::Sender<Result<StreamResponses, infra::errors::Error>>) -> StreamCtx {
         StreamCtx {
             trace_id: "test-123".to_string(),
@@ -1760,7 +1438,7 @@ mod tests {
             values_ctx: None,
             fallback_order_by_col: None,
             result_array_vrl: None,
-            is_multi_stream_search: false,
+            is_histogram_eligible: None,
         }
     }
 

@@ -22,14 +22,20 @@ use config::{
         search::{Request, ScanStats, StreamResponses, TimeOffset},
         self_reporting::usage::{RequestStats, UsageType},
         sql::OrderBy,
+        stream::StreamType,
     },
+    utils::time::hour_micros,
 };
 use log;
 #[cfg(feature = "enterprise")]
 use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
 use usage_reporting::report_request_usage_stats;
 
-use super::{StreamCtx, execution::partitions_newest_first, sorting::order_search_results};
+use super::{
+    StreamCtx,
+    execution::{PageState, RangeBudget, search_window},
+    sorting::order_search_results,
+};
 use crate::{
     cache,
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
@@ -142,45 +148,42 @@ pub fn summarize_results(results: &[SearchResultType]) -> (ScanStats, usize) {
     (stats, records)
 }
 
-/// Handle the cached response and the deltas around it in sorted order
-#[tracing::instrument(
-    name = "service:search:stream_cache:handle_cache_responses_and_deltas",
-    skip_all
-)]
+/// Streams the cached hits and searches the uncached deltas around them, in output order.
+#[tracing::instrument(name = "service:search:stream_cache:search_around_cache", skip_all)]
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn handle_cache_responses_and_deltas(
+pub(crate) async fn search_around_cache(
     ctx: &StreamCtx,
-    req: &mut config::meta::search::Request,
+    req: &config::meta::search::Request,
+    req_order_by: OrderBy,
     cached: CachedQueryResponse,
     mut deltas: Vec<QueryDelta>,
-    accumulated_results: &mut Vec<SearchResultType>,
-    max_query_range: i64,
-    remaining_query_range: i64,
-    req_order_by: &OrderBy,
+    max_query_range: i64, // hours
     started_at: i64,
+    accumulated_results: &mut Vec<SearchResultType>,
 ) -> Result<(), infra::errors::Error> {
     let trace_id = ctx.trace_id.as_str();
-    let req_size = req.query.size;
-    let cache_order_by = if partitions_newest_first(req) {
-        &OrderBy::Desc
-    } else {
-        req_order_by
-    };
-    match cache_order_by {
+    let mut page = PageState::new(req, req_order_by);
+    page.numbered = true;
+    match page.order {
         OrderBy::Desc => deltas.sort_by_key(|k| std::cmp::Reverse(k.delta_start_time)),
         OrderBy::Asc => deltas.sort_by_key(|k| k.delta_start_time),
     }
-    let cached_at = deltas_before_cache(&deltas, &cached, cache_order_by);
+    let cached_at = deltas_before_cache(&deltas, &cached, &page.order);
 
-    let mut curr_res_size = 0; // number of records
-    let mut remaining_query_range = remaining_query_range as f64; // hours
-    let cache_duration = (cached.response_end_time - cached.response_start_time).abs(); // microseconds
-    let cached_search_duration =
-        cache_duration.saturating_add(max_query_range.saturating_mul(3600 * 1_000_000)); // microseconds
-
+    // Cached hours are free; unlimited (0) and enrichment tables may scan the whole window.
+    let hours = if max_query_range == 0 || ctx.stream_type == StreamType::EnrichmentTables {
+        (req.query.end_time - req.query.start_time) / hour_micros(1) + 1
+    } else {
+        max_query_range
+    };
+    let cache_duration = (cached.response_end_time - cached.response_start_time).abs();
+    let searched = cache_duration.saturating_add(max_query_range.saturating_mul(hour_micros(1)));
+    page.range_budget = Some(RangeBudget {
+        hours: hours as f64,
+        partial_window: (req.query.end_time - searched, req.query.end_time),
+    });
     log::info!(
-        "[HTTP2_STREAM trace_id {trace_id}] Handling cache response and deltas, cached_search_duration: {cached_search_duration}, remaining_query_duration: {remaining_query_range}, deltas_len: {}, cache_start_time: {}, cache_end_time: {}",
-        deltas.len(),
+        "[HTTP2_STREAM trace_id {trace_id}] Searching around cache {} - {}, deltas: {deltas:?}, range budget: {hours} hours",
         cached.response_start_time,
         cached.response_end_time,
     );
@@ -190,59 +193,47 @@ pub(crate) async fn handle_cache_responses_and_deltas(
         .map(Some)
         .chain(std::iter::once(None))
         .chain(deltas[cached_at..].iter().map(Some));
-    for (i, step) in steps.enumerate() {
-        let req_no = i + 1;
-        if let Some(delta) = step {
-            super::execution::process_delta(
-                ctx,
-                req,
-                req_no,
-                delta,
-                req_size,
-                accumulated_results,
-                &mut curr_res_size,
-                &mut remaining_query_range,
-                cached_search_duration,
-                cache_order_by,
-            )
-            .await?;
-        } else {
-            send_cached_responses(
-                ctx,
-                req,
-                req_size,
-                &cached,
-                &mut curr_res_size,
-                accumulated_results,
-                cache_order_by,
-                started_at,
-            )
-            .await?;
+    for step in steps {
+        match step {
+            Some(_) if page.budget_spent() => {}
+            Some(delta) => {
+                let mut delta_req = req.clone();
+                delta_req.query.start_time = delta.delta_start_time;
+                delta_req.query.end_time = delta.delta_end_time;
+                search_window(ctx, &delta_req, &mut page, "", accumulated_results).await?;
+            }
+            None => {
+                send_cached_responses(
+                    ctx,
+                    req,
+                    &mut page,
+                    &cached,
+                    started_at,
+                    accumulated_results,
+                )
+                .await?;
+            }
         }
-
-        // Stop if reached the requested result size
-        if req_size != -1 && req_size != 0 && curr_res_size >= req_size {
-            log_reached_size(trace_id, req_size);
+        if page.is_full() {
+            log_reached_size(trace_id, page.req_size);
             break;
         }
     }
-
     Ok(())
 }
 
 /// Send cached responses to the client
-#[allow(clippy::too_many_arguments)]
 async fn send_cached_responses(
     ctx: &StreamCtx,
-    req: &mut config::meta::search::Request,
-    req_size: i64,
+    req: &config::meta::search::Request,
+    page: &mut PageState,
     cached: &CachedQueryResponse,
-    curr_res_size: &mut i64,
-    accumulated_results: &mut Vec<SearchResultType>,
-    cache_order_by: &OrderBy,
     started_at: i64,
+    accumulated_results: &mut Vec<SearchResultType>,
 ) -> Result<(), infra::errors::Error> {
     let (trace_id, fallback_order_by_col) = (ctx.trace_id.as_str(), &ctx.fallback_order_by_col);
+    let (req_size, cache_order_by) = (page.req_size, &page.order);
+    let curr_res_size = &mut page.curr_res_size;
     let start_timer = Instant::now();
     log::info!(
         "[HTTP2_STREAM]: Processing cached response for trace_id: {trace_id}, cache_order_by: {cache_order_by:?}, fallback_order_by_col: {fallback_order_by_col:?}"
