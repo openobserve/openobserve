@@ -394,6 +394,27 @@ describe("Logs Index", async () => {
     );
   });
 
+  it("Should select only each stream's own interesting fields when converting several streams to SQL mode", async () => {
+    wrapper.vm.searchObj.data.stream.selectedStream = ["foo", "bar"];
+    wrapper.vm.searchObj.data.stream.selectedStreamFields = [
+      { name: "_timestamp", streams: ["foo", "bar"] },
+      { name: "shared", streams: ["foo", "bar"] },
+      { name: "foo_only", streams: ["foo"] },
+      { name: "bar_only", streams: ["bar"] },
+    ];
+    wrapper.vm.searchObj.data.stream.interestingFieldList = ["_timestamp", "foo_only", "bar_only"];
+    wrapper.vm.searchObj.meta.quickMode = true;
+    wrapper.vm.searchObj.data.query = "shared='x'";
+
+    await wrapper.vm.setQuery(true);
+    await flushPromises();
+
+    expect(wrapper.vm.searchObj.data.query).toBe(
+      "SELECT _timestamp,foo_only FROM \"foo\" WHERE shared = 'x'" +
+        " UNION ALL BY NAME SELECT _timestamp,bar_only FROM \"bar\" WHERE shared = 'x'",
+    );
+  });
+
   describe("search-job page crossing (4a §3.2.2, AC2.11)", () => {
     const prime = () => {
       const { searchObj } = wrapper.vm;
@@ -477,6 +498,38 @@ describe("Logs Index", async () => {
 
       expect(wrapper.vm.searchObj.data.query).toBe(
         `SELECT * FROM "fts_a" WHERE match_all('timeout') UNION ALL BY NAME SELECT * FROM "fts_d" WHERE match_all('timeout')`,
+      );
+    });
+
+    it("SQL toggle drops another stream's condition from a text mix", async () => {
+      select(stream("fts_a", true), stream("fts_d", true));
+      wrapper.vm.searchObj.data.stream.selectedStreamFields = [
+        { name: "body", streams: ["fts_a", "fts_d"] },
+        { name: "level", streams: ["fts_a", "fts_d"] },
+      ];
+      wrapper.vm.searchObj.data.query = "refused AND fts_d.level='x'";
+
+      await wrapper.vm.setQuery(true);
+
+      expect(wrapper.vm.searchObj.data.query).toBe(
+        `SELECT * FROM "fts_a" WHERE match_all('refused') AND NULL UNION ALL BY NAME ` +
+          `SELECT * FROM "fts_d" WHERE match_all('refused') AND fts_d.level = 'x'`,
+      );
+    });
+
+    it("SQL toggle drops another stream's condition from a filter the resolver rejects", async () => {
+      select(stream("fts_a", true), stream("fts_d", true));
+      wrapper.vm.searchObj.data.stream.selectedStreamFields = [
+        { name: "body", streams: ["fts_a", "fts_d"] },
+        { name: "level", streams: ["fts_a", "fts_d"] },
+      ];
+      wrapper.vm.searchObj.data.query = "nope = 1 AND fts_d.level = 'x'";
+
+      await wrapper.vm.setQuery(true);
+
+      expect(wrapper.vm.searchObj.data.query).toBe(
+        `SELECT * FROM "fts_a" WHERE nope = 1 AND NULL UNION ALL BY NAME ` +
+          `SELECT * FROM "fts_d" WHERE nope = 1 AND fts_d.level = 'x'`,
       );
     });
 
@@ -916,6 +969,26 @@ describe("Logs Index", async () => {
     // Cleanup
     setQuerySpy.mockRestore();
     updateUrlQueryParamsSpy.mockRestore();
+  });
+
+  it("Should select only each stream's own interesting fields when quick mode is enabled for several streams", async () => {
+    wrapper.vm.searchObj.meta.quickMode = true;
+    wrapper.vm.searchObj.meta.sqlMode = true;
+    wrapper.vm.searchObj.data.stream.selectedStream = ["foo", "bar"];
+    wrapper.vm.searchObj.data.stream.selectedStreamFields = [
+      { name: "_timestamp", streams: ["foo", "bar"] },
+      { name: "foo_only", streams: ["foo"] },
+      { name: "bar_only", streams: ["bar"] },
+    ];
+    wrapper.vm.searchObj.data.stream.interestingFieldList = ["_timestamp", "foo_only", "bar_only"];
+    wrapper.vm.searchObj.data.query = 'SELECT * FROM "foo" UNION ALL BY NAME SELECT * FROM "bar"';
+
+    await wrapper.vm.handleQuickModeChange();
+    await flushPromises();
+
+    expect(wrapper.vm.searchObj.data.query).toBe(
+      'SELECT _timestamp,foo_only FROM "foo" UNION ALL BY NAME SELECT _timestamp,bar_only FROM "bar"',
+    );
   });
 
   it("Should quote only reserved newly added interesting fields after enabling quick mode in SQL mode", async () => {

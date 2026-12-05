@@ -16,6 +16,7 @@ import { enrichmentValuesRange, type FieldValuesRequest } from "@/composables/us
 import { addSpacesToOperators, b64EncodeUnicode } from "@/utils/zincutils";
 import { getConsumableRelativeTime } from "@/utils/date";
 import { quoteFieldNames } from "@/utils/query/quoteFieldNames";
+import { scopeFilterToStream } from "@/utils/logs/streamScopedFilter";
 
 const INDEX_PLACEHOLDER = "[INDEX_NAME]";
 
@@ -82,7 +83,7 @@ export function createValuesPlanner(deps: ValuesPlanDeps) {
   };
 
   // SQL mode re-renders the query (a UNION the parser rejects falls back to a plain select); quick mode is a WHERE.
-  const baseQueryContext = (): string => {
+  const baseQueryContext = (stream: string): string => {
     const query = searchObj.data.query;
     if (searchObj.meta.sqlMode === true && query.trim().length) {
       const parsed = deps.fnParsedSQL(query);
@@ -95,7 +96,9 @@ export function createValuesPlanner(deps: ValuesPlanDeps) {
     const fieldNames = searchObj.data.stream.selectedStreamFields.map(
       (field: { name: string }) => field.name,
     );
-    const whereClause = query.trim() ? quoteSchemaFieldsInWhere(query.trim(), fieldNames) : "";
+    // The grid drops another selected stream's conditions from this stream, so its values do too.
+    const where = scopeFilterToStream(query.trim(), stream, searchObj.data.stream.selectedStream);
+    const whereClause = where ? quoteSchemaFieldsInWhere(where, fieldNames) : "";
     return `SELECT * FROM "${INDEX_PLACEHOLDER}"${whereClause ? ` WHERE ${whereClause}` : ""}`;
   };
 
@@ -114,12 +117,11 @@ export function createValuesPlanner(deps: ValuesPlanDeps) {
 
   const streamContextFor = (
     stream: string,
-    context: string,
     several: boolean,
     textWhere: Map<string, string> | null,
     perStreamQueries: Record<string, string>,
   ): string | null => {
-    let streamContext = several ? `SELECT * FROM "${INDEX_PLACEHOLDER}"` : context;
+    let streamContext = several ? `SELECT * FROM "${INDEX_PLACEHOLDER}"` : baseQueryContext(stream);
     if (textWhere) {
       const where = textWhere.get(stream) ?? "";
       if (where === "FALSE") return null;
@@ -138,7 +140,6 @@ export function createValuesPlanner(deps: ValuesPlanDeps) {
   // Every stream holding the field is asked and the page's search error state is never touched; several streams count unfiltered.
   const buildValuesPlan = (name: string, streams: string[], range: TimeRange): ValuesPlan => {
     const zoConfig = deps.zoConfig();
-    const context = baseQueryContext();
     const perStreamQueries =
       searchObj.meta.sqlMode === true && searchObj.data.stream.selectedStream.length > 1
         ? deps.extractValueQuery()
@@ -157,7 +158,6 @@ export function createValuesPlanner(deps: ValuesPlanDeps) {
     for (const stream of streams) {
       const streamContext = streamContextFor(
         stream,
-        context,
         streams.length > 1,
         textWhere,
         perStreamQueries,

@@ -249,6 +249,14 @@ describe("freeTextWhereByStream and filterForParsing", () => {
     ]);
   });
 
+  it("drops another stream's condition from each stream's text", () => {
+    const obj = makeSearchObj("refused AND bar.level='x'", [fts("foo"), fts("bar")]);
+    expect([...(freeTextWhereByStream(obj, zoConfig) ?? new Map())]).toEqual([
+      ["foo", "match_all('refused') AND NULL"],
+      ["bar", "match_all('refused') AND bar.level = 'x'"],
+    ]);
+  });
+
   it("gives the values path the exclusion for a -term after a predicate, never subtraction", () => {
     const app = fts("app", [{ name: "status", type: "Int64" }]);
     const obj = makeSearchObj("status=500 -404", [app, noFts("raw")]);

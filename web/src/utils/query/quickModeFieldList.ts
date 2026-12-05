@@ -28,15 +28,22 @@
  * cannot hide a subquery from the check.
  */
 
+import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
+
 /** A `(` opening a nested SELECT — subquery, derived table, or CTE body. */
 const SUBQUERY = /\(\s*SELECT\b/i;
 
-/**
- * The projection of a `SELECT ... FROM` pair. Applied globally, because a
- * multi-stream search is a UNION of one SELECT per stream and each needs the
- * field list; anything nested has already been excluded by [[SUBQUERY]].
- */
-const SELECT_FROM = /SELECT\s+.*?\s+FROM/i;
+/** The table right after a FROM: a quoted identifier (group 1, `""` escaped) or a bare name (group 2). */
+const FROM_TABLE = /\s*(?:"((?:[^"]|"")*)"|([^\s,;()]+))/;
+
+/** Every top-level SELECT: a multi-stream search has one per stream, and nesting was excluded by [[SUBQUERY]]. */
+const SELECT_WORD = /\bSELECT\b/gi;
+
+const FROM_WORD = /\bFROM\b/iy;
+
+const SELECT_AT = /\bSELECT\b/iy;
+
+const ENDS_WITH_DISTINCT = /\bDISTINCT\s+$/i;
 
 /**
  * Blank out string literals, line comments and block comments, replacing each
@@ -105,28 +112,74 @@ const maskLiteralsAndComments = (sql: string): string => {
 export const hasSubquery = (query: string): boolean =>
   SUBQUERY.test(maskLiteralsAndComments(query));
 
+// The FROM that closes a projection: not one in parentheses, as in extract(hour FROM ts), nor
+// that of IS DISTINCT FROM. A projection meeting the next arm's SELECT first has no FROM.
+const projectionEnd = (masked: string, at: number): number => {
+  let depth = 0;
+  for (let i = at; i < masked.length; i++) {
+    if (masked[i] === "(") {
+      depth++;
+    } else if (masked[i] === ")") {
+      depth--;
+    } else if (depth === 0) {
+      FROM_WORD.lastIndex = i;
+      if (FROM_WORD.test(masked) && !ENDS_WITH_DISTINCT.test(masked.slice(at, i))) return i;
+      SELECT_AT.lastIndex = i;
+      if (SELECT_AT.test(masked)) return -1;
+    }
+  }
+  return -1;
+};
+
+// Read from the original query: the mask blanks a quoted table name.
+const tableAfter = (query: string, at: number): string => {
+  const table = new RegExp(FROM_TABLE.source, "y");
+  table.lastIndex = at;
+  const found = table.exec(query);
+  if (!found) return "";
+  return found[1] !== undefined ? found[1].replace(/""/g, '"') : found[2];
+};
+
 /**
- * Replace each top-level projection with `fieldList`, unless the query nests a
- * SELECT — in which case the query is returned unchanged.
+ * Replace each top-level projection with `fieldList`, or with `fieldList(table)` for the table its
+ * FROM names, unless the query nests a SELECT — in which case the query is returned unchanged.
  */
-export const replaceSelectFieldList = (query: string, fieldList: string): string => {
+export const replaceSelectFieldList = (
+  query: string,
+  fieldList: string | ((table: string) => string),
+): string => {
   const masked = maskLiteralsAndComments(query);
   if (SUBQUERY.test(masked)) return query;
 
   // Matched against the mask but spliced into the original, so a projection is
   // replaced with the real text around it left byte-for-byte intact.
-  const pattern = new RegExp(SELECT_FROM.source, "gi");
   let rewritten = "";
   let cursor = 0;
-  let match: RegExpExecArray | null = pattern.exec(masked);
-
-  while (match !== null) {
-    rewritten += query.slice(cursor, match.index) + `SELECT ${fieldList} FROM`;
-    cursor = match.index + match[0].length;
-    match = pattern.exec(masked);
+  for (const select of masked.matchAll(SELECT_WORD)) {
+    const start = select.index ?? 0;
+    if (start < cursor) continue;
+    const from = projectionEnd(masked, start + select[0].length);
+    if (from < 0) continue;
+    const end = from + "FROM".length;
+    const list = typeof fieldList === "string" ? fieldList : fieldList(tableAfter(query, end));
+    rewritten += query.slice(cursor, start) + `SELECT ${list} FROM`;
+    cursor = end;
   }
 
   return rewritten + query.slice(cursor);
+};
+
+/** The names of the field rows that list `stream` among their streams. */
+export const fieldNamesOfStream = (
+  rows: { name: string; streams?: string[] }[] | undefined,
+  stream: string,
+): Set<string> =>
+  new Set((rows ?? []).filter((row) => row.streams?.includes(stream)).map((row) => row.name));
+
+/** One stream's quick mode SELECT list in a UNION: only the interesting fields that stream has, else `*`. */
+export const armSelectList = (interestingFields: string[], streamFields: Set<string>): string => {
+  const own = interestingFields.filter((field) => streamFields.has(field));
+  return own.length > 0 ? own.map((field) => quoteSqlIdentifierIfNeeded(field)).join(",") : "*";
 };
 
 export default replaceSelectFieldList;
