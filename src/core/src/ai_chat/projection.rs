@@ -3111,7 +3111,7 @@ fn collect_chart_series(
     numbers: &[&str],
     labels: &[&str],
 ) -> Option<Value> {
-    let mut series = BTreeMap::<String, Vec<(i64, Value)>>::new();
+    let mut series = BTreeMap::new();
     for row in rows {
         let Some(timestamp) = row
             .get(time)
@@ -3128,6 +3128,7 @@ fn collect_chart_series(
             })
             .collect::<Vec<_>>()
             .join(" / ");
+        let group: Vec<_> = labels.iter().map(|column| row.get(*column)).collect();
         for &column in numbers {
             let Some(value) = row
                 .get(column)
@@ -3143,18 +3144,24 @@ fn collect_chart_series(
             } else {
                 format!("{label} / {column}")
             };
-            series.entry(name).or_default().push((timestamp, value));
+            let (series_group, points) = series
+                .entry(name)
+                .or_insert_with(|| (group.clone(), Vec::new()));
+            if *series_group != group {
+                return None;
+            }
+            points.push((timestamp, value));
             if series.len() > CHART_SERIES_LIMIT {
                 return None;
             }
         }
     }
-    if series.values().all(|points| points.len() < 2) {
+    if series.values().all(|(_, points)| points.len() < 2) {
         return None;
     }
     let series: Vec<_> = series
         .into_iter()
-        .map(|(name, mut points)| {
+        .map(|(name, (_, mut points))| {
             points.sort_by_key(|(timestamp, _)| *timestamp);
             let start = points.len().saturating_sub(CHART_POINTS_LIMIT);
             let name: String = redact_preview_secrets(&name)
@@ -5585,6 +5592,11 @@ mod tests {
         let mut redacted = Value::Object(result);
         redact_frame(&mut redacted);
         assert!(redacted.get("chart_series").is_none());
+        let colliding_groups = json!([
+            {"bucket": 1_796_000_000_000_000_i64, "api_key": "fixture-a", "events": 1},
+            {"bucket": 1_796_000_000_000_005_i64, "api_key": "fixture-b", "events": 2},
+        ]);
+        assert!(search_sql_chart(&colliding_groups).is_none());
     }
 
     #[test]
