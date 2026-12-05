@@ -1892,17 +1892,12 @@ mod tests {
             (
                 "multi_streams.rs",
                 include_str!("multi_streams.rs"),
-                "pub async fn search_multi(",
-            ),
-            (
-                "multi_streams.rs",
-                include_str!("multi_streams.rs"),
                 "pub async fn _search_partition_multi(",
             ),
             (
                 "multi_streams.rs",
                 include_str!("multi_streams.rs"),
-                "async fn prepare_multi_stream(",
+                "async fn prepare_multi(",
             ),
         ];
         for (file, text, signature) in handlers {
@@ -1916,16 +1911,31 @@ mod tests {
                 "{file}: {signature} must refuse the digest in builds without enterprise"
             );
         }
-        for (text, signature) in [
-            (include_str!("mod.rs"), "pub async fn search("),
+        for (text, signature, prepare) in [
+            (
+                include_str!("mod.rs"),
+                "pub async fn search(",
+                "prepare_search(",
+            ),
             (
                 include_str!("search_stream.rs"),
                 "pub async fn search_http2_stream(",
+                "prepare_search(",
+            ),
+            (
+                include_str!("multi_streams.rs"),
+                "pub async fn search_multi(",
+                "prepare_multi(",
+            ),
+            (
+                include_str!("multi_streams.rs"),
+                "pub async fn search_multi_stream(",
+                "prepare_multi(",
             ),
         ] {
             let body = &text[text.find(signature).expect("handler")..];
             let body = &body[..body.find("\n}\n").expect("handler end")];
-            assert!(body.contains("prepare_search("), "{signature}");
+            assert!(body.contains(prepare), "{signature}");
         }
     }
 
@@ -1991,11 +2001,6 @@ mod tests {
             (
                 "multi_streams.rs",
                 include_str!("multi_streams.rs"),
-                "pub async fn search_multi(",
-            ),
-            (
-                "multi_streams.rs",
-                include_str!("multi_streams.rs"),
                 "pub async fn _search_partition_multi(",
             ),
             (
@@ -2006,7 +2011,7 @@ mod tests {
             (
                 "multi_streams.rs",
                 include_str!("multi_streams.rs"),
-                "async fn prepare_multi_stream(",
+                "async fn prepare_multi(",
             ),
         ];
         for (file, text, signature) in handlers {
@@ -2068,11 +2073,6 @@ mod tests {
             (
                 "multi_streams.rs",
                 include_str!("multi_streams.rs"),
-                "pub async fn search_multi(",
-            ),
-            (
-                "multi_streams.rs",
-                include_str!("multi_streams.rs"),
                 "pub async fn _search_partition_multi(",
             ),
             (
@@ -2088,7 +2088,7 @@ mod tests {
             (
                 "multi_streams.rs",
                 include_str!("multi_streams.rs"),
-                "async fn prepare_multi_stream(",
+                "async fn prepare_multi(",
             ),
         ];
         for (file, text, signature) in handlers {

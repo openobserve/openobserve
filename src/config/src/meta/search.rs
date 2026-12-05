@@ -23,7 +23,13 @@ use utoipa::ToSchema;
 
 use crate::{
     config::get_config,
-    meta::{search, slo::Slo, sql::OrderBy, stream::StreamType},
+    meta::{
+        function::{RESULT_ARRAY, decode_query_fn},
+        search,
+        slo::Slo,
+        sql::OrderBy,
+        stream::StreamType,
+    },
     utils::{base64, json},
 };
 
@@ -1421,6 +1427,24 @@ where
 }
 
 impl MultiStreamRequest {
+    /// The queries, each with the VRL it runs on its own rows, and the `#ResultArray#` VRL that
+    /// a `per_query_response` request runs over every query's rows once all of them finish.
+    pub fn split_queries(&self) -> (Vec<Request>, Option<String>) {
+        let top_level_fn = self.query_fn.as_deref().and_then(decode_query_fn);
+        let post_vrl = top_level_fn
+            .clone()
+            .filter(|f| self.per_query_response && RESULT_ARRAY.is_match(f));
+        let mut queries = self.to_query_req();
+        for req in queries.iter_mut() {
+            if post_vrl.is_some() {
+                req.query.query_fn = None;
+            } else if req.query.query_fn.is_none() {
+                req.query.query_fn = top_level_fn.clone();
+            }
+        }
+        (queries, post_vrl)
+    }
+
     pub fn to_query_req(&self) -> Vec<Request> {
         let mut res = vec![];
         for query in &self.sql {

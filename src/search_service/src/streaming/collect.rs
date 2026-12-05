@@ -16,11 +16,23 @@
 //! The engine's fold sink: a streaming search run inside the caller's future and folded into
 //! one `Response`, so dropping that future stops the search.
 
-use config::meta::search::{CAPPED_RESULTS_MSG, Response, StreamResponses};
+use config::{
+    TIMESTAMP_COL_NAME,
+    meta::{
+        search::{CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE, Response, StreamResponses},
+        self_reporting::usage::{RequestStats, UsageType},
+        sql::resolve_stream_names,
+    },
+    utils::json,
+};
 use tokio::sync::mpsc;
+use usage_reporting::report_request_usage_stats;
 
-use super::{EVENT_CHANNEL_SIZE, emit::Emitter, plan::SearchPlan, run_planned};
-use crate::input::SearchInput;
+use super::{
+    BufferedQuery, EVENT_CHANNEL_SIZE, compute_vrl_responses, emit::Emitter, plan::SearchPlan,
+    run_planned,
+};
+use crate::{input::SearchInput, merge_function_errors};
 
 /// The one-shot search: the whole window as one search, returned as that search shaped it.
 #[tracing::instrument(name = "service:search:collect:search", skip_all)]
@@ -41,6 +53,99 @@ pub async fn search_partition_mode(
     // The search probes one row past the plan's row cap; the fold cuts it back.
     let plan = SearchPlan::build(&mut input).await?;
     fold(input, plan).await
+}
+
+/// The one-shot multi search: every query as one `search`, merged into one `Response` whose
+/// hits keep one array per query with `per_query_response`. Fails only when the first query does.
+#[tracing::instrument(name = "service:search:collect:search_multi", skip_all)]
+pub async fn search_multi(
+    inputs: Vec<SearchInput>,
+    per_query_response: bool,
+    post_vrl: Option<String>,
+) -> Result<Response, infra::errors::Error> {
+    let Some(first) = inputs.first() else {
+        return Ok(Response::default());
+    };
+    let (trace_id, org_id, stream_type) = (
+        first.trace_id.clone(),
+        first.org_id.clone(),
+        first.stream_type,
+    );
+    let (from, size) = (first.req.query.from, first.req.query.size);
+    let (search_type, search_event_context) = (
+        first.req.search_type,
+        first.req.search_event_context.clone(),
+    );
+    let sqls: Vec<String> = inputs.iter().map(|i| i.req.query.sql.clone()).collect();
+    let total_queries = inputs.len();
+    let started_at = chrono::Utc::now().timestamp_micros();
+    let start = std::time::Instant::now();
+
+    let mut done: Vec<BufferedQuery> = Vec::with_capacity(total_queries);
+    let mut failures = Vec::new();
+    for (idx, mut input) in inputs.into_iter().enumerate() {
+        input.trace_id = format!("{trace_id}-q{idx}");
+        match search(input).await {
+            Ok(mut res) => done.push((idx, std::mem::take(&mut res.hits), Some(res))),
+            Err(e) if idx == 0 => return Err(e),
+            Err(e) => {
+                log::error!("[trace_id {trace_id}] search_multi: query {idx} failed: {e}");
+                failures.push(e.to_string());
+                done.push((idx, Vec::new(), None));
+            }
+        }
+    }
+    let responses = match &post_vrl {
+        Some(vrl) => compute_vrl_responses(&trace_id, &org_id, vrl, &mut done, total_queries),
+        None => done
+            .into_iter()
+            .filter_map(|(_, hits, res)| res.map(|res| Response { hits, ..res }))
+            .collect(),
+    };
+
+    let mut multi = Response::new(from, size);
+    for res in responses {
+        merge_query(&mut multi, res, per_query_response);
+    }
+    multi.trace_id = trace_id;
+    multi.cached_ratio /= total_queries;
+    if !failures.is_empty() {
+        multi.is_partial = true;
+        merge_function_errors(&mut multi.function_error, failures);
+    }
+    multi.hits.sort_by(
+        |a, b| match (a.get(TIMESTAMP_COL_NAME), b.get(TIMESTAMP_COL_NAME)) {
+            (Some(a), Some(b)) => b.as_i64().cmp(&a.as_i64()),
+            _ => std::cmp::Ordering::Equal,
+        },
+    );
+    if post_vrl.is_some() {
+        let req_stats = RequestStats {
+            records: multi.total as i64,
+            response_time: start.elapsed().as_secs_f64() * 1000.0,
+            size: multi.scan_size as f64,
+            request_body: json::to_string(&sqls).ok(),
+            search_type,
+            search_event_context,
+            ..Default::default()
+        };
+        let streams = sqls
+            .last()
+            .and_then(|sql| resolve_stream_names(sql).ok())
+            .unwrap_or_default();
+        // The request stats already count the function, so the call names none.
+        report_request_usage_stats(
+            req_stats,
+            &org_id,
+            &streams.join(","),
+            stream_type,
+            UsageType::Functions,
+            0,
+            started_at,
+        )
+        .await;
+    }
+    Ok(multi)
 }
 
 async fn fold(input: SearchInput, plan: SearchPlan) -> Result<Response, infra::errors::Error> {
@@ -88,6 +193,39 @@ async fn fold(input: SearchInput, plan: SearchPlan) -> Result<Response, infra::e
         }
     }
     Ok(res)
+}
+
+/// Adds one query's result to the multi response, its hits as one array with `per_query`.
+fn merge_query(multi: &mut Response, res: Response, per_query: bool) {
+    multi.took += res.took;
+    multi.took_detail.add(&res.took_detail);
+    multi.total = multi.total.max(res.total);
+    multi.from = res.from;
+    multi.size += res.size;
+    multi.scan_files += res.scan_files;
+    multi.scan_size += res.scan_size;
+    multi.scan_records += res.scan_records;
+    multi.columns.extend(res.columns);
+    multi.cached_ratio += res.cached_ratio;
+    if multi.new_start_time.is_none() {
+        (multi.new_start_time, multi.new_end_time) = (res.new_start_time, res.new_end_time);
+    }
+    if per_query {
+        multi.hits.push(json::Value::Array(res.hits));
+    } else {
+        multi.hits.extend(res.hits);
+    }
+    if res.is_partial {
+        multi.is_partial = true;
+        merge_function_errors(
+            &mut multi.function_error,
+            vec![PARTIAL_ERROR_RESPONSE_MESSAGE.to_string()],
+        );
+    }
+    merge_function_errors(&mut multi.function_error, res.function_error);
+    if multi.histogram_interval.is_none() {
+        multi.histogram_interval = res.histogram_interval;
+    }
 }
 
 fn apply_row_cap(res: &mut Response, cap: usize) {

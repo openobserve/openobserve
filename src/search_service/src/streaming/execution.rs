@@ -278,7 +278,7 @@ async fn run_partition(
         trace_id,
         &ctx.org_id,
         ctx.stream_type,
-        Some(ctx.user_id.clone()),
+        (!ctx.user_id.is_empty()).then(|| ctx.user_id.clone()),
         req,
         SearchService::UsageReport::Always(ctx.dashboard_info.as_ref()),
     )

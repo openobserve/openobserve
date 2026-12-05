@@ -80,7 +80,7 @@ impl Search for Searcher {
         };
         let ret = if is_job {
             let res = search_partition_mode(input).await;
-            // a larger SQL LIMIT wins inside the pipeline; cut before the rows cross gRPC
+            // a larger SQL LIMIT wins inside the search; cut before the rows cross gRPC
             res.map(|mut res| {
                 truncate_job_rows(&mut res, job_size);
                 res
@@ -121,15 +121,20 @@ impl Search for Searcher {
             })?;
         let stream_type = StreamType::from(req.stream_type.as_str());
         let raw_streams = search::RawStreams::from(req.raw_streams);
-        let ret = SearchService::search_multi(
-            &req.trace_id,
-            &req.org_id,
-            stream_type,
-            None,
-            Some(raw_streams),
-            &request,
-        )
-        .await;
+        let trace_id = SearchService::leader_trace_id(&req.trace_id);
+        let (queries, post_vrl) = request.split_queries();
+        let mut inputs = Vec::with_capacity(queries.len());
+        for mut query in queries {
+            query
+                .decode()
+                .map_err(|e| Status::invalid_argument(format!("decode sql error: {e:?}")))?;
+            query.raw_streams = Some(raw_streams.clone());
+            inputs.push(SearchInput {
+                range_limit: RangeLimit::Skip,
+                ..SearchInput::new(&trace_id, &req.org_id, "", stream_type, query)
+            });
+        }
+        let ret = collect::search_multi(inputs, request.per_query_response, post_vrl).await;
 
         match ret {
             Ok(ret) => {

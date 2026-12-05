@@ -17,34 +17,25 @@ use axum::{
     Json,
     body::Bytes,
     extract::{Path, Query},
-    http::{HeaderMap, StatusCode},
+    http::HeaderMap,
     response::{IntoResponse, Response},
 };
-use chrono::Utc;
 use config::{
-    TIMESTAMP_COL_NAME, get_config,
-    meta::{
-        function::{RESULT_ARRAY, VRLResultResolver, decode_query_fn},
-        search::{self, PARTIAL_ERROR_RESPONSE_MESSAGE},
-        self_reporting::usage::{RequestStats, UsageType},
-        sql::resolve_stream_names,
-        stream::StreamType,
-    },
+    get_config,
+    meta::{search, sql::resolve_stream_names, stream::StreamType},
     metrics,
     utils::{base64, json},
 };
 use hashbrown::HashMap;
-use infra::errors;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search_service::{
     self as SearchService,
-    input::SearchInput,
     streaming::{collect, process_search_stream_request_multi},
 };
 use tokio::sync::mpsc;
 use tracing::Instrument;
-use usage_reporting::{http_report_metrics, report_request_usage_stats};
+use usage_reporting::http_report_metrics;
 use utoipa::openapi::{
     RefOr,
     schema::{AnyOfBuilder, ArrayBuilder, ObjectBuilder, Schema, SchemaType, Type},
@@ -54,10 +45,8 @@ use utoipa::openapi::{
 use crate::search::utils::StreamPermissionResourceType;
 use crate::{
     common::{
-        meta::{self, http::HttpResponse as MetaHttpResponse},
-        utils::http::{
-            get_clear_cache_from_request, get_dashboard_info_from_request, get_or_create_trace_id,
-        },
+        meta::http::HttpResponse as MetaHttpResponse,
+        utils::http::{get_clear_cache_from_request, get_or_create_trace_id},
     },
     search::{
         context::{self, Refusal, SearchCtx},
@@ -94,11 +83,12 @@ impl utoipa::ToSchema for MultiSearchResponse {
     }
 }
 
-/// A `_search_multi_stream` request that passed parsing and authorization, ready to run.
-struct MultiStreamSearch {
+/// A multi search request that passed parsing and authorization, ready to run.
+struct MultiSearch {
     queries: Vec<search::Request>,
     /// A `#ResultArray#` VRL run over every query's rows once all of them finish.
     post_vrl: Option<String>,
+    per_query_response: bool,
 }
 
 /// SearchStreamData
@@ -187,349 +177,36 @@ pub async fn search_multi(
     Json(multi_req): Json<search::MultiStreamRequest>,
 ) -> Response {
     let start = std::time::Instant::now();
-    let started_at = Utc::now().timestamp_micros();
     let http_span = context::http_span!("/api/{org_id}/_search_multi", org_id = org_id.clone());
     let trace_id = get_or_create_trace_id(&headers, &http_span);
     let ctx = match SearchCtx::admit(org_id, user_email.user_id, trace_id, query).await {
         Ok(ctx) => ctx,
         Err(refusal) => return refusal.response,
     };
-    let (org_id, user_id, trace_id) = (&ctx.org_id, &ctx.user_id, &ctx.trace_id);
-    let (stream_type, query) = (ctx.stream_type, &ctx.url_query);
-    let validate_query = super::utils::get_bool_from_request(query, "validate");
-    let dashboard_info = get_dashboard_info_from_request(query);
-
-    let (search_type, search_event_context) = match ctx.search_event() {
+    let (org_id, stream_type) = (ctx.org_id.as_str(), ctx.stream_type);
+    let MultiSearch {
+        queries,
+        post_vrl,
+        per_query_response,
+    } = match prepare_multi(&ctx, multi_req).await {
         Ok(v) => v,
-        Err(e) => return MetaHttpResponse::bad_request(e),
+        Err(refusal) => return with_multi_metric(start, org_id, stream_type, refusal.response),
     };
-
-    let query_fn = multi_req.query_fn.as_deref().and_then(decode_query_fn);
-
-    let mut queries = multi_req.to_query_req();
-    // The count divides cached_ratio below; the router answers an empty sql with this message.
-    if queries.is_empty() {
-        return MetaHttpResponse::bad_request("Failed to parse multi search request");
-    }
-    let mut multi_res = search::Response::new(multi_req.from, multi_req.size);
-
-    let per_query_resp = multi_req.per_query_response;
-
-    // Every query is decoded and authorized before any runs, so no refusal follows results.
-    for req in queries.iter_mut() {
-        if let Err(e) = req.decode() {
-            return MetaHttpResponse::bad_request(e);
-        }
-        // A digest query is refused before any other query's permission check answers instead.
-        if let Some(refusal) = super::digest_query_refusal(&req.query.sql, stream_type, trace_id) {
-            return refusal.response;
-        }
-    }
-    #[cfg(feature = "enterprise")]
-    for req in &queries {
-        if let Err(refusal) = context::authorize(
-            &ctx,
-            StreamPermissionResourceType::Search,
-            &req.query.sql,
-            &multi_req
-                .query_fn
-                .as_deref()
-                .into_iter()
-                .chain(req.query.query_fn.as_deref())
-                .collect::<Vec<_>>(),
-            false,
-            &[],
-        )
+    let inputs = queries
+        .into_iter()
+        .map(|req| ctx.search_input(req))
+        .collect();
+    let res = match collect::search_multi(inputs, per_query_response, post_vrl)
+        .instrument(http_span)
         .await
-        {
-            return with_multi_metric(start, org_id, stream_type, refusal.response);
-        }
-    }
-    let queries_len = queries.len();
-    let mut vrl_stream_name = "".to_string();
-    let mut sqls = vec![];
-    let mut any_query_failed = false;
-
-    for mut req in queries {
-        let query_start = std::time::Instant::now();
-        sqls.push(req.query.sql.clone());
-        let stream_name = match resolve_stream_names(&req.query.sql) {
-            Ok(v) => v[0].clone(),
-            Err(e) => {
-                let res = map_error_to_http_response(&(e.into()), Some(trace_id.clone()));
-                return with_multi_metric(start, org_id, stream_type, res);
-            }
-        };
-        vrl_stream_name = stream_name.clone();
-
-        // Validate query fields if requested
-        if validate_query
-            && let Err(e) = super::utils::validate_query_fields(
-                org_id,
-                &stream_name,
-                stream_type,
-                &req.query.sql,
-            )
-            .await
-        {
-            let res = map_error_to_http_response(&e, Some(trace_id.clone()));
-            return with_multi_metric(start, org_id, stream_type, res);
-        }
-
-        if !per_query_resp {
-            req.query.query_fn = query_fn.clone();
-        }
-
-        // add search type to request
-        req.search_type = search_type;
-        req.search_event_context = search_event_context.clone();
-
-        let trace_id = trace_id.clone();
-        // do search
-        let search_res = collect::search(SearchInput {
-            dashboard_info: dashboard_info.clone(),
-            ..SearchInput::new(&trace_id, org_id, user_id, stream_type, req)
-        })
-        .instrument(http_span.clone())
-        .await;
-
-        // `collect::search` already wrote this query's Search usage row.
-        match search_res {
-            Ok(mut res) => {
-                res.set_trace_id(trace_id);
-                res.set_took(query_start.elapsed().as_millis() as usize);
-
-                multi_res.took += res.took;
-                multi_res.took_detail.add(&res.took_detail);
-
-                if res.total > multi_res.total {
-                    multi_res.total = res.total;
-                }
-                multi_res.from = res.from;
-                multi_res.size += res.size;
-                multi_res.scan_files += res.scan_files;
-                multi_res.scan_size += res.scan_size;
-                multi_res.scan_records += res.scan_records;
-                multi_res.columns.extend(res.columns);
-                multi_res.trace_id = res.trace_id;
-                multi_res.cached_ratio = res.cached_ratio;
-                if multi_res.new_start_time.is_none() {
-                    multi_res.new_start_time = res.new_start_time;
-                    multi_res.new_end_time = res.new_end_time;
-                }
-
-                if per_query_resp {
-                    multi_res.hits.push(serde_json::Value::Array(res.hits));
-                } else {
-                    multi_res.hits.extend(res.hits);
-                }
-
-                if res.is_partial {
-                    multi_res.is_partial = true;
-                    SearchService::merge_function_errors(
-                        &mut multi_res.function_error,
-                        vec![PARTIAL_ERROR_RESPONSE_MESSAGE.to_string()],
-                    );
-                }
-                SearchService::merge_function_errors(
-                    &mut multi_res.function_error,
-                    res.function_error,
-                );
-                if multi_res.histogram_interval.is_none() && res.histogram_interval.is_some() {
-                    multi_res.histogram_interval = res.histogram_interval;
-                }
-            }
-            Err(err) => {
-                any_query_failed = true;
-                log::error!("search error: {err:?}");
-                multi_res.function_error =
-                    vec![multi_res.function_error.join(", "), err.to_string()];
-                if let errors::Error::ErrorCode(code) = err
-                    && let errors::ErrorCodes::SearchCancelQuery(_) = code
-                {
-                    http_report_metrics(start, org_id, stream_type, "429", "_search_multi", "", "");
-                    return (
-                        StatusCode::TOO_MANY_REQUESTS,
-                        Json(meta::http::HttpResponse::error_code_with_trace_id(
-                            &code,
-                            Some(trace_id),
-                        )),
-                    )
-                        .into_response();
-                }
-            }
-        }
-    }
-
-    let code = if any_query_failed { "500" } else { "200" };
-    http_report_metrics(start, org_id, stream_type, code, "_search_multi", "", "");
-
-    let mut report_function_usage = false;
-    multi_res.hits = if let Some(input_fn) = query_fn
-        .as_ref()
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        && per_query_resp
     {
-        // compile vrl function & apply the same before returning the response
-
-        let apply_over_hits = RESULT_ARRAY.is_match(input_fn);
-        let mut runtime = transform::init_vrl_runtime();
-        let program = match transform::compile_vrl_function(input_fn, org_id) {
-            Ok(program) => {
-                let registry = program
-                    .config
-                    .get_custom::<vector_enrichment::TableRegistry>()
-                    .unwrap();
-                registry.finish_load();
-                Some(program)
-            }
-            Err(err) => {
-                log::error!("[trace_id {trace_id}] search->vrl: compile err: {err:?}");
-                multi_res.function_error =
-                    vec![multi_res.function_error.join(", "), err.to_string()];
-                None
-            }
-        };
-        match program {
-            Some(program) => {
-                report_function_usage = true;
-                let mut vrl_errors = transform::VrlRunErrors::default();
-                let out = if apply_over_hits {
-                    let row_count: usize = multi_res
-                        .hits
-                        .iter()
-                        .map(|v| v.as_array().map_or(1, |a| a.len()))
-                        .sum();
-                    let (ret_val, err) = transform::apply_vrl_fn_checked(
-                        &mut runtime,
-                        &VRLResultResolver {
-                            program: program.program.clone(),
-                            fields: program.fields.clone(),
-                        },
-                        json::Value::Array(multi_res.hits),
-                        org_id,
-                        &[vrl_stream_name.clone()],
-                    );
-                    vrl_errors.record_rows(row_count, err);
-                    // Use as_array() safely: if VRL execution failed and returned a
-                    // non-array value (or a flat array when per_query_resp expects an
-                    // array-of-arrays), fall back to an empty result instead of
-                    // panicking with `.unwrap()`.
-                    match ret_val.as_array() {
-                        None => {
-                            log::error!(
-                                "[trace_id {trace_id}] VRL function did not return an array; \
-                                 returning empty hits"
-                            );
-                            vec![]
-                        }
-                        Some(ret_arr) => ret_arr
-                            .iter()
-                            .filter_map(|v| {
-                                if per_query_resp {
-                                    // In per-query mode each element must itself be an array of
-                                    // hits. If the VRL function errored out the value may be a
-                                    // plain object instead; skip gracefully rather than panic.
-                                    v.as_array().map(|inner| {
-                                        let flattened_array = inner
-                                            .iter()
-                                            .map(|item| {
-                                                if !item.is_null() && item.is_object() {
-                                                    // flatten() only errors when the value is not
-                                                    // an object, which is already guarded above,
-                                                    // but we keep .unwrap_or to be safe.
-                                                    config::utils::flatten::flatten(item.clone())
-                                                        .unwrap_or_else(|_| item.clone())
-                                                } else {
-                                                    item.clone()
-                                                }
-                                            })
-                                            .collect::<Vec<_>>();
-                                        serde_json::Value::Array(flattened_array)
-                                    })
-                                } else if !v.is_null() && v.is_object() {
-                                    config::utils::flatten::flatten(v.clone()).ok()
-                                } else {
-                                    None
-                                }
-                            })
-                            .collect(),
-                    }
-                } else {
-                    multi_res
-                        .hits
-                        .into_iter()
-                        .filter_map(|hit| {
-                            let rows = hit.as_array().map_or(1, |a| a.len());
-                            let (ret_val, err) = transform::apply_vrl_row_checked(
-                                &mut runtime,
-                                &VRLResultResolver {
-                                    program: program.program.clone(),
-                                    fields: program.fields.clone(),
-                                },
-                                hit,
-                                org_id,
-                                &[vrl_stream_name.clone()],
-                            );
-                            vrl_errors.record_rows(rows, err);
-
-                            config::utils::flatten::flatten(ret_val).ok()
-                        })
-                        .collect()
-                };
-                if let Some(msg) = vrl_errors.message() {
-                    log::error!("[trace_id {trace_id}] Error applying vrl function: {msg}");
-                    multi_res.function_error.push(msg);
-                }
-                out
-            }
-            None => multi_res.hits,
+        Ok(res) => Json(res).into_response(),
+        Err(e) => {
+            log::error!("[trace_id {}] search_multi error: {e:?}", ctx.trace_id);
+            map_error_to_http_response(&e, Some(ctx.trace_id.clone()))
         }
-    } else {
-        multi_res.hits
     };
-
-    let column_timestamp = TIMESTAMP_COL_NAME.to_string();
-    multi_res.cached_ratio /= queries_len;
-    multi_res.hits.sort_by(|a, b| {
-        if a.get(&column_timestamp).is_none() || b.get(&column_timestamp).is_none() {
-            return std::cmp::Ordering::Equal;
-        }
-        let a_ts = a.get(&column_timestamp).unwrap().as_i64().unwrap();
-        let b_ts = b.get(&column_timestamp).unwrap().as_i64().unwrap();
-        b_ts.cmp(&a_ts)
-    });
-
-    let time = start.elapsed().as_secs_f64();
-    if report_function_usage {
-        let req_stats = RequestStats {
-            // For functions, records = records * num_function, in this case num_function = 1
-            records: multi_res.total as i64,
-            response_time: time * 1000.0,
-            size: multi_res.scan_size as f64,
-            request_body: Some(json::to_string(&sqls).unwrap()),
-            user_email: None,
-            min_ts: None,
-            max_ts: None,
-            cached_ratio: None,
-            trace_id: None,
-            search_type: multi_req.search_type,
-            search_event_context: multi_req.search_event_context.clone(),
-            ..Default::default()
-        };
-        report_request_usage_stats(
-            req_stats,
-            org_id,
-            &vrl_stream_name,
-            stream_type,
-            UsageType::Functions,
-            0, // The request stats already contains function event
-            started_at,
-        )
-        .await;
-    }
-    Json(multi_res).into_response()
+    with_multi_metric(start, org_id, stream_type, res)
 }
 
 /// SearchMultiStreamPartition
@@ -1049,7 +726,13 @@ pub async fn search_multi_stream(
     };
     #[cfg(feature = "enterprise")]
     let audit_ctx = ctx.audit_context("_search_multi_stream", &body);
-    let MultiStreamSearch { queries, post_vrl } = match prepare_multi_stream(&ctx, &body).await {
+    let prepared = match parse_multi_request(&body, &ctx.trace_id) {
+        Ok(multi_req) => prepare_multi(&ctx, multi_req).await,
+        Err(refusal) => Err(refusal),
+    };
+    let MultiSearch {
+        queries, post_vrl, ..
+    } = match prepared {
         Ok(v) => v,
         Err(refusal) => {
             #[cfg(feature = "enterprise")]
@@ -1080,31 +763,27 @@ pub async fn search_multi_stream(
     sse_response(rx, org_id, trace_id, |_| {})
 }
 
-/// Parses a `_search_multi_stream` body into its queries and authorizes each of them.
-async fn prepare_multi_stream(ctx: &SearchCtx, body: &[u8]) -> Result<MultiStreamSearch, Refusal> {
+/// Parses a `_search_multi_stream` body, in either the full or the simple format.
+fn parse_multi_request(body: &[u8], trace_id: &str) -> Result<search::MultiStreamRequest, Refusal> {
+    json::from_slice(body)
+        .or_else(|_| parse_simple_multi_stream_request(body))
+        .map_err(|e| Refusal::error(e, trace_id))
+}
+
+/// Splits a multi search into its queries and decodes and authorizes every one before any runs.
+async fn prepare_multi(
+    ctx: &SearchCtx,
+    multi_req: search::MultiStreamRequest,
+) -> Result<MultiSearch, Refusal> {
     let trace_id = &ctx.trace_id;
     let (search_type, search_event_context) = ctx
         .search_event()
         .map_err(|e| Refusal::error(e.into(), trace_id))?;
     // Per-query stream tasks expect a search type, like the single-stream handler.
     let search_type = search_type.or(Some(search::SearchEventType::Other));
+    let validate = super::utils::get_bool_from_request(&ctx.url_query, "validate");
 
-    let multi_req: search::MultiStreamRequest = match json::from_slice(body) {
-        Ok(v) => v,
-        Err(_) => {
-            parse_simple_multi_stream_request(body).map_err(|e| Refusal::error(e, trace_id))?
-        }
-    };
-
-    let top_level_query_fn = multi_req.query_fn.as_deref().and_then(decode_query_fn);
-    // A #ResultArray# VRL with per_query_response reads all queries' rows at once, so it runs
-    // after they finish; any other VRL runs inside each query.
-    let needs_post_vrl = multi_req.per_query_response
-        && top_level_query_fn
-            .as_ref()
-            .is_some_and(|v| RESULT_ARRAY.is_match(v));
-
-    let mut queries = multi_req.to_query_req();
+    let (mut queries, post_vrl) = multi_req.split_queries();
     if queries.is_empty() {
         return Err(Refusal::bad_request("Failed to parse multi search request"));
     }
@@ -1116,11 +795,6 @@ async fn prepare_multi_stream(ctx: &SearchCtx, body: &[u8]) -> Result<MultiStrea
         req.clear_cache = clear_cache;
         req.search_type = search_type;
         req.search_event_context = search_event_context.clone();
-        if needs_post_vrl {
-            req.query.query_fn = None;
-        } else if req.query.query_fn.is_none() && top_level_query_fn.is_some() {
-            req.query.query_fn = top_level_query_fn.clone();
-        }
         req.decode()
             .map_err(|e| Refusal::error(e.into(), trace_id))?;
 
@@ -1130,10 +804,10 @@ async fn prepare_multi_stream(ctx: &SearchCtx, body: &[u8]) -> Result<MultiStrea
         {
             return Err(refusal);
         }
+        let stream_names =
+            resolve_stream_names(&req.query.sql).map_err(|e| Refusal::error(e.into(), trace_id))?;
         #[cfg(feature = "enterprise")]
         {
-            let stream_names = resolve_stream_names(&req.query.sql)
-                .map_err(|e| Refusal::error(e.into(), trace_id))?;
             let query_fns = multi_req
                 .query_fn
                 .as_deref()
@@ -1150,10 +824,22 @@ async fn prepare_multi_stream(ctx: &SearchCtx, body: &[u8]) -> Result<MultiStrea
             )
             .await?;
         }
+        if validate {
+            let stream_name = stream_names.first().map(String::as_str).unwrap_or_default();
+            super::utils::validate_query_fields(
+                &ctx.org_id,
+                stream_name,
+                ctx.stream_type,
+                &req.query.sql,
+            )
+            .await
+            .map_err(|e| Refusal::error(e, trace_id))?;
+        }
     }
-    Ok(MultiStreamSearch {
+    Ok(MultiSearch {
         queries,
-        post_vrl: top_level_query_fn.filter(|_| needs_post_vrl),
+        post_vrl,
+        per_query_response: multi_req.per_query_response,
     })
 }
 
