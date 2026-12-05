@@ -41,6 +41,18 @@ pub fn calculate_progress_percentage(
     }
 }
 
+/// The role a stream summary log names: "super" when super cluster is on, else "leader".
+pub(crate) fn search_role() -> String {
+    #[cfg(feature = "enterprise")]
+    if o2_enterprise::enterprise::common::config::get_config()
+        .super_cluster
+        .enabled
+    {
+        return "super".to_string();
+    }
+    "leader".to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -26,8 +26,6 @@ use config::{
     utils::time::hour_micros,
 };
 use log;
-#[cfg(feature = "enterprise")]
-use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
 use usage_reporting::report_request_usage_stats;
 
 use super::{
@@ -354,12 +352,6 @@ fn deltas_before_cache(
 }
 
 fn log_reached_size(trace_id: &str, req_size: i64) {
-    #[allow(unused_mut)]
-    let mut search_role = "leader".to_string();
-    #[cfg(feature = "enterprise")]
-    if get_o2_config().super_cluster.enabled {
-        search_role = "super".to_string();
-    }
     log::info!(
         "{}",
         search_inspector_fields(
@@ -373,7 +365,7 @@ fn log_reached_size(trace_id: &str, req_size: i64) {
                 .desc(format!(
                     "Reached requested result size: {req_size}, stopping search"
                 ))
-                .search_role(search_role)
+                .search_role(super::utils::search_role())
                 .build()
         )
     );

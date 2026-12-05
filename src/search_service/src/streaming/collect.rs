@@ -22,7 +22,7 @@ use config::meta::{
 };
 use tokio::sync::mpsc;
 
-use super::{StreamSearchInput, plan::truncation_cap, process_search_stream_request};
+use super::{StreamSearchInput, emit::Emitter, plan::SearchPlan, run_planned};
 
 /// Channel depth: the entry produces one `SearchResponse` + one `Progress`
 /// event per partition; the consumer only folds, so a small buffer suffices.
@@ -41,21 +41,11 @@ pub async fn search_partition_mode(
     range_error: String,
     is_multi_stream_search: bool,
 ) -> Result<Response, infra::errors::Error> {
-    // The entry probes one row past this cap; the fold below needs the cap to cut it back.
-    let sql = crate::sql::Sql::new(
-        &req.query.clone().try_into()?,
-        org_id,
-        stream_type,
-        req.search_type,
-    )
-    .await?;
-    let row_cap = truncation_cap(sql.limit, config::get_config().limit.query_default_limit);
-
     let mut stream_req = req.clone();
     // fold_page keeps only the last streaming aggs event, so earlier slices need not merge.
     stream_req.query.streaming_slice_only = true;
 
-    let input = StreamSearchInput {
+    let mut input = StreamSearchInput {
         trace_id: trace_id.to_string(),
         org_id: org_id.to_string(),
         user_id: user_id.to_string(),
@@ -67,6 +57,9 @@ pub async fn search_partition_mode(
         skip_max_query_range: true,
         probe_truncation: true,
     };
+    // The search probes one row past the plan's row cap; the fold cuts it back.
+    let plan = SearchPlan::build(&mut input).await?;
+    let row_cap = plan.row_cap;
     let (tx, mut rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
     let fold = async move {
         let mut merged: Option<Response> = None;
@@ -91,7 +84,8 @@ pub async fn search_partition_mode(
         }
         Ok(merged.unwrap_or_default())
     };
-    let (_, folded) = futures::join!(process_search_stream_request(input, tx), fold);
+    let emit = Emitter::new(trace_id.to_string(), tx);
+    let (_, folded) = futures::join!(run_planned(input, plan, emit), fold);
     let mut res = folded?;
 
     if let Some(cap) = row_cap {

@@ -18,6 +18,14 @@
 //! This module contains all the components for handling streaming search requests,
 //! including caching, execution, sorting, and utility functions.
 
+pub mod cache;
+pub mod collect;
+mod emit;
+pub mod execution;
+mod plan;
+pub mod sorting;
+pub mod utils;
+
 use std::{collections::HashMap, time::Instant};
 
 use ::search::SearchResultType;
@@ -26,14 +34,12 @@ use config::{
     meta::{
         function::{RESULT_ARRAY, VRLResultResolver},
         search::{Request, ScanStats, SearchEventType, StreamResponses, TimeOffset},
-        sql::OrderBy,
         stream::StreamType,
     },
-    utils::{flatten, json, sql::is_eligible_for_histogram},
+    utils::{flatten, json},
 };
 use log;
-#[cfg(feature = "enterprise")]
-use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
+pub use sorting::order_search_results;
 use tokio::sync::mpsc;
 use tracing::Instrument;
 use vector_enrichment::TableRegistry;
@@ -47,18 +53,7 @@ use self::{
 use crate::{
     cache as search_cache,
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
-    query_range::get_max_query_range,
 };
-
-pub mod cache;
-pub mod collect;
-mod emit;
-pub mod execution;
-mod plan;
-pub mod sorting;
-pub mod utils;
-
-pub use sorting::order_search_results;
 
 /// One streaming search: who runs it, its request, and the request properties its caller read.
 pub struct StreamSearchInput {
@@ -92,8 +87,31 @@ pub(crate) struct StreamCtx {
 /// On failure returns the error's HTTP status and message, for the caller's audit record.
 #[tracing::instrument(name = "service::search::search_stream_h2", skip_all)]
 pub async fn process_search_stream_request(
-    input: StreamSearchInput,
+    mut input: StreamSearchInput,
     sender: mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
+) -> Result<(), (u16, String)> {
+    let trace_id = input.trace_id.clone();
+    log::info!(
+        "[HTTP2_STREAM trace_id {trace_id}] Received HTTP/2 stream request for org_id: {}",
+        input.org_id
+    );
+    let emit = Emitter::new(trace_id.clone(), sender);
+    // Progress 0 tells the client the search started.
+    emit.progress(0).await;
+    match SearchPlan::build(&mut input).await {
+        Ok(plan) => run_planned(input, plan, emit).await,
+        Err(e) => {
+            log::error!("[HTTP2_STREAM trace_id {trace_id}] Error planning the search: {e:?}");
+            Err(emit.fail(e).await)
+        }
+    }
+}
+
+/// Runs a planned search to its Done event, or to the error that ended it.
+pub(super) async fn run_planned(
+    input: StreamSearchInput,
+    mut plan: SearchPlan,
+    emit: Emitter,
 ) -> Result<(), (u16, String)> {
     let StreamSearchInput {
         trace_id,
@@ -102,110 +120,57 @@ pub async fn process_search_stream_request(
         stream_type,
         mut req,
         fallback_order_by_col,
-        is_multi_stream_search,
-        skip_max_query_range,
-        probe_truncation,
+        ..
     } = input;
-    log::info!(
-        "[HTTP2_STREAM trace_id {trace_id}] Received HTTP/2 stream request for org_id: {org_id}",
-    );
-
-    let emit = Emitter::new(trace_id.clone(), sender);
-    // Progress 0 tells the client the search started.
-    emit.progress(0).await;
-
-    let plan = match SearchPlan::build(&mut req, &org_id, stream_type, probe_truncation).await {
-        Ok(v) => v,
-        Err(e) => {
-            log::error!("[HTTP2_STREAM trace_id {trace_id}] Error parsing sql: {e:?}");
-            return Err(emit.fail(e).await);
-        }
-    };
-
     let started_at = chrono::Utc::now().timestamp_micros();
     let start = Instant::now();
-    let mut accumulated_results: Vec<SearchResultType> = Vec::new();
-    let cache_mode = search_cache::CacheMode::from_request(&req);
-    let start_time = req.query.start_time;
-    let end_time = req.query.end_time;
-    let all_streams = plan.stream_names.join(",");
-
-    let (row_fn, result_array_vrl) = search_cache::split_query_fn(req.query.query_fn.as_deref());
-    req.query.query_fn = row_fn;
-    crate::raw_streams::resolve_request(&trace_id, &org_id, stream_type, Some(&user_id), &mut req)
-        .await;
-
-    // 0 is unlimited: a background job reads its whole window, and an HTTP caller clamped it.
-    let max_query_range = if skip_max_query_range {
-        0
-    } else {
-        get_max_query_range(&plan.stream_names, &org_id, &user_id, stream_type).await
-    };
-
-    let is_histogram_eligible =
-        is_eligible_for_histogram(&req.query.sql, is_multi_stream_search).ok();
+    let (start_time, end_time) = (req.query.start_time, req.query.end_time);
+    let emit = emit.with_page_rules(
+        org_id.clone(),
+        plan.all_streams.clone(),
+        plan.result_array_vrl.take(),
+        plan.is_histogram_eligible,
+    );
     let ctx = StreamCtx {
-        trace_id: trace_id.clone(),
-        org_id: org_id.clone(),
-        user_id: user_id.clone(),
+        trace_id,
+        org_id,
+        user_id,
         stream_type,
-        all_streams: all_streams.clone(),
+        all_streams: plan.all_streams.clone(),
         fallback_order_by_col,
-        emit: emit.with_page_rules(
-            org_id.clone(),
-            all_streams,
-            result_array_vrl,
-            is_histogram_eligible,
-        ),
+        emit,
     };
-    let searched = run_stream_search(
-        &ctx,
-        &mut req,
-        plan.scan_order,
-        cache_mode,
-        max_query_range,
-        started_at,
-        &mut accumulated_results,
-    )
-    .await;
-    let (accumulated_stats, accumulated_records) = match searched {
+    let mut accumulated_results: Vec<SearchResultType> = Vec::new();
+    let searched =
+        run_stream_search(&ctx, &mut req, &plan, started_at, &mut accumulated_results).await;
+    let (stats, records) = match searched {
         Ok(v) => v,
         Err(e) => return Err(ctx.emit.fail(e).await),
     };
 
-    #[allow(unused_mut)]
-    let mut search_role = "leader".to_string();
-
-    #[cfg(feature = "enterprise")]
-    if get_o2_config().super_cluster.enabled {
-        search_role = "super".to_string();
-    }
-
-    // search is done
     let took_time = start.elapsed().as_millis();
+    let trace_id = &ctx.trace_id;
     log::info!(
         "{}",
         search_inspector_fields(
             format!(
-                "[HTTP2_STREAM trace_id {trace_id}] search stream is done, took: {} ms",
-                took_time,
+                "[HTTP2_STREAM trace_id {trace_id}] search stream is done, took: {took_time} ms"
             ),
             SearchInspectorFieldsBuilder::new()
                 .trace_id(trace_id.to_string())
-                .org_id(org_id.clone())
+                .org_id(ctx.org_id.clone())
                 .node_name(LOCAL_NODE.name.clone())
                 .component("stream_summary".to_string())
-                .search_role(search_role)
+                .search_role(utils::search_role())
                 .sql(req.query.sql.clone())
                 .time_range((start_time.to_string(), end_time.to_string()))
-                .scan_size(accumulated_stats.original_size as usize)
-                .scan_records(accumulated_stats.records as usize)
-                .data_records(accumulated_records)
+                .scan_size(stats.original_size as usize)
+                .scan_records(stats.records as usize)
+                .data_records(records)
                 .duration(took_time as usize)
                 .build()
         )
     );
-
     ctx.emit.done().await;
     Ok(())
 }
@@ -493,31 +458,23 @@ pub async fn process_search_stream_request_multi(
 }
 
 /// Runs the search into `accumulated_results` and returns its scan summary.
-#[allow(clippy::too_many_arguments)]
 async fn run_stream_search(
     ctx: &StreamCtx,
     req: &mut Request,
-    scan_order: OrderBy,
-    cache_mode: search_cache::CacheMode,
-    max_query_range: i64,
+    plan: &SearchPlan,
     started_at: i64,
     accumulated_results: &mut Vec<SearchResultType>,
 ) -> Result<(ScanStats, usize), infra::errors::Error> {
     let trace_id = ctx.trace_id.as_str();
-    crate::Sql::normalize_query(&mut req.query).inspect_err(|e| {
-        log::warn!("[HTTP2_STREAM trace_id {trace_id}] Failed to normalize query: {e}")
-    })?;
-    // Only the first page reads and writes the result cache.
-    let first_page =
-        req.query.from == 0 && !req.query.track_total_hits && req.query.streaming_id.is_none();
+    let (scan_order, max_query_range) = (plan.scan_order, plan.max_query_range);
     let row_fn = req.query.query_fn.clone();
-    let c_resp = if first_page {
+    let c_resp = if plan.first_page {
         let (c_resp, _) = search_cache::prepare_cache_response(
             trace_id,
             &ctx.org_id,
             ctx.stream_type,
             req,
-            cache_mode,
+            plan.cache_mode,
             row_fn.as_deref(),
         )
         .await
