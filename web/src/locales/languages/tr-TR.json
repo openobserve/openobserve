@@ -1902,7 +1902,6 @@
     "errorCopyingLink": "Bağlantıyı kopyalarken hata oluştu.",
     "errorShorteningLink": "Bağlantı kısaltılırken hata oluştu.",
     "webUrlNotConfigured": "Paylaş URL, ZO_WEB_URL yöneticiniz tarafından yapılandırılana kadar devre dışı bırakılır.",
-    "enableSqlOrSelectStream": "Lütfen SQL modunu etkinleştirin veya görselleştirmek için tek bir akış seçin",
     "queryEmptyToVisualize": "Sorgu boş, lütfen görselleştirmek için sorgu yazın",
     "multipleSqlNotAllowed": "Birden çok SQL sorgusunun görselleştirilmesine izin verilmez",
     "aggregationFieldsNeedAlias": "Toplama fonksiyonlarını kullanan alanların görselleştirilmesi için takma adları olmalıdır.",

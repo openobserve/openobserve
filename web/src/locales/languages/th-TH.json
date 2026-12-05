@@ -1902,7 +1902,6 @@
     "errorCopyingLink": "Error while copy link.",
     "errorShorteningLink": "Error while shortening link.",
     "webUrlNotConfigured": "Share URL is disabled until ZO_WEB_URL is configured by your administrator.",
-    "enableSqlOrSelectStream": "Please enable SQL mode or select a single stream to use timechart",
     "queryEmptyToVisualize": "Query is empty, please write query to use timechart",
     "multipleSqlNotAllowed": "Multiple SQL queries are not allowed for timechart",
     "aggregationFieldsNeedAlias": "Fields using aggregation functions must have aliases for timechart.",

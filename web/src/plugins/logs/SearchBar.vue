@@ -80,15 +80,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               data-test="logs-visualize-toggle"
               :aria-label="t('search.visualize')"
               focusable-unavailable
-              :disabled="isVisualizeDisabled || !!visualizeReason"
+              :disabled="!!visualizeReason"
               :tooltip="
-                isVisualizeDisabled
-                  ? t('search.enableSqlModeOrSelectSingleStream')
-                  : visualizeReason
-                    ? visualizeReason
-                    : toolbarToggleIconOnly
-                      ? t('search.visualize')
-                      : undefined
+                visualizeReason ?? (toolbarToggleIconOnly ? t('search.visualize') : undefined)
               "
               value="visualize"
               size="toolbar"
@@ -137,9 +131,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :aria-label="t('search.showPatternsLabel')"
               value="patterns"
               size="toolbar"
-              :disabled="patternsUnavailableForStreamType"
+              :disabled="isNonLogsStream"
               :tooltip="
-                patternsUnavailableForStreamType
+                isNonLogsStream
                   ? t('search.patternsLogsOnly')
                   : patternsAccess.allowed && toolbarToggleIconOnly
                     ? t('search.showPatternsLabel')
@@ -1944,6 +1938,7 @@ import useSearchBar from "@/composables/useLogs/useSearchBar";
 import usePatterns, { patternsState } from "@/composables/useLogs/usePatterns";
 import { useLogsAutoRun } from "@/composables/useLogs/logsAutoRun";
 import { writeLogsUrl } from "@/composables/useLogs/useLogsUrl";
+import { LOGS_ONLY_VIEWS } from "@/composables/useLogs/logsViewToggle";
 import {
   clearColumnsFromUrl,
   clearPermalink,
@@ -2190,8 +2185,9 @@ export default defineComponent({
     const router = useRouter();
     const { t } = useI18nTyped();
     const store = useStore();
-    // The patterns API only reads logs streams, so a traces or metrics stream of the same name must not reach it.
-    const patternsUnavailableForStreamType = computed(
+    // The patterns API and result_schema read the stream as logs, so on a traces or metrics stream
+    // Patterns and Timechart would fail or read a logs stream of the same name.
+    const isNonLogsStream = computed(
       () => !!searchObj.data.stream.streamType && searchObj.data.stream.streamType !== "logs",
     );
 
@@ -2309,11 +2305,16 @@ export default defineComponent({
     const shareReason = computed(() => persistReasonText(activeSurface.value, "share-link"));
     const scheduleJobReason = computed(() => persistReasonText("logs", "search-job"));
     const scheduleJobNote = computed(() => unrunQueryNote("logs", "search-job"));
-    const visualizeReason = computed(() =>
-      searchObj.meta.logsVisualizeToggle === "visualize"
+    // Neither SQL mode nor a run makes Timechart work on a non-logs stream, so that reason goes first.
+    const visualizeReason = computed(() => {
+      if (isNonLogsStream.value) return t("search.timechartLogsOnly");
+      if (!searchObj.meta.sqlMode && searchObj.data.stream.selectedStream.length > 1) {
+        return t("search.enableSqlModeOrSelectSingleStream");
+      }
+      return searchObj.meta.logsVisualizeToggle === "visualize"
         ? null
-        : persistReasonText("logs", "visualize"),
-    );
+        : persistReasonText("logs", "visualize");
+    });
     const isGridInFlight = computed(
       () =>
         searchObj.meta.logsVisualizeToggle !== "patterns" &&
@@ -2800,9 +2801,7 @@ export default defineComponent({
               value: "visualize",
               icon: "timeline",
               label: t("search.visualize"),
-              disabled:
-                (!searchObj.meta.sqlMode && searchObj.data.stream.selectedStream.length > 1) ||
-                !!visualizeReason.value,
+              disabled: !!visualizeReason.value,
             },
           ]
         : []),
@@ -2819,7 +2818,7 @@ export default defineComponent({
               value: "patterns",
               icon: "layers",
               label: t("search.showPatternsLabel"),
-              disabled: patternsUnavailableForStreamType.value,
+              disabled: isNonLogsStream.value,
             },
           ]
         : []),
@@ -4889,17 +4888,11 @@ export default defineComponent({
       return !sameSignature(autoRun.readSignature(), baseline);
     };
 
-    watch(patternsUnavailableForStreamType, (unavailable) => {
-      if (unavailable && searchObj.meta.logsVisualizeToggle === "patterns") {
-        onLogsVisualizeToggleUpdate("logs");
-      }
-    });
-
     const onLogsVisualizeToggleUpdate = async (value: any) => {
       // OToggleGroup is controlled (`:model-value`), so refusing to advance
       // here is what keeps the locked Patterns view from becoming active —
       // clicking it opens the upgrade dialog instead of switching.
-      if (value === "patterns" && patternsUnavailableForStreamType.value) return;
+      if (value === "patterns" && isNonLogsStream.value) return;
       if (value === "patterns" && !patternsAccess.value.allowed) {
         openUpgradeDialog();
         return;
@@ -4907,15 +4900,6 @@ export default defineComponent({
 
       let tabRunPending: "tab" | "patterns" | null = null;
       if (value === "visualize" && blockWithReason(visualizeReason.value)) return;
-      // prevent action if visualize is disabled (SQL mode disabled with multiple streams)
-      if (
-        value === "visualize" &&
-        !searchObj.meta.sqlMode &&
-        searchObj.data.stream.selectedStream.length > 1
-      ) {
-        showErrorNotification(t("search.enableSqlOrSelectStream"));
-        return;
-      }
 
       // confirm with user on toggle from visualize to logs (or drill down, which reads the logs results)
       if (
@@ -5098,6 +5082,16 @@ export default defineComponent({
 
       cancelVisualizeQuery();
     };
+
+    // Watches the pair, on mount too: a saved view can set Timechart while the open stream is
+    // already metrics or traces. Sits below every binding the handler reads, since it runs in setup.
+    watch(
+      () => isNonLogsStream.value && LOGS_ONLY_VIEWS.includes(searchObj.meta.logsVisualizeToggle),
+      (stranded) => {
+        if (stranded) onLogsVisualizeToggleUpdate("logs");
+      },
+      { immediate: true },
+    );
 
     const disable = ref(false);
 
@@ -5538,7 +5532,7 @@ export default defineComponent({
       loadSavedView,
       config,
       patternsAccess,
-      patternsUnavailableForStreamType,
+      isNonLogsStream,
       scheduledSearchAccess,
       openUpgradeDialog,
       handleRegionsSelection,
@@ -5654,9 +5648,6 @@ export default defineComponent({
     };
   },
   computed: {
-    isVisualizeDisabled() {
-      return !this.searchObj.meta.sqlMode && this.searchObj.data.stream.selectedStream.length > 1;
-    },
     isSqlModeDisabled() {
       return (
         this.searchObj.meta.logsVisualizeToggle === "visualize" &&

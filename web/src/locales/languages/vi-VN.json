@@ -1902,7 +1902,6 @@
     "errorCopyingLink": "Lỗi khi sao chép liên kết.",
     "errorShorteningLink": "Lỗi khi rút ngắn liên kết.",
     "webUrlNotConfigured": "Chia sẻ URL bị tắt cho đến khi quản trị viên cấu hình ZO_WEB_URL.",
-    "enableSqlOrSelectStream": "Vui lòng bật chế độ SQL hoặc chọn một stream duy nhất để sử dụng biểu đồ thời gian",
     "queryEmptyToVisualize": "Truy vấn trống, vui lòng viết truy vấn để sử dụng biểu đồ thời gian",
     "multipleSqlNotAllowed": "Không cho phép nhiều truy vấn SQL cho biểu đồ thời gian",
     "aggregationFieldsNeedAlias": "Các trường sử dụng hàm tổng hợp phải có bí danh cho biểu đồ thời gian.",

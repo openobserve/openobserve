@@ -1902,7 +1902,6 @@
     "errorCopyingLink": "複製連結時發生錯誤。",
     "errorShorteningLink": "縮短連結時發生錯誤。",
     "webUrlNotConfigured": "在管理員完成 ZO_WEB_URL 設定之前，分享 URL 功能已停用。",
-    "enableSqlOrSelectStream": "請啟用 SQL 模式或選擇單一串流以使用時間圖表",
     "queryEmptyToVisualize": "查詢為空，請撰寫查詢以使用時間圖表",
     "multipleSqlNotAllowed": "時間圖表不允許多個 SQL 查詢",
     "aggregationFieldsNeedAlias": "使用彙總函式的欄位必須設定別名才能用於時間圖表。",
