@@ -130,23 +130,32 @@ async fn run_slices(
     label: &str,
     reqs: Vec<Request>,
 ) -> Vec<Result<Response, Error>> {
-    let searches = reqs.into_iter().enumerate().map(|(i, req)| async move {
-        // Streaming mode: a slice belongs to one extraction and is never cached on its own.
-        crate::cache::search(
-            &format!("{}-{label}{i}", ctx.trace_id),
-            ctx.org_id,
-            StreamType::Logs,
-            Some(ctx.user_id.to_string()),
-            &req,
-            String::new(),
-            true,
-            None,
-            false,
-        )
-        .await
+    // A spawned slice outlives a cancelled request, so its search still writes its usage row.
+    let searches = reqs.into_iter().enumerate().map(|(i, req)| {
+        let trace_id = format!("{}-{label}{i}", ctx.trace_id);
+        let (org_id, user_id) = (ctx.org_id.to_string(), ctx.user_id.to_string());
+        tokio::spawn(async move {
+            // Streaming mode: a slice belongs to one extraction and is never cached on its own.
+            crate::cache::search(
+                &trace_id,
+                &org_id,
+                StreamType::Logs,
+                Some(user_id),
+                &req,
+                String::new(),
+                true,
+                None,
+                false,
+            )
+            .await
+        })
     });
     futures::stream::iter(searches)
         .buffered(EXTRACTION_FETCH_CONCURRENCY)
+        .map(|joined| {
+            joined
+                .unwrap_or_else(|e| Err(Error::Message(format!("pattern slice task failed: {e}"))))
+        })
         .collect()
         .await
 }
