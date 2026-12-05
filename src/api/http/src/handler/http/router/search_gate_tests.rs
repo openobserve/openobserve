@@ -709,7 +709,8 @@ fn every_search_call_site_is_classified() {
                 let text = caller_source(file);
                 assert!(
                     text.contains("check_search_allowed(")
-                        || text.contains("check_org_search_allowed("),
+                        || text.contains("check_org_search_allowed(")
+                        || text.contains("preamble::authorize("),
                     "{file}"
                 )
             }

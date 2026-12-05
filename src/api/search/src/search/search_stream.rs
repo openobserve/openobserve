@@ -13,22 +13,16 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-#[cfg(feature = "enterprise")]
-use ::search::AuditContext;
-#[cfg(feature = "enterprise")]
-use audit::report_http as report_to_audit;
 use axum::{
     body::Bytes,
     extract::{Path, Query},
     http::HeaderMap,
     response::Response,
 };
-#[cfg(feature = "enterprise")]
-use axum::{http::StatusCode, response::IntoResponse};
 use config::{
     get_config,
     meta::{
-        search::{Request, SearchEventType, StreamResponses, ValuesEventContext},
+        search::{Request, SearchEventType, StreamResponses, ValuesEventContext, ValuesRequest},
         sql::OrderBy,
         stream::StreamType,
     },
@@ -42,25 +36,18 @@ use openobserve_core::auth::UserEmail;
 use search::utils::is_permissable_function_error;
 use search_service::streaming::process_search_stream_request;
 use tokio::sync::mpsc;
-use tracing::Span;
 
 #[cfg(feature = "enterprise")]
-use crate::search::utils::{
-    StreamPermissionResourceType, check_cipher_key_permissions, check_stream_permissions,
-};
+use crate::search::utils::StreamPermissionResourceType;
 use crate::{
-    common::{
-        meta::http::HttpResponse as MetaHttpResponse,
-        utils::http::{
-            get_fallback_order_by_col_from_request, get_is_multi_stream_search_from_request,
-            get_is_ui_histogram_from_request, get_or_create_trace_id, get_stream_type_from_request,
-            get_use_cache_from_request,
-        },
+    common::utils::http::{
+        get_fallback_order_by_col_from_request, get_is_multi_stream_search_from_request,
+        get_is_ui_histogram_from_request, get_or_create_trace_id, get_use_cache_from_request,
     },
     search::{
         build_search_request_per_field,
         error_utils::map_error_to_http_response,
-        preamble::{self, Refusal},
+        preamble::{self, Refusal, SearchCtx},
         utils::SearchStreamGuard,
     },
 };
@@ -68,7 +55,6 @@ use crate::{
 /// A `_search_stream` request that passed parsing and authorization, ready to run.
 struct StreamSearch {
     req: Request,
-    stream_type: StreamType,
     stream_names: Vec<String>,
     is_ui_histogram: bool,
     is_multi_stream_search: bool,
@@ -116,38 +102,28 @@ pub async fn search_http2_stream(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let cfg = get_config();
-
-    // Create a tracing span
-    let http_span = if cfg.common.should_create_span() {
-        tracing::info_span!("/api/{org_id}/_search_stream", org_id = org_id.clone())
-    } else {
-        Span::none()
-    };
+    let http_span = preamble::http_span!("/api/{org_id}/_search_stream", org_id = org_id.clone());
     let trace_id = get_or_create_trace_id(&headers, &http_span);
-
-    let user_id = user_email.user_id;
-
-    // Log the request
     log::debug!(
         "[HTTP2_STREAM trace_id {trace_id}] Received HTTP/2 stream request at handler for org_id: {org_id}"
     );
-
+    let ctx = match SearchCtx::admit(org_id, user_email.user_id, trace_id, query).await {
+        Ok(ctx) => ctx,
+        Err(refusal) => return refusal.response,
+    };
     #[cfg(feature = "enterprise")]
-    let body_bytes = String::from_utf8_lossy(&body).to_string();
+    let audit_ctx = ctx.audit_context("_search_stream", &body);
 
     let prepared = async {
-        let search = prepare_stream_search(&org_id, &trace_id, &query, &body).await?;
+        let search = prepare_stream_search(&ctx, &body).await?;
         #[cfg(feature = "enterprise")]
         preamble::authorize(
-            &org_id,
-            &user_id,
-            &trace_id,
-            &query,
-            search.stream_type,
-            &search.stream_names,
+            &ctx,
             stream_resource_type(search.req.search_type),
-            &search.req,
+            &search.req.query.sql,
+            search.req.query.query_fn.as_deref().as_slice(),
+            search.req.clear_cache,
+            &search.stream_names,
         )
         .await?;
         Ok::<_, Refusal>(search)
@@ -155,7 +131,6 @@ pub async fn search_http2_stream(
     .await;
     let StreamSearch {
         req,
-        stream_type,
         stream_names,
         is_ui_histogram,
         is_multi_stream_search,
@@ -166,44 +141,28 @@ pub async fn search_http2_stream(
         Ok(v) => v,
         Err(refusal) => {
             #[cfg(feature = "enterprise")]
-            report_to_audit(
-                user_id,
-                org_id.clone(),
-                trace_id,
-                refusal.response.status().into(),
-                Some(refusal.reason),
-                "POST".to_string(),
-                format!("/api/{org_id}/_search_stream"),
-                query
-                    .iter()
-                    .map(|(k, v)| format!("{k}={v}"))
-                    .collect::<Vec<_>>()
-                    .join("&"),
-                body_bytes,
-            )
-            .await;
+            return ctx.audit_refusal(refusal, &audit_ctx).await;
+            #[cfg(not(feature = "enterprise"))]
             return refusal.response;
         }
     };
-    let fallback_order_by_col = get_fallback_order_by_col_from_request(&query);
+    let fallback_order_by_col = get_fallback_order_by_col_from_request(&ctx.url_query);
 
     // Create a channel for streaming results
     let (tx, rx) = mpsc::channel::<Result<StreamResponses, infra::errors::Error>>(100);
 
     #[cfg(feature = "enterprise")]
-    let audit_ctx = Some(AuditContext {
-        method: "POST".to_string(),
-        path: format!("/api/{}/streams", org_id),
-        query_params: query
-            .iter()
-            .map(|(k, v)| format!("{}={}", k, v))
-            .collect::<Vec<_>>()
-            .join("&"),
-        body: body_bytes,
-    });
+    let audit_ctx = Some(audit_ctx);
     #[cfg(not(feature = "enterprise"))]
     let audit_ctx = None;
     let search_type = req.search_type;
+    let SearchCtx {
+        org_id,
+        user_id,
+        trace_id,
+        stream_type,
+        ..
+    } = ctx;
     // Spawn the search task in a separate task
     tokio::spawn(process_search_stream_request(
         trace_id.clone(),
@@ -257,33 +216,7 @@ pub async fn search_http2_stream(
             Err(err) => {
                 guard.mark_finished();
                 log::error!("[HTTP2_STREAM trace_id {trace_id}] Error in search stream: {err}");
-                let err_res = match err {
-                    infra::errors::Error::ErrorCode(ref code) => {
-                        // if err code is cancelled return cancelled response
-                        match code {
-                            infra::errors::ErrorCodes::SearchCancelQuery(_) => {
-                                StreamResponses::Cancelled
-                            }
-                            _ => {
-                                let message = code.get_message();
-                                let error_detail = code.get_error_detail();
-                                let http_response = map_error_to_http_response(&err, None);
-
-                                StreamResponses::error(
-                                    http_response.status().into(),
-                                    message,
-                                    Some(error_detail),
-                                )
-                            }
-                        }
-                    }
-                    // A server-side refusal (e.g. ZO_SDR_FAIL_CLOSED) keeps its 503.
-                    infra::errors::Error::ResourceError(_) => {
-                        StreamResponses::error(err.http_status(), err.to_string(), None)
-                    }
-                    _ => StreamResponses::error(500, err.to_string(), None),
-                };
-                err_res.to_chunks()
+                stream_error_event(&err).to_chunks()
             }
         };
 
@@ -334,301 +267,42 @@ pub async fn values_http2_stream(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let cfg = get_config();
-
-    // Create a tracing span
-    let http_span = if cfg.common.should_create_span() {
-        tracing::info_span!("/api/{org_id}/_values_stream", org_id = org_id.clone())
-    } else {
-        Span::none()
-    };
+    let http_span = preamble::http_span!("/api/{org_id}/_values_stream", org_id = org_id.clone());
     let trace_id = get_or_create_trace_id(&headers, &http_span);
-
-    let user_id = user_email.user_id;
-
-    // Log the request
     log::debug!(
         "[HTTP2_STREAM trace_id {trace_id}] Received values HTTP/2 stream request for org_id: {org_id}"
     );
-
-    let mut stream_type = get_stream_type_from_request(&query).unwrap_or_default();
-
-    #[cfg(feature = "enterprise")]
-    let body_bytes = String::from_utf8_lossy(&body).to_string();
-
-    // Parse the values request
-    let mut values_req: config::meta::search::ValuesRequest = match json::from_slice(&body) {
-        Ok(v) => v,
-        Err(e) => {
-            #[cfg(feature = "enterprise")]
-            let error_message = e.to_string();
-
-            let http_response = map_error_to_http_response(&(e.into()), Some(trace_id.clone()));
-
-            // Add audit before closing
-            #[cfg(feature = "enterprise")]
-            {
-                report_to_audit(
-                    user_id,
-                    org_id.clone(),
-                    trace_id,
-                    http_response.status().into(),
-                    Some(error_message),
-                    "POST".to_string(),
-                    format!("/api/{}/_values_stream", org_id),
-                    query
-                        .iter()
-                        .map(|(k, v)| format!("{}={}", k, v))
-                        .collect::<Vec<_>>()
-                        .join("&"),
-                    body_bytes,
-                )
-                .await;
-            }
-            return http_response;
-        }
+    let mut ctx = match SearchCtx::admit(org_id, user_email.user_id, trace_id, query).await {
+        Ok(ctx) => ctx,
+        Err(refusal) => return refusal.response,
     };
-    if let Some(res) = super::protected_values_refusal(&values_req.stream_name, &trace_id) {
-        return res;
-    }
-    // check default values limit
-    if values_req.size.is_none() {
-        values_req.size = Some(config::get_config().limit.query_values_default_num);
-    }
-    let no_count = values_req.no_count;
-    let top_k = values_req.size;
-
-    // check stream type from request
-    if values_req.stream_type != stream_type {
-        stream_type = values_req.stream_type;
-    }
-
     #[cfg(feature = "enterprise")]
-    {
-        // the request's SQL or filter may read streams other than the one it names
-        if let Err(e) = search_service::check_org_search_allowed(&org_id) {
-            return (
-                StatusCode::TOO_MANY_REQUESTS,
-                axum::Json(MetaHttpResponse::error(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    e.to_string(),
-                )),
-            )
-                .into_response();
-        }
-    }
-
-    // Get use_cache from query params
-    values_req.use_cache = get_use_cache_from_request(&query);
-
-    let keyword = if !values_req.keyword.is_empty() {
-        values_req.keyword.trim().to_string()
-    } else {
-        match query.get("keyword") {
-            None => "".to_string(),
-            Some(v) => v.trim().to_string(),
-        }
-    };
-    // Build search requests per field and use only the first one
-    let reqs = match build_search_request_per_field(
-        &values_req,
-        &org_id,
-        stream_type,
-        &values_req.stream_name,
-        &keyword,
-    )
-    .await
-    {
-        Ok(r) => r,
-        Err(e) => {
-            #[cfg(feature = "enterprise")]
-            let error_message = e.to_string();
-
-            let http_response = map_error_to_http_response(&(e.into()), Some(trace_id.clone()));
-
-            // Add audit before closing
-            #[cfg(feature = "enterprise")]
-            {
-                report_to_audit(
-                    user_id,
-                    org_id.clone(),
-                    trace_id,
-                    http_response.status().into(),
-                    Some(error_message),
-                    "POST".to_string(),
-                    format!("/api/{}/_values_stream", org_id),
-                    query
-                        .iter()
-                        .map(|(k, v)| format!("{}={}", k, v))
-                        .collect::<Vec<_>>()
-                        .join("&"),
-                    body_bytes.clone(),
-                )
-                .await;
+    let audit_ctx = ctx.audit_context("_values_stream", &body);
+    let (req, stream_names, values_event_context) =
+        match prepare_values_stream(&mut ctx, &body).await {
+            Ok(v) => v,
+            Err(refusal) => {
+                #[cfg(feature = "enterprise")]
+                return ctx.audit_refusal(refusal, &audit_ctx).await;
+                #[cfg(not(feature = "enterprise"))]
+                return refusal.response;
             }
-            return http_response;
-        }
-    };
-    if reqs.is_empty() {
-        let http_response = MetaHttpResponse::bad_request("No valid fields to process");
-        // Add audit before closing
-        #[cfg(feature = "enterprise")]
-        {
-            report_to_audit(
-                user_id,
-                org_id.clone(),
-                trace_id,
-                http_response.status().into(),
-                Some("No valid fields to process".to_string()),
-                "POST".to_string(),
-                format!("/api/{}/_values_stream", org_id),
-                query
-                    .iter()
-                    .map(|(k, v)| format!("{}={}", k, v))
-                    .collect::<Vec<_>>()
-                    .join("&"),
-                body_bytes.clone(),
-            )
-            .await;
-        }
-        return http_response;
-    }
-
-    // Take only the first request
-    let (req, stream_type, field_name) = reqs.into_iter().next().unwrap();
-
-    // Get stream name directly from the values request
-    let stream_names = vec![values_req.stream_name.clone()];
-
-    // The generated SQL embeds the caller's WHERE, so a subquery can name the digest too.
-    if let Some(res) = crate::search::digest_query_refusal(&req.query.sql, stream_type, &trace_id) {
-        #[cfg(feature = "enterprise")]
-        report_to_audit(
-            user_id,
-            org_id.clone(),
-            trace_id,
-            res.status().into(),
-            Some("Unauthorized Access".to_string()),
-            "POST".to_string(),
-            format!("/api/{}/_values_stream", org_id),
-            query
-                .iter()
-                .map(|(k, v)| format!("{}={}", k, v))
-                .collect::<Vec<_>>()
-                .join("&"),
-            body_bytes.clone(),
-        )
-        .await;
-        return res;
-    }
-
-    // Check permissions for each stream
-    #[cfg(feature = "enterprise")]
-    for stream_name in stream_names.iter() {
-        if let Some(res) = check_stream_permissions(
-            stream_name,
-            &org_id,
-            &user_id,
-            &stream_type,
-            StreamPermissionResourceType::Search,
-        )
-        .await
-        {
-            // Add audit before closing
-            #[cfg(feature = "enterprise")]
-            {
-                report_to_audit(
-                    user_id,
-                    org_id.clone(),
-                    trace_id,
-                    res.status().into(),
-                    Some("Unauthorized Access".to_string()),
-                    "POST".to_string(),
-                    format!("/api/{}/_values_stream", org_id),
-                    query
-                        .iter()
-                        .map(|(k, v)| format!("{}={}", k, v))
-                        .collect::<Vec<_>>()
-                        .join("&"),
-                    body_bytes.clone(),
-                )
-                .await;
-            }
-            return res;
-        }
-    }
-
-    // the generated SQL embeds the caller's WHERE, so cipher keys it names need the same check
-    #[cfg(feature = "enterprise")]
-    if let Some(res) = check_cipher_key_permissions(&org_id, &user_id, &req.query.sql).await {
-        report_to_audit(
-            user_id,
-            org_id.clone(),
-            trace_id,
-            res.status().into(),
-            Some("Unauthorized Access to key".to_string()),
-            "POST".to_string(),
-            format!("/api/{}/_values_stream", org_id),
-            query
-                .iter()
-                .map(|(k, v)| format!("{}={}", k, v))
-                .collect::<Vec<_>>()
-                .join("&"),
-            body_bytes.clone(),
-        )
-        .await;
-        return res;
-    }
-    #[cfg(feature = "enterprise")]
-    if let Some(res) = crate::search::check_query_fn_permissions(
-        &org_id,
-        &user_id,
-        values_req.vrl_fn.as_deref().as_slice(),
-    )
-    .await
-    {
-        report_to_audit(
-            user_id,
-            org_id.clone(),
-            trace_id,
-            res.status().into(),
-            Some("Unauthorized Access".to_string()),
-            "POST".to_string(),
-            format!("/api/{}/_values_stream", org_id),
-            query
-                .iter()
-                .map(|(k, v)| format!("{}={}", k, v))
-                .collect::<Vec<_>>()
-                .join("&"),
-            body_bytes.clone(),
-        )
-        .await;
-        return res;
-    }
+        };
 
     // Create a channel for streaming results
-    let (tx, rx) =
-        mpsc::channel::<Result<config::meta::search::StreamResponses, infra::errors::Error>>(100);
-
-    let values_event_context = ValuesEventContext {
-        field: field_name,
-        top_k,
-        no_count,
-    };
+    let (tx, rx) = mpsc::channel::<Result<StreamResponses, infra::errors::Error>>(100);
 
     #[cfg(feature = "enterprise")]
-    let audit_ctx = Some(AuditContext {
-        method: "POST".to_string(),
-        path: format!("/api/{}/streams", org_id),
-        query_params: query
-            .iter()
-            .map(|(k, v)| format!("{}={}", k, v))
-            .collect::<Vec<_>>()
-            .join("&"),
-        body: body_bytes,
-    });
+    let audit_ctx = Some(audit_ctx);
     #[cfg(not(feature = "enterprise"))]
     let audit_ctx = None;
+    let SearchCtx {
+        org_id,
+        user_id,
+        trace_id,
+        stream_type,
+        ..
+    } = ctx;
 
     // Spawn the search task to process the request
     tokio::spawn(process_search_stream_request(
@@ -656,7 +330,7 @@ pub async fn values_http2_stream(
     let stream = tokio_stream::wrappers::ReceiverStream::new(rx).flat_map(move |result| {
         let chunks_iter = match result {
             Ok(v) => {
-                if matches!(v, config::meta::search::StreamResponses::Done) {
+                if matches!(v, StreamResponses::Done) {
                     guard.mark_finished();
                 }
                 v.to_chunks()
@@ -664,28 +338,7 @@ pub async fn values_http2_stream(
             Err(err) => {
                 guard.mark_finished();
                 log::error!("[HTTP2_STREAM trace_id {trace_id}] Error in values stream: {err}");
-                let err_res = match err {
-                    infra::errors::Error::ErrorCode(ref code) => {
-                        let message = code.get_message();
-                        let error_detail = code.get_error_detail();
-                        let http_response = map_error_to_http_response(&err, None);
-
-                        config::meta::search::StreamResponses::error(
-                            http_response.status().into(),
-                            message,
-                            Some(error_detail),
-                        )
-                    }
-                    infra::errors::Error::ResourceError(_) => {
-                        config::meta::search::StreamResponses::error(
-                            err.http_status(),
-                            err.to_string(),
-                            None,
-                        )
-                    }
-                    _ => config::meta::search::StreamResponses::error(500, err.to_string(), None),
-                };
-                err_res.to_chunks()
+                stream_error_event(&err).to_chunks()
             }
         };
 
@@ -699,21 +352,35 @@ pub async fn values_http2_stream(
         .unwrap()
 }
 
+/// The SSE event a failed search ends its stream with.
+pub(crate) fn stream_error_event(err: &infra::errors::Error) -> StreamResponses {
+    match err {
+        infra::errors::Error::ErrorCode(infra::errors::ErrorCodes::SearchCancelQuery(_)) => {
+            StreamResponses::Cancelled
+        }
+        infra::errors::Error::ErrorCode(code) => StreamResponses::error(
+            map_error_to_http_response(err, None).status().into(),
+            code.get_message(),
+            Some(code.get_error_detail()),
+        ),
+        // A server-side refusal (e.g. ZO_SDR_FAIL_CLOSED) keeps its 503.
+        infra::errors::Error::ResourceError(_) => {
+            StreamResponses::error(err.http_status(), err.to_string(), None)
+        }
+        _ => StreamResponses::error(500, err.to_string(), None),
+    }
+}
+
 /// Parses and prepares a `_search_stream` body and plans its SQL; the handler authorizes it.
-async fn prepare_stream_search(
-    org_id: &str,
-    trace_id: &str,
-    query: &HashMap<String, String>,
-    body: &[u8],
-) -> Result<StreamSearch, Refusal> {
-    let stream_type = get_stream_type_from_request(query).unwrap_or_default();
-    let is_ui_histogram = get_is_ui_histogram_from_request(query);
-    let is_multi_stream_search = get_is_multi_stream_search_from_request(query);
+async fn prepare_stream_search(ctx: &SearchCtx, body: &[u8]) -> Result<StreamSearch, Refusal> {
+    let (org_id, trace_id, stream_type) = (ctx.org_id.as_str(), &ctx.trace_id, ctx.stream_type);
+    let is_ui_histogram = get_is_ui_histogram_from_request(&ctx.url_query);
+    let is_multi_stream_search = get_is_multi_stream_search_from_request(&ctx.url_query);
     let mut req: Request =
         json::from_slice(body).map_err(|e| Refusal::error(e.into(), trace_id))?;
     // The SQL is planned with the body's search type only, before the URL fills it in.
     let body_search_type = req.search_type;
-    let stream_names = preamble::prepare(trace_id, query, &mut req)?;
+    let stream_names = preamble::prepare(ctx, &mut req)?;
     let sql_refusal = |e: infra::errors::Error| {
         log::error!("[trace_id: {trace_id}] Error parsing sql: {e:?}");
         Refusal::error(e, trace_id)
@@ -729,15 +396,10 @@ async fn prepare_stream_search(
     let mut converted_histogram_query = None;
     let mut histogram_breakdown_field = None;
     if is_ui_histogram {
-        let (converted, breakdown_field) = preamble::convert_ui_histogram(
-            org_id,
-            stream_type,
-            &stream_names,
-            is_multi_stream_search,
-            &mut req,
-        )
-        .await
-        .map_err(|e| Refusal::error(e, trace_id))?;
+        let (converted, breakdown_field) =
+            preamble::convert_ui_histogram(ctx, &stream_names, is_multi_stream_search, &mut req)
+                .await
+                .map_err(|e| Refusal::error(e, trace_id))?;
         converted_histogram_query = Some(converted);
         histogram_breakdown_field = breakdown_field;
         sql = get_sql(&req.query, org_id, stream_type, body_search_type)
@@ -749,8 +411,10 @@ async fn prepare_stream_search(
     }
 
     #[cfg(not(feature = "enterprise"))]
-    if let Some(res) = crate::search::digest_query_refusal(&req.query.sql, stream_type, trace_id) {
-        return Err(Refusal { response: res });
+    if let Some(refusal) =
+        crate::search::digest_query_refusal(&req.query.sql, stream_type, trace_id)
+    {
+        return Err(refusal);
     }
 
     // 0 means size 0 with no positive SQL LIMIT, so use the default; negative stays unlimited.
@@ -765,7 +429,6 @@ async fn prepare_stream_search(
     }
     Ok(StreamSearch {
         req,
-        stream_type,
         stream_names,
         is_ui_histogram,
         is_multi_stream_search,
@@ -773,6 +436,66 @@ async fn prepare_stream_search(
         converted_histogram_query,
         histogram_breakdown_field,
     })
+}
+
+/// Parses a `_values_stream` body into its first field's search and authorizes it.
+async fn prepare_values_stream(
+    ctx: &mut SearchCtx,
+    body: &[u8],
+) -> Result<(Request, Vec<String>, ValuesEventContext), Refusal> {
+    let mut values_req: ValuesRequest =
+        json::from_slice(body).map_err(|e| Refusal::error(e.into(), &ctx.trace_id))?;
+    if let Some(refusal) = super::protected_values_refusal(&values_req.stream_name, &ctx.trace_id) {
+        return Err(refusal);
+    }
+    if values_req.size.is_none() {
+        values_req.size = Some(get_config().limit.query_values_default_num);
+    }
+    ctx.stream_type = values_req.stream_type;
+    values_req.use_cache = get_use_cache_from_request(&ctx.url_query);
+    let keyword = if !values_req.keyword.is_empty() {
+        values_req.keyword.trim().to_string()
+    } else {
+        ctx.url_query
+            .get("keyword")
+            .map_or_else(String::new, |v| v.trim().to_string())
+    };
+    let reqs = build_search_request_per_field(
+        &values_req,
+        &ctx.org_id,
+        ctx.stream_type,
+        &values_req.stream_name,
+        &keyword,
+    )
+    .await
+    .map_err(|e| Refusal::error(e.into(), &ctx.trace_id))?;
+    let Some((req, _, field)) = reqs.into_iter().next() else {
+        return Err(Refusal::bad_request("No valid fields to process"));
+    };
+    let stream_names = vec![values_req.stream_name.clone()];
+
+    // The generated SQL embeds the caller's WHERE, so a subquery can name the digest too.
+    if let Some(refusal) =
+        crate::search::digest_query_refusal(&req.query.sql, ctx.stream_type, &ctx.trace_id)
+    {
+        return Err(refusal);
+    }
+    #[cfg(feature = "enterprise")]
+    preamble::authorize(
+        ctx,
+        StreamPermissionResourceType::Search,
+        &req.query.sql,
+        values_req.vrl_fn.as_deref().as_slice(),
+        req.clear_cache,
+        &stream_names,
+    )
+    .await?;
+    let values_event_context = ValuesEventContext {
+        field,
+        top_k: values_req.size,
+        no_count: values_req.no_count,
+    };
+    Ok((req, stream_names, values_event_context))
 }
 
 // Helper function to get histogram interval from sql query
