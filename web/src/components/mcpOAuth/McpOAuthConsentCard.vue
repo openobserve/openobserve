@@ -33,7 +33,7 @@ const props = defineProps<{
 }>();
 
 const remote = defineModel<boolean>("remote", { default: false });
-const access = defineModel<McpAccess>("access", { default: "role" });
+const access = defineModel<McpAccess>("access", { default: "read" });
 const emit = defineEmits<{ decide: [decision: "allow" | "cancel"]; switchAccount: [] }>();
 
 const { t } = useI18nTyped();

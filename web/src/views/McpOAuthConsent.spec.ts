@@ -207,7 +207,7 @@ describe("McpOAuthConsent", () => {
       form: { req: "signed-req", decision: "allow", access: "role" },
     },
     {
-      name: "full: choosing Read only posts access=read",
+      name: "full, a live grant with the role: choosing Read only posts access=read",
       framed: false,
       answers: [screen({})],
       act: async (w: VueWrapper) => {
@@ -221,11 +221,12 @@ describe("McpOAuthConsent", () => {
       form: { req: "signed-req", decision: "allow", access: "read" },
     },
     {
-      name: "full, the app asked for mcp_read: Read only is pre-selected",
+      name: "full, a new connection: Read only is pre-selected and the role is still offered",
       framed: false,
       answers: [screen({ access: "read" })],
       act: async (w: VueWrapper) => {
         expect(w.get(testId("mcp-oauth-access-read")).attributes("data-state")).toBe("checked");
+        expect(w.get(testId("mcp-oauth-access-role")).attributes("data-state")).toBe("unchecked");
         await click(w, "mcp-oauth-allow");
       },
       posts: [QUERY],
