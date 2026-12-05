@@ -168,10 +168,10 @@ pub async fn extract_patterns(
         }
 
         match patterns::extract(&trace_id, &org_id, &user_id, req, &stream_names).await {
-            Ok(Some(patterns)) => MetaHttpResponse::json(patterns),
+            Ok(Some(patterns)) => with_audit_trace(MetaHttpResponse::json(patterns), trace_id),
             Ok(None) => {
                 log::warn!("[PATTERNS trace_id {trace_id}] No patterns were extracted");
-                MetaHttpResponse::json(serde_json::json!({
+                let empty = MetaHttpResponse::json(serde_json::json!({
                     "patterns": [],
                     "statistics": {
                         "total_logs_analyzed": 0,
@@ -179,7 +179,8 @@ pub async fn extract_patterns(
                         "coverage_percentage": 0.0,
                         "extraction_time_ms": 0
                     }
-                }))
+                }));
+                with_audit_trace(empty, trace_id)
             }
             Err(e) => {
                 log::error!("[PATTERNS trace_id {trace_id}] Error during pattern extraction: {e}");
@@ -214,6 +215,15 @@ pub async fn extract_patterns(
         drop(user_id);
         MetaHttpResponse::forbidden("Pattern extraction is an enterprise feature")
     }
+}
+
+/// Tags a successful extraction with its trace, so its audit record links to the search.
+#[cfg(feature = "enterprise")]
+fn with_audit_trace(mut response: Response, trace_id: String) -> Response {
+    response
+        .extensions_mut()
+        .insert(crate::common::meta::http::AuditTraceId(trace_id));
+    response
 }
 
 #[cfg(test)]
