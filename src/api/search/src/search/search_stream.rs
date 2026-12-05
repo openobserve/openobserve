@@ -32,7 +32,7 @@ use log;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search::utils::is_permissable_function_error;
-use search_service::streaming::{StreamSearchInput, process_search_stream_request};
+use search_service::{input::SearchInput, streaming::process_search_stream_request};
 use tokio::sync::mpsc;
 use tracing::Instrument;
 
@@ -149,7 +149,7 @@ pub async fn search_http2_stream(
     };
     let fallback_order_by_col = get_fallback_order_by_col_from_request(&ctx.url_query);
     let is_ui = req.search_type == Some(SearchEventType::UI);
-    let input = StreamSearchInput {
+    let input = SearchInput {
         fallback_order_by_col,
         is_multi_stream_search,
         ..stream_input(&ctx, req)
@@ -244,8 +244,8 @@ pub async fn values_http2_stream(
 }
 
 /// An HTTP caller's streaming search of `req`, keeping the stream's max query range.
-fn stream_input(ctx: &SearchCtx, req: Request) -> StreamSearchInput {
-    StreamSearchInput::new(
+fn stream_input(ctx: &SearchCtx, req: Request) -> SearchInput {
+    SearchInput::new(
         &ctx.trace_id,
         &ctx.org_id,
         &ctx.user_id,
@@ -258,7 +258,7 @@ fn stream_input(ctx: &SearchCtx, req: Request) -> StreamSearchInput {
 fn serve_stream_search(
     ctx: SearchCtx,
     #[cfg(feature = "enterprise")] audit_ctx: AuditContext,
-    input: StreamSearchInput,
+    input: SearchInput,
     http_span: tracing::Span,
     shape: impl FnMut(&mut config::meta::search::Response) + Send + 'static,
 ) -> Response {

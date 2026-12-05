@@ -26,6 +26,7 @@ use config::{
 };
 use infra::errors::{Error, ErrorCodes};
 use search_service as SearchService;
+use search_service::input::{RangeLimit, SearchInput};
 use serde::Serialize;
 use tokio::time::Instant;
 use utoipa::ToSchema;
@@ -257,17 +258,16 @@ impl LookupContext {
 
         let sql = query.sql(&self.trace_columns, &self.result_columns, ids);
         let request = query.request(sql, range, remaining);
-        let search = SearchService::cache::search(
-            &trace_id,
-            &self.org_id,
-            StreamType::Logs,
-            Some(self.user_id.clone()),
-            &request,
-            range_error,
-            false,
-            None,
-            false,
-        );
+        let search = SearchService::cache::search(SearchInput {
+            range_limit: RangeLimit::cut_by_caller(range_error),
+            ..SearchInput::new(
+                &trace_id,
+                &self.org_id,
+                &self.user_id,
+                StreamType::Logs,
+                request,
+            )
+        });
 
         // The search's own timeout starts only at execution, after file listing and queueing.
         let Ok(response) = tokio::time::timeout(remaining, search).await else {

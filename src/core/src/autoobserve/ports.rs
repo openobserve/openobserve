@@ -49,7 +49,7 @@ use o2_enterprise::enterprise::autoobserve::{
     },
     stream_silence::PRESENCE_RETENTION_DAYS,
 };
-use search_service::streaming::StreamSearchInput;
+use search_service::input::{RangeLimit, SearchInput};
 use serde_json::Value;
 
 /// The stream types the engine reads; the rest are internal bookkeeping.
@@ -613,9 +613,9 @@ async fn search_streamed(
     timeout: Duration,
 ) -> Result<SearchPage, InfraError> {
     let req = engine_request(sql, range, (0, size), timeout);
-    let input = StreamSearchInput {
-        skip_max_query_range: true,
-        ..StreamSearchInput::new(trace_id, org, "", stream_type, req)
+    let input = SearchInput {
+        range_limit: RangeLimit::Skip,
+        ..SearchInput::new(trace_id, org, "", stream_type, req)
     };
     let resp = search_service::streaming::collect::search_partition_mode(input).await?;
     if resp.is_partial {

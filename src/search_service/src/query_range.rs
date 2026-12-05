@@ -8,11 +8,14 @@
 use config::{
     get_config,
     meta::{
+        search::Request,
         stream::StreamType,
         user::{User, UserRole},
     },
-    utils::query_range::get_default_max_query_range,
+    utils::query_range::{clamp_start_time, get_default_max_query_range},
 };
+
+use crate::input::RangeLimit;
 
 /// Get the maximum query range considering service-account restrictions,
 /// stream settings, and the global default.
@@ -84,6 +87,38 @@ pub async fn get_max_query_range(
     .unwrap_or(0)
 }
 
+/// Applies `limit` to `req` and returns the note its response reports, if any.
+pub async fn apply_range_limit(
+    trace_id: &str,
+    org_id: &str,
+    user_id: &str,
+    stream_type: StreamType,
+    stream_names: &[String],
+    limit: &RangeLimit,
+    req: &mut Request,
+) -> Option<String> {
+    match limit {
+        RangeLimit::Skip => None,
+        RangeLimit::CutByCaller(note) => Some(note.clone()),
+        RangeLimit::Apply => {
+            let hours = get_max_query_range(stream_names, org_id, user_id, stream_type).await;
+            cut_window(trace_id, req, hours)
+        }
+    }
+}
+
+/// Cuts `req` to its newest `max_query_range` hours; returns the note when it cut.
+fn cut_window(trace_id: &str, req: &mut Request, max_query_range: i64) -> Option<String> {
+    let clamped = clamp_start_time(req.query.start_time, req.query.end_time, max_query_range)?;
+    req.query.start_time = clamped;
+    log::info!(
+        "[trace_id {trace_id}] Query duration is modified due to query range restriction of {max_query_range} hours, new start_time: {clamped}"
+    );
+    Some(format!(
+        "Query duration is modified due to query range restriction of {max_query_range} hours"
+    ))
+}
+
 /// The stricter of two limits in hours, where 0 or less is unlimited.
 fn strictest(a: i64, b: i64) -> i64 {
     match (a, b) {
@@ -95,9 +130,9 @@ fn strictest(a: i64, b: i64) -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use config::meta::stream::StreamType;
+    use config::meta::{search::Request, stream::StreamType};
 
-    use super::{get_max_query_range, strictest};
+    use super::{RangeLimit, apply_range_limit, cut_window, get_max_query_range, strictest};
 
     #[test]
     fn the_strictest_limit_wins_and_zero_is_unlimited() {
@@ -107,6 +142,40 @@ mod tests {
         assert_eq!(strictest(0, 0), 0);
         assert_eq!(strictest(-1, 6), 6);
         assert_eq!(strictest(6, -1), 6);
+    }
+
+    #[test]
+    fn cut_window_keeps_the_newest_hours() {
+        const HOUR: i64 = 3_600_000_000;
+        let mut req = Request::default();
+        req.query.start_time = 0;
+        req.query.end_time = 10 * HOUR;
+        assert!(cut_window("t", &mut req, 0).is_none());
+        assert_eq!(req.query.start_time, 0);
+        let note = cut_window("t", &mut req, 2).unwrap();
+        assert_eq!(req.query.start_time, 8 * HOUR);
+        assert!(note.contains("restriction of 2 hours"));
+    }
+
+    #[tokio::test]
+    async fn a_caller_cut_window_is_reported_untouched() {
+        let mut req = Request::default();
+        req.query.end_time = 10;
+        let note = RangeLimit::cut_by_caller("cut".to_string());
+        let reported = apply_range_limit("t", "org", "", StreamType::Logs, &[], &note, &mut req);
+        assert_eq!(reported.await.as_deref(), Some("cut"));
+        assert_eq!(RangeLimit::cut_by_caller(String::new()), RangeLimit::Skip);
+        let skipped = apply_range_limit(
+            "t",
+            "org",
+            "",
+            StreamType::Logs,
+            &[],
+            &RangeLimit::Skip,
+            &mut req,
+        );
+        assert!(skipped.await.is_none());
+        assert_eq!(req.query.start_time, 0);
     }
 
     #[tokio::test]

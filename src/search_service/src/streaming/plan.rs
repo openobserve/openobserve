@@ -22,8 +22,7 @@ use config::{
     utils::sql::is_eligible_for_histogram,
 };
 
-use super::StreamSearchInput;
-use crate::{cache as search_cache, query_range::get_max_query_range};
+use crate::{cache as search_cache, input::SearchInput, query_range::apply_range_limit};
 
 /// Everything a streaming search decides before it runs, for all its partitions and cached steps.
 pub(crate) struct SearchPlan {
@@ -44,14 +43,15 @@ pub(crate) struct SearchPlan {
 
 impl SearchPlan {
     /// Plans `input` and rewrites its request into the form every partition runs.
-    pub(crate) async fn build(input: &mut StreamSearchInput) -> Result<Self, infra::errors::Error> {
+    pub(crate) async fn build(input: &mut SearchInput) -> Result<Self, infra::errors::Error> {
         let (stream_names, scan_order, row_cap) = parse_sql(input).await?;
-        let StreamSearchInput {
+        let SearchInput {
             trace_id,
             org_id,
             user_id,
             stream_type,
             req,
+            range_limit,
             ..
         } = input;
         let cache_mode = search_cache::CacheMode::from_request(req);
@@ -60,13 +60,16 @@ impl SearchPlan {
         req.query.query_fn = row_fn;
         crate::raw_streams::resolve_request(trace_id, org_id, *stream_type, Some(user_id), req)
             .await;
-        // 0 is unlimited: a background job reads its whole window, and an HTTP caller clamped it.
-        let max_query_range = if input.skip_max_query_range {
-            0
-        } else {
-            get_max_query_range(&stream_names, org_id, user_id, *stream_type).await
-        };
-        let range_warning = clamp_to_max_range(trace_id, req, max_query_range);
+        let range_warning = apply_range_limit(
+            trace_id,
+            org_id,
+            user_id,
+            *stream_type,
+            &stream_names,
+            range_limit,
+            req,
+        )
+        .await;
         let is_histogram_eligible =
             is_eligible_for_histogram(&req.query.sql, input.is_multi_stream_search).ok();
         crate::sql::Sql::normalize_query(&mut req.query)?;
@@ -88,7 +91,7 @@ impl SearchPlan {
 /// Parses the SQL once: fills in the search type, size and histogram interval, and returns the
 /// stream names, the scan order and the probing caller's row cap.
 async fn parse_sql(
-    input: &mut StreamSearchInput,
+    input: &mut SearchInput,
 ) -> Result<(Vec<String>, OrderBy, Option<usize>), infra::errors::Error> {
     let req: &mut Request = &mut input.req;
     let search_type = *req.search_type.get_or_insert(SearchEventType::Other);
@@ -123,23 +126,6 @@ async fn parse_sql(
     Ok((stream_names, scan_order, row_cap))
 }
 
-/// Cuts the window to the newest `max_query_range` hours, before the result cache is read, so a
-/// search reads the same range with or without cache hits.
-fn clamp_to_max_range(trace_id: &str, req: &mut Request, max_query_range: i64) -> Option<String> {
-    let clamped = config::utils::query_range::clamp_start_time(
-        req.query.start_time,
-        req.query.end_time,
-        max_query_range,
-    )?;
-    req.query.start_time = clamped;
-    log::info!(
-        "[HTTP2_STREAM trace_id {trace_id}] Query duration is modified due to query range restriction of {max_query_range} hours, new start_time: {clamped}"
-    );
-    Some(format!(
-        "Query duration is modified due to query range restriction of {max_query_range} hours"
-    ))
-}
-
 /// The default limit a query with no SQL LIMIT and a capped size is truncated to.
 fn truncation_cap(sql_limit: i64, default_limit: i64) -> Option<usize> {
     (sql_limit <= 0 && sql_limit > QUERY_WITH_NO_LIMIT && default_limit > 0)
@@ -148,9 +134,7 @@ fn truncation_cap(sql_limit: i64, default_limit: i64) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use config::meta::search::Request;
-
-    use super::{clamp_to_max_range, truncation_cap};
+    use super::truncation_cap;
 
     #[test]
     fn truncation_cap_applies_only_without_limit_and_without_unlimited_size() {
@@ -159,18 +143,5 @@ mod tests {
         assert_eq!(truncation_cap(config::QUERY_WITH_NO_LIMIT, 100), None);
         assert_eq!(truncation_cap(25, 100), None);
         assert_eq!(truncation_cap(0, -1), None);
-    }
-
-    #[test]
-    fn clamp_cuts_the_window_to_the_newest_hours() {
-        const HOUR: i64 = 3_600_000_000;
-        let mut req = Request::default();
-        req.query.start_time = 0;
-        req.query.end_time = 10 * HOUR;
-        assert!(clamp_to_max_range("t", &mut req, 0).is_none());
-        assert_eq!(req.query.start_time, 0);
-        let warning = clamp_to_max_range("t", &mut req, 2).unwrap();
-        assert_eq!(req.query.start_time, 8 * HOUR);
-        assert!(warning.contains("restriction of 2 hours"));
     }
 }

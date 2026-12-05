@@ -39,7 +39,10 @@ use {
 };
 
 use crate as SearchService;
-use crate::searcher::Searcher;
+use crate::{
+    input::{RangeLimit, SearchInput},
+    searcher::Searcher,
+};
 
 #[tonic::async_trait]
 impl Search for Searcher {
@@ -61,19 +64,20 @@ impl Search for Searcher {
         request.raw_streams = Some(search::RawStreams::from(req.raw_streams));
         let stream_type = StreamType::from(req.stream_type.as_str());
         // a job's leader runs here, so partition planning and the aggregation cache stay local
-        let ret = if request.search_type == Some(search::SearchEventType::SearchJob) {
-            let job_size = request.query.size;
-            let input = SearchService::streaming::StreamSearchInput {
-                // A job reads its whole window.
-                skip_max_query_range: true,
-                ..SearchService::streaming::StreamSearchInput::new(
-                    &req.trace_id,
-                    &req.org_id,
-                    req.user_id.as_deref().unwrap_or_default(),
-                    stream_type,
-                    request,
-                )
-            };
+        let is_job = request.search_type == Some(search::SearchEventType::SearchJob);
+        let job_size = request.query.size;
+        let input = SearchInput {
+            // A job reads its whole window, and any other sender already cut it.
+            range_limit: RangeLimit::Skip,
+            ..SearchInput::new(
+                &req.trace_id,
+                &req.org_id,
+                req.user_id.as_deref().unwrap_or_default(),
+                stream_type,
+                request,
+            )
+        };
+        let ret = if is_job {
             let res = SearchService::streaming::collect::search_partition_mode(input).await;
             // a larger SQL LIMIT wins inside the pipeline; cut before the rows cross gRPC
             res.map(|mut res| {
@@ -81,18 +85,7 @@ impl Search for Searcher {
                 res
             })
         } else {
-            SearchService::cache::search(
-                &req.trace_id,
-                &req.org_id,
-                stream_type,
-                req.user_id.clone(),
-                &request,
-                "".to_string(),
-                false,
-                None,
-                false,
-            )
-            .await
+            SearchService::cache::search(input).await
         };
 
         match ret {

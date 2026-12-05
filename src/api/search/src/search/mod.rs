@@ -51,7 +51,10 @@ use search::{
     sql::visitor::pickup_where::pickup_where, utils::is_permissable_function_error,
 };
 use search_service as SearchService;
-use search_service::query_range::get_max_query_range;
+use search_service::{
+    input::{RangeLimit, SearchInput},
+    query_range::get_max_query_range,
+};
 use tracing::{Instrument, Span};
 use transform as functions;
 use usage_reporting::{http_report_metrics, report_request_usage_stats};
@@ -227,48 +230,22 @@ pub async fn search(
         .agent_options
         .as_ref()
         .is_some_and(|o| o.mode == AgentSearchMode::Partition);
+    let search_type = req.search_type;
+    let output_format = req.agent_options.as_ref().map(|o| o.output_format);
+    let input = SearchInput {
+        fallback_order_by_col: get_fallback_order_by_col_from_request(url_query),
+        is_multi_stream_search,
+        dashboard_info,
+        ..SearchInput::new(trace_id, org_id, user_id, stream_type, req)
+    };
     let res = if use_partition_mode {
-        let input = SearchService::streaming::StreamSearchInput {
-            fallback_order_by_col: get_fallback_order_by_col_from_request(url_query),
-            is_multi_stream_search,
-            ..SearchService::streaming::StreamSearchInput::new(
-                trace_id,
-                org_id,
-                user_id,
-                stream_type,
-                req.clone(),
-            )
-        };
         SearchService::streaming::collect::search_partition_mode(input)
             .instrument(http_span)
             .await
     } else {
-        let max_query_range =
-            get_max_query_range(&stream_names, org_id, user_id, stream_type).await;
-        let mut range_error = String::new();
-        if let Some(clamped) = config::utils::query_range::clamp_start_time(
-            req.query.start_time,
-            req.query.end_time,
-            max_query_range,
-        ) {
-            req.query.start_time = clamped;
-            range_error = format!(
-                "Query duration is modified due to query range restriction of {max_query_range} hours"
-            );
-        }
-        SearchService::cache::search(
-            trace_id,
-            org_id,
-            stream_type,
-            Some(user_id.to_string()),
-            &req,
-            range_error,
-            false,
-            dashboard_info,
-            is_multi_stream_search,
-        )
-        .instrument(http_span)
-        .await
+        SearchService::cache::search(input)
+            .instrument(http_span)
+            .await
     };
     match res {
         Ok(mut res) => {
@@ -277,15 +254,15 @@ pub async fn search(
             res.histogram_breakdown_field = histogram_breakdown_field;
 
             // Check if function error is only query limit default error and only `ui`
-            if req.search_type == Some(SearchEventType::UI)
+            if search_type == Some(SearchEventType::UI)
                 && is_permissable_function_error(&res.function_error)
             {
                 res.function_error.clear();
                 res.is_partial = false;
             }
 
-            if let Some(opts) = req.agent_options.as_ref() {
-                agent_format::apply_output_format(&mut res, opts.output_format);
+            if let Some(output_format) = output_format {
+                agent_format::apply_output_format(&mut res, output_format);
             }
 
             Json(res).into_response()
@@ -294,10 +271,7 @@ pub async fn search(
             // swap the engine's pruned valid-fields list for the real schema
             // so the error response can carry useful suggestions
             let err = utils::enrich_field_error(err, org_id, stream_type, &stream_names).await;
-            let search_type = req
-                .search_type
-                .map(|t| t.to_string())
-                .unwrap_or("".to_string());
+            let search_type = search_type.map(|t| t.to_string()).unwrap_or("".to_string());
             http_report_metrics(
                 start,
                 org_id,
@@ -888,18 +862,10 @@ async fn values_inner(ctx: &SearchCtx, stream_name: &str, http_span: Span) -> Re
         let mut req = req.clone();
         req.query.sql = sql;
 
-        let search_res = SearchService::cache::search(
-            trace_id,
-            org_id,
-            stream_type,
-            Some(user_id.to_string()),
-            &req,
-            "".to_string(),
-            false,
-            None,
-            // `is_multi_stream_search` false for values
-            false,
-        )
+        let search_res = SearchService::cache::search(SearchInput {
+            range_limit: RangeLimit::Skip,
+            ..SearchInput::new(trace_id, org_id, user_id, stream_type, req)
+        })
         .instrument(http_span)
         .await;
         let resp_search = match search_res {

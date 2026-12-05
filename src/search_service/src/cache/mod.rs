@@ -20,7 +20,6 @@ use config::{
     cluster::LOCAL_NODE,
     get_config,
     meta::{
-        dashboards::usage_report::DashboardInfo,
         function::RESULT_ARRAY_SKIP_VRL,
         search::{self, PARTIAL_ERROR_RESPONSE_MESSAGE, ResponseTook},
         self_reporting::usage::{RequestStats, UsageType},
@@ -55,7 +54,9 @@ use crate::datafusion::physical_optimizer::sdr_redact::redaction_digest;
 use crate::{
     self as SearchService,
     cache::{cacher::check_cache, result_utils::extract_timestamp_range},
+    input::{RangeLimit, SearchInput},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
+    query_range::apply_range_limit,
 };
 
 pub mod cacher;
@@ -87,18 +88,36 @@ impl CacheMode {
 }
 
 #[tracing::instrument(name = "service:search:cacher:search", skip_all)]
-#[allow(clippy::too_many_arguments)]
-pub async fn search(
-    trace_id: &str,
-    org_id: &str,
-    stream_type: StreamType,
-    user_id: Option<String>,
-    in_req: &search::Request,
-    range_error: String,
-    is_http2_streaming: bool,
-    dashboard_info: Option<DashboardInfo>,
-    is_multi_stream_search: bool,
-) -> Result<search::Response, Error> {
+pub async fn search(input: SearchInput) -> Result<search::Response, Error> {
+    let SearchInput {
+        trace_id,
+        org_id,
+        user_id,
+        stream_type,
+        req: mut in_req,
+        range_limit,
+        is_multi_stream_search,
+        dashboard_info,
+        is_http2_streaming,
+        ..
+    } = input;
+    let stream_names = match range_limit {
+        RangeLimit::Apply => resolve_stream_names(&in_req.query.sql).unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let range_error = apply_range_limit(
+        &trace_id,
+        &org_id,
+        &user_id,
+        stream_type,
+        &stream_names,
+        &range_limit,
+        &mut in_req,
+    )
+    .await
+    .unwrap_or_default();
+    let (trace_id, org_id, in_req) = (trace_id.as_str(), org_id.as_str(), &in_req);
+    let user_id = (!user_id.is_empty()).then_some(user_id);
     let start = std::time::Instant::now();
     let started_at = Utc::now().timestamp_micros();
     let cfg = get_config();

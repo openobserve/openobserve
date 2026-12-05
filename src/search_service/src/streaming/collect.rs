@@ -19,12 +19,13 @@
 use config::meta::search::{CAPPED_RESULTS_MSG, Response, StreamResponses};
 use tokio::sync::mpsc;
 
-use super::{EVENT_CHANNEL_SIZE, StreamSearchInput, emit::Emitter, plan::SearchPlan, run_planned};
+use super::{EVENT_CHANNEL_SIZE, emit::Emitter, plan::SearchPlan, run_planned};
+use crate::input::SearchInput;
 
 /// Entry point for `agent_options.mode = partition`: run the partitioned
 /// streaming search and return the folded single response.
 pub async fn search_partition_mode(
-    mut input: StreamSearchInput,
+    mut input: SearchInput,
 ) -> Result<Response, infra::errors::Error> {
     // fold_page keeps only the last streaming aggs event, so earlier slices need not merge.
     input.req.query.streaming_slice_only = true;

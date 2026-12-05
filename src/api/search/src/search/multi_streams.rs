@@ -38,7 +38,9 @@ use infra::errors;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search_service::{
-    self as SearchService, query_range::get_settings_max_query_range,
+    self as SearchService,
+    input::{RangeLimit, SearchInput},
+    query_range::get_settings_max_query_range,
     streaming::process_search_stream_request_multi,
 };
 use tokio::sync::mpsc;
@@ -335,19 +337,12 @@ pub async fn search_multi(
 
         let trace_id = trace_id.clone();
         // do search
-        let search_res = SearchService::cache::search(
-            &trace_id,
-            org_id,
-            stream_type,
-            Some(user_id.to_string()),
-            &req,
-            range_error.clone(),
-            false,
-            dashboard_info.clone(),
-            // `is_multi_stream_search` is false here because search happens for every sql query in
-            // the given array of queries
-            false,
-        )
+        // Each SQL of the array runs as its own single-stream search.
+        let search_res = SearchService::cache::search(SearchInput {
+            range_limit: RangeLimit::cut_by_caller(range_error.clone()),
+            dashboard_info: dashboard_info.clone(),
+            ..SearchInput::new(&trace_id, org_id, user_id, stream_type, req.clone())
+        })
         .instrument(http_span.clone())
         .await;
 

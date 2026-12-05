@@ -80,6 +80,7 @@ pub mod file_list_dump;
 pub mod grpc;
 pub mod grpc_search;
 pub mod grpc_server;
+pub mod input;
 pub mod partition;
 #[cfg(feature = "enterprise")]
 pub mod patterns;

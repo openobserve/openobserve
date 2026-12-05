@@ -52,50 +52,12 @@ use self::{
 };
 use crate::{
     cache as search_cache,
+    input::SearchInput,
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
 };
 
 /// Events buffered between a search and whoever reads its events.
 const EVENT_CHANNEL_SIZE: usize = 100;
-
-/// One streaming search: who runs it, its request, and the request properties its caller read.
-pub struct StreamSearchInput {
-    pub trace_id: String,
-    pub org_id: String,
-    pub user_id: String,
-    pub stream_type: StreamType,
-    pub req: Request,
-    pub fallback_order_by_col: Option<String>,
-    pub is_multi_stream_search: bool,
-    /// A background job reads its whole window; an HTTP caller keeps the stream's max query range.
-    pub skip_max_query_range: bool,
-    /// Fetches one row past the default limit, so a caller folding the pages can tell it
-    /// truncated.
-    pub probe_truncation: bool,
-}
-
-impl StreamSearchInput {
-    /// A search of `req` with no fallback order column that keeps the stream's max query range.
-    pub fn new(
-        trace_id: &str,
-        org_id: &str,
-        user_id: &str,
-        stream_type: StreamType,
-        req: Request,
-    ) -> Self {
-        Self {
-            trace_id: trace_id.to_string(),
-            org_id: org_id.to_string(),
-            user_id: user_id.to_string(),
-            stream_type,
-            req,
-            fallback_order_by_col: None,
-            is_multi_stream_search: false,
-            skip_max_query_range: false,
-            probe_truncation: false,
-        }
-    }
-}
 
 /// Request-wide inputs shared by every delta, partition and cached step of one streaming search.
 pub(crate) struct StreamCtx {
@@ -120,7 +82,7 @@ type BufferedQuery = (
 /// On failure returns the error's HTTP status and message, for the caller's audit record.
 #[tracing::instrument(name = "service::search::search_stream_h2", skip_all)]
 pub async fn process_search_stream_request(
-    mut input: StreamSearchInput,
+    mut input: SearchInput,
     sender: mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
 ) -> Result<(), (u16, String)> {
     let trace_id = input.trace_id.clone();
@@ -142,11 +104,11 @@ pub async fn process_search_stream_request(
 
 /// Runs a planned search to its Done event, or to the error that ended it.
 pub(super) async fn run_planned(
-    input: StreamSearchInput,
+    input: SearchInput,
     mut plan: SearchPlan,
     emit: Emitter,
 ) -> Result<(), (u16, String)> {
-    let StreamSearchInput {
+    let SearchInput {
         trace_id,
         org_id,
         user_id,
@@ -237,8 +199,7 @@ pub async fn process_search_stream_request_multi(
         .enumerate()
         .map(|(query_index, req)| {
             let query_trace_id = format!("{trace_id}-q{query_index}");
-            let input =
-                StreamSearchInput::new(&query_trace_id, &org_id, &user_id, stream_type, req);
+            let input = SearchInput::new(&query_trace_id, &org_id, &user_id, stream_type, req);
             let query = run_query(
                 input,
                 query_index,
@@ -293,7 +254,7 @@ pub async fn process_search_stream_request_multi(
 /// Runs one query of a multi search and forwards its events tagged with `query_index`. With
 /// `buffer`, keeps its rows for the post-search VRL instead and forwards none of them.
 async fn run_query(
-    input: StreamSearchInput,
+    input: SearchInput,
     query_index: usize,
     emit: Emitter,
     progress: mpsc::Sender<(usize, usize)>,
@@ -729,7 +690,7 @@ mod tests {
     use tracing_subscriber::Registry;
 
     use super::{
-        Emitter, StreamSearchInput, apply_vrl_to_multi_results, process_search_stream_request,
+        Emitter, SearchInput, apply_vrl_to_multi_results, process_search_stream_request,
         process_search_stream_request_multi,
     };
 
@@ -1022,17 +983,13 @@ for_each(result) -> |_idx, query_hits| {
     async fn test_search_stream_leaves_no_span_entered_while_suspended() {
         let _subscriber = tracing::subscriber::set_default(Registry::default());
         let (tx, _rx) = full_channel();
-        let input = StreamSearchInput {
-            trace_id: "trace".to_string(),
-            org_id: "org".to_string(),
-            user_id: "user".to_string(),
-            stream_type: config::meta::stream::StreamType::Logs,
-            req: config::meta::search::Request::default(),
-            fallback_order_by_col: None,
-            is_multi_stream_search: false,
-            skip_max_query_range: false,
-            probe_truncation: false,
-        };
+        let input = SearchInput::new(
+            "trace",
+            "org",
+            "user",
+            config::meta::stream::StreamType::Logs,
+            config::meta::search::Request::default(),
+        );
         let mut fut = std::pin::pin!(
             process_search_stream_request(input, tx).instrument(tracing::info_span!("search"))
         );

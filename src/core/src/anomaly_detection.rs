@@ -42,7 +42,7 @@ use infra::{
     table::anomaly_detection::config as anomaly_config_table,
 };
 use sea_orm::{IntoActiveModel, Set};
-use search_service::streaming::StreamSearchInput;
+use search_service::input::{RangeLimit, SearchInput};
 use serde::{Deserialize, Serialize};
 use sqlparser::{
     ast::{
@@ -3437,9 +3437,9 @@ pub async fn execute_anomaly_query(
     let trace_id = config::ider::generate_trace_id();
     let req = anomaly_search_request(query_sql, start_time, end_time, size);
     let stream_type = StreamType::from(stream_type);
-    let input = StreamSearchInput {
-        skip_max_query_range: true,
-        ..StreamSearchInput::new(&trace_id, org_id, "", stream_type, req)
+    let input = SearchInput {
+        range_limit: RangeLimit::Skip,
+        ..SearchInput::new(&trace_id, org_id, "", stream_type, req)
     };
     let resp = search_service::streaming::collect::search_partition_mode(input)
         .await

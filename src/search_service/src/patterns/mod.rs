@@ -27,7 +27,10 @@ use config::{
 use futures::StreamExt;
 use infra::errors::Error;
 
-use crate::query_range::get_max_query_range;
+use crate::{
+    input::{RangeLimit, SearchInput},
+    query_range::get_max_query_range,
+};
 
 /// Slices fetched at once: each read is bounded by its own limit, so round trips dominate and
 /// concurrency turns wall time from their sum into their max.
@@ -136,17 +139,11 @@ async fn run_slices(
         let (org_id, user_id) = (ctx.org_id.to_string(), ctx.user_id.to_string());
         tokio::spawn(async move {
             // Streaming mode: a slice belongs to one extraction and is never cached on its own.
-            crate::cache::search(
-                &trace_id,
-                &org_id,
-                StreamType::Logs,
-                Some(user_id),
-                &req,
-                String::new(),
-                true,
-                None,
-                false,
-            )
+            crate::cache::search(SearchInput {
+                range_limit: RangeLimit::Skip,
+                is_http2_streaming: true,
+                ..SearchInput::new(&trace_id, &org_id, &user_id, StreamType::Logs, req)
+            })
             .await
         })
     });
