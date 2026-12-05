@@ -68,6 +68,7 @@ use tower_http::{
     cors::{AllowOrigin, CorsLayer},
     decompression::RequestDecompressionLayer,
 };
+use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 #[cfg(feature = "enterprise")]
 use {
@@ -1524,7 +1525,7 @@ pub fn basic_routes() -> Router {
     // Swagger UI
     if get_config().common.swagger_enabled {
         router = router.merge(
-            SwaggerUi::new("/swagger").url("/api-doc/openapi.json", openapi::api_doc().clone()),
+            SwaggerUi::new("/swagger").url("/api-doc/openapi.json", openapi::ApiDoc::openapi()),
         );
         router = router.route("/docs", get(|| async { Redirect::permanent("/swagger/") }));
     }

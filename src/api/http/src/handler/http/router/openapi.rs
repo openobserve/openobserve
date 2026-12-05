@@ -15,8 +15,6 @@
 
 #![allow(clippy::large_unopt_stack_frames)]
 
-use std::sync::LazyLock;
-
 use config::{
     get_config,
     meta::{
@@ -90,9 +88,6 @@ const ENTERPRISE_DOC_PARTS: &[fn() -> utoipa::openapi::OpenApi] = &[
     part::<EnterpriseOnCallPaths>,
     part::<EnterpriseAutoPaths>,
 ];
-
-// Built once and shared: the spec is static and costs megabytes of builders to make.
-static API_DOC: LazyLock<utoipa::openapi::OpenApi> = LazyLock::new(ApiDoc::openapi);
 
 pub struct ApiDoc;
 
@@ -2050,14 +2045,9 @@ impl Modify for SecurityAddon {
     }
 }
 
-/// The OpenAPI spec, built on first use; callers that need to own it clone it.
-pub fn api_doc() -> &'static utoipa::openapi::OpenApi {
-    &API_DOC
-}
-
 #[cfg(feature = "enterprise")]
 pub async fn openapi_info() -> OpenapiInfo {
-    let api = api_doc();
+    let api = ApiDoc::openapi();
 
     // Group endpoints by tags with full operation details
     let mut tag_operations: OpenapiInfo = std::collections::HashMap::new();
