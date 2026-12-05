@@ -29,11 +29,13 @@ mod utils;
 
 use std::{collections::HashMap, time::Instant};
 
+#[cfg(feature = "enterprise")]
+use config::meta::search::Query;
 use config::{
     cluster::LOCAL_NODE,
     meta::{
         function::{RESULT_ARRAY, VRLResultResolver},
-        search::{Request, ScanStats, StreamResponses, TimeOffset},
+        search::{Request, Response, ScanStats, StreamResponses, TimeOffset},
         stream::StreamType,
     },
     utils::{flatten, json},
@@ -72,11 +74,7 @@ pub(crate) struct StreamCtx {
 }
 
 /// One query of a multi search held for the post-search VRL: its index, rows and last page.
-type BufferedQuery = (
-    usize,
-    Vec<json::Value>,
-    Option<config::meta::search::Response>,
-);
+type BufferedQuery = (usize, Vec<json::Value>, Option<Response>);
 
 /// Runs one streaming search, sending its events on `sender`; the caller instruments the future.
 /// On failure returns the error's HTTP status and message, for the caller's audit record.
@@ -412,7 +410,7 @@ fn compute_vrl_responses(
     input_fn: &str,
     buffered_results: &mut Vec<BufferedQuery>,
     total_queries: usize,
-) -> Vec<config::meta::search::Response> {
+) -> Vec<Response> {
     let input_fn = input_fn.trim().to_string();
     let apply_over_hits = RESULT_ARRAY.is_match(&input_fn);
 
@@ -461,8 +459,7 @@ fn compute_vrl_responses(
             return buffered_results
                 .drain(..)
                 .map(|(qi, hits, meta)| {
-                    let mut resp =
-                        meta.unwrap_or_else(|| config::meta::search::Response::new(0, 0));
+                    let mut resp = meta.unwrap_or_else(|| Response::new(0, 0));
                     resp.hits = hits;
                     resp.query_index = Some(qi);
                     resp.function_error = vec![err.to_string()];
@@ -592,7 +589,7 @@ fn compute_vrl_responses(
             let mut resp = buffered_results
                 .get(qi)
                 .and_then(|(_, _, meta)| meta.clone())
-                .unwrap_or_else(|| config::meta::search::Response::new(0, 0));
+                .unwrap_or_else(|| Response::new(0, 0));
 
             resp.hits = hits_for_query;
             resp.query_index = Some(qi);
@@ -656,15 +653,18 @@ async fn apply_vrl_to_multi_results(
 /// The adjusted interval of the first `histogram()`, read over the query's whole time range.
 #[cfg(feature = "enterprise")]
 pub(crate) fn full_range_histogram_interval(
-    query: &config::meta::search::Query,
+    query: &Query,
 ) -> Result<Option<i64>, sqlparser::parser::ParserError> {
     use sqlparser::{ast::VisitMut, dialect::PostgreSqlDialect, parser::Parser};
 
-    use crate::sql::visitor::histogram_interval::{
-        HistogramIntervalVisitor, validate_and_adjust_histogram_interval,
+    use crate::sql::{
+        histogram::mentions_histogram,
+        visitor::histogram_interval::{
+            HistogramIntervalVisitor, validate_and_adjust_histogram_interval,
+        },
     };
 
-    if !crate::sql::histogram::mentions_histogram(&query.sql) {
+    if !mentions_histogram(&query.sql) {
         return Ok(None);
     }
     let time_range = (query.start_time, query.end_time);
@@ -682,7 +682,10 @@ pub(crate) fn full_range_histogram_interval(
 #[cfg(test)]
 mod tests {
     use config::{
-        meta::search::{Response, StreamResponses},
+        meta::{
+            search::{Request, Response, StreamResponses},
+            stream::StreamType,
+        },
         utils::json,
     };
     use tokio::sync::mpsc;
@@ -983,13 +986,7 @@ for_each(result) -> |_idx, query_hits| {
     async fn test_search_stream_leaves_no_span_entered_while_suspended() {
         let _subscriber = tracing::subscriber::set_default(Registry::default());
         let (tx, _rx) = full_channel();
-        let input = SearchInput::new(
-            "trace",
-            "org",
-            "user",
-            config::meta::stream::StreamType::Logs,
-            config::meta::search::Request::default(),
-        );
+        let input = SearchInput::new("trace", "org", "user", StreamType::Logs, Request::default());
         let mut fut = std::pin::pin!(
             process_search_stream_request(input, tx).instrument(tracing::info_span!("search"))
         );
@@ -1007,8 +1004,8 @@ for_each(result) -> |_idx, query_hits| {
                 "trace".to_string(),
                 "org".to_string(),
                 "user".to_string(),
-                vec![config::meta::search::Request::default()],
-                config::meta::stream::StreamType::Logs,
+                vec![Request::default()],
+                StreamType::Logs,
                 tx,
                 None,
             )
@@ -1022,10 +1019,12 @@ for_each(result) -> |_idx, query_hits| {
     #[cfg(feature = "enterprise")]
     #[test]
     fn full_range_histogram_interval_reads_the_first_histogram() {
+        use config::meta::search::Query;
+
         use super::full_range_histogram_interval;
 
         let day = 24 * 3600 * 1_000_000;
-        let query = |sql: &str| config::meta::search::Query {
+        let query = |sql: &str| Query {
             sql: sql.to_string(),
             start_time: 0,
             end_time: day,

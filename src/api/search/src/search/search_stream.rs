@@ -23,7 +23,9 @@ use axum::{
 };
 use config::{
     get_config,
-    meta::search::{Request, SearchEventType, StreamResponses, ValuesRequest},
+    meta::search::{
+        Request, Response as SearchResponse, SearchEventType, StreamResponses, ValuesRequest,
+    },
     utils::json::{self, Value, get_string_value},
 };
 use futures::stream::StreamExt;
@@ -260,7 +262,7 @@ fn serve_stream_search(
     #[cfg(feature = "enterprise")] audit_ctx: AuditContext,
     input: SearchInput,
     http_span: tracing::Span,
-    shape: impl FnMut(&mut config::meta::search::Response) + Send + 'static,
+    shape: impl FnMut(&mut SearchResponse) + Send + 'static,
 ) -> Response {
     let (tx, rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
     let (org_id, trace_id) = (ctx.org_id.clone(), ctx.trace_id.clone());
@@ -280,7 +282,7 @@ pub(crate) fn sse_response(
     rx: mpsc::Receiver<Result<StreamResponses, infra::errors::Error>>,
     org_id: String,
     trace_id: String,
-    mut shape: impl FnMut(&mut config::meta::search::Response) + Send + 'static,
+    mut shape: impl FnMut(&mut SearchResponse) + Send + 'static,
 ) -> Response {
     let mut guard = SearchStreamGuard::new(org_id, trace_id.clone());
     let stream = tokio_stream::wrappers::ReceiverStream::new(rx).flat_map(move |event| {
@@ -416,7 +418,7 @@ async fn prepare_values_stream(
 }
 
 /// Reshapes a `_values` page's GROUP BY rows into the `[{field, values}]` hit clients read.
-fn reshape_values_page(res: &mut config::meta::search::Response, field: &str) {
+fn reshape_values_page(res: &mut SearchResponse, field: &str) {
     // The range-clamp notice follows the data and has no rows; reshaped, it would clear the values.
     if res.is_partial && res.hits.is_empty() {
         return;
@@ -457,6 +459,7 @@ mod tests {
         extract::{Path, Query},
         http::{HeaderMap, StatusCode},
     };
+    use config::meta::search::Response;
     use hashbrown::HashMap;
     use openobserve_api_common::extractors::Headers;
     use openobserve_core::auth::UserEmail;
@@ -542,7 +545,7 @@ mod tests {
     fn reshape_values_page_nests_group_by_rows_under_the_field() {
         use serde_json::json;
 
-        let mut res = config::meta::search::Response {
+        let mut res = Response {
             hits: vec![
                 json!({"zo_sql_key": "a", "zo_sql_num": 10}),
                 json!({"zo_sql_key": 7}),
@@ -560,12 +563,12 @@ mod tests {
         assert_eq!(res.hits, vec![json!({"field": "level", "values": values})]);
         assert_eq!(res.total, 3);
 
-        let mut empty = config::meta::search::Response::default();
+        let mut empty = Response::default();
         super::reshape_values_page(&mut empty, "level");
         assert_eq!(empty.hits, vec![json!({"field": "level", "values": []})]);
         assert_eq!(empty.total, 0);
 
-        let mut notice = config::meta::search::Response {
+        let mut notice = Response {
             is_partial: true,
             ..Default::default()
         };

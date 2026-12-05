@@ -72,7 +72,10 @@ use infra::{
 };
 use materialize::{Capture, Class, Engine, PanelRun, Run};
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
-use search_service::input::{RangeLimit, SearchInput};
+use search_service::{
+    cache,
+    input::{RangeLimit, SearchInput},
+};
 use sqlparser::{
     ast::{Expr, LimitClause, Statement, Value, ValueWithSpan},
     dialect::PostgreSqlDialect,
@@ -262,7 +265,7 @@ impl PanelSearch for SearchEngine {
             raw_streams: Some(search::RawStreams::default()),
             ..req.clone()
         };
-        search_service::cache::search(SearchInput {
+        cache::search(SearchInput {
             range_limit: RangeLimit::cut_by_caller(range_error),
             dashboard_info: info,
             ..SearchInput::new(trace_id, org, user, stream_type, req)

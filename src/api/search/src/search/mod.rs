@@ -37,7 +37,7 @@ use config::{
         stream::StreamType,
         traces::session::{key_in_predicate, quote_identifier, quote_sql_string},
     },
-    utils::{base64, json, time::now_micros},
+    utils::{base64, json, query_range::clamp_start_time, time::now_micros},
 };
 use db::enrichment_table;
 use error_utils::map_error_to_http_response;
@@ -52,8 +52,10 @@ use search::{
 };
 use search_service as SearchService;
 use search_service::{
+    cache,
     input::{RangeLimit, SearchInput},
     query_range::get_max_query_range,
+    streaming::collect::search_partition_mode,
 };
 use tracing::{Instrument, Span};
 use transform as functions;
@@ -239,13 +241,9 @@ pub async fn search(
         ..SearchInput::new(trace_id, org_id, user_id, stream_type, req)
     };
     let res = if use_partition_mode {
-        SearchService::streaming::collect::search_partition_mode(input)
-            .instrument(http_span)
-            .await
+        search_partition_mode(input).instrument(http_span).await
     } else {
-        SearchService::cache::search(input)
-            .instrument(http_span)
-            .await
+        cache::search(input).instrument(http_span).await
     };
     match res {
         Ok(mut res) => {
@@ -862,7 +860,7 @@ async fn values_inner(ctx: &SearchCtx, stream_name: &str, http_span: Span) -> Re
         let mut req = req.clone();
         req.query.sql = sql;
 
-        let search_res = SearchService::cache::search(SearchInput {
+        let search_res = cache::search(SearchInput {
             range_limit: RangeLimit::Skip,
             ..SearchInput::new(trace_id, org_id, user_id, stream_type, req)
         })
@@ -1700,11 +1698,9 @@ pub async fn result_schema(
     }
 
     let max_query_range = get_max_query_range(&stream_names, org_id, user_id, stream_type).await;
-    if let Some(clamped) = config::utils::query_range::clamp_start_time(
-        req.query.start_time,
-        req.query.end_time,
-        max_query_range,
-    ) {
+    if let Some(clamped) =
+        clamp_start_time(req.query.start_time, req.query.end_time, max_query_range)
+    {
         req.query.start_time = clamped;
     }
 

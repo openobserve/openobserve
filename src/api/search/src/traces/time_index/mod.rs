@@ -45,8 +45,10 @@ use hashbrown::HashMap;
 use infra::errors::{Error, Result};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
-use search_service as SearchService;
-use search_service::input::{RangeLimit, SearchInput};
+use search_service::{
+    cache,
+    input::{RangeLimit, SearchInput},
+};
 use serde::Serialize;
 use tokio::time::Instant;
 use utoipa::ToSchema;
@@ -407,7 +409,7 @@ async fn search_index_window(
         raw_streams: None,
     };
     let internal_trace_id = config::ider::generate_trace_id();
-    let search = SearchService::cache::search(SearchInput {
+    let search = cache::search(SearchInput {
         range_limit: RangeLimit::Skip,
         ..SearchInput::new(
             &internal_trace_id,

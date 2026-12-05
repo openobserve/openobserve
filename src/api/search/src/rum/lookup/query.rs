@@ -25,8 +25,10 @@ use config::{
     utils::json,
 };
 use infra::errors::{Error, ErrorCodes};
-use search_service as SearchService;
-use search_service::input::{RangeLimit, SearchInput};
+use search_service::{
+    cache,
+    input::{RangeLimit, SearchInput},
+};
 use serde::Serialize;
 use tokio::time::Instant;
 use utoipa::ToSchema;
@@ -258,7 +260,7 @@ impl LookupContext {
 
         let sql = query.sql(&self.trace_columns, &self.result_columns, ids);
         let request = query.request(sql, range, remaining);
-        let search = SearchService::cache::search(SearchInput {
+        let search = cache::search(SearchInput {
             range_limit: RangeLimit::cut_by_caller(range_error),
             ..SearchInput::new(
                 &trace_id,
@@ -317,7 +319,7 @@ impl LookupContext {
         {
             let org_id = self.org_id.clone();
             tokio::spawn(async move {
-                if let Err(e) = SearchService::cancel_query(&org_id, &trace_id).await {
+                if let Err(e) = search_service::cancel_query(&org_id, &trace_id).await {
                     log::warn!(
                         "[trace_id {trace_id}] rum lookup could not cancel a timed-out query: {e}"
                     );

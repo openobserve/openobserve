@@ -14,6 +14,8 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use config::meta::sql::OrderBy;
+#[cfg(feature = "enterprise")]
+use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
 
 /// Calculate the progress percentage based on the search type and current partition
 pub(crate) fn calculate_progress_percentage(
@@ -44,10 +46,7 @@ pub(crate) fn calculate_progress_percentage(
 /// The role a stream summary log names: "super" when super cluster is on, else "leader".
 pub(crate) fn search_role() -> String {
     #[cfg(feature = "enterprise")]
-    if o2_enterprise::enterprise::common::config::get_config()
-        .super_cluster
-        .enabled
-    {
+    if get_o2_config().super_cluster.enabled {
         return "super".to_string();
     }
     "leader".to_string()

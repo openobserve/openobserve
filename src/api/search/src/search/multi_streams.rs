@@ -38,7 +38,7 @@ use infra::errors;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search_service::{
-    self as SearchService,
+    self as SearchService, cache,
     input::{RangeLimit, SearchInput},
     query_range::get_settings_max_query_range,
     streaming::process_search_stream_request_multi,
@@ -338,7 +338,7 @@ pub async fn search_multi(
         let trace_id = trace_id.clone();
         // do search
         // Each SQL of the array runs as its own single-stream search.
-        let search_res = SearchService::cache::search(SearchInput {
+        let search_res = cache::search(SearchInput {
             range_limit: RangeLimit::cut_by_caller(range_error.clone()),
             dashboard_info: dashboard_info.clone(),
             ..SearchInput::new(&trace_id, org_id, user_id, stream_type, req.clone())

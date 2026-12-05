@@ -40,8 +40,10 @@ use {
 
 use crate as SearchService;
 use crate::{
+    cache,
     input::{RangeLimit, SearchInput},
     searcher::Searcher,
+    streaming::collect::search_partition_mode,
 };
 
 #[tonic::async_trait]
@@ -78,14 +80,14 @@ impl Search for Searcher {
             )
         };
         let ret = if is_job {
-            let res = SearchService::streaming::collect::search_partition_mode(input).await;
+            let res = search_partition_mode(input).await;
             // a larger SQL LIMIT wins inside the pipeline; cut before the rows cross gRPC
             res.map(|mut res| {
                 truncate_job_rows(&mut res, job_size);
                 res
             })
         } else {
-            SearchService::cache::search(input).await
+            cache::search(input).await
         };
 
         match ret {

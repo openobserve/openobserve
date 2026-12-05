@@ -32,6 +32,7 @@ use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search::{inspector::*, sql::visitor::cipher_key::get_cipher_key_names};
 use search_service::{
+    cache,
     input::{RangeLimit, SearchInput},
     query_range::get_settings_max_query_range,
 };
@@ -265,7 +266,7 @@ pub async fn get_search_profile(
     }
 
     // run search with cache
-    let res = search_service::cache::search(SearchInput {
+    let res = cache::search(SearchInput {
         range_limit: RangeLimit::cut_by_caller(range_error),
         ..SearchInput::new(&trace_id, meta_org_id, &user_id, stream_type, req.clone())
     })

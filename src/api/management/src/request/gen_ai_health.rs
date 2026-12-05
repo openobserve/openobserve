@@ -38,7 +38,10 @@ use config::{
     utils::{json, sql::quote_sql_string, time::now_micros},
 };
 use db::model_pricing::DefinitionMatch;
-use search_service::input::{RangeLimit, SearchInput};
+use search_service::{
+    cache,
+    input::{RangeLimit, SearchInput},
+};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
@@ -560,7 +563,7 @@ async fn run_sql(
         ..Default::default()
     };
     let trace_id = config::ider::generate_trace_id();
-    let resp = search_service::cache::search(SearchInput {
+    let resp = cache::search(SearchInput {
         range_limit: RangeLimit::cut_by_caller(window.range_error.clone()),
         ..SearchInput::new(&trace_id, org_id, user_id, StreamType::Traces, req)
     })

@@ -30,8 +30,10 @@ use config::{
 use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
-use search_service as SearchService;
-use search_service::input::{RangeLimit, SearchInput};
+use search_service::{
+    cache,
+    input::{RangeLimit, SearchInput},
+};
 use serde::Serialize;
 use tracing::{Instrument, Span};
 use utoipa::ToSchema;
@@ -284,7 +286,7 @@ pub async fn get_trace_details(
         (effective_range.start_time, effective_range.end_time),
         timeout,
     );
-    let response = SearchService::cache::search(SearchInput {
+    let response = cache::search(SearchInput {
         range_limit: RangeLimit::Skip,
         ..SearchInput::new(
             &request_trace_id,

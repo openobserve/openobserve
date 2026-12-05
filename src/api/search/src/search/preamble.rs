@@ -18,6 +18,7 @@ use ::search::AuditContext;
 use axum::response::Response;
 use config::meta::{search::Request, sql::resolve_stream_names, stream::StreamType};
 use hashbrown::HashMap;
+use search::sql::histogram::{convert_to_histogram_query, resolve_histogram_breakdown_field};
 
 #[cfg(feature = "enterprise")]
 use crate::search::utils::{StreamPermissionResourceType, check_cipher_key_permissions};
@@ -208,16 +209,11 @@ pub(crate) async fn convert_ui_histogram(
 ) -> Result<(String, Option<String>), infra::errors::Error> {
     let breakdown_field = match stream_names.first() {
         Some(stream_name) if !is_multi_stream_search => {
-            search::sql::histogram::resolve_histogram_breakdown_field(
-                &ctx.org_id,
-                stream_name,
-                ctx.stream_type,
-            )
-            .await
+            resolve_histogram_breakdown_field(&ctx.org_id, stream_name, ctx.stream_type).await
         }
         _ => None,
     };
-    req.query.sql = search::sql::histogram::convert_to_histogram_query(
+    req.query.sql = convert_to_histogram_query(
         &req.query.sql,
         stream_names,
         is_multi_stream_search,

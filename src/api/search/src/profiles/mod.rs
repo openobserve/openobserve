@@ -40,8 +40,10 @@ pub use meta::get_profiles_meta;
 use openobserve_core::profiles::query::{
     INSTANCE_KEY_COLUMNS, is_filterable_column, is_safe_filter_key, normalize_tag_key,
 };
-use search_service as SearchService;
-use search_service::input::{RangeLimit, SearchInput};
+use search_service::{
+    cache,
+    input::{RangeLimit, SearchInput},
+};
 use serde::{Deserialize, Serialize};
 pub use series::{profiles_series, profiles_series_get};
 pub use tag_values::get_profiles_tag_values;
@@ -528,7 +530,7 @@ pub(crate) async fn run_profiles_sql(
         raw_streams: None,
     };
 
-    match SearchService::cache::search(SearchInput {
+    match cache::search(SearchInput {
         range_limit: RangeLimit::Skip,
         ..SearchInput::new(
             params.request_trace_id,

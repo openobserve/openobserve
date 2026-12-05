@@ -26,7 +26,10 @@ use config::{
 };
 use hashbrown::HashMap;
 use infra::errors::Error;
-use search_service::input::{RangeLimit, SearchInput};
+use search_service::{
+    cache,
+    input::{RangeLimit, SearchInput},
+};
 use tokio::time::Instant;
 
 use super::{
@@ -62,7 +65,7 @@ impl TraceSearchContext {
     }
 
     pub async fn search(&self, request: &Request) -> Result<Response, Error> {
-        search_service::cache::search(SearchInput {
+        cache::search(SearchInput {
             range_limit: RangeLimit::Skip,
             ..SearchInput::new(
                 &self.trace_id,
