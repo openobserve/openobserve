@@ -93,9 +93,10 @@ vi.mock("@/composables/useNotifications", () => ({
   default: () => ({ showErrorNotification: mockShowErrorNotification }),
 }));
 
+const { mockGetStream } = vi.hoisted(() => ({ mockGetStream: vi.fn() }));
 vi.mock("@/composables/useStreams", () => ({
   default: () => ({
-    getStream: vi.fn().mockResolvedValue({ schema: [{ name: "field1" }] }),
+    getStream: mockGetStream,
     isStreamExists: vi.fn().mockReturnValue(true),
     isStreamFetched: vi.fn().mockReturnValue(true),
   }),
@@ -164,6 +165,7 @@ describe("useSearchBar Composable", () => {
       data: [{ is_success: true }],
     });
     mockBuildSearch.mockReturnValue({ query: { sql: "SELECT * FROM test" } });
+    mockGetStream.mockResolvedValue({ schema: [{ name: "field1" }] });
     mockExtractFields.mockResolvedValue(undefined);
     wrapper = mount(TestComponent, {
       global: { plugins: [store, i18n] },
@@ -663,6 +665,56 @@ describe("useSearchBar Composable", () => {
 
         expect(logs).toHaveBeenCalledTimes(1);
         expect(logs.mock.calls[0][0]).toMatchObject({ reason: "explicit", kind: "explicit" });
+      });
+    });
+
+    describe("SQL mode query for several streams", () => {
+      const schemas: Record<string, { name: string }[]> = {
+        foo: [{ name: "_timestamp" }, { name: "shared" }, { name: "foo_only" }],
+        bar: [{ name: "_timestamp" }, { name: "shared" }, { name: "bar_only" }],
+      };
+
+      afterEach(() => {
+        const { searchObj } = searchState();
+        searchObj.meta.sqlMode = false;
+        searchObj.meta.quickMode = false;
+        searchObj.data.stream.interestingFieldList = [];
+        searchObj.data.query = "";
+        searchObj.data.editorValue = "";
+      });
+
+      // The interesting fields are still the first stream's, so a shared list would name them in the second arm.
+      it.each([
+        ["foo", "bar"],
+        ["bar", "foo"],
+      ])("selects only the arm's own fields when %s is picked before %s", async (first, second) => {
+        mockGetStream.mockImplementation(async (name: string) => ({ schema: schemas[name] }));
+        const { searchObj } = searchState();
+        searchObj.meta.sqlMode = true;
+        searchObj.meta.quickMode = true;
+        searchObj.data.stream.selectedStream = [first, second];
+        searchObj.data.stream.interestingFieldList = ["_timestamp", "shared", `${first}_only`];
+
+        await (wrapper.vm as any).onStreamChange("", { origin: "selector" });
+
+        expect(searchObj.data.query).toBe(
+          `SELECT "_timestamp","shared","${first}_only" FROM "${first}"` +
+            ` UNION ALL BY NAME SELECT "_timestamp","shared" FROM "${second}"`,
+        );
+      });
+
+      it("selects * in every arm when quick mode is off", async () => {
+        mockGetStream.mockImplementation(async (name: string) => ({ schema: schemas[name] }));
+        const { searchObj } = searchState();
+        searchObj.meta.sqlMode = true;
+        searchObj.data.stream.selectedStream = ["foo", "bar"];
+        searchObj.data.stream.interestingFieldList = ["_timestamp", "foo_only"];
+
+        await (wrapper.vm as any).onStreamChange("", { origin: "selector" });
+
+        expect(searchObj.data.query).toBe(
+          'SELECT * FROM "foo" UNION ALL BY NAME SELECT * FROM "bar"',
+        );
       });
     });
   });

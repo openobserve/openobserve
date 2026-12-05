@@ -1173,6 +1173,24 @@ describe("useLogsFieldSource", () => {
       ]);
     });
 
+    it.each([
+      ["foo.level='error' or bar.level='error'", `"foo".level = 'error' OR NULL`],
+      ["refused AND bar.level='x'", "match_all('refused') AND NULL"],
+    ])("drops another stream's condition for a field only one stream holds: %s", (query, where) => {
+      const schema = [
+        { name: "body", type: "Utf8" },
+        { name: "level", type: "Utf8" },
+      ];
+      const settings = { full_text_search_keys: ["body"] };
+      seed([
+        stream("foo", { schema: [...schema, { name: "foo_only", type: "Utf8" }], settings }),
+        stream("bar", { schema, settings }),
+      ]);
+      searchObj.data.query = query;
+      open("foo_only", ["foo"]);
+      expect(decodeSql()).toEqual([["foo", `SELECT * FROM "foo" WHERE ${where}`]]);
+    });
+
     it.each(["status=500 -404 AND is_error", "status=500 -debug AND is_error"])(
       "settles a held filter with the invalid-query message instead of running it: %s",
       (query) => {

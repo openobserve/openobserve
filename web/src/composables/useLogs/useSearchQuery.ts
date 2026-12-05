@@ -43,6 +43,7 @@ import {
   referencesStreamName,
   replaceStreamNameRefsInWhere,
 } from "@/utils/logs/streamNameColumn";
+import { scopeFilterToStream, streamQualifiedFields } from "@/utils/logs/streamScopedFilter";
 import {
   pruneInterestingFields,
   selectableInterestingFields,
@@ -105,7 +106,8 @@ export interface FilterFieldError {
 
 export interface ResolvedStreamFilters {
   perStream: Map<string, string>;
-  /** The arms whose WHERE differs from the typed filter (a semantic-group field, a _stream_name reference). */
+  /** The arms whose WHERE differs from the typed filter: a semantic-group field, a _stream_name reference,
+   *  or a condition on another stream's field. */
   armRewrites: Map<string, string>;
   excluded: StreamExclusion[];
   errors: FilterFieldError[];
@@ -166,12 +168,12 @@ const columnName = (column: any): string | null => {
     : null;
 };
 
-const extractFilterColumnsOf = (expression: any): any[] => {
-  const columns: any[] = [];
+const columnRefsOf = (expression: any): any[] => {
+  const refs: any[] = [];
   const traverse = (node: any) => {
     if (!node) return;
     if (node.type === "column_ref") {
-      columns.push(node.column);
+      refs.push(node);
     } else if (node.type === "binary_expr") {
       traverse(node.left);
       traverse(node.right);
@@ -180,19 +182,38 @@ const extractFilterColumnsOf = (expression: any): any[] => {
     }
   };
   traverse(expression);
-  return columns;
+  return refs;
 };
+
+const extractFilterColumnsOf = (expression: any): any[] =>
+  columnRefsOf(expression).map((ref) => ref.column);
+
+const qualifiesStream = (ref: any, streams: string[]): boolean =>
+  typeof ref?.table === "string" &&
+  streams.some((stream) => stream.toLowerCase() === ref.table.toLowerCase());
 
 const checkFilterFields = (filter: string, streams: string[], fields: MultiStreamFieldContext) => {
   const parsed = fields.parse("select * from stream where " + filter);
-  const filterColumns = extractFilterColumnsOf(parsed?.where);
+  const refs = columnRefsOf(parsed?.where);
+  const filterColumns = refs.map((ref) => ref.column);
   const errors: FilterFieldError[] = [];
   const missing = new Set<string>();
   let mapping: Map<string, Record<string, string>> | null = null;
 
-  for (const column of filterColumns) {
-    const fieldName = columnName(column);
+  // A field qualified with a stream is read from that stream alone.
+  const qualified = streamQualifiedFields(filter, streams);
+  for (const { stream, field } of qualified) {
+    if (field === STREAM_NAME_FIELD) continue;
+    const inStream = fields.selectedStreamFields.some(
+      (row) => row.name === field && row.streams?.includes(stream),
+    );
+    if (!inStream) missing.add(stream);
+  }
+
+  for (const ref of refs) {
+    const fieldName = columnName(ref.column);
     if (fieldName === null || fieldName === STREAM_NAME_FIELD) continue;
+    if (qualifiesStream(ref, streams)) continue;
     const matching = fields.selectedStreamFields.filter((field) => field.name === fieldName);
     if (matching.length > 0) {
       const count = matching[0].streams?.length ?? 0;
@@ -229,6 +250,7 @@ const checkFilterFields = (filter: string, streams: string[], fields: MultiStrea
     missing,
     mapping: mapping as Map<string, Record<string, string>> | null,
     filterColumns,
+    scoped: qualified.length > 0,
   };
 };
 
@@ -294,14 +316,16 @@ export function resolveFiltersForStreams(
     for (const stream of streams) {
       const where = renderPlan(plan, ctx.targets[stream] ?? BLOCKED_TARGET, ctx.knownFields);
       if (where === null) result.excluded.push({ stream, reason: "no_fts" });
-      else result.perStream.set(stream, commentFree(where));
+      else result.perStream.set(stream, scopeFilterToStream(commentFree(where), stream, streams));
     }
     return result;
   }
 
   const where = commentFree(renderPlan(plan, BLOCKED_TARGET, ctx.knownFields) ?? "");
   if (where.trim() === "" || !fields) {
-    streams.forEach((stream) => result.perStream.set(stream, where));
+    streams.forEach((stream) =>
+      result.perStream.set(stream, scopeFilterToStream(where, stream, streams)),
+    );
     return result;
   }
 
@@ -315,11 +339,13 @@ export function resolveFiltersForStreams(
       continue;
     }
     const mapping = check.mapping?.get(stream);
-    if (!mapping && !referencesStreamName(where)) {
-      result.perStream.set(stream, where);
+    const scoped = check.scoped ? scopeFilterToStream(where, stream, streams) : where;
+    if (!mapping && !referencesStreamName(scoped)) {
+      result.perStream.set(stream, scoped);
+      if (scoped !== where) result.armRewrites.set(stream, scoped);
       continue;
     }
-    const rewritten = rewriteArmWhere(where, stream, mapping, fields);
+    const rewritten = rewriteArmWhere(scoped, stream, mapping, fields);
     result.perStream.set(stream, rewritten);
     result.armRewrites.set(stream, rewritten);
   }

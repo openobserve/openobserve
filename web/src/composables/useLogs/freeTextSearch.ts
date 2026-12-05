@@ -36,6 +36,7 @@ import {
   type TextRange,
   type TextSearchTarget,
 } from "@/utils/query/freeTextFilter";
+import { scopeFilterToStream } from "@/utils/logs/streamScopedFilter";
 
 export const FREE_TEXT_SCHEMA_MAX_AGE_MS = 10 * 60 * 1000;
 
@@ -261,10 +262,10 @@ export function freeTextWhereByStream(
   // The raw values path runs the typed text, so it is only for plans the grid also runs as typed.
   if (plan.kind === "unclassified" || (plan.kind === "sql" && plan.filter === raw)) return null;
   return new Map(
-    streams.map((stream) => [
-      stream,
-      renderPlan(plan, ctx.targets[stream] ?? BLOCKED_TARGET, ctx.knownFields) ?? "FALSE",
-    ]),
+    streams.map((stream): [string, string] => {
+      const where = renderPlan(plan, ctx.targets[stream] ?? BLOCKED_TARGET, ctx.knownFields);
+      return [stream, where === null ? "FALSE" : scopeFilterToStream(where, stream, streams)];
+    }),
   );
 }
 
