@@ -133,7 +133,7 @@ all GET /api/{org_id}/slack/prerequisites | the handler returns an o2-enterprise
 all GET /api/{org_id}/slos/{slo_id}/groups | the handler answers serde_json::json!({list}) built in place
 all POST /api/{org_id}/status_pages/{id}/rotate_slug | the handler answers serde_json::json!({slug}) built in place
 all DELETE /api/{org_id}/streams/{stream_name}/data_by_time_range | the handler answers serde_json::json!({id}) built in place
-all POST /api/{org_id}/streams/{stream_name}/patterns/extract | the enterprise extractor's result arrives as StreamResponses::PatternExtractionResult { patterns: serde_json::Value }
+all POST /api/{org_id}/streams/{stream_name}/patterns/extract | the enterprise extractor's result arrives as a serde_json::Value
 all GET /api/{org_id}/synthetics/agent-tokens | the handler answers serde_json::json!({tokens}) built in place
 all PATCH /api/{org_id}/synthetics/agent-tokens/{name} | the handler answers serde_json::json!({message}) built in place
 all POST /api/{org_id}/synthetics/jobs/lease | o2-enterprise synthetics job_api::LeaseResponse; OSS publishes this op too

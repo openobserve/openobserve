@@ -1167,6 +1167,10 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
         response.headers_mut().remove(ERROR_HEADER);
         let named = response.extensions_mut().remove::<AuditTarget>();
         let outbound = response.extensions_mut().remove::<OutboundAudit>();
+        let trace_id = response
+            .extensions_mut()
+            .remove::<common::meta::http::AuditTraceId>()
+            .map(|t| t.0);
 
         if audits_response(response.status(), outbound.as_ref()) {
             let slack_chat = delegated_chat_audit_body(
@@ -1199,7 +1203,7 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
                     http_query_params: query_params,
                     http_response_code: response.status().as_u16(),
                     error_msg,
-                    trace_id: None,
+                    trace_id,
                 },
                 delegated,
                 fleet_id: named.as_ref().and_then(|n| n.fleet_id.clone()),
