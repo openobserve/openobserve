@@ -185,9 +185,10 @@ pub async fn init() -> Result<(), anyhow::Error> {
     // check again, if ofga model is already updated by other node
     let mut existing_meta = match db::ofga::get_ofga_model().await {
         Ok(meta) => meta,
+        // Falling back to the first read keeps a transient error from looking like a fresh install.
         Err(e) => {
             log::warn!("[OFGA] Error getting OFGA model from local: {e}");
-            None
+            existing_meta
         }
     };
     // A failed first read must not skip the upgrade migrations of a model the reread found.
