@@ -348,7 +348,8 @@ async fn provision_sso_user(
         }
 
         log::info!("Using standard user creation flow");
-        let source_orgs = or_default_org(source_orgs, default_org_role, &dex_cfg.default_org);
+        let source_orgs =
+            or_default_org(source_orgs, default_org_role.clone(), &dex_cfg.default_org);
         let db_user = sso_user;
 
         if let Some(db_user) = db_user {
@@ -510,16 +511,13 @@ async fn provision_sso_user(
         } else {
             log::info!("User does not exist in the database");
             let maps_any_org = !source_orgs.is_empty();
-            let mut organizations = Vec::with_capacity(source_orgs.len());
-            for org in source_orgs {
-                if db::org_status::is_blocked(&org.name) {
-                    continue;
-                }
-                // `existing_claimed_orgs` kept a missing org only for a connector that creates it.
-                let creates = creates_orgs || org.name == dex_cfg.default_org;
-                if !creates || create_claimed_org(&org.name, &dex_cfg.default_org).await? {
-                    organizations.push(org);
-                }
+            let default_org = &dex_cfg.default_org;
+            let (mut organizations, names_blocked) =
+                joinable_orgs(source_orgs, creates_orgs, default_org).await?;
+            // Claims naming only orgs that can never exist place the user nowhere, as no claims do.
+            if organizations.is_empty() && !names_blocked {
+                let default = or_default_org(Vec::new(), default_org_role, default_org);
+                (organizations, _) = joinable_orgs(default, true, default_org).await?;
             }
             let (first_name, last_name) = split_name(&name);
             let updated_db_user = DBUser {
@@ -988,6 +986,30 @@ async fn create_claimed_org(org: &str, default_org: &str) -> Result<bool, SsoRef
     }
     log::warn!("[SSO] the claimed org {org} cannot be created; skipped: {error}");
     Ok(false)
+}
+
+/// The claimed orgs a new user joins, created first where the connector creates orgs, and
+/// whether a claim named a blocked org.
+#[cfg(all(feature = "enterprise", not(feature = "cloud")))]
+async fn joinable_orgs(
+    orgs: Vec<UserOrg>,
+    creates_orgs: bool,
+    default_org: &str,
+) -> Result<(Vec<UserOrg>, bool), SsoRefusal> {
+    let mut joinable = Vec::with_capacity(orgs.len());
+    let mut names_blocked = false;
+    for org in orgs {
+        if db::org_status::is_blocked(&org.name) {
+            names_blocked = true;
+            continue;
+        }
+        // `existing_claimed_orgs` kept a missing org only for a connector that creates it.
+        let creates = creates_orgs || org.name == default_org;
+        if !creates || create_claimed_org(&org.name, default_org).await? {
+            joinable.push(org);
+        }
+    }
+    Ok((joinable, names_blocked))
 }
 
 /// Claims that place the user in no org keep it in the default org: an SSO sign-in removing the
@@ -2424,6 +2446,7 @@ mod tests {
             ("no policy: a claimed id no org can have is left out", member.as_str(), UserRole::Editor, None, Some("no such org!"), true, org.as_str(), fallback.clone(), None),
             ("no policy: a claimed org the store cannot create now refuses", member.as_str(), UserRole::Editor, None, Some(refused.as_str()), false, member.as_str(), UserRole::Editor, None),
             ("no policy: a new user's claimed org is created first", "", UserRole::Editor, None, Some(first.as_str()), true, first.as_str(), fallback.clone(), None),
+            ("no policy: a new user whose only claimed id no org can have joins the default org", "", UserRole::Editor, None, Some("no such org!"), true, org.as_str(), fallback.clone(), None),
             ("a policy entry: a group claim for a missing org is skipped", member.as_str(), UserRole::Editor, None, Some(skipped.as_str()), true, org.as_str(), fallback, Some(r#"[{"id":"local"}]"#)),
         ];
         for (name, start, start_role, user_role, group, want_ok, want_org, want_role, policy) in

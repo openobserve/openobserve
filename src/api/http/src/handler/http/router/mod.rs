@@ -321,8 +321,8 @@ fn attach_mcp_www_authenticate(_org_id: &str, resp: Response, _bearer_sent: bool
     resp
 }
 
-/// A page CORS does not allow may not use the browser's session, also after DNS rebinding.
-/// Routers and the nodes they proxy to both run it.
+/// The MCP transport requires 403 for any Origin present and not allowed, cookie or not, also
+/// after DNS rebinding. Routers and the nodes they proxy to both run it.
 async fn mcp_origin_guard(request: Request, next: Next) -> Response {
     let cfg = get_config();
     let refusal = mcp_origin_refusal(
@@ -345,7 +345,6 @@ fn mcp_origin_refusal(
 ) -> Option<Response> {
     let origin = headers.get(header::ORIGIN)?;
     (config::router::is_mcp_endpoint(path)
-        && headers.contains_key(header::COOKIE)
         && !is_origin_allowed_by_config(origin.as_bytes(), web_url, extra_origins))
     .then(mcp::refused_web_origin)
 }
@@ -6679,7 +6678,7 @@ mod tests {
             (mcp, Some("https://o2.example.com"), true, false),
             (mcp, Some("https://app.example.com"), true, false),
             (mcp, Some(elsewhere), true, true),
-            (mcp, Some(elsewhere), false, false),
+            (mcp, Some(elsewhere), false, true),
             (mcp, Some("null"), true, true),
             ("/api/default/streams", Some(elsewhere), true, false),
         ] {
