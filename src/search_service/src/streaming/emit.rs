@@ -16,7 +16,7 @@
 use config::meta::search::{Response, StreamResponses, TimeOffset};
 use tokio::sync::mpsc;
 
-use super::vrl::apply_result_array_vrl;
+use super::{apply_range_warning, vrl::apply_result_array_vrl};
 
 /// Sends every event of one streaming search to its client; a multi search's errors are `E`.
 pub(crate) struct Emitter<E = infra::errors::Error> {
@@ -54,6 +54,9 @@ impl<E> Emitter<E> {
         (start_time, end_time): (i64, i64),
     ) -> bool {
         results.is_histogram_eligible = self.finish.is_histogram_eligible;
+        if let Some((warning, window)) = &self.finish.clamp {
+            apply_range_warning(&mut results, warning, *window);
+        }
         if let Some(vrl) = &self.finish.result_array_vrl {
             let PageFinish {
                 org_id,
@@ -138,6 +141,8 @@ pub(crate) struct PageFinish {
     /// A `#ResultArray#` VRL, run on each page's hits instead of inside the search.
     pub(crate) result_array_vrl: Option<String>,
     pub(crate) is_histogram_eligible: Option<bool>,
+    /// The max query range's warning and the window it cut the search to; every page reports it.
+    pub(crate) clamp: Option<(String, (i64, i64))>,
 }
 
 #[cfg(test)]
@@ -148,16 +153,19 @@ mod tests {
     use super::{Emitter, PageFinish};
 
     #[tokio::test]
-    async fn page_carries_the_histogram_flag() {
+    async fn page_carries_the_histogram_flag_and_the_clamp() {
         let (tx, mut rx) = mpsc::channel(1);
         let emit: Emitter = Emitter::new("t".to_string(), tx).with_page_finish(PageFinish {
             is_histogram_eligible: Some(true),
+            clamp: Some(("clamped".to_string(), (5, 9))),
             ..Default::default()
         });
         assert!(emit.page(Response::default(), None, (0, 1)).await);
         match rx.recv().await.unwrap().unwrap() {
             StreamResponses::SearchResponse { results, .. } => {
                 assert_eq!(results.is_histogram_eligible, Some(true));
+                assert!(results.is_partial);
+                assert_eq!(results.new_start_time, Some(5));
             }
             _ => panic!("expected a search response"),
         }

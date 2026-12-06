@@ -55,7 +55,6 @@ struct PartitionedSearch<'a> {
     input: &'a SearchInput,
     emit: Emitter,
     budget: PageBudget,
-    range_warning: Option<String>,
     row_cap: Option<usize>,
     /// Set once the partitions run as streaming aggs; every page then carries it.
     streaming_id: Option<String>,
@@ -71,7 +70,6 @@ impl<'a> PartitionedSearch<'a> {
             input,
             emit: emit.with_page_finish(plan.page_finish),
             budget: PageBudget::new(&input.req),
-            range_warning: plan.range_warning,
             row_cap: plan.row_cap,
             streaming_id: None,
             scan_size: 0,
@@ -132,8 +130,8 @@ impl<'a> PartitionedSearch<'a> {
             partitions.len(),
         );
 
-        if partitions.is_empty() && self.range_warning.is_some() {
-            // No page would carry the clamp, so an empty one reports it.
+        if partitions.is_empty() {
+            // An empty page still tells the client nothing matched, and carries any clamp.
             self.send_page(Response::default(), self.budget.window)
                 .await;
         }
@@ -238,13 +236,9 @@ impl<'a> PartitionedSearch<'a> {
         Ok(res)
     }
 
-    /// Marks the clamp on a page over `window`, counts it for the summary log and sends it;
-    /// false once the client has left.
-    async fn send_page(&mut self, mut res: Response, window: (i64, i64)) -> bool {
-        if let Some(warning) = &self.range_warning {
-            apply_range_warning(&mut res, warning, self.budget.window);
-        }
-
+    /// Counts a page over `window` for the summary log and sends it; false once the client has
+    /// left.
+    async fn send_page(&mut self, res: Response, window: (i64, i64)) -> bool {
         self.scan_size += res.scan_size;
         self.scan_records += res.scan_records;
         // A streaming aggs page holds every row so far, so it replaces the count.

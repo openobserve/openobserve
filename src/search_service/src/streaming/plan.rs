@@ -32,8 +32,6 @@ use crate::{
 /// Everything a streaming search decides before it runs, for all its partitions.
 pub(crate) struct SearchPlan {
     pub(crate) page_finish: PageFinish,
-    /// Set when the stream's max query range cut the window; every page then reports it.
-    pub(crate) range_warning: Option<String>,
     /// The row count a folded search is cut back to.
     pub(crate) row_cap: Option<usize>,
 }
@@ -60,6 +58,7 @@ impl SearchPlan {
         )
         .await;
         let range_warning = apply_range_limit(input, &stream_names).await;
+        let window = (input.req.query.start_time, input.req.query.end_time);
 
         let is_histogram_eligible = is_eligible_for_histogram(&input.req.query.sql).ok();
         crate::sql::Sql::normalize_query(&mut input.req.query)?;
@@ -70,8 +69,8 @@ impl SearchPlan {
                 all_streams: stream_names.join(","),
                 result_array_vrl,
                 is_histogram_eligible,
+                clamp: range_warning.map(|warning| (warning, window)),
             },
-            range_warning,
             row_cap,
         })
     }
