@@ -2139,7 +2139,7 @@
     "synthetic": "Синтетика",
     "experience": "Опыт",
     "slos": "SLO",
-    "autoInvestigate": "@:{'brand.autoInvestigate'}",
+    "autoInvestigate": "@:{'brand.autobot'} Investigate (AI SRE)",
     "reliability": "Надёжность",
     "onCall": "Дежурства",
     "response": "Реагирование",
@@ -4181,7 +4181,7 @@
           "note": "Эффективное отслеживание и управление инцидентами"
         },
         "sre_agent": {
-          "name": "Агент SRE",
+          "name": "@:{'menu.autoInvestigate'}",
           "note": "Автоматизированные операции и аналитика SRE"
         },
         "ai_assistant": {

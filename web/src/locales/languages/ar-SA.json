@@ -2139,7 +2139,7 @@
     "synthetic": "المراقبة الاصطناعية",
     "experience": "الخبرة",
     "slos": "SLOs",
-    "autoInvestigate": "@:{'brand.autoInvestigate'}",
+    "autoInvestigate": "@:{'brand.autobot'} Investigate (AI SRE)",
     "reliability": "الموثوقية",
     "onCall": "المناوبة",
     "response": "الاستجابة",
@@ -4181,7 +4181,7 @@
           "note": "تتبع وإدارة الحوادث بكفاءة"
         },
         "sre_agent": {
-          "name": "وكيل SRE",
+          "name": "@:{'menu.autoInvestigate'}",
           "note": "عمليات SRE الآلية والرؤى"
         },
         "ai_assistant": {

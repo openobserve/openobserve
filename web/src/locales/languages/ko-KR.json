@@ -2139,7 +2139,7 @@
     "synthetic": "Synthetics",
     "experience": "경험",
     "slos": "SLO",
-    "autoInvestigate": "@:{'brand.autoInvestigate'}",
+    "autoInvestigate": "@:{'brand.autobot'} Investigate (AI SRE)",
     "reliability": "신뢰성",
     "onCall": "온콜",
     "response": "대응",
@@ -4181,7 +4181,7 @@
           "note": "인시던트를 효율적으로 추적하고 관리"
         },
         "sre_agent": {
-          "name": "SRE 에이전트",
+          "name": "@:{'menu.autoInvestigate'}",
           "note": "자동화된 SRE 운영 및 인사이트"
         },
         "ai_assistant": {
