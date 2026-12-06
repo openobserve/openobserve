@@ -457,17 +457,8 @@ pub async fn around_multi(
     };
     for (i, stream_name) in resolved_streams.iter().enumerate() {
         let trace_id = format!("{trace_id}-{i}");
-        let search_res = super::around::around(
-            &trace_id,
-            http_span.clone(),
-            org_id,
-            stream_name,
-            stream_type,
-            Query(query.clone()),
-            None,
-            Some(ctx.user_id.clone()),
-        )
-        .await;
+        let search_res =
+            super::around::around(&ctx, &trace_id, http_span.clone(), stream_name, None).await;
         let resp = match search_res {
             Ok(res) => res,
             Err(err) => {

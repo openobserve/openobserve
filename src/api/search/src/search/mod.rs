@@ -60,9 +60,9 @@ use search_service::{
 use tracing::{Instrument, Span};
 use transform as functions;
 use usage_reporting::{http_report_metrics, report_request_usage_stats};
-use utils::StreamPermissionResourceType;
 #[cfg(feature = "enterprise")]
 use utils::check_stream_permissions;
+use utils::{StreamPermissionResourceType, get_list_from_request};
 
 use crate::common::{
     meta::http::HttpResponse as MetaHttpResponse,
@@ -728,14 +728,6 @@ fn values_request_from_url(
     };
 
     let int = |key: &str| query.get(key).and_then(|v| v.parse::<i64>().ok());
-    let list = |key: &str| {
-        query.get(key).map_or(vec![], |v| {
-            v.split(',')
-                .filter(|s| !s.is_empty())
-                .map(String::from)
-                .collect()
-        })
-    };
 
     Ok(ValuesRequest {
         fields: fields.split(',').map(String::from).collect(),
@@ -745,8 +737,8 @@ fn values_request_from_url(
         no_count: query
             .get("no_count")
             .is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1"),
-        regions: list("regions"),
-        clusters: list("clusters"),
+        regions: get_list_from_request(query, "regions"),
+        clusters: get_list_from_request(query, "clusters"),
         vrl_fn: query.get("query_fn").cloned(),
         start_time: int("start_time"),
         end_time: int("end_time"),
@@ -824,17 +816,7 @@ async fn around_inner(
         return res;
     }
 
-    let ret = around::around(
-        &ctx.trace_id,
-        http_span,
-        &ctx.org_id,
-        &stream_name,
-        stream_type,
-        Query(ctx.url_query),
-        body,
-        Some(ctx.user_id.clone()),
-    )
-    .await;
+    let ret = around::around(&ctx, &ctx.trace_id, http_span, &stream_name, body).await;
 
     match ret {
         Ok(res) => Json(res).into_response(),

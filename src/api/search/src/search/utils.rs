@@ -39,6 +39,16 @@ pub fn get_bool_from_request(query: &HashMap<String, String>, param_name: &str) 
         .unwrap_or(false)
 }
 
+/// The comma-separated values of a query parameter, without empty entries.
+pub fn get_list_from_request(query: &HashMap<String, String>, param_name: &str) -> Vec<String> {
+    query.get(param_name).map_or(vec![], |v| {
+        v.split(',')
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .collect()
+    })
+}
+
 /// Validates query fields against stream schema and User-Defined Schema (UDS)
 /// Returns Ok(()) if validation passes, or error if fields are invalid
 /// Replace the engine-reported valid-fields list in a `SearchFieldNotFound`
