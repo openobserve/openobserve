@@ -19281,7 +19281,6 @@
       "oauthCode": "OAuth (sign in with {vendor})",
       "oauthClientCredentials": "OAuth client credentials",
       "clientCredentialsHint": "The agent signs in with this client ID and secret and renews its token on its own.",
-      "refreshLifetime": "The vendor lets a refresh token live for {lifetime}; after that the toolset needs a new sign-in.",
       "reconnectHint": "When the vendor rejects the saved refresh token, the toolset shows \"Reconnect required\" until you connect again."
     },
     "oauth": {
@@ -19345,6 +19344,7 @@
         "own": "Use our own app",
         "sharedNote": "This toolset connects through this installation's {vendor} app. Nothing to register: choose Connect.",
         "needsAdmin": "An administrator must set up the {vendor} app for this installation.",
+        "ownRefused": "This installation does not allow its own {vendor} app at the default URL, so saving is refused. Use this installation's app.",
         "customUrl": "A custom MCP URL needs your own {vendor} app. This installation's app serves the default URL only."
       },
       "errors": {

@@ -16,7 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <div
-    v-if="mode !== 'own' || customUrlNote || canUseShared"
+    v-if="mode !== 'own' || customUrlNote || canUseShared || ownRefused"
     class="flex flex-col items-start gap-2"
     data-test="ai-toolset-oauth-app"
     :data-mode="mode"
@@ -54,6 +54,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OButton>
     </template>
     <template v-else>
+      <OInlineNotice
+        v-if="ownRefused"
+        variant="warning"
+        wrap
+        :text="
+          hasShared
+            ? t('aiToolset.sharedApps.use.ownRefused', { vendor })
+            : t('aiToolset.sharedApps.use.needsAdmin', { vendor })
+        "
+        data-test="ai-toolset-oauth-app-own-refused"
+      />
       <p
         v-if="customUrlNote"
         class="text-text-secondary text-xs"
@@ -151,6 +162,10 @@ const mode = computed<OAuthAppMode>(() => {
   return needsSharedApp && !override.value ? "blocked" : "own";
 });
 const canUseShared = computed(() => mode.value === "own" && hasShared.value);
+// With overrides off the default URL takes the installation's app only, so a save here is refused.
+const ownRefused = computed(
+  () => mode.value === "own" && !override.value && !!defaultUrl.value && onDefaultUrl.value,
+);
 const customUrlNote = computed(
   () => mode.value === "own" && configured.value && !!defaultUrl.value && !onDefaultUrl.value,
 );

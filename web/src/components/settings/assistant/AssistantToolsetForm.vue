@@ -203,21 +203,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :data-test="`ai-toolset-auth-method-${choice.type}`"
                     />
                   </OFormRadioGroup>
-                  <div
-                    v-if="chosenOption?.help || chosenOption?.refresh_lifetime || authCode"
-                    class="text-text-secondary flex flex-col gap-1 text-xs"
+                  <p
+                    v-if="authCode"
+                    class="text-text-secondary text-xs"
                     data-test="ai-toolset-auth-method-help"
                   >
-                    <p v-if="chosenOption?.help">{{ raw(chosenOption.help) }}</p>
-                    <p v-if="chosenOption?.refresh_lifetime">
-                      {{
-                        t("aiToolset.authMethod.refreshLifetime", {
-                          lifetime: raw(chosenOption.refresh_lifetime),
-                        })
-                      }}
-                    </p>
-                    <p v-if="authCode">{{ t("aiToolset.authMethod.reconnectHint") }}</p>
-                  </div>
+                    {{ t("aiToolset.authMethod.reconnectHint") }}
+                  </p>
                   <AssistantToolsetSecretRows
                     v-if="showHeaders"
                     :form="form"
@@ -849,9 +841,6 @@ const preset = ref<Preset | null>(null);
 const authOptions = computed(() => presetAuthOptions(preset.value));
 const tokenNames = computed(() =>
   authOptions.value.flatMap((o) => (o.type === "headers" ? o.headers.map((h) => h.name) : [])),
-);
-const chosenOption = computed(() =>
-  authOptions.value.find((option) => option.type === values.value.mcp.method),
 );
 const methodChoices = computed(() => {
   if (authOptions.value.length < 2) return [];

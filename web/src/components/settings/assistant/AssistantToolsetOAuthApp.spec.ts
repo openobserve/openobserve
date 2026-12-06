@@ -28,12 +28,14 @@ const SLACK = {
   label: "Slack",
   revision: 1,
   url_template: "https://mcp.slack.com/mcp",
-  auth: {
-    type: "oauth_authorization_code",
-    authorize_url: "https://slack.com/oauth/authorize",
-    token_url: "https://slack.com/api/oauth.access",
-    scope: "search:read",
-  },
+  auth_options: [
+    {
+      type: "oauth_authorization_code",
+      authorize_url: "https://slack.com/oauth/authorize",
+      token_url: "https://slack.com/api/oauth.access",
+      scope: "search:read",
+    },
+  ],
 };
 
 const SERVICENOW = {
@@ -43,16 +45,16 @@ const SERVICENOW = {
   revision: 1,
   url_template: "https://{instance}.service-now.com/mcp",
   params: [{ name: "instance", label: "Instance" }],
-  auth: { type: "oauth_authorization_code", scope: "mcp_server" },
+  auth_options: [{ type: "oauth_authorization_code", scope: "mcp_server" }],
 };
 
 const SLACK_URL = SLACK.url_template;
 const codeAuth = (patch: Partial<ToolsetFormAuth> = {}): ToolsetFormAuth => ({
   ...emptyFormAuth(),
   type: "oauth_authorization_code",
-  authorize_url: SLACK.auth.authorize_url,
-  token_url: SLACK.auth.token_url,
-  scope: SLACK.auth.scope,
+  authorize_url: SLACK.auth_options[0].authorize_url,
+  token_url: SLACK.auth_options[0].token_url,
+  scope: SLACK.auth_options[0].scope,
   ...patch,
 });
 const sharedAuth = () => codeAuth({ extra: { app: "shared" } });
@@ -97,8 +99,8 @@ describe("AssistantToolsetOAuthApp", () => {
       await w.find('[data-test="ai-toolset-oauth-app-use-own"]').trigger("click");
       const own = lastAuth(w)!;
       expect(own.extra.app).toBeUndefined();
-      expect(own.authorize_url).toBe(SLACK.auth.authorize_url);
-      expect(own.token_url).toBe(SLACK.auth.token_url);
+      expect(own.authorize_url).toBe(SLACK.auth_options[0].authorize_url);
+      expect(own.token_url).toBe(SLACK.auth_options[0].token_url);
     });
 
     it("offers no own app once overrides are off", () => {

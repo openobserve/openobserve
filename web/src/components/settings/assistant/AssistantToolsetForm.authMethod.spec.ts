@@ -84,10 +84,7 @@ const preset = (id: string, label: string, auth_options: unknown[], extra = {}) 
 
 const DYNATRACE = preset("dynatrace", "Dynatrace", [TOKEN, CLIENT]);
 const JIRA = preset("jira", "Jira", [TOKEN, CLIENT]);
-const GITHUB = preset("github", "GitHub", [
-  { ...TOKEN, help: "Use a fine-grained personal access token." },
-  { ...CODE, help: "Sign in as a dedicated account.", refresh_lifetime: "6 months" },
-]);
+const GITHUB = preset("github", "GitHub", [TOKEN, CODE]);
 const SLACK = preset("slack", "Slack", [CODE]);
 const ARGO = preset("argo", "Argo CD", [TOKEN]);
 const PRESETS = [DYNATRACE, JIRA, GITHUB, SLACK, ARGO];
@@ -231,16 +228,19 @@ describe("AssistantToolsetForm auth method", () => {
     expect(exists(w, "ai-toolset-header-0-input")).toBe(false);
   });
 
-  it("shows each method's help and refresh lifetime for the selected method", async () => {
+  it("shows the preset's help under the method choice and the reconnect hint for OAuth", async () => {
+    const help = "Use a dedicated account.";
+    vi.mocked(aiToolsets.prebuilt).mockResolvedValue({
+      data: { presets: [{ ...GITHUB, help }] },
+    } as never);
     const w = await add("github");
-    const help = () => w.find('[data-test="ai-toolset-auth-method-help"]');
-    expect(help().text()).toContain("fine-grained personal access token");
-    expect(help().text()).not.toContain("6 months");
+    expect(w.text()).toContain(help);
+    expect(w.find('[data-test="ai-toolset-auth-method-help"]').exists()).toBe(false);
     await choose("oauth_authorization_code");
-    expect(help().text()).toContain("Sign in as a dedicated account.");
-    expect(help().text()).toContain("6 months");
-    expect(help().text()).toContain(en.aiToolset.authMethod.reconnectHint);
-    expect(help().text()).not.toContain("fine-grained");
+    expect(w.text()).toContain(help);
+    expect(w.find('[data-test="ai-toolset-auth-method-help"]').text()).toContain(
+      en.aiToolset.authMethod.reconnectHint,
+    );
   });
 
   it("drops the token from the saved payload when the method switches to OAuth", async () => {

@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -160,12 +162,14 @@ describe("preset OAuth defaults", () => {
     label: "Slack",
     revision: 1,
     url_template: "https://mcp.slack.com/mcp",
-    auth: {
-      type: "oauth_authorization_code",
-      authorize_url: "https://slack.com/authorize",
-      token_url: "https://slack.com/token",
-      scope: "read",
-    },
+    auth_options: [
+      {
+        type: "oauth_authorization_code",
+        authorize_url: "https://slack.com/authorize",
+        token_url: "https://slack.com/token",
+        scope: "read",
+      },
+    ],
   };
 
   it("reads authorization-code defaults, and none from another type or no preset", () => {
@@ -175,9 +179,9 @@ describe("preset OAuth defaults", () => {
       scope: "read",
     });
     expect(
-      presetOAuthCode({ ...SLACK, auth: { type: "oauth_client_credentials" } }),
+      presetOAuthCode({ ...SLACK, auth_options: [{ type: "oauth_client_credentials" }] }),
     ).toBeUndefined();
-    expect(presetOAuthCode({ ...SLACK, auth: undefined })).toBeUndefined();
+    expect(presetOAuthCode({ ...SLACK, auth_options: undefined })).toBeUndefined();
     expect(presetOAuthCode(null)).toBeUndefined();
   });
 
@@ -191,8 +195,20 @@ describe("preset OAuth defaults", () => {
     expect(sharedAppUrl(regional)).toBe("https://mcp.example.com/mcp");
     expect(sharedAppUrl({ ...regional, params: [{ name: "region", label: "Region" }] })).toBeNull();
     expect(
-      sharedAppUrl({ ...SLACK, auth: { type: SLACK.auth.type, scope: "mcp_server" } }),
+      sharedAppUrl({
+        ...SLACK,
+        auth_options: [{ type: "oauth_authorization_code", scope: "mcp_server" }],
+      }),
     ).toBeNull();
     expect(sharedAppUrl({ ...SLACK, url_template: undefined })).toBeNull();
+  });
+});
+
+describe("shipped presets", () => {
+  it("share an app for exactly GitHub, GitLab, Linear, PagerDuty and Slack", () => {
+    const file = resolve(__dirname, "../../../../../config/prebuilt-ai-toolsets.json");
+    const { presets } = JSON.parse(readFileSync(file, "utf8")) as { presets: Preset[] };
+    const shareable = presets.filter((p) => sharedAppUrl(p) !== null).map((p) => p.id);
+    expect(shareable.sort()).toEqual(["github", "gitlab", "linear", "pagerduty", "slack"]);
   });
 });

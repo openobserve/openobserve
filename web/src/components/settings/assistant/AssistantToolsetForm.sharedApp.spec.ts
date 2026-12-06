@@ -65,12 +65,14 @@ const SLACK = {
   label: "Slack",
   revision: 1,
   url_template: "https://mcp.slack.example/mcp",
-  auth: {
-    type: "oauth_authorization_code",
-    authorize_url: AUTHORIZE,
-    token_url: "https://slack.example/oauth/token",
-    scope: "search:read",
-  },
+  auth_options: [
+    {
+      type: "oauth_authorization_code",
+      authorize_url: AUTHORIZE,
+      token_url: "https://slack.example/oauth/token",
+      scope: "search:read",
+    },
+  ],
   allowed_tools: ["search"],
   write_tools: [],
   tool_classes: [],
@@ -172,7 +174,7 @@ describe("AssistantToolsetForm with a shared OAuth app", () => {
     expect(createdAuth()).toEqual({
       type: "oauth_authorization_code",
       authorize_url: AUTHORIZE,
-      token_url: SLACK.auth.token_url,
+      token_url: SLACK.auth_options[0].token_url,
       client_id: "own-id",
       client_secret: "own-secret",
       scope: "search:read",
@@ -306,7 +308,7 @@ describe("AssistantToolsetForm with a shared OAuth app", () => {
             auth: {
               type: "oauth_authorization_code",
               authorize_url: AUTHORIZE,
-              token_url: SLACK.auth.token_url,
+              token_url: SLACK.auth_options[0].token_url,
               client_id: "mine",
               client_secret: "***",
             },
@@ -320,5 +322,96 @@ describe("AssistantToolsetForm with a shared OAuth app", () => {
       ).toBe("mine");
       expect(w.find('[data-test="ai-toolset-oauth-app-use-shared"]').exists()).toBe(true);
     });
+
+    it("tells a saved own app it is refused while overrides are off, and offers the installation's app", async () => {
+      available(false, ["slack"]);
+      vi.mocked(aiToolsets.get).mockResolvedValue({
+        data: {
+          ...SHARED_TOOLSET,
+          data: {
+            ...SHARED_TOOLSET.data,
+            auth: {
+              type: "oauth_authorization_code",
+              authorize_url: AUTHORIZE,
+              token_url: SLACK.auth_options[0].token_url,
+              client_id: "mine",
+              client_secret: "***",
+            },
+          },
+        },
+      } as never);
+      const w = (wrapper = await mountForm({ editId: "ts_1" }));
+      expect(w.find('[data-test="ai-toolset-oauth-app-own-refused"]').text()).toContain(
+        en.aiToolset.sharedApps.use.ownRefused.replace("{vendor}", "Slack"),
+      );
+      expect(w.find('[data-test="ai-toolset-oauth-app-use-own"]').exists()).toBe(false);
+      await w.find('[data-test="ai-toolset-oauth-app-use-shared"]').trigger("click");
+      await settle();
+      await save(w);
+      expect(vi.mocked(aiToolsets.update).mock.calls[0][2]).toMatchObject({
+        data: { auth: { type: "oauth_authorization_code", app: "shared" } },
+      });
+    });
+  });
+});
+
+describe("AssistantToolsetForm with a method choice and a shared app", () => {
+  const GITHUB = {
+    id: "github",
+    kind: "mcp",
+    label: "GitHub",
+    revision: 1,
+    url_template: "https://{host}/mcp/",
+    params: [{ name: "host", label: "Host", default: "api.example.com" }],
+    auth_options: [
+      { type: "headers", headers: [{ name: "Authorization" }] },
+      {
+        type: "oauth_authorization_code",
+        authorize_url: "https://github.example/authorize",
+        token_url: "https://github.example/token",
+        scope: "repo",
+      },
+    ],
+    allowed_tools: ["search"],
+    write_tools: [],
+    tool_classes: [],
+  };
+  const ADD_GITHUB = { action: "add", preset: "github" };
+  const field = (w: ReturnType<typeof mount>, test: string) =>
+    w.find(`[data-test="${test}"] input`);
+
+  beforeEach(() => {
+    vi.mocked(aiToolsets.prebuilt).mockResolvedValue({ data: { presets: [GITHUB] } } as never);
+    available(true, ["github"]);
+  });
+
+  it("chooses the method first, then the app inside the authorization-code method", async () => {
+    const w = (wrapper = await mountForm({}, ADD_GITHUB));
+    expect(w.find('[data-test="ai-toolset-oauth"]').exists()).toBe(false);
+    expect(w.find('[data-test="ai-toolset-oauth-app"]').exists()).toBe(false);
+    await w.find('[data-test="ai-toolset-auth-method-oauth_authorization_code"]').trigger("click");
+    await settle();
+    expect(w.find('[data-test="ai-toolset-oauth-app-shared"]').exists()).toBe(true);
+    await save(w);
+    const { data } = vi.mocked(aiToolsets.create).mock.calls[0][1] as { data: any };
+    expect(data.auth).toEqual({ type: "oauth_authorization_code", app: "shared" });
+    expect(data.headers).toEqual({});
+  });
+
+  it("clears the own app's secrets when the method goes back to a token", async () => {
+    const w = (wrapper = await mountForm({}, ADD_GITHUB));
+    await w.find('[data-test="ai-toolset-auth-method-oauth_authorization_code"]').trigger("click");
+    await settle();
+    await w.find('[data-test="ai-toolset-oauth-app-use-own"]').trigger("click");
+    await settle();
+    await field(w, "ai-toolset-client-id").setValue("own-id");
+    await field(w, "ai-toolset-client-secret").setValue("own-secret");
+    await w.find('[data-test="ai-toolset-auth-method-headers"]').trigger("click");
+    await settle();
+    await field(w, "ai-toolset-header-0-input").setValue("Bearer typed");
+    await save(w);
+    const { data } = vi.mocked(aiToolsets.create).mock.calls[0][1] as { data: any };
+    expect(data.auth).toBeUndefined();
+    expect(data.headers).toEqual({ Authorization: "Bearer typed" });
   });
 });

@@ -347,6 +347,19 @@ mod tests {
         let code = servicenow.oauth_authorization_code().unwrap();
         assert!(code.authorize_url.is_none() && code.token_url.is_none());
         assert_eq!(servicenow.default_mcp_url(), None);
+        let mut shareable: Vec<&str> = prebuilt_ai_toolsets()
+            .presets
+            .iter()
+            .filter(|p| {
+                let both = p
+                    .oauth_authorization_code()
+                    .is_some_and(|c| c.authorize_url.is_some() && c.token_url.is_some());
+                both && p.default_mcp_url().is_some()
+            })
+            .map(|p| p.id.as_str())
+            .collect();
+        shareable.sort_unstable();
+        assert_eq!(shareable, ["github", "gitlab", "linear", "pagerduty", "slack"]);
         assert!(preset("datadog").oauth_authorization_code().is_none());
         assert!(preset("dynatrace").oauth_authorization_code().is_none());
     }
