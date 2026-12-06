@@ -285,6 +285,23 @@ const substitutedVariables = (rawQuery: unknown, executedQuery: string | undefin
   return [...new Set(names)];
 };
 
+/** A formula's own text has no variables; its referenced inputs, nested formulas included, hold them. */
+const formulaInputVariables = (
+  queries: any[],
+  formula: string,
+  metadataQueries: any[] | undefined,
+  self?: string,
+): string[] => {
+  const letters = queryRefs(queries);
+  const referenced = formulaLeafRefs(queries, formula, self);
+  const names = queries.flatMap((query, i) =>
+    letters[i] && referenced.has(letters[i]) && !isFormulaQuery(query)
+      ? substitutedVariables(query?.query, executedPanelQuery(metadataQueries, i))
+      : [],
+  );
+  return [...new Set(names)];
+};
+
 export const buildPrefillFromPanel = (
   input: PanelPrefillInput,
   makeId: () => string = () => Math.random().toString(36).slice(2),
@@ -317,7 +334,15 @@ export const buildPrefillFromPanel = (
   if (!input.executedQuery && /\$(\w|\{)/.test(sourceQuery)) {
     warnings.push(warn("unresolvedQuery", "blocking"));
   }
-  const fixedVariables = substitutedVariables(query?.query, input.executedQuery);
+  const fixedVariables =
+    isPromql && isFormulaQuery(query)
+      ? formulaInputVariables(
+          input.queries ?? [],
+          query.config.formula,
+          input.metadataQueries,
+          queryRefs(input.queries ?? [])[queryIndex],
+        )
+      : substitutedVariables(query?.query, input.executedQuery);
   if (fixedVariables.length) {
     warnings.push(warn("panelVariablesFixed", "info", { variables: fixedVariables.join(", ") }));
   }

@@ -1468,6 +1468,41 @@ describe("AddAlert (OForm owner)", () => {
         expect.anything(),
       );
     });
+
+    // The composite GET names its folder `folderId`; an edit link without ?folder= keeps it.
+    it("saves a composite edit to its own folder, keeping key-only context attributes", async () => {
+      wrapper = mountAlert({
+        isUpdated: true,
+        modelValue: {
+          id: "composite-2",
+          alert_type: "composite",
+          is_real_time: "composite",
+          name: "checkout_degraded",
+          folderId: "f-ops",
+          enabled: true,
+          destinations: ["pager"],
+          trigger_condition: { silence: 15 },
+          composite_condition: compositeCondition,
+          children: [
+            { alert_id: "id-a", name: "Errors", accessible: true },
+            { alert_id: "id-b", name: "Latency", accessible: true },
+          ],
+        },
+      });
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("context_attributes", [
+        { key: "team", value: "" },
+        { key: "", value: "orphan" },
+        { key: "tier", value: "1" },
+      ]);
+
+      await wrapper.vm.form.handleSubmit();
+      await flushPromises();
+
+      const [, payload, folder] = (alertsService.update_by_alert_id as any).mock.calls.at(-1);
+      expect(folder).toBe("f-ops");
+      expect(payload.context_attributes).toEqual({ team: "", tier: "1" });
+    });
   });
 
   // ── Query mode at Save ─────────────────────────────────────────────────────

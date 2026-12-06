@@ -789,6 +789,36 @@ describe("buildPrefillFromPanel — a formula query", () => {
     panel.queries![1].query = "sum(rate($requests[$__rate_interval]))";
     const p = buildPrefillFromPanel(panel, makeId);
     expect(p.streamCandidates?.map((c) => c.name)).toEqual(["errors_v2", "requests_v2"]);
+    expect(p.warnings.find((w) => w.key === "panelVariablesFixed")?.params).toEqual({
+      variables: "$errors, $__rate_interval, $requests",
+    });
+  });
+
+  it("names the variables of a nested formula's inputs", () => {
+    const panel = formulaPanel("C * 100", {
+      queryIndex: 3,
+      metadataQueries: [
+        { query: "sum(rate(errors_v2[1m]))", panelQueryIndex: 0 },
+        { query: "sum(rate(requests_v2[1m]))", panelQueryIndex: 1 },
+      ],
+    });
+    panel.queries![0].query = "sum(rate($errors[1m]))";
+    panel.queries![1].query = "sum(rate($requests[1m]))";
+    panel.queries![2].config = { ref: "C", formula: "A / B", hide: true };
+    panel.queries!.push({
+      query: "",
+      fields: { stream: "", stream_type: "metrics" },
+      config: { formula: "C * 100" },
+    });
+    const p = buildPrefillFromPanel(panel, makeId);
+    expect(p.warnings.find((w) => w.key === "panelVariablesFixed")?.params).toEqual({
+      variables: "$errors, $requests",
+    });
+  });
+
+  it("adds no variable notice for a formula whose inputs hold no variables", () => {
+    const p = buildPrefillFromPanel(formulaPanel("A / B"), makeId);
+    expect(p.warnings.map((w) => w.key)).not.toContain("panelVariablesFixed");
   });
 
   it("ignores metric names inside an input's comment, but not a '#' in a label value", () => {

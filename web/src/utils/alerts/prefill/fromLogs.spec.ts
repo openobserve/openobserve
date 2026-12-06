@@ -33,7 +33,46 @@ describe("buildPrefillFromLogs", () => {
         logicalOperator: "AND",
         conditions: [{ filterType: "condition", column: "code", operator: "=", value: "200" }],
       });
+      // One match fires, as on the count-SQL path.
+      expect(p.triggerThreshold).toBe(1);
+      expect(p.triggerOperator).toBe(">=");
       expect(keys(p)).not.toContain("convertedToSql");
+    });
+
+    it("counts a fractional or exponent number in SQL, where the backend keeps its type", () => {
+      for (const rawQuery of ["duration_ms > 1.5", "latency < .25", "size >= 1e3"]) {
+        const p = buildPrefillFromLogs(
+          logs({ rawQuery, resolvedSql: `select * from "k8s_logs" WHERE ${rawQuery}` }),
+        );
+        expect(p.queryType).toBe("sql");
+        expect(p.sql).toBe(
+          `SELECT count(*) AS matches FROM "k8s_logs" WHERE ${rawQuery} HAVING count(*) >= 1`,
+        );
+        expect(keys(p)).toContain("convertedToSql");
+      }
+    });
+
+    it("still draws a number inside a quoted value or a field name", () => {
+      const p = buildPrefillFromLogs(logs({ rawQuery: "version = '1.5' AND http2 = 200" }));
+      expect(p.queryType).toBe("custom");
+    });
+
+    it("counts an empty-value comparison in SQL, since the builder refuses an empty value", () => {
+      const p = buildPrefillFromLogs(
+        logs({
+          rawQuery: "message = ''",
+          resolvedSql: "select * from \"k8s_logs\" WHERE message = ''",
+        }),
+      );
+      expect(p.queryType).toBe("sql");
+      expect(p.sql).toBe(
+        "SELECT count(*) AS matches FROM \"k8s_logs\" WHERE message = '' HAVING count(*) >= 1",
+      );
+    });
+
+    it("keeps a value-less operator such as IS NULL in the builder", () => {
+      const p = buildPrefillFromLogs(logs({ rawQuery: "trace_id IS NULL" }));
+      expect(p.queryType).toBe("custom");
     });
 
     it("keeps AND / OR and every operator the alert builder knows", () => {
@@ -82,6 +121,28 @@ describe("buildPrefillFromLogs", () => {
         'SELECT count(*) AS matches FROM "a" WHERE NOT (code = 200) HAVING count(*) >= 1',
       );
       expect(keys(p)).toContain("joinSingleStream");
+    });
+
+    it("reads a UNION ALL inside a quoted literal as text, not as the next stream's arm", () => {
+      const where = "match_all('union all failure')";
+      const p = buildPrefillFromLogs(
+        logs({
+          streamNames: ["a", "b"],
+          rawQuery: where,
+          resolvedSql: `select * from "a" WHERE ${where} UNION ALL BY NAME select * from "b" WHERE ${where}`,
+        }),
+      );
+      expect(p.sql).toBe(`SELECT count(*) AS matches FROM "a" WHERE ${where} HAVING count(*) >= 1`);
+    });
+
+    it("keeps a single stream's quoted UNION ALL whole", () => {
+      const where = "match_all('union all failure')";
+      const p = buildPrefillFromLogs(
+        logs({ rawQuery: where, resolvedSql: `select * from "k8s_logs" WHERE ${where}` }),
+      );
+      expect(p.sql).toBe(
+        `SELECT count(*) AS matches FROM "k8s_logs" WHERE ${where} HAVING count(*) >= 1`,
+      );
     });
 
     it("warns that a SQL-mode SELECT * cannot be saved as is", () => {

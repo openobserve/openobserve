@@ -406,6 +406,9 @@ describe("AddAlert — a logs search prefill", () => {
     expect(data.query_condition.conditions.conditions).toEqual([
       expect.objectContaining({ column: "k8s_cluster", operator: "=", value: "prod" }),
     ]);
+    // Same sensitivity as the count path: one match fires.
+    expect(data.trigger_condition.threshold).toBe(1);
+    expect(data.trigger_condition.operator).toBe(">=");
   });
 
   it("opens any other filter as a count that fires at one match", async () => {

@@ -30,7 +30,7 @@ import {
   type AlertPrefillWarning,
 } from "@/ts/interfaces/alertPrefill";
 import { parseSqlFilter } from "@/utils/query/filterBarParser";
-import type { FilterNode } from "@/utils/query/filterBar";
+import { OPERATORS, type FilterNode } from "@/utils/query/filterBar";
 import { ENGINE_SPELLINGS, engineCodec } from "@/components/filterBar/codecs/engineCodec";
 import {
   firstAggregateAlias,
@@ -114,12 +114,22 @@ const readsMultipleStreams = (sql: string): boolean => {
   return streams.size > 1;
 };
 
-// The alert engine has no NOT group, no full-text match_all and no IS TRUE spelling.
+// The alert engine has no NOT group, no full-text match_all, no IS TRUE spelling,
+// and the builder refuses an empty value, so those stay SQL.
 const engineCanDraw = (node: FilterNode): boolean => {
   if (node.kind === "raw") return false;
   if (node.kind === "group") return !node.negate && node.items.every(engineCanDraw);
-  return !!node.field && node.operator in ENGINE_SPELLINGS && !node.isSpelling;
+  if (!node.field || !(node.operator in ENGINE_SPELLINGS) || node.isSpelling) return false;
+  if (OPERATORS[node.operator].arity === "none") return true;
+  return node.values.length > 0 && node.values.every((value) => value !== "");
 };
+
+// The builder stores values as text and the backend parses text as i64 for an integer
+// column, so an unquoted fraction or exponent only keeps its meaning in SQL.
+const hasFractionalNumber = (filter: string): boolean =>
+  /(?<![\w.])\d*\.\d+|(?<![\w.])\d+(?:\.\d+)?[eE][-+]?\d+/.test(
+    filter.replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"/g, ""),
+  );
 
 // Ids by position, so the adapter stays pure (the codec mints random ones).
 const relabel = (node: any, path: string): void => {
@@ -133,7 +143,7 @@ const relabel = (node: any, path: string): void => {
 
 /** The filter as alert builder conditions, or null when the builder cannot draw all of it. */
 const filterConditions = (filter: string): AlertPrefillConditionGroup | null => {
-  const tree = filter ? parseSqlFilter(filter) : null;
+  const tree = filter && !hasFractionalNumber(filter) ? parseSqlFilter(filter) : null;
   if (!tree || !tree.items.length || !engineCanDraw(tree)) return null;
   const group = engineCodec().serialize(tree, { fields: [] }) as AlertPrefillConditionGroup;
   relabel(group, "");
@@ -142,9 +152,27 @@ const filterConditions = (filter: string): AlertPrefillConditionGroup | null => 
 
 const quoteStream = (name: string): string => `"${name.replace(/"/g, '""')}"`;
 
-// `select * from "s" WHERE w` (first arm of a multi-stream UNION) → w; null for any other shape.
+// `select * from "s" WHERE w` → w; null for any other shape.
 const RESOLVED_FILTER =
-  /^\s*select\s+\*\s+from\s+(?:"(?:[^"]|"")*"|[\w.-]+)\s*(?:where\s+([\s\S]*?))?\s*(?:\bunion\s+all\b[\s\S]*)?$/i;
+  /^\s*select\s+\*\s+from\s+(?:"(?:[^"]|"")*"|[\w.-]+)\s*(?:where\s+([\s\S]*))?$/i;
+
+/** The first arm of a multi-stream `… UNION ALL …`; a UNION inside quotes or brackets is text. */
+const firstUnionArm = (sql: string): string => {
+  let depth = 0;
+  for (let i = 0; i < sql.length; i++) {
+    const char = sql[i];
+    if (char === "'" || char === '"') {
+      const close = sql.indexOf(char, i + 1);
+      if (close < 0) return sql;
+      i = close;
+    } else if (char === "(") depth++;
+    else if (char === ")") depth--;
+    else if (depth === 0 && /\s/.test(char) && /^\s+union\s+all\b/i.test(sql.slice(i))) {
+      return sql.slice(0, i);
+    }
+  }
+  return sql;
+};
 
 /**
  * A row count the alert can save: `SELECT *` is refused by the form, and count(*)
@@ -179,7 +207,7 @@ export const buildPrefillFromLogs = (input: LogsPrefillInput): AlertPrefill => {
   if (conditions) {
     sql = "";
   } else if (!input.sqlMode) {
-    const resolved = stripDisplayOnlyClauses(sql).sql.match(RESOLVED_FILTER);
+    const resolved = firstUnionArm(stripDisplayOnlyClauses(sql).sql).match(RESOLVED_FILTER);
     // An unexpected shape stays as resolved, so an unresolved template still blocks.
     if (resolved && streamName) {
       sql = countSql(streamName, (resolved[1] ?? "").trim());
@@ -234,8 +262,9 @@ export const buildPrefillFromLogs = (input: LogsPrefillInput): AlertPrefill => {
     streamType: input.streamType || "logs",
     streamName,
     streamCandidates: streams.map((name) => ({ name, type: input.streamType || "logs" })),
+    // Both drawn and counted filters fire on the first match, so they alert alike.
     ...(conditions
-      ? { queryType: "custom" as const, conditions }
+      ? { queryType: "custom" as const, conditions, triggerThreshold: 1, triggerOperator: ">=" }
       : {
           queryType: "sql" as const,
           sql,

@@ -1439,8 +1439,8 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
       const source = cloneDeep(form.state.values) as any;
       const contextAttributes = Object.fromEntries(
         (Array.isArray(source.context_attributes) ? source.context_attributes : [])
-          .filter((attribute: any) => attribute.key?.trim() && attribute.value?.trim())
-          .map((attribute: any) => [attribute.key, attribute.value]),
+          .filter((attribute: any) => attribute.key?.trim())
+          .map((attribute: any) => [attribute.key, attribute.value ?? ""]),
       );
       return {
         ...(source.id ? { id: source.id } : {}),
@@ -2813,7 +2813,9 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
       // composite flag so the composite form (not the scheduled form) renders.
       if (data.alert_type === "composite") data.is_real_time = "composite";
       // An edit link without ?folder= saves, and returns, to the alert's own folder, not "default".
-      if (!props.folderId && !folderQuery && data.folder_id) activeFolderId.value = data.folder_id;
+      // The composite GET names it `folderId`.
+      const ownFolder = data.folder_id || data.folderId;
+      if (!props.folderId && !folderQuery && ownFolder) activeFolderId.value = ownFolder;
       // Guard the enterprise workflows link: the edited alert is expected to
       // carry `workflows` (v2 GET returns it, serde-defaulted to []), but if a
       // partially-populated row is ever passed, default it so an edit-save can't
