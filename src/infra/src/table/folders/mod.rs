@@ -19,6 +19,7 @@ use config::meta::folder::{Folder, FolderType};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait,
     IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, Set, TryIntoModel,
+    sea_query::{Expr, Func},
 };
 use svix_ksuid::{Ksuid, KsuidLike};
 
@@ -105,6 +106,38 @@ pub async fn get_by_name(
         .await
         .map(|f| f.map(Folder::from))?;
     Ok(folder)
+}
+
+/// Whether a folder other than `except_folder_id` has `folder_name` in any letter case.
+/// Both sides go through the database's `LOWER`, so they fold the same way on every backend.
+pub async fn name_taken(
+    org_id: &str,
+    folder_name: &str,
+    folder_type: FolderType,
+    except_folder_id: Option<&str>,
+) -> Result<bool, errors::Error> {
+    let client = get_orm_client_ro().await;
+    name_taken_with(client, org_id, folder_name, folder_type, except_folder_id).await
+}
+
+async fn name_taken_with<C: ConnectionTrait>(
+    client: &C,
+    org_id: &str,
+    folder_name: &str,
+    folder_type: FolderType,
+    except_folder_id: Option<&str>,
+) -> Result<bool, errors::Error> {
+    let mut query = Entity::find()
+        .filter(Column::Org.eq(org_id))
+        .filter(Column::Type.eq(folder_type_into_i16(folder_type)))
+        .filter(
+            Expr::expr(Func::lower(Expr::col(Column::Name)))
+                .eq(Func::lower(Expr::val(folder_name.to_string()))),
+        );
+    if let Some(folder_id) = except_folder_id {
+        query = query.filter(Column::FolderId.ne(folder_id));
+    }
+    Ok(query.one(client).await?.is_some())
 }
 
 /// Checks if the folder with the given ID exists.
@@ -625,6 +658,44 @@ mod tests {
         );
         assert_eq!(get("other", FolderType::Dashboards).await.unwrap(), None);
         assert_eq!(get("org", FolderType::Reports).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn name_taken_ignores_letter_case_and_the_folder_itself() {
+        let db = refs_test_db().await;
+        let taken = |org: &'static str, name: &'static str, folder_type, except| {
+            name_taken_with(&db, org, name, folder_type, except)
+        };
+        assert!(
+            taken("org", "name PK1", FolderType::Alerts, None)
+                .await
+                .unwrap()
+        );
+        assert!(
+            taken("org", "Name pk1", FolderType::Alerts, None)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !taken("org", "Name pk1", FolderType::Alerts, Some("ops"))
+                .await
+                .unwrap()
+        );
+        assert!(
+            !taken("org", "Name pk1x", FolderType::Alerts, None)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !taken("org", "NAME PK1", FolderType::Reports, None)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !taken("nobody", "NAME PK1", FolderType::Alerts, None)
+                .await
+                .unwrap()
+        );
     }
 
     #[test]

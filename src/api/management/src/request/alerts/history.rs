@@ -591,104 +591,31 @@ pub async fn get_alert_history(
     #[cfg(feature = "enterprise")]
     let permitted_alert_ids = {
         let user_id = &user_email.user_id;
-        use db::user::is_root_user;
-        if is_root_user(user_id) {
-            None
-        }
-        // If RBAC is enabled, check permissions
-        else if o2_openfga::config::get_config().enabled {
-            let user = match openobserve_core::users::get_user(Some(&org_id), user_id).await {
-                Some(user) => user,
-                None => {
-                    return MetaHttpResponse::forbidden("User not found");
-                }
-            };
-
-            let role = user.role.to_string();
-
-            // If specific alert_id is requested, check access to it
-            if let Some(ref alert_id) = query.alert_id {
-                let folder_id = _folder_id.clone().unwrap_or_default();
-                let alert_obj = format!(
-                    "{}:{}",
-                    o2_openfga::meta::mapping::OFGA_MODELS
-                        .get("alerts")
-                        .unwrap()
-                        .key,
-                    alert_id
-                );
-
-                let has_permission = o2_openfga::authorizer::authz::is_allowed(
-                    &org_id, user_id, "GET", &alert_obj, &folder_id, &role, false, false, false,
-                )
-                .await;
-
-                if !has_permission {
-                    return MetaHttpResponse::forbidden(format!(
-                        "Access denied to alert '{alert_id}'"
-                    ));
-                }
-
-                // User has permission to this specific alert
-                None
-            } else {
-                // List all history - filter by accessible alerts
-                let alert_object_type = o2_openfga::meta::mapping::OFGA_MODELS
-                    .get("alerts")
-                    .map_or("alerts", |model| model.key);
-
-                match openobserve_api_common::auth::validator::list_objects_for_user(
-                    &org_id,
-                    user_id,
-                    "GET",
-                    alert_object_type,
-                )
-                .await
-                {
-                    Ok(Some(permitted)) => {
-                        // Check if user has access to all alerts
-                        let all_alerts_key = format!("{alert_object_type}:_all_{org_id}");
-                        if permitted.contains(&all_alerts_key) {
-                            // User has access to all alerts
-                            None
-                        } else if permitted.is_empty() {
-                            // User has no access to any alerts, return empty result
-                            return MetaHttpResponse::json(AlertHistoryResponse {
-                                total: 0,
-                                from,
-                                size,
-                                hits: vec![],
-                            });
-                        } else {
-                            // Extract alert IDs from permitted list
-                            // Format: "{alert_object_type}:{alert_id}"
-                            let permitted_alert_ids: Vec<String> = permitted
-                                .iter()
-                                .filter_map(|perm| {
-                                    // Skip the _all_ entry if it somehow made it here
-                                    if perm.contains("_all_") {
-                                        return None;
-                                    }
-                                    // Extract the part after the colon
-                                    perm.split(':').nth(1).map(|s| s.to_string())
-                                })
-                                .collect();
-
-                            Some(permitted_alert_ids)
-                        }
-                    }
-                    Ok(None) => {
-                        // RBAC is disabled or user is root - allow access to all alerts
-                        None
-                    }
-                    Err(e) => {
-                        return MetaHttpResponse::forbidden(e.to_string());
-                    }
-                }
+        if let Some(ref alert_id) = query.alert_id {
+            // Same check as the alert's own GET route: a grant on the folder or on
+            // `alert:{folder}/{id}` both open its history.
+            let folder_id = _folder_id.clone().unwrap_or_default();
+            if !openobserve_core::auth::check_permissions(
+                &alert_id.to_string(),
+                &org_id,
+                user_id,
+                "alerts",
+                "GET",
+                Some(&folder_id),
+                false,
+                true,
+                false,
+            )
+            .await
+            {
+                return MetaHttpResponse::forbidden(format!("Access denied to alert '{alert_id}'"));
             }
-        } else {
-            // RBAC disabled, allow all alerts
             None
+        } else {
+            match readable_alert_ids(&org_id, user_id).await {
+                Ok(permitted) => permitted,
+                Err(resp) => return resp,
+            }
         }
     };
 
@@ -1389,6 +1316,55 @@ pub(crate) fn parse_alert_ids(raw: &str) -> Result<Vec<String>, String> {
         return Err(format!("At most {MAX_ALERT_IDS} alert ids per request"));
     }
     Ok(ids)
+}
+
+/// Alert ids the user may read, whatever the list switch says, because history rows expose
+/// alert data; `None` means every alert.
+#[cfg(feature = "enterprise")]
+pub(crate) async fn readable_alert_ids(
+    org_id: &str,
+    user_id: &str,
+) -> Result<Option<Vec<String>>, Response> {
+    if db::user::is_root_user(user_id) || !o2_openfga::config::get_config().enabled {
+        return Ok(None);
+    }
+    if openobserve_core::users::get_user(Some(org_id), user_id)
+        .await
+        .is_none()
+    {
+        return Err(MetaHttpResponse::forbidden("User not found"));
+    }
+    let object_type = o2_openfga::meta::mapping::OFGA_MODELS
+        .get("alerts")
+        .map_or("alerts", |model| model.key);
+    let listed = db::authz::list_permitted_objects(org_id, user_id, "GET", object_type)
+        .await
+        .map_err(|e| MetaHttpResponse::forbidden(e.to_string()))?;
+    Ok(listed.and_then(|objects| permitted_alert_ids(&objects, object_type, org_id)))
+}
+
+/// Alert ids in a ListObjects answer; `None` when it holds the org-wide grant.
+/// A per-alert grant is listed as `{type}:{folder}/{id}`, a folder grant as `{type}:{id}`.
+#[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+pub(crate) fn permitted_alert_ids(
+    objects: &[String],
+    object_type: &str,
+    org_id: &str,
+) -> Option<Vec<String>> {
+    if objects.contains(&format!("{object_type}:_all_{org_id}")) {
+        return None;
+    }
+    let mut ids: Vec<String> = objects
+        .iter()
+        .filter_map(|object| object.split_once(':').map(|(_, rest)| rest))
+        .filter(|rest| !rest.starts_with("_all_"))
+        .filter_map(|rest| rest.rsplit('/').next())
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+        .collect();
+    ids.sort();
+    ids.dedup();
+    Some(ids)
 }
 
 /// Keeps only the ids the caller may read; `None` means every alert is readable.
@@ -2256,5 +2232,42 @@ mod tests {
         );
         let with = Schema::new(vec![field("query_took")]);
         assert_eq!(sortable("query_took", &with), "query_took");
+    }
+
+    #[test]
+    fn permitted_alert_ids_strip_the_folder_of_a_per_alert_grant() {
+        let objects = vec![
+            "alert:2abc".to_string(),
+            "alert:billing/2def".to_string(),
+            "alert:2abc".to_string(),
+        ];
+        assert_eq!(
+            permitted_alert_ids(&objects, "alert", "org1"),
+            Some(vec!["2abc".to_string(), "2def".to_string()])
+        );
+        let all = vec!["alert:_all_org1".to_string(), "alert:2abc".to_string()];
+        assert_eq!(permitted_alert_ids(&all, "alert", "org1"), None);
+        assert_eq!(permitted_alert_ids(&[], "alert", "org1"), Some(vec![]));
+    }
+
+    /// Each history read lists permitted alerts whatever the list switch says (o2-enterprise#3566).
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn history_reads_list_only_permitted_alerts_whatever_the_list_switch() {
+        let history = include_str!("history.rs");
+        let summary = include_str!("history_summary.rs");
+        let helper = &history[history
+            .find("pub(crate) async fn readable_alert_ids(")
+            .expect("helper")..];
+        let helper = &helper[..helper.find("\n}\n").expect("helper end")];
+        assert!(helper.contains("db::authz::list_permitted_objects("));
+        let handler = &history[history
+            .find("pub async fn get_alert_history(")
+            .expect("handler")..];
+        let handler = &handler[..handler.find("\n}\n").expect("handler end")];
+        assert!(handler.contains("readable_alert_ids("));
+        assert!(!handler.contains("list_objects_for_user("));
+        assert!(summary.contains("readable_alert_ids(&org_id"));
+        assert!(!summary.contains("list_objects_for_user("));
     }
 }
