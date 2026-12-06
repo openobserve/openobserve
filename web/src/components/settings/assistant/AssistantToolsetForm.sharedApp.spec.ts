@@ -159,6 +159,19 @@ describe("AssistantToolsetForm with a shared OAuth app", () => {
     expect(createdAuth()).toEqual({ type: "oauth_authorization_code", app: "shared" });
   });
 
+  it("swaps the preset's own-app help for one line while on the installation's app", async () => {
+    const help = "Register an OAuth app and paste its client ID and secret.";
+    vi.mocked(aiToolsets.prebuilt).mockResolvedValue({
+      data: { presets: [{ ...SLACK, help }] },
+    } as never);
+    const w = (wrapper = await mountForm({}, ADD_SLACK));
+    expect(w.text()).toContain(en.aiToolset.sharedApps.use.sharedHelp.replace("{vendor}", "Slack"));
+    expect(w.text()).not.toContain(help);
+    await w.find('[data-test="ai-toolset-oauth-app-use-own"]').trigger("click");
+    await settle();
+    expect(w.text()).toContain(help);
+  });
+
   it("shows the own app fields, from the preset defaults, once the admin picks their own", async () => {
     const w = (wrapper = await mountForm({}, ADD_SLACK));
     await w.find('[data-test="ai-toolset-oauth-app-use-own"]').trigger("click");
