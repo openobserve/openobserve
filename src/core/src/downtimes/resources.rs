@@ -154,6 +154,7 @@ mod tests {
                     stream_type: StreamType::Logs,
                     filters: HashMap::new(),
                     dropped_dimensions: vec![],
+                    not_applied: vec![],
                     filter_spellings: HashMap::new(),
                     filter_aliases: HashMap::new(),
                     has_data: None,

@@ -81,6 +81,26 @@ vi.mock("@/plugins/logs/logsDoors", async (importOriginal) => ({
   currentUserOrgKey: () => "u|org-a",
 }));
 
+const findRelatedTelemetry = vi.hoisted(() => vi.fn());
+const toastSpy = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/feedback/Toast/useToast", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/feedback/Toast/useToast")>();
+  return {
+    ...actual,
+    toast: (...args: Parameters<typeof actual.toast>) => {
+      toastSpy(...args);
+      return actual.toast(...args);
+    },
+  };
+});
+vi.mock("@/composables/useServiceCorrelation", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/composables/useServiceCorrelation")>();
+  return {
+    ...actual,
+    useServiceCorrelation: () => ({ ...actual.useServiceCorrelation(), findRelatedTelemetry }),
+  };
+});
+
 vi.mock("@/components/common/LoadingProgress.vue", () => ({
   default: {
     name: "LoadingProgress",
@@ -1737,12 +1757,63 @@ describe("SearchResult Component", () => {
     });
   });
 
-  describe("correlation under a license lock", () => {
+  describe("correlation from a log row", () => {
     it("starts no correlation lookup while the license locks correlation", async () => {
       store.state.zoConfig = { ...store.state.zoConfig, features: { correlation: "locked" } };
       await wrapper.vm.openCorrelationFromLog({ _timestamp: 1, service: "checkout" });
       expect(wrapper.vm.correlationLoading).toBe(false);
       expect(wrapper.vm.correlationContext).toBeNull();
+    });
+
+    it("checks metric data only for the streams the Metrics tab names, over its window", async () => {
+      const related = (metrics: object[]) => ({
+        correlationData: {
+          service_name: "checkout",
+          matched_dimensions: {},
+          related_streams: { logs: [], metrics, traces: [], profiles: [] },
+        },
+      });
+      findRelatedTelemetry.mockResolvedValueOnce(related([{ stream_name: "cpu", filters: {} }]));
+      wrapper.vm.searchObj.meta.showDetailTab = true;
+      wrapper.vm.searchObj.data.stream.selectedStream = ["app"];
+      await wrapper.vm.openCorrelationFromLog({ _timestamp: 1_000_000_000, service: "checkout" });
+      expect(findRelatedTelemetry.mock.lastCall![5].checkData).toBeFalsy();
+
+      const { timeRange, checkMetricData } = wrapper.vm.correlationDashboardProps;
+      const answer = [{ stream_name: "cpu", filters: {}, has_data: true }];
+      findRelatedTelemetry.mockResolvedValueOnce(related(answer));
+      const { signal } = new AbortController();
+      await expect(checkMetricData(timeRange, ["cpu"], signal)).resolves.toEqual(answer);
+      expect(findRelatedTelemetry.mock.lastCall!.slice(3)).toEqual([
+        "app",
+        { start: timeRange.startTime, end: timeRange.endTime },
+        expect.objectContaining({ orByName: true, checkData: true, checkStreams: ["cpu"], signal }),
+      ]);
+    });
+
+    it("keeps the view a place was picked from, with a warning, when that place has nothing", async () => {
+      const places = [{ "k8s-cluster": "c1" }, { "k8s-cluster": "c2" }];
+      findRelatedTelemetry.mockResolvedValueOnce({
+        correlationData: {
+          service_name: "checkout",
+          matched_dimensions: {},
+          ambiguous_locations: places,
+          related_streams: { logs: [], metrics: [], traces: [], profiles: [] },
+        },
+      });
+      wrapper.vm.searchObj.meta.showDetailTab = true;
+      wrapper.vm.searchObj.data.stream.selectedStream = ["app"];
+      await wrapper.vm.openCorrelationFromLog({ _timestamp: 1_000_000_000, service: "checkout" });
+      const everyPlace = wrapper.vm.correlationDashboardProps;
+
+      findRelatedTelemetry.mockResolvedValueOnce(null);
+      await everyPlace.placeScope.choose(places[0]);
+      expect(wrapper.vm.correlationDashboardProps).toBe(everyPlace);
+      const [notice] = toastSpy.mock.lastCall!;
+      expect({ ...notice, message: String(notice.message) }).toEqual({
+        variant: "warning",
+        message: "Nothing related found in c1.",
+      });
     });
   });
 });

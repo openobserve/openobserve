@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { isEqual } from "lodash-es";
 import type { StreamInfo } from "@/services/service_streams";
 import {
   metricWhereConditions,
@@ -32,28 +33,28 @@ export interface MetricProbeTarget {
   where: string;
 }
 
-type WhereScope = Pick<
-  MetricsCorrelationConfig,
-  "matchedDimensions" | "semanticGroups" | "metricSchemas"
->;
+type WhereScope = Pick<MetricsCorrelationConfig, "userEdits" | "semanticGroups" | "metricSchemas">;
 
 const DEFAULT_CONCURRENCY = 4;
 
-/** Pairs each served stream with its chart's WHERE; the server judged `has_data` on served filters only, so others are probed. */
-export function metricProbeTargets(
-  served: StreamInfo[],
-  charted: (stream: StreamInfo) => StreamInfo,
-  scope: WhereScope,
-): MetricProbeTarget[] {
-  return served.map((original) => {
-    const stream = charted(original);
+/** Pairs each stream with its chart's WHERE; the server judged `has_data` on its own filters, so an edited one is probed. */
+export function metricProbeTargets(streams: StreamInfo[], scope: WhereScope): MetricProbeTarget[] {
+  return streams.map((stream) => {
     const where = metricWhereConditions(stream, scope);
-    const servedWhere = metricWhereConditions(original, {
-      matchedDimensions: {},
-      semanticGroups: scope.semanticGroups,
-    });
-    const has_data = where === servedWhere ? original.has_data : undefined;
+    const servedWhere = metricWhereConditions(stream, { semanticGroups: scope.semanticGroups });
+    const has_data = where === servedWhere ? stream.has_data : undefined;
     return { stream: { ...stream, has_data }, where };
+  });
+}
+
+/** The streams with the server's `has_data`, kept only where it judged the same filters. */
+export function withServerDataCheck(streams: StreamInfo[], checked: StreamInfo[]): StreamInfo[] {
+  const byName = new Map(checked.map((s) => [s.stream_name, s]));
+  return streams.map((stream) => {
+    const answer = byName.get(stream.stream_name);
+    return answer && isEqual(answer.filters ?? {}, stream.filters ?? {})
+      ? { ...stream, has_data: answer.has_data }
+      : stream;
   });
 }
 
