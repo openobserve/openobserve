@@ -55,6 +55,7 @@ use usage_reporting::report_request_usage_stats;
 #[cfg(feature = "enterprise")]
 use {
     infra::{client::grpc::make_grpc_search_client, cluster::get_cached_online_query_nodes},
+    o2_enterprise::enterprise::common::config::get_config as get_o2_config,
     tracing::info_span,
 };
 
@@ -172,7 +173,7 @@ pub async fn search_with_usage(
     let start = std::time::Instant::now();
     let started_at = now_micros();
 
-    let search_role = streaming::utils::search_role();
+    let search_role = search_role();
 
     let trace_id = leader_trace_id(trace_id);
 
@@ -907,6 +908,15 @@ pub fn check_org_search_allowed(org_id: &str) -> Result<(), Error> {
 
 pub fn is_operational_stream(stream: &str) -> bool {
     OPERATIONAL_STREAMS.contains(&stream)
+}
+
+/// The role a leader's search logs name: "super" when super cluster is on, else "leader".
+pub(crate) fn search_role() -> String {
+    #[cfg(feature = "enterprise")]
+    if get_o2_config().super_cluster.enabled {
+        return "super".to_string();
+    }
+    "leader".to_string()
 }
 
 /// The first row of each query; two orgs may run the same trace id, so a query is its org and id.

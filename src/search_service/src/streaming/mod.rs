@@ -22,7 +22,6 @@ mod multi;
 mod page;
 mod plan;
 pub mod sorting;
-pub(crate) mod utils;
 
 use std::time::Instant;
 
@@ -45,12 +44,12 @@ use self::{
     page::{PageState, partitions_newest_first},
     plan::SearchPlan,
     sorting::order_search_results,
-    utils::{calculate_progress_percentage, search_role},
 };
 use crate::{
     self as SearchService,
     input::{SearchInput, SearchMode},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
+    search_role,
 };
 
 /// Events buffered between a search and whoever reads its events.
@@ -196,15 +195,11 @@ impl<'a> StreamRun<'a> {
             if !sent {
                 return Ok(());
             }
-            let (window_start, window_end) = self.page.window;
-            let percent = calculate_progress_percentage(
-                start_time,
-                end_time,
-                window_start,
-                window_end,
-                &self.page.order,
-            );
-            if !self.emit.progress(percent).await {
+            if !self
+                .emit
+                .progress(self.page.progress(start_time, end_time))
+                .await
+            {
                 return Ok(());
             }
             if self.page.is_full() {

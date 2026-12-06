@@ -30,7 +30,7 @@ pub(crate) struct PageState {
     hits_to_skip: i64,
     /// The page window and its scan order, for progress events.
     pub(crate) window: (i64, i64),
-    pub(crate) order: OrderBy,
+    order: OrderBy,
 }
 
 impl PageState {
@@ -90,6 +90,27 @@ impl PageState {
     pub(crate) fn is_full(&self) -> bool {
         self.req_size != -1 && self.req_size != 0 && self.curr_res_size >= self.req_size
     }
+
+    /// The share of the window searched once the partition `[start, end]` is done, in percent.
+    pub(crate) fn progress(&self, start: i64, end: i64) -> usize {
+        let (window_start, window_end) = self.window;
+        if window_end <= window_start {
+            return 0;
+        }
+        let done = if self.order == OrderBy::Desc {
+            window_end - start
+        } else {
+            end - window_start
+        };
+        let share = done as f32 / (window_end - window_start) as f32;
+        // Round away from 0% and 100%, so neither shows before the search starts or ends.
+        let percent = if share < 0.5 {
+            (share * 100.0).ceil()
+        } else {
+            (share * 100.0).floor()
+        };
+        (percent as usize).min(100)
+    }
 }
 
 /// Dashboards and non-UI searches without a size limit stream the newest partition first.
@@ -124,6 +145,25 @@ mod tests {
             total: n,
             ..Default::default()
         }
+    }
+
+    fn window(start: i64, end: i64, order: OrderBy) -> PageState {
+        PageState {
+            window: (start, end),
+            order,
+            ..page(10, 0)
+        }
+    }
+
+    #[test]
+    fn progress_follows_the_scan_order_and_stays_within_0_and_100() {
+        assert_eq!(window(200, 100, OrderBy::Asc).progress(0, 100), 0);
+        assert_eq!(window(100, 100, OrderBy::Asc).progress(0, 100), 0);
+        assert_eq!(window(0, 1000, OrderBy::Asc).progress(0, 0), 0);
+        assert_eq!(window(0, 1000, OrderBy::Asc).progress(0, 250), 25);
+        assert_eq!(window(0, 1000, OrderBy::Desc).progress(750, 1000), 25);
+        assert_eq!(window(0, 1000, OrderBy::Desc).progress(0, 500), 100);
+        assert_eq!(window(0, 1000, OrderBy::Asc).progress(0, 2000), 100);
     }
 
     #[test]
