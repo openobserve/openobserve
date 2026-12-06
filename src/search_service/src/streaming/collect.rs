@@ -19,7 +19,7 @@
 use config::{
     TIMESTAMP_COL_NAME,
     meta::{
-        search::{CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE, Response, StreamResponses},
+        search::{PARTIAL_ERROR_RESPONSE_MESSAGE, Response, StreamResponses},
         self_reporting::usage::{RequestStats, UsageType},
         sql::resolve_stream_names,
     },
@@ -30,19 +30,19 @@ use usage_reporting::report_request_usage_stats;
 
 use super::{
     EVENT_CHANNEL_SIZE,
-    emit::Emitter,
     multi::{BufferedQuery, compute_vrl_responses},
-    plan::SearchPlan,
-    run_planned,
+    process_search_stream_request,
 };
-use crate::{input::SearchInput, merge_function_errors};
+use crate::{
+    input::{SearchInput, SearchMode},
+    merge_function_errors,
+};
 
 /// The one-shot search: the whole window as one search, returned as that search shaped it.
 #[tracing::instrument(name = "service:search:collect:search", skip_all)]
 pub async fn search(mut input: SearchInput) -> Result<Response, infra::errors::Error> {
-    let mut plan = SearchPlan::build(&mut input).await?;
-    plan.whole_window = true;
-    fold(input, plan).await
+    input.mode = SearchMode::WholeWindow;
+    fold(input).await
 }
 
 /// Entry point for `agent_options.mode = partition`: run the partitioned
@@ -50,12 +50,8 @@ pub async fn search(mut input: SearchInput) -> Result<Response, infra::errors::E
 pub async fn search_partition_mode(
     mut input: SearchInput,
 ) -> Result<Response, infra::errors::Error> {
-    // fold_page keeps only the last streaming aggs event, so earlier slices need not merge.
-    input.req.query.streaming_slice_only = true;
-    input.probe_truncation = true;
-    // The search probes one row past the plan's row cap; the fold cuts it back.
-    let plan = SearchPlan::build(&mut input).await?;
-    fold(input, plan).await
+    input.mode = SearchMode::FoldedPartitions;
+    fold(input).await
 }
 
 /// The one-shot multi search: every query as one `search`, merged into one `Response` whose
@@ -151,10 +147,8 @@ pub async fn search_multi(
     Ok(multi)
 }
 
-async fn fold(input: SearchInput, plan: SearchPlan) -> Result<Response, infra::errors::Error> {
-    let (row_cap, range_warning) = (plan.row_cap, plan.range_warning.clone());
-    let window = (input.req.query.start_time, input.req.query.end_time);
-    let trace_id = input.trace_id.clone();
+/// Runs the search and folds the pages it sends into one response.
+async fn fold(input: SearchInput) -> Result<Response, infra::errors::Error> {
     let (tx, mut rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
     let fold = async move {
         let mut merged: Option<Response> = None;
@@ -179,23 +173,8 @@ async fn fold(input: SearchInput, plan: SearchPlan) -> Result<Response, infra::e
         }
         Ok(merged.unwrap_or_default())
     };
-    let emit = Emitter::new(trace_id, tx);
-    let (_, folded) = futures::join!(run_planned(input, plan, emit), fold);
-    let mut res = folded?;
-
-    if let Some(cap) = row_cap {
-        apply_row_cap(&mut res, cap);
-    }
-
-    // A clamped window stays partial even when no page carried the note.
-    if let Some(warning) = range_warning {
-        res.is_partial = true;
-        (res.new_start_time, res.new_end_time) = (Some(window.0), Some(window.1));
-        if !res.function_error.contains(&warning) {
-            res.function_error.push(warning);
-        }
-    }
-    Ok(res)
+    let (_, folded) = futures::join!(process_search_stream_request(input, tx), fold);
+    folded
 }
 
 /// Adds one query's result to the multi response, its hits as one array with `per_query`.
@@ -228,17 +207,6 @@ fn merge_query(multi: &mut Response, res: Response, per_query: bool) {
     merge_function_errors(&mut multi.function_error, res.function_error);
     if multi.histogram_interval.is_none() {
         multi.histogram_interval = res.histogram_interval;
-    }
-}
-
-fn apply_row_cap(res: &mut Response, cap: usize) {
-    if res.hits.len() > cap {
-        res.hits.truncate(cap);
-        res.total = cap;
-        res.size = cap as i64;
-        mark_partial(res, CAPPED_RESULTS_MSG);
-    } else if res.size > cap as i64 {
-        res.size = cap as i64;
     }
 }
 
@@ -293,13 +261,6 @@ fn fold_page(merged: &mut Option<Response>, mut results: Response, streaming_agg
     }
 }
 
-fn mark_partial(res: &mut Response, reason: &str) {
-    res.is_partial = true;
-    if !res.function_error.iter().any(|e| e == reason) {
-        res.function_error.push(reason.to_string());
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use config::utils::json::json;
@@ -343,43 +304,5 @@ mod tests {
         assert_eq!((res.scan_size, res.took), (160, 20));
         assert!(res.is_partial);
         assert_eq!(res.function_error, vec!["partition failed"]);
-    }
-
-    #[test]
-    fn mark_partial_sets_flag_and_deduplicates_reason() {
-        let mut res = Response::default();
-        mark_partial(&mut res, "capped");
-        mark_partial(&mut res, "capped");
-        assert!(res.is_partial);
-        assert_eq!(res.function_error, vec!["capped"]);
-    }
-
-    #[test]
-    fn row_cap_truncates_and_marks_partial_only_when_default_limit_is_exceeded() {
-        let mut uncapped = Response {
-            hits: vec![json!({"i": 0}), json!({"i": 1})],
-            total: 2,
-            size: 3,
-            ..Default::default()
-        };
-        apply_row_cap(&mut uncapped, 2);
-        assert_eq!(uncapped.hits.len(), 2);
-        assert_eq!(uncapped.total, 2);
-        assert_eq!(uncapped.size, 2);
-        assert!(!uncapped.is_partial);
-        assert!(uncapped.function_error.is_empty());
-
-        let mut capped = Response {
-            hits: vec![json!({"i": 0}), json!({"i": 1}), json!({"i": 2})],
-            total: 3,
-            size: 3,
-            ..Default::default()
-        };
-        apply_row_cap(&mut capped, 2);
-        assert_eq!(capped.hits.len(), 2);
-        assert_eq!(capped.total, 2);
-        assert_eq!(capped.size, 2);
-        assert!(capped.is_partial);
-        assert_eq!(capped.function_error, vec![CAPPED_RESULTS_MSG]);
     }
 }

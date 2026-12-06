@@ -31,7 +31,8 @@ use common::utils::http::get_work_group;
 use config::{
     cluster::LOCAL_NODE,
     meta::search::{
-        Request, Response, ScanStats, SearchPartitionRequest, StreamResponses, TimeOffset,
+        CAPPED_RESULTS_MSG, Request, Response, ScanStats, SearchPartitionRequest, StreamResponses,
+        TimeOffset,
     },
 };
 use tokio::sync::mpsc;
@@ -48,7 +49,7 @@ use self::{
 };
 use crate::{
     self as SearchService,
-    input::SearchInput,
+    input::{SearchInput, SearchMode},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
 };
 
@@ -61,6 +62,7 @@ struct StreamRun<'a> {
     emit: &'a Emitter,
     page: PageState,
     range_warning: Option<String>,
+    row_cap: Option<usize>,
     stats: ScanStats,
     records: usize,
 }
@@ -72,6 +74,7 @@ impl<'a> StreamRun<'a> {
             emit,
             page: PageState::new(&input.req, plan.scan_order),
             range_warning: plan.range_warning.clone(),
+            row_cap: plan.row_cap,
             stats: ScanStats::default(),
             records: 0,
         }
@@ -100,19 +103,10 @@ impl<'a> StreamRun<'a> {
         let trace_id = &input.trace_id;
         let mut req = input.req.clone();
         let partition_req = SearchPartitionRequest {
-            sql: req.query.sql.clone(),
-            start_time: req.query.start_time,
-            end_time: req.query.end_time,
-            encoding: req.encoding,
-            regions: req.regions.clone(),
-            clusters: req.clusters.clone(),
             // The partitions only depend on the SQL; the VRL runs on each partition's rows.
-            query_fn: Default::default(),
+            query_fn: None,
             streaming_output: true,
-            histogram_interval: req.query.histogram_interval,
-            search_type: req.search_type,
-            timezone: req.query.timezone.clone(),
-            raw_streams: req.raw_streams.clone(),
+            ..(&req).into()
         };
         let partition_resp = SearchService::search_partition(
             trace_id,
@@ -142,7 +136,20 @@ impl<'a> StreamRun<'a> {
             partitions.len(),
         );
 
+        if partitions.is_empty() && self.range_warning.is_some() {
+            // No page would carry the clamp, so an empty one reports it.
+            let mut res = Response::default();
+            self.warn_if_clamped(&mut res);
+            let (start_time, end_time) = self.page.window;
+            let time_offset = TimeOffset {
+                start_time,
+                end_time,
+            };
+            self.emit.page(res, false, None, time_offset).await;
+        }
+
         let partition_num = partitions.len();
+        let mut rows_sent = 0;
         for (idx, &[start_time, end_time]) in partitions.iter().enumerate() {
             let last = idx + 1 == partition_num;
             let mut part_req = req.clone();
@@ -165,6 +172,12 @@ impl<'a> StreamRun<'a> {
                 self.page.count(&mut res, rows);
             }
             res = order_search_results(res, input.fallback_order_by_col.clone());
+            if let Some(cap) = self.row_cap {
+                // Streaming aggs pages replace each other, so each holds every row so far.
+                let before = if streaming_aggs { 0 } else { rows_sent };
+                apply_row_cap(&mut res, cap, before);
+                rows_sent += res.hits.len();
+            }
             res.set_took(start.elapsed().as_millis() as usize);
             self.warn_if_clamped(&mut res);
             // Streaming aggs: only the last partition carries the merged result.
@@ -275,57 +288,34 @@ pub async fn process_search_stream_request(
     mut input: SearchInput,
     sender: mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
 ) -> Result<(), (u16, String)> {
+    let start = Instant::now();
     let trace_id = input.trace_id.clone();
-    log::info!(
-        "[HTTP2_STREAM trace_id {trace_id}] Received HTTP/2 stream request for org_id: {}",
+    log::debug!(
+        "[HTTP2_STREAM trace_id {trace_id}] Received stream request for org_id: {}",
         input.org_id
     );
     let emit = Emitter::new(trace_id.clone(), sender);
     // Progress 0 tells the client the search started.
     emit.progress(0).await;
-    match SearchPlan::build(&mut input).await {
-        Ok(plan) => run_planned(input, plan, emit).await,
+
+    let mut plan = match SearchPlan::build(&mut input).await {
+        Ok(plan) => plan,
         Err(e) => {
             log::error!("[HTTP2_STREAM trace_id {trace_id}] Error planning the search: {e:?}");
-            Err(emit.fail(e).await)
+            return Err(emit.fail(e).await);
         }
-    }
-}
-
-/// Marks `res` partial when the stream's max query range shortened the window.
-pub(crate) fn apply_range_warning(
-    res: &mut Response,
-    range_error: &str,
-    new_start: i64,
-    new_end: i64,
-) {
-    if range_error.is_empty() {
-        return;
-    }
-    res.is_partial = true;
-    res.function_error.push(range_error.to_string());
-    res.new_start_time = Some(new_start);
-    res.new_end_time = Some(new_end);
-}
-
-/// Runs a planned search to its Done event, or to the error that ended it.
-async fn run_planned(
-    input: SearchInput,
-    mut plan: SearchPlan,
-    emit: Emitter,
-) -> Result<(), (u16, String)> {
-    let start = Instant::now();
+    };
     let emit = emit.with_page_rules(
         input.org_id.clone(),
         plan.all_streams.clone(),
         plan.result_array_vrl.take(),
         plan.is_histogram_eligible,
     );
+
     let mut run = StreamRun::new(&input, &emit, &plan);
-    let searched = if plan.whole_window {
-        run.search_whole().await
-    } else {
-        run.search_partitions().await
+    let searched = match input.mode {
+        SearchMode::WholeWindow => run.search_whole().await,
+        SearchMode::Partitions | SearchMode::FoldedPartitions => run.search_partitions().await,
     };
     if let Err(e) = searched {
         return Err(emit.fail(e).await);
@@ -359,6 +349,36 @@ async fn run_planned(
     Ok(())
 }
 
+/// Marks `res` partial when the stream's max query range shortened the window.
+pub(crate) fn apply_range_warning(
+    res: &mut Response,
+    range_error: &str,
+    new_start: i64,
+    new_end: i64,
+) {
+    if range_error.is_empty() {
+        return;
+    }
+    res.is_partial = true;
+    res.function_error.push(range_error.to_string());
+    res.new_start_time = Some(new_start);
+    res.new_end_time = Some(new_end);
+}
+
+/// Cuts `res` to the rows `cap` leaves after `before` earlier rows, and reports the cut.
+fn apply_row_cap(res: &mut Response, cap: usize, before: usize) {
+    let room = cap.saturating_sub(before);
+    if res.hits.len() > room {
+        res.hits.truncate(room);
+        res.total = res.hits.len();
+        res.is_partial = true;
+        if !res.function_error.iter().any(|e| e == CAPPED_RESULTS_MSG) {
+            res.function_error.push(CAPPED_RESULTS_MSG.to_string());
+        }
+    }
+    res.size = res.size.min(cap as i64);
+}
+
 #[cfg(test)]
 mod tests {
     use config::meta::{
@@ -369,7 +389,10 @@ mod tests {
     use tracing::Instrument;
     use tracing_subscriber::Registry;
 
-    use super::{SearchInput, apply_range_warning, process_search_stream_request};
+    use super::{
+        CAPPED_RESULTS_MSG, SearchInput, apply_range_warning, apply_row_cap,
+        process_search_stream_request,
+    };
 
     #[test]
     fn test_apply_range_warning_marks_partial() {
@@ -385,6 +408,34 @@ mod tests {
         let mut r = Response::default();
         apply_range_warning(&mut r, "", 5, 9);
         assert!(!r.is_partial && r.function_error.is_empty() && r.new_start_time.is_none());
+    }
+
+    #[test]
+    fn row_cap_cuts_only_the_rows_past_the_cap() {
+        let rows = |n: usize| Response {
+            hits: (0..n).map(|i| serde_json::json!({ "i": i })).collect(),
+            total: n,
+            size: 3,
+            ..Default::default()
+        };
+        let mut under = rows(2);
+        apply_row_cap(&mut under, 2, 0);
+        assert_eq!(
+            (under.hits.len(), under.size, under.is_partial),
+            (2, 2, false)
+        );
+        assert!(under.function_error.is_empty());
+
+        let mut over = rows(3);
+        apply_row_cap(&mut over, 2, 0);
+        assert_eq!((over.hits.len(), over.total, over.size), (2, 2, 2));
+        assert!(over.is_partial);
+        assert_eq!(over.function_error, vec![CAPPED_RESULTS_MSG]);
+
+        let mut later = rows(3);
+        apply_row_cap(&mut later, 4, 3);
+        assert_eq!((later.hits.len(), later.total), (1, 1));
+        assert!(later.is_partial);
     }
 
     #[tokio::test]

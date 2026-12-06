@@ -28,9 +28,8 @@ pub struct SearchInput {
     pub dashboard_info: Option<DashboardInfo>,
     /// Streaming search only: the column to order by when the SQL has no ORDER BY.
     pub fallback_order_by_col: Option<String>,
-    /// Streaming search only: fetches one row past the default limit when the SQL has no
-    /// LIMIT, so the folded result can report whether the limit cut rows off.
-    pub probe_truncation: bool,
+    /// Set by the engine entry the search goes through.
+    pub mode: SearchMode,
 }
 
 impl SearchInput {
@@ -51,9 +50,21 @@ impl SearchInput {
             range_limit: RangeLimit::Apply,
             dashboard_info: None,
             fallback_order_by_col: None,
-            probe_truncation: false,
+            mode: SearchMode::Partitions,
         }
     }
+}
+
+/// How the engine runs a search's window.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SearchMode {
+    /// Partition by partition, each page sent as soon as it is searched.
+    Partitions,
+    /// The whole window as one search: no partitions, paging or re-sorting.
+    WholeWindow,
+    /// Partitions folded into one result; with no SQL LIMIT it fetches one row past the default
+    /// limit, so the result can report that the limit cut rows off.
+    FoldedPartitions,
 }
 
 /// How a search applies the max query range of its streams.

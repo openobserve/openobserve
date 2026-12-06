@@ -178,7 +178,7 @@ pub struct AgentOptions {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentSearchMode {
-    /// Current behavior: single search through the result cache path.
+    /// One search over the whole window.
     #[default]
     Default,
     /// Partitioned execution: the SSE-era backend partition loop scans

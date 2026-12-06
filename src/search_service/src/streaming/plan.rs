@@ -22,7 +22,11 @@ use config::{
     utils::sql::is_eligible_for_histogram,
 };
 
-use crate::{cache as search_cache, input::SearchInput, query_range::apply_range_limit};
+use crate::{
+    cache as search_cache,
+    input::{SearchInput, SearchMode},
+    query_range::apply_range_limit,
+};
 
 /// Everything a streaming search decides before it runs, for all its partitions.
 pub(crate) struct SearchPlan {
@@ -34,16 +38,18 @@ pub(crate) struct SearchPlan {
     /// A `#ResultArray#` VRL, run on each page's hits instead of inside the search.
     pub(crate) result_array_vrl: Option<String>,
     pub(crate) is_histogram_eligible: Option<bool>,
-    /// The row count a probing caller cuts its folded result back to.
+    /// The row count a folded search is cut back to.
     pub(crate) row_cap: Option<usize>,
-    /// One search over the whole window: no partitions, paging or re-sorting.
-    pub(crate) whole_window: bool,
 }
 
 impl SearchPlan {
     /// Plans `input` and rewrites its request into the form every partition runs.
     pub(crate) async fn build(input: &mut SearchInput) -> Result<Self, infra::errors::Error> {
         let (stream_names, scan_order, row_cap) = parse_sql(input).await?;
+        // A fold keeps only the last streaming aggs page, so earlier slices need not merge.
+        if input.mode == SearchMode::FoldedPartitions {
+            input.req.query.streaming_slice_only = true;
+        }
         let SearchInput {
             trace_id,
             org_id,
@@ -77,13 +83,12 @@ impl SearchPlan {
             result_array_vrl,
             is_histogram_eligible,
             row_cap,
-            whole_window: false,
         })
     }
 }
 
 /// Parses the SQL once: fills in the search type, size and histogram interval, and returns the
-/// stream names, the scan order and the probing caller's row cap.
+/// stream names, the scan order and a folded search's row cap.
 async fn parse_sql(
     input: &mut SearchInput,
 ) -> Result<(Vec<String>, OrderBy, Option<usize>), infra::errors::Error> {
@@ -101,13 +106,13 @@ async fn parse_sql(
         req.query.histogram_interval = interval;
     }
     let default_limit = get_config().limit.query_default_limit;
-    let row_cap = input
-        .probe_truncation
+    let folded = input.mode == SearchMode::FoldedPartitions;
+    let row_cap = folded
         .then(|| truncation_cap(sql.limit, default_limit))
         .flatten();
     match sql.limit {
         n if n > 0 => req.query.size = n,
-        _ if input.probe_truncation => {
+        _ if folded => {
             if let Some(cap) = row_cap {
                 req.query.size = cap as i64 + 1;
             }
