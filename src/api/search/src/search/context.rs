@@ -22,6 +22,7 @@ use config::meta::{
     stream::StreamType,
 };
 use hashbrown::HashMap;
+use openobserve_core::auth::UserEmail;
 use search::{
     sql::histogram::{convert_to_histogram_query, resolve_histogram_breakdown_field},
     utils::is_permissable_function_error,
@@ -74,7 +75,7 @@ impl SearchCtx {
     /// Builds the context under the headers' trace id, refusing an org whose cloud trial ended.
     pub(crate) async fn from_request(
         org_id: String,
-        user_id: String,
+        user: UserEmail,
         headers: &HeaderMap,
         span: &tracing::Span,
         url_query: HashMap<String, String>,
@@ -101,7 +102,7 @@ impl SearchCtx {
         Ok(Self {
             stream_type: get_stream_type_from_request(&url_query).unwrap_or_default(),
             org_id,
-            user_id,
+            user_id: user.user_id,
             trace_id,
             url_query,
             #[cfg(feature = "enterprise")]

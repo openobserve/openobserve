@@ -80,15 +80,13 @@ pub async fn extract_patterns(
     // `Bytes` honours the router's DefaultBodyLimit; a raw body read does not.
     body: Bytes,
 ) -> Response {
-    let user_id = user_email.user_id;
-
     #[cfg(feature = "enterprise")]
     {
         let headers = axum::http::HeaderMap::new();
         let span = tracing::Span::none();
         // The URL carries no search options here, so only the body's apply and the type is logs.
         let ctx =
-            match SearchCtx::from_request(org_id, user_id, &headers, &span, Default::default())
+            match SearchCtx::from_request(org_id, user_email, &headers, &span, Default::default())
                 .await
             {
                 Ok(ctx) => ctx,
@@ -200,7 +198,7 @@ pub async fn extract_patterns(
         drop(method);
         drop(uri);
         drop(body);
-        drop(user_id);
+        drop(user_email);
         MetaHttpResponse::forbidden("Pattern extraction is an enterprise feature")
     }
 }
