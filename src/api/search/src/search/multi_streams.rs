@@ -840,7 +840,7 @@ mod tests {
     #[test]
     fn multi_stream_checks_each_query_after_decoding_it() {
         let text = include_str!("multi_streams.rs");
-        let start = text.find("async fn prepare_multi_stream(").expect("handler");
+        let start = text.find("async fn prepare_multi(").expect("handler");
         let body = &text[start..];
         let body = &body[..body.find("\n}\n").expect("handler end")];
         let decode = body.find("req.decode()").expect("decode");
