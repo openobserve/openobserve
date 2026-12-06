@@ -252,6 +252,12 @@ const organizations = {
       splunk_token: action,
     });
   },
+  rotate_org_ingestion_token: (orgIdentifier: string, name: string) => {
+    return http().post(`/api/${orgIdentifier}/ingestion-tokens/${encodeURIComponent(name)}/rotate`);
+  },
+  delete_org_ingestion_token: (orgIdentifier: string, name: string) => {
+    return http().delete(`/api/${orgIdentifier}/ingestion-tokens/${encodeURIComponent(name)}`);
+  },
 };
 
 export default organizations;

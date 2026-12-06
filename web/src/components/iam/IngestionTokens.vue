@@ -290,6 +290,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { useQuery } from "@tanstack/vue-query";
 import {
   createIngestionTokenMutation,
+  deleteIngestionTokenMutation,
+  rotateIngestionTokenMutation,
   setIngestionSplunkTokenMutation,
   setIngestionTokenEnabledMutation,
 } from "@/services/organizations.queries";
@@ -431,9 +433,6 @@ export default defineComponent({
         resizable: true,
         hideable: true,
         size: 240,
-        // Flex floors (name 160 + description 80 + token 110 + splunk 110) plus the
-        // fixed columns must stay under ~950px, or narrow windows scroll sideways.
-        // Description truncates behind a tooltip, so it has the lowest floor.
         minSize: 80,
         meta: { align: "left", flex: true },
       },
@@ -445,7 +444,7 @@ export default defineComponent({
         resizable: true,
         hideable: true,
         size: 240,
-        minSize: 110,
+        minSize: 96,
         meta: { align: "left", flex: true, cellOverflowTooltip: false },
       },
       {
@@ -456,7 +455,7 @@ export default defineComponent({
         resizable: true,
         hideable: true,
         size: 200,
-        minSize: 110,
+        minSize: 96,
         meta: { align: "left", flex: true, cellOverflowTooltip: false },
       },
       {
@@ -487,6 +486,11 @@ export default defineComponent({
       },
     ];
 
+    // The server refuses both on `default` and system tokens, and Rotate on any `_o2_` row:
+    // a user-made one never authenticates, so deleting it is the only fix.
+    const canDelete = (row: Token) => row.name !== "default" && !isSystemIngestionToken(row);
+    const canRotate = (row: Token) => canDelete(row) && !isReservedIngestionTokenName(row.name);
+
     const rowActions: OTableRowAction<Token>[] = [
       {
         id: "splunk",
@@ -507,6 +511,24 @@ export default defineComponent({
         onSelect: (row) => toggleEnabled(row.name, !row.enabled),
         disabled: () => loading.value,
         dataTest: (row) => `ingestion-token-${row.name}-toggle`,
+      },
+      {
+        id: "rotate",
+        label: t("ingestion.rotateToken"),
+        icon: "refresh",
+        onSelect: (row) => rotateToken(row.name),
+        visible: canRotate,
+        disabled: () => loading.value,
+        dataTest: (row) => `ingestion-token-${row.name}-rotate`,
+      },
+      {
+        id: "delete",
+        label: t("common.delete"),
+        icon: "delete",
+        onSelect: (row) => deleteToken(row.name),
+        visible: canDelete,
+        disabled: () => loading.value,
+        dataTest: (row) => `ingestion-token-${row.name}-delete`,
       },
     ];
 
@@ -544,6 +566,12 @@ export default defineComponent({
     );
     const setIngestionSplunkToken = useMutation(() =>
       setIngestionSplunkTokenMutation(orgIdForWrites.value),
+    );
+    const rotateIngestionToken = useMutation(() =>
+      rotateIngestionTokenMutation(orgIdForWrites.value),
+    );
+    const deleteIngestionToken = useMutation(() =>
+      deleteIngestionTokenMutation(orgIdForWrites.value),
     );
 
     const createToken = async (value: CreateTokenForm) => {
@@ -644,6 +672,71 @@ export default defineComponent({
       }
     };
 
+    const rotateToken = async (name: string) => {
+      const confirmed = await confirm({
+        title: t("ingestion.rotateTokenTitle"),
+        messageKeypath: "ingestion.rotateTokenMessage",
+        messageName: name,
+        confirmLabel: t("ingestion.rotateToken"),
+        cancelLabel: t("common.cancel"),
+      });
+      if (!confirmed) return;
+      loading.value = true;
+      try {
+        const res = await rotateIngestionToken.mutateAsync(name);
+        analytics.track("ingestion_token_rotated");
+        revealedToken.value = { name, token: res.data.data.token };
+        showRevealedDialog.value = true;
+        await fetchTokens();
+        store.dispatch("setOrgTokens", pickableIngestionTokens(tokens.value));
+        toast({
+          variant: "success",
+          message: t("ingestion.tokenRotatedSuccess"),
+          timeout: 3000,
+        });
+      } catch (e: any) {
+        toast({
+          variant: "error",
+          message: e.response?.data?.message || t("ingestion.tokenRotateError"),
+          timeout: 5000,
+        });
+      } finally {
+        loading.value = false;
+      }
+    };
+
+    const deleteToken = async (name: string) => {
+      const confirmed = await confirm({
+        title: t("ingestion.deleteTokenTitle"),
+        messageKeypath: "ingestion.deleteTokenMessage",
+        messageName: name,
+        confirmLabel: t("common.delete"),
+        cancelLabel: t("common.cancel"),
+        confirmVariant: "destructive",
+      });
+      if (!confirmed) return;
+      loading.value = true;
+      try {
+        await deleteIngestionToken.mutateAsync(name);
+        analytics.track("ingestion_token_deleted");
+        await fetchTokens();
+        store.dispatch("setOrgTokens", pickableIngestionTokens(tokens.value));
+        toast({
+          variant: "success",
+          message: t("ingestion.tokenDeletedSuccess"),
+          timeout: 3000,
+        });
+      } catch (e: any) {
+        toast({
+          variant: "error",
+          message: e.response?.data?.message || t("ingestion.tokenDeleteError"),
+          timeout: 5000,
+        });
+      } finally {
+        loading.value = false;
+      }
+    };
+
     // Build a ready-to-paste Authorization value: "Basic base64(name:token)".
     // The username part is the TOKEN NAME (not a user email): org ingestion
     // tokens are org-scoped and the backend ignores the username, so using the
@@ -703,6 +796,8 @@ export default defineComponent({
       createTokenDefaults,
       toggleEnabled,
       setSplunkToken,
+      rotateToken,
+      deleteToken,
       hecUrl,
       copyToken,
       toBasicAuth,

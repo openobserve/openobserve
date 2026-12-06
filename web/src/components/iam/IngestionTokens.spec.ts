@@ -463,6 +463,59 @@ describe("IngestionTokens — system tokens", () => {
     expect(names).toEqual([USER.name]);
     wrapper.unmount();
   });
+
+  it("offers Rotate on a user token, Delete also on a user-made _o2_ row, neither on default or a system token", async () => {
+    const DEFAULT = { ...USER, name: "default", created_by: "system" };
+    const wrapper = mountRows([USER, DEFAULT, SYSTEM, LEGACY]);
+    await flushPromises();
+    for (const row of [USER, DEFAULT, SYSTEM, LEGACY]) {
+      expect(hasButton(wrapper, row.name, "rotate")).toBe(row === USER);
+      expect(hasButton(wrapper, row.name, "delete")).toBe(row === USER || row === LEGACY);
+    }
+    wrapper.unmount();
+  });
+
+  it("rotates after the confirmation and reveals only the new value", async () => {
+    vi.mocked(organizationsService.rotate_org_ingestion_token).mockResolvedValue({
+      data: { data: { ...USER, token: "o2oi_new", splunk_token: "7b3d9f2c-4a11-4e55" } },
+    } as any);
+    const wrapper = mountRows([USER]);
+    await flushPromises();
+    const pending = (wrapper.vm as any).rotateToken(USER.name);
+    await flushPromises();
+    expect(organizationsService.rotate_org_ingestion_token).not.toHaveBeenCalled();
+    useConfirmDialog().handleConfirm();
+    await pending;
+    expect(organizationsService.rotate_org_ingestion_token).toHaveBeenCalledWith(
+      store.state.selectedOrganization.identifier,
+      USER.name,
+    );
+    expect((wrapper.vm as any).revealedToken).toEqual({ name: USER.name, token: "o2oi_new" });
+    expect((wrapper.vm as any).showRevealedDialog).toBe(true);
+    expect(analytics.track).toHaveBeenCalledWith("ingestion_token_rotated");
+    wrapper.unmount();
+  });
+
+  it("deletes only after a destructive confirmation that names the token", async () => {
+    vi.mocked(organizationsService.delete_org_ingestion_token).mockResolvedValue({
+      data: {},
+    } as any);
+    const wrapper = mountRows([USER]);
+    await flushPromises();
+    const pending = (wrapper.vm as any).deleteToken(USER.name);
+    await flushPromises();
+    const dialog = useConfirmDialog().currentDialog.value;
+    expect([dialog?.messageName, dialog?.confirmVariant]).toEqual([USER.name, "destructive"]);
+    expect(organizationsService.delete_org_ingestion_token).not.toHaveBeenCalled();
+    useConfirmDialog().handleConfirm();
+    await pending;
+    expect(organizationsService.delete_org_ingestion_token).toHaveBeenCalledWith(
+      store.state.selectedOrganization.identifier,
+      USER.name,
+    );
+    expect(analytics.track).toHaveBeenCalledWith("ingestion_token_deleted");
+    wrapper.unmount();
+  });
 });
 
 describe("IngestionTokens — column budget", () => {

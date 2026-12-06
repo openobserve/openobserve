@@ -504,6 +504,23 @@ pub async fn delete_by_org(org_id: &str) -> Result<Vec<(String, Option<String>)>
     Ok(removed)
 }
 
+/// Delete one named token; returns its (token, splunk_token) if there was one.
+pub async fn delete_by_name(
+    org_id: &str,
+    name: &str,
+) -> Result<Option<(String, Option<String>)>, errors::Error> {
+    let client = get_orm_client_rw().await;
+    let delete = Entity::delete_many()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::Name.eq(name));
+    let removed = super::delete_returning(client, delete, &[Column::Token, Column::SplunkToken])
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+    invalidate_default_cache(org_id);
+    // The (org_id, name) unique index leaves at most one row.
+    Ok(removed.into_iter().next())
+}
+
 /// Delete a single token row by org_id and token value.
 ///
 /// Used by super-cluster sync to remove a token (e.g. the old value after a

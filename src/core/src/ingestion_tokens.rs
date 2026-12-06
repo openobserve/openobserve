@@ -17,7 +17,9 @@ use config::ider;
 use db;
 use infra::table::org_ingestion_tokens;
 
-use crate::common::meta::organization::OrgIngestionToken;
+use crate::{
+    common::meta::organization::OrgIngestionToken, ingestion::feature_writer::RESERVED_NAME,
+};
 
 /// Create the default ingestion token for a newly created org.
 pub async fn create_default_token(org_id: &str, created_by: &str) -> Result<(), anyhow::Error> {
@@ -147,6 +149,12 @@ pub async fn rotate_token(org_id: &str, name: &str) -> Result<OrgIngestionToken,
     let existing = db::org_ingestion_tokens::get_by_name(org_id, name)
         .await?
         .ok_or_else(|| anyhow::anyhow!("Token '{}' not found", name))?;
+    refuse_protected_token(&existing)?;
+    if !org_ingestion_tokens::may_authenticate(&existing.name, &existing.created_by) {
+        anyhow::bail!(
+            "This token cannot authenticate, so rotating it has no effect; delete it instead."
+        );
+    }
 
     let new_token = db::org_ingestion_tokens::rotate_token(org_id, name).await?;
 
@@ -160,6 +168,16 @@ pub async fn rotate_token(org_id: &str, name: &str) -> Result<OrgIngestionToken,
         created_at: existing.created_at,
         splunk_token: existing.splunk_token.flatten(),
     })
+}
+
+/// Delete a named token; its value and Splunk HEC token stop authenticating on every node.
+pub async fn delete_token(org_id: &str, name: &str) -> Result<(), anyhow::Error> {
+    // Read-WRITE, like the delete, so a token made moments ago is not answered 404.
+    let existing = org_ingestion_tokens::get_by_name_rw(org_id, name)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("Token '{}' not found", name))?;
+    refuse_protected_token(&existing)?;
+    db::org_ingestion_tokens::delete_by_name(org_id, name).await
 }
 
 /// Enable or disable a named token.
@@ -190,6 +208,24 @@ pub async fn validate_token(
         return Ok(None);
     }
     db::org_ingestion_tokens::find_enabled_token(org_id, token).await
+}
+
+/// Refuses `default` and the system's `_o2_` writer tokens: code finds them by name, and
+/// `PUT /passcode` rotates them.
+fn refuse_protected_token(
+    row: &org_ingestion_tokens::OrgIngestionTokenRecord,
+) -> Result<(), anyhow::Error> {
+    if row.name == "default" {
+        anyhow::bail!("The default token cannot be deleted or rotated here.");
+    }
+    // A user-made `_o2_` row never authenticates, and under a writer's name it stops that
+    // feature from writing, so deleting it has to stay possible.
+    if org_ingestion_tokens::is_writer_token_name(&row.name)
+        && row.created_by == org_ingestion_tokens::WRITER_TOKEN_CREATOR
+    {
+        anyhow::bail!(RESERVED_NAME);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

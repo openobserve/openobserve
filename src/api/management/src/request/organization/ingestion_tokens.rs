@@ -220,7 +220,101 @@ pub async fn enable_disable_ingestion_token(
     }))
 }
 
-/// A missing token is a 404; everything else on this route is a bad request.
+/// Delete an org-level ingestion token.
+///
+/// DELETE /{org_id}/ingestion-tokens/{name}
+#[utoipa::path(
+    delete,
+    path = "/{org_id}/ingestion-tokens/{name}",
+    context_path = "/api",
+    tag = "Organizations",
+    operation_id = "DeleteOrgIngestionToken",
+    summary = "Delete an org-level ingestion token",
+    description = "Deletes the specified named ingestion token. Its value and its Splunk HEC token stop working at once, and the name can be used again. The default token and the tokens OpenObserve features write with cannot be deleted. Requires Admin or Root role.",
+    security(
+        ("Authorization"= [])
+    ),
+    params(
+        ("org_id" = String, Path, description = "Organization identifier"),
+        ("name" = String, Path, description = "Token name"),
+    ),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
+        (status = 400, description = "Bad Request", content_type = "application/json", body = ()),
+        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
+        (status = 404, description = "Not Found", content_type = "application/json", body = ()),
+    ),
+    extensions(
+        ("x-o2-ratelimit" = json!({"module": "Ingestion Token", "operation": "delete"})),
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+)]
+pub async fn delete_ingestion_token(
+    Headers(user_email): Headers<UserEmail>,
+    Path((org_id, name)): Path<(String, String)>,
+) -> Response {
+    let user_id = user_email.user_id.as_str();
+
+    if let Err(resp) =
+        super::require_credential_access(&org_id, user_id, "manage ingestion tokens").await
+    {
+        return resp;
+    }
+
+    match ingestion_tokens::delete_token(&org_id, &name).await {
+        Ok(()) => MetaHttpResponse::ok("Token deleted successfully"),
+        Err(e) => token_patch_error(e),
+    }
+}
+
+/// Replace an org-level ingestion token's value.
+///
+/// POST /{org_id}/ingestion-tokens/{name}/rotate
+#[utoipa::path(
+    post,
+    path = "/{org_id}/ingestion-tokens/{name}/rotate",
+    context_path = "/api",
+    tag = "Organizations",
+    operation_id = "RotateOrgIngestionToken",
+    summary = "Rotate an org-level ingestion token",
+    description = "Replaces the value of the specified named ingestion token and returns the new value. The name, description, enabled state and Splunk HEC token are kept. The default token, the tokens OpenObserve features write with, and a user-made `_o2_` token, which cannot authenticate, cannot be rotated. Requires Admin or Root role.",
+    security(
+        ("Authorization"= [])
+    ),
+    params(
+        ("org_id" = String, Path, description = "Organization identifier"),
+        ("name" = String, Path, description = "Token name"),
+    ),
+    responses(
+        (status = 200, description = "Success", content_type = "application/json", body = inline(OrgIngestionTokenResponse)),
+        (status = 400, description = "Bad Request", content_type = "application/json", body = ()),
+        (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
+        (status = 404, description = "Not Found", content_type = "application/json", body = ()),
+    ),
+    extensions(
+        ("x-o2-ratelimit" = json!({"module": "Ingestion Token", "operation": "update"})),
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+)]
+pub async fn rotate_ingestion_token(
+    Headers(user_email): Headers<UserEmail>,
+    Path((org_id, name)): Path<(String, String)>,
+) -> Response {
+    let user_id = user_email.user_id.as_str();
+
+    if let Err(resp) =
+        super::require_credential_access(&org_id, user_id, "manage ingestion tokens").await
+    {
+        return resp;
+    }
+
+    match ingestion_tokens::rotate_token(&org_id, &name).await {
+        Ok(token) => MetaHttpResponse::json(OrgIngestionTokenResponse { data: token }),
+        Err(e) => token_patch_error(e),
+    }
+}
+
+/// A missing token is a 404; everything else on these routes is a bad request.
 fn token_patch_error(e: anyhow::Error) -> Response {
     if e.to_string().contains("not found") {
         MetaHttpResponse::not_found(e)
@@ -232,47 +326,87 @@ fn token_patch_error(e: anyhow::Error) -> Response {
 #[cfg(test)]
 mod tests {
     use axum::{body::to_bytes, http::StatusCode};
-    use common::infra::config::ORG_USERS;
-    use config::meta::user::UserRole;
-    use infra::table::org_users::OrgUserRecord;
+    use common::infra::config::{ORG_INGESTION_TOKENS, ORG_USERS, SPLUNK_HEC_TOKENS, USERS};
+    use config::meta::user::{UserRole, UserType};
+    use infra::table::{
+        org_ingestion_tokens::{WRITER_TOKEN_CREATOR, find_enabled_token, get_by_name},
+        org_users::OrgUserRecord,
+        users::UserRecord,
+    };
 
     use super::*;
 
     const ROOT: &str = "tokens-root@example.com";
+    const EDITOR: &str = "tokens-editor@example.com";
 
-    async fn create(org: &str, name: &str) -> (StatusCode, String) {
-        ORG_USERS.insert(
-            format!("{}/{ROOT}", config::DEFAULT_ORG),
-            OrgUserRecord {
-                email: ROOT.to_string(),
-                org_id: config::DEFAULT_ORG.to_string(),
-                role: UserRole::Root,
-                token: String::new(),
-                rum_token: None,
+    /// Makes `email` a member of `org` in the caches the permission check reads.
+    fn join(org: &str, email: &str, role: UserRole) {
+        USERS.insert(
+            email.to_string(),
+            UserRecord {
+                email: email.to_string(),
+                first_name: String::new(),
+                last_name: String::new(),
+                password: String::new(),
+                salt: String::new(),
+                is_root: role == UserRole::Root,
+                password_ext: None,
+                user_type: UserType::Internal,
                 created_at: 0,
-                allow_static_token: true,
+                updated_at: 0,
+                must_reset_password: false,
+                password_reset_reason: None,
+                flagged_at: None,
+                password_updated_at: None,
             },
         );
-        let body = CreateOrgIngestionTokenRequest {
-            name: name.to_string(),
-            description: None,
-            splunk_token: false,
-        };
-        let user = UserEmail {
-            user_id: ROOT.to_string(),
-        };
-        let resp = create_ingestion_token(Headers(user), Path(org.to_string()), Json(body)).await;
+        let member = OrgUserRecord::new(org, email, role, "", None);
+        ORG_USERS.insert(format!("{org}/{email}"), member);
+    }
+
+    /// A new org in the local meta store, with the root user the helpers below call as.
+    async fn new_org(prefix: &str) -> String {
+        std::fs::create_dir_all(&config::get_config().common.data_db_dir).unwrap();
+        infra::db_init().await.unwrap();
+        infra::table::migrate().await.unwrap();
+        join(config::DEFAULT_ORG, ROOT, UserRole::Root);
+        format!("{prefix}-{}", config::utils::time::now_micros())
+    }
+
+    fn user(email: &str) -> Headers<UserEmail> {
+        Headers(UserEmail {
+            user_id: email.to_string(),
+        })
+    }
+
+    async fn read(resp: Response) -> (StatusCode, String) {
         let status = resp.status();
         let bytes = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
         (status, String::from_utf8_lossy(&bytes).to_string())
     }
 
+    async fn create(org: &str, name: &str) -> (StatusCode, String) {
+        let body = CreateOrgIngestionTokenRequest {
+            name: name.to_string(),
+            description: None,
+            splunk_token: false,
+        };
+        read(create_ingestion_token(user(ROOT), Path(org.to_string()), Json(body)).await).await
+    }
+
+    async fn delete(org: &str, name: &str) -> (StatusCode, String) {
+        let path = Path((org.to_string(), name.to_string()));
+        read(delete_ingestion_token(user(ROOT), path).await).await
+    }
+
+    async fn rotate(org: &str, name: &str) -> (StatusCode, String) {
+        let path = Path((org.to_string(), name.to_string()));
+        read(rotate_ingestion_token(user(ROOT), path).await).await
+    }
+
     #[tokio::test]
     async fn a_user_cannot_create_an_o2_token_name() {
-        std::fs::create_dir_all(&config::get_config().common.data_db_dir).unwrap();
-        infra::db_init().await.unwrap();
-        infra::table::migrate().await.unwrap();
-        let org = format!("demo-org-reserved-{}", config::utils::time::now_micros());
+        let org = new_org("demo-org-reserved").await;
         for name in ["_o2_x", "_o2_alert_calibration", " _o2_autoobserve"] {
             let (status, body) = create(&org, name).await;
             assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {body}");
@@ -280,5 +414,101 @@ mod tests {
         }
         let (status, body) = create(&org, "ci-collector").await;
         assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    #[tokio::test]
+    async fn a_deleted_token_leaves_the_list_and_frees_its_name() {
+        let org = new_org("demo-org-delete").await;
+        assert_eq!(create(&org, "ci-collector").await.0, StatusCode::OK);
+        let (status, body) = delete(&org, "ci-collector").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let listed = ingestion_tokens::list_tokens(&org).await.unwrap();
+        assert!(listed.iter().all(|t| t.name != "ci-collector"));
+        for (status, body) in [
+            delete(&org, "ci-collector").await,
+            rotate(&org, "ci-collector").await,
+        ] {
+            assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        }
+        let (status, body) = create(&org, "ci-collector").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    #[tokio::test]
+    async fn a_deleted_token_and_its_splunk_token_leave_the_local_caches() {
+        let org = new_org("demo-org-evict").await;
+        let token = ingestion_tokens::create_token(&org, "ci-collector", "", ROOT, true)
+            .await
+            .unwrap();
+        let key = db::org_ingestion_tokens::cache_key(&org, &token.token);
+        ORG_INGESTION_TOKENS.insert(key.clone(), token.name);
+        let guid = token.splunk_token.unwrap();
+        assert!(SPLUNK_HEC_TOKENS.contains_key(&guid));
+        assert_eq!(delete(&org, "ci-collector").await.0, StatusCode::OK);
+        assert!(!ORG_INGESTION_TOKENS.contains_key(&key));
+        assert!(!SPLUNK_HEC_TOKENS.contains_key(&guid));
+    }
+
+    #[tokio::test]
+    async fn rotating_replaces_the_value_and_keeps_the_splunk_token() {
+        let org = new_org("demo-org-rotate").await;
+        let before = ingestion_tokens::create_token(&org, "ci-collector", "", ROOT, true)
+            .await
+            .unwrap();
+        let (status, body) = rotate(&org, "ci-collector").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let rotated: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let new = rotated["data"]["token"].as_str().unwrap();
+        assert!(new.starts_with("o2oi_") && new != before.token, "{body}");
+        let old = find_enabled_token(&org, &before.token).await.unwrap();
+        assert!(old.is_none());
+        let row = find_enabled_token(&org, new).await.unwrap().unwrap();
+        assert_eq!(row.splunk_token, Some(before.splunk_token));
+    }
+
+    #[tokio::test]
+    async fn default_and_system_writer_tokens_cannot_be_deleted_or_rotated() {
+        let org = new_org("demo-org-protected").await;
+        ingestion_tokens::create_default_token(&org, WRITER_TOKEN_CREATOR)
+            .await
+            .unwrap();
+        for (name, creator) in [
+            ("_o2_alert_calibration", WRITER_TOKEN_CREATOR),
+            ("_o2_autoresolve", ROOT),
+        ] {
+            ingestion_tokens::create_token(&org, name, "", creator, false)
+                .await
+                .unwrap();
+        }
+        for name in ["default", "_o2_alert_calibration"] {
+            let before = get_by_name(&org, name).await.unwrap().map(|r| r.token);
+            for (status, body) in [delete(&org, name).await, rotate(&org, name).await] {
+                assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {body}");
+            }
+            let after = get_by_name(&org, name).await.unwrap().map(|r| r.token);
+            assert_eq!(after, before, "{name} changed");
+        }
+        // A user-made row under a writer's name never authenticates and keeps that feature from
+        // writing, so a new value is useless and only a delete helps.
+        let (status, body) = rotate(&org, "_o2_autoresolve").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        let (status, body) = delete(&org, "_o2_autoresolve").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    #[tokio::test]
+    async fn an_editor_cannot_delete_or_rotate_a_token() {
+        let org = new_org("demo-org-editor").await;
+        join(&org, EDITOR, UserRole::Editor);
+        ingestion_tokens::create_token(&org, "ci-collector", "", ROOT, false)
+            .await
+            .unwrap();
+        let path = || Path((org.clone(), "ci-collector".to_string()));
+        for (status, body) in [
+            read(delete_ingestion_token(user(EDITOR), path()).await).await,
+            read(rotate_ingestion_token(user(EDITOR), path()).await).await,
+        ] {
+            assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        }
     }
 }
