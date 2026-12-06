@@ -414,4 +414,29 @@ describe("AssistantToolsetForm with a method choice and a shared app", () => {
     expect(data.auth).toBeUndefined();
     expect(data.headers).toEqual({ Authorization: "Bearer typed" });
   });
+
+  it("offers the installation's app when a saved token toolset switches to OAuth", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({
+      data: {
+        id: "ts_2",
+        name: "github",
+        kind: "mcp",
+        description: "GitHub",
+        needs_credentials: false,
+        updated_at: 1,
+        data: {
+          url: "https://api.example.com/mcp/",
+          timeout_seconds: 30,
+          headers: { Authorization: "***" },
+          preset: { id: "github", revision: 1 },
+          allowed_tools: ["search"],
+        },
+      },
+    } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_2" }));
+    await w.find('[data-test="ai-toolset-auth-method-oauth_authorization_code"]').trigger("click");
+    await settle();
+    expect(w.find('[data-test="ai-toolset-oauth-app-shared"]').exists()).toBe(true);
+    expect(w.find('[data-test="ai-toolset-client-id"]').exists()).toBe(false);
+  });
 });

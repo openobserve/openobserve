@@ -249,7 +249,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :loading="sharedAvailable.isPending.value"
                       :preset="preset"
                       :url="mcpValues.url"
-                      :editing="isEdit"
+                      :editing="isEdit && loaded?.mcp.method === AUTHORIZATION_CODE"
                       :auth="mcpValues.auth"
                       @update:auth="(auth) => form.setFieldValue('mcp.auth', auth)"
                       @update:mode="appMode = $event"
