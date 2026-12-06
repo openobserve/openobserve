@@ -144,12 +144,16 @@ impl From<Error> for SaveError {
 /// Given the org's raw toolset names, the existing name a new one would clash with.
 pub type ClashCheck = Box<dyn Fn(&[String]) -> Option<String> + Send + Sync>;
 
+/// Given the locked row's data, if any, rewrites the new data's server-owned fields.
+pub type LockedMerge = Box<dyn Fn(Option<&Value>, &mut Value) + Send + Sync>;
+
 /// `toolset` carries the new plaintext row with its final id and keeps already merged.
 pub struct SaveRequest {
     pub toolset: OrgToolset,
     pub previous: Option<OrgToolset>,
     pub binds: Vec<SecretBindOption>,
     pub clash: Option<ClashCheck>,
+    pub keep_locked: Option<LockedMerge>,
 }
 
 struct Prepared {
@@ -243,7 +247,7 @@ impl BindSave<'_> {
         checked: &Preflight,
         key: &KAuth,
     ) -> Result<Option<BindRequest>, BindError> {
-        lock_unchanged(txn, self.request)
+        let locked = lock_unchanged(txn, self.request)
             .await
             .map_err(|error| self.error(error))?;
         let prepared = self.prepare(txn).await?;
@@ -252,7 +256,7 @@ impl BindSave<'_> {
         }
         let mut row = self.request.toolset.clone();
         row.data = Some(prepared.plan.image.stored["data"].to_string());
-        write_row_in(txn, &row, self.request)
+        write_row_in(txn, &row, locked.as_ref(), self.request)
             .await
             .map_err(|error| self.error(error))?;
         let request = bind::bind_in(txn, &prepared.plan, checked, key)
@@ -329,8 +333,8 @@ pub async fn save(
             .await
             .map_err(Error::from)?;
         let result = async {
-            lock_unchanged(&txn, request).await?;
-            write_row_in(&txn, &request.toolset, request).await
+            let locked = lock_unchanged(&txn, request).await?;
+            write_row_in(&txn, &request.toolset, locked.as_ref(), request).await
         }
         .await;
         if let Err(error) = result {
@@ -635,21 +639,47 @@ fn is_ref_template(text: &str) -> bool {
 }
 
 // Only the caller can re-merge against a fresh row after a concurrent edit.
-async fn lock_unchanged(txn: &DatabaseTransaction, request: &SaveRequest) -> Result<(), SaveError> {
+async fn lock_unchanged(
+    txn: &DatabaseTransaction,
+    request: &SaveRequest,
+) -> Result<Option<OrgToolset>, SaveError> {
     let current = toolset::lock_row(txn, &request.toolset.org, &request.toolset.id).await?;
     match (&request.previous, current) {
-        (None, None) => Ok(()),
-        (Some(old), Some(row)) if row.updated_at == old.updated_at => Ok(()),
+        (None, None) => Ok(None),
+        (Some(old), Some(row)) if row.updated_at == old.updated_at => {
+            Ok(Some(toolset::decrypt_row(txn, row).await?))
+        }
         _ => Err(SaveError::Stale),
     }
+}
+
+/// `row`'s data with the server-owned fields the request's hook takes from the locked row.
+fn kept_locked_data(
+    row: &OrgToolset,
+    locked: Option<&OrgToolset>,
+    request: &SaveRequest,
+) -> Option<String> {
+    let keep = request.keep_locked.as_ref()?;
+    let mut data: Value = serde_json::from_str(row.data.as_deref()?).ok()?;
+    let locked: Option<Value> = locked
+        .and_then(|l| l.data.as_deref())
+        .and_then(|d| serde_json::from_str(d).ok());
+    keep(locked.as_ref(), &mut data);
+    Some(data.to_string())
 }
 
 async fn write_row_in(
     txn: &DatabaseTransaction,
     row: &OrgToolset,
+    locked: Option<&OrgToolset>,
     request: &SaveRequest,
 ) -> Result<(), SaveError> {
     let insert = request.previous.is_none();
+    let kept = kept_locked_data(row, locked, request);
+    let row = &OrgToolset {
+        data: kept.or_else(|| row.data.clone()),
+        ..row.clone()
+    };
     if insert
         && let Some(clash) = &request.clash
         && let Some(name) = clash(&org_ai_toolsets::list_raw_names_with(txn, &row.org).await?)
@@ -856,6 +886,7 @@ mod tests {
             previous: None,
             binds: vec![],
             clash: None,
+            keep_locked: None,
         }
     }
 
@@ -1080,6 +1111,7 @@ mod tests {
                             .find(|name| name.as_str() == "Metrics Prod")
                             .cloned()
                     })),
+                    keep_locked: None,
                 };
                 assert!(
                     matches!(run(&grants, &request).await, Err(SaveError::NameClash(name)) if name == "Metrics Prod")
@@ -1156,6 +1188,7 @@ mod tests {
                 previous: Some(previous.clone()),
                 binds: vec![],
                 clash: None,
+                keep_locked: None,
             };
             run(&grants, &current).await.unwrap();
             let stale = SaveRequest {
@@ -1167,6 +1200,7 @@ mod tests {
                 previous: Some(previous),
                 binds: vec![],
                 clash: None,
+                keep_locked: None,
             };
             assert!(matches!(run(&grants, &stale).await, Err(SaveError::Stale)));
             let saved = org_ai_toolsets::get_with(conn, &org, &id)
@@ -1297,6 +1331,7 @@ mod tests {
             previous: Some(stored.clone()),
             binds: vec![],
             clash: None,
+            keep_locked: None,
         };
         assert_eq!(
             refused(run(&use_only, &turn_on).await),

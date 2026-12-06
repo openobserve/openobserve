@@ -32,12 +32,14 @@ use config::{
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseTransaction,
-    EntityTrait, IntoActiveModel, QueryFilter, QuerySelect, Set, sea_query::LockType,
+    EntityTrait, IntoActiveModel, QueryFilter, QuerySelect, Set, TransactionTrait,
+    sea_query::LockType,
 };
 use serde_json::{Map, Value, json};
 
 use super::{bind::StrictVerb, reauthorize::ConsumerImage, respell::RespellTarget};
 use crate::{
+    db::get_orm_client_rw,
     errors::Error,
     table::{
         cipher,
@@ -52,6 +54,8 @@ pub const CONSUMER: ConsumerType = ConsumerType::AiToolset;
 pub const AUTOMATION_ALLOWED: &str = "automation_allowed";
 const KIND_MCP: &str = "mcp";
 const KIND_CLI: &str = "cli";
+const AUTH_CLIENT_CREDENTIALS: &str = "oauth_client_credentials";
+const AUTH_AUTHORIZATION_CODE: &str = "oauth_authorization_code";
 const CLI_WRITE_ONLY: [&str; 2] = ["env", "credential_files"];
 /// The mask the toolset API shows for a saved MCP header; an echo of it keeps the value.
 pub const REDACTION_MARKER: &str = "***";
@@ -365,12 +369,22 @@ pub fn parse_data(toolset: &OrgToolset) -> Result<Value, SecretErrorCode> {
     }
 }
 
-/// OAuth client credentials are a literal credential as much as an inline header value.
+/// OAuth client credentials and authorization-code tokens are literal credentials, as inline
+/// header values are.
 pub fn has_oauth_secret(kind: &str, data: &Value) -> bool {
     let non_empty = |v: &Value| v.as_str().is_some_and(|text| !text.is_empty());
+    let auth_type = data.pointer("/auth/type").and_then(Value::as_str);
     kind == KIND_MCP
-        && data.pointer("/auth/type").and_then(Value::as_str) == Some("oauth_client_credentials")
-        && (data.pointer("/auth/client_secret").is_some_and(non_empty)
+        && matches!(
+            auth_type,
+            Some(AUTH_CLIENT_CREDENTIALS | AUTH_AUTHORIZATION_CODE)
+        )
+        && (["client_secret", "access_token", "refresh_token"]
+            .iter()
+            .any(|field| {
+                data.pointer(&pointer(&["auth", field]))
+                    .is_some_and(non_empty)
+            })
             || data
                 .pointer("/auth/extra_params")
                 .and_then(Value::as_object)
@@ -634,6 +648,33 @@ pub(crate) async fn admitted_at<C: ConnectionTrait>(
     Ok(admitted)
 }
 
+/// What an [`edit_locked`] closure decides about the locked row.
+pub enum Edit<R> {
+    Keep(R),
+    /// Stores the row's name, kind, description, data, `updated_at` and origin region.
+    Write(Box<OrgToolset>, R),
+}
+
+/// Reads the toolset under its row lock, lets `edit` judge it, and stores what it writes in the
+/// same transaction; `None` when the row is gone. [strong]
+pub async fn edit_locked<R>(
+    org: &str,
+    id: &str,
+    edit: impl FnOnce(&OrgToolset) -> Edit<R>,
+) -> Result<Option<R>, Error> {
+    let txn = get_orm_client_rw().await.begin().await?;
+    match edit_in(&txn, org, id, edit).await {
+        Ok(done) => {
+            txn.commit().await?;
+            Ok(done)
+        }
+        Err(e) => {
+            txn.rollback().await?;
+            Err(e)
+        }
+    }
+}
+
 /// Store refs are live once enabled or latched; before that, toolset text is literal.
 pub async fn refs_live() -> bool {
     config::get_config().common.secret_store_refs_enabled || store_latched().await
@@ -800,6 +841,41 @@ pub(super) async fn lock_row(
     Ok(query.one(txn).await?)
 }
 
+async fn edit_in<R>(
+    txn: &DatabaseTransaction,
+    org: &str,
+    id: &str,
+    edit: impl FnOnce(&OrgToolset) -> Edit<R>,
+) -> Result<Option<R>, Error> {
+    let Some(row) = lock_row(txn, org, id).await? else {
+        return Ok(None);
+    };
+    let current = decrypt_row(txn, row.clone()).await?;
+    let (next, done) = match edit(&current) {
+        Edit::Keep(done) => return Ok(Some(done)),
+        Edit::Write(next, done) => (*next, done),
+    };
+    let data = match next.data.as_deref() {
+        Some(plain) => {
+            let dek = existing_dek_in(txn, org).await?;
+            let encrypted = Algorithm::Aes256Siv
+                .encrypt(&dek, plain)
+                .map_err(|e| Error::Message(e.to_string()))?;
+            Some(encrypted)
+        }
+        None => None,
+    };
+    let mut update = row.into_active_model();
+    update.name = Set(next.name);
+    update.kind = Set(next.kind);
+    update.description = Set(next.description);
+    update.data = Set(data);
+    update.updated_at = Set(next.updated_at);
+    update.origin_region = Set(next.origin_region);
+    update.update(txn).await?;
+    Ok(Some(done))
+}
+
 /// Reads the key through the caller's connection: SQLite's single pooled connection is held by an
 /// open transaction, so a pool read would wait out the acquire timeout.
 pub(super) async fn existing_dek_in<C: ConnectionTrait>(
@@ -811,7 +887,7 @@ pub(super) async fn existing_dek_in<C: ConnectionTrait>(
         .ok_or_else(|| Error::Message("the org has no encryption key".to_owned()))
 }
 
-async fn decrypt_row<C: ConnectionTrait>(
+pub(super) async fn decrypt_row<C: ConnectionTrait>(
     conn: &C,
     row: toolset_rows::Model,
 ) -> Result<OrgToolset, Error> {
@@ -1662,5 +1738,64 @@ mod tests {
         assert!(!latch_from(Ok::<_, &str>(false), &seen));
         assert!(latch_from(Ok::<_, &str>(true), &seen));
         assert!(seen.load(Ordering::Relaxed));
+    }
+
+    fn code_toolset(secret: &str, access: &str, headers: Value) -> OrgToolset {
+        toolset(
+            "t6",
+            "mcp",
+            json!({
+                "url": "https://mcp.acme.test",
+                "headers": headers,
+                "auth": {
+                    "type": "oauth_authorization_code",
+                    "authorize_url": "https://v.example/authorize",
+                    "token_url": "https://v.example/token",
+                    "client_id": "id",
+                    "client_secret": secret,
+                    "access_token": access,
+                },
+            }),
+        )
+    }
+
+    #[tokio::test]
+    async fn an_authorization_code_toolset_is_credential_bearing_for_every_gate() {
+        let inline = Candidate::classify(code_toolset("s", "", json!({})), &[]);
+        assert!(inline.inline && inline.secret_bearing());
+        let tokens_only = Candidate::classify(code_toolset("", "tok", json!({})), &[]);
+        assert!(tokens_only.secret_bearing());
+        let replicated = Candidate::classify(code_toolset("", "", json!({})), &[]);
+        assert!(!replicated.secret_bearing());
+
+        let org_update = FakeAuthz::allowing(&[("ai_toolsets:_all_acme", "PUT")]);
+        assert_eq!(inline.admit_at(&user(), &org_update, true).await, Ok(()));
+        let none = FakeAuthz::allowing(&[]);
+        assert_eq!(
+            inline.admit_at(&user(), &none, true).await,
+            Err(Omitted::Denied)
+        );
+        assert_eq!(
+            inline.admit_at(&delegated(), &org_update, true).await,
+            Err(Omitted::Delegated)
+        );
+        assert_eq!(inline.admit_at(&delegated(), &none, false).await, Ok(()));
+
+        let header = json!({"X-Key": "{{secrets.GH}}"});
+        let refs = [ref_row("t6", "/data/headers/X-Key", "GH", "2pA")];
+        let bound = Candidate::classify(code_toolset("s", "", header.clone()), &refs);
+        assert_eq!(
+            bound.admit_at(&automation(), &org_update, true).await,
+            Err(Omitted::AutomationNotAllowed)
+        );
+        let mut allowed = code_toolset("s", "", header);
+        let mut data: Value = serde_json::from_str(allowed.data.as_deref().unwrap()).unwrap();
+        data["automation_allowed"] = json!(true);
+        allowed.data = Some(data.to_string());
+        let allowed = Candidate::classify(allowed, &refs);
+        assert_eq!(
+            allowed.admit_at(&automation(), &org_update, true).await,
+            Ok(())
+        );
     }
 }

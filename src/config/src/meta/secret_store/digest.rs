@@ -59,7 +59,19 @@ const SYNTHETICS_EXCLUDED: &[&str] = &[
     "/created_at",
     "/updated_at",
 ];
-const AI_TOOLSET_EXCLUDED: &[&str] = &["/name", "/description"];
+// The auth-code connection's fields are the server's own: a refresh must not stale a delivery.
+const AI_TOOLSET_EXCLUDED: &[&str] = &[
+    "/name",
+    "/description",
+    "/data/auth/access_token",
+    "/data/auth/refresh_token",
+    "/data/auth/expires_at",
+    "/data/auth/connected_as",
+    "/data/auth/refresh_lease_until",
+    "/data/auth/refresh_lease_id",
+    "/data/auth/refresh_retry_after",
+    "/data/auth/refresh_failures",
+];
 
 pub struct KAuth(Zeroizing<[u8; 32]>);
 
@@ -774,5 +786,28 @@ mod tests {
         assert_eq!(entries[2].to_json()["rev"], REV);
         assert_ne!(entries[2].to_json()["vh"], VH);
         assert_ne!(dep_digest(&entries).unwrap(), ALL);
+    }
+
+    #[test]
+    fn an_authorization_code_connection_never_changes_an_ai_toolset_digest() {
+        let k_auth = KAuth::derive(&[1; 32]);
+        let stored = |token: &str| {
+            json!({"name": "n", "description": null, "kind": "mcp", "data": {
+                "url": "https://m.example",
+                "auth": {
+                    "type": "oauth_authorization_code", "client_id": "c",
+                    "access_token": token, "refresh_token": token, "expires_at": 1,
+                    "connected_as": token, "refresh_lease_until": 1, "refresh_lease_id": token,
+                    "refresh_retry_after": 1, "refresh_failures": 1,
+                }
+            }})
+        };
+        let digest = |value: Value| {
+            delivery_digest(ConsumerType::AiToolset, &value, &[], &k_auth, |_, _| None).unwrap()
+        };
+        assert_eq!(digest(stored("a")), digest(stored("b")));
+        let mut moved = stored("a");
+        moved["data"]["auth"]["client_id"] = json!("other");
+        assert_ne!(digest(stored("a")), digest(moved));
     }
 }
