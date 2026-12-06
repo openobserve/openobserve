@@ -359,7 +359,10 @@ mod tests {
             .map(|p| p.id.as_str())
             .collect();
         shareable.sort_unstable();
-        assert_eq!(shareable, ["github", "gitlab", "linear", "pagerduty", "slack"]);
+        assert_eq!(
+            shareable,
+            ["github", "gitlab", "linear", "pagerduty", "slack"]
+        );
         assert!(preset("datadog").oauth_authorization_code().is_none());
         assert!(preset("dynatrace").oauth_authorization_code().is_none());
     }
