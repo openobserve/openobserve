@@ -14,10 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 use config::{
-    meta::{
-        search::{Request, Response, SearchEventType},
-        sql::OrderBy,
-    },
+    meta::search::{Request, Response},
     utils::sql::is_explain_query,
 };
 
@@ -28,30 +25,25 @@ pub(crate) struct PageBudget {
     curr_res_size: i64,
     /// Pagination restarts at the first partition and skips `from` rows across partitions.
     hits_to_skip: i64,
-    /// The page window and its scan order, for progress events.
     pub(crate) window: (i64, i64),
-    order: OrderBy,
+    /// Microseconds of the window searched so far, for progress events.
+    searched: i64,
 }
 
 impl PageBudget {
-    pub(crate) fn new(req: &Request, scan_order: OrderBy) -> Self {
+    pub(crate) fn new(req: &Request) -> Self {
         // EXPLAIN hits are plan rows, which the requested result size must not cap.
         let req_size = if is_explain_query(&req.query.sql) {
             -1
         } else {
             req.query.size
         };
-        let order = if partitions_newest_first(req) {
-            OrderBy::Desc
-        } else {
-            scan_order
-        };
         Self {
             req_size,
             curr_res_size: 0,
             hits_to_skip: req.query.from,
             window: (req.query.start_time, req.query.end_time),
-            order,
+            searched: 0,
         }
     }
 
@@ -92,18 +84,15 @@ impl PageBudget {
         self.req_size != -1 && self.req_size != 0 && self.curr_res_size >= self.req_size
     }
 
-    /// The share of the window searched once the partition `[start, end]` is done, in percent.
-    pub(crate) fn progress(&self, start: i64, end: i64) -> usize {
+    /// Counts the partition `[start, end]` as searched and returns the share of the window
+    /// searched so far, in percent, whatever order the partitions run in.
+    pub(crate) fn progress(&mut self, start: i64, end: i64) -> usize {
         let (window_start, window_end) = self.window;
         if window_end <= window_start {
             return 0;
         }
-        let done = if self.order == OrderBy::Desc {
-            window_end - start
-        } else {
-            end - window_start
-        };
-        let share = done as f32 / (window_end - window_start) as f32;
+        self.searched += end - start;
+        let share = self.searched as f32 / (window_end - window_start) as f32;
         // Round away from 0% and 100%, so neither shows before the search starts or ends.
         let percent = if share < 0.5 {
             (share * 100.0).ceil()
@@ -114,19 +103,9 @@ impl PageBudget {
     }
 }
 
-/// Dashboards and non-UI searches without a size limit stream the newest partition first.
-pub(crate) fn partitions_newest_first(req: &Request) -> bool {
-    let search_type = req.search_type.expect("populate search_type");
-    search_type == SearchEventType::Dashboards
-        || (req.query.size == -1 && search_type != SearchEventType::UI)
-}
-
 #[cfg(test)]
 mod tests {
-    use config::meta::{
-        search::{Request, Response, SearchEventType},
-        sql::OrderBy,
-    };
+    use config::meta::search::{Request, Response, SearchEventType};
 
     use super::PageBudget;
 
@@ -137,7 +116,7 @@ mod tests {
         };
         req.query.size = size;
         req.query.from = from;
-        PageBudget::new(&req, OrderBy::Desc)
+        PageBudget::new(&req)
     }
 
     fn rows(n: usize) -> Response {
@@ -148,23 +127,24 @@ mod tests {
         }
     }
 
-    fn window(start: i64, end: i64, order: OrderBy) -> PageBudget {
+    fn window(start: i64, end: i64) -> PageBudget {
         PageBudget {
             window: (start, end),
-            order,
             ..page(10, 0)
         }
     }
 
     #[test]
-    fn progress_follows_the_scan_order_and_stays_within_0_and_100() {
-        assert_eq!(window(200, 100, OrderBy::Asc).progress(0, 100), 0);
-        assert_eq!(window(100, 100, OrderBy::Asc).progress(0, 100), 0);
-        assert_eq!(window(0, 1000, OrderBy::Asc).progress(0, 0), 0);
-        assert_eq!(window(0, 1000, OrderBy::Asc).progress(0, 250), 25);
-        assert_eq!(window(0, 1000, OrderBy::Desc).progress(750, 1000), 25);
-        assert_eq!(window(0, 1000, OrderBy::Desc).progress(0, 500), 100);
-        assert_eq!(window(0, 1000, OrderBy::Asc).progress(0, 2000), 100);
+    fn progress_adds_up_the_searched_partitions_and_stays_within_0_and_100() {
+        assert_eq!(window(200, 100).progress(0, 100), 0);
+        assert_eq!(window(100, 100).progress(0, 100), 0);
+        assert_eq!(window(0, 1000).progress(0, 0), 0);
+        assert_eq!(window(0, 1000).progress(0, 2000), 100);
+
+        let mut budget = window(0, 1000);
+        assert_eq!(budget.progress(750, 1000), 25);
+        assert_eq!(budget.progress(500, 750), 50);
+        assert_eq!(budget.progress(0, 500), 100);
     }
 
     #[test]

@@ -17,7 +17,7 @@ use config::{
     QUERY_WITH_NO_LIMIT, get_config,
     meta::{
         search::{Request, SearchEventType},
-        sql::{OrderBy, TableReferenceExt},
+        sql::TableReferenceExt,
     },
     utils::sql::is_eligible_for_histogram,
 };
@@ -32,7 +32,6 @@ use crate::{
 /// Everything a streaming search decides before it runs, for all its partitions.
 pub(crate) struct SearchPlan {
     pub(crate) page_finish: PageFinish,
-    pub(crate) scan_order: OrderBy,
     /// Set when the stream's max query range cut the window; every page then reports it.
     pub(crate) range_warning: Option<String>,
     /// The row count a folded search is cut back to.
@@ -42,7 +41,7 @@ pub(crate) struct SearchPlan {
 impl SearchPlan {
     /// Plans `input` and rewrites its request into the form every partition runs.
     pub(crate) async fn build(input: &mut SearchInput) -> Result<Self, infra::errors::Error> {
-        let (stream_names, scan_order, row_cap) = parse_sql(input).await?;
+        let (stream_names, row_cap) = parse_sql(input).await?;
 
         // A fold keeps only the last streaming aggs page, so earlier slices need not merge.
         if input.mode == SearchMode::FoldedPartitions {
@@ -72,7 +71,6 @@ impl SearchPlan {
                 result_array_vrl,
                 is_histogram_eligible,
             },
-            scan_order,
             range_warning,
             row_cap,
         })
@@ -80,10 +78,10 @@ impl SearchPlan {
 }
 
 /// Parses the SQL once: fills in the search type, size and histogram interval, and returns the
-/// stream names, the scan order and a folded search's row cap.
+/// stream names and a folded search's row cap.
 async fn parse_sql(
     input: &mut SearchInput,
-) -> Result<(Vec<String>, OrderBy, Option<usize>), infra::errors::Error> {
+) -> Result<(Vec<String>, Option<usize>), infra::errors::Error> {
     let req: &mut Request = &mut input.req;
     let search_type = *req.search_type.get_or_insert(SearchEventType::Other);
     let sql = crate::sql::Sql::new(
@@ -116,8 +114,7 @@ async fn parse_sql(
     }
 
     let stream_names = sql.stream_names.iter().map(|s| s.stream_name()).collect();
-    let scan_order = sql.order_by.first().map(|v| v.1).unwrap_or_default();
-    Ok((stream_names, scan_order, row_cap))
+    Ok((stream_names, row_cap))
 }
 
 /// The default limit a query with no SQL LIMIT and a capped size is truncated to.

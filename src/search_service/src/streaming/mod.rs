@@ -39,12 +39,7 @@ use tracing::Instrument;
 use usage_reporting::http_report_metrics;
 
 pub use self::multi::{QueryError, stream_multi_search};
-use self::{
-    emit::Emitter,
-    page::{PageBudget, partitions_newest_first},
-    plan::SearchPlan,
-    sorting::sort_unordered_page,
-};
+use self::{emit::Emitter, page::PageBudget, plan::SearchPlan, sorting::sort_unordered_page};
 use crate::{
     self as SearchService,
     input::{SearchInput, SearchMode},
@@ -73,7 +68,7 @@ impl<'a> PartitionedSearch<'a> {
         Self {
             input,
             emit: emit.with_page_finish(plan.page_finish),
-            budget: PageBudget::new(&input.req, plan.scan_order),
+            budget: PageBudget::new(&input.req),
             range_warning: plan.range_warning,
             row_cap: plan.row_cap,
             scan_size: 0,
@@ -129,10 +124,7 @@ impl<'a> PartitionedSearch<'a> {
             req.query.streaming_id = streaming_id.clone();
         }
 
-        let mut partitions = partition_resp.partitions;
-        if partitions_newest_first(&req) {
-            partitions.sort_by(|a, b| b[0].cmp(&a[0]));
-        }
+        let partitions = partition_resp.partitions;
         log::info!(
             "[HTTP2_STREAM trace_id {trace_id}] Found {} partitions: {partitions:?}, streaming aggs: {streaming_aggs}",
             partitions.len(),
