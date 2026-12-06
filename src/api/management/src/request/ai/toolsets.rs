@@ -2622,7 +2622,20 @@ mod tests {
             .iter()
             .map(|p| p["id"].as_str().unwrap())
             .collect();
-        assert_eq!(ids, ["datadog", "dynatrace", "grafana"]);
+        assert_eq!(
+            ids,
+            [
+                "datadog",
+                "dynatrace",
+                "grafana",
+                "github",
+                "gitlab",
+                "linear",
+                "jira",
+                "confluence",
+                "argocd"
+            ]
+        );
         assert_eq!(body["presets"][1]["tool_classes"][0]["tool"], "execute-dql");
     }
 
