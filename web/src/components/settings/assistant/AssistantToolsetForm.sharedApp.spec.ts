@@ -216,22 +216,24 @@ describe("AssistantToolsetForm with a shared OAuth app", () => {
     );
   });
 
-  it("prefers the backend's own message when it sends one", async () => {
+  it("words the refusal from its code even when the backend also sends a message", async () => {
     vi.mocked(aiToolsets.create).mockRejectedValue({
       response: { status: 400, data: { code: "not_set_up", message: "No Slack app yet" } },
     });
     const w = (wrapper = await mountForm({}, ADD_SLACK));
     await save(w);
-    expect(w.find('[data-test="ai-toolset-form-error"]').text()).toBe("No Slack app yet");
+    expect(w.find('[data-test="ai-toolset-form-error"]').text()).toBe(
+      en.aiToolset.sharedApps.errors.not_set_up,
+    );
   });
 
   describe("editing a saved toolset", () => {
-    it("keeps its shared choice, connects with the preset's authorize origin, and saves it unchanged", async () => {
+    it("keeps its shared choice, connects through the operator's https authorize URL, and saves it unchanged", async () => {
       vi.mocked(aiToolsets.get).mockResolvedValue({ data: SHARED_TOOLSET } as never);
       const popup = { closed: false, close: vi.fn(), focus: vi.fn(), location: { href: "" } };
       vi.spyOn(window, "open").mockReturnValue(popup as never);
       vi.mocked(aiToolsets.oauthStart).mockResolvedValue({
-        data: { authorize_url: `${AUTHORIZE}?state=signed` },
+        data: { authorize_url: "https://regional.example/authorize?state=signed" },
       } as never);
       const w = (wrapper = await mountForm({ editId: "ts_1" }));
       expect(w.find('[data-test="ai-toolset-oauth-app-shared"]').exists()).toBe(true);
@@ -239,7 +241,7 @@ describe("AssistantToolsetForm with a shared OAuth app", () => {
       await w.find('[data-test="ai-toolset-oauth-reconnect"]').trigger("click");
       await settle();
       expect(aiToolsets.oauthStart).toHaveBeenCalledWith("acme", "ts_1");
-      expect(popup.location.href).toBe(`${AUTHORIZE}?state=signed`);
+      expect(popup.location.href).toBe("https://regional.example/authorize?state=signed");
 
       await w.find('[data-test="ai-toolset-description-input"] textarea').setValue("Edited");
       await settle();
@@ -249,12 +251,12 @@ describe("AssistantToolsetForm with a shared OAuth app", () => {
       });
     });
 
-    it("refuses an authorize URL on another origin than the preset's", async () => {
+    it("refuses a non-https authorize URL", async () => {
       vi.mocked(aiToolsets.get).mockResolvedValue({ data: SHARED_TOOLSET } as never);
       const popup = { closed: false, close: vi.fn(), focus: vi.fn(), location: { href: "" } };
       vi.spyOn(window, "open").mockReturnValue(popup as never);
       vi.mocked(aiToolsets.oauthStart).mockResolvedValue({
-        data: { authorize_url: "https://evil.example/authorize" },
+        data: { authorize_url: "javascript:alert(1)" },
       } as never);
       const w = (wrapper = await mountForm({ editId: "ts_1" }));
       await w.find('[data-test="ai-toolset-oauth-reconnect"]').trigger("click");

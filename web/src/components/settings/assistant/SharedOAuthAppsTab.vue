@@ -207,11 +207,12 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OSwitch from "@/lib/forms/Switch/OSwitch.vue";
 import type { SharedOAuthApp } from "@/services/ai_toolsets";
-import { oauthRedirectUriQuery, sharedAppsQuery } from "@/services/ai_toolsets.queries";
 import {
   deleteSharedAppMutation,
+  oauthRedirectUriQuery,
   saveSharedAppMutation,
   setSharedAppsSettingsMutation,
+  sharedAppsQuery,
 } from "@/services/ai_toolsets.queries";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { copyToClipboard } from "@/utils/clipboard";

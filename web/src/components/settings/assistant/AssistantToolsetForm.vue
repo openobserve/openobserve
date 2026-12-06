@@ -764,10 +764,8 @@ const connectBlockedReason = computed<I18nKey | undefined>(() => {
 const oauthConnect = useToolsetOAuthConnect({
   org,
   toolsetId: () => props.editId,
-  storedAuthorizeUrl: () =>
-    loaded.value && usesSharedApp(loaded.value.mcp.auth)
-      ? presetOAuthCode(preset.value)?.authorize_url
-      : loaded.value?.mcp.auth.authorize_url,
+  storedAuthorizeUrl: () => loaded.value?.mcp.auth.authorize_url,
+  sharedApp: () => !!loaded.value && usesSharedApp(loaded.value.mcp.auth),
   onConnected: reloadToolset,
 });
 const disconnecting = ref(false);
@@ -1298,7 +1296,8 @@ async function showSaveError(err: unknown, values: ToolsetFormValues) {
     return;
   }
   const code = typeof res?.data?.code === "string" ? res.data.code : "";
-  const fallback = SHARED_APP_ERRORS[code] ?? "assistant.toolsets.form.saveFailed";
-  formError.value = message ? raw(message) : t(fallback);
+  const known = SHARED_APP_ERRORS[code];
+  if (known) formError.value = t(known);
+  else formError.value = message ? raw(message) : t("assistant.toolsets.form.saveFailed");
 }
 </script>
