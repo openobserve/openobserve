@@ -69,15 +69,16 @@ impl PageState {
     pub(crate) fn skip(&mut self, res: &mut Response) {
         let skip = self.hits_to_skip.min(res.total as i64);
         if skip > 0 {
-            res.hits = res.hits[skip as usize..].to_vec();
+            res.hits.drain(..skip as usize);
             res.total = res.hits.len();
             res.size = res.total as i64;
             self.hits_to_skip -= skip;
         }
     }
 
-    /// Counts `rows` of `res` toward the page and cuts the rows past the requested size.
-    pub(crate) fn count(&mut self, res: &mut Response, rows: i64) {
+    /// Counts the rows of `res` toward the page and cuts the rows past the requested size.
+    pub(crate) fn count(&mut self, res: &mut Response) {
+        let rows = res.total as i64;
         self.curr_res_size += rows;
         if self.req_size > 0 && self.curr_res_size >= self.req_size {
             let allowed = (self.req_size - (self.curr_res_size - rows)) as usize;
@@ -170,11 +171,11 @@ mod tests {
     fn count_cuts_the_rows_past_the_requested_size() {
         let mut page = page(5, 0);
         let mut first = rows(3);
-        page.count(&mut first, 3);
+        page.count(&mut first);
         assert_eq!(first.hits.len(), 3);
         assert!(!page.is_full());
         let mut second = rows(4);
-        page.count(&mut second, 4);
+        page.count(&mut second);
         assert_eq!((second.hits.len(), second.total), (2, 2));
         assert!(page.is_full());
     }

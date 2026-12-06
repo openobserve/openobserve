@@ -30,8 +30,7 @@ use common::utils::http::get_work_group;
 use config::{
     cluster::LOCAL_NODE,
     meta::search::{
-        CAPPED_RESULTS_MSG, Request, Response, ScanStats, SearchPartitionRequest, StreamResponses,
-        TimeOffset,
+        CAPPED_RESULTS_MSG, Request, Response, SearchPartitionRequest, StreamResponses, TimeOffset,
     },
 };
 use tokio::sync::mpsc;
@@ -62,7 +61,9 @@ struct StreamRun<'a> {
     page: PageState,
     range_warning: Option<String>,
     row_cap: Option<usize>,
-    stats: ScanStats,
+    scan_size: usize,
+    scan_records: usize,
+    /// Rows sent, for the summary log.
     records: usize,
 }
 
@@ -74,7 +75,8 @@ impl<'a> StreamRun<'a> {
             page: PageState::new(&input.req, plan.scan_order),
             range_warning: plan.range_warning.clone(),
             row_cap: plan.row_cap,
-            stats: ScanStats::default(),
+            scan_size: 0,
+            scan_records: 0,
             records: 0,
         }
     }
@@ -167,8 +169,7 @@ impl<'a> StreamRun<'a> {
             let mut res = self.run_partition(&part_trace_id, &part_req).await?;
             self.page.skip(&mut res);
             if !streaming_aggs {
-                let rows = res.total as i64;
-                self.page.count(&mut res, rows);
+                self.page.count(&mut res);
             }
             res = order_search_results(res, input.fallback_order_by_col.clone());
             if let Some(cap) = self.row_cap {
@@ -262,9 +263,8 @@ impl<'a> StreamRun<'a> {
     }
 
     fn record(&mut self, res: &Response) {
-        self.stats.original_size += res.scan_size as i64;
-        self.stats.idx_scan_size += res.idx_scan_size as i64;
-        self.stats.records += res.scan_records as i64;
+        self.scan_size += res.scan_size;
+        self.scan_records += res.scan_records;
         self.records += res.hits.len();
     }
 
@@ -333,8 +333,8 @@ pub async fn process_search_stream_request(
                 .search_role(search_role())
                 .sql(query.sql.clone())
                 .time_range((query.start_time.to_string(), query.end_time.to_string()))
-                .scan_size(run.stats.original_size as usize)
-                .scan_records(run.stats.records as usize)
+                .scan_size(run.scan_size)
+                .scan_records(run.scan_records)
                 .data_records(run.records)
                 .duration(took_time as usize)
                 .build()
