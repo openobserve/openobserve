@@ -46,42 +46,28 @@ impl SearchPlan {
     /// Plans `input` and rewrites its request into the form every partition runs.
     pub(crate) async fn build(input: &mut SearchInput) -> Result<Self, infra::errors::Error> {
         let (stream_names, scan_order, row_cap) = parse_sql(input).await?;
+
         // A fold keeps only the last streaming aggs page, so earlier slices need not merge.
         if input.mode == SearchMode::FoldedPartitions {
             input.req.query.streaming_slice_only = true;
         }
-        let SearchInput {
-            trace_id,
-            org_id,
-            user_id,
-            stream_type,
-            req,
-            range_limit,
-            ..
-        } = input;
+
         let (row_fn, result_array_vrl) =
-            search_cache::split_query_fn(req.query.query_fn.as_deref());
-        search_cache::set_search_fn(org_id, req, row_fn).await;
+            search_cache::split_query_fn(input.req.query.query_fn.as_deref());
+        search_cache::set_search_fn(&input.org_id, &mut input.req, row_fn).await;
         crate::raw_streams::resolve_request(
-            trace_id,
-            org_id,
-            *stream_type,
-            user_id.as_deref(),
-            req,
+            &input.trace_id,
+            &input.org_id,
+            input.stream_type,
+            input.user_id.as_deref(),
+            &mut input.req,
         )
         .await;
-        let range_warning = apply_range_limit(
-            trace_id,
-            org_id,
-            user_id.as_deref().unwrap_or_default(),
-            *stream_type,
-            &stream_names,
-            range_limit,
-            req,
-        )
-        .await;
-        let is_histogram_eligible = is_eligible_for_histogram(&req.query.sql).ok();
-        crate::sql::Sql::normalize_query(&mut req.query)?;
+        let range_warning = apply_range_limit(input, &stream_names).await;
+
+        let is_histogram_eligible = is_eligible_for_histogram(&input.req.query.sql).ok();
+        crate::sql::Sql::normalize_query(&mut input.req.query)?;
+
         Ok(Self {
             all_streams: stream_names.join(","),
             scan_order,

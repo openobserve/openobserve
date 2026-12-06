@@ -15,7 +15,7 @@ use config::{
     utils::query_range::{clamp_start_time, get_default_max_query_range},
 };
 
-use crate::input::RangeLimit;
+use crate::input::{RangeLimit, SearchInput};
 
 /// Get the maximum query range considering service-account restrictions,
 /// stream settings, and the global default.
@@ -69,8 +69,44 @@ pub async fn get_max_query_range(
     if stream_type == StreamType::EnrichmentTables {
         return 0;
     }
-    let user = db::user::get(Some(org_id), user_id).await.ok().flatten();
 
+    let user = db::user::get(Some(org_id), user_id).await.ok().flatten();
+    strictest_stream_range(stream_names, org_id, stream_type, user.as_ref()).await
+}
+
+/// Applies the input's range limit to its request and returns the note its response reports.
+pub(crate) async fn apply_range_limit(
+    input: &mut SearchInput,
+    stream_names: &[String],
+) -> Option<String> {
+    if input.range_limit == RangeLimit::Skip || input.stream_type == StreamType::EnrichmentTables {
+        return None;
+    }
+
+    let user = match &input.user_id {
+        Some(user_id) => db::user::get(Some(&input.org_id), user_id)
+            .await
+            .ok()
+            .flatten(),
+        None => None,
+    };
+    let hours = strictest_stream_range(
+        stream_names,
+        &input.org_id,
+        input.stream_type,
+        user.as_ref(),
+    )
+    .await;
+    cut_window(&input.trace_id, &mut input.req, hours)
+}
+
+/// The strictest max query range of `stream_names` for `user`, in hours; 0 is unlimited.
+async fn strictest_stream_range(
+    stream_names: &[String],
+    org_id: &str,
+    stream_type: StreamType,
+    user: Option<&User>,
+) -> i64 {
     futures::future::join_all(
         stream_names
             .iter()
@@ -79,31 +115,12 @@ pub async fn get_max_query_range(
     .await
     .into_iter()
     .flatten()
-    .map(|settings| match &user {
+    .map(|settings| match user {
         Some(user) => get_max_query_range_by_user_role(settings.max_query_range, user),
         None => get_default_max_query_range(settings.max_query_range),
     })
     .reduce(strictest)
     .unwrap_or(0)
-}
-
-/// Applies `limit` to `req` and returns the note its response reports, if any.
-pub async fn apply_range_limit(
-    trace_id: &str,
-    org_id: &str,
-    user_id: &str,
-    stream_type: StreamType,
-    stream_names: &[String],
-    limit: &RangeLimit,
-    req: &mut Request,
-) -> Option<String> {
-    match limit {
-        RangeLimit::Skip => None,
-        RangeLimit::Apply => {
-            let hours = get_max_query_range(stream_names, org_id, user_id, stream_type).await;
-            cut_window(trace_id, req, hours)
-        }
-    }
 }
 
 /// Cuts `req` to its newest `max_query_range` hours; returns the note when it cut.
@@ -131,7 +148,9 @@ fn strictest(a: i64, b: i64) -> i64 {
 mod tests {
     use config::meta::{search::Request, stream::StreamType};
 
-    use super::{RangeLimit, apply_range_limit, cut_window, get_max_query_range, strictest};
+    use super::{
+        RangeLimit, SearchInput, apply_range_limit, cut_window, get_max_query_range, strictest,
+    };
 
     #[test]
     fn the_strictest_limit_wins_and_zero_is_unlimited() {
@@ -160,17 +179,10 @@ mod tests {
     async fn a_skipped_limit_leaves_the_window_untouched() {
         let mut req = Request::default();
         req.query.end_time = 10;
-        let skipped = apply_range_limit(
-            "t",
-            "org",
-            "",
-            StreamType::Logs,
-            &[],
-            &RangeLimit::Skip,
-            &mut req,
-        );
-        assert!(skipped.await.is_none());
-        assert_eq!(req.query.start_time, 0);
+        let mut input =
+            SearchInput::new("t", "org", StreamType::Logs, req).with_range_limit(RangeLimit::Skip);
+        assert!(apply_range_limit(&mut input, &[]).await.is_none());
+        assert_eq!(input.req.query.start_time, 0);
     }
 
     #[tokio::test]
