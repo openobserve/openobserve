@@ -15,7 +15,10 @@
 
 //! Multi search: several independent queries of one request, streamed with their query index.
 
-use std::collections::HashMap;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 use config::{
     meta::{
@@ -58,6 +61,35 @@ struct PostVrlUsage {
     start: std::time::Instant,
 }
 
+/// Each query's latest progress, and the highest average already sent.
+struct QueryProgress {
+    by_query: Vec<AtomicUsize>,
+    sent: AtomicUsize,
+}
+
+impl QueryProgress {
+    fn new(total_queries: usize) -> Self {
+        Self {
+            by_query: (0..total_queries).map(|_| AtomicUsize::new(0)).collect(),
+            sent: AtomicUsize::new(0),
+        }
+    }
+
+    /// Records `percent` for `query_index` and returns the average when it rose past the sent one.
+    fn update(&self, query_index: usize, percent: usize) -> Option<usize> {
+        self.by_query
+            .get(query_index)?
+            .store(percent, Ordering::Relaxed);
+        let sum: usize = self
+            .by_query
+            .iter()
+            .map(|p| p.load(Ordering::Relaxed))
+            .sum();
+        let average = sum / self.by_query.len();
+        (self.sent.fetch_max(average, Ordering::Relaxed) < average).then_some(average)
+    }
+}
+
 /// Runs independent queries of one request concurrently, each in its own mode, and streams their
 /// pages and errors tagged with their query index. Returns false when the client left early.
 #[tracing::instrument(name = "service::search::search_multi_stream_h2", skip_all)]
@@ -93,25 +125,16 @@ pub async fn stream_multi_search(
 
     let buffer = post_vrl.is_some();
     let span = tracing::Span::current();
-    let (progress_tx, progress_rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
+    let progress = Arc::new(QueryProgress::new(total_queries));
     let query_tasks: Vec<_> = inputs
         .into_iter()
         .enumerate()
         .map(|(query_index, mut input)| {
             input.trace_id = format!("{trace_id}-q{query_index}");
-            let query = run_query(
-                input,
-                query_index,
-                emit.clone(),
-                progress_tx.clone(),
-                buffer,
-            );
+            let query = run_query(input, query_index, emit.clone(), progress.clone(), buffer);
             tokio::spawn(query.instrument(span.clone()))
         })
         .collect();
-    // The progress channel closes once every query task drops its sender.
-    drop(progress_tx);
-    let progress = tokio::spawn(average_progress(progress_rx, total_queries, emit.clone()));
 
     // Each query's last page in query order, kept only for the post-search VRL.
     let mut buffered = Vec::with_capacity(total_queries);
@@ -127,9 +150,6 @@ pub async fn stream_multi_search(
         if buffer {
             buffered.push(page);
         }
-    }
-    if let Err(e) = progress.await {
-        log::error!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Progress task join error: {e}");
     }
 
     if let Some(input_fn) = &post_vrl {
@@ -164,7 +184,7 @@ async fn run_query(
     input: SearchInput,
     query_index: usize,
     emit: Emitter<QueryError>,
-    progress: mpsc::Sender<(usize, usize)>,
+    progress: Arc<QueryProgress>,
     buffer: bool,
 ) -> Option<Response> {
     let trace_id = input.trace_id.clone();
@@ -172,72 +192,58 @@ async fn run_query(
         "[HTTP2_STREAM_MULTI trace_id {trace_id}] Starting query {query_index}: {}",
         input.req.query.sql
     );
-    let (tx, mut rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
-    tokio::spawn(stream_search(input, tx).in_current_span());
-
-    let mut buffered = None;
-    while let Some(event) = rx.recv().await {
-        let forwarded = match event {
-            Ok(StreamResponses::SearchResponse {
-                mut results,
-                streaming_aggs,
-                streaming_id,
-                time_offset,
-            }) => {
-                if buffer {
-                    merge_page(&mut buffered, results, streaming_aggs);
-                    continue;
-                }
-                results.query_index = Some(query_index);
-                let page = StreamResponses::SearchResponse {
-                    results,
+    let (tx, rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
+    let relay = async {
+        // Owned here, so leaving the relay closes the channel and the search stops sending.
+        let mut rx = rx;
+        let mut buffered = None;
+        while let Some(event) = rx.recv().await {
+            let forwarded = match event {
+                Ok(StreamResponses::SearchResponse {
+                    mut results,
                     streaming_aggs,
                     streaming_id,
                     time_offset,
-                };
-                emit.forward(Ok(page)).await
-            }
-            Ok(StreamResponses::Progress { percent }) => {
-                let _ = progress.send((query_index, percent)).await;
-                continue;
-            }
-            Ok(StreamResponses::Done) => continue,
-            Ok(other) => buffer || emit.forward(Ok(other)).await,
-            Err(error) => {
-                log::error!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Query error: {error}");
-                emit.forward(Err(QueryError { query_index, error })).await;
+                }) => {
+                    if buffer {
+                        merge_page(&mut buffered, results, streaming_aggs);
+                        continue;
+                    }
+                    results.query_index = Some(query_index);
+                    let page = StreamResponses::SearchResponse {
+                        results,
+                        streaming_aggs,
+                        streaming_id,
+                        time_offset,
+                    };
+                    emit.forward(Ok(page)).await
+                }
+                Ok(StreamResponses::Progress { percent }) => {
+                    match progress.update(query_index, percent) {
+                        Some(average) => emit.progress(average).await,
+                        None => continue,
+                    }
+                }
+                Ok(StreamResponses::Done) => continue,
+                Ok(other) => buffer || emit.forward(Ok(other)).await,
+                Err(error) => {
+                    log::error!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Query error: {error}");
+                    emit.forward(Err(QueryError { query_index, error })).await;
+                    break;
+                }
+            };
+            if !forwarded {
                 break;
             }
-        };
-        if !forwarded {
-            break;
         }
-    }
+        buffered
+    };
+    let (_, buffered) = futures::join!(stream_search(input, tx), relay);
     log::debug!(
         "[HTTP2_STREAM_MULTI trace_id {trace_id}] Query {query_index} completed, buffered {} hits",
         buffered.as_ref().map_or(0, |res: &Response| res.hits.len())
     );
     buffered
-}
-
-/// Sends the average progress of a multi search's queries whenever it rises.
-async fn average_progress(
-    mut progress: mpsc::Receiver<(usize, usize)>,
-    total_queries: usize,
-    emit: Emitter<QueryError>,
-) {
-    let mut by_query: HashMap<usize, usize> = HashMap::new();
-    let mut last_sent = 0;
-    while let Some((query_index, percent)) = progress.recv().await {
-        by_query.insert(query_index, percent);
-        let average = by_query.values().sum::<usize>() / total_queries;
-        if average > last_sent {
-            if !emit.progress(average).await {
-                break;
-            }
-            last_sent = average;
-        }
-    }
 }
 
 /// Runs the post-search VRL over every query's last page, one response per query in query
