@@ -691,20 +691,10 @@ pub async fn get_alert_history(
         }
         where_clause.push_str(&format!(" AND {siem_rows}"));
     } else if let Some(permitted_ids) = permitted_alert_ids {
-        // Filter by permitted alerts only
-        if permitted_ids.is_empty() {
-            // No accessible alerts, return empty result
-            return MetaHttpResponse::json(AlertHistoryResponse {
-                total: 0,
-                from,
-                size,
-                hits: vec![],
-            });
-        }
-
-        // Match the `/{id}` suffix only: a substring match also takes in an alert whose name
-        // contains a readable alert's id (o2-enterprise#3566).
-        where_clause.push_str(&format!(" AND ({})", alert_ids_predicate(&permitted_ids)));
+        let Some(readable) = readable_rows_predicate(&permitted_ids, synthetics_readable) else {
+            return empty();
+        };
+        where_clause.push_str(&format!(" AND {readable}"));
     }
     // If permitted_alert_ids is None, user has access to all alerts
     // No additional filter needed in WHERE clause
@@ -1399,6 +1389,24 @@ impl ListedAlerts {
         ids.sort();
         ids.dedup();
         ids
+    }
+}
+
+/// Rows of the readable alerts, plus synthetics rows when those were authorized on their own;
+/// `None` when nothing is readable. Alert rows match on the `/{id}` key suffix, never on a
+/// substring of the name (o2-enterprise#3566).
+pub(crate) fn readable_rows_predicate(
+    permitted_ids: &[String],
+    synthetics_readable: bool,
+) -> Option<String> {
+    match (permitted_ids.is_empty(), synthetics_readable) {
+        (true, false) => None,
+        (true, true) => Some("module = 'synthetics'".to_string()),
+        (false, false) => Some(format!("({})", alert_ids_predicate(permitted_ids))),
+        (false, true) => Some(format!(
+            "(module = 'synthetics' OR ({}))",
+            alert_ids_predicate(permitted_ids)
+        )),
     }
 }
 
@@ -2270,6 +2278,24 @@ mod tests {
     }
 
     #[test]
+    fn readable_rows_keep_authorized_synthetics_and_match_the_id_suffix() {
+        let ids = vec!["2abc".to_string()];
+        assert_eq!(readable_rows_predicate(&[], false), None);
+        assert_eq!(
+            readable_rows_predicate(&[], true).as_deref(),
+            Some("module = 'synthetics'")
+        );
+        assert_eq!(
+            readable_rows_predicate(&ids, false).as_deref(),
+            Some("(key LIKE '%/2abc')")
+        );
+        assert_eq!(
+            readable_rows_predicate(&ids, true).as_deref(),
+            Some("(module = 'synthetics' OR (key LIKE '%/2abc'))")
+        );
+    }
+
+    #[test]
     fn a_per_alert_grant_opens_the_alert_only_in_its_current_folder() {
         let objects = vec![
             "alert:2abc".to_string(),
@@ -2310,8 +2336,7 @@ mod tests {
         let handler = &handler[..handler.find("\n}\n").expect("handler end")];
         assert!(handler.contains("readable_alert_ids("));
         assert!(!handler.contains("list_objects_for_user("));
-        // The permitted filter matches the `/{id}` key suffix, never a substring of the name.
-        assert!(handler.contains("alert_ids_predicate(&permitted_ids)"));
+        assert!(handler.contains("readable_rows_predicate(&permitted_ids, synthetics_readable)"));
         assert!(!handler.contains("quote_like_pattern(\"%\", id, \"%\")"));
         let bulk = &history[history
             .find("pub async fn get_all_anomaly_history(")
