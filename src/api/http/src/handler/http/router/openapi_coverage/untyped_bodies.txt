@@ -22,6 +22,7 @@ ent POST /api/{org_id}/ai/chats/{session_id}/cancel | the handler answers serde_
 ent POST /api/{org_id}/ai/confirm/{session_id} | the AI agent's JSON reply is passed through as a serde_json::Value
 ent POST /api/{org_id}/ai/feedback | the AI agent client returns its reply as a serde_json::Value
 ent DELETE /api/{org_id}/ai/shares/{share_id} | the handler answers serde_json::json!({revoked}) built in place
+ent POST /api/{org_id}/ai/toolsets/{id}/oauth/disconnect | the handler answers the empty object, which names no field
 all POST /api/{org_id}/alerts/destinations/jira/setup | core jira::setup returns a serde_json::Value
 all GET /api/{org_id}/alerts/slo-eligible | the handler answers serde_json::json!({list}) built in place
 all GET /api/{org_id}/announcements | enterprise answers o2-enterprise AnnouncementsResponse, OSS an empty json!({banners, now}); one annotation serves both builds

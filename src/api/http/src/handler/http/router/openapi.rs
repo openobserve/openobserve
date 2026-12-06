@@ -1394,6 +1394,11 @@ struct StatusPagePaths;
     openobserve_api_management::request::ai::toolsets::ToolsetPatch,
     openobserve_api_management::request::ai::toolsets::ToolsetTestResult,
     openobserve_api_management::request::ai::toolsets::ToolsetTestError,
+    openobserve_api_management::request::ai::toolsets::OAuthStartResponse,
+    openobserve_api_management::request::ai::toolsets::OAuthExchangeRequest,
+    openobserve_api_management::request::ai::toolsets::OAuthExchangeResponse,
+    openobserve_api_management::request::ai::toolsets::OAuthDisconnectResponse,
+    openobserve_api_management::request::ai::toolsets::OAuthRedirectUri,
     openobserve_api_management::request::ai::settings::SettingsView,
     openobserve_api_management::request::ai::settings::Enforced,
     openobserve_api_management::request::ai::settings::MemberSettingsView,
@@ -1676,6 +1681,10 @@ struct EnterpriseOpsPaths;
     openobserve_api_management::request::ai::toolsets::list_for_agent,
     openobserve_api_management::request::ai::toolsets::patch,
     openobserve_api_management::request::ai::toolsets::test,
+    openobserve_api_management::request::ai::toolsets::oauth_start,
+    openobserve_api_management::request::ai::toolsets::oauth_exchange,
+    openobserve_api_management::request::ai::toolsets::oauth_disconnect,
+    openobserve_api_management::request::ai::toolsets::oauth_redirect_uri,
     openobserve_api_management::request::ai::toolsets::update,
 ))]
 struct EnterpriseAiPaths;
@@ -3052,6 +3061,10 @@ mod tests {
             ("/api/{org_id}/ai/access_requests", "post"),
             ("/api/{org_id}/ai/toolsets/{id}", "patch"),
             ("/api/{org_id}/ai/toolsets/{id}/test", "post"),
+            ("/api/{org_id}/ai/toolsets/{id}/oauth/start", "post"),
+            ("/api/{org_id}/ai/toolsets/{id}/oauth/exchange", "post"),
+            ("/api/{org_id}/ai/toolsets/{id}/oauth/disconnect", "post"),
+            ("/api/{org_id}/ai/toolsets/oauth/redirect_uri", "get"),
         ] {
             let op = &paths[path][method];
             assert!(op.is_object(), "{method} {path} is not documented");
