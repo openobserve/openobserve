@@ -98,6 +98,62 @@ pub async fn search_multi(
     Ok(multi)
 }
 
+/// Folds one page into `merged`: streaming-aggs pages carry the merged state so they replace it,
+/// plain pages append in order.
+pub(super) fn fold_page(
+    merged: &mut Option<Response>,
+    mut results: Response,
+    streaming_aggs: bool,
+) {
+    let Some(acc) = merged.as_mut() else {
+        *merged = Some(results);
+        return;
+    };
+
+    if streaming_aggs {
+        results.scan_size += acc.scan_size;
+        results.idx_scan_size += acc.idx_scan_size;
+        results.scan_records += acc.scan_records;
+        results.took += acc.took;
+        results.took_detail.add(&acc.took_detail);
+        results.is_partial |= acc.is_partial;
+        for e in std::mem::take(&mut acc.function_error).into_iter().rev() {
+            if !results.function_error.contains(&e) {
+                results.function_error.insert(0, e);
+            }
+        }
+        results.total = results.hits.len();
+        *merged = Some(results);
+        return;
+    }
+
+    acc.hits.append(&mut results.hits);
+    acc.total = acc.hits.len();
+    acc.scan_size += results.scan_size;
+    acc.idx_scan_size += results.idx_scan_size;
+    acc.scan_records += results.scan_records;
+    acc.took += results.took;
+    acc.took_detail.add(&results.took_detail);
+    acc.cached_ratio = acc.cached_ratio.max(results.cached_ratio);
+    acc.result_cache_ratio = acc.result_cache_ratio.max(results.result_cache_ratio);
+    acc.is_partial |= results.is_partial;
+    for e in results.function_error {
+        if !acc.function_error.contains(&e) {
+            acc.function_error.push(e);
+        }
+    }
+    if results.new_start_time.is_some() {
+        acc.new_start_time = results.new_start_time;
+        acc.new_end_time = results.new_end_time;
+    }
+    if acc.order_by.is_none() {
+        acc.order_by = results.order_by;
+    }
+    if acc.histogram_interval.is_none() {
+        acc.histogram_interval = results.histogram_interval;
+    }
+}
+
 /// Runs the search and folds the pages it sends into one response.
 async fn fold(input: SearchInput) -> Result<Response, infra::errors::Error> {
     let (tx, mut rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
@@ -207,57 +263,6 @@ fn merge_query(multi: &mut Response, res: Response, per_query: bool) {
     merge_function_errors(&mut multi.function_error, res.function_error);
     if multi.histogram_interval.is_none() {
         multi.histogram_interval = res.histogram_interval;
-    }
-}
-
-// Streaming-aggs events carry the merged state so they replace data; plain pages append in order.
-fn fold_page(merged: &mut Option<Response>, mut results: Response, streaming_aggs: bool) {
-    let Some(acc) = merged.as_mut() else {
-        *merged = Some(results);
-        return;
-    };
-
-    if streaming_aggs {
-        results.scan_size += acc.scan_size;
-        results.idx_scan_size += acc.idx_scan_size;
-        results.scan_records += acc.scan_records;
-        results.took += acc.took;
-        results.took_detail.add(&acc.took_detail);
-        results.is_partial |= acc.is_partial;
-        for e in std::mem::take(&mut acc.function_error).into_iter().rev() {
-            if !results.function_error.contains(&e) {
-                results.function_error.insert(0, e);
-            }
-        }
-        results.total = results.hits.len();
-        *merged = Some(results);
-        return;
-    }
-
-    acc.hits.append(&mut results.hits);
-    acc.total = acc.hits.len();
-    acc.scan_size += results.scan_size;
-    acc.idx_scan_size += results.idx_scan_size;
-    acc.scan_records += results.scan_records;
-    acc.took += results.took;
-    acc.took_detail.add(&results.took_detail);
-    acc.cached_ratio = acc.cached_ratio.max(results.cached_ratio);
-    acc.result_cache_ratio = acc.result_cache_ratio.max(results.result_cache_ratio);
-    acc.is_partial |= results.is_partial;
-    for e in results.function_error {
-        if !acc.function_error.contains(&e) {
-            acc.function_error.push(e);
-        }
-    }
-    if results.new_start_time.is_some() {
-        acc.new_start_time = results.new_start_time;
-        acc.new_end_time = results.new_end_time;
-    }
-    if acc.order_by.is_none() {
-        acc.order_by = results.order_by;
-    }
-    if acc.histogram_interval.is_none() {
-        acc.histogram_interval = results.histogram_interval;
     }
 }
 

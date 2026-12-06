@@ -32,7 +32,7 @@ use tracing::Instrument;
 use usage_reporting::report_request_usage_stats;
 use vector_enrichment::TableRegistry;
 
-use super::{EVENT_CHANNEL_SIZE, emit::Emitter, process_search_stream_request};
+use super::{EVENT_CHANNEL_SIZE, collect::fold_page, emit::Emitter, process_search_stream_request};
 use crate::input::SearchInput;
 
 /// One query of a multi search held for the post-search VRL: its index, rows and last page.
@@ -175,8 +175,7 @@ async fn run_query(
     let (tx, mut rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
     tokio::spawn(process_search_stream_request(input, tx).in_current_span());
 
-    let mut hits = Vec::new();
-    let mut last_meta = None;
+    let mut buffered = None;
     while let Some(event) = rx.recv().await {
         let forwarded = match event {
             Ok(StreamResponses::SearchResponse {
@@ -186,8 +185,7 @@ async fn run_query(
                 time_offset,
             }) => {
                 if buffer {
-                    hits.extend(std::mem::take(&mut results.hits));
-                    last_meta = Some(results);
+                    fold_page(&mut buffered, results, streaming_aggs);
                     continue;
                 }
                 results.query_index = Some(query_index);
@@ -215,11 +213,15 @@ async fn run_query(
             break;
         }
     }
+    let hits = buffered
+        .as_mut()
+        .map(|res: &mut Response| std::mem::take(&mut res.hits))
+        .unwrap_or_default();
     log::debug!(
         "[HTTP2_STREAM_MULTI trace_id {trace_id}] Query {query_index} completed, buffered {} hits",
         hits.len()
     );
-    (query_index, hits, last_meta)
+    (query_index, hits, buffered)
 }
 
 /// Sends the average progress of a multi search's queries whenever it rises.
