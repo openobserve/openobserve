@@ -277,7 +277,7 @@ pub async fn delete_ingestion_token(
     tag = "Organizations",
     operation_id = "RotateOrgIngestionToken",
     summary = "Rotate an org-level ingestion token",
-    description = "Replaces the value of the specified named ingestion token and returns the new value. The name, description, enabled state and Splunk HEC token are kept. The default token and the tokens OpenObserve features write with cannot be rotated. Requires Admin or Root role.",
+    description = "Replaces the value of the specified named ingestion token and returns the new value. The name, description, enabled state and Splunk HEC token are kept. The default token, the tokens OpenObserve features write with, and a user-made `_o2_` token, which cannot authenticate, cannot be rotated. Requires Admin or Root role.",
     security(
         ("Authorization"= [])
     ),
