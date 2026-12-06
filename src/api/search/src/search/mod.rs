@@ -1220,12 +1220,7 @@ pub async fn search_history(
 ) -> Response {
     let start = std::time::Instant::now();
     let started_at = Utc::now().timestamp_micros();
-    let cfg = get_config();
-    let http_span = if cfg.common.should_create_span() {
-        tracing::info_span!("/api/{org_id}/_search_history", org_id = org_id.clone())
-    } else {
-        Span::none()
-    };
+    let http_span = context::http_span!("/api/{org_id}/_search_history", org_id = org_id.clone());
     let trace_id = get_or_create_trace_id(&headers, &http_span);
     let user_id = Some(user_email.user_id.clone());
 

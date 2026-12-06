@@ -20,7 +20,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use config::{
-    META_ORG_ID, get_config,
+    META_ORG_ID,
     meta::{
         search::{Query as SearchQuery, SearchEventType},
         stream::StreamType,
@@ -33,7 +33,7 @@ use openobserve_core::auth::UserEmail;
 use search::{inspector::*, sql::visitor::cipher_key::get_cipher_key_names};
 use search_service::{input::SearchInput, streaming::collect};
 use serde_json;
-use tracing::{Instrument, Span};
+use tracing::Instrument;
 use usage_reporting::http_report_metrics;
 
 use crate::{
@@ -101,16 +101,12 @@ pub async fn get_search_profile(
     headers: HeaderMap,
 ) -> Response {
     let start = std::time::Instant::now();
-    let cfg = get_config();
 
     // profiling traces are stored in the _meta org; org ownership is enforced
     // on the result set below
     let meta_org_id = META_ORG_ID;
-    let http_span = if cfg.common.should_create_span() {
-        tracing::info_span!("/api/{org_id}/search/profile", org_id = org_id.clone())
-    } else {
-        Span::none()
-    };
+    let http_span =
+        super::context::http_span!("/api/{org_id}/search/profile", org_id = org_id.clone());
 
     let trace_id = get_or_create_trace_id(&headers, &http_span);
     let user_id = user_email.user_id;
