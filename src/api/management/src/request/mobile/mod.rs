@@ -20,7 +20,7 @@ use std::sync::LazyLock;
 #[cfg(any(feature = "enterprise", test))]
 use std::time::Duration;
 
-#[cfg(feature = "enterprise")]
+#[cfg(any(feature = "enterprise", test))]
 use axum::http::request::Parts;
 use axum::{Extension, extract::Request, response::Response};
 #[cfg(any(feature = "enterprise", test))]
@@ -45,9 +45,17 @@ use config::meta::oncall::pairing::{
     TOKEN_BYTES, TOKEN_CALLS_PER_IP_PER_MINUTE, claim_decision, hash_secret, new_secret,
     refresh_decision, state,
 };
+#[cfg(any(feature = "enterprise", test))]
+use config::meta::oncall::{
+    PhoneRefusal, PushDevice, Receipt, ReceiptCaller, ReceiptDecision, ReceiptFacts, ReceiptTarget,
+    ResponseEvent, TestClaims, pushed_registrations, receipt_decision,
+};
 use config::{
     axum::middlewares::RealIp,
-    meta::oncall::pairing::{LoginRequest, PairRequest, PairingError, TokenRequest},
+    meta::oncall::{
+        PhoneAckAnswer, PhoneAckRequest, ReceiptRequest,
+        pairing::{LoginRequest, PairRequest, PairingError, TokenRequest},
+    },
 };
 #[cfg(feature = "enterprise")]
 use openobserve_api_common::auth::mobile::MobileAuth;
@@ -337,6 +345,70 @@ pub async fn refresh_token(ip: Option<Extension<RealIp>>, req: Request) -> Respo
     }
 }
 
+#[utoipa::path(
+    post,
+    path = "/mobile/v1/receipts",
+    context_path = "/api",
+    tag = "OnCall",
+    operation_id = "RecordMobilePushReceipt",
+    summary = "Report that a page or test push reached, rang or was confirmed on this phone",
+    security(()),
+    description = "Needs `Authorization: Bearer o2m.…` and a proof made with the session's device key. `at` is Unix milliseconds in server time.",
+    request_body(content = ReceiptRequest, content_type = "application/json"),
+    responses(
+        (status = 204, description = "Recorded, or nothing to record"),
+        (status = 400, description = "`invalid_request`", content_type = "application/json", body = PairingError),
+        (status = 401, description = "`invalid_token`, `proof_invalid`, or `proof_clock_skew` with `server_time`", content_type = "application/json", body = PairingError),
+        (status = 403, description = "`not_pushed`", content_type = "application/json", body = config::meta::oncall::PhoneRefusal),
+    ),
+    extensions(
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+)]
+pub async fn receipts(req: Request) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        receipts_call(req).await
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = req;
+        MetaHttpResponse::forbidden("Not Supported")
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/mobile/v1/acknowledge",
+    context_path = "/api",
+    tag = "OnCall",
+    operation_id = "AcknowledgeFromMobileApp",
+    summary = "Acknowledge a page this phone was sent; never takes it from its holder",
+    security(()),
+    description = "Needs `Authorization: Bearer o2m.…` and a proof made with the session's device key. Every 403 carries a `message` to show.",
+    request_body(content = PhoneAckRequest, content_type = "application/json"),
+    responses(
+        (status = 200, description = "`acknowledged`, `already_acknowledged` with the holder, `resolved`, or `still_paging` when other groups of the alert keep the page paging", content_type = "application/json", body = PhoneAckAnswer),
+        (status = 400, description = "`invalid_request`", content_type = "application/json", body = PairingError),
+        (status = 401, description = "`invalid_token`, `proof_invalid`, or `proof_clock_skew` with `server_time`", content_type = "application/json", body = PairingError),
+        (status = 403, description = "`not_pushed`, `not_member`, `blocked`, `no_permission`, or the page route's refusal", content_type = "application/json", body = config::meta::alerts::ack::ActRefusal),
+    ),
+    extensions(
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+)]
+pub async fn acknowledge(req: Request) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        acknowledge_call(req).await
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = req;
+        MetaHttpResponse::forbidden("Not Supported")
+    }
+}
+
 /// Checks the call's proof, then ends a pending previous refresh token. [strong]
 #[cfg(feature = "enterprise")]
 pub async fn admit_mobile_call(
@@ -529,6 +601,144 @@ async fn sign_out_call(req: Request) -> Response {
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => internal_error("sign_out", &e),
     }
+}
+
+/// Endpoint 11: admit, decide, then one write. [weak: see `record_receipt`]
+#[cfg(feature = "enterprise")]
+async fn receipts_call(req: Request) -> Response {
+    use o2_enterprise::enterprise::oncall::replicate;
+
+    let now = config::utils::time::now_micros();
+    let (parts, body) = req.into_parts();
+    let admitted = admit_phone_call(
+        &parts,
+        body,
+        now,
+        phone_proof_problem,
+        config::meta::oncall::parse_receipt_request,
+    )
+    .await;
+    let (session, receipt) = match admitted {
+        Ok(admitted) => admitted,
+        Err(resp) => return resp,
+    };
+    let test = match &receipt.target {
+        ReceiptTarget::Test(test_id) => test_claims(test_id, now).await,
+        ReceiptTarget::Page(_) => None,
+    };
+    let write = |org: String, response_id: String, entry: ResponseEvent| async move {
+        replicate::add_event(&org, &response_id, &entry).await
+    };
+    let publish = |device: PushDevice| async move { replicate::push_device(&device).await };
+    match record_receipt(&session, &receipt, now, test, write, publish).await {
+        Ok(decision) => receipt_response(&decision),
+        Err(e) => internal_error("receipts", &e),
+    }
+}
+
+/// What a test id names, when it verifies under `DeviceTest`; the id itself is never logged.
+#[cfg(feature = "enterprise")]
+async fn test_claims(test_id: &str, now: i64) -> Option<TestClaims> {
+    use o2_enterprise::enterprise::oncall::token::{TokenPurpose, verify};
+
+    let claims = verify(test_id, TokenPurpose::DeviceTest, now).await.ok()?;
+    Some(TestClaims {
+        org_id: claims.org_id,
+        user_email: claims.user_email,
+        registration_id: claims.response_id,
+        expires_at: claims.expires_at,
+    })
+}
+
+/// Endpoint 12: admit, then [`phone_acknowledge`] over the store and the page route's calls.
+#[cfg(feature = "enterprise")]
+async fn acknowledge_call(req: Request) -> Response {
+    use config::meta::alerts::ack::AckSource;
+    use openobserve_core::alerts::ack::{Act, Problem, Verb};
+
+    use crate::request::oncall::{acknowledge_page, page_problem_for};
+
+    let now = config::utils::time::now_micros();
+    let (parts, body) = req.into_parts();
+    let admitted = admit_phone_call(
+        &parts,
+        body,
+        now,
+        phone_proof_problem,
+        config::meta::oncall::parse_phone_ack_request,
+    )
+    .await;
+    let (session, ask) = match admitted {
+        Ok(admitted) => admitted,
+        Err(resp) => return resp,
+    };
+    let (rid, actor) = (ask.response_id.as_str(), session.user_email.as_str());
+    let standing = move |org: String| async move { standing_refusal(&org, actor).await };
+    let rule = move |org: String| async move { page_problem_for(&org, rid, actor, Act::Ack).await };
+    let read = move |org: String| async move { page_of(&org, rid).await };
+    let acknowledge =
+        move |org: String, problem: Option<Problem>, verb: Verb, source: AckSource| async move {
+            acknowledge_page(&org, rid, problem.as_ref(), actor, verb, source)
+                .await
+                .map(drop)
+        };
+    phone_acknowledge(&session, &ask, standing, rule, read, acknowledge).await
+}
+
+/// Still a member, not blocked, and allowed to act on pages, as the web route checks.
+#[cfg(feature = "enterprise")]
+async fn standing_refusal(org_id: &str, user_email: &str) -> Option<PhoneRefusal> {
+    use openobserve_api_common::auth::mobile::{MemberRefusal, member_refusal};
+
+    match member_refusal(org_id, user_email).await {
+        Some(MemberRefusal::NotMember) => return Some(PhoneRefusal::NOT_MEMBER),
+        Some(MemberRefusal::Blocked) => return Some(PhoneRefusal::BLOCKED),
+        None => {}
+    }
+    let permitted = crate::request::oncall::allowed(
+        org_id,
+        user_email,
+        crate::request::oncall::RESPONSES,
+        "POST",
+    )
+    .await;
+    (!permitted).then_some(PhoneRefusal::NO_PERMISSION)
+}
+
+/// The page record, or the answer for a missing one.
+#[cfg(feature = "enterprise")]
+async fn page_of(
+    org_id: &str,
+    response_id: &str,
+) -> Result<config::meta::oncall::Response, Response> {
+    match infra::table::oncall_responses::get(org_id, response_id).await {
+        Ok(Some(page)) => Ok(page),
+        Ok(None) => Err(common::meta::http::HttpResponse::not_found(
+            "Response not found",
+        )),
+        Err(e) => Err(internal_error("acknowledge", &e)),
+    }
+}
+
+/// The verdict on a phone call's proof under the session's key, with the token as `ath`. [pure]
+#[cfg(feature = "enterprise")]
+fn phone_proof_problem(
+    parts: &Parts,
+    session: &MobileSession,
+    token: &str,
+    body: &[u8],
+    now_secs: i64,
+) -> Option<ProofError> {
+    let path_and_query = path_and_query(&parts.extensions, &parts.uri);
+    proof_problem(o2_enterprise::enterprise::oncall::mobile::verify(
+        &parts.headers,
+        parts.method.as_str(),
+        &path_and_query,
+        body,
+        &session.device_public_key,
+        Some(token),
+        now_secs,
+    ))
 }
 
 /// The call's proof verdict under the session's key with the token as `ath` (A2b-R2). [pure]
@@ -798,6 +1008,185 @@ async fn end_session(
     Ok(orgs)
 }
 
+/// Endpoint 6's order for a phone call, then ends a pending previous refresh token. [strong]
+#[cfg(any(feature = "enterprise", test))]
+async fn admit_phone_call<T>(
+    parts: &Parts,
+    body: Body,
+    now: i64,
+    proof: impl Fn(&Parts, &MobileSession, &str, &[u8], i64) -> Option<ProofError>,
+    parse: impl Fn(&[u8]) -> Option<T>,
+) -> Result<(MobileSession, T), Response> {
+    let now_secs = now / 1_000_000;
+    let Some(token) = mobile_bearer(&parts.headers) else {
+        return Err(coded(StatusCode::UNAUTHORIZED, "invalid_token"));
+    };
+    let session = match live_session(token, now).await {
+        Ok(Some(session)) => session,
+        Ok(None) => return Err(coded(StatusCode::UNAUTHORIZED, "invalid_token")),
+        Err(e) => return Err(internal_error("phone_call", &e)),
+    };
+    let Some(body) = read_body(body).await else {
+        return Err(coded(StatusCode::BAD_REQUEST, "invalid_request"));
+    };
+    let Some(parsed) = parse(&body) else {
+        return Err(coded(StatusCode::BAD_REQUEST, "invalid_request"));
+    };
+    if let Some(problem) = proof(parts, &session, token, &body, now_secs) {
+        return Err((StatusCode::UNAUTHORIZED, Json(problem.body(now_secs))).into_response());
+    }
+    if session.prev_refresh_hash.is_some()
+        && let Err(e) =
+            infra::table::mobile_sessions::clear_prev(&session.id, &hash_secret(token)).await
+    {
+        return Err(internal_error("phone_call", &e));
+    }
+    Ok((session, parsed))
+}
+
+/// Decides, then writes once. [weak: `verified_at` may lack replication; next write sends it]
+#[cfg(any(feature = "enterprise", test))]
+async fn record_receipt<W, P>(
+    session: &MobileSession,
+    receipt: &Receipt,
+    now: i64,
+    test: Option<TestClaims>,
+    write: impl Fn(String, String, ResponseEvent) -> W,
+    publish: impl Fn(PushDevice) -> P,
+) -> Result<ReceiptDecision, infra::errors::Error>
+where
+    W: Future<Output = Result<(), infra::errors::Error>>,
+    P: Future<Output = ()>,
+{
+    use infra::table::{oncall_push_devices, oncall_responses};
+
+    let device = oncall_push_devices::get_by_id(&receipt.registration_id).await?;
+    let events = match &receipt.target {
+        ReceiptTarget::Page(id) => oncall_responses::list_events_and_deliveries(id).await?,
+        ReceiptTarget::Test(_) => Vec::new(),
+    };
+    let caller = ReceiptCaller {
+        user_email: &session.user_email,
+        install_id: &session.install_id,
+    };
+    let facts = ReceiptFacts {
+        device: device.as_ref(),
+        deliveries: &events,
+        receipts: &events,
+        test: test.as_ref(),
+    };
+    let decision = receipt_decision(receipt, caller, facts, now);
+    match (&decision, &receipt.target, device) {
+        (ReceiptDecision::Write(entry), ReceiptTarget::Page(id), Some(device)) => {
+            write(device.org_id, id.clone(), entry.as_ref().clone()).await?;
+        }
+        (ReceiptDecision::Verify, _, Some(device)) => {
+            if oncall_push_devices::set_verified(&device.id, now).await?
+                && let Some(stored) = oncall_push_devices::get_by_id(&device.id).await?
+            {
+                publish(stored).await;
+            }
+        }
+        _ => {}
+    }
+    Ok(decision)
+}
+
+/// The session's registration when a push of `response_id` to it was accepted, in any run (A4-R5).
+#[cfg(any(feature = "enterprise", test))]
+async fn pushed_device(
+    session: &MobileSession,
+    registration_id: &str,
+    response_id: &str,
+) -> Result<Option<PushDevice>, infra::errors::Error> {
+    let device = infra::table::oncall_push_devices::get_by_id(registration_id)
+        .await?
+        .filter(|d| {
+            d.install_id == session.install_id
+                && d.user_email.eq_ignore_ascii_case(&session.user_email)
+        });
+    let Some(device) = device else {
+        return Ok(None);
+    };
+    let deliveries = infra::table::oncall_responses::list_deliveries(response_id).await?;
+    Ok(pushed_registrations(&deliveries, None)
+        .contains(&device.id)
+        .then_some(device))
+}
+
+/// Endpoint 12 after admission, in A4-R11's order; it acknowledges only an unheld page (A4-R12).
+#[cfg(any(feature = "enterprise", test))]
+async fn phone_acknowledge<S, G, R, A>(
+    session: &MobileSession,
+    ask: &PhoneAckRequest,
+    standing: impl Fn(String) -> S,
+    rule: impl Fn(String) -> G,
+    read: impl Fn(String) -> R,
+    acknowledge: impl Fn(
+        String,
+        Option<openobserve_core::alerts::ack::Problem>,
+        openobserve_core::alerts::ack::Verb,
+        config::meta::alerts::ack::AckSource,
+    ) -> A,
+) -> Response
+where
+    S: Future<Output = Option<PhoneRefusal>>,
+    G: Future<Output = Result<Option<openobserve_core::alerts::ack::Problem>, Response>>,
+    R: Future<Output = Result<config::meta::oncall::Response, Response>>,
+    A: Future<Output = Result<(), Response>>,
+{
+    use config::meta::{alerts::ack::AckSource, oncall::ack_answer};
+    use openobserve_core::alerts::ack::Verb;
+
+    let device = match pushed_device(session, &ask.registration_id, &ask.response_id).await {
+        Ok(Some(device)) => device,
+        Ok(None) => return refused(PhoneRefusal::NOT_PUSHED),
+        Err(e) => return internal_error("acknowledge", &e),
+    };
+    let org = device.org_id;
+    if let Some(refusal) = standing(org.clone()).await {
+        return refused(refusal);
+    }
+    let problem = match rule(org.clone()).await {
+        Ok(problem) => problem,
+        Err(resp) => return resp,
+    };
+    let before = match read(org.clone()).await {
+        Ok(page) => page,
+        Err(resp) => return resp,
+    };
+    if let Some(answer) = ack_answer(&before, &session.user_email).answer() {
+        return Json(answer).into_response();
+    }
+    let acked = acknowledge(org.clone(), problem, Verb::Acknowledge, AckSource::Mobile).await;
+    if let Err(resp) = acked {
+        return resp;
+    }
+    let after = match read(org).await {
+        Ok(page) => page,
+        Err(resp) => return resp,
+    };
+    Json(ack_answer(&after, &session.user_email).answer_after_ack()).into_response()
+}
+
+/// Endpoint 11's answer for each decision. [pure]
+#[cfg(any(feature = "enterprise", test))]
+fn receipt_response(decision: &ReceiptDecision) -> Response {
+    match decision {
+        ReceiptDecision::Write(_) | ReceiptDecision::Verify | ReceiptDecision::Nothing => {
+            StatusCode::NO_CONTENT.into_response()
+        }
+        ReceiptDecision::NotPushed => refused(PhoneRefusal::NOT_PUSHED),
+        ReceiptDecision::Invalid => coded(StatusCode::BAD_REQUEST, "invalid_request"),
+    }
+}
+
+/// A 403 the app can show: the code and a sentence. [pure]
+#[cfg(any(feature = "enterprise", test))]
+fn refused(refusal: PhoneRefusal) -> Response {
+    (StatusCode::FORBIDDEN, Json(refusal)).into_response()
+}
+
 /// The `o2m.` token in `Authorization: Bearer …`; any other credential is `None`. [pure]
 #[cfg(any(feature = "enterprise", test))]
 fn mobile_bearer(headers: &HeaderMap) -> Option<&str> {
@@ -838,7 +1227,7 @@ fn coded(status: StatusCode, error: &'static str) -> Response {
 }
 
 /// The `sea-orm` text carries SQL fragments, and these routes are open to anyone.
-#[cfg(feature = "enterprise")]
+#[cfg(any(feature = "enterprise", test))]
 fn internal_error(context: &str, e: &impl std::fmt::Display) -> Response {
     tracing::error!("[mobile] {context}: {e}");
     coded(StatusCode::INTERNAL_SERVER_ERROR, "internal_error")
@@ -850,7 +1239,7 @@ pub(crate) mod tests {
 
     use common::meta::user::TokenValidationResponse;
     use config::meta::oncall::{
-        PushDevice,
+        ReceiptEvent,
         pairing::{
             Claim, LoginRequest, ProofError, REFRESH_TTL_MICROS, parse_login_request,
             parse_pair_request,
@@ -1675,7 +2064,6 @@ pub(crate) mod tests {
     }
 
     /// B1's `valid_with_ath` vector: a proof the phone made over this exact call.
-    #[cfg(feature = "enterprise")]
     const VECTOR_KEY: &str =
         "BL-X0O4YZqrG-Agm663ELz2B4ba48pj10-vnVCt8tIOn3o8U3d6aoudlsuYOzmDPobCVaDqPb2Kvi6zuf036GOo";
     #[cfg(feature = "enterprise")]
@@ -1856,7 +2244,6 @@ pub(crate) mod tests {
     }
 
     /// A live session of `owner` on `install` whose access token is `access`, previous pending.
-    #[cfg(feature = "enterprise")]
     async fn pending_session(owner: &str, install: &str, access: &str) -> MobileSession {
         let device = SessionDevice {
             install_id: install.into(),
@@ -1955,6 +2342,797 @@ pub(crate) mod tests {
         }
     }
 
+    /// A phone call to endpoint 11 or 12 bearing `token`, with `body`.
+    fn phone_parts(token: Option<&str>) -> Parts {
+        let mut req = Request::builder()
+            .method("POST")
+            .uri("/api/mobile/v1/receipts");
+        if let Some(token) = token {
+            req = req.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        req.body(()).unwrap().into_parts().0
+    }
+
+    async fn answer_of(resp: Response) -> (StatusCode, String) {
+        let status = resp.status();
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    /// Accepted push rows of `response_id` in `run` for `devices`, one rung each.
+    async fn pushed_to(
+        response_id: &str,
+        run: i32,
+        owner: &str,
+        devices: &[(&str, &str)],
+        at: i64,
+    ) {
+        use config::meta::oncall::{Channel, PushedDevice, ResponseEventKind};
+
+        let mut row =
+            ResponseEvent::new(ResponseEventKind::Delivery, at, "o2-engine", "Push").at_rung(at);
+        row.ladder_run = Some(run);
+        row.recipient = Some(owner.into());
+        row.channel = Some(Channel::Push);
+        row.delivered = Some(true);
+        row.devices = devices
+            .iter()
+            .map(|(id, status)| PushedDevice {
+                registration_id: (*id).into(),
+                device_name: "Pixel 8".into(),
+                status: (*status).into(),
+            })
+            .collect();
+        infra::table::oncall_responses::add_event(response_id, &row)
+            .await
+            .unwrap();
+    }
+
+    /// The registration row of `session` in `org`, stored.
+    async fn registered(org: &str, session: &MobileSession, platform: i16) -> PushDevice {
+        let d = PushDevice {
+            platform,
+            ..device(org, &session.user_email, &session.install_id)
+        };
+        infra::table::oncall_push_devices::put_replica(&d)
+            .await
+            .unwrap();
+        d
+    }
+
+    fn receipt(
+        registration: &str,
+        target: ReceiptTarget,
+        event: ReceiptEvent,
+        at_ms: i64,
+    ) -> Receipt {
+        Receipt {
+            registration_id: registration.into(),
+            target,
+            event,
+            at_ms,
+        }
+    }
+
+    /// `record_receipt` with `claims`, writing to the store and publishing into `published`.
+    async fn record(
+        session: &MobileSession,
+        receipt: &Receipt,
+        now: i64,
+        claims: Option<TestClaims>,
+        published: &RefCell<Vec<String>>,
+    ) -> Result<ReceiptDecision, infra::errors::Error> {
+        let write = |_: String, id: String, e: ResponseEvent| async move {
+            infra::table::oncall_responses::add_event(&id, &e).await
+        };
+        let publish = |d: PushDevice| {
+            published.borrow_mut().push(d.id);
+            async {}
+        };
+        record_receipt(session, receipt, now, claims, write, publish).await
+    }
+
+    async fn receipt_lines(response_id: &str) -> Vec<String> {
+        infra::table::oncall_responses::list_events(response_id)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.kind == config::meta::oncall::ResponseEventKind::DeviceReceipt)
+            .map(|e| e.body)
+            .collect()
+    }
+
+    /// A4-R4: no token or dead session 401, loose body 400, refused proof 401, before any read.
+    #[tokio::test]
+    async fn test_a_phone_call_is_admitted_in_endpoint_6s_order() {
+        use config::meta::oncall::parse_receipt_request;
+
+        let no_proof = |_: &Parts, _: &MobileSession, _: &str, _: &[u8], _: i64| None;
+        let bad_proof =
+            |_: &Parts, _: &MobileSession, _: &str, _: &[u8], _: i64| Some(ProofError::Invalid);
+        let good = br#"{"registration_id":"r_1","response_id":"p_1","event":"delivered","at":1}"#;
+        for token in [None, Some("o2dt.e30.bWFj")] {
+            let refused = admit_phone_call(
+                &phone_parts(token),
+                Body::from(&good[..]),
+                now(),
+                no_proof,
+                parse_receipt_request,
+            )
+            .await
+            .unwrap_err();
+            let want = (
+                StatusCode::UNAUTHORIZED,
+                r#"{"error":"invalid_token"}"#.to_string(),
+            );
+            assert_eq!(answer_of(refused).await, want, "{token:?}");
+        }
+        if !meta_store().await {
+            return;
+        }
+        let owner = format!("ana_admit_phone_{}@o2.ai", now());
+        let issued = paired(&format!("t_admit_{}", now()), &owner, "i_1", "k1").await;
+        let parts = phone_parts(Some(&issued.access_token));
+        let unknown =
+            br#"{"registration_id":"r_1","response_id":"p_1","event":"delivered","at":1,"x":1}"#;
+        let both = br#"{"registration_id":"r_1","response_id":"p_1","test_id":"t","event":"delivered","at":1}"#;
+        for body in [&unknown[..], &both[..]] {
+            let refused = admit_phone_call(
+                &parts,
+                Body::from(body),
+                now(),
+                bad_proof,
+                parse_receipt_request,
+            )
+            .await
+            .unwrap_err();
+            let want = (
+                StatusCode::BAD_REQUEST,
+                r#"{"error":"invalid_request"}"#.to_string(),
+            );
+            assert_eq!(
+                answer_of(refused).await,
+                want,
+                "body is checked before the proof"
+            );
+        }
+        let refused = admit_phone_call(
+            &parts,
+            Body::from(&good[..]),
+            now(),
+            bad_proof,
+            parse_receipt_request,
+        )
+        .await
+        .unwrap_err();
+        let (status, body) = answer_of(refused).await;
+        assert_eq!(
+            (status, body.as_str()),
+            (StatusCode::UNAUTHORIZED, r#"{"error":"proof_invalid"}"#)
+        );
+        let (session, parsed) = admit_phone_call(
+            &parts,
+            Body::from(&good[..]),
+            now(),
+            no_proof,
+            parse_receipt_request,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            (session.install_id.as_str(), parsed.registration_id.as_str()),
+            ("i_1", "r_1")
+        );
+        end_session(&session, now(), async |_, _, _| {})
+            .await
+            .unwrap();
+        let refused = admit_phone_call(
+            &parts,
+            Body::from(&good[..]),
+            now(),
+            no_proof,
+            parse_receipt_request,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            answer_of(refused).await.0,
+            StatusCode::UNAUTHORIZED,
+            "a revoked session"
+        );
+    }
+
+    /// A4-R5: another session's device or an unpushed page is `not_pushed`; run 1 counts later.
+    #[tokio::test]
+    async fn test_only_a_page_pushed_to_this_sessions_registration_counts() {
+        if !meta_store().await {
+            return;
+        }
+        let at = now();
+        let org = format!("t_pushed_{at}");
+        let owner = format!("ana_pushed_{at}@o2.ai");
+        let mine = session_for(&paired(&org, &owner, "i_1", "k1").await).await;
+        let theirs = session_for(&paired(&org, &owner, "i_2", "k2").await).await;
+        let d = registered(&org, &mine, 2).await;
+        let other = registered(&org, &theirs, 2).await;
+        let page = format!("p_{at}");
+        pushed_to(
+            &page,
+            1,
+            &owner,
+            &[(&d.id, "accepted"), (&other.id, "not_sent")],
+            at,
+        )
+        .await;
+        pushed_to(&page, 2, &owner, &[], at + 1).await;
+
+        let found = pushed_device(&mine, &d.id, &page).await.unwrap();
+        assert_eq!(
+            found.map(|f| f.id),
+            Some(d.id.clone()),
+            "pushed in run 1, asked in run 2"
+        );
+        assert_eq!(
+            pushed_device(&theirs, &d.id, &page).await.unwrap(),
+            None,
+            "another session's registration"
+        );
+        assert_eq!(
+            pushed_device(&theirs, &other.id, &page).await.unwrap(),
+            None,
+            "a push that was not accepted"
+        );
+        assert_eq!(
+            pushed_device(&mine, &d.id, "p_never").await.unwrap(),
+            None,
+            "a page never pushed"
+        );
+
+        let published = RefCell::new(Vec::new());
+        let r = receipt(
+            &d.id,
+            ReceiptTarget::Page(page.clone()),
+            ReceiptEvent::Delivered,
+            at / 1_000,
+        );
+        assert_eq!(
+            record(&theirs, &r, now(), None, &published).await.unwrap(),
+            ReceiptDecision::NotPushed
+        );
+        let never = receipt(
+            &d.id,
+            ReceiptTarget::Page("p_never".into()),
+            ReceiptEvent::Delivered,
+            at / 1_000,
+        );
+        assert_eq!(
+            record(&mine, &never, now(), None, &published)
+                .await
+                .unwrap(),
+            ReceiptDecision::NotPushed
+        );
+        let (status, body) = answer_of(receipt_response(&ReceiptDecision::NotPushed)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(
+            body,
+            r#"{"code":"not_pushed","message":"This phone was not sent that page"}"#
+        );
+        assert!(receipt_lines(&page).await.is_empty());
+    }
+
+    /// A4-R6, R7: one line per run and event; iOS rang is delivered; late `at` has no seconds.
+    #[tokio::test]
+    async fn test_page_receipts_write_one_line_per_run_and_event() {
+        if !meta_store().await {
+            return;
+        }
+        let at = now();
+        let org = format!("t_receipt_{at}");
+        let owner = format!("ana_receipt_{at}@o2.ai");
+        let android = session_for(&paired(&org, &owner, "i_1", "k1").await).await;
+        let iphone = session_for(&paired(&org, &owner, "i_2", "k2").await).await;
+        let a = registered(&org, &android, 2).await;
+        let i = registered(&org, &iphone, 1).await;
+        let page = format!("p_{at}");
+        pushed_to(
+            &page,
+            1,
+            &owner,
+            &[(&a.id, "accepted"), (&i.id, "accepted")],
+            at,
+        )
+        .await;
+        let published = RefCell::new(Vec::new());
+        let sent_ms = at / 1_000;
+        for (session, r, want) in [
+            (
+                &android,
+                receipt(
+                    &a.id,
+                    ReceiptTarget::Page(page.clone()),
+                    ReceiptEvent::Delivered,
+                    sent_ms + 2_000,
+                ),
+                true,
+            ),
+            (
+                &android,
+                receipt(
+                    &a.id,
+                    ReceiptTarget::Page(page.clone()),
+                    ReceiptEvent::Rang,
+                    sent_ms + 20 * 60_000,
+                ),
+                true,
+            ),
+            (
+                &android,
+                receipt(
+                    &a.id,
+                    ReceiptTarget::Page(page.clone()),
+                    ReceiptEvent::Delivered,
+                    sent_ms + 3_000,
+                ),
+                false,
+            ),
+            (
+                &iphone,
+                receipt(
+                    &i.id,
+                    ReceiptTarget::Page(page.clone()),
+                    ReceiptEvent::Rang,
+                    sent_ms + 4_000,
+                ),
+                true,
+            ),
+            (
+                &iphone,
+                receipt(
+                    &i.id,
+                    ReceiptTarget::Page(page.clone()),
+                    ReceiptEvent::Delivered,
+                    sent_ms + 5_000,
+                ),
+                false,
+            ),
+        ] {
+            let decision = record(session, &r, now(), None, &published).await.unwrap();
+            assert_eq!(matches!(decision, ReceiptDecision::Write(_)), want, "{r:?}");
+            assert_eq!(receipt_response(&decision).status(), StatusCode::NO_CONTENT);
+        }
+        let mut lines = receipt_lines(&page).await;
+        lines.sort();
+        assert_eq!(
+            lines,
+            vec![
+                "Delivered to Pixel 8, 2 s after sending".to_string(),
+                "Delivered to Pixel 8, 4 s after sending".to_string(),
+                "Rang on Pixel 8".to_string(),
+            ]
+        );
+        let confirmed = receipt(
+            &a.id,
+            ReceiptTarget::Page(page.clone()),
+            ReceiptEvent::Confirmed,
+            sent_ms,
+        );
+        let decision = record(&android, &confirmed, now(), None, &published)
+            .await
+            .unwrap();
+        assert_eq!(
+            receipt_response(&decision).status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert!(published.borrow().is_empty());
+    }
+
+    /// A4-R9: only this registration's unexpired `confirmed` test id verifies, once, published.
+    #[tokio::test]
+    async fn test_a_confirmed_test_verifies_the_registration_once() {
+        if !meta_store().await {
+            return;
+        }
+        let at = now();
+        let org = format!("t_verify_{at}");
+        let owner = format!("ana_verify_{at}@o2.ai");
+        let mine = session_for(&paired(&org, &owner, "i_1", "k1").await).await;
+        let theirs = session_for(&paired(&org, &owner, "i_2", "k2").await).await;
+        let d = registered(&org, &mine, 2).await;
+        let other = registered(&org, &theirs, 2).await;
+        let claims = |registration: &str| TestClaims {
+            org_id: org.clone(),
+            user_email: owner.clone(),
+            registration_id: registration.into(),
+            expires_at: at + 10 * 60 * 1_000_000,
+        };
+        let test = |event| receipt(&d.id, ReceiptTarget::Test("t".into()), event, at / 1_000);
+        let published = RefCell::new(Vec::new());
+        let verified = async || {
+            infra::table::oncall_push_devices::get_by_id(&d.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .verified_at
+        };
+        for (r, claims, now, want) in [
+            (
+                test(ReceiptEvent::Delivered),
+                Some(claims(&d.id)),
+                at,
+                ReceiptDecision::Nothing,
+            ),
+            (
+                test(ReceiptEvent::Confirmed),
+                Some(claims(&other.id)),
+                at,
+                ReceiptDecision::NotPushed,
+            ),
+            (
+                test(ReceiptEvent::Confirmed),
+                None,
+                at,
+                ReceiptDecision::NotPushed,
+            ),
+            (
+                test(ReceiptEvent::Confirmed),
+                Some(claims(&d.id)),
+                at + 11 * 60 * 1_000_000,
+                ReceiptDecision::NotPushed,
+            ),
+        ] {
+            assert_eq!(
+                record(&mine, &r, now, claims, &published).await.unwrap(),
+                want,
+                "{r:?}"
+            );
+        }
+        assert_eq!(verified().await, None);
+        assert!(published.borrow().is_empty());
+
+        let confirmed = test(ReceiptEvent::Confirmed);
+        let decision = record(&mine, &confirmed, at + 1, Some(claims(&d.id)), &published)
+            .await
+            .unwrap();
+        assert_eq!(decision, ReceiptDecision::Verify);
+        assert_eq!(verified().await, Some(at + 1));
+        assert_eq!(*published.borrow(), vec![d.id.clone()]);
+        record(&mine, &confirmed, at + 2, Some(claims(&d.id)), &published)
+            .await
+            .unwrap();
+        assert_eq!(
+            verified().await,
+            Some(at + 1),
+            "a second confirm keeps the first time"
+        );
+        assert_eq!(published.borrow().len(), 1);
+    }
+
+    /// [weak]: a failed event write is an error, so the handler answers 500 and nothing is stored.
+    #[tokio::test]
+    async fn test_a_failed_receipt_write_answers_an_error() {
+        if !meta_store().await {
+            return;
+        }
+        let at = now();
+        let org = format!("t_receipt_fail_{at}");
+        let owner = format!("ana_receipt_fail_{at}@o2.ai");
+        let session = session_for(&paired(&org, &owner, "i_1", "k1").await).await;
+        let d = registered(&org, &session, 2).await;
+        let page = format!("p_{at}");
+        pushed_to(&page, 1, &owner, &[(&d.id, "accepted")], at).await;
+        let r = receipt(
+            &d.id,
+            ReceiptTarget::Page(page.clone()),
+            ReceiptEvent::Delivered,
+            at / 1_000,
+        );
+        let failed = record_receipt(
+            &session,
+            &r,
+            now(),
+            None,
+            |_: String, _: String, _: ResponseEvent| async {
+                Err(infra::errors::Error::Message("down".into()))
+            },
+            |_: PushDevice| async {},
+        )
+        .await;
+        assert!(failed.is_err());
+        assert!(receipt_lines(&page).await.is_empty());
+        let stored = infra::table::oncall_push_devices::get_by_id(&d.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.verified_at, None);
+    }
+
+    /// Contract clarification: every 403 endpoint 12 answers carries a non-empty `message`.
+    #[tokio::test]
+    async fn test_every_phone_acknowledge_refusal_has_a_message() {
+        use openobserve_core::alerts::ack::{Act, AuthorizeFacts, refusal};
+
+        let page_route = crate::request::alerts::ack::error_response(
+            openobserve_core::alerts::ack::AckError::Refused(refusal(
+                Act::Ack,
+                &AuthorizeFacts::default(),
+                &[],
+            )),
+        );
+        let mut answers = vec![page_route];
+        for r in [
+            PhoneRefusal::NOT_PUSHED,
+            PhoneRefusal::NOT_MEMBER,
+            PhoneRefusal::BLOCKED,
+            PhoneRefusal::NO_PERMISSION,
+        ] {
+            answers.push(refused(r));
+        }
+        for resp in answers {
+            let (status, body) = answer_of(resp).await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+            let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+            let message = body["message"].as_str().unwrap_or_default();
+            assert!(!message.is_empty(), "{body}");
+            assert!(
+                !body["code"].as_str().unwrap_or_default().is_empty(),
+                "{body}"
+            );
+        }
+    }
+
+    /// A4-R4, [strong]: an admitted phone call ends the previous refresh token; a failed clear is
+    /// 500.
+    #[tokio::test]
+    async fn test_an_admitted_phone_call_clears_the_previous_token() {
+        use config::meta::oncall::parse_receipt_request;
+        use infra::db::fail_writes_for_test as fail;
+
+        if !meta_store().await {
+            return;
+        }
+        let owner = format!("ana_phone_prev_{}@o2.ai", now());
+        let access = format!("o2m.phone_prev_{}", now());
+        let session = pending_session(&owner, "i_1", &access).await;
+        let no_proof = |_: &Parts, _: &MobileSession, _: &str, _: &[u8], _: i64| None;
+        let good = br#"{"registration_id":"r_1","response_id":"p_1","event":"delivered","at":1}"#;
+        let admit = async || {
+            let parts = phone_parts(Some(&access));
+            admit_phone_call(
+                &parts,
+                Body::from(&good[..]),
+                now(),
+                no_proof,
+                parse_receipt_request,
+            )
+            .await
+        };
+        let prev_of = async || {
+            let stored = infra::table::mobile_sessions::get(&session.id).await;
+            stored.unwrap().unwrap().prev_refresh_hash
+        };
+
+        fail("UPDATE", "mobile_sessions", "id", &session.id, true).await;
+        let failed = admit().await;
+        fail("UPDATE", "mobile_sessions", "id", &session.id, false).await;
+        assert_eq!(
+            failed.unwrap_err().status(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+        assert!(prev_of().await.is_some(), "a failed clear changes nothing");
+
+        assert!(admit().await.is_ok());
+        assert_eq!(prev_of().await, None);
+    }
+
+    /// A page of `holder`, closed or still open.
+    fn page_held(holder: Option<&str>, closed: bool) -> config::meta::oncall::Response {
+        use config::meta::oncall::{
+            response::{ResponderRole, ResponseState},
+            subject::{SubjectRef, SubjectType},
+        };
+
+        config::meta::oncall::Response {
+            id: "p_1".into(),
+            org_id: "acme".into(),
+            subject: SubjectRef::new(SubjectType::Alert, "al_1", 1),
+            team_id: None,
+            title: None,
+            cause: None,
+            cause_note: None,
+            snoozed_until: None,
+            ladder_anchor: None,
+            ladder_run: None,
+            priority: 1,
+            responder_role: ResponderRole::Owner,
+            origin_response_id: None,
+            requested_by: None,
+            state: ResponseState::Triggered,
+            opened_at: 1,
+            acked_by: holder.map(str::to_string),
+            acked_at: None,
+            closed_at: closed.then_some(2),
+            incident_id: None,
+            exhausted_at: None,
+            updated_at: 1,
+        }
+    }
+
+    /// A4-R11, A4-R12: each refusal stops before any later step; only an unheld page is acked.
+    #[tokio::test]
+    async fn test_a_phone_acknowledge_checks_in_order_and_never_takes_a_page() {
+        use config::meta::alerts::ack::AckSource;
+        use openobserve_core::alerts::ack::{
+            AckError, Act, AuthorizeFacts, Problem, Verb, refusal,
+        };
+
+        struct Case<'a> {
+            name: &'a str,
+            pushed: bool,
+            standing: Option<PhoneRefusal>,
+            route_refuses: bool,
+            reads: Vec<Option<&'a str>>,
+            closed: bool,
+            want: (StatusCode, &'a str, Option<&'a str>),
+            steps: &'a [&'a str],
+        }
+
+        if !meta_store().await {
+            return;
+        }
+        let route_refusal = || {
+            let refused = refusal(Act::Ack, &AuthorizeFacts::default(), &[]);
+            crate::request::alerts::ack::error_response(AckError::Refused(refused))
+        };
+        let (_, route_body) = answer_of(route_refusal()).await;
+        let route_body: serde_json::Value = serde_json::from_str(&route_body).unwrap();
+        let route_code = route_body["code"].as_str().unwrap().to_string();
+        let at = now();
+        let org = format!("t_phone_ack_{at}");
+        let me = format!("ana_phone_ack_{at}@o2.ai");
+        let session = session_for(&paired(&org, &me, "i_1", "k1").await).await;
+        let d = registered(&org, &session, 2).await;
+        let page = format!("p_{at}");
+        pushed_to(&page, 1, &me, &[(&d.id, "accepted")], at).await;
+
+        let standing_only: &[&str] = &["standing"];
+        let checks: &[&str] = &["standing", "rule"];
+        let read_once: &[&str] = &["standing", "rule", "read"];
+        let acked: &[&str] = &["standing", "rule", "read", "ack", "read"];
+        let plain = || Case {
+            name: "",
+            pushed: true,
+            standing: None,
+            route_refuses: false,
+            reads: vec![],
+            closed: false,
+            want: (StatusCode::OK, "", None),
+            steps: &[],
+        };
+        let refused_as = |name, refusal: PhoneRefusal| Case {
+            name,
+            standing: Some(refusal),
+            want: (StatusCode::FORBIDDEN, refusal.code, None),
+            steps: standing_only,
+            ..plain()
+        };
+        let cases = [
+            Case {
+                name: "not pushed",
+                pushed: false,
+                want: (StatusCode::FORBIDDEN, PhoneRefusal::NOT_PUSHED.code, None),
+                ..plain()
+            },
+            refused_as("removed member", PhoneRefusal::NOT_MEMBER),
+            refused_as("blocked", PhoneRefusal::BLOCKED),
+            refused_as("no permission", PhoneRefusal::NO_PERMISSION),
+            Case {
+                name: "page route refuses",
+                route_refuses: true,
+                want: (StatusCode::FORBIDDEN, &route_code, None),
+                steps: checks,
+                ..plain()
+            },
+            Case {
+                name: "held by another",
+                reads: vec![Some("bo@o2.ai")],
+                want: (StatusCode::OK, "already_acknowledged", Some("bo@o2.ai")),
+                steps: read_once,
+                ..plain()
+            },
+            Case {
+                name: "held by the caller",
+                reads: vec![Some(&me)],
+                want: (StatusCode::OK, "acknowledged", Some(&me)),
+                steps: read_once,
+                ..plain()
+            },
+            Case {
+                name: "closed",
+                reads: vec![None],
+                closed: true,
+                want: (StatusCode::OK, "resolved", None),
+                steps: read_once,
+                ..plain()
+            },
+            Case {
+                name: "unheld",
+                reads: vec![None, Some(&me)],
+                want: (StatusCode::OK, "acknowledged", Some(&me)),
+                steps: acked,
+                ..plain()
+            },
+            Case {
+                name: "still paging for other groups",
+                reads: vec![None, None],
+                want: (StatusCode::OK, "still_paging", None),
+                steps: acked,
+                ..plain()
+            },
+            Case {
+                name: "race lost",
+                reads: vec![None, Some("bo@o2.ai")],
+                want: (StatusCode::OK, "already_acknowledged", Some("bo@o2.ai")),
+                steps: acked,
+                ..plain()
+            },
+        ];
+        for c in cases {
+            let steps = RefCell::new(Vec::new());
+            let reads = RefCell::new(c.reads.clone());
+            let step = |name: &'static str, got: &str| {
+                assert_eq!(got, org, "{}: the org comes from the registration", c.name);
+                steps.borrow_mut().push(name);
+            };
+            let standing = |o: String| {
+                step("standing", &o);
+                std::future::ready(c.standing)
+            };
+            let rule = |o: String| {
+                step("rule", &o);
+                let answer = if c.route_refuses {
+                    Err(route_refusal())
+                } else {
+                    Ok(None::<Problem>)
+                };
+                std::future::ready(answer)
+            };
+            let read = |o: String| {
+                step("read", &o);
+                let holder = reads.borrow_mut().remove(0);
+                std::future::ready(Ok(page_held(holder, c.closed)))
+            };
+            let acknowledge = |o: String, _: Option<Problem>, verb: Verb, source: AckSource| {
+                step("ack", &o);
+                assert_eq!((verb, source), (Verb::Acknowledge, AckSource::Mobile));
+                std::future::ready(Ok(()))
+            };
+            let response_id = if c.pushed {
+                page.clone()
+            } else {
+                format!("{page}_other")
+            };
+            let ask = PhoneAckRequest {
+                registration_id: d.id.clone(),
+                response_id,
+            };
+            let resp = phone_acknowledge(&session, &ask, standing, rule, read, acknowledge).await;
+            let (status, body) = answer_of(resp).await;
+            let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+            let named = body["result"].as_str().or(body["code"].as_str());
+            let (want_status, want_named, want_holder) = c.want;
+            assert_eq!(
+                (status, named),
+                (want_status, Some(want_named)),
+                "{}",
+                c.name
+            );
+            assert_eq!(body["holder"].as_str(), want_holder, "{}", c.name);
+            assert_eq!(steps.borrow().as_slice(), c.steps, "{}", c.name);
+        }
+    }
+
     #[cfg(not(feature = "enterprise"))]
     #[tokio::test]
     async fn test_pair_and_sign_out_are_not_supported_without_enterprise() {
@@ -1963,6 +3141,8 @@ pub(crate) mod tests {
             sign_out(Request::new(Body::empty())).await,
             login(None, Request::new(Body::empty())).await,
             refresh_token(None, Request::new(Body::empty())).await,
+            receipts(Request::new(Body::empty())).await,
+            acknowledge(Request::new(Body::empty())).await,
         ] {
             assert_eq!(resp.status(), StatusCode::FORBIDDEN);
         }

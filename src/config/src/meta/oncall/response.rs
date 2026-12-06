@@ -187,6 +187,10 @@ pub enum ResponseEventKind {
     /// record must not hide. A timeline showing only the page it did send is a
     /// timeline that lies about what happened.
     Flapped,
+    /// A phone said a push reached it or rang; it never moves the ladder.
+    DeviceReceipt,
+    /// The push relay's licence is lapsing, so push stops on a date.
+    PushStopsWarning,
 }
 
 impl ResponseState {
@@ -255,6 +259,8 @@ impl ResponseEventKind {
             Self::AiVerdict => 11,
             Self::SeverityPromoted => 12,
             Self::Flapped => 13,
+            Self::DeviceReceipt => 14,
+            Self::PushStopsWarning => 15,
         }
     }
 
@@ -273,6 +279,8 @@ impl ResponseEventKind {
             11 => Some(Self::AiVerdict),
             12 => Some(Self::SeverityPromoted),
             13 => Some(Self::Flapped),
+            14 => Some(Self::DeviceReceipt),
+            15 => Some(Self::PushStopsWarning),
             _ => None,
         }
     }
@@ -292,6 +300,8 @@ impl ResponseEventKind {
             Self::AiVerdict => "ai_verdict",
             Self::SeverityPromoted => "severity_promoted",
             Self::Flapped => "flapped",
+            Self::DeviceReceipt => "device_receipt",
+            Self::PushStopsWarning => "push_stops_warning",
         }
     }
 
@@ -1097,7 +1107,7 @@ mod tests {
         ResponseState::Resolved,
     ];
 
-    const KINDS: [ResponseEventKind; 13] = [
+    const KINDS: [ResponseEventKind; 15] = [
         ResponseEventKind::Sys,
         ResponseEventKind::Page,
         ResponseEventKind::Ack,
@@ -1111,6 +1121,8 @@ mod tests {
         ResponseEventKind::AiVerdict,
         ResponseEventKind::SeverityPromoted,
         ResponseEventKind::Flapped,
+        ResponseEventKind::DeviceReceipt,
+        ResponseEventKind::PushStopsWarning,
     ];
 
     /// The note sits in the run it belongs to: the new run when it re-paged, else the current.
@@ -1238,9 +1250,25 @@ mod tests {
 
     #[test]
     fn test_event_kind_storage_ids_are_pinned() {
-        let expected = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+        let expected = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
         for (k, want) in KINDS.iter().zip(expected) {
             assert_eq!(k.to_i32(), want, "{k} moved");
+        }
+    }
+
+    /// A4-R14: the phone's receipt and the licence warning take ids 14 and 15.
+    #[test]
+    fn test_the_push_kinds_take_ids_14_and_15() {
+        for (k, id, name) in [
+            (ResponseEventKind::DeviceReceipt, 14, "device_receipt"),
+            (
+                ResponseEventKind::PushStopsWarning,
+                15,
+                "push_stops_warning",
+            ),
+        ] {
+            assert_eq!((k.to_i32(), k.as_str()), (id, name));
+            assert!(!k.is_ledger_only() && !k.is_human_authored(), "{k}");
         }
     }
 
@@ -1274,7 +1302,7 @@ mod tests {
         assert_eq!(ResponseState::from_i32(0), None);
         assert_eq!(ResponseState::from_i32(5), None);
         assert_eq!(ResponseEventKind::from_i32(0), None);
-        assert_eq!(ResponseEventKind::from_i32(14), None);
+        assert_eq!(ResponseEventKind::from_i32(16), None);
     }
 
     /// A late event must never reopen a record a human already closed. Which
@@ -1318,6 +1346,8 @@ mod tests {
             ResponseEventKind::Delivery,
             ResponseEventKind::AiVerdict,
             ResponseEventKind::SeverityPromoted,
+            ResponseEventKind::DeviceReceipt,
+            ResponseEventKind::PushStopsWarning,
         ] {
             assert!(!k.is_human_authored(), "{k} is machine-generated");
         }

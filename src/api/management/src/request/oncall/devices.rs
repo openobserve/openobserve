@@ -45,6 +45,13 @@ pub struct DeviceDeleted {
     pub deleted: bool,
 }
 
+/// Endpoint 10's answer: the id a `confirmed` receipt names, and the relay's status for the push.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct DeviceTestSent {
+    pub test_id: String,
+    pub relay_status: String,
+}
+
 /// Which pair of device routes a request came through.
 #[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,6 +133,32 @@ impl RegisterError {
             Self::Plan(RegisterRefusal::PayloadKeyImmutable) => {
                 coded(StatusCode::CONFLICT, "payload_key_immutable")
             }
+        }
+    }
+}
+
+/// Why endpoint 10 sends nothing.
+#[cfg(any(feature = "enterprise", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TestRefusal {
+    InstallMismatch,
+    NotFound,
+    Disabled,
+    PushOff,
+}
+
+#[cfg(any(feature = "enterprise", test))]
+impl TestRefusal {
+    /// The contract's answer for each refusal. [pure]
+    fn response(self) -> Response {
+        let coded = |status: StatusCode, error: &'static str| {
+            (status, Json(PairingError::new(error))).into_response()
+        };
+        match self {
+            Self::InstallMismatch => install_mismatch(),
+            Self::NotFound => MetaHttpResponse::not_found("No such device"),
+            Self::Disabled => coded(StatusCode::CONFLICT, "device_disabled"),
+            Self::PushOff => coded(StatusCode::SERVICE_UNAVAILABLE, "push_off"),
         }
     }
 }
@@ -260,6 +293,48 @@ pub async fn put_my_device(
     #[cfg(not(feature = "enterprise"))]
     {
         let _ = (org_id, install_id, app, body);
+        MetaHttpResponse::forbidden("Not Supported")
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/{org_id}/oncall/my/devices/{install_id}/test",
+    context_path = "/api",
+    tag = "OnCall",
+    operation_id = "TestMyOnCallDevice",
+    summary = "Send a test push to one of the caller's own mobile devices",
+    description = "The device may be unverified. A `confirmed` receipt naming the answer's `test_id` within 10 minutes verifies it.",
+    security(("Authorization" = [])),
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("install_id" = String, Path, description = "The app install to test"),
+    ),
+    responses(
+        (status = 200, description = "Sent; `relay_status` is the relay's answer for this device", content_type = "application/json", body = DeviceTestSent),
+        (status = 403, description = "Not a member, or the app naming another install (`install_mismatch`)", content_type = "application/json", body = Object),
+        (status = 404, description = "No such device", content_type = "application/json", body = Object),
+        (status = 409, description = "`device_disabled`", content_type = "application/json", body = Object),
+        (status = 503, description = "`push_off`", content_type = "application/json", body = Object),
+    ),
+    extensions(
+        ("x-o2-ratelimit" = json!({"module": "OnCall", "operation": "create"})),
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+)]
+pub async fn test_my_device(
+    Path((org_id, install_id)): Path<(String, String)>,
+    app: Option<Extension<MobileCaller>>,
+    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        let app = app.as_ref().map(|Extension(caller)| caller);
+        send_device_test(&org_id, &user_email.user_id, &install_id, app).await
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = (org_id, install_id, app);
         MetaHttpResponse::forbidden("Not Supported")
     }
 }
@@ -416,6 +491,38 @@ async fn save_own_device(call: RegisterCall<'_>) -> Response {
         }
         Ok(Err(refusal)) => refusal.response(),
         Err(e) => super::internal_error("put_device", &e),
+    }
+}
+
+/// Endpoint 10: the caller's own install, enabled, then one test push. [weak: see `send_test`]
+#[cfg(feature = "enterprise")]
+async fn send_device_test(
+    org_id: &str,
+    caller: &str,
+    install_id: &str,
+    app: Option<&MobileCaller>,
+) -> Response {
+    if !caller_may_use(org_id, caller, DeviceRoute::Own).await {
+        return MetaHttpResponse::forbidden("Forbidden");
+    }
+    let device = match infra::table::oncall_push_devices::list_for(org_id, caller).await {
+        Ok(devices) => devices.into_iter().find(|d| d.install_id == install_id),
+        Err(e) => return super::internal_error("test_device", &e),
+    };
+    let notifier = o2_enterprise::enterprise::oncall::push::notifier();
+    let device = match test_refusal(app, install_id, device, notifier.is_some()) {
+        Ok(device) => device,
+        Err(refusal) => return refusal.response(),
+    };
+    let Some(notifier) = notifier else {
+        return TestRefusal::PushOff.response();
+    };
+    match notifier.send_test(&device).await {
+        Ok((test_id, relay_status)) => MetaHttpResponse::json(DeviceTestSent {
+            test_id,
+            relay_status,
+        }),
+        Err(e) => super::internal_error("test_device", &e),
     }
 }
 
@@ -623,7 +730,28 @@ fn app_may_remove(app: Option<&MobileCaller>, install_id: &str) -> bool {
     app.is_none_or(|caller| caller.install_id == install_id)
 }
 
-/// The 403 an app gets for another install's route, on endpoints 8 and 9.
+/// Endpoint 10's checks after membership: own install, a row, enabled, push on. [pure]
+#[cfg(any(feature = "enterprise", test))]
+fn test_refusal(
+    app: Option<&MobileCaller>,
+    install_id: &str,
+    device: Option<PushDevice>,
+    push_on: bool,
+) -> Result<PushDevice, TestRefusal> {
+    if !app_may_remove(app, install_id) {
+        return Err(TestRefusal::InstallMismatch);
+    }
+    let device = device.ok_or(TestRefusal::NotFound)?;
+    if !device.enabled || device.disabled_reason.is_some() {
+        return Err(TestRefusal::Disabled);
+    }
+    if !push_on {
+        return Err(TestRefusal::PushOff);
+    }
+    Ok(device)
+}
+
+/// The 403 an app gets for another install's route, on endpoints 8, 9 and 10.
 #[cfg(any(feature = "enterprise", test))]
 fn install_mismatch() -> Response {
     (
@@ -704,6 +832,73 @@ pub(crate) mod tests {
             last_seen_at: None,
             created_at: 1,
             updated_at: 1,
+        }
+    }
+
+    /// A4-R8: own install only, an existing row, enabled (verified or not), and push on.
+    #[test]
+    fn test_test_refusal_table() {
+        let live = device("d_1", "acme", "ana@o2.ai", "i_1");
+        let disabled = PushDevice {
+            disabled_reason: Some("app_removed".into()),
+            ..live.clone()
+        };
+        let off = PushDevice {
+            enabled: false,
+            ..live.clone()
+        };
+        let own = MobileCaller {
+            session_id: "s_1".into(),
+            install_id: "i_1".into(),
+        };
+        let other = MobileCaller {
+            install_id: "i_2".into(),
+            ..own.clone()
+        };
+        let cases = [
+            ("web, unverified", None, Some(live.clone()), true, Ok(())),
+            ("own app", Some(&own), Some(live.clone()), true, Ok(())),
+            (
+                "another install",
+                Some(&other),
+                Some(live.clone()),
+                true,
+                Err(TestRefusal::InstallMismatch),
+            ),
+            ("no row", None, None, true, Err(TestRefusal::NotFound)),
+            (
+                "disabled",
+                None,
+                Some(disabled),
+                true,
+                Err(TestRefusal::Disabled),
+            ),
+            (
+                "not enabled",
+                None,
+                Some(off),
+                true,
+                Err(TestRefusal::Disabled),
+            ),
+            (
+                "push off",
+                None,
+                Some(live.clone()),
+                false,
+                Err(TestRefusal::PushOff),
+            ),
+        ];
+        for (why, app, d, push_on, want) in cases {
+            let got = test_refusal(app, "i_1", d, push_on).map(|_| ());
+            assert_eq!(got, want, "{why}");
+        }
+        for (refusal, status) in [
+            (TestRefusal::InstallMismatch, StatusCode::FORBIDDEN),
+            (TestRefusal::NotFound, StatusCode::NOT_FOUND),
+            (TestRefusal::Disabled, StatusCode::CONFLICT),
+            (TestRefusal::PushOff, StatusCode::SERVICE_UNAVAILABLE),
+        ] {
+            assert_eq!(refusal.response().status(), status, "{refusal:?}");
         }
     }
 
@@ -1359,5 +1554,12 @@ pub(crate) mod tests {
             "i_1".to_string(),
         ));
         assert_not_supported(delete_member_device(path).await).await;
+    }
+
+    #[cfg(not(feature = "enterprise"))]
+    #[tokio::test]
+    async fn test_test_my_device_is_not_supported_without_enterprise() {
+        let path = Path(("default".to_string(), "i_1".to_string()));
+        assert_not_supported(test_my_device(path, None).await).await;
     }
 }

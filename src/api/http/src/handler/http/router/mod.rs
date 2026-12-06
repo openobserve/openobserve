@@ -1773,6 +1773,8 @@ fn mobile_routes() -> Router {
         .route("/api/mobile/v1/login", post(mobile::login))
         .route("/api/mobile/v1/token", post(mobile::refresh_token))
         .route("/api/mobile/v1/session", delete(mobile::sign_out))
+        .route("/api/mobile/v1/receipts", post(mobile::receipts))
+        .route("/api/mobile/v1/acknowledge", post(mobile::acknowledge))
         .route_layer(middleware::from_fn(|req, next| {
             require_features(&[Feature::Oncall], req, next)
         }))
@@ -3680,6 +3682,10 @@ fn oncall_routes(router: Router) -> Router {
             put(oncall::devices::put_my_device).delete(oncall::devices::delete_my_device),
         )
         .route(
+            "/{org_id}/oncall/my/devices/{install_id}/test",
+            post(oncall::devices::test_my_device),
+        )
+        .route(
             "/{org_id}/oncall/my/devices/pairing",
             post(oncall::pairing::create_pairing),
         )
@@ -4303,7 +4309,7 @@ mod tests {
         assert_eq!(resource_search_audit_query(&no_query), "");
     }
 
-    /// A2b-R14: under `/api/mobile/v1` only pair, login, token and session reach a handler.
+    /// A2b-R14, A4-R15: under `/api/mobile/v1` only the app's six routes reach a handler.
     #[tokio::test]
     async fn test_only_the_app_routes_are_served_under_api_mobile_v1() {
         let catch_all = || async { "handler" };
@@ -4322,7 +4328,9 @@ mod tests {
                 ("POST", "/api/mobile/v1/login", true),
                 ("POST", "/api/mobile/v1/token", true),
                 ("POST", "/api/mobile/v1/token/x", false),
-                ("POST", "/api/mobile/v1/receipts", false),
+                ("POST", "/api/mobile/v1/receipts", true),
+                ("POST", "/api/mobile/v1/acknowledge", true),
+                ("POST", "/api/mobile/v1/receipts/x", false),
                 ("POST", "/api/mobile/v1/pair/x", false),
                 ("DELETE", "/api/mobile/v1/session/x", false),
             ] {
@@ -8002,6 +8010,7 @@ mod tests {
             "GET /{org_id}/oncall/responses/{response_id}/history",
             "GET /{org_id}/oncall/teams/{team_id}/overview",
             "POST /{org_id}/oncall/my/deliveries/read",
+            "POST /{org_id}/oncall/my/devices/{install_id}/test",
             "POST /{org_id}/oncall/responses/{response_id}/acknowledge",
             "POST /{org_id}/oncall/responses/{response_id}/escalate",
             "POST /{org_id}/oncall/responses/{response_id}/handoff",

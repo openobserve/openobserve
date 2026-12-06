@@ -2428,6 +2428,14 @@ mod tests {
         assert!(!e.is_delivery_of(1, 0, "ana@o2.ai", Channel::Email));
     }
 
+    /// A4-R14: an older build leaves out an entry whose kind a newer one added, such as id 14.
+    #[test]
+    fn test_an_unknown_event_kind_is_left_out() {
+        let mut m = event_model(ResponseEventKind::Note);
+        m.kind = 99;
+        assert!(to_event(m).is_none());
+    }
+
     #[test]
     fn test_a_stored_id_5_reads_as_push() {
         let mut m = event_model(ResponseEventKind::Delivery);
