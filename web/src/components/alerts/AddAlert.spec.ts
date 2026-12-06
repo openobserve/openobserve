@@ -372,6 +372,29 @@ describe("AddAlert (OForm owner)", () => {
       expect(alertsService.create_by_alert_id).toHaveBeenCalledTimes(1);
     });
 
+    it("sends SQL it cannot encode unflagged, not plain text under a base64 flag", async () => {
+      const previous = store.state.zoConfig.sql_base64_enabled;
+      store.state.zoConfig.sql_base64_enabled = true;
+      onTestFinished(() => {
+        store.state.zoConfig.sql_base64_enabled = previous;
+      });
+      // A lone surrogate cannot be URI-encoded, so b64EncodeUnicode returns null.
+      const sql = "SELECT count(*) AS n FROM \"logs\" WHERE msg = '\uD800'";
+      wrapper = mountAlert();
+      await flushPromises();
+      const form = wrapper.vm.form;
+      seedValidScheduled(form);
+      form.setFieldValue("query_condition.type", "sql");
+      form.setFieldValue("query_condition.sql", sql);
+
+      await form.handleSubmit();
+      await flushPromises();
+
+      const request = vi.mocked(searchService.search).mock.calls.at(-1)![0] as any;
+      expect(request.query).not.toHaveProperty("encoding");
+      expect(request.query.query.sql).toBe(sql);
+    });
+
     // The editor stays live while Save waits on the backend check.
     it("re-checks SQL edited while its save-time check is pending, and saves only checked text", async () => {
       let answerFirst: (value: unknown) => void = () => {};

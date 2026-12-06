@@ -1899,6 +1899,7 @@ import {
   useLocalInterestingFields,
   timestampToTimezoneDate,
   b64EncodeUnicode,
+  b64DecodeUnicodeSafe,
   buildDateTimeObject,
 } from "@/utils/zincutils";
 
@@ -5213,9 +5214,12 @@ export default defineComponent({
     const buildLogsAlertPrefill = () => {
       const held = isFilterHeld(searchObj, store.state.zoConfig);
       const payload = buildSearch(true, true, held ? "" : undefined);
+      // An org that encodes SQL gets it base64 here; the adapter reads SQL text.
+      const sql = payload?.query?.sql ?? "";
+      const resolvedSql = payload?.encoding === "base64" ? b64DecodeUnicodeSafe(sql) : sql;
 
       return buildPrefillFromLogs(
-        logsAlertSnapshot(searchObj, payload?.query?.sql ?? "", store.state.timezone, held),
+        logsAlertSnapshot(searchObj, resolvedSql, store.state.timezone, held),
       );
     };
 

@@ -122,3 +122,69 @@ describe("SearchBar — a held filter never reaches an alert or a download", () 
     probe.unmount();
   });
 });
+
+// An org that encodes SQL gets buildSearch's SQL base64; the alert must read the SQL text.
+describe("SearchBar — the logs alert reads base64-encoded search SQL", () => {
+  let wrapper: VueWrapper<any> | undefined;
+  let previous: boolean | undefined;
+
+  const streamB = { ...stream, name: "fts_b" };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    previous = store.state.zoConfig.sql_base64_enabled;
+    store.state.zoConfig.sql_base64_enabled = true;
+    wrapper = mount(SearchBar, {
+      global: {
+        provide: { store },
+        plugins: [i18n, router],
+        stubs: { QueryEditor: true },
+      },
+    });
+    const { searchObj } = wrapper.vm;
+    searchObj.meta.sqlMode = false;
+    searchObj.meta.quickMode = false;
+    searchObj.meta.logsVisualizeToggle = "logs";
+    searchObj.data.stream.streamType = "logs";
+    searchObj.data.stream.selectedStream = ["fts_a"];
+    searchObj.data.stream.streamLists = [
+      { label: "fts_a", value: "fts_a" },
+      { label: "fts_b", value: "fts_b" },
+    ];
+    searchObj.data.stream.selectedStreamFields = stream.schema.map((f) => ({
+      name: f.name,
+      streams: ["fts_a", "fts_b"],
+    }));
+    searchObj.data.streamResults = { list: [stream, streamB] };
+  });
+
+  afterEach(() => {
+    store.state.zoConfig.sql_base64_enabled = previous;
+    const { searchObj } = wrapper!.vm;
+    searchObj.data.query = "";
+    searchObj.data.streamResults = { list: [] };
+    searchObj.data.stream.selectedStream = [];
+    wrapper?.unmount();
+    wrapper = undefined;
+  });
+
+  it("counts a full-text filter instead of blocking it as unresolved", () => {
+    wrapper!.vm.searchObj.data.query = "match_all('timeout')";
+    const prefill = wrapper!.vm.buildAlertPrefill();
+    expect(prefill.warnings.map((w: any) => w.key)).not.toContain("unresolvedQuery");
+    expect(prefill.sql).toMatch(/^SELECT count\(\*\) AS matches FROM "fts_a" WHERE .*timeout/);
+  });
+
+  it("offers each stream of a multi-stream filter with its own query", () => {
+    const { searchObj } = wrapper!.vm;
+    searchObj.data.stream.selectedStream = ["fts_a", "fts_b"];
+    searchObj.data.query = "status = 500";
+    const prefill = wrapper!.vm.buildAlertPrefill();
+    expect(prefill.warnings.map((w: any) => w.key)).not.toContain("unresolvedQuery");
+    expect(prefill.streamCandidates.map((c: any) => c.name)).toEqual(["fts_a", "fts_b"]);
+    expect(prefill.queryType).toBe("custom");
+    expect(prefill.conditions.conditions).toEqual([
+      expect.objectContaining({ column: "status", value: "500" }),
+    ]);
+  });
+});

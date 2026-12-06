@@ -575,8 +575,13 @@ export const validateSqlQuery = async (
 
 // buildQueryPayload marks the request base64 when the org encodes SQL, so the
 // search decodes it; SQL put in afterwards must be encoded the same way.
-const requestSql = (query: any, sql: string): string =>
-  query?.encoding === "base64" ? (b64EncodeUnicode(sql) ?? sql) : sql;
+const requestSql = (query: any, sql: string): string => {
+  if (query?.encoding !== "base64") return sql;
+  const encoded = b64EncodeUnicode(sql);
+  // Plain SQL under a base64 flag is a 400, so a text that cannot be encoded goes unflagged.
+  if (encoded === null) delete query.encoding;
+  return encoded ?? sql;
+};
 
 // Sets validateSqlQueryPromise synchronously so a save that calls this awaits
 // the check of the SQL it is about to send, not an older one.
