@@ -117,7 +117,7 @@ pub(super) async fn fetch_extraction_sample(
 
     let fetched: usize = responses.iter().map(|r| r.hits.len()).sum();
     for res in &mut responses {
-        apply_range_warning(res, range_error, window.0, window.1);
+        apply_range_warning(res, range_error, window);
     }
 
     log::info!(

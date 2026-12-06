@@ -22,6 +22,8 @@ use config::{
 pub(crate) struct PageBudget {
     /// Rows the page asks for; -1 is unlimited.
     pub(crate) req_size: i64,
+    /// The request's size, which an EXPLAIN still fetches with although nothing caps it.
+    fetch_size: i64,
     curr_res_size: i64,
     /// Pagination restarts at the first partition and skips `from` rows across partitions.
     hits_to_skip: i64,
@@ -40,6 +42,7 @@ impl PageBudget {
         };
         Self {
             req_size,
+            fetch_size: req.query.size,
             curr_res_size: 0,
             hits_to_skip: req.query.from,
             window: (req.query.start_time, req.query.end_time),
@@ -48,11 +51,11 @@ impl PageBudget {
     }
 
     /// Rows a partition still has to fetch: the requested ones plus those still to skip.
-    pub(crate) fn rows_needed(&self, size: i64, streaming_aggs: bool) -> i64 {
+    pub(crate) fn rows_needed(&self, streaming_aggs: bool) -> i64 {
         let left = if self.req_size != -1 && !streaming_aggs {
-            size - self.curr_res_size
+            self.fetch_size - self.curr_res_size
         } else {
-            size
+            self.fetch_size
         };
         left + self.hits_to_skip
     }
@@ -163,13 +166,13 @@ mod tests {
     #[test]
     fn drop_skipped_rows_spans_partitions_and_fetches_the_skipped_rows() {
         let mut page = page(2, 3);
-        assert_eq!(page.rows_needed(2, false), 5);
+        assert_eq!(page.rows_needed(false), 5);
         let mut first = rows(2);
         page.drop_skipped_rows(&mut first);
         assert!(first.hits.is_empty());
         let mut second = rows(4);
         page.drop_skipped_rows(&mut second);
         assert_eq!(second.hits[0]["i"], 1);
-        assert_eq!(page.rows_needed(2, false), 2);
+        assert_eq!(page.rows_needed(false), 2);
     }
 }

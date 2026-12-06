@@ -139,14 +139,13 @@ impl<'a> PartitionedSearch<'a> {
         }
 
         let partition_num = partitions.len();
-        let mut rows_sent = 0;
         for (idx, &[start_time, end_time]) in partitions.iter().enumerate() {
             let last = idx + 1 == partition_num;
             let mut part_req = req.clone();
             part_req.query.start_time = start_time;
             part_req.query.end_time = end_time;
             part_req.query.streaming_slice_only &= streaming_aggs && !last;
-            part_req.query.size = self.budget.rows_needed(req.query.size, streaming_aggs);
+            part_req.query.size = self.budget.rows_needed(streaming_aggs);
             part_req.query.from = 0;
             let part_trace_id = if partition_num == 1 {
                 trace_id.clone()
@@ -163,9 +162,8 @@ impl<'a> PartitionedSearch<'a> {
             sort_unordered_page(&mut res, input.fallback_order_by_col.as_deref());
             if let Some(cap) = self.row_cap {
                 // Streaming aggs pages replace each other, so each holds every row so far.
-                let before = if streaming_aggs { 0 } else { rows_sent };
+                let before = if streaming_aggs { 0 } else { self.records };
                 apply_row_cap(&mut res, cap, before);
-                rows_sent += res.hits.len();
             }
 
             if !self.send_page(res, (start_time, end_time)).await {
@@ -244,8 +242,7 @@ impl<'a> PartitionedSearch<'a> {
     /// false once the client has left.
     async fn send_page(&mut self, mut res: Response, window: (i64, i64)) -> bool {
         if let Some(warning) = &self.range_warning {
-            let (start, end) = self.budget.window;
-            apply_range_warning(&mut res, warning, start, end);
+            apply_range_warning(&mut res, warning, self.budget.window);
         }
 
         self.scan_size += res.scan_size;
@@ -327,8 +324,7 @@ pub async fn stream_search(
 pub(crate) fn apply_range_warning(
     res: &mut Response,
     range_error: &str,
-    new_start: i64,
-    new_end: i64,
+    (new_start, new_end): (i64, i64),
 ) {
     if range_error.is_empty() {
         return;
@@ -370,7 +366,7 @@ mod tests {
     #[test]
     fn test_apply_range_warning_marks_partial() {
         let mut r = Response::default();
-        apply_range_warning(&mut r, "clamped", 5, 9);
+        apply_range_warning(&mut r, "clamped", (5, 9));
         assert!(r.is_partial);
         assert_eq!(r.function_error, vec!["clamped".to_string()]);
         assert_eq!((r.new_start_time, r.new_end_time), (Some(5), Some(9)));
@@ -379,7 +375,7 @@ mod tests {
     #[test]
     fn test_apply_range_warning_noop_without_range_error() {
         let mut r = Response::default();
-        apply_range_warning(&mut r, "", 5, 9);
+        apply_range_warning(&mut r, "", (5, 9));
         assert!(!r.is_partial && r.function_error.is_empty() && r.new_start_time.is_none());
     }
 

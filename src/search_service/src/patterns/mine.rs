@@ -228,7 +228,7 @@ mod tests {
     #[test]
     fn test_empty_partial_patterns_keeps_warning_without_rows() {
         let mut r = Response::default();
-        apply_range_warning(&mut r, "clamped", 5, 9);
+        apply_range_warning(&mut r, "clamped", (5, 9));
         let body = empty_partial_patterns(&[r]).unwrap();
         assert_eq!(body["is_partial"], true);
         assert_eq!(body["function_error"][0], "clamped");
