@@ -148,11 +148,12 @@ impl<'a> PartitionedSearch<'a> {
 
             let mut res = self.search_once(&part_trace_id, &part_req).await?;
 
+            // Sorted first, so the skipped and cut rows are the ones the page order puts last.
+            sort_unordered_page(&mut res, input.fallback_order_by_col.as_deref());
             self.budget.drop_skipped_rows(&mut res);
             if !streaming_aggs {
                 self.budget.take_rows(&mut res);
             }
-            sort_unordered_page(&mut res, input.fallback_order_by_col.as_deref());
             if let Some(cap) = self.row_cap {
                 // Streaming aggs pages replace each other, so each holds every row so far.
                 let before = if streaming_aggs { 0 } else { self.records };
