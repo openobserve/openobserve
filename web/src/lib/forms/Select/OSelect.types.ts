@@ -201,6 +201,20 @@ export interface SelectProps {
    * Kept only so existing call sites don't break; has no effect.
    */
   optionTooltip?: boolean;
+  /**
+   * Height in px of each dropdown row, as a number for every row or a function
+   * of the row's option (headers included). Rows get the size and centre their
+   * content in it. Unset, rows size from their content: 28px plain, 56px with
+   * a `subLabel`, 32px for a header with a count or action (keep those ≥ 32).
+   * @example :option-size="(o) => (o.header ? 28 : 48)"
+   */
+  optionSize?: number | ((_option: SelectOption) => number);
+  /**
+   * Extra classes for group header rows (`header: true`), appended after the
+   * built-in ones. Built-in colour and font utilities win a tie, so override
+   * them with Tailwind's `!` suffix, e.g. `"bg-surface-subtle! font-semibold!"`.
+   */
+  groupHeaderClass?: string;
 }
 
 export interface SelectEmits {

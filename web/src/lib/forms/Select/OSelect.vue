@@ -1003,6 +1003,9 @@ const virtualizer = useVirtualizer(
     estimateSize: (index: number) => {
       const opt = filteredOptions.value[index];
       if (!opt) return 28;
+      const { optionSize } = props;
+      if (typeof optionSize === "number") return optionSize;
+      if (optionSize && opt.source) return optionSize(opt.source);
       // Must equal the min-h-8 of OSelectHeaderRow or the virtual rows drift.
       if (isRichHeader(opt)) return 32;
       const hasSubLabel = !!opt.subLabel;
@@ -1764,6 +1767,7 @@ const fieldWidthClass = computed(() => {
                         :action-aria-label="filteredOptions[vRow.index].headerActionAriaLabel"
                         :highlighted="vRow.index === highlightedIndex"
                         :data-test="parentDataTest ? `${parentDataTest}-header` : undefined"
+                        :class="groupHeaderClass"
                         @action="handleHeaderAction(filteredOptions[vRow.index], $event)"
                       />
 
@@ -1778,6 +1782,7 @@ const fieldWidthClass = computed(() => {
                           collapsibleGroups
                             ? 'bg-surface-subtle cursor-pointer items-center gap-1'
                             : 'bg-select-content-bg pointer-events-none',
+                          groupHeaderClass,
                         ]"
                         @click.stop="
                           collapsibleGroups && toggleGroup(filteredOptions[vRow.index].label)
@@ -1954,7 +1959,7 @@ const fieldWidthClass = computed(() => {
                               size="sm"
                               class="shrink-0"
                             />
-                            <span class="flex min-w-0 flex-1 items-center">
+                            <span class="flex w-full min-w-0 flex-1 items-center">
                               <slot name="option" :option="filteredOptions[vRow.index].source!" />
                             </span>
                           </template>
