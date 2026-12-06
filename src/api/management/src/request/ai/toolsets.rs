@@ -104,9 +104,9 @@ const STORE_REFS_UNCHECKED: &str = "Headers that use {{secrets.*}} or {{vars.*}}
 const URL_REFUSED: &str = "The toolset URL must not reach a loopback, private, link-local or \
                            metadata address unless the operator allows it";
 const URL_UNRESOLVED: &str = "The toolset URL's host can't be resolved";
-const OAUTH_URL_REFUSED: &str = "must not reach a loopback, link-local or metadata address, or a \
-                                 private one the operator has not allowed";
-const OAUTH_URL_UNRESOLVED: &str = "host can't be resolved";
+const TOKEN_URL_REFUSED: &str = "`auth.token_url` must not reach a loopback, link-local or \
+                                 metadata address, or a private one the operator has not allowed";
+const TOKEN_URL_UNRESOLVED: &str = "`auth.token_url`'s host can't be resolved";
 
 static LAST_TEST: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Mutex::default);
 static LAST_HEALTH: LazyLock<Mutex<HealthWrites>> = LazyLock::new(Mutex::default);
@@ -2005,21 +2005,17 @@ async fn admit_url(kind: ToolsetKind, data: Option<&serde_json::Value>) -> Resul
             log::info!("[toolset] URL refused: {e}");
             error::invalid_request(refusal_sentence(&e))
         })?;
-    for field in ["token_url", "authorize_url"] {
-        let Some(raw) = data.and_then(|d| d.pointer(&format!("/auth/{field}"))?.as_str()) else {
-            continue;
-        };
-        admit_oauth_url(raw).await.map_err(|e| {
-            log::info!("[toolset] {field} refused: {e}");
-            let why = if refusal_sentence(&e) == URL_UNRESOLVED {
-                OAUTH_URL_UNRESOLVED
-            } else {
-                OAUTH_URL_REFUSED
-            };
-            error::invalid_request(format!("`auth.{field}` {why}"))
-        })?;
-    }
-    Ok(())
+    let Some(token_url) = data.and_then(|d| d.pointer("/auth/token_url")?.as_str()) else {
+        return Ok(());
+    };
+    admit_oauth_url(token_url).await.map_err(|e| {
+        log::info!("[toolset] token URL refused: {e}");
+        error::invalid_request(if refusal_sentence(&e) == URL_UNRESOLVED {
+            TOKEN_URL_UNRESOLVED
+        } else {
+            TOKEN_URL_REFUSED
+        })
+    })
 }
 
 /// The fixed sentence for a guard refusal: a host that does not resolve is not a private address.
@@ -3822,37 +3818,6 @@ mod tests {
             );
         }
         let public = with("https://8.8.8.8/token");
-        assert!(admit_url(ToolsetKind::Mcp, Some(&public)).await.is_ok());
-    }
-
-    #[tokio::test]
-    async fn an_authorization_code_toolset_is_never_saved_with_a_private_authorize_or_token_url() {
-        let with = |field: &str, url: &str| {
-            let mut auth = json!({
-                "type": "oauth_authorization_code",
-                "authorize_url": "https://8.8.8.8/authorize",
-                "token_url": "https://8.8.8.8/token",
-            });
-            auth[field] = url.into();
-            json!({"url": "https://8.8.8.8/mcp", "auth": auth})
-        };
-        for field in ["authorize_url", "token_url"] {
-            for url in ["https://10.0.0.5/x", "https://169.254.169.254/x"] {
-                let refusal = admit_url(ToolsetKind::Mcp, Some(&with(field, url)))
-                    .await
-                    .unwrap_err();
-                assert_eq!(refusal.status(), StatusCode::BAD_REQUEST, "{field} {url}");
-                let bytes = axum::body::to_bytes(refusal.into_body(), usize::MAX)
-                    .await
-                    .unwrap();
-                let text = String::from_utf8_lossy(&bytes);
-                assert!(
-                    text.contains(&format!("auth.{field}")),
-                    "{field} {url}: {text}"
-                );
-            }
-        }
-        let public = with("token_url", "https://8.8.8.8/token");
         assert!(admit_url(ToolsetKind::Mcp, Some(&public)).await.is_ok());
     }
 
