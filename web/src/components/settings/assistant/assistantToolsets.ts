@@ -77,10 +77,7 @@ const text = (value: unknown): string | undefined =>
 const time = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
 
-/**
- * The MCP URL a shared app serves: the preset's template at its defaults. `null` when the preset
- * cannot share an app, as with any preset that also offers a token (the server's rule).
- */
+/** The MCP URL a shared app serves, or `null` when the preset can't share one (the server's rule). */
 export function sharedAppUrl(preset: Preset | null | undefined): string | null {
   const code = presetOAuthCode(preset);
   if (!preset?.url_template || !code?.authorize_url || !code.token_url) return null;
