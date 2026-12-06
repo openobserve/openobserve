@@ -228,6 +228,7 @@ fn is_reserved(key: &str) -> bool {
         return true;
     }
     kv_key_in_namespace(key, SECRET_STORE_KV_NAMESPACE)
+        || kv_key_in_namespace(key, config::prebuilt_ai_toolsets::SHARED_APPS_KV_NAMESPACE)
 }
 
 fn reserved_key_refused() -> Response {
@@ -443,6 +444,36 @@ mod tests {
         );
         assert_eq!(send("DELETE", &uri, "").await.0, StatusCode::OK);
         assert_eq!(stored(&org, "_o2_ao/mark/x").await, None);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn the_installation_s_toolset_app_keys_are_reserved() {
+        let org = setup().await;
+        let target = "ai_toolsets/shared_app/slack";
+        kv_store::set(&org, target, b"sealed").await.unwrap();
+        for uri_key in [
+            "ai_toolsets%2Fshared_app%2Fslack",
+            "AI_TOOLSETS%2fshared_apps_settings",
+        ] {
+            let uri = format!("/{org}/kv/{uri_key}");
+            assert_eq!(
+                send("POST", &uri, "forged").await.0,
+                StatusCode::FORBIDDEN,
+                "{uri_key}"
+            );
+            assert_eq!(
+                send("DELETE", &uri, "").await.0,
+                StatusCode::FORBIDDEN,
+                "{uri_key}"
+            );
+            assert_eq!(
+                send("GET", &uri, "").await.0,
+                StatusCode::FORBIDDEN,
+                "{uri_key}"
+            );
+        }
+        assert_eq!(stored(&org, target).await.as_deref(), Some(&b"sealed"[..]));
     }
 
     #[cfg(feature = "enterprise")]

@@ -30,6 +30,8 @@ use crate::{
 const PRESETS_JSON: &str = include_str!("../../../config/prebuilt-ai-toolsets.json");
 const KIND: &str = "mcp";
 const MAX_GLOB_CHARS: usize = 128;
+/// `_meta` key-value keys of the installation's toolset OAuth apps; the key-value API refuses them.
+pub const SHARED_APPS_KV_NAMESPACE: &str = "ai_toolsets/";
 
 static PRESETS: LazyLock<PrebuiltAiToolsets> = LazyLock::new(|| load(PRESETS_JSON));
 
