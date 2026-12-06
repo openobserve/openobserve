@@ -173,7 +173,6 @@
         "browse_schedules",
         "browse_teams",
         "browse_escalation_policies",
-        "browse_users",
         "browse_change_events",
         "browse_activity",
         "manage_incidents"
@@ -186,7 +185,6 @@
         {"tool": "browse_schedules", "class": "context"},
         {"tool": "browse_teams", "class": "context"},
         {"tool": "browse_escalation_policies", "class": "context"},
-        {"tool": "browse_users", "class": "context"},
         {"tool": "browse_change_events", "class": "change"},
         {"tool": "browse_activity", "class": "change"}
       ]
