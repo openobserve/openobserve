@@ -156,9 +156,9 @@ describe("assistantToolsets", () => {
 });
 
 describe("preset OAuth defaults", () => {
-  const SLACK = {
+  const SLACK: Preset = {
     id: "slack",
-    kind: "mcp" as const,
+    kind: "mcp",
     label: "Slack",
     revision: 1,
     url_template: "https://mcp.slack.com/mcp",

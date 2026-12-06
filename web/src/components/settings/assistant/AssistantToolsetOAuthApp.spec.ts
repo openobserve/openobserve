@@ -219,5 +219,15 @@ describe("AssistantToolsetOAuthApp", () => {
       });
       expect(lastMode(w)).toBe("own");
     });
+
+    it("treats a default URL written with its default port as the default URL", () => {
+      const w = mountApp({
+        editing: true,
+        url: "https://mcp.slack.com:443/mcp",
+        auth: codeAuth({ client_id: "mine" }),
+        available: { allow_org_override: false, presets: ["slack"] },
+      });
+      expect(w.find('[data-test="ai-toolset-oauth-app-own-refused"]').exists()).toBe(true);
+    });
   });
 });

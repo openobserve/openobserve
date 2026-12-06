@@ -93,7 +93,7 @@ export type OAuthAppMode = "loading" | "shared" | "own" | "blocked";
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 
-import { usesSharedApp } from "@/components/ai_toolsets/toolsetAuth";
+import { sameUrl, usesSharedApp } from "@/components/ai_toolsets/toolsetAuth";
 import type { Preset } from "@/components/ai_toolsets/presets";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
@@ -130,7 +130,7 @@ const defaultUrl = computed(() => sharedAppUrl(props.preset));
 const configured = computed(
   () => !!props.preset && !!props.available?.presets.includes(props.preset.id),
 );
-const onDefaultUrl = computed(() => !!defaultUrl.value && props.url.trim() === defaultUrl.value);
+const onDefaultUrl = computed(() => sameUrl(props.url.trim(), defaultUrl.value ?? undefined));
 const hasShared = computed(() => configured.value && onDefaultUrl.value);
 const sharedChosen = computed(() => usesSharedApp(props.auth));
 const ownEmpty = computed(
