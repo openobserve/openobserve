@@ -2089,7 +2089,7 @@ async fn authorize_test(toolset: &OrgToolset, mcp: &mut McpData) -> Result<(), T
         McpAuth::Headers => return Ok(()),
         McpAuth::OauthClientCredentials(client) => client,
         McpAuth::OauthAuthorizationCode(_) => {
-            let token = oauth_code::access_token(&toolset.org, &toolset.id, TEST_TIMEOUT)
+            let token = oauth_code::row_token(toolset, TEST_TIMEOUT)
                 .await
                 .map_err(|e| {
                     log::info!("[toolset test] token not available: {}", e.reason());
