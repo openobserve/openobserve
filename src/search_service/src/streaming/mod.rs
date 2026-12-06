@@ -99,6 +99,7 @@ impl<'a> StreamRun<'a> {
         let input = self.input;
         let trace_id = &input.trace_id;
         let mut req = input.req.clone();
+
         let partition_req = SearchPartitionRequest {
             // The partitions only depend on the SQL; the VRL runs on each partition's rows.
             query_fn: None,
@@ -118,6 +119,7 @@ impl<'a> StreamRun<'a> {
             "src::service::search::stream_execution::get_partitions"
         ))
         .await?;
+
         let streaming_id = partition_resp
             .streaming_id
             .filter(|_| partition_resp.streaming_aggs);
@@ -126,6 +128,7 @@ impl<'a> StreamRun<'a> {
             req.query.streaming_output = true;
             req.query.streaming_id = streaming_id.clone();
         }
+
         let mut partitions = partition_resp.partitions;
         if partitions_newest_first(&req) {
             partitions.sort_by(|a, b| b[0].cmp(&a[0]));
@@ -160,6 +163,7 @@ impl<'a> StreamRun<'a> {
 
             let start = Instant::now();
             let mut res = self.run_partition(&part_trace_id, &part_req).await?;
+
             self.page.skip(&mut res);
             if !streaming_aggs {
                 self.page.count(&mut res);
@@ -181,6 +185,7 @@ impl<'a> StreamRun<'a> {
             {
                 return Ok(());
             }
+
             if !self
                 .emit
                 .progress(self.page.progress(start_time, end_time))
@@ -188,6 +193,7 @@ impl<'a> StreamRun<'a> {
             {
                 return Ok(());
             }
+
             if self.page.is_full() {
                 let req_size = self.page.req_size;
                 log::info!(
@@ -211,6 +217,7 @@ impl<'a> StreamRun<'a> {
         if streaming_aggs && let Some(streaming_id) = &streaming_id {
             streaming_aggs_exec::registry::remove_cache(streaming_id)
         }
+
         Ok(())
     }
 
@@ -231,6 +238,7 @@ impl<'a> StreamRun<'a> {
             SearchService::UsageReport::Always(input.dashboard_info.as_ref()),
         )
         .await?;
+
         let search_type = req.search_type.map(|t| t.to_string()).unwrap_or_default();
         let work_group = get_work_group(vec![res.work_group.clone()]).unwrap_or_default();
         http_report_metrics(
@@ -242,6 +250,7 @@ impl<'a> StreamRun<'a> {
             &search_type,
             &work_group,
         );
+
         res.set_trace_id(trace_id.to_string());
         crate::cache::add_partial_error_message(&mut res);
         Ok(res)

@@ -66,6 +66,7 @@ pub async fn search_multi(
         first.req.query.from,
         first.req.query.size,
     );
+
     let total_queries = inputs.len();
     for input in &mut inputs {
         input.mode = SearchMode::WholeWindow;
@@ -83,12 +84,14 @@ pub async fn search_multi(
     for res in responses {
         merge_query(&mut multi, res, per_query_response);
     }
+
     multi.trace_id = trace_id;
     multi.cached_ratio /= total_queries;
     if !failures.is_empty() || cancelled {
         multi.is_partial = true;
         merge_function_errors(&mut multi.function_error, failures);
     }
+
     multi.hits.sort_by(
         |a, b| match (a.get(TIMESTAMP_COL_NAME), b.get(TIMESTAMP_COL_NAME)) {
             (Some(a), Some(b)) => b.as_i64().cmp(&a.as_i64()),

@@ -79,11 +79,13 @@ pub async fn process_search_stream_request_multi(
         started_at: chrono::Utc::now().timestamp_micros(),
         start: std::time::Instant::now(),
     };
+
     let total_queries = inputs.len();
     log::debug!(
         "[HTTP2_STREAM_MULTI trace_id {trace_id}] Processing {total_queries} queries for org_id: {org_id}, post VRL: {}",
         post_vrl.is_some()
     );
+
     let emit = Emitter::new(trace_id.clone(), sender);
     if !emit.progress(0).await {
         return false;
@@ -137,6 +139,7 @@ pub async fn process_search_stream_request_multi(
         apply_vrl_to_multi_results(&trace_id, &org_id, input_fn, buffered, &emit).await;
         report_vrl_usage(usage, records, scan_size).await;
     }
+
     log::info!("[HTTP2_STREAM_MULTI trace_id {trace_id}] All {total_queries} queries completed");
     emit.done().await;
     true

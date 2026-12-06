@@ -93,10 +93,12 @@ async fn parse_sql(
         Some(search_type),
     )
     .await?;
+
     // Read over the full range, so every partition clone buckets on the same interval.
     if let Some(interval) = sql.histogram_interval {
         req.query.histogram_interval = interval;
     }
+
     let default_limit = get_config().limit.query_default_limit;
     let folded = input.mode == SearchMode::FoldedPartitions;
     let row_cap = folded
@@ -112,6 +114,7 @@ async fn parse_sql(
         0 => req.query.size = default_limit,
         _ => {}
     }
+
     let stream_names = sql.stream_names.iter().map(|s| s.stream_name()).collect();
     let scan_order = sql.order_by.first().map(|v| v.1).unwrap_or_default();
     Ok((stream_names, scan_order, row_cap))
