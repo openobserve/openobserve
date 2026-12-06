@@ -1478,6 +1478,25 @@ mod tests {
         assert_eq!(connections.load(Ordering::Relaxed), 0);
     }
 
+    #[tokio::test]
+    async fn test_floored_destination_client_stops_before_redirect_target() {
+        let (target, connections) =
+            response_server("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".into()).await;
+        let (origin, _) = response_server(redirect_to(&format!("http://{target}/"))).await;
+        let builder = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(5));
+        let client = build_floored_destination_client(builder).unwrap();
+        let response = client
+            .get(format!("http://{origin}/"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::FOUND);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(connections.load(Ordering::Relaxed), 0);
+    }
+
     async fn redirect_chain(redirects: usize) -> String {
         let (mut addr, _) =
             response_server("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".into()).await;
