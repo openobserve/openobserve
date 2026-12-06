@@ -1118,45 +1118,14 @@ pub async fn get_all_anomaly_history(
     #[cfg(not(feature = "enterprise"))]
     let permitted_config_ids: Option<Vec<String>> = None;
 
+    // Rows expose anomaly data, so the list switch must not unhide them (o2-enterprise#3566).
     #[cfg(feature = "enterprise")]
-    let permitted_config_ids = {
-        use db::user::is_root_user;
-        let user_id = &user_email.user_id;
-        if is_root_user(user_id) {
-            None
-        } else if o2_openfga::config::get_config().enabled {
-            let alert_object_type = o2_openfga::meta::mapping::OFGA_MODELS
-                .get("alerts")
-                .map_or("alerts", |m| m.key);
-            match openobserve_api_common::auth::validator::list_objects_for_user(
-                &org_id,
-                user_id,
-                "GET",
-                alert_object_type,
-            )
-            .await
-            {
-                Ok(Some(permitted)) => {
-                    let all_key = format!("{alert_object_type}:_all_{org_id}");
-                    if permitted.contains(&all_key) {
-                        None
-                    } else if permitted.is_empty() {
-                        return MetaHttpResponse::json(serde_json::json!({ "configs": [] }));
-                    } else {
-                        let ids: Vec<String> = permitted
-                            .iter()
-                            .filter(|p| !p.contains("_all_"))
-                            .filter_map(|p| p.split(':').nth(1).map(|s| s.to_string()))
-                            .collect();
-                        Some(ids)
-                    }
-                }
-                Ok(None) => None,
-                Err(e) => return MetaHttpResponse::forbidden(e.to_string()),
-            }
-        } else {
-            None
+    let permitted_config_ids = match readable_alert_ids(&org_id, &user_email.user_id).await {
+        Ok(Some(ids)) if ids.is_empty() => {
+            return MetaHttpResponse::json(serde_json::json!({ "configs": [] }));
         }
+        Ok(permitted) => permitted,
+        Err(resp) => return resp,
     };
 
     let where_clause = format!(
@@ -2344,6 +2313,12 @@ mod tests {
         let handler = &handler[..handler.find("\n}\n").expect("handler end")];
         assert!(handler.contains("readable_alert_ids("));
         assert!(!handler.contains("list_objects_for_user("));
+        let bulk = &history[history
+            .find("pub async fn get_all_anomaly_history(")
+            .expect("bulk anomaly handler")..];
+        let bulk = &bulk[..bulk.find("\n}\n").expect("bulk anomaly handler end")];
+        assert!(bulk.contains("readable_alert_ids("));
+        assert!(!bulk.contains("list_objects_for_user("));
         assert!(summary.contains("readable_alert_ids(&org_id"));
         assert!(!summary.contains("list_objects_for_user("));
     }
