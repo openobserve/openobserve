@@ -4181,7 +4181,7 @@
           "note": "インシデントの効率的な追跡と管理"
         },
         "sre_agent": {
-          "name": "SRE エージェント",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "自動化されたSRE運用と洞察"
         },
         "ai_assistant": {

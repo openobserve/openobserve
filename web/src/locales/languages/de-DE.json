@@ -4181,7 +4181,7 @@
           "note": "Verfolgen und verwalten Sie Vorfälle effizient"
         },
         "sre_agent": {
-          "name": "SRE-Agent",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "Automatisierte SRE-Operationen und Einblicke"
         },
         "ai_assistant": {

@@ -4181,7 +4181,7 @@
           "note": "Theo dõi và quản lý sự cố hiệu quả"
         },
         "sre_agent": {
-          "name": "Tác nhân SRE",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "Vận hành và phân tích SRE tự động"
         },
         "ai_assistant": {

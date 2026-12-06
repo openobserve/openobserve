@@ -4181,7 +4181,7 @@
           "note": "Vakaları verimli bir şekilde izleyin ve yönetin"
         },
         "sre_agent": {
-          "name": "SRE Temsilcisi",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "Otomatik SRE işlemleri ve içgörüleri"
         },
         "ai_assistant": {

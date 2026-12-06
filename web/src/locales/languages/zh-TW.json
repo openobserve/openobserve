@@ -4181,7 +4181,7 @@
           "note": "有效率地追蹤與管理事件"
         },
         "sre_agent": {
-          "name": "SRE 代理",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "自動化 SRE 作業與洞察"
         },
         "ai_assistant": {

@@ -4181,7 +4181,7 @@
           "note": "تتبع وإدارة الحوادث بكفاءة"
         },
         "sre_agent": {
-          "name": "وكيل SRE",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "عمليات SRE الآلية والرؤى"
         },
         "ai_assistant": {

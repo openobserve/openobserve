@@ -4181,7 +4181,7 @@
           "note": "인시던트를 효율적으로 추적하고 관리"
         },
         "sre_agent": {
-          "name": "SRE 에이전트",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "자동화된 SRE 운영 및 인사이트"
         },
         "ai_assistant": {
