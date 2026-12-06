@@ -1,0 +1,21 @@
+# MCP tools tagged readOnlyHint: true whose method is not GET; read-only connections run them.
+# Format: edition operationId, as in mcp_enabled.txt; list a tool only when it neither sends, writes nor spends.
+all DowntimeResources
+all DowntimeValues
+all ExportAlert
+all ExtractPatterns
+all GenerateSql
+all PreviewDowntime
+ent PreviewExperiment
+all PreviewFleetDesired
+ent PreviewLlmJudgeOutputSchema
+all ProfilesMerge
+all ProfilesSeries
+all PrometheusParseTree
+all SearchHistory
+all SearchPartition
+all SearchSQL
+all TestModelMatch
+all ValidateCompositeAlert
+all ValidateFleetConfig
+all testFunction

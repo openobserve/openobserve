@@ -148,7 +148,7 @@ describe("AssistantMentionMenu: Agents group (MULTI-AGENT-02)", () => {
       "assistant-mention-group-agents",
     );
     expect(agentRows(wrapper)).toEqual(["o2-ai", "sre", "generate-query"]);
-    for (const query of ["sre", `${brandNames.autobotInvestigate}`]) {
+    for (const query of ["sre", `${brandNames.autoInvestigate}`]) {
       await wrapper.setProps({ query });
       expect(agentRows(wrapper)).toEqual(["sre"]);
       expect(wrapper.vm.current()?.agent).toBe("sre");
@@ -215,7 +215,7 @@ describe("AssistantMentionMenu: Agents group (MULTI-AGENT-02)", () => {
     const [picked] = wrapper.emitted("select")![0] as [MentionOption];
     expect(picked.chip).toBeUndefined();
     expect(store.state.sessions[sid].agentId).toBe("sre");
-    expect(composerUi(sid).status?.text).toBe(`${brandNames.autobotInvestigate} will answer.`);
+    expect(composerUi(sid).status?.text).toBe(`${brandNames.autoInvestigate} will answer.`);
   });
 
   it("sets the agent of the chat it was typed in, not the active sidebar chat", async () => {
@@ -229,7 +229,7 @@ describe("AssistantMentionMenu: Agents group (MULTI-AGENT-02)", () => {
     wrapper.vm.choose(wrapper.vm.current()!);
     expect(store.state.sessions[floating].agentId).toBe("sre");
     expect(store.state.sessions[sidebar].agentId).toBeUndefined();
-    expect(composerUi(floating).status?.text).toBe(`${brandNames.autobotInvestigate} will answer.`);
+    expect(composerUi(floating).status?.text).toBe(`${brandNames.autoInvestigate} will answer.`);
     const disabled = await open("query", false, floating);
     disabled.wrapper.vm.choose(disabled.wrapper.vm.current()!);
     expect(composerUi(floating).status?.text).toBe("Not available · Ask an admin");

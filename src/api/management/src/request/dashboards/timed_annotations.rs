@@ -60,6 +60,8 @@ async fn ensure_dashboard_in_org(org_id: &str, dashboard_id: &str) -> bool {
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Dashboards", "operation": "create"})),
         ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": false,
             "description": "Create time annotations",
             "category": "dashboards",
             "summary_fields": ["annotation_id", "title", "start_time", "end_time", "tags", "panels"]
@@ -118,6 +120,8 @@ pub async fn create_annotations(
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Dashboards", "operation": "list"})),
         ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": true,
             "description": "Get annotations",
             "category": "dashboards",
             "summary_fields": ["annotation_id", "title", "start_time", "end_time", "tags", "panels"]
@@ -183,7 +187,7 @@ pub async fn get_annotations(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Dashboards", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"description": "Delete annotations", "category": "dashboards", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete annotations", "category": "dashboards", "requires_confirmation": true}))
     )
 )]
 pub async fn delete_annotations(
@@ -234,7 +238,7 @@ pub async fn delete_annotations(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Dashboards", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Update annotations", "category": "dashboards"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Update annotations", "category": "dashboards"}))
     )
 )]
 pub async fn update_annotations(
@@ -289,7 +293,7 @@ pub async fn update_annotations(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Dashboards", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"description": "Remove annotation from panel", "category": "dashboards", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Remove annotation from panel", "category": "dashboards", "requires_confirmation": true}))
     )
 )]
 pub async fn delete_annotation_panels(

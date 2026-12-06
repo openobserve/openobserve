@@ -166,6 +166,20 @@ describe("SsoCodeCheck", () => {
     expect(verify, "a code already sent still verifies").toHaveBeenCalledWith("482913");
   });
 
+  it("a resend answered after the code was accepted keeps the success page", async () => {
+    vi.useFakeTimers();
+    verify.mockResolvedValue({ data: { status: "ok" } });
+    let answerResend = (_: unknown) => {};
+    resend.mockReturnValue(new Promise((resolve) => (answerResend = resolve)));
+    const wrapper = mountPage();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await wrapper.find('[data-test="sso-code-resend"]').trigger("click");
+    await typeCode(wrapper, "482913");
+    answerResend({ data: { status: "sent", retry_in: 60 } });
+    await flushPromises();
+    expect(wrapper.text()).toContain(t("login.ssoCode.successTitle"));
+  });
+
   it("says the code expired once its lifetime passes, without a try", async () => {
     vi.useFakeTimers();
     const wrapper = mountPage();
@@ -191,9 +205,14 @@ describe("SsoCodeCheck", () => {
     expect(wrapper.emitted("continue")).toHaveLength(1);
   });
 
-  it("asks for the administrator, with no code boxes, while email is off", async () => {
-    const wrapper = mountPage("admin");
-    expect(wrapper.text()).toContain(t("login.ssoCode.askAdminTitle"));
+  it.each([
+    ["asks for the administrator", false, "login.ssoCode.askAdmin"],
+    ["tells a first sign-up to retry", true, "login.ssoSignUpCode.paused"],
+  ] as const)("%s, with no code boxes, while email is off", async (_name, signUp, set) => {
+    const wrapper = mountPage("admin", signUp);
+    expect(wrapper.text()).toContain(t(`${set}Title`));
+    expect(wrapper.text()).toContain(t(`${set}Body`, { email: "a•••e@acme.io" }));
+    expect(wrapper.text().includes(t("login.ssoCode.askAdminTitle"))).toBe(!signUp);
     expect(wrapper.find('[data-test="sso-code-input"]').exists()).toBe(false);
     await wrapper.find('[data-test="sso-ask-admin-back"]').trigger("click");
     expect(wrapper.emitted("back")).toHaveLength(1);
@@ -202,7 +221,8 @@ describe("SsoCodeCheck", () => {
   it("names no sign-in method and leaves no placeholder on any of its pages", async () => {
     verify.mockResolvedValue({ data: { status: "ok" } });
     const [code, signUp] = [mountPage(), mountPage("code", true)];
-    const pages = [code.text(), signUp.text(), mountPage("admin").text()];
+    const admin = [mountPage("admin").text(), mountPage("admin", true).text()];
+    const pages = [code.text(), signUp.text(), ...admin];
     await typeCode(code, "482913");
     pages.push(code.text());
     await typeCode(signUp, "482913");

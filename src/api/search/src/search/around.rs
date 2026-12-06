@@ -125,8 +125,6 @@ pub(crate) async fn around(
     // search forward
     let fw_sql = check_or_add_order_by_timestamp(&around_sql, false)
         .unwrap_or_else(|_| around_sql.to_string());
-    let fw_sql =
-        config::utils::query_select_utils::replace_o2_custom_patterns(&fw_sql).unwrap_or(fw_sql);
 
     let fw_req = config::meta::search::Request {
         query: config::meta::search::Query {
@@ -158,8 +156,6 @@ pub(crate) async fn around(
     // search backward
     let bw_sql = check_or_add_order_by_timestamp(&around_sql, true)
         .unwrap_or_else(|_| around_sql.to_string());
-    let bw_sql =
-        config::utils::query_select_utils::replace_o2_custom_patterns(&bw_sql).unwrap_or(bw_sql);
     let req = config::meta::search::Request {
         query: config::meta::search::Query {
             sql: bw_sql,

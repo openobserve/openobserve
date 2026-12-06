@@ -384,11 +384,6 @@ pub async fn search_multi(
         // add search type to request
         req.search_type = search_type;
         req.search_event_context = search_event_context.clone();
-        if let Ok(sql) =
-            config::utils::query_select_utils::replace_o2_custom_patterns(&req.query.sql)
-        {
-            req.query.sql = sql;
-        }
 
         let trace_id = trace_id.clone();
         // do search

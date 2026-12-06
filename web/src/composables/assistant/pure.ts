@@ -204,6 +204,7 @@ export {
   approvalToolEntity,
   approvalNotifies,
   approvalFolderId,
+  approvalStream,
   approvalUntil,
   approvalName,
   approvalObjectId,
@@ -227,6 +228,7 @@ export {
   approvalTotal,
   approvalVerbText,
   entityKeyOf,
+  remoteApprovalState,
   undoLimitsApply,
 } from "./useAssistantApprovals";
 export type {

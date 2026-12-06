@@ -25,6 +25,7 @@ import assistantSettings from "@/services/assistant_settings";
 import { readEditorDraft, writeEditorDraft } from "@/utils/drafts/editorDraftStore";
 
 import ToolsetsTab from "./ToolsetsTab.vue";
+import { pushToolsetForm } from "./toolsetFormHistory";
 import { settingsHarness } from "./assistantSettings.test-helpers";
 import en from "@/locales/languages/en-US.json";
 
@@ -88,7 +89,7 @@ async function settle() {
 async function mountTab(rows: unknown[] = ROWS, zoConfig: Record<string, unknown> = {}) {
   vi.mocked(aiToolsets.list).mockResolvedValue({ data: { toolsets: rows } } as never);
   const h = settingsHarness(zoConfig);
-  await h.router.push("/settings/assistant/toolsets");
+  await h.router.push("/settings/ai_toolsets");
   const w = mount(ToolsetsTab, { global: { plugins: h.plugins }, attachTo: document.body });
   await settle();
   // OTable holds its loading state for a moment, so the rows land a few ticks after the data.
@@ -265,7 +266,7 @@ describe("ToolsetsTab", () => {
       data: { toolsets: [row], can_create: false },
     } as never);
     const h = settingsHarness({});
-    await h.router.push("/settings/assistant/toolsets");
+    await h.router.push("/settings/ai_toolsets");
     const w = mount(ToolsetsTab, { global: { plugins: h.plugins }, attachTo: document.body });
     wrapper = w;
     await settle();
@@ -285,7 +286,7 @@ describe("ToolsetsTab", () => {
         }) as never,
     );
     const h = settingsHarness({});
-    await h.router.push("/settings/assistant/toolsets?action=edit&id=1");
+    await h.router.push("/settings/ai_toolsets?action=edit&id=1");
     const w = mount(ToolsetsTab, { global: { plugins: h.plugins }, attachTo: document.body });
     wrapper = w;
     await settle();
@@ -307,7 +308,7 @@ describe("ToolsetsTab", () => {
       data: { toolsets: ROWS, can_create: false },
     } as never);
     const h = settingsHarness({});
-    await h.router.push("/settings/assistant/toolsets?action=add&kind=mcp");
+    await h.router.push("/settings/ai_toolsets?action=add&kind=mcp");
     const w = mount(ToolsetsTab, { global: { plugins: h.plugins }, attachTo: document.body });
     wrapper = w;
     await settle();
@@ -385,7 +386,7 @@ describe("ToolsetsTab", () => {
       data: { ...ROWS[0], data: { url: "https://x", headers: { Authorization: "***" } } },
     } as never);
     const h = settingsHarness();
-    await h.router.push("/settings/assistant/toolsets?action=edit&id=1");
+    await h.router.push("/settings/ai_toolsets?action=edit&id=1");
     const w = (wrapper = mount(ToolsetsTab, {
       global: { plugins: h.plugins },
       attachTo: document.body,
@@ -407,6 +408,40 @@ describe("ToolsetsTab", () => {
     await settle();
     expect(router.currentRoute.value.query.action).toBe("add");
     expect(w.find('[data-test="ai-toolset-form"]').exists()).toBe(true);
+  });
+
+  it("pops every form step on close, so browser Back never reopens the form", async () => {
+    vi.mocked(aiToolsets.prebuilt).mockResolvedValue({ data: { presets: [] } } as never);
+    const { w, router } = await mountTab();
+    wrapper = w;
+    await w.find('[data-test="ai-toolsets-add-btn"]').trigger("click");
+    await settle();
+    await pushToolsetForm(router, { action: "add", kind: "mcp" });
+    await settle();
+    await w.get('[data-test="ai-toolset-cancel-btn"]').trigger("click");
+    await settle();
+    expect(router.currentRoute.value.query).toEqual({});
+
+    router.back();
+    await settle();
+    expect(router.currentRoute.value.query.action).toBeUndefined();
+  });
+
+  it("replaces a form opened by URL with the list, after popping its later steps", async () => {
+    vi.mocked(aiToolsets.prebuilt).mockResolvedValue({ data: { presets: [] } } as never);
+    const { w, router } = await mountTab();
+    wrapper = w;
+    await router.push({ query: { action: "add" } });
+    await settle();
+    await pushToolsetForm(router, { action: "add", kind: "mcp" });
+    await settle();
+    await w.get('[data-test="ai-toolset-cancel-btn"]').trigger("click");
+    await settle();
+    expect(router.currentRoute.value.query).toEqual({});
+
+    router.back();
+    await settle();
+    expect(router.currentRoute.value.query.action).toBeUndefined();
   });
 
   it("closes the form with its type step's query too", async () => {

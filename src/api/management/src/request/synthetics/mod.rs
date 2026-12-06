@@ -576,7 +576,7 @@ pub struct ListRunsQuery {
         (status = 500, description = "Error",   content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "list"}))
     )
 )]
@@ -624,7 +624,7 @@ pub async fn list_runs(
         (status = 500, description = "Error",     content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "get"}))
     )
 )]
@@ -1002,7 +1002,7 @@ pub async fn job_upload(
         (status = 500, description = "Error",   content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "list"}))
     )
 )]
@@ -1587,7 +1587,7 @@ async fn checked_template(
         (status = 500, description = "Error",   content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "requires_confirmation": true, "description": "Create a synthetic check. Set the top-level folder argument to the destination synthetics folder ID. Placement uses this argument."})),
         ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "create"}))
     )
 )]
@@ -1684,7 +1684,7 @@ pub async fn create_synthetic(
         (status = 500, description = "Error",   content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "get"}))
     )
 )]
@@ -1750,7 +1750,7 @@ where
         (status = 500, description = "Error",     content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "requires_confirmation": true})),
         ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "update"}))
     )
 )]
@@ -1863,7 +1863,7 @@ pub async fn update_synthetic(
         (status = 500, description = "Error", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "requires_confirmation": true})),
         ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "delete"}))
     )
 )]
@@ -2015,7 +2015,7 @@ pub async fn delete_synthetics_bulk(
         (status = 500, description = "Error", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "update"}))
     )
 )]
@@ -2105,7 +2105,7 @@ pub async fn move_synthetics(
         (status = 500, description = "Error", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "update"}))
     )
 )]
@@ -2178,7 +2178,7 @@ pub async fn set_synthetic_enabled(
         (status = 500, description = "Error", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "create"}))
     )
 )]
@@ -2271,7 +2271,7 @@ pub async fn run_synthetic_now(
         (status = 500, description = "Error", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "list"}))
     )
 )]
@@ -2471,7 +2471,7 @@ async fn settle_config_error(
         (status = 500, description = "Error",   content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 pub async fn job_lease(
@@ -2531,7 +2531,7 @@ pub async fn job_lease(
         (status = 500, description = "Error",   content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 pub async fn job_ack(
@@ -3517,7 +3517,7 @@ pub async fn delete_location(
         (status = 200, description = "Success", content_type = "application/json", body = openobserve_synthetics::service::SyntheticsCapabilitiesV2),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "list"}))
     )
 )]

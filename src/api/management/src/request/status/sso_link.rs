@@ -394,7 +394,7 @@ async fn refused_sign_in(
     refused_page(audit_message, failure, cookies, connector, None).await
 }
 
-/// The login page naming the domain rule; it holds no code, since no code lifts the rule.
+/// The login page `page` names; it holds no code, since no code lifts such a refusal.
 async fn named_refusal_page(
     audit_message: AuditMessage,
     failure: LoginFailure,
@@ -1866,6 +1866,7 @@ mod tests {
             sign_up_id: Some("next"),
             sign_up_token: Some("h"),
             smtp_enabled: true,
+            smtp_configured: true,
             domain: &DomainAuthority::Policy,
             password_row: false,
             invite_proven: false,

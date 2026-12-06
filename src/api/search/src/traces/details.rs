@@ -208,7 +208,7 @@ fn details_request(sql: String, size: usize, range: (i64, i64), timeout: i64) ->
         (status = 500, description = "Failure")
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "list"}))
     )
 )]

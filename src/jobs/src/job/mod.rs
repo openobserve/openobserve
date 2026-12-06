@@ -66,6 +66,8 @@ mod llm_playground_cleanup;
 #[cfg(feature = "enterprise")]
 mod llm_review_reconciliation;
 mod llm_secret_cleanup;
+#[cfg(feature = "enterprise")]
+mod mcp_oauth_cleanup;
 pub mod metrics;
 mod mmdb_downloader;
 #[cfg(feature = "enterprise")]
@@ -784,6 +786,12 @@ pub async fn init() -> Result<(), anyhow::Error> {
     #[cfg(feature = "enterprise")]
     o2_enterprise::enterprise::status_pages::cert_store::spawn_tasks();
 
+    // Any node may cache a session it validated, routers included since they serve MCP, so every
+    // node must hear the revocations.
+    tokio::task::spawn(db::session::watch());
+    // Any node may cache an MCP grant or policy it checked, so every node hears the changes.
+    tokio::task::spawn(infra::mcp_oauth::cache::watch());
+
     // Router doesn't need to initialize job
     if LOCAL_NODE.is_router() && LOCAL_NODE.is_single_role() {
         return Ok(());
@@ -940,8 +948,6 @@ pub async fn init() -> Result<(), anyhow::Error> {
 
     cache_module_summaries().await;
 
-    // Any node may cache a session it validated, so every node must hear the revocations.
-    tokio::task::spawn(db::session::watch());
     if LOCAL_NODE.is_ingester() || LOCAL_NODE.is_querier() || LOCAL_NODE.is_scheduler() {
         tokio::task::spawn(enrichment_data::enrichment_table::runtime::watch(
             openobserve_core::pipeline::db::recompile_enrichment_table_readers,
@@ -1695,6 +1701,11 @@ pub async fn init() -> Result<(), anyhow::Error> {
     ai_actions_reaper::run();
     #[cfg(feature = "enterprise")]
     sso_sweeper::run();
+    // Every region, flag on or off: its codes, tokens and grants are region-local.
+    #[cfg(feature = "enterprise")]
+    mcp_oauth_cleanup::run();
+    #[cfg(feature = "enterprise")]
+    openobserve_core::mcp_oauth::warn_ignored_basic_auth();
     // Reconciliation is what makes the rolling window actually roll: the
     // ingest pass only ever ADDS, so without this a 7-day SLO's covered_slices
     // climbs past what its window can hold. Also releases expired budget
@@ -2069,6 +2080,29 @@ mod tests {
             kv_watch < router_return,
             "routers serve the PKCE login callback, which reads the KV cache"
         );
+    }
+
+    #[test]
+    fn revocation_watches_are_spawned_before_the_router_return() {
+        let source = include_str!("mod.rs");
+        let init = source
+            .split("pub async fn init()")
+            .nth(1)
+            .and_then(|rest| rest.split("mod tests {").next())
+            .expect("init() body");
+        let router_return = init
+            .find("if LOCAL_NODE.is_router() && LOCAL_NODE.is_single_role()")
+            .expect("router return in init()");
+        for watch in [
+            "tokio::task::spawn(db::session::watch());",
+            "tokio::task::spawn(infra::mcp_oauth::cache::watch());",
+        ] {
+            let at = init.find(watch).expect(watch);
+            assert!(
+                at < router_return,
+                "routers serve /api/{{org}}/mcp and cache what it authenticates: {watch}"
+            );
+        }
     }
 
     #[test]

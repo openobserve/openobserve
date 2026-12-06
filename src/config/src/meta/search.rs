@@ -252,8 +252,8 @@ pub struct Query {
     pub streaming_output: bool,
     #[serde(default)]
     pub streaming_id: Option<String>,
-    /// Internal: this slice's output is dropped, so a cache hit reads nothing and only a miss
-    /// runs.
+    /// Internal: the caller drops this slice's output, so a cache hit reads nothing. On a whole
+    /// request it covers every slice but the last, which the partition loop clears.
     #[serde(skip)]
     pub streaming_slice_only: bool,
     /// Seconds; 0 uses the SQL `histogram()` interval, falling back to one from the time range.
@@ -299,17 +299,7 @@ impl Request {
     pub fn decode(&mut self) -> Result<(), std::io::Error> {
         match self.encoding {
             RequestEncoding::Base64 => {
-                let decoded = base64::decode_url(&self.query.sql)?;
-                self.query.sql =
-                    match crate::utils::query_select_utils::replace_o2_custom_patterns(&decoded) {
-                        Ok(sql) => sql,
-                        Err(e) => {
-                            log::error!(
-                                "Error replacing o2 custom patterns , returning original sql: {e}"
-                            );
-                            decoded
-                        }
-                    };
+                self.query.sql = base64::decode_url(&self.query.sql)?;
             }
             RequestEncoding::Empty => {}
         }
@@ -1452,16 +1442,9 @@ impl MultiStreamRequest {
                     .as_ref()
                     .and_then(|v| base64::decode_url(v).ok())
             };
-            let sql = if let Ok(sql) =
-                crate::utils::query_select_utils::replace_o2_custom_patterns(&query.sql)
-            {
-                sql
-            } else {
-                query.sql.clone()
-            };
             res.push(Request {
                 query: Query {
-                    sql,
+                    sql: query.sql.clone(),
                     from: self.from,
                     size: self.size,
                     start_time: query.start_time.unwrap_or(self.start_time),
@@ -1923,9 +1906,6 @@ pub enum StreamResponses {
         message: String,
         error_detail: Option<String>,
     },
-    PatternExtractionResult {
-        patterns: json::Value,
-    },
     Done,
     Cancelled,
 }
@@ -2118,17 +2098,6 @@ impl StreamResponses {
             StreamResponses::Error { .. } => {
                 let data = serde_json::to_string(self).unwrap_or_default();
                 let bytes = format_event("error", &data);
-                StreamResponseChunks {
-                    chunks_iter: None,
-                    single_chunk: Some(Ok(bytes)),
-                }
-            }
-            StreamResponses::PatternExtractionResult { patterns } => {
-                let data = serde_json::to_string(patterns).unwrap_or_else(|_| {
-                    log::error!("Failed to serialize pattern extraction result: {patterns:?}");
-                    String::new()
-                });
-                let bytes = format_event("pattern_extraction_result", &data);
                 StreamResponseChunks {
                     chunks_iter: None,
                     single_chunk: Some(Ok(bytes)),

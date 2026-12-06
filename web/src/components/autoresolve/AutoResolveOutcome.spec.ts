@@ -13,7 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, beforeEach } from "vitest";
+import { markFullConfigLoaded } from "@/composables/useFullConfigLoad";
 import { mount } from "@vue/test-utils";
 import i18n from "@/locales";
 import router from "@/test/unit/helpers/router";
@@ -24,6 +25,8 @@ import AutoResolveUnreachableNext from "./AutoResolveUnreachableNext.vue";
 if (!router.hasRoute("autoresolve")) {
   router.addRoute({ name: "autoresolve", path: "/autoresolve", component: { render: () => null } });
 }
+
+beforeEach(() => markFullConfigLoaded("default"));
 
 describe("AutoResolveOutcome", () => {
   it("leads with the MCP that did not answer, keeps the agent's words as detail, and offers next steps", () => {
@@ -54,6 +57,7 @@ describe("AutoResolveOutcome", () => {
   });
 
   it("the next steps link to AI Toolsets and to a new run with the same goal", () => {
+    store.state.zoConfig.is_org_admin = true;
     const w = mount(AutoResolveUnreachableNext, {
       props: { goal: "checkout-api keeps restarting" },
       global: { plugins: [i18n, store, router] },
@@ -66,6 +70,19 @@ describe("AutoResolveOutcome", () => {
     expect(again.text()).toBe("Start a new run");
     expect(again.attributes("href")).toContain("goal=checkout-api");
     w.unmount();
+    delete store.state.zoConfig.is_org_admin;
+  });
+
+  it("offers a member only the new run, since AI Toolsets is admin only", () => {
+    store.state.zoConfig.is_org_admin = false;
+    const w = mount(AutoResolveUnreachableNext, {
+      props: { goal: "checkout-api keeps restarting" },
+      global: { plugins: [i18n, store, router] },
+    });
+    expect(w.find('[data-test="autoresolve-unreachable-check-toolsets"]').exists()).toBe(false);
+    expect(w.find('[data-test="autoresolve-unreachable-start-new"]').exists()).toBe(true);
+    w.unmount();
+    delete store.state.zoConfig.is_org_admin;
   });
 
   it("renders the explanation's markdown, sanitized, and the run's error apart from it, in red", () => {

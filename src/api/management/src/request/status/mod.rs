@@ -206,6 +206,8 @@ struct ConfigResponse<'a> {
     native_login_enabled: bool,
     /// How long an emailed SSO code works, so the page says it expired after it.
     sso_link_lifetime_minutes: u32,
+    /// MCP clients may sign in through O2's own OAuth server with the browser session.
+    mcp_oauth_enabled: bool,
     service_account_enabled: bool,
     rbac_enabled: bool,
     super_cluster_enabled: bool,
@@ -592,6 +594,11 @@ pub async fn zo_config(
     let sso_enabled = enterprise_value!(false, dex_cfg.dex_enabled, block_features);
     let native_login_enabled = enterprise_value!(true, dex_cfg.native_login_enabled);
     let service_account_enabled = cfg.auth.service_account_enabled;
+    let mcp_oauth_enabled = enterprise_value!(
+        false,
+        openobserve_core::mcp_oauth::o2_oauth_on(),
+        block_features
+    );
     let rbac_enabled = enterprise_value!(false, openfga_cfg.enabled);
     let super_cluster_enabled = enterprise_value!(false, o2cfg.super_cluster.enabled);
 
@@ -794,6 +801,7 @@ pub async fn zo_config(
         sso_link_lifetime_minutes: config::meta::sso::link_lifetime_minutes(
             cfg.common.sso_link_lifetime_minutes,
         ),
+        mcp_oauth_enabled,
         service_account_enabled,
         rbac_enabled,
         super_cluster_enabled,
@@ -2164,13 +2172,13 @@ fn sign_in_failed_url(conf: &Config) -> String {
     format!("{}?sso_error={SSO_LOGIN_FAILED}", login_page_url(conf))
 }
 
-/// A provisioning error that is not an SSO refusal still fails the sign-in with the generic answer;
-/// its text goes only to the log.
+/// A provisioning error that is not an SSO refusal fails the sign-in like a refused identity; its
+/// text goes only to the log.
 #[cfg(feature = "enterprise")]
 fn provisioning_refusal(error: anyhow::Error, email: &str) -> SsoRefusal {
     error.downcast::<SsoRefusal>().unwrap_or_else(|error| {
         log::error!("[SSO] provisioning {email} failed at /config/redirect: {error}");
-        SsoRefusal::ProvisioningFailed
+        SsoRefusal::Unclassified
     })
 }
 
@@ -3268,13 +3276,14 @@ mod tests {
 
     #[cfg(feature = "enterprise")]
     #[test]
-    fn a_refused_sign_in_is_named_only_for_an_email_domain_rule() {
+    fn a_refused_sign_in_leaves_the_code_page_only_for_a_domain_rule_or_a_server_failure() {
         use openobserve_api_common::auth::sso_identity::email_check_refusal;
 
         use crate::request::LoginFailure::{
             LoginPolicyDenied, SsoIdentityRefused as Refused, TokenValidationFailed,
         };
         let named = Some(openobserve_api_common::auth::sso_identity::SSO_EMAIL_DOMAIN_NOT_ACCEPTED);
+        let generic = Some(SSO_LOGIN_FAILED);
         let provisioned = |error| Refused(provisioning_refusal(error, "a@x.io"));
         let checked =
             |refused| provisioned(email_check_refusal(anyhow::anyhow!("x"), refused, "a@x.io"));
@@ -3284,10 +3293,11 @@ mod tests {
             (provisioned(SsoRefusal::ForeignDomain.into()), Refused(SsoRefusal::ForeignDomain), None),
             (provisioned(SsoRefusal::BindingMismatch.into()), Refused(SsoRefusal::BindingMismatch), None),
             (provisioned(SsoRefusal::EmailDomainNotAccepted.into()), Refused(SsoRefusal::EmailDomainNotAccepted), named),
-            (provisioned(anyhow::anyhow!("Email Domain not allowed")), Refused(SsoRefusal::ProvisioningFailed), None),
-            (provisioned(anyhow::anyhow!("db down")), Refused(SsoRefusal::ProvisioningFailed), None),
+            (provisioned(SsoRefusal::ProvisioningFailed.into()), Refused(SsoRefusal::ProvisioningFailed), generic),
+            (provisioned(anyhow::anyhow!("Email Domain not allowed")), Refused(SsoRefusal::Unclassified), None),
+            (provisioned(anyhow::anyhow!("User is blocked")), Refused(SsoRefusal::Unclassified), None),
             (checked(true), Refused(SsoRefusal::EmailDomainNotAccepted), named),
-            (checked(false), Refused(SsoRefusal::ProvisioningFailed), None),
+            (checked(false), Refused(SsoRefusal::Unclassified), None),
             (LoginPolicyDenied, LoginPolicyDenied, named),
             (TokenValidationFailed, TokenValidationFailed, None),
         ];

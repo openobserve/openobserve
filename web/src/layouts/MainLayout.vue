@@ -241,7 +241,7 @@ import { securityNavLinks as buildSecurityNavLinks } from "@/utils/security/nav"
 import {
   featureState,
   menuState,
-  routeLicenseFeature,
+  routeLockedFeature,
   type FeatureState,
 } from "@/utils/featureGate";
 import { checkFeatureAccess, buildFeatureGateContext } from "@/utils/enterpriseFeatures";
@@ -538,10 +538,12 @@ export default defineComponent({
     // Locked and hidden come from the license `features` map; the enabled path keeps the legacy flag for older backends.
     const features = computed(() => store.state.zoConfig?.features);
     // `route.meta` merges every matched record, so a gated parent locks its child pages too.
-    const lockedFeature = computed<string | null>(() => {
-      const key = routeLicenseFeature(router.currentRoute.value);
-      return key && featureState(features.value, key) === "locked" ? key : null;
-    });
+    const lockedFeature = computed(() =>
+      routeLockedFeature(
+        router.currentRoute.value,
+        (key) => featureState(features.value, key) === "locked",
+      ),
+    );
     const isIncidentsEnabled = computed(
       () => isEnterpriseOrCloud && !!store.state.zoConfig.incidents_enabled,
     );
@@ -1012,7 +1014,8 @@ export default defineComponent({
       filterMenus();
 
       // TODO OK : Clean get config functions which sets rum user and functions menu. Move it to common method.
-      if (needsFullConfig()) {
+      // A config left by an earlier layout has no recorded org, so reload it (cached per org) to record one.
+      if (needsFullConfig() || store.state.selectedOrganization?.identifier) {
         getConfig();
       } else {
         if (config.isCloud == "false") {

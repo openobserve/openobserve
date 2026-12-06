@@ -322,6 +322,11 @@ pub async fn save_org(entry: &Organization) -> Result<(), anyhow::Error> {
     if org_name.is_empty() {
         return Err(anyhow::anyhow!("Organization name cannot be empty"));
     }
+    let key = format!("{}{}", ORG_KEY_PREFIX, entry.identifier);
+    // Published first, because callers trust an existing row as replicated. A failed save can leave
+    // the org in the other regions only, where it has no members.
+    #[cfg(feature = "enterprise")]
+    super_cluster::organization_add(&key, entry).await?;
     if let Err(e) = organizations::add(
         &entry.identifier,
         org_name,
@@ -333,12 +338,7 @@ pub async fn save_org(entry: &Organization) -> Result<(), anyhow::Error> {
         return Err(anyhow::anyhow!("Error saving org: {}", e));
     }
     organizations::invalidate_cache(Some(&entry.identifier)).await;
-
-    let key = format!("{}{}", ORG_KEY_PREFIX, entry.identifier);
     let _ = put_into_db_coordinator(&key, json::to_vec(entry).unwrap().into(), true, None).await;
-
-    #[cfg(feature = "enterprise")]
-    super_cluster::organization_add(&key, entry).await?;
     #[cfg(feature = "cloud")]
     o2_enterprise::enterprise::cloud::billings::sync_public_dashboard_links(&entry.identifier)
         .await;
@@ -1176,16 +1176,9 @@ mod tests {
     #[tokio::test]
     async fn test_backfills_list_only_orgs_neither_their_row_nor_the_cache_blocks() {
         use common::{infra::config::ORG_STATUS_CACHE, meta::organization::OrgStatus};
-        static ONCE: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
-        if std::env::var("ZO_META_STORE").is_err() {
-            eprintln!("skipped: needs the meta store CI configures through ZO_META_STORE");
+        if !meta_store_ready().await {
             return;
         }
-        ONCE.get_or_init(|| async {
-            infra::db_init().await.expect("meta store");
-            infra::table::migrate().await.expect("migrations");
-        })
-        .await;
         let base = format!("t_unblocked_{}", config::utils::time::now_micros());
         let orgs = [
             ("active", "active"),
@@ -1222,6 +1215,70 @@ mod tests {
         }
 
         assert_eq!(listed, [orgs[0].0.clone()]);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_failed_super_cluster_publish_leaves_no_org_row_for_a_retry_to_trust() {
+        // A super cluster refuses to start without its gRPC token.
+        const KNOBS: [(&str, &str); 2] = [
+            ("O2_SUPER_CLUSTER_ENABLED", "true"),
+            ("O2_SUPER_CLUSTER_GRPC_TOKEN", "test-token"),
+        ];
+        struct Restore(Vec<(&'static str, Option<std::ffi::OsString>)>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                for (knob, previous) in self.0.drain(..) {
+                    match previous {
+                        Some(previous) => unsafe { std::env::set_var(knob, previous) },
+                        None => unsafe { std::env::remove_var(knob) },
+                    }
+                }
+                // Panicking in a drop that runs during unwinding aborts the test binary.
+                let _ = o2_enterprise::enterprise::common::config::refresh_config();
+            }
+        }
+        if !meta_store_ready().await {
+            return;
+        }
+        let _restore = Restore(KNOBS.map(|(knob, _)| (knob, std::env::var_os(knob))).into());
+        for (knob, value) in KNOBS {
+            // SAFETY: set before this test reads the enterprise config; the guard restores it.
+            unsafe { std::env::set_var(knob, value) };
+        }
+        o2_enterprise::enterprise::common::config::refresh_config().unwrap();
+        let id = format!("t_unreplicated_{}", config::utils::time::now_micros());
+        let org = Organization {
+            identifier: id.clone(),
+            name: id.clone(),
+            org_type: "custom".to_string(),
+            service_account: None,
+        };
+
+        // Without a reachable super-cluster broker the publish fails, by panic in local mode.
+        let saved = tokio::spawn(async move { save_org(&org).await }).await;
+        let row = get_org(&id).await;
+        let _ = organizations::remove(&id).await;
+
+        assert!(!matches!(saved, Ok(Ok(()))), "the save reported success");
+        assert!(
+            row.is_err(),
+            "the failed save left {row:?}, so a retry skips the publish"
+        );
+    }
+
+    async fn meta_store_ready() -> bool {
+        static ONCE: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+        if std::env::var("ZO_META_STORE").is_err() {
+            eprintln!("skipped: needs the meta store CI configures through ZO_META_STORE");
+            return false;
+        }
+        ONCE.get_or_init(|| async {
+            infra::db_init().await.expect("meta store");
+            infra::table::migrate().await.expect("migrations");
+        })
+        .await;
+        true
     }
 
     fn levels(default: i64, logs: i64, metrics: i64, traces: i64) -> DataRetentionDefaults {

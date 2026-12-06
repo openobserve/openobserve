@@ -68,6 +68,8 @@ const MEMBER_ROLE_REFUSED: &str = "A member's role can be Admin, Editor, Viewer 
 const NEW_SERVICE_ACCOUNT_DOMAIN: &str = "@sa.internal";
 #[cfg(feature = "cloud")]
 const SYSTEM_IDENTITY_DOMAIN: &str = "openobserve.internal";
+const MCP_CUT_OFF_REFUSED: &str =
+    "The user was not removed because their MCP access could not be revoked. Try again";
 
 /// The account kind a removal endpoint acts on; any other membership answers as not found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1287,7 +1289,7 @@ pub async fn remove_user_from_org_with(
         return Ok(MetaHttpResponse::forbidden("Not Allowed"));
     }
     // Resolved now: the users row may be gone by the time shares are revoked.
-    let user_id = match infra::table::users::get_id_by_email(email_id).await {
+    let user_id = match user_id_on_primary(email_id).await {
         Ok(id) => id,
         Err(e) => {
             log::error!("error resolving the id of {email_id}: {e}");
@@ -1349,11 +1351,16 @@ pub async fn remove_user_from_org_with(
         log::error!("error deleting query history of {email_id} in {org_id}: {e}");
     }
     revoke_ai_chat_shares(org_id, email_id, user_id.as_deref()).await;
+    revoke_mcp_grants(org_id, email_id, user_id.as_deref()).await;
     Ok(MetaHttpResponse::ok("User removed from organization"))
 }
 
 pub async fn delete_user(email_id: &str) -> Result<Response, Error> {
-    let user_id = match infra::table::users::get_id_by_email(email_id).await {
+    // first and org-independent, so no membership read or failed step below can leave a grant
+    if let Some(refusal) = cut_off_mcp_everywhere(email_id).await {
+        return Ok(refusal);
+    }
+    let user_id = match user_id_on_primary(email_id).await {
         Ok(id) => id,
         Err(e) => {
             log::error!("error resolving the id of {email_id}: {e}");
@@ -1368,10 +1375,10 @@ pub async fn delete_user(email_id: &str) -> Result<Response, Error> {
             log::error!("error revoking AI chat shares of {email_id}: {e}");
         }
     }
-    let orgs: Vec<String> = match db::user::get_db_user(email_id).await {
-        Ok(user) => user.organizations.iter().map(|o| o.name.clone()).collect(),
-        Err(_) => vec![],
-    };
+    let orgs = memberships_on_primary(email_id).await;
+    for org_id in &orgs {
+        revoke_mcp_grants(org_id, email_id, user_id.as_deref()).await;
+    }
     let deleted = db::user::delete(email_id).await;
     if deleted.is_ok() {
         delete_ai_chats(&orgs, email_id, user_id.as_deref()).await;
@@ -1587,6 +1594,70 @@ async fn revoke_ai_chat_shares(org_id: &str, email_id: &str, user_id: Option<&st
     }
 }
 
+/// From the primary: a replica that has not seen the user yet would skip every revoke.
+async fn user_id_on_primary(email_id: &str) -> Result<Option<String>, infra::errors::Error> {
+    Ok(infra::table::users::find_row_primary(email_id)
+        .await?
+        .map(|row| row.id))
+}
+
+/// From the primary, so a membership a replica has not seen yet is still revoked; on a failure
+/// the cached memberships are the best list left, as no cut-off spans every org.
+async fn memberships_on_primary(email_id: &str) -> Vec<String> {
+    let err = match infra::table::org_users::list_org_ids_by_user_on_writer(email_id).await {
+        Ok(org_ids) => return org_ids,
+        Err(e) => e,
+    };
+    log::error!(
+        "error reading the memberships of {email_id} on the primary, so its grants are revoked in the cached ones only: {err}"
+    );
+    match db::user::get_db_user(email_id).await {
+        Ok(user) => user.organizations.into_iter().map(|o| o.name).collect(),
+        Err(e) => {
+            log::error!(
+                "error reading the cached memberships of {email_id}, so none of its grants are revoked: {e}"
+            );
+            Vec::new()
+        }
+    }
+}
+
+/// Written even while MCP OAuth is off, or a grant from another region or a later flag-on
+/// revives it; the per-request membership check backs up a failure.
+async fn revoke_mcp_grants(org_id: &str, email_id: &str, user_id: Option<&str>) {
+    let now = config::utils::time::now_micros();
+    if let Err(e) = db::mcp_policy::revoke_user(org_id, email_id, user_id, now).await {
+        log::error!("error revoking the MCP grants of {email_id} in {org_id}: {e}");
+    }
+}
+
+/// The cut-off of every org, written before any users-row delete; `Some` refuses the delete, which
+/// the caller retries, as the row and the cut-off share one meta store.
+async fn cut_off_mcp_everywhere(email_id: &str) -> Option<Response> {
+    let now = config::utils::time::now_micros();
+    let e = db::mcp_policy::revoke_user_everywhere(email_id, now)
+        .await
+        .err()?;
+    log::error!(
+        "error cutting off the MCP grants of {email_id} in every org, so the user is kept: {e}"
+    );
+    Some(MetaHttpResponse::internal_error(MCP_CUT_OFF_REFUSED))
+}
+
+/// The org's cut-off before a membership delete, dated past any consent racing it, so a re-add
+/// revives no grant the later delete misses; `Some` refuses the removal, which the caller retries.
+async fn cut_off_mcp_in(org_id: &str, email_id: &str) -> Option<Response> {
+    let ahead = config::utils::time::now_micros()
+        .saturating_add(infra::mcp_oauth::policy::CONSENT_DURING_DELETE_MICROS);
+    let e = db::mcp_policy::bump_not_before(org_id, email_id, ahead)
+        .await
+        .err()?;
+    log::error!(
+        "error cutting off the MCP grants of {email_id} in {org_id}, so the membership is kept: {e}"
+    );
+    Some(MetaHttpResponse::internal_error(MCP_CUT_OFF_REFUSED))
+}
+
 /// Re-reads the stored memberships, so a membership added since the first read is not deleted.
 async fn is_sole_membership(membership: &UserOrg, email_id: &str) -> bool {
     match infra::table::org_users::list_org_ids_by_user_on_writer(email_id).await {
@@ -1606,6 +1677,10 @@ async fn remove_user_with_last_membership(
 ) -> Option<Response> {
     if membership.role.eq(&UserRole::ServiceAccount) && user.is_external {
         return Some(MetaHttpResponse::forbidden("Not Allowed"));
+    }
+    // before the row delete: a region whose replicated delete fails keeps its row and user id
+    if let Some(refusal) = cut_off_mcp_everywhere(&user.email).await {
+        return Some(refusal);
     }
     let deleted = remove_with_tuples(user, membership, db::user::delete(&user.email)).await;
     // The user row went with the last org; their chats must not outlive it.
@@ -1629,7 +1704,11 @@ async fn remove_one_membership(user: &DBUser, membership: &UserOrg) -> Option<Re
     {
         return Some(MetaHttpResponse::forbidden("Not Allowed"));
     }
-    let removal = db::org_users::remove(&membership.name, &user.email);
+    if let Some(refusal) = cut_off_mcp_in(&membership.name, &user.email).await {
+        return Some(refusal);
+    }
+    // bounded as a user delete is, so a stalled removal fails for retry instead of hanging
+    let removal = db::org_users::remove_bounding(&membership.name, &user.email, true);
     if let Err(e) = remove_with_tuples(user, membership, removal).await {
         log::error!(
             "error deleting user {} from {} : {e}",
@@ -1885,6 +1964,7 @@ mod tests {
     use config::meta::user::{UserRole, UserType};
     use infra::{
         db::{self as infra_db, get_orm_client_rw},
+        mcp_oauth::policy,
         table as infra_table,
     };
     #[cfg(feature = "enterprise")]
@@ -2315,11 +2395,59 @@ mod tests {
             .len()
     }
 
+    /// One MCP grant of `email` in each org, and the user's id.
+    async fn seed_mcp_grants(email: &str, orgs: &[&str]) -> (String, Vec<String>) {
+        use infra::mcp_oauth::grant::{self, AppClass, Grant};
+        let user_id = infra_table::users::get_id_by_email(email)
+            .await
+            .unwrap()
+            .unwrap();
+        let now = config::utils::time::now_micros();
+        let grant = Grant {
+            seq: 1,
+            client_id: "client".to_string(),
+            app_class: AppClass::Local,
+            client_name: "App".to_string(),
+            client_domain: String::new(),
+            redirect_host: "127.0.0.1".to_string(),
+            redirect_hash: String::new(),
+            access: grant::ACCESS_READ,
+            region: "default".to_string(),
+            remote_machine: false,
+            remote_machine_at: 0,
+            created_at: now,
+            consented_at: now,
+            last_used_at: now,
+            revoked_at: 0,
+            signed_in_at: now,
+        };
+        let mut keys = Vec::new();
+        for org in orgs {
+            let key = grant::grant_key(org, &user_id, "g").unwrap();
+            assert!(grant::create(&key, &grant).await.unwrap(), "{key}");
+            keys.push(key);
+        }
+        (user_id, keys)
+    }
+
+    /// Whether the grant is gone, and whether the cut-off that keeps a copy of it dead is set.
+    async fn mcp_revoked(org: &str, user_id: &str, email: &str, key: &str) -> (bool, bool) {
+        let gone = infra::mcp_oauth::grant::get(key).await.unwrap().is_none();
+        let policy = policy::user_policy(org, user_id, email).await.unwrap();
+        (
+            gone,
+            policy.not_before.contains_key(&policy::email_hash(email)),
+        )
+    }
+
     #[tokio::test]
-    async fn test_remove_user_from_org_deletes_their_query_history_in_that_org() {
+    async fn test_remove_user_from_org_deletes_their_query_history_and_mcp_grants_in_that_org() {
         let _guard = set_up().await;
         let email = "history-leaver@example.com";
         create_user_with_history(email).await;
+        let (user_id, grants) = seed_mcp_grants(email, &["dummy", "other"]).await;
+        let far = config::utils::time::now_micros() + 86_400_000_000;
+        let seeded = policy::bump_user_cut_off(email, far).await.unwrap();
 
         let resp = remove_user_from_org("dummy", email, "admin@zo.dev", RemovalTarget::User)
             .await
@@ -2327,6 +2455,73 @@ mod tests {
         assert_eq!(resp.status(), http::StatusCode::OK);
         assert_eq!(history_count("dummy", email).await, 0);
         assert_eq!(history_count("other", email).await, 1);
+        assert_eq!(
+            mcp_revoked("dummy", &user_id, email, &grants[0]).await,
+            (true, true)
+        );
+        // the only membership took the users row, so the cut-off of every org covers "other"
+        assert_eq!(
+            mcp_revoked("other", &user_id, email, &grants[1]).await,
+            (false, true)
+        );
+        // one write before the delete, and one in the transaction that removed the row
+        let policy = policy::user_policy("other", &user_id, email).await.unwrap();
+        assert_eq!(policy.cut_off(email), seeded + 2);
+    }
+
+    #[tokio::test]
+    async fn removing_one_membership_cuts_off_mcp_before_the_delete_and_after_a_re_add() {
+        let _guard = set_up().await;
+        // The cut-offs outlive the run, so each run needs its own email.
+        let email = format!("mcp-one-org-leaver-{}@example.com", config::ider::uuid());
+        let email = email.as_str();
+        create_user_with_history(email).await;
+        organization::check_and_create_org_without_ofga("other")
+            .await
+            .unwrap();
+        infra_table::org_users::add("other", email, UserRole::User, "", None)
+            .await
+            .unwrap();
+        let (user_id, grants) = seed_mcp_grants(email, &["dummy"]).await;
+
+        let removing_at = config::utils::time::now_micros();
+        let resp = remove_user_from_org("dummy", email, "admin@zo.dev", RemovalTarget::User)
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), http::StatusCode::OK);
+        assert_eq!(
+            mcp_revoked("dummy", &user_id, email, &grants[0]).await,
+            (true, true)
+        );
+        // a racing consent: membership read before the delete, grant written after the cut-off
+        let (_, raced) = seed_mcp_grants(email, &["dummy"]).await;
+        let removed = policy::user_policy("dummy", &user_id, email).await.unwrap();
+        assert!(removed.cut_off(email) >= removing_at + policy::CONSENT_DURING_DELETE_MICROS);
+        // a delete paused past every removal cut-off: the grant is newer than all of them
+        let paused = infra::mcp_oauth::grant::grant_key("dummy", &user_id, "paused").unwrap();
+        let (mut late, _) = infra::mcp_oauth::grant::get(&raced[0])
+            .await
+            .unwrap()
+            .unwrap();
+        late.consented_at = removed.cut_off(email) + 1;
+        late.created_at = late.consented_at;
+        assert!(
+            infra::mcp_oauth::grant::create(&paused, &late)
+                .await
+                .unwrap()
+        );
+        infra_table::org_users::add("dummy", email, UserRole::User, "", None)
+            .await
+            .unwrap();
+        let policy = policy::user_policy("dummy", &user_id, email).await.unwrap();
+        let now = config::utils::time::now_micros();
+        for key in [&raced[0], &paused] {
+            let (grant, _) = infra::mcp_oauth::grant::get(key).await.unwrap().unwrap();
+            assert!(
+                !infra::mcp_oauth::grant::is_live(&grant, &policy, email, now),
+                "{key}"
+            );
+        }
     }
 
     async fn write_user_memory(org: &str, user_id: &str) {
@@ -2506,15 +2701,33 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_delete_user_deletes_their_query_history() {
+    async fn test_delete_user_deletes_their_query_history_and_mcp_grants() {
         let _guard = set_up().await;
         let email = "history-deleted@example.com";
         create_user_with_history(email).await;
+        organization::check_and_create_org_without_ofga("other")
+            .await
+            .unwrap();
+        infra_table::org_users::add("other", email, UserRole::User, "", None)
+            .await
+            .unwrap();
+        let orgs = ["dummy", "other"];
+        let (user_id, grants) = seed_mcp_grants(email, &orgs).await;
 
+        let deleting_at = config::utils::time::now_micros();
         let resp = delete_user(email).await.unwrap();
         assert_eq!(resp.status(), http::StatusCode::OK);
         assert_eq!(history_count("dummy", email).await, 0);
         assert_eq!(history_count("other", email).await, 0);
+        for (org, key) in orgs.iter().zip(&grants) {
+            assert_eq!(
+                mcp_revoked(org, &user_id, email, key).await,
+                (true, true),
+                "{org}"
+            );
+        }
+        let policy = policy::user_policy("dummy", &user_id, email).await.unwrap();
+        assert!(policy.cut_off(email) >= deleting_at + policy::CONSENT_DURING_DELETE_MICROS);
     }
 
     async fn drop_query_history_table() {
