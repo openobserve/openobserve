@@ -1340,31 +1340,100 @@ pub(crate) async fn readable_alert_ids(
     let listed = db::authz::list_permitted_objects(org_id, user_id, "GET", object_type)
         .await
         .map_err(|e| MetaHttpResponse::forbidden(e.to_string()))?;
-    Ok(listed.and_then(|objects| permitted_alert_ids(&objects, object_type, org_id)))
+    let Some(listed) =
+        listed.and_then(|objects| ListedAlerts::parse(&objects, object_type, org_id))
+    else {
+        return Ok(None);
+    };
+    let current = match alert_folders(org_id, &listed.scoped_ids()).await {
+        Ok(current) => current,
+        Err(e) => return Err(MetaHttpResponse::internal_error(e.to_string())),
+    };
+    Ok(Some(listed.permitted(&current)))
 }
 
-/// Alert ids in a ListObjects answer; `None` when it holds the org-wide grant.
-/// A per-alert grant is listed as `{type}:{folder}/{id}`, a folder grant as `{type}:{id}`.
-#[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
-pub(crate) fn permitted_alert_ids(
-    objects: &[String],
-    object_type: &str,
+/// The public folder id of each alert, composite or anomaly config among `ids`.
+#[cfg(feature = "enterprise")]
+async fn alert_folders(
     org_id: &str,
-) -> Option<Vec<String>> {
-    if objects.contains(&format!("{object_type}:_all_{org_id}")) {
-        return None;
+    ids: &[&str],
+) -> anyhow::Result<std::collections::HashMap<String, String>> {
+    let mut folders = std::collections::HashMap::new();
+    if ids.is_empty() {
+        return Ok(folders);
     }
-    let mut ids: Vec<String> = objects
-        .iter()
-        .filter_map(|object| object.split_once(':').map(|(_, rest)| rest))
-        .filter(|rest| !rest.starts_with("_all_"))
-        .filter_map(|rest| rest.rsplit('/').next())
-        .filter(|id| !id.is_empty())
-        .map(str::to_string)
-        .collect();
-    ids.sort();
-    ids.dedup();
-    Some(ids)
+    let conn = infra::db::get_orm_client_ro().await;
+    folders.extend(infra::table::alerts::folder_ids_by_ids(conn, org_id, ids).await?);
+    for composite in infra::table::alert_composites::list_by_ids(conn, org_id, ids).await? {
+        folders.insert(composite.id, composite.folder_id);
+    }
+    let anomalies =
+        infra::table::anomaly_detection::config::folder_pks_by_ids(conn, org_id, ids).await?;
+    let pks: Vec<String> = anomalies.iter().map(|(_, pk)| pk.clone()).collect();
+    let public = infra::table::folders::get_public_ids_by_pks(conn, &pks).await?;
+    for (id, pk) in anomalies {
+        if let Some(folder_id) = public.get(&pk) {
+            folders.insert(id, folder_id.clone());
+        }
+    }
+    Ok(folders)
+}
+
+/// The alerts a ListObjects answer names: a folder grant lists `{type}:{id}`, a per-alert grant
+/// `{type}:{folder}/{id}`, which holds only while the alert is still in that folder.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct ListedAlerts {
+    ids: Vec<String>,
+    scoped: Vec<(String, String)>,
+}
+
+#[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+impl ListedAlerts {
+    /// `None` when the answer holds the org-wide grant.
+    pub(crate) fn parse(objects: &[String], object_type: &str, org_id: &str) -> Option<Self> {
+        if objects.contains(&format!("{object_type}:_all_{org_id}")) {
+            return None;
+        }
+        let mut listed = Self::default();
+        for rest in objects
+            .iter()
+            .filter_map(|object| object.split_once(':').map(|(_, rest)| rest))
+            .filter(|rest| !rest.starts_with("_all_"))
+        {
+            match rest.rsplit_once('/') {
+                Some((folder, id)) if !folder.is_empty() && !id.is_empty() => {
+                    listed.scoped.push((folder.to_string(), id.to_string()))
+                }
+                Some(_) => {}
+                None if !rest.is_empty() => listed.ids.push(rest.to_string()),
+                None => {}
+            }
+        }
+        Some(listed)
+    }
+
+    /// Ids whose per-alert grant names a folder, to look up where they live now.
+    pub(crate) fn scoped_ids(&self) -> Vec<&str> {
+        self.scoped.iter().map(|(_, id)| id.as_str()).collect()
+    }
+
+    /// Readable ids, given each scoped alert's current folder; a grant left on the folder an
+    /// alert moved out of opens nothing, as the alert's own GET route decides.
+    pub(crate) fn permitted(
+        self,
+        current: &std::collections::HashMap<String, String>,
+    ) -> Vec<String> {
+        let mut ids = self.ids;
+        ids.extend(
+            self.scoped
+                .into_iter()
+                .filter(|(folder, id)| current.get(id) == Some(folder))
+                .map(|(_, id)| id),
+        );
+        ids.sort();
+        ids.dedup();
+        ids
+    }
 }
 
 /// Keeps only the ids the caller may read; `None` means every alert is readable.
@@ -2235,19 +2304,27 @@ mod tests {
     }
 
     #[test]
-    fn permitted_alert_ids_strip_the_folder_of_a_per_alert_grant() {
+    fn a_per_alert_grant_opens_the_alert_only_in_its_current_folder() {
         let objects = vec![
             "alert:2abc".to_string(),
             "alert:billing/2def".to_string(),
+            "alert:billing/2moved".to_string(),
             "alert:2abc".to_string(),
         ];
+        let listed = ListedAlerts::parse(&objects, "alert", "org1").unwrap();
+        assert_eq!(listed.scoped_ids(), vec!["2def", "2moved"]);
+        let current = std::collections::HashMap::from([
+            ("2def".to_string(), "billing".to_string()),
+            ("2moved".to_string(), "ops".to_string()),
+        ]);
         assert_eq!(
-            permitted_alert_ids(&objects, "alert", "org1"),
-            Some(vec!["2abc".to_string(), "2def".to_string()])
+            listed.permitted(&current),
+            vec!["2abc".to_string(), "2def".to_string()]
         );
         let all = vec!["alert:_all_org1".to_string(), "alert:2abc".to_string()];
-        assert_eq!(permitted_alert_ids(&all, "alert", "org1"), None);
-        assert_eq!(permitted_alert_ids(&[], "alert", "org1"), Some(vec![]));
+        assert_eq!(ListedAlerts::parse(&all, "alert", "org1"), None);
+        let none = ListedAlerts::parse(&[], "alert", "org1").unwrap();
+        assert!(none.permitted(&Default::default()).is_empty());
     }
 
     /// Each history read lists permitted alerts whatever the list switch says (o2-enterprise#3566).

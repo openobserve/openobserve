@@ -109,7 +109,6 @@ pub async fn get_by_name(
 }
 
 /// Whether a folder other than `except_folder_id` has `folder_name` in any letter case.
-/// Both sides go through the database's `LOWER`, so they fold the same way on every backend.
 pub async fn name_taken(
     org_id: &str,
     folder_name: &str,
@@ -130,14 +129,47 @@ async fn name_taken_with<C: ConnectionTrait>(
     let mut query = Entity::find()
         .filter(Column::Org.eq(org_id))
         .filter(Column::Type.eq(folder_type_into_i16(folder_type)))
-        .filter(
-            Expr::expr(Func::lower(Expr::col(Column::Name)))
-                .eq(Func::lower(Expr::val(folder_name.to_string()))),
-        );
+        .filter(name_in_any_case(folder_name));
     if let Some(folder_id) = except_folder_id {
         query = query.filter(Column::FolderId.ne(folder_id));
     }
     Ok(query.one(client).await?.is_some())
+}
+
+/// The folder named `folder_name` in any letter case, preferring the exact spelling.
+pub async fn get_by_name_any_case(
+    org_id: &str,
+    folder_name: &str,
+    folder_type: FolderType,
+) -> Result<Option<Folder>, errors::Error> {
+    let client = get_orm_client_ro().await;
+    get_by_name_any_case_with(client, org_id, folder_name, folder_type).await
+}
+
+async fn get_by_name_any_case_with<C: ConnectionTrait>(
+    client: &C,
+    org_id: &str,
+    folder_name: &str,
+    folder_type: FolderType,
+) -> Result<Option<Folder>, errors::Error> {
+    let models = Entity::find()
+        .filter(Column::Org.eq(org_id))
+        .filter(Column::Type.eq(folder_type_into_i16(folder_type)))
+        .filter(name_in_any_case(folder_name))
+        .order_by_asc(Column::Id)
+        .all(client)
+        .await?;
+    let exact = models.iter().position(|m| m.name == folder_name);
+    Ok(exact
+        .map(|i| models[i].clone())
+        .or_else(|| models.into_iter().next())
+        .map(Folder::from))
+}
+
+/// Both sides go through the database's `LOWER`, so they fold the same way on every backend.
+fn name_in_any_case(folder_name: &str) -> sea_orm::sea_query::SimpleExpr {
+    Expr::expr(Func::lower(Expr::col(Column::Name)))
+        .eq(Func::lower(Expr::val(folder_name.to_string())))
 }
 
 /// Checks if the folder with the given ID exists.
@@ -696,6 +728,18 @@ mod tests {
                 .await
                 .unwrap()
         );
+    }
+
+    #[tokio::test]
+    async fn get_by_name_any_case_finds_a_case_variant() {
+        let db = refs_test_db().await;
+        let found = get_by_name_any_case_with(&db, "org", "NAME PK2", FolderType::Dashboards)
+            .await
+            .unwrap()
+            .map(|folder| folder.name);
+        assert_eq!(found.as_deref(), Some("Name pk2"));
+        let missing = get_by_name_any_case_with(&db, "org", "Name pk2", FolderType::Alerts).await;
+        assert_eq!(missing.unwrap(), None);
     }
 
     #[test]

@@ -613,6 +613,30 @@ pub async fn list_fully_decoded<C: ConnectionTrait>(
     )
 }
 
+/// The public folder id of each of the org's alerts among `ids`; other ids are skipped.
+pub async fn folder_ids_by_ids<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    ids: &[&str],
+) -> Result<HashMap<String, String>, errors::Error> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    Ok(alerts::Entity::find()
+        .select_only()
+        .column(alerts::Column::Id)
+        .column(folders::Column::FolderId)
+        .join(JoinType::InnerJoin, alerts::Relation::Folders.def())
+        .filter(folders::Column::Type.eq::<i16>(folder_type_into_i16(FolderType::Alerts)))
+        .filter(folders::Column::Org.eq(org_id))
+        .filter(alerts::Column::Id.is_in(ids.iter().copied()))
+        .into_tuple::<(String, String)>()
+        .all(conn)
+        .await?
+        .into_iter()
+        .collect())
+}
+
 /// Lists every alert in the org as [`AlertSummaryRow`], selecting only the columns it needs.
 pub async fn list_summary_rows<C: ConnectionTrait>(
     conn: &C,
