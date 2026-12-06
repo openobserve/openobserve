@@ -34,6 +34,10 @@ use config::meta::{
     synthetics::SyntheticListItem,
 };
 use openobserve_synthetics::RESULTS_STREAM;
+use search_service::{
+    input::{RangeLimit, SearchInput},
+    streaming::collect,
+};
 use serde_json::Value;
 
 const LOOKBACK_MICROS: i64 = 24 * 60 * 60 * 1_000_000;
@@ -111,16 +115,9 @@ async fn latest_result_per_check(
         ..Default::default()
     };
 
-    let resp = search_service::cache::search(
-        &config::ider::ksuid(),
-        org_id,
-        StreamType::Logs,
-        None,
-        &req,
-        String::new(),
-        false,
-        None,
-        false,
+    let resp = collect::search(
+        SearchInput::new(config::ider::ksuid(), org_id, StreamType::Logs, req)
+            .with_range_limit(RangeLimit::Skip),
     )
     .await;
 

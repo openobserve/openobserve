@@ -23,8 +23,7 @@ use proto::cluster_rpc::{
     GetLicenseUsageRequest, GetLicenseUsageResponse, GetResultRequest, GetResultResponse,
     GetSourcemapFileRequest, GetSourcemapFileResponse, GetTableRequest, GetTableResponse,
     GetWorkflowInputsRequest, GetWorkflowInputsResponse, QueryStatusRequest, QueryStatusResponse,
-    SearchPartitionRequest, SearchPartitionResponse, SearchRequest, SearchResponse,
-    search_server::Search,
+    SearchRequest, SearchResponse, search_server::Search,
 };
 use tonic::{Request, Response, Status};
 #[cfg(feature = "enterprise")]
@@ -39,7 +38,11 @@ use {
 };
 
 use crate as SearchService;
-use crate::searcher::Searcher;
+use crate::{
+    input::{RangeLimit, SearchInput},
+    searcher::Searcher,
+    streaming::{collect, collect::search_by_partitions},
+};
 
 #[tonic::async_trait]
 impl Search for Searcher {
@@ -55,65 +58,37 @@ impl Search for Searcher {
         let start = std::time::Instant::now();
         let req = req.into_inner();
         set_parent_or_trace_id(&tracing::Span::current(), parent_cx, &req.trace_id);
+
         let mut request = json::from_slice::<search::Request>(&req.request)
             .map_err(|e| Status::internal(format!("failed to parse search request: {e}")))?;
         // The sender resolved the permission; an old sender without the field gets redaction.
         request.raw_streams = Some(search::RawStreams::from(req.raw_streams));
         let stream_type = StreamType::from(req.stream_type.as_str());
+
         // a job's leader runs here, so partition planning and the aggregation cache stay local
-        let ret = if request.search_type == Some(search::SearchEventType::SearchJob) {
-            let job_size = request.query.size;
-            let res = match config::meta::sql::resolve_stream_names(&request.query.sql) {
-                Ok(streams) => {
-                    SearchService::streaming::collect::search_partition_mode(
-                        &req.trace_id,
-                        &req.org_id,
-                        req.user_id.as_deref().unwrap_or_default(),
-                        &mut request,
-                        stream_type,
-                        streams,
-                        None,
-                        String::new(),
-                        tracing::Span::current(),
-                        false,
-                    )
-                    .await
-                }
-                Err(e) => Err(infra::errors::Error::Message(e.to_string())),
-            };
-            // a larger SQL LIMIT wins inside the pipeline; cut before the rows cross gRPC
+        let is_job = request.search_type == Some(search::SearchEventType::SearchJob);
+        let job_size = request.query.size;
+        let input = SearchInput::new(&req.trace_id, &req.org_id, stream_type, request)
+            .with_user_id(req.user_id.as_deref())
+            // A job reads its whole window, and any other sender already cut it.
+            .with_range_limit(RangeLimit::Skip);
+
+        let ret = if is_job {
+            let res = search_by_partitions(input).await;
+            // a larger SQL LIMIT wins inside the search; cut before the rows cross gRPC
             res.map(|mut res| {
                 truncate_job_rows(&mut res, job_size);
                 res
             })
         } else {
-            SearchService::cache::search(
-                &req.trace_id,
-                &req.org_id,
-                stream_type,
-                req.user_id.clone(),
-                &request,
-                "".to_string(),
-                false,
-                None,
-                false,
-            )
-            .await
+            collect::search(input).await
         };
 
-        match ret {
-            Ok(mut ret) => {
-                ret.set_took(start.elapsed().as_millis() as usize);
-                let response = json::to_vec(&ret).map_err(|e| {
-                    Status::internal(format!("failed to serialize search response: {e}"))
-                })?;
-                Ok(Response::new(SearchResponse {
-                    trace_id: req.trace_id,
-                    response,
-                }))
-            }
-            Err(e) => Err(search_error_status(&e, "search failed")),
-        }
+        let ret = ret.map(|mut ret| {
+            ret.set_took(start.elapsed().as_millis() as usize);
+            ret
+        });
+        search_reply(req.trace_id, ret)
     }
 
     #[tracing::instrument(name = "grpc:search:search_multi", skip_all)]
@@ -127,72 +102,35 @@ impl Search for Searcher {
 
         let req = req.into_inner();
         set_parent_or_trace_id(&tracing::Span::current(), parent_cx, &req.trace_id);
-        let request =
+
+        let mut request =
             json::from_slice::<search::MultiStreamRequest>(&req.request).map_err(|e| {
                 Status::internal(format!("failed to parse multi-stream search request: {e}"))
             })?;
+
         let stream_type = StreamType::from(req.stream_type.as_str());
         let raw_streams = search::RawStreams::from(req.raw_streams);
-        let ret = SearchService::search_multi(
-            &req.trace_id,
-            &req.org_id,
-            stream_type,
-            None,
-            Some(raw_streams),
-            &request,
-        )
-        .await;
+        let trace_id = SearchService::leader_trace_id(&req.trace_id);
+        // A multi-window alert's `#ResultArray#` VRL compares its windows, so it sees them all at
+        // once; the response keeps the rows flat unless the caller asked for one array per query.
+        let per_query_response = request.per_query_response;
+        request.per_query_response = true;
+        let (queries, post_vrl) = request.split_queries();
 
-        match ret {
-            Ok(ret) => {
-                let response = json::to_vec(&ret).map_err(|e| {
-                    Status::internal(format!("failed to serialize search response: {e}"))
-                })?;
-                Ok(Response::new(SearchResponse {
-                    trace_id: req.trace_id,
-                    response,
-                }))
-            }
-            Err(e) => Err(search_error_status(&e, "search failed")),
+        let mut inputs = Vec::with_capacity(queries.len());
+        for mut query in queries {
+            query
+                .decode()
+                .map_err(|e| Status::invalid_argument(format!("decode sql error: {e:?}")))?;
+            query.raw_streams = Some(raw_streams.clone());
+            inputs.push(
+                SearchInput::new(&trace_id, &req.org_id, stream_type, query)
+                    .with_range_limit(RangeLimit::Skip),
+            );
         }
-    }
 
-    async fn search_partition(
-        &self,
-        req: Request<SearchPartitionRequest>,
-    ) -> Result<Response<SearchPartitionResponse>, Status> {
-        let req = req.into_inner();
-        let mut request = json::from_slice::<search::SearchPartitionRequest>(&req.request)
-            .map_err(|e| {
-                Status::internal(format!("failed to parse search partition request: {e}"))
-            })?;
-        request.raw_streams = Some(search::RawStreams::from(req.raw_streams));
-        let stream_type = StreamType::from(req.stream_type.as_str());
-        let ret = SearchService::search_partition(
-            &req.trace_id,
-            &req.org_id,
-            None,
-            stream_type,
-            &request,
-            req.skip_max_query_range,
-            true, // allow streamings aggs cache for grpc search partition
-        )
-        .await;
-
-        match ret {
-            Ok(ret) => {
-                let response = json::to_vec(&ret).map_err(|e| {
-                    Status::internal(format!(
-                        "failed to serialize search partition response: {e}"
-                    ))
-                })?;
-                Ok(Response::new(SearchPartitionResponse {
-                    trace_id: req.trace_id,
-                    response,
-                }))
-            }
-            Err(e) => Err(search_error_status(&e, "search partition failed")),
-        }
+        let ret = collect::search_multi(inputs, per_query_response, post_vrl).await;
+        search_reply(req.trace_id, ret)
     }
 
     async fn get_table(
@@ -524,6 +462,17 @@ impl Search for Searcher {
 }
 
 /// A 503 stays decodable by the caller; other errors keep the text callers already parse.
+/// The gRPC reply of a search: its serialized result, or the status its error maps to.
+fn search_reply<T: serde::Serialize>(
+    trace_id: String,
+    ret: Result<T, infra::errors::Error>,
+) -> Result<Response<SearchResponse>, Status> {
+    let ret = ret.map_err(|e| search_error_status(&e, "search failed"))?;
+    let response = json::to_vec(&ret)
+        .map_err(|e| Status::internal(format!("failed to serialize search response: {e}")))?;
+    Ok(Response::new(SearchResponse { trace_id, response }))
+}
+
 fn search_error_status(e: &infra::errors::Error, context: &str) -> Status {
     e.to_unavailable_status()
         .unwrap_or_else(|| Status::internal(format!("{context}: {e}")))

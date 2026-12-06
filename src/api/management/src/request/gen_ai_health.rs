@@ -38,6 +38,10 @@ use config::{
     utils::{json, sql::quote_sql_string, time::now_micros},
 };
 use db::model_pricing::DefinitionMatch;
+use search_service::{
+    input::{RangeLimit, SearchInput},
+    streaming::collect,
+};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
@@ -489,13 +493,12 @@ fn all_pass(total: i64, include_samples: bool) -> Vec<HealthCheck> {
         .collect()
 }
 
-/// The search window after the caller's max query range for the stream is applied.
+/// The search window after the caller's max query range for the stream is applied; the cache
+/// keys on it, so it is cut here instead of in each search.
 #[derive(Debug)]
 struct Window {
     start: i64,
     end: i64,
-    /// The note the search attaches when the start was moved; empty when it was not.
-    range_error: String,
 }
 
 impl Window {
@@ -516,26 +519,10 @@ impl Window {
             Self {
                 start: end - max_micros,
                 end,
-                range_error: format!(
-                    "Query duration is modified due to query range restriction of {max_hours} hours"
-                ),
             }
         } else {
-            Self {
-                start,
-                end,
-                range_error: String::new(),
-            }
+            Self { start, end }
         }
-    }
-
-    /// Whether a response is missing data. The search also flags a window clamped to the max
-    /// query range as partial, with only the range note in `function_error`; its hits are
-    /// complete for the clamped window, so that alone is not a failure.
-    fn is_real_partial(&self, resp: &config::meta::search::Response) -> bool {
-        resp.is_partial
-            && (self.range_error.is_empty()
-                || resp.function_error.iter().any(|e| *e != self.range_error))
     }
 }
 
@@ -559,19 +546,13 @@ async fn run_sql(
         ..Default::default()
     };
     let trace_id = config::ider::generate_trace_id();
-    let resp = search_service::cache::search(
-        &trace_id,
-        org_id,
-        StreamType::Traces,
-        Some(user_id.to_string()),
-        &req,
-        window.range_error.clone(),
-        false,
-        None,
-        false,
+    let resp = collect::search(
+        SearchInput::new(&trace_id, org_id, StreamType::Traces, req)
+            .with_user_id(Some(user_id))
+            .with_range_limit(RangeLimit::Skip),
     )
     .await?;
-    if window.is_real_partial(&resp) {
+    if resp.is_partial {
         anyhow::bail!("partial search result: {}", resp.function_error.join("; "));
     }
     Ok(resp.hits)
@@ -1364,31 +1345,12 @@ mod tests {
     }
 
     #[test]
-    fn a_range_clamp_alone_is_not_a_partial_result() {
+    fn a_window_is_cut_to_the_newest_max_query_range_hours() {
         const HOUR: i64 = 3600 * 1_000_000;
         let end = 1_000 * HOUR;
-        // Seven days on a stream capped at 24 h: the start moves and the note is set.
         let w = Window::clamped(end - 7 * 24 * HOUR, end, 24);
         assert_eq!((w.start, w.end), (end - 24 * HOUR, end));
-        let clamp_only = config::meta::search::Response {
-            is_partial: true,
-            function_error: vec![w.range_error.clone()],
-            ..Default::default()
-        };
-        assert!(!w.is_real_partial(&clamp_only));
-        // A real gap on top of the clamp still fails.
-        let mut gap = clamp_only.clone();
-        gap.function_error.insert(
-            0,
-            config::meta::search::PARTIAL_ERROR_RESPONSE_MESSAGE.into(),
-        );
-        assert!(w.is_real_partial(&gap));
-        // Without a clamp every partial result fails.
-        let w = Window::clamped(end - HOUR, end, 24);
-        assert!(w.range_error.is_empty());
-        assert_eq!(w.start, end - HOUR);
-        assert!(w.is_real_partial(&clamp_only));
-        // No cap configured.
+        assert_eq!(Window::clamped(end - HOUR, end, 24).start, end - HOUR);
         assert_eq!(Window::clamped(1, end, 0).start, 1);
     }
 
