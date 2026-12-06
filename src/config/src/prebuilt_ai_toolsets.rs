@@ -237,14 +237,15 @@ mod tests {
     }
 
     #[test]
-    fn presets_with_writes_list_exact_tools_and_keep_writes_allowed() {
+    fn presets_list_exact_tools_and_keep_writes_allowed() {
+        // The first presets ship read-only with globs; they predate the exact-name rule.
+        const LEGACY_READ_ONLY: [&str; 3] = ["datadog", "dynatrace", "grafana"];
         let mut with_writes = 0;
         for preset in &prebuilt_ai_toolsets().presets {
-            let writes = preset.strings("write_tools").unwrap();
-            if writes.is_empty() {
+            if LEGACY_READ_ONLY.contains(&preset.id.as_str()) {
                 continue;
             }
-            with_writes += 1;
+            let writes = preset.strings("write_tools").unwrap();
             let allowed = preset.strings("allowed_tools").unwrap();
             for tool in &allowed {
                 assert!(
@@ -253,6 +254,7 @@ mod tests {
                     preset.id
                 );
             }
+            with_writes += usize::from(!writes.is_empty());
             for tool in &writes {
                 assert!(
                     allowed.contains(tool),
