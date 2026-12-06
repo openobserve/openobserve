@@ -1536,6 +1536,7 @@ fn oauth_failure(org_id: &str, id: &str, error: CodeError) -> Response {
         CodeError::InvalidState => (StatusCode::BAD_REQUEST, "invalid_state"),
         CodeError::Changed => (StatusCode::CONFLICT, "connection_changed"),
         CodeError::ReconnectRequired => (StatusCode::BAD_REQUEST, "reconnect_required"),
+        CodeError::NotConnected => (StatusCode::BAD_REQUEST, "not_connected"),
         CodeError::Renewing | CodeError::BackingOff => {
             (StatusCode::SERVICE_UNAVAILABLE, "renewing")
         }
@@ -1674,7 +1675,11 @@ async fn saved_row(
 ) -> OrgToolset {
     match infra::table::org_ai_toolsets::get_with(primary, org_id, id).await {
         Ok(Some(stored)) => stored,
-        _ => written,
+        Ok(None) => written,
+        Err(e) => {
+            log::warn!("[org_id:{org_id}] toolset {id} not re-read after its save: {e}");
+            written
+        }
     }
 }
 
@@ -4005,5 +4010,34 @@ mod tests {
         assert!(matches!(auth, McpAuth::OauthAuthorizationCode(_)));
         let source = include_str!("toolsets.rs");
         assert!(source.contains("keep_locked: Some(Box::new(oauth_code::keep_locked_auth))"));
+    }
+
+    #[tokio::test]
+    async fn discovery_never_sends_a_stored_token_to_an_overridden_url() {
+        let auth = json!({
+            "type": "oauth_authorization_code",
+            "authorize_url": "https://v.example.com/a", "token_url": "https://v.example.com/t",
+            "client_id": "c", "client_secret": "s", "access_token": "tok-stored"
+        });
+        let mut row = stored_oauth();
+        row.data =
+            Some(json!({"url": "https://mcp.example.com/mcp", "auth": auth.clone()}).to_string());
+        let mut overridden = auth;
+        overridden["access_token"] = "***".into();
+        overridden["client_secret"] = "s".into();
+        let body = DiscoverRequest {
+            id: Some(row.id.clone()),
+            overrides: Some(
+                json!({"url": "https://elsewhere.example.com/mcp", "auth": overridden}),
+            ),
+            ..Default::default()
+        };
+        let (entry, auth) = discover_entry(Some(&row), body).unwrap();
+        assert_eq!(entry.url, "https://elsewhere.example.com/mcp");
+        let McpAuth::OauthAuthorizationCode(code) = auth else {
+            panic!("an authorization-code toolset")
+        };
+        let refused = oauth_code::discover_token(&row, &code, &entry.url, TEST_TIMEOUT).await;
+        assert_eq!(refused.err(), Some(CodeError::Changed));
     }
 }

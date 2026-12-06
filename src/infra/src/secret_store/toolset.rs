@@ -373,22 +373,26 @@ pub fn parse_data(toolset: &OrgToolset) -> Result<Value, SecretErrorCode> {
 /// header values are.
 pub fn has_oauth_secret(kind: &str, data: &Value) -> bool {
     let non_empty = |v: &Value| v.as_str().is_some_and(|text| !text.is_empty());
-    let auth_type = data.pointer("/auth/type").and_then(Value::as_str);
-    kind == KIND_MCP
-        && matches!(
-            auth_type,
-            Some(AUTH_CLIENT_CREDENTIALS | AUTH_AUTHORIZATION_CODE)
-        )
-        && (["client_secret", "access_token", "refresh_token"]
+    let field = |name: &str| {
+        data.pointer(&pointer(&["auth", name]))
+            .is_some_and(non_empty)
+    };
+    if kind != KIND_MCP {
+        return false;
+    }
+    match data.pointer("/auth/type").and_then(Value::as_str) {
+        Some(AUTH_CLIENT_CREDENTIALS) => {
+            field("client_secret")
+                || data
+                    .pointer("/auth/extra_params")
+                    .and_then(Value::as_object)
+                    .is_some_and(|params| params.values().any(non_empty))
+        }
+        Some(AUTH_AUTHORIZATION_CODE) => ["client_secret", "access_token", "refresh_token"]
             .iter()
-            .any(|field| {
-                data.pointer(&pointer(&["auth", field]))
-                    .is_some_and(non_empty)
-            })
-            || data
-                .pointer("/auth/extra_params")
-                .and_then(Value::as_object)
-                .is_some_and(|params| params.values().any(non_empty)))
+            .any(|name| field(name)),
+        _ => false,
+    }
 }
 
 pub fn automation_allowed(data: &Value) -> bool {
@@ -1767,6 +1771,11 @@ mod tests {
         assert!(tokens_only.secret_bearing());
         let replicated = Candidate::classify(code_toolset("", "", json!({})), &[]);
         assert!(!replicated.secret_bearing());
+        let mut knobs = code_toolset("", "", json!({}));
+        let mut data: Value = serde_json::from_str(knobs.data.as_deref().unwrap()).unwrap();
+        data["auth"]["extra_params"] = json!({"user_scope": "chat:read"});
+        knobs.data = Some(data.to_string());
+        assert!(!Candidate::classify(knobs, &[]).secret_bearing());
 
         let org_update = FakeAuthz::allowing(&[("ai_toolsets:_all_acme", "PUT")]);
         assert_eq!(inline.admit_at(&user(), &org_update, true).await, Ok(()));
