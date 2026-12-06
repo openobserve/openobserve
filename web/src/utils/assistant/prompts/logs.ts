@@ -21,6 +21,7 @@ import {
   finish,
   ident,
   inline,
+  num,
   promptClock,
   promptRange,
   queryChip,
@@ -461,4 +462,148 @@ export function buildNoStreamPrompt(input: NoStreamInput, t: TranslateFn = gt): 
     platform && `I'm on ${platform}.`,
   ]);
   return { text, chips: [], title: t("assistant.entry.title.setUpIngestion") };
+}
+
+/** One ranked Drill down field: its most different value (null for "no value") and each side's share or median. */
+export interface DrillDownFindingInput {
+  field: string;
+  kind: "categorical" | "numeric";
+  value: string | null;
+  selectionShare: number | null;
+  baselineShare: number | null;
+  selectionMedian?: number | null;
+  baselineMedian?: number | null;
+}
+
+/** What the Logs Drill down compared and found; values are observed data, so they travel only in the chip. */
+export interface DrillDownExplainInput {
+  org: string;
+  stream: string;
+  streamType?: string;
+  range: PromptRange;
+  timeZone: string;
+  comparison: "brush" | "custom" | "errors" | "filter" | "slow" | "recent" | "none";
+  /** The brushed window, for "brush". */
+  selection?: PromptRange;
+  /** The duration field and its p90 threshold, for "slow". */
+  slow?: { field: string; threshold: number };
+  /** The search filter both sides share (or the compared filter, for "filter"). */
+  query?: string;
+  findings: DrillDownFindingInput[];
+  together: {
+    pairs: { field: string; value: string | null }[];
+    selectionShare: number;
+    baselineShare: number;
+  } | null;
+}
+
+const pct = (share: number | null | undefined): string =>
+  share === null || share === undefined ? "unknown" : `${num(share * 100)}%`;
+
+function comparisonSentence(input: DrillDownExplainInput): string {
+  const range = promptRange(input.range, input.timeZone);
+  if (input.comparison === "brush" && input.selection)
+    return `The selection is ${promptRange(input.selection, input.timeZone)}; the baseline is the rest of ${range}.`;
+  if (input.comparison === "errors")
+    return `The selection is the error rows and the baseline every other row over ${range}.`;
+  if (input.comparison === "slow") {
+    const field = input.slow ? ident(input.slow.field) : null;
+    return field && input.slow
+      ? `The selection is the slow rows, \`${field}\` above its p90 of ${num(input.slow.threshold)}, and the baseline every other row over ${range}.`
+      : `The selection is the slowest 10% of rows and the baseline every other row over ${range}.`;
+  }
+  if (input.comparison === "filter")
+    return `The selection is the rows matching the filter in the attached Query block and the baseline every other row over ${range}.`;
+  if (input.comparison === "recent")
+    return `The selection is the second half of ${range} and the baseline the first half.`;
+  if (input.comparison === "custom")
+    return `The selection is the rows inside the chosen band and the baseline every other row over ${range}.`;
+  return `There is no comparison; these are the most common values over ${range}.`;
+}
+
+function findingText(finding: DrillDownFindingInput, comparing: boolean): string | null {
+  const field = ident(finding.field);
+  if (!field) return null;
+  if (finding.kind === "numeric") {
+    const s = finding.selectionMedian;
+    const b = finding.baselineMedian;
+    if (s === null || s === undefined) return null;
+    return comparing && b !== null && b !== undefined
+      ? `\`${field}\` median ${num(s)} vs ${num(b)}`
+      : `\`${field}\` median ${num(s)}`;
+  }
+  return comparing
+    ? `\`${field}\` ${pct(finding.selectionShare)} vs ${pct(finding.baselineShare)}`
+    : `\`${field}\` ${pct(finding.selectionShare)}`;
+}
+
+/** Explain what changed: comparison and shares in the text, every field value in the Drill down chip. */
+export function buildDrillDownExplainPrompt(
+  input: DrillDownExplainInput,
+  t: TranslateFn = gt,
+): PromptBuild {
+  const comparing = input.comparison !== "none";
+  const stream = inline(input.stream, 60);
+  const label = t("drillDownPage.findingsChip", { name: raw(stream) });
+  const chip = doorChip({
+    kind: "field",
+    key: `${input.org}|${input.stream}|drilldown|${JSON.stringify([input.comparison, input.selection, input.findings, input.together])}`,
+    label,
+    short: raw(stream),
+    ref: {
+      type: "log_drilldown",
+      org: input.org,
+      stream: input.stream,
+      streamType: input.streamType ?? "logs",
+      from: input.range.from,
+      to: input.range.to,
+    },
+    data: {
+      comparison: input.comparison,
+      ...(input.selection && { selection: input.selection }),
+      ...(input.slow && { slow: input.slow }),
+      findings: input.findings.map((f) => ({ ...f, value: fieldValueOf(f.field, f.value) })),
+      together: input.together && {
+        ...input.together,
+        pairs: input.together.pairs.map((p) => ({ ...p, value: fieldValueOf(p.field, p.value) })),
+      },
+    },
+    sent: "serialized",
+  });
+  const query = input.query?.trim()
+    ? queryChip(
+        {
+          org: input.org,
+          query: input.query,
+          language: "filter",
+          stream: input.stream,
+          range: input.range,
+        },
+        t,
+      )
+    : null;
+  const name = ident(input.stream);
+  const listed = input.findings
+    .map((finding) => findingText(finding, comparing))
+    .filter((text): text is string => text !== null);
+  const together = input.together;
+  const text = finish([
+    name
+      ? `Explain what changed in stream \`${name}\`.`
+      : "Explain what changed in the stream named in the attached Drill down block.",
+    comparisonSentence(input),
+    query && input.comparison !== "filter" && "The search filter is in the attached Query block.",
+    listed.length > 0 &&
+      (comparing
+        ? `Top fields, share of their most different value (selection vs baseline): ${listed.join(", ")}.`
+        : `Top fields, share of their most common value: ${listed.join(", ")}.`),
+    "Each field's values are in the attached Drill down block.",
+    together &&
+      together.pairs.length > 1 &&
+      `${together.pairs.length} of those values occur together in ${pct(together.selectionShare)} of the selection vs ${pct(together.baselineShare)} of the baseline.`,
+    comparing
+      ? "What do these differences point to, and what should I check next?"
+      : "What stands out in these values, and what should I check next?",
+  ]);
+  return { text, chips: query ? [chip, query] : [chip], title: label };
 }
