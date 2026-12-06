@@ -40,8 +40,10 @@ use config::{
         stream::{FileKey, StreamParams, StreamPartition, StreamType},
     },
     utils::{
-        json, schema::filter_source_by_partition_key, sql::is_eligible_for_histogram,
-        time::now_micros,
+        json,
+        schema::filter_source_by_partition_key,
+        sql::is_eligible_for_histogram,
+        time::{now_micros, second_micros},
     },
 };
 use hashbrown::HashMap;
@@ -59,14 +61,19 @@ use {
     tracing::info_span,
 };
 
+#[cfg(feature = "enterprise")]
+use crate::datafusion::physical_optimizer::sdr_redact::redaction_digest;
 use crate::{
+    cache::rows::RowsCacheKey,
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     partition::{
+        RowsPartition,
         aggregate::{prepare_streaming_aggregate, run_agg_without_cache},
+        cell_partitions,
         cpu_cores::estimated_secs,
         sql_context::{PartitionMode, PartitionSqlContext},
         stream_files::collect_stream_files,
-        time_partitions,
+        time_partitions, time_step,
     },
 };
 
@@ -139,6 +146,21 @@ impl UsageReport<'_> {
             }),
         }
     }
+}
+
+/// Which caches a partition plan reads and writes.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum PartitionCache<'a> {
+    Off,
+    Aggs,
+    /// The aggregation cache, and the row cache keyed on this planned request.
+    AggsAndRows(&'a search::Request),
+}
+
+/// The row cache's cut of a time-ordered row query: its key and its partitions in read order.
+pub(crate) struct RowsCachePlan {
+    pub(crate) key: RowsCacheKey,
+    pub(crate) parts: Vec<RowsPartition>,
 }
 
 // Please note: `query_fn` which is the vrl needs to be base64::decoded
@@ -371,7 +393,6 @@ pub(crate) async fn search_with_usage(
     }
 }
 
-#[tracing::instrument(name = "service:search_partition", skip(req))]
 pub async fn search_partition(
     trace_id: &str,
     org_id: &str,
@@ -380,6 +401,25 @@ pub async fn search_partition(
     req: &search::SearchPartitionRequest,
     use_cache: bool,
 ) -> Result<search::SearchPartitionResponse, Error> {
+    let cache = if use_cache {
+        PartitionCache::Aggs
+    } else {
+        PartitionCache::Off
+    };
+    let (resp, _) = plan_partitions(trace_id, org_id, user_id, stream_type, req, cache).await?;
+    Ok(resp)
+}
+
+/// Cuts a search's window into partitions; the row cache plan is set when the row cache cut it.
+#[tracing::instrument(name = "service:search_partition", skip(req, cache))]
+pub(crate) async fn plan_partitions(
+    trace_id: &str,
+    org_id: &str,
+    user_id: Option<&str>,
+    stream_type: StreamType,
+    req: &search::SearchPartitionRequest,
+    cache: PartitionCache<'_>,
+) -> Result<(search::SearchPartitionResponse, Option<RowsCachePlan>), Error> {
     let cfg = get_config();
 
     let role_group = req.search_type.map(RoleGroup::from);
@@ -412,7 +452,7 @@ pub async fn search_partition(
     let fields = match &ctx.mode {
         PartitionMode::Single => {
             log::info!("[trace_id {trace_id}] search_partition: return single partition");
-            return Ok(resp);
+            return Ok((resp, None));
         }
         PartitionMode::ByTime => None,
         PartitionMode::AggCache(fields) => Some(fields),
@@ -420,8 +460,18 @@ pub async fn search_partition(
 
     let total_secs = estimated_secs(trace_id, &ctx, role_group, resp.original_size).await?;
     let Some(fields) = fields else {
-        resp.partitions = time_partitions(trace_id, &ctx, total_secs, stream_files.max_query_range);
-        return Ok(resp);
+        let step = time_step(trace_id, &ctx, total_secs, stream_files.max_query_range);
+        let rows = match cache {
+            PartitionCache::AggsAndRows(planned) => {
+                rows_cache_plan(trace_id, &ctx, planned, &raw_streams, step).await
+            }
+            PartitionCache::Off | PartitionCache::Aggs => None,
+        };
+        resp.partitions = match &rows {
+            Some(plan) => plan.parts.iter().map(|part| part.range).collect(),
+            None => time_partitions(&ctx, step),
+        };
+        return Ok((resp, rows));
     };
 
     if run_agg_without_cache(
@@ -434,23 +484,81 @@ pub async fn search_partition(
             "[trace_id {trace_id}] search_partition: return single partition because the aggregation is small: total_secs ({total_secs}) <= aggs_min_num_partition_secs ({}) and range <= 2 days",
             cfg.limit.aggs_min_num_partition_secs
         );
-        return Ok(resp);
+        return Ok((resp, None));
     }
 
+    let use_cache = !matches!(cache, PartitionCache::Off);
     let Some((streaming_id, strategy)) =
         prepare_streaming_aggregate(trace_id, req, &ctx, fields, &raw_streams, use_cache).await?
     else {
         log::info!(
             "[trace_id {trace_id}] search_partition: return single partition because the aggregation cache declined the query"
         );
-        return Ok(resp);
+        return Ok((resp, None));
     };
     streaming_aggs_exec::registry::set_owner(&streaming_id, user_id.map(str::to_string));
     resp.streaming_output = true;
     resp.streaming_aggs = true;
     resp.streaming_id = Some(streaming_id);
     resp.partitions = strategy.to_time_partitions(ctx.sql_order_by);
-    Ok(resp)
+    Ok((resp, None))
+}
+
+/// Cuts the window on the row cache grid around the cells already cached, or `None` when the
+/// request may not be cached or the window holds no whole cell.
+async fn rows_cache_plan(
+    trace_id: &str,
+    ctx: &PartitionSqlContext,
+    planned: &search::Request,
+    #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))]
+    raw_streams: &search::RawStreams,
+    step: i64,
+) -> Option<RowsCachePlan> {
+    let sql = &ctx.sql;
+    let stream = sql.stream_names.first()?;
+    #[cfg(feature = "enterprise")]
+    let digest = redaction_digest(
+        &sql.org_id,
+        sql.stream_type,
+        &sql.stream_names,
+        Some(raw_streams),
+    );
+    #[cfg(not(feature = "enterprise"))]
+    let digest: Option<String> = None;
+    let key = RowsCacheKey::new(
+        &sql.org_id,
+        sql.stream_type,
+        stream.table(),
+        planned,
+        digest.as_deref(),
+        ctx.sql_order_by == config::meta::sql::OrderBy::Desc,
+    )?;
+
+    let (start, end) = sql.time_range;
+    // A cleared cache still writes the cells it searches, so the next search reads them.
+    let cached = if planned.clear_cache {
+        Vec::new()
+    } else {
+        key.cached_ranges(start, end).await
+    };
+    let cacheable_before = now_micros() - second_micros(get_config().limit.cache_delay_secs);
+    let parts = cell_partitions(
+        (start, end),
+        step,
+        ctx.sql_order_by,
+        &cached,
+        cacheable_before,
+    )?;
+
+    let hits = parts
+        .iter()
+        .filter(|part| part.source == partition::RowsSource::Cached)
+        .count();
+    log::info!(
+        "[trace_id {trace_id}] search_partition: row cache serves {hits} of {} partitions",
+        parts.len()
+    );
+    Some(RowsCachePlan { key, parts })
 }
 
 #[cfg(feature = "enterprise")]
