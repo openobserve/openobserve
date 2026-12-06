@@ -87,8 +87,6 @@ pub mod search_job;
 pub mod search_stream;
 pub mod utils;
 
-/// SearchStreamData
-
 #[utoipa::path(
     post,
     path = "/{org_id}/_search",
@@ -224,8 +222,6 @@ pub async fn search(
     }
 }
 
-/// SearchAround
-
 #[utoipa::path(
     get,
     path = "/{org_id}/{stream_name}/_around",
@@ -287,8 +283,6 @@ pub async fn around_v1(
 ) -> Response {
     around_inner(org_id, stream_name, headers, user_email, url_query, None).await
 }
-
-/// SearchAroundV2
 
 #[utoipa::path(
     post,
@@ -368,8 +362,6 @@ pub async fn around_v2(
     )
     .await
 }
-
-/// SearchTopNValues
 
 #[utoipa::path(
     get,
@@ -560,7 +552,7 @@ async fn build_search_request_per_field(
         sql: decoded_sql.clone(),
         size: req
             .size
-            .unwrap_or(config::get_config().limit.query_values_default_num),
+            .unwrap_or(get_config().limit.query_values_default_num),
         start_time,
         end_time,
         query_fn: req.vrl_fn.as_deref().and_then(decode_query_fn),
@@ -1039,8 +1031,6 @@ pub(crate) async fn security_scope_admits(
     true
 }
 
-/// SearchStreamPartition
-
 #[utoipa::path(
     post,
     path = "/{org_id}/_search_partition",
@@ -1139,8 +1129,6 @@ pub async fn search_partition(
     );
     res
 }
-
-/// Search History
 
 #[utoipa::path(
     post,
@@ -1332,7 +1320,6 @@ pub async fn search_history(
     Json(search_res).into_response()
 }
 
-/// GetResultSchema
 #[utoipa::path(
     post,
     path = "/{org_id}/result_schema",

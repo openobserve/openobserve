@@ -20,12 +20,13 @@ use axum::{
     response::Response,
 };
 use config::{
-    meta::search::{Request, Response as SearchResponse, StreamResponses, ValuesRequest},
+    meta::search::{
+        Request, Response as SearchResponse, SearchEventType, StreamResponses, ValuesRequest,
+    },
     utils::json,
 };
 use futures::{FutureExt, stream::StreamExt};
 use hashbrown::HashMap;
-use log;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search_service::streaming::{EVENT_CHANNEL_SIZE, QueryError, stream_search};
@@ -58,8 +59,6 @@ impl StreamError for QueryError {
         event
     }
 }
-
-/// Search HTTP2 streaming endpoint
 
 #[utoipa::path(
     post,
@@ -124,8 +123,6 @@ pub async fn search_http2_stream(
     let run = |tx| stream_search(input, tx).map(Some);
     serve_stream_search(ctx, run, http_span, move |results| shape.apply(results))
 }
-
-/// Values  HTTP2 streaming endpoint
 
 #[utoipa::path(
     post,
@@ -286,14 +283,10 @@ fn reshape_values_page(res: &mut SearchResponse, field: &str) {
     res.hits = vec![hit];
 }
 
-/// The permission a stream search needs; Insights has its own grant. [pure]
-fn stream_resource_type(
-    search_type: Option<config::meta::search::SearchEventType>,
-) -> StreamPermissionResourceType {
+/// The permission a stream search needs; Insights has its own grant.
+fn stream_resource_type(search_type: Option<SearchEventType>) -> StreamPermissionResourceType {
     match search_type {
-        Some(config::meta::search::SearchEventType::Insights) => {
-            StreamPermissionResourceType::Insights
-        }
+        Some(SearchEventType::Insights) => StreamPermissionResourceType::Insights,
         _ => StreamPermissionResourceType::Search,
     }
 }

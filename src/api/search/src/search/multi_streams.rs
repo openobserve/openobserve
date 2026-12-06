@@ -92,7 +92,6 @@ struct MultiSearch {
     per_query_response: bool,
 }
 
-/// SearchStreamData
 #[utoipa::path(
     post,
     path = "/{org_id}/_search_multi",
@@ -215,7 +214,6 @@ pub async fn search_multi(
     res
 }
 
-/// SearchMultiStreamPartition
 #[utoipa::path(
     post,
     path = "/{org_id}/_search_partition_multi",
@@ -332,7 +330,6 @@ pub async fn _search_partition_multi(
     res
 }
 
-/// SearchAround
 #[utoipa::path(
     get,
     path = "/{org_id}/{stream_names}/_around_multi",
@@ -581,7 +578,6 @@ fn around_multi_sqls(
     Ok(sqls)
 }
 
-/// SearchStreamMulti HTTP2 streaming endpoint
 #[utoipa::path(
     post,
     path = "/{org_id}/_search_multi_stream",
