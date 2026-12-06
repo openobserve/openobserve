@@ -2,15 +2,19 @@ import { describe, it, expect } from "vitest";
 import { buildPrefillFromLogs, logsAlertSnapshot, type LogsPrefillInput } from "./fromLogs";
 import { isPrefillBlocked, normalizePrefill } from "../alertPrefill";
 
-const logs = (overrides: Partial<LogsPrefillInput> = {}): LogsPrefillInput => ({
-  streamNames: ["k8s_logs"],
-  streamType: "logs",
-  sqlMode: false,
-  rawQuery: "code = 200",
-  resolvedSql: 'select * from "k8s_logs" WHERE code = 200',
-  datetime: { type: "relative", relativeTimePeriod: "15m" },
-  ...overrides,
-});
+// Unless a case says otherwise, Logs resolves the typed filter to itself.
+const logs = (overrides: Partial<LogsPrefillInput> = {}): LogsPrefillInput => {
+  const rawQuery = overrides.rawQuery ?? "code = 200";
+  return {
+    streamNames: ["k8s_logs"],
+    streamType: "logs",
+    sqlMode: false,
+    rawQuery,
+    resolvedSql: `select * from "k8s_logs"${rawQuery ? ` WHERE ${rawQuery}` : ""}`,
+    datetime: { type: "relative", relativeTimePeriod: "15m" },
+    ...overrides,
+  };
+};
 
 const keys = (p: ReturnType<typeof buildPrefillFromLogs>) => p.warnings.map((w) => w.key);
 
@@ -134,17 +138,48 @@ describe("buildPrefillFromLogs", () => {
       expect(p.sql).toBe(`SELECT count(*) AS matches FROM "a" WHERE ${where} HAVING count(*) >= 1`);
     });
 
-    it("counts the selected stream's arm when the search left that stream out of the front", () => {
+    it("reads the selected stream's arm when the search left that stream out of the front", () => {
       const p = buildPrefillFromLogs(
         logs({
           streamNames: ["a", "b"],
           rawQuery: "match_all('x')",
-          resolvedSql: `select "_timestamp",level, 'b' as _stream_name from "b" WHERE match_all('x') UNION ALL BY NAME select "_timestamp",level, 'a' as _stream_name from "a" WHERE level = 'x'`,
+          resolvedSql: `select "_timestamp",level, 'b' as _stream_name from "b" WHERE match_all('x') UNION ALL BY NAME select "_timestamp",level, 'a' as _stream_name from "a" WHERE NOT (level = 'x')`,
         }),
       );
       expect(p.sql).toBe(
-        `SELECT count(*) AS matches FROM "a" WHERE level = 'x' HAVING count(*) >= 1`,
+        `SELECT count(*) AS matches FROM "a" WHERE NOT (level = 'x') HAVING count(*) >= 1`,
       );
+    });
+
+    // Logs puts the stream's own name in place of _stream_name, which is no column the alert can read.
+    it("draws the selected stream's resolved filter, not the typed one", () => {
+      const rawQuery = "level = 'error' AND _stream_name != 'rum'";
+      const p = buildPrefillFromLogs(
+        logs({
+          streamNames: ["app", "rum"],
+          rawQuery,
+          resolvedSql: `select *, 'app' as _stream_name from "app" WHERE level = 'error' AND 'app' != 'rum' UNION ALL BY NAME select *, 'rum' as _stream_name from "rum" WHERE level = 'error' AND 'rum' != 'rum'`,
+        }),
+      );
+      expect(p.queryType).toBe("sql");
+      expect(p.sql).toBe(
+        `SELECT count(*) AS matches FROM "app" WHERE level = 'error' AND 'app' != 'rum' HAVING count(*) >= 1`,
+      );
+      expect(JSON.stringify(p.conditions ?? null)).not.toContain("_stream_name");
+    });
+
+    it("draws an equivalent field under the column the selected stream has", () => {
+      const p = buildPrefillFromLogs(
+        logs({
+          streamNames: ["app", "rum"],
+          rawQuery: "severity = 'error'",
+          resolvedSql: `select *, 'app' as _stream_name from "app" WHERE level = 'error' UNION ALL BY NAME select *, 'rum' as _stream_name from "rum" WHERE severity = 'error'`,
+        }),
+      );
+      expect(p.queryType).toBe("custom");
+      expect(p.conditions!.conditions).toEqual([
+        expect.objectContaining({ column: "level", operator: "=", value: "error" }),
+      ]);
     });
 
     it("keeps a regex match in SQL, whose escapes differ from the builder's regexp_like", () => {

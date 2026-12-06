@@ -349,6 +349,20 @@ const buildPlaceholderRegex = (
 };
 
 /**
+ * Names of every `{{name}}`, `${name}` and `$name` placeholder in text whose variable list is not
+ * known, with the name characters and formats the substitution above accepts.
+ */
+export const placeholderNamesIn = (text: string): string[] => {
+  const name = "([a-zA-Z0-9_-]*[a-zA-Z0-9_])";
+  const format = `(?::\\s*(?:${VARIABLE_FORMATS.join("|")})\\s*)?`;
+  const regex = new RegExp(
+    `\\{\\{\\s*${name}\\s*${format}\\}\\}|\\$\\{\\s*${name}\\s*${format}\\}|\\$${name}`,
+    "g",
+  );
+  return [...new Set([...text.matchAll(regex)].map((match) => match[1] ?? match[2] ?? match[3]))];
+};
+
+/**
  * Normalize variable syntax by stripping whitespace inside {{ }}, ${ }, and around format specifiers.
  * e.g., "{{ hello }}" → "{{hello}}", "${ hello : csv }" → "${hello:csv}"
  */

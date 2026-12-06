@@ -32,6 +32,7 @@ import {
 } from "@/ts/interfaces/alertPrefill";
 import { sanitizeAlertNamePart, periodMinutesFromRange, warn } from "../alertPrefill";
 import { formulaLeafRefs, isFormulaQuery, queryRefs } from "@/utils/dashboard/promql/formula";
+import { placeholderNamesIn } from "@/utils/dashboard/variables/variablesUtils";
 import { selectorMetricNames } from "@/utils/dashboard/exemplars/exemplarPlacement";
 
 /** Panel types whose shape has no meaningful row count to alert on. */
@@ -274,15 +275,12 @@ export const panelQueryChoices = (
     query: executedPanelQuery(metadataQueries, index) ?? queries[index]?.query ?? "",
   }));
 
-/** `$name` / `${name}` variables of the raw panel query, when the executed query replaced them. */
+/** Dashboard variables of the raw panel query, when the executed query replaced them. */
 const substitutedVariables = (rawQuery: unknown, executedQuery: string | undefined): string[] => {
   if (typeof rawQuery !== "string" || !executedQuery || executedQuery.trim() === rawQuery.trim()) {
     return [];
   }
-  const names = [...rawQuery.matchAll(/\$\{([A-Za-z_]\w*)[^}]*\}|\$([A-Za-z_]\w*)/g)].map(
-    (m) => `$${m[1] ?? m[2]}`,
-  );
-  return [...new Set(names)];
+  return placeholderNamesIn(rawQuery).map((name) => `$${name}`);
 };
 
 /** A formula's own text has no variables; its referenced inputs, nested formulas included, hold them. */
@@ -331,7 +329,7 @@ export const buildPrefillFromPanel = (
         )
       : codeModeStreams(query, sourceQuery);
   // Raw text from a query that never ran may still hold dashboard variables the evaluator cannot fill.
-  if (!input.executedQuery && /\$(\w|\{)/.test(sourceQuery)) {
+  if (!input.executedQuery && placeholderNamesIn(sourceQuery).length) {
     warnings.push(warn("unresolvedQuery", "blocking"));
   }
   const fixedVariables =

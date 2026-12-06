@@ -64,6 +64,45 @@ describe("buildPrefillFromPanel", () => {
     });
   });
 
+  // Every placeholder spelling dashboard substitution accepts, and its name characters.
+  it.each([
+    ["mustache", "svc = '{{svc}}'", "$svc"],
+    ["mustache with spaces and a format", "svc IN ({{ svc : singlequote }})", "$svc"],
+    ["braces with spaces", "svc = '${ svc }'", "$svc"],
+    ["a hyphenated name", "svc = '${service-name}'", "$service-name"],
+    ["a name starting with a digit", "svc = '${1st_tier}'", "$1st_tier"],
+    ["a bare hyphenated name", "svc = '$service-name'", "$service-name"],
+  ])("names a variable written as %s", (_, where, variable) => {
+    const p = buildPrefillFromPanel(
+      sqlPanel({
+        queries: [
+          { ...sqlPanel().queries[0], query: `SELECT count(*) FROM "k8s_logs" WHERE ${where}` },
+        ],
+        executedQuery: `SELECT count(*) FROM "k8s_logs" WHERE svc = 'api'`,
+      }),
+      makeId,
+    );
+    expect(p.warnings.find((w) => w.key === "panelVariablesFixed")?.params).toEqual({
+      variables: variable,
+    });
+  });
+
+  it("blocks a never-run query that still holds a mustache variable", () => {
+    const p = buildPrefillFromPanel(
+      sqlPanel({
+        queries: [
+          {
+            ...sqlPanel().queries[0],
+            query: `SELECT count(*) FROM "k8s_logs" WHERE svc = '{{svc}}'`,
+          },
+        ],
+        executedQuery: undefined,
+      }),
+      makeId,
+    );
+    expect(p.warnings.map((w) => w.key)).toContain("unresolvedQuery");
+  });
+
   it("adds no variable notice when the executed query equals the raw one", () => {
     const p = buildPrefillFromPanel(
       sqlPanel({ executedQuery: 'SELECT count(*) as cnt FROM "k8s_logs"' }),

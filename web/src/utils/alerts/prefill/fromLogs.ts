@@ -217,24 +217,26 @@ export const buildPrefillFromLogs = (input: LogsPrefillInput): AlertPrefill => {
   // fragment: the builder draws it when it can, else it becomes a count over the
   // resolved filter — say so, because the query will not look like what was typed.
   const filter = input.heldFilterDropped ? "" : (input.rawQuery ?? "").trim();
-  const conditions = input.sqlMode ? null : filterConditions(filter);
+  let sql = ((input.sqlMode ? input.rawQuery : input.resolvedSql) ?? "").trim();
+  // Logs rewrites the typed filter per stream (_stream_name, mapped fields), so the
+  // alert reads the selected stream's resolved WHERE, not the text that was typed.
+  const where = input.sqlMode
+    ? null
+    : resolvedFilterOf(stripDisplayOnlyClauses(sql).sql, streamName);
+  const conditions = filter && where ? filterConditions(where) : null;
   if (input.heldFilterDropped) {
     warnings.push(warn("heldFilterDropped", "warning"));
   } else if (!input.sqlMode && filter && !conditions) {
     warnings.push(warn("convertedToSql", "info"));
   }
 
-  let sql = ((input.sqlMode ? input.rawQuery : input.resolvedSql) ?? "").trim();
   let counted = false;
   if (conditions) {
     sql = "";
-  } else if (!input.sqlMode) {
-    const where = resolvedFilterOf(stripDisplayOnlyClauses(sql).sql, streamName);
+  } else if (where !== null && streamName) {
     // An unexpected shape stays as resolved, so an unresolved template still blocks.
-    if (where !== null && streamName) {
-      sql = countSql(streamName, where);
-      counted = true;
-    }
+    sql = countSql(streamName, where);
+    counted = true;
   }
 
   // Time bucketing produces one row per bucket; an alert evaluates a single
