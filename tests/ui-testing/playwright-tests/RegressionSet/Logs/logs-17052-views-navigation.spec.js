@@ -16,7 +16,7 @@ const { getOrgIdentifier } = require("../../utils/cloud-auth.js");
 const { uniqueSuffix } = require("../../utils/unique-suffix.js");
 const {
   recordCanvasText,
-  canvasDateTimeTexts,
+  canvasTextBoxes,
 } = require("../../utils/canvas-text-recorder.js");
 
 const ORG = getOrgIdentifier() || "default";
@@ -27,6 +27,23 @@ const NON_ASCII = "café naïve 日本";
 const LATENCIES = [120, 250, 480, 900, 1500, 3000];
 // Asia/Kolkata has no DST, so a fixed offset converts its wall-clock labels.
 const KOLKATA_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+const DATE_TIME_TEXT = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/;
+
+/** Date-time texts drawn on the shown Build chart's canvases only. */
+async function pieDateTimeTexts(page) {
+  const boxes = await canvasTextBoxes(page);
+  const chart = await page
+    .locator('[data-test="logs-build-query-page"] canvas:visible')
+    .first()
+    .boundingBox();
+  if (!chart) return [];
+  const inside = ([x, y]) =>
+    x >= chart.x && x <= chart.x + chart.width && y >= chart.y && y <= chart.y + chart.height;
+  return boxes
+    .flat()
+    .filter((t) => t.corners.every(inside) && DATE_TIME_TEXT.test(t.text))
+    .map((t) => t.text);
+}
 
 const NEWEST_US = Math.floor(Date.now() / 1000) * 1e6 - 5 * MINUTE_US;
 const ROWS = Array.from({ length: ROW_COUNT }, (_, i) => ({
@@ -247,46 +264,51 @@ test.describe("Logs views, navigation and error messages (#17052)", () => {
     },
   );
 
-  test(
-    "#17052 P3: Visualize Pie legend shows time buckets in the user's timezone",
-    { tag: ["@bug-17052", "@P3", "@regression", "@logsRegression"] },
-    async ({ page }) => {
-      await pm.logsPage.setUserTimezoneBeforeLoad("Asia/Kolkata");
-      await recordCanvasText(page);
-      await pm.logsPage.openLogsWithParams(STREAM, {
-        period: "6h",
-        sql_mode: "false",
-        quick_mode: "false",
-      });
-      await pm.logsPage.runQueryAndWaitForResults();
-      await pm.logsPage.clickBuildToggle();
-      await pm.logsPage.expectShownVisualizeChartRendered();
-      await pm.logsPage.selectBuildChartType("pie");
+  // The browser runs in UTC, not the user's zone, so a label formatted in the browser's zone is caught.
+  test.describe("in a UTC browser", () => {
+    test.use({ timezoneId: "UTC" });
 
-      let labels = [];
-      await expect
-        .poll(async () => (labels = await canvasDateTimeTexts(page)), {
-          timeout: 30000,
-        })
-        .not.toEqual([]);
-      testLogger.info("Pie legend time labels", { labels });
-      // Read as Kolkata wall-clock, every bucket must start within the seeded rows' last hour.
-      const bucketStartsUs = labels.map((label) => {
-        const [, y, mo, d, h, mi] = label
-          .match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/)
-          .map(Number);
-        return (Date.UTC(y, mo - 1, d, h, mi) - KOLKATA_OFFSET_MS) * 1000;
-      });
-      for (const startUs of bucketStartsUs) {
-        expect(startUs, `legend ${labels.join(", ")}`).toBeGreaterThanOrEqual(
-          OLDEST_US - 60 * MINUTE_US,
-        );
-        expect(startUs, `legend ${labels.join(", ")}`).toBeLessThanOrEqual(
-          NEWEST_US,
-        );
-      }
-    },
-  );
+    test(
+      "#17052 P3: Visualize Pie legend shows time buckets in the user's timezone",
+      { tag: ["@bug-17052", "@P3", "@regression", "@logsRegression"] },
+      async ({ page }) => {
+        await pm.logsPage.setUserTimezoneBeforeLoad("Asia/Kolkata");
+        await recordCanvasText(page);
+        await pm.logsPage.openLogsWithParams(STREAM, {
+          period: "6h",
+          sql_mode: "false",
+          quick_mode: "false",
+        });
+        await pm.logsPage.runQueryAndWaitForResults();
+        await pm.logsPage.clickBuildToggle();
+        await pm.logsPage.expectShownVisualizeChartRendered();
+        await pm.logsPage.selectBuildChartType("pie");
+
+        let labels = [];
+        await expect
+          .poll(async () => (labels = await pieDateTimeTexts(page)), {
+            timeout: 30000,
+          })
+          .not.toEqual([]);
+        testLogger.info("Pie legend time labels", { labels });
+        // Read as Kolkata wall-clock, every bucket must start within the seeded rows' last hour.
+        const bucketStartsUs = labels.map((label) => {
+          const [, y, mo, d, h, mi] = label
+            .match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/)
+            .map(Number);
+          return (Date.UTC(y, mo - 1, d, h, mi) - KOLKATA_OFFSET_MS) * 1000;
+        });
+        for (const startUs of bucketStartsUs) {
+          expect(startUs, `legend ${labels.join(", ")}`).toBeGreaterThanOrEqual(
+            OLDEST_US - 60 * MINUTE_US,
+          );
+          expect(startUs, `legend ${labels.join(", ")}`).toBeLessThanOrEqual(
+            NEWEST_US,
+          );
+        }
+      },
+    );
+  });
 
   test(
     "#17052 P3: Timechart Add To Dashboard is enabled once the chart loads, with no manual Run",

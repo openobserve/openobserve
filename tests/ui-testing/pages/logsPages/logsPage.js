@@ -2313,6 +2313,15 @@ export class LogsPage {
         }));
     }
 
+    /** The text a sidebar field's first value row shows on screen (its visible part, not the screen-reader copy). */
+    async getFirstFieldValueRowShownText(field) {
+        const row = this.page.locator(this.fieldValueLabelPrefix(field)).first();
+        await row.waitFor({ state: 'visible', timeout: 20000 });
+        const shown = row.locator('[data-test="field-values-panel-value-text"] > span[aria-hidden="true"]:visible').first();
+        await shown.waitFor({ state: 'visible', timeout: 10000 });
+        return await shown.innerText();
+    }
+
     /** Sidebar fields that offer an "=" filter, in render order; the set varies by dataset. */
     async getFilterableSidebarFields(count = 2) {
         const fields = await this.page
@@ -6728,6 +6737,25 @@ export class LogsPage {
         await this.page.keyboard.press('Escape');
         // Wait for the VRL function editor container to appear
         await this.page.locator(this.fnEditor).first().waitFor({ state: 'visible', timeout: 15000 });
+    }
+
+    /** Expands the first result row and picks "Create regex pattern" from `field`'s menu. */
+    async openRegexPatternFromExpandedField(field) {
+        await this.page.locator('[data-test="o2-table-expand-0"]').click();
+        const row = this.page.locator(`[data-test="log-detail-row-${field}"]`).first();
+        await row.waitFor({ state: 'visible', timeout: 15000 });
+        await row.locator('[data-test="log-details-include-exclude-field-btn"]').click();
+        await this.page.locator('[data-test="redirect-to-regex-pattern-btn"]').click();
+    }
+
+    /** Turns the function editor off from the utilities menu; the function text stays loaded. */
+    async hideFunctionEditor() {
+        const editor = this.page.locator(this.fnEditor).first();
+        await expect(editor, 'Precondition: the function editor is shown').toBeVisible({ timeout: 15000 });
+        await this.page.locator(this.utilitiesMenuButton).click();
+        await this.page.locator('[data-test="logs-search-bar-menu-transform-editor-toggle-btn"]').click();
+        await this.page.keyboard.press('Escape');
+        await expect(editor).toBeHidden({ timeout: 15000 });
     }
 
     async clickMonacoEditor() {
@@ -13620,7 +13648,7 @@ export class LogsPage {
 
     /**
      * Live list of every POST `_search`/`_search_stream` sent from now on, optionally only those whose SQL names `stream`.
-     * Each entry: `{ type, searchType, histogram, size, sql, startTime, endTime, done }`, with the SQL decoded and whitespace-collapsed.
+     * Each entry: `{ type, searchType, histogram, size, from, sql, startTime, endTime, done }`, with the SQL decoded and whitespace-collapsed.
      */
     trackSearchRequests({ stream } = {}) {
         const sent = [];
@@ -13635,12 +13663,14 @@ export class LogsPage {
             if (req.method() !== 'POST' || !/\/_search(_stream)?$/.test(url.pathname)) return;
             let sql = '';
             let size;
+            let from;
             let startTime;
             let endTime;
             try {
                 const body = JSON.parse(req.postData() || '{}');
                 const q = body.query && typeof body.query === 'object' ? body.query : body;
                 size = q.size;
+                from = q.from;
                 startTime = q.start_time;
                 endTime = q.end_time;
                 sql = body.encoding === 'base64' ? decodeUrlSafeBase64(String(q.sql ?? '')) : String(q.sql ?? '');
@@ -13656,6 +13686,7 @@ export class LogsPage {
                 searchType: url.searchParams.get('search_type'),
                 histogram: url.searchParams.get('is_ui_histogram') === 'true',
                 size,
+                from,
                 sql,
                 startTime,
                 endTime,

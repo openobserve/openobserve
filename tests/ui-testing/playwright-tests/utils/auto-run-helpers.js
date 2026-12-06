@@ -79,12 +79,12 @@ async function ingestRows(request, org, stream, rows) {
 // least `minRows` searchable. Search-based (not stats-based), so it does not wait
 // on the periodic stats-calculation job (ZO_CALCULATE_STATS_INTERVAL) the way
 // waitForStats does; the WAL -> index lag is typically a few seconds.
-async function waitForSearchable(request, org, stream, minRows = 1, timeoutMs = 120000) {
+async function waitForSearchable(request, org, stream, minRows = 1, timeoutMs = 120000, type = 'logs') {
   const headers = { ...getAuthHeaders(), 'Content-Type': 'application/json' };
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const now = Date.now() * 1000;
-    const response = await request.post(`${apiBase()}/api/${org}/_search?type=logs`, {
+    const response = await request.post(`${apiBase()}/api/${org}/_search?type=${type}`, {
       headers,
       data: {
         query: {

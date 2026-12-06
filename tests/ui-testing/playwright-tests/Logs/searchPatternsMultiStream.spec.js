@@ -11,10 +11,17 @@ const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
 const { waitForStreamListed } = require('../utils/data-ingestion.js');
 const { getOrgIdentifier } = require('../utils/cloud-auth.js');
+const { readConfig } = require('../utils/auto-run-helpers.js');
 
 // POST /api/{org}/streams/{stream}/patterns/extract — the single-stream extraction API
 // the guard exists to keep multi-stream selections away from (web/src/services/patterns.ts).
 const PATTERNS_EXTRACT_URL = /\/streams\/[^/]+\/patterns\/extract/;
+const LOGS_SEARCH_URL = /\/_search(_stream)?\?type=logs/;
+
+// The Search tab's own query finishing is the positive sign the page settled before an absence check.
+function waitForLogsSearch(page) {
+    return page.waitForResponse((res) => LOGS_SEARCH_URL.test(res.url()) && res.request().method() === 'POST', { timeout: 60000 });
+}
 
 // Unique per-test stream names so parallel tests never collide. cleanup.spec.js reclaims
 // these via the /^e2e_multi_patterns/ prefix.
@@ -90,5 +97,66 @@ test.describe("Logs Patterns Multi-Stream Guard testcases", () => {
         // multi-stream error message must never appear (a generic errorExtractingPatterns toast may).
         await pm.logsPage.expectNoMultiStreamPatternsToast();
         testLogger.info('PASSED: no multi-stream toast for a single stream');
+    });
+    test("a single-stream Patterns link opens Search on OSS and Patterns on enterprise, with no error toast @P2", {
+        tag: ['@logs-patterns-multi-stream-guard', '@all', '@logs', '@bug-16952']
+    }, async ({ page, request }) => {
+        const { build_type: buildType } = await readConfig(request);
+        const streamA = makeStreamName('a');
+        await pm.streamsPage.createStream(streamA, 'logs');
+        try {
+            await waitForStreamListed(page, streamA, 'logs');
+
+            const extractCalls = [];
+            page.on('request', (req) => {
+                if (PATTERNS_EXTRACT_URL.test(req.url())) extractCalls.push(req.url());
+            });
+            // The edition comes from /config, not from the toggle, so an OSS build that opens the locked tab fails here.
+            const opened = buildType === 'opensource' ? 'logs' : 'patterns';
+            const extractDone = opened === 'patterns'
+                ? page.waitForResponse((res) => PATTERNS_EXTRACT_URL.test(res.url()), { timeout: 60000 })
+                : null;
+            const searchDone = opened === 'logs' ? waitForLogsSearch(page) : null;
+            const logsUrl = `${process.env.ZO_BASE_URL}/web/logs?org_identifier=${getOrgIdentifier()}`;
+            await pm.logsPage.startToastRecorder();
+            await page.goto(`${logsUrl}&stream_type=logs&stream=${streamA}&logs_visualize_toggle=patterns`, { waitUntil: 'domcontentloaded' });
+            await expect(page.locator(`[data-test="logs-${opened}-toggle"]`)).toHaveAttribute('data-state', 'on', { timeout: 30000 });
+
+            if (extractDone) {
+                await extractDone;
+            } else {
+                await searchDone;
+                await pm.logsPage.expectNoQueryInFlight(30000);
+                expect(extractCalls, 'a locked build must not call patterns/extract').toHaveLength(0);
+            }
+            await pm.logsPage.expectNoMultiStreamPatternsToast();
+            await pm.logsPage.expectNoToastContaining('Error extracting patterns');
+        } finally {
+            await pm.streamsPage.deleteStreamViaAPI(streamA);
+        }
+    });
+
+    test("a logs_visualize_toggle link with an unknown value opens the Search tab, not a blank page @P2", {
+        tag: ['@logs-patterns-multi-stream-guard', '@all', '@logs', '@bug-16952']
+    }, async ({ page }) => {
+        const streamA = makeStreamName('a');
+        await pm.streamsPage.createStream(streamA, 'logs');
+        try {
+            await waitForStreamListed(page, streamA, 'logs');
+
+            const searchDone = waitForLogsSearch(page);
+            const logsUrl = `${process.env.ZO_BASE_URL}/web/logs?org_identifier=${getOrgIdentifier()}`;
+            await pm.logsPage.startToastRecorder();
+            await page.goto(`${logsUrl}&stream_type=logs&stream=${streamA}&logs_visualize_toggle=bogus`, { waitUntil: 'domcontentloaded' });
+
+            await expect(page.locator('[data-test="logs-logs-toggle"]')).toHaveAttribute('data-state', 'on', { timeout: 30000 });
+            await expect(page.locator('[data-test="logs-search-index-list"]')).toBeVisible();
+            await searchDone;
+            await pm.logsPage.expectNoQueryInFlight(30000);
+            const errors = (await pm.logsPage.getRecordedToastMessages()).filter((m) => /error|fail|invalid|unsupported|not supported/i.test(m));
+            expect(errors, 'no error toast may fire for an unknown view').toEqual([]);
+        } finally {
+            await pm.streamsPage.deleteStreamViaAPI(streamA);
+        }
     });
 });
