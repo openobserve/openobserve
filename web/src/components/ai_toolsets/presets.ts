@@ -32,8 +32,8 @@ export interface Preset {
   url_template?: string;
   params?: PresetParam[];
   headers?: { name: string; placeholder?: string }[];
-  /** Fills in the token URL only; a review never compares it. */
-  auth?: { type: string; token_url?: string };
+  /** Fills in the OAuth URLs only; a review never compares them. */
+  auth?: { type: string; authorize_url?: string; token_url?: string };
   help?: string;
   allowed_tools?: string[];
   write_tools?: string[];

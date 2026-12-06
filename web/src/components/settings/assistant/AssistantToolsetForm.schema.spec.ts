@@ -425,4 +425,116 @@ describe("toolset form schema and payload", () => {
       "mcp.writeHeaders[0]",
     ]);
   });
+
+  describe("authorization code", () => {
+    const CONNECTED = {
+      id: "ts_2",
+      name: "pagerduty",
+      kind: "mcp",
+      data: {
+        url: "https://mcp.pagerduty.example/mcp",
+        timeout_seconds: 30,
+        headers: {},
+        auth: {
+          type: "oauth_authorization_code",
+          authorize_url: "https://app.pagerduty.example/oauth/authorize",
+          token_url: "https://app.pagerduty.example/oauth/token",
+          client_id: "app-1",
+          client_secret: "***",
+          scope: "read write",
+          extra_params: { audience: "***" },
+          connected_as: "bot@example.com",
+          expires_at: 1_900_000_000_000_000,
+          access_token: "***",
+          refresh_token: "***",
+        },
+      },
+    };
+
+    it("loads the stored fields with the secrets kept, never shown", () => {
+      const { auth } = toolsetFormOf(CONNECTED, true).mcp;
+      expect(auth).toMatchObject({
+        type: "oauth_authorization_code",
+        authorize_url: "https://app.pagerduty.example/oauth/authorize",
+        token_url: "https://app.pagerduty.example/oauth/token",
+        client_id: "app-1",
+        scope: "read write",
+        secret: { value: null, state: "unchanged" },
+        params: [{ key: "audience", value: null, state: "unchanged" }],
+      });
+      expect(JSON.stringify(auth)).not.toMatch(/access_token|refresh_token|bot@example|expires_at/);
+    });
+
+    it("saves an edit without the server-owned fields, so the connection stays", () => {
+      const values = toolsetFormOf(CONNECTED, true);
+      values.mcp.auth.scope = "read";
+      expect(toolsetDataOf(values, true).auth).toEqual({
+        type: "oauth_authorization_code",
+        authorize_url: "https://app.pagerduty.example/oauth/authorize",
+        token_url: "https://app.pagerduty.example/oauth/token",
+        client_id: "app-1",
+        client_secret: SECRET_MASK,
+        scope: "read",
+        extra_params: { audience: SECRET_MASK },
+      });
+    });
+
+    it("round-trips unchanged and keeps an Authorization header out of the request", () => {
+      const values = toolsetFormOf(CONNECTED, true);
+      values.mcp.headers = [{ key: "Authorization", value: null, state: "unchanged" }];
+      const data = toolsetDataOf(values, true);
+      expect(data.headers).toEqual({});
+      expect(toolsetFormOf({ ...CONNECTED, data }, true).mcp.auth).toEqual(
+        toolsetFormOf(CONNECTED, true).mcp.auth,
+      );
+    });
+
+    it("validates both URLs, the client id and a typed secret", () => {
+      const values = toolsetFormOf(CONNECTED, false);
+      values.name = "pagerduty";
+      expect(issuesOf(values, { ...NONE, editing: true })).toEqual([
+        "mcp.auth.secret.value=aiToolset.clientSecretRequired",
+        "mcp.auth.params.0.value=assistant.toolsets.form.enterAgain",
+      ]);
+      values.mcp.auth.authorize_url = "http://idp.example/authorize";
+      values.mcp.auth.token_url = "";
+      values.mcp.auth.client_id = " ";
+      values.mcp.auth.secret.value = SECRET_MASK;
+      values.mcp.auth.params = [];
+      expect(issuesOf(values, { ...NONE, editing: true })).toEqual([
+        "mcp.auth.authorize_url=aiToolset.oauth.authorizeUrlHttps",
+        "mcp.auth.token_url=aiToolset.oauth.tokenUrlRequired",
+        "mcp.auth.client_id=aiToolset.oauth.clientIdRequired",
+        "mcp.auth.secret.value=assistant.toolsets.form.maskValue",
+      ]);
+    });
+
+    it("lets a preset leave the URLs for the admin, who must fill them before saving", () => {
+      const values = toolsetFormDefaults();
+      values.name = "servicenow";
+      values.mcp.url = "https://now.example/mcp";
+      values.mcp.auth.type = "oauth_authorization_code";
+      expect(issuesOf(values)).toContain(
+        "mcp.auth.authorize_url=aiToolset.oauth.authorizeUrlRequired",
+      );
+    });
+
+    it("drops the connection fields from a client-credentials row", () => {
+      const stored = {
+        ...STORED,
+        data: {
+          ...STORED.data,
+          auth: {
+            type: "oauth_client_credentials",
+            token_url: "https://t.example/",
+            client_id: "c",
+          },
+        },
+      };
+      expect(toolsetFormOf(stored, true).mcp.auth).toMatchObject({
+        type: "oauth_client_credentials",
+        authorize_url: "",
+      });
+    });
+  });
 });

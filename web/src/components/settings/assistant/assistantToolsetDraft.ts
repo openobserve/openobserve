@@ -15,6 +15,8 @@
 
 import { urlCarriesCredential } from "@/utils/drafts/urlCredentials";
 
+import { AUTHORIZATION_CODE, CLIENT_CREDENTIALS } from "@/components/ai_toolsets/toolsetAuth";
+
 import {
   emptyFormAuth,
   toolsetFormDefaults,
@@ -28,9 +30,11 @@ export type ToolsetDraft = Omit<ToolsetFormValues, "mcp"> & {
 };
 
 export type DraftFieldLabel =
-  { kind: "url" | "token_url" | "client_secret" } | { kind: "header" | "param"; name: string };
+  | { kind: "url" | "authorize_url" | "token_url" | "client_secret" }
+  | { kind: "header" | "param"; name: string };
 
 const URL_PATH = "/mcp/url";
+const AUTHORIZE_URL_PATH = "/mcp/auth/authorize_url";
 const TOKEN_URL_PATH = "/mcp/auth/token_url";
 const CLIENT_SECRET_PATH = "/mcp/auth/secret/value";
 const HEADER_PATH = /^\/mcp\/(headers|writeHeaders)\/(\d+)\/value$/;
@@ -51,6 +55,10 @@ export function redactToolsetDraft(draft: ToolsetDraft): { data: ToolsetDraft; p
   if (mcp.url && urlCarriesCredential(mcp.url)) {
     mcp.url = "";
     paths.push(URL_PATH);
+  }
+  if (mcp.auth?.authorize_url && urlCarriesCredential(mcp.auth.authorize_url)) {
+    mcp.auth.authorize_url = "";
+    paths.push(AUTHORIZE_URL_PATH);
   }
   if (mcp.auth?.token_url && urlCarriesCredential(mcp.auth.token_url)) {
     mcp.auth.token_url = "";
@@ -81,6 +89,7 @@ export function draftRedactedLabels(paths: string[], data: ToolsetDraft): DraftF
   return paths.flatMap((path): DraftFieldLabel[] => {
     let label: DraftFieldLabel | null = null;
     if (path === URL_PATH) label = { kind: "url" };
+    else if (path === AUTHORIZE_URL_PATH) label = { kind: "authorize_url" };
     else if (path === TOKEN_URL_PATH) label = { kind: "token_url" };
     else if (path === CLIENT_SECRET_PATH) label = { kind: "client_secret" };
     else {
@@ -102,6 +111,7 @@ export function draftRedactedLabels(paths: string[], data: ToolsetDraft): DraftF
 /** The form field a not-kept path is typed into again. */
 export function draftFieldName(path: string): string | null {
   if (path === URL_PATH) return "mcp.url";
+  if (path === AUTHORIZE_URL_PATH) return "mcp.auth.authorize_url";
   if (path === TOKEN_URL_PATH) return "mcp.auth.token_url";
   if (path === CLIENT_SECRET_PATH) return "mcp.auth.secret.value";
   const match = HEADER_PATH.exec(path);
@@ -154,6 +164,8 @@ export function toolsetFormOfDraft(draft: unknown): ToolsetFormValues {
     ),
     auth: {
       ...emptyFormAuth(),
+      type: auth.type === AUTHORIZATION_CODE ? AUTHORIZATION_CODE : CLIENT_CREDENTIALS,
+      authorize_url: str(auth.authorize_url),
       token_url: str(auth.token_url),
       client_id: str(auth.client_id),
       scope: str(auth.scope),
