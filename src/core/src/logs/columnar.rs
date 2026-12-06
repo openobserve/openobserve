@@ -49,8 +49,11 @@ use crate::{
 
 /// The field `_bulk` sets from an action line's `_id`.
 const BULK_ID_COL: &str = "_id";
+const TOKEN_RAW_VALUE: &str = "$serde_json::private::RawValue";
+// Keep the linear duplicate checks bounded on wide records.
+const MAX_TRACKED_KEYS: usize = 128;
 
-/// Builds `_json` or `_bulk` records straight into Arrow columns of the stream's current schema.
+/// Builds log records straight into Arrow columns of the stream's current schema.
 pub struct JsonColumnar {
     stream_name: String,
     buckets: ColumnarBuckets,
@@ -160,6 +163,25 @@ impl JsonColumnar {
             .into_iter()
             .map(|idx| json::from_str(raw[idx].get()).ok())
             .collect()
+    }
+
+    /// A rejected line sends the entire request through the row path, including earlier rows.
+    pub async fn parse_multi(&mut self, body: &[u8]) -> bool {
+        let Ok(body) = std::str::from_utf8(body) else {
+            return false;
+        };
+        let mut state = RecordState::new(self);
+        for line in body.lines().filter(|line| !line.trim().is_empty()) {
+            let mut de = serde_json::Deserializer::from_str(line);
+            let Ok(input_bytes) = Record(&mut state).deserialize(&mut de) else {
+                return false;
+            };
+            if de.end().is_err() || !state.finish(input_bytes) {
+                return false;
+            }
+            tokio::task::coop::consume_budget().await;
+        }
+        true
     }
 
     /// Takes one `_bulk` data line under its action's `_id`; `false` leaves it to the JSON path.
@@ -505,7 +527,7 @@ impl<'c, 'de> RecordState<'c, 'de> {
             }
             None => {
                 let hash = self.hasher.hash_one(self.path.as_str());
-                if self.null_names.contains(&hash) {
+                if self.null_names.len() == MAX_TRACKED_KEYS || self.null_names.contains(&hash) {
                     self.fallback = true;
                     return;
                 }
@@ -519,6 +541,10 @@ impl<'c, 'de> RecordState<'c, 'de> {
     }
 
     fn push_container(&mut self) {
+        if self.containers.len() == MAX_TRACKED_KEYS {
+            self.fallback = true;
+            return;
+        }
         let col = self.columnar.col_index.get(self.path.as_str()).copied();
         self.containers
             .push((self.hasher.hash_one(self.path.as_str()), col));
@@ -626,6 +652,10 @@ impl<'c, 'de> RecordState<'c, 'de> {
         depth: u32,
     ) -> std::result::Result<usize, A::Error> {
         let first = map.next_key_seed(CowStr)?;
+        if first.as_deref() == Some(TOKEN_RAW_VALUE) {
+            self.fallback = true;
+            return skip_entries(map).map(|()| 0);
+        }
         if first.as_deref() == Some(TOKEN_NUMBER) {
             let text = map.next_value_seed(CowStr)?;
             if depth == 0 || !is_json_number(&text) {
@@ -658,7 +688,8 @@ impl<'c, 'de> RecordState<'c, 'de> {
         let mut bytes = 2;
         let mut key = Some(first);
         while let Some(name) = key {
-            if self.fallback {
+            if self.fallback || name == TOKEN_NUMBER {
+                self.fallback = true;
                 return skip_entries(map).map(|()| 0);
             }
             let parent = self.path.len();
@@ -1042,6 +1073,72 @@ mod tests {
             ("_original", DataType::Utf8),
             ("absent", DataType::Utf8),
         ])
+    }
+
+    #[tokio::test]
+    async fn multi_matches_json_rows_and_accounting() {
+        let schema = schema(&[("message", DataType::Utf8), ("count", DataType::Int64)]);
+        let first = format!(r#"{{"_timestamp":{TS},"message":"alpha","count":3}}"#);
+        let second = format!(r#"{{"_timestamp":{TS},"message":"beta"}}"#);
+        let (expected, stored_bytes, input_bytes) =
+            json_path(&schema, &format!("[{first},{second}]"), 3);
+        let mut columnar = JsonColumnar::for_schema("logs", &schema, 3, RANGE, false).unwrap();
+        let body = format!("\r\n{first}\r\n \t\r\n\u{2003}\n{second}");
+        assert!(columnar.parse_multi(body.as_bytes()).await);
+        assert_eq!(columnar.rows(), 2);
+        assert_eq!(columnar.input_bytes(), input_bytes);
+        let entries = columnar.into_entries("org").unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].data_size, stored_bytes);
+        assert_eq!(entries[0].batch.as_ref().unwrap(), &expected);
+    }
+
+    #[tokio::test]
+    async fn multi_declines_requests_when_a_later_record_needs_json() {
+        let schema = schema(&[("message", DataType::Utf8)]);
+        let first = format!(r#"{{"_timestamp":{TS},"message":"first"}}"#);
+        for line in [
+            br#"{"unknown":5}"#.as_slice(),
+            br#"{"message":"a","message":"b"}"#,
+            br#"{"message":2}"#,
+            br#"{"$serde_json::private::RawValue":null}"#,
+            br#"{"object":{"$serde_json::private::RawValue":null}}"#,
+            br#"{} trailing"#,
+            b"[{}]",
+            b"{",
+            b"\xff",
+        ] {
+            let mut columnar = JsonColumnar::for_schema("logs", &schema, 3, RANGE, false).unwrap();
+            let body = [first.as_bytes(), b"\n", line].concat();
+            assert!(!columnar.parse_multi(&body).await, "{line:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn multi_declines_records_with_too_many_tracked_keys() {
+        let schema = schema(&[("message", DataType::Utf8)]);
+        for value in ["null", "{}"] {
+            let fields = (0..=MAX_TRACKED_KEYS)
+                .map(|i| format!("\"k{i}\":{value}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            let line = format!("{{{fields}}}");
+            let mut columnar = JsonColumnar::for_schema("logs", &schema, 3, RANGE, false).unwrap();
+            assert!(!columnar.parse_multi(line.as_bytes()).await);
+        }
+    }
+
+    #[tokio::test]
+    async fn multi_declines_an_object_with_a_nonleading_number_token() {
+        let schema = schema(&[
+            ("obj", DataType::Float64),
+            ("obj__serde_json__private__number", DataType::Utf8),
+        ]);
+        let body = format!(
+            r#"{{"_timestamp":{TS},"obj":{{"k":null,"$serde_json::private::Number":"7"}}}}"#
+        );
+        let mut columnar = JsonColumnar::for_schema("logs", &schema, 3, RANGE, false).unwrap();
+        assert!(!columnar.parse_multi(body.as_bytes()).await);
     }
 
     #[test]
