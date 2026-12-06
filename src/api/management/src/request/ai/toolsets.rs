@@ -103,8 +103,8 @@ const STORE_REFS_UNCHECKED: &str = "Headers that use {{secrets.*}} or {{vars.*}}
 const URL_REFUSED: &str = "The toolset URL must not reach a loopback, private, link-local or \
                            metadata address unless the operator allows it";
 const URL_UNRESOLVED: &str = "The toolset URL's host can't be resolved";
-const TOKEN_URL_REFUSED: &str = "`auth.token_url` must not reach a loopback, private, link-local \
-                                 or metadata address unless the operator allows it";
+const TOKEN_URL_REFUSED: &str = "`auth.token_url` must not reach a loopback, link-local or \
+                                 metadata address, or a private one the operator has not allowed";
 const TOKEN_URL_UNRESOLVED: &str = "`auth.token_url`'s host can't be resolved";
 
 static LAST_TEST: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Mutex::default);
