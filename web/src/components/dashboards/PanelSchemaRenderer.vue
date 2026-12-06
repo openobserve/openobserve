@@ -2562,6 +2562,7 @@ export default defineComponent({
       drilldownArray,
       pointExplore,
       explorePoint,
+      clearPointExplore,
       onChartClick,
       openDrilldown,
       drilldownLockedReason,
@@ -2664,7 +2665,7 @@ export default defineComponent({
       const point = pointMenuAllowed.value ? event?.point : null;
       // No point to explore: the alert menu opens at once, exactly as before.
       if (!point) {
-        pointExplore.value = null;
+        clearPointExplore();
         openContextMenu(event, payload, false);
         return;
       }
@@ -3038,7 +3039,7 @@ export default defineComponent({
       hideContextMenu();
       if (!explore || explore.logs.state !== "enabled") return;
       const { target } = explore;
-      await ensureDrilldownSchema(target.queryIndex, true);
+      await ensureDrilldownSchema(target.queryIndex, true, target.resultIndex);
       cellDrawer.value = {
         open: true,
         field: "",

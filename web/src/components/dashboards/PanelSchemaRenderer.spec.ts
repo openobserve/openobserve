@@ -979,6 +979,8 @@ describe("PanelSchemaRenderer", () => {
     });
 
     it("keeps a license-locked item visible with its lock and reason", async () => {
+      // A logs chart opens traces only through correlation, so only there can a lock show.
+      asBuild("enterprise");
       const zoConfig = store.state.zoConfig as any;
       const previous = zoConfig.features;
       zoConfig.features = { traces: "locked" };
@@ -1090,6 +1092,75 @@ describe("PanelSchemaRenderer", () => {
       });
       await flushPromises();
       expect(wrapper.vm.pointExplore?.target.queryIndex).toBe(1);
+    });
+
+    it("a time-shifted query before it: View logs reads the clicked query's own panel WHERE", async () => {
+      asBuild("oss");
+      const resultSchema = vi.spyOn(searchService, "result_schema").mockResolvedValue({
+        data: { where_clause: "level = 'info'", cross_links: { stream_links: [], org_links: [] } },
+      } as any);
+      onTestFinished(() => resultSchema.mockRestore());
+      const query = breakdownPanel().queries[0];
+      const errors = "SELECT * FROM \"logs\" WHERE level = 'error'";
+      const infos = "SELECT * FROM \"logs\" WHERE level = 'info'";
+      mockLoadedData(
+        [[{ breakdown_1: "cart" }], [{ breakdown_1: "cart" }], [{ breakdown_1: "cart" }]],
+        [
+          { panelQueryIndex: 0, query: errors, timeRangeGap: { seconds: 0 } },
+          { panelQueryIndex: 0, query: errors, timeRangeGap: { seconds: 86_400_000 } },
+          { panelQueryIndex: 1, query: infos, timeRangeGap: { seconds: 0 } },
+        ],
+      );
+      await mountPanel({
+        panelSchema: breakdownPanel({
+          queries: [{ ...query, config: { time_shift: [{ offSet: "1d" }] } }, { ...query }],
+        }),
+      });
+      wrapper.vm.panelData = {
+        options: {
+          series: [0, 1, 2].map((i) => ({ originalSeriesName: "cart", _queryIndex: i })),
+        },
+        extras: { isTimeSeries: true },
+      };
+      await wrapper.vm.onChartDomContextMenu({
+        x: 10,
+        y: 10,
+        value: 3,
+        seriesIndex: 2,
+        dataIndex: 0,
+        point: { ...pointClick, seriesIndex: 2 },
+      });
+      await flushPromises();
+      await vi.waitFor(() => expect(item("view-logs").exists()).toBe(true));
+      await item("view-logs").trigger("click");
+      await flushPromises();
+
+      expect(resultSchema).toHaveBeenCalledTimes(1);
+      expect((resultSchema.mock.calls[0][0] as any).query.query.sql).toBe(infos);
+      expect(wrapper.vm.cellDrawer).toMatchObject({ open: true, baseWhere: "level = 'info'" });
+    });
+
+    it("a right-click on empty space drops the point lookup still running, so its rows never join the menu", async () => {
+      asBuild("oss");
+      await mountPanel({ allowAlertCreation: true });
+      const onPoint = wrapper.vm.onChartDomContextMenu({
+        x: 10,
+        y: 10,
+        value: 3,
+        seriesIndex: 0,
+        dataIndex: 0,
+        point: pointClick,
+      });
+      wrapper.vm.onChartDomContextMenu({ x: 40, y: 40, value: 2 });
+      await onPoint;
+      await flushPromises();
+      await vi.waitFor(() =>
+        expect(wrapper.find('[data-test="alert-context-menu"]').exists()).toBe(true),
+      );
+
+      expect(wrapper.vm.pointExplore).toBeNull();
+      expect(item("view-logs").exists()).toBe(false);
+      expect(wrapper.find('[data-test="alert-context-menu-above"]').exists()).toBe(true);
     });
 
     it("a point lookup that fails opens the menu as if no point were clicked: Create alert only", async () => {
