@@ -230,7 +230,7 @@ pub async fn enable_disable_ingestion_token(
     tag = "Organizations",
     operation_id = "DeleteOrgIngestionToken",
     summary = "Delete an org-level ingestion token",
-    description = "Deletes the specified named ingestion token. Its value and its Splunk HEC token stop working at once, and the name can be used again. The default token and tokens reserved for OpenObserve features cannot be deleted. Requires Admin or Root role.",
+    description = "Deletes the specified named ingestion token. Its value and its Splunk HEC token stop working at once, and the name can be used again. The default token and the tokens OpenObserve features write with cannot be deleted. Requires Admin or Root role.",
     security(
         ("Authorization"= [])
     ),
@@ -277,7 +277,7 @@ pub async fn delete_ingestion_token(
     tag = "Organizations",
     operation_id = "RotateOrgIngestionToken",
     summary = "Rotate an org-level ingestion token",
-    description = "Replaces the value of the specified named ingestion token; the old value stops working at once. The name, description, enabled state and Splunk HEC token are kept. The new full value is returned once. The default token rotates with the organization passcode, and tokens reserved for OpenObserve features cannot be rotated. Requires Admin or Root role.",
+    description = "Replaces the value of the specified named ingestion token and returns the new value. The name, description, enabled state and Splunk HEC token are kept. The default token and the tokens OpenObserve features write with cannot be rotated. Requires Admin or Root role.",
     security(
         ("Authorization"= [])
     ),
@@ -326,40 +326,56 @@ fn token_patch_error(e: anyhow::Error) -> Response {
 #[cfg(test)]
 mod tests {
     use axum::{body::to_bytes, http::StatusCode};
-    use common::infra::config::{ORG_INGESTION_TOKENS, ORG_USERS, SPLUNK_HEC_TOKENS};
-    use config::meta::user::UserRole;
+    use common::infra::config::{ORG_INGESTION_TOKENS, ORG_USERS, SPLUNK_HEC_TOKENS, USERS};
+    use config::meta::user::{UserRole, UserType};
     use infra::table::{
-        org_ingestion_tokens::{find_enabled_token, get_by_name},
+        org_ingestion_tokens::{WRITER_TOKEN_CREATOR, find_enabled_token, get_by_name},
         org_users::OrgUserRecord,
+        users::UserRecord,
     };
 
     use super::*;
 
     const ROOT: &str = "tokens-root@example.com";
+    const EDITOR: &str = "tokens-editor@example.com";
 
-    /// A new org in the local meta store; every handler call runs as the root user.
+    /// Makes `email` a member of `org` in the caches the permission check reads.
+    fn join(org: &str, email: &str, role: UserRole) {
+        USERS.insert(
+            email.to_string(),
+            UserRecord {
+                email: email.to_string(),
+                first_name: String::new(),
+                last_name: String::new(),
+                password: String::new(),
+                salt: String::new(),
+                is_root: role == UserRole::Root,
+                password_ext: None,
+                user_type: UserType::Internal,
+                created_at: 0,
+                updated_at: 0,
+                must_reset_password: false,
+                password_reset_reason: None,
+                flagged_at: None,
+                password_updated_at: None,
+            },
+        );
+        let member = OrgUserRecord::new(org, email, role, "", None);
+        ORG_USERS.insert(format!("{org}/{email}"), member);
+    }
+
+    /// A new org in the local meta store, with the root user the helpers below call as.
     async fn new_org(prefix: &str) -> String {
         std::fs::create_dir_all(&config::get_config().common.data_db_dir).unwrap();
         infra::db_init().await.unwrap();
         infra::table::migrate().await.unwrap();
-        ORG_USERS.insert(
-            format!("{}/{ROOT}", config::DEFAULT_ORG),
-            OrgUserRecord {
-                email: ROOT.to_string(),
-                org_id: config::DEFAULT_ORG.to_string(),
-                role: UserRole::Root,
-                token: String::new(),
-                rum_token: None,
-                created_at: 0,
-                allow_static_token: true,
-            },
-        );
+        join(config::DEFAULT_ORG, ROOT, UserRole::Root);
         format!("{prefix}-{}", config::utils::time::now_micros())
     }
 
-    fn root() -> Headers<UserEmail> {
+    fn user(email: &str) -> Headers<UserEmail> {
         Headers(UserEmail {
-            user_id: ROOT.to_string(),
+            user_id: email.to_string(),
         })
     }
 
@@ -375,17 +391,17 @@ mod tests {
             description: None,
             splunk_token: false,
         };
-        read(create_ingestion_token(root(), Path(org.to_string()), Json(body)).await).await
+        read(create_ingestion_token(user(ROOT), Path(org.to_string()), Json(body)).await).await
     }
 
     async fn delete(org: &str, name: &str) -> (StatusCode, String) {
         let path = Path((org.to_string(), name.to_string()));
-        read(delete_ingestion_token(root(), path).await).await
+        read(delete_ingestion_token(user(ROOT), path).await).await
     }
 
     async fn rotate(org: &str, name: &str) -> (StatusCode, String) {
         let path = Path((org.to_string(), name.to_string()));
-        read(rotate_ingestion_token(root(), path).await).await
+        read(rotate_ingestion_token(user(ROOT), path).await).await
     }
 
     #[tokio::test]
@@ -451,14 +467,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn default_and_feature_tokens_cannot_be_deleted_or_rotated() {
+    async fn default_and_system_writer_tokens_cannot_be_deleted_or_rotated() {
         let org = new_org("demo-org-protected").await;
-        ingestion_tokens::create_default_token(&org, "system")
+        ingestion_tokens::create_default_token(&org, WRITER_TOKEN_CREATOR)
             .await
             .unwrap();
-        ingestion_tokens::create_token(&org, "_o2_alert_calibration", "", "system", false)
-            .await
-            .unwrap();
+        for (name, creator) in [
+            ("_o2_alert_calibration", WRITER_TOKEN_CREATOR),
+            ("_o2_autoresolve", ROOT),
+        ] {
+            ingestion_tokens::create_token(&org, name, "", creator, false)
+                .await
+                .unwrap();
+        }
         for name in ["default", "_o2_alert_calibration"] {
             let before = get_by_name(&org, name).await.unwrap().map(|r| r.token);
             for (status, body) in [delete(&org, name).await, rotate(&org, name).await] {
@@ -466,6 +487,25 @@ mod tests {
             }
             let after = get_by_name(&org, name).await.unwrap().map(|r| r.token);
             assert_eq!(after, before, "{name} changed");
+        }
+        // A user-made row under a writer's name keeps that feature from writing until deleted.
+        let (status, body) = delete(&org, "_o2_autoresolve").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    #[tokio::test]
+    async fn an_editor_cannot_delete_or_rotate_a_token() {
+        let org = new_org("demo-org-editor").await;
+        join(&org, EDITOR, UserRole::Editor);
+        ingestion_tokens::create_token(&org, "ci-collector", "", ROOT, false)
+            .await
+            .unwrap();
+        let path = || Path((org.clone(), "ci-collector".to_string()));
+        for (status, body) in [
+            read(delete_ingestion_token(user(EDITOR), path()).await).await,
+            read(rotate_ingestion_token(user(EDITOR), path()).await).await,
+        ] {
+            assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
         }
     }
 }

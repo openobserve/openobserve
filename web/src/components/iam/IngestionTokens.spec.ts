@@ -464,13 +464,14 @@ describe("IngestionTokens — system tokens", () => {
     wrapper.unmount();
   });
 
-  it("offers Rotate and Delete on a user token, never on default or an _o2_ token", async () => {
+  it("offers Rotate and Delete on user-made tokens, never on default or a system token", async () => {
     const DEFAULT = { ...USER, name: "default", created_by: "system" };
     const wrapper = mountRows([USER, DEFAULT, SYSTEM, LEGACY]);
     await flushPromises();
     for (const row of [USER, DEFAULT, SYSTEM, LEGACY]) {
-      expect(hasButton(wrapper, row.name, "rotate")).toBe(row === USER);
-      expect(hasButton(wrapper, row.name, "delete")).toBe(row === USER);
+      const offered = row === USER || row === LEGACY;
+      expect(hasButton(wrapper, row.name, "rotate")).toBe(offered);
+      expect(hasButton(wrapper, row.name, "delete")).toBe(offered);
     }
     wrapper.unmount();
   });

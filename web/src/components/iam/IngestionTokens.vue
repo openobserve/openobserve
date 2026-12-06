@@ -433,9 +433,6 @@ export default defineComponent({
         resizable: true,
         hideable: true,
         size: 240,
-        // Flex floors (name 160 + description 80 + token 96 + splunk 96) plus the
-        // fixed columns must stay under ~950px, or narrow windows scroll sideways.
-        // Description truncates behind a tooltip, so it has the lowest floor.
         minSize: 80,
         meta: { align: "left", flex: true },
       },
@@ -489,10 +486,10 @@ export default defineComponent({
       },
     ];
 
-    // `default` rotates with the org passcode and `_o2_` tokens belong to features,
+    // `default` rotates with the org passcode and system tokens belong to features,
     // so the server refuses to rotate or delete either.
     const canRotateOrDelete = (row: Token) =>
-      row.name !== "default" && !isReservedIngestionTokenName(row.name);
+      row.name !== "default" && !isSystemIngestionToken(row);
 
     const rowActions: OTableRowAction<Token>[] = [
       {
