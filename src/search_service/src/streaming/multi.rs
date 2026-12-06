@@ -34,9 +34,6 @@ use usage_reporting::report_request_usage_stats;
 use super::{EVENT_CHANNEL_SIZE, collect::fold_page, emit::Emitter, process_search_stream_request};
 use crate::input::SearchInput;
 
-/// One query of a multi search held for the post-search VRL: its index, rows and last page.
-type BufferedQuery = (usize, Vec<json::Value>, Option<Response>);
-
 /// A failed query of a multi search, with its index so the client knows which query it ends.
 #[derive(Debug)]
 pub struct QueryError {
@@ -107,28 +104,26 @@ pub async fn process_search_stream_request_multi(
                 progress_tx.clone(),
                 buffer,
             );
-            (query_index, tokio::spawn(query.instrument(span.clone())))
+            tokio::spawn(query.instrument(span.clone()))
         })
         .collect();
     // The progress channel closes once every query task drops its sender.
     drop(progress_tx);
     let progress = tokio::spawn(merge_progress(progress_rx, total_queries, emit.clone()));
 
-    let mut buffered_results: Vec<BufferedQuery> = Vec::with_capacity(total_queries);
-    for (query_index, task) in query_tasks {
+    // Each query's last page in query order, kept only for the post-search VRL.
+    let mut buffered = Vec::with_capacity(total_queries);
+    for task in query_tasks {
         if emit.is_closed() {
             log::warn!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Sender closed, stopping early");
             return false;
         }
-        match task.await {
-            Ok(result) if buffer => buffered_results.push(result),
-            Ok(_) => {}
-            Err(e) => {
-                log::error!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Task join error: {e}");
-                if buffer {
-                    buffered_results.push((query_index, Vec::new(), None));
-                }
-            }
+        let page = task.await.unwrap_or_else(|e| {
+            log::error!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Task join error: {e}");
+            None
+        });
+        if buffer {
+            buffered.push(page);
         }
     }
     if let Err(e) = progress.await {
@@ -136,20 +131,10 @@ pub async fn process_search_stream_request_multi(
     }
 
     if let Some(input_fn) = &post_vrl {
-        let metas = buffered_results
-            .iter()
-            .filter_map(|(_, _, meta)| meta.as_ref());
-        let records = metas.clone().map(|m| m.total).max().unwrap_or_default();
-        let scan_size: usize = metas.map(|m| m.scan_size).sum();
-        apply_vrl_to_multi_results(
-            &trace_id,
-            &org_id,
-            input_fn,
-            &mut buffered_results,
-            total_queries,
-            &emit,
-        )
-        .await;
+        let pages = buffered.iter().flatten();
+        let records = pages.clone().map(|p| p.total).max().unwrap_or_default();
+        let scan_size: usize = pages.map(|p| p.scan_size).sum();
+        apply_vrl_to_multi_results(&trace_id, &org_id, input_fn, buffered, &emit).await;
         report_vrl_usage(usage, records, scan_size).await;
     }
     log::info!("[HTTP2_STREAM_MULTI trace_id {trace_id}] All {total_queries} queries completed");
@@ -158,14 +143,14 @@ pub async fn process_search_stream_request_multi(
 }
 
 /// Runs one query of a multi search and forwards its events tagged with `query_index`. With
-/// `buffer`, keeps its rows for the post-search VRL instead and forwards none of them.
+/// `buffer`, returns its last page for the post-search VRL instead and forwards no page.
 async fn run_query(
     input: SearchInput,
     query_index: usize,
     emit: Emitter<QueryError>,
     progress: mpsc::Sender<(usize, usize)>,
     buffer: bool,
-) -> BufferedQuery {
+) -> Option<Response> {
     let trace_id = input.trace_id.clone();
     log::debug!(
         "[HTTP2_STREAM_MULTI trace_id {trace_id}] Starting query {query_index}: {}",
@@ -212,15 +197,11 @@ async fn run_query(
             break;
         }
     }
-    let hits = buffered
-        .as_mut()
-        .map(|res: &mut Response| std::mem::take(&mut res.hits))
-        .unwrap_or_default();
     log::debug!(
         "[HTTP2_STREAM_MULTI trace_id {trace_id}] Query {query_index} completed, buffered {} hits",
-        hits.len()
+        buffered.as_ref().map_or(0, |res: &Response| res.hits.len())
     );
-    (query_index, hits, buffered)
+    buffered
 }
 
 /// Sends the average progress of a multi search's queries whenever it rises.
@@ -243,57 +224,50 @@ async fn merge_progress(
     }
 }
 
-/// Runs the post-search VRL over every buffered query's rows, one response per query in query
+/// Runs the post-search VRL over every query's last page, one response per query in query
 /// order. Synchronous because `VRLRuntimeConfig` is `!Send` and cannot cross an `.await`.
 fn compute_vrl_responses(
     trace_id: &str,
     org_id: &str,
     input_fn: &str,
-    buffered_results: &mut Vec<BufferedQuery>,
-    total_queries: usize,
+    pages: Vec<Option<Response>>,
 ) -> Vec<Response> {
+    let mut responses: Vec<Response> = pages
+        .into_iter()
+        .enumerate()
+        .map(|(query_index, page)| {
+            let mut res = page.unwrap_or_else(|| Response::new(0, 0));
+            res.query_index = Some(query_index);
+            res
+        })
+        .collect();
+
     let input_fn = input_fn.trim();
-    buffered_results.sort_by_key(|(idx, ..)| *idx);
     let resolver = match super::vrl::compile(input_fn, org_id) {
         Ok(resolver) => resolver,
         Err(err) => {
             log::error!("[trace_id {trace_id}] search_multi_stream->vrl: compile err: {err:?}");
-            return buffered_results
-                .drain(..)
-                .map(|(qi, hits, meta)| {
-                    let mut resp = meta.unwrap_or_else(|| Response::new(0, 0));
-                    resp.hits = hits;
-                    resp.query_index = Some(qi);
-                    resp.function_error = vec![err.clone()];
-                    resp
-                })
-                .collect();
+            for res in &mut responses {
+                res.function_error = vec![err.clone()];
+            }
+            return responses;
         }
     };
+
     let (transformed, errors) = if RESULT_ARRAY.is_match(input_fn) {
-        vrl_over_all_queries(org_id, &resolver, buffered_results, total_queries)
+        vrl_over_all_queries(org_id, &resolver, &responses)
     } else {
-        vrl_per_row(org_id, &resolver, buffered_results)
+        vrl_per_row(org_id, &resolver, &responses)
     };
     for msg in errors.iter().flatten() {
         log::error!("[trace_id {trace_id}] Error applying vrl function in multi_stream: {msg}");
     }
 
-    let (mut transformed, mut errors) = (transformed.into_iter(), errors.into_iter());
-    (0..total_queries)
-        .map(|qi| {
-            let mut resp = buffered_results
-                .get_mut(qi)
-                .and_then(|(_, _, meta)| meta.take())
-                .unwrap_or_else(|| Response::new(0, 0));
-            resp.hits = transformed.next().unwrap_or_default();
-            resp.query_index = Some(qi);
-            if let Some(Some(msg)) = errors.next() {
-                resp.function_error.push(msg);
-            }
-            resp
-        })
-        .collect()
+    for ((res, rows), error) in responses.iter_mut().zip(transformed).zip(errors) {
+        res.hits = rows;
+        res.function_error.extend(error);
+    }
+    responses
 }
 
 /// A `#ResultArray#` VRL: one call over `[[query0 rows], [query1 rows], ...]`, which returns
@@ -301,13 +275,12 @@ fn compute_vrl_responses(
 fn vrl_over_all_queries(
     org_id: &str,
     resolver: &VRLResultResolver,
-    buffered_results: &[BufferedQuery],
-    total_queries: usize,
+    queries: &[Response],
 ) -> (Vec<Vec<json::Value>>, Vec<Option<String>>) {
-    let rows = buffered_results.iter().map(|(_, hits, _)| hits.len()).sum();
-    let all = buffered_results
+    let rows = queries.iter().map(|res| res.hits.len()).sum();
+    let all = queries
         .iter()
-        .map(|(_, hits, _)| json::Value::Array(hits.clone()))
+        .map(|res| json::Value::Array(res.hits.clone()))
         .collect();
     let mut runtime = transform::init_vrl_runtime();
     let (ret, err) = transform::apply_vrl_fn_checked(
@@ -319,8 +292,9 @@ fn vrl_over_all_queries(
     );
     let mut errors = transform::VrlRunErrors::default();
     errors.record_rows(rows, err);
+
     let per_query = ret.as_array().map(Vec::as_slice).unwrap_or_default();
-    let transformed = (0..total_queries)
+    let transformed = (0..queries.len())
         .map(|qi| {
             let rows = per_query.get(qi).and_then(|v| v.as_array());
             rows.into_iter()
@@ -333,22 +307,23 @@ fn vrl_over_all_queries(
                 .collect()
         })
         .collect();
-    (transformed, vec![errors.message(); total_queries])
+    (transformed, vec![errors.message(); queries.len()])
 }
 
 /// A row VRL: each query's rows one by one, keeping the rows that stay objects.
 fn vrl_per_row(
     org_id: &str,
     resolver: &VRLResultResolver,
-    buffered_results: &[BufferedQuery],
+    queries: &[Response],
 ) -> (Vec<Vec<json::Value>>, Vec<Option<String>>) {
     let mut runtime = transform::init_vrl_runtime();
-    let mut errors = Vec::with_capacity(buffered_results.len());
-    let transformed = buffered_results
+    let mut errors = Vec::with_capacity(queries.len());
+    let transformed = queries
         .iter()
-        .map(|(_, hits, _)| {
+        .map(|res| {
             let mut query_errors = transform::VrlRunErrors::default();
-            let rows = hits
+            let rows = res
+                .hits
                 .iter()
                 .filter_map(|hit| {
                     let (ret, err) = transform::apply_vrl_row_checked(
@@ -376,15 +351,12 @@ async fn apply_vrl_to_multi_results(
     trace_id: &str,
     org_id: &str,
     input_fn: &str,
-    buffered_results: &mut Vec<BufferedQuery>,
-    total_queries: usize,
+    pages: Vec<Option<Response>>,
     emit: &Emitter<QueryError>,
 ) {
-    let responses =
-        compute_vrl_responses(trace_id, org_id, input_fn, buffered_results, total_queries);
-    for resp in responses {
+    for res in compute_vrl_responses(trace_id, org_id, input_fn, pages) {
         let page = StreamResponses::SearchResponse {
-            results: resp,
+            results: res,
             streaming_aggs: false,
             streaming_id: None,
             time_offset: TimeOffset {
@@ -454,6 +426,12 @@ mod tests {
     }
 
     /// Helper: collect all StreamResponses::SearchResponse from the receiver channel.
+    fn page(hits: Vec<json::Value>) -> Option<Response> {
+        let mut res = Response::new(0, 10);
+        res.hits = hits;
+        Some(res)
+    }
+
     async fn collect_responses(mut rx: mpsc::Receiver<StreamItem>) -> Vec<Response> {
         let mut responses = Vec::new();
         while let Some(Ok(StreamResponses::SearchResponse { results, .. })) = rx.recv().await {
@@ -482,29 +460,20 @@ for_each(result) -> |_idx, query_hits| {
 
         let (tx, rx) = mpsc::channel(100);
 
-        let mut buffered = vec![
-            (
-                0,
-                vec![
-                    json::json!({"msg": "a"}),
-                    json::json!({"msg": "b"}),
-                    json::json!({"msg": "c"}),
-                ],
-                Some(Response::new(0, 10)),
-            ),
-            (
-                1,
-                vec![json::json!({"msg": "x"})],
-                Some(Response::new(0, 10)),
-            ),
+        let buffered = vec![
+            page(vec![
+                json::json!({"msg": "a"}),
+                json::json!({"msg": "b"}),
+                json::json!({"msg": "c"}),
+            ]),
+            page(vec![json::json!({"msg": "x"})]),
         ];
 
         apply_vrl_to_multi_results(
             "test-trace",
             "",
             vrl_fn,
-            &mut buffered,
-            2,
+            buffered,
             &Emitter::new(String::new(), tx),
         )
         .await;
@@ -531,25 +500,16 @@ for_each(result) -> |_idx, query_hits| {
 
         let (tx, rx) = mpsc::channel(100);
 
-        let mut buffered = vec![
-            (
-                0,
-                vec![json::json!({"msg": "a"})],
-                Some(Response::new(0, 10)),
-            ),
-            (
-                1,
-                vec![json::json!({"msg": "b"})],
-                Some(Response::new(0, 10)),
-            ),
+        let buffered = vec![
+            page(vec![json::json!({"msg": "a"})]),
+            page(vec![json::json!({"msg": "b"})]),
         ];
 
         apply_vrl_to_multi_results(
             "test-trace",
             "",
             invalid_vrl,
-            &mut buffered,
-            2,
+            buffered,
             &Emitter::new(String::new(), tx),
         )
         .await;
@@ -578,25 +538,16 @@ for_each(result) -> |_idx, query_hits| {
     async fn test_apply_vrl_runtime_error_sets_function_error_only_on_failing_query() {
         let vrl_fn = ".x = parse_json!(.m)";
         let (tx, rx) = mpsc::channel(100);
-        let mut buffered = vec![
-            (
-                0,
-                vec![json::json!({"m": "{\"a\":1}"})],
-                Some(Response::new(0, 10)),
-            ),
-            (
-                1,
-                vec![json::json!({"m": "not json"})],
-                Some(Response::new(0, 10)),
-            ),
+        let buffered = vec![
+            page(vec![json::json!({"m": "{\"a\":1}"})]),
+            page(vec![json::json!({"m": "not json"})]),
         ];
 
         apply_vrl_to_multi_results(
             "test-trace",
             "",
             vrl_fn,
-            &mut buffered,
-            2,
+            buffered,
             &Emitter::new(String::new(), tx),
         )
         .await;
@@ -616,21 +567,16 @@ for_each(result) -> |_idx, query_hits| {
     async fn test_apply_vrl_result_array_runtime_error_counts_all_rows() {
         let vrl_fn = "#ResultArray# \n. = parse_json!(\"not json\")";
         let (tx, rx) = mpsc::channel(100);
-        let mut buffered = vec![
-            (
-                0,
-                vec![json::json!({"a": 1}), json::json!({"a": 2})],
-                Some(Response::new(0, 10)),
-            ),
-            (1, vec![json::json!({"a": 3})], Some(Response::new(0, 10))),
+        let buffered = vec![
+            page(vec![json::json!({"a": 1}), json::json!({"a": 2})]),
+            page(vec![json::json!({"a": 3})]),
         ];
 
         apply_vrl_to_multi_results(
             "test-trace",
             "",
             vrl_fn,
-            &mut buffered,
-            2,
+            buffered,
             &Emitter::new(String::new(), tx),
         )
         .await;
@@ -643,46 +589,6 @@ for_each(result) -> |_idx, query_hits| {
         );
     }
 
-    /// Test that buffered results arriving out of order (e.g. query 1 finishes before
-    /// query 0) are sorted correctly before VRL application and output.
-    #[tokio::test]
-    async fn test_apply_vrl_sorts_by_query_index() {
-        // Simple identity VRL that returns the input as-is
-        let vrl_fn = "#ResultArray# \n. = array!(.)\n.";
-
-        let (tx, rx) = mpsc::channel(100);
-
-        // Deliberately out of order: query 2 first, then 0, then 1
-        let mut buffered = vec![
-            (2, vec![json::json!({"q": 2})], Some(Response::new(0, 10))),
-            (0, vec![json::json!({"q": 0})], Some(Response::new(0, 10))),
-            (1, vec![json::json!({"q": 1})], Some(Response::new(0, 10))),
-        ];
-
-        apply_vrl_to_multi_results(
-            "test-trace",
-            "",
-            vrl_fn,
-            &mut buffered,
-            3,
-            &Emitter::new(String::new(), tx),
-        )
-        .await;
-
-        let responses = collect_responses(rx).await;
-        assert_eq!(responses.len(), 3);
-
-        // Results should be sent in query_index order 0, 1, 2
-        assert_eq!(responses[0].query_index, Some(0));
-        assert_eq!(responses[0].hits[0]["q"], json::json!(0));
-
-        assert_eq!(responses[1].query_index, Some(1));
-        assert_eq!(responses[1].hits[0]["q"], json::json!(1));
-
-        assert_eq!(responses[2].query_index, Some(2));
-        assert_eq!(responses[2].hits[0]["q"], json::json!(2));
-    }
-
     /// Test with empty hits for some queries — VRL should still process correctly
     /// and return empty arrays for those query slots.
     #[tokio::test]
@@ -692,25 +598,17 @@ for_each(result) -> |_idx, query_hits| {
 
         let (tx, rx) = mpsc::channel(100);
 
-        let mut buffered = vec![
-            (
-                0,
-                vec![json::json!({"msg": "data"})],
-                Some(Response::new(0, 10)),
-            ),
-            (
-                1,
-                vec![], // empty — e.g. query failed or returned no results
-                None,   // no metadata either
-            ),
+        let buffered = vec![
+            page(vec![json::json!({"msg": "data"})]),
+            // A query that failed or returned nothing leaves no page.
+            None,
         ];
 
         apply_vrl_to_multi_results(
             "test-trace",
             "",
             vrl_fn,
-            &mut buffered,
-            2,
+            buffered,
             &Emitter::new(String::new(), tx),
         )
         .await;
