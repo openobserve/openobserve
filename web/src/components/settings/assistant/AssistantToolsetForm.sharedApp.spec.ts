@@ -381,7 +381,7 @@ describe("AssistantToolsetForm with a shared OAuth app", () => {
   });
 });
 
-describe("AssistantToolsetForm with a method choice and a shared app", () => {
+describe("AssistantToolsetForm on a preset that also offers a token", () => {
   const GITHUB = {
     id: "github",
     kind: "mcp",
@@ -411,20 +411,23 @@ describe("AssistantToolsetForm with a method choice and a shared app", () => {
     available(true, ["github"]);
   });
 
-  it("chooses the method first, then the app inside the authorization-code method", async () => {
+  it("always uses the org's own app for OAuth, with no installation-app choice", async () => {
     const w = (wrapper = await mountForm({}, ADD_GITHUB));
     expect(w.find('[data-test="ai-toolset-oauth"]').exists()).toBe(false);
-    expect(w.find('[data-test="ai-toolset-oauth-app"]').exists()).toBe(false);
     await w.find('[data-test="ai-toolset-auth-method-oauth_authorization_code"]').trigger("click");
     await settle();
-    expect(w.find('[data-test="ai-toolset-oauth-app-shared"]').exists()).toBe(true);
+    expect(w.find('[data-test="ai-toolset-oauth-app"]').exists()).toBe(false);
+    expect(w.find('[data-test="ai-toolset-oauth-app-use-shared"]').exists()).toBe(false);
+    expect(w.find('[data-test="ai-toolset-oauth-app-shared"]').exists()).toBe(false);
+    await field(w, "ai-toolset-client-id").setValue("own-id");
+    await field(w, "ai-toolset-client-secret").setValue("own-secret");
     await save(w);
     const { data } = vi.mocked(aiToolsets.create).mock.calls[0][1] as { data: any };
-    expect(data.auth).toEqual({ type: "oauth_authorization_code", app: "shared" });
-    expect(data.headers).toEqual({});
+    expect(data.auth).toMatchObject({ type: "oauth_authorization_code", client_id: "own-id" });
+    expect(data.auth.app).toBeUndefined();
   });
 
-  it("brings the preset help back when the method returns to a token", async () => {
+  it("keeps the preset help on both methods and never shows the installation note", async () => {
     const help = "Use a fine-grained token.";
     vi.mocked(aiToolsets.prebuilt).mockResolvedValue({
       data: { presets: [{ ...GITHUB, help }] },
@@ -432,7 +435,10 @@ describe("AssistantToolsetForm with a method choice and a shared app", () => {
     const w = (wrapper = await mountForm({}, ADD_GITHUB));
     await w.find('[data-test="ai-toolset-auth-method-oauth_authorization_code"]').trigger("click");
     await settle();
-    expect(w.text()).not.toContain(help);
+    expect(w.text()).toContain(help);
+    expect(w.text()).not.toContain(
+      en.aiToolset.sharedApps.use.sharedHelp.replace("{vendor}", "GitHub"),
+    );
     await w.find('[data-test="ai-toolset-auth-method-headers"]').trigger("click");
     await settle();
     expect(w.text()).toContain(help);
@@ -446,8 +452,6 @@ describe("AssistantToolsetForm with a method choice and a shared app", () => {
     const w = (wrapper = await mountForm({}, ADD_GITHUB));
     await w.find('[data-test="ai-toolset-auth-method-oauth_authorization_code"]').trigger("click");
     await settle();
-    await w.find('[data-test="ai-toolset-oauth-app-use-own"]').trigger("click");
-    await settle();
     await field(w, "ai-toolset-client-id").setValue("own-id");
     await field(w, "ai-toolset-client-secret").setValue("own-secret");
     await w.find('[data-test="ai-toolset-auth-method-headers"]').trigger("click");
@@ -459,7 +463,8 @@ describe("AssistantToolsetForm with a method choice and a shared app", () => {
     expect(data.headers).toEqual({ Authorization: "Bearer typed" });
   });
 
-  it("offers the installation's app when a saved token toolset switches to OAuth", async () => {
+  it("shows no refusal or administrator note even when overrides are off", async () => {
+    available(false, ["github"]);
     vi.mocked(aiToolsets.get).mockResolvedValue({
       data: {
         id: "ts_2",
@@ -480,7 +485,9 @@ describe("AssistantToolsetForm with a method choice and a shared app", () => {
     const w = (wrapper = await mountForm({ editId: "ts_2" }));
     await w.find('[data-test="ai-toolset-auth-method-oauth_authorization_code"]').trigger("click");
     await settle();
-    expect(w.find('[data-test="ai-toolset-oauth-app-shared"]').exists()).toBe(true);
-    expect(w.find('[data-test="ai-toolset-client-id"]').exists()).toBe(false);
+    expect(w.find('[data-test="ai-toolset-oauth-app"]').exists()).toBe(false);
+    expect(w.find('[data-test="ai-toolset-oauth-app-needs-admin"]').exists()).toBe(false);
+    expect(w.find('[data-test="ai-toolset-oauth-app-own-refused"]').exists()).toBe(false);
+    expect(w.find('[data-test="ai-toolset-client-id"]').exists()).toBe(true);
   });
 });

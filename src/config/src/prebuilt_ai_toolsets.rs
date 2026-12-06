@@ -137,6 +137,21 @@ impl PrebuiltAiToolset {
                 scope: option.scope,
             })
     }
+
+    /// Whether the preset offers a static token (a `headers` method).
+    pub fn offers_static_token(&self) -> bool {
+        self.auth_options()
+            .is_ok_and(|options| options.iter().any(|option| option.kind == "headers"))
+    }
+
+    /// The authorization-code defaults when the preset can share one installation app: it
+    /// offers no static token, has both URLs, and renders a default MCP URL.
+    pub fn shareable_oauth_code(&self) -> Option<PresetOAuthCode> {
+        let code = self.oauth_authorization_code()?;
+        let complete = code.authorize_url.is_some() && code.token_url.is_some();
+        (!self.offers_static_token() && complete && self.default_mcp_url().is_some())
+            .then_some(code)
+    }
 }
 
 /// What a preset fills in for the OAuth authorization-code method; each part may be absent.
@@ -350,19 +365,18 @@ mod tests {
         let mut shareable: Vec<&str> = prebuilt_ai_toolsets()
             .presets
             .iter()
-            .filter(|p| {
-                let both = p
-                    .oauth_authorization_code()
-                    .is_some_and(|c| c.authorize_url.is_some() && c.token_url.is_some());
-                both && p.default_mcp_url().is_some()
-            })
+            .filter(|p| p.shareable_oauth_code().is_some())
             .map(|p| p.id.as_str())
             .collect();
         shareable.sort_unstable();
-        assert_eq!(
-            shareable,
-            ["github", "gitlab", "linear", "pagerduty", "slack"]
-        );
+        assert_eq!(shareable, ["pagerduty", "slack"]);
+        // A preset that offers a token connects without an administrator, so it is never shared.
+        for id in ["github", "gitlab", "linear"] {
+            assert!(preset(id).offers_static_token());
+            assert!(preset(id).oauth_authorization_code().is_some());
+            assert!(preset(id).shareable_oauth_code().is_none(), "{id}");
+        }
+        assert!(!slack.offers_static_token());
         assert!(preset("datadog").oauth_authorization_code().is_none());
         assert!(preset("dynatrace").oauth_authorization_code().is_none());
     }

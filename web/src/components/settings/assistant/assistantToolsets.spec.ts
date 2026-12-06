@@ -201,14 +201,24 @@ describe("preset OAuth defaults", () => {
       }),
     ).toBeNull();
     expect(sharedAppUrl({ ...SLACK, url_template: undefined })).toBeNull();
+    // A preset that also offers a token connects without an administrator, so it never shares.
+    expect(
+      sharedAppUrl({
+        ...SLACK,
+        auth_options: [
+          { type: "headers", headers: [{ name: "Authorization" }] },
+          ...SLACK.auth_options,
+        ],
+      }),
+    ).toBeNull();
   });
 });
 
 describe("shipped presets", () => {
-  it("share an app for exactly GitHub, GitLab, Linear, PagerDuty and Slack", () => {
+  it("share an app for exactly PagerDuty and Slack, the OAuth-only presets", () => {
     const file = resolve(__dirname, "../../../../../config/prebuilt-ai-toolsets.json");
     const { presets } = JSON.parse(readFileSync(file, "utf8")) as { presets: Preset[] };
     const shareable = presets.filter((p) => sharedAppUrl(p) !== null).map((p) => p.id);
-    expect(shareable.sort()).toEqual(["github", "gitlab", "linear", "pagerduty", "slack"]);
+    expect(shareable.sort()).toEqual(["pagerduty", "slack"]);
   });
 });
