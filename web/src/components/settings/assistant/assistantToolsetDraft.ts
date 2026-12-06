@@ -15,6 +15,7 @@
 
 import { urlCarriesCredential } from "@/utils/drafts/urlCredentials";
 
+import type { AuthMethod } from "@/components/ai_toolsets/presets";
 import { AUTHORIZATION_CODE, CLIENT_CREDENTIALS } from "@/components/ai_toolsets/toolsetAuth";
 
 import {
@@ -39,6 +40,7 @@ const TOKEN_URL_PATH = "/mcp/auth/token_url";
 const CLIENT_SECRET_PATH = "/mcp/auth/secret/value";
 const HEADER_PATH = /^\/mcp\/(headers|writeHeaders)\/(\d+)\/value$/;
 const PARAM_PATH = /^\/mcp\/auth\/params\/(\d+)\/value$/;
+const METHODS = new Set<AuthMethod>(["headers", CLIENT_CREDENTIALS, AUTHORIZATION_CODE]);
 const SECRET_STATES = new Set<SecretRow["state"]>(["unchanged", "replacing", "new"]);
 
 export function toolsetDraftOf(values: ToolsetFormValues): ToolsetDraft {
@@ -159,6 +161,7 @@ export function toolsetFormOfDraft(draft: unknown): ToolsetFormValues {
     url: str(mcp.url),
     timeout_seconds: Number.isFinite(timeout) && timeout > 0 ? timeout : 30,
     headers: (Array.isArray(mcp.headers) ? mcp.headers : []).map((row) => secretRowOf(row)),
+    method: METHODS.has(mcp.method as AuthMethod) ? (mcp.method as AuthMethod) : null,
     writeHeaders: (Array.isArray(mcp.writeHeaders) ? mcp.writeHeaders : []).map((row) =>
       secretRowOf(row),
     ),

@@ -22,6 +22,35 @@ export interface PresetParam {
   placeholder?: string;
 }
 
+/** The auth methods a preset can offer; each appears at most once in `auth_options`. */
+export type AuthMethod = "headers" | "oauth_client_credentials" | "oauth_authorization_code";
+
+interface PresetAuthBase {
+  /** Shown while this method is the chosen one. */
+  help?: string;
+  /** Where the vendor documents one, e.g. "25 days"; shown beside the help. */
+  refresh_lifetime?: string;
+}
+
+/** One method of a preset; the entry carries its own defaults, which fill the form only. */
+export type PresetAuthOption =
+  | (PresetAuthBase & {
+      type: "headers";
+      headers: { name: string; placeholder?: string }[];
+    })
+  | (PresetAuthBase & {
+      type: "oauth_client_credentials";
+      token_url?: string;
+      scope?: string;
+    })
+  | (PresetAuthBase & {
+      type: "oauth_authorization_code";
+      /** Absent when the admin supplies it. */
+      authorize_url?: string;
+      token_url?: string;
+      scope?: string;
+    });
+
 /** One preset from `GET /ai/toolsets/prebuilt`; the server's file is the only copy. */
 export interface Preset {
   id: string;
@@ -31,15 +60,8 @@ export interface Preset {
   description?: string;
   url_template?: string;
   params?: PresetParam[];
-  headers?: { name: string; placeholder?: string }[];
-  /** Fills in the OAuth URLs and scope only; a review never compares it. */
-  auth?: {
-    type: string;
-    token_url?: string;
-    /** `oauth_authorization_code` only; absent when the admin supplies it. */
-    authorize_url?: string;
-    scope?: string;
-  };
+  /** Ordered and non-empty; the first entry is the default method. */
+  auth_options?: PresetAuthOption[];
   help?: string;
   /** The preset's setup guide in the public docs, shown as a link beside `help`. */
   docs_url?: string;

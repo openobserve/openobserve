@@ -23,6 +23,7 @@ import {
   type ToolLists,
 } from "@/components/ai_toolsets/toolPicker";
 import {
+  CLIENT_CREDENTIALS,
   authPayload,
   authReady,
   sameUrl,
@@ -32,6 +33,7 @@ import aiToolsetsService from "@/services/ai_toolsets";
 
 import {
   SECRET_MASK,
+  activeMcp,
   withExtraParams,
   type SecretRow,
   type ToolsetFormValues,
@@ -64,7 +66,8 @@ function authOf(mcp: Mcp) {
 }
 
 /** Every row, half-typed ones included, so typing anywhere voids a result in flight. */
-export function discoveryKey(mcp: Mcp): string {
+export function discoveryKey(chosen: Mcp): string {
+  const mcp = activeMcp(chosen);
   return JSON.stringify([
     mcp.url,
     Number(mcp.timeout_seconds) || 30,
@@ -82,10 +85,13 @@ const sameConnection = (a: Mcp, b: Mcp): boolean =>
 
 /** Every credential is filled in, so a discovery never runs on half-typed ones.
  * `saved`: authorization-code discovery uses the saved connection, so only its saved settings. */
-export function readyToDiscover(mcp: Mcp, saved?: Mcp | null): boolean {
+export function readyToDiscover(chosen: Mcp, savedMcp?: Mcp | null): boolean {
+  const mcp = activeMcp(chosen);
+  const saved = savedMcp && activeMcp(savedMcp);
   const secret = sentValue(mcp.auth.secret);
   return (
     !!mcp.url.trim() &&
+    (mcp.method !== CLIENT_CREDENTIALS || !!mcp.auth.client_id.trim()) &&
     (!usesAuthorizationCode(mcp.auth) || (!!saved && sameConnection(mcp, saved))) &&
     authReady({ ...mcp.auth, client_secret: secret }) &&
     [...mcp.headers, ...mcp.auth.params].every((row) => !row.key.trim() === !sentValue(row))
@@ -137,7 +143,7 @@ export function useToolsetTools(options: {
   );
 
   async function discover() {
-    const mcp = options.mcp.value;
+    const mcp = activeMcp(options.mcp.value);
     if (!readyToDiscover(mcp, options.connected?.())) return;
     const key = requestKey(mcp);
     const auth = authOf(mcp);

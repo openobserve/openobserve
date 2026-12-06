@@ -30,10 +30,11 @@ import {
   usesClientCredentials,
   usesOAuth,
 } from "@/components/ai_toolsets/toolsetAuth";
+import type { AuthMethod } from "@/components/ai_toolsets/presets";
 import type { SecretInputState } from "@/lib/forms/SecretInput/OSecretInput.types";
 import type { ToolsetCreateRequest } from "@/services/ai_toolsets";
 
-import { agentNameOf } from "./assistantToolsets";
+import { agentNameOf, storedAuthMethod } from "./assistantToolsets";
 
 export interface ToolsetSchemaOptions {
   /** True when another toolset in this org already reaches the agent under this name. */
@@ -110,6 +111,8 @@ export const makeToolsetFormSchema = (t: Translate, options: ToolsetSchemaOption
         url: z.string(),
         timeout_seconds: z.coerce.number().int(whole).positive(whole),
         headers: z.array(secretRow),
+        /** The chosen auth method of a preset's toolset; `null` is Custom MCP, whose headers and OAuth sit side by side. */
+        method: z.enum(["headers", CLIENT_CREDENTIALS, AUTHORIZATION_CODE]).nullable(),
         /** A preset's URL-template fields; the URL is rebuilt from them, so none is saved. */
         preset_params: z.record(z.string(), z.string()),
         auth: authSchema,
@@ -145,8 +148,10 @@ export const makeToolsetFormSchema = (t: Translate, options: ToolsetSchemaOption
       if (val.kind === "skill" && !val.skill.content.trim())
         issue(["skill", "content"], t("aiToolset.skillContentRequired"));
       if (val.kind !== "mcp") return;
+      // Only the chosen method's fields are checked; the others are not sent.
+      const mcp = activeMcp(val.mcp);
       for (const field of ["headers", "writeHeaders"] as const) {
-        val.mcp[field].forEach((row, i) => {
+        mcp[field].forEach((row, i) => {
           if (!row.key.trim() || row.state === "unchanged") return;
           if (!row.value)
             issue(["mcp", field, i, "value"], t("assistant.toolsets.form.enterAgain"));
@@ -158,7 +163,7 @@ export const makeToolsetFormSchema = (t: Translate, options: ToolsetSchemaOption
         if (!value.trim())
           issue(["mcp", "preset_params", param], t("aiToolset.presetParamRequired"));
       }
-      refineAuth(val.mcp, issue, t, options);
+      refineAuth(mcp, issue, t, options);
     });
 };
 
@@ -174,7 +179,7 @@ function isHttpUrl(url: string): boolean {
 }
 
 function refineAuth(
-  mcp: { auth: ToolsetFormAuth; headers: SecretRow[] },
+  mcp: { auth: ToolsetFormAuth; headers: SecretRow[]; method: AuthMethod | null },
   issue: Issue,
   t: Translate,
   options: ToolsetSchemaOptions,
@@ -183,7 +188,8 @@ function refineAuth(
   const secret = auth.secret;
   const typed = replaces([secret]) || replaces(auth.params);
   const code = usesAuthorizationCode(auth);
-  if (!code && !usesClientCredentials(auth)) {
+  // A chosen client-credentials method needs its client id even while that is still empty.
+  if (!code && mcp.method !== CLIENT_CREDENTIALS && !usesClientCredentials(auth)) {
     // Without a client id the secret would be dropped without a word.
     if (typed) issue(["mcp", "auth", "client_id"], t("aiToolset.clientIdRequired"));
     return;
@@ -201,8 +207,11 @@ function refineAuth(
     );
   else if (!isHttpsUrl(auth.token_url))
     issue(["mcp", "auth", "token_url"], t("aiToolset.tokenUrlHttps"));
-  if (code && !auth.client_id.trim())
-    issue(["mcp", "auth", "client_id"], t("aiToolset.oauth.clientIdRequired"));
+  if (!auth.client_id.trim())
+    issue(
+      ["mcp", "auth", "client_id"],
+      t(code ? "aiToolset.oauth.clientIdRequired" : "aiToolset.clientIdRequired"),
+    );
   if (secret.state !== "unchanged" && !options.missingSecretOk?.()) {
     if (!secret.value)
       issue(["mcp", "auth", "secret", "value"], t("aiToolset.clientSecretRequired"));
@@ -264,6 +273,7 @@ export const toolsetFormDefaults = (): ToolsetFormValues => ({
     url: "",
     timeout_seconds: 30,
     headers: [],
+    method: null,
     preset_params: {},
     auth: emptyFormAuth(),
     allowed_tools: [],
@@ -314,6 +324,8 @@ export function toolsetFormOf(record: unknown, mergeSecrets: boolean): ToolsetFo
       url: typeof data.url === "string" ? data.url : "",
       timeout_seconds: num(data.timeout_seconds, 30),
       headers: secretRowsOf(data.headers, mergeSecrets),
+      // A preset's toolset opens on the method it was saved with; the form settles it against the preset.
+      method: isRecord(data.preset) ? storedAuthMethod(data.auth) : null,
       preset_params: {},
       auth: formAuthOf(data.auth, mergeSecrets),
       allowed_tools: list(data.allowed_tools),
@@ -381,6 +393,16 @@ export function withExtraParams(
   return Object.keys(params).length ? { ...rest, extra_params: params } : rest;
 }
 
+/** The form's `mcp` as the chosen method uses it. A token's rows leave on the switch itself, so only OAuth settings are emptied here. */
+export function activeMcp(mcp: ToolsetFormValues["mcp"]): ToolsetFormValues["mcp"] {
+  if (mcp.method === "headers") return { ...mcp, auth: emptyFormAuth() };
+  if (mcp.method === null) return mcp;
+  return { ...mcp, auth: { ...mcp.auth, type: mcp.method } };
+}
+
+const activeValues = (values: ToolsetFormValues): ToolsetFormValues =>
+  values.kind === "mcp" ? { ...values, mcp: activeMcp(values.mcp) } : values;
+
 /** `writeHeaders`: AutoResolve is on, so the body carries its write credential; otherwise the server keeps the stored one. */
 export function toolsetDataOf(
   values: ToolsetFormValues,
@@ -393,10 +415,12 @@ export function toolsetDataOf(
 
 /** `schema: 2` replaces the stored config, so every key the form doesn't edit is sent back. */
 function mcpDataOf(
-  mcp: ToolsetFormValues["mcp"],
+  mcpValues: ToolsetFormValues["mcp"],
   mergeSecrets: boolean,
   writeHeaders: boolean,
 ): NonNullable<ToolsetCreateRequest["data"]> {
+  // Only the chosen method's secrets are sent, so switching to another clears the old ones.
+  const mcp = activeMcp(mcpValues);
   const oauth = usesOAuth(mcp.auth);
   // With OAuth O2 sets `Authorization`, so a stored or empty one isn't sent.
   const rows = oauth ? mcp.headers.filter((row) => !isAuthorizationHeader(row)) : mcp.headers;
@@ -432,11 +456,13 @@ const replaces = (rows: SecretRow[]) =>
 /** A kept secret cannot travel with a changed destination or next to a new or replaced secret.
  * `writeHeaders`: the body carries AutoResolve's write headers, which never follow a changed destination either. */
 export function reenterReason(
-  values: ToolsetFormValues,
-  loaded: ToolsetFormValues | null,
+  current: ToolsetFormValues,
+  stored: ToolsetFormValues | null,
   mergeSecrets: boolean,
   writeHeaders = false,
 ): ReenterReason | null {
+  const values = activeValues(current);
+  const loaded = stored && activeValues(stored);
   if (!loaded || values.kind !== "mcp") return null;
   const keptHeader = mergeSecrets && values.mcp.headers.some(isKept);
   const authKept =
@@ -455,11 +481,13 @@ export function reenterReason(
 
 /** Field paths of the kept secrets the server would refuse with this save: only the list a reason applies to. */
 export function refusedSecretPaths(
-  values: ToolsetFormValues,
-  loaded: ToolsetFormValues | null,
+  current: ToolsetFormValues,
+  stored: ToolsetFormValues | null,
   mergeSecrets: boolean,
   writeHeaders = false,
 ): string[] {
+  const values = activeValues(current);
+  const loaded = stored && activeValues(stored);
   const reason = reenterReason(values, loaded, mergeSecrets, writeHeaders);
   if (!reason || !loaded || values.kind !== "mcp") return [];
   // As the server: headers go to the MCP URL only; `auth` secrets also to the token URL.
@@ -483,11 +511,13 @@ export function refusedSecretPaths(
 
 /** Which secret lists a merging server would refuse to keep because a URL they go to changed. */
 export function keepRefusedForUrl(
-  values: ToolsetFormValues,
-  loaded: ToolsetFormValues | null,
+  current: ToolsetFormValues,
+  stored: ToolsetFormValues | null,
   mergeSecrets: boolean,
   writeHeaders = false,
 ): { headers: boolean; auth: boolean; writeHeaders: boolean } {
+  const values = activeValues(current);
+  const loaded = stored && activeValues(stored);
   if (!loaded || values.kind !== "mcp") return { headers: false, auth: false, writeHeaders: false };
   const urlMoved = values.mcp.url.trim() !== loaded.mcp.url.trim();
   const tokenMoved = values.mcp.auth.token_url.trim() !== loaded.mcp.auth.token_url.trim();
@@ -506,7 +536,8 @@ const authKeptPaths = (values: ToolsetFormValues): string[] => [
 ];
 
 /** Field paths of every kept secret, which must be typed again before the server accepts the save. */
-export function keptSecretPaths(values: ToolsetFormValues, writeHeaders = false): string[] {
+export function keptSecretPaths(current: ToolsetFormValues, writeHeaders = false): string[] {
+  const values = activeValues(current);
   if (values.kind !== "mcp") return [];
   const kept = (field: "headers" | "writeHeaders") =>
     values.mcp[field].flatMap((row, i) =>
