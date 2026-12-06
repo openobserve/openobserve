@@ -161,7 +161,7 @@ export function matchesToolset(row: ToolsetRow, query: string, kindLabel: string
 export const presetAuthOptions = (preset: Preset | null | undefined): PresetAuthOption[] =>
   preset?.auth_options ?? [];
 
-export const presetAuthOption = <T extends AuthMethod>(
+const presetAuthOption = <T extends AuthMethod>(
   preset: Preset | null | undefined,
   type: T,
 ): Extract<PresetAuthOption, { type: T }> | undefined =>
