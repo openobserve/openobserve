@@ -620,6 +620,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @sankey-notice-update="handleSankeyNoticeUpdate"
         @treemap-notice-update="handleTreemapNoticeUpdate"
         @funnel-notice-update="handleFunnelNoticeUpdate"
+        @boxplot-notice-update="handleBoxplotNoticeUpdate"
         @panel-diagnostics-update="handlePanelDiagnosticsUpdate"
         @result-metadata-update="handleResultMetadataUpdate"
         @last-triggered-at-update="handleLastTriggeredAtUpdate"
@@ -1101,6 +1102,7 @@ export default defineComponent({
       handleSankeyNoticeUpdate,
       handleTreemapNoticeUpdate,
       handleFunnelNoticeUpdate,
+      handleBoxplotNoticeUpdate,
     } = usePanelNotices(() => store.state.timezone);
 
     // to store and show when the panel was last loaded
@@ -1195,6 +1197,7 @@ export default defineComponent({
         !!treemapNotice.value?.ignoredQueries ||
         !!funnelNotice.value?.skippedRows ||
         !!funnelNotice.value?.ignoredQueries ||
+        !!noticeProps.value.boxplotNotice ||
         !!panelDiagnostics.value?.serverPartial ||
         injectedPartial.value ||
         !!panelDiagnostics.value?.functionErrors?.length ||
@@ -1786,6 +1789,7 @@ export default defineComponent({
       handleSankeyNoticeUpdate,
       handleTreemapNoticeUpdate,
       handleFunnelNoticeUpdate,
+      handleBoxplotNoticeUpdate,
       canEditFromNotice,
       canRefreshFromNotice,
       panelNoticeProps,

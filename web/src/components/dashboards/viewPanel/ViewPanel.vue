@@ -236,6 +236,7 @@
                     @sankey-notice-update="handleSankeyNoticeUpdate"
                     @treemap-notice-update="handleTreemapNoticeUpdate"
                     @funnel-notice-update="handleFunnelNoticeUpdate"
+                    @boxplot-notice-update="handleBoxplotNoticeUpdate"
                     @limit-number-of-series-warning-message-update="
                       handleLimitNumberOfSeriesWarningMessage
                     "
@@ -505,6 +506,7 @@ export default defineComponent({
       handleSankeyNoticeUpdate,
       handleTreemapNoticeUpdate,
       handleFunnelNoticeUpdate,
+      handleBoxplotNoticeUpdate,
     } = usePanelNotices(() => store.state.timezone);
     const limitNumberOfSeriesWarningMessage = ref("");
     const sparklineWarning = ref("");
@@ -1093,6 +1095,7 @@ export default defineComponent({
       handleSankeyNoticeUpdate,
       handleTreemapNoticeUpdate,
       handleFunnelNoticeUpdate,
+      handleBoxplotNoticeUpdate,
       canEditFromNotice,
       onNoticeEditPanel,
       limitNumberOfSeriesWarningMessage,
