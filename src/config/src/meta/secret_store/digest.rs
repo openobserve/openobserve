@@ -71,6 +71,7 @@ const AI_TOOLSET_EXCLUDED: &[&str] = &[
     "/data/auth/refresh_lease_id",
     "/data/auth/refresh_retry_after",
     "/data/auth/refresh_failures",
+    "/data/auth/shared_client_id",
 ];
 
 pub struct KAuth(Zeroizing<[u8; 32]>);
@@ -798,7 +799,7 @@ mod tests {
                     "type": "oauth_authorization_code", "client_id": "c",
                     "access_token": token, "refresh_token": token, "expires_at": 1,
                     "connected_as": token, "refresh_lease_until": 1, "refresh_lease_id": token,
-                    "refresh_retry_after": 1, "refresh_failures": 1,
+                    "refresh_retry_after": 1, "refresh_failures": 1, "shared_client_id": token,
                 }
             }})
         };
