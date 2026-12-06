@@ -3182,6 +3182,10 @@ fn ai_routes() -> Router {
         .route("/{org_id}/ai/toolsets/{id}", get(ai::toolsets::get).put(ai::toolsets::update).patch(ai::toolsets::patch).delete(ai::toolsets::delete))
         .route("/{org_id}/ai/toolsets/{id}/test", post(ai::toolsets::test))
         .route("/{org_id}/ai/toolsets/oauth/redirect_uri", get(ai::toolsets::oauth_redirect_uri))
+        .route("/{org_id}/ai/toolsets/shared_apps", get(ai::toolsets::shared_apps))
+        .route("/{org_id}/ai/toolsets/shared_apps/available", get(ai::toolsets::available_shared_apps))
+        .route("/{org_id}/ai/toolsets/shared_apps/{preset_id}", put(ai::toolsets::save_shared_app).delete(ai::toolsets::delete_shared_app))
+        .route("/{org_id}/ai/toolsets/shared_apps_settings", put(ai::toolsets::shared_apps_settings))
         .route("/{org_id}/ai/toolsets/{id}/oauth/start", post(ai::toolsets::oauth_start))
         .route("/{org_id}/ai/toolsets/{id}/oauth/exchange", post(ai::toolsets::oauth_exchange))
         .route("/{org_id}/ai/toolsets/{id}/oauth/disconnect", post(ai::toolsets::oauth_disconnect))
@@ -6792,6 +6796,27 @@ mod tests {
                 .is_some_and(|uri| uri.ends_with("/web/ai/toolsets/oauth/callback")),
             "{body}"
         );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn the_shared_app_routes_are_registered_ahead_of_the_toolset_id() {
+        // A method the route lacks answers 405 only when its own path is registered: `{id}` takes
+        // PATCH.
+        for path in [
+            "/_meta/ai/toolsets/shared_apps",
+            "/_meta/ai/toolsets/shared_apps/available",
+            "/_meta/ai/toolsets/shared_apps/slack",
+            "/_meta/ai/toolsets/shared_apps_settings",
+        ] {
+            let req = Request::builder()
+                .method("PATCH")
+                .uri(path)
+                .body(Body::empty())
+                .unwrap();
+            let status = ai_routes().oneshot(req).await.unwrap().status();
+            assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{path}");
+        }
     }
 
     #[test]

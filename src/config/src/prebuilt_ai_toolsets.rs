@@ -30,6 +30,8 @@ use crate::{
 const PRESETS_JSON: &str = include_str!("../../../config/prebuilt-ai-toolsets.json");
 const KIND: &str = "mcp";
 const MAX_GLOB_CHARS: usize = 128;
+/// `_meta` key-value keys of the installation's toolset OAuth apps; the key-value API refuses them.
+pub const SHARED_APPS_KV_NAMESPACE: &str = "ai_toolsets/";
 
 static PRESETS: LazyLock<PrebuiltAiToolsets> = LazyLock::new(|| load(PRESETS_JSON));
 
@@ -52,6 +54,18 @@ pub struct PrebuiltAiToolset {
 }
 
 impl PrebuiltAiToolset {
+    /// The MCP URL with every param at its default; `None` when one has no default.
+    pub fn default_mcp_url(&self) -> Option<String> {
+        let mut url = self.fields.get("url_template")?.as_str()?.to_string();
+        let params = self.fields.get("params").and_then(Value::as_array);
+        for param in params.into_iter().flatten() {
+            let name = param.get("name")?.as_str()?;
+            let default = param.get("default").and_then(Value::as_str);
+            url = url.replace(&format!("{{{name}}}"), default?);
+        }
+        (!url.contains(['{', '}'])).then_some(url)
+    }
+
     fn validate(&self) -> Result<(), String> {
         if self.kind != KIND {
             return Err(format!("unknown kind '{}'", self.kind));
@@ -306,6 +320,35 @@ mod tests {
                 .iter()
                 .all(|p| { !p.fields.contains_key("auth") && !p.fields.contains_key("headers") })
         );
+    }
+
+    #[test]
+    fn the_oauth_accessor_and_default_url_read_what_a_shared_app_needs() {
+        let preset = |id: &str| {
+            prebuilt_ai_toolsets()
+                .presets
+                .iter()
+                .find(|p| p.id == id)
+                .unwrap()
+        };
+        let slack = preset("slack");
+        let code = slack.oauth_authorization_code().unwrap();
+        assert!(code.authorize_url.is_some() && code.token_url.is_some() && code.scope.is_some());
+        assert_eq!(
+            slack.default_mcp_url().as_deref(),
+            Some("https://mcp.slack.com/mcp")
+        );
+        assert_eq!(
+            preset("pagerduty").default_mcp_url().as_deref(),
+            Some("https://mcp.pagerduty.com/mcp?tool_groups=full-tools")
+        );
+        // ServiceNow leaves its URLs and its instance name to the org.
+        let servicenow = preset("servicenow");
+        let code = servicenow.oauth_authorization_code().unwrap();
+        assert!(code.authorize_url.is_none() && code.token_url.is_none());
+        assert_eq!(servicenow.default_mcp_url(), None);
+        assert!(preset("datadog").oauth_authorization_code().is_none());
+        assert!(preset("dynatrace").oauth_authorization_code().is_none());
     }
 
     #[test]

@@ -61,6 +61,10 @@ use o2_enterprise::enterprise::{
             oauth::{TokenError, admit_oauth_url, tokens},
             oauth_code::{self, CodeError},
             push::{colliding_names, normalize_tool_name},
+            shared_app::{
+                self, AvailableSharedApps, SharedAppError, SharedAppInput, SharedAppView,
+                SharedAppsSettings, SharedAppsView, ToolsetRefusal,
+            },
             validate_data, validate_name, validate_update, without_dropped_keys,
         },
     },
@@ -608,6 +612,9 @@ pub struct OAuthRedirectUri {
     pub redirect_uri: String,
 }
 
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SharedAppDeleteResponse {}
+
 /// Why a `PUT` stores nothing; `fields` names what changed under a kept secret, when that is why.
 #[derive(Debug)]
 struct UpdateRefusal {
@@ -780,6 +787,9 @@ pub async fn create(
         return MetaHttpResponse::bad_request(e);
     }
     if let Err(refusal) = admit_url(kind, data.as_ref()).await {
+        return refusal;
+    }
+    if let Err(refusal) = admit_app(kind, data.as_ref()).await {
         return refusal;
     }
     if kind == ToolsetKind::Mcp
@@ -1543,6 +1553,7 @@ fn oauth_failure(org_id: &str, id: &str, error: CodeError) -> Response {
         CodeError::Changed => (StatusCode::CONFLICT, "connection_changed"),
         CodeError::ReconnectRequired => (StatusCode::BAD_REQUEST, "reconnect_required"),
         CodeError::NotConnected => (StatusCode::BAD_REQUEST, "not_connected"),
+        CodeError::NotSetUp => (StatusCode::BAD_REQUEST, "not_set_up"),
         CodeError::Renewing | CodeError::BackingOff => {
             (StatusCode::SERVICE_UNAVAILABLE, "renewing")
         }
@@ -1558,6 +1569,234 @@ fn oauth_failure(org_id: &str, id: &str, error: CodeError) -> Response {
         message: error.to_string(),
     }
     .into_response()
+}
+
+#[utoipa::path(
+    get,
+    path = "/{org_id}/ai/toolsets/shared_apps",
+    context_path = "/api",
+    tag = "AI",
+    operation_id = "ListAiToolsetSharedApps",
+    summary = "List the installation's OAuth apps for AI toolsets",
+    description = "Meta organization admins and root only; any other org is a 404. One entry per \
+                   preset that can use an installation-level app, configured or not, with the \
+                   preset's URLs and scope as defaults. The client secret is only ever `***`. \
+                   Only available in enterprise deployments.",
+    params(
+        ("org_id" = String, Path, description = "Organization name; must be `_meta`"),
+    ),
+    security(("Authorization" = [])),
+    responses(
+        (status = 200, description = "The shared apps", content_type = "application/json", body = SharedAppsView),
+        (status = 403, description = "Not an organization admin", content_type = "application/json"),
+        (status = 404, description = "Not the meta organization", content_type = "application/json"),
+    ),
+    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "list"})), ("x-o2-mcp" = json!({"enabled": false})))
+)]
+pub async fn shared_apps(
+    Path(org_id): Path<String>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    if let Err(refused) = meta_admin(&org_id, &user_email).await {
+        return refused;
+    }
+    match shared_app::list().await {
+        Ok(apps) => Json(apps).into_response(),
+        Err(e) => shared_app_failure(e),
+    }
+}
+
+#[utoipa::path(
+    put,
+    path = "/{org_id}/ai/toolsets/shared_apps/{preset_id}",
+    context_path = "/api",
+    tag = "AI",
+    operation_id = "SaveAiToolsetSharedApp",
+    summary = "Save the installation's OAuth app for a preset",
+    description = "Meta organization admins and root only; any other org is a 404. The client \
+                   secret is encrypted and kept in this region only; `***` keeps the stored one. \
+                   Omitted URLs and scope take the preset's. Register this region's redirect URI \
+                   with the vendor app. Only available in enterprise deployments.",
+    params(
+        ("org_id" = String, Path, description = "Organization name; must be `_meta`"),
+        ("preset_id" = String, Path, description = "A preset that can use an installation-level app"),
+    ),
+    request_body(content = SharedAppInput, content_type = "application/json"),
+    security(("Authorization" = [])),
+    responses(
+        (status = 200, description = "The saved app", content_type = "application/json", body = SharedAppView),
+        (status = 400, description = "Invalid app", content_type = "application/json"),
+        (status = 403, description = "Not an organization admin", content_type = "application/json"),
+        (status = 404, description = "Not the meta organization, or the preset has no shared app", content_type = "application/json"),
+    ),
+    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
+)]
+pub async fn save_shared_app(
+    Path((org_id, preset_id)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
+    Json(body): Json<SharedAppInput>,
+) -> Response {
+    if let Err(refused) = meta_admin(&org_id, &user_email).await {
+        return refused;
+    }
+    match shared_app::save(&preset_id, body).await {
+        Ok(app) => Json(app).into_response(),
+        Err(e) => shared_app_failure(e),
+    }
+}
+
+#[utoipa::path(
+    delete,
+    path = "/{org_id}/ai/toolsets/shared_apps/{preset_id}",
+    context_path = "/api",
+    tag = "AI",
+    operation_id = "DeleteAiToolsetSharedApp",
+    summary = "Remove the installation's OAuth app for a preset",
+    description = "Meta organization admins and root only; any other org is a 404. Connections \
+                   the app issued then need a reconnect. Only available in enterprise \
+                   deployments.",
+    params(
+        ("org_id" = String, Path, description = "Organization name; must be `_meta`"),
+        ("preset_id" = String, Path, description = "A preset that can use an installation-level app"),
+    ),
+    security(("Authorization" = [])),
+    responses(
+        (status = 200, description = "Removed", content_type = "application/json", body = SharedAppDeleteResponse),
+        (status = 403, description = "Not an organization admin", content_type = "application/json"),
+        (status = 404, description = "Not the meta organization, or the preset has no shared app", content_type = "application/json"),
+    ),
+    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "delete"})), ("x-o2-mcp" = json!({"enabled": false})))
+)]
+pub async fn delete_shared_app(
+    Path((org_id, preset_id)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    if let Err(refused) = meta_admin(&org_id, &user_email).await {
+        return refused;
+    }
+    match shared_app::remove(&preset_id).await {
+        Ok(()) => Json(SharedAppDeleteResponse {}).into_response(),
+        Err(e) => shared_app_failure(e),
+    }
+}
+
+#[utoipa::path(
+    put,
+    path = "/{org_id}/ai/toolsets/shared_apps_settings",
+    context_path = "/api",
+    tag = "AI",
+    operation_id = "SetAiToolsetSharedAppsSettings",
+    summary = "Allow or refuse an org's own OAuth app",
+    description = "Meta organization admins and root only; any other org is a 404. With \
+                   `allow_org_override` off, saving a toolset on its own app for a preset that \
+                   can share an app, at its default MCP URL, is refused whether or not the \
+                   shared app is configured yet, and so is any later save of such a toolset; a \
+                   custom MCP URL, and Test, Discover, Connect and refresh of toolsets already \
+                   saved, are not refused. Only available in enterprise deployments.",
+    params(
+        ("org_id" = String, Path, description = "Organization name; must be `_meta`"),
+    ),
+    request_body(content = SharedAppsSettings, content_type = "application/json"),
+    security(("Authorization" = [])),
+    responses(
+        (status = 200, description = "The saved setting", content_type = "application/json", body = SharedAppsSettings),
+        (status = 403, description = "Not an organization admin", content_type = "application/json"),
+        (status = 404, description = "Not the meta organization", content_type = "application/json"),
+    ),
+    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
+)]
+pub async fn shared_apps_settings(
+    Path(org_id): Path<String>,
+    Headers(user_email): Headers<UserEmail>,
+    Json(body): Json<SharedAppsSettings>,
+) -> Response {
+    if let Err(refused) = meta_admin(&org_id, &user_email).await {
+        return refused;
+    }
+    match shared_app::set_allow_override(body.allow_org_override).await {
+        Ok(settings) => Json(settings).into_response(),
+        Err(e) => shared_app_failure(e),
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/{org_id}/ai/toolsets/shared_apps/available",
+    context_path = "/api",
+    tag = "AI",
+    operation_id = "ListAiToolsetAvailableSharedApps",
+    summary = "The presets this installation has a shared OAuth app for",
+    description = "Any org. Only the ids of the presets with a configured app, and whether an \
+                   org may still use its own; never an app's client id or secret. Only \
+                   available in enterprise deployments.",
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+    ),
+    security(("Authorization" = [])),
+    responses(
+        (status = 200, description = "The presets", content_type = "application/json", body = AvailableSharedApps),
+    ),
+    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "list"})), ("x-o2-mcp" = json!({"enabled": false})))
+)]
+pub async fn available_shared_apps(Path(_org_id): Path<String>) -> Response {
+    match shared_app::available().await {
+        Ok(available) => Json(available).into_response(),
+        Err(e) => shared_app_failure(e),
+    }
+}
+
+/// The shared-app admin routes are `_meta`'s alone, for org admins and root.
+async fn meta_admin(org_id: &str, user: &UserEmail) -> Result<(), Response> {
+    if org_id != config::META_ORG_ID {
+        return Err(MetaHttpResponse::not_found("not found"));
+    }
+    if !capabilities::is_org_admin(org_id, &user.user_id).await {
+        return Err(error::permission_denied(
+            "Only organization administrators can manage the installation's OAuth apps",
+        ));
+    }
+    Ok(())
+}
+
+fn shared_app_failure(error: SharedAppError) -> Response {
+    let (status, code) = match &error {
+        SharedAppError::NotShareable => (StatusCode::NOT_FOUND, "not_found"),
+        SharedAppError::Invalid(_) => (StatusCode::BAD_REQUEST, "invalid_request"),
+        SharedAppError::Store(detail) => {
+            log::error!("[AI_TOOLSETS] shared app store failed: {detail}");
+            (StatusCode::INTERNAL_SERVER_ERROR, "internal_error")
+        }
+    };
+    DiscoverFailure {
+        status,
+        code,
+        message: error.to_string(),
+    }
+    .into_response()
+}
+
+/// A toolset on the installation's app must use a shareable preset's own URL; an own app may be
+/// turned off by the operator.
+async fn admit_app(kind: ToolsetKind, data: Option<&serde_json::Value>) -> Result<(), Response> {
+    let (ToolsetKind::Mcp, Some(data)) = (kind, data) else {
+        return Ok(());
+    };
+    shared_app::check_toolset(data)
+        .await
+        .map_err(|refusal| match refusal {
+            ToolsetRefusal::Invalid(why) => MetaHttpResponse::bad_request(why),
+            ToolsetRefusal::OverrideDisabled => DiscoverFailure {
+                status: StatusCode::BAD_REQUEST,
+                code: "override_disabled",
+                message: "this installation's operator requires the shared app for this preset"
+                    .to_string(),
+            }
+            .into_response(),
+            ToolsetRefusal::Store(detail) => {
+                log::error!("[AI_TOOLSETS] shared app check failed: {detail}");
+                MetaHttpResponse::internal_error("the shared apps could not be read")
+            }
+        })
 }
 
 // Preset metadata from older forms may hold the template's values, which can be the URL itself.
@@ -1635,6 +1874,7 @@ async fn write_update(
                 .as_deref()
                 .and_then(|d| serde_json::from_str(d).ok());
             admit_url(kind, parsed.as_ref()).await?;
+            admit_app(kind, parsed.as_ref()).await?;
         }
         if !(update.kept.is_empty() && update.replaced.is_empty()) {
             log::info!(
@@ -2630,6 +2870,47 @@ mod tests {
         let text = body.to_string();
         for secret in ["inline-secret", "write-secret", "oauth-secret"] {
             assert!(!text.contains(secret));
+        }
+    }
+
+    fn a_member() -> Headers<UserEmail> {
+        Headers(UserEmail {
+            user_id: "member@acme.test".to_string(),
+        })
+    }
+
+    fn shared_input() -> SharedAppInput {
+        serde_json::from_value(json!({"client_id": "c", "client_secret": "s"})).unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_shared_app_admin_routes_are_not_found_outside_meta_and_refuse_a_member() {
+        let org = || Path("acme".to_string());
+        let slack = || Path(("acme".to_string(), "slack".to_string()));
+        let settings = || {
+            Json(SharedAppsSettings {
+                allow_org_override: false,
+            })
+        };
+        let outside = [
+            shared_apps(org(), a_member()).await,
+            save_shared_app(slack(), a_member(), Json(shared_input())).await,
+            delete_shared_app(slack(), a_member()).await,
+            shared_apps_settings(org(), a_member(), settings()).await,
+        ];
+        for resp in outside {
+            assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        }
+        let meta = || Path(config::META_ORG_ID.to_string());
+        let in_meta = || Path((config::META_ORG_ID.to_string(), "slack".to_string()));
+        let inside = [
+            shared_apps(meta(), a_member()).await,
+            save_shared_app(in_meta(), a_member(), Json(shared_input())).await,
+            delete_shared_app(in_meta(), a_member()).await,
+            shared_apps_settings(meta(), a_member(), settings()).await,
+        ];
+        for resp in inside {
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN);
         }
     }
 
