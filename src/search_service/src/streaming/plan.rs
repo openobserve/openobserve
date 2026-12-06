@@ -22,6 +22,7 @@ use config::{
     utils::sql::is_eligible_for_histogram,
 };
 
+use super::emit::PageRules;
 use crate::{
     cache as search_cache,
     input::{SearchInput, SearchMode},
@@ -30,14 +31,10 @@ use crate::{
 
 /// Everything a streaming search decides before it runs, for all its partitions.
 pub(crate) struct SearchPlan {
-    /// Comma-joined stream names in FROM order, recorded in usage rows.
-    pub(crate) all_streams: String,
+    pub(crate) page_rules: PageRules,
     pub(crate) scan_order: OrderBy,
     /// Set when the stream's max query range cut the window; every page then reports it.
     pub(crate) range_warning: Option<String>,
-    /// A `#ResultArray#` VRL, run on each page's hits instead of inside the search.
-    pub(crate) result_array_vrl: Option<String>,
-    pub(crate) is_histogram_eligible: Option<bool>,
     /// The row count a folded search is cut back to.
     pub(crate) row_cap: Option<usize>,
 }
@@ -69,11 +66,14 @@ impl SearchPlan {
         crate::sql::Sql::normalize_query(&mut input.req.query)?;
 
         Ok(Self {
-            all_streams: stream_names.join(","),
+            page_rules: PageRules {
+                org_id: input.org_id.clone(),
+                all_streams: stream_names.join(","),
+                result_array_vrl,
+                is_histogram_eligible,
+            },
             scan_order,
             range_warning,
-            result_array_vrl,
-            is_histogram_eligible,
             row_cap,
         })
     }

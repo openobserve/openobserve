@@ -34,19 +34,8 @@ impl<E> Emitter<E> {
         }
     }
 
-    pub(crate) fn with_page_rules(
-        mut self,
-        org_id: String,
-        all_streams: String,
-        result_array_vrl: Option<String>,
-        is_histogram_eligible: Option<bool>,
-    ) -> Self {
-        self.pages = PageRules {
-            org_id,
-            all_streams,
-            result_array_vrl,
-            is_histogram_eligible,
-        };
+    pub(crate) fn with_page_rules(mut self, pages: PageRules) -> Self {
+        self.pages = pages;
         self
     }
 
@@ -133,13 +122,13 @@ impl<E> Clone for Emitter<E> {
 
 /// What every page gets before it is sent, known once the search is planned.
 #[derive(Clone, Default)]
-struct PageRules {
-    org_id: String,
+pub(crate) struct PageRules {
+    pub(crate) org_id: String,
     /// Comma-joined stream names, the VRL's stream context.
-    all_streams: String,
+    pub(crate) all_streams: String,
     /// A `#ResultArray#` VRL, run on each page's hits instead of inside the search.
-    result_array_vrl: Option<String>,
-    is_histogram_eligible: Option<bool>,
+    pub(crate) result_array_vrl: Option<String>,
+    pub(crate) is_histogram_eligible: Option<bool>,
 }
 
 #[cfg(test)]
@@ -147,17 +136,15 @@ mod tests {
     use config::meta::search::{Response, StreamResponses, TimeOffset};
     use tokio::sync::mpsc;
 
-    use super::Emitter;
+    use super::{Emitter, PageRules};
 
     #[tokio::test]
     async fn page_carries_the_histogram_flag() {
         let (tx, mut rx) = mpsc::channel(1);
-        let emit: Emitter = Emitter::new("t".to_string(), tx).with_page_rules(
-            "org".to_string(),
-            "s".to_string(),
-            None,
-            Some(true),
-        );
+        let emit: Emitter = Emitter::new("t".to_string(), tx).with_page_rules(PageRules {
+            is_histogram_eligible: Some(true),
+            ..Default::default()
+        });
         let offset = TimeOffset {
             start_time: 0,
             end_time: 1,

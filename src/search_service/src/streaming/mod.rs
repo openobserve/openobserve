@@ -58,7 +58,7 @@ pub const EVENT_CHANNEL_SIZE: usize = 100;
 /// What one streaming search carries from partition to partition.
 struct StreamRun<'a> {
     input: &'a SearchInput,
-    emit: &'a Emitter,
+    emit: Emitter,
     page: PageState,
     range_warning: Option<String>,
     row_cap: Option<usize>,
@@ -69,12 +69,12 @@ struct StreamRun<'a> {
 }
 
 impl<'a> StreamRun<'a> {
-    fn new(input: &'a SearchInput, emit: &'a Emitter, plan: &SearchPlan) -> Self {
+    fn new(input: &'a SearchInput, emit: Emitter, plan: SearchPlan) -> Self {
         Self {
             input,
-            emit,
+            emit: emit.with_page_rules(plan.page_rules),
             page: PageState::new(&input.req, plan.scan_order),
-            range_warning: plan.range_warning.clone(),
+            range_warning: plan.range_warning,
             row_cap: plan.row_cap,
             scan_size: 0,
             scan_records: 0,
@@ -294,27 +294,21 @@ pub async fn process_search_stream_request(
     // Progress 0 tells the client the search started.
     emit.progress(0).await;
 
-    let mut plan = match SearchPlan::build(&mut input).await {
+    let plan = match SearchPlan::build(&mut input).await {
         Ok(plan) => plan,
         Err(e) => {
             log::error!("[HTTP2_STREAM trace_id {trace_id}] Error planning the search: {e:?}");
             return Err(emit.fail(e).await);
         }
     };
-    let emit = emit.with_page_rules(
-        input.org_id.clone(),
-        plan.all_streams.clone(),
-        plan.result_array_vrl.take(),
-        plan.is_histogram_eligible,
-    );
 
-    let mut run = StreamRun::new(&input, &emit, &plan);
+    let mut run = StreamRun::new(&input, emit, plan);
     let searched = match input.mode {
         SearchMode::WholeWindow => run.search_whole().await,
         SearchMode::Partitions | SearchMode::FoldedPartitions => run.search_partitions().await,
     };
     if let Err(e) = searched {
-        return Err(emit.fail(e).await);
+        return Err(run.emit.fail(e).await);
     }
 
     let took_time = start.elapsed().as_millis();
@@ -341,7 +335,7 @@ pub async fn process_search_stream_request(
                 .build()
         )
     );
-    emit.done().await;
+    run.emit.done().await;
     Ok(())
 }
 
