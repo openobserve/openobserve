@@ -116,6 +116,16 @@ describe("SharedOAuthAppsTab", () => {
     expect(w.find('[data-test="ai-shared-app-slack"] img').exists()).toBe(true);
   });
 
+  it("words the override switch for every listed vendor at its default address", async () => {
+    const w = (wrapper = await mountTab());
+    const hint = en.aiToolset.sharedApps.allowOverrideHint;
+    expect(hint).toContain("any vendor listed here at its default address");
+    expect(hint).toContain("even before that vendor's app is set up");
+    expect(hint).toContain("A custom address may still use its own app");
+    expect(hint).toContain("Connected toolsets keep working");
+    expect(w.text()).toContain(hint);
+  });
+
   it("shows this region's redirect URI with a copy button and the per-region note", async () => {
     const w = (wrapper = await mountTab());
     expect(field(w, "ai-shared-apps-redirect-uri").element).toHaveProperty(

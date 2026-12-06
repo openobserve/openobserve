@@ -140,7 +140,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <h3 class="text-text-heading text-sm font-semibold">
                     {{ t("assistant.toolsets.form.mcpSection") }}
                   </h3>
-                  <p v-if="authCode && appMode === 'shared'" class="text-text-secondary text-xs">
+                  <p
+                    v-if="authCode && appMode === 'shared'"
+                    id="ai-toolset-oauth-hint"
+                    class="text-text-secondary text-xs"
+                  >
                     {{
                       t("aiToolset.sharedApps.use.sharedHelp", { vendor: raw(preset?.label ?? "") })
                     }}
