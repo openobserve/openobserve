@@ -23,8 +23,7 @@ use proto::cluster_rpc::{
     GetLicenseUsageRequest, GetLicenseUsageResponse, GetResultRequest, GetResultResponse,
     GetSourcemapFileRequest, GetSourcemapFileResponse, GetTableRequest, GetTableResponse,
     GetWorkflowInputsRequest, GetWorkflowInputsResponse, QueryStatusRequest, QueryStatusResponse,
-    SearchPartitionRequest, SearchPartitionResponse, SearchRequest, SearchResponse,
-    search_server::Search,
+    SearchRequest, SearchResponse, search_server::Search,
 };
 use tonic::{Request, Response, Status};
 #[cfg(feature = "enterprise")]
@@ -122,43 +121,6 @@ impl Search for Searcher {
 
         let ret = collect::search_multi(inputs, request.per_query_response, post_vrl).await;
         search_reply(req.trace_id, ret)
-    }
-
-    async fn search_partition(
-        &self,
-        req: Request<SearchPartitionRequest>,
-    ) -> Result<Response<SearchPartitionResponse>, Status> {
-        let req = req.into_inner();
-        let mut request = json::from_slice::<search::SearchPartitionRequest>(&req.request)
-            .map_err(|e| {
-                Status::internal(format!("failed to parse search partition request: {e}"))
-            })?;
-        request.raw_streams = Some(search::RawStreams::from(req.raw_streams));
-        let stream_type = StreamType::from(req.stream_type.as_str());
-        let ret = SearchService::search_partition(
-            &req.trace_id,
-            &req.org_id,
-            None,
-            stream_type,
-            &request,
-            true, // allow streamings aggs cache for grpc search partition
-        )
-        .await;
-
-        match ret {
-            Ok(ret) => {
-                let response = json::to_vec(&ret).map_err(|e| {
-                    Status::internal(format!(
-                        "failed to serialize search partition response: {e}"
-                    ))
-                })?;
-                Ok(Response::new(SearchPartitionResponse {
-                    trace_id: req.trace_id,
-                    response,
-                }))
-            }
-            Err(e) => Err(search_error_status(&e, "search partition failed")),
-        }
     }
 
     async fn get_table(
