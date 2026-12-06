@@ -15,58 +15,55 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="step-anomaly-config h-full">
+  <div :class="['step-anomaly-config', sectionTargets ? '' : 'h-full']">
     <div
-      class="step-content rounded-default bg-surface-overlay border-border-default h-full overflow-x-hidden overflow-y-auto border px-3 py-4"
+      :class="[
+        'step-content',
+        sectionTargets
+          ? ''
+          : 'rounded-default bg-surface-overlay border-border-default h-full overflow-x-hidden overflow-y-auto border px-3 py-4',
+      ]"
     >
       <OForm :form="form">
-        <p
-          v-if="storedIntervals"
-          class="text-text-secondary mb-3 text-xs"
-          data-test="anomaly-retrain-note"
-        >
-          {{ t("alerts.anomaly.retrainOnEditNote") }}
-        </p>
-        <!-- Query Mode Tabs -->
-        <div class="mb-4">
-          <OFormToggleGroup name="query_mode" data-test="anomaly-query-tabs">
-            <OToggleGroupItem
-              v-for="tab in queryTabOptions"
-              :key="tab.value"
-              :value="tab.value"
-              size="sm"
-              :data-test="`anomaly-query-tab-${tab.value}`"
+        <!-- Watch: the mode, the query and the measure, in section 1. -->
+        <Teleport :to="sectionTargets?.anomalyMode" :disabled="!sectionTargets?.anomalyMode">
+          <div class="flex min-w-0 flex-wrap items-center gap-2" data-test="anomaly-events-row">
+            <OFormToggleGroup
+              name="query_mode"
+              :aria-label="t('alerts.sections.rows.whichEvents')"
+              data-test="anomaly-query-tabs"
             >
-              {{ tab.label }}
-            </OToggleGroupItem>
-          </OFormToggleGroup>
-        </div>
-
-        <!-- Filters mode -->
-        <div v-if="queryMode === 'filters'" class="mb-4! flex flex-wrap items-start gap-2 pb-0!">
-          <div class="min-h-8 w-42.5 min-w-42.5 text-[length:inherit] leading-[1.4] font-semibold">
-            {{ t("alerts.anomaly.filters") }}
+              <OToggleGroupItem
+                v-for="tab in queryTabOptions"
+                :key="tab.value"
+                :value="tab.value"
+                size="sm"
+                :icon-left="tab.value === 'filters' ? 'filter-alt' : 'database'"
+                :data-test="`anomaly-query-tab-${tab.value}`"
+              >
+                {{ tab.label }}
+              </OToggleGroupItem>
+            </OFormToggleGroup>
           </div>
-          <div class="min-w-0 flex-1 basis-60">
-            <FilterBuilder
-              profile="anomaly"
-              :model-value="filterRows"
-              :fields="filterFields"
-              :fields-loading="loadingFields"
-              :load-values="loadFilterValues"
-              :placeholder="config.stream_name ? undefined : t('alerts.anomaly.selectStreamFirst')"
-              data-test="anomaly-filter-builder"
-              @update:model-value="onFiltersChange"
-            />
+        </Teleport>
+        <Teleport
+          :to="sectionTargets?.anomalyCondition"
+          :disabled="!sectionTargets?.anomalyCondition"
+        >
+          <div class="flex min-w-0 flex-col gap-1">
+            <p
+              v-if="storedIntervals"
+              class="text-text-secondary m-0 text-xs"
+              data-test="anomaly-retrain-note"
+            >
+              {{ t("alerts.anomaly.retrainOnEditNote") }}
+            </p>
           </div>
-        </div>
-
-        <!-- Custom SQL mode -->
-        <div v-if="queryMode === 'custom_sql'" class="mb-4! flex flex-wrap items-start gap-2 pb-0!">
-          <div class="min-h-8 w-42.5 min-w-42.5 text-[length:inherit] leading-[1.4] font-semibold">
-            {{ t("alerts.alertDetails.sql") }} <span class="text-status-error-text ms-1">*</span>
-          </div>
-          <div class="min-w-0 flex-1 basis-60">
+          <div
+            v-if="queryMode === 'custom_sql'"
+            class="flex min-w-0 flex-col"
+            data-test="anomaly-query-row"
+          >
             <div
               class="custom-sql-editor-wrapper rounded-default h-35 overflow-hidden border"
               :class="hasSqlError ? 'border-input-border-error' : 'border-border-default'"
@@ -129,7 +126,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </template>
               </i18n-t>
             </div>
-            <div class="mt-1 text-xs" :class="'text-text-secondary'">
+            <p class="text-text-secondary m-0 mt-1 text-xs">
               <i18n-t keypath="alerts.anomaly.sqlColumnsHint" tag="span">
                 <template #timeBucket
                   ><code>{{ raw("time_bucket") }}</code></template
@@ -138,95 +135,75 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   ><code>{{ raw("value") }}</code></template
                 >
               </i18n-t>
-            </div>
+            </p>
           </div>
-        </div>
-
-        <!-- Row: Detection Function + Detection Resolution (filters mode) -->
-        <div
-          v-if="queryMode === 'filters'"
-          class="mb-4! grid grid-cols-2 items-start gap-3 pb-0! @max-2xl/page:grid-cols-1"
-        >
-          <!-- Detection Function -->
-          <div class="flex flex-row flex-wrap items-start gap-2">
-            <div
-              class="min-h-8 w-42.5 min-w-42.5 text-[length:inherit] leading-[1.4] font-semibold"
-            >
-              {{ t("alerts.detectionFunction") }}
-              <span class="text-status-error-text ms-1">*</span>
-              <OIcon name="info" size="sm" class="text-icon-color ms-1 cursor-pointer">
-                <OTooltip
-                  side="right"
-                  align="center"
-                  max-width="18.75rem"
-                  :content="t('alerts.anomaly.detectionFunctionTooltip')"
-                />
-              </OIcon>
-            </div>
-            <!-- items-start, not items-center: the field select renders its
-                 validation message inside its own column (OSelect's root is
-                 flex-col), so on error that column grows and centering would
-                 shove the function select down out of line with it. -->
-            <div class="flex min-w-0 flex-1 basis-48 flex-wrap items-start gap-2">
-              <OFormSelect
-                name="detection_function"
-                :options="detectionFunctions"
-                :aria-label="t('alerts.detectionFunction')"
-                data-test="anomaly-detection-function"
-                class="alert-v3-select max-w-27.5 min-w-27.5"
-                @update:model-value="onDetectionFunctionChange"
-              />
-              <OFormSelect
-                v-if="detectionFunction && detectionFunction !== 'count'"
-                name="detection_function_field"
-                :options="filteredDetectionFields"
-                :placeholder="
-                  detectionFunctionField ? raw('') : t('alerts.anomaly.fieldPlaceholder')
-                "
-                :loading="loadingFields"
-                :aria-label="t('alerts.anomaly.detectionFunctionField')"
-                data-test="anomaly-detection-function-field"
-                class="alert-v3-select max-w-35 min-w-24 flex-1"
-              >
-                <template #empty>
-                  <div class="text-muted-foreground px-3 py-2">
-                    {{
-                      config.stream_name
-                        ? t("alerts.anomaly.noFieldsFound")
-                        : t("alerts.anomaly.selectStreamFirst")
-                    }}
+          <div class="flex min-w-0 flex-col" data-test="anomaly-measure-row">
+            <!-- Each clause wraps whole, so a second line starts at the column: "[count] of [field]" / "per [5] [minutes]". -->
+            <div class="text-text-body flex flex-wrap items-start gap-2 text-sm">
+              <div class="flex max-w-full min-w-0 items-start gap-2">
+                <template v-if="queryMode === 'filters'">
+                  <div class="w-32 shrink-0">
+                    <OFormSelect
+                      name="detection_function"
+                      :options="detectionFunctions"
+                      :aria-label="t('alerts.detectionFunction')"
+                      data-test="anomaly-detection-function"
+                      @update:model-value="onDetectionFunctionChange"
+                    />
+                    <OTooltip
+                      :content="
+                        t('alerts.anomaly.detectionFunctionTooltip', {
+                          noun: dataNoun(config.stream_type, 'custom', 2, t),
+                        })
+                      "
+                      :delay="400"
+                    />
                   </div>
+                  <template v-if="detectionFunction && detectionFunction !== 'count'">
+                    <span class="flex min-h-8.5 items-center">{{
+                      t("alerts.form.anomaly.of")
+                    }}</span>
+                    <OFormSelect
+                      name="detection_function_field"
+                      :options="filteredDetectionFields"
+                      :placeholder="
+                        detectionFunctionField ? raw('') : t('alerts.anomaly.fieldPlaceholder')
+                      "
+                      :loading="loadingFields"
+                      :aria-label="t('alerts.anomaly.detectionFunctionField')"
+                      data-test="anomaly-detection-function-field"
+                      class="w-50! min-w-0"
+                    >
+                      <template #empty>
+                        <div class="text-muted-foreground px-3 py-2">
+                          {{
+                            config.stream_name
+                              ? t("alerts.anomaly.noFieldsFound")
+                              : t("alerts.anomaly.selectStreamFirst")
+                          }}
+                        </div>
+                      </template>
+                    </OFormSelect>
+                  </template>
                 </template>
-              </OFormSelect>
-            </div>
-          </div>
-          <!-- Detection Resolution -->
-          <div class="flex flex-row flex-wrap items-start gap-2">
-            <div
-              class="min-h-8 w-42.5 min-w-42.5 text-[length:inherit] leading-[1.4] font-semibold"
-            >
-              {{ t("alerts.anomaly.detectionResolution") }}
-              <span class="text-status-error-text ms-1">*</span>
-              <OIcon name="info" size="sm" class="text-icon-color ms-1 cursor-pointer">
-                <OTooltip
-                  side="right"
-                  align="center"
-                  max-width="18.75rem"
-                  :content="t('alerts.anomaly.detectionResolutionTooltip')"
-                />
-              </OIcon>
-            </div>
-            <div class="min-w-0 flex-1 basis-48">
-              <div class="flex items-center gap-0">
+                <code
+                  v-else
+                  class="flex min-h-8.5 items-center"
+                  data-test="anomaly-measure-sql-value"
+                  >{{ raw("value") }}</code
+                >
+              </div>
+              <div class="flex min-w-0 items-start gap-2">
+                <span class="flex min-h-8.5 items-center">{{ t("alerts.form.anomaly.per") }}</span>
                 <OFormInput
                   name="histogram_interval_value"
                   type="number"
                   min="1"
-                  class="alert-v3-input max-w-21.75 min-w-21.75"
+                  fit-content
                   :aria-label="t('alerts.anomaly.detectionResolution')"
                   data-test="anomaly-histogram-interval-value"
                 >
-                  <!-- Message rendered below at pair width — see histogramIntervalError. -->
+                  <!-- Message rendered below at row width — see histogramIntervalError. -->
                   <template #error />
                 </OFormInput>
                 <OFormSelect
@@ -234,63 +211,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :options="intervalUnits"
                   label-key="label"
                   value-key="value"
-                  class="alert-v3-select max-w-25 min-w-25"
+                  class="w-32!"
                   :aria-label="
                     t('common.unitFor', { label: t('alerts.anomaly.detectionResolution') })
                   "
                   data-test="anomaly-histogram-interval-unit"
                 />
               </div>
-              <div
-                v-if="histogramIntervalError"
-                class="text-input-error-text pt-1 text-xs"
-                data-test="anomaly-histogram-interval-error"
-                role="alert"
-              >
-                {{ histogramIntervalError }}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Detection Resolution alone (custom_sql mode) -->
-        <div v-else class="mb-4! flex flex-wrap items-start gap-2 pb-0!">
-          <div class="min-h-8 w-42.5 min-w-42.5 text-[length:inherit] leading-[1.4] font-semibold">
-            {{ t("alerts.anomaly.detectionResolution") }}
-            <span class="text-status-error-text ms-1">*</span>
-            <OIcon name="info" size="sm" class="text-icon-color ms-1 cursor-pointer">
-              <OTooltip
-                side="right"
-                align="center"
-                max-width="18.75rem"
-                :content="t('alerts.anomaly.detectionResolutionTooltip')"
-              />
-            </OIcon>
-          </div>
-          <div class="min-w-0 flex-1 basis-48">
-            <div class="flex items-center gap-0">
-              <OFormInput
-                name="histogram_interval_value"
-                type="number"
-                min="1"
-                class="alert-v3-input max-w-21.75 min-w-21.75"
-                :aria-label="t('alerts.anomaly.detectionResolution')"
-                data-test="anomaly-histogram-interval-value"
-              >
-                <!-- Message rendered below at pair width — see histogramIntervalError. -->
-                <template #error />
-              </OFormInput>
-              <OFormSelect
-                name="histogram_interval_unit"
-                :options="intervalUnits"
-                label-key="label"
-                value-key="value"
-                class="alert-v3-select max-w-25 min-w-25"
-                :aria-label="
-                  t('common.unitFor', { label: t('alerts.anomaly.detectionResolution') })
-                "
-                data-test="anomaly-histogram-interval-unit"
-              />
             </div>
             <div
               v-if="histogramIntervalError"
@@ -301,368 +228,368 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               {{ histogramIntervalError }}
             </div>
           </div>
-        </div>
+        </Teleport>
 
-        <!-- Row: Check Every + Look Back Window -->
-        <div class="mb-4! grid grid-cols-2 items-start gap-3 pb-0! @max-2xl/page:grid-cols-1">
-          <!-- Check Every -->
-          <div class="flex flex-row flex-wrap items-start gap-2">
-            <div
-              class="min-h-8 w-42.5 min-w-42.5 text-[length:inherit] leading-[1.4] font-semibold"
-            >
-              {{ t("alerts.anomaly.checkEvery") }}
-              <span class="text-status-error-text ms-1">*</span>
-              <OIcon name="info" size="sm" class="text-icon-color ms-1 cursor-pointer">
-                <OTooltip
-                  side="right"
-                  align="center"
-                  max-width="18.75rem"
-                  :content="t('alerts.anomaly.checkEveryTooltip')"
-                />
-              </OIcon>
-            </div>
-            <div class="min-w-0 flex-1 basis-48">
-              <div class="flex items-center gap-0">
-                <OFormInput
-                  name="schedule_interval_value"
-                  type="number"
-                  min="1"
-                  class="alert-v3-input max-w-21.75 min-w-21.75"
-                  :aria-label="t('alerts.anomaly.checkEvery')"
-                  data-test="anomaly-schedule-interval-value"
-                >
-                  <!-- Message rendered below at pair width — see scheduleIntervalError. -->
-                  <template #error />
-                </OFormInput>
-                <OFormSelect
-                  name="schedule_interval_unit"
-                  :options="intervalUnits"
-                  label-key="label"
-                  value-key="value"
-                  class="alert-v3-select max-w-25 min-w-25"
-                  :aria-label="t('common.unitFor', { label: t('alerts.anomaly.checkEvery') })"
-                  data-test="anomaly-schedule-interval-unit"
-                />
-              </div>
-              <div
-                v-if="scheduleIntervalError"
-                class="text-input-error-text pt-1 text-xs"
-                data-test="anomaly-schedule-interval-error"
-                role="alert"
+        <!-- Where: the filters, in section 1. -->
+        <Teleport
+          v-if="queryMode === 'filters'"
+          :to="sectionTargets?.anomalyFilters"
+          :disabled="!sectionTargets?.anomalyFilters"
+        >
+          <AlertFilterSentence
+            v-if="!filtersOpen"
+            :group="filterGroup"
+            :stream-name="config.stream_name || ''"
+            :stream-type="config.stream_type"
+            dialect="sql"
+            data-test="add-alert-filter-sentence"
+            @add="addFilter"
+            @change="openFilters"
+            @edit="openFilters"
+            @toggle-connector="openFilters"
+            @remove="onFiltersChange([])"
+          />
+          <div v-else data-test="anomaly-filters-row">
+            <FilterBuilder
+              ref="filterBuilderRef"
+              profile="anomaly"
+              :model-value="filterRows"
+              :fields="filterFields"
+              :fields-loading="loadingFields"
+              :load-values="filterDiscovery.loadValues"
+              :value-label="filterDiscovery.valueLabel"
+              :value-hint="filterDiscovery.valueHint"
+              :field-detail="filterDiscovery.fieldDetail"
+              :value-empty-text="filterDiscovery.valueEmptyText"
+              :value-note="
+                t('alerts.intent.slots.valueHelpEvents', {
+                  noun: dataNoun(config.stream_type, 'custom', 2, t),
+                })
+              "
+              :placeholder="
+                config.stream_name
+                  ? t('alerts.form.filter.placeholder')
+                  : t('alerts.anomaly.selectStreamFirst')
+              "
+              :add-labels="{
+                add: t('alerts.form.filter.add'),
+                addBelow: t('alerts.form.filter.addBelow'),
+              }"
+              data-test="anomaly-filter-builder"
+              @update:model-value="onFiltersChange"
+            />
+          </div>
+        </Teleport>
+
+        <Teleport
+          :to="sectionTargets?.anomalySchedule"
+          :disabled="!sectionTargets?.anomalySchedule"
+        >
+          <OSettingRow
+            :label="t('alerts.anomaly.checkEvery')"
+            fill
+            data-test="anomaly-check-every-row"
+          >
+            <div class="flex items-center gap-2">
+              <OFormInput
+                name="schedule_interval_value"
+                type="number"
+                min="1"
+                fit-content
+                :aria-label="t('alerts.anomaly.checkEvery')"
+                data-test="anomaly-schedule-interval-value"
               >
-                {{ scheduleIntervalError }}
-              </div>
+                <!-- Message rendered below at pair width — see scheduleIntervalError. -->
+                <template #error />
+              </OFormInput>
+              <OFormSelect
+                name="schedule_interval_unit"
+                :options="intervalUnits"
+                label-key="label"
+                value-key="value"
+                class="w-32!"
+                :aria-label="t('common.unitFor', { label: t('alerts.anomaly.checkEvery') })"
+                data-test="anomaly-schedule-interval-unit"
+              />
+            </div>
+            <div
+              v-if="scheduleIntervalError"
+              class="text-input-error-text pt-1 text-xs"
+              data-test="anomaly-schedule-interval-error"
+              role="alert"
+            >
+              {{ scheduleIntervalError }}
+            </div>
+            <template v-if="scheduleDelayNote" #note>
+              <span data-test="anomaly-schedule-delay-note">{{ scheduleDelayNote }}</span>
+            </template>
+          </OSettingRow>
+        </Teleport>
+
+        <!-- Over: the look back, in section 1. -->
+        <Teleport :to="sectionTargets?.anomalyWindow" :disabled="!sectionTargets?.anomalyWindow">
+          <div class="flex min-w-0 flex-col" data-test="anomaly-look-back-row">
+            <div class="flex items-center gap-2">
+              <span class="text-text-body text-sm">{{ t("alerts.form.anomaly.theLast") }}</span>
+              <OFormInput
+                name="detection_window_value"
+                type="number"
+                min="1"
+                fit-content
+                :aria-label="t('alerts.anomaly.lookBackWindow')"
+                data-test="anomaly-detection-window-value"
+              >
+                <!-- Message rendered below at pair width — see detectionWindowError. -->
+                <template #error />
+              </OFormInput>
+              <OFormSelect
+                name="detection_window_unit"
+                :options="intervalUnits"
+                label-key="label"
+                value-key="value"
+                class="w-32!"
+                :aria-label="t('common.unitFor', { label: t('alerts.anomaly.lookBackWindow') })"
+                data-test="anomaly-detection-window-unit"
+              />
+            </div>
+            <div
+              v-if="detectionWindowError"
+              class="text-input-error-text pt-1 text-xs"
+              data-test="anomaly-detection-window-error"
+              role="alert"
+            >
+              {{ detectionWindowError }}
+            </div>
+            <p
+              v-if="lookBackWindowHint"
+              class="text-text-secondary m-0 mt-1 text-xs"
+              data-test="anomaly-detection-window-hint"
+            >
+              {{ lookBackWindowHint }}
+            </p>
+            <div
+              v-if="legacyWindowWarning"
+              class="text-status-warning-text pt-1 text-xs"
+              data-test="anomaly-detection-window-legacy-warning"
+            >
+              {{ legacyWindowWarning }}
             </div>
           </div>
-          <!-- Look Back Window -->
-          <div class="flex flex-row flex-wrap items-start gap-2">
-            <div
-              class="min-h-8 w-42.5 min-w-42.5 text-[length:inherit] leading-[1.4] font-semibold"
-            >
-              {{ t("alerts.anomaly.lookBackWindow") }}
-              <span class="text-status-error-text ms-1">*</span>
-              <OIcon name="info" size="sm" class="text-icon-color ms-1 cursor-pointer">
-                <OTooltip
-                  side="right"
-                  align="center"
-                  max-width="18.75rem"
-                  :content="t('alerts.anomaly.lookBackWindowTooltip')"
-                />
-              </OIcon>
-            </div>
-            <div class="min-w-0 flex-1 basis-48">
-              <div class="flex items-center gap-0">
-                <OFormInput
-                  name="detection_window_value"
-                  type="number"
-                  min="1"
-                  class="alert-v3-input max-w-21.75 min-w-21.75"
-                  :aria-label="t('alerts.anomaly.lookBackWindow')"
-                  data-test="anomaly-detection-window-value"
-                >
-                  <!-- Message rendered below at pair width — see detectionWindowError. -->
-                  <template #error />
-                </OFormInput>
-                <OFormSelect
-                  name="detection_window_unit"
-                  :options="intervalUnits"
-                  label-key="label"
-                  value-key="value"
-                  class="alert-v3-select max-w-25 min-w-25"
-                  :aria-label="t('common.unitFor', { label: t('alerts.anomaly.lookBackWindow') })"
-                  data-test="anomaly-detection-window-unit"
-                />
-              </div>
-              <!-- This is the single error message for this field. -->
-              <div
-                v-if="detectionWindowError"
-                class="text-input-error-text pt-1 text-xs"
-                data-test="anomaly-detection-window-error"
-                role="alert"
-              >
-                {{ detectionWindowError }}
-              </div>
-              <span
-                v-if="lookBackWindowHint"
-                class="text-text-secondary pt-1 text-xs"
-                data-test="anomaly-detection-window-hint"
-              >
-                {{ lookBackWindowHint }}
-              </span>
-              <span
-                v-if="legacyWindowWarning"
-                class="text-status-warning-text pt-1 text-xs"
-                data-test="anomaly-detection-window-legacy-warning"
-              >
-                {{ legacyWindowWarning }}
-              </span>
-            </div>
-          </div>
-        </div>
+        </Teleport>
 
-        <!-- Row: Training Window + Retrain Every -->
-        <div class="mb-4! grid grid-cols-2 items-start gap-3 pb-0! @max-2xl/page:grid-cols-1">
-          <!-- Training Window -->
-          <div class="flex flex-row flex-wrap items-start gap-2">
-            <div
-              class="min-h-8 w-42.5 min-w-42.5 text-[length:inherit] leading-[1.4] font-semibold"
-            >
-              {{ t("alerts.trainingWindow") }}
-              <span class="text-status-error-text ms-1">*</span>
-              <OIcon name="info" size="sm" class="text-icon-color ms-1 cursor-pointer">
-                <OTooltip side="right" align="center" max-width="18.75rem">
-                  <!-- Uses a #content slot (not :content) so the font-size
-                       span survives. -->
-                  <template #content
-                    ><span class="text-sm">{{
-                      t("alerts.anomaly.trainingWindowTooltip")
-                    }}</span></template
-                  >
-                </OTooltip>
-              </OIcon>
-            </div>
-            <div class="flex min-w-0 flex-1 basis-48 flex-col">
+        <Teleport
+          :to="sectionTargets?.anomalyTraining"
+          :disabled="!sectionTargets?.anomalyTraining"
+        >
+          <OSettingRow
+            :label="t('alerts.form.anomaly.learnFrom')"
+            fill
+            data-test="anomaly-training-window-row"
+          >
+            <div class="text-text-body flex items-center gap-2 text-sm">
+              <span>{{ t("alerts.form.anomaly.theLast") }}</span>
               <OFormInput
                 name="training_window_days"
                 type="number"
                 :min="1"
-                :suffix="t('alerts.anomaly.daysUnit')"
                 :aria-label="t('alerts.trainingWindow')"
                 data-test="anomaly-training-window"
-                class="alert-v3-input max-w-30 min-w-30"
+                fit-content
               />
-              <span
-                class="text-text-secondary pt-1 text-xs"
-                data-test="anomaly-training-window-floor-hint"
-              >
-                {{ t("alerts.anomaly.trainingWindowFloorHint", { days: minTrainingDays }) }}
-              </span>
+              <span>{{ t("alerts.form.units.days") }}</span>
             </div>
-          </div>
-          <!-- Retrain Every -->
-          <div class="flex flex-row flex-wrap items-start gap-2">
             <div
-              class="min-h-8 w-42.5 min-w-42.5 text-[length:inherit] leading-[1.4] font-semibold"
+              class="mt-1 text-xs"
+              :class="trainingNote.warn ? 'text-status-warning-text' : 'text-text-secondary'"
+              data-test="anomaly-training-window-floor-hint"
             >
-              {{ t("alerts.anomaly.retrainEvery") }}
-              <OIcon name="info" size="sm" class="text-icon-color ms-1 cursor-pointer">
-                <OTooltip
-                  side="right"
-                  align="center"
-                  max-width="18.75rem"
-                  :content="t('alerts.anomaly.retrainEveryTooltip')"
-                />
-              </OIcon>
+              {{ trainingNote.text }}
             </div>
-            <div class="min-w-0 flex-1 basis-48">
-              <OFormSelect
-                name="retrain_interval_days"
-                :options="retrainIntervalOptions"
-                label-key="label"
-                value-key="value"
-                :aria-label="t('alerts.anomaly.retrainEvery')"
-                data-test="anomaly-retrain-interval"
-                class="alert-v3-select max-w-50"
-              />
+            <div v-if="!tierShows('anomalyRetrain')">
+              <OButton
+                variant="ghost-primary"
+                size="sm"
+                icon-left="add"
+                class="-ms-3.5 max-[85.5rem]:-ms-3"
+                data-test="add-alert-add-anomalyRetrain"
+                @click="tiers?.reveal('anomalyRetrain')"
+              >
+                {{ t("alerts.tiers.add.anomalyRetrain") }}
+              </OButton>
             </div>
-          </div>
-        </div>
-
-        <!-- Sensitivity -->
-        <div class="mb-4! flex flex-row flex-wrap items-start gap-2 pb-0!">
-          <div
-            class="min-h-8 w-42.5 min-w-42.5 text-[length:inherit] leading-[1.4] font-semibold"
-            :class="{ 'flex items-center': !budgetMode }"
+          </OSettingRow>
+          <OSettingRow
+            v-if="tierShows('anomalyRetrain')"
+            :label="t('alerts.anomaly.retrainEvery')"
+            :description="t('alerts.form.anomaly.retrainHelp')"
+            data-test="anomaly-retrain-every-row"
           >
-            {{ t("alerts.sensitivity") }}
-            <span class="text-status-error-text ms-1">*</span>
-            <OIcon name="info" size="sm" class="text-icon-color ms-1 cursor-pointer">
-              <OTooltip
-                side="right"
-                align="center"
-                max-width="18.75rem"
-                :content="sensitivityTooltip"
-              />
-            </OIcon>
-          </div>
-          <div
-            class="flex min-w-0 flex-1 basis-60 flex-col"
-            :class="budgetMode ? 'gap-1' : 'gap-2'"
+            <OFormSelect
+              name="retrain_interval_days"
+              :options="retrainIntervalOptions"
+              label-key="label"
+              value-key="value"
+              :aria-label="t('alerts.anomaly.retrainEvery')"
+              data-test="anomaly-retrain-interval"
+              class="w-50!"
+            />
+          </OSettingRow>
+          <AlertSentenceRow
+            v-if="!sensitivityOpened"
+            :label="t('alerts.sensitivity')"
+            data-test="anomaly-sensitivity-row"
+            changeable
+            @change="sensitivityOpened = true"
           >
-            <!-- In budget mode the budget IS the contract, so the control is the delivered-alert cap. -->
-            <div v-if="budgetMode" class="flex flex-wrap items-start gap-3">
-              <OToggleGroup
-                :model-value="budgetTier"
-                :aria-label="t('alerts.sensitivity')"
-                mobile-dropdown
-                data-test="anomaly-budget-tiers"
-                @update:model-value="onBudgetTier"
-              >
-                <OToggleGroupItem
-                  v-for="tier in budgetTiers"
-                  :key="tier.value"
-                  :value="tier.value"
-                  size="sm"
-                  :data-test="`anomaly-budget-tier-${tier.value}`"
+            <span class="text-text-heading font-medium">{{
+              t("alerts.form.anomaly.sensitivityAuto")
+            }}</span>
+            {{ t("alerts.form.anomaly.learned") }}
+          </AlertSentenceRow>
+          <OSettingRow
+            v-else
+            :label="t('alerts.sensitivity')"
+            :info="sensitivityTooltip"
+            fill
+            data-test="anomaly-sensitivity-row"
+          >
+            <div class="flex min-w-0 flex-col" :class="budgetMode ? 'gap-1' : 'gap-2'">
+              <!-- In budget mode the budget IS the contract, so the control is the delivered-alert cap. -->
+              <div v-if="budgetMode" class="flex flex-wrap items-start gap-3">
+                <OToggleGroup
+                  :model-value="budgetTier"
+                  :aria-label="t('alerts.sensitivity')"
+                  mobile-dropdown
+                  data-test="anomaly-budget-tiers"
+                  @update:model-value="onBudgetTier"
                 >
-                  {{ tier.label }}
-                </OToggleGroupItem>
-              </OToggleGroup>
-              <div class="flex items-center gap-0">
-                <OFormInput
-                  name="budget_count"
-                  type="number"
-                  min="1"
-                  :model-modifiers="{ number: true }"
-                  :aria-label="t('alerts.anomaly.budgetLabel')"
-                  class="alert-v3-input max-w-21.75 min-w-21.75"
-                  data-test="anomaly-budget-count"
-                >
-                  <template #error />
-                </OFormInput>
-                <OFormSelect
-                  name="budget_period"
-                  :options="budgetPeriods"
-                  label-key="label"
-                  value-key="value"
-                  class="alert-v3-select min-w-25"
-                  :aria-label="t('alerts.anomaly.budgetPeriod')"
-                  data-test="anomaly-budget-period"
-                />
-              </div>
-            </div>
-            <div v-else class="flex flex-col items-start gap-2">
-              <OToggleGroup
-                :model-value="bandTier"
-                :aria-label="t('alerts.sensitivity')"
-                mobile-dropdown
-                data-test="anomaly-sensitivity-tier"
-                @update:model-value="onBandTier"
-              >
-                <OToggleGroupItem
-                  v-for="tier in sensitivityTiers"
-                  :key="tier.value"
-                  :value="tier.value"
-                  size="sm"
-                  :data-test="`anomaly-sensitivity-tier-${tier.value}`"
-                >
-                  {{ tier.label }}
-                </OToggleGroupItem>
-              </OToggleGroup>
-              <div
-                v-if="autoSensitivity"
-                class="flex min-h-8.5 flex-wrap items-center gap-x-2 gap-y-1"
-                role="status"
-                aria-live="polite"
-                data-test="anomaly-sensitivity-auto-level"
-              >
-                <span class="text-input-label-text text-xs font-medium">{{ autoLevelLabel }}</span>
-                <output class="text-sm font-medium tabular-nums">{{ autoLevelValue }}</output>
-              </div>
-              <div
-                v-else
-                class="grid w-full grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 gap-y-1"
-              >
-                <label
-                  for="anomaly-manual-level"
-                  class="text-input-label-text flex min-h-8.5 items-center text-xs font-medium"
-                >
-                  {{ t("alerts.anomaly.level") }}
-                </label>
-                <div class="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1">
+                  <OToggleGroupItem
+                    v-for="tier in budgetTiers"
+                    :key="tier.value"
+                    :value="tier.value"
+                    size="sm"
+                    :data-test="`anomaly-budget-tier-${tier.value}`"
+                  >
+                    {{ tier.label }}
+                  </OToggleGroupItem>
+                </OToggleGroup>
+                <div class="flex items-center gap-2">
                   <OFormInput
-                    id="anomaly-manual-level"
-                    name="band_width"
+                    name="budget_count"
                     type="number"
-                    suffix="σ"
+                    min="1"
                     :model-modifiers="{ number: true }"
-                    :aria-label="t('alerts.anomaly.level')"
-                    :aria-describedby="sensitivityError ? 'anomaly-manual-level-error' : undefined"
-                    class="max-w-21.75 min-w-21.75"
-                    data-test="anomaly-sensitivity-level"
+                    :aria-label="t('alerts.anomaly.budgetLabel')"
+                    fit-content
+                    data-test="anomaly-budget-count"
                   >
                     <template #error />
                   </OFormInput>
-                  <span
-                    v-if="customSensitivity"
-                    class="text-text-secondary flex min-h-8.5 items-center text-xs"
-                    data-test="anomaly-sensitivity-custom"
-                    >{{ t("alerts.anomaly.customSensitivity") }}</span
-                  >
-                </div>
-                <div
-                  v-if="sensitivityError"
-                  id="anomaly-manual-level-error"
-                  class="text-input-error-text col-start-2 text-xs"
-                  data-test="anomaly-sensitivity-error"
-                  role="alert"
-                >
-                  {{ sensitivityError }}
+                  <OFormSelect
+                    name="budget_period"
+                    :options="budgetPeriods"
+                    label-key="label"
+                    value-key="value"
+                    class="w-32!"
+                    :aria-label="t('alerts.anomaly.budgetPeriod')"
+                    data-test="anomaly-budget-period"
+                  />
                 </div>
               </div>
+              <div v-else class="flex flex-col items-start gap-2">
+                <OToggleGroup
+                  :model-value="bandTier"
+                  :aria-label="t('alerts.sensitivity')"
+                  mobile-dropdown
+                  data-test="anomaly-sensitivity-tier"
+                  @update:model-value="onBandTier"
+                >
+                  <OToggleGroupItem
+                    v-for="tier in sensitivityTiers"
+                    :key="tier.value"
+                    :value="tier.value"
+                    size="sm"
+                    :data-test="`anomaly-sensitivity-tier-${tier.value}`"
+                  >
+                    {{ tier.label }}
+                  </OToggleGroupItem>
+                </OToggleGroup>
+                <div
+                  v-if="autoSensitivity"
+                  class="flex flex-wrap items-baseline gap-x-2 gap-y-1"
+                  role="status"
+                  aria-live="polite"
+                  data-test="anomaly-sensitivity-auto-level"
+                >
+                  <span class="text-text-secondary text-xs">{{ autoLevelLabel }}</span>
+                  <output class="text-text-heading text-sm font-medium tabular-nums">{{
+                    autoLevelValue
+                  }}</output>
+                </div>
+                <div
+                  v-else
+                  class="grid w-full grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 gap-y-1"
+                >
+                  <label
+                    for="anomaly-manual-level"
+                    class="text-text-secondary flex min-h-8.5 items-center text-xs"
+                  >
+                    {{ t("alerts.anomaly.level") }}
+                  </label>
+                  <div class="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1">
+                    <OFormInput
+                      id="anomaly-manual-level"
+                      name="band_width"
+                      type="number"
+                      suffix="σ"
+                      :model-modifiers="{ number: true }"
+                      :aria-label="t('alerts.anomaly.level')"
+                      :aria-describedby="
+                        sensitivityError ? 'anomaly-manual-level-error' : undefined
+                      "
+                      fit-content
+                      data-test="anomaly-sensitivity-level"
+                    >
+                      <template #error />
+                    </OFormInput>
+                    <span
+                      v-if="customSensitivity"
+                      class="text-text-secondary flex min-h-8.5 items-center text-xs"
+                      data-test="anomaly-sensitivity-custom"
+                      >{{ t("alerts.anomaly.customSensitivity") }}</span
+                    >
+                  </div>
+                  <div
+                    v-if="sensitivityError"
+                    id="anomaly-manual-level-error"
+                    class="text-input-error-text col-start-2 text-xs"
+                    data-test="anomaly-sensitivity-error"
+                    role="alert"
+                  >
+                    {{ sensitivityError }}
+                  </div>
+                </div>
+              </div>
+              <div
+                v-if="budgetMode && sensitivityError"
+                class="text-input-error-text text-xs"
+                data-test="anomaly-sensitivity-error"
+                role="alert"
+              >
+                {{ sensitivityError }}
+              </div>
+              <span
+                v-if="sensitivityHint"
+                class="text-text-secondary text-xs"
+                data-test="anomaly-sensitivity-hint"
+                role="status"
+                aria-live="polite"
+              >
+                {{ sensitivityHint }}
+              </span>
             </div>
-            <div
-              v-if="budgetMode && sensitivityError"
-              class="text-input-error-text pt-1 text-xs"
-              data-test="anomaly-sensitivity-error"
-              role="alert"
-            >
-              {{ sensitivityError }}
-            </div>
-            <span
-              v-if="sensitivityHint"
-              class="text-text-secondary text-xs"
-              data-test="anomaly-sensitivity-hint"
-              role="status"
-              aria-live="polite"
-            >
-              {{ sensitivityHint }}
-            </span>
-          </div>
-        </div>
-
-        <!-- SQL preview — in custom_sql mode the user's own editor is already on this form -->
-        <div
-          v-if="queryMode !== 'custom_sql'"
-          class="mb-4! flex flex-row flex-wrap items-start gap-2 pb-0!"
-        >
-          <div class="min-h-8 w-42.5 min-w-42.5 text-[length:inherit] leading-[1.4] font-semibold">
-            {{ t("alerts.sqlPreview") }}
-          </div>
-          <div
-            class="border-border-default rounded-default h-45 min-w-0 flex-1 basis-60 overflow-hidden border"
-          >
-            <QueryEditor
-              data-test-prefix="anomaly-sql-preview"
-              :read-only="true"
-              :show-auto-complete="false"
-              :hide-nl-toggle="true"
-              :query="previewSql"
-              editor-height="100%"
-              data-test="anomaly-sql-preview"
-            />
-          </div>
-        </div>
+          </OSettingRow>
+        </Teleport>
       </OForm>
     </div>
   </div>
@@ -670,33 +597,48 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script lang="ts">
 import useSqlSuggestions from "@/composables/useSuggestions";
-import { computed, defineComponent, ref, watch, type PropType } from "vue";
+import { computed, defineComponent, inject, nextTick, ref, watch, type PropType } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 import { streamSchemaQuery } from "@/services/stream.queries";
 import { queryClient } from "@/composables/query/queryClient";
 import FilterBuilder from "@/components/filterBar/FilterBuilder.vue";
+import {
+  dataSpanDays,
+  isIngestArtifact,
+  useFilterDiscovery,
+} from "@/composables/alerts/useStreamDiscovery";
+import { dataNoun, durationText, everyDuration } from "@/utils/alerts/alertCopy";
 import { toFilterFields, type FilterField } from "@/utils/query/filterBar";
 import QueryEditor from "@/components/QueryEditor.vue";
-import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import OFormToggleGroup from "@/lib/core/ToggleGroup/OFormToggleGroup.vue";
-import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
+import OSettingRow from "@/lib/core/SettingRow/OSettingRow.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import OButton from "@/lib/core/Button/OButton.vue";
+import type { AlertSectionTargets } from "@/components/alerts/alertFormSections";
+import AlertFilterSentence from "@/components/alerts/AlertFilterSentence.vue";
+import AlertSentenceRow from "@/components/alerts/AlertSentenceRow.vue";
+import {
+  ALERT_SETTING_TIERS_KEY,
+  useTierVisibility,
+} from "@/composables/alerts/useAlertSettingTiers";
+import { FILTER_PROFILES } from "@/components/filterBar/filterProfiles";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import { useOForm } from "@/lib/forms/Form/useOForm";
 import { firstFieldError } from "@/lib/forms/Form/fieldError";
 import {
   ANOMALY_BALANCED_BAND_WIDTH,
-  ANOMALY_MIN_TRAINING_DAYS,
+  ANOMALY_HOURLY_PATTERN_DAYS,
+  anomalyTrainingFact,
   createAnomalyDetectionConfigSchema,
   anomalyDetectionConfigDefaults,
   anomalyIntervalSeconds,
   anomalySensitivityModel,
   anomalyModelQuery,
-  formatAnomalySeconds,
   anomalyMissingValueColumn,
   hasTimestampAliasInSql,
   lookBackWindowFloorSeconds,
@@ -715,14 +657,22 @@ export default defineComponent({
     OToggleGroup,
     OToggleGroupItem,
     OFormToggleGroup,
-    OIcon,
-    OTooltip,
     OForm,
+    OSettingRow,
+    OTooltip,
+    OButton,
     OFormInput,
     OFormSelect,
+    AlertFilterSentence,
+    AlertSentenceRow,
   },
 
   props: {
+    // Opt-in: the sectioned alert editor renders the detection, schedule and training rows in its own sections.
+    sectionTargets: {
+      type: Object as PropType<AlertSectionTargets | null>,
+      default: null,
+    },
     config: {
       type: Object as PropType<any>,
       required: true,
@@ -758,10 +708,10 @@ export default defineComponent({
     const detectionFunctions = ["count", "avg", "sum", "min", "max", "p50", "p95", "p99"];
     // One s/m/h/d grammar shared with the server's parse_interval (§4.5) — "90s" and "1d" must render.
     const intervalUnits = computed(() => [
-      { label: t("common.seconds"), value: "s" },
-      { label: t("common.minutes"), value: "m" },
-      { label: t("common.hours"), value: "h" },
-      { label: t("common.days"), value: "d" },
+      { label: t("alerts.form.units.seconds"), value: "s" },
+      { label: t("alerts.form.units.minutes"), value: "m" },
+      { label: t("alerts.form.units.hours"), value: "h" },
+      { label: t("alerts.form.units.days"), value: "d" },
     ]);
     // Fixed enum labels, not dynamic counts — plain keys, no pluralization.
     const retrainIntervalOptions = computed(() => [
@@ -849,6 +799,12 @@ export default defineComponent({
 
     const budgetMode = computed(() => sensitivityMode.value === "budget");
 
+    const tierShows = useTierVisibility();
+    const tiers = inject(ALERT_SETTING_TIERS_KEY, null);
+
+    // Auto reads as one sentence row; Change, a stored level or a stored budget opens the controls.
+    const sensitivityOpened = ref(false);
+
     const sensitivityError = computed(() =>
       budgetMode.value ? budgetCountError.value : bandWidthError.value,
     );
@@ -887,6 +843,14 @@ export default defineComponent({
     };
 
     const autoSensitivity = computed(() => bandWidth.value == null);
+    // Once open it stays open, so picking Auto again does not fold the row under the cursor.
+    watch(
+      () => !autoSensitivity.value || budgetMode.value,
+      (open) => {
+        if (open) sensitivityOpened.value = true;
+      },
+      { immediate: true },
+    );
     const customSensitivity = computed(
       () =>
         !autoSensitivity.value &&
@@ -944,6 +908,22 @@ export default defineComponent({
       return t("alerts.anomaly.manualSensitivityHelp");
     });
 
+    const WORD_UNITS = [
+      [86400, "alerts.form.duration.days"],
+      [3600, "alerts.form.duration.hours"],
+      [60, "alerts.form.duration.minutes"],
+      [1, "alerts.form.duration.seconds"],
+    ] as const;
+    const secondsInWords = (secs: number) => {
+      let rest = Math.max(0, Math.floor(secs));
+      const parts = WORD_UNITS.flatMap(([size, key]) => {
+        const n = Math.floor(rest / size);
+        rest -= n * size;
+        return n > 0 ? [t(key, { count: n }, n)] : [];
+      });
+      return raw(parts.length ? parts.join(" ") : t(WORD_UNITS[3][1], { count: 0 }, 0));
+    };
+
     // §4.6: the floor is computed locally from the form's own values — no server dependency.
     const currentWindowFloor = computed(() =>
       lookBackWindowFloorSeconds(
@@ -960,9 +940,9 @@ export default defineComponent({
       const floor = currentWindowFloor.value;
       if (floor === null) return raw("");
       return t("alerts.anomaly.lookBackWindowMinimum", {
-        min: formatAnomalySeconds(floor),
+        min: secondsInWords(floor),
         // Twice the floor plus the 10-minute absence allowance; absence detection is on by default.
-        recommended: formatAnomalySeconds(2 * floor + 600),
+        recommended: secondsInWords(2 * floor + 600),
       });
     });
 
@@ -995,7 +975,7 @@ export default defineComponent({
           ? stored.window.raw
           : anomalyIntervalSeconds(stored.window.value, stored.window.unit);
       if (floor === null || windowSecs === null || windowSecs >= floor) return raw("");
-      return t("alerts.anomaly.lookBackWindowLegacy", { min: formatAnomalySeconds(floor) });
+      return t("alerts.anomaly.lookBackWindowLegacy", { min: secondsInWords(floor) });
     });
 
     // The save payload, the SQL preview and the chart all read props.config, so the form writes back into it
@@ -1118,6 +1098,8 @@ export default defineComponent({
     const numericStreamFields = ref<string[]>([]); // only numeric types for avg/sum/min/max/pXX
     const filteredStreamFields = ref<string[]>([]);
     const filterFields = ref<FilterField[]>([]);
+    // How many days of data the stream holds, so the training floor can say whether it is met.
+    const streamDays = ref<number | undefined>(undefined);
     const filteredDetectionFields = ref<string[]>([]);
     const loadingFields = ref(false);
 
@@ -1148,6 +1130,7 @@ export default defineComponent({
       autoCompleteData.value.streamType = String(streamType ?? "");
       autoCompleteData.value.streamName = String(streamName ?? "");
 
+      streamDays.value = undefined;
       if (!streamName || !streamType) {
         allStreamFields.value = [];
         updateFieldKeywords([]);
@@ -1162,10 +1145,12 @@ export default defineComponent({
         const schema = await queryClient.fetchQuery(
           streamSchemaQuery(store.state.selectedOrganization.identifier, streamName, streamType),
         );
-        const fieldsArray =
+        streamDays.value = dataSpanDays(schema.stats, Date.now() * 1000);
+        const fieldsArray = (
           schema.uds_schema && schema.uds_schema.length > 0
             ? schema.uds_schema
-            : schema.schema || schema.fields || [];
+            : schema.schema || schema.fields || []
+        ).filter((f: any) => !isIngestArtifact(String(f?.name ?? "")));
         allStreamFields.value = fieldsArray.map((f: any) => f.name).sort();
         // The two failure branches below already cleared the keywords; without
         // this the success branch never set them, so the SQL editor offered
@@ -1241,8 +1226,21 @@ export default defineComponent({
     );
 
     // When switching to custom_sql mode, seed a default query if one isn't set
+    // The builder's SQL as it stood before the switch; previewSql turns into the custom text once the mode flips.
+    let builderSql = "";
+    watch(
+      () => props.previewSql,
+      (sql) => {
+        if (queryMode.value !== "custom_sql") builderSql = sql;
+      },
+      { immediate: true },
+    );
     watch(queryMode, (mode) => {
       if (mode === "custom_sql" && props.config.stream_name && !form.state.values.custom_sql) {
+        if (builderSql) {
+          form.setFieldValue("custom_sql", builderSql);
+          return;
+        }
         form.setFieldValue(
           "custom_sql",
           buildDefaultSql(
@@ -1270,9 +1268,80 @@ export default defineComponent({
       form.setFieldValue("filters", next as AnomalyFilterRow[]);
     };
 
+    const filtersOpen = ref(false);
+    const filterBuilderRef = ref<{ focus(): void; activate(): void } | null>(null);
+    const filterGroup = computed(() =>
+      FILTER_PROFILES.anomaly.codec.parse(filterRows.value, { fields: filterFields.value }),
+    );
+    // The builder only allows "and", so every sentence phrase and connector opens it instead.
+    const openFilters = async () => {
+      filtersOpen.value = true;
+      await nextTick();
+      filterBuilderRef.value?.focus();
+    };
+    // "Add filter" goes straight to the field list rather than to a second "Add condition" click.
+    const addFilter = async () => {
+      filtersOpen.value = true;
+      await nextTick();
+      filterBuilderRef.value?.activate();
+    };
+
+    const trainingNote = computed(() => {
+      const fact = anomalyTrainingFact(
+        Number(trainingWindowDays.value),
+        streamDays.value,
+        anomalyIntervalSeconds(
+          Number(histogramIntervalValue.value),
+          String(histogramIntervalUnit.value),
+        ),
+      );
+      if (fact.kind === "reads")
+        return { warn: false, text: t("alerts.form.anomaly.trainingReads", { days: fact.days }) };
+      if (fact.kind === "has")
+        return {
+          warn: false,
+          text: t("alerts.form.anomaly.trainingHas", { count: fact.days }, fact.days),
+        };
+      if (fact.kind === "flat")
+        return {
+          warn: true,
+          text: t(
+            "alerts.form.anomaly.trainingFlat",
+            { count: fact.days, pattern: ANOMALY_HOURLY_PATTERN_DAYS },
+            fact.days,
+          ),
+        };
+      return {
+        warn: true,
+        text: t("alerts.form.anomaly.trainingWaits", {
+          measures: fact.measures,
+          duration: durationText(fact.minutes * 60, t),
+          pattern: ANOMALY_HOURLY_PATTERN_DAYS,
+        }),
+      };
+    });
+
+    // Detection runs only on a check, so an hourly check can hold a spike back for up to an hour.
+    const scheduleDelayNote = computed(() => {
+      const secs = anomalyIntervalSeconds(
+        Number(scheduleIntervalValue.value),
+        String(scheduleIntervalUnit.value),
+      );
+      if (secs === null || secs < 3600) return undefined;
+      return t("alerts.guard.anomalyDelay", {
+        every: everyDuration(secs, t),
+        duration: durationText(secs, t),
+      });
+    });
+
     // No stream context means no value lookup; the picker then takes typed values only.
-    const loadFilterValues = (field: string, search: string) =>
-      resolveFieldValues(field, { prefix: search }).catch(() => [] as string[]);
+    const filterDiscovery = useFilterDiscovery(() => {
+      const org = store.state.selectedOrganization?.identifier;
+      const { stream_name: streamName, stream_type: streamType } = props.config;
+      return org && streamName && streamType
+        ? { org, streamType: String(streamType), streamName: String(streamName) }
+        : null;
+    }, t);
 
     // The parent (AddAlert wizard via useAlertForm) still calls
     // anomalyStep2Ref.validate() to gate Next/Save — drive it through
@@ -1284,6 +1353,7 @@ export default defineComponent({
     };
 
     return {
+      dataNoun,
       raw,
       t,
       store,
@@ -1302,7 +1372,7 @@ export default defineComponent({
       onDetectionFunctionChange,
       filterFields,
       onFiltersChange,
-      loadFilterValues,
+      filterDiscovery,
       validate,
       hasTimestampAlias,
       missingValueColumn,
@@ -1314,6 +1384,7 @@ export default defineComponent({
       detectionFunctionField,
       detectionWindowValue,
       trainingWindowDays,
+      trainingNote,
       showSqlErrors,
       histogramIntervalError,
       scheduleIntervalError,
@@ -1335,8 +1406,17 @@ export default defineComponent({
       onBudgetTier,
       sensitivityError,
       sensitivityTooltip,
-      minTrainingDays: ANOMALY_MIN_TRAINING_DAYS,
+      streamDays,
       onCustomSqlChange,
+      tierShows,
+      tiers,
+      sensitivityOpened,
+      filtersOpen,
+      addFilter,
+      filterBuilderRef,
+      filterGroup,
+      openFilters,
+      scheduleDelayNote,
     };
   },
 });
