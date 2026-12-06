@@ -114,7 +114,7 @@ pub static SEARCH_SERVER: Lazy<Searcher> = Lazy::new(Searcher::new);
 
 /// Whether one `search` call writes its own Search usage row.
 #[derive(Clone, Copy, Debug)]
-pub enum UsageReport<'a> {
+pub(crate) enum UsageReport<'a> {
     /// Only for search types that no outer caller reports.
     ByType,
     /// Names the dashboard panel that ran the search, if any.
@@ -162,7 +162,7 @@ pub async fn search(
 }
 
 #[tracing::instrument(name = "service:search:enter", skip_all)]
-pub async fn search_with_usage(
+pub(crate) async fn search_with_usage(
     trace_id: &str,
     org_id: &str,
     stream_type: StreamType,
@@ -302,11 +302,11 @@ pub async fn search_with_usage(
         )
     );
 
-    let _work_group = registration.finish();
+    let work_group = registration.finish();
 
     match res {
         Ok(mut res) => {
-            res.set_work_group(_work_group.clone());
+            res.set_work_group(work_group.clone());
             let time = start.elapsed().as_secs_f64();
             if usage.reports(in_req.search_type) {
                 let stream_name = match resolve_stream_names(&req_query.sql) {
@@ -339,7 +339,7 @@ pub async fn search_with_usage(
                     search_event_context: in_req.search_event_context.clone(),
                     trace_id: Some(trace_id),
                     took_wait_in_queue: Some(res.took_detail.wait_in_queue),
-                    work_group: _work_group,
+                    work_group,
                     result_cache_ratio: Some(res.result_cache_ratio),
                     dashboard_info: match usage {
                         UsageReport::Always(dashboard_info) => dashboard_info.cloned(),

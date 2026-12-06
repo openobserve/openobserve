@@ -82,19 +82,11 @@ impl Search for Searcher {
             collect::search(input).await
         };
 
-        match ret {
-            Ok(mut ret) => {
-                ret.set_took(start.elapsed().as_millis() as usize);
-                let response = json::to_vec(&ret).map_err(|e| {
-                    Status::internal(format!("failed to serialize search response: {e}"))
-                })?;
-                Ok(Response::new(SearchResponse {
-                    trace_id: req.trace_id,
-                    response,
-                }))
-            }
-            Err(e) => Err(search_error_status(&e, "search failed")),
-        }
+        let ret = ret.map(|mut ret| {
+            ret.set_took(start.elapsed().as_millis() as usize);
+            ret
+        });
+        search_reply(req.trace_id, ret)
     }
 
     #[tracing::instrument(name = "grpc:search:search_multi", skip_all)]
@@ -127,20 +119,9 @@ impl Search for Searcher {
                     .with_range_limit(RangeLimit::Skip),
             );
         }
-        let ret = collect::search_multi(inputs, request.per_query_response, post_vrl).await;
 
-        match ret {
-            Ok(ret) => {
-                let response = json::to_vec(&ret).map_err(|e| {
-                    Status::internal(format!("failed to serialize search response: {e}"))
-                })?;
-                Ok(Response::new(SearchResponse {
-                    trace_id: req.trace_id,
-                    response,
-                }))
-            }
-            Err(e) => Err(search_error_status(&e, "search failed")),
-        }
+        let ret = collect::search_multi(inputs, request.per_query_response, post_vrl).await;
+        search_reply(req.trace_id, ret)
     }
 
     async fn search_partition(
@@ -510,6 +491,17 @@ impl Search for Searcher {
 }
 
 /// A 503 stays decodable by the caller; other errors keep the text callers already parse.
+/// The gRPC reply of a search: its serialized result, or the status its error maps to.
+fn search_reply<T: serde::Serialize>(
+    trace_id: String,
+    ret: Result<T, infra::errors::Error>,
+) -> Result<Response<SearchResponse>, Status> {
+    let ret = ret.map_err(|e| search_error_status(&e, "search failed"))?;
+    let response = json::to_vec(&ret)
+        .map_err(|e| Status::internal(format!("failed to serialize search response: {e}")))?;
+    Ok(Response::new(SearchResponse { trace_id, response }))
+}
+
 fn search_error_status(e: &infra::errors::Error, context: &str) -> Status {
     e.to_unavailable_status()
         .unwrap_or_else(|| Status::internal(format!("{context}: {e}")))
