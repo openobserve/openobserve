@@ -173,3 +173,69 @@ test.describe('Logs filter builder: mixed AND/OR', () => {
         expect(await pm.logsPage.getResultHitsCount()).toBe(mix['error|alpha'] + mix['warn|alpha']);
     });
 });
+
+test.describe('Logs filter builder: a backslash-quote value survives a reload', () => {
+    test.describe.configure({ mode: 'serial' });
+    const stream = `e2e_fb_bsq_${Date.now()}`;
+    const TRICKY = "x\\'y";
+    const rows = [
+        ...Array.from({ length: 3 }, (_, i) => ({ msg: TRICKY, seq: i })),
+        ...Array.from({ length: 2 }, (_, i) => ({ msg: 'plain', seq: i })),
+    ];
+    let pm;
+    let builder;
+
+    test.beforeAll(async ({ browser }) => {
+        const page = await browser.newPage();
+        try {
+            expect((await ingestCustomData(page, stream, rows)).status, 'Precondition: rows must ingest').toBe(200);
+        } finally {
+            await page.close();
+        }
+    });
+
+    test.beforeEach(async ({ page }, testInfo) => {
+        testLogger.testStart(testInfo.title, testInfo.file);
+        await page.addInitScript(() => {
+            try { localStorage.setItem('o2.logs.queryInput', 'builder'); } catch (_) {}
+        });
+        await navigateToBase(page);
+        pm = new PageManager(page);
+        expect(await waitForStreamData(page, stream, rows.length, 60000), 'Precondition: rows searchable').toBe(true);
+        await pm.logsPage.selectStream(stream);
+        await pm.logsPage.disableSqlModeIfNeeded();
+        builder = new FilterBuilderDriver(page, `${PREFIX}-bar`);
+        await expect(builder.barInput).toBeVisible({ timeout: 15000 });
+    });
+
+    test.afterAll(async ({ browser }) => {
+        const page = await browser.newPage();
+        try {
+            expect(await new PageManager(page).streamsPage.deleteStreamViaAPI(stream), `cleanup of ${stream}`).toBe(200);
+        } finally {
+            await page.close();
+        }
+    });
+
+    test('msg != x\\\'y runs, and after a reload it is still a builder chip, not the unparsable banner', {
+        tag: ['@all', '@logs', '@filterBuilder', '@bug-16941', '@P2'],
+    }, async ({ page }) => {
+        await builder.addCondition('msg', '!=', TRICKY);
+        await builder.expectChipCount(1);
+        await builder.expectValue(0, TRICKY);
+        await pm.logsPage.runQueryAndWaitForResults();
+        expect(await pm.logsPage.getResultHitsCount(), 'only the rows whose msg is not x\\\'y match').toBe(2);
+        const queryBefore = await editorText(page, HOST);
+
+        await page.reload();
+        await page.waitForLoadState('domcontentloaded');
+
+        await expect(builder.barInput).toBeVisible({ timeout: 15000 });
+        await builder.expectChipCount(1);
+        await expect(page.locator(`[data-test="${PREFIX}-unparsable"]`)).toBeHidden();
+        await builder.expectValue(0, TRICKY);
+        await expect.poll(() => editorText(page, HOST)).toBe(queryBefore);
+        await pm.logsPage.runQueryAndWaitForResults();
+        expect(await pm.logsPage.getResultHitsCount(), 'the reloaded filter still matches the same rows').toBe(2);
+    });
+});

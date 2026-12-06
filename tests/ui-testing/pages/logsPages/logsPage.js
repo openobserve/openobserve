@@ -5,7 +5,7 @@ import { LoginPage } from '../generalPages/loginPage.js';
 import { IngestionPage } from '../generalPages/ingestionPage.js';
 import { ManagementPage } from '../generalPages/managementPage.js';
 import { openNavFlyoutChild, clickNavUntilRoute, selectLogsViewMode, revealFieldRowAction, clickFieldRowAction } from '../commonActions.js';
-import { openOSelectDropdown } from '../alertsPages/oselectHelpers.js';
+import { openOSelectDropdown, selectOSelectOption } from '../alertsPages/oselectHelpers.js';
 import * as fs from 'fs';
 import * as path from 'path';
 import { ingestBase } from '../../playwright-tests/utils/ingest-url.js';
@@ -403,6 +403,12 @@ export class LogsPage {
         this.logsRowNavLive = '[data-test="logs-row-nav-live"]';
         this.logDetailDialog = '[data-test="logs-search-result-detail-dialog"]';
         this.logDetailWrapToggle = '[data-test="log-detail-wrap-values-toggle-btn"]';
+        this.firstMessageCell = '[data-test="o2-table-cell-message"]';
+        this.viewTraceStreamSelect = '[data-test="log-detail-view-trace-stream-select"]';
+        this.viewTraceBtn = '[data-test="log-detail-view-trace-btn"]';
+        this.detailChunkedContainer = '[data-test="logs-chunked-content-container"]:visible';
+        this.detailChunkedLoadMoreBtn = '[data-test^="load-more-btn-"]';
+        this.drilldownStreamSelect = '[data-test="logs-drilldown-stream-select"]';
 
         // ===== VIEW RELATED / CORRELATION SELECTORS (Enterprise Feature) =====
         this.viewRelatedBtn = '[data-test="log-correlation-btn"]';
@@ -2313,6 +2319,15 @@ export class LogsPage {
         }));
     }
 
+    /** The text a sidebar field's first value row shows on screen (its visible part, not the screen-reader copy). */
+    async getFirstFieldValueRowShownText(field) {
+        const row = this.page.locator(this.fieldValueLabelPrefix(field)).first();
+        await row.waitFor({ state: 'visible', timeout: 20000 });
+        const shown = row.locator('[data-test="field-values-panel-value-text"] > span[aria-hidden="true"]:visible').first();
+        await shown.waitFor({ state: 'visible', timeout: 10000 });
+        return await shown.innerText();
+    }
+
     /** Sidebar fields that offer an "=" filter, in render order; the set varies by dataset. */
     async getFilterableSidebarFields(count = 2) {
         const fields = await this.page
@@ -3959,6 +3974,28 @@ export class LogsPage {
         const row = this.page.locator(this.logsSearchResultTableRows).filter({ hasText: text }).first();
         await row.locator('[data-test^="o2-table-cell-"]').first().click();
         await this.page.locator(this.logDetailDialog).waitFor({ state: 'visible', timeout: 10000 });
+    }
+
+    async openFirstRowDetail() {
+        await this.page.locator(this.firstMessageCell).first().click();
+        await expect(this.page.locator(this.logDetailDialog)).toBeVisible({ timeout: 15000 });
+    }
+
+    async viewTraceFromDetail(tracesStream) {
+        await selectOSelectOption(this.page, this.viewTraceStreamSelect, tracesStream);
+        await this.page.locator(this.viewTraceBtn).click();
+    }
+
+    detailChunkedContent(hasText) {
+        return this.page.locator(this.logDetailDialog).locator(this.detailChunkedContainer).filter({ hasText });
+    }
+
+    detailChunkedLoadMore(chunked) {
+        return chunked.locator(this.detailChunkedLoadMoreBtn);
+    }
+
+    async selectDrilldownStream(stream) {
+        await selectOSelectOption(this.page, this.drilldownStreamSelect, stream, { search: true });
     }
 
     async getLogDetailDialogText() {
@@ -6728,6 +6765,25 @@ export class LogsPage {
         await this.page.keyboard.press('Escape');
         // Wait for the VRL function editor container to appear
         await this.page.locator(this.fnEditor).first().waitFor({ state: 'visible', timeout: 15000 });
+    }
+
+    /** Expands the first result row and picks "Create regex pattern" from `field`'s menu. */
+    async openRegexPatternFromExpandedField(field) {
+        await this.page.locator('[data-test="o2-table-expand-0"]').click();
+        const row = this.page.locator(`[data-test="log-detail-row-${field}"]`).first();
+        await row.waitFor({ state: 'visible', timeout: 15000 });
+        await row.locator('[data-test="log-details-include-exclude-field-btn"]').click();
+        await this.page.locator('[data-test="redirect-to-regex-pattern-btn"]').click();
+    }
+
+    /** Turns the function editor off from the utilities menu; the function text stays loaded. */
+    async hideFunctionEditor() {
+        const editor = this.page.locator(this.fnEditor).first();
+        await expect(editor, 'Precondition: the function editor is shown').toBeVisible({ timeout: 15000 });
+        await this.page.locator(this.utilitiesMenuButton).click();
+        await this.page.locator('[data-test="logs-search-bar-menu-transform-editor-toggle-btn"]').click();
+        await this.page.keyboard.press('Escape');
+        await expect(editor).toBeHidden({ timeout: 15000 });
     }
 
     async clickMonacoEditor() {
@@ -13620,7 +13676,7 @@ export class LogsPage {
 
     /**
      * Live list of every POST `_search`/`_search_stream` sent from now on, optionally only those whose SQL names `stream`.
-     * Each entry: `{ type, searchType, histogram, size, sql, startTime, endTime, done }`, with the SQL decoded and whitespace-collapsed.
+     * Each entry: `{ type, searchType, histogram, size, from, sql, startTime, endTime, done }`, with the SQL decoded and whitespace-collapsed.
      */
     trackSearchRequests({ stream } = {}) {
         const sent = [];
@@ -13635,12 +13691,14 @@ export class LogsPage {
             if (req.method() !== 'POST' || !/\/_search(_stream)?$/.test(url.pathname)) return;
             let sql = '';
             let size;
+            let from;
             let startTime;
             let endTime;
             try {
                 const body = JSON.parse(req.postData() || '{}');
                 const q = body.query && typeof body.query === 'object' ? body.query : body;
                 size = q.size;
+                from = q.from;
                 startTime = q.start_time;
                 endTime = q.end_time;
                 sql = body.encoding === 'base64' ? decodeUrlSafeBase64(String(q.sql ?? '')) : String(q.sql ?? '');
@@ -13656,6 +13714,7 @@ export class LogsPage {
                 searchType: url.searchParams.get('search_type'),
                 histogram: url.searchParams.get('is_ui_histogram') === 'true',
                 size,
+                from,
                 sql,
                 startTime,
                 endTime,

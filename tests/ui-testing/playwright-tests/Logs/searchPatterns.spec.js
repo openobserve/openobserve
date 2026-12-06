@@ -18,6 +18,7 @@ const PageManager = require('../../pages/page-manager.js');
 const logData = require("../../fixtures/log.json");
 const patternsTestData = require("../../../test-data/patterns_test_data.json");
 const { ingestCustomData, enableLogPatternsExtraction, waitForStreamData } = require('../utils/data-ingestion.js');
+const { ingestRows, waitForSearchable, deleteStreamOrFail } = require('../utils/auto-run-helpers.js');
 const { getOrgIdentifier } = require('../utils/cloud-auth.js');
 
 // Dedicated stream for pattern tests with proper configuration.
@@ -409,100 +410,6 @@ test.describe("Search Patterns Feature", { tag: ['@enterprise', '@searchPatterns
         testLogger.info('PASSED: Pattern navigation test complete');
     });
 
-    test("should add pattern to search using Include button @P1 @functional", async ({ page }) => {
-        testLogger.info('Test: Verify Include button functionality');
-
-        await page.goto(`${logData.logsUrl}?org_identifier=${getOrgIdentifier()}`);
-
-        await pm.logsPage.selectStream(PATTERNS_STREAM);
-
-        // Switch off quick mode (required for patterns)
-        await pm.logsPage.clickQuickModeToggle();
-
-        await pm.logsPage.clickDateTimeButton();
-        await pm.logsPage.clickRelative1HourOrFallback();
-        await pm.logsPage.clickRefreshButton();
-
-        // Wait for logs to load first
-        await pm.logsPage.waitForLogsTableToLoad();
-
-        await pm.logsPage.clickPatternsToggle();
-
-        const result = await pm.logsPage.waitForPatternsToLoad(60000);
-
-        if (result === 'patterns' || result === 'statistics') {
-            const cardCount = await pm.logsPage.getPatternCardCount();
-
-            if (cardCount > 0) {
-                const templateText = await pm.logsPage.getPatternCardTemplateText(0);
-
-                // Click include button
-                await pm.logsPage.clickPatternIncludeBtn(0);
-
-                // ASSERTION: After clicking Include, page should navigate away from patterns view
-                // Verify logs table is visible (pattern view is exited)
-                await pm.logsPage.expectLogsTableVisible();
-
-                testLogger.info(`Clicked include on pattern: ${templateText.substring(0, 50)}...`);
-            } else {
-                testLogger.info('No patterns to include');
-            }
-        } else {
-            testLogger.info('No patterns found - skipping include test');
-        }
-
-        testLogger.info('PASSED: Include button test complete');
-    });
-
-    test("should add pattern to search using Exclude button @P1 @functional", async ({ page }) => {
-        testLogger.info('Test: Verify Exclude button functionality');
-
-        await page.goto(`${logData.logsUrl}?org_identifier=${getOrgIdentifier()}`);
-
-        await pm.logsPage.selectStream(PATTERNS_STREAM);
-
-        // Switch off quick mode (required for patterns)
-        await pm.logsPage.clickQuickModeToggle();
-
-        await pm.logsPage.clickDateTimeButton();
-        await pm.logsPage.clickRelative1HourOrFallback();
-        await pm.logsPage.clickRefreshButton();
-
-        // Wait for logs to load first
-        await pm.logsPage.waitForLogsTableToLoad();
-
-        await pm.logsPage.clickPatternsToggle();
-
-        const result = await pm.logsPage.waitForPatternsToLoad(60000);
-
-        if (result === 'patterns' || result === 'statistics') {
-            const cardCount = await pm.logsPage.getPatternCardCount();
-
-            if (cardCount > 0) {
-                const templateText = await pm.logsPage.getPatternCardTemplateText(0);
-
-                // Click exclude button
-                await pm.logsPage.clickPatternExcludeBtn(0);
-
-                // ASSERTION: After clicking Exclude, page should navigate away from patterns view
-                // Verify logs table is visible (pattern view is exited)
-                await pm.logsPage.expectLogsTableVisible();
-
-                testLogger.info(`Clicked exclude on pattern: ${templateText.substring(0, 50)}...`);
-            } else {
-                testLogger.info('No patterns to exclude');
-            }
-        } else {
-            testLogger.info('No patterns found - skipping exclude test');
-        }
-
-        testLogger.info('PASSED: Exclude button test complete');
-    });
-
-    // ==========================================================================
-    // P2 - Edge Case Tests
-    // ==========================================================================
-
     test("should handle empty state gracefully @P2 @edgeCase", async ({ page }) => {
         testLogger.info('Test: Verify empty state handling');
 
@@ -863,5 +770,85 @@ test.describe("Search Patterns Feature", { tag: ['@enterprise', '@searchPatterns
         testLogger.info('✅ Pattern statistics (frequency and percentage) verified in details dialog');
 
         testLogger.info('PASSED: Pattern statistics test complete');
+    });
+});
+
+// The three templates share a long constant prefix and differ only in a short word, the shape #16976-4 got wrong.
+test.describe("Search Patterns Include/Exclude select the pattern's rows", { tag: ['@enterprise', '@searchPatterns'] }, () => {
+    test.describe.configure({ mode: 'serial' });
+    const STREAM = `e2e_http_patterns_ie_${Date.now().toString(36)}`;
+    const COUNTS = { info: 80, debug: 20, warn: 20 };
+    const TOTAL = Object.values(COUNTS).reduce((a, b) => a + b, 0);
+    let pm;
+
+    test.beforeAll(async ({ browser, request }) => {
+        const nowUs = Date.now() * 1000;
+        const rows = Object.entries(COUNTS).flatMap(([word, n]) =>
+            Array.from({ length: n }, (_, i) => ({
+                status: 500,
+                message: `core event seq=${1000 + i} ${word} from host-${i % 7} status 500`,
+            })),
+        ).map((row, i) => ({ ...row, _timestamp: nowUs - 60e6 - i * 1e6 }));
+        await ingestRows(request, getOrgIdentifier(), STREAM, rows);
+        const page = await browser.newPage();
+        try {
+            expect((await enableLogPatternsExtraction(page, STREAM)).status, 'Precondition: patterns extraction enabled').toBe(200);
+        } finally {
+            await page.close();
+        }
+        await waitForSearchable(request, getOrgIdentifier(), STREAM, TOTAL);
+    });
+
+    test.afterAll(async ({ request }) => {
+        await deleteStreamOrFail(request, getOrgIdentifier(), STREAM);
+    });
+
+    test.beforeEach(async ({ page }, testInfo) => {
+        testLogger.testStart(testInfo.title, testInfo.file);
+        await navigateToBase(page);
+        pm = new PageManager(page);
+    });
+
+    async function openInfoPattern() {
+        await pm.logsPage.openLogsWithQueryText(STREAM, 'status=500', '1h');
+        await pm.logsPage.runQueryAndWaitForResults();
+        await pm.logsPage.clickPatternsToggle();
+        expect(await pm.logsPage.waitForPatternsToLoad(60000), 'Precondition: the seeded stream yields patterns').toMatch(/patterns|statistics/);
+        let templates = [];
+        await expect.poll(async () => {
+            const count = await pm.logsPage.getPatternCardCount();
+            templates = [];
+            for (let i = 0; i < count; i++) templates.push(await pm.logsPage.getPatternCardTemplateText(i));
+            return templates.filter((t) => /core event/.test(t)).length;
+        }, { timeout: 30000, message: 'Precondition: one card per seeded template' }).toBe(Object.keys(COUNTS).length);
+        const index = templates.findIndex((t) => /\binfo from\b/.test(t));
+        expect(index, `an "info" card among ${JSON.stringify(templates)}`).toBeGreaterThanOrEqual(0);
+        return index;
+    }
+
+    // Include/Exclude only writes the filter; Run applies it.
+    async function expectResultTotal(expected, message) {
+        await pm.logsPage.expectLogsTableVisible();
+        await pm.logsPage.runQueryAndWaitForResults();
+        await expect.poll(async () => {
+            const title = await pm.logsPage.getVisibleResultTitleText();
+            return Number((title.match(/out of\s+([\d,]+)/) || [])[1]?.replace(/,/g, ''));
+        }, { timeout: 60000, message }).toBe(expected);
+    }
+
+    test("Include on the 80-row pattern returns exactly its 80 rows @P1 @functional @bug-16976", async () => {
+        const index = await openInfoPattern();
+        await pm.logsPage.clickPatternIncludeBtn(index);
+        await expect.poll(() => pm.logsPage.getQueryEditorTextCollapsed()).toMatch(/match_all\(/);
+        testLogger.info(`Include query: ${await pm.logsPage.getQueryEditorTextCollapsed()}`);
+        await expectResultTotal(COUNTS.info, 'Include must select only the info pattern rows');
+    });
+
+    test("Exclude on the 80-row pattern returns the other 40 rows @P1 @functional @bug-16976", async () => {
+        const index = await openInfoPattern();
+        await pm.logsPage.clickPatternExcludeBtn(index);
+        await expect.poll(() => pm.logsPage.getQueryEditorTextCollapsed()).toMatch(/NOT .*match_all\(/);
+        testLogger.info(`Exclude query: ${await pm.logsPage.getQueryEditorTextCollapsed()}`);
+        await expectResultTotal(TOTAL - COUNTS.info, 'Exclude must keep every row but the info pattern');
     });
 });

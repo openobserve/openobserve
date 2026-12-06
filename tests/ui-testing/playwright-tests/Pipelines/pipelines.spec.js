@@ -482,7 +482,6 @@ test.describe("Pipeline testcases", { tag: ['@all', '@pipelines'] }, () => {
 
     const sourceStream = `e2e_automate${streamSuffix}`;
     const destFill = `toggle-test-dest${streamSuffix}`;   // hyphen normalizes to "_" on create
-    const destStream = `toggle_test_dest${streamSuffix}`;  // resulting stream name to explore
     // Free only this test's own source stream (see note in beforeEach) so its
     // persisted pipeline can't be deleted by a sibling test's setup.
     await pageManager.apiCleanup.cleanupPipelines([sourceStream]).catch(() => {});
@@ -513,28 +512,29 @@ test.describe("Pipeline testcases", { tag: ['@all', '@pipelines'] }, () => {
     // Wait for the save toast so the pipeline is committed before navigating away
     await pipelinePage.waitForPipelineSaved();
 
-    // Navigate to pipeline list
-    await pipelinePage.exploreStreamAndNavigateToPipeline(destStream);
+    // The destination holds no rows yet, so its explore page would never load.
+    await pipelinePage.openPipelineMenu();
 
     // Search for our pipeline
     await pipelinePage.searchPipeline(pipelineName);
 
-    // The pause/start control is an ODropdownItem inside the per-row
-    // more-options menu (PipelinesList.vue:212). Open the menu, click toggle,
-    try {
-      let toggleSwitch = await pipelinePage.openPipelineRowMenuAndGetToggle(pipelineName);
-      await toggleSwitch.click();
-      await page.waitForTimeout(500);
-      testLogger.info('Pipeline paused');
+    const enabledOnServer = async () =>
+      (await pageManager.apiCleanup.listPipelinesStrict()).find((p) => p.name === pipelineName)?.enabled;
+    const toggle = pipelinePage.getPipelineToggle(pipelineName);
+    const state = pipelinePage.pipelineStateBadge(pipelineName);
+    await expect(toggle).toHaveAttribute('data-row-action', 'pause', { timeout: 15000 });
+    await expect.poll(enabledOnServer, { timeout: 15000 }).toBe(true);
 
-      // Second toggle: resumes the pipeline → ResumePipelineDialog opens
-      toggleSwitch = await pipelinePage.openPipelineRowMenuAndGetToggle(pipelineName);
-      await toggleSwitch.click();
-      await pipelinePage.confirmResumePipelineDialog();
-      testLogger.info('Pipeline toggle functionality verified');
-    } catch (e) {
-      testLogger.info('Toggle control not reachable via more-options menu', { error: e?.message });
-    }
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('data-row-action', 'resume', { timeout: 15000 });
+    await expect(state).toContainText('Paused');
+    await expect.poll(enabledOnServer, { timeout: 15000 }).toBe(false);
+
+    // Realtime pipelines resume straight away; the resume dialog is for scheduled ones.
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('data-row-action', 'pause', { timeout: 15000 });
+    await expect(state).toContainText('Active');
+    await expect.poll(enabledOnServer, { timeout: 15000 }).toBe(true);
 
     // Cleanup - delete the test pipeline
     // Navigate to pipeline list to ensure clean state (dismisses any open dialogs)

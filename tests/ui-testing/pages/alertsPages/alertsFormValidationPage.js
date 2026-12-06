@@ -123,6 +123,9 @@ export class AlertsFormValidationPage {
     // OSelect popovers — options carry `data-test-value` for value-specific picks
     this.wizardStreamTypePopover      = '[data-test="add-alert-stream-type-select-dropdown-popover"]';
     this.wizardStreamNamePopover      = '[data-test="add-alert-stream-name-select-dropdown-popover"]';
+    this.wizardStreamTypeTrigger      = '[data-test="add-alert-stream-type-select-dropdown-trigger"]';
+    this.wizardStreamNameTrigger      = '[data-test="add-alert-stream-name-select-dropdown-trigger"]';
+    this.alertQueryEditor             = '[data-test="query-editor"]:visible';
 
     // ── Condition builder (shared FilterBuilder, prefix "alert-conditions") ──
     this.conditions = new FilterBuilderDriver(page, 'alert-conditions');
@@ -363,6 +366,9 @@ export class AlertsFormValidationPage {
   // ── Alert wizard step 1 stream selector getters ───────────────────────────
   getWizardStreamTypeDropdownLocator()     { return this.page.locator(this.wizardStreamTypeDropdown); }
   getWizardStreamNameDropdownLocator()     { return this.page.locator(this.wizardStreamNameDropdown); }
+  getWizardStreamTypeTriggerLocator()      { return this.page.locator(this.wizardStreamTypeTrigger); }
+  getWizardStreamNameTriggerLocator()      { return this.page.locator(this.wizardStreamNameTrigger); }
+  getAlertQueryEditorLocator()             { return this.page.locator(this.alertQueryEditor); }
 
   // ── Condition builder getters ─────────────────────────────────────────────
   async clickAlertSubmit()                     { await this.page.locator(this.alertSubmitBtn).click(); }
