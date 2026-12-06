@@ -408,11 +408,13 @@ fn hex_digit(byte: u8) -> Option<u8> {
         .and_then(|digit| u8::try_from(digit).ok())
 }
 
-/// A Slack callback's `code` and `state` are one-time OAuth secrets the SPA sends as Referer.
+/// A Slack or AI toolset OAuth callback's `code` and `state` are one-time secrets the SPA sends
+/// as Referer.
 fn mask_slack_callback_query(url: &str) -> String {
     let route = url.split_once('?').map_or(url, |(path, _)| path);
     let route = route.trim_end_matches('/');
-    if !(route.contains("/slack/") && route.ends_with("/callback")) {
+    let slack = route.contains("/slack/") && route.ends_with("/callback");
+    if !(slack || route.ends_with("/ai/toolsets/oauth/callback")) {
         return url.to_string();
     }
     mask_query_values(url, &["code", "state"])
@@ -685,7 +687,20 @@ mod tests {
         ] {
             assert_eq!(mask_log_url(url), masked);
         }
+        for (url, masked) in [
+            (
+                "https://o2.test/web/ai/toolsets/oauth/callback?code=c0de&state=s7at3",
+                "https://o2.test/web/ai/toolsets/oauth/callback?code=…&state=…",
+            ),
+            (
+                "/o2/web/ai/toolsets/oauth/callback/?state=st&code=cd&error=x#top",
+                "/o2/web/ai/toolsets/oauth/callback/?state=…&code=…&error=x#top",
+            ),
+        ] {
+            assert_eq!(mask_log_url(url), masked);
+        }
         for untouched in [
+            "/web/ai/toolsets/oauth/callbacks?code=x",
             "/web/logs?code=x",
             "/api/default/slack/settings?state=on",
             "/web/slack/oauth/callback",
