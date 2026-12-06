@@ -72,12 +72,44 @@ impl PrebuiltAiToolset {
                 .map_err(|e| format!("`tool_classes`: {e}"))?;
             validate_tool_classes(&rules)?;
         }
-        if let Some(auth) = self.fields.get("auth") {
-            let auth: PresetAuth =
-                serde_json::from_value(auth.clone()).map_err(|e| format!("`auth`: {e}"))?;
-            auth.validate()?;
+        self.validate_auth_options()?;
+        Ok(())
+    }
+
+    fn auth_options(&self) -> Result<Vec<PresetAuth>, String> {
+        let options = self
+            .fields
+            .get("auth_options")
+            .ok_or("`auth_options` is missing")?;
+        serde_json::from_value(options.clone()).map_err(|e| format!("`auth_options`: {e}"))
+    }
+
+    fn validate_auth_options(&self) -> Result<(), String> {
+        let options = self.auth_options()?;
+        if options.is_empty() {
+            return Err("`auth_options` is empty".to_string());
+        }
+        let mut seen = HashSet::new();
+        for option in &options {
+            if !seen.insert(option.kind.as_str()) {
+                return Err(format!("`auth_options` repeats type '{}'", option.kind));
+            }
+            option.validate()?;
         }
         Ok(())
+    }
+
+    /// The authorization-code defaults, when the preset offers that method.
+    pub fn oauth_authorization_code(&self) -> Option<PresetOAuthCode> {
+        self.auth_options()
+            .ok()?
+            .into_iter()
+            .find(|option| option.kind == "oauth_authorization_code")
+            .map(|option| PresetOAuthCode {
+                authorize_url: option.authorize_url,
+                token_url: option.token_url,
+                scope: option.scope,
+            })
     }
 
     fn strings(&self, key: &str) -> Result<Vec<String>, String> {
@@ -88,28 +120,66 @@ impl PrebuiltAiToolset {
     }
 }
 
-/// The credential type a preset offers next to its `headers`; it carries no secret.
+/// What a preset fills in for the OAuth authorization-code method; each part may be absent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresetOAuthCode {
+    pub authorize_url: Option<String>,
+    pub token_url: Option<String>,
+    pub scope: Option<String>,
+}
+
+/// One way a preset offers to authenticate; it carries no secret.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PresetAuth {
     #[serde(rename = "type")]
     kind: String,
+    headers: Option<Vec<PresetHeader>>,
     token_url: Option<String>,
     authorize_url: Option<String>,
     scope: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PresetHeader {
+    name: String,
+    #[serde(rename = "placeholder")]
+    _placeholder: Option<String>,
+}
+
 impl PresetAuth {
     fn validate(&self) -> Result<(), String> {
+        if self.kind != "headers" && self.headers.is_some() {
+            return Err(format!(
+                "`auth_options` type '{}' takes no `headers`",
+                self.kind
+            ));
+        }
         match self.kind.as_str() {
+            "headers" => {
+                if self.token_url.is_some() || self.authorize_url.is_some() || self.scope.is_some()
+                {
+                    return Err("`auth_options` type 'headers' takes only `headers`".to_string());
+                }
+                match self.headers.as_deref() {
+                    Some(headers) if !headers.is_empty() => {
+                        if headers.iter().any(|h| h.name.trim().is_empty()) {
+                            return Err("`auth_options` has a header without a name".to_string());
+                        }
+                        Ok(())
+                    }
+                    _ => Err("`auth_options` type 'headers' needs `headers`".to_string()),
+                }
+            }
             "oauth_client_credentials" => {
                 if self.authorize_url.is_some() || self.scope.is_some() {
-                    return Err("`auth` takes only `token_url` for this type".to_string());
+                    return Err("`auth_options` takes only `token_url` for this type".to_string());
                 }
                 let url = self
                     .token_url
                     .as_deref()
-                    .ok_or("`auth.token_url` is missing")?;
+                    .ok_or("`auth_options.token_url` is missing")?;
                 check_public_https("token_url", url)
             }
             // Both URLs stay optional: a preset for a per-customer host leaves them to the admin.
@@ -124,7 +194,7 @@ impl PresetAuth {
                 }
                 Ok(())
             }
-            other => Err(format!("`auth` has unknown type '{other}'")),
+            other => Err(format!("`auth_options` has unknown type '{other}'")),
         }
     }
 }
@@ -179,11 +249,11 @@ fn load(json: &str) -> PrebuiltAiToolsets {
 }
 
 fn check_public_https(name: &str, value: &str) -> Result<(), String> {
-    let url = url::Url::parse(value).map_err(|e| format!("`auth.{name}`: {e}"))?;
+    let url = url::Url::parse(value).map_err(|e| format!("`auth_options.{name}`: {e}"))?;
     match url.host_str() {
         Some(host) if url.scheme() == "https" && !is_always_blocked_host(host) => Ok(()),
         _ => Err(format!(
-            "`auth.{name}` must be an https URL of a public host"
+            "`auth_options.{name}` must be an https URL of a public host"
         )),
     }
 }
@@ -222,18 +292,13 @@ mod tests {
                 "servicenow"
             ]
         );
-        assert_eq!(loaded.revision, 4);
-        let dynatrace = &loaded.presets[1];
-        assert_eq!(dynatrace.revision, 2);
-        assert_eq!(
-            dynatrace.fields["auth"],
-            serde_json::json!({
-                "type": "oauth_client_credentials",
-                "token_url": "https://sso.dynatrace.com/sso/oauth2/token"
-            })
+        assert_eq!(loaded.revision, 5);
+        assert!(
+            loaded
+                .presets
+                .iter()
+                .all(|p| { !p.fields.contains_key("auth") && !p.fields.contains_key("headers") })
         );
-        assert!(dynatrace.fields.contains_key("headers"));
-        assert!(!loaded.presets[0].fields.contains_key("auth"));
     }
 
     #[test]
@@ -266,84 +331,239 @@ mod tests {
         assert!(with_writes > 0, "no preset with write tools was checked");
     }
 
+    const HEADERS: &str = r#"{"type": "headers", "headers": [{"name": "Authorization"}]}"#;
+
+    fn options(options: &str) -> Vec<PrebuiltAiToolset> {
+        load(&format!(
+            r#"{{"revision": 1, "presets": [
+                {{"id": "a", "kind": "mcp", "label": "A", "revision": 1, "auth_options": {options}}}
+            ]}}"#
+        ))
+        .presets
+    }
+
+    fn kinds(preset: &PrebuiltAiToolset) -> Vec<String> {
+        let options = preset.auth_options().unwrap();
+        options.into_iter().map(|o| o.kind).collect()
+    }
+
+    fn option_types(id: &str) -> Vec<String> {
+        let preset = prebuilt_ai_toolsets().presets.iter().find(|p| p.id == id);
+        kinds(preset.unwrap())
+    }
+
     #[test]
     fn a_preset_s_docs_url_passes_through_to_the_response() {
-        let file = load(
-            r#"{"revision": 1, "presets": [
-                {"id": "a", "kind": "mcp", "label": "A", "revision": 1,
-                 "docs_url": "https://example.com/docs/a/"}
-            ]}"#,
-        );
+        let file = load(&format!(
+            r#"{{"revision": 1, "presets": [
+                {{"id": "a", "kind": "mcp", "label": "A", "revision": 1,
+                 "auth_options": [{HEADERS}],
+                 "docs_url": "https://example.com/docs/a/"}}
+            ]}}"#
+        ));
         let json = serde_json::to_value(&file.presets[0]).unwrap();
         assert_eq!(json["docs_url"], "https://example.com/docs/a/");
     }
 
     #[test]
-    fn the_oauth_presets_ship_the_auth_code_flow() {
-        let loaded = prebuilt_ai_toolsets();
-        let auth = |id: &str| {
-            let preset = loaded.presets.iter().find(|p| p.id == id).unwrap();
-            preset.fields["auth"].clone()
-        };
-        assert_eq!(auth("slack")["type"], "oauth_authorization_code");
-        assert_eq!(auth("pagerduty")["type"], "oauth_authorization_code");
-        let servicenow = auth("servicenow");
-        assert_eq!(servicenow["type"], "oauth_authorization_code");
-        assert!(servicenow.get("authorize_url").is_none());
-        assert!(servicenow.get("token_url").is_none());
+    fn every_preset_lists_its_methods_in_order() {
+        let both = ["headers", "oauth_client_credentials"];
+        let with_code = ["headers", "oauth_authorization_code"];
+        let expected: [(&str, &[&str]); 12] = [
+            ("datadog", &["headers"]),
+            ("dynatrace", &both),
+            ("grafana", &["headers"]),
+            ("github", &with_code),
+            ("gitlab", &with_code),
+            ("linear", &with_code),
+            ("jira", &both),
+            ("confluence", &both),
+            ("argocd", &["headers"]),
+            ("slack", &["oauth_authorization_code"]),
+            ("pagerduty", &["oauth_authorization_code"]),
+            ("servicenow", &["oauth_authorization_code"]),
+        ];
+        assert_eq!(expected.len(), prebuilt_ai_toolsets().presets.len());
+        for (id, types) in expected {
+            assert_eq!(option_types(id), types, "{id}");
+        }
     }
 
     #[test]
-    fn a_preset_s_auth_is_checked_and_never_carries_a_secret() {
-        let preset = |auth: &str| {
-            let file = load(&format!(
-                r#"{{"revision": 1, "presets": [
-                    {{"id": "a", "kind": "mcp", "label": "A", "revision": 1, "auth": {auth}}}
-                ]}}"#
-            ));
-            file.presets.len()
+    fn existing_presets_keep_their_headers_and_client_credentials() {
+        let loaded = prebuilt_ai_toolsets();
+        let first = |id: &str, index: usize| {
+            let preset = loaded.presets.iter().find(|p| p.id == id).unwrap();
+            preset.fields["auth_options"][index].clone()
         };
-        let ok =
+        assert_eq!(
+            first("dynatrace", 0),
+            serde_json::json!({
+                "type": "headers",
+                "headers": [{
+                    "name": "Authorization",
+                    "placeholder": "Bearer <platform token with read scopes only>"
+                }]
+            })
+        );
+        assert_eq!(
+            first("dynatrace", 1),
+            serde_json::json!({
+                "type": "oauth_client_credentials",
+                "token_url": "https://sso.dynatrace.com/sso/oauth2/token"
+            })
+        );
+        for id in ["jira", "confluence"] {
+            assert_eq!(
+                first(id, 1),
+                serde_json::json!({
+                    "type": "oauth_client_credentials",
+                    "token_url": "https://auth.atlassian.com/oauth/token"
+                })
+            );
+            assert_eq!(first(id, 0)["headers"][0]["name"], "Authorization");
+        }
+        let argocd = first("argocd", 0);
+        assert_eq!(argocd["headers"][1]["name"], "x-argocd-api-token");
+    }
+
+    #[test]
+    fn the_accessor_returns_each_preset_s_authorization_code_defaults() {
+        let loaded = prebuilt_ai_toolsets();
+        let code = |id: &str| {
+            let preset = loaded.presets.iter().find(|p| p.id == id).unwrap();
+            preset.oauth_authorization_code()
+        };
+        for id in [
+            "datadog",
+            "dynatrace",
+            "grafana",
+            "jira",
+            "confluence",
+            "argocd",
+        ] {
+            assert_eq!(code(id), None, "{id}");
+        }
+        let defaults = |authorize: &str, token: &str, scope: &str| {
+            Some(PresetOAuthCode {
+                authorize_url: Some(authorize.to_string()),
+                token_url: Some(token.to_string()),
+                scope: Some(scope.to_string()),
+            })
+        };
+        assert_eq!(
+            code("github"),
+            defaults(
+                "https://github.com/login/oauth/authorize",
+                "https://github.com/login/oauth/access_token",
+                "repo"
+            )
+        );
+        assert_eq!(
+            code("gitlab"),
+            defaults(
+                "https://gitlab.com/oauth/authorize",
+                "https://gitlab.com/oauth/token",
+                "mcp"
+            )
+        );
+        assert_eq!(
+            code("linear"),
+            defaults(
+                "https://linear.app/oauth/authorize",
+                "https://api.linear.app/oauth/token",
+                "read,write"
+            )
+        );
+        assert_eq!(
+            code("slack").unwrap().token_url.as_deref(),
+            Some("https://slack.com/api/oauth.v2.user.access")
+        );
+        assert!(code("pagerduty").unwrap().scope.is_some());
+        // The admin supplies the per-instance URLs.
+        assert_eq!(
+            code("servicenow"),
+            Some(PresetOAuthCode {
+                authorize_url: None,
+                token_url: None,
+                scope: Some("mcp_server".to_string())
+            })
+        );
+    }
+
+    #[test]
+    fn the_list_accepts_each_method_alone_and_together() {
+        let credentials =
             r#"{"type": "oauth_client_credentials", "token_url": "https://sso.example.com/t"}"#;
-        assert_eq!(preset(ok), 1);
+        let code = r#"{"type": "oauth_authorization_code"}"#;
+        for list in [
+            format!("[{HEADERS}]"),
+            format!("[{credentials}]"),
+            format!("[{code}]"),
+            format!("[{HEADERS}, {credentials}]"),
+            format!("[{code}, {HEADERS}]"),
+            format!("[{HEADERS}, {credentials}, {code}]"),
+        ] {
+            assert_eq!(options(&list).len(), 1, "{list}");
+        }
+        let preset = &options(&format!("[{code}, {HEADERS}]"))[0];
+        assert_eq!(
+            kinds(preset),
+            ["oauth_authorization_code", "headers"],
+            "the first entry stays first"
+        );
+    }
+
+    #[test]
+    fn the_list_refuses_an_empty_unknown_or_repeated_method() {
+        let credentials =
+            r#"{"type": "oauth_client_credentials", "token_url": "https://sso.example.com/t"}"#;
+        for list in [
+            "[]".to_string(),
+            r#"{"type": "headers"}"#.to_string(),
+            r#"[{"type": "aws_federated"}]"#.to_string(),
+            format!("[{HEADERS}, {HEADERS}]"),
+            format!("[{credentials}, {HEADERS}, {credentials}]"),
+            r#"[{"type": "oauth_authorization_code"}, {"type": "oauth_authorization_code"}]"#
+                .to_string(),
+            r#"[{"type": "headers"}]"#.to_string(),
+            r#"[{"type": "headers", "headers": []}]"#.to_string(),
+            r#"[{"type": "headers", "headers": [{"name": " "}]}]"#.to_string(),
+            r#"[{"type": "headers", "headers": [{"name": "A"}], "token_url": "https://a.example/t"}]"#
+                .to_string(),
+            r#"[{"type": "oauth_authorization_code", "headers": [{"name": "A"}]}]"#.to_string(),
+        ] {
+            assert!(options(&list).is_empty(), "{list}");
+        }
+        let missing = load(
+            r#"{"revision": 1, "presets": [{"id": "a", "kind": "mcp", "label": "A", "revision": 1}]}"#,
+        );
+        assert!(missing.presets.is_empty());
+    }
+
+    #[test]
+    fn a_method_s_urls_and_secrets_are_checked() {
+        let one = |auth: &str| options(&format!("[{auth}]")).len();
         for auth in [
-            r#"{"type": "headers", "token_url": "https://sso.example.com/t"}"#,
             r#"{"type": "oauth_client_credentials"}"#,
             r#"{"type": "oauth_client_credentials", "token_url": "http://sso.example.com/t"}"#,
             r#"{"type": "oauth_client_credentials", "token_url": "https://127.0.0.1/t"}"#,
             r#"{"type": "oauth_client_credentials", "token_url": "https://a.example/t", "client_secret": "s"}"#,
-        ] {
-            assert_eq!(preset(auth), 0, "{auth}");
-        }
-    }
-
-    #[test]
-    fn an_authorization_code_auth_takes_optional_urls_and_a_scope() {
-        let preset = |auth: &str| {
-            let file = load(&format!(
-                r#"{{"revision": 1, "presets": [
-                    {{"id": "a", "kind": "mcp", "label": "A", "revision": 1, "auth": {auth}}}
-                ]}}"#
-            ));
-            file.presets.len()
-        };
-        for auth in [
-            r#"{"type": "oauth_authorization_code"}"#,
-            r#"{"type": "oauth_authorization_code", "authorize_url": "https://a.example/auth", "token_url": "https://a.example/token", "scope": "read write"}"#,
-            r#"{"type": "oauth_authorization_code", "scope": "mcp_server"}"#,
-        ] {
-            assert_eq!(preset(auth), 1, "{auth}");
-        }
-        for auth in [
+            r#"{"type": "oauth_client_credentials", "token_url": "https://a.example/t", "authorize_url": "https://a.example/a"}"#,
+            r#"{"type": "oauth_client_credentials", "token_url": "https://a.example/t", "scope": "x"}"#,
             r#"{"type": "oauth_authorization_code", "authorize_url": "http://a.example/auth"}"#,
             r#"{"type": "oauth_authorization_code", "token_url": "https://169.254.169.254/token"}"#,
             r#"{"type": "oauth_authorization_code", "authorize_url": "not a url"}"#,
             r#"{"type": "oauth_authorization_code", "client_id": "id"}"#,
             r#"{"type": "oauth_authorization_code", "client_secret": "s"}"#,
-            r#"{"type": "oauth_client_credentials", "token_url": "https://a.example/t", "authorize_url": "https://a.example/a"}"#,
-            r#"{"type": "oauth_client_credentials", "token_url": "https://a.example/t", "scope": "x"}"#,
         ] {
-            assert_eq!(preset(auth), 0, "{auth}");
+            assert_eq!(one(auth), 0, "{auth}");
+        }
+        for auth in [
+            r#"{"type": "oauth_authorization_code", "authorize_url": "https://a.example/auth", "token_url": "https://a.example/token", "scope": "read write"}"#,
+            r#"{"type": "oauth_authorization_code", "scope": "mcp_server"}"#,
+        ] {
+            assert_eq!(one(auth), 1, "{auth}");
         }
     }
 
@@ -351,8 +571,8 @@ mod tests {
     fn an_invalid_or_duplicate_entry_is_skipped_not_fatal() {
         let file = load(
             r#"{"revision": 2, "presets": [
-                {"id": "a", "kind": "mcp", "label": "A", "revision": 1},
-                {"id": "a", "kind": "mcp", "label": "A again", "revision": 1},
+                {"id": "a", "kind": "mcp", "label": "A", "revision": 1, "auth_options": [{"type": "oauth_authorization_code"}]},
+                {"id": "a", "kind": "mcp", "label": "A again", "revision": 1, "auth_options": [{"type": "oauth_authorization_code"}]},
                 {"id": "b", "kind": "teleport", "label": "B", "revision": 1},
                 {"id": "c", "kind": "mcp", "label": "C", "revision": 1,
                  "tool_classes": [{"tool": "x", "class": "logs", "args": {"q": "("}}]},
@@ -361,7 +581,7 @@ mod tests {
                 {"id": "f", "kind": "mcp", "label": "F", "revision": "2"},
                 "not an object",
                 {"id": "g", "kind": "cli", "label": "G", "revision": 1},
-                {"id": "h", "kind": "mcp", "label": "H", "revision": 1}
+                {"id": "h", "kind": "mcp", "label": "H", "revision": 1, "auth_options": [{"type": "oauth_authorization_code"}]}
             ]}"#,
         );
         assert_eq!(file.revision, 2);
