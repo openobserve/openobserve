@@ -35,8 +35,8 @@ pub(super) fn compile(vrl: &str, org_id: &str) -> Result<VRLResultResolver, Stri
     })
 }
 
-/// Runs a `#ResultArray#` VRL over a page's hits as one array; a failure keeps the hits and is
-/// reported in the page's function errors.
+/// Runs a `#ResultArray#` VRL over a chunk's hits as one array; a failure keeps the hits and is
+/// reported in the chunk's function errors.
 pub(super) fn apply_result_array_vrl(
     res: &mut Response,
     vrl: &str,
@@ -44,7 +44,7 @@ pub(super) fn apply_result_array_vrl(
     stream_name: &str,
     trace_id: &str,
 ) {
-    // A partial page is cut short, so a VRL over all its rows would see only some of them.
+    // A partial chunk is cut short, so a VRL over all its rows would see only some of them.
     if res.hits.is_empty() || res.is_partial {
         return;
     }
@@ -148,7 +148,7 @@ mod tests {
     }
 
     #[test]
-    fn a_partial_page_is_left_alone() {
+    fn a_partial_chunk_is_left_alone() {
         let mut res = Response {
             hits: vec![json::json!({"a": 1})],
             is_partial: true,

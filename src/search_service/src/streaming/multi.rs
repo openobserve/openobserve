@@ -34,7 +34,7 @@ use tokio::sync::mpsc;
 use tracing::Instrument;
 use usage_reporting::report_request_usage_stats;
 
-use super::{EVENT_CHANNEL_SIZE, collect::merge_page, emit::Emitter, stream_search};
+use super::{EVENT_CHANNEL_SIZE, collect::merge_chunk, emit::Emitter, stream_search};
 use crate::input::SearchInput;
 
 /// A failed query of a multi search, with its index so the client knows which query it ends.
@@ -91,7 +91,7 @@ impl QueryProgress {
 }
 
 /// Runs independent queries of one request concurrently, each in its own mode, and streams their
-/// pages and errors tagged with their query index. Returns false when the client left early.
+/// chunks and errors tagged with their query index. Returns false when the client left early.
 #[tracing::instrument(name = "service::search::search_multi_stream_h2", skip_all)]
 pub async fn stream_multi_search(
     inputs: Vec<SearchInput>,
@@ -136,28 +136,28 @@ pub async fn stream_multi_search(
         })
         .collect();
 
-    // Each query's last page in query order, kept only for the post-search VRL.
+    // Each query's last chunk in query order, kept only for the post-search VRL.
     let mut buffered = Vec::with_capacity(total_queries);
     for task in query_tasks {
         if emit.is_closed() {
             log::warn!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Sender closed, stopping early");
             return false;
         }
-        let page = task.await.unwrap_or_else(|e| {
+        let chunk = task.await.unwrap_or_else(|e| {
             log::error!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Task join error: {e}");
             None
         });
         if buffer {
-            buffered.push(page);
+            buffered.push(chunk);
         }
     }
 
     if let Some(input_fn) = &post_vrl {
-        let pages = buffered.iter().flatten();
-        let records = pages.clone().map(|p| p.total).max().unwrap_or_default();
-        let scan_size: usize = pages.map(|p| p.scan_size).sum();
+        let chunks = buffered.iter().flatten();
+        let records = chunks.clone().map(|p| p.total).max().unwrap_or_default();
+        let scan_size: usize = chunks.map(|p| p.scan_size).sum();
         for results in run_post_vrl(&trace_id, &org_id, input_fn, buffered) {
-            let page = StreamResponses::SearchResponse {
+            let chunk = StreamResponses::SearchResponse {
                 results,
                 streaming_aggs: false,
                 streaming_id: None,
@@ -166,7 +166,7 @@ pub async fn stream_multi_search(
                     end_time: 0,
                 },
             };
-            if !emit.send(Ok(page)).await {
+            if !emit.send(Ok(chunk)).await {
                 break;
             }
         }
@@ -179,7 +179,7 @@ pub async fn stream_multi_search(
 }
 
 /// Runs one query of a multi search and forwards its events tagged with `query_index`. With
-/// `buffer`, returns its last page for the post-search VRL instead and forwards no page.
+/// `buffer`, returns its last chunk for the post-search VRL instead and forwards no chunk.
 async fn run_query(
     input: SearchInput,
     query_index: usize,
@@ -206,17 +206,17 @@ async fn run_query(
                     time_offset,
                 }) => {
                     if buffer {
-                        merge_page(&mut buffered, results, streaming_aggs);
+                        merge_chunk(&mut buffered, results, streaming_aggs);
                         continue;
                     }
                     results.query_index = Some(query_index);
-                    let page = StreamResponses::SearchResponse {
+                    let chunk = StreamResponses::SearchResponse {
                         results,
                         streaming_aggs,
                         streaming_id,
                         time_offset,
                     };
-                    emit.send(Ok(page)).await
+                    emit.send(Ok(chunk)).await
                 }
                 Ok(StreamResponses::Progress { percent }) => {
                     match progress.update(query_index, percent) {
@@ -246,19 +246,19 @@ async fn run_query(
     buffered
 }
 
-/// Runs the post-search VRL over every query's last page, one response per query in query
+/// Runs the post-search VRL over every query's last chunk, one response per query in query
 /// order. Synchronous because `VRLRuntimeConfig` is `!Send` and cannot cross an `.await`.
 fn run_post_vrl(
     trace_id: &str,
     org_id: &str,
     input_fn: &str,
-    pages: Vec<Option<Response>>,
+    chunks: Vec<Option<Response>>,
 ) -> Vec<Response> {
-    let mut responses: Vec<Response> = pages
+    let mut responses: Vec<Response> = chunks
         .into_iter()
         .enumerate()
-        .map(|(query_index, page)| {
-            let mut res = page.unwrap_or_else(|| Response::new(0, 0));
+        .map(|(query_index, chunk)| {
+            let mut res = chunk.unwrap_or_else(|| Response::new(0, 0));
             res.query_index = Some(query_index);
             res
         })
@@ -422,7 +422,7 @@ mod tests {
     }
 
     /// Helper: collect all StreamResponses::SearchResponse from the receiver channel.
-    fn page(hits: Vec<json::Value>) -> Option<Response> {
+    fn chunk(hits: Vec<json::Value>) -> Option<Response> {
         let mut res = Response::new(0, 10);
         res.hits = hits;
         Some(res)
@@ -447,12 +447,12 @@ for_each(result) -> |_idx, query_hits| {
 ."#;
 
         let buffered = vec![
-            page(vec![
+            chunk(vec![
                 json::json!({"msg": "a"}),
                 json::json!({"msg": "b"}),
                 json::json!({"msg": "c"}),
             ]),
-            page(vec![json::json!({"msg": "x"})]),
+            chunk(vec![json::json!({"msg": "x"})]),
         ];
 
         let responses = run_post_vrl("test-trace", "", vrl_fn, buffered);
@@ -476,8 +476,8 @@ for_each(result) -> |_idx, query_hits| {
         let invalid_vrl = "#ResultArray# \nthis_is_not_valid_vrl!!!";
 
         let buffered = vec![
-            page(vec![json::json!({"msg": "a"})]),
-            page(vec![json::json!({"msg": "b"})]),
+            chunk(vec![json::json!({"msg": "a"})]),
+            chunk(vec![json::json!({"msg": "b"})]),
         ];
 
         let responses = run_post_vrl("test-trace", "", invalid_vrl, buffered);
@@ -504,8 +504,8 @@ for_each(result) -> |_idx, query_hits| {
     fn test_apply_vrl_runtime_error_sets_function_error_only_on_failing_query() {
         let vrl_fn = ".x = parse_json!(.m)";
         let buffered = vec![
-            page(vec![json::json!({"m": "{\"a\":1}"})]),
-            page(vec![json::json!({"m": "not json"})]),
+            chunk(vec![json::json!({"m": "{\"a\":1}"})]),
+            chunk(vec![json::json!({"m": "not json"})]),
         ];
 
         let responses = run_post_vrl("test-trace", "", vrl_fn, buffered);
@@ -523,8 +523,8 @@ for_each(result) -> |_idx, query_hits| {
     fn test_apply_vrl_result_array_runtime_error_counts_all_rows() {
         let vrl_fn = "#ResultArray# \n. = parse_json!(\"not json\")";
         let buffered = vec![
-            page(vec![json::json!({"a": 1}), json::json!({"a": 2})]),
-            page(vec![json::json!({"a": 3})]),
+            chunk(vec![json::json!({"a": 1}), json::json!({"a": 2})]),
+            chunk(vec![json::json!({"a": 3})]),
         ];
 
         let responses = run_post_vrl("test-trace", "", vrl_fn, buffered);
@@ -543,8 +543,8 @@ for_each(result) -> |_idx, query_hits| {
         let vrl_fn = "#ResultArray# \n. = array!(.)\n.";
 
         let buffered = vec![
-            page(vec![json::json!({"msg": "data"})]),
-            // A query that failed or returned nothing leaves no page.
+            chunk(vec![json::json!({"msg": "data"})]),
+            // A query that failed or returned nothing leaves no chunk.
             None,
         ];
 

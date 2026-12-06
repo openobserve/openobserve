@@ -14,13 +14,14 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 //! The streaming search engine: plan the request, split its window into partitions, search
-//! them in order sending each one's page, then send Done.
+//! them in order sending each one's chunk, then send Done.
 
 pub mod collect;
 mod emit;
 mod multi;
 mod page;
 mod plan;
+mod progress;
 pub mod sorting;
 mod vrl;
 
@@ -40,7 +41,13 @@ use tracing::Instrument;
 use usage_reporting::http_report_metrics;
 
 pub use self::multi::{QueryError, stream_multi_search};
-use self::{emit::Emitter, page::PageBudget, plan::SearchPlan, sorting::sort_unordered_page};
+use self::{
+    emit::Emitter,
+    page::Pagination,
+    plan::{ChunkFinish, SearchPlan},
+    progress::TimeProgress,
+    sorting::sort_unordered_chunk,
+};
 use crate::{
     self as SearchService,
     input::{SearchInput, SearchMode},
@@ -55,9 +62,11 @@ pub const EVENT_CHANNEL_SIZE: usize = 100;
 struct PartitionedSearch<'a> {
     input: &'a SearchInput,
     emit: Emitter,
-    budget: PageBudget,
+    finish: ChunkFinish,
+    pagination: Pagination,
+    progress: TimeProgress,
     row_cap: Option<usize>,
-    /// Set once the partitions run as streaming aggs; every page then carries it.
+    /// Set once the partitions run as streaming aggs; every chunk then carries it.
     streaming_id: Option<String>,
     scan_size: usize,
     scan_records: usize,
@@ -69,8 +78,10 @@ impl<'a> PartitionedSearch<'a> {
     fn new(input: &'a SearchInput, emit: Emitter, plan: SearchPlan) -> Self {
         Self {
             input,
-            emit: emit.with_page_finish(plan.page_finish),
-            budget: PageBudget::new(&input.req),
+            emit,
+            finish: plan.chunk_finish,
+            pagination: Pagination::new(&input.req),
+            progress: TimeProgress::new((input.req.query.start_time, input.req.query.end_time)),
             row_cap: plan.row_cap,
             streaming_id: None,
             scan_size: 0,
@@ -85,7 +96,7 @@ impl<'a> PartitionedSearch<'a> {
         let res = self.search_once(&input.trace_id, &input.req).await?;
 
         let window = (input.req.query.start_time, input.req.query.end_time);
-        self.send_page(res, window).await;
+        self.send_chunk(res, window).await;
         Ok(())
     }
 
@@ -138,7 +149,7 @@ impl<'a> PartitionedSearch<'a> {
             part_req.query.start_time = start_time;
             part_req.query.end_time = end_time;
             part_req.query.streaming_slice_only &= streaming_aggs && !last;
-            part_req.query.size = self.budget.rows_needed(streaming_aggs);
+            part_req.query.size = self.pagination.rows_to_fetch(streaming_aggs);
             part_req.query.from = 0;
             let part_trace_id = if partition_num == 1 {
                 trace_id.clone()
@@ -148,29 +159,18 @@ impl<'a> PartitionedSearch<'a> {
 
             let mut res = self.search_once(&part_trace_id, &part_req).await?;
 
-            // Sorted first, so the skipped and cut rows are the ones the page order puts last.
-            sort_unordered_page(&mut res, input.fallback_order_by_col.as_deref());
-            self.budget.drop_skipped_rows(&mut res);
-            if !streaming_aggs {
-                self.budget.take_rows(&mut res);
-            }
-            if let Some(cap) = self.row_cap {
-                // Streaming aggs pages replace each other, so each holds every row so far.
-                let before = if streaming_aggs { 0 } else { self.records };
-                apply_row_cap(&mut res, cap, before);
-            }
-
-            if !self.send_page(res, (start_time, end_time)).await {
+            self.cut_to_page(&mut res);
+            if !self.send_chunk(res, (start_time, end_time)).await {
                 break;
             }
 
-            let percent = self.budget.progress(start_time, end_time);
+            let percent = self.progress.advance(start_time, end_time);
             if !self.emit.progress(percent).await {
                 break;
             }
 
-            if self.budget.is_full() {
-                let req_size = self.budget.req_size;
+            if self.pagination.is_full() {
+                let req_size = self.pagination.req_size;
                 log::info!(
                     "{}",
                     search_inspector_fields(
@@ -232,12 +232,32 @@ impl<'a> PartitionedSearch<'a> {
         Ok(res)
     }
 
-    /// Counts a page over `window` for the summary log and sends it; false once the client has
-    /// left.
-    async fn send_page(&mut self, res: Response, window: (i64, i64)) -> bool {
+    /// Cuts a partition result down to its share of the requested page and the row cap.
+    fn cut_to_page(&mut self, res: &mut Response) {
+        let streaming_aggs = self.streaming_id.is_some();
+
+        // Sorted first, so the skipped and cut rows are the ones the chunk order puts last.
+        sort_unordered_chunk(res, self.input.fallback_order_by_col.as_deref());
+        self.pagination.skip(res);
+        if !streaming_aggs {
+            self.pagination.take(res);
+        }
+
+        if let Some(cap) = self.row_cap {
+            // Streaming aggs chunks replace each other, so each holds every row so far.
+            let before = if streaming_aggs { 0 } else { self.records };
+            apply_row_cap(res, cap, before);
+        }
+    }
+
+    /// Finishes a chunk over `window`, counts it for the summary log and sends it; false once the
+    /// client has left.
+    async fn send_chunk(&mut self, mut res: Response, window: (i64, i64)) -> bool {
+        self.finish.apply(&mut res, &self.input.trace_id);
+
         self.scan_size += res.scan_size;
         self.scan_records += res.scan_records;
-        // A streaming aggs page holds every row so far, so it replaces the count.
+        // A streaming aggs chunk holds every row so far, so it replaces the count.
         if self.streaming_id.is_some() {
             self.records = res.hits.len();
         } else {
@@ -245,7 +265,7 @@ impl<'a> PartitionedSearch<'a> {
         }
 
         self.emit
-            .page(res, self.streaming_id.as_deref(), window)
+            .chunk(res, self.streaming_id.as_deref(), window)
             .await
     }
 }

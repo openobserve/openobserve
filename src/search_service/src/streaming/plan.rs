@@ -17,14 +17,14 @@ use config::{
     QUERY_WITH_NO_LIMIT, get_config,
     meta::{
         function::terminate_vrl,
-        search::{Request, SearchEventType},
+        search::{Request, Response, SearchEventType},
         sql::TableReferenceExt,
     },
     utils::{base64, sql::is_eligible_for_histogram},
 };
 use transform::get_all_transform_keys;
 
-use super::emit::PageFinish;
+use super::{apply_range_warning, vrl::apply_result_array_vrl};
 use crate::{
     cache::is_result_array_skip_vrl,
     input::{SearchInput, SearchMode},
@@ -33,7 +33,7 @@ use crate::{
 
 /// Everything a streaming search decides before it runs, for all its partitions.
 pub(crate) struct SearchPlan {
-    pub(crate) page_finish: PageFinish,
+    pub(crate) chunk_finish: ChunkFinish,
     /// The row count a folded search is cut back to.
     pub(crate) row_cap: Option<usize>,
 }
@@ -43,12 +43,12 @@ impl SearchPlan {
     pub(crate) async fn build(input: &mut SearchInput) -> Result<Self, infra::errors::Error> {
         let (stream_names, row_cap) = parse_sql(input).await?;
 
-        // A fold keeps only the last streaming aggs page, so earlier slices need not merge.
+        // A fold keeps only the last streaming aggs chunk, so earlier slices need not merge.
         if input.mode == SearchMode::FoldedPartitions {
             input.req.query.streaming_slice_only = true;
         }
 
-        // A `#ResultArray#` VRL runs on each page's hits, so the search itself runs none.
+        // A `#ResultArray#` VRL runs on each chunk's hits, so the search itself runs none.
         let query_fn = input.req.query.query_fn.as_deref();
         let query_fn = query_fn.map(|v| base64::decode_url(v).unwrap_or_else(|_| v.to_string()));
         let (row_fn, result_array_vrl) = match query_fn {
@@ -77,7 +77,7 @@ impl SearchPlan {
         crate::sql::Sql::normalize_query(&mut input.req.query)?;
 
         Ok(Self {
-            page_finish: PageFinish {
+            chunk_finish: ChunkFinish {
                 org_id: input.org_id.clone(),
                 all_streams: stream_names.join(","),
                 result_array_vrl,
@@ -86,6 +86,30 @@ impl SearchPlan {
             },
             row_cap,
         })
+    }
+}
+
+/// What every chunk gets before it is sent, known once the search is planned.
+pub(crate) struct ChunkFinish {
+    pub(crate) org_id: String,
+    /// Comma-joined stream names, the VRL's stream context.
+    pub(crate) all_streams: String,
+    /// A `#ResultArray#` VRL, run on each chunk's hits instead of inside the search.
+    pub(crate) result_array_vrl: Option<String>,
+    pub(crate) is_histogram_eligible: Option<bool>,
+    /// The max query range's warning and the window it cut the search to; every chunk reports it.
+    pub(crate) clamp: Option<(String, (i64, i64))>,
+}
+
+impl ChunkFinish {
+    pub(crate) fn apply(&self, res: &mut Response, trace_id: &str) {
+        res.is_histogram_eligible = self.is_histogram_eligible;
+        if let Some((warning, window)) = &self.clamp {
+            apply_range_warning(res, warning, *window);
+        }
+        if let Some(vrl) = &self.result_array_vrl {
+            apply_result_array_vrl(res, vrl, &self.org_id, &self.all_streams, trace_id);
+        }
     }
 }
 
@@ -129,4 +153,27 @@ async fn parse_sql(
 
     let stream_names = sql.stream_names.iter().map(|s| s.stream_name()).collect();
     Ok((stream_names, row_cap))
+}
+
+#[cfg(test)]
+mod tests {
+    use config::meta::search::Response;
+
+    use super::ChunkFinish;
+
+    #[test]
+    fn apply_sets_the_histogram_flag_and_the_clamp() {
+        let finish = ChunkFinish {
+            org_id: String::new(),
+            all_streams: String::new(),
+            result_array_vrl: None,
+            is_histogram_eligible: Some(true),
+            clamp: Some(("clamped".to_string(), (5, 9))),
+        };
+        let mut res = Response::default();
+        finish.apply(&mut res, "t");
+        assert_eq!(res.is_histogram_eligible, Some(true));
+        assert!(res.is_partial);
+        assert_eq!(res.new_start_time, Some(5));
+    }
 }

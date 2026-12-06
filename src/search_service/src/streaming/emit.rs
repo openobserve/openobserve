@@ -16,22 +16,15 @@
 use config::meta::search::{Response, StreamResponses, TimeOffset};
 use tokio::sync::mpsc;
 
-use super::{apply_range_warning, vrl::apply_result_array_vrl};
-
 /// Sends every event of one streaming search to its client; a multi search's errors are `E`.
 pub(crate) struct Emitter<E = infra::errors::Error> {
     trace_id: String,
     sender: mpsc::Sender<Result<StreamResponses, E>>,
-    finish: PageFinish,
 }
 
 impl<E> Emitter<E> {
     pub(crate) fn new(trace_id: String, sender: mpsc::Sender<Result<StreamResponses, E>>) -> Self {
-        Self {
-            trace_id,
-            sender,
-            finish: PageFinish::default(),
-        }
+        Self { trace_id, sender }
     }
 
     /// Sends progress 0, which tells the client the search started.
@@ -40,32 +33,14 @@ impl<E> Emitter<E> {
         self
     }
 
-    pub(crate) fn with_page_finish(mut self, finish: PageFinish) -> Self {
-        self.finish = finish;
-        self
-    }
-
-    /// Sends one page of results over `window`, a streaming aggs page with its id; false once the
-    /// client has left.
-    pub(crate) async fn page(
+    /// Sends one partition's results over `window`, a streaming aggs chunk with its id; false
+    /// once the client has left.
+    pub(crate) async fn chunk(
         &self,
-        mut results: Response,
+        results: Response,
         streaming_id: Option<&str>,
         (start_time, end_time): (i64, i64),
     ) -> bool {
-        results.is_histogram_eligible = self.finish.is_histogram_eligible;
-        if let Some((warning, window)) = &self.finish.clamp {
-            apply_range_warning(&mut results, warning, *window);
-        }
-        if let Some(vrl) = &self.finish.result_array_vrl {
-            let PageFinish {
-                org_id,
-                all_streams,
-                ..
-            } = &self.finish;
-            apply_result_array_vrl(&mut results, vrl, org_id, all_streams, &self.trace_id);
-        }
-
         self.send(Ok(StreamResponses::SearchResponse {
             results,
             streaming_aggs: streaming_id.is_some(),
@@ -116,49 +91,15 @@ impl<E> Clone for Emitter<E> {
         Self {
             trace_id: self.trace_id.clone(),
             sender: self.sender.clone(),
-            finish: self.finish.clone(),
         }
     }
-}
-
-/// What every page gets before it is sent, known once the search is planned.
-#[derive(Clone, Default)]
-pub(crate) struct PageFinish {
-    pub(crate) org_id: String,
-    /// Comma-joined stream names, the VRL's stream context.
-    pub(crate) all_streams: String,
-    /// A `#ResultArray#` VRL, run on each page's hits instead of inside the search.
-    pub(crate) result_array_vrl: Option<String>,
-    pub(crate) is_histogram_eligible: Option<bool>,
-    /// The max query range's warning and the window it cut the search to; every page reports it.
-    pub(crate) clamp: Option<(String, (i64, i64))>,
 }
 
 #[cfg(test)]
 mod tests {
-    use config::meta::search::{Response, StreamResponses};
     use tokio::sync::mpsc;
 
-    use super::{Emitter, PageFinish};
-
-    #[tokio::test]
-    async fn page_carries_the_histogram_flag_and_the_clamp() {
-        let (tx, mut rx) = mpsc::channel(1);
-        let emit: Emitter = Emitter::new("t".to_string(), tx).with_page_finish(PageFinish {
-            is_histogram_eligible: Some(true),
-            clamp: Some(("clamped".to_string(), (5, 9))),
-            ..Default::default()
-        });
-        assert!(emit.page(Response::default(), None, (0, 1)).await);
-        match rx.recv().await.unwrap().unwrap() {
-            StreamResponses::SearchResponse { results, .. } => {
-                assert_eq!(results.is_histogram_eligible, Some(true));
-                assert!(results.is_partial);
-                assert_eq!(results.new_start_time, Some(5));
-            }
-            _ => panic!("expected a search response"),
-        }
-    }
+    use super::Emitter;
 
     #[tokio::test]
     async fn send_reports_a_closed_client() {

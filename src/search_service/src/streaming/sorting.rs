@@ -20,9 +20,9 @@ use config::{
     utils::json::Value,
 };
 
-/// Sorts a page the SQL leaves unordered: by the caller's fallback column, else by the first
+/// Sorts a chunk the SQL leaves unordered: by the caller's fallback column, else by the first
 /// string column, else by the first numeric column.
-pub(crate) fn sort_unordered_page(res: &mut Response, fallback_order_by_col: Option<&str>) {
+pub(crate) fn sort_unordered_chunk(res: &mut Response, fallback_order_by_col: Option<&str>) {
     if res.order_by.is_some() {
         return;
     }
@@ -129,7 +129,7 @@ mod tests {
         };
 
         let mut result = response.clone();
-        sort_unordered_page(&mut result, None);
+        sort_unordered_chunk(&mut result, None);
 
         // Should return unchanged response for empty hits
         assert_eq!(result.hits.len(), 0);
@@ -141,7 +141,7 @@ mod tests {
         response.order_by = Some(OrderBy::Desc);
 
         let mut result = response.clone();
-        sort_unordered_page(&mut result, Some("timestamp"));
+        sort_unordered_chunk(&mut result, Some("timestamp"));
 
         // Should respect SQL ORDER BY and ignore fallback
         assert_eq!(result.order_by, Some(OrderBy::Desc));
@@ -154,7 +154,7 @@ mod tests {
         response.order_by = None;
 
         let mut result = response.clone();
-        sort_unordered_page(&mut result, Some("timestamp"));
+        sort_unordered_chunk(&mut result, Some("timestamp"));
 
         // Should use fallback column with descending order
         assert_eq!(result.order_by, Some(OrderBy::Desc));
@@ -169,7 +169,7 @@ mod tests {
         response.order_by = None;
 
         let mut result = response.clone();
-        sort_unordered_page(&mut result, None);
+        sort_unordered_chunk(&mut result, None);
 
         // Should auto-determine sort column (first non-numeric column)
         // In this case, "level" should be chosen as it's a string
@@ -180,7 +180,7 @@ mod tests {
     #[test]
     fn test_order_search_results_sorts_by_fallback_then_auto_column() {
         let mut by_time = create_test_response();
-        sort_unordered_page(&mut by_time, Some("timestamp"));
+        sort_unordered_chunk(&mut by_time, Some("timestamp"));
         let times: Vec<_> = by_time
             .hits
             .iter()
@@ -189,7 +189,7 @@ mod tests {
         assert_eq!(times, vec![json!(2000), json!(1500), json!(1000)]);
 
         let mut auto = create_test_response();
-        sort_unordered_page(&mut auto, None);
+        sort_unordered_chunk(&mut auto, None);
         let levels: Vec<_> = auto.hits.iter().map(|h| h["level"].clone()).collect();
         assert_eq!(levels, vec![json!("error"), json!("info"), json!("warn")]);
     }
@@ -350,7 +350,7 @@ mod tests {
         };
 
         let mut result = response.clone();
-        sort_unordered_page(&mut result, Some("timestamp"));
+        sort_unordered_chunk(&mut result, Some("timestamp"));
 
         // Should use fallback column and sort by timestamp descending
         assert_eq!(result.order_by, Some(OrderBy::Desc));
@@ -371,7 +371,7 @@ mod tests {
     #[test]
     fn a_fallback_column_matches_ignoring_case() {
         let mut res = create_test_response();
-        sort_unordered_page(&mut res, Some("TIMESTAMP"));
+        sort_unordered_chunk(&mut res, Some("TIMESTAMP"));
         assert_eq!(
             res.order_by_metadata,
             vec![("timestamp".to_string(), OrderBy::Desc)]
@@ -382,7 +382,7 @@ mod tests {
     #[test]
     fn a_missing_fallback_column_sorts_by_the_first_string_column() {
         let mut res = create_test_response();
-        sort_unordered_page(&mut res, Some("nonexistent"));
+        sort_unordered_chunk(&mut res, Some("nonexistent"));
         assert_eq!(res.order_by, None);
         let levels: Vec<_> = res.hits.iter().map(|h| h["level"].clone()).collect();
         assert_eq!(levels, vec![json!("error"), json!("info"), json!("warn")]);
@@ -398,7 +398,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        sort_unordered_page(&mut res, None);
+        sort_unordered_chunk(&mut res, None);
         let counts: Vec<_> = res.hits.iter().map(|h| h["count"].clone()).collect();
         assert_eq!(counts, vec![json!(9), json!(7), json!(5)]);
     }

@@ -37,7 +37,7 @@ use crate::{
 #[tracing::instrument(name = "service:search:collect:search", skip_all)]
 pub async fn search(mut input: SearchInput) -> Result<Response, infra::errors::Error> {
     input.mode = SearchMode::WholeWindow;
-    collect_pages(input).await
+    collect_chunks(input).await
 }
 
 /// Entry point for `agent_options.mode = partition`: run the partitioned
@@ -46,7 +46,7 @@ pub async fn search_by_partitions(
     mut input: SearchInput,
 ) -> Result<Response, infra::errors::Error> {
     input.mode = SearchMode::FoldedPartitions;
-    collect_pages(input).await
+    collect_chunks(input).await
 }
 
 /// The one-shot multi search: the streaming multi search with every query over its whole window,
@@ -73,7 +73,7 @@ pub async fn search_multi(
     }
 
     let (tx, rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
-    let collect = collect_query_pages(rx, total_queries, &trace_id);
+    let collect = collect_query_chunks(rx, total_queries, &trace_id);
     let (_, folded) = futures::join!(stream_multi_search(inputs, tx, post_vrl), collect);
     let (responses, failures, cancelled) = folded?;
 
@@ -101,17 +101,17 @@ pub async fn search_multi(
     Ok(multi)
 }
 
-/// Merges one page into `merged`: plain pages append their rows in order, while a streaming aggs
-/// page holds every row so far and replaces the earlier rows. The scan cost adds up either way.
-pub(super) fn merge_page(merged: &mut Option<Response>, page: Response, streaming_aggs: bool) {
+/// Merges one chunk into `merged`: plain chunks append their rows in order, while a streaming aggs
+/// chunk holds every row so far and replaces the earlier rows. The scan cost adds up either way.
+pub(super) fn merge_chunk(merged: &mut Option<Response>, chunk: Response, streaming_aggs: bool) {
     let Some(prev) = merged.take() else {
-        *merged = Some(page);
+        *merged = Some(chunk);
         return;
     };
     let (mut acc, mut other) = if streaming_aggs {
-        (page, prev)
+        (chunk, prev)
     } else {
-        (prev, page)
+        (prev, chunk)
     };
 
     if !streaming_aggs {
@@ -124,7 +124,7 @@ pub(super) fn merge_page(merged: &mut Option<Response>, page: Response, streamin
     acc.is_partial |= other.is_partial;
     merge_function_errors(&mut acc.function_error, other.function_error);
 
-    // Every page of one search carries the same clamp, so the first one set wins.
+    // Every chunk of one search carries the same clamp, so the first one set wins.
     if acc.new_start_time.is_none() {
         (acc.new_start_time, acc.new_end_time) = (other.new_start_time, other.new_end_time);
     }
@@ -133,8 +133,8 @@ pub(super) fn merge_page(merged: &mut Option<Response>, page: Response, streamin
     *merged = Some(acc);
 }
 
-/// Runs the search and collects the pages it sends into one response.
-async fn collect_pages(input: SearchInput) -> Result<Response, infra::errors::Error> {
+/// Runs the search and collects the chunks it sends into one response.
+async fn collect_chunks(input: SearchInput) -> Result<Response, infra::errors::Error> {
     let (tx, mut rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
     let collect = async move {
         let mut merged: Option<Response> = None;
@@ -144,7 +144,7 @@ async fn collect_pages(input: SearchInput) -> Result<Response, infra::errors::Er
                     results,
                     streaming_aggs,
                     ..
-                }) => merge_page(&mut merged, results, streaming_aggs),
+                }) => merge_chunk(&mut merged, results, streaming_aggs),
                 Ok(StreamResponses::Done) => break,
                 Ok(StreamResponses::Cancelled) => {
                     if let Some(res) = merged.as_mut() {
@@ -163,9 +163,9 @@ async fn collect_pages(input: SearchInput) -> Result<Response, infra::errors::Er
     folded
 }
 
-/// Collects a multi search's pages per query, in query order: the responses, the later queries'
+/// Collects a multi search's chunks per query, in query order: the responses, the later queries'
 /// errors, and whether the search was cancelled. The first query's error is returned instead.
-async fn collect_query_pages(
+async fn collect_query_chunks(
     mut rx: mpsc::Receiver<Result<StreamResponses, QueryError>>,
     total_queries: usize,
     trace_id: &str,
@@ -182,7 +182,7 @@ async fn collect_query_pages(
             }) => {
                 let idx = results.query_index.unwrap_or_default();
                 if let Some(slot) = per_query.get_mut(idx) {
-                    merge_page(slot, results, streaming_aggs);
+                    merge_chunk(slot, results, streaming_aggs);
                 }
             }
             Ok(StreamResponses::Done) => break,
@@ -203,7 +203,7 @@ async fn collect_query_pages(
             }
         }
     }
-    // A failed query adds nothing, but one that succeeded with no page still holds its place.
+    // A failed query adds nothing, but one that succeeded with no chunk still holds its place.
     let responses = per_query
         .into_iter()
         .zip(failed)
@@ -257,7 +257,7 @@ mod tests {
 
     use super::*;
 
-    fn page(hits: Vec<config::utils::json::Value>, scan_size: usize) -> Response {
+    fn chunk(hits: Vec<config::utils::json::Value>, scan_size: usize) -> Response {
         Response {
             hits,
             scan_size,
@@ -266,14 +266,14 @@ mod tests {
         }
     }
 
-    fn query_page(
+    fn query_chunk(
         query_index: usize,
         hits: Vec<json::Value>,
     ) -> Result<StreamResponses, QueryError> {
         Ok(StreamResponses::SearchResponse {
             results: Response {
                 query_index: Some(query_index),
-                ..page(hits, 1)
+                ..chunk(hits, 1)
             },
             streaming_aggs: false,
             streaming_id: None,
@@ -300,29 +300,29 @@ mod tests {
             tx.try_send(event).unwrap();
         }
         tx.try_send(Ok(StreamResponses::Done)).unwrap();
-        collect_query_pages(rx, total_queries, "t").await
+        collect_query_chunks(rx, total_queries, "t").await
     }
 
     #[tokio::test]
-    async fn collect_query_pages_groups_pages_by_query_in_query_order() {
+    async fn collect_query_chunks_groups_chunks_by_query_in_query_order() {
         let events = vec![
-            query_page(1, vec![json!({"q": 1})]),
-            query_page(0, vec![json!({"q": 0, "p": 0})]),
-            query_page(0, vec![json!({"q": 0, "p": 1})]),
+            query_chunk(1, vec![json!({"q": 1})]),
+            query_chunk(0, vec![json!({"q": 0, "p": 0})]),
+            query_chunk(0, vec![json!({"q": 0, "p": 1})]),
         ];
         let (responses, failures, cancelled) = collect_events(events, 3).await.unwrap();
         assert!(failures.is_empty() && !cancelled);
         let hits: Vec<usize> = responses.iter().map(|r| r.hits.len()).collect();
-        // The third query sent no page, yet keeps its place as an empty result.
+        // The third query sent no chunk, yet keeps its place as an empty result.
         assert_eq!(hits, vec![2, 1, 0]);
     }
 
     #[tokio::test]
-    async fn collect_query_pages_fails_only_when_the_first_query_does() {
-        let first = collect_events(vec![query_page(1, vec![]), query_error(0)], 2).await;
+    async fn collect_query_chunks_fails_only_when_the_first_query_does() {
+        let first = collect_events(vec![query_chunk(1, vec![]), query_error(0)], 2).await;
         assert!(first.unwrap_err().to_string().contains("query 0 broke"));
 
-        let events = vec![query_page(0, vec![json!({"q": 0})]), query_error(1)];
+        let events = vec![query_chunk(0, vec![json!({"q": 0})]), query_error(1)];
         let (responses, failures, _) = collect_events(events, 2).await.unwrap();
         assert_eq!(responses.len(), 1);
         assert_eq!(failures.len(), 1);
@@ -330,14 +330,14 @@ mod tests {
     }
 
     #[test]
-    fn merge_page_merges_partitions_like_the_one_shot_response() {
+    fn merge_chunk_merges_partitions_like_the_one_shot_response() {
         let mut merged = None;
-        merge_page(&mut merged, page(vec![json!({"a": 1})], 100), false);
-        let mut second = page(vec![json!({"a": 2}), json!({"a": 3})], 50);
+        merge_chunk(&mut merged, chunk(vec![json!({"a": 1})], 100), false);
+        let mut second = chunk(vec![json!({"a": 2}), json!({"a": 3})], 50);
         second.function_error = vec!["range clamped".to_string()];
         second.is_partial = true;
-        merge_page(&mut merged, second.clone(), false);
-        merge_page(&mut merged, second, false);
+        merge_chunk(&mut merged, second.clone(), false);
+        merge_chunk(&mut merged, second, false);
         let res = merged.unwrap();
         assert_eq!(
             (res.hits.len(), res.total, res.scan_size, res.took),
@@ -347,11 +347,11 @@ mod tests {
         assert_eq!(res.function_error, vec!["range clamped"]);
 
         let mut merged = None;
-        let mut partial = page(vec![json!({"cnt": 10})], 100);
+        let mut partial = chunk(vec![json!({"cnt": 10})], 100);
         partial.function_error = vec!["partition failed".to_string()];
         partial.is_partial = true;
-        merge_page(&mut merged, partial, true);
-        merge_page(&mut merged, page(vec![json!({"cnt": 25})], 60), true);
+        merge_chunk(&mut merged, partial, true);
+        merge_chunk(&mut merged, chunk(vec![json!({"cnt": 25})], 60), true);
         let res = merged.unwrap();
         assert_eq!(res.hits, vec![json!({"cnt": 25})]);
         assert_eq!((res.scan_size, res.took), (160, 20));
