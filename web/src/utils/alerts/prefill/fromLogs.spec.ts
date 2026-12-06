@@ -113,8 +113,7 @@ describe("buildPrefillFromLogs", () => {
         logs({
           streamNames: ["a", "b"],
           rawQuery: "NOT (code = 200)",
-          resolvedSql:
-            'select * from "a" WHERE NOT (code = 200) UNION ALL BY NAME select * from "b" WHERE NOT (code = 200) ORDER BY _timestamp DESC',
+          resolvedSql: `select *, 'a' as _stream_name from "a" WHERE NOT (code = 200) UNION ALL BY NAME select *, 'b' as _stream_name from "b" WHERE NOT (code = 200) ORDER BY _timestamp DESC`,
         }),
       );
       expect(p.sql).toBe(
@@ -129,10 +128,35 @@ describe("buildPrefillFromLogs", () => {
         logs({
           streamNames: ["a", "b"],
           rawQuery: where,
-          resolvedSql: `select * from "a" WHERE ${where} UNION ALL BY NAME select * from "b" WHERE ${where}`,
+          resolvedSql: `select *, 'a' as _stream_name from "a" WHERE ${where} UNION ALL BY NAME select *, 'b' as _stream_name from "b" WHERE ${where}`,
         }),
       );
       expect(p.sql).toBe(`SELECT count(*) AS matches FROM "a" WHERE ${where} HAVING count(*) >= 1`);
+    });
+
+    it("counts the selected stream's arm when the search left that stream out of the front", () => {
+      const p = buildPrefillFromLogs(
+        logs({
+          streamNames: ["a", "b"],
+          rawQuery: "match_all('x')",
+          resolvedSql: `select "_timestamp",level, 'b' as _stream_name from "b" WHERE match_all('x') UNION ALL BY NAME select "_timestamp",level, 'a' as _stream_name from "a" WHERE level = 'x'`,
+        }),
+      );
+      expect(p.sql).toBe(
+        `SELECT count(*) AS matches FROM "a" WHERE level = 'x' HAVING count(*) >= 1`,
+      );
+    });
+
+    it("keeps a regex match in SQL, whose escapes differ from the builder's regexp_like", () => {
+      for (const rawQuery of ["re_match(path, '\\bapi')", "re_not_match(path, '^/health')"]) {
+        const p = buildPrefillFromLogs(
+          logs({ rawQuery, resolvedSql: `select * from "k8s_logs" WHERE ${rawQuery}` }),
+        );
+        expect(p.queryType).toBe("sql");
+        expect(p.sql).toBe(
+          `SELECT count(*) AS matches FROM "k8s_logs" WHERE ${rawQuery} HAVING count(*) >= 1`,
+        );
+      }
     });
 
     it("keeps a single stream's quoted UNION ALL whole", () => {

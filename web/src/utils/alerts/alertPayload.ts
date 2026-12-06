@@ -402,8 +402,7 @@ export const prepareAndSaveAlert = async (
   data: any,
   context: SaveAlertContext,
 ): Promise<boolean> => {
-  const { store, t, props, emit, router, isAggregationEnabled, activeFolderId, handleAlertError } =
-    context;
+  const { store, t, props, emit, isAggregationEnabled, activeFolderId, handleAlertError } = context;
 
   const payload = cloneDeep(data);
 
@@ -436,7 +435,8 @@ export const prepareAndSaveAlert = async (
   if (props.isUpdated) {
     payload.updatedAt = new Date().toISOString();
     payload.lastEditedBy = store.state.userInfo.email;
-    payload.folder_id = router.currentRoute.value.query.folder || "default";
+    // The request's folder, which an edit link without ?folder= takes from the alert itself.
+    payload.folder_id = activeFolderId.value;
   } else {
     payload.createdAt = new Date().toISOString();
     payload.owner = store.state.userInfo.email;

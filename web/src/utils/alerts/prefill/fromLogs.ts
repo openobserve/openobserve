@@ -120,6 +120,8 @@ const engineCanDraw = (node: FilterNode): boolean => {
   if (node.kind === "raw") return false;
   if (node.kind === "group") return !node.negate && node.items.every(engineCanDraw);
   if (!node.field || !(node.operator in ENGINE_SPELLINGS) || node.isSpelling) return false;
+  // The builder evaluates with regexp_like; the search's re_match rewrites escapes first.
+  if (node.operator === "regex" || node.operator === "not_regex") return false;
   if (OPERATORS[node.operator].arity === "none") return true;
   return node.values.length > 0 && node.values.every((value) => value !== "");
 };
@@ -152,26 +154,46 @@ const filterConditions = (filter: string): AlertPrefillConditionGroup | null => 
 
 const quoteStream = (name: string): string => `"${name.replace(/"/g, '""')}"`;
 
-// `select * from "s" WHERE w` → w; null for any other shape.
-const RESOLVED_FILTER =
-  /^\s*select\s+\*\s+from\s+(?:"(?:[^"]|"")*"|[\w.-]+)\s*(?:where\s+([\s\S]*))?$/i;
+// `select <projection> from "s" WHERE w` → [s, w]; a multi-stream arm projects `*, 's' as _stream_name`.
+const RESOLVED_ARM =
+  /^\s*select\s+[\s\S]*?\s+from\s+("(?:[^"]|"")*"|[\w.-]+)\s*(?:where\s+([\s\S]*))?$/i;
 
-/** The first arm of a multi-stream `… UNION ALL …`; a UNION inside quotes or brackets is text. */
-const firstUnionArm = (sql: string): string => {
+const unquoteStream = (name: string): string =>
+  name.startsWith('"') ? name.slice(1, -1).replace(/""/g, '"') : name;
+
+/** The arms of a multi-stream `… UNION ALL [BY NAME] …`; a UNION inside quotes or brackets is text. */
+const unionArms = (sql: string): string[] => {
+  const arms: string[] = [];
   let depth = 0;
+  let start = 0;
   for (let i = 0; i < sql.length; i++) {
     const char = sql[i];
     if (char === "'" || char === '"') {
       const close = sql.indexOf(char, i + 1);
-      if (close < 0) return sql;
+      if (close < 0) break;
       i = close;
     } else if (char === "(") depth++;
     else if (char === ")") depth--;
-    else if (depth === 0 && /\s/.test(char) && /^\s+union\s+all\b/i.test(sql.slice(i))) {
-      return sql.slice(0, i);
+    else if (depth === 0 && /\s/.test(char)) {
+      const union = sql.slice(i).match(/^\s+union\s+all(?:\s+by\s+name)?\s+/i);
+      if (union) {
+        arms.push(sql.slice(start, i));
+        start = i + union[0].length;
+        i = start - 1;
+      }
     }
   }
-  return sql;
+  arms.push(sql.slice(start));
+  return arms;
+};
+
+/** The WHERE the resolved search applies to `streamName`, or null for an unexpected shape. */
+const resolvedFilterOf = (sql: string, streamName: string): string | null => {
+  const arms = unionArms(sql).map((arm) => arm.match(RESOLVED_ARM));
+  if (arms.some((arm) => !arm)) return null;
+  // A stream with no full-text index can be left out of the search, so match the arm by name.
+  const arm = arms.find((match) => unquoteStream(match![1]) === streamName) ?? arms[0];
+  return (arm![2] ?? "").trim();
 };
 
 /**
@@ -207,10 +229,10 @@ export const buildPrefillFromLogs = (input: LogsPrefillInput): AlertPrefill => {
   if (conditions) {
     sql = "";
   } else if (!input.sqlMode) {
-    const resolved = firstUnionArm(stripDisplayOnlyClauses(sql).sql).match(RESOLVED_FILTER);
+    const where = resolvedFilterOf(stripDisplayOnlyClauses(sql).sql, streamName);
     // An unexpected shape stays as resolved, so an unresolved template still blocks.
-    if (resolved && streamName) {
-      sql = countSql(streamName, (resolved[1] ?? "").trim());
+    if (where !== null && streamName) {
+      sql = countSql(streamName, where);
       counted = true;
     }
   }

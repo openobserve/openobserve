@@ -20,7 +20,7 @@
 // composed schema still validates from the seeded form values + default `_meta`.
 
 import { flushPromises, mount } from "@vue/test-utils";
-import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach, onTestFinished } from "vitest";
 import { nextTick } from "vue";
 import AddAlert from "@/components/alerts/AddAlert.vue";
 import alertsService from "@/services/alerts";
@@ -345,6 +345,38 @@ describe("AddAlert (OForm owner)", () => {
 
       expect(wrapper.vm.sqlQueryErrorMsg).toBe("");
       expect(alertsService.create_by_alert_id).toHaveBeenCalledTimes(1);
+    });
+
+    // The editor stays live while Save waits on the backend check.
+    it("re-checks SQL edited while its save-time check is pending, and saves only checked text", async () => {
+      let answerFirst: (value: unknown) => void = () => {};
+      // An implementation, not queued once-values: an unused one would leak into later tests.
+      vi.mocked(searchService.search).mockImplementation((({ query }: any) =>
+        query.query.sql.endsWith("WHERE")
+          ? Promise.reject({ response: { data: { message: "Invalid syntax" } } })
+          : new Promise((resolve) => (answerFirst = resolve))) as any);
+      onTestFinished(() => {
+        vi.mocked(searchService.search).mockImplementation((() =>
+          Promise.resolve({ data: {} })) as any);
+      });
+      wrapper = mountAlert();
+      await flushPromises();
+      const form = wrapper.vm.form;
+      seedValidScheduled(form);
+      form.setFieldValue("query_condition.type", "sql");
+      form.setFieldValue("query_condition.sql", 'SELECT count(*) FROM "logs"');
+
+      const saving = form.handleSubmit();
+      await vi.waitFor(() => expect(searchService.search).toHaveBeenCalledTimes(1));
+      form.setFieldValue("query_condition.sql", 'SELECT count(*) FROM "logs" WHERE');
+      answerFirst({ data: {} });
+      await saving;
+      await flushPromises();
+
+      expect(vi.mocked(searchService.search).mock.calls[1][0]).toMatchObject({
+        query: { query: { sql: 'SELECT count(*) FROM "logs" WHERE' } },
+      });
+      expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
     });
 
     it("blocks a PromQL save when the PromQL query is empty", async () => {
@@ -1009,6 +1041,65 @@ describe("AddAlert (OForm owner)", () => {
       expect(payload.pending_period_sec).toBe(90);
       expect(payload.trigger_condition.notify_on_warning).toBe(false);
       expect(payload.context_attributes).toEqual({ team: "" });
+    });
+
+    // The JSON editor sends its object as is, so it must hold seconds, the wire unit.
+    it("round-trips a 90-second pending period through a JSON edit", async () => {
+      wrapper = mountAlert({
+        isUpdated: true,
+        modelValue: {
+          name: "filed_alert",
+          folder_id: "f-pay",
+          stream_type: "logs",
+          stream_name: "_rundata",
+          is_real_time: "false",
+          pending_period_sec: 90,
+          query_condition: {
+            type: "sql",
+            conditions: [],
+            sql: 'SELECT count(*) AS n FROM "_rundata"',
+            promql: "",
+            aggregation: null,
+            promql_condition: null,
+            vrl_function: null,
+            multi_time_range: [],
+          },
+          trigger_condition: {
+            period: 10,
+            operator: ">=",
+            frequency: 10,
+            cron: "",
+            threshold: 5,
+            silence: 10,
+            frequency_type: "minutes",
+            timezone: "UTC",
+          },
+          destinations: ["email"],
+          context_attributes: {},
+          enabled: true,
+          description: "",
+          row_template: "",
+          row_template_type: "String",
+        },
+        destinations: [{ name: "email" }],
+      });
+      await flushPromises();
+      expect(wrapper.vm.jsonEditorData.pending_period_sec).toBe(90);
+      wrapper.vm.streams.logs = [{ name: "_rundata" }];
+
+      await wrapper.vm.saveAlertJson(
+        JSON.stringify({ ...wrapper.vm.jsonEditorData, description: "edited in JSON" }),
+      );
+      await flushPromises();
+
+      expect(wrapper.vm.validationErrors).toEqual([]);
+      const [, payload, folder] = (alertsService.update_by_alert_id as any).mock.calls.at(-1);
+      expect(payload.pending_period_sec).toBe(90);
+      expect(payload.description).toBe("edited in JSON");
+      expect(folder).toBe("f-pay");
+      expect(payload.folder_id).toBe("f-pay");
+      // The form is seeded back in minutes, so a later form Save still sends 90.
+      expect(wrapper.vm.form.state.values.pending_period_sec).toBe(1.5);
     });
   });
 

@@ -1966,7 +1966,12 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
    *  formData had none of them, so strip them to show the alert resource the
    *  user actually edits (Rule ④). cloneDeep first — formData is a readonly
    *  read-view and stripFormExtras mutates. */
-  const jsonEditorData = computed(() => stripFormExtras(cloneDeep(formData.value)));
+  const jsonEditorData = computed(() => {
+    const data = stripFormExtras(cloneDeep(formData.value));
+    // The JSON is the wire shape, which the JSON Save sends as is: seconds, not the form's minutes.
+    data.pending_period_sec = Math.round((Number(data.pending_period_sec) || 0) * 60);
+    return data;
+  });
 
   const saveAlertJson = async (json: any) => {
     // Unparseable JSON falls through to the shared validation, which reports it.
@@ -2021,7 +2026,9 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
       props,
       validationErrors,
       showJsonEditorDialog,
-      resetForm,
+      // The form holds the pending period in minutes; the JSON holds seconds.
+      (obj: any) =>
+        resetForm({ ...obj, pending_period_sec: (Number(obj?.pending_period_sec) || 0) / 60 }),
       jsonValidationContext,
     );
   };
@@ -2542,14 +2549,18 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
   // reactive read-view and can lag by a tick after a just-written setF).
   const onSubmit = async () => {
     const target = saveTargetNow();
-    const values = form.state.values as unknown as AlertFormData;
-    // A click on Save can beat the blur-debounced check; validate the SQL being
-    // saved so the gate below reads its result, not a stale error message.
-    if (
-      values.is_real_time == "false" &&
-      values.query_condition?.type == "sql" &&
-      String(values.query_condition?.sql ?? "").trim() !== ""
-    ) {
+    const savedSql = (): string | null => {
+      const values = form.state.values as unknown as AlertFormData;
+      const sql = String(values.query_condition?.sql ?? "");
+      return values.is_real_time == "false" && values.query_condition?.type == "sql" && sql.trim()
+        ? sql
+        : null;
+    };
+    // A click on Save can beat the blur-debounced check, and the SQL can change while
+    // its check is in flight, so validate until the checked text is the text saved.
+    let checkedSql: string | null = null;
+    for (let sql = savedSql(); sql !== null && sql !== checkedSql; sql = savedSql()) {
+      checkedSql = sql;
       await validateSqlQueryNow().catch(() => {});
     }
     if (!runImperativeQueryChecks()) return false;
