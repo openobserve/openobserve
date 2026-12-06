@@ -13,119 +13,72 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use ::search::SortStrategy;
+use std::cmp::Ordering;
+
 use config::{
     meta::{search::Response, sql::OrderBy},
     utils::json::Value,
 };
-use log;
 
-/// Determines and applies sorting to search results
+/// Sorts a page the SQL leaves unordered: by the caller's fallback column, else by the first
+/// string column, else by the first numeric column.
 pub(crate) fn order_search_results(
-    mut search_res: Response,
+    mut res: Response,
     fallback_order_by_col: Option<String>,
 ) -> Response {
-    if search_res.hits.is_empty() {
-        return search_res;
+    if res.hits.is_empty() || res.order_by.is_some() {
+        return res;
     }
-
-    let strategy = determine_sort_strategy(&search_res, fallback_order_by_col);
-    apply_sort_strategy(&mut search_res, strategy);
-
-    search_res
+    if let Some(col) = find_fallback_column(&res, fallback_order_by_col) {
+        let is_string = res.hits[0].get(&col).is_none_or(|v| !v.is_number());
+        // Strings sort A to Z; numbers follow the fallback's descending order.
+        sort_by_column(&mut res, &col, is_string, !is_string);
+        res.order_by = Some(OrderBy::Desc);
+        res.order_by_metadata.push((col, OrderBy::Desc));
+    } else if let Some((col, is_string)) = determine_sort_column(&res.hits[0]) {
+        sort_by_column(&mut res, &col, is_string, !is_string);
+    }
+    res
 }
 
-/// Determines which sorting strategy to use
-fn determine_sort_strategy(
-    search_res: &Response,
-    fallback_order_by_col: Option<String>,
-) -> SortStrategy {
-    // Check SQL ORDER BY first
-    if let Some(order_by) = search_res.order_by {
-        log::info!(
-            "[trace_id: {}] Using user-specified ORDER BY: {:?}",
-            search_res.trace_id,
-            order_by
-        );
-        return SortStrategy::SqlOrderBy;
-    }
-
-    // Check fallback column
-    // Default to descending order
-    if let Some(col) = find_fallback_column(search_res, fallback_order_by_col) {
-        return SortStrategy::FallbackColumn(col, OrderBy::Desc);
-    }
-
-    // Auto-determine as last resort
-    if let Some((col, is_string)) = determine_sort_column(&search_res.hits[0]) {
-        log::info!(
-            "[trace_id: {}] Auto-sorting by column: {}, type: {}",
-            search_res.trace_id,
-            col,
-            if is_string { "string" } else { "numeric" }
-        );
-        return SortStrategy::AutoDetermine(col, is_string);
-    }
-
-    SortStrategy::NoSort
+/// Orders two rows by `column`'s string, a row without one last.
+pub fn compare_string_values(a: &Value, b: &Value, column: &str) -> Ordering {
+    present_first(
+        a.get(column).and_then(Value::as_str),
+        b.get(column).and_then(Value::as_str),
+    )
 }
 
-/// Applies the chosen sort strategy to results
-fn apply_sort_strategy(search_res: &mut Response, strategy: SortStrategy) {
-    match strategy {
-        SortStrategy::FallbackColumn(col, order) => {
-            // Auto-detect column type from first hit
-            let is_string = search_res
-                .hits
-                .first()
-                .and_then(|hit| hit.get(&col))
-                .map(|v| !v.is_number())
-                .unwrap_or(true);
+/// Orders two rows by `column`'s number, a row without one last; NaN compares equal.
+pub fn compare_numeric_values(a: &Value, b: &Value, column: &str) -> Ordering {
+    present_first(
+        a.get(column).and_then(Value::as_f64),
+        b.get(column).and_then(Value::as_f64),
+    )
+}
 
-            // Sorting behavior:
-            // - String columns: Always sort ascending (A->Z)
-            // - Numeric columns: Respect the specified order (ASC/DESC)
-            let is_descending = if is_string {
-                false // Strings always sort ascending
-            } else {
-                order == OrderBy::Desc // Numbers follow specified order
-            };
-
-            sort_by_column(search_res, &col, is_string, is_descending);
-            if search_res.order_by.is_none() {
-                search_res.order_by = Some(order);
-                search_res.order_by_metadata.push((col, order));
-            }
-        }
-        SortStrategy::AutoDetermine(col, is_string) => {
-            sort_by_column(search_res, &col, is_string, !is_string);
-        }
-        _ => (),
+fn present_first<T: PartialOrd>(a: Option<T>, b: Option<T>) -> Ordering {
+    match (a, b) {
+        (Some(a), Some(b)) => a.partial_cmp(&b).unwrap_or(Ordering::Equal),
+        (None, Some(_)) => Ordering::Greater,
+        (Some(_), None) => Ordering::Less,
+        (None, None) => Ordering::Equal,
     }
 }
 
-/// Finds and validates fallback column in results
-fn find_fallback_column(search_res: &Response, fallback_col: Option<String>) -> Option<String> {
+/// The first row's key matching the fallback column, ignoring case.
+fn find_fallback_column(res: &Response, fallback_col: Option<String>) -> Option<String> {
     let fallback_col = fallback_col?;
-    let first_hit = search_res.hits.first()?.as_object()?;
-
-    // Find case-insensitive match
-    first_hit
+    res.hits
+        .first()?
+        .as_object()?
         .keys()
         .find(|k| k.eq_ignore_ascii_case(&fallback_col))
-        .map(|k| {
-            log::info!(
-                "[trace_id: {}] Using fallback ORDER BY: {}",
-                search_res.trace_id,
-                k
-            );
-            k.to_string()
-        })
+        .cloned()
 }
 
-/// Sorts results by a specific column
-fn sort_by_column(search_res: &mut Response, column: &str, is_string: bool, descending: bool) {
-    search_res.hits.sort_by(|a, b| {
+fn sort_by_column(res: &mut Response, column: &str, is_string: bool, descending: bool) {
+    res.hits.sort_by(|a, b| {
         let ordering = if is_string {
             compare_string_values(a, b, column)
         } else {
@@ -139,73 +92,13 @@ fn sort_by_column(search_res: &mut Response, column: &str, is_string: bool, desc
     });
 }
 
-/// Compares string values with null handling
-pub fn compare_string_values(a: &Value, b: &Value, column: &str) -> std::cmp::Ordering {
-    let a_val = a.get(column).and_then(|v| v.as_str());
-    let b_val = b.get(column).and_then(|v| v.as_str());
-    match (a_val, b_val) {
-        // When both values exist: "apple" vs "banana" -> normal alphabetical order
-        (Some(a), Some(b)) => a.cmp(b),
-
-        // When first value is null and second exists: null vs "apple" -> null goes last
-        // Example: [apple, banana, null] in ascending order
-        (None, Some(_)) => std::cmp::Ordering::Greater,
-
-        // When first value exists and second is null: "apple" vs null -> non-null goes first
-        // Example: [apple, banana, null] in ascending order
-        (Some(_), None) => std::cmp::Ordering::Less,
-
-        // When both values are null: null vs null -> treat as equal
-        // Example: [null, null] -> order doesn't change
-        (None, None) => std::cmp::Ordering::Equal,
-    }
-}
-
-/// Compares numeric values with null handling
-pub fn compare_numeric_values(a: &Value, b: &Value, column: &str) -> std::cmp::Ordering {
-    let a_val = a.get(column).and_then(|v| v.as_f64());
-    let b_val = b.get(column).and_then(|v| v.as_f64());
-    match (a_val, b_val) {
-        // When both are numbers: 1 vs 2 -> normal numeric order
-        // If NaN encountered, treat values as equal
-        // Example: [1, 2, 3] in ascending order
-        (Some(a), Some(b)) => a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal),
-
-        // When first is null and second is a number: null vs 1 -> null goes last
-        // Example: [1, 2, null] in ascending order
-        (None, Some(_)) => std::cmp::Ordering::Greater,
-
-        // When first is a number and second is null: 1 vs null -> number goes first
-        // Example: [1, 2, null] in ascending order
-        (Some(_), None) => std::cmp::Ordering::Less,
-
-        // When both are null: null vs null -> treat as equal
-        // Example: [null, null] -> order doesn't change
-        (None, None) => std::cmp::Ordering::Equal,
-    }
-}
-
-/// Determines the best column to sort by from the first hit
+/// The first string column of a row, else its first column, which is then numeric.
 fn determine_sort_column(first_hit: &Value) -> Option<(String, bool)> {
-    if let Some(obj) = first_hit.as_object() {
-        // First try to find non-numeric columns
-        for (key, value) in obj {
-            if !value.is_number() {
-                log::debug!("Using string column for sorting: {key}");
-                return Some((key.clone(), true)); // (column, is_string)
-            }
-        }
-
-        // If no non-numeric column found, take first numeric column
-        for (key, value) in obj {
-            if value.is_number() {
-                log::debug!("Using numeric column for sorting: {key}");
-                return Some((key.clone(), false)); // (column, is_string)
-            }
-        }
-    }
-    log::warn!("No suitable sort column found in results");
-    None
+    let row = first_hit.as_object()?;
+    row.iter()
+        .find(|(_, v)| !v.is_number())
+        .map(|(k, _)| (k.clone(), true))
+        .or_else(|| row.keys().next().map(|k| (k.clone(), false)))
 }
 
 #[cfg(test)]
@@ -295,46 +188,18 @@ mod tests {
     }
 
     #[test]
-    fn test_determine_sort_strategy_sql_order_by() {
-        let mut response = create_test_response();
-        response.order_by = Some(OrderBy::Asc);
+    fn test_order_search_results_sorts_by_fallback_then_auto_column() {
+        let by_time = order_search_results(create_test_response(), Some("timestamp".to_string()));
+        let times: Vec<_> = by_time
+            .hits
+            .iter()
+            .map(|h| h["timestamp"].clone())
+            .collect();
+        assert_eq!(times, vec![json!(2000), json!(1500), json!(1000)]);
 
-        let strategy = determine_sort_strategy(&response, Some("timestamp".to_string()));
-
-        match strategy {
-            SortStrategy::SqlOrderBy => (),
-            _ => panic!("Expected SqlOrderBy strategy"),
-        }
-    }
-
-    #[test]
-    fn test_determine_sort_strategy_fallback_column() {
-        let response = create_test_response();
-
-        let strategy = determine_sort_strategy(&response, Some("timestamp".to_string()));
-
-        match strategy {
-            SortStrategy::FallbackColumn(col, order) => {
-                assert_eq!(col, "timestamp");
-                assert_eq!(order, OrderBy::Desc);
-            }
-            _ => panic!("Expected FallbackColumn strategy"),
-        }
-    }
-
-    #[test]
-    fn test_determine_sort_strategy_auto_determine() {
-        let response = create_test_response();
-
-        let strategy = determine_sort_strategy(&response, None);
-
-        match strategy {
-            SortStrategy::AutoDetermine(col, is_string) => {
-                assert_eq!(col, "level"); // First non-numeric column
-                assert!(is_string);
-            }
-            _ => panic!("Expected AutoDetermine strategy"),
-        }
+        let auto = order_search_results(create_test_response(), None);
+        let levels: Vec<_> = auto.hits.iter().map(|h| h["level"].clone()).collect();
+        assert_eq!(levels, vec![json!("error"), json!("info"), json!("warn")]);
     }
 
     #[test]

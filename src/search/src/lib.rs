@@ -25,7 +25,6 @@ pub mod types;
 pub mod utils;
 
 pub use config::meta::search::CAPPED_RESULTS_MSG;
-use config::meta::sql::OrderBy;
 
 /// Audit context for search operations
 #[derive(Debug, Clone)]
@@ -34,13 +33,4 @@ pub struct AuditContext {
     pub path: String,
     pub query_params: String,
     pub body: String,
-}
-
-/// Strategy for sorting search results
-#[derive(Debug, Clone)]
-pub enum SortStrategy {
-    SqlOrderBy,
-    FallbackColumn(String, OrderBy),
-    AutoDetermine(String, bool), // (column, is_string)
-    NoSort,
 }
