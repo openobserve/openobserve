@@ -527,6 +527,29 @@ impl Resolve for AlwaysBlockedResolver {
     }
 }
 
+/// [`SsrfDnsResolver`] for a destination that gets credentials; no allowlist admits what
+/// [`AlwaysBlockedResolver`] refuses.
+#[derive(Debug, Clone, Copy, Default)]
+struct FlooredDestinationResolver;
+
+impl Resolve for FlooredDestinationResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        Box::pin(async move {
+            let host = name.as_str();
+            let addrs = SsrfDnsResolver::resolve_checked(host, &ALLOWLIST, &PROXY_HOSTS).await?;
+            let is_proxy = PROXY_HOSTS.iter().any(|p| p.eq_ignore_ascii_case(host));
+            if !is_proxy
+                && !crate::get_config().common.skip_ssrf_checks
+                && let Some(blocked) = addrs.iter().find(|sa| is_always_blocked_ip(&sa.ip()))
+            {
+                return Err(SsrfRefusal(format!("{host} resolves to {}", blocked.ip())).into());
+            }
+            let iter: Addrs = Box::new(addrs.into_iter());
+            Ok(iter)
+        })
+    }
+}
+
 #[derive(Clone)]
 pub struct SecretBackendNetwork {
     private: Arc<[Cidr]>,
@@ -646,6 +669,15 @@ pub fn build_secret_bearing_client(
     mode: RedirectMode,
 ) -> reqwest::Result<reqwest::Client> {
     build_scoped_client(builder, Scope::Destination, &ALLOWLIST, mode)
+}
+
+/// A destination client that never follows redirects and whose resolver also refuses loopback,
+/// link-local and metadata addresses whatever the allowlist or `ZO_SSRF_ALLOW_LOOPBACK` says.
+pub fn build_floored_destination_client(
+    builder: reqwest::ClientBuilder,
+) -> reqwest::Result<reqwest::Client> {
+    let redirect = reqwest::redirect::Policy::none();
+    build_guarded_client(builder, FlooredDestinationResolver, redirect)
 }
 
 /// [`build_safe_client`] that never follows redirects, for requests whose body carries
@@ -807,7 +839,7 @@ fn build_scoped_client(
 
 fn build_guarded_client(
     builder: reqwest::ClientBuilder,
-    resolver: SsrfDnsResolver,
+    resolver: impl Resolve + 'static,
     redirect: reqwest::redirect::Policy,
 ) -> reqwest::Result<reqwest::Client> {
     builder

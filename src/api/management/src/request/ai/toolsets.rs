@@ -103,6 +103,9 @@ const STORE_REFS_UNCHECKED: &str = "Headers that use {{secrets.*}} or {{vars.*}}
 const URL_REFUSED: &str = "The toolset URL must not reach a loopback, private, link-local or \
                            metadata address unless the operator allows it";
 const URL_UNRESOLVED: &str = "The toolset URL's host can't be resolved";
+const TOKEN_URL_REFUSED: &str = "`auth.token_url` must not reach a loopback, private, link-local \
+                                 or metadata address unless the operator allows it";
+const TOKEN_URL_UNRESOLVED: &str = "`auth.token_url`'s host can't be resolved";
 
 static LAST_TEST: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Mutex::default);
 static LAST_HEALTH: LazyLock<Mutex<HealthWrites>> = LazyLock::new(Mutex::default);
@@ -1744,23 +1747,23 @@ async fn admit_url(kind: ToolsetKind, data: Option<&serde_json::Value>) -> Resul
         (ToolsetKind::Mcp, Some(url)) => url,
         _ => return Ok(()),
     };
-    let refuse = |e: String| {
-        log::info!("[toolset] URL refused: {e}");
-        error::invalid_request(refusal_sentence(&e))
-    };
     SsrfGuard::validate_destination_url_with_config_async(url)
         .await
-        .map_err(refuse)?;
-    let token_url = data
-        .and_then(|d| d.get("auth"))
-        .filter(|auth| {
-            auth.get("type").and_then(|t| t.as_str()) == Some("oauth_client_credentials")
+        .map_err(|e| {
+            log::info!("[toolset] URL refused: {e}");
+            error::invalid_request(refusal_sentence(&e))
+        })?;
+    let Some(token_url) = data.and_then(|d| d.pointer("/auth/token_url")?.as_str()) else {
+        return Ok(());
+    };
+    admit_oauth_url(token_url).await.map_err(|e| {
+        log::info!("[toolset] token URL refused: {e}");
+        error::invalid_request(if refusal_sentence(&e) == URL_UNRESOLVED {
+            TOKEN_URL_UNRESOLVED
+        } else {
+            TOKEN_URL_REFUSED
         })
-        .and_then(|auth| auth.get("token_url")?.as_str());
-    match token_url {
-        Some(url) => admit_oauth_url(url).await.map_err(refuse),
-        None => Ok(()),
-    }
+    })
 }
 
 /// The fixed sentence for a guard refusal: a host that does not resolve is not a private address.
@@ -3515,6 +3518,13 @@ mod tests {
                 .await
                 .unwrap_err();
             assert_eq!(refusal.status(), StatusCode::BAD_REQUEST, "{url}");
+            let bytes = axum::body::to_bytes(refusal.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            assert!(
+                String::from_utf8_lossy(&bytes).contains("auth.token_url"),
+                "{url}"
+            );
         }
         let public = with("https://8.8.8.8/token");
         assert!(admit_url(ToolsetKind::Mcp, Some(&public)).await.is_ok());
