@@ -31,7 +31,7 @@ use common::utils::http::get_work_group;
 use config::{
     cluster::LOCAL_NODE,
     meta::search::{
-        CAPPED_RESULTS_MSG, Request, Response, SearchPartitionRequest, StreamResponses, TimeOffset,
+        CAPPED_RESULTS_MSG, Request, Response, SearchPartitionRequest, StreamResponses,
     },
 };
 use tokio::sync::mpsc;
@@ -86,15 +86,10 @@ impl<'a> StreamRun<'a> {
     async fn search_whole(&mut self) -> Result<(), infra::errors::Error> {
         let input = self.input;
         let start = Instant::now();
-        let mut res = self.run_partition(&input.trace_id, &input.req).await?;
-        res.set_took(start.elapsed().as_millis() as usize);
-        self.warn_if_clamped(&mut res);
-        self.record(&res);
-        let time_offset = TimeOffset {
-            start_time: input.req.query.start_time,
-            end_time: input.req.query.end_time,
-        };
-        self.emit.page(res, false, None, time_offset).await;
+        let res = self.run_partition(&input.trace_id, &input.req).await?;
+
+        let window = (input.req.query.start_time, input.req.query.end_time);
+        self.send_page(res, start, window, None, true).await;
         Ok(())
     }
 
@@ -123,8 +118,10 @@ impl<'a> StreamRun<'a> {
             "src::service::search::stream_execution::get_partitions"
         ))
         .await?;
-        let streaming_aggs = partition_resp.streaming_aggs;
-        let streaming_id = partition_resp.streaming_id;
+        let streaming_id = partition_resp
+            .streaming_id
+            .filter(|_| partition_resp.streaming_aggs);
+        let streaming_aggs = streaming_id.is_some();
         if streaming_aggs {
             req.query.streaming_output = true;
             req.query.streaming_id = streaming_id.clone();
@@ -142,12 +139,7 @@ impl<'a> StreamRun<'a> {
             // No page would carry the clamp, so an empty one reports it.
             let mut res = Response::default();
             self.warn_if_clamped(&mut res);
-            let (start_time, end_time) = self.page.window;
-            let time_offset = TimeOffset {
-                start_time,
-                end_time,
-            };
-            self.emit.page(res, false, None, time_offset).await;
+            self.emit.page(res, None, self.page.window).await;
         }
 
         let partition_num = partitions.len();
@@ -179,22 +171,14 @@ impl<'a> StreamRun<'a> {
                 apply_row_cap(&mut res, cap, before);
                 rows_sent += res.hits.len();
             }
-            res.set_took(start.elapsed().as_millis() as usize);
-            self.warn_if_clamped(&mut res);
-            // Streaming aggs: only the last partition carries the merged result.
-            if !streaming_aggs || last {
-                self.record(&res);
-            }
 
-            let time_offset = TimeOffset {
-                start_time,
-                end_time,
-            };
-            let sent = self
-                .emit
-                .page(res, streaming_aggs, streaming_id.clone(), time_offset)
-                .await;
-            if !sent {
+            // Streaming aggs: only the last partition carries the merged result.
+            let record = !streaming_aggs || last;
+            let window = (start_time, end_time);
+            if !self
+                .send_page(res, start, window, streaming_id.as_deref(), record)
+                .await
+            {
                 return Ok(());
             }
             if !self
@@ -263,10 +247,24 @@ impl<'a> StreamRun<'a> {
         Ok(res)
     }
 
-    fn record(&mut self, res: &Response) {
-        self.scan_size += res.scan_size;
-        self.scan_records += res.scan_records;
-        self.records += res.hits.len();
+    /// Stamps a searched page with its time and the clamp, counts it when `record`, and sends
+    /// it; false once the client has left.
+    async fn send_page(
+        &mut self,
+        mut res: Response,
+        start: Instant,
+        window: (i64, i64),
+        streaming_id: Option<&str>,
+        record: bool,
+    ) -> bool {
+        res.set_took(start.elapsed().as_millis() as usize);
+        self.warn_if_clamped(&mut res);
+        if record {
+            self.scan_size += res.scan_size;
+            self.scan_records += res.scan_records;
+            self.records += res.hits.len();
+        }
+        self.emit.page(res, streaming_id, window).await
     }
 
     /// Every page of a clamped window reports the cut.

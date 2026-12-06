@@ -39,13 +39,13 @@ impl<E> Emitter<E> {
         self
     }
 
-    /// Sends one page of results; false once the client has left.
+    /// Sends one page of results over `window`, a streaming aggs page with its id; false once the
+    /// client has left.
     pub(crate) async fn page(
         &self,
         mut results: Response,
-        streaming_aggs: bool,
-        streaming_id: Option<String>,
-        time_offset: TimeOffset,
+        streaming_id: Option<&str>,
+        (start_time, end_time): (i64, i64),
     ) -> bool {
         results.is_histogram_eligible = self.pages.is_histogram_eligible;
         if let Some(vrl) = &self.pages.result_array_vrl {
@@ -60,9 +60,12 @@ impl<E> Emitter<E> {
         self.send(
             Ok(StreamResponses::SearchResponse {
                 results,
-                streaming_aggs,
-                streaming_id,
-                time_offset,
+                streaming_aggs: streaming_id.is_some(),
+                streaming_id: streaming_id.map(str::to_string),
+                time_offset: TimeOffset {
+                    start_time,
+                    end_time,
+                },
             }),
             "search response",
         )
@@ -133,7 +136,7 @@ pub(crate) struct PageRules {
 
 #[cfg(test)]
 mod tests {
-    use config::meta::search::{Response, StreamResponses, TimeOffset};
+    use config::meta::search::{Response, StreamResponses};
     use tokio::sync::mpsc;
 
     use super::{Emitter, PageRules};
@@ -145,11 +148,7 @@ mod tests {
             is_histogram_eligible: Some(true),
             ..Default::default()
         });
-        let offset = TimeOffset {
-            start_time: 0,
-            end_time: 1,
-        };
-        assert!(emit.page(Response::default(), false, None, offset).await);
+        assert!(emit.page(Response::default(), None, (0, 1)).await);
         match rx.recv().await.unwrap().unwrap() {
             StreamResponses::SearchResponse { results, .. } => {
                 assert_eq!(results.is_histogram_eligible, Some(true));
