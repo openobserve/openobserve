@@ -232,12 +232,14 @@ mod tests {
 
     #[test]
     fn a_preset_with_write_tools_lists_exact_names_and_allows_every_write() {
+        // The first presets ship read-only with globs; they predate the exact-name rule.
+        const LEGACY_READ_ONLY: [&str; 3] = ["datadog", "dynatrace", "grafana"];
         for preset in &prebuilt_ai_toolsets().presets {
-            let writes = preset.strings("write_tools").unwrap();
-            let allowed = preset.strings("allowed_tools").unwrap();
-            if writes.is_empty() {
+            if LEGACY_READ_ONLY.contains(&preset.id.as_str()) {
                 continue;
             }
+            let writes = preset.strings("write_tools").unwrap();
+            let allowed = preset.strings("allowed_tools").unwrap();
             for tool in &allowed {
                 assert!(!tool.contains(['*', '?']), "{}: glob '{tool}'", preset.id);
             }

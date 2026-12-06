@@ -125,13 +125,12 @@
         "type": "oauth_authorization_code",
         "authorize_url": "https://slack.com/oauth/v2_user/authorize",
         "token_url": "https://slack.com/api/oauth.v2.user.access",
-        "scope": "search:read.public,channels:history,channels:read,users:read,chat:write"
+        "scope": "search:read.public,search:read.users,channels:history,channels:read,users:read,chat:write"
       },
-      "help": "Slack's MCP server accepts only apps internal to your workspace or listed on the Slack Marketplace, so register an internal app in your own workspace. Give it the redirect URL https://<your OpenObserve host>/web/ai/toolsets/oauth/callback (add your base path if OpenObserve is served under one) and these user scopes: search:read.public, channels:history, channels:read, users:read, chat:write. Add search:read.private and groups:history to read private channels. Turn on the Slack MCP server for the app, paste its client ID and secret, then Connect as a dedicated Slack user: the agent acts as that user for the whole organization.",
+      "help": "Slack's MCP server accepts only apps internal to your workspace or listed on the Slack Marketplace, so register an internal app in your own workspace. Give it the redirect URL https://<your OpenObserve host>/web/ai/toolsets/oauth/callback (add your base path if OpenObserve is served under one) and these user scopes: search:read.public, search:read.users, channels:history, channels:read, users:read, chat:write. Private channels and direct messages are not covered. Turn on the Slack MCP server for the app, paste its client ID and secret, then Connect as a dedicated Slack user: the agent acts as that user for the whole organization.",
       "docs_url": "https://openobserve.ai/docs/integration/ai/toolsets/slack/",
       "allowed_tools": [
         "slack_search_public",
-        "slack_search_public_and_private",
         "slack_search_channels",
         "slack_search_users",
         "slack_read_channel",
@@ -141,8 +140,7 @@
       ],
       "write_tools": ["slack_send_message"],
       "tool_classes": [
-        {"tool": "slack_search_public", "class": "context"},
-        {"tool": "slack_search_public_and_private", "class": "context"}
+        {"tool": "slack_search_public", "class": "context"}
       ]
     },
     {
@@ -162,10 +160,11 @@
       ],
       "auth": {
         "type": "oauth_authorization_code",
-        "authorize_url": "https://identity.pagerduty.com/oauth/authorize",
-        "token_url": "https://identity.pagerduty.com/oauth/token"
+        "authorize_url": "https://app.pagerduty.com/global/oauth/authorize",
+        "token_url": "https://app.pagerduty.com/global/oauth/token",
+        "scope": "incidents.read incidents.write services.read schedules.read oncalls.read teams.read escalation_policies.read change_events.read"
       },
-      "help": "Register an OAuth app in PagerDuty (Integrations, Developer Tools, App Registration) as a confidential client with the redirect URL https://<your OpenObserve host>/web/ai/toolsets/oauth/callback (add your base path if OpenObserve is served under one). Choose incident, service, schedule and on-call read scopes plus incident write. Paste its client ID and secret, then Connect as a dedicated PagerDuty user whose role allows acknowledging and resolving incidents. PagerDuty's manage_incidents tool also creates incidents and adds responders, so every call to it waits for approval.",
+      "help": "Register an OAuth app in PagerDuty (Integrations, Developer Tools, App Registration) as a confidential client with the redirect URL https://<your OpenObserve host>/web/ai/toolsets/oauth/callback (add your base path if OpenObserve is served under one). Choose Scoped OAuth with these scopes: incidents.read, incidents.write, services.read, schedules.read, oncalls.read, teams.read, escalation_policies.read, change_events.read. Paste its client ID and secret, then Connect as a dedicated PagerDuty user whose role allows acknowledging and resolving incidents. PagerDuty's manage_incidents tool also creates incidents, adds responders and starts incident workflows, so every call to it waits for approval.",
       "docs_url": "https://openobserve.ai/docs/integration/ai/toolsets/pagerduty/",
       "allowed_tools": [
         "browse_incidents",
