@@ -22,7 +22,12 @@ vi.mock("@/utils/query/sqlDiagnostics", () => ({
 }));
 
 import searchService from "@/services/search";
-import { validateSqlQuery, type AlertFormData, type ValidationContext } from "./alertValidation";
+import {
+  runSqlQueryValidation,
+  validateSqlQuery,
+  type AlertFormData,
+  type ValidationContext,
+} from "./alertValidation";
 
 const formData = {
   stream_name: "logs",
@@ -77,5 +82,52 @@ describe("validateSqlQuery rejection handling", () => {
 
     expect(unhandled).not.toHaveBeenCalled();
     await expect(context.validateSqlQueryPromise.value).rejects.toBe("function_error");
+  });
+});
+
+describe("runSqlQueryValidation (the save path's check)", () => {
+  afterEach(() => vi.clearAllMocks());
+
+  it("sets the promise synchronously, for the SQL it was given", async () => {
+    vi.mocked(searchService.search).mockReturnValue(
+      Promise.reject({ response: { data: { message: "bad sql" } } }) as any,
+    );
+    const context = makeContext();
+    const stale = Promise.resolve("old");
+    context.validateSqlQueryPromise.value = stale;
+    const sql = 'SELECT count(*) FROM "logs" WHERE';
+
+    const result = runSqlQueryValidation(
+      { ...formData, query_condition: { sql, vrl_function: "" } } as AlertFormData,
+      context,
+    );
+
+    expect(context.validateSqlQueryPromise.value).toBe(result);
+    expect(context.validateSqlQueryPromise.value).not.toBe(stale);
+    expect(vi.mocked(searchService.search).mock.calls[0][0].query.query.sql).toBe(sql);
+    await expect(result).rejects.toBe("sql_error");
+    expect(context.sqlQueryErrorMsg.value).toBe("bad sql");
+  });
+
+  it("replaces the promise with a rejection when the local parser refuses the SQL", async () => {
+    const context = { ...makeContext(), getParser: () => false };
+    context.validateSqlQueryPromise.value = Promise.resolve("");
+
+    await expect(runSqlQueryValidation(formData, context)).rejects.toBe("sql_error");
+    await expect(context.validateSqlQueryPromise.value).rejects.toBe("sql_error");
+    expect(searchService.search).not.toHaveBeenCalled();
+  });
+
+  it("resolves at once for empty SQL and clears the error", async () => {
+    const context = makeContext();
+    context.sqlQueryErrorMsg.value = "old error";
+
+    await expect(
+      runSqlQueryValidation(
+        { ...formData, query_condition: { sql: "  ", vrl_function: "" } } as AlertFormData,
+        context,
+      ),
+    ).resolves.toBe("");
+    expect(context.sqlQueryErrorMsg.value).toBe("");
   });
 });

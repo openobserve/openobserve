@@ -45,6 +45,33 @@ describe("buildPrefillFromPanel", () => {
     expect(p.sql).toBe("SELECT * FROM \"k8s_logs\" WHERE ns = 'prod'");
   });
 
+  it("names the dashboard variables the executed query fixed to their current values", () => {
+    const raw =
+      "SELECT count(*) FROM \"k8s_logs\" WHERE ns = '$namespace' AND pod = '${pod:csv}' AND ns2 = '$namespace'";
+    const p = buildPrefillFromPanel(
+      sqlPanel({
+        queries: [{ ...sqlPanel().queries[0], query: raw }],
+        executedQuery:
+          "SELECT count(*) FROM \"k8s_logs\" WHERE ns = 'prod' AND pod = 'a' AND ns2 = 'prod'",
+      }),
+      makeId,
+    );
+    const notice = p.warnings.find((w) => w.key === "panelVariablesFixed");
+    expect(notice).toEqual({
+      key: "panelVariablesFixed",
+      level: "info",
+      params: { variables: "$namespace, $pod" },
+    });
+  });
+
+  it("adds no variable notice when the executed query equals the raw one", () => {
+    const p = buildPrefillFromPanel(
+      sqlPanel({ executedQuery: 'SELECT count(*) as cnt FROM "k8s_logs"' }),
+      makeId,
+    );
+    expect(p.warnings.map((w) => w.key)).not.toContain("panelVariablesFixed");
+  });
+
   it("maps relative period units", () => {
     expect(
       buildPrefillFromPanel(

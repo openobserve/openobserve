@@ -26,9 +26,12 @@
 import {
   ALERT_PREFILL_VERSION,
   type AlertPrefill,
+  type AlertPrefillConditionGroup,
   type AlertPrefillWarning,
 } from "@/ts/interfaces/alertPrefill";
 import { parseSqlFilter } from "@/utils/query/filterBarParser";
+import type { FilterNode } from "@/utils/query/filterBar";
+import { ENGINE_SPELLINGS, engineCodec } from "@/components/filterBar/codecs/engineCodec";
 import {
   firstAggregateAlias,
   hasHistogramBucketing,
@@ -93,6 +96,9 @@ export const logsAlertSnapshot = (
   ...(heldFilterDropped ? { heldFilterDropped } : {}),
 });
 
+/** The alert form refuses a top-level `SELECT *`; the user has to pick columns or a count. */
+const SELECT_STAR = /^\s*select\s+(?:distinct\s+)?\*/i;
+
 /** Count the streams a SQL statement reads, to spot joins we can't represent. */
 const readsMultipleStreams = (sql: string): boolean => {
   const matches = sql.match(/\b(?:from|join)\s+["'`]?[\w.-]+["'`]?/gi);
@@ -108,6 +114,45 @@ const readsMultipleStreams = (sql: string): boolean => {
   return streams.size > 1;
 };
 
+// The alert engine has no NOT group, no full-text match_all and no IS TRUE spelling.
+const engineCanDraw = (node: FilterNode): boolean => {
+  if (node.kind === "raw") return false;
+  if (node.kind === "group") return !node.negate && node.items.every(engineCanDraw);
+  return !!node.field && node.operator in ENGINE_SPELLINGS && !node.isSpelling;
+};
+
+// Ids by position, so the adapter stays pure (the codec mints random ones).
+const relabel = (node: any, path: string): void => {
+  if (node.filterType === "group") {
+    node.groupId = `logs-filter${path}`;
+    node.conditions.forEach((child: any, i: number) => relabel(child, `${path}-${i}`));
+  } else {
+    node.id = `logs-filter${path}`;
+  }
+};
+
+/** The filter as alert builder conditions, or null when the builder cannot draw all of it. */
+const filterConditions = (filter: string): AlertPrefillConditionGroup | null => {
+  const tree = filter ? parseSqlFilter(filter) : null;
+  if (!tree || !tree.items.length || !engineCanDraw(tree)) return null;
+  const group = engineCodec().serialize(tree, { fields: [] }) as AlertPrefillConditionGroup;
+  relabel(group, "");
+  return group;
+};
+
+const quoteStream = (name: string): string => `"${name.replace(/"/g, '""')}"`;
+
+// `select * from "s" WHERE w` (first arm of a multi-stream UNION) → w; null for any other shape.
+const RESOLVED_FILTER =
+  /^\s*select\s+\*\s+from\s+(?:"(?:[^"]|"")*"|[\w.-]+)\s*(?:where\s+([\s\S]*?))?\s*(?:\bunion\s+all\b[\s\S]*)?$/i;
+
+/**
+ * A row count the alert can save: `SELECT *` is refused by the form, and count(*)
+ * returns one row even at 0, so the threshold sits in HAVING (as in fromTraces).
+ */
+const countSql = (streamName: string, where: string): string =>
+  `SELECT count(*) AS matches FROM ${quoteStream(streamName)}${where ? ` WHERE ${where}` : ""} HAVING count(*) >= 1`;
+
 export const buildPrefillFromLogs = (input: LogsPrefillInput): AlertPrefill => {
   const warnings: AlertPrefillWarning[] = [];
 
@@ -119,21 +164,28 @@ export const buildPrefillFromLogs = (input: LogsPrefillInput): AlertPrefill => {
   }
 
   // In SQL mode the editor content IS the query. Otherwise it is a WHERE
-  // fragment, and only the resolved payload is a runnable statement — say so,
-  // because the alert's query will not look like what the user typed.
-  let sql = input.sqlMode ? input.rawQuery : input.resolvedSql;
+  // fragment: the builder draws it when it can, else it becomes a count over the
+  // resolved filter — say so, because the query will not look like what was typed.
+  const filter = input.heldFilterDropped ? "" : (input.rawQuery ?? "").trim();
+  const conditions = input.sqlMode ? null : filterConditions(filter);
   if (input.heldFilterDropped) {
     warnings.push(warn("heldFilterDropped", "warning"));
-  } else if (
-    !input.sqlMode &&
-    (input.rawQuery ?? "").trim() &&
-    // A filter the condition builder can draw is not "converted"; only the rest changes shape.
-    !parseSqlFilter(input.rawQuery)
-  ) {
+  } else if (!input.sqlMode && filter && !conditions) {
     warnings.push(warn("convertedToSql", "info"));
   }
 
-  sql = (sql ?? "").trim();
+  let sql = ((input.sqlMode ? input.rawQuery : input.resolvedSql) ?? "").trim();
+  let counted = false;
+  if (conditions) {
+    sql = "";
+  } else if (!input.sqlMode) {
+    const resolved = stripDisplayOnlyClauses(sql).sql.match(RESOLVED_FILTER);
+    // An unexpected shape stays as resolved, so an unresolved template still blocks.
+    if (resolved && streamName) {
+      sql = countSql(streamName, (resolved[1] ?? "").trim());
+      counted = true;
+    }
+  }
 
   // Time bucketing produces one row per bucket; an alert evaluates a single
   // window, so the row count would be the bucket count and the threshold
@@ -145,8 +197,10 @@ export const buildPrefillFromLogs = (input: LogsPrefillInput): AlertPrefill => {
   const stripped = stripDisplayOnlyClauses(sql);
   sql = stripped.sql;
   warnings.push(...stripped.warnings);
+  if (input.sqlMode && SELECT_STAR.test(sql)) warnings.push(warn("selectStarInSql", "warning"));
 
-  if (sql && readsMultipleStreams(sql)) {
+  const multiStream = input.sqlMode ? !!sql && readsMultipleStreams(sql) : streams.length > 1;
+  if (multiStream) {
     warnings.push(warn("joinSingleStream", "warning", { stream: streamName }));
   }
 
@@ -180,8 +234,13 @@ export const buildPrefillFromLogs = (input: LogsPrefillInput): AlertPrefill => {
     streamType: input.streamType || "logs",
     streamName,
     streamCandidates: streams.map((name) => ({ name, type: input.streamType || "logs" })),
-    queryType: "sql",
-    sql,
+    ...(conditions
+      ? { queryType: "custom" as const, conditions }
+      : {
+          queryType: "sql" as const,
+          sql,
+          ...(counted ? { triggerThreshold: 1, triggerOperator: ">=" } : {}),
+        }),
     vrlFunction: vrl,
     periodMinutes: minutes,
     timezone: input.timezone,

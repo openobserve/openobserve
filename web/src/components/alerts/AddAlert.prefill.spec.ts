@@ -30,6 +30,7 @@ import AddAlert from "@/components/alerts/AddAlert.vue";
 import store from "@/test/unit/helpers/store";
 import i18n from "@/locales";
 import { buildPrefillFromLibrary } from "@/utils/alerts/prefill/fromLibrary";
+import { buildPrefillFromLogs, type LogsPrefillInput } from "@/utils/alerts/prefill/fromLogs";
 import { normalizePrefill } from "@/utils/alerts/alertPrefill";
 import { ALERT_PREFILL_KEY } from "@/utils/alerts/alertPrefillStorage";
 import type { AlertLibraryEntry, AlertLibraryFile } from "@/types/alertLibrary";
@@ -354,5 +355,70 @@ describe("AddAlert — a prefill seeds the form", () => {
       expect(config.y_axis_max).toBeGreaterThan(2);
       expect(config.y_axis_min).toBeLessThan(2);
     });
+  });
+});
+
+// A logs search must open on something the form can save: SELECT * cannot be.
+describe("AddAlert — a logs search prefill", () => {
+  let wrapper: any;
+
+  beforeEach(() => {
+    getStreamMock.mockResolvedValue(streamSchema);
+  });
+
+  afterEach(() => {
+    wrapper?.unmount();
+    wrapper = null;
+    sessionStorage.clear();
+    vi.clearAllMocks();
+  });
+
+  const openWithLogs = async (overrides: Partial<LogsPrefillInput>) => {
+    sessionStorage.setItem(
+      ALERT_PREFILL_KEY,
+      JSON.stringify(
+        normalizePrefill(
+          buildPrefillFromLogs({
+            streamNames: ["k8s_events"],
+            streamType: "logs",
+            sqlMode: false,
+            rawQuery: "k8s_cluster = 'prod'",
+            resolvedSql: "select * from \"k8s_events\" WHERE k8s_cluster = 'prod'",
+            ...overrides,
+          }),
+        ),
+      ),
+    );
+    wrapper = mount(AddAlert, {
+      global: { provide: { store }, plugins: [i18n], stubs },
+      props: { modelValue: {}, isUpdated: false, destinations: [] },
+    });
+    await flushPromises();
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    await flushPromises();
+    return wrapper.vm.formData;
+  };
+
+  it("opens a filter the builder can draw on the Builder tab, with its condition", async () => {
+    const data = await openWithLogs({});
+
+    expect(data.query_condition.type).toBe("custom");
+    expect(data.query_condition.conditions.conditions).toEqual([
+      expect.objectContaining({ column: "k8s_cluster", operator: "=", value: "prod" }),
+    ]);
+  });
+
+  it("opens any other filter as a count that fires at one match", async () => {
+    const data = await openWithLogs({
+      rawQuery: "match_all('timeout')",
+      resolvedSql: "select * from \"k8s_events\" WHERE match_all('timeout')",
+    });
+
+    expect(data.query_condition.type).toBe("sql");
+    expect(data.query_condition.sql).toBe(
+      "SELECT count(*) AS matches FROM \"k8s_events\" WHERE match_all('timeout') HAVING count(*) >= 1",
+    );
+    expect(data.trigger_condition.threshold).toBe(1);
+    expect(data.trigger_condition.operator).toBe(">=");
   });
 });

@@ -24,6 +24,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { nextTick } from "vue";
 import AddAlert from "@/components/alerts/AddAlert.vue";
 import alertsService from "@/services/alerts";
+import searchService from "@/services/search";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import anomalyDetectionService from "@/services/anomaly_detection";
 import store from "@/test/unit/helpers/store";
@@ -58,7 +59,10 @@ vi.mock("@/composables/useFunctions", () => ({
 
 vi.mock("@/services/search", async (importOriginal) => {
   const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
-  return overlayServiceMock(await importOriginal(), { default: { search: vi.fn() } });
+  // Save validates scheduled SQL against the backend; a valid query answers with no error.
+  return overlayServiceMock(await importOriginal(), {
+    default: { search: vi.fn(() => Promise.resolve({ data: {} })) },
+  });
 });
 
 vi.mock("@/composables/useParser", () => ({
@@ -298,24 +302,49 @@ describe("AddAlert (OForm owner)", () => {
       );
     });
 
-    it("blocks a SQL save while a SQL validation error is present", async () => {
+    // Save is clicked straight from the editor: the blur check has not run yet,
+    // so save itself must validate the SQL it is about to send.
+    it("blocks a SQL save when the backend rejects the SQL being saved", async () => {
+      vi.mocked(searchService.search).mockReturnValueOnce(
+        Promise.reject({ response: { data: { message: "Invalid syntax" } } }) as any,
+      );
       wrapper = mountAlert();
       await flushPromises();
       const form = wrapper.vm.form;
       seedValidScheduled(form);
       form.setFieldValue("query_condition.type", "sql");
-      form.setFieldValue("query_condition.sql", "SELECT * FROM logs");
-      wrapper.vm.sqlQueryErrorMsg = "Invalid syntax";
+      form.setFieldValue("query_condition.sql", 'SELECT count(*) FROM "logs" WHERE');
 
       await form.handleSubmit();
       await flushPromises();
 
+      expect(vi.mocked(searchService.search).mock.calls[0][0]).toMatchObject({
+        validate: true,
+        query: { query: { sql: 'SELECT count(*) FROM "logs" WHERE' } },
+      });
+      expect(wrapper.vm.sqlQueryErrorMsg).toBe("Invalid syntax");
       expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
       expect(toast).toHaveBeenCalledWith(
         expect.objectContaining({
           message: "Please fix the SQL error before saving.",
         }),
       );
+    });
+
+    it("saves once the current SQL validates, even if an older check left an error", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      const form = wrapper.vm.form;
+      seedValidScheduled(form);
+      form.setFieldValue("query_condition.type", "sql");
+      form.setFieldValue("query_condition.sql", 'SELECT count(*) FROM "logs"');
+      wrapper.vm.sqlQueryErrorMsg = "Invalid syntax";
+
+      await form.handleSubmit();
+      await flushPromises();
+
+      expect(wrapper.vm.sqlQueryErrorMsg).toBe("");
+      expect(alertsService.create_by_alert_id).toHaveBeenCalledTimes(1);
     });
 
     it("blocks a PromQL save when the PromQL query is empty", async () => {
@@ -918,6 +947,68 @@ describe("AddAlert (OForm owner)", () => {
       // update path stamps lastEditedBy + updatedAt
       expect(payload.lastEditedBy).toBe(store.state.userInfo.email);
       expect(payload.updatedAt).toBeDefined();
+    });
+
+    // An edit link without ?folder= (the test router has none) must not save into "default".
+    it("saves an edit to the folder the loaded alert names, keeping its stored fields", async () => {
+      wrapper = mountAlert({
+        isUpdated: true,
+        modelValue: {
+          name: "filed_alert",
+          folder_id: "f-pay",
+          folder_name: "Payments",
+          stream_type: "logs",
+          stream_name: "_rundata",
+          is_real_time: "false",
+          pending_period_sec: 90,
+          query_condition: {
+            type: "custom",
+            conditions: {
+              filterType: "group",
+              logicalOperator: "AND",
+              groupId: "g1",
+              conditions: [],
+            },
+            sql: "",
+            promql: "",
+            aggregation: null,
+            promql_condition: null,
+            vrl_function: null,
+            multi_time_range: [],
+          },
+          trigger_condition: {
+            period: 10,
+            operator: ">=",
+            frequency: 10,
+            cron: "",
+            threshold: 5,
+            silence: 10,
+            frequency_type: "minutes",
+            timezone: "UTC",
+            notify_on_warning: false,
+          },
+          destinations: ["email"],
+          context_attributes: { team: "" },
+          enabled: true,
+          description: "",
+          row_template: "",
+          row_template_type: "String",
+        },
+        destinations: [{ name: "email" }],
+      });
+      await flushPromises();
+      expect(wrapper.vm.form.state.values.pending_period_sec).toBe(1.5);
+
+      await wrapper.vm.form.handleSubmit();
+      await flushPromises();
+
+      const [, payload, folder] = (alertsService.update_by_alert_id as any).mock.calls[0];
+      expect(folder).toBe("f-pay");
+      expect(payload.folder_id).toBe("f-pay");
+      expect(payload).not.toHaveProperty("folder_name");
+      expect(payload.pending_period_sec).toBe(90);
+      expect(payload.trigger_condition.notify_on_warning).toBe(false);
+      expect(payload.context_attributes).toEqual({ team: "" });
     });
   });
 

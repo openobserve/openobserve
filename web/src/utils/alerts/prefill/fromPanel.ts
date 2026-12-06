@@ -274,6 +274,17 @@ export const panelQueryChoices = (
     query: executedPanelQuery(metadataQueries, index) ?? queries[index]?.query ?? "",
   }));
 
+/** `$name` / `${name}` variables of the raw panel query, when the executed query replaced them. */
+const substitutedVariables = (rawQuery: unknown, executedQuery: string | undefined): string[] => {
+  if (typeof rawQuery !== "string" || !executedQuery || executedQuery.trim() === rawQuery.trim()) {
+    return [];
+  }
+  const names = [...rawQuery.matchAll(/\$\{([A-Za-z_]\w*)[^}]*\}|\$([A-Za-z_]\w*)/g)].map(
+    (m) => `$${m[1] ?? m[2]}`,
+  );
+  return [...new Set(names)];
+};
+
 export const buildPrefillFromPanel = (
   input: PanelPrefillInput,
   makeId: () => string = () => Math.random().toString(36).slice(2),
@@ -305,6 +316,10 @@ export const buildPrefillFromPanel = (
   // Raw text from a query that never ran may still hold dashboard variables the evaluator cannot fill.
   if (!input.executedQuery && /\$(\w|\{)/.test(sourceQuery)) {
     warnings.push(warn("unresolvedQuery", "blocking"));
+  }
+  const fixedVariables = substitutedVariables(query?.query, input.executedQuery);
+  if (fixedVariables.length) {
+    warnings.push(warn("panelVariablesFixed", "info", { variables: fixedVariables.join(", ") }));
   }
 
   const { minutes, warnings: rangeWarnings } = periodMinutesFromRange(

@@ -312,9 +312,8 @@ export const normalizePrefill = (input: AlertPrefill): AlertPrefill => {
       input.frequencyMinutes === undefined
         ? undefined
         : Math.max(1, Math.round(input.frequencyMinutes)),
-    // Same floors the alert form's own schema enforces (threshold >= 1,
-    // silence >= 0) — a prefill must not hand the form a value it would then
-    // refuse to save. `silence: 0` is legitimate ("notify every time"), so
+    // Every prefill gate counts rows or groups, so it starts at 1 (threshold
+    // >= 1, silence >= 0). `silence: 0` is legitimate ("notify every time"), so
     // this floors rather than truthy-checks.
     triggerThreshold:
       input.triggerThreshold === undefined

@@ -124,6 +124,8 @@ export const getAlertPayload = (formData: PayloadFormData, context: PayloadConte
 
   // Deleting uuid from payload as it was added for reference of frontend
   if (payload.uuid) delete payload.uuid;
+  // Read-only GET field; the folder a save writes to is the request's ?folder=.
+  delete (payload as any).folder_name;
 
   // Same reason: `payload` is a cloneDeep of the whole form value set, so
   // anything seeded into the form leaks to the backend unless dropped here.
@@ -138,7 +140,7 @@ export const getAlertPayload = (formData: PayloadFormData, context: PayloadConte
   if (payload.query_condition.type !== "sql") payload.query_condition.multi_time_range = [];
 
   formData.context_attributes.forEach((attr: any) => {
-    if (attr.key?.trim() && attr.value?.trim()) payload.context_attributes[attr.key] = attr.value;
+    if (attr.key?.trim()) payload.context_attributes[attr.key] = attr.value ?? "";
   });
 
   // SQL tab's Simple/Multi choice (no group-by picker): QueryConfig.vue
@@ -202,10 +204,7 @@ export const getAlertPayload = (formData: PayloadFormData, context: PayloadConte
   // though the field is unreachable in that template — same belt-and-suspenders
   // as the warning_threshold strip below, in case a stale value survives a
   // realtime<->scheduled toggle without a full remount.
-  const pendingMinutes =
-    payload.query_condition.type === "promql" && payload.query_condition.promql_rule_mode
-      ? Number(formData.pending_period_sec)
-      : parseInt(formData.pending_period_sec as any, 10);
+  const pendingMinutes = Number(formData.pending_period_sec);
   payload.pending_period_sec = payload.is_real_time ? 0 : Math.round((pendingMinutes || 0) * 60);
 
   payload.description = raw(formData.description.trim());
@@ -337,10 +336,14 @@ export const getAlertPayload = (formData: PayloadFormData, context: PayloadConte
       delete (payload.query_condition.aggregation as any).warning_value;
     }
   }
-  // notify_on_warning was removed from the UI — a breached warning always sends
-  // to the destination. Never emit the flag, so the backend applies its default
-  // (`notify_on_warning.unwrap_or(true)` = always notify).
-  delete (payload.trigger_condition as any).notify_on_warning;
+  // The UI has no control for notify_on_warning: an edit carries the stored flag
+  // through (absent means true), and a create omits it.
+  const storedNotifyOnWarning = (formData.trigger_condition as any)?.notify_on_warning;
+  if (beingUpdated && typeof storedNotifyOnWarning === "boolean") {
+    (payload.trigger_condition as any).notify_on_warning = storedNotifyOnWarning;
+  } else {
+    delete (payload.trigger_condition as any).notify_on_warning;
+  }
 
   // Feature 2 (PT-1/PT-6). The select yields a string when a user picks a
   // value, so coerce; an unset priority is DELETED rather than sent as null or

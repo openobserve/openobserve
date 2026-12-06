@@ -66,7 +66,9 @@ import { modesWithContent } from "@/utils/alerts/alertCondition";
 import {
   validateInputs as validateInputsUtil,
   validateSqlQuery as validateSqlQueryUtil,
+  runSqlQueryValidation,
   saveAlertJson as saveAlertJsonUtil,
+  type AlertFormData,
   type ValidationContext,
   type JsonValidationContext,
 } from "@/utils/alerts/alertValidation";
@@ -1501,6 +1503,19 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     return validateSqlQueryUtil(formData.value, validationContext);
   };
 
+  // Save path: no debounce, and the form's current SQL, not the read-view's.
+  const validateSqlQueryNow = () =>
+    runSqlQueryValidation(form.state.values as unknown as AlertFormData, {
+      store,
+      t,
+      validateSqlQueryPromise,
+      sqlQueryErrorMsg,
+      sqlErrorRanges,
+      vrlFunctionError,
+      buildQueryPayload,
+      getParser,
+    });
+
   const validateConditionsAgainstUDS = () => {
     if (formData.value.is_real_time === "composite") {
       return { isValid: true, invalidFields: [] };
@@ -2527,6 +2542,16 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
   // reactive read-view and can lag by a tick after a just-written setF).
   const onSubmit = async () => {
     const target = saveTargetNow();
+    const values = form.state.values as unknown as AlertFormData;
+    // A click on Save can beat the blur-debounced check; validate the SQL being
+    // saved so the gate below reads its result, not a stale error message.
+    if (
+      values.is_real_time == "false" &&
+      values.query_condition?.type == "sql" &&
+      String(values.query_condition?.sql ?? "").trim() !== ""
+    ) {
+      await validateSqlQueryNow().catch(() => {});
+    }
     if (!runImperativeQueryChecks()) return false;
 
     if (
@@ -2644,7 +2669,6 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     }
 
     if (beingUpdated.value) {
-      payload.folder_id = router.currentRoute.value.query.folder || "default";
       callAlert = alertsService.update_by_alert_id(
         store.state.selectedOrganization.identifier,
         payload,
@@ -2788,6 +2812,8 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
       // a composite carries `alert_type` but not `is_real_time`. Re-derive the
       // composite flag so the composite form (not the scheduled form) renders.
       if (data.alert_type === "composite") data.is_real_time = "composite";
+      // An edit link without ?folder= saves, and returns, to the alert's own folder, not "default".
+      if (!props.folderId && !folderQuery && data.folder_id) activeFolderId.value = data.folder_id;
       // Guard the enterprise workflows link: the edited alert is expected to
       // carry `workflows` (v2 GET returns it, serde-defaulted to []), but if a
       // partially-populated row is ever passed, default it so an edit-save can't
@@ -2801,12 +2827,8 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
       // BE stores seconds; the form field displays minutes (mirrors the
       // frequency field's display unit). Falls back to 0 for any alert type
       // where the field is absent from the GET response (older cached
-      // response shape, etc.) rather than showing NaN.
-      const pendingMinutes = (Number(data.pending_period_sec) || 0) / 60;
-      data.pending_period_sec =
-        data.query_condition?.type === "promql" && data.query_condition.promql_rule_mode
-          ? pendingMinutes
-          : Math.round(pendingMinutes);
+      // response shape, etc.) rather than showing NaN. Not rounded: 90 s is 1.5 min.
+      data.pending_period_sec = (Number(data.pending_period_sec) || 0) / 60;
       isAggregationEnabled.value = !!data.query_condition?.aggregation;
       // The saved type is the user's earlier answer; ask again only on a switch.
       confirmedSaveMode.value = data.query_condition?.type ?? null;

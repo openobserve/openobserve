@@ -24,10 +24,75 @@ describe("buildPrefillFromLogs", () => {
       expect(keys(p)).not.toContain("convertedToSql");
     });
 
-    it("uses the resolved payload in filter mode without a conversion note for a simple filter", () => {
+    it("draws a simple filter as builder conditions, with no SQL and no conversion note", () => {
       const p = buildPrefillFromLogs(logs());
-      expect(p.sql).toBe('select * from "k8s_logs" WHERE code = 200');
+      expect(p.queryType).toBe("custom");
+      expect(p.sql).toBeUndefined();
+      expect(p.conditions).toMatchObject({
+        filterType: "group",
+        logicalOperator: "AND",
+        conditions: [{ filterType: "condition", column: "code", operator: "=", value: "200" }],
+      });
       expect(keys(p)).not.toContain("convertedToSql");
+    });
+
+    it("keeps AND / OR and every operator the alert builder knows", () => {
+      const p = buildPrefillFromLogs(
+        logs({ rawQuery: "level = 'warn' OR (code >= 500 AND path LIKE '%/api%')" }),
+      );
+      expect(p.queryType).toBe("custom");
+      const [first, second] = p.conditions!.conditions;
+      expect(first).toMatchObject({ column: "level", operator: "=", value: "warn" });
+      expect(second).toMatchObject({ filterType: "group", logicalOperator: "OR" });
+      expect(second.conditions).toEqual([
+        expect.objectContaining({ column: "code", operator: ">=", value: "500" }),
+        expect.objectContaining({ column: "path", operator: "Contains", value: "/api" }),
+      ]);
+    });
+
+    it("turns a filter the builder cannot draw into a saveable count of the resolved filter", () => {
+      const p = buildPrefillFromLogs(
+        logs({
+          rawQuery: "match_all('timeout')",
+          resolvedSql:
+            "select * from \"k8s_logs\" WHERE match_all('timeout') ORDER BY _timestamp DESC",
+        }),
+      );
+      expect(p.queryType).toBe("sql");
+      expect(p.sql).toBe(
+        "SELECT count(*) AS matches FROM \"k8s_logs\" WHERE match_all('timeout') HAVING count(*) >= 1",
+      );
+      // count(*) returns one row even at 0, so the gate is the HAVING, not the row count.
+      expect(p.triggerThreshold).toBe(1);
+      expect(p.triggerOperator).toBe(">=");
+      expect(keys(p)).toContain("convertedToSql");
+      expect(keys(p)).not.toContain("orderByStripped");
+    });
+
+    it("counts the first stream's arm of a multi-stream search and says only it is used", () => {
+      const p = buildPrefillFromLogs(
+        logs({
+          streamNames: ["a", "b"],
+          rawQuery: "NOT (code = 200)",
+          resolvedSql:
+            'select * from "a" WHERE NOT (code = 200) UNION ALL BY NAME select * from "b" WHERE NOT (code = 200) ORDER BY _timestamp DESC',
+        }),
+      );
+      expect(p.sql).toBe(
+        'SELECT count(*) AS matches FROM "a" WHERE NOT (code = 200) HAVING count(*) >= 1',
+      );
+      expect(keys(p)).toContain("joinSingleStream");
+    });
+
+    it("warns that a SQL-mode SELECT * cannot be saved as is", () => {
+      const star = buildPrefillFromLogs(
+        logs({ sqlMode: true, rawQuery: 'SELECT * FROM "k8s_logs" WHERE a = 1' }),
+      );
+      expect(keys(star)).toContain("selectStarInSql");
+      const counted = buildPrefillFromLogs(
+        logs({ sqlMode: true, rawQuery: 'SELECT count(*) AS n FROM "k8s_logs"' }),
+      );
+      expect(keys(counted)).not.toContain("selectStarInSql");
     });
 
     it("keeps the conversion note for a filter the condition builder cannot draw", () => {
@@ -44,7 +109,10 @@ describe("buildPrefillFromLogs", () => {
     it("never leaks the unresolved WHERE template", () => {
       const p = normalizePrefill(
         buildPrefillFromLogs(
-          logs({ resolvedSql: 'select [FIELD_LIST] from "[INDEX_NAME]" [WHERE_CLAUSE]' }),
+          logs({
+            rawQuery: "status=500 -404 AND is_error",
+            resolvedSql: 'select [FIELD_LIST] from "[INDEX_NAME]" [WHERE_CLAUSE]',
+          }),
         ),
       );
       expect(keys(p)).toContain("unresolvedQuery");
@@ -179,7 +247,7 @@ describe("buildPrefillFromLogs", () => {
       expect(keys(p)).toContain("broadMatch");
       expect(keys(p)).not.toContain("convertedToSql");
       expect(isPrefillBlocked(p)).toBe(false);
-      expect(p.sql).toBe('select * from "k8s_logs"');
+      expect(p.sql).toBe('SELECT count(*) AS matches FROM "k8s_logs" HAVING count(*) >= 1');
     });
 
     it("notes an empty result set without blocking", () => {

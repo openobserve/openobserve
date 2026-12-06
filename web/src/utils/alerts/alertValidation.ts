@@ -349,8 +349,9 @@ export function validateAlert(alert: Alert, context?: AlertValidationContext): V
     }
 
     // Validate threshold
-    if (typeof trigger.threshold !== "number" || trigger.threshold < 1) {
-      result.errors.push(t("alerts.validation.thresholdPositiveNumber"));
+    // Any i64 is valid on the backend (SLO alerts store 0).
+    if (typeof trigger.threshold !== "number" || !Number.isInteger(trigger.threshold)) {
+      result.errors.push(t("alerts.validation.thresholdInteger"));
     }
 
     // Validate silence
@@ -505,8 +506,7 @@ export const validateInputs = (
   }
 
   if (
-    isNaN(Number(input.trigger_condition.threshold)) ||
-    Number(input.trigger_condition.threshold) < 1 ||
+    !Number.isInteger(Number(input.trigger_condition.threshold)) ||
     !input.trigger_condition.operator
   ) {
     notify &&
@@ -564,10 +564,21 @@ export const validateInputs = (
   return true;
 };
 
+// Blur path: the editor debounces its value, so wait it out before validating.
 export const validateSqlQuery = async (
   formData: AlertFormData,
   context: ValidationContext,
 ): Promise<void> => {
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  runSqlQueryValidation(formData, context);
+};
+
+// Sets validateSqlQueryPromise synchronously so a save that calls this awaits
+// the check of the SQL it is about to send, not an older one.
+export const runSqlQueryValidation = (
+  formData: AlertFormData,
+  context: ValidationContext,
+): Promise<unknown> => {
   const {
     store,
     t,
@@ -581,19 +592,23 @@ export const validateSqlQuery = async (
   const clearRanges = () => {
     if (sqlErrorRanges) sqlErrorRanges.value = [];
   };
-
-  // Delaying the validation by 300ms, as editor has debounce of 300ms. Else old value will be used for validation
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  const track = (promise: Promise<unknown>) => {
+    validateSqlQueryPromise.value = promise;
+    // Save awaits this later; until then a rejection would be reported as unhandled.
+    promise.catch(() => {});
+    return promise;
+  };
 
   // Skip validation if SQL query is empty or only whitespace
   if (!formData.query_condition.sql || formData.query_condition.sql.trim() === "") {
     sqlQueryErrorMsg.value = "";
     clearRanges();
-    return;
+    return track(Promise.resolve(""));
   }
 
+  // getParser has already put the reason in sqlQueryErrorMsg.
   if (!getParser(formData.query_condition.sql)) {
-    return;
+    return track(Promise.reject("sql_error"));
   }
 
   const query = buildQueryPayload(
@@ -614,56 +629,56 @@ export const validateSqlQuery = async (
   if (formData.query_condition.vrl_function)
     query.query.query_fn = b64EncodeUnicode(formData.query_condition.vrl_function);
 
-  validateSqlQueryPromise.value = new Promise((resolve, reject) => {
-    searchService
-      .search({
-        org_identifier: store.state.selectedOrganization.identifier,
-        query,
-        page_type: formData.stream_type,
-        validate: true,
-      })
-      .then((res: any) => {
-        sqlQueryErrorMsg.value = "";
-        clearRanges();
+  return track(
+    new Promise((resolve, reject) => {
+      searchService
+        .search({
+          org_identifier: store.state.selectedOrganization.identifier,
+          query,
+          page_type: formData.stream_type,
+          validate: true,
+        })
+        .then((res: any) => {
+          sqlQueryErrorMsg.value = "";
+          clearRanges();
 
-        if (res.data?.function_error) {
-          vrlFunctionError.value = res.data.function_error;
-          toast({
-            variant: "error",
-            message: t("alerts.validation.invalidVrlFunction"),
-          });
-          reject("function_error");
-        } else vrlFunctionError.value = "";
+          if (res.data?.function_error) {
+            vrlFunctionError.value = res.data.function_error;
+            toast({
+              variant: "error",
+              message: t("alerts.validation.invalidVrlFunction"),
+            });
+            reject("function_error");
+          } else vrlFunctionError.value = "";
 
-        resolve("");
-      })
-      .catch((err: any) => {
-        sqlQueryErrorMsg.value = err.response?.data?.message
-          ? err.response?.data?.message
-          : t("alerts.validation.invalidSqlQuery");
+          resolve("");
+        })
+        .catch((err: any) => {
+          sqlQueryErrorMsg.value = err.response?.data?.message
+            ? err.response?.data?.message
+            : t("alerts.validation.invalidSqlQuery");
 
-        // Error message is displayed inline below the editor
-        // No need for toast notification as it's redundant
+          // Error message is displayed inline below the editor
+          // No need for toast notification as it's redundant
 
-        // Locate the offending token in the SQL and squiggle it in the editor.
-        if (sqlErrorRanges) {
-          rangesFromServerError({
-            code: err.response?.data?.code,
-            message: err.response?.data?.message,
-            errorDetail: err.response?.data?.error_detail,
-            sqlMode: true,
-            query: formData.query_condition.sql,
-            streamName: formData.stream_name,
-          }).then((ranges) => {
-            sqlErrorRanges.value = ranges;
-          });
-        }
+          // Locate the offending token in the SQL and squiggle it in the editor.
+          if (sqlErrorRanges) {
+            rangesFromServerError({
+              code: err.response?.data?.code,
+              message: err.response?.data?.message,
+              errorDetail: err.response?.data?.error_detail,
+              sqlMode: true,
+              query: formData.query_condition.sql,
+              streamName: formData.stream_name,
+            }).then((ranges) => {
+              sqlErrorRanges.value = ranges;
+            });
+          }
 
-        reject("sql_error");
-      });
-  });
-  // Save awaits this later; until then a rejection would be reported as unhandled.
-  validateSqlQueryPromise.value.catch(() => {});
+          reject("sql_error");
+        });
+    }),
+  );
 };
 
 export const saveAlertJson = async (
