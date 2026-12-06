@@ -145,14 +145,6 @@ struct PresetAuth {
     scope: Option<String>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PresetHeader {
-    name: String,
-    #[serde(rename = "placeholder")]
-    _placeholder: Option<String>,
-}
-
 impl PresetAuth {
     fn validate(&self) -> Result<(), String> {
         if self.kind != "headers" && self.headers.is_some() {
@@ -202,6 +194,14 @@ impl PresetAuth {
             other => Err(format!("`auth_options` has unknown type '{other}'")),
         }
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PresetHeader {
+    name: String,
+    #[serde(rename = "placeholder")]
+    _placeholder: Option<String>,
 }
 
 // Each entry is read on its own, so one malformed entry can't take the valid ones with it.
@@ -266,6 +266,8 @@ fn check_public_https(name: &str, value: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const HEADERS: &str = r#"{"type": "headers", "headers": [{"name": "Authorization"}]}"#;
 
     #[test]
     fn every_shipped_preset_is_valid_and_unique() {
@@ -335,8 +337,6 @@ mod tests {
         }
         assert!(with_writes > 0, "no preset with write tools was checked");
     }
-
-    const HEADERS: &str = r#"{"type": "headers", "headers": [{"name": "Authorization"}]}"#;
 
     fn options(options: &str) -> Vec<PrebuiltAiToolset> {
         load(&format!(
