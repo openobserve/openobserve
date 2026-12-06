@@ -150,9 +150,14 @@ export function useToolsetOAuthConnect(options: UseToolsetOAuthConnectOptions) {
         throw new Error("not the toolset's authorize URL origin");
       popup.location.href = url;
       popup.focus();
-    } catch {
+    } catch (err) {
       release(true);
-      toast({ variant: "error", message: t("aiToolset.oauth.startFailed") });
+      const code = (err as { response?: { data?: { code?: unknown } } })?.response?.data?.code;
+      const key =
+        code === "not_set_up"
+          ? "aiToolset.sharedApps.errors.not_set_up"
+          : "aiToolset.oauth.startFailed";
+      toast({ variant: "error", message: t(key) });
     }
   };
 

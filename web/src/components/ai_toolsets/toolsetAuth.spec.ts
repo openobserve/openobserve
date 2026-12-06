@@ -22,6 +22,7 @@ import {
   connectionOf,
   sentHeaderRows,
   usesClientCredentials,
+  usesSharedApp,
 } from "./toolsetAuth";
 
 const CODE = {
@@ -82,5 +83,27 @@ describe("toolsetAuth authorization code", () => {
     const { connected_as: _a, access_token: _b, refresh_token: _c, ...idle } = CODE;
     expect(connectionOf(idle)).toBeNull();
     expect(connectionOf({ type: "oauth_client_credentials", access_token: "x" })).toBeNull();
+  });
+});
+
+describe("toolsetAuth shared app", () => {
+  const SHARED = { type: "oauth_authorization_code", app: "shared", access_token: "***" };
+
+  it("reads the choice from the stored app key", () => {
+    expect(usesSharedApp(authFromData(SHARED))).toBe(true);
+    expect(usesSharedApp(authFromData({ ...SHARED, app: "own" }))).toBe(false);
+    expect(usesSharedApp(authFromData(CODE))).toBe(false);
+    expect(usesSharedApp({ type: "oauth_client_credentials", extra: { app: "shared" } })).toBe(
+      false,
+    );
+  });
+
+  it("sends the type and the app only, even with client fields still in the form", () => {
+    const auth = { ...authFromData(CODE), extra: { app: "shared", extra_params: { a: "b" } } };
+    expect(authPayload(auth)).toEqual({ type: "oauth_authorization_code", app: "shared" });
+  });
+
+  it("is ready without any client field", () => {
+    expect(authReady(authFromData(SHARED))).toBe(true);
   });
 });

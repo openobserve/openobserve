@@ -519,6 +519,76 @@ describe("toolset form schema and payload", () => {
       );
     });
 
+    describe("installation's shared app", () => {
+      const SHARED = {
+        ...CONNECTED,
+        data: {
+          ...CONNECTED.data,
+          auth: {
+            type: "oauth_authorization_code",
+            app: "shared",
+            connected_as: "bot@example.com",
+            access_token: "***",
+            refresh_token: "***",
+          },
+        },
+      };
+
+      it("loads a saved shared toolset with no client fields and no kept secret", () => {
+        const { auth } = toolsetFormOf(SHARED, true).mcp;
+        expect(auth).toMatchObject({
+          type: "oauth_authorization_code",
+          client_id: "",
+          secret: { state: "new" },
+          extra: { app: "shared" },
+        });
+        expect(JSON.stringify(auth)).not.toMatch(/access_token|refresh_token|bot@example/);
+      });
+
+      it("saves only the type and the app, whatever the form still holds of an own app", () => {
+        const values = toolsetFormOf(CONNECTED, true);
+        values.mcp.auth.extra = { app: "shared" };
+        values.mcp.auth.params = [{ key: "audience", value: null, state: "unchanged" }];
+        expect(toolsetDataOf(values, true).auth).toEqual({
+          type: "oauth_authorization_code",
+          app: "shared",
+        });
+      });
+
+      it("round-trips unchanged through load and save", () => {
+        const data = toolsetDataOf(toolsetFormOf(SHARED, true), true);
+        expect(data.auth).toEqual({ type: "oauth_authorization_code", app: "shared" });
+      });
+
+      it("needs no URL, client id or secret, and asks for no kept secret again", () => {
+        const values = toolsetFormOf(SHARED, true);
+        values.name = "pagerduty";
+        expect(issuesOf(values, { ...NONE, editing: true })).toEqual([]);
+        const own = toolsetFormOf(CONNECTED, true);
+        own.mcp.auth.extra = { app: "shared" };
+        own.mcp.url = "https://elsewhere.example/mcp";
+        expect(reenterReason(own, toolsetFormOf(CONNECTED, true), true)).toBeNull();
+        expect(keptSecretPaths(own)).toEqual([]);
+      });
+
+      it("still refuses an Authorization header typed beside it", () => {
+        const values = toolsetFormOf(SHARED, true);
+        values.name = "pagerduty";
+        values.mcp.headers = [{ key: "Authorization", value: "Bearer x", state: "new" }];
+        expect(issuesOf(values, { ...NONE, editing: true })).toEqual([
+          "mcp.headers.0.key=aiToolset.authorizationWithOauth",
+        ]);
+      });
+
+      it("sends an own app as before when the app key is absent or own", () => {
+        const values = toolsetFormOf(CONNECTED, true);
+        values.mcp.auth.extra = { app: "own" };
+        expect(toolsetDataOf(values, true).auth).toMatchObject({ client_id: "app-1" });
+        values.mcp.auth.extra = {};
+        expect(toolsetDataOf(values, true).auth).toMatchObject({ client_id: "app-1" });
+      });
+    });
+
     it("drops the connection fields from a client-credentials row", () => {
       const stored = {
         ...STORED,

@@ -2,7 +2,7 @@
 
 <template>
   <div class="flex flex-col gap-3" data-test="ai-toolset-oauth-connection">
-    <div class="flex items-end gap-2">
+    <div v-if="!hideRedirectUri" class="flex items-end gap-2">
       <OInput
         class="min-w-0 flex-1"
         :model-value="redirectUri ?? ''"
@@ -23,7 +23,9 @@
         {{ t("aiToolset.oauth.redirectUriCopy") }}
       </OButton>
     </div>
-    <p class="text-text-secondary text-xs">{{ t("aiToolset.oauth.redirectUriHelp") }}</p>
+    <p v-if="!hideRedirectUri" class="text-text-secondary text-xs">
+      {{ t("aiToolset.oauth.redirectUriHelp") }}
+    </p>
 
     <div class="flex flex-wrap items-center gap-2" data-test="ai-toolset-oauth-state">
       <template v-if="connection">
@@ -104,6 +106,8 @@ const props = defineProps<{
   /** This region's callback URL; `undefined` until loaded or when it could not be. */
   redirectUri?: string;
   redirectUriFailed?: boolean;
+  /** The installation's operator registered the callback, so the org has nothing to register. */
+  hideRedirectUri?: boolean;
   /** `null` is not connected. */
   connection: { connectedAs: string | null } | null;
   /** The vendor rejected the saved connection, so only Reconnect helps. */
