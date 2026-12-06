@@ -363,7 +363,6 @@ export function useEnterpriseOfferContent(options?: { onBeforeNavigateAway?: () 
       note: t("about.enterprise_offer.enterprise_features.sre_agent.note"),
       icon: "smart-toy",
       requiresHA: true,
-      beta: true,
       category: "ai",
       link: FEATURE_DOCS_BASE_URL + FEATURE_LINKS.sre_agent,
     },

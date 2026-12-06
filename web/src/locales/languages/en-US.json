@@ -2139,7 +2139,7 @@
     "synthetic": "Synthetics",
     "experience": "Experience",
     "slos": "SLOs",
-    "autoInvestigate": "@:{'brand.autoInvestigate'}",
+    "autoInvestigate": "@:{'brand.autobot'} Investigate (AI SRE)",
     "reliability": "Reliability",
     "onCall": "On-Call",
     "response": "Response",
@@ -4181,7 +4181,7 @@
           "note": "Track and manage incidents efficiently"
         },
         "sre_agent": {
-          "name": "SRE Agent",
+          "name": "@:{'menu.autoInvestigate'}",
           "note": "Automated SRE operations and insights"
         },
         "ai_assistant": {
@@ -36348,6 +36348,7 @@
   "autoInvestigate": {
     "greeting": "What should we investigate?",
     "greetingNamed": "What should we investigate, {name}?",
+    "tagline": "I'm {product} Investigate. I trace an alert, incident or error spike back to its cause across your logs, traces and metrics.",
     "placeholder": "Describe what went wrong, or paste an alert or incident link",
     "cards": {
       "whyAlertFired": {
@@ -38509,6 +38510,7 @@
     "welcome": {
       "lastRange": "last {period}",
       "launcher": {
+        "fixedOff": "{agent}: {reason}",
         "ask": "Ask",
         "inputName": "Ask {product}",
         "recentThreads": "Recent chats",

@@ -2139,7 +2139,7 @@
     "synthetic": "การตรวจสอบสังเคราะห์ (Synthetics)",
     "experience": "ประสบการณ์ใช้งาน (Experience)",
     "slos": "SLOs",
-    "autoInvestigate": "@:{'brand.autoInvestigate'}",
+    "autoInvestigate": "@:{'brand.autobot'} Investigate (AI SRE)",
     "reliability": "ความเสถียร (Reliability)",
     "onCall": "เวรประจำการ (On-Call)",
     "response": "การตอบสนอง",
@@ -4181,7 +4181,7 @@
           "note": "Track and manage incidents efficiently"
         },
         "sre_agent": {
-          "name": "SRE Agent",
+          "name": "@:{'menu.autoInvestigate'}",
           "note": "Automated SRE operations and insights"
         },
         "ai_assistant": {

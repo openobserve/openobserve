@@ -2139,7 +2139,7 @@
     "synthetic": "合成監控",
     "experience": "體驗",
     "slos": "SLOs",
-    "autoInvestigate": "@:{'brand.autoInvestigate'}",
+    "autoInvestigate": "@:{'brand.autobot'} Investigate (AI SRE)",
     "reliability": "可靠性",
     "onCall": "值班",
     "response": "回應",
@@ -4181,7 +4181,7 @@
           "note": "有效率地追蹤與管理事件"
         },
         "sre_agent": {
-          "name": "SRE 代理",
+          "name": "@:{'menu.autoInvestigate'}",
           "note": "自動化 SRE 作業與洞察"
         },
         "ai_assistant": {

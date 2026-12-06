@@ -2139,7 +2139,7 @@
     "synthetic": "Sentetikler",
     "experience": "Deneyim",
     "slos": "SLO'lar",
-    "autoInvestigate": "@:{'brand.autoInvestigate'}",
+    "autoInvestigate": "@:{'brand.autobot'} Investigate (AI SRE)",
     "reliability": "Güvenilirlik",
     "onCall": "Nöbet",
     "response": "Yanıt",
@@ -4181,7 +4181,7 @@
           "note": "Vakaları verimli bir şekilde izleyin ve yönetin"
         },
         "sre_agent": {
-          "name": "SRE Temsilcisi",
+          "name": "@:{'menu.autoInvestigate'}",
           "note": "Otomatik SRE işlemleri ve içgörüleri"
         },
         "ai_assistant": {
