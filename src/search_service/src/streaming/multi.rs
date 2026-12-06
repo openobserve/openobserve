@@ -136,7 +136,20 @@ pub async fn stream_multi_search(
         let pages = buffered.iter().flatten();
         let records = pages.clone().map(|p| p.total).max().unwrap_or_default();
         let scan_size: usize = pages.map(|p| p.scan_size).sum();
-        send_post_vrl_pages(&trace_id, &org_id, input_fn, buffered, &emit).await;
+        for results in run_post_vrl(&trace_id, &org_id, input_fn, buffered) {
+            let page = StreamResponses::SearchResponse {
+                results,
+                streaming_aggs: false,
+                streaming_id: None,
+                time_offset: TimeOffset {
+                    start_time: 0,
+                    end_time: 0,
+                },
+            };
+            if !emit.forward(Ok(page)).await {
+                break;
+            }
+        }
         report_post_vrl_usage(usage, records, scan_size).await;
     }
 
@@ -350,30 +363,6 @@ fn post_vrl_rows(
     (transformed, errors)
 }
 
-/// Runs the post-search VRL and sends each query's transformed rows as one page.
-async fn send_post_vrl_pages(
-    trace_id: &str,
-    org_id: &str,
-    input_fn: &str,
-    pages: Vec<Option<Response>>,
-    emit: &Emitter<QueryError>,
-) {
-    for res in run_post_vrl(trace_id, org_id, input_fn, pages) {
-        let page = StreamResponses::SearchResponse {
-            results: res,
-            streaming_aggs: false,
-            streaming_id: None,
-            time_offset: TimeOffset {
-                start_time: 0,
-                end_time: 0,
-            },
-        };
-        if !emit.forward(Ok(page)).await {
-            break;
-        }
-    }
-}
-
 /// Writes the usage row of a post-search VRL, which runs once over every query's rows.
 async fn report_post_vrl_usage(usage: PostVrlUsage, records: usize, scan_size: usize) {
     let streams = usage
@@ -416,7 +405,7 @@ mod tests {
     use tracing::Instrument;
     use tracing_subscriber::Registry;
 
-    use super::{Emitter, QueryError, SearchInput, send_post_vrl_pages, stream_multi_search};
+    use super::{QueryError, SearchInput, run_post_vrl, stream_multi_search};
 
     type StreamItem = Result<StreamResponses, QueryError>;
 
@@ -433,21 +422,13 @@ mod tests {
         Some(res)
     }
 
-    async fn collect_responses(mut rx: mpsc::Receiver<StreamItem>) -> Vec<Response> {
-        let mut responses = Vec::new();
-        while let Some(Ok(StreamResponses::SearchResponse { results, .. })) = rx.recv().await {
-            responses.push(results);
-        }
-        responses
-    }
-
     /// Test that a valid #ResultArray# VRL function is applied to the combined 2D array
     /// and the transformed results are sent back with correct query_index values.
     ///
     /// VRL: Takes the 2D input array, builds a new 2D array where each inner array has
     /// a single summary object with a "total" field = length of that query's hits.
-    #[tokio::test]
-    async fn test_apply_vrl_result_array_transforms_and_splits() {
+    #[test]
+    fn test_apply_vrl_result_array_transforms_and_splits() {
         let vrl_fn = r#"#ResultArray#
 result = array!(.)
 output = []
@@ -459,8 +440,6 @@ for_each(result) -> |_idx, query_hits| {
 . = output
 ."#;
 
-        let (tx, rx) = mpsc::channel(100);
-
         let buffered = vec![
             page(vec![
                 json::json!({"msg": "a"}),
@@ -470,16 +449,7 @@ for_each(result) -> |_idx, query_hits| {
             page(vec![json::json!({"msg": "x"})]),
         ];
 
-        send_post_vrl_pages(
-            "test-trace",
-            "",
-            vrl_fn,
-            buffered,
-            &Emitter::new(String::new(), tx),
-        )
-        .await;
-
-        let responses = collect_responses(rx).await;
+        let responses = run_post_vrl("test-trace", "", vrl_fn, buffered);
         assert_eq!(responses.len(), 2, "Should send one response per query");
 
         // Query 0 had 3 hits → summary should have total=3
@@ -495,27 +465,16 @@ for_each(result) -> |_idx, query_hits| {
 
     /// Test that when VRL compilation fails, the original un-transformed results are
     /// sent back with function_error populated on each response.
-    #[tokio::test]
-    async fn test_apply_vrl_compile_error_returns_original_hits() {
+    #[test]
+    fn test_apply_vrl_compile_error_returns_original_hits() {
         let invalid_vrl = "#ResultArray# \nthis_is_not_valid_vrl!!!";
-
-        let (tx, rx) = mpsc::channel(100);
 
         let buffered = vec![
             page(vec![json::json!({"msg": "a"})]),
             page(vec![json::json!({"msg": "b"})]),
         ];
 
-        send_post_vrl_pages(
-            "test-trace",
-            "",
-            invalid_vrl,
-            buffered,
-            &Emitter::new(String::new(), tx),
-        )
-        .await;
-
-        let responses = collect_responses(rx).await;
+        let responses = run_post_vrl("test-trace", "", invalid_vrl, buffered);
         assert_eq!(
             responses.len(),
             2,
@@ -535,25 +494,15 @@ for_each(result) -> |_idx, query_hits| {
         assert_eq!(responses[1].query_index, Some(1));
     }
 
-    #[tokio::test]
-    async fn test_apply_vrl_runtime_error_sets_function_error_only_on_failing_query() {
+    #[test]
+    fn test_apply_vrl_runtime_error_sets_function_error_only_on_failing_query() {
         let vrl_fn = ".x = parse_json!(.m)";
-        let (tx, rx) = mpsc::channel(100);
         let buffered = vec![
             page(vec![json::json!({"m": "{\"a\":1}"})]),
             page(vec![json::json!({"m": "not json"})]),
         ];
 
-        send_post_vrl_pages(
-            "test-trace",
-            "",
-            vrl_fn,
-            buffered,
-            &Emitter::new(String::new(), tx),
-        )
-        .await;
-
-        let responses = collect_responses(rx).await;
+        let responses = run_post_vrl("test-trace", "", vrl_fn, buffered);
         assert_eq!(responses.len(), 2);
         assert!(responses[0].function_error.is_empty());
         assert_eq!(responses[1].function_error.len(), 1);
@@ -564,25 +513,15 @@ for_each(result) -> |_idx, query_hits| {
         );
     }
 
-    #[tokio::test]
-    async fn test_apply_vrl_result_array_runtime_error_counts_all_rows() {
+    #[test]
+    fn test_apply_vrl_result_array_runtime_error_counts_all_rows() {
         let vrl_fn = "#ResultArray# \n. = parse_json!(\"not json\")";
-        let (tx, rx) = mpsc::channel(100);
         let buffered = vec![
             page(vec![json::json!({"a": 1}), json::json!({"a": 2})]),
             page(vec![json::json!({"a": 3})]),
         ];
 
-        send_post_vrl_pages(
-            "test-trace",
-            "",
-            vrl_fn,
-            buffered,
-            &Emitter::new(String::new(), tx),
-        )
-        .await;
-
-        let responses = collect_responses(rx).await;
+        let responses = run_post_vrl("test-trace", "", vrl_fn, buffered);
         assert!(
             responses[0].function_error[0].starts_with("Query function failed on 3 of 3 rows: "),
             "{:?}",
@@ -592,12 +531,10 @@ for_each(result) -> |_idx, query_hits| {
 
     /// Test with empty hits for some queries — VRL should still process correctly
     /// and return empty arrays for those query slots.
-    #[tokio::test]
-    async fn test_apply_vrl_handles_empty_query_hits() {
+    #[test]
+    fn test_apply_vrl_handles_empty_query_hits() {
         // VRL that returns the input as-is
         let vrl_fn = "#ResultArray# \n. = array!(.)\n.";
-
-        let (tx, rx) = mpsc::channel(100);
 
         let buffered = vec![
             page(vec![json::json!({"msg": "data"})]),
@@ -605,16 +542,7 @@ for_each(result) -> |_idx, query_hits| {
             None,
         ];
 
-        send_post_vrl_pages(
-            "test-trace",
-            "",
-            vrl_fn,
-            buffered,
-            &Emitter::new(String::new(), tx),
-        )
-        .await;
-
-        let responses = collect_responses(rx).await;
+        let responses = run_post_vrl("test-trace", "", vrl_fn, buffered);
         assert_eq!(responses.len(), 2);
 
         assert_eq!(responses[0].query_index, Some(0));
