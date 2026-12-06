@@ -209,15 +209,17 @@ impl Candidate {
         if let Some(refused) = self.refused {
             return Err(refused);
         }
-        // Inline-only toolsets load for everyone until the store latches, as they did before it.
-        if !self.secret_bearing() || (!latched && self.ref_ids.is_empty()) {
+        // Inline-only toolsets load for everyone until the store latches, as they did before it;
+        // an authorization-code connection has no such past, so its gates always apply.
+        let legacy = !self.is_authorization_code();
+        if !self.secret_bearing() || (legacy && !latched && self.ref_ids.is_empty()) {
             return Ok(());
         }
         match principal {
             AgentPrincipal::Delegated { .. } => Err(Omitted::Delegated),
             // Inline-only toolsets keep loading for automation until a later migration flags them.
             AgentPrincipal::Automation { .. } => {
-                if self.ref_ids.is_empty() || self.automation_allowed {
+                if (legacy && self.ref_ids.is_empty()) || self.automation_allowed {
                     Ok(())
                 } else {
                     Err(Omitted::AutomationNotAllowed)
@@ -235,6 +237,12 @@ impl Candidate {
                 Ok(())
             }
         }
+    }
+
+    fn is_authorization_code(&self) -> bool {
+        self.toolset.kind == KIND_MCP
+            && self.data.pointer("/auth/type").and_then(Value::as_str)
+                == Some(AUTH_AUTHORIZATION_CODE)
     }
 
     fn user_checks(&self) -> Vec<(String, &'static str)> {
@@ -1788,7 +1796,19 @@ mod tests {
             inline.admit_at(&delegated(), &org_update, true).await,
             Err(Omitted::Delegated)
         );
-        assert_eq!(inline.admit_at(&delegated(), &none, false).await, Ok(()));
+        assert_eq!(
+            inline.admit_at(&delegated(), &none, false).await,
+            Err(Omitted::Delegated),
+            "no legacy exemption before the store latches"
+        );
+        assert_eq!(
+            inline.admit_at(&automation(), &none, false).await,
+            Err(Omitted::AutomationNotAllowed)
+        );
+        assert_eq!(
+            inline.admit_at(&user(), &none, false).await,
+            Err(Omitted::Denied)
+        );
 
         let header = json!({"X-Key": "{{secrets.GH}}"});
         let refs = [ref_row("t6", "/data/headers/X-Key", "GH", "2pA")];
