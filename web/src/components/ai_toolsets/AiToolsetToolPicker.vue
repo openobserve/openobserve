@@ -86,7 +86,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <span class="bg-text-secondary size-2 shrink-0 rounded-full" />
           <span class="font-semibold">{{ t("aiToolset.notConnected") }}</span>
         </div>
-        <ol class="text-text-secondary mt-1 list-decimal ps-6 text-sm">
+        <p v-if="sharedApp" class="text-text-secondary mt-1 text-sm">
+          {{ canRefresh ? t("aiToolset.stepRefresh") : t("aiToolset.refreshNeedsUrl") }}
+        </p>
+        <ol v-else class="text-text-secondary mt-1 list-decimal ps-6 text-sm">
           <li>
             <i18n-t
               :keypath="
@@ -459,6 +462,8 @@ const props = withDefaults(
     /** Set when a preset chose the tools; names the count line before a refresh. */
     presetTools?: number;
     presetName?: string;
+    /** On the installation's app there are no credentials to enter, so only the Connect step shows. */
+    sharedApp?: boolean;
     /** The agent's name for the toolset, which every tool's full name starts with. */
     toolsetName?: string;
   }>(),

@@ -350,6 +350,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :can-refresh="!!mcpValues.url.trim()"
                       :preset-tools="preset ? (tools.lists.value.allowed ?? []).length : undefined"
                       :preset-name="preset?.label"
+                      :shared-app="authCode && appMode === 'shared'"
                       :toolset-name="agentName"
                       @update:lists="setToolLists"
                       @remove="tools.remove"

@@ -167,9 +167,17 @@ describe("AssistantToolsetForm with a shared OAuth app", () => {
     const w = (wrapper = await mountForm({}, ADD_SLACK));
     expect(w.text()).toContain(en.aiToolset.sharedApps.use.sharedHelp.replace("{vendor}", "Slack"));
     expect(w.text()).not.toContain(help);
+    // Said once: the section line carries the instruction, the fieldset note only names the app.
+    const note = en.aiToolset.sharedApps.use.sharedNote.replace("{vendor}", "Slack");
+    expect(w.find('[data-test="ai-toolset-oauth-app-shared"]').text()).toBe(note);
+    expect(w.text()).not.toContain("Nothing to register");
+    const steps = w.find('[data-test="ai-toolset-tools-hint"]');
+    expect(steps.text()).toContain(en.aiToolset.stepRefresh);
+    expect(steps.text()).not.toContain("credentials");
     await w.find('[data-test="ai-toolset-oauth-app-use-own"]').trigger("click");
     await settle();
     expect(w.text()).toContain(help);
+    expect(w.find('[data-test="ai-toolset-tools-hint"]').text()).toContain("credentials");
   });
 
   it("shows the own app fields, from the preset defaults, once the admin picks their own", async () => {

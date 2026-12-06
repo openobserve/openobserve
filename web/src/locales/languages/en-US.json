@@ -19342,7 +19342,7 @@
       "use": {
         "shared": "Use this installation's app",
         "own": "Use our own app",
-        "sharedNote": "This toolset connects through this installation's {vendor} app. Nothing to register: choose Connect.",
+        "sharedNote": "Connects through this installation's {vendor} app.",
         "needsAdmin": "An administrator must set up the {vendor} app for this installation.",
         "sharedHelp": "This installation's {vendor} app is already set up; choose Connect and sign in as a dedicated account.",
         "ownRefused": "This installation does not allow its own {vendor} app at the default URL, so saving is refused. Use this installation's app.",

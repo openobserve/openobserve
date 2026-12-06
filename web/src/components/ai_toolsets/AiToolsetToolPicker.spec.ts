@@ -94,6 +94,15 @@ describe("AiToolsetToolPicker", () => {
     expect(w.find(sel("ai-toolset-tools-reach")).exists()).toBe(false);
   });
 
+  it("on the installation's app shows only the Connect step, unnumbered", () => {
+    const w = mountPicker({ presetName: "Acme", sharedApp: true });
+    const hint = w.find(sel("ai-toolset-tools-hint"));
+    expect(hint.text()).toContain("Click Connect to load every tool on the server.");
+    expect(hint.text()).not.toContain("credentials");
+    expect(hint.find("ol").exists()).toBe(false);
+    expect(hint.find(sel("ai-toolset-tools-goto-connection")).exists()).toBe(false);
+  });
+
   it("uses generic wording for a custom server", () => {
     const w = mountPicker();
     expect(w.find(sel("ai-toolset-tools-intro")).text()).toContain("in this server");
