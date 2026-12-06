@@ -16,7 +16,7 @@
 use config::meta::search::{Response, StreamResponses, TimeOffset};
 use tokio::sync::mpsc;
 
-use crate::cache as search_cache;
+use super::vrl::apply_result_array_vrl;
 
 /// Sends every event of one streaming search to its client; a multi search's errors are `E`.
 pub(crate) struct Emitter<E = infra::errors::Error> {
@@ -59,15 +59,15 @@ impl<E> Emitter<E> {
         time_offset: TimeOffset,
     ) -> bool {
         results.is_histogram_eligible = self.pages.is_histogram_eligible;
-        if self.pages.result_array_vrl.is_some() {
-            results.hits = search_cache::apply_vrl_to_response(
-                self.pages.result_array_vrl.clone(),
-                &mut results,
-                &self.pages.org_id,
-                &self.pages.all_streams,
-                &self.trace_id,
-            );
+        if let Some(vrl) = &self.pages.result_array_vrl {
+            let PageRules {
+                org_id,
+                all_streams,
+                ..
+            } = &self.pages;
+            apply_result_array_vrl(&mut results, vrl, org_id, all_streams, &self.trace_id);
         }
+
         self.send(
             Ok(StreamResponses::SearchResponse {
                 results,

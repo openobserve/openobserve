@@ -30,7 +30,6 @@ use config::{
 use tokio::sync::mpsc;
 use tracing::Instrument;
 use usage_reporting::report_request_usage_stats;
-use vector_enrichment::TableRegistry;
 
 use super::{EVENT_CHANNEL_SIZE, collect::fold_page, emit::Emitter, process_search_stream_request};
 use crate::input::SearchInput;
@@ -255,12 +254,8 @@ fn compute_vrl_responses(
 ) -> Vec<Response> {
     let input_fn = input_fn.trim();
     buffered_results.sort_by_key(|(idx, ..)| *idx);
-    let program = match transform::compile_vrl_function(input_fn, org_id) {
-        Ok(program) => {
-            let registry = program.config.get_custom::<TableRegistry>().unwrap();
-            registry.finish_load();
-            program
-        }
+    let resolver = match super::vrl::compile(input_fn, org_id) {
+        Ok(resolver) => resolver,
         Err(err) => {
             log::error!("[trace_id {trace_id}] search_multi_stream->vrl: compile err: {err:?}");
             return buffered_results
@@ -269,15 +264,11 @@ fn compute_vrl_responses(
                     let mut resp = meta.unwrap_or_else(|| Response::new(0, 0));
                     resp.hits = hits;
                     resp.query_index = Some(qi);
-                    resp.function_error = vec![err.to_string()];
+                    resp.function_error = vec![err.clone()];
                     resp
                 })
                 .collect();
         }
-    };
-    let resolver = VRLResultResolver {
-        program: program.program,
-        fields: program.fields,
     };
     let (transformed, errors) = if RESULT_ARRAY.is_match(input_fn) {
         vrl_over_all_queries(org_id, &resolver, buffered_results, total_queries)

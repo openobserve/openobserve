@@ -22,6 +22,7 @@ mod multi;
 mod page;
 mod plan;
 pub mod sorting;
+mod vrl;
 
 use std::time::Instant;
 
