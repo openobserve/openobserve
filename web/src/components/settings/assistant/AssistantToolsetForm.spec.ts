@@ -1202,4 +1202,14 @@ describe("AssistantToolsetForm OAuth authorization code", () => {
     expect(body.id).toBe("ts_1");
     expect(body.overrides.auth).toBeUndefined();
   });
+
+  it("keeps unsaved edits through a Connect reload, and blocks Disconnect while they exist", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: CODE } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await editDescription(w, "Typed while connected");
+    expect(
+      w.find('[data-test="ai-toolset-oauth-disconnect"]').attributes("disabled"),
+    ).toBeDefined();
+    expect(w.find('[data-test="ai-toolset-oauth-reconnect"]').attributes("disabled")).toBeDefined();
+  });
 });

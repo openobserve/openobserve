@@ -39,7 +39,7 @@ export function isAuthorizeUrl(url: string, storedAuthorizeUrl: string | undefin
 }
 
 export interface UseToolsetOAuthConnectOptions {
-  /** The org the form opened in: every call goes to it, whatever org is current when the popup returns. */
+  /** The org the form opened in; every call goes to it. */
   org: string;
   toolsetId: () => string | undefined;
   /** The `authorize_url` as stored, not as typed: it is what the popup may open. */
@@ -55,7 +55,7 @@ export function useToolsetOAuthConnect(options: UseToolsetOAuthConnectOptions) {
   const oauthWindow = shallowRef<Window | null>(null);
   let popupWatcher: number | undefined;
   let popupCloseGraceTimer: number | undefined;
-  // Fixed when the popup opens, so a toolset or org change meanwhile cannot redirect the exchange.
+  // Fixed when the popup opens, so the exchange goes where the code was requested.
   let target: { org: string; id: string } | null = null;
 
   const stopPopupWatcher = (): void => {
@@ -104,7 +104,9 @@ export function useToolsetOAuthConnect(options: UseToolsetOAuthConnectOptions) {
       connecting.value = false;
     }
     toast({ variant: "success", message: t("aiToolset.oauth.connectedToast") });
-    await options.onConnected();
+    await Promise.resolve(options.onConnected()).catch(() =>
+      toast({ variant: "error", message: t("aiToolset.oauth.reloadFailed") }),
+    );
   };
 
   const watchPopup = (popup: Window): void => {

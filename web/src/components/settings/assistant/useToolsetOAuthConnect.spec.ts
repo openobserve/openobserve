@@ -139,14 +139,23 @@ describe("useToolsetOAuthConnect", () => {
     expect(options.onConnected).toHaveBeenCalled();
   });
 
-  it("still exchanges in the original org after the current org switched", async () => {
+  it("closes the popup and exchanges nothing when the form unmounts mid-flow", async () => {
     await openPopup();
-    options.org = "org-b";
-    options.toolsetId = () => "ts_other";
+    wrapper?.unmount();
+    wrapper = null;
+    expect(popup.close).toHaveBeenCalled();
+    post(callback);
+    await flushPromises();
+    expect(aiToolsets.oauthExchange).not.toHaveBeenCalled();
+  });
+
+  it("reports a failed reload after a successful exchange", async () => {
+    vi.mocked(options.onConnected).mockRejectedValue(new Error("offline"));
+    await openPopup();
     post(callback);
     await flushPromises();
     expect(aiToolsets.oauthExchange).toHaveBeenCalledTimes(1);
-    expect(aiToolsets.oauthExchange).toHaveBeenCalledWith("org-a", "ts_1", expect.anything());
+    expect(lastToast()).toMatchObject({ variant: "error" });
   });
 
   it.each([

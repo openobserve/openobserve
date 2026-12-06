@@ -32,7 +32,6 @@ import {
 } from "@/components/ai_toolsets/toolsetAuth";
 import type { SecretInputState } from "@/lib/forms/SecretInput/OSecretInput.types";
 import type { ToolsetCreateRequest } from "@/services/ai_toolsets";
-import type { I18nKey } from "@/types/i18n";
 
 import { agentNameOf } from "./assistantToolsets";
 
@@ -183,47 +182,27 @@ function refineAuth(
   const { auth } = mcp;
   const secret = auth.secret;
   const typed = replaces([secret]) || replaces(auth.params);
-  if (usesAuthorizationCode(auth)) {
-    refineAuthorizationCode(mcp, issue, t, options);
-    return;
-  }
-  if (!usesClientCredentials(auth)) {
+  const code = usesAuthorizationCode(auth);
+  if (!code && !usesClientCredentials(auth)) {
     // Without a client id the secret would be dropped without a word.
     if (typed) issue(["mcp", "auth", "client_id"], t("aiToolset.clientIdRequired"));
     return;
   }
-  if (!auth.token_url.trim()) issue(["mcp", "auth", "token_url"], t("aiToolset.tokenUrlRequired"));
+  if (code) {
+    if (!auth.authorize_url.trim())
+      issue(["mcp", "auth", "authorize_url"], t("aiToolset.oauth.authorizeUrlRequired"));
+    else if (!isHttpsUrl(auth.authorize_url))
+      issue(["mcp", "auth", "authorize_url"], t("aiToolset.oauth.authorizeUrlHttps"));
+  }
+  if (!auth.token_url.trim())
+    issue(
+      ["mcp", "auth", "token_url"],
+      t(code ? "aiToolset.oauth.tokenUrlRequired" : "aiToolset.tokenUrlRequired"),
+    );
   else if (!isHttpsUrl(auth.token_url))
     issue(["mcp", "auth", "token_url"], t("aiToolset.tokenUrlHttps"));
-  if (secret.state !== "unchanged" && !options.missingSecretOk?.()) {
-    if (!secret.value)
-      issue(["mcp", "auth", "secret", "value"], t("aiToolset.clientSecretRequired"));
-    else if (secret.value === SECRET_MASK)
-      issue(["mcp", "auth", "secret", "value"], t("assistant.toolsets.form.maskValue"));
-  }
-  mcp.headers.forEach((row, i) => {
-    if (isAuthorizationHeader(row) && row.state !== "unchanged" && !!row.value)
-      issue(["mcp", "headers", i, "key"], t("aiToolset.authorizationWithOauth"));
-  });
-  refineParams(auth.params, issue, t, options);
-}
-
-function refineAuthorizationCode(
-  mcp: { auth: ToolsetFormAuth; headers: SecretRow[] },
-  issue: Issue,
-  t: Translate,
-  options: ToolsetSchemaOptions,
-) {
-  const { auth } = mcp;
-  const url = (field: "authorize_url" | "token_url", required: I18nKey, https: I18nKey) => {
-    if (!auth[field].trim()) issue(["mcp", "auth", field], t(required));
-    else if (!isHttpsUrl(auth[field])) issue(["mcp", "auth", field], t(https));
-  };
-  url("authorize_url", "aiToolset.oauth.authorizeUrlRequired", "aiToolset.oauth.authorizeUrlHttps");
-  url("token_url", "aiToolset.oauth.tokenUrlRequired", "aiToolset.tokenUrlHttps");
-  if (!auth.client_id.trim())
+  if (code && !auth.client_id.trim())
     issue(["mcp", "auth", "client_id"], t("aiToolset.oauth.clientIdRequired"));
-  const { secret } = auth;
   if (secret.state !== "unchanged" && !options.missingSecretOk?.()) {
     if (!secret.value)
       issue(["mcp", "auth", "secret", "value"], t("aiToolset.clientSecretRequired"));

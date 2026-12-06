@@ -25,6 +25,7 @@ import {
 import {
   authPayload,
   authReady,
+  sameUrl,
   usesAuthorizationCode,
 } from "@/components/ai_toolsets/toolsetAuth";
 import aiToolsetsService from "@/services/ai_toolsets";
@@ -73,12 +74,12 @@ export function discoveryKey(mcp: Mcp): string {
 }
 
 /** Every credential is filled in, so a discovery never runs on half-typed ones.
- * `connected`: an authorization-code toolset lists tools only with the token its saved connection holds. */
-export function readyToDiscover(mcp: Mcp, connected = false): boolean {
+ * `connectedUrl`: an authorization-code toolset lists tools only at the saved URL its connection was made for. */
+export function readyToDiscover(mcp: Mcp, connectedUrl?: string | null): boolean {
   const secret = sentValue(mcp.auth.secret);
   return (
     !!mcp.url.trim() &&
-    (!usesAuthorizationCode(mcp.auth) || connected) &&
+    (!usesAuthorizationCode(mcp.auth) || (!!connectedUrl && sameUrl(mcp.url, connectedUrl))) &&
     authReady({ ...mcp.auth, client_secret: secret }) &&
     [...mcp.headers, ...mcp.auth.params].every((row) => !row.key.trim() === !sentValue(row))
   );
@@ -94,8 +95,8 @@ export function useToolsetTools(options: {
   org: string;
   editId: () => string | undefined;
   mcp: Ref<Mcp>;
-  /** The saved toolset holds an authorization-code connection. */
-  connected?: () => boolean;
+  /** The saved URL of a toolset that holds an authorization-code connection. */
+  connectedUrl?: () => string | null | undefined;
   setLists: (lists: ToolLists) => void;
 }) {
   const tools = ref<DiscoveredTool[] | null>(null);
@@ -128,7 +129,7 @@ export function useToolsetTools(options: {
 
   async function discover() {
     const mcp = options.mcp.value;
-    if (!readyToDiscover(mcp, options.connected?.())) return;
+    if (!readyToDiscover(mcp, options.connectedUrl?.())) return;
     const key = discoveryKey(mcp);
     const auth = authOf(mcp);
     const config = {

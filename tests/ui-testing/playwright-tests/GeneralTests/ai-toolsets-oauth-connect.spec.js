@@ -1,10 +1,8 @@
 // Copyright 2026 OpenObserve Inc.
 // AI Toolsets — OAuth authorization-code Connect popup E2E tests
 //
-// The vendor's authorization server is stubbed at the network layer: `stub-idp.example`
-// answers the popup's authorize request by redirecting to the web callback page, as a real
-// vendor does. The toolset record and the oauth/* routes are fulfilled by the test, so no
-// vendor account, SSRF allowlist or saved toolset is needed and nothing is left to clean up.
+// The vendor is stubbed at the network layer; the toolset record and oauth/* routes are
+// fulfilled by the test, so no vendor account or saved toolset is needed.
 
 const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures.js');
 const testLogger = require('../utils/test-logger.js');

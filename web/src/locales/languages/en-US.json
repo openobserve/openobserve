@@ -19304,6 +19304,7 @@
       "exchangeFailed": "The authorization could not be completed. Please try again.",
       "connectedToast": "Toolset connected",
       "disconnectedToast": "Toolset disconnected in this region",
+      "reloadFailed": "The change was made, but the toolset could not be reloaded. Refresh the page.",
       "disconnectFailed": "The toolset could not be disconnected. Please try again.",
       "callbackTitle": "Connecting toolset",
       "callbackWorking": "Finishing the connection…",

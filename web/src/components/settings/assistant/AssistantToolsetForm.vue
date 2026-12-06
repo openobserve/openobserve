@@ -473,7 +473,6 @@ import OFormSwitch from "@/lib/forms/Switch/OFormSwitch.vue";
 import OStep from "@/lib/navigation/Stepper/OStep.vue";
 import OStepper from "@/lib/navigation/Stepper/OStepper.vue";
 import aiToolsetsService from "@/services/ai_toolsets";
-import { aiToolsetKeys } from "@/services/ai_toolsets.querykeys";
 import { aiToolsetPresetsQuery, oauthRedirectUriQuery } from "@/services/ai_toolsets.queries";
 import {
   createToolsetMutation,
@@ -600,6 +599,8 @@ let serverDraft: ToolsetDraft | null = null;
 // Set while the leave dialog's Save runs, so a successful save does not close the form itself.
 let leaveSave: { saved: boolean } | null = null;
 let draftStarted = false;
+// Set while a Connect or Disconnect reload runs over unsaved edits, which it must not reset.
+let keepEdits = false;
 // A row replicated without this region's secrets; it saves without them while its URLs stay.
 const needsCredentials = ref(false);
 const formError = ref<I18nText | string>("");
@@ -787,7 +788,7 @@ const tools = useToolsetTools({
   org,
   editId: () => props.editId,
   mcp: mcpValues,
-  connected: () => !!connection.value,
+  connectedUrl: () => (connection.value ? loaded.value?.mcp.url : null),
   setLists: setToolLists,
 });
 const needsRetype = computed(() => isEdit && !props.mergeSecrets && headers.value.length > 0);
@@ -804,7 +805,7 @@ const keepRefused = computed(() =>
 watch(
   () => record.data.value,
   async (data) => {
-    if (!data) return;
+    if (!data || keepEdits) return;
     // The cached record is reactive, and structuredClone throws on a proxied array (tool_classes).
     const next = toolsetFormOf(structuredClone(toRaw(data)), props.mergeSecrets);
     needsCredentials.value = (data as { needs_credentials?: unknown }).needs_credentials === true;
@@ -1045,18 +1046,34 @@ const toolPickerAnchor = ref<HTMLElement | null>(null);
 
 function focusConnection() {
   connectionAnchor.value?.scrollIntoView?.({ block: "start", behavior: "smooth" });
-  connectionAnchor.value?.querySelector<HTMLElement>("input, button, textarea")?.focus();
+  // The redirect URI input is read-only, so an unconnected authorization-code toolset focuses Connect.
+  const first =
+    authCode.value && !connection.value
+      ? '[data-test="ai-toolset-oauth-connect"]'
+      : "input, button, textarea";
+  connectionAnchor.value?.querySelector<HTMLElement>(first)?.focus();
 }
 
 /** Half-typed credentials can't be listed with, so Connect leads back to them. */
 function connect() {
-  if (readyToDiscover(values.value.mcp, !!connection.value)) void tools.discover();
+  if (readyToDiscover(values.value.mcp, connection.value ? loaded.value?.mcp.url : null))
+    void tools.discover();
   else focusConnection();
 }
 
-/** Reloads the saved toolset, which resets the form to it; Connect is only offered while nothing is unsaved. */
+/** Refetches the one record, so the connection state updates; unsaved edits stay in the form. */
 async function reloadToolset() {
-  await queryClient.invalidateQueries({ queryKey: aiToolsetKeys.all(org) });
+  if (!props.editId) return;
+  keepEdits = !unchanged.value;
+  try {
+    await queryClient.refetchQueries(
+      { queryKey: toolsetQuery(org, props.editId).queryKey, exact: true },
+      { throwOnError: true },
+    );
+    await nextTick();
+  } finally {
+    keepEdits = false;
+  }
 }
 
 async function disconnect() {
@@ -1065,12 +1082,15 @@ async function disconnect() {
   try {
     await aiToolsetsService.oauthDisconnect(org, props.editId);
     toast({ variant: "success", message: t("aiToolset.oauth.disconnectedToast") });
-    await reloadToolset();
   } catch {
     toast({ variant: "error", message: t("aiToolset.oauth.disconnectFailed") });
+    return;
   } finally {
     disconnecting.value = false;
   }
+  await reloadToolset().catch(() =>
+    toast({ variant: "error", message: t("aiToolset.oauth.reloadFailed") }),
+  );
 }
 
 function setSkill(value: string) {

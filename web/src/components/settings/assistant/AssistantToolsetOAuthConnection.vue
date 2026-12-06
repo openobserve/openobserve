@@ -47,7 +47,7 @@
         <OButton
           variant="outline-destructive"
           size="sm-action"
-          :disabled="connecting"
+          :disabled="!canConnect"
           data-test="ai-toolset-oauth-disconnect"
           @click="emit('disconnect')"
         >
