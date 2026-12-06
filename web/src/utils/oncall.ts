@@ -202,10 +202,11 @@ export function priorityTone(priority: number): RowRailTone {
   return PRIORITY_TONE[priority as AlertPriorityValue] ?? "neutral";
 }
 
-/** Whether a channel reaches a locked, silenced phone: texts and calls do; email and webhook land in apps a night-mode phone does not ring for. */
+/** Whether a channel reaches a locked, silenced phone: texts, calls and the mobile app do; email and webhook land in apps a night-mode phone does not ring for. */
 export const CHANNEL_WAKES: Record<Channel, boolean> = {
   email: false,
   slack: false,
+  push: true,
   sms: true,
   voice: true,
   webhook: false,
@@ -585,7 +586,7 @@ export function rungProblem(
 }
 
 /// The order a priority's channels are said in, whatever order they are stored in.
-const CHANNEL_ORDER: Channel[] = ["email", "slack", "sms", "voice", "webhook"];
+const CHANNEL_ORDER: Channel[] = ["email", "push", "slack", "sms", "voice", "webhook"];
 
 /** A priority's channels as one phrase, "Email, SMS, Voice call". [pure] */
 export function channelList(channels: readonly Channel[] | undefined, t: TranslateFn): string {
@@ -674,19 +675,29 @@ export function dimensionsSentence(dimensions: Record<string, string>): string {
 }
 
 /** Mirrors `Channel::deliverable()` on the server — add to this list only when a new channel's provider actually sends. */
-export const DELIVERABLE_CHANNELS: Channel[] = ["email", "slack", "sms", "voice", "webhook"];
+export const DELIVERABLE_CHANNELS: Channel[] = [
+  "email",
+  "push",
+  "slack",
+  "sms",
+  "voice",
+  "webhook",
+];
 
 export function isDeliverableChannel(channel: Channel): boolean {
   return DELIVERABLE_CHANNELS.includes(channel);
 }
 
-/** D13: a rung that texts or calls without Email leaves phoneless people with nothing; a stepless rung pages nobody, so the server accepts it. [pure] */
+/** Mirrors the server's `validate`: these channels reach only some people, so a paging rung with them must also have Email. */
+const PERSONAL_NEEDING_EMAIL: Channel[] = ["sms", "voice", "slack", "push"];
+
+/** D13: a rung with a personal channel but no Email leaves people that channel cannot reach with nothing; a stepless rung pages nobody, so the server accepts it. [pure] */
 export function phoneWithoutEmail(rung: PriorityRung): boolean {
   const { channels } = rung;
   return (
     rung.steps.length > 0 &&
     !channels.includes("email") &&
-    (channels.includes("sms") || channels.includes("voice"))
+    PERSONAL_NEEDING_EMAIL.some((c) => channels.includes(c))
   );
 }
 

@@ -526,7 +526,7 @@ mod tests {
         stored[0]["channels"]
             .as_array_mut()
             .unwrap()
-            .push("push".into());
+            .push("pager".into());
         let p = to_policy(model(&stored.to_string()));
         real.rungs[0]
             .channels
