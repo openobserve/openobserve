@@ -29,50 +29,44 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="alert-v3-topbar border-border-default [container-type:inline-size] shrink-0 border-b [container-name:topbar]"
           :back="{
             label: activeFolderName || t('alerts.header'),
+            ariaLabel: activeFolderName
+              ? t('alerts.form.header.backToFolder', { folder: activeFolderName })
+              : undefined,
             onClick: goBackToAlertsList,
             dataTest: 'add-alert-back-btn',
           }"
           title-overflow="visible"
         >
-          <!-- The name IS the title in both modes, so creating no longer means
-             filling a boxed field wedged into the toolbar: it renders as heading
-             text and swaps to an input on click. Create mode also gets a
-             generated name that tracks the stream + condition until the user
-             types (see alertAutoName / useAutoName). EDIT mode is readonly —
-             OInlineEdit then renders the saved name as plain heading text with
-             no affordance, which is exactly what this header showed before.
-             Anomaly and alert names bind the SAME `name` field — see the note on
-             the folder select below for why the anomaly path never binds
-             anomalyConfig.name directly. -->
+          <!-- The one place the name is set; a saved alert keeps its name. -->
           <template #title>
-            <OFormInlineEdit
+            <OInlineEdit
               ref="step1Ref"
-              name="name"
-              :readonly="beingUpdated || anomalyEditMode"
-              :data-test="isAnomalyMode ? 'add-anomaly-name-input' : 'add-alert-name-input'"
-              :placeholder="
-                isAnomalyMode
-                  ? t('alerts.anomalyNamePlaceholder')
-                  : t('alerts.alertNamePlaceholder')
-              "
-              :aria-label="
-                isAnomalyMode ? t('alerts.anomalyName') : t('alerts.incidents.alertName')
-              "
-              :edit-hint="
-                alertAutoName.isAuto.value
-                  ? t('common.inlineEdit.autoHint')
-                  : t('alerts.renameHint')
-              "
-              @update:model-value="alertAutoName.markManual"
-              @commit="alertAutoName.onCommit"
+              :model-value="formData.name ?? ''"
+              :readonly="isEditing"
+              :submit-on-enter="false"
+              :error="!!nameFieldError"
+              :error-message="nameFieldError ? raw(nameFieldError) : undefined"
+              :placeholder="t('alerts.sections.details.unnamed')"
+              :aria-label="t('alerts.sections.details.name')"
+              data-test="add-alert-header-title"
+              @update:model-value="onHeaderNameInput"
+              @commit="onHeaderNameCommit"
               @cancel="alertAutoName.onCommit"
             />
           </template>
 
-          <!-- EDIT MODE (anomaly): status + last-run + retry trail the name -->
+          <!-- EDIT MODE: the alert's state trails the name (anomaly: status, last run, retry) -->
           <template #title-trail>
+            <AlertEditStatus
+              v-if="isEditingAlert"
+              part="state"
+              :header="editHeader"
+              :alert-id="editAlertId"
+              :folder-id="editFolderId"
+              :org-id="store.state.selectedOrganization.identifier"
+            />
             <div
-              v-if="(beingUpdated || anomalyEditMode) && isAnomalyMode"
+              v-else-if="(beingUpdated || anomalyEditMode) && isAnomalyMode"
               class="flex items-center gap-1.5"
             >
               <OTooltip
@@ -137,35 +131,71 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </div>
           </template>
 
-          <!-- The description line states what this page is AND where the alert
-             will land: "Add Alert in <folder>", the folder being a text-styled
-             dropdown. Parked on the right of the header it was invisible; read
-             as part of the sentence directly under the name it is exactly where
-             someone looks to answer "where is this being saved?". Edit mode
-             prints the folder as plain text — an alert does not move folders
-             from here.
-             (The anomaly name binds the SAME `name` field as the alert name,
-             not `anomalyConfig.name`: a bare input has no field for the schema
-             to paint, so a blank name could only ever toast. The
-             formData.name → anomalyConfig.name watcher in useAlertForm still
-             feeds the value saveAnomalyDetection reads, and anomaly edit-load
-             seeds it via setF("name", data.name).) -->
           <template #subtitle>
             <span class="flex min-w-0 items-center gap-1 leading-normal">
               <span class="whitespace-nowrap">
                 {{ t("alerts.modeInFolder", { mode: headerModeLabel }) }}
               </span>
+              <!-- A saved alert does not move folders from here, so edit mode prints it as text. -->
               <InlineSelectFolderDropdown
-                v-if="!(beingUpdated || anomalyEditMode)"
+                v-if="!isEditing"
                 variant="inline"
                 :model-value="activeFolderId as string"
                 type="alerts"
+                data-test="add-alert-header-folder-select"
                 @update:model-value="updateActiveFolderId({ value: $event })"
               />
-              <OTruncatedText v-else class="text-text-body font-medium">
+              <OTruncatedText
+                v-else
+                class="text-text-body font-medium"
+                data-test="add-alert-header-folder"
+              >
                 {{ activeFolderName }}
               </OTruncatedText>
             </span>
+          </template>
+
+          <template v-if="isEditingAlert" #actions>
+            <template v-if="lgUp">
+              <AlertEditStatus
+                part="actions"
+                :header="editHeader"
+                :alert-id="editAlertId"
+                :folder-id="editFolderId"
+                :org-id="store.state.selectedOrganization.identifier"
+              />
+              <AlertEditActions
+                part="fire"
+                :header="editHeader"
+                :name="formData.name"
+                :folder-id="editFolderId"
+              />
+            </template>
+            <AlertEditActions
+              part="more"
+              :compact="!lgUp"
+              :header="editHeader"
+              :name="formData.name"
+              :folder-id="editFolderId"
+              @edit-json="openJsonEditor"
+            >
+              <template #menu-start>
+                <AlertEditStatus
+                  part="menu"
+                  :header="editHeader"
+                  :alert-id="editAlertId"
+                  :folder-id="editFolderId"
+                  :org-id="store.state.selectedOrganization.identifier"
+                />
+              </template>
+            </AlertEditActions>
+          </template>
+          <template v-else-if="!isEditing" #actions>
+            <AlertStarter
+              trigger="another-way"
+              :alert-type="isAnomalyMode ? 'anomaly_detection' : 'scheduled'"
+              @created="onStarterCreated"
+            />
           </template>
         </OPageHeader>
       </template>
@@ -221,226 +251,550 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
 
       <div :key="draftFormKey" class="flex min-h-0 flex-1 max-lg:flex-col max-lg:overflow-y-auto">
-        <!-- LEFT column wrapper (flex: 6.5) -->
         <div
-          :class="[
-            'flex min-h-0 min-w-0 flex-col gap-2 py-2 max-lg:flex-none',
-            isCompositeMode ? 'flex-1' : 'flex-[6.5]',
-          ]"
+          class="flex min-h-0 min-w-0 shrink grow basis-5xl flex-col max-lg:flex-none lg:max-w-5xl"
         >
-          <!-- Stream Name & Stream Type -->
           <div
-            class="bg-card-glass-bg stream-config-card [container-type:inline-size] shrink-0 [container-name:stream-config]"
+            class="border-border-default flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b px-4 py-1"
+            data-test="add-alert-show-all-bar"
           >
-            <div class="border-border-default flex items-center gap-0 border-b px-3 py-2.5">
-              <div class="rounded-default bg-theme-accent me-2 h-4 w-0.75 shrink-0" />
-              <span class="text-compact me-3 font-semibold tracking-[0.01em]">{{
-                t("alerts.alertType")
-              }}</span>
-              <!-- Alert Type -->
-              <OToggleGroup
-                :model-value="formData.is_real_time"
-                :disabled="beingUpdated || anomalyEditMode"
-                class="min-w-0"
-                mobile-dropdown
-                data-test="add-alert-type-tabs"
-                @update:model-value="onAlertTypeChange"
-              >
-                <OToggleGroupItem
-                  v-for="option in alertTypeOptions"
-                  :key="option.value"
-                  :value="option.value"
-                  size="sm"
-                  :disabled="option.locked"
-                  :focusable-unavailable="option.locked"
-                  :tooltip="option.locked ? anomalyLockedReason : undefined"
-                  :data-test="`add-alert-type-tab-${option.value}`"
-                >
-                  <template #icon-left>
-                    <OIcon
-                      :class="option.locked ? 'lock-chip' : undefined"
-                      :name="option.locked ? 'lock' : option.icon"
-                      size="sm"
-                    />
-                  </template>
-                  {{ option.label }}
-                </OToggleGroupItem>
-              </OToggleGroup>
-            </div>
-            <div
-              v-if="!isCompositeMode"
-              class="flex items-center gap-4 px-3 py-2 max-md:flex-wrap max-md:gap-2"
-            >
-              <!-- Stream Type -->
-              <div v-if="!isCompositeMode" class="flex items-center gap-1.5">
-                <div class="text-text-heading text-xs font-semibold whitespace-nowrap">
-                  {{ t("alerts.streamType") }} <span class="text-text-body">*</span>
-                </div>
-                <!-- eslint-disable local/no-hardcoded-px -- query condition: a threshold for WHEN layout changes, not a rendered length -->
-                <OFormSelect
-                  ref="streamTypeRef"
-                  name="stream_type"
-                  :aria-label="t('alerts.streamType')"
-                  data-test="add-alert-stream-type-select-dropdown"
-                  :options="streamTypes"
-                  :searchable="false"
-                  class="stream-type-select w-37.5! @max-[900px]/stream-config:w-27.5! @max-[600px]/stream-config:w-17.5!"
-                  :disabled="beingUpdated || anomalyEditMode"
-                  @update:model-value="onStreamTypeChange"
-                />
-                <!-- eslint-enable local/no-hardcoded-px -->
-              </div>
-
-              <!-- Stream Name -->
-              <div
-                v-if="!isCompositeMode"
-                class="flex min-w-0 flex-1 items-center gap-1.5 max-md:basis-full"
-              >
-                <div class="text-text-heading text-xs font-semibold whitespace-nowrap">
-                  {{ t("alerts.stream_name") }} <span class="text-text-body">*</span>
-                </div>
-                <OFormSelect
-                  ref="streamNameRef"
-                  name="stream_name"
-                  :aria-label="t('alerts.stream_name')"
-                  data-test="add-alert-stream-name-select-dropdown"
-                  :options="indexOptions"
-                  :loading="isFetchingStreams"
-                  class="stream-name-select w-full! max-w-75 min-w-0"
-                  :disabled="beingUpdated || anomalyEditMode || !formData.stream_type"
-                  @update:model-value="updateStreamFields($event)"
-                />
-                <OTooltip
-                  v-if="!formData.stream_type"
-                  :content="t('alerts.selectStreamTypeFirst')"
-                />
-              </div>
-            </div>
-          </div>
-
-          <!-- TIER 3: Configuration Tabs -->
-          <div
-            class="alert-v3-tabs bg-card-glass-bg mx-2 flex min-h-0 flex-1 flex-col max-lg:flex-none"
-          >
-            <!-- Tab Headers -->
             <OToggleGroup
-              :model-value="activeTab"
-              @update:model-value="activeTab = $event as string"
-              class="shrink-0"
+              :model-value="formTab"
+              class="me-auto shrink-0"
+              @update:model-value="formTab = $event as 'condition' | 'advanced'"
             >
               <OToggleGroupItem
-                v-for="tab in alertTabs"
+                v-for="tab in formTabs"
                 :key="tab.key"
                 :value="tab.key"
                 size="sm"
                 :data-test="`add-alert-tab-${tab.key}`"
               >
-                <template #icon-left>
-                  <OIcon v-if="tab.key === 'condition'" name="shield" size="sm" />
-                  <OIcon v-else-if="tab.key === 'advanced'" name="tune" size="sm" />
-                  <OIcon v-else-if="tab.key === 'anomaly-config'" name="trending-up" size="sm" />
-                  <OIcon
-                    v-else-if="tab.key === 'anomaly-alerting'"
-                    name="notifications"
-                    size="sm"
-                  />
-                </template>
-                {{ tab.label }}{{ tab.required ? " *" : "" }}
+                {{ tab.label }}
+                <!-- Always rendered for the Alert Rules tab, so the dot appearing never widens it. -->
+                <span
+                  v-if="tab.flagsErrors"
+                  aria-hidden="true"
+                  class="bg-status-error-text inline-block size-1.5 shrink-0 rounded-full"
+                  :class="tab.hasErrors ? '' : 'invisible'"
+                  :data-test="`add-alert-tab-${tab.key}-error-dot`"
+                />
               </OToggleGroupItem>
             </OToggleGroup>
-
-            <!-- Tab Content -->
-            <div class="flex-1 overflow-auto max-lg:flex-none max-lg:overflow-visible">
-              <!-- Alert Rules Tab (Conditions + Alert Settings merged) -->
-              <!-- data-tab-pane: lets focusOnFirstError find the tab owning an
-               invalid field and bring it forward before focusing it. -->
-              <div
-                v-show="activeTab === 'condition'"
-                data-tab-pane="condition"
-                class="flex flex-col gap-4"
+          </div>
+          <OSnapScroll
+            v-show="formTab === 'condition'"
+            ref="snapScrollRef"
+            v-model:active="activeSection"
+            :snap="false"
+            class="min-h-0 min-w-0 flex-1 max-lg:flex-none lg:[container-type:size] lg:scroll-pb-12 lg:overflow-y-auto lg:overscroll-contain"
+            data-tab-pane="condition"
+            data-test="add-alert-sections"
+          >
+            <AlertFormSection
+              id="watch"
+              :title="t('alerts.sections.watch.title')"
+              :help="t('alerts.sections.watch.help')"
+              :error-text="sectionErrorText('watch')"
+            >
+              <template v-if="showsLibraryLink" #tools>
+                <OButton
+                  variant="outline"
+                  size="xs"
+                  data-test="add-alert-library-link"
+                  @click="libraryOpen = true"
+                  >{{
+                    libraryMatchCount
+                      ? t("alerts.form.watch.browseLibraryCount", {
+                          count: formatNumber(libraryMatchCount),
+                        })
+                      : t("alerts.form.watch.browseLibrary")
+                  }}</OButton
+                >
+              </template>
+              <p
+                v-if="isEditing"
+                class="text-text-secondary m-0 flex items-center gap-1 pt-2.5 pb-2 text-sm"
+                data-test="add-alert-watch-locked"
               >
-                <div>
-                  <CompositeAlertForm
-                    v-if="isCompositeMode"
-                    :model-value="formData"
-                    :org-identifier="store.state.selectedOrganization.identifier"
-                    :folder-id="activeFolderId as string"
-                    :available-children="availableCompositeChildren"
-                    @update:model-value="updateCompositeDraft"
-                    @validation="onCompositeValidation"
-                  />
-                  <QueryConfig
-                    v-else
-                    ref="step2Ref"
-                    :tab="formData.query_condition.type || 'custom'"
-                    :multiTimeRange="formData.query_condition.multi_time_range"
-                    :columns="filteredColumns"
-                    :streamFieldsMap="streamFieldsMap"
-                    :generatedSqlQuery="generatedSqlQuery"
-                    :inputData="formData.query_condition"
-                    :streamType="formData.stream_type"
-                    :isRealTime="formData.is_real_time"
-                    :sqlQuery="formData.query_condition.sql"
-                    :promqlQuery="formData.query_condition.promql"
-                    :vrlFunction="decodedVrlFunction"
-                    :streamName="formData.stream_name"
-                    :sqlQueryErrorMsg="sqlQueryErrorMsg"
-                    :sqlAggColumnOptions="sqlAggColumnOptions"
-                    :sqlQueryHasHaving="sqlQueryHasHaving"
-                    :isAggregationEnabled="isAggregationEnabled"
-                    :beingUpdated="beingUpdated"
-                    :isSeeding="isLoadingPrefill"
-                    :promqlCondition="formData.query_condition.promql_condition"
-                    :triggerCondition="formData.trigger_condition"
-                    @update:tab="updateTab"
-                    @input:update="onInputUpdate"
-                    @update:sqlQuery="updateSqlQuery"
-                    @update:promqlQuery="updatePromqlQuery"
-                    @update:vrlFunction="updateVrlFunction"
-                    @validate-sql="validateSqlQuery"
-                    @clear-multi-windows="clearMultiWindows"
-                    @editor-closed="handleEditorClosed"
-                    @editor-state-changed="handleEditorStateChanged"
-                    @update:isAggregationEnabled="(value) => (isAggregationEnabled = value)"
-                    @update:aggregation="updateAggregation"
-                    @update:promqlCondition="updatePromqlCondition"
-                    @update:triggerCondition="updateTriggerCondition"
-                  />
+                <OIcon name="lock" size="xs" />
+                {{ t("alerts.form.watch.locked") }}
+              </p>
+              <div class="[container-type:inline-size] [container-name:stream-config]">
+                <!-- One label column (6.5rem) for every row, so the toggle and the selects start at the same x. -->
+                <div
+                  class="grid grid-cols-[6.5rem_minmax(0,1fr)] items-start gap-x-3 pt-2 @max-[36rem]/stream-config:grid-cols-1 @max-[36rem]/stream-config:gap-y-1"
+                  data-test="add-alert-how-it-checks-row"
+                >
+                  <span
+                    class="text-input-label-text text-compact flex h-8 items-center font-medium whitespace-nowrap"
+                    >{{ t("alerts.alertType") }}</span
+                  >
+                  <div class="flex min-w-0 flex-col items-start gap-1">
+                    <OToggleGroup
+                      :model-value="formData.is_real_time"
+                      :disabled="beingUpdated || anomalyEditMode"
+                      class="min-w-0"
+                      mobile-dropdown
+                      data-test="add-alert-type-tabs"
+                      @update:model-value="onAlertTypeChange($event as string)"
+                    >
+                      <OToggleGroupItem
+                        v-for="option in alertTypeOptions"
+                        :key="option.value"
+                        :value="option.value"
+                        size="sm"
+                        :disabled="option.disabled"
+                        :focusable-unavailable="option.disabled"
+                        :tooltip="option.description"
+                        :data-test="option.dataTest"
+                      >
+                        <template #icon-left>
+                          <OIcon
+                            :name="option.disabled ? 'lock' : option.icon!"
+                            size="sm"
+                            :class="!option.disabled && '@max-lg/stream-config:hidden'"
+                          />
+                        </template>
+                        {{ option.label }}
+                      </OToggleGroupItem>
+                    </OToggleGroup>
+                    <!-- Fixed one-line height, so switching type never moves the rows below. -->
+                    <p
+                      class="text-text-secondary m-0 h-4 max-w-full truncate text-xs leading-4"
+                      data-test="add-alert-type-help"
+                    >
+                      {{ alertTypeHelp }}
+                    </p>
+                  </div>
                 </div>
-
-                <div>
-                  <AlertSettings
-                    ref="step4Ref"
-                    :formData="formData"
-                    :isRealTime="formData.is_real_time"
-                    :columns="filteredColumns"
-                    :isAggregationEnabled="isAggregationEnabled"
-                    :destinations="formData.destinations"
-                    :recoveryDestinations="formData.recovery_destinations"
-                    :formattedDestinations="getFormattedDestinations"
-                    :destinationObjects="destinations"
-                    :workflows="formData.workflows"
-                    :destinationRequired="destinationRequired"
-                    @update:trigger="updateTriggerCondition"
-                    @update:aggregation="updateAggregation"
-                    @update:isAggregationEnabled="(val) => (isAggregationEnabled = val)"
-                    @update:promqlCondition="updatePromqlCondition"
-                    @update:destinations="updateDestinations"
-                    @update:recoveryDestinations="updateRecoveryDestinations"
-                    @refresh:destinations="refreshDestinations"
-                    @update:workflows="updateWorkflows"
-                  />
+                <div v-if="!isCompositeMode" data-test="add-alert-source-card" data-snap-stop>
+                  <div
+                    class="grid grid-cols-[6.5rem_minmax(0,1fr)] items-start gap-x-3 py-3 @max-[36rem]/stream-config:grid-cols-1 @max-[36rem]/stream-config:gap-y-1"
+                  >
+                    <span
+                      class="text-input-label-text text-compact flex h-8.5 items-center font-medium whitespace-nowrap"
+                      >{{ t("alerts.streamType") }}<span aria-hidden="true">*</span></span
+                    >
+                    <div class="flex min-w-0 flex-col gap-1">
+                      <div class="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
+                        <!-- eslint-disable local/no-hardcoded-px -- query condition: a threshold for WHEN layout changes, not a rendered length -->
+                        <OFormSelect
+                          ref="streamTypeRef"
+                          name="stream_type"
+                          :aria-label="t('alerts.streamType')"
+                          data-test="add-alert-stream-type-select-dropdown"
+                          :options="streamTypeOptions"
+                          :searchable="false"
+                          class="stream-type-select w-37.5! @max-[900px]/stream-config:w-27.5! @max-[600px]/stream-config:w-25!"
+                          :disabled="beingUpdated || anomalyEditMode"
+                          @update:model-value="onStreamTypeChange"
+                        />
+                        <!-- eslint-enable local/no-hardcoded-px -->
+                        <div
+                          class="flex min-w-60 flex-1 items-center gap-3 max-md:min-w-0 max-md:basis-full @max-[36rem]/stream-config:basis-full @max-[36rem]/stream-config:flex-col @max-[36rem]/stream-config:items-stretch @max-[36rem]/stream-config:gap-1"
+                        >
+                          <span
+                            class="text-input-label-text text-compact font-medium whitespace-nowrap"
+                            >{{ t("alerts.stream_name") }}<span aria-hidden="true">*</span></span
+                          >
+                          <OFormSelect
+                            ref="streamNameRef"
+                            name="stream_name"
+                            :aria-label="t('alerts.stream_name')"
+                            data-test="add-alert-stream-name-select-dropdown"
+                            :options="streamPickerOptions"
+                            :placeholder="t('alerts.form.watch.searchStreams')"
+                            :search-placeholder="
+                              formData.stream_type === 'metrics'
+                                ? t('alerts.discovery.metricSearch')
+                                : undefined
+                            "
+                            :loading="isFetchingStreams"
+                            :option-size="streamRowSize"
+                            :group-header-class="GROUP_HEADER_CLASS"
+                            class="w-full! min-w-0 flex-1"
+                            :disabled="beingUpdated || anomalyEditMode || !formData.stream_type"
+                            @update:model-value="updateStreamFields($event)"
+                          >
+                            <template #option="{ option }">
+                              <AlertStreamOption :option="option" />
+                            </template>
+                          </OFormSelect>
+                          <OTooltip
+                            v-if="!formData.stream_type"
+                            :content="t('alerts.selectStreamTypeFirst')"
+                          />
+                        </div>
+                      </div>
+                      <!-- When data last arrived and how much, under the stream it describes. -->
+                      <AlertStreamContents
+                        v-if="formData.stream_name"
+                        :stream-name="formData.stream_name"
+                        :stream-type="formData.stream_type"
+                        :stats="pickedStreamStats"
+                        @insert="onMetricLabelInsert"
+                      />
+                    </div>
+                  </div>
+                </div>
+                <!-- Inside the stream-config container, so its label column narrows with the rows above. -->
+                <AlertIntentStart
+                  v-if="showsIntentStart"
+                  :stream-type="formData.stream_type"
+                  :stream-name="formData.stream_name"
+                  :columns="originalStreamFields"
+                  :metric-streams="schemaList"
+                  :period-minutes="Number(formData.trigger_condition.period) || 10"
+                  :anomaly-available="isAnomalyDetectionEnabled && !anomalyLicenseLocked"
+                  :active="intentActive"
+                  :applied="!!appliedIntent"
+                  :default-pick="defaultCount"
+                  :how-it-checks="String(formData.is_real_time)"
+                  :plain-count="plainCount"
+                  data-snap-stop
+                  :helpers-to="intentHelpersTarget"
+                  :sentence="showsSentence"
+                  @apply="applyIntent"
+                  @pending="onIntentPending"
+                  @scratch="startFromScratch"
+                  @update:period="setLookBack"
+                  @threshold="sentenceThreshold = true"
+                >
+                  <template #defaults>
+                    <AlertDefaultsLine :defaults="saveDefaults" />
+                  </template>
+                </AlertIntentStart>
+                <!-- The steps below stay mounted in section 2 and teleport what they watch into these rows; a row with nothing in it hides.
+                     While the chip's sentence shows the same picks, the rows stay mounted but hidden, so their controls never land in section 2. -->
+                <div
+                  v-for="row in watchRows"
+                  :key="row.key"
+                  :class="showsSentence && 'hidden'"
+                  class="border-border-default grid grid-cols-[6.5rem_minmax(0,1fr)] items-start gap-x-3 border-t py-3 has-[[data-row-slot]:empty]:hidden @max-[36rem]/stream-config:grid-cols-1 @max-[36rem]/stream-config:gap-y-1"
+                  :data-test="`add-alert-watch-row-${row.key}`"
+                  data-snap-stop
+                >
+                  <span
+                    class="text-input-label-text text-compact flex h-8.5 items-center font-medium whitespace-nowrap"
+                    >{{ row.label }}</span
+                  >
+                  <div class="flex min-w-0 flex-col gap-1">
+                    <div
+                      :key="row.slot"
+                      :ref="(el) => setSectionTarget(row.slot, el)"
+                      class="flex min-w-0 flex-col gap-2"
+                      data-row-slot
+                    />
+                    <div
+                      v-if="row.note"
+                      :ref="(el) => setSectionTarget(row.note!, el)"
+                      class="empty:hidden"
+                    />
+                  </div>
                 </div>
               </div>
+            </AlertFormSection>
 
+            <AlertFormSection
+              id="condition"
+              :skipped="formData.is_real_time === 'true'"
+              :title="t('alerts.sections.condition.title')"
+              :help="conditionHelp"
+              :locked-text="sectionLockedText('condition')"
+              :error-text="sectionErrorText('condition')"
+            >
               <div
-                v-show="activeTab === 'advanced'"
-                data-tab-pane="advanced"
-                class="flex flex-col gap-4"
-              >
-                <!-- Additional Settings (first) -->
-                <div>
+                :ref="(el) => setSectionTarget('narrowPreview', el)"
+                class="empty:hidden"
+                data-test="add-alert-narrow-preview"
+              />
+              <div data-test="add-alert-query-card" data-snap-stop>
+                <CompositeAlertForm
+                  v-if="isCompositeMode"
+                  :model-value="formData"
+                  :org-identifier="store.state.selectedOrganization.identifier"
+                  :folder-id="activeFolderId as string"
+                  :available-children="availableCompositeChildren"
+                  :section-targets="sectionTargets"
+                  @update:model-value="updateCompositeDraft"
+                  @validation="onCompositeValidation"
+                />
+                <QueryConfig
+                  v-else
+                  v-show="!isAnomalyMode"
+                  ref="step2Ref"
+                  :section-targets="sectionTargets"
+                  :tab="formData.query_condition.type || 'custom'"
+                  :multiTimeRange="formData.query_condition.multi_time_range"
+                  :columns="filteredColumns"
+                  :streamFieldsMap="streamFieldsMap"
+                  :inputData="formData.query_condition"
+                  :streamType="formData.stream_type"
+                  :isRealTime="formData.is_real_time"
+                  :sqlQuery="formData.query_condition.sql"
+                  :promqlQuery="formData.query_condition.promql"
+                  :preview-value-range="previewValueRange"
+                  :vrlFunction="decodedVrlFunction"
+                  :streamName="formData.stream_name"
+                  :sqlQueryErrorMsg="sqlQueryErrorMsg"
+                  :sqlAggColumnOptions="sqlAggColumnOptions"
+                  :sqlQueryHasHaving="sqlQueryHasHaving"
+                  :promqlStreamNote="promqlStreamNote"
+                  :isAggregationEnabled="isAggregationEnabled"
+                  :beingUpdated="beingUpdated"
+                  :isSeeding="isLoadingPrefill"
+                  :promqlCondition="formData.query_condition.promql_condition"
+                  :triggerCondition="formData.trigger_condition"
+                  @update:tab="updateTab"
+                  @input:update="onInputUpdate"
+                  @update:sqlQuery="updateSqlQuery"
+                  @update:promqlQuery="updatePromqlQuery"
+                  @update:vrlFunction="updateVrlFunction"
+                  @validate-sql="validateSqlQuery"
+                  @clear-multi-windows="clearMultiWindows"
+                  @editor-closed="handleEditorClosed"
+                  @editor-state-changed="handleEditorStateChanged"
+                  @update:isAggregationEnabled="(value) => (isAggregationEnabled = value)"
+                  @update:aggregation="updateAggregation"
+                  @update:promqlCondition="updatePromqlCondition"
+                  @update:triggerCondition="updateTriggerCondition"
+                  @update:period="setLookBack"
+                />
+                <AnomalyDetectionConfig
+                  v-show="isAnomalyMode"
+                  ref="anomalyStep2Ref"
+                  :config="anomalyConfig"
+                  :preview-sql="anomalyPreviewSql"
+                  :stored-intervals="anomalyStoredIntervals"
+                  :stored-sql-function="anomalyStoredSqlFunction"
+                  :section-targets="sectionTargets"
+                />
+              </div>
+              <AlertSuggestionLine section="condition" anchor="query" />
+              <div class="flex flex-col" data-snap-stop>
+                <div
+                  v-show="!isAnomalyMode && !isCompositeMode"
+                  :ref="(el) => setSectionTarget('queryCondition', el)"
+                  class="empty:hidden"
+                  data-test="add-alert-query-condition-slot"
+                  data-snap-stop
+                />
+                <div
+                  v-show="isCompositeMode"
+                  :ref="(el) => setSectionTarget('compositeCondition', el)"
+                  class="empty:hidden"
+                  data-snap-stop
+                />
+                <OSettingRow
+                  v-if="isCompositeMode"
+                  :label="t('alerts.groups.schedule')"
+                  wide
+                  data-test="add-alert-schedule-note"
+                >
+                  <span class="text-text-body text-sm">{{
+                    t("alerts.form.schedule.composite")
+                  }}</span>
+                </OSettingRow>
+                <div
+                  v-show="isAnomalyMode"
+                  :ref="(el) => setSectionTarget('anomalyTraining', el)"
+                  class="empty:hidden"
+                  data-snap-stop
+                />
+                <div
+                  v-show="isAnomalyMode"
+                  :ref="(el) => setSectionTarget('anomalyConditionMore', el)"
+                  class="empty:hidden"
+                  data-snap-stop
+                />
+                <AlertTierPlace id="compareWithPast">
+                  <div
+                    v-if="
+                      formData.is_real_time === 'false' &&
+                      (tiers.isVisible('compareWithPast') || tiers.inAdvanced('compareWithPast'))
+                    "
+                    data-snap-stop
+                  >
+                    <CompareWithPast
+                      ref="step3Ref"
+                      :multiTimeRange="formData.query_condition.multi_time_range"
+                      :period="formData.trigger_condition.period"
+                      :frequency="formData.trigger_condition.frequency"
+                      :frequencyType="formData.trigger_condition.frequency_type"
+                      :cron="formData.trigger_condition.cron"
+                      :selectedTab="formData.query_condition.type || 'custom'"
+                      :has-function="!!formData.query_condition.vrl_function?.trim()"
+                      @update:multiTimeRange="updateMultiTimeRange"
+                    />
+                  </div>
+                </AlertTierPlace>
+                <OSettingRow
+                  v-if="formData.is_real_time === 'false' && !isCronSchedule"
+                  :label="t('alerts.queryConfig.checkEvery')"
+                  fill
+                  data-test="add-alert-schedule-row"
+                  data-snap-stop
+                >
+                  <div
+                    :ref="(el) => setSectionTarget('querySchedule', el)"
+                    class="flex flex-wrap items-center gap-2"
+                  />
+                </OSettingRow>
+                <div
+                  v-else
+                  v-show="!isAnomalyMode && !isCompositeMode"
+                  :ref="(el) => setSectionTarget('querySchedule', el)"
+                  class="empty:hidden"
+                  data-snap-stop
+                />
+                <div
+                  v-show="isAnomalyMode"
+                  :ref="(el) => setSectionTarget('anomalySchedule', el)"
+                  class="empty:hidden"
+                  data-snap-stop
+                />
+                <AlertBacktest
+                  v-if="showsBacktest"
+                  :query="backtestQuery"
+                  :stream-type="formData.stream_type"
+                  :period="Number(formData.trigger_condition.period)"
+                  :operator="formData.trigger_condition.operator"
+                  :threshold="Number(formData.trigger_condition.threshold)"
+                  :trigger-condition="formData.trigger_condition"
+                  :real-time="formData.is_real_time === 'true'"
+                  :compares="!!formData.query_condition?.multi_time_range?.length"
+                />
+                <div
+                  :ref="(el) => setSectionTarget('conditionGroup', el)"
+                  class="empty:hidden"
+                  data-test="add-alert-group-by-item"
+                  data-snap-stop
+                />
+                <AlertSuggestionLine section="condition" anchor="end" />
+                <AlertOptionalGroup
+                  v-show="optionalItems.condition.length"
+                  name="condition"
+                  :title="t('alerts.sections.optional.title')"
+                  :summary="optionalSummary('condition')"
+                  :open="tiers.view('condition').expanded"
+                  data-test="add-alert-section-condition-optional"
+                  @toggle="tiers.toggle('condition')"
+                >
+                  <div
+                    v-show="!isAnomalyMode"
+                    :ref="(el) => setSectionTarget('settingsHold', el)"
+                    class="empty:hidden"
+                    data-snap-stop
+                  />
+                  <OSettingRow
+                    v-show="!isAnomalyMode && !isCompositeMode"
+                    :label="t('alerts.form.warning.label')"
+                    fill
+                    class="has-[[data-row-slot]:empty]:hidden"
+                    data-test="add-alert-warning-row"
+                    data-snap-stop
+                  >
+                    <div :ref="(el) => setSectionTarget('conditionWarning', el)" data-row-slot />
+                  </OSettingRow>
+                  <div
+                    :ref="(el) => setSectionTarget('conditionForecast', el)"
+                    class="empty:hidden"
+                    data-snap-stop
+                  />
+                  <div
+                    :ref="(el) => setSectionTarget('conditionCron', el)"
+                    class="empty:hidden"
+                    data-snap-stop
+                  />
+                  <div
+                    v-show="!isAnomalyMode"
+                    :ref="(el) => setSectionTarget('conditionCooldown', el)"
+                    class="empty:hidden"
+                    data-snap-stop
+                  />
+                  <div
+                    :ref="(el) => setSectionTarget('conditionFiring', el)"
+                    class="empty:hidden"
+                    data-snap-stop
+                  />
+                </AlertOptionalGroup>
+              </div>
+            </AlertFormSection>
+
+            <AlertFormSection
+              id="notify"
+              :title="t('alerts.sections.notify.title')"
+              :help="t('alerts.sections.notify.help')"
+              :locked-text="sectionLockedText('notify')"
+              :error-text="sectionErrorText('notify')"
+            >
+              <div class="flex flex-col" data-snap-stop>
+                <div
+                  v-show="!isAnomalyMode"
+                  :ref="(el) => setSectionTarget('settingsNotify', el)"
+                  class="empty:hidden"
+                  data-snap-stop
+                />
+                <div
+                  v-show="!isAnomalyMode"
+                  :ref="(el) => setSectionTarget('advancedMessage', el)"
+                  class="empty:hidden"
+                  data-snap-stop
+                />
+                <div v-show="isAnomalyMode" data-snap-stop>
+                  <AnomalyAlerting
+                    :config="anomalyConfig"
+                    :section-targets="sectionTargets"
+                    :destinations="destinations as (SelectOption & { name: string })[]"
+                    @refresh:destinations="$emit('refresh:destinations')"
+                  />
+                </div>
+                <div
+                  v-show="!isAnomalyMode"
+                  :ref="(el) => setSectionTarget('advancedOncall', el)"
+                  class="empty:hidden"
+                  data-snap-stop
+                />
+                <!-- AlertSettings renders nothing inline in the sectioned editor: every slice lives in a section slot. -->
+                <AlertSettings
+                  v-show="!isAnomalyMode"
+                  ref="step4Ref"
+                  :section-targets="sectionTargets"
+                  :formData="formData"
+                  :isRealTime="formData.is_real_time"
+                  :columns="filteredColumns"
+                  :isAggregationEnabled="isAggregationEnabled"
+                  :destinations="formData.destinations"
+                  :recoveryDestinations="formData.recovery_destinations"
+                  :formattedDestinations="getFormattedDestinations"
+                  :destinationObjects="destinations"
+                  :workflows="formData.workflows"
+                  :destinationRequired="destinationRequired"
+                  @update:trigger="updateTriggerCondition"
+                  @update:aggregation="updateAggregation"
+                  @update:isAggregationEnabled="(val) => (isAggregationEnabled = val)"
+                  @update:promqlCondition="updatePromqlCondition"
+                  @update:destinations="updateDestinations"
+                  @update:recoveryDestinations="updateRecoveryDestinations"
+                  @refresh:destinations="refreshDestinations"
+                  @update:workflows="updateWorkflows"
+                />
+                <div
+                  v-show="isAnomalyMode"
+                  :ref="(el) => setSectionTarget('anomalyDetails', el)"
+                  class="empty:hidden"
+                  data-snap-stop
+                />
+                <div
+                  v-show="!isAnomalyMode"
+                  :ref="(el) => setSectionTarget('advancedDetails', el)"
+                  class="empty:hidden"
+                  data-snap-stop
+                />
+                <div v-show="!isAnomalyMode" data-snap-stop>
                   <Advanced
+                    :section-targets="sectionTargets"
                     :template="formData.template"
                     :templates="templates"
                     :contextAttributes="formData.context_attributes"
@@ -462,201 +816,331 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     @update:rowTemplateType="updateRowTemplateType"
                   />
                 </div>
-
-                <!-- Compare with Past (scheduled only) -->
-                <div v-if="formData.is_real_time === 'false'">
-                  <CompareWithPast
-                    ref="step3Ref"
-                    :multiTimeRange="formData.query_condition.multi_time_range"
-                    :period="formData.trigger_condition.period"
-                    :frequency="formData.trigger_condition.frequency"
-                    :frequencyType="formData.trigger_condition.frequency_type"
-                    :cron="formData.trigger_condition.cron"
-                    :selectedTab="formData.query_condition.type || 'custom'"
-                    @update:multiTimeRange="updateMultiTimeRange"
+                <AlertSuggestionLine section="notify" anchor="end" />
+                <!-- Realtime skips section 2, so Notify At Most Every stays here for it. -->
+                <div
+                  v-show="!isAnomalyMode && formData.is_real_time === 'true'"
+                  :ref="(el) => setSectionTarget('settingsNotifyOptional', el)"
+                  class="empty:hidden"
+                  data-snap-stop
+                />
+                <AlertOptionalGroup
+                  v-show="optionalItems.notify.length"
+                  name="notify"
+                  :title="t('alerts.sections.optional.title')"
+                  :summary="optionalSummary('notify')"
+                  :open="tiers.view('notify').expanded"
+                  data-test="add-alert-section-notify-optional"
+                  @toggle="tiers.toggle('notify')"
+                >
+                  <div
+                    :ref="(el) => setSectionTarget('settingsNotifyMore', el)"
+                    class="empty:hidden"
+                    data-snap-stop
+                  />
+                </AlertOptionalGroup>
+              </div>
+            </AlertFormSection>
+          </OSnapScroll>
+          <!-- Optional settings the sections do not show teleport into these slots; one control, one home. -->
+          <div
+            v-show="formTab === 'advanced'"
+            class="flex min-h-0 min-w-0 flex-1 flex-col max-lg:flex-none lg:[container-type:size] lg:overflow-y-auto lg:overscroll-contain"
+            data-tab-pane="advanced"
+            data-test="add-alert-advanced"
+          >
+            <p
+              v-if="!advancedGroups.some(advancedShows)"
+              class="text-text-secondary m-0 px-4 py-3 text-sm max-lg:px-3"
+              data-test="add-alert-advanced-empty"
+            >
+              {{ t("alerts.sections.advanced.empty") }}
+            </p>
+            <!-- Every card stays mounted: its slots are where the controls teleport to. -->
+            <section
+              v-for="group in advancedGroups"
+              v-show="advancedShows(group)"
+              :key="group"
+              class="px-4 py-2 max-lg:px-3"
+              :data-test="`add-alert-advanced-${group}`"
+            >
+              <div
+                class="bg-surface-overlay border-border-default rounded-surface flex flex-col border"
+              >
+                <header
+                  class="bg-surface-subtle border-border-default rounded-t-surface flex min-h-9 items-center border-b px-4 py-0.5"
+                >
+                  <h2 class="text-text-heading m-0 text-sm font-semibold">
+                    {{ t(advancedGroupNames[group]) }}
+                  </h2>
+                </header>
+                <div
+                  class="[&_[data-o-setting-row]]:border-border-default [&_[data-landed]]:bg-accent/8 -mt-px flex flex-col px-4 pb-2 [&_[data-o-setting-row]]:border-t [&_[data-o-setting-row]]:py-2 motion-safe:[&_[data-o-setting-row]]:transition-colors"
+                >
+                  <div
+                    v-for="id in tiers.advancedRows(group)"
+                    :key="id"
+                    :ref="(el) => tiers.setAdvancedSlot(id, el as Element | null)"
+                    class="empty:hidden"
+                    :data-test="`add-alert-advanced-slot-${id}`"
                   />
                 </div>
               </div>
-
-              <div v-show="activeTab === 'anomaly-config'" data-tab-pane="anomaly-config">
-                <AnomalyDetectionConfig
-                  ref="anomalyStep2Ref"
-                  :config="anomalyConfig"
-                  :preview-sql="anomalyPreviewSql"
-                  :stored-intervals="anomalyStoredIntervals"
-                  :stored-sql-function="anomalyStoredSqlFunction"
-                />
-              </div>
-
-              <div v-show="activeTab === 'anomaly-alerting'" data-tab-pane="anomaly-alerting">
-                <AnomalyAlerting
-                  :config="anomalyConfig"
-                  :destinations="destinations as (SelectOption & { name: string })[]"
-                  @refresh:destinations="$emit('refresh:destinations')"
-                />
-              </div>
-            </div>
-          </div>
-          <!-- end TIER 3 card -->
-
-          <!-- Footer: Cancel / Save (left column, separate card) -->
-          <div
-            class="bg-card-glass-bg border-border-default flex shrink-0 items-center justify-end gap-2 border-t px-3 py-2.5"
-          >
-            <p
-              v-if="silentAutoObserveDraft"
-              class="text-status-error-text me-auto flex min-w-0 items-start gap-1.5 text-xs"
-              data-test="add-alert-no-destination"
-            >
-              <OIcon name="error" size="xs" class="mt-0.5 shrink-0" />
-              <span
-                >{{ unreachableLine(t, reachGap, 1) }}
-                <OButton
-                  v-if="reachGap === 'noTeam'"
-                  variant="ghost-primary"
-                  size="xs"
-                  icon-right="arrow-forward"
-                  data-test="add-alert-setup-oncall"
-                  @click="openOncallSetup()"
-                  >{{ t("alerts.reach.setUpOncall") }}</OButton
-                >
-                <OButton
-                  v-if="reachGap === 'noTeam'"
-                  variant="ghost-primary"
-                  size="xs"
-                  :loading="checkingReach"
-                  data-test="add-alert-check-oncall"
-                  @click="checkOncallAgain()"
-                  >{{ t("alerts.reach.checkAgain") }}</OButton
-                ></span
-              >
-            </p>
-            <p
-              v-else-if="viaIncidentDraft"
-              class="text-text-secondary me-auto min-w-0 text-xs"
-              data-test="add-alert-via-incident"
-            >
-              {{ viaIncidentLine(t, 1) }}
-            </p>
-            <OButton
-              data-test="add-alert-cancel-btn"
-              variant="outline"
-              size="sm-action"
-              :disabled="isSubmitting"
-              @click="cancelEditor"
-              >{{ t("alerts.cancel") }}</OButton
-            >
-            <OButton
-              data-test="add-alert-submit-btn"
-              variant="primary"
-              size="sm-action"
-              :loading="isSubmitting || (isAnomalyMode && anomalySaving)"
-              :disabled="compositeSaveDisabled"
-              @click="handleSave"
-              >{{
-                isAnomalyMode && !anomalyEditMode ? t("alerts.saveAndTrain") : t("alerts.save")
-              }}</OButton
-            >
+            </section>
           </div>
         </div>
-        <!-- end LEFT column wrapper -->
 
-        <!-- TIER 2: Preview + Summary (RIGHT 30%) -->
-        <!-- border-s: full-height vertical divider flush against the Preview/Summary pane -->
-        <div
-          v-if="!isCompositeMode"
-          class="border-border-default flex min-h-0 min-w-0 flex-[3.5] flex-col gap-2 overflow-hidden border-s pt-2 pb-2 max-lg:h-160 max-lg:flex-none max-lg:border-s-0 max-lg:border-t"
+        <aside
+          class="border-border-default w-83 shrink-0 flex-col overflow-y-auto border-s p-3 max-lg:w-auto max-lg:border-s-0 max-lg:border-t lg:grow"
+          :class="railInCondition ? 'hidden' : 'flex'"
+          data-test="add-alert-rail"
         >
-          <!-- Preview Card -->
-          <div class="bg-card-glass-bg flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div
-              class="border-border-default flex shrink-0 items-center gap-2 border-b px-3 py-2.5 select-none"
-            >
-              <span class="text-sm font-medium">{{ t("alerts.preview") }}</span>
-              <template v-if="!isAnomalyMode && activeEvaluationStatus">
-                <div class="bg-border-default h-4 w-px" />
-                <OIcon
-                  :name="activeEvaluationStatus.wouldTrigger ? 'check-circle' : 'cancel'"
-                  :class="
-                    activeEvaluationStatus.wouldTrigger ? 'text-status-positive' : 'text-gray'
-                  "
-                  size="sm"
-                />
-                <span
-                  class="text-xs font-semibold"
-                  :class="
-                    activeEvaluationStatus.wouldTrigger ? 'text-status-positive' : 'text-gray'
-                  "
-                >
-                  {{
-                    activeEvaluationStatus.wouldTrigger
-                      ? t("alerts.wouldTrigger")
-                      : t("alerts.wouldNotTrigger")
-                  }}
-                </span>
-                <span class="text-text-secondary text-xs">{{ activeEvaluationStatus.reason }}</span>
-              </template>
-            </div>
-            <div class="min-h-0 flex-1 overflow-hidden">
-              <template v-if="isAnomalyMode">
-                <AnomalyDataPreview ref="anomalyPreviewRef" :config="anomalyConfig" />
-              </template>
-              <template v-else>
+          <!-- Below lg the steps stack, so the preview moves next to the condition it previews. -->
+          <Teleport :to="sectionTargets.narrowPreview" :disabled="!railInCondition">
+            <div class="flex flex-col gap-3 max-lg:pt-3" data-test="add-alert-rail-content">
+              <div
+                v-if="!isCompositeMode"
+                class="bg-surface-base border-border-default rounded-surface flex shrink-0 flex-col overflow-hidden border"
+              >
                 <div
-                  v-if="!formData.stream_name"
-                  class="flex h-full flex-col items-center justify-center gap-2"
+                  class="border-border-default flex h-10 shrink-0 items-center gap-2 border-b px-3 select-none"
                 >
-                  <OIcon name="query-stats" size="lg" class="opacity-20" />
-                  <span class="text-text-secondary text-sm font-medium">
-                    {{ t("alerts.previewEmptyState") }}
-                  </span>
+                  <span class="text-sm font-medium">{{ t("alerts.preview") }}</span>
+                  <div
+                    :ref="(el) => setSectionTarget('previewRange', el)"
+                    class="ms-auto flex items-center"
+                    data-test="add-alert-preview-range-slot"
+                  />
                 </div>
-                <PreviewAlert
-                  class="h-full w-full"
-                  v-else
-                  ref="previewAlertRef"
-                  :formData="formData"
-                  :query="previewQuery"
-                  :selectedTab="formData.query_condition.type || 'custom'"
-                  :isAggregationEnabled="isAggregationEnabled"
-                  :isUsingBackendSql="isUsingBackendSql"
-                  :isEditorOpen="isEditorOpen"
-                  :previewDateTime="previewDateTimeValue"
-                  @schema-updated="handleSqlSchemaUpdated"
+                <div :class="previewTestOpen ? 'flex min-h-60 flex-col' : 'h-60 min-h-0'">
+                  <AnomalyDataPreview
+                    v-if="isAnomalyMode"
+                    ref="anomalyPreviewRef"
+                    :config="anomalyConfig"
+                  />
+                  <template v-else>
+                    <div
+                      v-if="!formData.stream_name"
+                      class="flex h-full flex-col items-center justify-center gap-2 px-3"
+                    >
+                      <OIcon name="query-stats" size="lg" class="opacity-20" />
+                      <span class="text-text-secondary text-center text-sm font-medium">
+                        {{ t("alerts.previewEmptyState") }}
+                      </span>
+                    </div>
+                    <template v-else>
+                      <!-- The preview stays mounted: a PromQL preview only runs from its watchers. -->
+                      <div
+                        v-if="pendingIntent"
+                        class="flex h-full flex-col items-center justify-center gap-2 px-3"
+                        data-test="add-alert-preview-intent-pending"
+                      >
+                        <OIcon name="edit" size="lg" class="opacity-20" />
+                        <span class="text-text-secondary text-center text-sm font-medium">
+                          {{ t("alerts.intent.previewWaits") }}
+                        </span>
+                      </div>
+                      <PreviewAlert
+                        v-show="!pendingIntent"
+                        ref="previewAlertRef"
+                        class="h-full w-full flex-1"
+                        :formData="formData"
+                        :query="previewQuery"
+                        :selectedTab="formData.query_condition.type || 'custom'"
+                        :isAggregationEnabled="isAggregationEnabled"
+                        :isUsingBackendSql="isUsingBackendSql"
+                        :isEditorOpen="isEditorOpen"
+                        :previewDateTime="previewDateTimeValue"
+                        :range-target="sectionTargets.previewRange ?? null"
+                        labelled-limit
+                        @schema-updated="handleSqlSchemaUpdated"
+                        @value-range="previewValueRange = $event"
+                        @test-open="previewTestOpen = $event"
+                      />
+                    </template>
+                  </template>
+                </div>
+              </div>
+              <div
+                v-show="isCompositeMode"
+                :ref="(el) => setSectionTarget('compositePreview', el)"
+                class="empty:hidden"
+              />
+              <p
+                v-if="railVerdict"
+                class="m-0 flex items-start gap-2 text-sm"
+                :class="railVerdict.tone === 'fires' ? 'text-text-heading' : 'text-text-body'"
+                data-test="add-alert-rail-verdict"
+              >
+                <OIcon
+                  :name="RAIL_VERDICT_ICONS[railVerdict.tone].name"
+                  :class="RAIL_VERDICT_ICONS[railVerdict.tone].class"
+                  size="sm"
+                  class="mt-0.5 shrink-0"
                 />
-              </template>
+                <span>{{ railVerdict.text }}</span>
+              </p>
+              <AlertRecentRuns
+                v-if="isEditingAlert && editAlertId"
+                :alert-id="editAlertId"
+                :folder-id="editFolderId"
+                :expected-every-minutes="recentChecksExpectedEvery"
+                :saved-at="modelValue?.updated_at"
+                :is-real-time="formData.is_real_time === 'true'"
+              />
             </div>
-          </div>
+          </Teleport>
+        </aside>
+      </div>
 
-          <!-- Summary Card -->
-          <div class="bg-card-glass-bg flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div
-              class="border-border-default flex shrink-0 items-center border-b px-3 py-2.5 select-none"
+      <div
+        class="border-border-default flex shrink-0 items-center justify-end gap-2 border-t px-3 py-2.5"
+        data-test="add-alert-footer"
+      >
+        <div class="me-auto flex min-w-0 flex-1 items-center gap-4">
+          <AlertUnsavedChanges
+            v-if="isEditingAlert"
+            :changes="unsavedChanges"
+            :disabled="isSubmitting"
+            @discard="discardChanges"
+          />
+          <AlertLookAlike
+            v-else-if="!isAnomalyMode && !silentAutoObserveDraft && !viaIncidentDraft"
+            :stream-type="formData.stream_type"
+            :stream-name="formData.stream_name"
+            :query-condition="formData.query_condition"
+            @open="openExistingAlert"
+          />
+          <p
+            v-if="silentAutoObserveDraft"
+            class="text-status-error-text flex min-w-0 items-start gap-1.5 text-xs"
+            data-test="add-alert-no-destination"
+          >
+            <OIcon name="error" size="xs" class="mt-0.5 shrink-0" />
+            <span
+              >{{ unreachableLine(t, reachGap, 1) }}
+              <OButton
+                v-if="reachGap === 'noTeam'"
+                variant="ghost-primary"
+                size="xs"
+                icon-right="arrow-forward"
+                data-test="add-alert-setup-oncall"
+                @click="openOncallSetup()"
+                >{{ t("alerts.reach.setUpOncall") }}</OButton
+              >
+              <OButton
+                v-if="reachGap === 'noTeam'"
+                variant="ghost-primary"
+                size="xs"
+                :loading="checkingReach"
+                data-test="add-alert-check-oncall"
+                @click="checkOncallAgain()"
+                >{{ t("alerts.reach.checkAgain") }}</OButton
+              ></span
             >
-              <span class="text-sm font-medium">{{ t("alerts.summary.title") }}</span>
-            </div>
-            <div class="min-h-0 flex-1 overflow-auto">
-              <AnomalySummary
-                class="h-full overflow-auto"
-                v-if="isAnomalyMode"
-                :config="anomalyConfig"
-                :destinations="destinations"
-                :wizard-step="3"
-              />
-              <AlertSummary
-                class="h-full"
-                v-else
-                :formData="formData"
-                :destinations="destinations"
-                :previewQuery="previewQuery"
-                :generatedSqlQuery="generatedSqlQuery"
-              />
-            </div>
-          </div>
+          </p>
+          <p
+            v-else-if="viaIncidentDraft"
+            class="text-text-secondary min-w-0 text-xs"
+            data-test="add-alert-via-incident"
+          >
+            {{ viaIncidentLine(t, 1) }}
+          </p>
         </div>
+        <p
+          v-if="issueSections && !silentAutoObserveDraft"
+          class="text-status-error-text m-0 flex min-w-0 items-start gap-1.5 text-xs"
+          data-test="add-alert-save-reason"
+        >
+          <OIcon name="error" size="xs" class="mt-0.5 shrink-0" />
+          <i18n-t
+            keypath="alerts.form.save.issuesIn"
+            tag="span"
+            scope="global"
+            :plural="issueCount"
+          >
+            <template #count>{{ issueCount }}</template>
+            <template #sections>
+              <OButton
+                variant="link"
+                size="xs"
+                data-test="add-alert-save-reason-link"
+                @click="goToSaveReason"
+                >{{ issueSections }}</OButton
+              >
+            </template>
+          </i18n-t>
+        </p>
+        <p
+          v-else-if="compositeNeedsChildren && !silentAutoObserveDraft"
+          class="text-text-secondary m-0 min-w-0 text-xs"
+          data-test="add-alert-save-reason"
+        >
+          <OButton
+            variant="link"
+            size="xs"
+            data-test="add-alert-save-reason-link"
+            @click="goToSaveReason"
+            >{{ t("alerts.form.save.compositeNeeds") }}</OButton
+          >
+        </p>
+        <p
+          v-else-if="firesOnSave && !silentAutoObserveDraft"
+          :class="[
+            'm-0 flex min-w-0 items-start gap-1.5 text-xs',
+            firesOnSave === 'untouched' ? 'text-status-error-text' : 'text-status-warning-text',
+          ]"
+          data-test="add-alert-fires-on-save"
+        >
+          <OIcon
+            :name="firesOnSave === 'untouched' ? 'error' : 'warning'"
+            size="xs"
+            class="mt-0.5 shrink-0"
+          />
+          <span>{{ t("alerts.guard.firesOnSave") }}</span>
+        </p>
+        <OInlineNotice
+          v-else-if="nobodyTold && !silentAutoObserveDraft"
+          variant="warning"
+          :text="t('alertStarter.whoToTell.nobodyTold')"
+          data-test="add-alert-nobody-told"
+        />
+        <OButton
+          data-test="add-alert-cancel-btn"
+          variant="outline"
+          size="sm-action"
+          :disabled="isSubmitting"
+          @click="cancelEditor"
+          >{{ t("alerts.cancel") }}</OButton
+        >
+        <OButton
+          data-test="add-alert-submit-btn"
+          variant="primary"
+          size="sm-action"
+          :loading="isSubmitting || checkingName || (isAnomalyMode && anomalySaving)"
+          :disabled="silentAutoObserveDraft"
+          class="min-w-28"
+          @click="saveAlert"
+          >{{ saveLabel }}</OButton
+        >
       </div>
     </OPageLayout>
   </OForm>
+
+  <!-- A row click hands the prefill to this route, which asks before replacing the form. -->
+  <ODrawer
+    v-model:open="libraryOpen"
+    size="lg"
+    :title="t('alert_library.header')"
+    data-test="add-alert-library-drawer"
+  >
+    <AlertLibraryPane
+      alert-type="scheduled"
+      :selected="[]"
+      pick-only
+      @opened="libraryOpen = false"
+    />
+  </ODrawer>
 
   <ODrawer
     data-test="add-alert-json-editor-drawer"
@@ -738,7 +1222,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
-import { raw } from "@/types/i18n";
+import { toast } from "@/lib/feedback/Toast/useToast";
+import { raw, type I18nText } from "@/types/i18n";
+import { getIntlLocale } from "@/locales";
 import {
   defineAsyncComponent,
   defineComponent,
@@ -746,15 +1232,21 @@ import {
   watch,
   provide,
   ref,
+  reactive,
   onMounted,
+  nextTick,
+  shallowRef,
 } from "vue";
 import { useStore } from "vuex";
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- used only in a template `as` cast (:destinations), which eslint-plugin-vue cannot see; vue-tsc keeps it honest
 import type { SelectOption } from "@/lib/forms/Select/OSelect.types";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
+import AlertStarter from "./starter/AlertStarter.vue";
+import AlertLibraryPane from "./starter/AlertLibraryPane.vue";
+import { justAddedAlerts, takeJustAdded } from "@/utils/alerts/justAddedAlerts";
 
 import JsonEditor from "../common/JsonEditor.vue";
 import QueryConfig from "./steps/QueryConfig.vue";
@@ -763,12 +1255,15 @@ import CompareWithPast from "./steps/CompareWithPast.vue";
 import Advanced from "./steps/Advanced.vue";
 import InlineSelectFolderDropdown from "../common/sidebar/InlineSelectFolderDropdown.vue";
 import PreviewAlert from "./PreviewAlert.vue";
-import AlertSummary from "./AlertSummary.vue";
 import AnomalyDetectionConfig from "@/components/anomaly_detection/steps/AnomalyDetectionConfig.vue";
 import AnomalyDataPreview from "@/components/anomaly_detection/AnomalyDataPreview.vue";
 import AnomalyAlerting from "@/components/anomaly_detection/steps/AnomalyAlerting.vue";
-import AnomalySummary from "@/components/anomaly_detection/AnomalySummary.vue";
-import { useAlertForm, defaultAlertValue, type AlertFormEmit } from "@/composables/useAlertForm";
+import {
+  useAlertForm,
+  defaultAlertValue,
+  isSixFieldCron,
+  type AlertFormEmit,
+} from "@/composables/useAlertForm";
 import { useAlertEditorDraft } from "@/composables/alerts/useAlertEditorDraft";
 import { useCalibrationHandoff } from "@/composables/alerts/useCalibrationHandoff";
 import EditorDraftDialogs from "@/components/common/drafts/EditorDraftDialogs.vue";
@@ -781,19 +1276,123 @@ import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
-import OFormInlineEdit from "@/lib/forms/InlineEdit/OFormInlineEdit.vue";
+import { revealFieldErrors } from "@/lib/forms/Form/useOForm";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import { useAutoName } from "@/composables/useAutoName";
 import { buildAlertAutoName } from "@/utils/autoName";
+import { savedAlertName, suggestedAlertName, unusedAlertName } from "@/utils/alerts/alertName";
+import { useQuery as useServerQuery } from "@tanstack/vue-query";
+import { alertDependenciesQuery, alertsListQuery } from "@/services/alerts.queries";
+import { librarySuggestionsQuery } from "@/services/alert_library.queries";
+import { suggestionArea, useAnomalyLibraryAccess } from "@/composables/alerts/useAlertLibrary";
 import OPageHeader from "@/lib/core/PageHeader/OPageHeader.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
+import OInlineEdit from "@/lib/forms/InlineEdit/OInlineEdit.vue";
 import CompositeAlertForm from "./composite/CompositeAlertForm.vue";
 import { childOptionsFrom } from "./composite/expression";
 import alertsService from "@/services/alerts";
-import { unreachableLine, viaIncidentLine } from "@/utils/alerts/deliveryTarget";
+import OSnapScroll from "@/lib/core/SnapScroll/OSnapScroll.vue";
+import OSettingRow from "@/lib/core/SettingRow/OSettingRow.vue";
+import type { ChoiceCardOption } from "@/lib/forms/ChoiceCards/OChoiceCards.types";
+import AlertStreamContents from "./AlertStreamContents.vue";
+import AlertStreamOption from "./AlertStreamOption.vue";
+import AlertIntentStart from "./AlertIntentStart.vue";
+import AlertDefaultsLine from "./AlertDefaultsLine.vue";
+import AlertLookAlike from "./AlertLookAlike.vue";
+import {
+  carriedThreshold,
+  describeIntent,
+  intentAlertName,
+  slotsFromForm,
+  type IntentFill,
+  type IntentId,
+} from "@/utils/alerts/alertIntents";
+import { useIntentState } from "@/composables/alerts/useIntentState";
+import type { AlreadySetUp } from "@/utils/alerts/librarySuggest.types";
+import type { ValueRange } from "@/utils/alerts/ratioThreshold";
+import {
+  GROUP_HEADER_CLASS,
+  streamRowSize,
+  alertCountsByStream,
+  insertLabelIntoPromql,
+  recentActivity,
+  recentStreams,
+  streamOptions,
+  suggestedStreams,
+  useStreamDays,
+} from "@/composables/alerts/useStreamDiscovery";
+import AlertBacktest from "./AlertBacktest.vue";
+import { replaysDay } from "@/utils/alerts/alertBacktest";
+import { provideAlertTestRun } from "@/composables/alerts/useAlertTestRun";
+import { generateSqlQuery } from "@/utils/alerts/alertQueryBuilder";
+import { getCronIntervalDifferenceInSeconds, isAboveMinRefreshInterval } from "@/utils/queryUtils";
+import {
+  isAnomalyFindId,
+  isAnomalyOnlyFindId,
+  isTieredSetting,
+  type AlertFindId,
+} from "./alertSettingFind";
+import { useAlertSettingFind } from "@/composables/alerts/useAlertSettingFind";
+import AlertFormSection from "./AlertFormSection.vue";
+import AlertOptionalGroup from "./AlertOptionalGroup.vue";
+import AlertTierPlace from "./AlertTierPlace.vue";
+import AlertSuggestionLine from "./AlertSuggestionLine.vue";
+import {
+  alertTierContext,
+  tierApplies as tierAppliesIn,
+  tierIsSet as tierIsSetIn,
+  ADVANCED_GROUP_NAMES,
+  OPTIONAL_CONDITION_ITEMS,
+  OPTIONAL_ITEM_NAMES,
+  OPTIONAL_NOTIFY_ITEMS,
+  type AdvancedGroupId,
+  type AlertSettingId,
+} from "./alertSettingTiers";
+import {
+  ALERT_SETTING_TIERS_KEY,
+  useAlertSettingTiers,
+} from "@/composables/alerts/useAlertSettingTiers";
+import {
+  ALERT_BACKTEST_SIGNAL_KEY,
+  ALERT_SUGGESTIONS_KEY,
+  useAlertSuggestions,
+} from "@/composables/alerts/useAlertSuggestions";
+import {
+  RESOLVING_PLATFORMS,
+  type BacktestSignal,
+  type SuggestionContext,
+} from "./alertSuggestions";
+import { ALERT_FORM_CONTEXT_KEY } from "./alertFormContext";
+import { usePrebuiltDestinations } from "@/composables/usePrebuiltDestinations";
+import { previewVerdictSentence } from "@/utils/alerts/alertReadBack";
+import { dataNoun, formatNumber } from "@/utils/alerts/alertCopy";
+import { countCompleteConditions } from "@/utils/alerts/alertCondition";
+import config from "@/aws-exports";
+import {
+  AGGREGATION_ENABLED_FIELD,
+  ALERT_SECTIONS,
+  type AlertSectionId,
+  type AlertSectionSlot,
+  type AlertSectionTargets,
+} from "./alertFormSections";
+import {
+  useAlertFormSections,
+  type AlertDestinationObjects,
+} from "@/composables/alerts/useAlertFormSections";
+import { shownFieldError } from "@/composables/alerts/shownFieldError";
+import useBreakpoint from "@/composables/useBreakpoint";
+import type { OSnapScrollExpose } from "@/lib/core/SnapScroll/OSnapScroll.types";
+import AlertEditStatus from "./AlertEditStatus.vue";
+import AlertEditActions from "./AlertEditActions.vue";
+import AlertUnsavedChanges from "./AlertUnsavedChanges.vue";
+import AlertRecentRuns from "./AlertRecentRuns.vue";
+import { useAlertEditHeader } from "@/composables/alerts/useAlertEditHeader";
+import { useAlertUnsavedChanges } from "@/composables/alerts/useAlertUnsavedChanges";
+import { cloneDeep, get } from "lodash-es";
+import { reachesSomeone, unreachableLine, viaIncidentLine } from "@/utils/alerts/deliveryTarget";
 import { useOnCallSetup } from "@/composables/useOnCallSetup";
 import {
   assistantObjectNameKey,
@@ -802,6 +1401,13 @@ import {
 } from "@/composables/assistant/pure";
 import { getFoldersListByType } from "@/utils/commons";
 import { useLicenseLock } from "@/composables/useFeatureLock";
+
+const RAIL_VERDICT_ICONS = {
+  fires: { name: "notifications-active", class: "text-status-error-text" },
+  quiet: { name: "check-circle", class: "text-status-positive" },
+  note: { name: "info", class: "text-text-secondary" },
+  warn: { name: "warning", class: "text-status-warning-text" },
+} as const;
 
 export default defineComponent({
   name: "ComponentAddUpdateAlert",
@@ -830,6 +1436,9 @@ export default defineComponent({
   emits: ["update:list", "cancel:hideform", "refresh:destinations", "refresh:templates"],
   components: {
     OIcon,
+    OInlineNotice,
+    AlertStarter,
+    AlertLibraryPane,
     OPageLayout,
     OBanner,
     JsonEditor,
@@ -838,11 +1447,9 @@ export default defineComponent({
     CompareWithPast,
     Advanced,
     PreviewAlert,
-    AlertSummary,
     AnomalyDetectionConfig,
     AnomalyDataPreview,
     AnomalyAlerting,
-    AnomalySummary,
     InlineSelectFolderDropdown,
     OButton,
     OToggleGroup,
@@ -852,15 +1459,31 @@ export default defineComponent({
     OTag,
     OTooltip,
     OForm,
-    OFormInlineEdit,
     OFormSelect,
     OPageHeader,
     OTruncatedText,
+    OInlineEdit,
     CompositeAlertForm,
     EditorDraftDialogs,
     AiEntryButton: defineAsyncComponent(
       () => import("@/components/ai-assistant/entry/AiEntryButton.vue"),
     ),
+    OSnapScroll,
+    OSettingRow,
+    AlertStreamContents,
+    AlertStreamOption,
+    AlertIntentStart,
+    AlertDefaultsLine,
+    AlertLookAlike,
+    AlertBacktest,
+    AlertFormSection,
+    AlertOptionalGroup,
+    AlertTierPlace,
+    AlertSuggestionLine,
+    AlertEditStatus,
+    AlertEditActions,
+    AlertUnsavedChanges,
+    AlertRecentRuns,
   },
   setup(props, { emit }) {
     const store = useStore();
@@ -878,7 +1501,53 @@ export default defineComponent({
       }
       emit(event as Parameters<typeof emit>[0], ...args);
     }) as AlertFormEmit;
-    const alertForm = useAlertForm(props, formEmit);
+    const snapScrollRef = ref<OSnapScrollExpose | null>(null);
+    // Alert Rules holds the three sections; Advanced holds the optional settings they do not show.
+    const formTab = ref<"condition" | "advanced">("condition");
+    const formTabs = computed(() => [
+      // After a Save attempt, a dot says the tab still has a field to fix.
+      {
+        key: "condition",
+        label: alertForm.t("alerts.alertRules"),
+        flagsErrors: true,
+        hasErrors: submitAttempted.value && issueCount.value > 0,
+      },
+      {
+        key: "advanced",
+        label: alertForm.t("alerts.steps.advanced"),
+        flagsErrors: false,
+        hasErrors: false,
+      },
+    ]);
+    const goToSection = (requested: string) => {
+      formTab.value = "condition";
+      // A step this alert type drops says its one sentence in step 2; real-time alerts skip step 2.
+      const known = formSections.value.some((s) => s.id === requested) ? requested : "condition";
+      const id =
+        known === "condition" && alertForm.formData.value.is_real_time === "true" ? "watch" : known;
+      snapScrollRef.value?.scrollToSection(id);
+    };
+    // A centred error leaves the previous card's band stuck over its tail; the snap scroller rests on a section stop.
+    const alertForm = useAlertForm(props, formEmit, {
+      showSection: goToSection,
+      revealControl: (el) => {
+        openOptionalAround(el);
+        snapScrollRef.value?.revealElement(el);
+      },
+      heldSaveSection: () => {
+        if (compositeNeedsChildren.value) return heldInWatch() ? "watch" : "condition";
+        if (!queryHeld.value) return undefined;
+        toast({
+          variant: "error",
+          message: alertForm.t(
+            pendingIntent.value
+              ? "alerts.messages.finishChoiceBeforeSaving"
+              : "alerts.messages.fixPromqlErrorBeforeSaving",
+          ),
+        });
+        return "watch";
+      },
+    });
     const alertEditorDraft = useAlertEditorDraft({
       form: alertForm,
       modelValue: () => props.modelValue,
@@ -899,6 +1568,25 @@ export default defineComponent({
       await calibrationHandoff.run();
     });
 
+    // A fresh alert arrives with its type and data chosen, so its first action is picking the stream.
+    onMounted(async () => {
+      await alertForm.formReady;
+      const opened = alertForm.router.currentRoute.value.query;
+      if (alertForm.beingUpdated.value || alertForm.anomalyEditMode.value) {
+        activeSection.value = "condition";
+        snapScrollRef.value?.scrollToSection("condition");
+        return;
+      }
+      // On a phone a focused field scrolls the page past the alert type and opens the keyboard.
+      if (opened.prefill || !lgUp.value) return;
+      await nextTick();
+      document
+        .querySelector<HTMLElement>(
+          '[data-test="add-alert-stream-name-select-dropdown"] [role="combobox"]',
+        )
+        ?.focus({ preventScroll: true });
+    });
+
     const cancelEditor = async () => {
       if (await alertEditorDraft.draft.confirmLeave()) emit("cancel:hideform");
     };
@@ -913,6 +1601,13 @@ export default defineComponent({
         alertName.value ? raw(alertName.value) : alertForm.t("assistant.shell.leaveGuardThisAlert"),
     });
 
+    // Alerts made from Start another way land on the list like a save, once this form's edits are settled.
+    const onStarterCreated = async () => {
+      const folderId = justAddedAlerts.value?.folderId;
+      if (await alertEditorDraft.draft.confirmLeave()) emit("update:list", folderId);
+      else takeJustAdded();
+    };
+
     // Share server SQL-validation squiggle ranges with the descendant query
     // editors (QueryEditorDialog / QueryConfig) via inject.
     provide("alertSqlErrorRanges", alertForm.sqlErrorRanges);
@@ -923,6 +1618,8 @@ export default defineComponent({
     // refresh) — reuse that response instead of a second, differently-timed
     // fetch. QueryConfig's own watcher on this prop does the actual
     // clear-if-missing comparison; this handler only forwards the list.
+    const previewValueRange = ref<ValueRange | null>(null);
+    const previewTestOpen = ref(false);
     const handleSqlSchemaUpdated = (payload: { projections: string[]; hasHaving: boolean }) => {
       alertForm.sqlAggColumnOptions.value = payload.projections;
       alertForm.sqlQueryHasHaving.value = payload.hasHaving;
@@ -972,16 +1669,10 @@ export default defineComponent({
       alertForm.setF("children", draft.children ?? []);
     };
 
-    // Composite drafts validate asynchronously against the server; until the
-    // form reports a valid expression the Save button stays disabled (the schema
-    // blocks a bad expression on submit too — this is the visible affordance).
+    // Composite drafts validate asynchronously against the server; until the form
+    // reports a valid expression, Save holds and names the reason beside it.
     const compositeValidation = ref<{ valid: boolean }>({ valid: false });
     const { silentAutoObserveDraft, destinationRequired, viaIncidentDraft, reachGap } = alertForm;
-    const compositeSaveDisabled = computed(
-      () =>
-        (isCompositeMode.value && compositeValidation.value.valid !== true) ||
-        silentAutoObserveDraft.value,
-    );
     const onCompositeValidation = (value: { valid: boolean }) => {
       compositeValidation.value = value;
     };
@@ -1006,31 +1697,35 @@ export default defineComponent({
       },
     );
 
-    // Switch activeTab when alert type changes to/from anomaly
-    watch(
-      () => alertForm.formData.value.is_real_time,
-      (newVal) => {
-        if (newVal === "anomaly") {
-          alertForm.activeTab.value = "anomaly-config";
-        } else if (alertForm.activeTab.value.startsWith("anomaly-")) {
-          alertForm.activeTab.value = "condition";
-        }
-      },
-    );
-
     const activeEvaluationStatus = computed(
       () => alertForm.previewAlertRef.value?.evaluationStatus || null,
     );
-    const alertTypeOptions = computed(() => [
-      { label: alertForm.t("alerts.scheduled"), value: "false", icon: "schedule" },
-      { label: alertForm.t("alerts.realTime"), value: "true", icon: "bolt" },
+    const alertTypeOptions = computed<ChoiceCardOption[]>(() => [
+      {
+        label: alertForm.t("alerts.scheduled"),
+        description: alertForm.t("alerts.sections.typeHelp.scheduled"),
+        value: "false",
+        icon: "schedule",
+        dataTest: "add-alert-type-tab-false",
+      },
+      {
+        label: alertForm.t("alerts.realTime"),
+        description: alertForm.t("alerts.sections.typeHelp.realtime"),
+        value: "true",
+        icon: "bolt",
+        dataTest: "add-alert-type-tab-true",
+      },
       ...(isAnomalyDetectionEnabled.value || anomalyLicenseLocked.value
         ? [
             {
               label: alertForm.t("alerts.anomalyDetection"),
+              description: anomalyLicenseLocked.value
+                ? anomalyLockedReason.value
+                : alertForm.t("alerts.sections.typeHelp.anomaly"),
               value: "anomaly",
-              icon: "query-stats",
-              locked: anomalyLicenseLocked.value,
+              icon: anomalyLicenseLocked.value ? ("lock" as const) : ("query-stats" as const),
+              disabled: anomalyLicenseLocked.value,
+              dataTest: "add-alert-type-tab-anomaly",
             },
           ]
         : []),
@@ -1039,33 +1734,87 @@ export default defineComponent({
         ? [
             {
               label: alertForm.t("alerts.compositeAlert"),
+              description: alertForm.t("alerts.sections.typeHelp.composite"),
               value: "composite",
-              icon: "account-tree",
+              icon: "account-tree" as const,
+              dataTest: "add-alert-type-tab-composite",
             },
           ]
         : []),
     ]);
 
-    const alertTabs = computed(() => {
-      const tabs = alertForm.isAnomalyMode.value
-        ? [
-            {
-              key: "anomaly-config",
-              label: alertForm.t("alerts.anomalyDetectionConfig"),
-              required: true,
-            },
-            {
-              key: "anomaly-alerting",
-              label: alertForm.t("alerts.alerting"),
-              required: alertForm.anomalyConfig.value.alert_enabled,
-            },
-          ]
-        : [
-            { key: "condition", label: alertForm.t("alerts.alertRules"), required: true },
-            { key: "advanced", label: alertForm.t("alerts.steps.advanced") },
-          ];
-      return tabs.filter((tab: any) => (tab as any).show !== false);
+    const alertTypeHelp = computed(
+      () =>
+        alertTypeOptions.value.find(
+          (o) => o.value === String(alertForm.formData.value.is_real_time),
+        )?.description ?? "",
+    );
+
+    const streamTypeOptions = computed<SelectOption[]>(() =>
+      (["logs", "metrics", "traces"] as const).map((type) => ({
+        label: alertForm.t(`alerts.sections.dataTypes.${type}.label`),
+        value: type,
+      })),
+    );
+
+    // Raw split (no trim), the same rule the alert list hides its Library button by.
+    const showsLibraryLink = computed(
+      () =>
+        !alertForm.beingUpdated.value &&
+        !alertForm.anomalyEditMode.value &&
+        !(store.state.zoConfig?.custom_hide_menus ?? "").split(",").includes("alertLibrary"),
+    );
+    const libraryOpen = ref(false);
+    // Ready-made alerts that fit the picked stream, counted on the Browse Alert Library button.
+    const anomalyLibraryAccess = useAnomalyLibraryAccess();
+    const librarySuggestions = useServerQuery(
+      computed(() => {
+        const fd = alertForm.formData.value;
+        const org = store.state.selectedOrganization?.identifier ?? "";
+        return {
+          ...librarySuggestionsQuery(org, {
+            stream_type: fd.stream_type as "logs" | "metrics" | "traces",
+            stream_name: fd.stream_name,
+          }),
+          enabled: showsLibraryLink.value && !!fd.stream_name && !!org,
+        };
+      }),
+    );
+    const libraryMatchCount = computed(() => {
+      if (!alertForm.formData.value.stream_name) return 0;
+      const area = suggestionArea(
+        {
+          pending: librarySuggestions.isPending.value,
+          error: librarySuggestions.error.value,
+          data: librarySuggestions.data.value,
+        },
+        anomalyLibraryAccess.value,
+      );
+      return area.state === "ready" ? area.total : 0;
     });
+    // The picked stream's list row already carries when it last received data.
+    const pickedStreamStats = computed(
+      () =>
+        (alertForm.schemaList.value as { name?: string; stats?: Record<string, number> }[]).find(
+          (s) => s.name === alertForm.formData.value.stream_name,
+        )?.stats,
+    );
+
+    const showsBacktest = computed(() =>
+      replaysDay(alertForm.formData.value, alertForm.isAggregationEnabled.value),
+    );
+
+    // Test it's answer stays in its panel: a row it added here would push the form down under the user.
+    provideAlertTestRun();
+
+    const backtestQuery = computed(() =>
+      generateSqlQuery(
+        alertForm.formData.value,
+        alertForm.streamFieldsMap.value,
+        false,
+        store.state.zoConfig.timestamp_column || "_timestamp",
+      ),
+    );
 
     // Mode as the subtitle, exactly as AddPanel does it ("Add Panel" / "Edit
     // Panel"): the header then reads NAME first, what-you're-doing second, and
@@ -1073,11 +1822,6 @@ export default defineComponent({
     // back button's label, so the subtitle no longer repeats it.
     const headerModeLabel = computed(() => {
       const editing = alertForm.beingUpdated.value || alertForm.anomalyEditMode.value;
-      if (alertForm.isAnomalyMode.value) {
-        return editing
-          ? alertForm.t("alerts.editAnomalyMode")
-          : alertForm.t("alerts.addAnomalyMode");
-      }
       return editing ? alertForm.t("alerts.editAlertMode") : alertForm.t("alerts.addAlertMode");
     });
 
@@ -1121,9 +1865,7 @@ export default defineComponent({
       alertForm.updateStreams();
     };
 
-    // Alert type now lives in a toggle group, not an OFormSelect, so it writes
-    // the ONE form directly. The existing watch on is_real_time still drives the
-    // anomaly/composite tab switch.
+    // Alert type is not an OFormSelect, so it writes the form directly.
     const onAlertTypeChange = (value: unknown) => {
       if (value === "anomaly" && anomalyLicenseLocked.value) return;
       alertForm.setF("is_real_time", value);
@@ -1133,6 +1875,518 @@ export default defineComponent({
         alertForm.setF("query_condition.type", "custom");
       }
     };
+
+    const { lgUp } = useBreakpoint();
+    const activeSection = ref<AlertSectionId>("watch");
+    const visitedSections = ref<ReadonlySet<AlertSectionId>>(new Set());
+    // A threshold typed in the step-1 sentence is the user's, as one typed in step 2 is.
+    const sentenceThreshold = ref(false);
+    watch(activeSection, (now, left) => {
+      if (now === "notify") nameDue.value = true;
+      // A jump past a section (a read-back link, the find field) passes it too, so it says what it needs.
+      const passed = ALERT_SECTIONS.slice(
+        0,
+        ALERT_SECTIONS.findIndex((x) => x.id === now),
+      );
+      visitedSections.value = new Set([...visitedSections.value, left, ...passed.map((x) => x.id)]);
+    });
+
+    const isEditing = computed(
+      () => alertForm.beingUpdated.value || alertForm.anomalyEditMode.value,
+    );
+
+    // Filled by template refs after mount; until then every step renders its slices inline.
+    const sectionTargets = reactive<AlertSectionTargets>({});
+    const setSectionTarget = (slot: AlertSectionSlot, el: unknown) => {
+      const next = el instanceof HTMLElement ? el : null;
+      if (sectionTargets[slot] !== next) sectionTargets[slot] = next;
+    };
+    // The rows of section 1 below the chips; each names the slot its step teleports into.
+    // They wait for a stream, as section 2 does.
+    type WatchRow = {
+      key: string;
+      label: I18nText;
+      slot: AlertSectionSlot;
+      note?: AlertSectionSlot;
+    };
+    const watchRows = computed((): WatchRow[] => {
+      if (sectionLockedText("condition")) return [];
+      const t = alertForm.t;
+      const watch = (slot: AlertSectionSlot): WatchRow => ({
+        key: "watch",
+        label: t("alerts.sections.rows.watch"),
+        slot,
+        note: "watchNote",
+      });
+      if (isCompositeMode.value) return [watch("compositeChildren")];
+      const define = (slot: AlertSectionSlot): WatchRow => ({
+        key: "define",
+        label: t("alerts.sections.rows.whichEvents"),
+        slot,
+      });
+      if (alertForm.isAnomalyMode.value) {
+        return [
+          define("anomalyMode"),
+          watch("anomalyCondition"),
+          {
+            key: "where",
+            label: t("alerts.form.filter.where"),
+            slot: "anomalyFilters",
+            note: "whereNote",
+          },
+          { key: "over", label: t("alerts.sections.rows.over"), slot: "anomalyWindow" },
+        ];
+      }
+      return [
+        define("watchMode"),
+        watch("watchMeasure"),
+        {
+          key: "where",
+          label: t("alerts.form.filter.where"),
+          slot: "watchFilters",
+          note: "whereNote",
+        },
+        { key: "per", label: t("alerts.sections.rows.per"), slot: "watchGroup" },
+        { key: "over", label: t("alerts.sections.rows.over"), slot: "watchWindow" },
+        { key: "alertWhen", label: t("alerts.sections.rows.alertWhen"), slot: "watchThreshold" },
+      ];
+    });
+    // The chip helpers explain the filter values, or the PromQL label matcher when the query is PromQL.
+    const intentHelpersTarget = computed(() =>
+      !alertForm.isAnomalyMode.value && alertForm.formData.value.query_condition?.type === "promql"
+        ? sectionTargets.watchNote
+        : sectionTargets.whereNote,
+    );
+
+    // Anomaly edits keep their own header trail and save path.
+    const isEditingAlert = computed(
+      () => alertForm.beingUpdated.value && !alertForm.isAnomalyMode.value,
+    );
+    const editAlertId = computed(() =>
+      String(
+        alertForm.formData.value?.id ?? props.modelValue?.id ?? props.modelValue?.alert_id ?? "",
+      ),
+    );
+    const editFolderId = computed(() => {
+      const id = alertForm.activeFolderId.value;
+      return (Array.isArray(id) ? id[0] : id) || undefined;
+    });
+    // Switching the measure off drops the aggregation from the payload, so the switch is tracked with the values.
+    const trackedValues = computed(() => ({
+      ...alertForm.formData.value,
+      [AGGREGATION_ENABLED_FIELD]: alertForm.isAggregationEnabled.value,
+    }));
+    const unsaved = useAlertUnsavedChanges({
+      values: trackedValues,
+      enabled: () => isEditingAlert.value,
+      ready: alertForm.formReady,
+    });
+    const editHeader = useAlertEditHeader({
+      alertId: () => (isEditingAlert.value ? editAlertId.value : ""),
+      name: () => String(unsaved.baseline.value?.name ?? alertForm.formData.value?.name ?? ""),
+      folderId: () => editFolderId.value,
+      onEnabledSaved: (enabled) => {
+        alertForm.setF("enabled", enabled);
+        unsaved.acceptSaved("enabled", enabled);
+      },
+    });
+    const discardChanges = async () => {
+      const saved = unsaved.baseline.value;
+      if (!saved) return;
+      const { [AGGREGATION_ENABLED_FIELD]: aggregationEnabled, ...base } = saved;
+      const current = alertForm.formData.value;
+      const streamChanged =
+        current.stream_type !== base.stream_type || current.stream_name !== base.stream_name;
+      alertForm.resetForm(cloneDeep(base));
+      alertForm.isAggregationEnabled.value = aggregationEnabled === true;
+      // The restored form matches the saved alert, so no stored draft should offer the edits back.
+      alertEditorDraft.draft.discard();
+      // Steps hold local copies of what they first read, so they remount on the restored values.
+      alertEditorDraft.formKey.value += 1;
+      if (streamChanged && base.stream_name) {
+        await alertForm.updateStreamFields(String(base.stream_name));
+      }
+    };
+
+    const submitAttempted = alertForm.form.useStore((s) => s.submissionAttempts > 0);
+    // These mark a section for the list; the schema counts the field errors behind them.
+    const cronSaveProblem = computed(() => {
+      const tc = alertForm.formData.value?.trigger_condition;
+      if (tc?.frequency_type !== "cron") return false;
+      if (!tc.cron || !tc.timezone || !isSixFieldCron(tc.cron)) return true;
+      try {
+        const seconds = getCronIntervalDifferenceInSeconds(tc.cron);
+        return (
+          typeof seconds === "number" && !isAboveMinRefreshInterval(seconds, store.state?.zoConfig)
+        );
+      } catch {
+        return true;
+      }
+    });
+    // A chosen intent whose sentence still has an empty filter or measure: nothing is written or previewed.
+    const pendingIntent = ref<IntentId | null>(null);
+    // A chip still waiting for a choice, or PromQL the preview rejects, would save a different query.
+    const queryHeld = computed(() => {
+      const fd = alertForm.formData.value;
+      if (fd?.is_real_time !== "false") return false;
+      if (pendingIntent.value) return true;
+      return (
+        fd.query_condition?.type === "promql" &&
+        alertForm.previewAlertRef.value?.queryFailed === true
+      );
+    });
+    const querySaveProblem = computed(() => {
+      const fd = alertForm.formData.value;
+      if (fd?.is_real_time !== "false") return false;
+      if (queryHeld.value) return true;
+      const qc = fd.query_condition ?? {};
+      if (qc.type === "sql")
+        return !String(qc.sql ?? "").trim() || !!alertForm.sqlQueryErrorMsg.value?.trim();
+      if (qc.type === "promql") return !String(qc.promql ?? "").trim();
+      return false;
+    });
+    const sqlCheckFailed = computed(() => {
+      const fd = alertForm.formData.value;
+      return (
+        fd?.is_real_time === "false" &&
+        fd.query_condition?.type === "sql" &&
+        !!String(fd.query_condition.sql ?? "").trim() &&
+        !!alertForm.sqlQueryErrorMsg.value?.trim()
+      );
+    });
+    // Same gate as the incident switch in AlertSettings: a prefilled flag elsewhere opens nothing.
+    const incidentsEnabled = computed(
+      () =>
+        (config.isEnterprise === "true" || config.isCloud === "true") &&
+        store.state.zoConfig?.incidents_enabled === true,
+    );
+    const {
+      sections: formSections,
+      items: sectionItems,
+      errorCounts,
+      defaults: saveDefaults,
+    } = useAlertFormSections({
+      // The server's SQL check is not a schema rule, so a failed one is counted here.
+      extraErrors: computed(() => ({
+        watch: submitAttempted.value && sqlCheckFailed.value ? 1 : 0,
+      })),
+      invalid: computed(() => ({
+        watch: !!querySaveProblem.value,
+        schedule: !!cronSaveProblem.value,
+      })),
+      fieldMeta: alertForm.visibleFieldMeta,
+      formData: alertForm.formData,
+      destinationObjects: computed(() => props.destinations as AlertDestinationObjects),
+      anomalyConfig: alertForm.anomalyConfig,
+      anomalyStreamDays: useStreamDays(
+        () => store.state.selectedOrganization?.identifier ?? "",
+        () => (alertForm.isAnomalyMode.value ? String(alertForm.formData.value.stream_type) : ""),
+        () => String(alertForm.formData.value.stream_name ?? ""),
+      ),
+      isAnomalyMode: alertForm.isAnomalyMode,
+      isAggregationEnabled: alertForm.isAggregationEnabled,
+      isEditing: computed(() => alertForm.beingUpdated.value || alertForm.anomalyEditMode.value),
+      incidentsEnabled,
+      changedSections: unsaved.sections,
+      visited: visitedSections,
+      queryFailed: computed(
+        () => sqlCheckFailed.value || alertForm.previewAlertRef.value?.queryFailed === true,
+      ),
+      t: alertForm.t,
+    });
+
+    // The header's name is in no section, but Save and the tab dot still count it.
+    const nameFieldError = shownFieldError(alertForm.form, "name");
+    const issueCount = computed(
+      () =>
+        Object.values(errorCounts.value).reduce((sum, count) => sum + count, 0) +
+        (nameFieldError.value ? 1 : 0),
+    );
+    const saveLabel = computed(() => {
+      if (issueCount.value > 0) {
+        return alertForm.t(
+          "alerts.form.save.fixIssues",
+          { count: issueCount.value },
+          issueCount.value,
+        );
+      }
+      if (alertForm.isAnomalyMode.value && !alertForm.anomalyEditMode.value) {
+        return alertForm.t("alerts.saveAndTrain");
+      }
+      return isEditingAlert.value
+        ? alertForm.t("alerts.editMode.saveChanges")
+        : alertForm.t("alerts.save");
+    });
+    // A composite with too few alerts is fixed in section 1, where its alerts are picked.
+    const heldInWatch = () =>
+      isCompositeMode.value && (alertForm.formData.value.children?.length ?? 0) < 2;
+    const compositeNeedsChildren = computed(
+      () => isCompositeMode.value && compositeValidation.value.valid !== true,
+    );
+    // Names beside Save the sections it will not save yet; the link goes where the first fix is.
+    const issueSections = computed(() => {
+      const titles = sectionItems.value
+        .filter((item) => (errorCounts.value[item.id as AlertSectionId] ?? 0) > 0)
+        .map((item) => item.title);
+      return titles.length
+        ? raw(new Intl.ListFormat(getIntlLocale(), { type: "conjunction" }).format(titles))
+        : "";
+    });
+    const goToSaveReason = () => {
+      if (issueCount.value > 0) alertForm.focusOnFirstError();
+      else goToSection(querySaveProblem.value || heldInWatch() ? "watch" : "condition");
+    };
+
+    // A real-time alert has no window to count, so the preview offers no verdict to restate.
+    const railVerdict = computed<{
+      text: string;
+      tone: "fires" | "quiet" | "note" | "warn";
+    } | null>(() => {
+      const status = activeEvaluationStatus.value;
+      const fd = alertForm.formData.value;
+      if (alertForm.isAnomalyMode.value || !fd.stream_name || pendingIntent.value) return null;
+      if (fd.is_real_time === "true") {
+        // Every matching event fires, so with no filter every event in the stream does.
+        const hasFilter = countCompleteConditions(fd.query_condition?.conditions) > 0;
+        return {
+          text: previewVerdictSentence(
+            status ?? { wouldTrigger: true, reason: "" },
+            fd,
+            alertForm.t,
+            {
+              hasFilter,
+            },
+          ),
+          tone: status?.count !== undefined && !hasFilter ? "warn" : "note",
+        };
+      }
+      // The save check is stricter than the preview run, so its error also leaves nothing to judge.
+      if (!status || fd.is_real_time !== "false" || sqlCheckFailed.value) return null;
+      if (status.note) return { text: status.reason, tone: status.note };
+      // Before step 2 the threshold is the form's starter, so the rail states the value, not a verdict.
+      const undecided =
+        !isEditingAlert.value &&
+        !visitedSections.value.has("condition") &&
+        activeSection.value !== "condition" &&
+        !sentenceThreshold.value;
+      if (undecided && (status.grouped || fd.query_condition?.type === "promql")) return null;
+      // An empty value threshold leaves nothing to judge; a measured value still helps pick one.
+      const noThreshold = alertForm.valueThresholdMissing.value;
+      if (noThreshold && status.value === undefined) return null;
+      return {
+        text: previewVerdictSentence(status, fd, alertForm.t, {
+          countsEvents:
+            fd.query_condition?.type === "custom" && !alertForm.isAggregationEnabled.value,
+          undecided,
+        }),
+        tone: noThreshold || undecided ? "note" : status.wouldTrigger ? "fires" : "quiet",
+      };
+    });
+
+    // Red when the threshold that fires is one the form filled in, not one the user chose.
+    const firesOnSave = computed<"untouched" | "set" | null>(() => {
+      if (isEditingAlert.value || railVerdict.value?.tone !== "fires") return null;
+      if (alertForm.valueThresholdMissing.value) return null;
+      return alertForm.valueThresholdUntouched.value ? "untouched" : "set";
+    });
+    // Anomaly detection with its alerting off never notifies, so it is not told that nobody hears.
+    const nobodyTold = computed(() => {
+      if (alertForm.isAnomalyMode.value) {
+        const anomaly = alertForm.anomalyConfig.value ?? {};
+        return !!anomaly.alert_enabled && !anomaly.alert_destination_ids?.length;
+      }
+      return !reachesSomeone(alertForm.formData.value ?? {}, store.state.zoConfig);
+    });
+
+    const tierContext = computed(() =>
+      alertTierContext({
+        isRealTime: String(alertForm.formData.value.is_real_time),
+        queryType: alertForm.formData.value.query_condition?.type,
+        incidentsEnabled: incidentsEnabled.value,
+        oncallEnabled: store.state.zoConfig?.oncall_enabled === true,
+        suppressRepeatsEnabled: config.isEnterprise === "true" || config.isCloud === "true",
+        generatedSql: !!alertForm.generatedSqlQuery.value,
+      }),
+    );
+    const tierValues = () => ({
+      form: alertForm.formData.value,
+      anomaly: alertForm.isAnomalyMode.value ? alertForm.anomalyConfig.value : null,
+    });
+    const tierAvailable = (id: AlertSettingId) =>
+      tierAppliesIn(id, tierContext.value, tierValues());
+    const tierIsSet = (id: AlertSettingId) => tierIsSetIn(id, tierValues());
+    const tiers = useAlertSettingTiers({ available: tierAvailable, isSet: tierIsSet });
+    // Each section's Optional Settings group: the settings it holds, folded until one is used.
+    const optionalItems = computed(() => {
+      const condition = OPTIONAL_CONDITION_ITEMS.filter((id) => tierAvailable(id));
+      return { condition, notify: OPTIONAL_NOTIFY_ITEMS.filter((id) => tierAvailable(id)) };
+    });
+    const optionalSummary = (section: "condition" | "notify"): I18nText => {
+      const items = optionalItems.value[section];
+      const names = items.map((id) => alertForm.t(OPTIONAL_ITEM_NAMES[id]));
+      const set = items.filter((id) => tierIsSet(id)).length;
+      if (set) names.unshift(alertForm.t("alerts.sections.optional.setCount", { count: set }));
+      return raw(names.join(" · "));
+    };
+    const openOptional = (section: AlertSectionId) => {
+      if (!tiers.view(section).expanded) tiers.toggle(section);
+    };
+    // A setting in use opens its group, as does a Save with errors in the section.
+    for (const section of ["condition", "notify"] as const) {
+      watch(
+        () =>
+          optionalItems.value[section].some((id) => tiers.isRevealed(id)) ||
+          (submitAttempted.value && (errorCounts.value[section] ?? 0) > 0),
+        (open) => open && openOptional(section),
+        { immediate: true },
+      );
+    }
+    // Find can land on a control in a folded group: open it before the jump measures or focuses it.
+    const openOptionalAround = (el: HTMLElement) => {
+      const body = el.closest<HTMLElement>("[data-optional-group-body]");
+      const section = body?.dataset.optionalGroupBody;
+      if (!body || (section !== "condition" && section !== "notify")) return;
+      openOptional(section);
+      body.style.removeProperty("display");
+    };
+    // Condition rows read the query, so on a new alert they wait for a stream, as section 2 does.
+    const advancedShows = (group: AdvancedGroupId) =>
+      tiers.advancedRows(group).length > 0 &&
+      !(group === "condition" && sectionLockedText("condition"));
+    provide(ALERT_SETTING_TIERS_KEY, tiers);
+
+    const findAvailable = (id: AlertFindId): boolean => {
+      const fd = alertForm.formData.value;
+      if (alertForm.isAnomalyMode.value) {
+        if (id === "name" || id === "folder") {
+          return !alertForm.beingUpdated.value && !alertForm.anomalyEditMode.value;
+        }
+        return isAnomalyFindId(id) || (isTieredSetting(id) && tierAvailable(id));
+      }
+      if (isAnomalyOnlyFindId(id)) return false;
+      const composite = isCompositeMode.value;
+      const mode = fd.query_condition?.type || "custom";
+      // SQL shows its own Simple/Multi toggle outside the tiered group-by row.
+      if (id === "groupBy" && mode === "sql" && !composite) {
+        return fd.is_real_time === "false";
+      }
+      if (isTieredSetting(id)) return tierAvailable(id);
+      switch (id) {
+        case "streamType":
+        case "stream":
+          return !composite;
+        case "filters":
+          return !composite && mode === "custom";
+        case "queryEditor":
+          return !composite && mode !== "custom";
+        case "threshold":
+        case "checkEvery":
+        case "timezone":
+        case "lookBack":
+          return fd.is_real_time === "false";
+        case "name":
+        case "folder":
+          return !alertForm.beingUpdated.value;
+        default:
+          return true;
+      }
+    };
+    const settingFind = useAlertSettingFind({
+      t: alertForm.t,
+      available: findAvailable,
+      tiers,
+      goToSection,
+      showTab: (tab) => (formTab.value = tab),
+      reveal: (el) => {
+        if (formTab.value === "advanced") return el.scrollIntoView({ block: "center" });
+        openOptionalAround(el);
+        snapScrollRef.value?.revealElement(el);
+      },
+    });
+    // Find opens the tab the setting lives on and lands on it there.
+    const findSetting = (id: string) => settingFind.select(id);
+
+    // Only the 24 h check writes this; null until it has a finished result.
+    const backtestSignal = ref<BacktestSignal | null>(null);
+    provide(ALERT_BACKTEST_SIGNAL_KEY, backtestSignal);
+
+    const { detectPrebuiltType } = usePrebuiltDestinations();
+    const resolvingDestinations = computed(() =>
+      (alertForm.formData.value.destinations ?? []).filter((name: string) => {
+        const destination = (props.destinations as { name?: string }[]).find(
+          (d) => d?.name === name,
+        );
+        const platform = destination ? detectPrebuiltType(destination as any) : null;
+        return (RESOLVING_PLATFORMS as readonly string[]).includes(platform ?? "");
+      }),
+    );
+    const suggestionContext = computed<SuggestionContext>(() => {
+      const fd = alertForm.formData.value;
+      return {
+        shape: tierContext.value.shape,
+        kind: tierContext.value.kind,
+        promql: String(fd.query_condition?.promql ?? ""),
+        ruleMode: fd.query_condition?.promql_rule_mode === true,
+        backtest: backtestSignal.value,
+        resolvingDestinations: resolvingDestinations.value,
+        createsIncident: fd.creates_incident === true,
+        oncallSet: tierIsSet("oncall"),
+        available: tierAvailable,
+        isSet: tierIsSet,
+      };
+    });
+    const suggestions = useAlertSuggestions({
+      context: suggestionContext,
+      scope: () => ({
+        user: store.state.userInfo?.email ?? "",
+        org: store.state.selectedOrganization?.identifier ?? "",
+        alertId: isEditingAlert.value && editAlertId.value ? editAlertId.value : null,
+      }),
+      tiers,
+      t: alertForm.t,
+      focus: (id) => findSetting(id),
+    });
+    provide(ALERT_SUGGESTIONS_KEY, suggestions);
+
+    provide(ALERT_FORM_CONTEXT_KEY, {
+      isEditing: computed(() => alertForm.beingUpdated.value || alertForm.anomalyEditMode.value),
+      goToSection,
+      reveal: (el: HTMLElement) => snapScrollRef.value?.revealElement(el),
+      openSetting: (id: string) => findSetting(id),
+      conditionNote: ref(null),
+      thresholdGuide: shallowRef(null),
+      previewStatus: activeEvaluationStatus,
+    });
+
+    // An enabled alert checking at least daily should have recent checks; none is then a problem.
+    const recentChecksExpectedEvery = computed(() => {
+      const fd = alertForm.formData.value;
+      const every = Number(fd.trigger_condition?.frequency);
+      return fd.enabled !== false &&
+        fd.is_real_time === "false" &&
+        fd.trigger_condition?.frequency_type !== "cron" &&
+        every > 0 &&
+        every <= 1440
+        ? every
+        : undefined;
+    });
+    const isCronSchedule = computed(
+      () => alertForm.formData.value.trigger_condition?.frequency_type === "cron",
+    );
+
+    // Real-time alerts skip section 2, so their preview stays in the rail.
+    const railInCondition = computed(
+      () =>
+        !lgUp.value &&
+        !!sectionTargets.narrowPreview &&
+        alertForm.formData.value.is_real_time !== "true",
+    );
+    const conditionHelp = computed(() => {
+      if (isCompositeMode.value) return alertForm.t("alerts.sections.condition.helpComposite");
+      if (alertForm.isAnomalyMode.value)
+        return alertForm.t("alerts.sections.condition.helpAnomaly");
+      return alertForm.t("alerts.sections.condition.help");
+    });
 
     // ── Save-mode dialog copy ────────────────────────────────────────────────
     // Mode names match the QueryConfig mode toggle.
@@ -1193,8 +2447,43 @@ export default defineComponent({
     // change — until the first keystroke in the header, after which the name is
     // the user's. Editing an existing alert (or anomaly) is excluded outright:
     // a saved name is never regenerated behind the user's back.
+    const folderAlerts = useServerQuery(
+      computed(() => ({
+        ...alertsListQuery(
+          store.state.selectedOrganization.identifier,
+          String(alertForm.activeFolderId.value ?? "default"),
+        ),
+        enabled: !alertForm.beingUpdated.value && !alertForm.anomalyEditMode.value,
+      })),
+    );
+    const takenAlertNames = computed(
+      () =>
+        new Set<string>(
+          (folderAlerts.data.value ?? []).map((a: { name?: string }) => a.name ?? ""),
+        ),
+    );
+    // Offered only once the user reaches the name (or saves), so the name never renames itself mid-form.
+    const nameDue = ref(false);
+    // A starter's name says what it watches, read from the form so step 2's changes reach it.
+    const intentState = useIntentState(alertForm.form);
+    const intentName = computed(() => {
+      const intent = intentState.intent;
+      const data = alertForm.formData.value;
+      if (!intent || !data.stream_name) return "";
+      const read = (path: string) => get(data, path);
+      const slots = { ...intentState.slots, ...slotsFromForm(intent, read, intentState.slots) };
+      const metrics = data.stream_type === "metrics";
+      const d = describeIntent(intent, slots, { stream: data.stream_name, metrics });
+      return intentAlertName(d, data.stream_type);
+    });
     const alertNameSuggestion = computed(() =>
-      buildAlertAutoName(alertForm.formData.value, alertForm.t),
+      unusedAlertName(
+        suggestedAlertName(buildAlertAutoName(alertForm.formData.value, alertForm.t), {
+          due: nameDue.value,
+          fromLibrary: intentName.value,
+        }),
+        takenAlertNames.value,
+      ),
     );
     const alertAutoName = useAutoName({
       suggestion: alertNameSuggestion,
@@ -1202,6 +2491,46 @@ export default defineComponent({
       apply: (name: string) => alertForm.setF("name", name),
       enabled: () => !alertForm.beingUpdated.value && !alertForm.anomalyEditMode.value,
     });
+    // While typing, the field keeps the user's text and this line names what it will save as.
+    const nameSavedAs = computed(() => {
+      const typed = String(alertForm.formData.value?.name ?? "");
+      const saved = savedAlertName(typed);
+      return !nameFieldError.value && saved && saved !== typed ? saved : "";
+    });
+    const applySavedName = () => {
+      if (nameSavedAs.value) alertForm.setF("name", nameSavedAs.value);
+    };
+    // The folder list was read when the form opened; someone may have saved this name since.
+    const recheckName = async () => {
+      if (alertForm.beingUpdated.value || alertForm.anomalyEditMode.value) return;
+      await folderAlerts.refetch();
+      await nextTick();
+      if (!String(alertForm.form.state.values.name ?? "").trim()) return;
+      await alertForm.form.validateField("name", "change");
+      revealFieldErrors(alertForm.form, ["name"]);
+    };
+    watch(activeSection, (now) => {
+      if (now === "notify") void recheckName();
+    });
+
+    // Saving a nameless alert names it from what it watches instead of stopping on the name.
+    const saveAlert = async () => {
+      nameDue.value = true;
+      await nextTick();
+      if (!String(alertForm.form.state.values.name ?? "").trim()) alertAutoName.resetToAuto();
+      await alertForm.handleSave();
+    };
+    const onHeaderNameInput = (name: string) => {
+      alertForm.setF("name", name);
+      alertAutoName.markManual();
+    };
+    // The header has no field of its own to leave, so committing it shows the name's error.
+    const onHeaderNameCommit = () => {
+      applySavedName();
+      alertAutoName.onCommit(alertForm.formData.value?.name ?? "");
+      revealFieldErrors(alertForm.form, ["name"]);
+      void recheckName();
+    };
 
     // Its SQL is compiled from its Sigma rule, so the server refuses query edits from here.
     const siemDetectionId = computed(() => {
@@ -1222,10 +2551,237 @@ export default defineComponent({
         },
       });
 
+    // Freshness is judged when the type's list lands, from the stats each row already carries.
+    // The org's alerts (the dependency view's cached read), for which streams other alerts watch.
+    const alertRows = useServerQuery(() => ({
+      ...alertDependenciesQuery(store.state.selectedOrganization?.identifier ?? ""),
+      enabled: !!store.state.selectedOrganization?.identifier,
+    }));
+    const streamPickerOptions = computed(() =>
+      streamOptions(alertForm.schemaList.value as any[], {
+        t: alertForm.t,
+        nowUs: Date.now() * 1000,
+        suggested: suggestedStreams(
+          {
+            searched: {
+              streams: recentStreams(
+                store.state.selectedOrganization?.identifier ?? "",
+                alertForm.formData.value.stream_type,
+              ),
+              streamType: alertForm.formData.value.stream_type,
+            },
+            alertCounts: alertCountsByStream(
+              alertRows.data.value ?? [],
+              alertForm.formData.value.stream_type,
+              String([alertForm.activeFolderId.value as string | string[]].flat()[0] || "default"),
+            ),
+          },
+          alertForm.t,
+        ),
+        activeNow: (name: string) =>
+          recentActivity(
+            {
+              org: store.state.selectedOrganization?.identifier ?? "",
+              streamType: alertForm.formData.value.stream_type,
+            },
+            name,
+          ),
+      }),
+    );
+    const onMetricLabelInsert = ({ label, value }: { label: string; value?: string }) => {
+      const condition = alertForm.formData.value.query_condition;
+      const current = condition.type === "promql" ? (condition.promql ?? "") : "";
+      if (condition.type !== "promql") alertForm.updateTab("promql");
+      alertForm.updatePromqlQuery(
+        insertLabelIntoPromql(current, alertForm.formData.value.stream_name, label, value),
+      );
+    };
+
+    // ── Intent start (section 1): a chip or a ready-made card fills sections 2–4, nothing is saved ──
+    const showsIntentStart = computed(
+      () =>
+        !isEditing.value &&
+        !isCompositeMode.value &&
+        !!alertForm.formData.value.stream_name &&
+        !alertForm.isLoadingPrefill.value,
+    );
+    const appliedIntent = ref<{ fill: IntentFill; label: I18nText } | null>(null);
+    // A chip's picks read as its sentence while the form is still the query it wrote; Build It Myself,
+    // another tab or alert type, and anomaly starters (whose controls only section 1 shows) use the rows.
+    // Build It Myself was pressed, so the default count no longer reads as the Count events chip.
+    const builtByHand = ref(false);
+    // The form's default condition, a plain count of matching events.
+    const plainCount = computed(() => {
+      const fd = alertForm.formData.value;
+      return (
+        fd.is_real_time === "false" &&
+        fd.query_condition?.type === "custom" &&
+        !alertForm.isAggregationEnabled.value
+      );
+    });
+    // Before any pick, the default count reads as the Count events chip and its sentence; nothing is written.
+    const defaultCount = computed(
+      () => !appliedIntent.value && !pendingIntent.value && !builtByHand.value && plainCount.value,
+    );
+    const intentActive = computed<IntentId | null>(
+      () =>
+        appliedIntent.value?.fill.intent ??
+        pendingIntent.value ??
+        (defaultCount.value ? "countWhere" : null),
+    );
+    const showsSentence = computed(() => {
+      const fd = alertForm.formData.value;
+      if (!showsIntentStart.value || alertForm.isAnomalyMode.value) return false;
+      if (pendingIntent.value || defaultCount.value) return true;
+      const fill = appliedIntent.value?.fill;
+      return (
+        !!fill &&
+        fd.query_condition?.type === fill.values["query_condition.type"] &&
+        String(fd.is_real_time) === fill.howItChecks
+      );
+    });
+
+    // Sections 2 and 3 open once a stream is picked; an edit, or a Save that shows every error, never locks them.
+    const sectionLockedText = (id: AlertSectionId): I18nText | undefined => {
+      if (id === "watch" || isEditing.value || submitAttempted.value || isCompositeMode.value) {
+        return undefined;
+      }
+      if (String(alertForm.formData.value.stream_name ?? "").trim()) return undefined;
+      return id === "condition"
+        ? alertForm.t("alerts.sections.locked.condition")
+        : alertForm.t("alerts.sections.locked.notify");
+    };
+    const sectionErrorText = (id: AlertSectionId): I18nText | undefined => {
+      const count = errorCounts.value[id] ?? 0;
+      return count > 0 ? alertForm.t("alerts.sections.needsFix", { count }, count) : undefined;
+    };
+    let intentBaseline: any = null;
+    const intentPaths = new Set<string>();
+
+    // Undoes only what the last intent wrote, so edits elsewhere in the form stay.
+    const restoreIntent = () => {
+      pendingIntent.value = null;
+      if (!intentBaseline || !appliedIntent.value) return;
+      intentPaths.forEach((path) => alertForm.setF(path, cloneDeep(get(intentBaseline, path))));
+      intentPaths.clear();
+      appliedIntent.value = null;
+      // The ready-made query's check result belongs to it, not to the restored builder.
+      alertForm.sqlQueryErrorMsg.value = "";
+      void nextTick(() => alertForm.previewAlertRef.value?.refreshData?.());
+    };
+    const holdBaseline = () => {
+      if (!appliedIntent.value) intentBaseline = cloneDeep(alertForm.formData.value);
+    };
+
+    const applyIntent = async ({ fill, label }: { fill: IntentFill; label: I18nText }) => {
+      const carried = carriedThreshold(appliedIntent.value?.fill, fill, (path) =>
+        get(alertForm.formData.value, path),
+      );
+      holdBaseline();
+      restoreIntent();
+      builtByHand.value = false;
+      if (String(alertForm.formData.value.is_real_time) !== fill.howItChecks) {
+        intentPaths.add("is_real_time");
+        intentPaths.add("query_condition.type");
+        onAlertTypeChange(fill.howItChecks);
+      }
+      Object.entries({ ...fill.values, ...carried }).forEach(([path, value]) => {
+        intentPaths.add(path);
+        alertForm.setF(path, cloneDeep(value));
+      });
+      // A new object, so the anomaly step's own form re-seeds from it instead of writing its old values back.
+      if (fill.anomaly)
+        alertForm.anomalyConfig.value = { ...alertForm.anomalyConfig.value, ...fill.anomaly };
+      if (fill.vrl) alertForm.showVrlFunction.value = true;
+      alertForm.isAggregationEnabled.value = fill.aggregation;
+      // Set before the tick: a re-render without the intent unmounts step 1's rows and drops the
+      // field being typed in (its value and focus).
+      appliedIntent.value = { fill, label };
+      await nextTick();
+      if (fill.values["query_condition.type"] === "custom") {
+        (
+          alertForm.step2Ref.value as { syncMeasureFromForm?: () => void } | null
+        )?.syncMeasureFromForm?.();
+      }
+    };
+
+    const onIntentPending = async ({ intent }: { intent: IntentId }) => {
+      restoreIntent();
+      builtByHand.value = false;
+      await nextTick();
+      pendingIntent.value = intent;
+    };
+    // Switching to SQL or PromQL answers the pending intent with a query of the user's own.
+    // Only the type counts: step 2 re-syncs the restored builder after the tick, which is no answer.
+    watch(
+      () => alertForm.formData.value.query_condition?.type,
+      () => (pendingIntent.value = null),
+    );
+
+    // A Look back edit in step 2, so Check every follows as in the settings.
+    const setLookBack = (minutes: number | "") =>
+      (
+        alertForm.step4Ref.value as { handlePeriodChange?: (value: unknown) => void } | null
+      )?.handlePeriodChange?.(minutes);
+
+    // The builder or editor sits in section 1, under the chips, so Build It Myself stays here.
+    const startFromScratch = () => {
+      restoreIntent();
+      builtByHand.value = true;
+      void nextTick(() => {
+        const row = document.querySelector<HTMLElement>('[data-test="add-alert-watch-row-watch"]');
+        if (row) snapScrollRef.value?.revealElement(row);
+      });
+    };
+
+    const openExistingAlert = (alert: AlreadySetUp) =>
+      alertForm.router.push({
+        name: "alertList",
+        query: {
+          alert_id: alert.alert_id,
+          action: "update",
+          name: alert.name,
+          org_identifier: store.state.selectedOrganization.identifier,
+        },
+      });
+
+    // A new stream or type starts the intents over; what an intent wrote stays as ordinary values.
+    watch(
+      () => `${alertForm.formData.value.stream_type}/${alertForm.formData.value.stream_name}`,
+      () => {
+        appliedIntent.value = null;
+        pendingIntent.value = null;
+        builtByHand.value = false;
+        sentenceThreshold.value = false;
+        intentBaseline = null;
+        intentPaths.clear();
+      },
+    );
+
     return {
+      GROUP_HEADER_CLASS,
+      streamRowSize,
       raw,
       siemDetectionId,
       openInSecurity,
+      streamPickerOptions,
+      onMetricLabelInsert,
+      showsIntentStart,
+      showsSentence,
+      intentActive,
+      defaultCount,
+      plainCount,
+      sentenceThreshold,
+      libraryMatchCount,
+      pickedStreamStats,
+      formatNumber,
+      appliedIntent,
+      pendingIntent,
+      applyIntent,
+      setLookBack,
+      onIntentPending,
+      startFromScratch,
+      openExistingAlert,
       ...alertForm,
       alertDraft: alertEditorDraft.draft,
       calibrationHandoff,
@@ -1233,6 +2789,8 @@ export default defineComponent({
       draftFormKey: alertEditorDraft.formKey,
       cancelEditor,
       jsonDock,
+      onStarterCreated,
+      confirmLeave: () => alertEditorDraft.draft.confirmLeave(),
       alertAutoName,
       headerModeLabel,
       isAnomalyDetectionEnabled,
@@ -1241,8 +2799,62 @@ export default defineComponent({
       isAnomalyDataReadinessStatus,
       anomalyCanCheckDataNow,
       alertTypeOptions,
+      alertTypeHelp,
+      streamTypeOptions,
+      showsLibraryLink,
+      libraryOpen,
+      showsBacktest,
+      backtestQuery,
+      issueCount,
+      saveLabel,
+      compositeNeedsChildren,
+      issueSections,
+      goToSaveReason,
+      lgUp,
+      snapScrollRef,
+      activeSection,
+      goToSection,
+      isEditing,
+      sectionLockedText,
+      watchRows,
+      intentHelpersTarget,
+      sectionErrorText,
+      formTab,
+      formTabs,
+      optionalItems,
+      optionalSummary,
+      advancedShows,
+      advancedGroups: ["message", "condition", "organize"] as const,
+      advancedGroupNames: ADVANCED_GROUP_NAMES,
+      findSetting,
+      ALERT_SECTIONS,
+      sectionTargets,
+      setSectionTarget,
+      sectionItems,
+      saveDefaults,
+      formSections,
+      isEditingAlert,
+      editAlertId,
+      editFolderId,
+      editHeader,
+      unsavedChanges: unsaved.changes,
+      discardChanges,
+      railVerdict,
+      firesOnSave,
+      nobodyTold,
+      RAIL_VERDICT_ICONS,
+      tiers,
+      isCronSchedule,
+      recentChecksExpectedEvery,
+      railInCondition,
+      conditionHelp,
+      settingFind,
+      saveAlert,
+      nameFieldError,
+      onHeaderNameInput,
+      onHeaderNameCommit,
       anomalyLockedReason,
-      alertTabs,
+      anomalyLicenseLocked,
       activeFolderName,
       goBackToAlertsList,
       onStreamTypeChange,
@@ -1255,7 +2867,6 @@ export default defineComponent({
       isCompositeMode,
       availableCompositeChildren,
       updateCompositeDraft,
-      compositeSaveDisabled,
       silentAutoObserveDraft,
       destinationRequired,
       viaIncidentDraft,
@@ -1267,6 +2878,8 @@ export default defineComponent({
       viaIncidentLine,
       onCompositeValidation,
       handleSqlSchemaUpdated,
+      previewValueRange,
+      previewTestOpen,
     };
   },
 });
