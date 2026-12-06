@@ -235,7 +235,7 @@ pub async fn create(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Settings", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get organization settings", "category": "users"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get organization settings", "category": "users"}))
     )
 )]
 pub async fn get(Path(org_id): Path<String>) -> Response {

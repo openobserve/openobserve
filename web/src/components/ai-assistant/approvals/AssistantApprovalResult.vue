@@ -270,22 +270,27 @@ import {
   approvalCoversTargets,
   approvalEditor,
   approvalEntity,
+  approvalFailureText,
   approvalOutcomeOf,
   approvalHeading,
   approvalName,
   approvalNoun,
   approvalObjectId,
   approvalFolderId,
+  approvalStream,
   approvalTargetRoute,
+  remoteApprovalState,
   approvalToolEntity,
   approvalTotal,
   approvalVerb,
   assistantEvidenceHostKey,
   assistantTranscriptHostKey,
   pushFromThread,
+  readableReason,
   undoLimitsApply,
   type ActionLedgerEntry,
   type ApprovalBlockData,
+  type ApprovalOutcome,
   type ApprovalResult,
   type ApprovalResultItem,
   type AssistantTurnView,
@@ -319,8 +324,6 @@ import {
   panelTabId,
   pauseUntil,
   readableCard,
-  readableReason,
-  statusReason,
 } from "./approvalText";
 import {
   assistantApprovalsHostKey,
@@ -444,7 +447,7 @@ const view = computed<ApprovalResultView | null>(() => {
   if (props.state) return { state: props.state, outcome, result };
   if (resolved.value) {
     // A decision made in this tab already has its own record above; one refused while another was deciding ends here.
-    if (outcome && outcome.state !== "deciding") return null;
+    if (!prefersResolution(resolved.value, outcome)) return null;
     const state = resolvedState(resolved.value);
     const at = resolved.value.at ?? Date.now();
     const { by, detail } = resolved.value;
@@ -457,14 +460,15 @@ const view = computed<ApprovalResultView | null>(() => {
         ...(by && { by }),
         ...(state === "failed" && detail && { reason: detail }),
       },
-      result,
+      result: resolvedResult.value ?? (outcome?.state === state ? result : null),
     };
   }
   if (!card.value) return null;
   if (sid.value && host?.pendingId(sid.value) === card.value.id) return null;
   if (session.value?.queuedApprovals?.some((queued) => queued.id === card.value?.id)) return null;
   // A decision made here keeps its own record even when its `confirmation_resolved` follows.
-  if ((!outcome || outcome.state === "deciding") && laterResolution(card.value.id)) return null;
+  const later = laterResolution(card.value.id);
+  if (later && prefersResolution(later, outcome)) return null;
   if (outcome)
     return outcome.state === "expired" && expiredOutcome()
       ? null
@@ -551,7 +555,10 @@ const meta = computed<I18nText | null>(() => {
   const at = current?.outcome?.at;
   if (!current || !at || !TIMED_STATES.has(current.state)) return null;
   const time = raw(formatOrgTime(at));
-  return BY_YOU_STATES.has(current.state) ? t("assistant.approval.record.youAt", { time }) : time;
+  const own = current.outcome?.decision || resolved.value?.recorded || card.value?.recorded;
+  return own && BY_YOU_STATES.has(current.state)
+    ? t("assistant.approval.record.youAt", { time })
+    : time;
 });
 
 // The name a created record shows after "Created dashboard"; the result's own name wins over the card's.
@@ -597,7 +604,8 @@ const replyText = computed(() =>
 function skippedCode(): string | undefined {
   return (
     view.value?.result?.items.find((item) => item.status === "skipped")?.code ??
-    resolved.value?.code
+    resolved.value?.code ??
+    view.value?.outcome?.skipCode
   );
 }
 
@@ -609,7 +617,8 @@ const skippedItem = computed(() =>
 
 const skippedMessage = computed<I18nText | null>(() => {
   if (view.value?.state !== "skipped") return null;
-  const message = skippedItem.value?.message ?? resolved.value?.detail;
+  const message =
+    skippedItem.value?.message ?? resolved.value?.detail ?? view.value.outcome?.reason;
   return message ? raw(message) : null;
 });
 
@@ -924,6 +933,12 @@ function targetTo(): RouteLocationRaw | null {
     });
   const id = approvalObjectId(facts);
   const type = facts.targets[0]?.type ?? approvalToolEntity(facts);
+  if (type === "stream") {
+    const stream = approvalStream(facts);
+    return stream
+      ? approvalTargetRoute(org.value, { type, id: stream.name, streamType: stream.type })
+      : null;
+  }
   if (!id || !type) return null;
   return approvalTargetRoute(org.value, { type, id, name: targetName(), folder });
 }
@@ -1030,7 +1045,12 @@ function resolvedState(
   if (block.approved && (block.outcome === "failed" || block.outcome === "denied")) return "failed";
   if (block.approved && block.outcome === "skipped") return "skipped";
   if (block.approved && block.by === "grant") return "standing";
-  if (block.recorded && block.approved) return block.outcome === "partial" ? "partial" : "done";
+  if (block.approved && block.outcome === "partial") return "partial";
+  const applied =
+    block.outcome === "approved" &&
+    block.items?.length &&
+    block.items.every((item) => item.status === "done");
+  if (block.approved && (block.recorded || applied)) return "done";
   if (block.recorded) return "declined";
   return block.approved ? "approved_elsewhere" : "declined_elsewhere";
 }
@@ -1044,8 +1064,19 @@ function recordedView(current: ApprovalBlockData): ApprovalResultView | null {
 }
 
 // A `confirmation_resolved` for this card renders its own line, so the card's block stays quiet.
-function laterResolution(id: string): boolean {
-  return !!props.message?.contentBlocks?.some((block) => block.resolved?.id === id);
+function laterResolution(id: string): ResolvedBlockData | undefined {
+  return props.message?.contentBlocks?.findLast((block) => block.resolved?.id === id)?.resolved;
+}
+
+function prefersResolution(block: ResolvedBlockData, outcome: ApprovalOutcome | null): boolean {
+  if (!outcome || outcome.state === "deciding") return true;
+  if (outcome.decision || !remoteApprovalState(outcome.state)) return false;
+  const state = resolvedState(block);
+  return (
+    remoteApprovalState(state) &&
+    state !== "approved_elsewhere" &&
+    (state !== outcome.state || !!block.items?.length || !!block.detail || !!block.code)
+  );
 }
 
 // The turn's own expired outcome already says it, with Ask again.
@@ -1096,7 +1127,7 @@ function batchEffectLine(
 
 function doneLine(): I18nText {
   const current = card.value;
-  if (!current) return raw("");
+  if (!current) return t("assistant.approval.result.approvedNoTime");
   const effect = approvedLine();
   if (effect) return effect;
   const done =
@@ -1125,7 +1156,7 @@ function doneLine(): I18nText {
 function partialLine(): I18nText {
   const items = view.value?.result?.items ?? [];
   if (!items.length) {
-    const reason = resolved.value?.detail?.trim();
+    const reason = (resolved.value?.detail ?? view.value?.outcome?.reason)?.trim();
     return reason
       ? t("assistant.approval.result.partialUnnamed", { reason: raw(reason) })
       : t("assistant.approval.result.partialUnnamedPlain");
@@ -1174,11 +1205,7 @@ function failedOrDone(item: ApprovalResultItem, name: string): I18nText {
 }
 
 function itemReason(item: ApprovalResultItem): I18nText {
-  const known = item.code ? statusReason(Number(item.code), t) : null;
-  if (known) return known;
-  if (item.message) return readableReason(item.message, t);
-  if (item.code) return t("assistant.approval.reason.status", { code: raw(item.code) });
-  return t("assistant.approval.reason.unknown");
+  return approvalFailureText(item, t);
 }
 
 // The editor is named from the card, so a reload says the same thing.

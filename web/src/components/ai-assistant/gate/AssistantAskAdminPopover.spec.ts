@@ -125,10 +125,7 @@ describe("AssistantAskAdminPopover", () => {
     ],
     ["tool_policy", `${brandNames.autobot} wasn't allowed to run o2_delete in acme.`],
     ["credits", "Could you enable paid AI usage for acme? Billing › Paid usage: http"],
-    [
-      "settings",
-      `Could you change the ${brandNames.autobot} settings for acme in Settings › ${brandNames.autobot}?`,
-    ],
+    ["settings", `Could you change the ${brandNames.autobot} settings for acme?`],
   ] as const)("prefills the %s request", async (kind, expected) => {
     await openPopover({ kind, tool: "o2_delete" });
     expect(message()).toContain(expected);
@@ -180,24 +177,16 @@ describe("AssistantAskAdminPopover", () => {
     expect(message()).not.toContain("second line");
   });
 
-  it("asks to turn the assistant on with a link to the Access tab for kind enable (D7 §3.7)", async () => {
+  it("asks to turn the assistant on, with no settings link, for kind enable", async () => {
     const wrapper = mount(AssistantAskAdminPopover, {
       props: { kind: "enable", org: "acme" },
       slots: { trigger: '<button data-test="trigger">Ask an admin</button>' },
-      global: {
-        plugins: [
-          fakeRouter([
-            { path: "/settings/assistant/:tab?", name: "assistantSettings", component: {} },
-          ]),
-        ],
-      },
+      global: { plugins: [fakeRouter()] },
       attachTo: document.body,
     });
     await wrapper.get('[data-test="trigger"]').trigger("click");
     await flushPromises();
-    expect(message()).toBe(
-      `Could you turn ${brandNames.autobot} on for acme? Settings › ${brandNames.autobot} › Access: ${window.location.origin}/settings/assistant/access?org_identifier=acme`,
-    );
+    expect(message()).toBe(`Could you turn ${brandNames.autobot} on for acme?`);
   });
 
   it("copies the message and confirms with a toast", async () => {

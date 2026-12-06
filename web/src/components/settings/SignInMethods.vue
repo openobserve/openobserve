@@ -335,8 +335,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               illustration="users"
               variant="neutral"
               :filtered="filtered"
-              :title="t('settings.signInMethods.nobodyTitle', { domain: domain.domain })"
-              :description="t('settings.signInMethods.nobodyDesc', { domain: domain.domain })"
+              :title="
+                filtered
+                  ? undefined
+                  : t('settings.signInMethods.nobodyTitle', { domain: domain.domain })
+              "
+              :description="
+                filtered
+                  ? undefined
+                  : t('settings.signInMethods.nobodyDesc', { domain: domain.domain })
+              "
               data-test="settings-sign-in-methods-nobody"
               @action="clearFilters"
             />

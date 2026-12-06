@@ -42,6 +42,7 @@ use super::{
 use crate::{
     db::{get_orm_client_ro, get_orm_client_rw},
     errors::{self, DbError, Error},
+    mcp_oauth::policy::CutOffOnDelete,
 };
 
 #[cfg(feature = "cloud")]
@@ -440,6 +441,27 @@ pub async fn remove_ending_sessions(
         with_memberships,
         sso_write_guard::held_row(email).as_deref(),
         Some(session_token),
+        None,
+    )
+    .await
+    .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
+}
+
+/// [`remove_ending_sessions`] for a user delete, writing the user's MCP cut-off and its outbox
+/// entry in the same transaction, so they commit or roll back with the row.
+pub async fn remove_ending_sessions_cutting_off_mcp(
+    email: &str,
+    with_memberships: bool,
+    session_token: &str,
+    cut_off: CutOffOnDelete<'_>,
+) -> Result<Vec<String>, errors::Error> {
+    remove_ending_on(
+        get_orm_client_rw().await,
+        &[email.to_string()],
+        with_memberships,
+        sso_write_guard::held_row(email).as_deref(),
+        Some(session_token),
+        Some(cut_off),
     )
     .await
     .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
@@ -529,6 +551,31 @@ pub async fn get_id_by_email_with<C: ConnectionTrait>(
     Ok(find_by_email_with(conn, email, None)
         .await?
         .map(|user| user.id))
+}
+
+/// The row with stable id `id`; `None` only when there is none, so a DB failure stays an error.
+pub async fn find_by_id(id: &str) -> Result<Option<UserRecord>, errors::Error> {
+    let record = Entity::find()
+        .filter(Column::Id.eq(id))
+        .one(get_orm_client_ro().await)
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+    Ok(record.map(UserRecord::from))
+}
+
+/// `find_by_id` for several ids in one read, by id; missing rows are left out.
+pub async fn find_by_ids(
+    ids: &[String],
+) -> Result<std::collections::HashMap<String, UserRecord>, errors::Error> {
+    let rows = Entity::find()
+        .filter(Column::Id.is_in(ids.iter().cloned()))
+        .all(get_orm_client_ro().await)
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.id.clone(), UserRecord::from(row)))
+        .collect())
 }
 
 /// The `(first_name, last_name)` of the user with stable id `id`, if any.
@@ -667,7 +714,7 @@ async fn remove_on<C: TransactionTrait>(
     with_memberships: bool,
     held: Option<&str>,
 ) -> Result<(), sea_orm::DbErr> {
-    remove_ending_on(client, emails, with_memberships, held, None)
+    remove_ending_on(client, emails, with_memberships, held, None, None)
         .await
         .map(drop)
 }
@@ -678,9 +725,15 @@ async fn remove_ending_on<C: TransactionTrait>(
     with_memberships: bool,
     held: Option<&str>,
     session_token: Option<&str>,
+    mcp_cut_off: Option<CutOffOnDelete<'_>>,
 ) -> Result<Vec<String>, sea_orm::DbErr> {
     let removed = async {
         let txn = client.begin().await?;
+        if mcp_cut_off.is_some() {
+            crate::mcp_oauth::policy::bound_delete_on(&txn)
+                .await
+                .map_err(|e| sea_orm::DbErr::Custom(e.to_string()))?;
+        }
         match held {
             Some(row) if !sso_write_guard::lock_external(&txn, row).await? => {
                 txn.rollback().await?;
@@ -723,6 +776,12 @@ async fn remove_ending_on<C: TransactionTrait>(
         if held.is_some() {
             sso_write_guard::run_revocation().await?;
         }
+        // last, as its `now` must follow every consent that can still commit before the row goes
+        if let Some(cut_off) = mcp_cut_off {
+            crate::mcp_oauth::policy::bump_user_cut_off_on(&txn, &emails, cut_off)
+                .await
+                .map_err(|e| sea_orm::DbErr::Custom(e.to_string()))?;
+        }
         txn.commit().await?;
         Ok(ended)
     }
@@ -732,7 +791,25 @@ async fn remove_ending_on<C: TransactionTrait>(
     {
         sso_write_guard::note_failure(e);
     }
+    if mcp_cut_off.is_some() && removed.is_ok() {
+        evict_user_cut_offs(emails).await;
+    }
     removed
+}
+
+/// Run once the delete commits, as other nodes must not re-read the cut-offs before.
+async fn evict_user_cut_offs(emails: &[String]) {
+    let keys: Result<Vec<String>, _> = emails
+        .iter()
+        .map(|email| crate::mcp_oauth::policy::user_cut_off_key(email))
+        .collect();
+    let evicted = match keys {
+        Ok(keys) => crate::mcp_oauth::cache::forget_everywhere(&keys).await,
+        Err(e) => Err(e),
+    };
+    if let Err(e) = evicted {
+        log::error!("[MCP_OAUTH] users deleted, but their cut-offs stay cached: {e}");
+    }
 }
 
 /// Runs a users update and ends the sessions holding `session_token` in one transaction, after
@@ -1191,7 +1268,7 @@ mod tests {
         ) -> Result<Vec<String>, sea_orm::DbErr> {
             let email = "member@example.com";
             if removal {
-                remove_ending_on(db, &[email.to_string()], true, None, Some(token)).await
+                remove_ending_on(db, &[email.to_string()], true, None, Some(token), None).await
             } else {
                 let change = update_stmt(email, "", "", "new-hash", None, true, None);
                 update_ending_on(db, change, None, token).await

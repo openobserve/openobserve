@@ -189,7 +189,14 @@ impl TreeNodeRewriter for HistogramToDatebin {
                             Expr::Literal(ScalarValue::from(interval), None),
                             DataType::Interval(IntervalUnit::MonthDayNano),
                         )
-                    } else if let Expr::Literal(ScalarValue::Utf8(_), _) = &args[1] {
+                    } else if let Expr::Literal(
+                        ScalarValue::Utf8(_)
+                        | ScalarValue::IntervalMonthDayNano(_)
+                        | ScalarValue::IntervalDayTime(_)
+                        | ScalarValue::IntervalYearMonth(_),
+                        _,
+                    ) = &args[1]
+                    {
                         // args.len() == 2 or 3; the interval is always the 2nd argument
                         cast(
                             args[1].clone(),
@@ -613,6 +620,19 @@ mod tests {
             .await,
             D_2024_07_01 + 11 * HOUR_US,
         );
+    }
+
+    #[tokio::test]
+    async fn test_rewrite_histogram_interval_literal() {
+        let ctx = histogram_test_ctx(TS_2024_01_01T18 + 90 * 1_000_000, None);
+        let expected = TS_2024_01_01T18 + 60 * 1_000_000;
+        for sql in [
+            "select histogram(_timestamp, '1 minute') from t",
+            "select histogram(_timestamp, interval '1 minute') from t",
+            "select histogram(_timestamp, INTERVAL '1' MINUTE) from t",
+        ] {
+            assert_eq!(run_histogram_micros(&ctx, sql).await, expected, "{sql}");
+        }
     }
 
     #[test]

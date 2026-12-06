@@ -34,9 +34,8 @@ use config::{
         },
     },
     router::{
-        extract_path_without_query, is_fixed_querier_route, is_mcp_endpoint,
-        is_public_dashboard_slug, is_querier_route, is_querier_route_by_body,
-        public_dashboard_slug,
+        extract_path_without_query, is_fixed_querier_route, is_public_dashboard_slug,
+        is_querier_route, is_querier_route_by_body, public_dashboard_slug,
     },
     utils::{json, rand::get_rand_element},
 };
@@ -258,7 +257,7 @@ async fn proxy_request(
 
     // Extract method and headers before consuming the request
     let method = req.method().clone();
-    let is_streaming = is_streaming_request(&method, query_path);
+    let is_streaming = is_streaming_request(query_path);
     let headers = build_request_headers(req.headers(), is_streaming);
 
     // Read the request body once and keep it buffered so it can be re-sent on
@@ -767,6 +766,7 @@ const SKIP_REQUEST_HEADERS: &[&str] = &[
     "transfer-encoding",
     "host",
     "content-length",
+    // `x-o2-mcp` passes on purpose: only a cluster node can sign one, and it binds a single call.
 ];
 
 /// Headers to skip when forwarding responses (streaming).
@@ -888,11 +888,9 @@ fn matches_route_template(path: &str, template: &str) -> bool {
         })
 }
 
-/// Whether the response must be streamed; `GET /mcp` is an endless SSE stream, its POSTs are not.
-fn is_streaming_request(method: &Method, path: &str) -> bool {
-    is_streaming_endpoint(path)
-        || matches_route_template(path, "/api/{}/ai/events")
-        || (method == Method::GET && is_mcp_endpoint(path))
+/// Whether the response must be relayed as a stream.
+fn is_streaming_request(path: &str) -> bool {
+    is_streaming_endpoint(path) || matches_route_template(path, "/api/{}/ai/events")
 }
 
 /// Reads payload bytes with error handling.
@@ -992,16 +990,21 @@ mod tests {
     }
 
     #[test]
-    fn test_build_request_headers_skips_hop_by_hop() {
+    fn test_build_request_headers_skips_hop_by_hop_and_forwards_the_mcp_marker() {
         let mut headers = HeaderMap::new();
         headers.insert("connection", "keep-alive".parse().unwrap());
         headers.insert("host", "example.com".parse().unwrap());
         headers.insert("content-length", "100".parse().unwrap());
         headers.insert("transfer-encoding", "chunked".parse().unwrap());
         headers.insert("authorization", "Bearer token123".parse().unwrap());
+        headers.insert("x-o2-mcp", "v1.default.StreamList.1.mac".parse().unwrap());
 
         let result = build_request_headers(&headers, false);
 
+        assert_eq!(
+            result.get("x-o2-mcp").unwrap(),
+            "v1.default.StreamList.1.mac"
+        );
         assert!(!result.contains_key("connection"));
         assert!(!result.contains_key("host"));
         assert!(!result.contains_key("content-length"));
@@ -1051,7 +1054,7 @@ mod tests {
     #[test]
     fn the_ai_events_stream_matches_only_its_own_route() {
         for path in ["/api/org/ai/events", "/base/api/org/ai/events"] {
-            assert!(is_streaming_request(&Method::GET, path), "{path}");
+            assert!(is_streaming_request(path), "{path}");
         }
         for path in [
             "/api/org/x/ai/events",
@@ -1060,7 +1063,7 @@ mod tests {
             "/api/org/ai/events/extra",
             "/api/org/ai/chats",
         ] {
-            assert!(!is_streaming_request(&Method::GET, path), "{path}");
+            assert!(!is_streaming_request(path), "{path}");
         }
     }
 
@@ -1108,16 +1111,10 @@ mod tests {
 
     #[test]
     fn test_is_streaming_request() {
-        assert!(is_streaming_request(&Method::GET, "/api/org/mcp"));
-        assert!(is_streaming_request(&Method::GET, "/base/api/org/mcp"));
-        // MCP's POSTs and DELETE are ordinary calls; only its GET never ends
-        assert!(!is_streaming_request(&Method::POST, "/api/org/mcp"));
-        assert!(!is_streaming_request(&Method::DELETE, "/api/org/mcp"));
-        assert!(!is_streaming_request(&Method::GET, "/api/org/streams/mcp"));
-        assert!(is_streaming_request(
-            &Method::POST,
-            "/api/org/_search_stream"
-        ));
+        assert!(is_streaming_request("/api/org/_search_stream"));
+        // A router serves `/api/{org}/mcp` itself, so only look-alikes reach dispatch.
+        assert!(!is_streaming_request("/api/org/mcp/"));
+        assert!(!is_streaming_request("/api/org/streams/mcp"));
     }
 
     #[tokio::test]

@@ -62,6 +62,8 @@ use crate::{
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Pipeline", "operation": "create"})),
         ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": false,
             "description": r#"Create a data pipeline for processing and transforming data streams.
 
 PIPELINE STRUCTURE:
@@ -191,6 +193,8 @@ pub async fn save_pipeline(
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Pipeline", "operation": "list"})),
         ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": true,
             "description": "List all pipelines",
             "category": "pipelines",
             "summary_fields": ["pipeline_id", "name", "description", "enabled"]
@@ -289,7 +293,7 @@ pub async fn list_pipelines(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Pipeline", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get pipeline details by ID", "category": "pipelines"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get pipeline details by ID", "category": "pipelines"}))
     )
 )]
 pub async fn get_pipeline(Path((org_id, pipeline_id)): Path<(String, String)>) -> Response {
@@ -354,7 +358,7 @@ pub async fn get_pipeline(Path((org_id, pipeline_id)): Path<(String, String)>) -
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Pipeline", "operation": "list"})),
-        ("x-o2-mcp" = json!({"description": "List streams using pipelines", "category": "pipelines"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List streams using pipelines", "category": "pipelines"}))
     )
 )]
 pub async fn list_streams_with_pipeline(Path(org_id): Path<String>) -> Response {
@@ -387,7 +391,7 @@ pub async fn list_streams_with_pipeline(Path(org_id): Path<String>) -> Response 
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Pipeline", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"description": "Delete a pipeline", "category": "pipelines", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete a pipeline", "category": "pipelines", "requires_confirmation": true}))
     )
 )]
 pub async fn delete_pipeline(Path((org_id, pipeline_id)): Path<(String, String)>) -> Response {
@@ -500,6 +504,8 @@ pub async fn delete_pipeline_bulk(
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Pipeline", "operation": "update"})),
         ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": false,
             "description": "Update an existing pipeline. Uses the same schema as createPipeline - include pipeline_id and version from the existing pipeline. See createPipeline for full node/edge structure documentation.",
             "category": "pipelines"
         }))
@@ -568,7 +574,7 @@ pub async fn update_pipeline(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Pipeline", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Enable or disable a pipeline", "category": "pipelines"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Enable or disable a pipeline", "category": "pipelines"}))
     )
 )]
 pub async fn enable_pipeline(

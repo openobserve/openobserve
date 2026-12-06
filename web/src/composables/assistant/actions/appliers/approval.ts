@@ -20,6 +20,7 @@ import { CONFIRM_TIMEOUT_MS, type ConfirmBody, type ConfirmResponse } from "@/se
 import type { ChatMessage } from "@/ts/interfaces/chat";
 
 import { approvalName, approvalToolEntity, approvalVerb } from "../../approvalAnatomy";
+import { refusalCodeOf } from "../../approvalRefusal";
 import { approvalResumeOf, type ApprovalResume } from "../../approvalResume";
 import { ERROR_LEDGER } from "../../assistantErrors";
 import type {
@@ -111,6 +112,7 @@ export interface ApprovalDetail {
   result?: ApprovalResult;
   /** The turn that lets the agent go on after an approved write, sent only by the tab that decided. */
   resume?: ApprovalResume;
+  alreadySettled?: true;
 }
 
 /** Registers the `approval` applier; only the approvals runtime's dispatch reaches it. */
@@ -278,11 +280,16 @@ async function approvalApplier(
     return { ok: true, detail: resume ? { ...detail, resume } : detail };
   } catch (err) {
     const httpStatus = httpStatusOf(err);
-    const resume = decision.approved && httpStatus === 409 ? resolvedResumeOf(err) : null;
-    // The approve ran and its answer was lost: the 409 holds no results, so the server's record decides the card.
-    const recovered = resume ? { detail: { resume } } : {};
+    const reason = httpStatus === 409 ? refusalReasonOf(err) : null;
+    const resolved = reason === APPROVAL_RESOLVED;
+    const resume = decision.approved && resolved ? resolvedResumeOf(err) : null;
+    const recovered = resume
+      ? { detail: { resume } }
+      : resolved
+        ? { detail: { alreadySettled: true } }
+        : {};
     if (action.recover) return { ok: false, reason: "failed", ...recovered };
-    const deciding = !!resume || (httpStatus === 409 && refusalReasonOf(err) === APPROVAL_DECIDING);
+    const deciding = resolved || reason === APPROVAL_DECIDING;
     const error = deciding ? decidingError() : deliveryError(httpStatus);
     const state = deciding ? "deciding" : httpFailed(httpStatus, decision.approved);
     // A decline that may have landed changed nothing either way, so it reads as what it was.
@@ -395,7 +402,7 @@ function itemOf(raw: unknown, card: Pick<ApprovalBlockData, "targets">): Approva
     name,
     status: done ? "done" : "failed",
     ...(id && { id }),
-    ...(!done && status !== undefined && { code: String(status) }),
+    ...(!done && { code: status !== undefined ? String(status) : refusalCodeOf(item) }),
     ...(!done &&
       (item.detail ?? item.message) !== undefined && {
         message: text(item.detail ?? item.message).slice(0, MAX_MESSAGE_CHARS),

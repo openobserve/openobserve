@@ -370,17 +370,26 @@ impl Context {
             .await?
             .into_iter()
             .collect();
-        Ok(Self {
+        let mut ctx = Self {
             org: org.to_string(),
             caller: normalize_email(caller),
-            bound: bound_methods(&links).await?,
+            bound: HashMap::new(),
             known: known_connectors(),
             accounts: sso_accounts(&bindings).await?,
             members: org_members(org).await?,
             scope,
             links,
             bindings,
-        })
+        };
+        // An instance admin links no domain; each listed one takes its verifying org's binding.
+        let owners = if ctx.scope == Scope::All {
+            let people = people_in(&ctx.directory(), &ctx.scope);
+            instance_owners(ctx.domains(&people).into_iter().map(|(domain, ..)| domain)).await
+        } else {
+            link_owners(&ctx.links)
+        };
+        ctx.bound = bound_methods(&owners).await?;
+        Ok(ctx)
     }
 
     pub fn directory(&self) -> Directory<'_> {
@@ -1173,30 +1182,57 @@ pub async fn linked_domains(org: &str) -> anyhow::Result<Vec<LinkedDomain>> {
     }
 }
 
-/// The connector each covered domain is bound to, from its verifying org's settings.
-pub async fn bound_methods(links: &[LinkedDomain]) -> anyhow::Result<HashMap<String, String>> {
+/// The connector each `(domain, verifying org)` is bound to, from that org's settings.
+pub async fn bound_methods(owners: &[(String, String)]) -> anyhow::Result<HashMap<String, String>> {
     #[cfg(feature = "cloud")]
     {
         let mut bound = HashMap::new();
-        for link in links.iter().filter(|l| l.state == LinkState::Verified) {
-            let Some(org) = &link.verified_org else {
-                continue;
-            };
+        for (domain, org) in owners {
             let settings = db::organization::get_org_setting(org).await?;
             if let Some(found) = settings
                 .sso_domain_connectors
                 .into_iter()
-                .find(|b| b.domain.eq_ignore_ascii_case(&link.domain))
+                .find(|b| b.domain.eq_ignore_ascii_case(domain))
             {
-                bound.insert(link.domain.clone(), found.connector_id);
+                bound.insert(domain.clone(), found.connector_id);
             }
         }
         Ok(bound)
     }
     #[cfg(not(feature = "cloud"))]
     {
-        let _ = links;
+        let _ = owners;
         Ok(HashMap::new())
+    }
+}
+
+/// The verified links of the caller's org, each with the org that verified it.
+pub fn link_owners(links: &[LinkedDomain]) -> Vec<(String, String)> {
+    links
+        .iter()
+        .filter(|l| l.state == LinkState::Verified)
+        .filter_map(|l| Some((l.domain.clone(), l.verified_org.clone()?)))
+        .collect()
+}
+
+/// The org that verified each domain, from the node's ownership cache alone, so a domain nobody
+/// verified, such as a mail provider's, costs no query.
+pub async fn instance_owners(domains: impl IntoIterator<Item = String>) -> Vec<(String, String)> {
+    #[cfg(feature = "cloud")]
+    {
+        let mut owners = Vec::new();
+        for domain in domains {
+            if let Some(org) = crate::org_domain_ownership::get_cached_org_for_domain(&domain).await
+            {
+                owners.push((domain, org));
+            }
+        }
+        owners
+    }
+    #[cfg(not(feature = "cloud"))]
+    {
+        let _ = domains;
+        Vec::new()
     }
 }
 
@@ -1250,10 +1286,12 @@ fn retire_target(
         .map(|b| b.identity.clone())
         .collect();
     let lock = method.is_none();
-    if identities.is_empty() && !lock {
+    let takes_one = lock || !identities.is_empty();
+    // A method already retired is planned too: a retry may still owe the cut-off that follows it.
+    if !takes_one && retired_at(held, method, account_id.as_deref()).is_none() {
         return None;
     }
-    let keeps_active = live.len() > identities.len();
+    let keeps_active = !takes_one || live.len() > identities.len();
     Some(RetireTarget {
         email,
         method: method.map(str::to_string),
@@ -1262,6 +1300,20 @@ fn retire_target(
         lock,
         keeps_active,
     })
+}
+
+/// When the account's retired identities through `method` were last retired.
+fn retired_at(
+    held: &CachedBindings,
+    method: Option<&str>,
+    account_id: Option<&str>,
+) -> Option<i64> {
+    held.bindings
+        .iter()
+        .filter(|b| made_for(held, b, account_id) && b.state == BindingState::Retired)
+        .filter(|b| method == Some(b.identity.connector_id.as_str()))
+        .filter_map(|b| b.retired_at)
+        .max()
 }
 
 /// A binding counts for the account by its key, or by the row when it has none.
@@ -1328,16 +1380,42 @@ async fn retire_one(
         outcome.account_changed += 1;
         return Ok(());
     }
+    // An earlier call retired the method, so only its owed cut-off or eviction is repaired here.
+    if target.identities.is_empty() && !target.lock {
+        if cut_off_owed(&held, target).await? {
+            db::mcp_policy::revoke_sign_ins(&target.email, now_micros()).await?;
+        } else {
+            // The last cut-off may have landed and only its eviction failed.
+            let cut_off = infra::mcp_oauth::policy::user_cut_off_key(&target.email)?;
+            infra::mcp_oauth::cache::forget_everywhere(&[cut_off]).await?;
+        }
+        return Ok(());
+    }
     let retirement = db::sso_binding::Retirement {
         identities: &target.identities,
         by_org: Some(ctx.scope != Scope::All),
         all_of: current.as_deref().filter(|_| target.lock),
     };
+    // Before the retire, so a failure in between leaves no app connected. A restore leaves it, so
+    // the apps connected under the revoked sign-in stay ended.
+    db::mcp_policy::revoke_sign_ins(&target.email, now_micros()).await?;
     db::sso_binding::retire(&target.email, retirement).await?;
+    // Again once retired: the method still signed people in, and connected apps, until then.
+    db::mcp_policy::revoke_sign_ins(&target.email, now_micros()).await?;
     outcome.retired += target.identities.len();
     outcome.people += 1;
     outcome.left_without_method += usize::from(!target.keeps_active);
     Ok(())
+}
+
+/// Whether a revoke failed between the retirement and its last cut-off. With no cut-off at all, an
+/// older build or a method move retired it, and the person's apps stay.
+async fn cut_off_owed(held: &CachedBindings, target: &RetireTarget) -> anyhow::Result<bool> {
+    let (method, account_id) = (target.method.as_deref(), target.account_id.as_deref());
+    let retired = retired_at(held, method, account_id);
+    let email = &target.email;
+    let cut_offs = infra::mcp_oauth::policy::user_cut_offs(std::slice::from_ref(email)).await?;
+    Ok(cut_offs.get(email).is_some_and(|at| Some(*at) <= retired))
 }
 
 async fn restore_held(ctx: &Context, email: &str, method: &str) -> Result<(), ActionError> {
@@ -1442,6 +1520,7 @@ async fn allow_held(ctx: &Context, record: &RefusedSignIn, fix: Fix) -> Result<(
         rows: Default::default(),
         first: false,
         moved_to: None,
+        retired_at: None,
         account_id: Some(account_id),
         created_at: now,
         updated_at: now,
@@ -1512,6 +1591,7 @@ async fn allow_identity_held(
         rows: Default::default(),
         first: false,
         moved_to: None,
+        retired_at: None,
         account_id: Some(account_id),
         created_at: now,
         updated_at: now,
@@ -1654,6 +1734,7 @@ mod tests {
             rows: Default::default(),
             first: false,
             moved_to: None,
+            retired_at: None,
             account_id: Some(format!("id-{email}")),
             created_at: 10,
             updated_at: 10,

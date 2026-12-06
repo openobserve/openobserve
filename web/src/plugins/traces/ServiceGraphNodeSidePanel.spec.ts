@@ -1113,14 +1113,14 @@ describe("ServiceGraphNodeSidePanel", () => {
       );
     });
 
-    it("keeps the bare name for an inferred dependency and is not blocked by a span failure", async () => {
+    it("keeps the bare name for an agent node and is not blocked by a span failure", async () => {
       latestSpanReturns(spanFails);
       wrapper = mountPanel({
         selectedNode: {
           ...baseNode,
-          id: "valkey-cart",
-          name: "valkey-cart",
-          service_type: "cache",
+          id: "planner",
+          name: "planner",
+          service_type: "agent",
         },
       });
       await viewRelatedLogs();
@@ -1128,19 +1128,19 @@ describe("ServiceGraphNodeSidePanel", () => {
       expect(vi.mocked(correlateStreams).mock.calls.at(-1)?.[1]).toEqual({
         source_stream: "default",
         source_type: "traces",
-        available_dimensions: { service: "valkey-cart" },
+        available_dimensions: { service: "planner" },
       });
     });
 
-    it("still reads the span for an inferred dependency when the org requires a service", async () => {
+    it("still reads the span for an agent node when the org requires a service", async () => {
       getIdentityConfigMock.mockResolvedValue(requiredServiceConfig);
       latestSpanReturns(async () => []);
       wrapper = mountPanel({
         selectedNode: {
           ...baseNode,
-          id: "valkey-cart",
-          name: "valkey-cart",
-          service_type: "cache",
+          id: "planner",
+          name: "planner",
+          service_type: "agent",
         },
       });
       vi.mocked(streamTraceRows).mockClear();
@@ -1247,7 +1247,7 @@ describe("ServiceGraphNodeSidePanel", () => {
       });
     });
 
-    it("keeps the bare service name for an inferred dependency, whose span is its caller's", async () => {
+    it("keeps the bare service name for an agent node, whose span is its caller's", async () => {
       vi.mocked(getSemanticGroups).mockResolvedValue({
         data: [{ id: "k8s-namespace", fields: ["service_k8s_namespace_name"] }],
       } as any);
@@ -1256,7 +1256,7 @@ describe("ServiceGraphNodeSidePanel", () => {
       ]);
       wrapper = mountPanel({
         streamFilter: "otel_demo",
-        selectedNode: { ...baseNode, id: "redis", name: "redis", service_type: "database" },
+        selectedNode: { ...baseNode, id: "planner", name: "planner", service_type: "agent" },
       });
       await flushPromises();
       vi.mocked(correlateStreams).mockClear();
@@ -1266,7 +1266,7 @@ describe("ServiceGraphNodeSidePanel", () => {
       expect(correlateStreams).toHaveBeenCalledWith("default", {
         source_stream: "otel_demo",
         source_type: "traces",
-        available_dimensions: { service: "redis" },
+        available_dimensions: { service: "planner" },
       });
     });
 
@@ -3253,5 +3253,34 @@ describe("ServiceGraphNodeSidePanel dependencies", () => {
     vm.handleDependencySortChange("");
     expect(vm.dependencySort).toBeNull();
     expect(peers()[0]).toBe("frontend");
+  });
+});
+
+describe("ServiceGraphNodeSidePanel — View Related items", () => {
+  let wrapper: VueWrapper;
+  const LOGS_ITEM = '[data-test="service-graph-node-panel-view-related-logs-btn"]';
+  const TRACES_ITEM = '[data-test="service-graph-node-panel-view-related-traces-btn"]';
+
+  afterEach(() => {
+    wrapper?.unmount();
+    vi.clearAllMocks();
+  });
+
+  it.each(["database", "queue", "external", "rpc"])(
+    "offers only Traces for an inferred %s dependency",
+    async (st) => {
+      wrapper = mountPanel({ selectedNode: { ...baseNode, name: "dep", service_type: st } });
+      await flushPromises();
+      expect(wrapper.find(LOGS_ITEM).exists()).toBe(false);
+      expect(wrapper.find(TRACES_ITEM).exists()).toBe(true);
+    },
+  );
+
+  it("keeps Logs for an agent node", async () => {
+    wrapper = mountPanel({
+      selectedNode: { ...baseNode, id: "planner", name: "planner", service_type: "agent" },
+    });
+    await flushPromises();
+    expect(wrapper.find(LOGS_ITEM).exists()).toBe(true);
   });
 });

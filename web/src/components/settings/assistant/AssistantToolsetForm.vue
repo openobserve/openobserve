@@ -101,7 +101,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     data-test="ai-toolset-name-input"
                   />
                   <p
-                    v-if="agentName"
+                    v-if="agentName && (isEdit || aiToolsetNameRegex.test(typedName))"
                     class="text-text-secondary text-xs"
                     data-test="ai-toolset-agent-name"
                   >
@@ -421,6 +421,7 @@ import {
   stripPresetName,
   type Preset,
 } from "@/components/ai_toolsets/presets";
+import { aiToolsetNameRegex } from "@/components/ai_toolsets/AddAiToolset.schema";
 import { CLIENT_CREDENTIALS, sameUrl } from "@/components/ai_toolsets/toolsetAuth";
 import type { ToolsetUpdateRequest } from "@/services/ai_toolsets";
 import type { ToolLists } from "@/components/ai_toolsets/toolPicker";
@@ -486,6 +487,7 @@ import {
 } from "./assistantToolsetDraft";
 import { agentNameOf, type ToolsetRow } from "./assistantToolsets";
 import { missingManage } from "./assistantToolsetSecrets";
+import { pushToolsetForm, replaceToolsetForm } from "./toolsetFormHistory";
 import { useAssistantSettingsPage } from "./useAssistantSettingsPage";
 import { discoveryKey, readyToDiscover, useToolsetTools } from "./useToolsetTools";
 
@@ -917,7 +919,7 @@ function continueToForm() {
   if (!tile) return;
   applyTile(tile);
   appliedTile.value = tile;
-  void router.push({ query: queryWithTile(tile) });
+  void pushToolsetForm(router, queryWithTile(tile));
 }
 
 /** The stepper header only goes back, to the type step. */
@@ -928,7 +930,7 @@ function goToStep(target: number) {
 function backToTypes() {
   pickedTile.value = filledTile.value;
   appliedTile.value = null;
-  void router.push({ query: queryWithTile(null) });
+  void pushToolsetForm(router, queryWithTile(null));
 }
 
 /** A saved toolset's name and type are locked, so its draft never changes them. */
@@ -947,7 +949,7 @@ async function applyDraft(
     pickedTile.value = tile;
     appliedTile.value = tile;
     if (tileFromQuery(router.currentRoute.value.query) !== tile)
-      void router.replace({ query: queryWithTile(tile) });
+      void replaceToolsetForm(router, queryWithTile(tile));
   }
   syncPresetParams();
   // After the form's own error sweep, which runs on the reset values.

@@ -156,12 +156,6 @@ pub fn get_security_scope_from_request(query: &HashMap<String, String>) -> bool 
 }
 
 #[inline(always)]
-#[cfg(feature = "enterprise")]
-pub fn get_extract_patterns_from_request(query: &HashMap<String, String>) -> bool {
-    get_key_as_bool(query, "patterns")
-}
-
-#[inline(always)]
 pub fn get_folder(query: &HashMap<String, String>) -> String {
     match query.get("folder") {
         Some(s) => s.to_string(),

@@ -61,6 +61,19 @@ jobs:
     # Starting (5) + the first run's budget (165) + two lost-runner re-runs (80 each, plus 1 to see the new attempt), from the poll budgets below.
     timeout-minutes: 340
     steps:
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@v5
+        with:
+          # HEAD is the PR merge commit; the guard reads the base tree at HEAD^1, loading blobs on demand.
+          fetch-depth: 2
+          filter: blob:none
+      # OSS skips an ENT-only spec and the ENT crosscheck runs only overlay specs, so one in ci_matrix.json runs nowhere.
+      - name: Guard — no ENT-only specs in ci_matrix.json
+        if: github.event_name == 'pull_request'
+        run: |
+          node --test .github/scripts/ent-only-spec-guard.test.js
+          node .github/scripts/ent-only-spec-guard.js --target-ref HEAD^1
+
       - name: Triage — relevant paths? opted out?
         id: triage
         env:

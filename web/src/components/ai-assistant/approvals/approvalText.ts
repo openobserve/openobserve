@@ -30,9 +30,6 @@ import type { ApprovalDiffRow } from "./approvals.types";
 
 type NamedCard = Pick<ApprovalBlockData, "tool" | "targets" | "args">;
 
-// o2-ai words a refused call as "Error {status}: {body}".
-const HTTP_ERROR = /^\s*Error (\d{3}):\s*([\s\S]*)$/;
-
 // A nested setting reads as its own rows down to this depth; deeper values stay as JSON.
 const MAX_FLAT_DEPTH = 3;
 
@@ -48,6 +45,10 @@ const PAUSE_TIME_FIELDS = new Set(["minutes", "ends_at"]);
 const NAME_KEYS = ["title", "name", "label"];
 
 const DECISION_TYPES: ReadonlySet<ContentBlock["type"]> = new Set(["approval", "approval_result"]);
+const CHILD_TARGET_ARGS: Readonly<Record<string, string>> = {
+  backfill_job: "job_id",
+  dataset_item: "item_id",
+};
 
 interface LeafChange {
   path: string[];
@@ -90,51 +91,13 @@ export function panelTabId(card: NamedCard): string | null {
   return typeof id === "string" && id ? id : null;
 }
 
-/** A refusal's reason in words: a known HTTP status gets short copy, anything else the server's own detail. */
-export function readableReason(text: string, t: TranslateFn): I18nText {
-  const match = HTTP_ERROR.exec(text);
-  if (!match) return raw(text);
-  const words = serverWords(match[2]);
-  return (
-    statusReason(Number(match[1]), t) ??
-    (words ? raw(words) : t("assistant.approval.reason.status", { code: raw(match[1]) }))
-  );
-}
-
-/** Short copy for an HTTP status the reader can act on; `null` for the rest. */
-export function statusReason(code: number, t: TranslateFn): I18nText | null {
-  if (code === 403) return t("assistant.approval.reason.forbidden");
-  if (code === 404) return t("assistant.approval.reason.notFound");
-  if (code === 409) return t("assistant.approval.reason.conflict");
-  if (code === 429) return t("assistant.approval.reason.rateLimited");
-  return code >= 500 && code < 600 ? t("assistant.approval.reason.server") : null;
-}
-
-// The `detail` or `message` of a JSON error body; plain text stays as it is.
-function serverWords(body: string): string {
-  const trimmed = body.trim();
-  if (!/^[[{]/.test(trimmed)) return trimmed;
-  try {
-    const parsed: unknown = JSON.parse(trimmed);
-    return wordsOf(parsed);
-  } catch {
-    return "";
-  }
-}
-
-function wordsOf(value: unknown): string {
-  if (typeof value === "string") return value.trim();
-  if (!value || typeof value !== "object") return "";
-  const record = value as Record<string, unknown>;
-  for (const key of ["detail", "message", "error"]) {
-    const words = wordsOf(record[key]);
-    if (words) return words;
-  }
-  return "";
-}
-
 // A name equal to the target's own id is still its name (a stream's id is its name); only the tool or another object's id is a stand-in.
-function placeholderName(card: NamedCard, target: { type: string; name: string }): boolean {
+function placeholderName(
+  card: NamedCard,
+  target: { type: string; name: string; id?: string },
+): boolean {
+  const childArg = CHILD_TARGET_ARGS[target.type];
+  if (childArg && target.name === target.id && card.args?.[childArg] === target.id) return false;
   const name = compact(target.name);
   if (isBareId(target.name)) return true;
   if ([card.tool, card.tool.replace(/^[^_]+_/, "")].some((id) => compact(id) === name)) return true;
