@@ -1689,8 +1689,9 @@ pub async fn delete_shared_app(
     summary = "Allow or refuse an org's own OAuth app",
     description = "Meta organization admins and root only; any other org is a 404. With \
                    `allow_org_override` off, saving a toolset on its own app for a preset that \
-                   has a shared app is refused; toolsets already saved keep working. Only \
-                   available in enterprise deployments.",
+                   can share an app, at its default MCP URL, is refused whether or not the \
+                   shared app is configured yet; a custom MCP URL and toolsets already saved \
+                   keep working. Only available in enterprise deployments.",
     params(
         ("org_id" = String, Path, description = "Organization name; must be `_meta`"),
     ),
