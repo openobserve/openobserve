@@ -128,7 +128,7 @@
       "headers": [
         {"name": "Authorization", "placeholder": "Bearer <fine-grained personal access token>"}
       ],
-      "help": "Use a fine-grained personal access token from a dedicated bot account, limited to the repositories Autobot should see: Contents, Metadata and Pull requests read, Issues and Pull requests write. For GitHub Enterprise Cloud with data residency, set the host to copilot-api.<subdomain>.ghe.com. GitHub Enterprise Server has no hosted MCP endpoint. Copilot Business and Enterprise organizations must enable the \"MCP servers in Copilot\" policy.",
+      "help": "Use a fine-grained personal access token from a dedicated bot account, limited to the repositories Autobot should see: Contents, Metadata, Commit statuses, Checks and Pull requests read, Issues and Pull requests write. For GitHub Enterprise Cloud with data residency, set the host to copilot-api.<subdomain>.ghe.com. GitHub Enterprise Server has no hosted MCP endpoint. Copilot Business and Enterprise organizations must enable the \"MCP servers in Copilot\" policy.",
       "allowed_tools": [
         "get_file_contents",
         "get_commit",
@@ -196,7 +196,7 @@
       "headers": [
         {"name": "Authorization", "placeholder": "Bearer <fine-grained personal access token>"}
       ],
-      "help": "Needs GitLab 19.5 or later. Use a fine-grained personal access token with the MCP resource, created by a machine user. Legacy personal, project and group tokens get 403. Some MCP tools ignore the token's resource permissions, so the machine user's group membership is the real limit: give it only the access Autobot needs. A self-managed host on a private network needs the operator to set ZO_SSRF_ALLOWED_HOSTS or ZO_SSRF_ALLOWED_CIDRS.",
+      "help": "Needs GitLab 19.6 or later. Use a fine-grained personal access token with the MCP tool resource and the Execute permission, created by a machine user. Legacy personal, project and group tokens get 403. Each tool still checks the machine user's project and group access, so give it only the access Autobot needs. A self-managed host on a private network needs the operator to set ZO_SSRF_ALLOWED_HOSTS or ZO_SSRF_ALLOWED_CIDRS.",
       "allowed_tools": [
         "get_project",
         "list_projects",
@@ -272,7 +272,6 @@
         "list_milestones",
         "list_documents",
         "get_document",
-        "get_status_updates",
         "save_issue",
         "save_comment",
         "save_project"
@@ -290,7 +289,6 @@
         {"tool": "get_project", "class": "context"},
         {"tool": "list_cycles", "class": "context"},
         {"tool": "list_milestones", "class": "context"},
-        {"tool": "get_status_updates", "class": "context"},
         {"tool": "save_issue", "class": "change"},
         {"tool": "save_comment", "class": "change"},
         {"tool": "save_project", "class": "change"}
@@ -311,7 +309,7 @@
         "type": "oauth_client_credentials",
         "token_url": "https://auth.atlassian.com/oauth/token"
       },
-      "help": "Use an Atlassian service account. An organization admin must enable API-token authentication for the MCP server. Grant the service account the read, write and search Jira permission groups only. Give the API key, or the OAuth client, these scopes: read:jira:agent-interface, write:jira:agent-interface, search:jira:agent-interface, read:me and read:account. Classic product scopes expose only a few tools. With an OAuth client, remove the Authorization header and fill in the client id and secret.",
+      "help": "Use an Atlassian service account. With an API key, an organization admin must enable API-token authentication for the MCP server; an OAuth client does not need it. The Jira read, write and search permission groups must be enabled for the organization, and the credential's scopes are the per-account limit. Give the API key, or the OAuth client, only these scopes: read:jira:agent-interface, write:jira:agent-interface, search:jira:agent-interface, read:me and read:account. Classic product scopes expose only a few tools. With an OAuth client, remove the Authorization header and fill in the client id and secret.",
       "allowed_tools": [
         "getAccessibleAtlassianResources",
         "searchJiraIssuesUsingJql",
@@ -358,7 +356,7 @@
         "type": "oauth_client_credentials",
         "token_url": "https://auth.atlassian.com/oauth/token"
       },
-      "help": "Use an Atlassian service account. An organization admin must enable API-token authentication for the MCP server. Grant the service account the read, write and search Confluence permission groups only. Give the API key, or the OAuth client, these scopes: read:confluence:agent-interface, write:confluence:agent-interface, search:confluence:agent-interface, read:me and read:account. Classic product scopes expose only a few tools. With an OAuth client, remove the Authorization header and fill in the client id and secret.",
+      "help": "Use an Atlassian service account. With an API key, an organization admin must enable API-token authentication for the MCP server; an OAuth client does not need it. The Confluence read, write and search permission groups must be enabled for the organization, and the credential's scopes are the per-account limit. Give the API key, or the OAuth client, only these scopes: read:confluence:agent-interface, write:confluence:agent-interface, search:confluence:agent-interface, read:me and read:account. Classic product scopes expose only a few tools. With an OAuth client, remove the Authorization header and fill in the client id and secret.",
       "allowed_tools": [
         "getAccessibleAtlassianResources",
         "searchConfluence",

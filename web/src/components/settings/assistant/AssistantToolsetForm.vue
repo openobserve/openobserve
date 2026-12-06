@@ -530,6 +530,8 @@ const PRESET_LOGOS: Record<string, string> = {
   argocd: "argocd",
 };
 
+const PRESET_LOGOS_INVERT_IN_DARK = new Set(["github"]);
+
 const props = withDefaults(
   defineProps<{
     mode?: "add" | "edit";
@@ -690,7 +692,10 @@ const typeTiles = computed<ToolsetTypeTile[]>(() => [
       tip: full ? raw(full) : fallback,
       // Without a logo the theme-coloured MCP icon stands in, so it reads in dark mode too.
       ...(logo
-        ? { image: getImageURL(`images/ai_toolsets/${logo}.svg`) }
+        ? {
+            image: getImageURL(`images/ai_toolsets/${logo}.svg`),
+            invertInDark: PRESET_LOGOS_INVERT_IN_DARK.has(p.id),
+          }
         : { icon: "mcp" as const }),
     };
   }),

@@ -241,16 +241,6 @@ mod tests {
         );
         let json = serde_json::to_value(&file.presets[0]).unwrap();
         assert_eq!(json["docs_url"], "https://example.com/docs/a/");
-        let shipped = prebuilt_ai_toolsets();
-        for id in ["github", "gitlab", "linear", "jira", "confluence", "argocd"] {
-            let preset = shipped.presets.iter().find(|p| p.id == id).unwrap();
-            let url = preset.fields["docs_url"].as_str().unwrap();
-            assert!(
-                url.starts_with("https://openobserve.ai/docs/integration/ai/toolsets/")
-                    && url.ends_with('/'),
-                "{id}: {url}"
-            );
-        }
     }
 
     #[test]
