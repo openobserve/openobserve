@@ -96,8 +96,21 @@ pub async fn run() -> Result<(), anyhow::Error> {
                         break;
                     }
                     Some((prefix, files)) => {
-                        if let Err(e) = move_files(thread_id, &prefix, files).await {
-                            log::error!("[INGESTER:JOB] Error moving parquet files to remote: {e}");
+                        // a dead worker is never replaced, so a panic must end only this batch
+                        let task_prefix = prefix.clone();
+                        let task = tokio::spawn(async move {
+                            move_files(thread_id, &task_prefix, files).await
+                        });
+                        match task.await {
+                            Ok(Ok(())) => {}
+                            Ok(Err(e)) => {
+                                log::error!(
+                                    "[INGESTER:JOB] Error moving parquet files to remote: {e}"
+                                );
+                            }
+                            Err(e) => log::error!(
+                                "[INGESTER:JOB:{thread_id}] Moving parquet files of {prefix} failed, they stay on disk until restart: {e}"
+                            ),
                         }
                     }
                 }
