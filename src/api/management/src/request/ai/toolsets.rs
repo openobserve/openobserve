@@ -58,7 +58,7 @@ use o2_enterprise::enterprise::{
             ToolsetListResponse, ToolsetResponse, ToolsetState, ToolsetStatus,
             ToolsetUpdateRequest, drop_write_header_names, keep_stored_write_headers,
             merge_update_data, needs_credentials,
-            oauth::{TokenError, tokens},
+            oauth::{TokenError, admit_oauth_url, tokens},
             push::{colliding_names, normalize_tool_name},
             validate_data, validate_name, validate_update, without_dropped_keys,
         },
@@ -103,6 +103,9 @@ const STORE_REFS_UNCHECKED: &str = "Headers that use {{secrets.*}} or {{vars.*}}
 const URL_REFUSED: &str = "The toolset URL must not reach a loopback, private, link-local or \
                            metadata address unless the operator allows it";
 const URL_UNRESOLVED: &str = "The toolset URL's host can't be resolved";
+const TOKEN_URL_REFUSED: &str = "`auth.token_url` must not reach a loopback, link-local or \
+                                 metadata address, or a private one the operator has not allowed";
+const TOKEN_URL_UNRESOLVED: &str = "`auth.token_url`'s host can't be resolved";
 
 static LAST_TEST: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Mutex::default);
 static LAST_HEALTH: LazyLock<Mutex<HealthWrites>> = LazyLock::new(Mutex::default);
@@ -1749,7 +1752,18 @@ async fn admit_url(kind: ToolsetKind, data: Option<&serde_json::Value>) -> Resul
         .map_err(|e| {
             log::info!("[toolset] URL refused: {e}");
             error::invalid_request(refusal_sentence(&e))
+        })?;
+    let Some(token_url) = data.and_then(|d| d.pointer("/auth/token_url")?.as_str()) else {
+        return Ok(());
+    };
+    admit_oauth_url(token_url).await.map_err(|e| {
+        log::info!("[toolset] token URL refused: {e}");
+        error::invalid_request(if refusal_sentence(&e) == URL_UNRESOLVED {
+            TOKEN_URL_UNRESOLVED
+        } else {
+            TOKEN_URL_REFUSED
         })
+    })
 }
 
 /// The fixed sentence for a guard refusal: a host that does not resolve is not a private address.
@@ -3489,6 +3503,31 @@ mod tests {
         let public = json!({"url": "https://8.8.8.8/mcp", "headers": {}});
         assert!(admit_url(ToolsetKind::Mcp, Some(&public)).await.is_ok());
         assert!(admit_url(ToolsetKind::Mcp, None).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_toolset_is_never_saved_with_a_private_token_url() {
+        let with = |url| {
+            json!({
+                "url": "https://8.8.8.8/mcp",
+                "auth": {"type": "oauth_client_credentials", "token_url": url}
+            })
+        };
+        for url in ["https://10.0.0.5/token", "https://169.254.169.254/token"] {
+            let refusal = admit_url(ToolsetKind::Mcp, Some(&with(url)))
+                .await
+                .unwrap_err();
+            assert_eq!(refusal.status(), StatusCode::BAD_REQUEST, "{url}");
+            let bytes = axum::body::to_bytes(refusal.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            assert!(
+                String::from_utf8_lossy(&bytes).contains("auth.token_url"),
+                "{url}"
+            );
+        }
+        let public = with("https://8.8.8.8/token");
+        assert!(admit_url(ToolsetKind::Mcp, Some(&public)).await.is_ok());
     }
 
     #[tokio::test]

@@ -206,11 +206,38 @@ impl SsrfGuard {
             .await
     }
 
+    /// [`Self::validate_destination_url_with_config_async`] that no allowlist can admit loopback,
+    /// link-local or metadata addresses through, however the host resolves.
+    pub async fn validate_floored_destination_url_with_config_async(
+        url: &str,
+    ) -> Result<(), String> {
+        let cfg = &crate::get_config().common;
+        let allowlist = Scope::Destination.allowlist(&ALLOWLIST);
+        Self::validate_url_async_floored(
+            url,
+            cfg.ssrf_allow_loopback,
+            cfg.skip_ssrf_checks,
+            allowlist,
+            true,
+        )
+        .await
+    }
+
     async fn validate_url_async_inner(
         url: &str,
         allow_loopback: bool,
         skip_ssrf: bool,
         allowlist: &SsrfAllowlist,
+    ) -> Result<(), String> {
+        Self::validate_url_async_floored(url, allow_loopback, skip_ssrf, allowlist, false).await
+    }
+
+    async fn validate_url_async_floored(
+        url: &str,
+        allow_loopback: bool,
+        skip_ssrf: bool,
+        allowlist: &SsrfAllowlist,
+        floor: bool,
     ) -> Result<(), String> {
         if skip_ssrf {
             return Ok(());
@@ -243,6 +270,12 @@ impl SsrfGuard {
         let mut saw_any = false;
         for sa in addrs {
             saw_any = true;
+            if floor && is_always_blocked_ip(&sa.ip()) {
+                return Err(format!(
+                    "Host {host} resolves to {}, which is not allowed",
+                    sa.ip()
+                ));
+            }
             Self::check_ip_inner(&sa.ip(), allow_loopback, host_allowed, allowlist)?;
         }
 
@@ -527,6 +560,29 @@ impl Resolve for AlwaysBlockedResolver {
     }
 }
 
+/// [`SsrfDnsResolver`] for a destination that gets credentials; no allowlist admits what
+/// [`AlwaysBlockedResolver`] refuses.
+#[derive(Debug, Clone, Copy, Default)]
+struct FlooredDestinationResolver;
+
+impl Resolve for FlooredDestinationResolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        Box::pin(async move {
+            let host = name.as_str();
+            let addrs = SsrfDnsResolver::resolve_checked(host, &ALLOWLIST, &PROXY_HOSTS).await?;
+            let is_proxy = PROXY_HOSTS.iter().any(|p| p.eq_ignore_ascii_case(host));
+            if !is_proxy
+                && !crate::get_config().common.skip_ssrf_checks
+                && let Some(blocked) = addrs.iter().find(|sa| is_always_blocked_ip(&sa.ip()))
+            {
+                return Err(SsrfRefusal(format!("{host} resolves to {}", blocked.ip())).into());
+            }
+            let iter: Addrs = Box::new(addrs.into_iter());
+            Ok(iter)
+        })
+    }
+}
+
 #[derive(Clone)]
 pub struct SecretBackendNetwork {
     private: Arc<[Cidr]>,
@@ -646,6 +702,15 @@ pub fn build_secret_bearing_client(
     mode: RedirectMode,
 ) -> reqwest::Result<reqwest::Client> {
     build_scoped_client(builder, Scope::Destination, &ALLOWLIST, mode)
+}
+
+/// A destination client that never follows redirects and whose resolver also refuses loopback,
+/// link-local and metadata addresses whatever the allowlist or `ZO_SSRF_ALLOW_LOOPBACK` says.
+pub fn build_floored_destination_client(
+    builder: reqwest::ClientBuilder,
+) -> reqwest::Result<reqwest::Client> {
+    let redirect = reqwest::redirect::Policy::none();
+    build_guarded_client(builder, FlooredDestinationResolver, redirect)
 }
 
 /// [`build_safe_client`] that never follows redirects, for requests whose body carries
@@ -807,7 +872,7 @@ fn build_scoped_client(
 
 fn build_guarded_client(
     builder: reqwest::ClientBuilder,
-    resolver: SsrfDnsResolver,
+    resolver: impl Resolve + 'static,
     redirect: reqwest::redirect::Policy,
 ) -> reqwest::Result<reqwest::Client> {
     builder
@@ -1095,6 +1160,22 @@ mod tests {
         let res =
             SsrfGuard::validate_url_async_inner("http://[fd99::1]/", false, false, &allow).await;
         assert!(res.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_floored_validation_refuses_an_allowlisted_name_that_resolves_to_loopback() {
+        let url = "http://foo.localhost/";
+        if tokio::net::lookup_host(("foo.localhost", 80))
+            .await
+            .is_err()
+        {
+            return;
+        }
+        let allow = SsrfAllowlist::parse("127.0.0.0/8,::1/128", "foo.localhost");
+        let open = SsrfGuard::validate_url_async_floored(url, true, false, &allow, false).await;
+        assert!(open.is_ok(), "{open:?}");
+        let floored = SsrfGuard::validate_url_async_floored(url, true, false, &allow, true).await;
+        assert!(floored.is_err(), "{floored:?}");
     }
 
     #[tokio::test]
@@ -1436,6 +1517,25 @@ mod tests {
             .no_proxy()
             .timeout(Duration::from_secs(5));
         let client = build_secret_bearing_client(builder, RedirectMode::Deny).unwrap();
+        let response = client
+            .get(format!("http://{origin}/"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::FOUND);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(connections.load(Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test]
+    async fn test_floored_destination_client_stops_before_redirect_target() {
+        let (target, connections) =
+            response_server("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".into()).await;
+        let (origin, _) = response_server(redirect_to(&format!("http://{target}/"))).await;
+        let builder = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(5));
+        let client = build_floored_destination_client(builder).unwrap();
         let response = client
             .get(format!("http://{origin}/"))
             .send()
