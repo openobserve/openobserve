@@ -427,31 +427,16 @@ pub async fn values(
     }
 }
 
-pub type FieldName = String;
-
-/// Builds a search request per field
-///
-/// The search runs on the original data stream; secondary index fields are
-/// served by the tantivy TopN/Distinct optimization.
-///
-/// The `no_count` parameter is used to determine if the count is needed or not.
-/// `no_count` is used when only distinct values (sorted in alphabetical order) are needed but not
-/// the frequency of the values. For example, Dashboards, where we show the values listed in
-/// alphabetical order.
-///
-/// Since values request can contain multiple fields, we return a vector of requests.
-/// Each request is a tuple of `Request`, `StreamType`, and `FieldName`.
-/// The `Request` contains the SQL query, from, size, start_time, end_time, etc.
-/// The `StreamType` is the type of the stream to search on.
-/// The `FieldName` is the name of the field to search on.
+/// One GROUP BY search per requested field the stream has, with that field's name; `no_count`
+/// drops the counts and sorts the values alphabetically instead.
 #[tracing::instrument(name = "handler:search:build_search_request_per_field", skip_all)]
-pub async fn build_search_request_per_field(
-    req: &config::meta::search::ValuesRequest,
+async fn build_search_request_per_field(
+    req: &ValuesRequest,
     org_id: &str,
     stream_type: StreamType,
-    stream_name: &str,
     keyword: &str,
-) -> Result<Vec<(config::meta::search::Request, StreamType, FieldName)>, Error> {
+) -> Result<Vec<(config::meta::search::Request, String)>, Error> {
+    let stream_name = req.stream_name.as_str();
     let query_fn = req.vrl_fn.as_deref().and_then(decode_query_fn);
 
     let regions = req.regions.clone();
@@ -491,8 +476,7 @@ pub async fn build_search_request_per_field(
     let decoded_sql = base64::decode_url(&req.sql).unwrap_or_default();
 
     let mut query = config::meta::search::Query {
-        sql: decoded_sql.clone(), // Will be populated per field in the loop below
-        from: req.from.unwrap_or(0),
+        sql: decoded_sql.clone(),
         size: req
             .size
             .unwrap_or(config::get_config().limit.query_values_default_num),
@@ -567,10 +551,8 @@ pub async fn build_search_request_per_field(
         };
 
         let mut req = req.clone();
-        req.query.size = size;
-        req.query.from = 0;
         req.query.sql = sql;
-        requests.push((req, stream_type, field));
+        requests.push((req, field));
     }
 
     Ok(requests)
@@ -578,32 +560,23 @@ pub async fn build_search_request_per_field(
 
 /// Parses a values request into one search per field the stream has; authorizes them first.
 pub(crate) async fn prepare_values(
-    ctx: &mut SearchCtx,
+    ctx: &SearchCtx,
     mut values_req: ValuesRequest,
-) -> Result<Vec<(SearchInput, FieldName)>, Refusal> {
-    let trace_id = ctx.trace_id.clone();
-    if let Some(refusal) = protected_values_refusal(&values_req.stream_name, &trace_id) {
+) -> Result<Vec<(SearchInput, String)>, Refusal> {
+    if let Some(refusal) = protected_values_refusal(&values_req.stream_name, &ctx.trace_id) {
         return Err(refusal);
     }
-    if values_req.size.is_none() {
-        values_req.size = Some(get_config().limit.query_values_default_num);
-    }
-    ctx.stream_type = values_req.stream_type;
+
     values_req.use_cache = get_use_cache_from_request(&ctx.url_query);
     let keyword = match values_req.keyword.trim() {
         "" => ctx.url_query.get("keyword").map_or("", |v| v.trim()),
         keyword => keyword,
     }
     .to_string();
-    let reqs = build_search_request_per_field(
-        &values_req,
-        &ctx.org_id,
-        ctx.stream_type,
-        &values_req.stream_name,
-        &keyword,
-    )
-    .await
-    .map_err(|e| Refusal::bad_request(&e.to_string()))?;
+    let reqs = build_search_request_per_field(&values_req, &ctx.org_id, ctx.stream_type, &keyword)
+        .await
+        .map_err(|e| Refusal::bad_request(&e.to_string()))?;
+
     // Every field's SQL shares the caller's FROM and WHERE, so checking one covers them all.
     if let Some((req, ..)) = reqs.first() {
         let clear_cache = req
@@ -627,9 +600,10 @@ pub(crate) async fn prepare_values(
             return Err(Refusal::bad_request("end_time is empty"));
         }
     }
+
     Ok(reqs
         .into_iter()
-        .map(|(req, _, field)| (ctx.search_input(req), field))
+        .map(|(req, field)| (ctx.search_input(req), field))
         .collect())
 }
 
@@ -692,11 +666,11 @@ fn values_request_from_url(
 
 // search values on the original data stream; secondary index fields are
 // served by the tantivy TopN/Distinct optimization
-async fn values_inner(mut ctx: SearchCtx, stream_name: &str, http_span: Span) -> Response {
+async fn values_inner(ctx: SearchCtx, stream_name: &str, http_span: Span) -> Response {
     let start = std::time::Instant::now();
     let started_at = Utc::now().timestamp_micros();
     let field_reqs = match values_request_from_url(&ctx.url_query, stream_name, ctx.stream_type) {
-        Ok(values_req) => prepare_values(&mut ctx, values_req).await,
+        Ok(values_req) => prepare_values(&ctx, values_req).await,
         Err(refusal) => Err(refusal),
     };
     let field_reqs = match field_reqs {

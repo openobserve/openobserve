@@ -270,6 +270,7 @@ async fn prepare_values_stream(
 ) -> Result<(SearchInput, String), Refusal> {
     let values_req: ValuesRequest =
         json::from_slice(body).map_err(|e| Refusal::error(e.into(), &ctx.trace_id))?;
+    ctx.stream_type = values_req.stream_type;
     super::prepare_values(ctx, values_req)
         .await?
         .into_iter()
