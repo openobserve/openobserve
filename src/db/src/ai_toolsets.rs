@@ -495,6 +495,43 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_token_refresh_before_a_replicated_edit_survives_it() {
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("r1_refresh_{}", config::utils::time::now_micros());
+        let home = "https://vendor.example.com/token";
+        apply_replicated(put(&org, 10, code_auth(home, false)))
+            .await
+            .unwrap();
+        edit_here(&org, 11, |r| {
+            r.data = Some(code_auth(home, true).to_string())
+        })
+        .await;
+        let id = stored(&org).await.unwrap().id;
+        infra::secret_store::toolset::edit_locked(&org, &id, |locked| {
+            let mut data: serde_json::Value =
+                serde_json::from_str(locked.data.as_deref().unwrap()).unwrap();
+            data["auth"]["access_token"] = "tok-refreshed".into();
+            Edit::Write(
+                Box::new(OrgToolset {
+                    data: Some(data.to_string()),
+                    ..locked.clone()
+                }),
+                (),
+            )
+        })
+        .await
+        .unwrap();
+        apply_replicated(put(&org, 20, code_auth(home, false)))
+            .await
+            .unwrap();
+        let data: serde_json::Value =
+            serde_json::from_str(&stored(&org).await.unwrap().data.unwrap()).unwrap();
+        assert_eq!(data["auth"]["access_token"], "tok-refreshed");
+    }
+
     #[test]
     fn a_cli_row_is_never_sent() {
         let r = OrgToolset {

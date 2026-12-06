@@ -310,7 +310,7 @@ where
 
 /// `url` as the access log may write it, with every known credential in it cut.
 pub fn mask_log_url(url: &str) -> String {
-    let masked = mask_slack_callback_query(&mask_share_tokens(url));
+    let masked = mask_oauth_callback_query(&mask_share_tokens(url));
     if let Some((path, _)) = masked.split_once('?')
         && path.trim_end_matches('/').ends_with("/resources/_search")
     {
@@ -410,7 +410,7 @@ fn hex_digit(byte: u8) -> Option<u8> {
 
 /// A Slack or AI toolset OAuth callback's `code` and `state` are one-time secrets the SPA sends
 /// as Referer.
-fn mask_slack_callback_query(url: &str) -> String {
+fn mask_oauth_callback_query(url: &str) -> String {
     let route = url.split_once('?').map_or(url, |(path, _)| path);
     let route = route.trim_end_matches('/');
     let slack = route.contains("/slack/") && route.ends_with("/callback");

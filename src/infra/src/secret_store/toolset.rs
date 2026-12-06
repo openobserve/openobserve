@@ -275,6 +275,13 @@ pub struct Admitted {
     pub omitted: Vec<(String, Omitted)>,
 }
 
+/// What an [`edit_locked`] closure decides about the locked row.
+pub enum Edit<R> {
+    Keep(R),
+    /// Stores the row's name, kind, description, data, `updated_at` and origin region.
+    Write(Box<OrgToolset>, R),
+}
+
 /// Respells toolset MCP headers; registered with the respell job by default.
 pub struct ToolsetRespell;
 
@@ -650,13 +657,6 @@ pub(crate) async fn admitted_at<C: ConnectionTrait>(
         }
     }
     Ok(admitted)
-}
-
-/// What an [`edit_locked`] closure decides about the locked row.
-pub enum Edit<R> {
-    Keep(R),
-    /// Stores the row's name, kind, description, data, `updated_at` and origin region.
-    Write(Box<OrgToolset>, R),
 }
 
 /// Reads the toolset under its row lock, lets `edit` judge it, and stores what it writes in the

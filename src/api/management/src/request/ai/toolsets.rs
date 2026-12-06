@@ -578,6 +578,33 @@ pub struct ResyncResponse {
     pub published: usize,
 }
 
+/// `POST .../oauth/start`: where to send the admin's browser to authorize the vendor app.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OAuthStartResponse {
+    pub authorize_url: String,
+}
+
+/// `POST .../oauth/exchange`: the vendor's callback `code` and the `state` `start` issued.
+#[derive(Deserialize, ToSchema)]
+pub struct OAuthExchangeRequest {
+    pub code: String,
+    pub state: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OAuthExchangeResponse {
+    /// The vendor account the agent now acts as, when the vendor names one.
+    pub connected_as: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OAuthDisconnectResponse {}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OAuthRedirectUri {
+    pub redirect_uri: String,
+}
+
 /// Why a `PUT` stores nothing; `fields` names what changed under a kept secret, when that is why.
 #[derive(Debug)]
 struct UpdateRefusal {
@@ -1160,8 +1187,11 @@ pub async fn test(
         None => HealthOutcome::Ok,
         Some(error) => HealthOutcome::Failing(&error.message),
     };
-    if let Err(e) =
-        infra::table::org_ai_toolsets::record_health(&org_id, &id, outcome, now_micros()).await
+    // A toolset nobody connected yet is not failing, as on a turn.
+    let unconnected = error.as_ref().is_some_and(|e| e.code == "not_connected");
+    if !unconnected
+        && let Err(e) =
+            infra::table::org_ai_toolsets::record_health(&org_id, &id, outcome, now_micros()).await
     {
         log::warn!("[org_id:{org_id}] toolset {id} test result not stored: {e}");
     }
@@ -1360,33 +1390,6 @@ pub async fn resync(Path(org_id): Path<String>) -> Response {
 // ---------------------------------------------------------------------------
 // OAuth authorization code
 // ---------------------------------------------------------------------------
-
-/// `POST .../oauth/start`: where to send the admin's browser to authorize the vendor app.
-#[derive(Debug, Serialize, ToSchema)]
-pub struct OAuthStartResponse {
-    pub authorize_url: String,
-}
-
-/// `POST .../oauth/exchange`: the vendor's callback `code` and the `state` `start` issued.
-#[derive(Deserialize, ToSchema)]
-pub struct OAuthExchangeRequest {
-    pub code: String,
-    pub state: String,
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-pub struct OAuthExchangeResponse {
-    /// The vendor account the agent now acts as, when the vendor names one.
-    pub connected_as: Option<String>,
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-pub struct OAuthDisconnectResponse {}
-
-#[derive(Debug, Serialize, ToSchema)]
-pub struct OAuthRedirectUri {
-    pub redirect_uri: String,
-}
 
 #[utoipa::path(
     post,
@@ -1811,7 +1814,25 @@ async fn run_discovery(
         None => None,
     };
     let (mut entry, auth) = discover_entry_at(stored.as_ref(), body, toolset::refs_live().await)?;
-    match (&auth, stored.as_ref()) {
+    authorize_discovery(&mut entry, &auth, stored.as_ref()).await?;
+    let client = get_agent_client().ok_or_else(|| {
+        DiscoverFailure::from(DiscoverError::Unavailable(
+            "the agent client is not initialized".to_string(),
+        ))
+    })?;
+    client
+        .discover_toolset(org_id, &entry)
+        .await
+        .map_err(DiscoverFailure::from)
+}
+
+/// Gives the discovery request the credential the saved toolset would use.
+async fn authorize_discovery(
+    entry: &mut McpEntry,
+    auth: &McpAuth,
+    stored: Option<&OrgToolset>,
+) -> Result<(), DiscoverFailure> {
+    match (auth, stored) {
         (McpAuth::OauthClientCredentials(oauth_client), _) => {
             // Past the cache: this is the form's connection test.
             entry.authorize(&tokens().fresh(oauth_client).await?);
@@ -1827,15 +1848,7 @@ async fn run_discovery(
         }
         (McpAuth::Headers, _) => {}
     }
-    let client = get_agent_client().ok_or_else(|| {
-        DiscoverFailure::from(DiscoverError::Unavailable(
-            "the agent client is not initialized".to_string(),
-        ))
-    })?;
-    client
-        .discover_toolset(org_id, &entry)
-        .await
-        .map_err(DiscoverFailure::from)
+    Ok(())
 }
 
 /// The config to list: the body's own, or the saved row with `overrides` merged as a `PUT` would.
@@ -2080,7 +2093,15 @@ async fn authorize_test(toolset: &OrgToolset, mcp: &mut McpData) -> Result<(), T
                 .await
                 .map_err(|e| {
                     log::info!("[toolset test] token not available: {}", e.reason());
-                    ToolsetTestError::new("failed", TEST_FAILED)
+                    match e {
+                        CodeError::ReconnectRequired => {
+                            ToolsetTestError::new("reconnect_required", e.reason())
+                        }
+                        CodeError::NotConnected => {
+                            ToolsetTestError::new("not_connected", e.reason())
+                        }
+                        _ => ToolsetTestError::new("failed", TEST_FAILED),
+                    }
                 })?;
             mcp.headers
                 .retain(|name, _| !name.trim().eq_ignore_ascii_case("authorization"));
@@ -3948,38 +3969,52 @@ mod tests {
         assert_eq!(auth["authorize_url"], "https://vendor.example.com");
     }
 
-    #[test]
-    fn an_oauth_failure_is_the_toolset_error_shape_with_a_fixed_status() {
-        for (error, status, code) in [
-            (CodeError::NotFound, StatusCode::NOT_FOUND, "not_found"),
+    #[tokio::test]
+    async fn an_oauth_failure_is_the_toolset_error_shape_with_a_fixed_status() {
+        for (error, status, code, message) in [
+            (
+                CodeError::NotFound,
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "the toolset's connection is not available",
+            ),
             (
                 CodeError::NotAuthorizationCode,
                 StatusCode::BAD_REQUEST,
                 "not_oauth",
+                "the toolset's connection is not available",
             ),
             (
                 CodeError::InvalidState,
                 StatusCode::BAD_REQUEST,
                 "invalid_state",
+                "the authorization session is invalid or expired",
             ),
             (
                 CodeError::Changed,
                 StatusCode::CONFLICT,
                 "connection_changed",
+                "the connection settings changed; save them and connect again",
             ),
             (
                 CodeError::Token(TokenError::TimedOut),
                 StatusCode::BAD_REQUEST,
                 "token_request_failed",
+                "the token request timed out",
             ),
             (
                 CodeError::Store("secret detail".into()),
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "internal_error",
+                "the connection could not be read",
             ),
         ] {
             let response = oauth_failure("acme", "t1", error);
             assert_eq!(response.status(), status, "{code}");
+            assert_eq!(
+                body_of(response).await,
+                json!({"code": code, "message": message})
+            );
         }
     }
 
@@ -3995,8 +4030,8 @@ mod tests {
         assert_eq!(shown, "oauth_authorization_code");
     }
 
-    #[test]
-    fn discover_refuses_an_unsaved_authorization_code_config_and_the_write_hook_is_set() {
+    #[tokio::test]
+    async fn discovery_refuses_an_unsaved_authorization_code_config() {
         let body = DiscoverRequest {
             url: Some("https://mcp.example.com/mcp".into()),
             auth: Some(json!({
@@ -4006,10 +4041,20 @@ mod tests {
             })),
             ..Default::default()
         };
-        let (_, auth) = discover_entry(None, body).unwrap();
+        let (mut entry, auth) = discover_entry(None, body).unwrap();
         assert!(matches!(auth, McpAuth::OauthAuthorizationCode(_)));
-        let source = include_str!("toolsets.rs");
-        assert!(source.contains("keep_locked: Some(Box::new(oauth_code::keep_locked_auth))"));
+        let refused = authorize_discovery(&mut entry, &auth, None)
+            .await
+            .unwrap_err();
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+        assert_eq!(refused.code, "discovery_failed");
+        assert!(refused.message.contains("connect it"));
+        assert!(
+            !entry
+                .headers
+                .keys()
+                .any(|h| h.eq_ignore_ascii_case("authorization"))
+        );
     }
 
     #[tokio::test]
@@ -4032,12 +4077,18 @@ mod tests {
             ),
             ..Default::default()
         };
-        let (entry, auth) = discover_entry(Some(&row), body).unwrap();
+        let (mut entry, auth) = discover_entry(Some(&row), body).unwrap();
         assert_eq!(entry.url, "https://elsewhere.example.com/mcp");
-        let McpAuth::OauthAuthorizationCode(code) = auth else {
-            panic!("an authorization-code toolset")
-        };
-        let refused = oauth_code::discover_token(&row, &code, &entry.url, TEST_TIMEOUT).await;
-        assert_eq!(refused.err(), Some(CodeError::Changed));
+        let refused = authorize_discovery(&mut entry, &auth, Some(&row))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, "discovery_failed");
+        assert!(refused.message.contains("connection settings changed"));
+        assert!(
+            !entry
+                .headers
+                .keys()
+                .any(|h| h.eq_ignore_ascii_case("authorization"))
+        );
     }
 }
