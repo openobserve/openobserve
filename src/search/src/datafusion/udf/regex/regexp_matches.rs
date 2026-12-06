@@ -113,13 +113,26 @@ impl ScalarUDFImpl for RegexpMatchesFunc {
 
         let is_scalar = len.is_none();
         let inferred_length = len.unwrap_or(1);
-        let args = args
-            .args
-            .iter()
-            .map(|arg| arg.clone().into_array(inferred_length))
-            .collect::<Result<Vec<_>>>()?;
+        let values_have_data = match &args.args[0] {
+            ColumnarValue::Scalar(value) => !value.is_null(),
+            ColumnarValue::Array(values) => values.null_count() < values.len(),
+        };
+        let mut arrays = Vec::with_capacity(args.args.len());
+        for (index, arg) in args.args.into_iter().enumerate() {
+            // All-null batches with multiple rows currently skip regex compilation.
+            let length = if index == 1
+                && inferred_length > 1
+                && values_have_data
+                && matches!(arg, ColumnarValue::Scalar(_))
+            {
+                1
+            } else {
+                inferred_length
+            };
+            arrays.push(arg.into_array(length)?);
+        }
 
-        let result = regexp_matches_func(&args)?;
+        let result = regexp_matches_func(&arrays)?;
         if is_scalar {
             let scaler = ScalarValue::try_from_array(&result, 0)?;
             Ok(ColumnarValue::Scalar(scaler))
@@ -170,11 +183,13 @@ pub fn regexp_matches<T: OffsetSizeTrait>(args: &[ArrayRef]) -> Result<ArrayRef>
 
         let value = values.value(i);
 
-        let re = if is_scalar_pattern {
-            scalar_regex.clone().unwrap()
+        let row_regex;
+        let re = if let Some(re) = &scalar_regex {
+            re
         } else {
-            Regex::new(regex.value(i))
-                .map_err(|e| DataFusionError::Execution(format!("Invalid regex pattern: {e}")))?
+            row_regex = Regex::new(regex.value(i))
+                .map_err(|e| DataFusionError::Execution(format!("Invalid regex pattern: {e}")))?;
+            &row_regex
         };
 
         let mut has_match = false;
@@ -232,8 +247,8 @@ mod tests {
     use arrow::array::{ListArray, RecordBatch, StringArray};
     use arrow_schema::Schema;
     use datafusion::{
-        assert_batches_eq, datasource::MemTable, logical_expr::ScalarUDFImpl,
-        prelude::SessionContext,
+        assert_batches_eq, config::ConfigOptions, datasource::MemTable,
+        logical_expr::ScalarUDFImpl, prelude::SessionContext,
     };
 
     use super::*;
@@ -487,7 +502,6 @@ mod tests {
         ];
         let result = ctx.sql(sql).await.unwrap().collect().await.unwrap();
         assert_batches_eq!(expected, &result);
-        // A one-row batch takes the scalar-pattern path, two rows take the array path.
         for rows in [1, 2] {
             let schema = Arc::new(Schema::new(vec![Field::new("job", DataType::Utf8, true)]));
             let batch = RecordBatch::try_new(
@@ -508,5 +522,35 @@ mod tests {
             assert_batches_eq!(expected, &result);
             ctx.deregister_table("t").unwrap();
         }
+    }
+
+    #[test]
+    fn invalid_scalar_pattern_preserves_null_batch_behavior() {
+        let udf = RegexpMatchesFunc::new();
+        let log = Arc::new(Field::new("log", Utf8, true));
+        let pattern = Arc::new(Field::new("pattern", Utf8, true));
+        let result = Arc::new(Field::new(
+            "matches",
+            udf.return_type(&[Utf8]).unwrap(),
+            true,
+        ));
+        let evaluate = |values: Vec<Option<&str>>| {
+            udf.invoke_with_args(ScalarFunctionArgs {
+                number_rows: values.len(),
+                args: vec![
+                    ColumnarValue::Array(Arc::new(StringArray::from(values))),
+                    ColumnarValue::Scalar(ScalarValue::Utf8(Some("[".to_owned()))),
+                ],
+                arg_fields: vec![Arc::clone(&log), Arc::clone(&pattern)],
+                return_field: Arc::clone(&result),
+                config_options: Arc::new(ConfigOptions::default()),
+            })
+        };
+        let ColumnarValue::Array(all_null) = evaluate(vec![None, None]).unwrap() else {
+            panic!("expected array");
+        };
+        assert_eq!(all_null.null_count(), 2);
+        let err = evaluate(vec![None, Some("gateway")]).unwrap_err();
+        assert!(err.to_string().contains("Invalid regex pattern"));
     }
 }
