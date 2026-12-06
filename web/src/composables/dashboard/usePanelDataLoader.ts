@@ -427,7 +427,8 @@ export const usePanelDataLoader = (
       traceIds.forEach((traceId: string) => {
         cancelStreamQueryBasedOnRequestId({ trace_id: traceId, org_id: orgId });
       });
-      // The query manager cancel route exists only in enterprise and cloud builds; OSS answers 404.
+      // The query manager cancel route exists only in enterprise and cloud builds.
+      // On OSS the request answers 401, which ends the session.
       if (config.isEnterprise == "true" || config.isCloud == "true") {
         queryService.delete_running_queries(orgId, traceIds)?.catch?.(() => {});
       }
@@ -874,22 +875,8 @@ export const usePanelDataLoader = (
     }
     // cancel http2 queries using http streaming api
     if (state.searchRequestTraceIds?.length > 0 && state.loading && !state.isOperationCancelled) {
-      try {
-        state.searchRequestTraceIds.forEach((traceId) => {
-          cancelStreamQueryBasedOnRequestId({
-            trace_id: traceId,
-            org_id: store?.state?.selectedOrganization?.identifier,
-          });
-        });
-        queryService.delete_running_queries(
-          store?.state?.selectedOrganization?.identifier,
-          state.searchRequestTraceIds,
-        );
-      } catch (error) {
-        console.error("Error during HTTP2 cleanup:", error);
-      } finally {
-        state.searchRequestTraceIds = [];
-      }
+      cancelSearches(state.searchRequestTraceIds);
+      state.searchRequestTraceIds = [];
     }
 
     // Only unmount stops an export: it has no cancel control, so the dashboard-wide Cancel leaves it running.
