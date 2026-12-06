@@ -22,7 +22,12 @@ import {
   type OtherEntry,
   type ToolLists,
 } from "@/components/ai_toolsets/toolPicker";
-import { authPayload, authReady } from "@/components/ai_toolsets/toolsetAuth";
+import {
+  authPayload,
+  authReady,
+  sameUrl,
+  usesAuthorizationCode,
+} from "@/components/ai_toolsets/toolsetAuth";
 import aiToolsetsService from "@/services/ai_toolsets";
 
 import {
@@ -68,11 +73,20 @@ export function discoveryKey(mcp: Mcp): string {
   ]);
 }
 
-/** Every credential is filled in, so a discovery never runs on half-typed ones. */
-export function readyToDiscover(mcp: Mcp): boolean {
+const sameConnection = (a: Mcp, b: Mcp): boolean =>
+  sameUrl(a.url, b.url) &&
+  sameUrl(a.auth.authorize_url, b.auth.authorize_url) &&
+  sameUrl(a.auth.token_url, b.auth.token_url) &&
+  a.auth.client_id.trim() === b.auth.client_id.trim() &&
+  a.auth.scope.trim() === b.auth.scope.trim();
+
+/** Every credential is filled in, so a discovery never runs on half-typed ones.
+ * `saved`: authorization-code discovery uses the saved connection, so only its saved settings. */
+export function readyToDiscover(mcp: Mcp, saved?: Mcp | null): boolean {
   const secret = sentValue(mcp.auth.secret);
   return (
     !!mcp.url.trim() &&
+    (!usesAuthorizationCode(mcp.auth) || (!!saved && sameConnection(mcp, saved))) &&
     authReady({ ...mcp.auth, client_secret: secret }) &&
     [...mcp.headers, ...mcp.auth.params].every((row) => !row.key.trim() === !sentValue(row))
   );
@@ -88,6 +102,8 @@ export function useToolsetTools(options: {
   org: string;
   editId: () => string | undefined;
   mcp: Ref<Mcp>;
+  /** The saved form of a toolset that holds an authorization-code connection. */
+  connected?: () => Mcp | null | undefined;
   setLists: (lists: ToolLists) => void;
 }) {
   const tools = ref<DiscoveredTool[] | null>(null);
@@ -96,9 +112,11 @@ export function useToolsetTools(options: {
   // The request the last successful discovery made, and when it ran (microseconds).
   const verified = ref<{ key: string; at: number } | null>(null);
   let seq = 0;
+  // A connection made or lost changes what a discovery runs as, so it voids the last one too.
+  const requestKey = (mcp: Mcp) => discoveryKey(mcp) + (options.connected?.() ? "+connected" : "");
 
   const current = computed(
-    () => !!tools.value && verified.value?.key === discoveryKey(options.mcp.value),
+    () => !!tools.value && verified.value?.key === requestKey(options.mcp.value),
   );
   const lists = computed(() =>
     current.value
@@ -106,9 +124,9 @@ export function useToolsetTools(options: {
       : formLists(options.mcp.value),
   );
 
-  // Any endpoint change voids the request in flight and the tools shown.
+  // Any endpoint or connection change voids the request in flight and the tools shown.
   watch(
-    () => discoveryKey(options.mcp.value),
+    () => requestKey(options.mcp.value),
     (key, previous) => {
       if (key === previous) return;
       seq++;
@@ -120,18 +138,27 @@ export function useToolsetTools(options: {
 
   async function discover() {
     const mcp = options.mcp.value;
-    if (!readyToDiscover(mcp)) return;
-    const key = discoveryKey(mcp);
+    if (!readyToDiscover(mcp, options.connected?.())) return;
+    const key = requestKey(mcp);
     const auth = authOf(mcp);
     const config = {
       url: mcp.url,
       headers: headerMap(mcp),
       timeout_seconds: Number(mcp.timeout_seconds) || 30,
-      ...(auth ? { auth } : {}),
+      ...(auth && !usesAuthorizationCode(mcp.auth) ? { auth } : {}),
     };
     const id = options.editId();
-    // An override left out keeps the stored value, so headers only is sent as such.
-    const body = id ? { id, overrides: { auth: { type: "headers" }, ...config } } : config;
+    // An override left out keeps the stored value, so headers only is sent as such. A connected
+    // authorization-code toolset keeps its stored auth, which holds the token.
+    const body = id
+      ? {
+          id,
+          overrides: {
+            ...(usesAuthorizationCode(mcp.auth) ? {} : { auth: { type: "headers" } }),
+            ...config,
+          },
+        }
+      : config;
     const mine = ++seq;
     status.value = "loading";
     try {
@@ -157,7 +184,7 @@ export function useToolsetTools(options: {
 
   /** The `tools_verified_at` to save: only when the saved endpoint is the one listed. */
   function verifiedAt(mcp: Mcp): number | undefined {
-    return verified.value?.key === discoveryKey(mcp) ? verified.value.at : undefined;
+    return verified.value?.key === requestKey(mcp) ? verified.value.at : undefined;
   }
 
   return {

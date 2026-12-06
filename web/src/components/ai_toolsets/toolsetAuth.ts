@@ -14,9 +14,16 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 export const CLIENT_CREDENTIALS = "oauth_client_credentials";
+export const AUTHORIZATION_CODE = "oauth_authorization_code";
 
-/** An MCP toolset's OAuth client credentials as the form holds them; all empty is headers only. */
+/** Fields the server writes once an authorization-code toolset is connected; a save never sends them. */
+const SERVER_OWNED = ["connected_as", "expires_at", "access_token", "refresh_token"];
+
+/** An MCP toolset's OAuth settings as the form holds them; all empty is headers only. */
 export interface ToolsetAuth {
+  /** Absent or client credentials, unless the toolset's auth is the authorization-code type. */
+  type?: string;
+  authorize_url?: string;
   token_url?: string;
   client_id?: string;
   client_secret?: string;
@@ -38,15 +45,56 @@ export const emptyAuth = () => ({
   extra: {} as Record<string, any>,
 });
 
+export const usesAuthorizationCode = (auth: ToolsetAuth | null | undefined): boolean =>
+  auth?.type === AUTHORIZATION_CODE;
+
 /** The client id decides: a token URL alone is only what a preset filled in. */
 export const usesClientCredentials = (auth: ToolsetAuth | null | undefined): boolean =>
-  !!auth?.client_id?.trim();
+  !usesAuthorizationCode(auth) && !!auth?.client_id?.trim();
 
-/** The stored `auth` in the form's shape; any type but client credentials is headers only. */
+/** Either OAuth type sets `Authorization` itself, so a header of that name is not sent. */
+export const usesOAuth = (auth: ToolsetAuth | null | undefined): boolean =>
+  usesAuthorizationCode(auth) || usesClientCredentials(auth);
+
+/** Who the toolset is connected as, from the stored `auth`; `null` when it is not connected. */
+export function connectionOf(
+  stored: Record<string, any> | null | undefined,
+): { connectedAs: string | null } | null {
+  if (stored?.type !== AUTHORIZATION_CODE) return null;
+  const connectedAs = typeof stored.connected_as === "string" ? stored.connected_as : null;
+  return connectedAs || stored.access_token || stored.refresh_token ? { connectedAs } : null;
+}
+
+/** The stored `auth` in the form's shape; any other type is headers only. */
 export function authFromData(stored: Record<string, any> | null | undefined) {
-  if (stored?.type !== CLIENT_CREDENTIALS) return emptyAuth();
+  if (stored?.type === AUTHORIZATION_CODE) {
+    const {
+      type: _type,
+      authorize_url,
+      token_url,
+      client_id,
+      client_secret,
+      scope,
+      ...rest
+    } = stored;
+    const extra = Object.fromEntries(
+      Object.entries(rest).filter(([k]) => !SERVER_OWNED.includes(k)),
+    );
+    return {
+      type: AUTHORIZATION_CODE,
+      authorize_url: authorize_url ?? "",
+      token_url: token_url ?? "",
+      client_id: client_id ?? "",
+      client_secret: client_secret ?? "",
+      scope: scope ?? "",
+      extra,
+    };
+  }
+  const headersOnly = { ...emptyAuth(), type: CLIENT_CREDENTIALS, authorize_url: "" };
+  if (stored?.type !== CLIENT_CREDENTIALS) return headersOnly;
   const { type: _type, token_url, client_id, client_secret, scope, ...extra } = stored;
   return {
+    ...headersOnly,
     token_url: token_url ?? "",
     client_id: client_id ?? "",
     client_secret: client_secret ?? "",
@@ -57,8 +105,18 @@ export function authFromData(stored: Record<string, any> | null | undefined) {
 
 /** The `auth` to send; `undefined` for headers only, as no `auth` means that. */
 export function authPayload(auth: ToolsetAuth | null | undefined): Record<string, any> | undefined {
-  if (!auth || !usesClientCredentials(auth)) return undefined;
+  if (!auth || !usesOAuth(auth)) return undefined;
   const scope = auth.scope?.trim();
+  if (usesAuthorizationCode(auth))
+    return {
+      ...(auth.extra ?? {}),
+      type: AUTHORIZATION_CODE,
+      authorize_url: auth.authorize_url?.trim() ?? "",
+      token_url: auth.token_url?.trim() ?? "",
+      client_id: auth.client_id?.trim() ?? "",
+      client_secret: auth.client_secret ?? "",
+      ...(scope ? { scope } : {}),
+    };
   return {
     ...(auth.extra ?? {}),
     type: CLIENT_CREDENTIALS,
@@ -77,7 +135,7 @@ export const sentHeaderRows = <T extends HeaderRow>(
   rows: T[] | undefined,
   auth: ToolsetAuth | null | undefined,
 ): T[] =>
-  usesClientCredentials(auth)
+  usesOAuth(auth)
     ? (rows ?? []).filter((row) => !isAuthorizationHeader(row) || !!row.value)
     : (rows ?? []);
 
@@ -103,6 +161,10 @@ export function sameUrl(a: string | undefined, b: string | undefined): boolean {
 
 /** Every field a token request needs is filled in, or none is in use. */
 export const authReady = (auth: ToolsetAuth | null | undefined): boolean =>
-  usesClientCredentials(auth)
-    ? isHttpsUrl(auth?.token_url) && !!auth?.client_secret?.trim()
-    : !auth?.client_secret?.trim();
+  usesAuthorizationCode(auth)
+    ? isHttpsUrl(auth?.authorize_url) &&
+      isHttpsUrl(auth?.token_url) &&
+      !!auth?.client_secret?.trim()
+    : usesClientCredentials(auth)
+      ? isHttpsUrl(auth?.token_url) && !!auth?.client_secret?.trim()
+      : !auth?.client_secret?.trim();

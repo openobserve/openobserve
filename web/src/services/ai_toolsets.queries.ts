@@ -59,3 +59,13 @@ export const aiToolsetPresetsQuery = (org: string) =>
     queryFn: async (): Promise<Preset[]> => (await aiToolsets.prebuilt(org)).data?.presets ?? [],
     staleTime: NORMAL_STALE_TIME,
   });
+
+/** This region's OAuth callback URL, which the admin registers with the vendor. */
+export const oauthRedirectUriQuery = (org: string) =>
+  queryOptions({
+    queryKey: aiToolsetKeys.oauthRedirectUri(org),
+    queryFn: async (): Promise<{ redirect_uri: string }> =>
+      (await aiToolsets.oauthRedirectUri(org)).data,
+    staleTime: NORMAL_STALE_TIME,
+    retry: false,
+  });

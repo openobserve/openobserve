@@ -42,13 +42,18 @@ export interface ToolsetMcpConfig {
   url: string;
   headers: Record<string, string>;
   timeout_seconds: number;
-  /** OAuth client credentials; left out for headers only. */
+  /** OAuth client credentials or authorization code; left out for headers only. */
   auth?: Record<string, any>;
 }
 
 /** An unsaved MCP config, or a saved toolset with unsaved changes (its `***` values are kept). */
 export type ToolsetDiscoverRequest =
   ToolsetMcpConfig | { id: string; overrides?: Partial<ToolsetMcpConfig> };
+
+export interface ToolsetOAuthExchangeRequest {
+  code: string;
+  state: string;
+}
 
 const aiToolsets = {
   list: (
@@ -80,6 +85,27 @@ const aiToolsets = {
   /** Re-sends the org's replicated toolsets and recent deletes to the other regions. */
   resync: (org_identifier: string) => {
     return http().post<{ published: number }>(`/api/${org_identifier}/ai/toolsets/_resync`);
+  },
+  /** The callback URL to register with the vendor; it is the region's, and needs no saved toolset. */
+  oauthRedirectUri: (org_identifier: string) => {
+    return http().get<{ redirect_uri: string }>(
+      `/api/${org_identifier}/ai/toolsets/oauth/redirect_uri`,
+    );
+  },
+  oauthStart: (org_identifier: string, id: string) => {
+    return http().post<{ authorize_url: string }>(
+      `/api/${org_identifier}/ai/toolsets/${id}/oauth/start`,
+    );
+  },
+  oauthExchange: (org_identifier: string, id: string, body: ToolsetOAuthExchangeRequest) => {
+    return http().post<{ connected_as: string | null }>(
+      `/api/${org_identifier}/ai/toolsets/${id}/oauth/exchange`,
+      body,
+    );
+  },
+  /** Clears the connection in the current region only. */
+  oauthDisconnect: (org_identifier: string, id: string) => {
+    return http().post(`/api/${org_identifier}/ai/toolsets/${id}/oauth/disconnect`);
   },
   delete: (org_identifier: string, id: string) => {
     return http().delete(`/api/${org_identifier}/ai/toolsets/${id}`);

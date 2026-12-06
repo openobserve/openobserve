@@ -87,4 +87,25 @@ describe("assistantToolsetDraft", () => {
     expect(values.mcp.preset_params).toEqual({});
     expect(values.skill).toEqual({ content: "" });
   });
+
+  it("keeps the authorization-code type and drops a token-bearing authorize URL and the secret", () => {
+    const values = toolsetFormDefaults();
+    values.mcp.auth.type = "oauth_authorization_code";
+    values.mcp.auth.authorize_url = "https://idp.example/authorize?client_secret=abc";
+    values.mcp.auth.token_url = "https://idp.example/token";
+    values.mcp.auth.secret.value = "s3cr3t";
+    const { data, paths } = redactToolsetDraft(toolsetDraftOf(values));
+    expect(JSON.stringify(data)).not.toMatch(/abc|s3cr3t/);
+    expect(paths).toEqual(["/mcp/auth/authorize_url", "/mcp/auth/secret/value"]);
+    expect(draftRedactedLabels(paths, data)).toEqual([
+      { kind: "authorize_url" },
+      { kind: "client_secret" },
+    ]);
+    expect(paths.map(draftFieldName)).toEqual(["mcp.auth.authorize_url", "mcp.auth.secret.value"]);
+    expect(toolsetFormOfDraft(data).mcp.auth).toMatchObject({
+      type: "oauth_authorization_code",
+      token_url: "https://idp.example/token",
+      authorize_url: "",
+    });
+  });
 });

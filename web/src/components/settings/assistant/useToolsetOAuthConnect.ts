@@ -1,0 +1,169 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+import { onBeforeUnmount, onMounted, readonly, ref, shallowRef } from "vue";
+import { toast } from "@/lib/feedback/Toast/useToast";
+import aiToolsets from "@/services/ai_toolsets";
+import { useI18nTyped } from "@/types/i18n";
+import { isToolsetOAuthCallbackMessage } from "@/utils/toolsetOAuth";
+
+export const TOOLSET_OAUTH_POPUP_NAME = "openobserve-toolset-oauth";
+const POPUP_FEATURES = "popup,width=720,height=760,resizable=yes,scrollbars=yes";
+const POPUP_WATCH_INTERVAL_MS = 500;
+const POPUP_CLOSE_GRACE_MS = 1_000;
+
+/** The vendor's own page only: HTTPS, on the origin of the toolset's stored `authorize_url`. */
+export function isAuthorizeUrl(url: string, storedAuthorizeUrl: string | undefined): boolean {
+  try {
+    const target = new URL(url);
+    return (
+      target.protocol === "https:" &&
+      !!storedAuthorizeUrl &&
+      target.origin === new URL(storedAuthorizeUrl).origin
+    );
+  } catch {
+    return false;
+  }
+}
+
+export interface UseToolsetOAuthConnectOptions {
+  /** The org the form opened in; every call goes to it. */
+  org: string;
+  toolsetId: () => string | undefined;
+  /** The `authorize_url` as stored, not as typed: it is what the popup may open. */
+  storedAuthorizeUrl: () => string | undefined;
+  /** Runs after the exchange, to reload the toolset. */
+  onConnected: () => void | Promise<void>;
+}
+
+export function useToolsetOAuthConnect(options: UseToolsetOAuthConnectOptions) {
+  const { t } = useI18nTyped();
+
+  const connecting = ref(false);
+  const oauthWindow = shallowRef<Window | null>(null);
+  let popupWatcher: number | undefined;
+  let popupCloseGraceTimer: number | undefined;
+  // Fixed when the popup opens, so the exchange goes where the code was requested.
+  let target: { org: string; id: string } | null = null;
+
+  const stopPopupWatcher = (): void => {
+    if (popupWatcher !== undefined) {
+      window.clearInterval(popupWatcher);
+      popupWatcher = undefined;
+    }
+  };
+
+  const release = (close: boolean): void => {
+    stopPopupWatcher();
+    if (popupCloseGraceTimer !== undefined) {
+      window.clearTimeout(popupCloseGraceTimer);
+      popupCloseGraceTimer = undefined;
+    }
+    if (close && oauthWindow.value && !oauthWindow.value.closed) oauthWindow.value.close();
+    oauthWindow.value = null;
+    connecting.value = false;
+  };
+
+  const handleOAuthMessage = async (event: MessageEvent<unknown>): Promise<void> => {
+    if (
+      event.origin !== window.location.origin ||
+      event.source !== oauthWindow.value ||
+      !isToolsetOAuthCallbackMessage(event.data) ||
+      !target
+    ) {
+      return;
+    }
+
+    const callback = event.data;
+    const { org, id } = target;
+    release(true);
+    if (callback.error) {
+      toast({ variant: "error", message: t("aiToolset.oauth.authorizationDenied") });
+      return;
+    }
+
+    connecting.value = true;
+    try {
+      await aiToolsets.oauthExchange(org, id, { code: callback.code, state: callback.state });
+    } catch {
+      toast({ variant: "error", message: t("aiToolset.oauth.exchangeFailed") });
+      connecting.value = false;
+      return;
+    }
+    toast({ variant: "success", message: t("aiToolset.oauth.connectedToast") });
+    try {
+      await options.onConnected();
+    } catch {
+      toast({ variant: "error", message: t("aiToolset.oauth.reloadFailed") });
+    } finally {
+      connecting.value = false;
+    }
+  };
+
+  const watchPopup = (popup: Window): void => {
+    stopPopupWatcher();
+    popupWatcher = window.setInterval(() => {
+      if (oauthWindow.value !== popup || !popup.closed) return;
+      stopPopupWatcher();
+      if (popupCloseGraceTimer !== undefined) return;
+      popupCloseGraceTimer = window.setTimeout(() => {
+        popupCloseGraceTimer = undefined;
+        if (oauthWindow.value !== popup) return;
+        oauthWindow.value = null;
+        connecting.value = false;
+        toast({ variant: "warning", message: t("aiToolset.oauth.popupClosed") });
+      }, POPUP_CLOSE_GRACE_MS);
+    }, POPUP_WATCH_INTERVAL_MS);
+  };
+
+  // window.open must run before the first await, or the browser treats it as an unrequested popup.
+  const open = async (): Promise<void> => {
+    const id = options.toolsetId();
+    if (connecting.value || !id) return;
+    const popup = window.open("", TOOLSET_OAUTH_POPUP_NAME, POPUP_FEATURES);
+    if (!popup) {
+      toast({ variant: "error", message: t("aiToolset.oauth.popupBlocked") });
+      return;
+    }
+
+    connecting.value = true;
+    oauthWindow.value = popup;
+    target = { org: options.org, id };
+    watchPopup(popup);
+    try {
+      const url = (await aiToolsets.oauthStart(options.org, id)).data?.authorize_url ?? "";
+      if (oauthWindow.value !== popup || popup.closed) return;
+      // The popup shares this origin until it leaves, so a javascript: URL would run as OpenObserve.
+      if (!isAuthorizeUrl(url, options.storedAuthorizeUrl()))
+        throw new Error("not the toolset's authorize URL origin");
+      popup.location.href = url;
+      popup.focus();
+    } catch {
+      release(true);
+      toast({ variant: "error", message: t("aiToolset.oauth.startFailed") });
+    }
+  };
+
+  onMounted(() => {
+    window.addEventListener("message", handleOAuthMessage);
+  });
+
+  onBeforeUnmount(() => {
+    window.removeEventListener("message", handleOAuthMessage);
+    release(true);
+  });
+
+  return { connecting: readonly(connecting), open };
+}

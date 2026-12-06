@@ -538,6 +538,19 @@ describe("useRoutes (router.ts)", () => {
     });
   });
 
+  describe("parentRoutes — AI toolset OAuth callback", () => {
+    it("exposes the toolset callback view with localized metadata", () => {
+      const { parentRoutes } = useRoutes();
+      const callbackRoute = parentRoutes.find(
+        (route: any) => route.path === "/ai/toolsets/oauth/callback",
+      );
+
+      expect(callbackRoute.name).toBe("aiToolsetOAuthCallback");
+      expect(callbackRoute.component).toBeDefined();
+      expect(enTitle(callbackRoute.meta.titleKey)).toBe("Connecting toolset");
+    });
+  });
+
   describe("parentRoutes — Slack link pages", () => {
     it.each([
       ["/slack/link", "slackLink", "Link Slack account"],
@@ -2713,7 +2726,7 @@ describe("useRoutes (router.ts)", () => {
   // 23. Edge cases
   // =========================================================================
   describe("Edge Cases", () => {
-    it("should have exactly these 13 parentRoutes, the anonymous public pages included", () => {
+    it("should have exactly these 14 parentRoutes, the anonymous public pages included", () => {
       const { parentRoutes } = useRoutes();
       expect(parentRoutes.map((r: any) => r.path)).toEqual([
         "/login",
@@ -2723,6 +2736,7 @@ describe("useRoutes (router.ts)", () => {
         "/ai/public/:token",
         "/close-tab",
         "/slack/oauth/callback",
+        "/ai/toolsets/oauth/callback",
         "/slack/link",
         "/slack/link/callback",
         "/slack/connect/callback",

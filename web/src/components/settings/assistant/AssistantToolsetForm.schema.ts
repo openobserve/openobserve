@@ -20,11 +20,15 @@ import {
   aiToolsetNameRegex,
 } from "@/components/ai_toolsets/AddAiToolset.schema";
 import {
+  AUTHORIZATION_CODE,
+  CLIENT_CREDENTIALS,
   authFromData,
   authPayload,
   isAuthorizationHeader,
   isHttpsUrl,
+  usesAuthorizationCode,
   usesClientCredentials,
+  usesOAuth,
 } from "@/components/ai_toolsets/toolsetAuth";
 import type { SecretInputState } from "@/lib/forms/SecretInput/OSecretInput.types";
 import type { ToolsetCreateRequest } from "@/services/ai_toolsets";
@@ -58,8 +62,12 @@ const secretRow = z.object({
 
 export type SecretRow = z.infer<typeof secretRow>;
 
-/** OAuth client credentials; `secret` is the client secret, kept or replaced like a header. */
+/** OAuth settings; `secret` is the client secret, kept or replaced like a header. */
 const authSchema = z.object({
+  /** Authorization code only when the preset or the stored toolset says so; Custom MCP never offers it. */
+  type: z.enum([CLIENT_CREDENTIALS, AUTHORIZATION_CODE]),
+  /** Authorization code only. */
+  authorize_url: z.string(),
   token_url: z.string(),
   client_id: z.string(),
   scope: z.string(),
@@ -174,14 +182,27 @@ function refineAuth(
   const { auth } = mcp;
   const secret = auth.secret;
   const typed = replaces([secret]) || replaces(auth.params);
-  if (!usesClientCredentials(auth)) {
+  const code = usesAuthorizationCode(auth);
+  if (!code && !usesClientCredentials(auth)) {
     // Without a client id the secret would be dropped without a word.
     if (typed) issue(["mcp", "auth", "client_id"], t("aiToolset.clientIdRequired"));
     return;
   }
-  if (!auth.token_url.trim()) issue(["mcp", "auth", "token_url"], t("aiToolset.tokenUrlRequired"));
+  if (code) {
+    if (!auth.authorize_url.trim())
+      issue(["mcp", "auth", "authorize_url"], t("aiToolset.oauth.authorizeUrlRequired"));
+    else if (!isHttpsUrl(auth.authorize_url))
+      issue(["mcp", "auth", "authorize_url"], t("aiToolset.oauth.authorizeUrlHttps"));
+  }
+  if (!auth.token_url.trim())
+    issue(
+      ["mcp", "auth", "token_url"],
+      t(code ? "aiToolset.oauth.tokenUrlRequired" : "aiToolset.tokenUrlRequired"),
+    );
   else if (!isHttpsUrl(auth.token_url))
     issue(["mcp", "auth", "token_url"], t("aiToolset.tokenUrlHttps"));
+  if (code && !auth.client_id.trim())
+    issue(["mcp", "auth", "client_id"], t("aiToolset.oauth.clientIdRequired"));
   if (secret.state !== "unchanged" && !options.missingSecretOk?.()) {
     if (!secret.value)
       issue(["mcp", "auth", "secret", "value"], t("aiToolset.clientSecretRequired"));
@@ -222,6 +243,8 @@ export type ToolsetFormValues = z.infer<ReturnType<typeof makeToolsetFormSchema>
 const emptySecret = (): SecretRow => ({ key: "client_secret", value: "", state: "new" });
 
 export const emptyFormAuth = (): ToolsetFormAuth => ({
+  type: CLIENT_CREDENTIALS,
+  authorize_url: "",
   token_url: "",
   client_id: "",
   scope: "",
@@ -311,6 +334,8 @@ function formAuthOf(stored: unknown, mergeSecrets: boolean): ToolsetFormAuth {
   const kept = mergeSecrets && !!auth.client_secret;
   const { extra_params, ...extra } = auth.extra;
   return {
+    type: auth.type === AUTHORIZATION_CODE ? AUTHORIZATION_CODE : CLIENT_CREDENTIALS,
+    authorize_url: auth.authorize_url,
     token_url: auth.token_url,
     client_id: auth.client_id,
     scope: auth.scope,
@@ -372,8 +397,8 @@ function mcpDataOf(
   mergeSecrets: boolean,
   writeHeaders: boolean,
 ): NonNullable<ToolsetCreateRequest["data"]> {
-  const oauth = usesClientCredentials(mcp.auth);
-  // With client credentials O2 sets `Authorization`, so a stored or empty one isn't sent.
+  const oauth = usesOAuth(mcp.auth);
+  // With OAuth O2 sets `Authorization`, so a stored or empty one isn't sent.
   const rows = oauth ? mcp.headers.filter((row) => !isAuthorizationHeader(row)) : mcp.headers;
   const data: Record<string, unknown> = {
     ...mcp.extra,
