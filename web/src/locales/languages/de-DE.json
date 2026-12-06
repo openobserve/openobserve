@@ -39769,7 +39769,7 @@
       "redirect": "Die Rücksprungadresse dieser App ist nicht zulässig.",
       "request": "Diese Anfrage ist ungültig. Starten Sie erneut von Ihrer App aus.",
       "expired": "Diese Anfrage ist abgelaufen. Starten Sie erneut von Ihrer App aus.",
-      "session": "Sie haben sich mit einem anderen Konto angemeldet. Starten Sie erneut von Ihrer App aus.",
+      "session": "Ihre Anmeldung hat sich geändert, nachdem diese Seite geöffnet wurde. Melden Sie sich erneut an und starten Sie dann in Ihrer App erneut.",
       "notAllowedLocal": "Ihre Organisation hat Apps auf den Rechnern der Benutzer deaktiviert.",
       "notAllowedWeb": "Ihre Organisation hat Web-Apps deaktiviert.",
       "notAllowedBlocked": "Diese App ist auf diesem Server blockiert.",

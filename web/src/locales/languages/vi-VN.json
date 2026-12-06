@@ -39769,7 +39769,7 @@
       "redirect": "Địa chỉ trả về của ứng dụng này không được phép.",
       "request": "Yêu cầu này không hợp lệ. Hãy bắt đầu lại từ ứng dụng của bạn.",
       "expired": "Yêu cầu này đã hết hạn. Hãy bắt đầu lại từ ứng dụng của bạn.",
-      "session": "Bạn đã đăng nhập bằng một tài khoản khác. Hãy bắt đầu lại từ ứng dụng của bạn.",
+      "session": "Đăng nhập của bạn đã thay đổi sau khi trang này được mở. Vui lòng đăng nhập lại, rồi bắt đầu lại từ ứng dụng của bạn.",
       "notAllowedLocal": "Tổ chức của bạn đã tắt ứng dụng trên máy tính người dùng.",
       "notAllowedWeb": "Tổ chức của bạn đã tắt ứng dụng web.",
       "notAllowedBlocked": "Ứng dụng này bị chặn trên máy chủ này.",

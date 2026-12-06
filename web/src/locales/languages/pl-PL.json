@@ -39769,7 +39769,7 @@
       "redirect": "Adres powrotny tej aplikacji nie jest dozwolony.",
       "request": "To żądanie jest nieprawidłowe. Zacznij ponownie w swojej aplikacji.",
       "expired": "To żądanie wygasło. Zacznij ponownie w swojej aplikacji.",
-      "session": "Zalogowano się przy użyciu innego konta. Zacznij ponownie w swojej aplikacji.",
+      "session": "Twoje logowanie zmieniło się po otwarciu tej strony. Zaloguj się ponownie, a następnie rozpocznij ponownie z aplikacji.",
       "notAllowedLocal": "Twoja organizacja wyłączyła aplikacje na komputerach użytkowników.",
       "notAllowedWeb": "Twoja organizacja wyłączyła aplikacje internetowe.",
       "notAllowedBlocked": "Ta aplikacja jest zablokowana na tym serwerze.",
