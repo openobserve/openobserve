@@ -1,5 +1,5 @@
 {
-  "revision": 2,
+  "revision": 3,
   "presets": [
     {
       "id": "datadog",
@@ -112,6 +112,325 @@
         {"tool": "*tempo*", "class": "traces"},
         {"tool": "list_alert_groups", "class": "context"},
         {"tool": "get_annotations", "class": "change"}
+      ]
+    },
+    {
+      "id": "github",
+      "kind": "mcp",
+      "label": "GitHub",
+      "revision": 1,
+      "description": "GitHub: commits, pull requests, releases and issues, with approved comments and issue and pull request edits.",
+      "docs_url": "https://openobserve.ai/docs/integration/ai/toolsets/github/",
+      "url_template": "https://{host}/mcp/",
+      "params": [
+        {"name": "host", "label": "MCP host", "default": "api.githubcopilot.com", "placeholder": "api.githubcopilot.com"}
+      ],
+      "headers": [
+        {"name": "Authorization", "placeholder": "Bearer <fine-grained personal access token>"}
+      ],
+      "help": "Use a fine-grained personal access token from a dedicated bot account, limited to the repositories Autobot should see: Contents, Metadata and Pull requests read, Issues and Pull requests write. For GitHub Enterprise Cloud with data residency, set the host to copilot-api.<subdomain>.ghe.com. GitHub Enterprise Server has no hosted MCP endpoint. Copilot Business and Enterprise organizations must enable the \"MCP servers in Copilot\" policy.",
+      "allowed_tools": [
+        "get_file_contents",
+        "get_commit",
+        "list_commits",
+        "search_commits",
+        "list_branches",
+        "list_tags",
+        "get_tag",
+        "list_releases",
+        "get_latest_release",
+        "get_release_by_tag",
+        "issue_read",
+        "list_issues",
+        "search_issues",
+        "pull_request_read",
+        "list_pull_requests",
+        "search_pull_requests",
+        "search_code",
+        "search_repositories",
+        "get_label",
+        "add_issue_comment",
+        "issue_write",
+        "create_pull_request",
+        "update_pull_request",
+        "add_reply_to_pull_request_comment"
+      ],
+      "write_tools": [
+        "add_issue_comment",
+        "issue_write",
+        "create_pull_request",
+        "update_pull_request",
+        "add_reply_to_pull_request_comment"
+      ],
+      "tool_classes": [
+        {"tool": "get_commit", "class": "change"},
+        {"tool": "list_commits", "class": "change"},
+        {"tool": "search_commits", "class": "change"},
+        {"tool": "list_branches", "class": "change"},
+        {"tool": "list_tags", "class": "change"},
+        {"tool": "get_tag", "class": "change"},
+        {"tool": "list_releases", "class": "change"},
+        {"tool": "get_latest_release", "class": "change"},
+        {"tool": "get_release_by_tag", "class": "change"},
+        {"tool": "pull_request_read", "class": "change"},
+        {"tool": "list_pull_requests", "class": "change"},
+        {"tool": "search_pull_requests", "class": "change"},
+        {"tool": "issue_read", "class": "context"},
+        {"tool": "list_issues", "class": "context"},
+        {"tool": "search_issues", "class": "context"},
+        {"tool": "get_file_contents", "class": "context"},
+        {"tool": "search_code", "class": "context"}
+      ]
+    },
+    {
+      "id": "gitlab",
+      "kind": "mcp",
+      "label": "GitLab",
+      "revision": 1,
+      "description": "GitLab: commits, merge requests, pipelines, releases and issues, with approved notes and issue and merge request edits.",
+      "docs_url": "https://openobserve.ai/docs/integration/ai/toolsets/gitlab/",
+      "url_template": "https://{host}/api/v4/mcp",
+      "params": [
+        {"name": "host", "label": "GitLab host", "default": "gitlab.com", "placeholder": "gitlab.com"}
+      ],
+      "headers": [
+        {"name": "Authorization", "placeholder": "Bearer <fine-grained personal access token>"}
+      ],
+      "help": "Needs GitLab 19.5 or later. Use a fine-grained personal access token with the MCP resource, created by a machine user. Legacy personal, project and group tokens get 403. Some MCP tools ignore the token's resource permissions, so the machine user's group membership is the real limit: give it Reporter, or Developer where Autobot should write. A self-managed host on a private network needs the operator to set ZO_SSRF_ALLOWED_HOSTS or ZO_SSRF_ALLOWED_CIDRS.",
+      "allowed_tools": [
+        "get_project",
+        "list_projects",
+        "search",
+        "search_labels",
+        "list_milestones",
+        "get_merge_request",
+        "list_merge_requests",
+        "get_work_item",
+        "list_work_items",
+        "get_work_item_types",
+        "get_commit",
+        "list_commits",
+        "list_branches",
+        "list_releases",
+        "list_tags",
+        "get_repository_file",
+        "list_repository_tree",
+        "get_pipeline",
+        "list_pipelines",
+        "get_job",
+        "save_note",
+        "save_work_item",
+        "save_merge_request"
+      ],
+      "write_tools": [
+        "save_note",
+        "save_work_item",
+        "save_merge_request"
+      ],
+      "tool_classes": [
+        {"tool": "get_commit", "class": "change"},
+        {"tool": "list_commits", "class": "change"},
+        {"tool": "list_branches", "class": "change"},
+        {"tool": "list_releases", "class": "change"},
+        {"tool": "list_tags", "class": "change"},
+        {"tool": "get_merge_request", "class": "change"},
+        {"tool": "list_merge_requests", "class": "change"},
+        {"tool": "get_pipeline", "class": "change"},
+        {"tool": "list_pipelines", "class": "change"},
+        {"tool": "get_job", "class": "change"},
+        {"tool": "get_work_item", "class": "context"},
+        {"tool": "list_work_items", "class": "context"},
+        {"tool": "get_work_item_types", "class": "context"},
+        {"tool": "search", "class": "context"},
+        {"tool": "get_repository_file", "class": "context"},
+        {"tool": "list_repository_tree", "class": "context"}
+      ]
+    },
+    {
+      "id": "linear",
+      "kind": "mcp",
+      "label": "Linear",
+      "revision": 1,
+      "description": "Linear: issues, projects and comments, with approved issue, project and comment edits.",
+      "docs_url": "https://openobserve.ai/docs/integration/ai/toolsets/linear/",
+      "url_template": "https://mcp.linear.app/mcp",
+      "headers": [
+        {"name": "Authorization", "placeholder": "Bearer <API key with Read and Write>"}
+      ],
+      "help": "Create the API key from a dedicated Linear user, restricted to the teams Autobot should touch. It needs the Read and Write permissions. With AutoResolve on, you can put a Read-only key in the headers and the write-capable key in the write headers, so only approved steps can write.",
+      "allowed_tools": [
+        "list_issues",
+        "get_issue",
+        "list_comments",
+        "list_projects",
+        "get_project",
+        "list_teams",
+        "list_issue_statuses",
+        "list_issue_labels",
+        "list_users",
+        "list_cycles",
+        "list_milestones",
+        "list_documents",
+        "get_document",
+        "get_status_updates",
+        "save_issue",
+        "save_comment",
+        "save_project"
+      ],
+      "write_tools": [
+        "save_issue",
+        "save_comment",
+        "save_project"
+      ],
+      "tool_classes": [
+        {"tool": "list_issues", "class": "context"},
+        {"tool": "get_issue", "class": "context"},
+        {"tool": "list_comments", "class": "context"},
+        {"tool": "list_projects", "class": "context"},
+        {"tool": "get_project", "class": "context"},
+        {"tool": "list_cycles", "class": "context"},
+        {"tool": "list_milestones", "class": "context"},
+        {"tool": "get_status_updates", "class": "context"},
+        {"tool": "save_issue", "class": "change"},
+        {"tool": "save_comment", "class": "change"},
+        {"tool": "save_project", "class": "change"}
+      ]
+    },
+    {
+      "id": "jira",
+      "kind": "mcp",
+      "label": "Jira",
+      "revision": 1,
+      "description": "Jira: issue search and history, with approved issue creation, edits, transitions and comments.",
+      "docs_url": "https://openobserve.ai/docs/integration/ai/toolsets/atlassian/",
+      "url_template": "https://mcp.atlassian.com/v2/mcp?tools=all",
+      "headers": [
+        {"name": "Authorization", "placeholder": "Bearer <service account API key>"}
+      ],
+      "auth": {
+        "type": "oauth_client_credentials",
+        "token_url": "https://auth.atlassian.com/oauth/token"
+      },
+      "help": "Use an Atlassian service account. An organization admin must enable API-token authentication for the MCP server. Grant the service account the read, write and search Jira permission groups only. Give the API key, or the OAuth client, these scopes: read:jira:agent-interface, write:jira:agent-interface, search:jira:agent-interface, read:me and read:account. Classic product scopes expose only a few tools. With an OAuth client, leave the headers empty and fill in the client id and secret.",
+      "allowed_tools": [
+        "getAccessibleAtlassianResources",
+        "searchJiraIssuesUsingJql",
+        "getJiraIssue",
+        "listJiraIssueComments",
+        "listJiraIssueChangelogs",
+        "listJiraIssueTransitions",
+        "listJiraProjects",
+        "listJiraProjectIssueTypesMetadata",
+        "getJiraIssueTypeMetaWithFields",
+        "getJiraProjectVersions",
+        "lookupJiraAccountId",
+        "createJiraIssue",
+        "editJiraIssue",
+        "transitionJiraIssue",
+        "addOrEditJiraIssueComment"
+      ],
+      "write_tools": [
+        "createJiraIssue",
+        "editJiraIssue",
+        "transitionJiraIssue",
+        "addOrEditJiraIssueComment"
+      ],
+      "tool_classes": [
+        {"tool": "searchJiraIssuesUsingJql", "class": "context"},
+        {"tool": "getJiraIssue", "class": "context"},
+        {"tool": "listJiraIssueComments", "class": "context"},
+        {"tool": "listJiraIssueChangelogs", "class": "context"},
+        {"tool": "getJiraProjectVersions", "class": "change"}
+      ]
+    },
+    {
+      "id": "confluence",
+      "kind": "mcp",
+      "label": "Confluence",
+      "revision": 1,
+      "description": "Confluence: pages and runbooks, with approved page and comment creation and edits.",
+      "docs_url": "https://openobserve.ai/docs/integration/ai/toolsets/atlassian/",
+      "url_template": "https://mcp.atlassian.com/v2/mcp?tools=all",
+      "headers": [
+        {"name": "Authorization", "placeholder": "Bearer <service account API key>"}
+      ],
+      "auth": {
+        "type": "oauth_client_credentials",
+        "token_url": "https://auth.atlassian.com/oauth/token"
+      },
+      "help": "Use an Atlassian service account. An organization admin must enable API-token authentication for the MCP server. Grant the service account the read, write and search Confluence permission groups only. Give the API key, or the OAuth client, these scopes: read:confluence:agent-interface, write:confluence:agent-interface, search:confluence:agent-interface, read:me and read:account. Classic product scopes expose only a few tools. With an OAuth client, leave the headers empty and fill in the client id and secret.",
+      "allowed_tools": [
+        "getAccessibleAtlassianResources",
+        "searchConfluence",
+        "getConfluenceContent",
+        "listConfluenceContent",
+        "listConfluenceSpaces",
+        "listConfluenceComments",
+        "getConfluenceComment",
+        "listConfluenceContentVersions",
+        "createConfluenceContent",
+        "updateConfluenceContent",
+        "createConfluenceComment",
+        "updateConfluenceComment"
+      ],
+      "write_tools": [
+        "createConfluenceContent",
+        "updateConfluenceContent",
+        "createConfluenceComment",
+        "updateConfluenceComment"
+      ],
+      "tool_classes": [
+        {"tool": "searchConfluence", "class": "context"},
+        {"tool": "getConfluenceContent", "class": "context"},
+        {"tool": "listConfluenceContent", "class": "context"},
+        {"tool": "listConfluenceSpaces", "class": "context"},
+        {"tool": "listConfluenceComments", "class": "context"},
+        {"tool": "getConfluenceComment", "class": "context"}
+      ]
+    },
+    {
+      "id": "argocd",
+      "kind": "mcp",
+      "label": "Argo CD",
+      "revision": 1,
+      "description": "Argo CD: applications, sync history, resource trees and logs, with approved restarts and syncs.",
+      "docs_url": "https://openobserve.ai/docs/integration/ai/toolsets/argocd/",
+      "url_template": "{url}",
+      "params": [
+        {"name": "url", "label": "mcp-for-argocd URL", "placeholder": "https://mcp-argocd.example.com/mcp"}
+      ],
+      "headers": [
+        {"name": "Authorization", "placeholder": "Bearer <MCP_AUTH_TOKEN>"},
+        {"name": "x-argocd-api-token", "placeholder": "Argo CD token"}
+      ],
+      "help": "Run mcp-for-argocd with MCP_READ_ONLY unset so the restart and sync tools exist. Give the Argo CD token an Argo project role with get, the restart actions and logs only. Add sync per application, and only where Autobot may sync: a sync with prune deletes resources under the sync permission alone. A server on a private network needs the operator to set ZO_SSRF_ALLOWED_HOSTS or ZO_SSRF_ALLOWED_CIDRS.",
+      "allowed_tools": [
+        "list_applications",
+        "get_application",
+        "get_application_resource_tree",
+        "get_application_managed_resources",
+        "get_application_workload_logs",
+        "get_application_events",
+        "get_resource_events",
+        "get_resources",
+        "get_resource_actions",
+        "run_resource_action",
+        "sync_application"
+      ],
+      "write_tools": [
+        "run_resource_action",
+        "sync_application"
+      ],
+      "tool_classes": [
+        {"tool": "list_applications", "class": "change"},
+        {"tool": "get_application", "class": "change"},
+        {"tool": "get_application_events", "class": "change"},
+        {"tool": "get_application_managed_resources", "class": "change"},
+        {"tool": "get_application_resource_tree", "class": "infra"},
+        {"tool": "get_resources", "class": "infra"},
+        {"tool": "get_resource_events", "class": "infra"},
+        {"tool": "get_resource_actions", "class": "infra"},
+        {"tool": "get_application_workload_logs", "class": "logs"}
       ]
     }
   ]

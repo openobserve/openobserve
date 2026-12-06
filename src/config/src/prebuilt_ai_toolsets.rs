@@ -176,7 +176,20 @@ mod tests {
         let loaded = prebuilt_ai_toolsets();
         assert_eq!(loaded.presets.len(), file.presets.len());
         let ids: Vec<&str> = loaded.presets.iter().map(|p| p.id.as_str()).collect();
-        assert_eq!(ids, ["datadog", "dynatrace", "grafana"]);
+        assert_eq!(
+            ids,
+            [
+                "datadog",
+                "dynatrace",
+                "grafana",
+                "github",
+                "gitlab",
+                "linear",
+                "jira",
+                "confluence",
+                "argocd"
+            ]
+        );
         let dynatrace = &loaded.presets[1];
         assert_eq!(dynatrace.revision, 2);
         assert_eq!(
@@ -188,6 +201,56 @@ mod tests {
         );
         assert!(dynatrace.fields.contains_key("headers"));
         assert!(!loaded.presets[0].fields.contains_key("auth"));
+    }
+
+    #[test]
+    fn presets_with_writes_list_exact_tools_and_keep_writes_allowed() {
+        let mut with_writes = 0;
+        for preset in &prebuilt_ai_toolsets().presets {
+            let writes = preset.strings("write_tools").unwrap();
+            if writes.is_empty() {
+                continue;
+            }
+            with_writes += 1;
+            let allowed = preset.strings("allowed_tools").unwrap();
+            for tool in &allowed {
+                assert!(
+                    !tool.contains(['*', '?', '[']),
+                    "{}: allowed tool '{tool}' is a glob",
+                    preset.id
+                );
+            }
+            for tool in &writes {
+                assert!(
+                    allowed.contains(tool),
+                    "{}: write tool '{tool}' is not allowed",
+                    preset.id
+                );
+            }
+        }
+        assert_eq!(with_writes, 6);
+    }
+
+    #[test]
+    fn a_preset_s_docs_url_passes_through_to_the_response() {
+        let file = load(
+            r#"{"revision": 1, "presets": [
+                {"id": "a", "kind": "mcp", "label": "A", "revision": 1,
+                 "docs_url": "https://example.com/docs/a/"}
+            ]}"#,
+        );
+        let json = serde_json::to_value(&file.presets[0]).unwrap();
+        assert_eq!(json["docs_url"], "https://example.com/docs/a/");
+        let shipped = prebuilt_ai_toolsets();
+        for id in ["github", "gitlab", "linear", "jira", "confluence", "argocd"] {
+            let preset = shipped.presets.iter().find(|p| p.id == id).unwrap();
+            let url = preset.fields["docs_url"].as_str().unwrap();
+            assert!(
+                url.starts_with("https://openobserve.ai/docs/integration/ai/toolsets/")
+                    && url.ends_with('/'),
+                "{id}: {url}"
+            );
+        }
     }
 
     #[test]
