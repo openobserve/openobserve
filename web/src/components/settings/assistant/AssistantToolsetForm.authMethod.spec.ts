@@ -362,6 +362,22 @@ describe("AssistantToolsetForm auth method", () => {
     expect(exists(w, "ai-toolset-header-0-input")).toBe(false);
   });
 
+  it("brings the saved token back, still kept, when its method is chosen again", async () => {
+    const w = await edit(savedRecord("github", { headers: { Authorization: "***" } }));
+    await choose("oauth_authorization_code");
+    expect(exists(w, "ai-toolset-header-0-unchanged")).toBe(false);
+    await choose("headers");
+    expect(exists(w, "ai-toolset-header-0-unchanged")).toBe(true);
+  });
+
+  it("titles a chosen client-credentials method without the optional marker", async () => {
+    const w = await add("jira");
+    await choose("oauth_client_credentials");
+    const oauth = w.find('[data-test="ai-toolset-oauth"]').text();
+    expect(oauth).toContain(en.aiToolset.authMethod.clientCredentialsHint);
+    expect(oauth).not.toContain("(optional)");
+  });
+
   it("leaves Custom MCP as it was: headers and client credentials, no choice, no authorization code", async () => {
     const w = await mountForm({}, { action: "add", kind: "mcp" });
     expect(exists(w, "ai-toolset-auth-method")).toBe(false);

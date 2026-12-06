@@ -237,11 +237,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       {{
                         authCode
                           ? t("aiToolset.oauth.title")
-                          : t("aiToolset.oauthClientCredentials")
+                          : chosenClientCredentials
+                            ? t("aiToolset.authMethod.oauthClientCredentials")
+                            : t("aiToolset.oauthClientCredentials")
                       }}
                     </legend>
                     <p id="ai-toolset-oauth-hint" class="text-text-secondary text-xs">
-                      {{ authCode ? t("aiToolset.oauth.hint") : t("aiToolset.oauthHint") }}
+                      {{
+                        authCode
+                          ? t("aiToolset.oauth.hint")
+                          : chosenClientCredentials
+                            ? t("aiToolset.authMethod.clientCredentialsHint")
+                            : t("aiToolset.oauthHint")
+                      }}
                     </p>
                     <AssistantToolsetOAuthConnection
                       v-if="authCode"
@@ -764,6 +772,7 @@ const showHeaders = computed(
     values.value.mcp.headers.length > 0,
 );
 const showOauth = computed(() => values.value.mcp.method !== "headers");
+const chosenClientCredentials = computed(() => values.value.mcp.method === CLIENT_CREDENTIALS);
 // Only a preset or a stored toolset can be of this type; Custom MCP never offers it.
 const authCode = computed(
   () => showOauth.value && activeMcp(values.value.mcp).auth.type === AUTHORIZATION_CODE,
@@ -807,6 +816,9 @@ const presetById = (id: unknown) => mcpPresets.value.find((p) => p.id === id) ??
 const preset = ref<Preset | null>(null);
 
 const authOptions = computed(() => presetAuthOptions(preset.value));
+const tokenNames = computed(() =>
+  authOptions.value.flatMap((o) => (o.type === "headers" ? o.headers.map((h) => h.name) : [])),
+);
 const chosenOption = computed(() =>
   authOptions.value.find((option) => option.type === values.value.mcp.method),
 );
@@ -1054,7 +1066,7 @@ function applyPreset(chosen: Preset) {
   form.setFieldValue("mcp.url", data.url);
   const first = authOptions.value[0]?.type ?? null;
   form.setFieldValue("mcp.method", first);
-  form.setFieldValue("mcp.headers", first === "headers" ? missingHeaderRows([]) : []);
+  form.setFieldValue("mcp.headers", first === "headers" ? withTokenRows([]) : []);
   form.setFieldValue(
     "mcp.auth",
     first === CLIENT_CREDENTIALS || first === AUTHORIZATION_CODE
@@ -1078,16 +1090,16 @@ function oauthDefaults(type: typeof CLIENT_CREDENTIALS | typeof AUTHORIZATION_CO
   };
 }
 
-/** The rows `rows` lacks for the preset's header names, so a token method always has its fields. */
-function missingHeaderRows(rows: SecretRow[]): SecretRow[] {
-  const have = new Set(rows.map((row) => row.key.trim().toLowerCase()));
-  const names = authOptions.value.flatMap((o) => (o.type === "headers" ? o.headers : []));
-  return [
-    ...rows,
-    ...names
-      .filter((h) => !have.has(h.name.toLowerCase()))
-      .map((h) => ({ key: h.name, value: "", state: "new" as const })),
-  ];
+/** `rows` plus the saved token when that is the loaded method, and a blank row per token header still missing. */
+function withTokenRows(rows: SecretRow[]): SecretRow[] {
+  const stored = loaded.value?.mcp;
+  const saved = stored?.method === "headers" ? structuredClone(toRaw(stored.headers)) : [];
+  const out = [...rows];
+  const has = (key: string) =>
+    out.some((row) => row.key.trim().toLowerCase() === key.trim().toLowerCase());
+  for (const row of saved) if (!has(row.key)) out.push(row);
+  for (const key of tokenNames.value) if (!has(key)) out.push({ key, value: "", state: "new" });
+  return out;
 }
 
 /** Once the presets are in, a toolset's method is one its preset offers; none offered is Custom MCP's side by side. */
@@ -1114,15 +1126,14 @@ function settleMethod() {
 function switchMethod(next: AuthMethod) {
   form.setFieldValue("mcp.method", next);
   if (next === "headers") {
-    form.setFieldValue("mcp.headers", missingHeaderRows(values.value.mcp.headers));
+    form.setFieldValue("mcp.headers", withTokenRows(values.value.mcp.headers));
     return;
   }
   // The token's rows go with the method, so they are neither shown nor sent under OAuth.
-  const tokenNames = new Set(missingHeaderRows([]).map((row) => row.key.toLowerCase()));
-  tokenNames.add("authorization");
+  const token = new Set(["authorization", ...tokenNames.value.map((n) => n.toLowerCase())]);
   form.setFieldValue(
     "mcp.headers",
-    values.value.mcp.headers.filter((row) => !tokenNames.has(row.key.trim().toLowerCase())),
+    values.value.mcp.headers.filter((row) => !token.has(row.key.trim().toLowerCase())),
   );
   const stored = loaded.value?.mcp;
   form.setFieldValue(

@@ -19280,6 +19280,7 @@
       "apiKey": "API key",
       "oauthCode": "OAuth (sign in with {vendor})",
       "oauthClientCredentials": "OAuth client credentials",
+      "clientCredentialsHint": "The agent signs in with this client ID and secret and renews its token on its own.",
       "refreshLifetime": "The vendor lets a refresh token live for {lifetime}; after that the toolset needs a new sign-in.",
       "reconnectHint": "When the vendor rejects the saved refresh token, the toolset shows \"Reconnect required\" until you connect again."
     },
