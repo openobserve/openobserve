@@ -66,30 +66,21 @@ impl<E> Emitter<E> {
             apply_result_array_vrl(&mut results, vrl, org_id, all_streams, &self.trace_id);
         }
 
-        self.send(
-            Ok(StreamResponses::SearchResponse {
-                results,
-                streaming_aggs: streaming_id.is_some(),
-                streaming_id: streaming_id.map(str::to_string),
-                time_offset: TimeOffset {
-                    start_time,
-                    end_time,
-                },
-            }),
-            "search response",
-        )
+        self.send(Ok(StreamResponses::SearchResponse {
+            results,
+            streaming_aggs: streaming_id.is_some(),
+            streaming_id: streaming_id.map(str::to_string),
+            time_offset: TimeOffset {
+                start_time,
+                end_time,
+            },
+        }))
         .await
     }
 
     /// Sends the share of the time range searched so far; false once the client has left.
     pub(crate) async fn progress(&self, percent: usize) -> bool {
-        self.send(Ok(StreamResponses::Progress { percent }), "progress")
-            .await
-    }
-
-    /// Sends an event another search already shaped; false once the client has left.
-    pub(crate) async fn forward(&self, event: Result<StreamResponses, E>) -> bool {
-        self.send(event, "forwarded event").await
+        self.send(Ok(StreamResponses::Progress { percent })).await
     }
 
     pub(crate) fn is_closed(&self) -> bool {
@@ -97,16 +88,14 @@ impl<E> Emitter<E> {
     }
 
     pub(crate) async fn done(&self) {
-        self.send(Ok(StreamResponses::Done), "completion").await;
+        self.send(Ok(StreamResponses::Done)).await;
     }
 
-    async fn send(&self, event: Result<StreamResponses, E>, what: &str) -> bool {
+    /// Sends an event as it is; false once the client has left.
+    pub(crate) async fn send(&self, event: Result<StreamResponses, E>) -> bool {
         let sent = self.sender.send(event).await.is_ok();
         if !sent {
-            log::warn!(
-                "[HTTP2_STREAM trace_id {}] Sender is closed, stop sending {what}",
-                self.trace_id
-            );
+            log::warn!("[HTTP2_STREAM trace_id {}] Sender is closed", self.trace_id);
         }
         sent
     }
@@ -116,7 +105,7 @@ impl Emitter {
     /// Sends the error that ended the run and returns its status and message.
     pub(crate) async fn fail(&self, e: infra::errors::Error) -> (u16, String) {
         let failure = (e.http_status(), e.to_string());
-        self.send(Err(e), "error").await;
+        self.send(Err(e)).await;
         failure
     }
 }

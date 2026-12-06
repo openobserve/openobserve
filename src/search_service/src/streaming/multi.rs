@@ -166,7 +166,7 @@ pub async fn stream_multi_search(
                     end_time: 0,
                 },
             };
-            if !emit.forward(Ok(page)).await {
+            if !emit.send(Ok(page)).await {
                 break;
             }
         }
@@ -216,7 +216,7 @@ async fn run_query(
                         streaming_id,
                         time_offset,
                     };
-                    emit.forward(Ok(page)).await
+                    emit.send(Ok(page)).await
                 }
                 Ok(StreamResponses::Progress { percent }) => {
                     match progress.update(query_index, percent) {
@@ -225,10 +225,10 @@ async fn run_query(
                     }
                 }
                 Ok(StreamResponses::Done) => continue,
-                Ok(other) => buffer || emit.forward(Ok(other)).await,
+                Ok(other) => buffer || emit.send(Ok(other)).await,
                 Err(error) => {
                     log::error!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Query error: {error}");
-                    emit.forward(Err(QueryError { query_index, error })).await;
+                    emit.send(Err(QueryError { query_index, error })).await;
                     break;
                 }
             };
