@@ -968,6 +968,7 @@ function applyPreset(chosen: Preset) {
     type: oauthType,
     authorize_url: oauthType === AUTHORIZATION_CODE ? (presetAuth?.authorize_url ?? "") : "",
     token_url: known ? (presetAuth?.token_url ?? "") : "",
+    scope: known ? (presetAuth?.scope ?? "") : "",
   });
   setToolLists({ allowed: data.allowed_tools, blocked: null, write: data.write_tools ?? null });
   form.setFieldValue("mcp.extra", { tool_classes: data.tool_classes, preset: data.preset });

@@ -1035,7 +1035,7 @@ describe("AssistantToolsetForm OAuth authorization code", () => {
     label: "PagerDuty",
     revision: 1,
     url_template: "https://mcp.pagerduty.example/mcp",
-    auth: { type: "oauth_authorization_code", authorize_url: AUTHORIZE },
+    auth: { type: "oauth_authorization_code", authorize_url: AUTHORIZE, scope: "incidents.read" },
     allowed_tools: ["list_incidents"],
     write_tools: [],
   };
@@ -1083,6 +1083,9 @@ describe("AssistantToolsetForm OAuth authorization code", () => {
     expect(
       (w.find('[data-test="ai-toolset-authorize-url"] input').element as HTMLInputElement).value,
     ).toBe(AUTHORIZE);
+    expect(
+      (w.find('[data-test="ai-toolset-scope"] input').element as HTMLInputElement).value,
+    ).toBe("incidents.read");
     expect(
       (w.find('[data-test="ai-toolset-oauth-redirect-uri"] input').element as HTMLInputElement)
         .value,
