@@ -573,6 +573,11 @@ export const validateSqlQuery = async (
   runSqlQueryValidation(formData, context);
 };
 
+// buildQueryPayload marks the request base64 when the org encodes SQL, so the
+// search decodes it; SQL put in afterwards must be encoded the same way.
+const requestSql = (query: any, sql: string): string =>
+  query?.encoding === "base64" ? (b64EncodeUnicode(sql) ?? sql) : sql;
+
 // Sets validateSqlQueryPromise synchronously so a save that calls this awaits
 // the check of the SQL it is about to send, not an older one.
 export const runSqlQueryValidation = (
@@ -624,7 +629,7 @@ export const runSqlQueryValidation = (
   // We get 15 minutes time range for the query, so reducing it by 13 minutes to get 2 minute data
   query.query.start_time = query.query.start_time + 780000000;
 
-  query.query.sql = formData.query_condition.sql;
+  query.query.sql = requestSql(query, formData.query_condition.sql);
 
   if (formData.query_condition.vrl_function)
     query.query.query_fn = b64EncodeUnicode(formData.query_condition.vrl_function);
@@ -746,7 +751,7 @@ export const saveAlertJson = async (
 
       delete query.aggs;
       query.query.start_time = query.query.start_time + 780000000;
-      query.query.sql = jsonPayload.query_condition.sql;
+      query.query.sql = requestSql(query, jsonPayload.query_condition.sql);
 
       if (jsonPayload.query_condition.vrl_function) {
         query.query.query_fn = b64EncodeUnicode(jsonPayload.query_condition.vrl_function);

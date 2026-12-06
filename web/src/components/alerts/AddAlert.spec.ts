@@ -28,6 +28,7 @@ import searchService from "@/services/search";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import anomalyDetectionService from "@/services/anomaly_detection";
 import store from "@/test/unit/helpers/store";
+import { b64EncodeUnicode } from "@/utils/zincutils";
 import router from "@/test/unit/helpers/router";
 import i18n from "@/locales";
 import { generateWhereClause } from "@/utils/alerts/alertQueryBuilder";
@@ -344,6 +345,30 @@ describe("AddAlert (OForm owner)", () => {
       await flushPromises();
 
       expect(wrapper.vm.sqlQueryErrorMsg).toBe("");
+      expect(alertsService.create_by_alert_id).toHaveBeenCalledTimes(1);
+    });
+
+    // An org that encodes SQL marks the request base64; plain SQL there is a 400 on every Save.
+    it("sends the save-time SQL check base64-encoded when the org encodes SQL", async () => {
+      const previous = store.state.zoConfig.sql_base64_enabled;
+      store.state.zoConfig.sql_base64_enabled = true;
+      onTestFinished(() => {
+        store.state.zoConfig.sql_base64_enabled = previous;
+      });
+      const sql = "SELECT count(*) AS n FROM \"logs\" WHERE msg = 'é'";
+      wrapper = mountAlert();
+      await flushPromises();
+      const form = wrapper.vm.form;
+      seedValidScheduled(form);
+      form.setFieldValue("query_condition.type", "sql");
+      form.setFieldValue("query_condition.sql", sql);
+
+      await form.handleSubmit();
+      await flushPromises();
+
+      const request = vi.mocked(searchService.search).mock.calls.at(-1)![0] as any;
+      expect(request.query.encoding).toBe("base64");
+      expect(request.query.query.sql).toBe(b64EncodeUnicode(sql));
       expect(alertsService.create_by_alert_id).toHaveBeenCalledTimes(1);
     });
 
