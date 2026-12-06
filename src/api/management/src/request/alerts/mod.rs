@@ -2081,7 +2081,7 @@ pub async fn get_alert(
     };
     let client = get_orm_client_rw().await;
     match alert::get_by_id(client, &org_id, alert_id).await {
-        Ok((_, alert)) => {
+        Ok((folder, alert)) => {
             #[cfg(feature = "enterprise")]
             if let Err(resp) = security::guard_siem(
                 &org_id,
@@ -2101,6 +2101,8 @@ pub async fn get_alert(
                 locked_target_names(&org_id, &alert.workflows, alert.oncall_team.as_deref()).await;
             let mut resp_body: GetAlertResponseBody = (alert, scheduled_job).into();
             resp_body.locked_target_names = locked_names;
+            resp_body.folder_id = Some(folder.folder_id);
+            resp_body.folder_name = Some(folder.name);
             MetaHttpResponse::json(resp_body)
         }
         Err(AlertError::AlertNotFound) => {
@@ -5366,6 +5368,25 @@ mod tests {
         let parsed: GetAlertResponseBody = serde_json::from_value(named).unwrap();
         assert_eq!(parsed.locked_target_names["wf"], "Restart pods");
         assert_eq!(parsed.alert.name, body.alert.name);
+    }
+
+    #[test]
+    fn the_get_body_names_the_folder_only_when_set() {
+        let mut body: GetAlertResponseBody = (MetaAlert::default(), None).into();
+        let bare = serde_json::to_value(&body).unwrap();
+        assert!(bare.get("folder_id").is_none());
+        assert!(bare.get("folder_name").is_none());
+
+        body.folder_id = Some("2abc".to_string());
+        body.folder_name = Some("Payments".to_string());
+        let filed = serde_json::to_value(&body).unwrap();
+        assert_eq!(filed["folder_id"], "2abc");
+        assert_eq!(filed["folder_name"], "Payments");
+        assert_eq!(filed["name"], bare["name"]);
+
+        let parsed: GetAlertResponseBody = serde_json::from_value(filed).unwrap();
+        assert_eq!(parsed.folder_id.as_deref(), Some("2abc"));
+        assert_eq!(parsed.folder_name.as_deref(), Some("Payments"));
     }
 
     #[tokio::test]
