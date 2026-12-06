@@ -257,10 +257,14 @@ fn compute_vrl_responses(
         }
     };
 
+    let hits = responses
+        .iter_mut()
+        .map(|res| std::mem::take(&mut res.hits))
+        .collect();
     let (transformed, errors) = if RESULT_ARRAY.is_match(input_fn) {
-        vrl_over_all_queries(org_id, &resolver, &responses)
+        vrl_over_all_queries(org_id, &resolver, hits)
     } else {
-        vrl_per_row(org_id, &resolver, &responses)
+        vrl_per_row(org_id, &resolver, hits)
     };
     for msg in errors.iter().flatten() {
         log::error!("[trace_id {trace_id}] Error applying vrl function in multi_stream: {msg}");
@@ -278,13 +282,11 @@ fn compute_vrl_responses(
 fn vrl_over_all_queries(
     org_id: &str,
     resolver: &VRLResultResolver,
-    queries: &[Response],
+    queries: Vec<Vec<json::Value>>,
 ) -> (Vec<Vec<json::Value>>, Vec<Option<String>>) {
-    let rows = queries.iter().map(|res| res.hits.len()).sum();
-    let all = queries
-        .iter()
-        .map(|res| json::Value::Array(res.hits.clone()))
-        .collect();
+    let query_num = queries.len();
+    let rows = queries.iter().map(Vec::len).sum();
+    let all = queries.into_iter().map(json::Value::Array).collect();
     let mut runtime = transform::init_vrl_runtime();
     let (ret, err) = transform::apply_vrl_fn_checked(
         &mut runtime,
@@ -297,7 +299,7 @@ fn vrl_over_all_queries(
     errors.record_rows(rows, err);
 
     let per_query = ret.as_array().map(Vec::as_slice).unwrap_or_default();
-    let transformed = (0..queries.len())
+    let transformed = (0..query_num)
         .map(|qi| {
             let rows = per_query.get(qi).and_then(|v| v.as_array());
             rows.into_iter()
@@ -310,29 +312,28 @@ fn vrl_over_all_queries(
                 .collect()
         })
         .collect();
-    (transformed, vec![errors.message(); queries.len()])
+    (transformed, vec![errors.message(); query_num])
 }
 
 /// A row VRL: each query's rows one by one, keeping the rows that stay objects.
 fn vrl_per_row(
     org_id: &str,
     resolver: &VRLResultResolver,
-    queries: &[Response],
+    queries: Vec<Vec<json::Value>>,
 ) -> (Vec<Vec<json::Value>>, Vec<Option<String>>) {
     let mut runtime = transform::init_vrl_runtime();
     let mut errors = Vec::with_capacity(queries.len());
     let transformed = queries
-        .iter()
-        .map(|res| {
+        .into_iter()
+        .map(|hits| {
             let mut query_errors = transform::VrlRunErrors::default();
-            let rows = res
-                .hits
-                .iter()
+            let rows = hits
+                .into_iter()
                 .filter_map(|hit| {
                     let (ret, err) = transform::apply_vrl_row_checked(
                         &mut runtime,
                         resolver,
-                        hit.clone(),
+                        hit,
                         org_id,
                         &[String::new()],
                     );
