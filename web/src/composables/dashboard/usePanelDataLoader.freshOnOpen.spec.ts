@@ -16,6 +16,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, provide, ref, watch } from "vue";
 import { mount, type VueWrapper } from "@vue/test-utils";
+import config from "@/aws-exports";
 import { usePanelDataLoader } from "./usePanelDataLoader";
 import {
   createDashboardFreshOnOpen,
@@ -435,21 +436,39 @@ describe("usePanelDataLoader: fresh on open", () => {
       expect(fakes.cache.get("panel-1")).toBe(entryBefore);
     });
 
+    const unmountMidRefresh = async (edition: { isEnterprise: string; isCloud: string }) => {
+      const original = { isEnterprise: config.isEnterprise, isCloud: config.isCloud };
+      Object.assign(config, edition);
+      try {
+        const { wrapper } = mountPanel({ visit: createVisit() });
+        await settle();
+        sendHits(0, 42);
+        await settle();
+
+        wrapper.unmount();
+        await settle();
+      } finally {
+        Object.assign(config, original);
+      }
+    };
+
     it("does not save the partial refresh over the cache when the panel unmounts mid-refresh", async () => {
       await seedCache(10);
       const entryBefore = fakes.cache.get("panel-1");
-      const { wrapper } = mountPanel({ visit: createVisit() });
-      await settle();
-      sendHits(0, 42);
-      await settle();
-
-      wrapper.unmount();
-      await settle();
+      await unmountMidRefresh({ isEnterprise: "true", isCloud: "false" });
 
       expect(fakes.saves).toHaveLength(0);
       expect(fakes.cache.get("panel-1")).toBe(entryBefore);
       expect(fakes.cancelStream).toHaveBeenCalled();
       expect(fakes.deleteRunningQueries).toHaveBeenCalled();
+    });
+
+    it("skips the server-side cancel at unmount on OSS, which has no query manager route", async () => {
+      await seedCache(10);
+      await unmountMidRefresh({ isEnterprise: "false", isCloud: "false" });
+
+      expect(fakes.cancelStream).toHaveBeenCalled();
+      expect(fakes.deleteRunningQueries).not.toHaveBeenCalled();
     });
 
     it("keeps holding when a newer run supersedes the refresh, until that run streams rows", async () => {
