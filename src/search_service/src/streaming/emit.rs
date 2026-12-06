@@ -34,6 +34,12 @@ impl<E> Emitter<E> {
         }
     }
 
+    /// Sends progress 0, which tells the client the search started.
+    pub(crate) async fn start(self) -> Self {
+        self.progress(0).await;
+        self
+    }
+
     pub(crate) fn with_page_rules(mut self, pages: PageRules) -> Self {
         self.pages = pages;
         self

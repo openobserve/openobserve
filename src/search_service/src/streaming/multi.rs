@@ -86,8 +86,8 @@ pub async fn process_search_stream_request_multi(
         post_vrl.is_some()
     );
 
-    let emit = Emitter::new(trace_id.clone(), sender);
-    if !emit.progress(0).await {
+    let emit = Emitter::new(trace_id.clone(), sender).start().await;
+    if emit.is_closed() {
         return false;
     }
 

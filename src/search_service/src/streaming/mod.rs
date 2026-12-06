@@ -297,9 +297,7 @@ pub async fn process_search_stream_request(
         "[HTTP2_STREAM trace_id {trace_id}] Received stream request for org_id: {}",
         input.org_id
     );
-    let emit = Emitter::new(trace_id.clone(), sender);
-    // Progress 0 tells the client the search started.
-    emit.progress(0).await;
+    let emit = Emitter::new(trace_id.clone(), sender).start().await;
 
     let plan = match SearchPlan::build(&mut input).await {
         Ok(plan) => plan,
