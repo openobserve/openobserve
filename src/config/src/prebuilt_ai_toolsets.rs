@@ -104,6 +104,13 @@ impl PrebuiltAiToolset {
         Ok(())
     }
 
+    fn strings(&self, key: &str) -> Result<Vec<String>, String> {
+        match self.fields.get(key) {
+            None => Ok(Vec::new()),
+            Some(v) => serde_json::from_value(v.clone()).map_err(|e| format!("`{key}`: {e}")),
+        }
+    }
+
     /// The authorization-code defaults, when the preset offers that method.
     pub fn oauth_authorization_code(&self) -> Option<PresetOAuthCode> {
         self.auth_options()
@@ -115,13 +122,6 @@ impl PrebuiltAiToolset {
                 token_url: option.token_url,
                 scope: option.scope,
             })
-    }
-
-    fn strings(&self, key: &str) -> Result<Vec<String>, String> {
-        match self.fields.get(key) {
-            None => Ok(Vec::new()),
-            Some(v) => serde_json::from_value(v.clone()).map_err(|e| format!("`{key}`: {e}")),
-        }
     }
 }
 
@@ -584,9 +584,9 @@ mod tests {
                 {"id": "a", "kind": "mcp", "label": "A", "revision": 1, "auth_options": [{"type": "oauth_authorization_code"}]},
                 {"id": "a", "kind": "mcp", "label": "A again", "revision": 1, "auth_options": [{"type": "oauth_authorization_code"}]},
                 {"id": "b", "kind": "teleport", "label": "B", "revision": 1},
-                {"id": "c", "kind": "mcp", "label": "C", "revision": 1,
+                {"id": "c", "kind": "mcp", "label": "C", "revision": 1, "auth_options": [{"type": "oauth_authorization_code"}],
                  "tool_classes": [{"tool": "x", "class": "logs", "args": {"q": "("}}]},
-                {"id": "d", "kind": "mcp", "label": "D", "revision": 1, "allowed_tools": ["a b"]},
+                {"id": "d", "kind": "mcp", "label": "D", "revision": 1, "auth_options": [{"type": "oauth_authorization_code"}], "allowed_tools": ["a b"]},
                 {"id": "e", "kind": "mcp", "revision": 1},
                 {"id": "f", "kind": "mcp", "label": "F", "revision": "2"},
                 "not an object",
