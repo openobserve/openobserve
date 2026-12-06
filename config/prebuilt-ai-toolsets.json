@@ -127,7 +127,7 @@
         "token_url": "https://slack.com/api/oauth.v2.user.access",
         "scope": "search:read.public,search:read.users,channels:history,channels:read,users:read,chat:write"
       },
-      "help": "Slack's MCP server accepts only apps internal to your workspace or listed on the Slack Marketplace, so register an internal app in your own workspace. Give it the redirect URL https://<your OpenObserve host>/web/ai/toolsets/oauth/callback (add your base path if OpenObserve is served under one) and these user scopes: search:read.public, search:read.users, channels:history, channels:read, users:read, chat:write. Private channels and direct messages are not covered. Turn on the Slack MCP server for the app, paste its client ID and secret, then Connect as a dedicated Slack user: the agent acts as that user for the whole organization.",
+      "help": "Slack's MCP server accepts only apps internal to your workspace or listed on the Slack Marketplace, so register an internal app in your own workspace. Give it the redirect URL https://<your OpenObserve host>/web/ai/toolsets/oauth/callback (add your base path if OpenObserve is served under one) and these user scopes: search:read.public, search:read.users, channels:history, channels:read, users:read, chat:write. Search and history cover public channels only; an approved message can still go to any conversation the connected user may post in. Turn on the Slack MCP server for the app, paste its client ID and secret, then Connect as a dedicated Slack user: the agent acts as that user for the whole organization.",
       "docs_url": "https://openobserve.ai/docs/integration/ai/toolsets/slack/",
       "allowed_tools": [
         "slack_search_public",
