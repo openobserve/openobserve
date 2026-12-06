@@ -28,6 +28,9 @@ export const aiToolsetKeys = {
   list: (org: string) => orgKey(org, "settings", "aiToolsets"),
   prebuilt: (org: string) => orgKey(org, "settings", "aiToolsets", "prebuilt"),
   oauthRedirectUri: (org: string) => orgKey(org, "settings", "aiToolsets", "oauthRedirectUri"),
+  sharedApps: (org: string) => orgKey(org, "settings", "aiToolsets", "sharedApps"),
+  sharedAppsAvailable: (org: string) =>
+    orgKey(org, "settings", "aiToolsets", "sharedAppsAvailable"),
   mcps: (org: string, permission: ToolsetPermission) =>
     orgKey(org, "settings", "aiToolsets", "mcps", permission),
 };

@@ -55,6 +55,37 @@ export interface ToolsetOAuthExchangeRequest {
   state: string;
 }
 
+export interface SharedOAuthApp {
+  preset_id: string;
+  label: string;
+  configured: boolean;
+  client_id?: string;
+  /** Always `***` when set. */
+  client_secret?: string;
+  authorize_url: string;
+  token_url: string;
+  scope: string;
+}
+
+export interface SharedOAuthApps {
+  allow_org_override: boolean;
+  apps: SharedOAuthApp[];
+}
+
+/** `client_secret` of `***` keeps the stored one; omitted URLs and scope take the preset's. */
+export interface SharedOAuthAppRequest {
+  client_id: string;
+  client_secret: string;
+  authorize_url?: string;
+  token_url?: string;
+  scope?: string;
+}
+
+export interface SharedOAuthAvailable {
+  allow_org_override: boolean;
+  presets: string[];
+}
+
 const aiToolsets = {
   list: (
     org_identifier: string,
@@ -109,6 +140,33 @@ const aiToolsets = {
   },
   delete: (org_identifier: string, id: string) => {
     return http().delete(`/api/${org_identifier}/ai/toolsets/${id}`);
+  },
+  /** `_meta` only: the installation's shared OAuth apps, one per shareable preset. */
+  sharedApps: (org_identifier: string) => {
+    return http().get<SharedOAuthApps>(`/api/${org_identifier}/ai/toolsets/shared_apps`);
+  },
+  saveSharedApp: (org_identifier: string, presetId: string, body: SharedOAuthAppRequest) => {
+    return http().put<SharedOAuthApp>(
+      `/api/${org_identifier}/ai/toolsets/shared_apps/${encodeURIComponent(presetId)}`,
+      body,
+    );
+  },
+  deleteSharedApp: (org_identifier: string, presetId: string) => {
+    return http().delete(
+      `/api/${org_identifier}/ai/toolsets/shared_apps/${encodeURIComponent(presetId)}`,
+    );
+  },
+  setSharedAppsSettings: (org_identifier: string, body: { allow_org_override: boolean }) => {
+    return http().put<{ allow_org_override: boolean }>(
+      `/api/${org_identifier}/ai/toolsets/shared_apps_settings`,
+      body,
+    );
+  },
+  /** Any org: which presets have a configured shared app, and whether an org may use its own. */
+  sharedAppsAvailable: (org_identifier: string) => {
+    return http().get<SharedOAuthAvailable>(
+      `/api/${org_identifier}/ai/toolsets/shared_apps/available`,
+    );
   },
 };
 
