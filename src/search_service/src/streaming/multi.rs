@@ -67,29 +67,39 @@ struct PostVrlUsage {
 /// Each query's latest progress, and the highest average already sent.
 struct QueryProgress {
     by_query: Vec<AtomicUsize>,
-    sent: AtomicUsize,
+    // Held across the send, so the queries' tasks cannot reorder their averages on the way out.
+    sent: tokio::sync::Mutex<usize>,
 }
 
 impl QueryProgress {
     fn new(total_queries: usize) -> Self {
         Self {
             by_query: (0..total_queries).map(|_| AtomicUsize::new(0)).collect(),
-            sent: AtomicUsize::new(0),
+            sent: tokio::sync::Mutex::new(0),
         }
     }
 
-    /// Records `percent` for `query_index` and returns the average when it rose past the sent one.
-    fn update(&self, query_index: usize, percent: usize) -> Option<usize> {
-        self.by_query
-            .get(query_index)?
-            .store(percent, Ordering::Relaxed);
+    /// Records `percent` for `query_index` and sends the average when it rose past the sent one;
+    /// false once the client has left.
+    async fn report(&self, query_index: usize, percent: usize, emit: &Emitter<QueryError>) -> bool {
+        let Some(slot) = self.by_query.get(query_index) else {
+            return true;
+        };
+        slot.store(percent, Ordering::Relaxed);
+
+        let mut sent = self.sent.lock().await;
         let sum: usize = self
             .by_query
             .iter()
             .map(|p| p.load(Ordering::Relaxed))
             .sum();
         let average = sum / self.by_query.len();
-        (self.sent.fetch_max(average, Ordering::Relaxed) < average).then_some(average)
+        if average <= *sent {
+            return true;
+        }
+
+        *sent = average;
+        emit.progress(average).await
     }
 }
 
@@ -242,10 +252,7 @@ async fn run_query(
                     emit.send(Ok(chunk)).await
                 }
                 Ok(StreamResponses::Progress { percent }) => {
-                    match progress.update(query_index, percent) {
-                        Some(average) => emit.progress(average).await,
-                        None => continue,
-                    }
+                    progress.report(query_index, percent, &emit).await
                 }
                 Ok(StreamResponses::Done) => continue,
                 Ok(other) => buffer || emit.send(Ok(other)).await,
@@ -442,7 +449,10 @@ mod tests {
     use tracing::Instrument;
     use tracing_subscriber::Registry;
 
-    use super::{AbortQueries, QueryError, SearchInput, run_post_vrl, stream_multi_search};
+    use super::{
+        AbortQueries, Emitter, QueryError, QueryProgress, SearchInput, run_post_vrl,
+        stream_multi_search,
+    };
 
     type StreamItem = Result<StreamResponses, QueryError>;
 
@@ -587,6 +597,25 @@ for_each(result) -> |_idx, query_hits| {
             responses[1].hits.is_empty(),
             "Empty query should produce empty hits"
         );
+    }
+
+    #[tokio::test]
+    async fn progress_sends_only_a_rising_average() {
+        let (tx, mut rx) = mpsc::channel(8);
+        let emit = Emitter::new("t".to_string(), tx);
+        let progress = QueryProgress::new(2);
+
+        assert!(progress.report(0, 40, &emit).await);
+        assert!(progress.report(1, 60, &emit).await);
+        assert!(progress.report(1, 60, &emit).await);
+        assert!(progress.report(0, 30, &emit).await);
+        drop(emit);
+
+        let mut sent = vec![];
+        while let Some(Ok(StreamResponses::Progress { percent })) = rx.recv().await {
+            sent.push(percent);
+        }
+        assert_eq!(sent, vec![20, 50]);
     }
 
     #[tokio::test]
