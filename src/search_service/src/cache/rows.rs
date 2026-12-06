@@ -1,0 +1,310 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+//! The row cache: one file per time cell of a time-ordered row query, holding the rows that
+//! cell's search returned.
+
+use std::cmp::Reverse;
+
+use bytes::Bytes;
+use config::{
+    get_config,
+    meta::{
+        search::{Request, Response},
+        stream::StreamType,
+    },
+    utils::hash::sum64,
+};
+use infra::cache::file_data::disk;
+use serde::{Deserialize, Serialize};
+
+/// Bump whenever a cached entry's layout or meaning changes, so older files stop matching.
+const ROWS_CACHE_VERSION: &str = "rows-v1";
+
+/// Where one query's cached cells live in the disk cache.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RowsCacheKey {
+    dir: String,
+    is_descending: bool,
+}
+
+impl RowsCacheKey {
+    /// The key of a planned request, or `None` when its rows must not be cached.
+    pub fn new(
+        org_id: &str,
+        stream_type: StreamType,
+        stream_name: &str,
+        req: &Request,
+        redaction_digest: Option<&str>,
+        is_descending: bool,
+    ) -> Option<Self> {
+        let query = &req.query;
+        if !req.use_cache
+            || !get_config().disk_cache.enabled
+            || query.track_total_hits
+            || query.analyze_profile
+            || !super::is_time_range_cacheable(stream_type)
+        {
+            return None;
+        }
+
+        let mut body = vec![ROWS_CACHE_VERSION.to_string(), query.sql.clone()];
+        body.push(query.query_fn.clone().unwrap_or_default());
+        body.push(format!("quick_mode={}", query.quick_mode));
+        body.push(query.timezone.clone().unwrap_or_default());
+        body.extend(req.regions.iter().cloned());
+        body.extend(req.clusters.iter().cloned());
+        body.push(redaction_digest.unwrap_or_default().to_string());
+        let hash = sum64(&body.join("\n"));
+
+        Some(Self {
+            dir: format!("results/{org_id}/{stream_type}/{stream_name}/{hash}"),
+            is_descending,
+        })
+    }
+
+    /// The disjoint cached cells inside `[start, end)`, oldest first; longer cells win overlaps.
+    pub async fn cached_ranges(&self, start: i64, end: i64) -> Vec<[i64; 2]> {
+        let keys = disk::scan_keys(&self.dir, "json").await;
+        let ranges = keys
+            .iter()
+            .filter_map(|key| parse_range(key))
+            .filter(|[s, e]| *s >= start && *e <= end && s < e)
+            .collect();
+        select_disjoint(ranges)
+    }
+
+    /// The cell's cached result when it holds the `need` rows a partition still asks for.
+    pub async fn read(&self, range: [i64; 2], need: i64) -> Option<Response> {
+        let file = self.file(range);
+        let data = disk::get(&file, None).await?;
+        let entry: RowsEntry = match serde_json::from_slice(&data) {
+            Ok(entry) => entry,
+            Err(e) => {
+                log::warn!("[rows cache] dropping unreadable entry {file}: {e}");
+                if let Err(e) = disk::remove(&file).await {
+                    log::warn!("[rows cache] failed to remove {file}: {e}");
+                }
+                return None;
+            }
+        };
+        entry.serve(need)
+    }
+
+    /// Caches a cell's search result, which fetched `fetch` rows; partial results are not cached.
+    pub async fn write(&self, range: [i64; 2], fetch: i64, res: &Response) {
+        if res.is_partial
+            || !res.function_error.is_empty()
+            || res.new_start_time.is_some()
+            || res.new_end_time.is_some()
+        {
+            return;
+        }
+
+        let entry = RowsEntry {
+            fetch,
+            response: res.clone(),
+        };
+        let data = match serde_json::to_vec(&entry) {
+            Ok(data) => data,
+            Err(e) => {
+                log::warn!(
+                    "[rows cache] failed to serialize a cell of {}: {e}",
+                    self.dir
+                );
+                return;
+            }
+        };
+
+        // The disk cache keeps an existing file, so a refetched cell must replace it.
+        let file = self.file(range);
+        if disk::exist(&file).await
+            && let Err(e) = disk::remove(&file).await
+        {
+            log::warn!("[rows cache] failed to replace {file}: {e}");
+            return;
+        }
+        if let Err(e) = disk::set(&file, Bytes::from(data)).await {
+            log::warn!("[rows cache] failed to write {file}: {e}");
+        }
+    }
+
+    /// Named so the disk cache indexes it as a result file and the cache delete API removes it.
+    fn file(&self, [start, end]: [i64; 2]) -> String {
+        let dir = &self.dir;
+        let desc = u8::from(self.is_descending);
+        format!("{dir}/{start}_{end}_0_{desc}.json")
+    }
+}
+
+/// One cached cell: its search result and the row count that search was asked for.
+#[derive(Serialize, Deserialize)]
+struct RowsEntry {
+    /// -1 fetched every row.
+    fetch: i64,
+    response: Response,
+}
+
+impl RowsEntry {
+    /// All of the cell's rows are here when the search returned fewer than it asked for.
+    fn is_complete(&self) -> bool {
+        self.fetch < 0 || (self.response.hits.len() as i64) < self.fetch
+    }
+
+    fn serve(self, need: i64) -> Option<Response> {
+        let held = self.response.hits.len() as i64;
+        let enough = if need < 0 {
+            self.is_complete()
+        } else {
+            self.is_complete() || held >= need
+        };
+        if !enough {
+            return None;
+        }
+
+        let mut res = self.response;
+        if need >= 0 {
+            res.hits.truncate(need as usize);
+        }
+        res.total = res.hits.len();
+        res.size = need;
+        res.took = 0;
+        res.scan_files = 0;
+        res.scan_size = 0;
+        res.idx_scan_size = 0;
+        res.scan_records = 0;
+        res.result_cache_ratio = 100;
+        res.peak_memory_usage = None;
+        Some(res)
+    }
+}
+
+/// The row count a cacheable cell fetches: `need` rounded up, so other pages can reuse it.
+pub fn cell_fetch_size(need: i64) -> i64 {
+    if need <= 0 {
+        need
+    } else {
+        (need + 99) / 100 * 100
+    }
+}
+
+fn parse_range(key: &str) -> Option<[i64; 2]> {
+    let name = key.rsplit('/').next()?;
+    let mut parts = name.split('_');
+    let start = parts.next()?.parse().ok()?;
+    let end = parts.next()?.parse().ok()?;
+    Some([start, end])
+}
+
+/// Keeps the longest ranges that do not overlap a longer one, sorted by start.
+fn select_disjoint(mut ranges: Vec<[i64; 2]>) -> Vec<[i64; 2]> {
+    ranges.sort_unstable_by_key(|[s, e]| (Reverse(e - s), *s));
+    let mut selected: Vec<[i64; 2]> = Vec::new();
+    for range in ranges {
+        if selected
+            .iter()
+            .all(|kept| kept[1] <= range[0] || range[1] <= kept[0])
+        {
+            selected.push(range);
+        }
+    }
+    selected.sort_unstable_by_key(|[s, _]| *s);
+    selected
+}
+
+#[cfg(test)]
+mod tests {
+    use config::meta::search::{Request, Response};
+    use serde_json::json;
+
+    use super::*;
+
+    fn entry(fetch: i64, rows: usize) -> RowsEntry {
+        RowsEntry {
+            fetch,
+            response: Response {
+                hits: (0..rows).map(|i| json!({ "i": i })).collect(),
+                total: rows,
+                scan_size: 10,
+                ..Default::default()
+            },
+        }
+    }
+
+    #[test]
+    fn a_complete_cell_serves_any_page() {
+        let res = entry(100, 40).serve(70).unwrap();
+        assert_eq!(res.hits.len(), 40);
+        assert_eq!(res.total, 40);
+        assert_eq!(res.scan_size, 0);
+        assert_eq!(res.result_cache_ratio, 100);
+        assert_eq!(entry(100, 40).serve(-1).unwrap().hits.len(), 40);
+    }
+
+    #[test]
+    fn a_cut_cell_serves_only_pages_it_holds() {
+        assert_eq!(entry(100, 100).serve(30).unwrap().hits.len(), 30);
+        assert_eq!(entry(100, 100).serve(100).unwrap().hits.len(), 100);
+        assert!(entry(100, 100).serve(101).is_none());
+        assert!(entry(100, 100).serve(-1).is_none());
+        assert_eq!(entry(-1, 500).serve(-1).unwrap().hits.len(), 500);
+    }
+
+    #[test]
+    fn cell_fetch_rounds_up_to_a_reusable_size() {
+        assert_eq!(cell_fetch_size(30), 100);
+        assert_eq!(cell_fetch_size(100), 100);
+        assert_eq!(cell_fetch_size(101), 200);
+        assert_eq!(cell_fetch_size(-1), -1);
+        assert_eq!(cell_fetch_size(0), 0);
+    }
+
+    #[test]
+    fn longer_cells_win_overlaps() {
+        let ranges = vec![[0, 10], [10, 20], [0, 30], [30, 40], [35, 40]];
+        assert_eq!(select_disjoint(ranges), vec![[0, 30], [30, 40]]);
+    }
+
+    #[test]
+    fn ranges_parse_from_cache_keys() {
+        assert_eq!(
+            parse_range("results/o/logs/s/1/100_200_0_1.json"),
+            Some([100, 200])
+        );
+        assert_eq!(parse_range("results/o/logs/s/1/bad.json"), None);
+    }
+
+    #[test]
+    fn the_key_skips_uncacheable_requests_and_tracks_the_vrl() {
+        let mut req = Request {
+            use_cache: true,
+            ..Default::default()
+        };
+        req.query.sql = "SELECT * FROM t".to_string();
+        let key = |req: &Request, t| RowsCacheKey::new("o", t, "t", req, None, true);
+
+        let plain = key(&req, StreamType::Logs).unwrap();
+        assert!(key(&req, StreamType::EnrichmentTables).is_none());
+
+        req.query.query_fn = Some(".a = 1".to_string());
+        assert_ne!(key(&req, StreamType::Logs).unwrap(), plain);
+
+        req.query.track_total_hits = true;
+        assert!(key(&req, StreamType::Logs).is_none());
+        req.query.track_total_hits = false;
+        req.use_cache = false;
+        assert!(key(&req, StreamType::Logs).is_none());
+    }
+}

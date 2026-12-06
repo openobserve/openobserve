@@ -31,14 +31,18 @@ use ::search::datafusion::physical_plan::streaming_aggs_exec;
 use common::utils::http::get_work_group;
 use config::{
     cluster::LOCAL_NODE,
-    meta::search::{
-        CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE, Request, Response,
-        SearchPartitionRequest, StreamResponses,
+    meta::{
+        search::{
+            CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE, Request, Response,
+            SearchPartitionRequest, StreamResponses,
+        },
+        self_reporting::usage::{RequestStats, UsageType},
     },
+    utils::time::now_micros,
 };
 use tokio::sync::mpsc;
 use tracing::Instrument;
-use usage_reporting::http_report_metrics;
+use usage_reporting::{http_report_metrics, report_request_usage_stats};
 
 use self::{
     emit::Emitter,
@@ -52,9 +56,11 @@ pub use self::{
     vrl::apply_result_array_vrl,
 };
 use crate::{
-    self as SearchService,
+    self as SearchService, PartitionCache,
+    cache::rows::{RowsCacheKey, cell_fetch_size},
     input::{SearchInput, SearchMode},
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
+    partition::{RowsPartition, RowsSource},
     search_role,
 };
 
@@ -71,6 +77,8 @@ struct PartitionedSearch<'a> {
     row_cap: Option<usize>,
     /// Set once the partitions run as streaming aggs; every chunk then carries it.
     streaming_id: Option<String>,
+    /// Set when the row cache cut the partitions.
+    rows_cache: Option<RowsCacheKey>,
     scan_size: usize,
     scan_records: usize,
     /// Rows sent, for the summary log.
@@ -87,6 +95,7 @@ impl<'a> PartitionedSearch<'a> {
             progress: TimeProgress::new((input.req.query.start_time, input.req.query.end_time)),
             row_cap: plan.row_cap,
             streaming_id: None,
+            rows_cache: None,
             scan_size: 0,
             scan_records: 0,
             records: 0,
@@ -116,13 +125,18 @@ impl<'a> PartitionedSearch<'a> {
             streaming_output: true,
             ..(&req).into()
         };
-        let partition_resp = SearchService::search_partition(
+        let cache = if req.use_cache {
+            PartitionCache::AggsAndRows(&req)
+        } else {
+            PartitionCache::Off
+        };
+        let (partition_resp, rows_plan) = SearchService::plan_partitions(
             trace_id,
             &input.org_id,
             input.user_id.as_deref(),
             input.stream_type,
             &partition_req,
-            req.use_cache,
+            cache,
         )
         .instrument(tracing::info_span!(
             "src::service::search::stream_execution::get_partitions"
@@ -138,14 +152,28 @@ impl<'a> PartitionedSearch<'a> {
             req.query.streaming_id = self.streaming_id.clone();
         }
 
-        let partitions = partition_resp.partitions;
+        let partitions = match rows_plan {
+            Some(plan) => {
+                self.rows_cache = Some(plan.key);
+                plan.parts
+            }
+            None => partition_resp
+                .partitions
+                .into_iter()
+                .map(|range| RowsPartition {
+                    range,
+                    source: RowsSource::Uncached,
+                })
+                .collect(),
+        };
         log::info!(
             "[HTTP2_STREAM trace_id {trace_id}] Found {} partitions: {partitions:?}, streaming aggs: {streaming_aggs}",
             partitions.len(),
         );
 
         let partition_num = partitions.len();
-        for (idx, &[start_time, end_time]) in partitions.iter().enumerate() {
+        for (idx, part) in partitions.iter().enumerate() {
+            let [start_time, end_time] = part.range;
             let last = idx + 1 == partition_num;
             let mut part_req = req.clone();
             part_req.query.start_time = start_time;
@@ -159,7 +187,7 @@ impl<'a> PartitionedSearch<'a> {
                 format!("{trace_id}-{idx}")
             };
 
-            let mut res = self.search_once(&part_trace_id, &part_req).await?;
+            let mut res = self.fetch_partition(part, &part_trace_id, part_req).await?;
 
             self.cut_to_page(&mut res);
             if !self.send_chunk(res, (start_time, end_time)).await {
@@ -196,6 +224,78 @@ impl<'a> PartitionedSearch<'a> {
         }
 
         Ok(())
+    }
+
+    /// Reads a cached cell, else searches the partition and caches it when it is whole cells.
+    async fn fetch_partition(
+        &self,
+        part: &RowsPartition,
+        trace_id: &str,
+        mut req: Request,
+    ) -> Result<Response, infra::errors::Error> {
+        let Some(key) = &self.rows_cache else {
+            return self.search_once(trace_id, &req).await;
+        };
+
+        let need = req.query.size;
+        if part.source == RowsSource::Cached {
+            let started_at = now_micros();
+            let start = Instant::now();
+            if let Some(mut res) = key.read(part.range, need).await {
+                res.set_took(start.elapsed().as_millis() as usize);
+                res.set_trace_id(trace_id.to_string());
+                self.report_cache_hit(trace_id, &req, &res, started_at)
+                    .await;
+                return Ok(res);
+            }
+        }
+        if part.source == RowsSource::Uncached {
+            return self.search_once(trace_id, &req).await;
+        }
+
+        // A cached cell that misses, or holds too few rows, is searched again and replaced.
+        req.query.size = cell_fetch_size(need);
+        let res = self.search_once(trace_id, &req).await?;
+        key.write(part.range, req.query.size, &res).await;
+        Ok(res)
+    }
+
+    /// Writes the Search usage row of a partition the row cache served.
+    async fn report_cache_hit(
+        &self,
+        trace_id: &str,
+        req: &Request,
+        res: &Response,
+        started_at: i64,
+    ) {
+        let input = self.input;
+        let query = &req.query;
+        let req_stats = RequestStats {
+            records: res.hits.len() as i64,
+            response_time: res.took as f64,
+            request_body: Some(query.sql.clone()),
+            function: query.query_fn.clone().filter(|f| !f.is_empty()),
+            user_email: input.user_id.clone(),
+            min_ts: Some(query.start_time),
+            max_ts: Some(query.end_time),
+            search_type: req.search_type,
+            search_event_context: req.search_event_context.clone(),
+            trace_id: Some(trace_id.to_string()),
+            result_cache_ratio: Some(res.result_cache_ratio),
+            dashboard_info: input.dashboard_info.clone(),
+            ..Default::default()
+        };
+        let num_fn = u16::from(req_stats.function.is_some());
+        report_request_usage_stats(
+            req_stats,
+            &input.org_id,
+            &self.finish.all_streams,
+            input.stream_type,
+            UsageType::Search,
+            num_fn,
+            started_at,
+        )
+        .await;
     }
 
     /// Searches one partition and reports its HTTP metrics; the search writes its usage row.
