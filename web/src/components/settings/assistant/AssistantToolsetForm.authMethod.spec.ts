@@ -381,6 +381,12 @@ describe("AssistantToolsetForm auth method", () => {
     expect(exists(w, "ai-toolset-header-0-unchanged")).toBe(false);
     await choose("headers");
     expect(exists(w, "ai-toolset-header-0-unchanged")).toBe(true);
+    // Back on the saved method nothing differs, so there is nothing to save.
+    await w.find('[data-test="ai-toolset-description-input"] textarea').setValue("x");
+    await w.find('[data-test="ai-toolset-description-input"] textarea').setValue("");
+    await settle();
+    await save(w);
+    expect(aiToolsets.update).not.toHaveBeenCalled();
   });
 
   it("titles a chosen client-credentials method without the optional marker", async () => {

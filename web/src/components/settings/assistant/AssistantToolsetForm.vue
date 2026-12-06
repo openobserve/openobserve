@@ -1128,6 +1128,11 @@ function switchMethod(next: AuthMethod) {
   form.setFieldValue("mcp.method", next);
   if (next === "headers") {
     form.setFieldValue("mcp.headers", withTokenRows(values.value.mcp.headers));
+    const saved = loaded.value?.mcp;
+    form.setFieldValue(
+      "mcp.auth",
+      saved?.method === "headers" ? structuredClone(toRaw(saved.auth)) : emptyFormAuth(),
+    );
     return;
   }
   // Every token row goes with the method; only headers saved next to OAuth stay.
