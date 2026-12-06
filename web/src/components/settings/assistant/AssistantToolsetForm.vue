@@ -579,6 +579,7 @@ const DRAFT_FIELD_LABELS = {
   token_url: "aiToolset.tokenUrl",
   client_secret: "aiToolset.clientSecret",
 } as const satisfies Record<string, I18nKey>;
+
 const props = withDefaults(
   defineProps<{
     mode?: "add" | "edit";
@@ -732,7 +733,8 @@ watch(authCode, (on) => {
   if (!on) appMode.value = "loading";
 });
 const ownApp = computed(() => !authCode.value || appMode.value === "own");
-const appBlocked = computed(() => authCode.value && appMode.value === "blocked");
+// A saved toolset whose shared app is gone can still save its other fields.
+const appBlocked = computed(() => !isEdit && authCode.value && appMode.value === "blocked");
 const redirectUri = useQuery(
   computed(() => ({
     ...oauthRedirectUriQuery(org),
@@ -1007,15 +1009,15 @@ function applyPreset(chosen: Preset) {
     "mcp.headers",
     (chosen.headers ?? []).map((h) => ({ key: h.name, value: "", state: "new" as const })),
   );
-  const presetAuth = chosen.auth;
   const code = presetOAuthCode(chosen);
-  const known = !!code || presetAuth?.type === CLIENT_CREDENTIALS;
+  const clientCredentials = chosen.auth?.type === CLIENT_CREDENTIALS ? chosen.auth : undefined;
+  const defaults = code ?? clientCredentials;
   form.setFieldValue("mcp.auth", {
     ...emptyFormAuth(),
     type: code ? AUTHORIZATION_CODE : CLIENT_CREDENTIALS,
     authorize_url: code?.authorize_url ?? "",
-    token_url: known ? ((code ?? presetAuth)?.token_url ?? "") : "",
-    scope: known ? ((code ?? presetAuth)?.scope ?? "") : "",
+    token_url: defaults?.token_url ?? "",
+    scope: defaults?.scope ?? "",
   });
   setToolLists({ allowed: data.allowed_tools, blocked: null, write: data.write_tools ?? null });
   form.setFieldValue("mcp.extra", { tool_classes: data.tool_classes, preset: data.preset });

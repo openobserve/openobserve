@@ -279,6 +279,22 @@ describe("AssistantToolsetForm with a shared OAuth app", () => {
       });
     });
 
+    it("still saves other fields when its shared app is gone", async () => {
+      available(false, []);
+      vi.mocked(aiToolsets.get).mockResolvedValue({ data: SHARED_TOOLSET } as never);
+      const w = (wrapper = await mountForm({ editId: "ts_1" }));
+      expect(w.find('[data-test="ai-toolset-oauth-app-needs-admin"]').exists()).toBe(true);
+      expect(
+        w.find('[data-test="ai-toolset-oauth-reconnect"]').attributes("disabled"),
+      ).toBeDefined();
+      await w.find('[data-test="ai-toolset-description-input"] textarea').setValue("Edited");
+      await settle();
+      await save(w);
+      expect(vi.mocked(aiToolsets.update).mock.calls[0][2]).toMatchObject({
+        data: { auth: { type: "oauth_authorization_code", app: "shared" } },
+      });
+    });
+
     it("keeps a saved own app although a shared app now exists", async () => {
       vi.mocked(aiToolsets.get).mockResolvedValue({
         data: {

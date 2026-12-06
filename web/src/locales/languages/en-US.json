@@ -19325,7 +19325,7 @@
       "saved": "{name} app saved",
       "saveFailed": "The app could not be saved. Please try again.",
       "deleteTitle": "Delete the {name} app?",
-      "deleteMessage": "Toolsets that use this app can no longer connect or refresh until an app is set up again. Tokens already issued stop being trusted.",
+      "deleteMessage": "Toolsets that use this app show reconnect required and make no vendor calls until an app is set up again and they connect again.",
       "deleted": "{name} app deleted",
       "deleteFailed": "The app could not be deleted. Please try again.",
       "settingFailed": "The setting could not be changed. Please try again.",
