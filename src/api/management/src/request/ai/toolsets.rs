@@ -1218,7 +1218,7 @@ pub async fn test(
     operation_id = "ListPrebuiltAiToolsets",
     summary = "List AI toolset presets",
     description = "Returns the presets shipped with this server (Datadog, Dynatrace, Grafana): \
-                   URL template, header names, tool lists and tool classes. A toolset saved from a \
+                   URL template, `auth_options` (the ways to authenticate: header names and OAuth defaults), tool lists and tool classes. A toolset saved from a \
                    preset stores `preset: {id, revision}` in its `data`. \
                    Only available in enterprise deployments.",
     params(
@@ -2915,6 +2915,11 @@ mod tests {
             ]
         );
         assert_eq!(body["presets"][1]["tool_classes"][0]["tool"], "execute-dql");
+        for preset in body["presets"].as_array().unwrap() {
+            assert!(!preset["auth_options"].as_array().unwrap().is_empty());
+            assert!(preset.get("auth").is_none() && preset.get("headers").is_none());
+        }
+        assert_eq!(body["presets"][3]["auth_options"][1]["scope"], "repo");
     }
 
     #[test]
