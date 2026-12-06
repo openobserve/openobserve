@@ -40,7 +40,10 @@ use crate::{
             get_stream_type_from_request, get_use_cache_from_request,
         },
     },
-    search::error_utils::map_error_to_http_response,
+    search::{
+        error_utils::map_error_to_http_response,
+        utils::{get_bool_from_request, validate_query_fields},
+    },
 };
 
 /// The handler's request span; the name must be a literal, so each handler passes its own.
@@ -237,15 +240,24 @@ impl PageShape {
     }
 }
 
-/// Prepares a `_search` or `_search_stream` request and converts a UI histogram; returns the
-/// streams it reads and the shape its pages take.
+/// A `_search` or `_search_stream` request that passed every check and is ready to run.
+pub(crate) struct Prepared {
+    pub(crate) input: SearchInput,
+    pub(crate) shape: PageShape,
+    /// The streams the SQL reads, for the field suggestions of a failed search.
+    pub(crate) stream_names: Vec<String>,
+}
+
+/// Prepares, authorizes and, with `validate`, field-checks a `_search` or `_search_stream`
+/// request, converting a UI histogram.
 pub(crate) async fn prepare_search(
     ctx: &SearchCtx,
-    req: &mut Request,
-) -> Result<(Vec<String>, PageShape), Refusal> {
-    let stream_names = prepare(ctx, req)?;
+    mut req: Request,
+    #[cfg(feature = "enterprise")] resource: StreamPermissionResourceType,
+) -> Result<Prepared, Refusal> {
+    let stream_names = prepare(ctx, &mut req)?;
     let histogram = if get_is_ui_histogram_from_request(&ctx.url_query) {
-        let converted = convert_ui_histogram(ctx, &stream_names, req).await;
+        let converted = convert_ui_histogram(ctx, &stream_names, &mut req).await;
         Some(converted.map_err(|e| Refusal::error(e, &ctx.trace_id))?)
     } else {
         None
@@ -256,8 +268,29 @@ pub(crate) async fn prepare_search(
     {
         return Err(refusal);
     }
+    #[cfg(feature = "enterprise")]
+    authorize(
+        ctx,
+        resource,
+        &req.query.sql,
+        req.query.query_fn.as_deref().as_slice(),
+        req.clear_cache,
+        &stream_names,
+    )
+    .await?;
+    if get_bool_from_request(&ctx.url_query, "validate") {
+        for stream_name in &stream_names {
+            validate_query_fields(&ctx.org_id, stream_name, ctx.stream_type, &req.query.sql)
+                .await
+                .map_err(|e| Refusal::error(e, &ctx.trace_id))?;
+        }
+    }
     let is_ui = req.search_type == Some(SearchEventType::UI);
-    Ok((stream_names, PageShape { is_ui, histogram }))
+    Ok(Prepared {
+        input: ctx.search_input(req),
+        shape: PageShape { is_ui, histogram },
+        stream_names,
+    })
 }
 
 /// Decodes `req`, applies the URL's cache flags and search type, and returns the streams it reads.

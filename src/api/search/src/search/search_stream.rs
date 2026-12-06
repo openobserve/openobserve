@@ -39,7 +39,7 @@ use crate::search::utils::StreamPermissionResourceType;
 use crate::{
     common::utils::http::get_or_create_trace_id,
     search::{
-        context::{self, Refusal, SearchCtx},
+        context::{self, Prepared, Refusal, SearchCtx},
         error_utils::map_error_to_http_response,
         utils::SearchStreamGuard,
     },
@@ -98,24 +98,21 @@ pub async fn search_http2_stream(
     #[cfg(feature = "enterprise")]
     let audit_ctx = ctx.audit_context("_search_stream", &body);
 
-    let prepared = async {
-        let mut req: Request =
-            json::from_slice(&body).map_err(|e| Refusal::error(e.into(), &ctx.trace_id))?;
-        let (_stream_names, shape) = context::prepare_search(&ctx, &mut req).await?;
-        #[cfg(feature = "enterprise")]
-        context::authorize(
-            &ctx,
-            stream_resource_type(req.search_type),
-            &req.query.sql,
-            req.query.query_fn.as_deref().as_slice(),
-            req.clear_cache,
-            &_stream_names,
-        )
-        .await?;
-        Ok::<_, Refusal>((req, shape))
-    }
-    .await;
-    let (req, shape) = match prepared {
+    let prepared = match json::from_slice::<Request>(&body) {
+        Ok(req) => {
+            #[cfg(feature = "enterprise")]
+            let resource = stream_resource_type(req.search_type);
+            context::prepare_search(
+                &ctx,
+                req,
+                #[cfg(feature = "enterprise")]
+                resource,
+            )
+            .await
+        }
+        Err(e) => Err(Refusal::error(e.into(), &ctx.trace_id)),
+    };
+    let Prepared { input, shape, .. } = match prepared {
         Ok(v) => v,
         Err(refusal) => {
             #[cfg(feature = "enterprise")]
@@ -124,7 +121,6 @@ pub async fn search_http2_stream(
             return refusal.response;
         }
     };
-    let input = ctx.search_input(req);
     serve_stream_search(
         ctx,
         #[cfg(feature = "enterprise")]

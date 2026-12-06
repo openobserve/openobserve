@@ -39,8 +39,9 @@ use config::{
     },
     utils::{base64, json, query_range::clamp_start_time, time::now_micros},
 };
-use context::{Refusal, SearchCtx};
+use context::{Prepared, Refusal, SearchCtx};
 use db::enrichment_table;
+#[cfg(feature = "enterprise")]
 use error_utils::map_error_to_http_response;
 use hashbrown::HashMap;
 use http::HeaderMap;
@@ -157,7 +158,7 @@ pub async fn search(
     Headers(user_email): Headers<UserEmail>,
     headers: HeaderMap,
     Query(url_query): Query<HashMap<String, String>>,
-    Json(mut req): Json<Request>,
+    Json(req): Json<Request>,
 ) -> Response {
     let start = std::time::Instant::now();
     let http_span = context::http_span!("/api/{org_id}/_search", org_id = org_id.clone());
@@ -166,47 +167,28 @@ pub async fn search(
         Ok(ctx) => ctx,
         Err(refusal) => return refusal.response,
     };
-    let (org_id, trace_id) = (&ctx.org_id, &ctx.trace_id);
-    let (stream_type, url_query) = (ctx.stream_type, &ctx.url_query);
-    let validate_query = utils::get_bool_from_request(url_query, "validate");
-    let (stream_names, shape) = match context::prepare_search(&ctx, &mut req).await {
-        Ok(v) => v,
-        Err(refusal) => return refusal.response,
-    };
-
-    #[cfg(feature = "enterprise")]
-    if let Err(refusal) = context::authorize(
-        &ctx,
-        StreamPermissionResourceType::Search,
-        &req.query.sql,
-        req.query.query_fn.as_deref().as_slice(),
-        req.clear_cache,
-        &stream_names,
-    )
-    .await
-    {
-        return refusal.response;
-    }
-
-    for stream_name in &stream_names {
-        if validate_query
-            && let Err(e) =
-                utils::validate_query_fields(org_id, stream_name, stream_type, &req.query.sql).await
-        {
-            return map_error_to_http_response(&e, Some(trace_id.clone()));
-        }
-    }
-
-    // run search with cache; `agent_options.mode = partition` instead drives
-    // the partitioned streaming pipeline (per-partition early termination,
-    // streaming-aggs cache) and collects it into a single response
+    let (org_id, trace_id, stream_type) = (&ctx.org_id, &ctx.trace_id, ctx.stream_type);
     let use_partition_mode = req
         .agent_options
         .as_ref()
         .is_some_and(|o| o.mode == AgentSearchMode::Partition);
-    let search_type = req.search_type;
     let output_format = req.agent_options.as_ref().map(|o| o.output_format);
-    let input = ctx.search_input(req);
+    let Prepared {
+        input,
+        shape,
+        stream_names,
+    } = match context::prepare_search(
+        &ctx,
+        req,
+        #[cfg(feature = "enterprise")]
+        StreamPermissionResourceType::Search,
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(refusal) => return refusal.response,
+    };
+    let search_type = input.req.search_type;
     let res = if use_partition_mode {
         search_partition_mode(input).instrument(http_span).await
     } else {
@@ -1849,7 +1831,11 @@ mod tests {
     #[test]
     fn sql_search_handlers_authorize_the_streams_their_sql_resolves_to() {
         let handlers = [
-            ("mod.rs", include_str!("mod.rs"), "pub async fn search("),
+            (
+                "context.rs",
+                include_str!("context.rs"),
+                "pub(crate) async fn prepare_search(",
+            ),
             (
                 "mod.rs",
                 include_str!("mod.rs"),
@@ -1864,11 +1850,6 @@ mod tests {
                 "mod.rs",
                 include_str!("mod.rs"),
                 "pub(crate) async fn prepare_values(",
-            ),
-            (
-                "search_stream.rs",
-                include_str!("search_stream.rs"),
-                "pub async fn search_http2_stream(",
             ),
             (
                 "search_job.rs",
@@ -1908,8 +1889,7 @@ mod tests {
             let body = &text[start..];
             let body = &body[..body.find("\n}\n").expect("handler end")];
             assert!(
-                body.contains("check_sql_stream_permissions(")
-                    || body.contains("context::authorize("),
+                body.contains("check_sql_stream_permissions(") || body.contains("authorize("),
                 "{file}: {signature} must authorize each stream under the type its SQL names"
             );
         }
@@ -1919,7 +1899,11 @@ mod tests {
     #[test]
     fn query_fn_search_handlers_check_the_enrichment_tables_their_vrl_reads() {
         let handlers = [
-            ("mod.rs", include_str!("mod.rs"), "pub async fn search("),
+            (
+                "context.rs",
+                include_str!("context.rs"),
+                "pub(crate) async fn prepare_search(",
+            ),
             ("mod.rs", include_str!("mod.rs"), "async fn around_inner("),
             (
                 "mod.rs",
@@ -1935,11 +1919,6 @@ mod tests {
                 "mod.rs",
                 include_str!("mod.rs"),
                 "pub async fn result_schema(",
-            ),
-            (
-                "search_stream.rs",
-                include_str!("search_stream.rs"),
-                "pub async fn search_http2_stream(",
             ),
             (
                 "search_job.rs",
@@ -1984,8 +1963,7 @@ mod tests {
             let body = &text[start..];
             let body = &body[..body.find("\n}\n").expect("handler end")];
             assert!(
-                body.contains("check_query_fn_permissions(")
-                    || body.contains("context::authorize("),
+                body.contains("check_query_fn_permissions(") || body.contains("authorize("),
                 "{file}: {signature} must check the enrichment tables its query_fn reads"
             );
         }
@@ -2342,11 +2320,11 @@ mod tests {
         );
         let stream = include_str!("search_stream.rs");
         let call = &stream[stream
-            .find("context::authorize(")
-            .expect("search_stream authorizes")..];
+            .find("context::prepare_search(")
+            .expect("search_stream prepares")..];
         let call = &call[..call.find(".await").expect("call end")];
         assert!(
-            call.contains("stream_resource_type("),
+            stream.contains("let resource = stream_resource_type(") && call.contains("resource"),
             "an Insights search must not fall back to the Search permission"
         );
     }
