@@ -51,14 +51,6 @@ pub struct PrebuiltAiToolset {
     pub fields: Map<String, Value>,
 }
 
-/// What a preset fills in for an OAuth authorization-code app; each part is optional.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PresetOAuthCode {
-    pub authorize_url: Option<String>,
-    pub token_url: Option<String>,
-    pub scope: Option<String>,
-}
-
 impl PrebuiltAiToolset {
     /// The preset's authorization-code defaults; `None` when it offers no such sign-in.
     pub fn oauth_authorization_code(&self) -> Option<PresetOAuthCode> {
@@ -120,6 +112,14 @@ impl PrebuiltAiToolset {
             Some(v) => serde_json::from_value(v.clone()).map_err(|e| format!("`{key}`: {e}")),
         }
     }
+}
+
+/// What a preset fills in for an OAuth authorization-code app; each part is optional.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresetOAuthCode {
+    pub authorize_url: Option<String>,
+    pub token_url: Option<String>,
+    pub scope: Option<String>,
 }
 
 /// The credential type a preset offers next to its `headers`; it carries no secret.
