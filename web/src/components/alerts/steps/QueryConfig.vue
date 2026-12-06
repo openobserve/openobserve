@@ -54,7 +54,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :to="sectionTargets?.watchMode"
           :disabled="!sectionTargets?.watchMode"
         >
-          <div class="flex min-w-0 flex-wrap items-center gap-2" data-test="add-alert-which-events">
+          <div
+            class="flex w-full min-w-0 flex-wrap items-center gap-2"
+            data-test="add-alert-which-events"
+          >
             <OToggleGroup
               :model-value="localTab"
               :aria-label="t('alerts.sections.rows.whichEvents')"
@@ -72,6 +75,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 {{ tab.label }}
               </OToggleGroupItem>
             </OToggleGroup>
+            <OButton
+              v-if="localTab !== 'custom'"
+              data-test="step2-view-editor-btn"
+              variant="outline"
+              size="sm"
+              class="ms-auto"
+              @click="viewSqlEditor = true"
+            >
+              {{ t("alerts.queryConfig.openFullEditor") }}
+            </OButton>
           </div>
         </Teleport>
         <Teleport
@@ -97,8 +110,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 />
                 <OTooltip
                   :content="
-                    logFunctionOptions.find((o: any) => o.value === selectedFunction)
-                      ?.tooltip || raw('')
+                    logFunctionOptions.find((o: any) => o.value === selectedFunction)?.tooltip ||
+                    raw('')
                   "
                   :delay="400"
                 />
@@ -252,9 +265,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         class="border-border-default bg-surface-subtle flex shrink-0 flex-wrap items-center gap-1.5 border-t px-2.5 py-1.5"
                         data-test="alert-promql-samples"
                       >
-                        <span class="text-text-secondary text-2xs font-semibold whitespace-nowrap">{{
-                          t("alerts.promqlExamples")
-                        }}</span>
+                        <span
+                          class="text-text-secondary text-2xs font-semibold whitespace-nowrap"
+                          >{{ t("alerts.promqlExamples") }}</span
+                        >
                         <button
                           v-for="sample in promqlSamples"
                           :key="sample.id"
@@ -287,7 +301,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         :class="'bg-surface-subtle border-border-default border-b'"
                       >
                         <div class="flex items-center gap-2">
-                          <span class="text-xs font-semibold">{{ t("alerts.form.editor.vrl") }}</span>
+                          <span class="text-xs font-semibold">{{
+                            t("alerts.form.editor.vrl")
+                          }}</span>
                         </div>
                         <div class="flex items-center gap-1">
                           <OSelect
@@ -423,9 +439,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :content="t('alerts.queryConfig.sqlHavingRunsFirst')"
                   data-test="alert-sql-having-clause-warning"
                 />
-
-            </div>
-            <div class="text-text-secondary flex flex-col items-start gap-0.5 text-xs">
+              </div>
+              <div class="text-text-secondary flex flex-col items-start gap-0.5 text-xs">
                 <span
                   v-if="promqlLabelIssue"
                   role="alert"
@@ -446,15 +461,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </span>
                 <!-- A metric name has no spaces, so it breaks mid-word rather than run under the editor. -->
                 <span v-else class="block wrap-anywhere">{{ whichEventsHelp }}</span>
-                <OButton
-                  data-test="step2-view-editor-btn"
-                  variant="link"
-                  size="sm"
-                  class="h-auto! p-0! text-start"
-                  @click="viewSqlEditor = true"
-                >
-                  {{ t("alerts.queryConfig.openFullEditor") }}
-                </OButton>
               </div>
             </div>
           </template>
@@ -916,9 +922,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       @update:model-value="onPromRuleModeChange"
                     />
                   </OSettingRow>
-                </AlertTierPlace>
-              </div></Teleport
-            >
+                </AlertTierPlace></div
+            ></Teleport>
             <!-- How many alerts the query's groups send, in section 2. -->
             <Teleport
               :to="sectionTargets?.conditionGroup"
@@ -926,8 +931,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             >
               <OSettingRow
                 v-if="
-                  groupQuestion.offered &&
-                  (localTab === 'sql' || promqlCondition || isPromRuleMode)
+                  groupQuestion.offered && (localTab === 'sql' || promqlCondition || isPromRuleMode)
                 "
                 :label="t('alerts.form.group.grouped')"
                 :info="groupQuestionHelp"
@@ -1836,7 +1840,9 @@ export default defineComponent({
     const metricValueFixed = computed(
       () =>
         props.inputData.aggregation?.having?.column === "value" &&
-        (props.columns as any[]).some((c: any) => (typeof c === "string" ? c : c.value) === "value"),
+        (props.columns as any[]).some(
+          (c: any) => (typeof c === "string" ? c : c.value) === "value",
+        ),
     );
 
     // Set aggregation state based on stream type on mount
