@@ -1168,34 +1168,24 @@ pub async fn search_partition(
     .instrument(http_span)
     .await;
 
-    // do search
-    match search_res {
-        Ok(res) => {
-            http_report_metrics(
-                start,
-                org_id,
-                stream_type,
-                "200",
-                "_search_partition",
-                "",
-                "",
-            );
-            Json(res).into_response()
-        }
+    let res = match search_res {
+        Ok(res) => Json(res).into_response(),
         Err(err) => {
-            http_report_metrics(
-                start,
-                org_id,
-                stream_type,
-                "500",
-                "_search_partition",
-                "",
-                "",
-            );
             log::error!("search error: {err:?}");
             error_utils::map_error_to_http_response(&err, Some(trace_id.clone()))
         }
-    }
+    };
+
+    http_report_metrics(
+        start,
+        org_id,
+        stream_type,
+        res.status().as_str(),
+        "_search_partition",
+        "",
+        "",
+    );
+    res
 }
 
 /// Search History
