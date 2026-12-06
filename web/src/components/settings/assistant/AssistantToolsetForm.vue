@@ -564,6 +564,7 @@ const PRESET_LOGOS: Record<string, string> = {
   argocd: "argocd",
   slack: "slack",
   pagerduty: "pagerduty",
+  servicenow: "servicenow",
 };
 
 const PRESET_LOGOS_INVERT_IN_DARK = new Set(["github"]);
