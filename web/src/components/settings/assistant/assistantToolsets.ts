@@ -13,10 +13,14 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import type { AuthMethod, Preset, PresetAuthOption } from "@/components/ai_toolsets/presets";
 import { toolsetBadges, type ToolsetBadge } from "@/components/ai_toolsets/toolPicker";
-import { defaultParams, renderUrl, type Preset } from "@/components/ai_toolsets/presets";
-import { AUTHORIZATION_CODE } from "@/components/ai_toolsets/toolsetAuth";
+import {
+  defaultParams,
+  renderUrl,
+  type AuthMethod,
+  type Preset,
+  type PresetAuthOption,
+} from "@/components/ai_toolsets/presets";
 import type { ToolsetKind } from "@/services/ai_toolsets";
 import type { I18nKey } from "@/types/i18n";
 
