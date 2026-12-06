@@ -409,16 +409,10 @@ async fn search_index_window(
         raw_streams: None,
     };
     let internal_trace_id = config::ider::generate_trace_id();
-    let search = collect::search(SearchInput {
-        range_limit: RangeLimit::Skip,
-        ..SearchInput::new(
-            &internal_trace_id,
-            org_id,
-            "",
-            StreamType::Metadata,
-            request,
-        )
-    });
+    let search = collect::search(
+        SearchInput::new(&internal_trace_id, org_id, StreamType::Metadata, request)
+            .with_range_limit(RangeLimit::Skip),
+    );
     match tokio::time::timeout(remaining, search).await {
         Ok(response) => response
             .map(|response| Some(response.hits))

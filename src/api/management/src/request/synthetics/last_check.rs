@@ -115,10 +115,10 @@ async fn latest_result_per_check(
         ..Default::default()
     };
 
-    let resp = collect::search(SearchInput {
-        range_limit: RangeLimit::Skip,
-        ..SearchInput::new(&config::ider::ksuid(), org_id, "", StreamType::Logs, req)
-    })
+    let resp = collect::search(
+        SearchInput::new(config::ider::ksuid(), org_id, StreamType::Logs, req)
+            .with_range_limit(RangeLimit::Skip),
+    )
     .await;
 
     match resp {

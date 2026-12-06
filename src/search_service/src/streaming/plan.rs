@@ -62,12 +62,18 @@ impl SearchPlan {
         let (row_fn, result_array_vrl) =
             search_cache::split_query_fn(req.query.query_fn.as_deref());
         search_cache::set_search_fn(org_id, req, row_fn).await;
-        crate::raw_streams::resolve_request(trace_id, org_id, *stream_type, Some(user_id), req)
-            .await;
+        crate::raw_streams::resolve_request(
+            trace_id,
+            org_id,
+            *stream_type,
+            user_id.as_deref(),
+            req,
+        )
+        .await;
         let range_warning = apply_range_limit(
             trace_id,
             org_id,
-            user_id,
+            user_id.as_deref().unwrap_or_default(),
             *stream_type,
             &stream_names,
             range_limit,

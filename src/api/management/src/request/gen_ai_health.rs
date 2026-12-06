@@ -546,10 +546,11 @@ async fn run_sql(
         ..Default::default()
     };
     let trace_id = config::ider::generate_trace_id();
-    let resp = collect::search(SearchInput {
-        range_limit: RangeLimit::Skip,
-        ..SearchInput::new(&trace_id, org_id, user_id, StreamType::Traces, req)
-    })
+    let resp = collect::search(
+        SearchInput::new(&trace_id, org_id, StreamType::Traces, req)
+            .with_user_id(Some(user_id))
+            .with_range_limit(RangeLimit::Skip),
+    )
     .await?;
     if resp.is_partial {
         anyhow::bail!("partial search result: {}", resp.function_error.join("; "));

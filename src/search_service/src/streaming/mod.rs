@@ -112,7 +112,7 @@ impl<'a> StreamRun<'a> {
         let partition_resp = SearchService::search_partition(
             trace_id,
             &input.org_id,
-            Some(&input.user_id),
+            input.user_id.as_deref(),
             input.stream_type,
             &partition_req,
             false,
@@ -241,7 +241,7 @@ impl<'a> StreamRun<'a> {
             trace_id,
             &input.org_id,
             input.stream_type,
-            (!input.user_id.is_empty()).then(|| input.user_id.clone()),
+            input.user_id.clone(),
             req,
             SearchService::UsageReport::Always(input.dashboard_info.as_ref()),
         )
@@ -438,7 +438,8 @@ mod tests {
         let _subscriber = tracing::subscriber::set_default(Registry::default());
         let (tx, _rx) = mpsc::channel(1);
         tx.try_send(Ok(StreamResponses::Done)).unwrap();
-        let input = SearchInput::new("trace", "org", "user", StreamType::Logs, Request::default());
+        let input = SearchInput::new("trace", "org", StreamType::Logs, Request::default())
+            .with_user_id(Some("user"));
         let mut fut = std::pin::pin!(
             process_search_stream_request(input, tx).instrument(tracing::info_span!("search"))
         );

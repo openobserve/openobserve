@@ -101,17 +101,10 @@ impl SearchCtx {
 
     /// The search of `req` this request asks for, with the options its URL carries.
     pub(crate) fn search_input(&self, req: Request) -> SearchInput {
-        SearchInput {
-            fallback_order_by_col: get_fallback_order_by_col_from_request(&self.url_query),
-            dashboard_info: get_dashboard_info_from_request(&self.url_query),
-            ..SearchInput::new(
-                &self.trace_id,
-                &self.org_id,
-                &self.user_id,
-                self.stream_type,
-                req,
-            )
-        }
+        SearchInput::new(&self.trace_id, &self.org_id, self.stream_type, req)
+            .with_user_id(Some(self.user_id.as_str()))
+            .with_fallback_order_by_col(get_fallback_order_by_col_from_request(&self.url_query))
+            .with_dashboard_info(get_dashboard_info_from_request(&self.url_query))
     }
 
     /// The URL's search type and the event context it names; a multi search sets both on every

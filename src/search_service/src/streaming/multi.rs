@@ -743,13 +743,10 @@ for_each(result) -> |_idx, query_hits| {
         let (tx, _rx) = full_channel();
         let mut fut = std::pin::pin!(
             process_search_stream_request_multi(
-                vec![SearchInput::new(
-                    "trace",
-                    "org",
-                    "user",
-                    StreamType::Logs,
-                    Request::default()
-                )],
+                vec![
+                    SearchInput::new("trace", "org", StreamType::Logs, Request::default())
+                        .with_user_id(Some("user"))
+                ],
                 tx,
                 None,
             )

@@ -260,10 +260,11 @@ impl PanelSearch for SearchEngine {
             raw_streams: Some(search::RawStreams::default()),
             ..req.clone()
         };
-        collect::search(SearchInput {
-            dashboard_info: info,
-            ..SearchInput::new(trace_id, org, user, stream_type, req)
-        })
+        collect::search(
+            SearchInput::new(trace_id, org, stream_type, req)
+                .with_user_id(Some(user))
+                .with_dashboard_info(info),
+        )
         .await
         .map_err(|e| e.to_string())
     }

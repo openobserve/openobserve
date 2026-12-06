@@ -242,13 +242,10 @@ pub async fn get_search_profile(
     }
 
     // run search with cache
-    let res = collect::search(SearchInput::new(
-        &trace_id,
-        meta_org_id,
-        &user_id,
-        stream_type,
-        req.clone(),
-    ))
+    let res = collect::search(
+        SearchInput::new(&trace_id, meta_org_id, stream_type, req.clone())
+            .with_user_id(Some(user_id.as_str())),
+    )
     .instrument(http_span)
     .await;
     match res {

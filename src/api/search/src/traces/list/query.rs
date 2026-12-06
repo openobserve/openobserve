@@ -65,16 +65,16 @@ impl TraceSearchContext {
     }
 
     pub async fn search(&self, request: &Request) -> Result<Response, Error> {
-        collect::search(SearchInput {
-            range_limit: RangeLimit::Skip,
-            ..SearchInput::new(
+        collect::search(
+            SearchInput::new(
                 &self.trace_id,
                 &self.org_id,
-                &self.user_id,
                 StreamType::Traces,
                 request.clone(),
             )
-        })
+            .with_user_id(Some(self.user_id.as_str()))
+            .with_range_limit(RangeLimit::Skip),
+        )
         .await
     }
 

@@ -193,16 +193,11 @@ pub async fn get_trace_dag(
     let stream_type = StreamType::Traces;
     let user_id_opt = Some(user_id.to_string());
 
-    let search_res = collect::search(SearchInput {
-        range_limit: RangeLimit::Skip,
-        ..SearchInput::new(
-            &internal_trace_id,
-            &org_id,
-            user_id_opt.as_deref().unwrap_or_default(),
-            stream_type,
-            req,
-        )
-    })
+    let search_res = collect::search(
+        SearchInput::new(&internal_trace_id, &org_id, stream_type, req)
+            .with_user_id(user_id_opt.as_deref())
+            .with_range_limit(RangeLimit::Skip),
+    )
     .instrument(http_span)
     .await;
 

@@ -141,10 +141,11 @@ async fn run_slices(
         let trace_id = format!("{}-{label}{i}", ctx.trace_id);
         let (org_id, user_id) = (ctx.org_id.to_string(), ctx.user_id.to_string());
         tokio::spawn(async move {
-            collect::search(SearchInput {
-                range_limit: RangeLimit::Skip,
-                ..SearchInput::new(&trace_id, &org_id, &user_id, StreamType::Logs, req)
-            })
+            collect::search(
+                SearchInput::new(&trace_id, &org_id, StreamType::Logs, req)
+                    .with_user_id(Some(user_id.as_str()))
+                    .with_range_limit(RangeLimit::Skip),
+            )
             .await
         })
     });

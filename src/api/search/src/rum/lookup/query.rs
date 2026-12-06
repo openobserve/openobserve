@@ -248,13 +248,10 @@ impl LookupContext {
 
         let sql = query.sql(&self.trace_columns, &self.result_columns, ids);
         let request = query.request(sql, range, remaining);
-        let search = collect::search(SearchInput::new(
-            &trace_id,
-            &self.org_id,
-            &self.user_id,
-            StreamType::Logs,
-            request,
-        ));
+        let search = collect::search(
+            SearchInput::new(&trace_id, &self.org_id, StreamType::Logs, request)
+                .with_user_id(Some(self.user_id.as_str())),
+        );
 
         // The search's own timeout starts only at execution, after file listing and queueing.
         let Ok(response) = tokio::time::timeout(remaining, search).await else {

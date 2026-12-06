@@ -281,16 +281,11 @@ pub async fn get_latest_sessions(
         ..Default::default()
     };
 
-    let resp_page = match collect::search(SearchInput {
-        range_limit: RangeLimit::Skip,
-        ..SearchInput::new(
-            &trace_id,
-            &org_id,
-            user_id_opt.as_deref().unwrap_or_default(),
-            stream_type,
-            req.clone(),
-        )
-    })
+    let resp_page = match collect::search(
+        SearchInput::new(&trace_id, &org_id, stream_type, req.clone())
+            .with_user_id(user_id_opt.as_deref())
+            .with_range_limit(RangeLimit::Skip),
+    )
     .instrument(http_span.clone())
     .await
     {
@@ -346,16 +341,11 @@ pub async fn get_latest_sessions(
     req.query.sql = build_latest_sessions_sql(&stream_name, &session_ids, &validated);
     req.query.from = 0;
     req.query.size = session_ids.len() as i64;
-    let resp_summary = match collect::search(SearchInput {
-        range_limit: RangeLimit::Skip,
-        ..SearchInput::new(
-            &trace_id,
-            &org_id,
-            user_id_opt.as_deref().unwrap_or_default(),
-            stream_type,
-            req,
-        )
-    })
+    let resp_summary = match collect::search(
+        SearchInput::new(&trace_id, &org_id, stream_type, req)
+            .with_user_id(user_id_opt.as_deref())
+            .with_range_limit(RangeLimit::Skip),
+    )
     .instrument(http_span.clone())
     .await
     {
@@ -652,16 +642,11 @@ pub async fn get_session_details(
         req.query.start_time = caller.start_time;
         req.query.end_time = caller.end_time;
 
-        let resp_search = match collect::search(SearchInput {
-            range_limit: RangeLimit::Skip,
-            ..SearchInput::new(
-                &trace_id,
-                &org_id,
-                user_id_opt.as_deref().unwrap_or_default(),
-                stream_type,
-                req.clone(),
-            )
-        })
+        let resp_search = match collect::search(
+            SearchInput::new(&trace_id, &org_id, stream_type, req.clone())
+                .with_user_id(user_id_opt.as_deref())
+                .with_range_limit(RangeLimit::Skip),
+        )
         .instrument(http_span.clone())
         .await
         {
@@ -862,16 +847,11 @@ async fn fetch_session_trace_hits(
     req.query.start_time = start_time;
     req.query.end_time = end_time;
 
-    let resp = collect::search(SearchInput {
-        range_limit: RangeLimit::Skip,
-        ..SearchInput::new(
-            req_trace_id,
-            org_id,
-            user_id_opt.as_deref().unwrap_or_default(),
-            stream_type,
-            req.clone(),
-        )
-    })
+    let resp = collect::search(
+        SearchInput::new(req_trace_id, org_id, stream_type, req.clone())
+            .with_user_id(user_id_opt.as_deref())
+            .with_range_limit(RangeLimit::Skip),
+    )
     .await?;
 
     let mut traces_data: HashMap<String, SessionTraceResponseItem> =
@@ -909,16 +889,11 @@ async fn fetch_session_trace_hits(
         req.query.start_time = start_time;
         req.query.end_time = end_time;
 
-        let svc_res = collect::search(SearchInput {
-            range_limit: RangeLimit::Skip,
-            ..SearchInput::new(
-                req_trace_id,
-                org_id,
-                user_id_opt.as_deref().unwrap_or_default(),
-                stream_type,
-                req.clone(),
-            )
-        })
+        let svc_res = collect::search(
+            SearchInput::new(req_trace_id, org_id, stream_type, req.clone())
+                .with_user_id(user_id_opt.as_deref())
+                .with_range_limit(RangeLimit::Skip),
+        )
         .await?;
 
         for item in svc_res.hits {

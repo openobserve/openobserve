@@ -1136,16 +1136,11 @@ pub async fn run_dbm_search(
 
     let trace_id = config::ider::generate();
     let resp = if use_cache {
-        search_service::streaming::collect::search(SearchInput {
-            range_limit: RangeLimit::Skip,
-            ..SearchInput::new(
-                &trace_id,
-                org_id,
-                user_id.unwrap_or_default(),
-                StreamType::Traces,
-                req,
-            )
-        })
+        search_service::streaming::collect::search(
+            SearchInput::new(&trace_id, org_id, StreamType::Traces, req)
+                .with_user_id(user_id)
+                .with_range_limit(RangeLimit::Skip),
+        )
         .await?
     } else {
         crate::search::search(

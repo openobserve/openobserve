@@ -15,43 +15,63 @@
 
 use config::meta::{dashboards::usage_report::DashboardInfo, search::Request, stream::StreamType};
 
-/// One search: who runs it, its request, and the request properties its caller read.
+/// One search: who runs it, its request, and how the engine runs it.
 pub struct SearchInput {
-    pub trace_id: String,
-    pub org_id: String,
-    /// Empty for a background search that runs as no user.
-    pub user_id: String,
-    pub stream_type: StreamType,
     pub req: Request,
-    pub range_limit: RangeLimit,
+    pub(crate) trace_id: String,
+    pub(crate) org_id: String,
+    /// None for a background search that runs as no user.
+    pub(crate) user_id: Option<String>,
+    pub(crate) stream_type: StreamType,
+    pub(crate) range_limit: RangeLimit,
     /// The dashboard panel its usage rows name.
-    pub dashboard_info: Option<DashboardInfo>,
+    pub(crate) dashboard_info: Option<DashboardInfo>,
     /// Streaming search only: the column to order by when the SQL has no ORDER BY.
-    pub fallback_order_by_col: Option<String>,
+    pub(crate) fallback_order_by_col: Option<String>,
     /// Set by the engine entry the search goes through.
-    pub mode: SearchMode,
+    pub(crate) mode: SearchMode,
 }
 
 impl SearchInput {
-    /// A search of `req` that applies the streams' max query range and nothing else.
+    /// A search of `req` as no user, cut to its streams' max query range.
     pub fn new(
-        trace_id: &str,
-        org_id: &str,
-        user_id: &str,
+        trace_id: impl Into<String>,
+        org_id: impl Into<String>,
         stream_type: StreamType,
         req: Request,
     ) -> Self {
         Self {
-            trace_id: trace_id.to_string(),
-            org_id: org_id.to_string(),
-            user_id: user_id.to_string(),
-            stream_type,
             req,
+            trace_id: trace_id.into(),
+            org_id: org_id.into(),
+            user_id: None,
+            stream_type,
             range_limit: RangeLimit::Apply,
             dashboard_info: None,
             fallback_order_by_col: None,
             mode: SearchMode::Partitions,
         }
+    }
+
+    /// An empty id is no user, as it always was for callers holding a bare string.
+    pub fn with_user_id(mut self, user_id: Option<&str>) -> Self {
+        self.user_id = user_id.filter(|id| !id.is_empty()).map(str::to_string);
+        self
+    }
+
+    pub fn with_range_limit(mut self, range_limit: RangeLimit) -> Self {
+        self.range_limit = range_limit;
+        self
+    }
+
+    pub fn with_dashboard_info(mut self, dashboard_info: Option<DashboardInfo>) -> Self {
+        self.dashboard_info = dashboard_info;
+        self
+    }
+
+    pub fn with_fallback_order_by_col(mut self, col: Option<String>) -> Self {
+        self.fallback_order_by_col = col;
+        self
     }
 }
 
@@ -74,4 +94,25 @@ pub enum RangeLimit {
     Apply,
     /// Reads the whole window, as background jobs and callers that cut it themselves do.
     Skip,
+}
+
+#[cfg(test)]
+mod tests {
+    use config::meta::{search::Request, stream::StreamType};
+
+    use super::{RangeLimit, SearchInput};
+
+    #[test]
+    fn a_search_cuts_its_range_and_runs_as_no_user_unless_told() {
+        let input = SearchInput::new("t", "org", StreamType::Logs, Request::default());
+        assert_eq!(input.range_limit, RangeLimit::Apply);
+        assert_eq!(input.user_id, None);
+
+        let input = input
+            .with_user_id(Some("u"))
+            .with_range_limit(RangeLimit::Skip);
+        assert_eq!(input.user_id.as_deref(), Some("u"));
+        assert_eq!(input.range_limit, RangeLimit::Skip);
+        assert_eq!(input.with_user_id(Some("")).user_id, None);
+    }
 }

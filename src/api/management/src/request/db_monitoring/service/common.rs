@@ -903,16 +903,11 @@ pub(super) async fn run_stats_search(
     // The caller's identity carries the role-derived query-range limit and the attribution of
     // every search task and audit record; it does NOT authorize (see `can_read_stream`).
     let trace_id = config::ider::generate();
-    let resp = search_service::streaming::collect::search(SearchInput {
-        range_limit: RangeLimit::Skip,
-        ..SearchInput::new(
-            &trace_id,
-            org_id,
-            user_id.unwrap_or_default(),
-            StreamType::Logs,
-            req,
-        )
-    })
+    let resp = search_service::streaming::collect::search(
+        SearchInput::new(&trace_id, org_id, StreamType::Logs, req)
+            .with_user_id(user_id)
+            .with_range_limit(RangeLimit::Skip),
+    )
     .await?;
     // A PARTIAL response is not an empty one — see `hits_or_partial_error`.
     openobserve_core::db_monitoring::hits_or_partial_error(resp, O2_DB_STATS_STREAM)
@@ -1746,16 +1741,11 @@ pub(super) async fn run_events_search(
     // function still does not authorize itself: every handler that reaches it
     // must check the caller's read permission on `stream` first.
     let trace_id = config::ider::generate();
-    let resp = search_service::streaming::collect::search(SearchInput {
-        range_limit: RangeLimit::Skip,
-        ..SearchInput::new(
-            &trace_id,
-            org_id,
-            user_id.unwrap_or_default(),
-            StreamType::Logs,
-            req,
-        )
-    })
+    let resp = search_service::streaming::collect::search(
+        SearchInput::new(&trace_id, org_id, StreamType::Logs, req)
+            .with_user_id(user_id)
+            .with_range_limit(RangeLimit::Skip),
+    )
     .await?;
     // A PARTIAL response is not an empty one — see `hits_or_partial_error`.
     openobserve_core::db_monitoring::hits_or_partial_error(resp, stream)

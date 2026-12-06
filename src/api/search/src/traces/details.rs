@@ -286,16 +286,11 @@ pub async fn get_trace_details(
         (effective_range.start_time, effective_range.end_time),
         timeout,
     );
-    let response = collect::search(SearchInput {
-        range_limit: RangeLimit::Skip,
-        ..SearchInput::new(
-            &request_trace_id,
-            &org_id,
-            &user_email.user_id,
-            StreamType::Traces,
-            request,
-        )
-    })
+    let response = collect::search(
+        SearchInput::new(&request_trace_id, &org_id, StreamType::Traces, request)
+            .with_user_id(Some(user_email.user_id.as_str()))
+            .with_range_limit(RangeLimit::Skip),
+    )
     .instrument(http_span)
     .await;
     let mut response = match response {

@@ -215,16 +215,11 @@ pub async fn get_latest_users(
         ..Default::default()
     };
 
-    let resp_search = match collect::search(SearchInput {
-        range_limit: RangeLimit::Skip,
-        ..SearchInput::new(
-            &trace_id,
-            &org_id,
-            user_id_opt.as_deref().unwrap_or_default(),
-            stream_type,
-            req.clone(),
-        )
-    })
+    let resp_search = match collect::search(
+        SearchInput::new(&trace_id, &org_id, stream_type, req.clone())
+            .with_user_id(user_id_opt.as_deref())
+            .with_range_limit(RangeLimit::Skip),
+    )
     .instrument(http_span.clone())
     .await
     {
@@ -296,16 +291,11 @@ pub async fn get_latest_users(
     req.query.size = all_trace_ids.len() as i64;
 
     let mut trace_details: HashMap<String, TraceDetail> = HashMap::new();
-    let resp = match collect::search(SearchInput {
-        range_limit: RangeLimit::Skip,
-        ..SearchInput::new(
-            &trace_id,
-            &org_id,
-            user_id_opt.as_deref().unwrap_or_default(),
-            stream_type,
-            req,
-        )
-    })
+    let resp = match collect::search(
+        SearchInput::new(&trace_id, &org_id, stream_type, req)
+            .with_user_id(user_id_opt.as_deref())
+            .with_range_limit(RangeLimit::Skip),
+    )
     .instrument(http_span.clone())
     .await
     {

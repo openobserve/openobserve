@@ -616,10 +616,8 @@ async fn search_streamed(
     timeout: Duration,
 ) -> Result<SearchPage, InfraError> {
     let req = engine_request(sql, range, (0, size), timeout);
-    let input = SearchInput {
-        range_limit: RangeLimit::Skip,
-        ..SearchInput::new(trace_id, org, "", stream_type, req)
-    };
+    let input =
+        SearchInput::new(trace_id, org, stream_type, req).with_range_limit(RangeLimit::Skip);
     let resp = search_partition_mode(input).await?;
     if resp.is_partial {
         return Err(InfraError::Message(format!(

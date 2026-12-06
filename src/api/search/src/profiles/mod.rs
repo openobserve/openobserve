@@ -530,16 +530,16 @@ pub(crate) async fn run_profiles_sql(
         raw_streams: None,
     };
 
-    match collect::search(SearchInput {
-        range_limit: RangeLimit::Skip,
-        ..SearchInput::new(
+    match collect::search(
+        SearchInput::new(
             params.request_trace_id,
             params.org_id,
-            params.user_id,
             StreamType::Profiles,
             request,
         )
-    })
+        .with_user_id(Some(params.user_id))
+        .with_range_limit(RangeLimit::Skip),
+    )
     .instrument(http_span)
     .await
     {

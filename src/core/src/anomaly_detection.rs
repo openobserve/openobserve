@@ -3440,10 +3440,8 @@ pub async fn execute_anomaly_query(
     let trace_id = config::ider::generate_trace_id();
     let req = anomaly_search_request(query_sql, start_time, end_time, size);
     let stream_type = StreamType::from(stream_type);
-    let input = SearchInput {
-        range_limit: RangeLimit::Skip,
-        ..SearchInput::new(&trace_id, org_id, "", stream_type, req)
-    };
+    let input =
+        SearchInput::new(&trace_id, org_id, stream_type, req).with_range_limit(RangeLimit::Skip);
     let resp = search_partition_mode(input)
         .await
         .map_err(|e| anyhow::anyhow!("[anomaly_detection {anomaly_id}] search failed: {e}"))?;

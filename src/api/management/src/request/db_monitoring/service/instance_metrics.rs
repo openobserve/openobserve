@@ -536,16 +536,11 @@ async fn run_metrics_search(
     // `user_id` carries the role-derived query-range limit and attribution, NOT
     // authorization — the handler above checked that already.
     let trace_id = config::ider::generate();
-    let resp = search_service::streaming::collect::search(SearchInput {
-        range_limit: RangeLimit::Skip,
-        ..SearchInput::new(
-            &trace_id,
-            org_id,
-            user_id.unwrap_or_default(),
-            StreamType::Metrics,
-            req,
-        )
-    })
+    let resp = search_service::streaming::collect::search(
+        SearchInput::new(&trace_id, org_id, StreamType::Metrics, req)
+            .with_user_id(user_id)
+            .with_range_limit(RangeLimit::Skip),
+    )
     .await?;
     openobserve_core::db_monitoring::hits_or_partial_error(resp, "instance_metrics")
 }
