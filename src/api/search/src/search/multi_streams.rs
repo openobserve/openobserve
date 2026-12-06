@@ -26,15 +26,15 @@ use config::{
     metrics,
     utils::{base64, json},
 };
+use futures::FutureExt;
 use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search_service::{
     self as SearchService,
     input::SearchInput,
-    streaming::{EVENT_CHANNEL_SIZE, collect, process_search_stream_request_multi},
+    streaming::{collect, process_search_stream_request_multi},
 };
-use tokio::sync::mpsc;
 use tracing::Instrument;
 use usage_reporting::http_report_metrics;
 use utoipa::openapi::{
@@ -49,7 +49,7 @@ use crate::{
     search::{
         context::{self, Refusal, SearchCtx},
         error_utils::map_error_to_http_response,
-        search_stream::sse_response,
+        search_stream::serve_stream_search,
         utils::StreamPermissionResourceType,
     },
 };
@@ -723,19 +723,13 @@ pub async fn search_multi_stream(
         Err(refusal) => return ctx.refuse(refusal).await,
     };
 
-    let (tx, rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
-
-    let (org_id, trace_id) = (ctx.org_id.clone(), ctx.trace_id.clone());
-    let search = process_search_stream_request_multi(inputs, tx, post_vrl).instrument(http_span);
-    // Only a run that reached every query's end is audited, as a success.
-    tokio::spawn(async move {
-        if search.await {
-            ctx.audit_outcome(Ok(())).await;
-        }
-    });
-
-    // The guard cancels by the parent trace_id, which prefix-matches every `{trace_id}-q{n}`.
-    sse_response(rx, org_id, trace_id, |_| {})
+    // Only a run that reached every query's end is audited, as a success. The SSE guard cancels
+    // by the parent trace_id, which prefix-matches every `{trace_id}-q{n}`.
+    let run = |tx| {
+        process_search_stream_request_multi(inputs, tx, post_vrl)
+            .map(|completed| completed.then_some(Ok(())))
+    };
+    serve_stream_search(ctx, run, http_span, |_| {})
 }
 
 /// Parses a `_search_multi_stream` body, in either the full or the simple format.

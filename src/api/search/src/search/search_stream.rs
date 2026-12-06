@@ -23,7 +23,7 @@ use config::{
     meta::search::{Request, Response as SearchResponse, StreamResponses, ValuesRequest},
     utils::json,
 };
-use futures::stream::StreamExt;
+use futures::{FutureExt, stream::StreamExt};
 use hashbrown::HashMap;
 use log;
 use openobserve_api_common::extractors::Headers;
@@ -124,7 +124,8 @@ pub async fn search_http2_stream(
         Err(refusal) => return ctx.refuse(refusal).await,
     };
 
-    serve_stream_search(ctx, input, http_span, move |results| shape.apply(results))
+    let run = |tx| process_search_stream_request(input, tx).map(Some);
+    serve_stream_search(ctx, run, http_span, move |results| shape.apply(results))
 }
 
 /// Values  HTTP2 streaming endpoint
@@ -180,31 +181,40 @@ pub async fn values_http2_stream(
         Err(refusal) => return ctx.refuse(refusal).await,
     };
 
-    serve_stream_search(ctx, input, http_span, move |results| {
+    let run = |tx| process_search_stream_request(input, tx).map(Some);
+    serve_stream_search(ctx, run, http_span, move |results| {
         reshape_values_page(results, &field)
     })
 }
 
-/// Runs one streaming search behind an SSE response, auditing its outcome once it ends.
-fn serve_stream_search(
+/// Runs a streaming search behind an SSE response; audits the outcome it ends with, if any.
+pub(crate) fn serve_stream_search<E, F>(
     ctx: SearchCtx,
-    input: SearchInput,
+    run: impl FnOnce(mpsc::Sender<Result<StreamResponses, E>>) -> F,
     http_span: tracing::Span,
     shape: impl FnMut(&mut SearchResponse) + Send + 'static,
-) -> Response {
+) -> Response
+where
+    E: StreamError,
+    F: Future<Output = Option<Result<(), (u16, String)>>> + Send + 'static,
+{
     let (tx, rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
     let (org_id, trace_id) = (ctx.org_id.clone(), ctx.trace_id.clone());
-    let search = process_search_stream_request(input, tx).instrument(http_span);
+    let search = run(tx).instrument(http_span);
+
     // Audits after the run, also when the client left before it ended.
     tokio::spawn(async move {
-        ctx.audit_outcome(search.await).await;
+        if let Some(outcome) = search.await {
+            ctx.audit_outcome(outcome).await;
+        }
     });
+
     sse_response(rx, org_id, trace_id, shape)
 }
 
 /// Streams a search's events as SSE, letting `shape` edit each result page.
 /// Dropping the response before a terminal event cancels the search.
-pub(crate) fn sse_response<E: StreamError>(
+fn sse_response<E: StreamError>(
     rx: mpsc::Receiver<Result<StreamResponses, E>>,
     org_id: String,
     trace_id: String,
