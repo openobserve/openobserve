@@ -58,7 +58,7 @@ use o2_enterprise::enterprise::{
             ToolsetListResponse, ToolsetResponse, ToolsetState, ToolsetStatus,
             ToolsetUpdateRequest, drop_write_header_names, keep_stored_write_headers,
             merge_update_data, needs_credentials,
-            oauth::{TokenError, tokens},
+            oauth::{TokenError, admit_oauth_url, tokens},
             push::{colliding_names, normalize_tool_name},
             validate_data, validate_name, validate_update, without_dropped_keys,
         },
@@ -1744,12 +1744,23 @@ async fn admit_url(kind: ToolsetKind, data: Option<&serde_json::Value>) -> Resul
         (ToolsetKind::Mcp, Some(url)) => url,
         _ => return Ok(()),
     };
+    let refuse = |e: String| {
+        log::info!("[toolset] URL refused: {e}");
+        error::invalid_request(refusal_sentence(&e))
+    };
     SsrfGuard::validate_destination_url_with_config_async(url)
         .await
-        .map_err(|e| {
-            log::info!("[toolset] URL refused: {e}");
-            error::invalid_request(refusal_sentence(&e))
-        })
+        .map_err(refuse)?;
+    let token_url = data.and_then(|d| {
+        let auth = d.get("auth")?;
+        (auth.get("type")?.as_str()? == "oauth_client_credentials")
+            .then(|| auth.get("token_url")?.as_str())
+            .flatten()
+    });
+    match token_url {
+        Some(url) => admit_oauth_url(url).await.map_err(refuse),
+        None => Ok(()),
+    }
 }
 
 /// The fixed sentence for a guard refusal: a host that does not resolve is not a private address.
@@ -3489,6 +3500,24 @@ mod tests {
         let public = json!({"url": "https://8.8.8.8/mcp", "headers": {}});
         assert!(admit_url(ToolsetKind::Mcp, Some(&public)).await.is_ok());
         assert!(admit_url(ToolsetKind::Mcp, None).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_toolset_is_never_saved_with_a_private_token_url() {
+        let with = |url| {
+            json!({
+                "url": "https://8.8.8.8/mcp",
+                "auth": {"type": "oauth_client_credentials", "token_url": url}
+            })
+        };
+        for url in ["https://10.0.0.5/token", "https://169.254.169.254/token"] {
+            let refusal = admit_url(ToolsetKind::Mcp, Some(&with(url)))
+                .await
+                .unwrap_err();
+            assert_eq!(refusal.status(), StatusCode::BAD_REQUEST, "{url}");
+        }
+        let public = with("https://8.8.8.8/token");
+        assert!(admit_url(ToolsetKind::Mcp, Some(&public)).await.is_ok());
     }
 
     #[tokio::test]
