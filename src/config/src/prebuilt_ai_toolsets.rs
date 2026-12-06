@@ -129,16 +129,6 @@ impl PresetAuth {
     }
 }
 
-fn check_public_https(name: &str, value: &str) -> Result<(), String> {
-    let url = url::Url::parse(value).map_err(|e| format!("`auth.{name}`: {e}"))?;
-    match url.host_str() {
-        Some(host) if url.scheme() == "https" && !is_always_blocked_host(host) => Ok(()),
-        _ => Err(format!(
-            "`auth.{name}` must be an https URL of a public host"
-        )),
-    }
-}
-
 // Each entry is read on its own, so one malformed entry can't take the valid ones with it.
 #[derive(Deserialize)]
 struct RawFile {
@@ -185,6 +175,16 @@ fn load(json: &str) -> PrebuiltAiToolsets {
     PrebuiltAiToolsets {
         revision: raw.revision,
         presets,
+    }
+}
+
+fn check_public_https(name: &str, value: &str) -> Result<(), String> {
+    let url = url::Url::parse(value).map_err(|e| format!("`auth.{name}`: {e}"))?;
+    match url.host_str() {
+        Some(host) if url.scheme() == "https" && !is_always_blocked_host(host) => Ok(()),
+        _ => Err(format!(
+            "`auth.{name}` must be an https URL of a public host"
+        )),
     }
 }
 
