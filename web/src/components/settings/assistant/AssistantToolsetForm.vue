@@ -1117,7 +1117,9 @@ function settleMethod() {
   form.setFieldValue("mcp.method", settled);
   if (settled === null) {
     if (loaded.value) loaded.value.mcp.method = null;
-  } else if (settled !== "headers") {
+  } else if (settled === "headers") {
+    form.setFieldValue("mcp.headers", withTokenRows(values.value.mcp.headers));
+  } else {
     form.setFieldValue("mcp.auth", oauthDefaults(settled));
   }
 }

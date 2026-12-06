@@ -378,6 +378,17 @@ describe("AssistantToolsetForm auth method", () => {
     expect(oauth).not.toContain("(optional)");
   });
 
+  it("gives a toolset saved on a method its preset dropped the token fields", async () => {
+    const w = await edit(
+      savedRecord("argo", {
+        headers: {},
+        auth: { type: "oauth_client_credentials", token_url: CLIENT.token_url, client_id: "x" },
+      }),
+    );
+    expect(exists(w, "ai-toolset-header-0-input")).toBe(true);
+    expect(exists(w, "ai-toolset-oauth")).toBe(false);
+  });
+
   it("leaves Custom MCP as it was: headers and client credentials, no choice, no authorization code", async () => {
     const w = await mountForm({}, { action: "add", kind: "mcp" });
     expect(exists(w, "ai-toolset-auth-method")).toBe(false);
