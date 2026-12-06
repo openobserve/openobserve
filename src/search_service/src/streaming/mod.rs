@@ -131,12 +131,6 @@ impl<'a> PartitionedSearch<'a> {
             partitions.len(),
         );
 
-        if partitions.is_empty() {
-            // An empty page still tells the client nothing matched, and carries any clamp.
-            self.send_page(Response::default(), self.budget.window)
-                .await;
-        }
-
         let partition_num = partitions.len();
         for (idx, &[start_time, end_time]) in partitions.iter().enumerate() {
             let last = idx + 1 == partition_num;

@@ -27,7 +27,7 @@ pub(crate) struct PageBudget {
     curr_res_size: i64,
     /// Pagination restarts at the first partition and skips `from` rows across partitions.
     hits_to_skip: i64,
-    pub(crate) window: (i64, i64),
+    window: (i64, i64),
     /// Microseconds of the window searched so far, for progress events.
     searched: i64,
 }
