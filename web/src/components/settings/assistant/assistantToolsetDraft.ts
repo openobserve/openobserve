@@ -15,6 +15,7 @@
 
 import { urlCarriesCredential } from "@/utils/drafts/urlCredentials";
 
+import type { AuthMethod } from "@/components/ai_toolsets/presets";
 import { AUTHORIZATION_CODE, CLIENT_CREDENTIALS } from "@/components/ai_toolsets/toolsetAuth";
 
 import {
@@ -39,6 +40,7 @@ const TOKEN_URL_PATH = "/mcp/auth/token_url";
 const CLIENT_SECRET_PATH = "/mcp/auth/secret/value";
 const HEADER_PATH = /^\/mcp\/(headers|writeHeaders)\/(\d+)\/value$/;
 const PARAM_PATH = /^\/mcp\/auth\/params\/(\d+)\/value$/;
+const METHODS = new Set<AuthMethod>(["headers", CLIENT_CREDENTIALS, AUTHORIZATION_CODE]);
 const SECRET_STATES = new Set<SecretRow["state"]>(["unchanged", "replacing", "new"]);
 
 export function toolsetDraftOf(values: ToolsetFormValues): ToolsetDraft {
@@ -139,6 +141,16 @@ function secretRowOf(value: unknown, key = ""): SecretRow {
   };
 }
 
+/** A draft from before the method choice: a preset's toolset is on the OAuth method its fields show, else a token. */
+function draftMethod(
+  mcp: Record<string, unknown>,
+  auth: Record<string, unknown>,
+): AuthMethod | null {
+  if (!isRecord(mcp.extra) || !isRecord(mcp.extra.preset)) return null;
+  if (auth.type === AUTHORIZATION_CODE) return AUTHORIZATION_CODE;
+  return str(auth.client_id) ? CLIENT_CREDENTIALS : "headers";
+}
+
 /** The form values of a stored draft; one written by an older form is read field by field. */
 export function toolsetFormOfDraft(draft: unknown): ToolsetFormValues {
   const values = toolsetFormDefaults();
@@ -159,6 +171,9 @@ export function toolsetFormOfDraft(draft: unknown): ToolsetFormValues {
     url: str(mcp.url),
     timeout_seconds: Number.isFinite(timeout) && timeout > 0 ? timeout : 30,
     headers: (Array.isArray(mcp.headers) ? mcp.headers : []).map((row) => secretRowOf(row)),
+    method: METHODS.has(mcp.method as AuthMethod)
+      ? (mcp.method as AuthMethod)
+      : draftMethod(mcp, auth),
     writeHeaders: (Array.isArray(mcp.writeHeaders) ? mcp.writeHeaders : []).map((row) =>
       secretRowOf(row),
     ),

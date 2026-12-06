@@ -108,4 +108,17 @@ describe("assistantToolsetDraft", () => {
       authorize_url: "",
     });
   });
+
+  it("reads the method of a draft written before the choice from its OAuth fields", () => {
+    const draft = (auth: Record<string, unknown>, preset = true) => ({
+      mcp: { auth, extra: preset ? { preset: { id: "jira" } } : {} },
+    });
+    const method = (d: unknown) => toolsetFormOfDraft(d).mcp.method;
+    expect(method(draft({ type: "oauth_authorization_code" }))).toBe("oauth_authorization_code");
+    expect(method(draft({ type: "oauth_client_credentials", client_id: "svc" }))).toBe(
+      "oauth_client_credentials",
+    );
+    expect(method(draft({ type: "oauth_client_credentials" }))).toBe("headers");
+    expect(method(draft({ client_id: "svc" }, false))).toBeNull();
+  });
 });

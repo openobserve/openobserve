@@ -17,6 +17,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   SECRET_MASK,
+  activeMcp,
   keptSecretPaths,
   makeToolsetFormSchema,
   keepRefusedForUrl,
@@ -535,6 +536,108 @@ describe("toolset form schema and payload", () => {
         type: "oauth_client_credentials",
         authorize_url: "",
       });
+    });
+  });
+
+  describe("auth method", () => {
+    const ready = () => {
+      const values = toolsetFormDefaults();
+      values.name = "gh";
+      values.mcp.url = "https://gh.example/mcp";
+      values.mcp.headers = [{ key: "Authorization", value: "Bearer t", state: "new" }];
+      return values;
+    };
+
+    it("sends only the token when the method is headers, even with OAuth fields filled", () => {
+      const values = ready();
+      values.mcp.method = "headers";
+      values.mcp.auth = {
+        ...values.mcp.auth,
+        client_id: "app",
+        token_url: "https://t.example/token",
+        secret: { key: "client_secret", value: "s", state: "new" },
+      };
+      const data = toolsetDataOf(values, true);
+      expect(data.headers).toEqual({ Authorization: "Bearer t" });
+      expect(data).not.toHaveProperty("auth");
+    });
+
+    it("sends only the OAuth app, never the Authorization header, when the method is OAuth", () => {
+      const values = ready();
+      values.mcp.method = "oauth_authorization_code";
+      values.mcp.auth = {
+        ...values.mcp.auth,
+        authorize_url: "https://a.example/authorize",
+        token_url: "https://a.example/token",
+        client_id: "app",
+        secret: { key: "client_secret", value: "s", state: "new" },
+      };
+      const data = toolsetDataOf(values, true);
+      expect(data.headers).toEqual({});
+      expect(data.auth).toMatchObject({ type: "oauth_authorization_code", client_id: "app" });
+    });
+
+    it("takes the auth type from the chosen method", () => {
+      const values = ready();
+      values.mcp.method = "oauth_client_credentials";
+      values.mcp.auth.type = "oauth_authorization_code";
+      expect(activeMcp(values.mcp).auth.type).toBe("oauth_client_credentials");
+    });
+
+    it("does not check the fields of the method not chosen", () => {
+      const values = ready();
+      values.mcp.method = "oauth_client_credentials";
+      values.mcp.headers = [];
+      values.mcp.auth.client_id = "svc";
+      values.mcp.auth.token_url = "https://t.example/token";
+      values.mcp.auth.secret = { key: "client_secret", value: "s", state: "new" };
+      expect(issuesOf(values)).toEqual([]);
+      values.mcp.method = "headers";
+      values.mcp.auth.secret = { key: "client_secret", value: "", state: "new" };
+      values.mcp.headers = [{ key: "Authorization", value: "Bearer t", state: "new" }];
+      expect(issuesOf(values)).toEqual([]);
+    });
+
+    it("requires the client id of a chosen client-credentials method", () => {
+      const values = ready();
+      values.mcp.method = "oauth_client_credentials";
+      values.mcp.headers = [];
+      values.mcp.auth.token_url = "https://t.example/token";
+      values.mcp.auth.secret = { key: "client_secret", value: "s", state: "new" };
+      expect(issuesOf(values)).toEqual(["mcp.auth.client_id=aiToolset.clientIdRequired"]);
+    });
+
+    it("ignores a kept secret of the method not chosen when a URL moves", () => {
+      const stored = {
+        ...STORED,
+        data: {
+          ...STORED.data,
+          headers: {},
+          preset: { id: "dynatrace", revision: 1 },
+          auth: {
+            type: "oauth_client_credentials",
+            token_url: "https://t.example/token",
+            client_id: "svc",
+            client_secret: "***",
+          },
+        },
+      };
+      const loaded = toolsetFormOf(stored, true);
+      expect(loaded.mcp.method).toBe("oauth_client_credentials");
+      const values = structuredClone(loaded);
+      values.mcp.method = "headers";
+      values.mcp.url = "https://other.example/mcp";
+      expect(reenterReason(values, loaded, true)).toBeNull();
+      expect(keptSecretPaths(values)).toEqual([]);
+    });
+
+    it("loads Custom MCP with no method, and a preset's toolset with the saved one", () => {
+      expect(toolsetFormOf(STORED, true).mcp.method).toBeNull();
+      const preset = {
+        ...STORED,
+        data: { ...STORED.data, preset: { id: "pagerduty", revision: 1 } },
+      };
+      expect(toolsetFormOf(preset, true).mcp.method).toBe("headers");
     });
   });
 });

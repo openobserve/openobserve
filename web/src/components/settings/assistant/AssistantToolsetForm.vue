@@ -187,7 +187,39 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :label="t('aiToolset.timeoutSeconds')"
                     data-test="ai-toolset-mcp-timeout"
                   />
+                  <OFormRadioGroup
+                    v-if="methodChoices.length > 1"
+                    name="mcp.method"
+                    :label="t('aiToolset.authMethod.label')"
+                    orientation="horizontal"
+                    data-test="ai-toolset-auth-method"
+                    @update:model-value="(v: AuthMethod) => switchMethod(v)"
+                  >
+                    <ORadio
+                      v-for="choice in methodChoices"
+                      :key="choice.type"
+                      :value="choice.type"
+                      :label="choice.label"
+                      :data-test="`ai-toolset-auth-method-${choice.type}`"
+                    />
+                  </OFormRadioGroup>
+                  <div
+                    v-if="chosenOption?.help || chosenOption?.refresh_lifetime || authCode"
+                    class="text-text-secondary flex flex-col gap-1 text-xs"
+                    data-test="ai-toolset-auth-method-help"
+                  >
+                    <p v-if="chosenOption?.help">{{ raw(chosenOption.help) }}</p>
+                    <p v-if="chosenOption?.refresh_lifetime">
+                      {{
+                        t("aiToolset.authMethod.refreshLifetime", {
+                          lifetime: raw(chosenOption.refresh_lifetime),
+                        })
+                      }}
+                    </p>
+                    <p v-if="authCode">{{ t("aiToolset.authMethod.reconnectHint") }}</p>
+                  </div>
                   <AssistantToolsetSecretRows
+                    v-if="showHeaders"
                     :form="form"
                     :rows="headers"
                     :keepable="!keepRefused.headers"
@@ -195,6 +227,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :consumer-id="editId ?? ''"
                   />
                   <fieldset
+                    v-if="showOauth"
                     ref="connectionAnchor"
                     class="flex flex-col gap-3"
                     aria-describedby="ai-toolset-oauth-hint"
@@ -204,11 +237,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       {{
                         authCode
                           ? t("aiToolset.oauth.title")
-                          : t("aiToolset.oauthClientCredentials")
+                          : chosenClientCredentials
+                            ? t("aiToolset.authMethod.oauthClientCredentials")
+                            : t("aiToolset.oauthClientCredentials")
                       }}
                     </legend>
                     <p id="ai-toolset-oauth-hint" class="text-text-secondary text-xs">
-                      {{ authCode ? t("aiToolset.oauth.hint") : t("aiToolset.oauthHint") }}
+                      {{
+                        authCode
+                          ? t("aiToolset.oauth.hint")
+                          : chosenClientCredentials
+                            ? t("aiToolset.authMethod.clientCredentialsHint")
+                            : t("aiToolset.oauthHint")
+                      }}
                     </p>
                     <AssistantToolsetOAuthConnection
                       v-if="authCode"
@@ -452,6 +493,7 @@ import {
   presetData,
   renderUrl,
   stripPresetName,
+  type AuthMethod,
   type Preset,
 } from "@/components/ai_toolsets/presets";
 import { aiToolsetNameRegex } from "@/components/ai_toolsets/AddAiToolset.schema";
@@ -477,6 +519,8 @@ import { setServerFieldErrors, useOForm } from "@/lib/forms/Form/useOForm";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OFormTextarea from "@/lib/forms/Input/OFormTextarea.vue";
 import OFormSecretInput from "@/lib/forms/SecretInput/OFormSecretInput.vue";
+import OFormRadioGroup from "@/lib/forms/Radio/OFormRadioGroup.vue";
+import ORadio from "@/lib/forms/Radio/ORadio.vue";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import OSaveBar from "@/lib/forms/SaveBar/OSaveBar.vue";
 import OFormSwitch from "@/lib/forms/Switch/OFormSwitch.vue";
@@ -502,6 +546,7 @@ import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import { getImageURL } from "@/utils/queryUtils";
 
 import {
+  activeMcp,
   emptyFormAuth,
   keptSecretPaths,
   makeToolsetFormSchema,
@@ -525,7 +570,13 @@ import {
   toolsetFormOfDraft,
   type ToolsetDraft,
 } from "./assistantToolsetDraft";
-import { agentNameOf, type ToolsetRow } from "./assistantToolsets";
+import {
+  agentNameOf,
+  presetAuthOptions,
+  presetOAuthClientCredentials,
+  presetOAuthCode,
+  type ToolsetRow,
+} from "./assistantToolsets";
 import { missingManage } from "./assistantToolsetSecrets";
 import { pushToolsetForm, replaceToolsetForm } from "./toolsetFormHistory";
 import { useAssistantSettingsPage } from "./useAssistantSettingsPage";
@@ -713,8 +764,19 @@ const loadedText = computed(() => (loaded.value ? comparable(loaded.value) : nul
 // An unchanged save would still list the tools again and restamp the toolset as verified.
 const unchanged = computed(() => isEdit && loadedText.value === comparable(values.value));
 const clientSecret = computed(() => values.value.mcp.auth.secret);
+// A preset's toolset shows only the chosen method's fields, and under OAuth the headers it already has; Custom MCP shows both.
+const showHeaders = computed(
+  () =>
+    !values.value.mcp.method ||
+    values.value.mcp.method === "headers" ||
+    values.value.mcp.headers.length > 0,
+);
+const showOauth = computed(() => values.value.mcp.method !== "headers");
+const chosenClientCredentials = computed(() => values.value.mcp.method === CLIENT_CREDENTIALS);
 // Only a preset or a stored toolset can be of this type; Custom MCP never offers it.
-const authCode = computed(() => values.value.mcp.auth.type === AUTHORIZATION_CODE);
+const authCode = computed(
+  () => showOauth.value && activeMcp(values.value.mcp).auth.type === AUTHORIZATION_CODE,
+);
 const redirectUri = useQuery(
   computed(() => ({
     ...oauthRedirectUriQuery(org),
@@ -752,6 +814,28 @@ const mcpPresets = computed<Preset[]>(() =>
 );
 const presetById = (id: unknown) => mcpPresets.value.find((p) => p.id === id) ?? null;
 const preset = ref<Preset | null>(null);
+
+const authOptions = computed(() => presetAuthOptions(preset.value));
+const tokenNames = computed(() =>
+  authOptions.value.flatMap((o) => (o.type === "headers" ? o.headers.map((h) => h.name) : [])),
+);
+const chosenOption = computed(() =>
+  authOptions.value.find((option) => option.type === values.value.mcp.method),
+);
+const methodChoices = computed(() => {
+  if (authOptions.value.length < 2) return [];
+  return authOptions.value.map((option) => ({
+    type: option.type,
+    label:
+      option.type === "oauth_authorization_code"
+        ? t("aiToolset.authMethod.oauthCode", { vendor: raw(preset.value?.label ?? "") })
+        : option.type === "oauth_client_credentials"
+          ? t("aiToolset.authMethod.oauthClientCredentials")
+          : option.headers.some((h) => h.name.toLowerCase() === "authorization")
+            ? t("aiToolset.authMethod.token")
+            : t("aiToolset.authMethod.apiKey"),
+  }));
+});
 
 const typeTiles = computed<ToolsetTypeTile[]>(() => [
   ...mcpPresets.value.map((p) => {
@@ -836,6 +920,7 @@ watch(
     preset.value = presetById((next.mcp.extra.preset as { id?: unknown } | undefined)?.id);
     loaded.value = structuredClone(next);
     form.reset(next);
+    settleMethod();
     syncPresetParams();
     serverDraft = toolsetDraftOf(values.value);
     // After setup, which declares the draft below; the restore offer waits for no one.
@@ -862,6 +947,7 @@ watch(
     if (!isEdit && tile && knownTile(tile) && filledTile.value !== tile) applyTile(tile);
     if (isEdit && !preset.value)
       preset.value = presetById((values.value.mcp.extra.preset as { id?: unknown })?.id);
+    if (isEdit) settleMethod();
   },
   { immediate: true },
 );
@@ -977,23 +1063,88 @@ function applyPreset(chosen: Preset) {
   form.setFieldValue("description", stripPresetName(chosen.description ?? "", chosen.label));
   form.setFieldValue("mcp.preset_params", params);
   form.setFieldValue("mcp.url", data.url);
+  const first = authOptions.value[0]?.type ?? null;
+  form.setFieldValue("mcp.method", first);
+  form.setFieldValue("mcp.headers", first === "headers" ? withTokenRows([]) : []);
   form.setFieldValue(
-    "mcp.headers",
-    (chosen.headers ?? []).map((h) => ({ key: h.name, value: "", state: "new" as const })),
+    "mcp.auth",
+    first === CLIENT_CREDENTIALS || first === AUTHORIZATION_CODE
+      ? oauthDefaults(first)
+      : emptyFormAuth(),
   );
-  const presetAuth = chosen.auth;
-  const oauthType =
-    presetAuth?.type === AUTHORIZATION_CODE ? AUTHORIZATION_CODE : CLIENT_CREDENTIALS;
-  const known = presetAuth?.type === CLIENT_CREDENTIALS || presetAuth?.type === AUTHORIZATION_CODE;
-  form.setFieldValue("mcp.auth", {
-    ...emptyFormAuth(),
-    type: oauthType,
-    authorize_url: oauthType === AUTHORIZATION_CODE ? (presetAuth?.authorize_url ?? "") : "",
-    token_url: known ? (presetAuth?.token_url ?? "") : "",
-    scope: known ? (presetAuth?.scope ?? "") : "",
-  });
   setToolLists({ allowed: data.allowed_tools, blocked: null, write: data.write_tools ?? null });
   form.setFieldValue("mcp.extra", { tool_classes: data.tool_classes, preset: data.preset });
+}
+
+/** The auth form of an OAuth method, filled from the preset's defaults for it. */
+function oauthDefaults(type: typeof CLIENT_CREDENTIALS | typeof AUTHORIZATION_CODE) {
+  const code = type === AUTHORIZATION_CODE ? presetOAuthCode(preset.value) : undefined;
+  const defaults = code ?? presetOAuthClientCredentials(preset.value);
+  return {
+    ...emptyFormAuth(),
+    type,
+    authorize_url: code?.authorize_url ?? "",
+    token_url: defaults?.token_url ?? "",
+    scope: defaults?.scope ?? "",
+  };
+}
+
+/** `rows` plus the saved token when that is the loaded method, and a blank row per token header still missing. */
+function withTokenRows(rows: SecretRow[]): SecretRow[] {
+  const stored = loaded.value?.mcp;
+  const saved = stored?.method === "headers" ? structuredClone(toRaw(stored.headers)) : [];
+  const out = [...rows];
+  const has = (key: string) =>
+    out.some((row) => row.key.trim().toLowerCase() === key.trim().toLowerCase());
+  for (const row of saved) if (!has(row.key)) out.push(row);
+  for (const key of tokenNames.value) if (!has(key)) out.push({ key, value: "", state: "new" });
+  return out;
+}
+
+/** Once the presets are in, a toolset's method is one its preset offers; none offered is Custom MCP's side by side. */
+function settleMethod() {
+  if (presetList.isPending.value || kind.value !== "mcp") return;
+  const current = values.value.mcp.method;
+  if (current === null && !preset.value) return;
+  const options = authOptions.value;
+  const settled = !options.length
+    ? null
+    : options.some((option) => option.type === current)
+      ? current
+      : options[0].type;
+  if (settled === current) return;
+  form.setFieldValue("mcp.method", settled);
+  if (settled === null) {
+    if (loaded.value) loaded.value.mcp.method = null;
+  } else if (settled === "headers") {
+    form.setFieldValue("mcp.headers", withTokenRows(values.value.mcp.headers));
+  } else {
+    form.setFieldValue("mcp.auth", oauthDefaults(settled));
+  }
+}
+
+/** The old method's secrets leave the form; a stored OAuth app comes back when its method does. */
+function switchMethod(next: AuthMethod) {
+  form.setFieldValue("mcp.method", next);
+  if (next === "headers") {
+    form.setFieldValue("mcp.headers", withTokenRows(values.value.mcp.headers));
+    const saved = loaded.value?.mcp;
+    form.setFieldValue(
+      "mcp.auth",
+      saved?.method === "headers" ? structuredClone(toRaw(saved.auth)) : emptyFormAuth(),
+    );
+    return;
+  }
+  // Every token row goes with the method; only headers saved next to OAuth stay.
+  const stored = loaded.value?.mcp;
+  form.setFieldValue(
+    "mcp.headers",
+    stored && stored.method !== "headers" ? structuredClone(toRaw(stored.headers)) : [],
+  );
+  form.setFieldValue(
+    "mcp.auth",
+    stored?.method === next ? structuredClone(toRaw(stored.auth)) : oauthDefaults(next),
+  );
 }
 
 /** A template field rewrites the URL only; the values are never stored apart from it. */
@@ -1054,6 +1205,7 @@ async function applyDraft(
     if (tileFromQuery(router.currentRoute.value.query) !== tile)
       void replaceToolsetForm(router, queryWithTile(tile));
   }
+  settleMethod();
   syncPresetParams();
   // After the form's own error sweep, which runs on the reset values.
   await nextTick();
@@ -1070,7 +1222,12 @@ const connectionAnchor = ref<HTMLElement | null>(null);
 const toolPickerAnchor = ref<HTMLElement | null>(null);
 
 function focusConnection() {
-  connectionAnchor.value?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+  if (!connectionAnchor.value) {
+    // A token method has no connection block; its first header input is what is missing.
+    document.querySelector<HTMLElement>('[data-test^="ai-toolset-header-"] input')?.focus();
+    return;
+  }
+  connectionAnchor.value.scrollIntoView?.({ block: "start", behavior: "smooth" });
   // The redirect URI input is read-only, so an unconnected authorization-code toolset focuses Connect.
   const first =
     authCode.value && !connection.value

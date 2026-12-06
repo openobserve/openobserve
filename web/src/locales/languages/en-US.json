@@ -19274,6 +19274,16 @@
     "skillDefinition": "Skill definition",
     "presetParamRequired": "This field is required",
     "oauthClientCredentials": "OAuth client credentials (optional)",
+    "authMethod": {
+      "label": "Authentication method",
+      "token": "Token",
+      "apiKey": "API key",
+      "oauthCode": "OAuth (sign in with {vendor})",
+      "oauthClientCredentials": "OAuth client credentials",
+      "clientCredentialsHint": "The agent signs in with this client ID and secret and renews its token on its own.",
+      "refreshLifetime": "The vendor lets a refresh token live for {lifetime}; after that the toolset needs a new sign-in.",
+      "reconnectHint": "When the vendor rejects the saved refresh token, the toolset shows \"Reconnect required\" until you connect again."
+    },
     "oauth": {
       "title": "OAuth connection",
       "hint": "Connect with an OAuth app you registered with the vendor. The agent acts as the connected account for everyone in this organization, so use a dedicated service or bot account with only the permissions the tools need.",
