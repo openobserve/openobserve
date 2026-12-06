@@ -1079,8 +1079,7 @@ describe("AssistantToolsetForm OAuth authorization code", () => {
   it("shows the code fields and the redirect URI for a preset, and Save-first for Connect", async () => {
     vi.mocked(aiToolsets.prebuilt).mockResolvedValue({ data: { presets: [PAGERDUTY] } } as never);
     const w = (wrapper = await mountForm({}, {}, { action: "add", preset: "pagerduty" }));
-    expect(w.find('[data-test="ai-toolset-oauth-code"]').exists()).toBe(true);
-    expect(w.find('[data-test="ai-toolset-oauth"]').exists()).toBe(false);
+    expect(w.find('[data-test="ai-toolset-oauth-connection"]').exists()).toBe(true);
     expect(
       (w.find('[data-test="ai-toolset-authorize-url"] input').element as HTMLInputElement).value,
     ).toBe(AUTHORIZE);
@@ -1099,7 +1098,8 @@ describe("AssistantToolsetForm OAuth authorization code", () => {
 
   it("never offers the authorization-code fields on a custom MCP", async () => {
     const w = (wrapper = await mountForm({}, {}, MCP_CREATE));
-    expect(w.find('[data-test="ai-toolset-oauth-code"]').exists()).toBe(false);
+    expect(w.find('[data-test="ai-toolset-oauth-connection"]').exists()).toBe(false);
+    expect(w.find('[data-test="ai-toolset-authorize-url"]').exists()).toBe(false);
     expect(w.find('[data-test="ai-toolset-oauth"]').exists()).toBe(true);
     expect(aiToolsets.oauthRedirectUri).not.toHaveBeenCalled();
   });

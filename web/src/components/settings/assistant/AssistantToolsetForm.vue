@@ -185,19 +185,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :consumer-id="editId ?? ''"
                   />
                   <fieldset
-                    v-if="authCode"
                     ref="connectionAnchor"
                     class="flex flex-col gap-3"
-                    aria-describedby="ai-toolset-oauth-code-hint"
-                    data-test="ai-toolset-oauth-code"
+                    aria-describedby="ai-toolset-oauth-hint"
+                    data-test="ai-toolset-oauth"
                   >
                     <legend class="text-text-heading mb-1 text-sm font-medium">
-                      {{ t("aiToolset.oauth.title") }}
+                      {{
+                        authCode
+                          ? t("aiToolset.oauth.title")
+                          : t("aiToolset.oauthClientCredentials")
+                      }}
                     </legend>
-                    <p id="ai-toolset-oauth-code-hint" class="text-text-secondary text-xs">
-                      {{ t("aiToolset.oauth.hint") }}
+                    <p id="ai-toolset-oauth-hint" class="text-text-secondary text-xs">
+                      {{ authCode ? t("aiToolset.oauth.hint") : t("aiToolset.oauthHint") }}
                     </p>
                     <AssistantToolsetOAuthConnection
+                      v-if="authCode"
                       :redirect-uri="redirectUri.data.value?.redirect_uri"
                       :redirect-uri-failed="redirectUri.isError.value"
                       :connection="connection"
@@ -209,66 +213,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       @disconnect="disconnect"
                     />
                     <OFormInput
+                      v-if="authCode"
                       name="mcp.auth.authorize_url"
                       :label="t('aiToolset.oauth.authorizeUrl')"
                       data-o2-privacy="mask"
                       data-test="ai-toolset-authorize-url"
                     />
-                    <OFormInput
-                      name="mcp.auth.token_url"
-                      :label="t('aiToolset.tokenUrl')"
-                      data-o2-privacy="mask"
-                      data-test="ai-toolset-token-url"
-                    />
-                    <OFormInput
-                      name="mcp.auth.client_id"
-                      :label="t('aiToolset.clientId')"
-                      autocomplete="off"
-                      data-test="ai-toolset-client-id"
-                    />
-                    <OFormSecretInput
-                      name="mcp.auth.secret.value"
-                      :state="clientSecret.state"
-                      :label="t('aiToolset.clientSecret')"
-                      :unchanged-label="t('assistant.toolsets.secret.unchanged')"
-                      :replace-label="t('assistant.toolsets.secret.replace')"
-                      :keep-label="t('assistant.toolsets.secret.keep')"
-                      :will-replace-label="t('assistant.toolsets.secret.willReplace')"
-                      :show-label="t('assistant.toolsets.secret.show')"
-                      :hide-label="t('assistant.toolsets.secret.hide')"
-                      :keepable="!keepRefused.auth"
-                      data-test="ai-toolset-client-secret"
-                      @update:state="(state) => form.setFieldValue('mcp.auth.secret.state', state)"
-                    />
-                    <OFormInput
-                      name="mcp.auth.scope"
-                      :label="t('aiToolset.scope')"
-                      data-test="ai-toolset-scope"
-                    />
-                    <AssistantToolsetSecretRows
-                      :form="form"
-                      :rows="extraParams"
-                      field="auth.params"
-                      :legend="t('aiToolset.extraParams')"
-                      :add-label="t('aiToolset.addExtraParam')"
-                      :help="t('aiToolset.extraParamsHelp')"
-                      :keepable="!keepRefused.auth"
-                      test-id="ai-toolset-extra-param"
-                    />
-                  </fieldset>
-                  <fieldset
-                    v-else
-                    ref="connectionAnchor"
-                    class="flex flex-col gap-3"
-                    aria-describedby="ai-toolset-oauth-hint"
-                    data-test="ai-toolset-oauth"
-                  >
-                    <legend class="text-text-heading mb-1 text-sm font-medium">
-                      {{ t("aiToolset.oauthClientCredentials") }}
-                    </legend>
-                    <p id="ai-toolset-oauth-hint" class="text-text-secondary text-xs">
-                      {{ t("aiToolset.oauthHint") }}
-                    </p>
                     <OFormInput
                       name="mcp.auth.token_url"
                       :label="t('aiToolset.tokenUrl')"

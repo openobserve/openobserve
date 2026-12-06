@@ -79,7 +79,7 @@ async function openToolset(page) {
     await page.goto(
         `${baseUrl()}/web/settings/ai_toolsets?org_identifier=${orgId()}&action=edit&id=${TOOLSET_ID}`,
     );
-    await expect(page.locator('[data-test="ai-toolset-oauth-code"]')).toBeVisible({
+    await expect(page.locator('[data-test="ai-toolset-oauth-connection"]')).toBeVisible({
         timeout: 30000,
     });
 }
