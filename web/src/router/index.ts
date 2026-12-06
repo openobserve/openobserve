@@ -112,7 +112,9 @@ export default function (store: any) {
         to.path === "/cb" ||
         to.path === "/web/cb" ||
         to.path === "/slack/oauth/callback" ||
-        to.path === "/web/slack/oauth/callback")
+        to.path === "/web/slack/oauth/callback" ||
+        to.path === "/ai/toolsets/oauth/callback" ||
+        to.path === "/web/ai/toolsets/oauth/callback")
     ) {
       next();
     } else if (!isAuthenticated) {
