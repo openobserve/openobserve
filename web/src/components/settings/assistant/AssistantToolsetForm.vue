@@ -822,7 +822,6 @@ const tokenNames = computed(() =>
 const chosenOption = computed(() =>
   authOptions.value.find((option) => option.type === values.value.mcp.method),
 );
-// A choice only when the preset offers two or more methods; one method is just its fields.
 const methodChoices = computed(() => {
   if (authOptions.value.length < 2) return [];
   return authOptions.value.map((option) => ({
@@ -1131,13 +1130,12 @@ function switchMethod(next: AuthMethod) {
     form.setFieldValue("mcp.headers", withTokenRows(values.value.mcp.headers));
     return;
   }
-  // The token's rows go with the method, so they are neither shown nor sent under OAuth.
-  const token = new Set(["authorization", ...tokenNames.value.map((n) => n.toLowerCase())]);
+  // Every token row goes with the method; only headers saved next to OAuth stay.
+  const stored = loaded.value?.mcp;
   form.setFieldValue(
     "mcp.headers",
-    values.value.mcp.headers.filter((row) => !token.has(row.key.trim().toLowerCase())),
+    stored && stored.method !== "headers" ? structuredClone(toRaw(stored.headers)) : [],
   );
-  const stored = loaded.value?.mcp;
   form.setFieldValue(
     "mcp.auth",
     stored?.method === next ? structuredClone(toRaw(stored.auth)) : oauthDefaults(next),
@@ -1219,7 +1217,12 @@ const connectionAnchor = ref<HTMLElement | null>(null);
 const toolPickerAnchor = ref<HTMLElement | null>(null);
 
 function focusConnection() {
-  connectionAnchor.value?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+  if (!connectionAnchor.value) {
+    // A token method has no connection block; its first header input is what is missing.
+    document.querySelector<HTMLElement>('[data-test^="ai-toolset-header-"] input')?.focus();
+    return;
+  }
+  connectionAnchor.value.scrollIntoView?.({ block: "start", behavior: "smooth" });
   // The redirect URI input is read-only, so an unconnected authorization-code toolset focuses Connect.
   const first =
     authCode.value && !connection.value

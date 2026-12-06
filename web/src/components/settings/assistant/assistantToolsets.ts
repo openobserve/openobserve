@@ -179,7 +179,6 @@ export function presetOAuthCode(
   return { authorize_url, token_url, scope };
 }
 
-/** The client-credentials defaults of a preset, read here for the same reason. */
 export function presetOAuthClientCredentials(
   preset: Preset | null | undefined,
 ): { token_url?: string; scope?: string } | undefined {

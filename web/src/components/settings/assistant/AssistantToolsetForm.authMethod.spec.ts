@@ -321,6 +321,19 @@ describe("AssistantToolsetForm auth method", () => {
     expect(data.auth).toMatchObject({ type: "oauth_authorization_code", client_id: "app-1" });
   });
 
+  it("clears every token row, not just Authorization, when an edited toolset switches to OAuth", async () => {
+    const w = await edit(
+      savedRecord("github", { headers: { Authorization: "***", "X-Api-Key": "***" } }),
+    );
+    await choose("oauth_authorization_code");
+    expect(exists(w, "ai-toolset-header-0-input")).toBe(false);
+    expect(exists(w, "ai-toolset-header-0-unchanged")).toBe(false);
+    await fillField("ai-toolset-client-id", "app-1");
+    await fillField("ai-toolset-client-secret", "app-secret");
+    await save(w);
+    expect(updated().data.headers).toEqual({});
+  });
+
   it("clears the OAuth app on save when an edited toolset switches to a token", async () => {
     const w = await edit(
       savedRecord("dynatrace", {
