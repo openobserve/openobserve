@@ -15852,7 +15852,7 @@
         "days": "{count} day | {count} days"
       },
       "keepFiring": {
-        "help": "After the condition clears",
+        "help": "Stays firing this long after the condition clears. Off recovers at once.",
         "label": "Keep Firing For"
       },
       "incident": {
