@@ -57,6 +57,8 @@ struct PartitionedSearch<'a> {
     budget: PageBudget,
     range_warning: Option<String>,
     row_cap: Option<usize>,
+    /// Set once the partitions run as streaming aggs; every page then carries it.
+    streaming_id: Option<String>,
     scan_size: usize,
     scan_records: usize,
     /// Rows sent, for the summary log.
@@ -71,6 +73,7 @@ impl<'a> PartitionedSearch<'a> {
             budget: PageBudget::new(&input.req),
             range_warning: plan.range_warning,
             row_cap: plan.row_cap,
+            streaming_id: None,
             scan_size: 0,
             scan_records: 0,
             records: 0,
@@ -80,11 +83,10 @@ impl<'a> PartitionedSearch<'a> {
     /// Searches the whole window at once and sends the result as the search shaped it.
     async fn run_whole_window(&mut self) -> Result<(), infra::errors::Error> {
         let input = self.input;
-        let start = Instant::now();
         let res = self.search_once(&input.trace_id, &input.req).await?;
 
         let window = (input.req.query.start_time, input.req.query.end_time);
-        self.send_page(res, start, window, None, true).await;
+        self.send_page(res, window).await;
         Ok(())
     }
 
@@ -115,13 +117,13 @@ impl<'a> PartitionedSearch<'a> {
         ))
         .await?;
 
-        let streaming_id = partition_resp
+        self.streaming_id = partition_resp
             .streaming_id
             .filter(|_| partition_resp.streaming_aggs);
-        let streaming_aggs = streaming_id.is_some();
+        let streaming_aggs = self.streaming_id.is_some();
         if streaming_aggs {
             req.query.streaming_output = true;
-            req.query.streaming_id = streaming_id.clone();
+            req.query.streaming_id = self.streaming_id.clone();
         }
 
         let partitions = partition_resp.partitions;
@@ -132,8 +134,7 @@ impl<'a> PartitionedSearch<'a> {
 
         if partitions.is_empty() && self.range_warning.is_some() {
             // No page would carry the clamp, so an empty one reports it.
-            let window = self.budget.window;
-            self.send_page(Response::default(), Instant::now(), window, None, false)
+            self.send_page(Response::default(), self.budget.window)
                 .await;
         }
 
@@ -153,7 +154,6 @@ impl<'a> PartitionedSearch<'a> {
                 format!("{trace_id}-{idx}")
             };
 
-            let start = Instant::now();
             let mut res = self.search_once(&part_trace_id, &part_req).await?;
 
             self.budget.drop_skipped_rows(&mut res);
@@ -168,21 +168,12 @@ impl<'a> PartitionedSearch<'a> {
                 rows_sent += res.hits.len();
             }
 
-            // Streaming aggs: only the last partition carries the merged result.
-            let record = !streaming_aggs || last;
-            let window = (start_time, end_time);
-            if !self
-                .send_page(res, start, window, streaming_id.as_deref(), record)
-                .await
-            {
+            if !self.send_page(res, (start_time, end_time)).await {
                 return Ok(());
             }
 
-            if !self
-                .emit
-                .progress(self.budget.progress(start_time, end_time))
-                .await
-            {
+            let percent = self.budget.progress(start_time, end_time);
+            if !self.emit.progress(percent).await {
                 return Ok(());
             }
 
@@ -206,7 +197,7 @@ impl<'a> PartitionedSearch<'a> {
             }
         }
 
-        if streaming_aggs && let Some(streaming_id) = &streaming_id {
+        if let Some(streaming_id) = &self.streaming_id {
             streaming_aggs_exec::registry::remove_cache(streaming_id)
         }
 
@@ -243,32 +234,32 @@ impl<'a> PartitionedSearch<'a> {
             &work_group,
         );
 
+        res.set_took(start.elapsed().as_millis() as usize);
         res.set_trace_id(trace_id.to_string());
         crate::cache::add_partial_error_message(&mut res);
         Ok(res)
     }
 
-    /// Stamps a searched page with its time and the clamp, counts it when `record`, and sends
-    /// it; false once the client has left.
-    async fn send_page(
-        &mut self,
-        mut res: Response,
-        start: Instant,
-        window: (i64, i64),
-        streaming_id: Option<&str>,
-        record: bool,
-    ) -> bool {
-        res.set_took(start.elapsed().as_millis() as usize);
+    /// Marks the clamp on a page over `window`, counts it for the summary log and sends it;
+    /// false once the client has left.
+    async fn send_page(&mut self, mut res: Response, window: (i64, i64)) -> bool {
         if let Some(warning) = &self.range_warning {
             let (start, end) = self.budget.window;
             apply_range_warning(&mut res, warning, start, end);
         }
-        if record {
-            self.scan_size += res.scan_size;
-            self.scan_records += res.scan_records;
+
+        self.scan_size += res.scan_size;
+        self.scan_records += res.scan_records;
+        // A streaming aggs page holds every row so far, so it replaces the count.
+        if self.streaming_id.is_some() {
+            self.records = res.hits.len();
+        } else {
             self.records += res.hits.len();
         }
-        self.emit.page(res, streaming_id, window).await
+
+        self.emit
+            .page(res, self.streaming_id.as_deref(), window)
+            .await
     }
 }
 
