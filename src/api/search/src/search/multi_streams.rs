@@ -21,7 +21,6 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use config::{
-    get_config,
     meta::{search, sql::resolve_stream_names},
     metrics,
     utils::{base64, json},
@@ -283,7 +282,6 @@ pub async fn _search_partition_multi(
     Json(mut req): Json<search::MultiSearchPartitionRequest>,
 ) -> Response {
     let start = std::time::Instant::now();
-    let cfg = get_config();
     let http_span = context::http_span!(
         "/api/{org_id}/_search_partition_multi",
         org_id = org_id.clone()
@@ -310,65 +308,29 @@ pub async fn _search_partition_multi(
         }
     }
 
-    let search_fut =
-        SearchService::search_partition_multi(trace_id, org_id, user_id, stream_type, &req);
-    let search_res = if cfg.common.should_create_span() {
-        search_fut.instrument(http_span).await
-    } else {
-        search_fut.await
-    };
-    // do search
-    match search_res {
-        Ok(res) => {
-            let time = start.elapsed().as_secs_f64();
-            metrics::HTTP_RESPONSE_TIME
-                .with_label_values(&[
-                    "/api/org/_search_partition_multi",
-                    "200",
-                    org_id,
-                    stream_type.as_str(),
-                    "",
-                    "",
-                ])
-                .observe(time);
-            metrics::HTTP_INCOMING_REQUESTS
-                .with_label_values(&[
-                    "/api/org/_search_partition_multi",
-                    "200",
-                    org_id,
-                    stream_type.as_str(),
-                    "",
-                    "",
-                ])
-                .inc();
-            Json(res).into_response()
-        }
+    let search_res =
+        SearchService::search_partition_multi(trace_id, org_id, user_id, stream_type, &req)
+            .instrument(http_span)
+            .await;
+
+    let res = match search_res {
+        Ok(res) => Json(res).into_response(),
         Err(err) => {
-            let time = start.elapsed().as_secs_f64();
-            metrics::HTTP_RESPONSE_TIME
-                .with_label_values(&[
-                    "/api/org/_search_partition_multi",
-                    "500",
-                    org_id,
-                    stream_type.as_str(),
-                    "",
-                    "",
-                ])
-                .observe(time);
-            metrics::HTTP_INCOMING_REQUESTS
-                .with_label_values(&[
-                    "/api/org/_search_partition_multi",
-                    "500",
-                    org_id,
-                    stream_type.as_str(),
-                    "",
-                    "",
-                ])
-                .inc();
             log::error!("search error: {err:?}");
             map_error_to_http_response(&err, Some(trace_id.clone()))
         }
-    }
+    };
+
+    http_report_metrics(
+        start,
+        org_id,
+        stream_type,
+        res.status().as_str(),
+        "_search_partition_multi",
+        "",
+        "",
+    );
+    res
 }
 
 /// SearchAround
