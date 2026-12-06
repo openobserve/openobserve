@@ -1834,7 +1834,7 @@ mod tests {
             (
                 "context.rs",
                 include_str!("context.rs"),
-                "pub(crate) async fn authorize(",
+                "#[cfg(feature = \"enterprise\")]\npub(crate) async fn authorize(",
             ),
             (
                 "multi_streams.rs",
@@ -1908,7 +1908,7 @@ mod tests {
             (
                 "context.rs",
                 include_str!("context.rs"),
-                "pub(crate) async fn authorize(",
+                "#[cfg(feature = \"enterprise\")]\npub(crate) async fn authorize(",
             ),
             (
                 "multi_streams.rs",

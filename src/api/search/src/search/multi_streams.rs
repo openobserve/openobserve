@@ -748,6 +748,7 @@ async fn prepare_multi(
     if queries.is_empty() {
         return Err(Refusal::bad_request("Failed to parse multi search request"));
     }
+
     let clear_cache = get_clear_cache_from_request(&ctx.url_query);
     for req in queries.iter_mut() {
         // Multi-stream search never reads the aggregation cache (#9249); `clear_cache` still
@@ -765,6 +766,7 @@ async fn prepare_multi(
             return Err(refusal);
         }
     }
+
     for req in &queries {
         let stream_names =
             resolve_stream_names(&req.query.sql).map_err(|e| Refusal::error(e.into(), trace_id))?;
@@ -790,6 +792,7 @@ async fn prepare_multi(
             .map_err(|e| Refusal::error(e, trace_id))?;
         }
     }
+
     Ok(MultiSearch {
         inputs: queries
             .into_iter()
