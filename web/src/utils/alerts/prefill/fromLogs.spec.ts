@@ -79,9 +79,9 @@ describe("buildPrefillFromLogs", () => {
       expect(p.queryType).toBe("custom");
     });
 
-    it("keeps AND / OR and every operator the alert builder knows", () => {
+    it("keeps AND / OR, comparisons and IS NULL in the builder", () => {
       const p = buildPrefillFromLogs(
-        logs({ rawQuery: "level = 'warn' OR (code >= 500 AND path LIKE '%/api%')" }),
+        logs({ rawQuery: "level = 'warn' OR (code >= 500 AND trace_id IS NOT NULL)" }),
       );
       expect(p.queryType).toBe("custom");
       const [first, second] = p.conditions!.conditions;
@@ -89,8 +89,25 @@ describe("buildPrefillFromLogs", () => {
       expect(second).toMatchObject({ filterType: "group", logicalOperator: "OR" });
       expect(second.conditions).toEqual([
         expect.objectContaining({ column: "code", operator: ">=", value: "500" }),
-        expect.objectContaining({ column: "path", operator: "Contains", value: "/api" }),
+        expect.objectContaining({ column: "trace_id", operator: "is_not_null" }),
       ]);
+    });
+
+    // The count SQL is always exact; the builder takes only what it evaluates the same way.
+    it.each([
+      ["str_match on a numeric column", "str_match(status, '50')"],
+      ["LIKE", "path LIKE '%/api%'"],
+      ["IN", "code IN (500, 503)"],
+      ["a boolean literal", "is_error = true"],
+      ["a column on the right", "code = status"],
+      ["a function on the left", "lower(level) = 'warn'"],
+      ["NOT", "NOT level = 'warn'"],
+    ])("counts %s in SQL", (_, rawQuery) => {
+      const p = buildPrefillFromLogs(logs({ rawQuery }));
+      expect(p.queryType).toBe("sql");
+      expect(p.sql).toBe(
+        `SELECT count(*) AS matches FROM "k8s_logs" WHERE ${rawQuery} HAVING count(*) >= 1`,
+      );
     });
 
     it("turns a filter the builder cannot draw into a saveable count of the resolved filter", () => {

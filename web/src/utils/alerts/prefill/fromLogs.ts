@@ -31,7 +31,7 @@ import {
   type AlertPrefillWarning,
 } from "@/ts/interfaces/alertPrefill";
 import { parseSqlFilter } from "@/utils/query/filterBarParser";
-import { OPERATORS, type FilterNode } from "@/utils/query/filterBar";
+import type { FilterNode } from "@/utils/query/filterBar";
 import { ENGINE_SPELLINGS, engineCodec } from "@/components/filterBar/codecs/engineCodec";
 import {
   firstAggregateAlias,
@@ -115,24 +115,57 @@ const readsMultipleStreams = (sql: string): boolean => {
   return streams.size > 1;
 };
 
-// The alert engine has no NOT group, no full-text match_all, no IS TRUE spelling,
-// and the builder refuses an empty value, so those stay SQL.
 const engineCanDraw = (node: FilterNode): boolean => {
   if (node.kind === "raw") return false;
   if (node.kind === "group") return !node.negate && node.items.every(engineCanDraw);
-  if (!node.field || !(node.operator in ENGINE_SPELLINGS) || node.isSpelling) return false;
-  // The builder evaluates with regexp_like; the search's re_match rewrites escapes first.
-  if (node.operator === "regex" || node.operator === "not_regex") return false;
-  if (OPERATORS[node.operator].arity === "none") return true;
-  return node.values.length > 0 && node.values.every((value) => value !== "");
+  return !!node.field && node.operator in ENGINE_SPELLINGS && !node.isSpelling;
 };
 
-// The builder stores values as text and the backend parses text as i64 for an integer
-// column, so an unquoted fraction or exponent only keeps its meaning in SQL.
-const hasFractionalNumber = (filter: string): boolean =>
-  /(?<![\w.])\d*\.\d+|(?<![\w.])\d+(?:\.\d+)?[eE][-+]?\d+/.test(
-    filter.replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"/g, ""),
-  );
+const FILTER_TOKEN =
+  /\s+|'(?:[^']|'')*'|"(?:[^"]|"")*"|-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?|<=|>=|!=|<>|[=<>()]|[A-Za-z_][\w.]*/y;
+const COMPARISONS = new Set(["=", "!=", "<", "<=", ">", ">="]);
+const KEYWORDS = /^(?:and|or|not|is|null|true|false|like|ilike|in|between)$/i;
+
+/**
+ * The count SQL is always exact, so the builder takes only what it evaluates the same way:
+ * AND/OR of `field <op> 'text'|integer` and `field IS [NOT] NULL` on a real column.
+ */
+const isPlainFilter = (where: string): boolean => {
+  const tokens: string[] = [];
+  for (FILTER_TOKEN.lastIndex = 0; FILTER_TOKEN.lastIndex < where.length;) {
+    const match = FILTER_TOKEN.exec(where);
+    if (!match) return false;
+    if (match[0].trim()) tokens.push(match[0]);
+  }
+  let at = 0;
+  const keyword = (word: string) => tokens[at]?.toLowerCase() === word && !!++at;
+  const field = (): boolean => {
+    const token = tokens[at++] ?? "";
+    const name = token.startsWith('"') ? token.slice(1, -1) : token;
+    // Logs puts a literal in place of _stream_name, so it names no column.
+    if (!/^[A-Za-z_"]/.test(token) || name.toLowerCase() === "_stream_name") return false;
+    return token.startsWith('"') || !KEYWORDS.test(token);
+  };
+  const leaf = (): boolean => {
+    if (!field()) return false;
+    if (keyword("is")) return (keyword("not"), keyword("null"));
+    if (!COMPARISONS.has(tokens[at++])) return false;
+    const value = tokens[at++] ?? "";
+    // The builder keeps a value as text: an empty one is refused, a fraction misread as i64.
+    return /^'(?:[^']|'')+'$/.test(value) || /^-?\d+$/.test(value);
+  };
+  const term = (): boolean => {
+    if (tokens[at] !== "(") return leaf();
+    at++;
+    return expression() && tokens[at++] === ")";
+  };
+  const expression = (): boolean => {
+    if (!term()) return false;
+    while (keyword("and") || keyword("or")) if (!term()) return false;
+    return true;
+  };
+  return tokens.length > 0 && expression() && at === tokens.length;
+};
 
 // Ids by position, so the adapter stays pure (the codec mints random ones).
 const relabel = (node: any, path: string): void => {
@@ -146,7 +179,7 @@ const relabel = (node: any, path: string): void => {
 
 /** The filter as alert builder conditions, or null when the builder cannot draw all of it. */
 const filterConditions = (filter: string): AlertPrefillConditionGroup | null => {
-  const tree = filter && !hasFractionalNumber(filter) ? parseSqlFilter(filter) : null;
+  const tree = isPlainFilter(filter) ? parseSqlFilter(filter) : null;
   if (!tree || !tree.items.length || !engineCanDraw(tree)) return null;
   const group = engineCodec().serialize(tree, { fields: [] }) as AlertPrefillConditionGroup;
   relabel(group, "");
@@ -238,9 +271,7 @@ export const buildPrefillFromLogs = (input: LogsPrefillInput): AlertPrefill => {
   });
   // With one stream and no readable arm, a typed filter the builder draws as is is still safe.
   const typedConditions =
-    !input.sqlMode && !perStream.length && streams.length === 1 && !/_stream_name/i.test(filter)
-      ? filterConditions(filter)
-      : null;
+    !input.sqlMode && !perStream.length && streams.length === 1 ? filterConditions(filter) : null;
   if (typedConditions) {
     perStream.push({
       stream: streams[0],
