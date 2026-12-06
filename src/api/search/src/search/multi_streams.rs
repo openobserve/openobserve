@@ -31,6 +31,7 @@ use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search_service::{
     self as SearchService,
+    input::SearchInput,
     streaming::{collect, process_search_stream_request_multi},
 };
 use tokio::sync::mpsc;
@@ -85,7 +86,7 @@ impl utoipa::ToSchema for MultiSearchResponse {
 
 /// A multi search request that passed parsing and authorization, ready to run.
 struct MultiSearch {
-    queries: Vec<search::Request>,
+    inputs: Vec<SearchInput>,
     /// A `#ResultArray#` VRL run over every query's rows once all of them finish.
     post_vrl: Option<String>,
     per_query_response: bool,
@@ -185,17 +186,13 @@ pub async fn search_multi(
     };
     let (org_id, stream_type) = (ctx.org_id.as_str(), ctx.stream_type);
     let MultiSearch {
-        queries,
+        inputs,
         post_vrl,
         per_query_response,
     } = match prepare_multi(&ctx, multi_req).await {
         Ok(v) => v,
         Err(refusal) => return with_multi_metric(start, org_id, stream_type, refusal.response),
     };
-    let inputs = queries
-        .into_iter()
-        .map(|req| ctx.search_input(req))
-        .collect();
     let res = match collect::search_multi(inputs, per_query_response, post_vrl)
         .instrument(http_span)
         .await
@@ -731,7 +728,7 @@ pub async fn search_multi_stream(
         Err(refusal) => Err(refusal),
     };
     let MultiSearch {
-        queries, post_vrl, ..
+        inputs, post_vrl, ..
     } = match prepared {
         Ok(v) => v,
         Err(refusal) => {
@@ -745,10 +742,6 @@ pub async fn search_multi_stream(
     let (tx, rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
 
     let (org_id, trace_id) = (ctx.org_id.clone(), ctx.trace_id.clone());
-    let inputs = queries
-        .into_iter()
-        .map(|req| ctx.search_input(req))
-        .collect();
     let search = process_search_stream_request_multi(inputs, tx, post_vrl).instrument(http_span);
     // Only a run that reached every query's end is audited, as a success.
     tokio::spawn(async move {
@@ -838,7 +831,10 @@ async fn prepare_multi(
         }
     }
     Ok(MultiSearch {
-        queries,
+        inputs: queries
+            .into_iter()
+            .map(|req| ctx.search_input(req))
+            .collect(),
         post_vrl,
         per_query_response: multi_req.per_query_response,
     })

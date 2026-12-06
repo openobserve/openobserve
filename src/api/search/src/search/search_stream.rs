@@ -203,7 +203,7 @@ pub async fn values_http2_stream(
     };
     #[cfg(feature = "enterprise")]
     let audit_ctx = ctx.audit_context("_values_stream", &body);
-    let (req, field) = match prepare_values_stream(&mut ctx, &body).await {
+    let (input, field) = match prepare_values_stream(&mut ctx, &body).await {
         Ok(v) => v,
         Err(refusal) => {
             #[cfg(feature = "enterprise")]
@@ -213,7 +213,6 @@ pub async fn values_http2_stream(
         }
     };
 
-    let input = ctx.search_input(req);
     serve_stream_search(
         ctx,
         #[cfg(feature = "enterprise")]
@@ -299,7 +298,7 @@ fn stream_error_event(err: &infra::errors::Error) -> StreamResponses {
 async fn prepare_values_stream(
     ctx: &mut SearchCtx,
     body: &[u8],
-) -> Result<(Request, String), Refusal> {
+) -> Result<(SearchInput, String), Refusal> {
     let values_req: ValuesRequest =
         json::from_slice(body).map_err(|e| Refusal::error(e.into(), &ctx.trace_id))?;
     super::prepare_values(ctx, values_req)

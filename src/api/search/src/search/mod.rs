@@ -53,6 +53,7 @@ use search::{
 };
 use search_service as SearchService;
 use search_service::{
+    input::SearchInput,
     query_range::get_max_query_range,
     streaming::{collect, collect::search_partition_mode},
 };
@@ -586,7 +587,7 @@ pub async fn build_search_request_per_field(
 pub(crate) async fn prepare_values(
     ctx: &mut SearchCtx,
     mut values_req: ValuesRequest,
-) -> Result<Vec<(Request, FieldName)>, Refusal> {
+) -> Result<Vec<(SearchInput, FieldName)>, Refusal> {
     let trace_id = ctx.trace_id.clone();
     if let Some(refusal) = protected_values_refusal(&values_req.stream_name, &trace_id) {
         return Err(refusal);
@@ -634,7 +635,7 @@ pub(crate) async fn prepare_values(
     }
     Ok(reqs
         .into_iter()
-        .map(|(req, _, field)| (req, field))
+        .map(|(req, _, field)| (ctx.search_input(req), field))
         .collect())
 }
 
@@ -713,14 +714,12 @@ async fn values_inner(mut ctx: SearchCtx, stream_name: &str, http_span: Span) ->
     let mut resp = config::meta::search::Response::default();
     let mut work_group_set = Vec::with_capacity(field_reqs.len());
     let (mut size, mut range, mut sql, mut num_fn) = (0, (0, 0), String::new(), 0);
-    for (req, field) in field_reqs {
-        (size, range) = (req.query.size, (req.query.start_time, req.query.end_time));
-        num_fn = req.query.query_fn.is_some() as u16;
-        sql = req.query.sql.clone();
-        let ret = match collect::search(ctx.search_input(req))
-            .instrument(http_span.clone())
-            .await
-        {
+    for (input, field) in field_reqs {
+        let query = &input.req.query;
+        (size, range) = (query.size, (query.start_time, query.end_time));
+        num_fn = query.query_fn.is_some() as u16;
+        sql = query.sql.clone();
+        let ret = match collect::search(input).instrument(http_span.clone()).await {
             Ok(res) => res,
             Err(err) => {
                 http_report_metrics(start, org_id, stream_type, "500", "_values/v1", "", "");
