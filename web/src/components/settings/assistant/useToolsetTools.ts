@@ -81,7 +81,7 @@ const sameConnection = (a: Mcp, b: Mcp): boolean =>
   a.auth.scope.trim() === b.auth.scope.trim();
 
 /** Every credential is filled in, so a discovery never runs on half-typed ones.
- * `saved`: an authorization-code toolset lists tools only with the settings its saved connection was made for. */
+ * `saved`: authorization-code discovery uses the saved connection, so only its saved settings. */
 export function readyToDiscover(mcp: Mcp, saved?: Mcp | null): boolean {
   const secret = sentValue(mcp.auth.secret);
   return (
@@ -112,9 +112,11 @@ export function useToolsetTools(options: {
   // The request the last successful discovery made, and when it ran (microseconds).
   const verified = ref<{ key: string; at: number } | null>(null);
   let seq = 0;
+  // A connection made or lost changes what a discovery runs as, so it voids the last one too.
+  const requestKey = (mcp: Mcp) => discoveryKey(mcp) + (options.connected?.() ? "+connected" : "");
 
   const current = computed(
-    () => !!tools.value && verified.value?.key === discoveryKey(options.mcp.value),
+    () => !!tools.value && verified.value?.key === requestKey(options.mcp.value),
   );
   const lists = computed(() =>
     current.value
@@ -124,7 +126,7 @@ export function useToolsetTools(options: {
 
   // Any endpoint or connection change voids the request in flight and the tools shown.
   watch(
-    () => discoveryKey(options.mcp.value) + (options.connected?.() ? "+connected" : ""),
+    () => requestKey(options.mcp.value),
     (key, previous) => {
       if (key === previous) return;
       seq++;
@@ -137,7 +139,7 @@ export function useToolsetTools(options: {
   async function discover() {
     const mcp = options.mcp.value;
     if (!readyToDiscover(mcp, options.connected?.())) return;
-    const key = discoveryKey(mcp);
+    const key = requestKey(mcp);
     const auth = authOf(mcp);
     const config = {
       url: mcp.url,
@@ -182,7 +184,7 @@ export function useToolsetTools(options: {
 
   /** The `tools_verified_at` to save: only when the saved endpoint is the one listed. */
   function verifiedAt(mcp: Mcp): number | undefined {
-    return verified.value?.key === discoveryKey(mcp) ? verified.value.at : undefined;
+    return verified.value?.key === requestKey(mcp) ? verified.value.at : undefined;
   }
 
   return {

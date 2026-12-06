@@ -1223,6 +1223,10 @@ describe("AssistantToolsetForm OAuth authorization code", () => {
     const w = (wrapper = await mountForm({ editId: "ts_1" }));
     await w.find('[data-test="ai-toolset-oauth-disconnect"]').trigger("click");
     await settle();
+    // The old state stays on screen until the reload lands, so its buttons stay off.
+    expect(
+      w.find('[data-test="ai-toolset-oauth-disconnect"]').attributes("disabled"),
+    ).toBeDefined();
     await editDescription(w, "Typed during reload");
     release({ data: NOT_CONNECTED });
     await settle();

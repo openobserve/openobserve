@@ -1084,13 +1084,16 @@ async function disconnect() {
     toast({ variant: "success", message: t("aiToolset.oauth.disconnectedToast") });
   } catch {
     toast({ variant: "error", message: t("aiToolset.oauth.disconnectFailed") });
+    disconnecting.value = false;
     return;
+  }
+  try {
+    await reloadToolset();
+  } catch {
+    toast({ variant: "error", message: t("aiToolset.oauth.reloadFailed") });
   } finally {
     disconnecting.value = false;
   }
-  await reloadToolset().catch(() =>
-    toast({ variant: "error", message: t("aiToolset.oauth.reloadFailed") }),
-  );
 }
 
 function setSkill(value: string) {
@@ -1205,6 +1208,8 @@ function keptVerifiedAt(mcp: ToolsetFormValues["mcp"]): number | undefined {
   const at = (record.data.value as { data?: { tools_verified_at?: unknown } } | undefined)?.data
     ?.tools_verified_at;
   if (!stored || typeof at !== "number") return undefined;
+  // The mark was earned by a connection that is gone.
+  if (authCode.value && !connection.value) return undefined;
   return discoveryKey(mcp) === discoveryKey(stored) ? at : undefined;
 }
 
