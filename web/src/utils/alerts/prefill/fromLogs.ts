@@ -27,6 +27,7 @@ import {
   ALERT_PREFILL_VERSION,
   type AlertPrefill,
   type AlertPrefillConditionGroup,
+  type AlertPrefillStreamQuery,
   type AlertPrefillWarning,
 } from "@/ts/interfaces/alertPrefill";
 import { parseSqlFilter } from "@/utils/query/filterBarParser";
@@ -187,13 +188,11 @@ const unionArms = (sql: string): string[] => {
   return arms;
 };
 
-/** The WHERE the resolved search applies to `streamName`, or null for an unexpected shape. */
-const resolvedFilterOf = (sql: string, streamName: string): string | null => {
+/** Each stream's WHERE in the resolved search, or null for an unexpected shape. */
+const resolvedArms = (sql: string): { stream: string; where: string }[] | null => {
   const arms = unionArms(sql).map((arm) => arm.match(RESOLVED_ARM));
   if (arms.some((arm) => !arm)) return null;
-  // A stream with no full-text index can be left out of the search, so match the arm by name.
-  const arm = arms.find((match) => unquoteStream(match![1]) === streamName) ?? arms[0];
-  return (arm![2] ?? "").trim();
+  return arms.map((arm) => ({ stream: unquoteStream(arm![1]), where: (arm![2] ?? "").trim() }));
 };
 
 /**
@@ -203,11 +202,23 @@ const resolvedFilterOf = (sql: string, streamName: string): string | null => {
 const countSql = (streamName: string, where: string): string =>
   `SELECT count(*) AS matches FROM ${quoteStream(streamName)}${where ? ` WHERE ${where}` : ""} HAVING count(*) >= 1`;
 
+/** One stream's alert query: its WHERE drawn when the builder can, else counted; both fire on one match. */
+const streamQuery = (stream: string, where: string, filter: string): AlertPrefillStreamQuery => {
+  const conditions = filter ? filterConditions(where) : null;
+  return conditions
+    ? { queryType: "custom", conditions, triggerThreshold: 1, triggerOperator: ">=" }
+    : {
+        queryType: "sql",
+        sql: countSql(stream, where),
+        triggerThreshold: 1,
+        triggerOperator: ">=",
+      };
+};
+
 export const buildPrefillFromLogs = (input: LogsPrefillInput): AlertPrefill => {
   const warnings: AlertPrefillWarning[] = [];
 
   const streams = input.streamNames?.filter(Boolean) ?? [];
-  const streamName = streams[0] ?? "";
 
   if (!streams.length) {
     warnings.push(warn("noStream", "blocking"));
@@ -218,25 +229,43 @@ export const buildPrefillFromLogs = (input: LogsPrefillInput): AlertPrefill => {
   // resolved filter — say so, because the query will not look like what was typed.
   const filter = input.heldFilterDropped ? "" : (input.rawQuery ?? "").trim();
   let sql = ((input.sqlMode ? input.rawQuery : input.resolvedSql) ?? "").trim();
-  // Logs rewrites the typed filter per stream (_stream_name, mapped fields), so the
-  // alert reads the selected stream's resolved WHERE, not the text that was typed.
-  const where = input.sqlMode
-    ? null
-    : resolvedFilterOf(stripDisplayOnlyClauses(sql).sql, streamName);
-  const conditions = filter && where ? filterConditions(where) : null;
+  // Logs rewrites the typed filter per stream (_stream_name, mapped fields) and leaves
+  // out a stream that lacks a filter field, so each stream alerts on its own arm only.
+  const arms = input.sqlMode ? null : resolvedArms(stripDisplayOnlyClauses(sql).sql);
+  const perStream = streams.flatMap((stream) => {
+    const arm = arms?.find((candidate) => candidate.stream === stream);
+    return arm ? [{ stream, query: streamQuery(stream, arm.where, filter) }] : [];
+  });
+  // With one stream and no readable arm, a typed filter the builder draws as is is still safe.
+  const typedConditions =
+    !input.sqlMode && !perStream.length && streams.length === 1 && !/_stream_name/i.test(filter)
+      ? filterConditions(filter)
+      : null;
+  if (typedConditions) {
+    perStream.push({
+      stream: streams[0],
+      query: {
+        queryType: "custom",
+        conditions: typedConditions,
+        triggerThreshold: 1,
+        triggerOperator: ">=",
+      },
+    });
+  }
+  if (!input.sqlMode && streams.length && !perStream.length) {
+    // The template stays in `sql`, so the form never receives a query no stream runs.
+    warnings.push(warn("unresolvedQuery", "blocking"));
+  }
+
+  const candidates = input.sqlMode || !perStream.length ? streams : perStream.map((p) => p.stream);
+  const streamName = candidates[0] ?? "";
+  const chosen = perStream[0]?.query;
+  const conditions = chosen?.conditions ?? null;
+  if (chosen) sql = chosen.sql ?? "";
   if (input.heldFilterDropped) {
     warnings.push(warn("heldFilterDropped", "warning"));
   } else if (!input.sqlMode && filter && !conditions) {
     warnings.push(warn("convertedToSql", "info"));
-  }
-
-  let counted = false;
-  if (conditions) {
-    sql = "";
-  } else if (where !== null && streamName) {
-    // An unexpected shape stays as resolved, so an unresolved template still blocks.
-    sql = countSql(streamName, where);
-    counted = true;
   }
 
   // Time bucketing produces one row per bucket; an alert evaluates a single
@@ -251,7 +280,7 @@ export const buildPrefillFromLogs = (input: LogsPrefillInput): AlertPrefill => {
   warnings.push(...stripped.warnings);
   if (input.sqlMode && SELECT_STAR.test(sql)) warnings.push(warn("selectStarInSql", "warning"));
 
-  const multiStream = input.sqlMode ? !!sql && readsMultipleStreams(sql) : streams.length > 1;
+  const multiStream = input.sqlMode ? !!sql && readsMultipleStreams(sql) : candidates.length > 1;
   if (multiStream) {
     warnings.push(warn("joinSingleStream", "warning", { stream: streamName }));
   }
@@ -285,14 +314,21 @@ export const buildPrefillFromLogs = (input: LogsPrefillInput): AlertPrefill => {
     name: `Alert_from_${sanitizeAlertNamePart(streamName, "logs")}`,
     streamType: input.streamType || "logs",
     streamName,
-    streamCandidates: streams.map((name) => ({ name, type: input.streamType || "logs" })),
+    // Each candidate carries its own query, so picking another stream in the dialog swaps both.
+    streamCandidates: candidates.map((name) => ({
+      name,
+      type: input.streamType || "logs",
+      ...(perStream.length > 1
+        ? { query: perStream.find((entry) => entry.stream === name)!.query }
+        : {}),
+    })),
     // Both drawn and counted filters fire on the first match, so they alert alike.
     ...(conditions
       ? { queryType: "custom" as const, conditions, triggerThreshold: 1, triggerOperator: ">=" }
       : {
           queryType: "sql" as const,
           sql,
-          ...(counted ? { triggerThreshold: 1, triggerOperator: ">=" } : {}),
+          ...(chosen ? { triggerThreshold: 1, triggerOperator: ">=" } : {}),
         }),
     vrlFunction: vrl,
     periodMinutes: minutes,

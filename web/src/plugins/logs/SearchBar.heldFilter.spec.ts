@@ -84,7 +84,8 @@ describe("SearchBar — a held filter never reaches an alert or a download", () 
       wrapper!.vm.searchObj.data.query = query;
       const prefill = wrapper!.vm.buildAlertPrefill();
       const keys = prefill.warnings.map((w: any) => w.key);
-      expect(prefill.sql).toBe('select * from "fts_a"');
+      // The held filter is dropped, so the alert counts every record of the stream.
+      expect(prefill.sql).toBe('SELECT count(*) AS matches FROM "fts_a" HAVING count(*) >= 1');
       expect(keys).toContain("heldFilterDropped");
       expect(keys).not.toContain("textFilterDropped");
       expect(keys).not.toContain("convertedToSql");
@@ -95,7 +96,9 @@ describe("SearchBar — a held filter never reaches an alert or a download", () 
   it("carries a filter it can run into the logs alert without the warning", () => {
     wrapper!.vm.searchObj.data.query = "status=500 -404";
     const prefill = wrapper!.vm.buildAlertPrefill();
-    expect(prefill.sql).toBe(`select * from "fts_a"  WHERE status = 500 AND NOT match_all('404')`);
+    expect(prefill.sql).toBe(
+      `SELECT count(*) AS matches FROM "fts_a" WHERE status = 500 AND NOT match_all('404') HAVING count(*) >= 1`,
+    );
     expect(prefill.warnings.map((w: any) => w.key)).not.toContain("heldFilterDropped");
   });
 

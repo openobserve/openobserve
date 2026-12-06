@@ -262,6 +262,22 @@ const dedupeWarnings = (warnings: AlertPrefillWarning[]): AlertPrefillWarning[] 
   return [...byId.values()];
 };
 
+/** The prefill for the stream the user confirmed, with that stream's own query when it has one. */
+export const withStream = (prefill: AlertPrefill, streamName: string): AlertPrefill => {
+  const query = prefill.streamCandidates?.find((candidate) => candidate.name === streamName)?.query;
+  if (!query) return { ...prefill, streamName };
+  // Every key is set, so a custom query clears the other stream's SQL and the reverse.
+  return {
+    ...prefill,
+    streamName,
+    queryType: query.queryType,
+    sql: query.sql,
+    conditions: query.conditions,
+    triggerThreshold: query.triggerThreshold,
+    triggerOperator: query.triggerOperator,
+  };
+};
+
 /**
  * The single enforcement point for the contract's invariants. Every launcher
  * call and every conformance test goes through this, so an adapter cannot ship

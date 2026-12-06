@@ -53,9 +53,20 @@ export interface AlertPrefillWarning {
   level: AlertPrefillWarningLevel;
 }
 
+/** The query one candidate stream runs, when a surface resolves its filter per stream. */
+export interface AlertPrefillStreamQuery {
+  queryType: "custom" | "sql";
+  sql?: string;
+  conditions?: AlertPrefillConditionGroup;
+  triggerThreshold?: number;
+  triggerOperator?: string;
+}
+
 export interface AlertPrefillStreamCandidate {
   name: string;
   type: string;
+  /** Replaces the prefill's query when this stream is chosen. */
+  query?: AlertPrefillStreamQuery;
 }
 
 /** The alert conditions-builder group shape (mirrors defaultAlertValue()). */

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { buildPrefillFromLogs, logsAlertSnapshot, type LogsPrefillInput } from "./fromLogs";
-import { isPrefillBlocked, normalizePrefill } from "../alertPrefill";
+import { isPrefillBlocked, normalizePrefill, withStream } from "../alertPrefill";
 
 // Unless a case says otherwise, Logs resolves the typed filter to itself.
 const logs = (overrides: Partial<LogsPrefillInput> = {}): LogsPrefillInput => {
@@ -166,6 +166,80 @@ describe("buildPrefillFromLogs", () => {
         `SELECT count(*) AS matches FROM "app" WHERE level = 'error' AND 'app' != 'rum' HAVING count(*) >= 1`,
       );
       expect(JSON.stringify(p.conditions ?? null)).not.toContain("_stream_name");
+    });
+
+    it("rebuilds the count for a second stream the user picks, with that stream's own literal", () => {
+      const p = buildPrefillFromLogs(
+        logs({
+          streamNames: ["app", "rum"],
+          rawQuery: "level = 'error' AND _stream_name != 'rum'",
+          resolvedSql: `select *, 'app' as _stream_name from "app" WHERE level = 'error' AND 'app' != 'rum' UNION ALL BY NAME select *, 'rum' as _stream_name from "rum" WHERE level = 'error' AND 'rum' != 'rum'`,
+        }),
+      );
+      const rum = withStream(normalizePrefill(p), "rum");
+      expect(rum.streamName).toBe("rum");
+      expect(rum.queryType).toBe("sql");
+      expect(rum.sql).toBe(
+        `SELECT count(*) AS matches FROM "rum" WHERE level = 'error' AND 'rum' != 'rum' HAVING count(*) >= 1`,
+      );
+    });
+
+    it("rebuilds the builder conditions for a second stream under its own mapped column", () => {
+      const p = buildPrefillFromLogs(
+        logs({
+          streamNames: ["app", "rum"],
+          rawQuery: "severity = 'error'",
+          resolvedSql: `select *, 'app' as _stream_name from "app" WHERE level = 'error' UNION ALL BY NAME select *, 'rum' as _stream_name from "rum" WHERE severity = 'error'`,
+        }),
+      );
+      const rum = withStream(normalizePrefill(p), "rum");
+      expect(rum.queryType).toBe("custom");
+      expect(rum.sql).toBeUndefined();
+      expect(rum.conditions!.conditions).toEqual([
+        expect.objectContaining({ column: "severity", operator: "=", value: "error" }),
+      ]);
+      expect(withStream(normalizePrefill(p), "app").conditions!.conditions).toEqual([
+        expect.objectContaining({ column: "level" }),
+      ]);
+    });
+
+    // Logs leaves out a stream that lacks a filter field; that stream has no query to alert on.
+    it("offers only the streams the search ran, never one with another stream's filter", () => {
+      const p = buildPrefillFromLogs(
+        logs({
+          streamNames: ["a", "b"],
+          rawQuery: "code = 500",
+          resolvedSql: `select *, 'b' as _stream_name from "b" WHERE code = 500`,
+        }),
+      );
+      expect(p.streamName).toBe("b");
+      expect(p.streamCandidates).toEqual([{ name: "b", type: "logs" }]);
+      expect(p.conditions!.conditions).toEqual([
+        expect.objectContaining({ column: "code", value: "500" }),
+      ]);
+      expect(keys(p)).not.toContain("joinSingleStream");
+    });
+
+    it("blocks a multi-stream search whose resolved query names no selected stream", () => {
+      const p = normalizePrefill(
+        buildPrefillFromLogs(
+          logs({
+            streamNames: ["a", "b"],
+            rawQuery: "code = 500",
+            resolvedSql: 'select [FIELD_LIST] from "[INDEX_NAME]" [WHERE_CLAUSE]',
+          }),
+        ),
+      );
+      expect(isPrefillBlocked(p)).toBe(true);
+      expect(p.conditions).toBeUndefined();
+    });
+
+    it("draws a single stream's plain typed filter when its resolved query cannot be read", () => {
+      const p = buildPrefillFromLogs(
+        logs({ rawQuery: "code = 500", resolvedSql: 'select [FIELD_LIST] from "[INDEX_NAME]"' }),
+      );
+      expect(p.queryType).toBe("custom");
+      expect(isPrefillBlocked(normalizePrefill(p))).toBe(false);
     });
 
     it("draws an equivalent field under the column the selected stream has", () => {
