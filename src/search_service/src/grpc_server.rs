@@ -103,7 +103,7 @@ impl Search for Searcher {
         let req = req.into_inner();
         set_parent_or_trace_id(&tracing::Span::current(), parent_cx, &req.trace_id);
 
-        let request =
+        let mut request =
             json::from_slice::<search::MultiStreamRequest>(&req.request).map_err(|e| {
                 Status::internal(format!("failed to parse multi-stream search request: {e}"))
             })?;
@@ -111,6 +111,10 @@ impl Search for Searcher {
         let stream_type = StreamType::from(req.stream_type.as_str());
         let raw_streams = search::RawStreams::from(req.raw_streams);
         let trace_id = SearchService::leader_trace_id(&req.trace_id);
+        // A multi-window alert's `#ResultArray#` VRL compares its windows, so it sees them all at
+        // once; the response keeps the rows flat unless the caller asked for one array per query.
+        let per_query_response = request.per_query_response;
+        request.per_query_response = true;
         let (queries, post_vrl) = request.split_queries();
 
         let mut inputs = Vec::with_capacity(queries.len());
@@ -125,7 +129,7 @@ impl Search for Searcher {
             );
         }
 
-        let ret = collect::search_multi(inputs, request.per_query_response, post_vrl).await;
+        let ret = collect::search_multi(inputs, per_query_response, post_vrl).await;
         search_reply(req.trace_id, ret)
     }
 

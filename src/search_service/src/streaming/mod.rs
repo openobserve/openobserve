@@ -40,13 +40,16 @@ use tokio::sync::mpsc;
 use tracing::Instrument;
 use usage_reporting::http_report_metrics;
 
-pub use self::multi::{QueryError, stream_multi_search};
 use self::{
     emit::Emitter,
     page::Pagination,
     plan::{ChunkFinish, SearchPlan},
     progress::TimeProgress,
     sorting::sort_unordered_chunk,
+};
+pub use self::{
+    multi::{QueryError, stream_multi_search},
+    vrl::apply_result_array_vrl,
 };
 use crate::{
     self as SearchService,
@@ -231,7 +234,7 @@ impl<'a> PartitionedSearch<'a> {
         Ok(res)
     }
 
-    /// Cuts a partition result down to its share of the requested page and the row cap.
+    /// Cuts a partition result down to its share of the requested page.
     fn cut_to_page(&mut self, res: &mut Response) {
         let streaming_aggs = self.streaming_id.is_some();
 
@@ -241,18 +244,23 @@ impl<'a> PartitionedSearch<'a> {
         if !streaming_aggs {
             self.pagination.take(res);
         }
-
-        if let Some(cap) = self.row_cap {
-            // Streaming aggs chunks replace each other, so each holds every row so far.
-            let before = if streaming_aggs { 0 } else { self.records };
-            apply_row_cap(res, cap, before);
-        }
     }
 
     /// Finishes a chunk over `window`, counts it for the summary log and sends it; false once the
     /// client has left.
     async fn send_chunk(&mut self, mut res: Response, window: (i64, i64)) -> bool {
         self.finish.apply(&mut res, &self.input.trace_id);
+
+        // After the finish, whose result array VRL may add rows the cap must still cut.
+        if let Some(cap) = self.row_cap {
+            // Streaming aggs chunks replace each other, so each holds every row so far.
+            let before = if self.streaming_id.is_some() {
+                0
+            } else {
+                self.records
+            };
+            apply_row_cap(&mut res, cap, before);
+        }
 
         self.scan_size += res.scan_size;
         self.scan_records += res.scan_records;
@@ -383,8 +391,9 @@ mod tests {
     use tracing_subscriber::Registry;
 
     use super::{
-        CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE, SearchInput, add_partial_error_message,
-        apply_range_warning, apply_row_cap, stream_search,
+        CAPPED_RESULTS_MSG, ChunkFinish, Emitter, PARTIAL_ERROR_RESPONSE_MESSAGE,
+        PartitionedSearch, SearchInput, SearchPlan, add_partial_error_message, apply_range_warning,
+        apply_row_cap, stream_search,
     };
 
     #[test]
@@ -429,6 +438,45 @@ mod tests {
         apply_row_cap(&mut later, 4, 3);
         assert_eq!((later.hits.len(), later.total), (1, 1));
         assert!(later.is_partial);
+    }
+
+    #[tokio::test]
+    async fn the_row_cap_cuts_the_rows_a_result_array_vrl_adds() {
+        let input = SearchInput::new("t", "org", StreamType::Logs, Request::default());
+        let (tx, mut rx) = mpsc::channel(1);
+        let plan = SearchPlan {
+            chunk_finish: ChunkFinish {
+                org_id: "org".to_string(),
+                all_streams: "logs".to_string(),
+                result_array_vrl: Some(
+                    "#ResultArray#SkipVRL#\n. = append(array!(.), [{\"a\": 2}, {\"a\": 3}])"
+                        .to_string(),
+                ),
+                is_histogram_eligible: None,
+                clamp: None,
+            },
+            row_cap: Some(2),
+        };
+        let mut run = PartitionedSearch::new(&input, Emitter::new("t".to_string(), tx), plan);
+
+        let res = Response {
+            hits: vec![serde_json::json!({ "a": 1 })],
+            total: 1,
+            ..Default::default()
+        };
+        assert!(run.send_chunk(res, (0, 1)).await);
+
+        let Some(Ok(StreamResponses::SearchResponse { results, .. })) = rx.recv().await else {
+            panic!("expected a search response");
+        };
+        assert_eq!(results.hits.len(), 2, "{:?}", results.function_error);
+        assert!(results.is_partial);
+        assert!(
+            results
+                .function_error
+                .iter()
+                .any(|e| e == CAPPED_RESULTS_MSG)
+        );
     }
 
     #[tokio::test]

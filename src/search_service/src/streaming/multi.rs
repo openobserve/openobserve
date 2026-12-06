@@ -30,7 +30,10 @@ use config::{
     },
     utils::{flatten, json},
 };
-use tokio::sync::mpsc;
+use tokio::{
+    sync::mpsc,
+    task::{AbortHandle, JoinHandle},
+};
 use tracing::Instrument;
 use usage_reporting::report_request_usage_stats;
 
@@ -90,6 +93,15 @@ impl QueryProgress {
     }
 }
 
+/// Aborts the spawned queries when the multi search ends or is dropped before they finish.
+struct AbortQueries(Vec<AbortHandle>);
+
+impl Drop for AbortQueries {
+    fn drop(&mut self) {
+        self.0.iter().for_each(AbortHandle::abort);
+    }
+}
+
 /// Runs independent queries of one request concurrently, each in its own mode, and streams their
 /// chunks and errors tagged with their query index. Returns false when the client left early.
 #[tracing::instrument(name = "service::search::search_multi_stream_h2", skip_all)]
@@ -127,7 +139,7 @@ pub async fn stream_multi_search(
     let buffer = post_vrl.is_some();
     let span = tracing::Span::current();
     let progress = Arc::new(QueryProgress::new(total_queries));
-    let query_tasks: Vec<_> = inputs
+    let query_tasks = inputs
         .into_iter()
         .enumerate()
         .map(|(query_index, mut input)| {
@@ -135,20 +147,27 @@ pub async fn stream_multi_search(
             let query = run_query(input, query_index, emit.clone(), progress.clone(), buffer);
             tokio::spawn(query.instrument(span.clone()))
         })
-        .collect();
+        .collect::<Vec<_>>();
+    let _abort = AbortQueries(query_tasks.iter().map(JoinHandle::abort_handle).collect());
 
     // Each query's last chunk in query order, kept only for the post-search VRL.
     let mut buffered = Vec::with_capacity(total_queries);
-    for task in query_tasks {
+    for (query_index, task) in query_tasks.into_iter().enumerate() {
         if emit.is_closed() {
             log::warn!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Sender closed, stopping early");
             return false;
         }
 
-        let chunk = task.await.unwrap_or_else(|e| {
-            log::error!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Task join error: {e}");
-            None
-        });
+        // A panicked query sent no error of its own, so the client hears it here.
+        let chunk = match task.await {
+            Ok(chunk) => chunk,
+            Err(e) => {
+                log::error!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Task join error: {e}");
+                let error = infra::errors::Error::Message(format!("query task failed: {e}"));
+                emit.send(Err(QueryError { query_index, error })).await;
+                None
+            }
+        };
         if buffer {
             buffered.push(chunk);
         }
@@ -423,7 +442,7 @@ mod tests {
     use tracing::Instrument;
     use tracing_subscriber::Registry;
 
-    use super::{QueryError, SearchInput, run_post_vrl, stream_multi_search};
+    use super::{AbortQueries, QueryError, SearchInput, run_post_vrl, stream_multi_search};
 
     type StreamItem = Result<StreamResponses, QueryError>;
 
@@ -568,6 +587,13 @@ for_each(result) -> |_idx, query_hits| {
             responses[1].hits.is_empty(),
             "Empty query should produce empty hits"
         );
+    }
+
+    #[tokio::test]
+    async fn dropping_the_multi_search_aborts_its_queries() {
+        let task = tokio::spawn(std::future::pending::<()>());
+        drop(AbortQueries(vec![task.abort_handle()]));
+        assert!(task.await.unwrap_err().is_cancelled());
     }
 
     #[tokio::test]

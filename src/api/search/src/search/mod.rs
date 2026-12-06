@@ -180,7 +180,7 @@ pub async fn search(
         input,
         shape,
         stream_names,
-    } = match context::prepare_search(&ctx, req, StreamPermissionResourceType::Search).await {
+    } = match context::prepare_search(&ctx, req, |_| StreamPermissionResourceType::Search).await {
         Ok(v) => v,
         Err(refusal) => return refusal.response,
     };

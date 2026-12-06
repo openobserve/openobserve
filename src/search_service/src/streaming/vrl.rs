@@ -37,7 +37,7 @@ pub(super) fn compile(vrl: &str, org_id: &str) -> Result<VRLResultResolver, Stri
 
 /// Runs a `#ResultArray#` VRL over a chunk's hits as one array; a failure keeps the hits and is
 /// reported in the chunk's function errors.
-pub(super) fn apply_result_array_vrl(
+pub fn apply_result_array_vrl(
     res: &mut Response,
     vrl: &str,
     org_id: &str,

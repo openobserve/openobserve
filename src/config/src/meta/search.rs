@@ -1435,9 +1435,12 @@ impl MultiStreamRequest {
             .clone()
             .filter(|f| self.per_query_response && RESULT_ARRAY.is_match(f));
         let mut queries = self.to_query_req();
-        for req in queries.iter_mut() {
+        for (req, sql) in queries.iter_mut().zip(&self.sql) {
             if post_vrl.is_some() {
-                req.query.query_fn = None;
+                // An old-format query inherits the post VRL, which must not also run per query.
+                if sql.is_old_format {
+                    req.query.query_fn = None;
+                }
             } else if req.query.query_fn.is_none() {
                 req.query.query_fn = top_level_fn.clone();
             }
@@ -2995,6 +2998,41 @@ mod tests {
         assert_eq!(second_req.query.sql, "SELECT * FROM table2");
         assert_eq!(second_req.query.start_time, 50); // Uses global start_time
         assert_eq!(second_req.query.end_time, 250); // Uses global end_time
+    }
+
+    #[test]
+    fn split_queries_keeps_a_query_s_own_vrl_under_a_post_vrl() {
+        let query = |query_fn: Option<&str>, is_old_format| SqlQuery {
+            sql: "SELECT * FROM t".to_string(),
+            start_time: None,
+            end_time: None,
+            query_fn: query_fn.map(base64::encode_url),
+            is_old_format,
+        };
+        let request = MultiStreamRequest {
+            sql: vec![query(Some(".x = 1"), false), query(None, true)],
+            encoding: RequestEncoding::Empty,
+            timeout: 0,
+            from: 0,
+            size: 10,
+            start_time: 0,
+            end_time: 1,
+            quick_mode: false,
+            track_total_hits: false,
+            uses_zo_fn: false,
+            query_fn: Some(base64::encode_url("#ResultArray#\n.")),
+            use_index: true,
+            regions: vec![],
+            clusters: vec![],
+            search_type: None,
+            search_event_context: None,
+            per_query_response: true,
+        };
+
+        let (queries, post_vrl) = request.split_queries();
+        assert!(post_vrl.is_some());
+        assert_eq!(queries[0].query.query_fn.as_deref(), Some(".x = 1"));
+        assert_eq!(queries[1].query.query_fn, None);
     }
 
     #[test]

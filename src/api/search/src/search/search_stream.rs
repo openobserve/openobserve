@@ -29,7 +29,10 @@ use futures::{FutureExt, stream::StreamExt};
 use hashbrown::HashMap;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
-use search_service::streaming::{EVENT_CHANNEL_SIZE, QueryError, stream_search};
+use search_service::{
+    cache::is_result_array_skip_vrl,
+    streaming::{EVENT_CHANNEL_SIZE, QueryError, apply_result_array_vrl, stream_search},
+};
 use tokio::sync::mpsc;
 use tracing::Instrument;
 
@@ -108,10 +111,7 @@ pub async fn search_http2_stream(
     );
 
     let prepared = match json::from_slice::<Request>(&body) {
-        Ok(req) => {
-            let resource = stream_resource_type(req.search_type);
-            context::prepare_search(&ctx, req, resource).await
-        }
+        Ok(req) => context::prepare_search(&ctx, req, stream_resource_type).await,
         Err(e) => Err(Refusal::error(e.into(), &ctx.trace_id)),
     };
     let Prepared { input, shape, .. } = match prepared {
@@ -175,20 +175,32 @@ pub async fn values_http2_stream(
         Err(e) => return ctx.refuse(Refusal::error(e.into(), &ctx.trace_id)).await,
     };
     ctx.stream_type = values_req.stream_type;
+    let stream_name = values_req.stream_name.clone();
     let first_field = super::prepare_values(&ctx, values_req)
         .await
         .and_then(|reqs| {
             let first = reqs.into_iter().next();
             first.ok_or_else(|| Refusal::bad_request("No valid fields to process"))
         });
-    let (input, field) = match first_field {
+    let (mut input, field) = match first_field {
         Ok(v) => v,
         Err(refusal) => return ctx.refuse(refusal).await,
     };
 
+    // A `#ResultArray#` VRL reads the `{field, values}` hit, so it runs after the reshape.
+    let query_fn = input
+        .req
+        .query
+        .query_fn
+        .take_if(|f| is_result_array_skip_vrl(f));
+    let (org_id, trace_id) = (ctx.org_id.clone(), ctx.trace_id.clone());
+
     let run = |tx| stream_search(input, tx).map(Some);
     serve_stream_search(ctx, run, http_span, move |results| {
-        reshape_values_page(results, &field)
+        reshape_values_page(results, &field);
+        if let Some(vrl) = &query_fn {
+            apply_result_array_vrl(results, vrl, &org_id, &stream_name, &trace_id);
+        }
     })
 }
 

@@ -250,11 +250,11 @@ pub(crate) struct Prepared {
 }
 
 /// Prepares, authorizes and, with `validate`, field-checks a `_search` or `_search_stream`
-/// request, converting a UI histogram.
+/// request, converting a UI histogram. `resource` picks the grant from the resolved search type.
 pub(crate) async fn prepare_search(
     ctx: &SearchCtx,
     mut req: Request,
-    resource: StreamPermissionResourceType,
+    resource: fn(Option<SearchEventType>) -> StreamPermissionResourceType,
 ) -> Result<Prepared, Refusal> {
     let stream_names = prepare(ctx, &mut req)?;
 
@@ -269,7 +269,7 @@ pub(crate) async fn prepare_search(
     let query_fn = req.query.query_fn.as_deref();
     authorize(
         ctx,
-        resource,
+        resource(req.search_type),
         &req.query.sql,
         query_fn.as_slice(),
         clear_cache,
@@ -408,4 +408,43 @@ pub(crate) async fn authorize(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use axum::http::HeaderMap;
+    use config::meta::search::{Request, SearchEventType};
+    use hashbrown::HashMap;
+    use openobserve_core::auth::UserEmail;
+
+    use super::{SearchCtx, prepare_search};
+    use crate::search::utils::StreamPermissionResourceType;
+
+    static SEEN: Mutex<Option<Option<SearchEventType>>> = Mutex::new(None);
+
+    fn record(search_type: Option<SearchEventType>) -> StreamPermissionResourceType {
+        *SEEN.lock().unwrap() = Some(search_type);
+        StreamPermissionResourceType::Search
+    }
+
+    #[tokio::test]
+    async fn the_grant_follows_the_search_type_the_url_sets() {
+        let url_query = HashMap::from([("search_type".to_string(), "insights".to_string())]);
+        let user = UserEmail {
+            user_id: "user@example.com".to_string(),
+        };
+        let span = tracing::Span::none();
+        let ctx =
+            SearchCtx::from_request("org".to_string(), user, &HeaderMap::new(), &span, url_query)
+                .await
+                .ok()
+                .unwrap();
+        let mut req = Request::default();
+        req.query.sql = "SELECT * FROM logs".to_string();
+
+        assert!(prepare_search(&ctx, req, record).await.is_ok());
+        assert_eq!(*SEEN.lock().unwrap(), Some(Some(SearchEventType::Insights)));
+    }
 }
