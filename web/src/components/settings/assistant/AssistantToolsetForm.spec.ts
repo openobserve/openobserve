@@ -92,7 +92,7 @@ const DATADOG = {
   revision: 3,
   url_template: "https://mcp.{site}/api/mcp",
   params: [{ name: "site", label: "Site", options: ["datadoghq.com"], default: "datadoghq.com" }],
-  headers: [{ name: "DD-API-KEY" }],
+  auth_options: [{ type: "headers", headers: [{ name: "DD-API-KEY" }] }],
   allowed_tools: ["search_logs"],
   write_tools: [],
   tool_classes: [{ tool: "search_logs", class: "logs" }],
@@ -104,7 +104,7 @@ const LINEAR = {
   label: "Linear",
   revision: 1,
   url_template: "https://mcp.linear.app/mcp",
-  headers: [{ name: "Authorization" }],
+  auth_options: [{ type: "headers", headers: [{ name: "Authorization" }] }],
   help: "Use a key from a dedicated user.",
   docs_url: "https://openobserve.ai/docs/integration/ai/toolsets/linear/",
   allowed_tools: ["list_issues", "save_issue", "save_comment"],
@@ -1089,7 +1089,9 @@ describe("AssistantToolsetForm OAuth authorization code", () => {
     label: "PagerDuty",
     revision: 1,
     url_template: "https://mcp.pagerduty.example/mcp",
-    auth: { type: "oauth_authorization_code", authorize_url: AUTHORIZE, scope: "incidents.read" },
+    auth_options: [
+      { type: "oauth_authorization_code", authorize_url: AUTHORIZE, scope: "incidents.read" },
+    ],
     allowed_tools: ["list_incidents"],
     write_tools: [],
   };

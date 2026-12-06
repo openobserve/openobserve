@@ -22,7 +22,11 @@ import {
   healthOf,
   matchesToolset,
   parseToolsetRows,
+  presetOAuthClientCredentials,
+  presetOAuthCode,
+  storedAuthMethod,
 } from "./assistantToolsets";
+import type { Preset } from "@/components/ai_toolsets/presets";
 
 const RAW = [
   { id: "1", name: "My_Tool", kind: "mcp", description: "Pages people", data: { url: "x" } },
@@ -99,5 +103,51 @@ describe("assistantToolsets", () => {
     expect(matchesToolset(mcp, "pages", "MCP server")).toBe(true);
     expect(matchesToolset(mcp, "skill", "MCP server")).toBe(false);
     expect(matchesToolset(mcp, "  ", "MCP server")).toBe(true);
+  });
+
+  describe("preset auth options", () => {
+    const preset = {
+      id: "github",
+      auth_options: [
+        { type: "headers", headers: [{ name: "Authorization" }] },
+        {
+          type: "oauth_authorization_code",
+          authorize_url: "https://a.example/authorize",
+          token_url: "https://a.example/token",
+          scope: "repo",
+        },
+        { type: "oauth_client_credentials", token_url: "https://c.example/token" },
+      ],
+    } as unknown as Preset;
+
+    it("reads each method's defaults from its own entry", () => {
+      expect(presetOAuthCode(preset)).toEqual({
+        authorize_url: "https://a.example/authorize",
+        token_url: "https://a.example/token",
+        scope: "repo",
+      });
+      expect(presetOAuthClientCredentials(preset)).toEqual({
+        token_url: "https://c.example/token",
+        scope: undefined,
+      });
+    });
+
+    it("has no OAuth defaults for a preset without that method", () => {
+      const tokenOnly = { id: "argo", auth_options: [preset.auth_options![0]] } as Preset;
+      expect(presetOAuthCode(tokenOnly)).toBeUndefined();
+      expect(presetOAuthClientCredentials(tokenOnly)).toBeUndefined();
+      expect(presetOAuthCode(null)).toBeUndefined();
+    });
+
+    it("reads the method a stored auth was saved with; none is a token", () => {
+      expect(storedAuthMethod({ type: "oauth_authorization_code" })).toBe(
+        "oauth_authorization_code",
+      );
+      expect(storedAuthMethod({ type: "oauth_client_credentials" })).toBe(
+        "oauth_client_credentials",
+      );
+      expect(storedAuthMethod(undefined)).toBe("headers");
+      expect(storedAuthMethod({ type: "other" })).toBe("headers");
+    });
   });
 });
