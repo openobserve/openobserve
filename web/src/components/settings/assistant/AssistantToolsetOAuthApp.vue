@@ -150,7 +150,7 @@ const mode = computed<OAuthAppMode>(() => {
     !props.editing && !!defaultUrl.value && onDefaultUrl.value && !configured.value;
   return needsSharedApp && !override.value ? "blocked" : "own";
 });
-const canUseShared = computed(() => mode.value === "own" && hasShared.value && override.value);
+const canUseShared = computed(() => mode.value === "own" && hasShared.value);
 const customUrlNote = computed(
   () => mode.value === "own" && configured.value && !!defaultUrl.value && !onDefaultUrl.value,
 );

@@ -199,6 +199,16 @@ describe("AssistantToolsetOAuthApp", () => {
       expect(lastMode(w)).toBe("shared");
     });
 
+    it("lets a saved own app switch to the shared one even when overrides are off", async () => {
+      const w = mountApp({
+        editing: true,
+        auth: codeAuth({ client_id: "mine" }),
+        available: { allow_org_override: false, presets: ["slack"] },
+      });
+      await w.find('[data-test="ai-toolset-oauth-app-use-shared"]').trigger("click");
+      expect(lastAuth(w)?.extra.app).toBe("shared");
+    });
+
     it("keeps a saved own app without blocking it when overrides are off", () => {
       const w = mountApp({
         editing: true,
