@@ -244,10 +244,8 @@ async fn merge_progress(
     }
 }
 
-/// Synchronous VRL compilation and execution for multi-stream results.
-///
-/// This is extracted as a non-async function because `VRLRuntimeConfig` is `!Send` and
-/// cannot exist across `.await` points in the async `apply_vrl_to_multi_results`.
+/// Runs the post-search VRL over every buffered query's rows, one response per query in query
+/// order. Synchronous because `VRLRuntimeConfig` is `!Send` and cannot cross an `.await`.
 fn compute_vrl_responses(
     trace_id: &str,
     org_id: &str,
@@ -255,43 +253,9 @@ fn compute_vrl_responses(
     buffered_results: &mut Vec<BufferedQuery>,
     total_queries: usize,
 ) -> Vec<Response> {
-    let input_fn = input_fn.trim().to_string();
-    let apply_over_hits = RESULT_ARRAY.is_match(&input_fn);
-
-    log::debug!(
-        "[trace_id {trace_id}] compute_vrl_responses: apply_over_hits={apply_over_hits}, total_queries={total_queries}, vrl_fn_len={}",
-        input_fn.len()
-    );
-
-    // Sort buffered results by query_index to build the 2D array in order
+    let input_fn = input_fn.trim();
     buffered_results.sort_by_key(|(idx, ..)| *idx);
-
-    // Build the 2D array: [[query0_hits...], [query1_hits...], ...]
-    let multi_hits: Vec<json::Value> = buffered_results
-        .iter()
-        .map(|(_, hits, _)| json::Value::Array(hits.clone()))
-        .collect();
-
-    log::debug!(
-        "[trace_id {trace_id}] Built 2D array with {} query arrays (sizes: [{}])",
-        multi_hits.len(),
-        multi_hits
-            .iter()
-            .map(|v| v.as_array().map_or(0, |a| a.len()).to_string())
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
-
-    // Resolve stream name for VRL context
-    let vrl_stream_name = buffered_results
-        .first()
-        .and_then(|(_, _, meta)| meta.as_ref())
-        .map(|_| "".to_string())
-        .unwrap_or_default();
-
-    log::debug!("[trace_id {trace_id}] Compiling VRL function...");
-    let mut runtime = transform::init_vrl_runtime();
-    let program = match transform::compile_vrl_function(&input_fn, org_id) {
+    let program = match transform::compile_vrl_function(input_fn, org_id) {
         Ok(program) => {
             let registry = program.config.get_custom::<TableRegistry>().unwrap();
             registry.finish_load();
@@ -299,7 +263,6 @@ fn compute_vrl_responses(
         }
         Err(err) => {
             log::error!("[trace_id {trace_id}] search_multi_stream->vrl: compile err: {err:?}");
-            // Return un-transformed results with function_error
             return buffered_results
                 .drain(..)
                 .map(|(qi, hits, meta)| {
@@ -312,154 +275,112 @@ fn compute_vrl_responses(
                 .collect();
         }
     };
-
-    log::debug!("[trace_id {trace_id}] VRL compiled successfully, applying to results...");
-
-    let mut query_errors: Vec<transform::VrlRunErrors> = (0..total_queries)
-        .map(|_| transform::VrlRunErrors::default())
-        .collect();
-    let transformed_hits: Vec<json::Value> = if apply_over_hits {
-        // Apply VRL on the entire 2D array at once
-        let row_count: usize = multi_hits
-            .iter()
-            .map(|v| v.as_array().map_or(0, |a| a.len()))
-            .sum();
-        let (ret_val, err) = transform::apply_vrl_fn_checked(
-            &mut runtime,
-            &VRLResultResolver {
-                program: program.program.clone(),
-                fields: program.fields.clone(),
-            },
-            json::Value::Array(multi_hits),
-            org_id,
-            std::slice::from_ref(&vrl_stream_name),
-        );
-        // A whole-array call fails every query's rows together.
-        let mut whole = transform::VrlRunErrors::default();
-        whole.record_rows(row_count, err);
-        query_errors = vec![whole];
-
-        match ret_val.as_array() {
-            None => {
-                log::error!(
-                    "[trace_id {trace_id}] VRL function did not return an array; returning empty hits"
-                );
-                vec![json::Value::Array(vec![]); total_queries]
-            }
-            Some(arr) => arr.clone(),
-        }
-    } else {
-        // Apply VRL per-hit within each query's array
-        multi_hits
-            .into_iter()
-            .enumerate()
-            .map(|(qi, query_hits_val)| {
-                let query_hits = match query_hits_val.as_array() {
-                    Some(arr) => arr.clone(),
-                    None => vec![],
-                };
-                let transformed: Vec<json::Value> = query_hits
-                    .into_iter()
-                    .filter_map(|hit| {
-                        let (ret_val, err) = transform::apply_vrl_row_checked(
-                            &mut runtime,
-                            &VRLResultResolver {
-                                program: program.program.clone(),
-                                fields: program.fields.clone(),
-                            },
-                            hit,
-                            org_id,
-                            std::slice::from_ref(&vrl_stream_name),
-                        );
-                        if let Some(errors) = query_errors.get_mut(qi) {
-                            errors.record(err);
-                        }
-                        if !ret_val.is_null() && ret_val.is_object() {
-                            flatten::flatten(ret_val).ok()
-                        } else {
-                            None
-                        }
-                    })
-                    .collect();
-                json::Value::Array(transformed)
-            })
-            .collect()
+    let resolver = VRLResultResolver {
+        program: program.program,
+        fields: program.fields,
     };
-
-    let query_msgs: Vec<Option<String>> = query_errors.iter().map(|e| e.message()).collect();
-    for msg in query_msgs.iter().flatten() {
+    let (transformed, errors) = if RESULT_ARRAY.is_match(input_fn) {
+        vrl_over_all_queries(org_id, &resolver, buffered_results, total_queries)
+    } else {
+        vrl_per_row(org_id, &resolver, buffered_results)
+    };
+    for msg in errors.iter().flatten() {
         log::error!("[trace_id {trace_id}] Error applying vrl function in multi_stream: {msg}");
     }
 
-    log::debug!(
-        "[trace_id {trace_id}] VRL execution complete, output has {} arrays (sizes: [{}])",
-        transformed_hits.len(),
-        transformed_hits
-            .iter()
-            .map(|v| v
-                .as_array()
-                .map_or_else(|| "non-array".to_string(), |a| a.len().to_string()))
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
-
-    // Build the response objects
+    let (mut transformed, mut errors) = (transformed.into_iter(), errors.into_iter());
     (0..total_queries)
         .map(|qi| {
-            let hits_for_query = transformed_hits
-                .get(qi)
-                .and_then(|v| v.as_array())
-                .cloned()
-                .unwrap_or_default();
-
-            // Flatten each hit if needed (for apply_over_hits path)
-            let hits_for_query: Vec<json::Value> = if apply_over_hits {
-                hits_for_query
-                    .into_iter()
-                    .filter_map(|v| {
-                        if !v.is_null() && v.is_object() {
-                            flatten::flatten(v).ok()
-                        } else if v.is_array() {
-                            Some(v)
-                        } else {
-                            None
-                        }
-                    })
-                    .collect()
-            } else {
-                hits_for_query
-            };
-
             let mut resp = buffered_results
-                .get(qi)
-                .and_then(|(_, _, meta)| meta.clone())
+                .get_mut(qi)
+                .and_then(|(_, _, meta)| meta.take())
                 .unwrap_or_else(|| Response::new(0, 0));
-
-            resp.hits = hits_for_query;
+            resp.hits = transformed.next().unwrap_or_default();
             resp.query_index = Some(qi);
-            // The whole-array path has one shared message at index 0.
-            let msg = if apply_over_hits {
-                query_msgs.first()
-            } else {
-                query_msgs.get(qi)
-            };
-            if let Some(Some(msg)) = msg {
-                resp.function_error.push(msg.clone());
+            if let Some(Some(msg)) = errors.next() {
+                resp.function_error.push(msg);
             }
             resp
         })
         .collect()
 }
 
-/// Apply a #ResultArray# VRL function to the combined 2D result array from all queries,
-/// then send the transformed results back through the sender with appropriate query_index.
-///
-/// This is only called when per_query_response=true AND the VRL is a #ResultArray# type.
-/// The VRL function receives the full 2D array `[[query0_hits...], [query1_hits...]]` and
-/// is expected to return a 2D array of the same structure.
-///
-/// VRL compilation and execution are delegated to the synchronous `compute_vrl_responses`
-/// because `VRLRuntimeConfig` is `!Send` and cannot be held across `.await` points.
+/// A `#ResultArray#` VRL: one call over `[[query0 rows], [query1 rows], ...]`, which returns
+/// the same shape. One call fails every query's rows together, so all share its message.
+fn vrl_over_all_queries(
+    org_id: &str,
+    resolver: &VRLResultResolver,
+    buffered_results: &[BufferedQuery],
+    total_queries: usize,
+) -> (Vec<Vec<json::Value>>, Vec<Option<String>>) {
+    let rows = buffered_results.iter().map(|(_, hits, _)| hits.len()).sum();
+    let all = buffered_results
+        .iter()
+        .map(|(_, hits, _)| json::Value::Array(hits.clone()))
+        .collect();
+    let mut runtime = transform::init_vrl_runtime();
+    let (ret, err) = transform::apply_vrl_fn_checked(
+        &mut runtime,
+        resolver,
+        json::Value::Array(all),
+        org_id,
+        &[String::new()],
+    );
+    let mut errors = transform::VrlRunErrors::default();
+    errors.record_rows(rows, err);
+    let per_query = ret.as_array().map(Vec::as_slice).unwrap_or_default();
+    let transformed = (0..total_queries)
+        .map(|qi| {
+            let rows = per_query.get(qi).and_then(|v| v.as_array());
+            rows.into_iter()
+                .flatten()
+                .filter_map(|v| match v {
+                    json::Value::Object(_) => flatten::flatten(v.clone()).ok(),
+                    json::Value::Array(_) => Some(v.clone()),
+                    _ => None,
+                })
+                .collect()
+        })
+        .collect();
+    (transformed, vec![errors.message(); total_queries])
+}
+
+/// A row VRL: each query's rows one by one, keeping the rows that stay objects.
+fn vrl_per_row(
+    org_id: &str,
+    resolver: &VRLResultResolver,
+    buffered_results: &[BufferedQuery],
+) -> (Vec<Vec<json::Value>>, Vec<Option<String>>) {
+    let mut runtime = transform::init_vrl_runtime();
+    let mut errors = Vec::with_capacity(buffered_results.len());
+    let transformed = buffered_results
+        .iter()
+        .map(|(_, hits, _)| {
+            let mut query_errors = transform::VrlRunErrors::default();
+            let rows = hits
+                .iter()
+                .filter_map(|hit| {
+                    let (ret, err) = transform::apply_vrl_row_checked(
+                        &mut runtime,
+                        resolver,
+                        hit.clone(),
+                        org_id,
+                        &[String::new()],
+                    );
+                    query_errors.record(err);
+                    ret.is_object()
+                        .then(|| flatten::flatten(ret).ok())
+                        .flatten()
+                })
+                .collect();
+            errors.push(query_errors.message());
+            rows
+        })
+        .collect();
+    (transformed, errors)
+}
+
+/// Runs the post-search VRL and sends each query's transformed rows as one page.
 async fn apply_vrl_to_multi_results(
     trace_id: &str,
     org_id: &str,
@@ -470,15 +391,7 @@ async fn apply_vrl_to_multi_results(
 ) {
     let responses =
         compute_vrl_responses(trace_id, org_id, input_fn, buffered_results, total_queries);
-
-    // Send the pre-built responses asynchronously (no !Send types in scope)
     for resp in responses {
-        log::debug!(
-            "[trace_id {trace_id}] Sending VRL-transformed results for query_index={:?}, hits={}",
-            resp.query_index,
-            resp.hits.len()
-        );
-
         let page = StreamResponses::SearchResponse {
             results: resp,
             streaming_aggs: false,
