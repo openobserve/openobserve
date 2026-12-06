@@ -60,8 +60,9 @@ use search_service::{
 use tracing::{Instrument, Span};
 use transform as functions;
 use usage_reporting::{http_report_metrics, report_request_usage_stats};
+use utils::StreamPermissionResourceType;
 #[cfg(feature = "enterprise")]
-use utils::{StreamPermissionResourceType, check_stream_permissions};
+use utils::check_stream_permissions;
 
 use crate::common::{
     meta::http::HttpResponse as MetaHttpResponse,
@@ -178,14 +179,7 @@ pub async fn search(
         input,
         shape,
         stream_names,
-    } = match context::prepare_search(
-        &ctx,
-        req,
-        #[cfg(feature = "enterprise")]
-        StreamPermissionResourceType::Search,
-    )
-    .await
-    {
+    } = match context::prepare_search(&ctx, req, StreamPermissionResourceType::Search).await {
         Ok(v) => v,
         Err(refusal) => return refusal.response,
     };
@@ -613,19 +607,20 @@ pub(crate) async fn prepare_values(
     .map_err(|e| Refusal::bad_request(&e.to_string()))?;
     // Every field's SQL shares the caller's FROM and WHERE, so checking one covers them all.
     if let Some((req, ..)) = reqs.first() {
-        if let Some(refusal) = digest_query_refusal(&req.query.sql, ctx.stream_type, &trace_id) {
-            return Err(refusal);
-        }
-        #[cfg(feature = "enterprise")]
+        let clear_cache = req
+            .clear_cache
+            .then_some(std::slice::from_ref(&values_req.stream_name));
+        let query_fn = values_req.vrl_fn.as_deref();
+        let resource = StreamPermissionResourceType::Search;
         context::authorize(
             ctx,
-            StreamPermissionResourceType::Search,
+            resource,
             &req.query.sql,
-            values_req.vrl_fn.as_deref().as_slice(),
-            req.clear_cache,
-            std::slice::from_ref(&values_req.stream_name),
+            query_fn.as_slice(),
+            clear_cache,
         )
         .await?;
+
         if req.query.start_time == 0 {
             return Err(Refusal::bad_request("start_time is empty"));
         }
@@ -1169,21 +1164,10 @@ pub async fn search_partition(
         return MetaHttpResponse::bad_request(e);
     }
 
-    #[cfg(not(feature = "enterprise"))]
-    if let Some(refusal) = digest_query_refusal(&req.sql, stream_type, trace_id) {
-        return refusal.response;
-    }
-
-    #[cfg(feature = "enterprise")]
-    if let Err(refusal) = context::authorize(
-        &ctx,
-        StreamPermissionResourceType::Search,
-        &req.sql,
-        req.query_fn.as_deref().as_slice(),
-        false,
-        &[],
-    )
-    .await
+    let query_fn = req.query_fn.as_deref();
+    let resource = StreamPermissionResourceType::Search;
+    if let Err(refusal) =
+        context::authorize(&ctx, resource, &req.sql, query_fn.as_slice(), None).await
     {
         return refusal.response;
     }
@@ -1492,19 +1476,15 @@ pub async fn result_schema(
         Err(refusal) => return refusal.response,
     };
 
-    #[cfg(not(feature = "enterprise"))]
-    if let Some(refusal) = digest_query_refusal(&req.query.sql, stream_type, &ctx.trace_id) {
-        return refusal.response;
-    }
-
-    #[cfg(feature = "enterprise")]
+    let clear_cache = req.clear_cache.then_some(stream_names.as_slice());
+    let query_fn = req.query.query_fn.as_deref();
+    let resource = StreamPermissionResourceType::Search;
     if let Err(refusal) = context::authorize(
         &ctx,
-        StreamPermissionResourceType::Search,
+        resource,
         &req.query.sql,
-        req.query.query_fn.as_deref().as_slice(),
-        req.clear_cache,
-        &stream_names,
+        query_fn.as_slice(),
+        clear_cache,
     )
     .await
     {
@@ -1726,7 +1706,7 @@ mod tests {
     }
 
     #[test]
-    fn oss_search_handlers_refuse_the_digest_before_they_run() {
+    fn search_handlers_authorize_before_they_run() {
         let handlers = [
             (
                 "context.rs",
@@ -1766,10 +1746,15 @@ mod tests {
             let body = &text[start..];
             let body = &body[..body.find("\n}\n").expect("handler end")];
             assert!(
-                body.contains("digest_query_refusal("),
-                "{file}: {signature} must refuse the digest in builds without enterprise"
+                body.contains("authorize("),
+                "{file}: {signature} must authorize, which refuses the digest in every build"
             );
         }
+        let context = include_str!("context.rs");
+        let oss = &context[context
+            .find("#[cfg(not(feature = \"enterprise\"))]\npub(crate) async fn authorize(")
+            .expect("OSS authorize")..];
+        assert!(oss[..oss.find("\n}\n").unwrap()].contains("digest_query_refusal("));
         for (text, signature, prepare) in [
             (
                 include_str!("mod.rs"),

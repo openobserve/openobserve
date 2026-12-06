@@ -42,8 +42,6 @@ use utoipa::openapi::{
     schema::{AnyOfBuilder, ArrayBuilder, ObjectBuilder, Schema, SchemaType, Type},
 };
 
-#[cfg(feature = "enterprise")]
-use crate::search::utils::StreamPermissionResourceType;
 use crate::{
     common::{
         meta::http::HttpResponse as MetaHttpResponse,
@@ -53,6 +51,7 @@ use crate::{
         context::{self, Refusal, SearchCtx},
         error_utils::map_error_to_http_response,
         search_stream::sse_response,
+        utils::StreamPermissionResourceType,
     },
 };
 
@@ -288,21 +287,12 @@ pub async fn _search_partition_multi(
     if let Err(e) = req.decode() {
         return MetaHttpResponse::bad_request(e);
     }
+
+    let query_fn = req.query_fn.as_deref();
     for sql in &req.sql {
-        #[cfg(not(feature = "enterprise"))]
-        if let Some(refusal) = super::digest_query_refusal(sql, stream_type, trace_id) {
-            return refusal.response;
-        }
-        #[cfg(feature = "enterprise")]
-        if let Err(refusal) = context::authorize(
-            &ctx,
-            StreamPermissionResourceType::Search,
-            sql,
-            req.query_fn.as_deref().as_slice(),
-            false,
-            &[],
-        )
-        .await
+        let resource = StreamPermissionResourceType::Search;
+        if let Err(refusal) =
+            context::authorize(&ctx, resource, sql, query_fn.as_slice(), None).await
         {
             return refusal.response;
         }
@@ -800,24 +790,16 @@ async fn prepare_multi(
     for req in &queries {
         let stream_names =
             resolve_stream_names(&req.query.sql).map_err(|e| Refusal::error(e.into(), trace_id))?;
-        #[cfg(feature = "enterprise")]
-        {
-            let query_fns = multi_req
-                .query_fn
-                .as_deref()
-                .into_iter()
-                .chain(req.query.query_fn.as_deref())
-                .collect::<Vec<_>>();
-            context::authorize(
-                ctx,
-                StreamPermissionResourceType::Search,
-                &req.query.sql,
-                &query_fns,
-                req.clear_cache,
-                &stream_names,
-            )
-            .await?;
-        }
+        let query_fns = multi_req
+            .query_fn
+            .as_deref()
+            .into_iter()
+            .chain(req.query.query_fn.as_deref())
+            .collect::<Vec<_>>();
+        let clear_cache = req.clear_cache.then_some(stream_names.as_slice());
+        let resource = StreamPermissionResourceType::Search;
+        context::authorize(ctx, resource, &req.query.sql, &query_fns, clear_cache).await?;
+
         if validate {
             let stream_name = stream_names.first().map(String::as_str).unwrap_or_default();
             super::utils::validate_query_fields(

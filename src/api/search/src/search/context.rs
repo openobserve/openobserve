@@ -29,7 +29,7 @@ use search::{
 use search_service::input::SearchInput;
 
 #[cfg(feature = "enterprise")]
-use crate::search::utils::{StreamPermissionResourceType, check_cipher_key_permissions};
+use crate::search::utils::check_cipher_key_permissions;
 use crate::{
     common::{
         meta::http::HttpResponse as MetaHttpResponse,
@@ -42,7 +42,7 @@ use crate::{
     },
     search::{
         error_utils::map_error_to_http_response,
-        utils::{get_bool_from_request, validate_query_fields},
+        utils::{StreamPermissionResourceType, get_bool_from_request, validate_query_fields},
     },
 };
 
@@ -246,31 +246,28 @@ pub(crate) struct Prepared {
 pub(crate) async fn prepare_search(
     ctx: &SearchCtx,
     mut req: Request,
-    #[cfg(feature = "enterprise")] resource: StreamPermissionResourceType,
+    resource: StreamPermissionResourceType,
 ) -> Result<Prepared, Refusal> {
     let stream_names = prepare(ctx, &mut req)?;
+
     let histogram = if get_is_ui_histogram_from_request(&ctx.url_query) {
         let converted = convert_ui_histogram(ctx, &stream_names, &mut req).await;
         Some(converted.map_err(|e| Refusal::error(e, &ctx.trace_id))?)
     } else {
         None
     };
-    #[cfg(not(feature = "enterprise"))]
-    if let Some(refusal) =
-        super::digest_query_refusal(&req.query.sql, ctx.stream_type, &ctx.trace_id)
-    {
-        return Err(refusal);
-    }
-    #[cfg(feature = "enterprise")]
+
+    let clear_cache = req.clear_cache.then_some(stream_names.as_slice());
+    let query_fn = req.query.query_fn.as_deref();
     authorize(
         ctx,
         resource,
         &req.query.sql,
-        req.query.query_fn.as_deref().as_slice(),
-        req.clear_cache,
-        &stream_names,
+        query_fn.as_slice(),
+        clear_cache,
     )
     .await?;
+
     if get_bool_from_request(&ctx.url_query, "validate") {
         for stream_name in &stream_names {
             validate_query_fields(&ctx.org_id, stream_name, ctx.stream_type, &req.query.sql)
@@ -278,6 +275,7 @@ pub(crate) async fn prepare_search(
                 .map_err(|e| Refusal::error(e, &ctx.trace_id))?;
         }
     }
+
     let is_ui = req.search_type == Some(SearchEventType::UI);
     Ok(Prepared {
         input: ctx.search_input(req),
@@ -323,21 +321,37 @@ async fn convert_ui_histogram(
     Ok((req.query.sql.clone(), breakdown_field))
 }
 
+/// Refuses `sql` on a protected stream; OSS has no stream permissions to check beyond that.
+#[cfg(not(feature = "enterprise"))]
+pub(crate) async fn authorize(
+    ctx: &SearchCtx,
+    _resource: StreamPermissionResourceType,
+    sql: &str,
+    _query_fns: &[&str],
+    _clear_cache: Option<&[String]>,
+) -> Result<(), Refusal> {
+    match super::digest_query_refusal(sql, ctx.stream_type, &ctx.trace_id) {
+        Some(refusal) => Err(refusal),
+        None => Ok(()),
+    }
+}
+
 /// Refuses `sql` unless the license allows it and the user may read its streams as `resource`,
-/// run `query_fns`, clear the cache of `stream_names` and use its cipher keys.
+/// run `query_fns`, clear the cache of the `clear_cache` streams and use its cipher keys.
 #[cfg(feature = "enterprise")]
 pub(crate) async fn authorize(
     ctx: &SearchCtx,
     resource: StreamPermissionResourceType,
     sql: &str,
     query_fns: &[&str],
-    clear_cache: bool,
-    stream_names: &[String],
+    clear_cache: Option<&[String]>,
 ) -> Result<(), Refusal> {
     let (org_id, user_id, stream_type) = (&ctx.org_id, &ctx.user_id, ctx.stream_type);
+
     if let Some(refused) = super::search_license_refusal(org_id, sql, stream_type) {
         return Err(Refusal::refused(refused, "Search refused by the license"));
     }
+
     if let Some(res) = super::check_sql_stream_permissions(
         sql,
         org_id,
@@ -359,17 +373,23 @@ pub(crate) async fn authorize(
     {
         return Err(Refusal::refused(res, "Unauthorized Access"));
     }
+
     if let Some(res) = super::check_query_fn_permissions(org_id, user_id, query_fns).await {
         return Err(Refusal::refused(res, "Unauthorized Access"));
     }
-    if clear_cache && !super::can_clear_cache(org_id, user_id, stream_type, stream_names).await {
+
+    if let Some(stream_names) = clear_cache
+        && !super::can_clear_cache(org_id, user_id, stream_type, stream_names).await
+    {
         return Err(Refusal::refused(
             MetaHttpResponse::forbidden("Unauthorized Access"),
             "Unauthorized to clear cache - requires stream edit permission",
         ));
     }
+
     if let Some(res) = check_cipher_key_permissions(org_id, user_id, sql).await {
         return Err(Refusal::refused(res, "Unauthorized Access to key"));
     }
+
     Ok(())
 }

@@ -37,14 +37,12 @@ use search_service::{
 use tokio::sync::mpsc;
 use tracing::Instrument;
 
-#[cfg(feature = "enterprise")]
-use crate::search::utils::StreamPermissionResourceType;
 use crate::{
     common::utils::http::get_or_create_trace_id,
     search::{
         context::{self, Prepared, Refusal, SearchCtx},
         error_utils::map_error_to_http_response,
-        utils::SearchStreamGuard,
+        utils::{SearchStreamGuard, StreamPermissionResourceType},
     },
 };
 
@@ -121,15 +119,8 @@ pub async fn search_http2_stream(
 
     let prepared = match json::from_slice::<Request>(&body) {
         Ok(req) => {
-            #[cfg(feature = "enterprise")]
             let resource = stream_resource_type(req.search_type);
-            context::prepare_search(
-                &ctx,
-                req,
-                #[cfg(feature = "enterprise")]
-                resource,
-            )
-            .await
+            context::prepare_search(&ctx, req, resource).await
         }
         Err(e) => Err(Refusal::error(e.into(), &ctx.trace_id)),
     };
@@ -317,7 +308,6 @@ fn reshape_values_page(res: &mut SearchResponse, field: &str) {
 }
 
 /// The permission a stream search needs; Insights has its own grant. [pure]
-#[cfg(feature = "enterprise")]
 fn stream_resource_type(
     search_type: Option<config::meta::search::SearchEventType>,
 ) -> StreamPermissionResourceType {
@@ -468,7 +458,6 @@ mod tests {
         assert!(event.get("query_index").is_none());
     }
 
-    #[cfg(feature = "enterprise")]
     #[test]
     fn test_stream_resource_type_follows_the_feature_run() {
         use config::meta::search::SearchEventType::{Insights, UI};

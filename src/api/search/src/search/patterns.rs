@@ -113,13 +113,14 @@ pub async fn extract_patterns(
             Ok(names) => names,
             Err(refusal) => return refusal.response,
         };
+        let clear_cache = req.clear_cache.then_some(stream_names.as_slice());
+        let query_fn = req.query.query_fn.as_deref();
         if let Err(refusal) = context::authorize(
             &ctx,
             StreamPermissionResourceType::PatternExtract,
             &req.query.sql,
-            req.query.query_fn.as_deref().as_slice(),
-            req.clear_cache,
-            &stream_names,
+            query_fn.as_slice(),
+            clear_cache,
         )
         .await
         {

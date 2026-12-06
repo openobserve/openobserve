@@ -20,10 +20,9 @@ use config::{
 };
 use hashbrown::HashMap;
 use infra::errors::{Error, ErrorCodes};
+pub use openobserve_core::authz::StreamPermissionResourceType;
 #[cfg(feature = "enterprise")]
-pub use openobserve_core::authz::{
-    StreamPermissionResourceType, check_cipher_key_permissions, check_stream_permissions,
-};
+pub use openobserve_core::authz::{check_cipher_key_permissions, check_stream_permissions};
 use search::sql::Sql;
 
 // ============================================================================
