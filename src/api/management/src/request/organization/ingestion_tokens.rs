@@ -488,7 +488,10 @@ mod tests {
             let after = get_by_name(&org, name).await.unwrap().map(|r| r.token);
             assert_eq!(after, before, "{name} changed");
         }
-        // A user-made row under a writer's name keeps that feature from writing until deleted.
+        // A user-made row under a writer's name never authenticates and keeps that feature from
+        // writing, so a new value is useless and only a delete helps.
+        let (status, body) = rotate(&org, "_o2_autoresolve").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
         let (status, body) = delete(&org, "_o2_autoresolve").await;
         assert_eq!(status, StatusCode::OK, "{body}");
     }

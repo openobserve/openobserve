@@ -150,6 +150,11 @@ pub async fn rotate_token(org_id: &str, name: &str) -> Result<OrgIngestionToken,
         .await?
         .ok_or_else(|| anyhow::anyhow!("Token '{}' not found", name))?;
     refuse_protected_token(&existing)?;
+    if !org_ingestion_tokens::may_authenticate(&existing.name, &existing.created_by) {
+        anyhow::bail!(
+            "This token cannot authenticate, so rotating it has no effect; delete it instead."
+        );
+    }
 
     let new_token = db::org_ingestion_tokens::rotate_token(org_id, name).await?;
 

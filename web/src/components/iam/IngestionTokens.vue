@@ -486,10 +486,10 @@ export default defineComponent({
       },
     ];
 
-    // `default` rotates with the org passcode and system tokens belong to features,
-    // so the server refuses to rotate or delete either.
-    const canRotateOrDelete = (row: Token) =>
-      row.name !== "default" && !isSystemIngestionToken(row);
+    // The server refuses both on `default` and system tokens, and Rotate on any `_o2_` row:
+    // a user-made one never authenticates, so deleting it is the only fix.
+    const canDelete = (row: Token) => row.name !== "default" && !isSystemIngestionToken(row);
+    const canRotate = (row: Token) => canDelete(row) && !isReservedIngestionTokenName(row.name);
 
     const rowActions: OTableRowAction<Token>[] = [
       {
@@ -517,7 +517,7 @@ export default defineComponent({
         label: t("ingestion.rotateToken"),
         icon: "refresh",
         onSelect: (row) => rotateToken(row.name),
-        visible: canRotateOrDelete,
+        visible: canRotate,
         disabled: () => loading.value,
         dataTest: (row) => `ingestion-token-${row.name}-rotate`,
       },
@@ -526,7 +526,7 @@ export default defineComponent({
         label: t("common.delete"),
         icon: "delete",
         onSelect: (row) => deleteToken(row.name),
-        visible: canRotateOrDelete,
+        visible: canDelete,
         disabled: () => loading.value,
         dataTest: (row) => `ingestion-token-${row.name}-delete`,
       },
