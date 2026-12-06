@@ -789,7 +789,7 @@ pub async fn create(
     if let Err(refusal) = admit_url(kind, data.as_ref()).await {
         return refusal;
     }
-    if let Err(refusal) = admit_app(kind, data.as_ref(), None).await {
+    if let Err(refusal) = admit_app(kind, data.as_ref()).await {
         return refusal;
     }
     if kind == ToolsetKind::Mcp
@@ -1690,8 +1690,9 @@ pub async fn delete_shared_app(
     description = "Meta organization admins and root only; any other org is a 404. With \
                    `allow_org_override` off, saving a toolset on its own app for a preset that \
                    can share an app, at its default MCP URL, is refused whether or not the \
-                   shared app is configured yet; a custom MCP URL and toolsets already saved \
-                   keep working. Only available in enterprise deployments.",
+                   shared app is configured yet, and so is any later save of such a toolset; a \
+                   custom MCP URL, and Test, Discover, Connect and refresh of toolsets already \
+                   saved, are not refused. Only available in enterprise deployments.",
     params(
         ("org_id" = String, Path, description = "Organization name; must be `_meta`"),
     ),
@@ -1776,15 +1777,11 @@ fn shared_app_failure(error: SharedAppError) -> Response {
 
 /// A toolset on the installation's app must use a shareable preset's own URL; an own app may be
 /// turned off by the operator.
-async fn admit_app(
-    kind: ToolsetKind,
-    data: Option<&serde_json::Value>,
-    previous: Option<&serde_json::Value>,
-) -> Result<(), Response> {
+async fn admit_app(kind: ToolsetKind, data: Option<&serde_json::Value>) -> Result<(), Response> {
     let (ToolsetKind::Mcp, Some(data)) = (kind, data) else {
         return Ok(());
     };
-    shared_app::check_toolset(data, previous)
+    shared_app::check_toolset(data)
         .await
         .map_err(|refusal| match refusal {
             ToolsetRefusal::Invalid(why) => MetaHttpResponse::bad_request(why),
@@ -1877,11 +1874,7 @@ async fn write_update(
                 .as_deref()
                 .and_then(|d| serde_json::from_str(d).ok());
             admit_url(kind, parsed.as_ref()).await?;
-            let previous = existing
-                .data
-                .as_deref()
-                .and_then(|d| serde_json::from_str(d).ok());
-            admit_app(kind, parsed.as_ref(), previous.as_ref()).await?;
+            admit_app(kind, parsed.as_ref()).await?;
         }
         if !(update.kept.is_empty() && update.replaced.is_empty()) {
             log::info!(
