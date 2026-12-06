@@ -421,10 +421,93 @@ pub async fn values(
         org_id = org_id.clone(),
         stream_name = stream_name.clone()
     );
-    match SearchCtx::admit(org_id, user_email.user_id, &headers, &http_span, url_query).await {
-        Ok(ctx) => values_inner(ctx, &stream_name, http_span).await,
-        Err(refusal) => refusal.response,
+    let start = std::time::Instant::now();
+    let started_at = Utc::now().timestamp_micros();
+    let ctx =
+        match SearchCtx::admit(org_id, user_email.user_id, &headers, &http_span, url_query).await {
+            Ok(ctx) => ctx,
+            Err(refusal) => return refusal.response,
+        };
+    let field_reqs = match values_request_from_url(&ctx.url_query, &stream_name, ctx.stream_type) {
+        Ok(values_req) => prepare_values(&ctx, values_req).await,
+        Err(refusal) => Err(refusal),
+    };
+    let field_reqs = match field_reqs {
+        Ok(v) => v,
+        Err(refusal) => return refusal.response,
+    };
+    let (org_id, trace_id, stream_type) = (ctx.org_id.as_str(), &ctx.trace_id, ctx.stream_type);
+
+    let mut resp = config::meta::search::Response::default();
+    let mut work_group_set = Vec::with_capacity(field_reqs.len());
+    let (mut size, mut range, mut sql, mut num_fn) = (0, (0, 0), String::new(), 0);
+    for (input, field) in field_reqs {
+        let query = &input.req.query;
+        (size, range) = (query.size, (query.start_time, query.end_time));
+        num_fn = query.query_fn.is_some() as u16;
+        sql = query.sql.clone();
+        let ret = match collect::search(input).instrument(http_span.clone()).await {
+            Ok(res) => res,
+            Err(err) => {
+                http_report_metrics(start, org_id, stream_type, "500", "_values/v1", "", "");
+                log::error!("search values error: {err:?}");
+                return error_utils::map_error_to_http_response(&err, Some(trace_id.clone()));
+            }
+        };
+        resp.hits.push(values_hit(&field, &ret.hits));
+        resp.scan_size = std::cmp::max(resp.scan_size, ret.scan_size);
+        resp.scan_records = std::cmp::max(resp.scan_records, ret.scan_records);
+        resp.cached_ratio = std::cmp::max(resp.cached_ratio, ret.cached_ratio);
+        resp.peak_memory_usage = Some(
+            resp.peak_memory_usage
+                .unwrap_or(0.0)
+                .max(ret.peak_memory_usage.unwrap_or(0.0)),
+        );
+        // fields run one after another, so their took details add up
+        resp.took_detail.add(&ret.took_detail);
+        resp.is_partial |= ret.is_partial;
+        search_service::merge_function_errors(&mut resp.function_error, ret.function_error);
+        if resp.new_start_time.is_none() {
+            (resp.new_start_time, resp.new_end_time) = (ret.new_start_time, ret.new_end_time);
+        }
+        work_group_set.push(ret.work_group);
     }
+    resp.total = resp.hits.len();
+    resp.size = size;
+    resp.set_took(start.elapsed().as_millis() as usize);
+
+    let time = start.elapsed().as_secs_f64();
+    http_report_metrics(start, org_id, stream_type, "200", "_values/v1", "", "");
+
+    let req_stats = RequestStats {
+        records: resp.hits.len() as i64,
+        response_time: time * 1000.0,
+        size: resp.scan_size as f64,
+        scan_files: (resp.scan_files > 0).then_some(resp.scan_files as i64),
+        request_body: Some(sql),
+        user_email: Some(ctx.user_id.clone()),
+        min_ts: Some(range.0),
+        max_ts: Some(range.1),
+        cached_ratio: Some(resp.cached_ratio),
+        search_type: Some(SearchEventType::Values),
+        trace_id: Some(trace_id.clone()),
+        took_wait_in_queue: Some(resp.took_detail.wait_in_queue),
+        work_group: get_work_group(work_group_set),
+        peak_memory_usage: resp.peak_memory_usage,
+        ..Default::default()
+    };
+    report_request_usage_stats(
+        req_stats,
+        org_id,
+        &stream_name,
+        stream_type,
+        UsageType::SearchTopNValues,
+        num_fn,
+        started_at,
+    )
+    .await;
+
+    Json(resp).into_response()
 }
 
 /// One GROUP BY search per requested field the stream has, with that field's name; `no_count`
@@ -662,93 +745,6 @@ fn values_request_from_url(
         stream_type,
         sql: query.get("sql").cloned().unwrap_or_default(),
     })
-}
-
-// search values on the original data stream; secondary index fields are
-// served by the tantivy TopN/Distinct optimization
-async fn values_inner(ctx: SearchCtx, stream_name: &str, http_span: Span) -> Response {
-    let start = std::time::Instant::now();
-    let started_at = Utc::now().timestamp_micros();
-    let field_reqs = match values_request_from_url(&ctx.url_query, stream_name, ctx.stream_type) {
-        Ok(values_req) => prepare_values(&ctx, values_req).await,
-        Err(refusal) => Err(refusal),
-    };
-    let field_reqs = match field_reqs {
-        Ok(v) => v,
-        Err(refusal) => return refusal.response,
-    };
-    let (org_id, trace_id, stream_type) = (ctx.org_id.as_str(), &ctx.trace_id, ctx.stream_type);
-
-    let mut resp = config::meta::search::Response::default();
-    let mut work_group_set = Vec::with_capacity(field_reqs.len());
-    let (mut size, mut range, mut sql, mut num_fn) = (0, (0, 0), String::new(), 0);
-    for (input, field) in field_reqs {
-        let query = &input.req.query;
-        (size, range) = (query.size, (query.start_time, query.end_time));
-        num_fn = query.query_fn.is_some() as u16;
-        sql = query.sql.clone();
-        let ret = match collect::search(input).instrument(http_span.clone()).await {
-            Ok(res) => res,
-            Err(err) => {
-                http_report_metrics(start, org_id, stream_type, "500", "_values/v1", "", "");
-                log::error!("search values error: {err:?}");
-                return error_utils::map_error_to_http_response(&err, Some(trace_id.clone()));
-            }
-        };
-        resp.hits.push(values_hit(&field, &ret.hits));
-        resp.scan_size = std::cmp::max(resp.scan_size, ret.scan_size);
-        resp.scan_records = std::cmp::max(resp.scan_records, ret.scan_records);
-        resp.cached_ratio = std::cmp::max(resp.cached_ratio, ret.cached_ratio);
-        resp.peak_memory_usage = Some(
-            resp.peak_memory_usage
-                .unwrap_or(0.0)
-                .max(ret.peak_memory_usage.unwrap_or(0.0)),
-        );
-        // fields run one after another, so their took details add up
-        resp.took_detail.add(&ret.took_detail);
-        resp.is_partial |= ret.is_partial;
-        search_service::merge_function_errors(&mut resp.function_error, ret.function_error);
-        if resp.new_start_time.is_none() {
-            (resp.new_start_time, resp.new_end_time) = (ret.new_start_time, ret.new_end_time);
-        }
-        work_group_set.push(ret.work_group);
-    }
-    resp.total = resp.hits.len();
-    resp.size = size;
-    resp.set_took(start.elapsed().as_millis() as usize);
-
-    let time = start.elapsed().as_secs_f64();
-    http_report_metrics(start, org_id, stream_type, "200", "_values/v1", "", "");
-
-    let req_stats = RequestStats {
-        records: resp.hits.len() as i64,
-        response_time: time * 1000.0,
-        size: resp.scan_size as f64,
-        scan_files: (resp.scan_files > 0).then_some(resp.scan_files as i64),
-        request_body: Some(sql),
-        user_email: Some(ctx.user_id.clone()),
-        min_ts: Some(range.0),
-        max_ts: Some(range.1),
-        cached_ratio: Some(resp.cached_ratio),
-        search_type: Some(SearchEventType::Values),
-        trace_id: Some(trace_id.clone()),
-        took_wait_in_queue: Some(resp.took_detail.wait_in_queue),
-        work_group: get_work_group(work_group_set),
-        peak_memory_usage: resp.peak_memory_usage,
-        ..Default::default()
-    };
-    report_request_usage_stats(
-        req_stats,
-        org_id,
-        stream_name,
-        stream_type,
-        UsageType::SearchTopNValues,
-        num_fn,
-        started_at,
-    )
-    .await;
-
-    Json(resp).into_response()
 }
 
 /// `_around` v1 (key in the URL) and v2 (record in `body`).
@@ -1758,12 +1754,12 @@ mod tests {
             ),
             (
                 include_str!("mod.rs"),
-                "async fn values_inner(",
+                "pub async fn values(",
                 "prepare_values(",
             ),
             (
                 include_str!("search_stream.rs"),
-                "async fn prepare_values_stream(",
+                "pub async fn values_http2_stream(",
                 "prepare_values(",
             ),
         ] {

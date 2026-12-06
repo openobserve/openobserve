@@ -28,10 +28,7 @@ use hashbrown::HashMap;
 use log;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
-use search_service::{
-    input::SearchInput,
-    streaming::{EVENT_CHANNEL_SIZE, QueryError, process_search_stream_request},
-};
+use search_service::streaming::{EVENT_CHANNEL_SIZE, QueryError, process_search_stream_request};
 use tokio::sync::mpsc;
 use tracing::Instrument;
 
@@ -176,7 +173,19 @@ pub async fn values_http2_stream(
         ctx.trace_id,
         ctx.org_id
     );
-    let (input, field) = match prepare_values_stream(&mut ctx, &body).await {
+
+    let values_req = match json::from_slice::<ValuesRequest>(&body) {
+        Ok(v) => v,
+        Err(e) => return ctx.refuse(Refusal::error(e.into(), &ctx.trace_id)).await,
+    };
+    ctx.stream_type = values_req.stream_type;
+    let first_field = super::prepare_values(&ctx, values_req)
+        .await
+        .and_then(|reqs| {
+            let first = reqs.into_iter().next();
+            first.ok_or_else(|| Refusal::bad_request("No valid fields to process"))
+        });
+    let (input, field) = match first_field {
         Ok(v) => v,
         Err(refusal) => return ctx.refuse(refusal).await,
     };
@@ -262,20 +271,6 @@ fn stream_error_event(err: &infra::errors::Error) -> StreamResponses {
         }
         _ => StreamResponses::error(500, err.to_string(), None),
     }
-}
-/// Parses a `_values_stream` body into its first field's search and name; authorizes it.
-async fn prepare_values_stream(
-    ctx: &mut SearchCtx,
-    body: &[u8],
-) -> Result<(SearchInput, String), Refusal> {
-    let values_req: ValuesRequest =
-        json::from_slice(body).map_err(|e| Refusal::error(e.into(), &ctx.trace_id))?;
-    ctx.stream_type = values_req.stream_type;
-    super::prepare_values(ctx, values_req)
-        .await?
-        .into_iter()
-        .next()
-        .ok_or_else(|| Refusal::bad_request("No valid fields to process"))
 }
 
 /// Reshapes a `_values` page's GROUP BY rows into the `[{field, values}]` hit clients read.

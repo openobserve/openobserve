@@ -22,7 +22,7 @@ use axum::{
 };
 use config::{
     get_config,
-    meta::{search, sql::resolve_stream_names, stream::StreamType},
+    meta::{search, sql::resolve_stream_names},
     metrics,
     utils::{base64, json},
 };
@@ -44,7 +44,11 @@ use utoipa::openapi::{
 
 use crate::{
     common::{
-        meta::http::HttpResponse as MetaHttpResponse, utils::http::get_clear_cache_from_request,
+        meta::http::HttpResponse as MetaHttpResponse,
+        utils::http::{
+            get_clear_cache_from_request, get_search_event_context_from_request,
+            get_search_type_from_request,
+        },
     },
     search::{
         context::{self, Refusal, SearchCtx},
@@ -182,26 +186,35 @@ pub async fn search_multi(
         Ok(ctx) => ctx,
         Err(refusal) => return refusal.response,
     };
-    let (org_id, stream_type) = (ctx.org_id.as_str(), ctx.stream_type);
-    let MultiSearch {
-        inputs,
-        post_vrl,
-        per_query_response,
-    } = match prepare_multi(&ctx, multi_req).await {
-        Ok(v) => v,
-        Err(refusal) => return with_multi_metric(start, org_id, stream_type, refusal.response),
-    };
-    let res = match collect::search_multi(inputs, per_query_response, post_vrl)
-        .instrument(http_span)
-        .await
-    {
-        Ok(res) => Json(res).into_response(),
-        Err(e) => {
-            log::error!("[trace_id {}] search_multi error: {e:?}", ctx.trace_id);
-            map_error_to_http_response(&e, Some(ctx.trace_id.clone()))
+
+    let res = match prepare_multi(&ctx, multi_req).await {
+        Ok(multi) => {
+            let search =
+                collect::search_multi(multi.inputs, multi.per_query_response, multi.post_vrl);
+            match search.instrument(http_span).await {
+                Ok(res) => Json(res).into_response(),
+                Err(e) => {
+                    log::error!("[trace_id {}] search_multi error: {e:?}", ctx.trace_id);
+                    map_error_to_http_response(&e, Some(ctx.trace_id.clone()))
+                }
+            }
         }
+        Err(refusal) => refusal.response,
     };
-    with_multi_metric(start, org_id, stream_type, res)
+
+    // One request metric, refused or run.
+    let code = res.status();
+    let (org_id, stream_type) = (ctx.org_id.as_str(), ctx.stream_type);
+    http_report_metrics(
+        start,
+        org_id,
+        stream_type,
+        code.as_str(),
+        "_search_multi",
+        "",
+        "",
+    );
+    res
 }
 
 /// SearchMultiStreamPartition
@@ -539,26 +552,6 @@ pub async fn around_multi(
     Json(multi_resp).into_response()
 }
 
-/// Records the one `_search_multi` request metric for a refused query.
-fn with_multi_metric(
-    start: std::time::Instant,
-    org_id: &str,
-    stream_type: StreamType,
-    res: Response,
-) -> Response {
-    let code = res.status();
-    http_report_metrics(
-        start,
-        org_id,
-        stream_type,
-        code.as_str(),
-        "_search_multi",
-        "",
-        "",
-    );
-    res
-}
-
 /// Parse simple multi-stream request format and convert to MultiStreamRequest
 fn parse_simple_multi_stream_request(
     body: &[u8],
@@ -712,9 +705,12 @@ pub async fn search_multi_stream(
         ctx.trace_id,
         ctx.org_id
     );
-    let prepared = match parse_multi_request(&body, &ctx.trace_id) {
+
+    let multi_req = json::from_slice::<search::MultiStreamRequest>(&body)
+        .or_else(|_| parse_simple_multi_stream_request(&body));
+    let prepared = match multi_req {
         Ok(multi_req) => prepare_multi(&ctx, multi_req).await,
-        Err(refusal) => Err(refusal),
+        Err(e) => Err(Refusal::error(e, &ctx.trace_id)),
     };
     let MultiSearch {
         inputs, post_vrl, ..
@@ -732,22 +728,18 @@ pub async fn search_multi_stream(
     serve_stream_search(ctx, run, http_span, |_| {})
 }
 
-/// Parses a `_search_multi_stream` body, in either the full or the simple format.
-fn parse_multi_request(body: &[u8], trace_id: &str) -> Result<search::MultiStreamRequest, Refusal> {
-    json::from_slice(body)
-        .or_else(|_| parse_simple_multi_stream_request(body))
-        .map_err(|e| Refusal::error(e, trace_id))
-}
-
 /// Splits a multi search into its queries and decodes and authorizes every one before any runs.
 async fn prepare_multi(
     ctx: &SearchCtx,
     multi_req: search::MultiStreamRequest,
 ) -> Result<MultiSearch, Refusal> {
-    let trace_id = &ctx.trace_id;
-    let (search_type, search_event_context) = ctx
-        .search_event()
-        .map_err(|e| Refusal::error(e.into(), trace_id))?;
+    let (trace_id, url_query) = (&ctx.trace_id, &ctx.url_query);
+    // A multi search sets the URL's search type and event context on every query.
+    let search_type =
+        get_search_type_from_request(url_query).map_err(|e| Refusal::error(e.into(), trace_id))?;
+    let search_event_context = search_type
+        .as_ref()
+        .and_then(|event_type| get_search_event_context_from_request(event_type, url_query));
     // Per-query stream tasks expect a search type, like the single-stream handler.
     let search_type = search_type.or(Some(search::SearchEventType::Other));
     let validate = super::utils::get_bool_from_request(&ctx.url_query, "validate");
@@ -848,9 +840,7 @@ mod tests {
     #[test]
     fn multi_stream_checks_each_query_after_decoding_it() {
         let text = include_str!("multi_streams.rs");
-        let start = text
-            .find("async fn prepare_multi_stream(")
-            .expect("handler");
+        let start = text.find("async fn prepare_multi_stream(").expect("handler");
         let body = &text[start..];
         let body = &body[..body.find("\n}\n").expect("handler end")];
         let decode = body.find("req.decode()").expect("decode");

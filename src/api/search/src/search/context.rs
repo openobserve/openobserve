@@ -17,7 +17,7 @@
 use ::search::AuditContext;
 use axum::{http::HeaderMap, response::Response};
 use config::meta::{
-    search::{Request, Response as SearchResponse, SearchEventContext, SearchEventType},
+    search::{Request, Response as SearchResponse, SearchEventType},
     sql::resolve_stream_names,
     stream::StreamType,
 };
@@ -37,7 +37,7 @@ use crate::{
             get_clear_cache_from_request, get_client_search_type, get_dashboard_info_from_request,
             get_fallback_order_by_col_from_request, get_is_ui_histogram_from_request,
             get_or_create_trace_id, get_search_event_context_from_request,
-            get_search_type_from_request, get_stream_type_from_request, get_use_cache_from_request,
+            get_stream_type_from_request, get_use_cache_from_request,
         },
     },
     search::{
@@ -115,18 +115,6 @@ impl SearchCtx {
             .with_user_id(Some(self.user_id.as_str()))
             .with_fallback_order_by_col(get_fallback_order_by_col_from_request(&self.url_query))
             .with_dashboard_info(get_dashboard_info_from_request(&self.url_query))
-    }
-
-    /// The URL's search type and the event context it names; a multi search sets both on every
-    /// query instead of honouring the body's.
-    pub(crate) fn search_event(
-        &self,
-    ) -> Result<(Option<SearchEventType>, Option<SearchEventContext>), std::io::Error> {
-        let search_type = get_search_type_from_request(&self.url_query)?;
-        let event_context = search_type.as_ref().and_then(|event_type| {
-            get_search_event_context_from_request(event_type, &self.url_query)
-        });
-        Ok((search_type, event_context))
     }
 
     /// Audits this request as a POST to `route` (the path after `/api/{org_id}/`) with `body`.
@@ -228,8 +216,7 @@ impl Refusal {
 /// What a `_search` or `_search_stream` handler changes on each result page.
 pub(crate) struct PageShape {
     is_ui: bool,
-    /// The UI histogram query the request was converted to, and its breakdown field.
-    histogram: Option<(String, Option<String>)>,
+    histogram: Option<UiHistogram>,
 }
 
 impl PageShape {
@@ -239,11 +226,17 @@ impl PageShape {
             res.function_error.clear();
             res.is_partial = false;
         }
-        if let Some((query, breakdown_field)) = &self.histogram {
-            res.converted_histogram_query = Some(query.clone());
-            res.histogram_breakdown_field = breakdown_field.clone();
+        if let Some(histogram) = &self.histogram {
+            res.converted_histogram_query = Some(histogram.query.clone());
+            res.histogram_breakdown_field = histogram.breakdown_field.clone();
         }
     }
+}
+
+/// The histogram query a UI histogram request was converted to.
+struct UiHistogram {
+    query: String,
+    breakdown_field: Option<String>,
 }
 
 /// A `_search` or `_search_stream` request that passed every check and is ready to run.
@@ -317,21 +310,25 @@ pub(crate) fn prepare(ctx: &SearchCtx, req: &mut Request) -> Result<Vec<String>,
     Ok(stream_names)
 }
 
-/// Rewrites a UI histogram request into its histogram query; returns it and the breakdown field.
+/// Rewrites a UI histogram request into its histogram query.
 async fn convert_ui_histogram(
     ctx: &SearchCtx,
     stream_names: &[String],
     req: &mut Request,
-) -> Result<(String, Option<String>), infra::errors::Error> {
+) -> Result<UiHistogram, infra::errors::Error> {
     let breakdown_field = match stream_names.first() {
         Some(stream_name) => {
             resolve_histogram_breakdown_field(&ctx.org_id, stream_name, ctx.stream_type).await
         }
         None => None,
     };
+
     req.query.sql =
         convert_to_histogram_query(&req.query.sql, stream_names, breakdown_field.as_deref())?;
-    Ok((req.query.sql.clone(), breakdown_field))
+    Ok(UiHistogram {
+        query: req.query.sql.clone(),
+        breakdown_field,
+    })
 }
 
 /// Refuses `sql` on a protected stream; OSS has no stream permissions to check beyond that.
