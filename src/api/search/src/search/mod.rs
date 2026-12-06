@@ -531,11 +531,6 @@ async fn build_search_request_per_field(
     keyword: &str,
 ) -> Result<Vec<(config::meta::search::Request, String)>, Error> {
     let stream_name = req.stream_name.as_str();
-    let query_fn = req.vrl_fn.as_deref().and_then(decode_query_fn);
-
-    let regions = req.regions.clone();
-    let clusters = req.clusters.clone();
-
     let schema = infra::schema::get(org_id, stream_name, stream_type)
         .await
         .unwrap_or_else(|_| Schema::empty());
@@ -545,21 +540,14 @@ async fn build_search_request_per_field(
         .filter(|field| schema.field_with_name(field).is_ok())
         .cloned()
         .collect::<Vec<_>>();
-
     let no_count = req.no_count;
 
-    let start_time = if stream_type.eq(&StreamType::EnrichmentTables) {
-        enrichment_table::get_start_time(org_id, stream_name).await
+    let (start_time, end_time) = if stream_type == StreamType::EnrichmentTables {
+        let start_time = enrichment_table::get_start_time(org_id, stream_name).await;
+        (start_time, now_micros())
     } else {
-        req.start_time.unwrap_or(0)
+        (req.start_time.unwrap_or(0), req.end_time.unwrap_or(0))
     };
-
-    let end_time = if stream_type.eq(&StreamType::EnrichmentTables) {
-        now_micros()
-    } else {
-        req.end_time.unwrap_or(0)
-    };
-
     // prepare_values refuses a missing time only after authorizing, as `_values` always did.
     let (start_time, end_time) = if start_time == end_time && start_time != 0 {
         (start_time - 1, end_time + 1)
@@ -568,7 +556,6 @@ async fn build_search_request_per_field(
     };
 
     let decoded_sql = base64::decode_url(&req.sql).unwrap_or_default();
-
     let mut query = config::meta::search::Query {
         sql: decoded_sql.clone(),
         size: req
@@ -576,56 +563,39 @@ async fn build_search_request_per_field(
             .unwrap_or(config::get_config().limit.query_values_default_num),
         start_time,
         end_time,
-        query_fn: query_fn.clone(),
+        query_fn: req.vrl_fn.as_deref().and_then(decode_query_fn),
         ..Default::default()
     };
 
-    let sql_where = match req.filter.as_ref() {
-        None => {
-            if !decoded_sql.is_empty() {
-                query.uses_zo_fn = functions::get_all_transform_keys(org_id)
-                    .await
-                    .iter()
-                    .any(|fn_name| decoded_sql.contains(&format!("{fn_name}(")));
-
-                // pick up where clause from sql
-                match pickup_where(&decoded_sql) {
-                    Ok(Some(v)) => format!("WHERE {v}"),
-                    Ok(None) => "".to_string(),
-                    Err(e) => {
-                        return Err(Error::other(e));
-                    }
-                }
-            } else {
-                "".to_string()
-            }
+    let sql_where = match req.filter.as_deref() {
+        Some("") => String::new(),
+        Some(filter) => {
+            let predicate = values_filter_predicate(filter, &schema).map_err(Error::other)?;
+            format!("WHERE {predicate}")
         }
-        Some(v) => {
-            if v.is_empty() {
-                "".to_string()
-            } else {
-                let predicate = values_filter_predicate(v, &schema).map_err(Error::other)?;
-                format!("WHERE {predicate}")
+        None if decoded_sql.is_empty() => String::new(),
+        None => {
+            query.uses_zo_fn = functions::get_all_transform_keys(org_id)
+                .await
+                .iter()
+                .any(|fn_name| decoded_sql.contains(&format!("{fn_name}(")));
+            match pickup_where(&decoded_sql).map_err(Error::other)? {
+                Some(v) => format!("WHERE {v}"),
+                None => String::new(),
             }
         }
     };
 
-    let timeout = req.timeout.unwrap_or(0);
-
     let req = config::meta::search::Request {
         query,
-        encoding: config::meta::search::RequestEncoding::Empty,
-        regions,
-        clusters,
-        timeout,
+        regions: req.regions.clone(),
+        clusters: req.clusters.clone(),
+        timeout: req.timeout.unwrap_or(0),
         search_type: Some(SearchEventType::Values),
-        search_event_context: None,
         use_cache: req.use_cache,
         use_index: true,
         clear_cache: req.clear_cache,
-        local_mode: None,
-        agent_options: None,
-        raw_streams: None,
+        ..Default::default()
     };
 
     let size = req.query.size;
