@@ -499,21 +499,14 @@ pub async fn build_search_request_per_field(
         req.start_time.unwrap_or(0)
     };
 
-    if start_time == 0 {
-        return Err(Error::other("start_time is empty"));
-    }
-
     let end_time = if stream_type.eq(&StreamType::EnrichmentTables) {
         now_micros()
     } else {
         req.end_time.unwrap_or(0)
     };
 
-    if end_time == 0 {
-        return Err(Error::other("end_time is empty"));
-    }
-
-    let (start_time, end_time) = if start_time == end_time {
+    // prepare_values refuses a missing time only after authorizing, as `_values` always did.
+    let (start_time, end_time) = if start_time == end_time && start_time != 0 {
         (start_time - 1, end_time + 1)
     } else {
         (start_time, end_time)
@@ -650,6 +643,12 @@ pub(crate) async fn prepare_values(
             std::slice::from_ref(&values_req.stream_name),
         )
         .await?;
+        if req.query.start_time == 0 {
+            return Err(Refusal::bad_request("start_time is empty"));
+        }
+        if req.query.end_time == 0 {
+            return Err(Refusal::bad_request("end_time is empty"));
+        }
     }
     Ok(reqs
         .into_iter()

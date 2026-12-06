@@ -797,13 +797,14 @@ async fn prepare_multi(
         req.search_event_context = search_event_context.clone();
         req.decode()
             .map_err(|e| Refusal::error(e.into(), trace_id))?;
-
-        #[cfg(not(feature = "enterprise"))]
+        // A digest query is refused before another query's permission check answers instead.
         if let Some(refusal) =
             super::digest_query_refusal(&req.query.sql, ctx.stream_type, trace_id)
         {
             return Err(refusal);
         }
+    }
+    for req in &queries {
         let stream_names =
             resolve_stream_names(&req.query.sql).map_err(|e| Refusal::error(e.into(), trace_id))?;
         #[cfg(feature = "enterprise")]
