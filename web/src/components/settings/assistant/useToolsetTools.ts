@@ -22,7 +22,11 @@ import {
   type OtherEntry,
   type ToolLists,
 } from "@/components/ai_toolsets/toolPicker";
-import { authPayload, authReady } from "@/components/ai_toolsets/toolsetAuth";
+import {
+  authPayload,
+  authReady,
+  usesAuthorizationCode,
+} from "@/components/ai_toolsets/toolsetAuth";
 import aiToolsetsService from "@/services/ai_toolsets";
 
 import {
@@ -68,11 +72,13 @@ export function discoveryKey(mcp: Mcp): string {
   ]);
 }
 
-/** Every credential is filled in, so a discovery never runs on half-typed ones. */
-export function readyToDiscover(mcp: Mcp): boolean {
+/** Every credential is filled in, so a discovery never runs on half-typed ones.
+ * `connected`: an authorization-code toolset lists tools only with the token its saved connection holds. */
+export function readyToDiscover(mcp: Mcp, connected = false): boolean {
   const secret = sentValue(mcp.auth.secret);
   return (
     !!mcp.url.trim() &&
+    (!usesAuthorizationCode(mcp.auth) || connected) &&
     authReady({ ...mcp.auth, client_secret: secret }) &&
     [...mcp.headers, ...mcp.auth.params].every((row) => !row.key.trim() === !sentValue(row))
   );
@@ -88,6 +94,8 @@ export function useToolsetTools(options: {
   org: string;
   editId: () => string | undefined;
   mcp: Ref<Mcp>;
+  /** The saved toolset holds an authorization-code connection. */
+  connected?: () => boolean;
   setLists: (lists: ToolLists) => void;
 }) {
   const tools = ref<DiscoveredTool[] | null>(null);
@@ -120,18 +128,27 @@ export function useToolsetTools(options: {
 
   async function discover() {
     const mcp = options.mcp.value;
-    if (!readyToDiscover(mcp)) return;
+    if (!readyToDiscover(mcp, options.connected?.())) return;
     const key = discoveryKey(mcp);
     const auth = authOf(mcp);
     const config = {
       url: mcp.url,
       headers: headerMap(mcp),
       timeout_seconds: Number(mcp.timeout_seconds) || 30,
-      ...(auth ? { auth } : {}),
+      ...(auth && !usesAuthorizationCode(mcp.auth) ? { auth } : {}),
     };
     const id = options.editId();
-    // An override left out keeps the stored value, so headers only is sent as such.
-    const body = id ? { id, overrides: { auth: { type: "headers" }, ...config } } : config;
+    // An override left out keeps the stored value, so headers only is sent as such. A connected
+    // authorization-code toolset keeps its stored auth, which holds the token.
+    const body = id
+      ? {
+          id,
+          overrides: {
+            ...(usesAuthorizationCode(mcp.auth) ? {} : { auth: { type: "headers" } }),
+            ...config,
+          },
+        }
+      : config;
     const mine = ++seq;
     status.value = "loading";
     try {

@@ -185,6 +185,79 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :consumer-id="editId ?? ''"
                   />
                   <fieldset
+                    v-if="authCode"
+                    ref="connectionAnchor"
+                    class="flex flex-col gap-3"
+                    aria-describedby="ai-toolset-oauth-code-hint"
+                    data-test="ai-toolset-oauth-code"
+                  >
+                    <legend class="text-text-heading mb-1 text-sm font-medium">
+                      {{ t("aiToolset.oauth.title") }}
+                    </legend>
+                    <p id="ai-toolset-oauth-code-hint" class="text-text-secondary text-xs">
+                      {{ t("aiToolset.oauth.hint") }}
+                    </p>
+                    <AssistantToolsetOAuthConnection
+                      :redirect-uri="redirectUri.data.value?.redirect_uri"
+                      :redirect-uri-failed="redirectUri.isError.value"
+                      :connection="connection"
+                      :reconnect-required="reconnectRequired"
+                      :connecting="oauthConnect.connecting.value"
+                      :can-connect="canConnect"
+                      :blocked-reason="connectBlockedReason"
+                      @connect="oauthConnect.open"
+                      @disconnect="disconnect"
+                    />
+                    <OFormInput
+                      name="mcp.auth.authorize_url"
+                      :label="t('aiToolset.oauth.authorizeUrl')"
+                      data-o2-privacy="mask"
+                      data-test="ai-toolset-authorize-url"
+                    />
+                    <OFormInput
+                      name="mcp.auth.token_url"
+                      :label="t('aiToolset.tokenUrl')"
+                      data-o2-privacy="mask"
+                      data-test="ai-toolset-token-url"
+                    />
+                    <OFormInput
+                      name="mcp.auth.client_id"
+                      :label="t('aiToolset.clientId')"
+                      autocomplete="off"
+                      data-test="ai-toolset-client-id"
+                    />
+                    <OFormSecretInput
+                      name="mcp.auth.secret.value"
+                      :state="clientSecret.state"
+                      :label="t('aiToolset.clientSecret')"
+                      :unchanged-label="t('assistant.toolsets.secret.unchanged')"
+                      :replace-label="t('assistant.toolsets.secret.replace')"
+                      :keep-label="t('assistant.toolsets.secret.keep')"
+                      :will-replace-label="t('assistant.toolsets.secret.willReplace')"
+                      :show-label="t('assistant.toolsets.secret.show')"
+                      :hide-label="t('assistant.toolsets.secret.hide')"
+                      :keepable="!keepRefused.auth"
+                      data-test="ai-toolset-client-secret"
+                      @update:state="(state) => form.setFieldValue('mcp.auth.secret.state', state)"
+                    />
+                    <OFormInput
+                      name="mcp.auth.scope"
+                      :label="t('aiToolset.scope')"
+                      data-test="ai-toolset-scope"
+                    />
+                    <AssistantToolsetSecretRows
+                      :form="form"
+                      :rows="extraParams"
+                      field="auth.params"
+                      :legend="t('aiToolset.extraParams')"
+                      :add-label="t('aiToolset.addExtraParam')"
+                      :help="t('aiToolset.extraParamsHelp')"
+                      :keepable="!keepRefused.auth"
+                      test-id="ai-toolset-extra-param"
+                    />
+                  </fieldset>
+                  <fieldset
+                    v-else
                     ref="connectionAnchor"
                     class="flex flex-col gap-3"
                     aria-describedby="ai-toolset-oauth-hint"
@@ -401,7 +474,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { useMutation, useQuery } from "@tanstack/vue-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
 import { computed, defineAsyncComponent, nextTick, ref, toRaw, watch } from "vue";
 import { useRouter, type LocationQuery } from "vue-router";
 import { useStore } from "vuex";
@@ -422,7 +495,12 @@ import {
   type Preset,
 } from "@/components/ai_toolsets/presets";
 import { aiToolsetNameRegex } from "@/components/ai_toolsets/AddAiToolset.schema";
-import { CLIENT_CREDENTIALS, sameUrl } from "@/components/ai_toolsets/toolsetAuth";
+import {
+  AUTHORIZATION_CODE,
+  CLIENT_CREDENTIALS,
+  connectionOf,
+  sameUrl,
+} from "@/components/ai_toolsets/toolsetAuth";
 import type { ToolsetUpdateRequest } from "@/services/ai_toolsets";
 import type { ToolLists } from "@/components/ai_toolsets/toolPicker";
 
@@ -444,7 +522,9 @@ import OSaveBar from "@/lib/forms/SaveBar/OSaveBar.vue";
 import OFormSwitch from "@/lib/forms/Switch/OFormSwitch.vue";
 import OStep from "@/lib/navigation/Stepper/OStep.vue";
 import OStepper from "@/lib/navigation/Stepper/OStepper.vue";
-import { aiToolsetPresetsQuery } from "@/services/ai_toolsets.queries";
+import aiToolsetsService from "@/services/ai_toolsets";
+import { aiToolsetKeys } from "@/services/ai_toolsets.querykeys";
+import { aiToolsetPresetsQuery, oauthRedirectUriQuery } from "@/services/ai_toolsets.queries";
 import {
   createToolsetMutation,
   toolsetQuery,
@@ -476,6 +556,7 @@ import {
   type SecretRow,
   type ToolsetFormValues,
 } from "./AssistantToolsetForm.schema";
+import AssistantToolsetOAuthConnection from "./AssistantToolsetOAuthConnection.vue";
 import AssistantToolsetSecretRows from "./AssistantToolsetSecretRows.vue";
 import {
   draftFieldName,
@@ -489,6 +570,7 @@ import { agentNameOf, type ToolsetRow } from "./assistantToolsets";
 import { missingManage } from "./assistantToolsetSecrets";
 import { pushToolsetForm, replaceToolsetForm } from "./toolsetFormHistory";
 import { useAssistantSettingsPage } from "./useAssistantSettingsPage";
+import { useToolsetOAuthConnect } from "./useToolsetOAuthConnect";
 import { discoveryKey, readyToDiscover, useToolsetTools } from "./useToolsetTools";
 
 const REENTER_COPY: Record<ReenterReason | "refused", I18nKey> = {
@@ -501,9 +583,12 @@ const QueryEditor = defineAsyncComponent(() => import("@/components/CodeQueryEdi
 // About 10k tokens, as much again as a normal chat turn.
 const SKILL_LONG_CHARS = 40_000;
 const CUSTOM_MCP = "custom-mcp";
+// What the server records as the last error once a vendor rejects the refresh token.
+const RECONNECT_REQUIRED = "reconnect required";
 const SKILL = "skill";
 const DRAFT_FIELD_LABELS = {
   url: "aiToolset.mcpUrl",
+  authorize_url: "aiToolset.oauth.authorizeUrl",
   token_url: "aiToolset.tokenUrl",
   client_secret: "aiToolset.clientSecret",
 } as const satisfies Record<string, I18nKey>;
@@ -546,6 +631,7 @@ const usableSecrets = useQuery(
     enabled: pickerShown.value && !!org,
   })),
 );
+const queryClient = useQueryClient();
 const create = useMutation(() => createToolsetMutation(org));
 const update = useMutation(() => updateToolsetMutation(org));
 
@@ -655,6 +741,38 @@ const loadedText = computed(() => (loaded.value ? comparable(loaded.value) : nul
 // An unchanged save would still list the tools again and restamp the toolset as verified.
 const unchanged = computed(() => isEdit && loadedText.value === comparable(values.value));
 const clientSecret = computed(() => values.value.mcp.auth.secret);
+// Only a preset or a stored toolset can be of this type; Custom MCP never offers it.
+const authCode = computed(() => values.value.mcp.auth.type === AUTHORIZATION_CODE);
+const redirectUri = useQuery(
+  computed(() => ({
+    ...oauthRedirectUriQuery(org),
+    enabled: kind.value === "mcp" && authCode.value,
+  })),
+);
+const storedData = computed(
+  () => (record.data.value as { data?: { auth?: Record<string, any> } } | undefined)?.data,
+);
+const connection = computed(() => connectionOf(storedData.value?.auth));
+// A rejected refresh is reported through the toolset's status, the same field the list shows.
+const reconnectRequired = computed(() => {
+  const status = (record.data.value as { status?: { state?: unknown; last_error?: unknown } })
+    ?.status;
+  return status?.state === "failing" && status.last_error === RECONNECT_REQUIRED;
+});
+const connectBlockedReason = computed<I18nKey | undefined>(() => {
+  if (!props.editId) return "aiToolset.oauth.saveFirst";
+  return unchanged.value ? undefined : "aiToolset.oauth.saveChangesFirst";
+});
+const oauthConnect = useToolsetOAuthConnect({
+  org,
+  toolsetId: () => props.editId,
+  storedAuthorizeUrl: () => loaded.value?.mcp.auth.authorize_url,
+  onConnected: reloadToolset,
+});
+const disconnecting = ref(false);
+const canConnect = computed(
+  () => !connectBlockedReason.value && !oauthConnect.connecting.value && !disconnecting.value,
+);
 
 const presetList = useQuery(computed(() => aiToolsetPresetsQuery(org)));
 const mcpPresets = computed<Preset[]>(() =>
@@ -719,6 +837,7 @@ const tools = useToolsetTools({
   org,
   editId: () => props.editId,
   mcp: mcpValues,
+  connected: () => !!connection.value,
   setLists: setToolLists,
 });
 const needsRetype = computed(() => isEdit && !props.mergeSecrets && headers.value.length > 0);
@@ -887,8 +1006,16 @@ function applyPreset(chosen: Preset) {
     "mcp.headers",
     (chosen.headers ?? []).map((h) => ({ key: h.name, value: "", state: "new" as const })),
   );
-  const tokenUrl = chosen.auth?.type === CLIENT_CREDENTIALS ? (chosen.auth.token_url ?? "") : "";
-  form.setFieldValue("mcp.auth", { ...emptyFormAuth(), token_url: tokenUrl });
+  const presetAuth = chosen.auth;
+  const oauthType =
+    presetAuth?.type === AUTHORIZATION_CODE ? AUTHORIZATION_CODE : CLIENT_CREDENTIALS;
+  const known = presetAuth?.type === CLIENT_CREDENTIALS || presetAuth?.type === AUTHORIZATION_CODE;
+  form.setFieldValue("mcp.auth", {
+    ...emptyFormAuth(),
+    type: oauthType,
+    authorize_url: oauthType === AUTHORIZATION_CODE ? (presetAuth?.authorize_url ?? "") : "",
+    token_url: known ? (presetAuth?.token_url ?? "") : "",
+  });
   setToolLists({ allowed: data.allowed_tools, blocked: null, write: data.write_tools ?? null });
   form.setFieldValue("mcp.extra", { tool_classes: data.tool_classes, preset: data.preset });
 }
@@ -973,8 +1100,27 @@ function focusConnection() {
 
 /** Half-typed credentials can't be listed with, so Connect leads back to them. */
 function connect() {
-  if (readyToDiscover(values.value.mcp)) void tools.discover();
+  if (readyToDiscover(values.value.mcp, !!connection.value)) void tools.discover();
   else focusConnection();
+}
+
+/** Reloads the saved toolset, which resets the form to it; Connect is only offered while nothing is unsaved. */
+async function reloadToolset() {
+  await queryClient.invalidateQueries({ queryKey: aiToolsetKeys.all(org) });
+}
+
+async function disconnect() {
+  if (!props.editId || disconnecting.value) return;
+  disconnecting.value = true;
+  try {
+    await aiToolsetsService.oauthDisconnect(org, props.editId);
+    toast({ variant: "success", message: t("aiToolset.oauth.disconnectedToast") });
+    await reloadToolset();
+  } catch {
+    toast({ variant: "error", message: t("aiToolset.oauth.disconnectFailed") });
+  } finally {
+    disconnecting.value = false;
+  }
 }
 
 function setSkill(value: string) {

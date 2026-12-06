@@ -1,0 +1,123 @@
+<!-- Copyright 2026 OpenObserve Inc. -->
+
+<template>
+  <div class="flex flex-col gap-3" data-test="ai-toolset-oauth-connection">
+    <div class="flex items-end gap-2">
+      <OInput
+        class="min-w-0 flex-1"
+        :model-value="redirectUri ?? ''"
+        :label="t('aiToolset.oauth.redirectUri')"
+        readonly
+        :placeholder="redirectUriFailed ? t('aiToolset.oauth.redirectUriFailed') : undefined"
+        data-o2-privacy="mask"
+        data-test="ai-toolset-oauth-redirect-uri"
+      />
+      <OButton
+        variant="outline"
+        size="sm-action"
+        icon-left="content-copy"
+        :disabled="!redirectUri"
+        data-test="ai-toolset-oauth-redirect-uri-copy"
+        @click="copyRedirectUri"
+      >
+        {{ t("aiToolset.oauth.redirectUriCopy") }}
+      </OButton>
+    </div>
+    <p class="text-text-secondary text-xs">{{ t("aiToolset.oauth.redirectUriHelp") }}</p>
+
+    <div class="flex flex-wrap items-center gap-2" data-test="ai-toolset-oauth-state">
+      <template v-if="connection">
+        <span class="text-text-body text-sm" data-test="ai-toolset-oauth-connected-as">
+          {{
+            connection.connectedAs
+              ? t("aiToolset.oauth.connectedAs", { name: connection.connectedAs })
+              : t("aiToolset.oauth.connected")
+          }}
+        </span>
+        <OButton
+          variant="outline"
+          size="sm-action"
+          :disabled="!canConnect"
+          :loading="connecting"
+          data-test="ai-toolset-oauth-reconnect"
+          @click="emit('connect')"
+        >
+          {{ t("aiToolset.oauth.reconnect") }}
+        </OButton>
+        <OButton
+          variant="outline-destructive"
+          size="sm-action"
+          :disabled="connecting"
+          data-test="ai-toolset-oauth-disconnect"
+          @click="emit('disconnect')"
+        >
+          {{ t("aiToolset.oauth.disconnect") }}
+        </OButton>
+      </template>
+      <template v-else>
+        <span class="text-text-secondary text-sm" data-test="ai-toolset-oauth-not-connected">
+          {{ t("aiToolset.oauth.notConnected") }}
+        </span>
+        <OButton
+          variant="primary"
+          size="sm-action"
+          :disabled="!canConnect"
+          :loading="connecting"
+          data-test="ai-toolset-oauth-connect"
+          @click="emit('connect')"
+        >
+          {{ t("aiToolset.oauth.connect") }}
+        </OButton>
+      </template>
+    </div>
+    <p
+      v-if="reconnectRequired"
+      role="status"
+      class="text-status-warning-text text-sm"
+      data-test="ai-toolset-oauth-reconnect-required"
+    >
+      {{ t("aiToolset.oauth.reconnectRequired") }}
+    </p>
+    <p v-if="connection" class="text-text-secondary text-xs">
+      {{ t("aiToolset.oauth.changeDisconnects") }}
+    </p>
+    <p
+      v-if="blockedReason"
+      class="text-text-secondary text-xs"
+      data-test="ai-toolset-oauth-connect-blocked"
+    >
+      {{ t(blockedReason) }}
+    </p>
+    <p class="text-text-secondary text-xs" data-test="ai-toolset-oauth-region-note">
+      {{ t("aiToolset.oauth.regionNote") }}
+    </p>
+  </div>
+</template>
+
+<script setup lang="ts">
+import OButton from "@/lib/core/Button/OButton.vue";
+import OInput from "@/lib/forms/Input/OInput.vue";
+import { useI18nTyped, type I18nKey } from "@/types/i18n";
+import { copyToClipboard } from "@/utils/clipboard";
+
+const props = defineProps<{
+  /** This region's callback URL; `undefined` until loaded or when it could not be. */
+  redirectUri?: string;
+  redirectUriFailed?: boolean;
+  /** `null` is not connected. */
+  connection: { connectedAs: string | null } | null;
+  /** The vendor rejected the saved connection, so only Reconnect helps. */
+  reconnectRequired: boolean;
+  connecting: boolean;
+  canConnect: boolean;
+  /** Why Connect is off, when the reason is the form's state rather than a busy popup. */
+  blockedReason?: I18nKey;
+}>();
+const emit = defineEmits<{ (e: "connect"): void; (e: "disconnect"): void }>();
+
+const { t } = useI18nTyped();
+
+function copyRedirectUri() {
+  if (props.redirectUri) void copyToClipboard(props.redirectUri, t as never);
+}
+</script>
