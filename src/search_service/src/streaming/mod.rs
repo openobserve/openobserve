@@ -169,12 +169,12 @@ impl<'a> PartitionedSearch<'a> {
             }
 
             if !self.send_page(res, (start_time, end_time)).await {
-                return Ok(());
+                break;
             }
 
             let percent = self.budget.progress(start_time, end_time);
             if !self.emit.progress(percent).await {
-                return Ok(());
+                break;
             }
 
             if self.budget.is_full() {
