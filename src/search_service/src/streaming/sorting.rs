@@ -23,16 +23,30 @@ use config::{
 /// Sorts a page the SQL leaves unordered: by the caller's fallback column, else by the first
 /// string column, else by the first numeric column.
 pub(crate) fn sort_unordered_page(res: &mut Response, fallback_order_by_col: Option<&str>) {
-    if res.hits.is_empty() || res.order_by.is_some() {
+    if res.order_by.is_some() {
         return;
     }
+    let Some(row) = res.hits.first().and_then(Value::as_object) else {
+        return;
+    };
 
-    if let Some(col) = find_fallback_column(res, fallback_order_by_col) {
-        let is_string = res.hits[0].get(&col).is_none_or(|v| !v.is_number());
+    let fallback = fallback_order_by_col
+        .and_then(|col| row.keys().find(|k| k.eq_ignore_ascii_case(col)))
+        .cloned();
+    if let Some(col) = fallback {
+        let is_string = row.get(&col).is_none_or(|v| !v.is_number());
         sort_by_column(res, &col, is_string);
         res.order_by = Some(OrderBy::Desc);
         res.order_by_metadata.push((col, OrderBy::Desc));
-    } else if let Some((col, is_string)) = determine_sort_column(&res.hits[0]) {
+        return;
+    }
+
+    let first_string = row.iter().find(|(_, v)| !v.is_number());
+    let column = match first_string {
+        Some((col, _)) => Some((col.clone(), true)),
+        None => row.keys().next().map(|col| (col.clone(), false)),
+    };
+    if let Some((col, is_string)) = column {
         sort_by_column(res, &col, is_string);
     }
 }
@@ -62,17 +76,6 @@ fn present_first<T: PartialOrd>(a: Option<T>, b: Option<T>) -> Ordering {
     }
 }
 
-/// The first row's key matching the fallback column, ignoring case.
-fn find_fallback_column(res: &Response, fallback_col: Option<&str>) -> Option<String> {
-    let fallback_col = fallback_col?;
-    res.hits
-        .first()?
-        .as_object()?
-        .keys()
-        .find(|k| k.eq_ignore_ascii_case(fallback_col))
-        .cloned()
-}
-
 /// Strings sort A to Z; numbers sort largest first.
 fn sort_by_column(res: &mut Response, column: &str, is_string: bool) {
     res.hits.sort_by(|a, b| {
@@ -82,15 +85,6 @@ fn sort_by_column(res: &mut Response, column: &str, is_string: bool) {
             compare_numeric_values(a, b, column).reverse()
         }
     });
-}
-
-/// The first string column of a row, else its first column, which is then numeric.
-fn determine_sort_column(first_hit: &Value) -> Option<(String, bool)> {
-    let row = first_hit.as_object()?;
-    row.iter()
-        .find(|(_, v)| !v.is_number())
-        .map(|(k, _)| (k.clone(), true))
-        .or_else(|| row.keys().next().map(|k| (k.clone(), false)))
 }
 
 #[cfg(test)]
@@ -201,42 +195,6 @@ mod tests {
     }
 
     #[test]
-    fn test_find_fallback_column_success() {
-        let response = create_test_response();
-
-        let result = find_fallback_column(&response, Some("timestamp"));
-
-        assert_eq!(result.as_deref(), Some("timestamp"));
-    }
-
-    #[test]
-    fn test_find_fallback_column_case_insensitive() {
-        let response = create_test_response();
-
-        let result = find_fallback_column(&response, Some("TIMESTAMP"));
-
-        assert_eq!(result.as_deref(), Some("timestamp"));
-    }
-
-    #[test]
-    fn test_find_fallback_column_not_found() {
-        let response = create_test_response();
-
-        let result = find_fallback_column(&response, Some("nonexistent"));
-
-        assert_eq!(result, None);
-    }
-
-    #[test]
-    fn test_find_fallback_column_none() {
-        let response = create_test_response();
-
-        let result = find_fallback_column(&response, None);
-
-        assert_eq!(result, None);
-    }
-
-    #[test]
     fn test_sort_by_column_string_ascending() {
         let mut response = create_test_response();
 
@@ -339,45 +297,6 @@ mod tests {
     }
 
     #[test]
-    fn test_determine_sort_column_string_first() {
-        let hit = json!({
-            "level": "info",
-            "count": 5,
-            "timestamp": 1000
-        });
-
-        let result = determine_sort_column(&hit);
-
-        assert_eq!(result, Some(("level".to_string(), true)));
-    }
-
-    #[test]
-    fn test_determine_sort_column_numeric_only() {
-        let hit = json!({
-            "count": 5,
-            "timestamp": 1000
-        });
-
-        let result = determine_sort_column(&hit);
-
-        assert_eq!(result, Some(("count".to_string(), false)));
-    }
-
-    #[test]
-    fn test_determine_sort_column_no_suitable() {
-        let hit = json!({
-            "array": [1, 2, 3],
-            "null": serde_json::Value::Null
-        });
-
-        let result = determine_sort_column(&hit);
-
-        // The function actually finds "array" as a non-numeric column
-        // This is the actual behavior, not None
-        assert_eq!(result, Some(("array".to_string(), true)));
-    }
-
-    #[test]
     fn test_sort_by_column_missing_field() {
         let mut response = create_test_response();
 
@@ -447,5 +366,40 @@ mod tests {
             .collect();
 
         assert_eq!(timestamps, vec![3000, 2000, 1000]);
+    }
+
+    #[test]
+    fn a_fallback_column_matches_ignoring_case() {
+        let mut res = create_test_response();
+        sort_unordered_page(&mut res, Some("TIMESTAMP"));
+        assert_eq!(
+            res.order_by_metadata,
+            vec![("timestamp".to_string(), OrderBy::Desc)]
+        );
+        assert_eq!(res.hits[0]["timestamp"], json!(2000));
+    }
+
+    #[test]
+    fn a_missing_fallback_column_sorts_by_the_first_string_column() {
+        let mut res = create_test_response();
+        sort_unordered_page(&mut res, Some("nonexistent"));
+        assert_eq!(res.order_by, None);
+        let levels: Vec<_> = res.hits.iter().map(|h| h["level"].clone()).collect();
+        assert_eq!(levels, vec![json!("error"), json!("info"), json!("warn")]);
+    }
+
+    #[test]
+    fn numeric_rows_sort_by_their_first_column_largest_first() {
+        let mut res = Response {
+            hits: vec![
+                json!({"count": 5}),
+                json!({"count": 9}),
+                json!({"count": 7}),
+            ],
+            ..Default::default()
+        };
+        sort_unordered_page(&mut res, None);
+        let counts: Vec<_> = res.hits.iter().map(|h| h["count"].clone()).collect();
+        assert_eq!(counts, vec![json!(9), json!(7), json!(5)]);
     }
 }

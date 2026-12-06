@@ -132,9 +132,9 @@ impl<'a> PartitionedSearch<'a> {
 
         if partitions.is_empty() && self.range_warning.is_some() {
             // No page would carry the clamp, so an empty one reports it.
-            let mut res = Response::default();
-            self.mark_clamped(&mut res);
-            self.emit.page(res, None, self.budget.window).await;
+            let window = self.budget.window;
+            self.send_page(Response::default(), Instant::now(), window, None, false)
+                .await;
         }
 
         let partition_num = partitions.len();
@@ -259,20 +259,16 @@ impl<'a> PartitionedSearch<'a> {
         record: bool,
     ) -> bool {
         res.set_took(start.elapsed().as_millis() as usize);
-        self.mark_clamped(&mut res);
+        if let Some(warning) = &self.range_warning {
+            let (start, end) = self.budget.window;
+            apply_range_warning(&mut res, warning, start, end);
+        }
         if record {
             self.scan_size += res.scan_size;
             self.scan_records += res.scan_records;
             self.records += res.hits.len();
         }
         self.emit.page(res, streaming_id, window).await
-    }
-
-    /// Every page of a clamped window reports the cut.
-    fn mark_clamped(&self, res: &mut Response) {
-        if let Some(warning) = &self.range_warning {
-            apply_range_warning(res, warning, self.budget.window.0, self.budget.window.1);
-        }
     }
 }
 

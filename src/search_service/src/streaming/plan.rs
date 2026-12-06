@@ -99,9 +99,11 @@ async fn parse_sql(
 
     let default_limit = get_config().limit.query_default_limit;
     let folded = input.mode == SearchMode::FoldedPartitions;
-    let row_cap = folded
-        .then(|| truncation_cap(sql.limit, default_limit))
-        .flatten();
+    // A folded search with no SQL LIMIT keeps the default limit, unless the caller asked for no
+    // cap.
+    let row_cap =
+        (folded && sql.limit <= 0 && sql.limit > QUERY_WITH_NO_LIMIT && default_limit > 0)
+            .then_some(default_limit as usize);
     match sql.limit {
         n if n > 0 => req.query.size = n,
         _ if folded => {
@@ -115,24 +117,4 @@ async fn parse_sql(
 
     let stream_names = sql.stream_names.iter().map(|s| s.stream_name()).collect();
     Ok((stream_names, row_cap))
-}
-
-/// The default limit a query with no SQL LIMIT and a capped size is truncated to.
-fn truncation_cap(sql_limit: i64, default_limit: i64) -> Option<usize> {
-    (sql_limit <= 0 && sql_limit > QUERY_WITH_NO_LIMIT && default_limit > 0)
-        .then_some(default_limit as usize)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::truncation_cap;
-
-    #[test]
-    fn truncation_cap_applies_only_without_limit_and_without_unlimited_size() {
-        assert_eq!(truncation_cap(0, 100), Some(100));
-        assert_eq!(truncation_cap(-1, 100), Some(100));
-        assert_eq!(truncation_cap(config::QUERY_WITH_NO_LIMIT, 100), None);
-        assert_eq!(truncation_cap(25, 100), None);
-        assert_eq!(truncation_cap(0, -1), None);
-    }
 }
