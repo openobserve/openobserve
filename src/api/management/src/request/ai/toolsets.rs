@@ -1751,12 +1751,12 @@ async fn admit_url(kind: ToolsetKind, data: Option<&serde_json::Value>) -> Resul
     SsrfGuard::validate_destination_url_with_config_async(url)
         .await
         .map_err(refuse)?;
-    let token_url = data.and_then(|d| {
-        let auth = d.get("auth")?;
-        (auth.get("type")?.as_str()? == "oauth_client_credentials")
-            .then(|| auth.get("token_url")?.as_str())
-            .flatten()
-    });
+    let token_url = data
+        .and_then(|d| d.get("auth"))
+        .filter(|auth| {
+            auth.get("type").and_then(|t| t.as_str()) == Some("oauth_client_credentials")
+        })
+        .and_then(|auth| auth.get("token_url")?.as_str());
     match token_url {
         Some(url) => admit_oauth_url(url).await.map_err(refuse),
         None => Ok(()),
