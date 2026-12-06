@@ -28,7 +28,7 @@ export interface ToolsetAuth {
   client_id?: string;
   client_secret?: string;
   scope?: string;
-  /** Stored keys this form doesn't edit (e.g. `extra_params`), sent back as they are. */
+  /** Stored keys this form doesn't edit (e.g. `extra_params`), sent back as they are; `app: "shared"` is the installation's app. */
   extra?: Record<string, any>;
 }
 
@@ -47,6 +47,10 @@ export const emptyAuth = () => ({
 
 export const usesAuthorizationCode = (auth: ToolsetAuth | null | undefined): boolean =>
   auth?.type === AUTHORIZATION_CODE;
+
+/** The installation's shared OAuth app: the toolset holds no client fields of its own. */
+export const usesSharedApp = (auth: ToolsetAuth | null | undefined): boolean =>
+  usesAuthorizationCode(auth) && auth?.extra?.app === "shared";
 
 /** The client id decides: a token URL alone is only what a preset filled in. */
 export const usesClientCredentials = (auth: ToolsetAuth | null | undefined): boolean =>
@@ -107,6 +111,7 @@ export function authFromData(stored: Record<string, any> | null | undefined) {
 export function authPayload(auth: ToolsetAuth | null | undefined): Record<string, any> | undefined {
   if (!auth || !usesOAuth(auth)) return undefined;
   const scope = auth.scope?.trim();
+  if (usesSharedApp(auth)) return { type: AUTHORIZATION_CODE, app: "shared" };
   if (usesAuthorizationCode(auth))
     return {
       ...(auth.extra ?? {}),
@@ -161,10 +166,12 @@ export function sameUrl(a: string | undefined, b: string | undefined): boolean {
 
 /** Every field a token request needs is filled in, or none is in use. */
 export const authReady = (auth: ToolsetAuth | null | undefined): boolean =>
-  usesAuthorizationCode(auth)
-    ? isHttpsUrl(auth?.authorize_url) &&
-      isHttpsUrl(auth?.token_url) &&
-      !!auth?.client_secret?.trim()
-    : usesClientCredentials(auth)
-      ? isHttpsUrl(auth?.token_url) && !!auth?.client_secret?.trim()
-      : !auth?.client_secret?.trim();
+  usesSharedApp(auth)
+    ? true
+    : usesAuthorizationCode(auth)
+      ? isHttpsUrl(auth?.authorize_url) &&
+        isHttpsUrl(auth?.token_url) &&
+        !!auth?.client_secret?.trim()
+      : usesClientCredentials(auth)
+        ? isHttpsUrl(auth?.token_url) && !!auth?.client_secret?.trim()
+        : !auth?.client_secret?.trim();

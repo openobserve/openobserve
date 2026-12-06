@@ -25,9 +25,14 @@ const POPUP_WATCH_INTERVAL_MS = 500;
 const POPUP_CLOSE_GRACE_MS = 1_000;
 
 /** The vendor's own page only: HTTPS, on the origin of the toolset's stored `authorize_url`. */
-export function isAuthorizeUrl(url: string, storedAuthorizeUrl: string | undefined): boolean {
+export function isAuthorizeUrl(
+  url: string,
+  storedAuthorizeUrl: string | undefined,
+  httpsOnly = false,
+): boolean {
   try {
     const target = new URL(url);
+    if (httpsOnly) return target.protocol === "https:";
     return (
       target.protocol === "https:" &&
       !!storedAuthorizeUrl &&
@@ -44,6 +49,8 @@ export interface UseToolsetOAuthConnectOptions {
   toolsetId: () => string | undefined;
   /** The `authorize_url` as stored, not as typed: it is what the popup may open. */
   storedAuthorizeUrl: () => string | undefined;
+  /** A shared app's URL is the operator's and unknown to the org, so only HTTPS is checked. */
+  sharedApp?: () => boolean;
   /** Runs after the exchange, to reload the toolset. */
   onConnected: () => void | Promise<void>;
 }
@@ -146,13 +153,18 @@ export function useToolsetOAuthConnect(options: UseToolsetOAuthConnectOptions) {
       const url = (await aiToolsets.oauthStart(options.org, id)).data?.authorize_url ?? "";
       if (oauthWindow.value !== popup || popup.closed) return;
       // The popup shares this origin until it leaves, so a javascript: URL would run as OpenObserve.
-      if (!isAuthorizeUrl(url, options.storedAuthorizeUrl()))
+      if (!isAuthorizeUrl(url, options.storedAuthorizeUrl(), options.sharedApp?.()))
         throw new Error("not the toolset's authorize URL origin");
       popup.location.href = url;
       popup.focus();
-    } catch {
+    } catch (err) {
       release(true);
-      toast({ variant: "error", message: t("aiToolset.oauth.startFailed") });
+      const code = (err as { response?: { data?: { code?: unknown } } })?.response?.data?.code;
+      const key =
+        code === "not_set_up"
+          ? "aiToolset.sharedApps.errors.not_set_up"
+          : "aiToolset.oauth.startFailed";
+      toast({ variant: "error", message: t(key) });
     }
   };
 

@@ -19320,6 +19320,38 @@
       "callbackWorking": "Finishing the connection…",
       "callbackError": "This connection cannot be completed. Close this window and try again."
     },
+    "sharedApps": {
+      "tab": "Shared OAuth apps",
+      "tabToolsets": "Toolsets",
+      "description": "Register one OAuth app per vendor for the whole installation. Every organization then connects its own workspace through it, without registering an app of its own. Tokens stay in each organization.",
+      "redirectUri": "Redirect URI of this region",
+      "regionNote": "Register this URL as the redirect (callback) URL of each vendor app. Each region is configured on its own: save the app in every region, with that region's URL.",
+      "allowOverride": "Allow orgs to use their own app",
+      "allowOverrideHint": "When off, an organization cannot save a toolset with its own app for a vendor that has a shared app. Toolsets already saved keep working.",
+      "configured": "Configured",
+      "notConfigured": "Not configured",
+      "setUp": "Set up",
+      "secretKeepHint": "*** keeps the stored client secret. Type a new one to replace it.",
+      "saved": "{name} app saved",
+      "saveFailed": "The app could not be saved. Please try again.",
+      "deleteTitle": "Delete the {name} app?",
+      "deleteMessage": "Toolsets that use this app show reconnect required and make no vendor calls until an app is set up again and they connect again.",
+      "deleted": "{name} app deleted",
+      "deleteFailed": "The app could not be deleted. Please try again.",
+      "settingFailed": "The setting could not be changed. Please try again.",
+      "loadFailed": "The shared OAuth apps could not be loaded.",
+      "use": {
+        "shared": "Use this installation's app",
+        "own": "Use our own app",
+        "sharedNote": "This toolset connects through this installation's {vendor} app. Nothing to register: choose Connect.",
+        "needsAdmin": "An administrator must set up the {vendor} app for this installation.",
+        "customUrl": "A custom MCP URL needs your own {vendor} app. This installation's app serves the default URL only."
+      },
+      "errors": {
+        "not_set_up": "This installation has no app for this vendor yet. An administrator must set it up.",
+        "override_disabled": "This installation does not allow its own app here. Use this installation's app."
+      }
+    },
     "oauthHint": "Fill in the client ID to use these instead of an Authorization header.",
     "tokenUrl": "Token URL",
     "tokenUrlRequired": "Token URL is required with a client ID",

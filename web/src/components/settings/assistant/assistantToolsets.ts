@@ -15,6 +15,8 @@
 
 import type { AuthMethod, Preset, PresetAuthOption } from "@/components/ai_toolsets/presets";
 import { toolsetBadges, type ToolsetBadge } from "@/components/ai_toolsets/toolPicker";
+import { defaultParams, renderUrl, type Preset } from "@/components/ai_toolsets/presets";
+import { AUTHORIZATION_CODE } from "@/components/ai_toolsets/toolsetAuth";
 import type { ToolsetKind } from "@/services/ai_toolsets";
 import type { I18nKey } from "@/types/i18n";
 
@@ -70,6 +72,18 @@ const text = (value: unknown): string | undefined =>
 
 const time = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+
+/** The MCP URL a shared app serves: the preset's template at its defaults. `null` when the preset cannot share an app. */
+export function sharedAppUrl(preset: Preset | null | undefined): string | null {
+  const code = presetOAuthCode(preset);
+  if (!preset?.url_template || !code?.authorize_url || !code.token_url) return null;
+  const params = defaultParams(preset);
+  const url = renderUrl(preset.url_template, params);
+  const complete = (preset.url_template.match(/\{(\w+)\}/g) ?? []).every(
+    (name) => !!params[name.slice(1, -1)],
+  );
+  return complete ? url : null;
+}
 
 /** The name the agent sees, computed exactly as the server does so previews and clashes match. */
 export function agentNameOf(name: string): string {

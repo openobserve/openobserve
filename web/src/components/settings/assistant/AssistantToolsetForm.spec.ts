@@ -71,6 +71,7 @@ vi.mock("@/services/ai_toolsets", () => ({
     prebuilt: vi.fn(),
     discover: vi.fn(),
     oauthRedirectUri: vi.fn(),
+    sharedAppsAvailable: vi.fn(),
     oauthStart: vi.fn(),
     oauthExchange: vi.fn(),
     oauthDisconnect: vi.fn(),
@@ -198,6 +199,9 @@ beforeEach(() => {
   vi.mocked(aiToolsets.discover).mockRejectedValue({ response: { status: 503 } });
   vi.mocked(aiToolsets.oauthRedirectUri).mockResolvedValue({
     data: { redirect_uri: "https://o2.example/web/ai/toolsets/oauth/callback" },
+  } as never);
+  vi.mocked(aiToolsets.sharedAppsAvailable).mockResolvedValue({
+    data: { allow_org_override: true, presets: [] },
   } as never);
 });
 

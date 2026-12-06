@@ -28,6 +28,7 @@ import {
   authReady,
   sameUrl,
   usesAuthorizationCode,
+  usesSharedApp,
 } from "@/components/ai_toolsets/toolsetAuth";
 import aiToolsetsService from "@/services/ai_toolsets";
 
@@ -78,10 +79,12 @@ export function discoveryKey(chosen: Mcp): string {
 
 const sameConnection = (a: Mcp, b: Mcp): boolean =>
   sameUrl(a.url, b.url) &&
-  sameUrl(a.auth.authorize_url, b.auth.authorize_url) &&
-  sameUrl(a.auth.token_url, b.auth.token_url) &&
-  a.auth.client_id.trim() === b.auth.client_id.trim() &&
-  a.auth.scope.trim() === b.auth.scope.trim();
+  usesSharedApp(a.auth) === usesSharedApp(b.auth) &&
+  (usesSharedApp(a.auth) ||
+    (sameUrl(a.auth.authorize_url, b.auth.authorize_url) &&
+      sameUrl(a.auth.token_url, b.auth.token_url) &&
+      a.auth.client_id.trim() === b.auth.client_id.trim() &&
+      a.auth.scope.trim() === b.auth.scope.trim()));
 
 /** Every credential is filled in, so a discovery never runs on half-typed ones.
  * `saved`: authorization-code discovery uses the saved connection, so only its saved settings. */

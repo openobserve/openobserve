@@ -29,6 +29,7 @@ import {
   usesAuthorizationCode,
   usesClientCredentials,
   usesOAuth,
+  usesSharedApp,
 } from "@/components/ai_toolsets/toolsetAuth";
 import type { AuthMethod } from "@/components/ai_toolsets/presets";
 import type { SecretInputState } from "@/lib/forms/SecretInput/OSecretInput.types";
@@ -188,6 +189,10 @@ function refineAuth(
   const secret = auth.secret;
   const typed = replaces([secret]) || replaces(auth.params);
   const code = usesAuthorizationCode(auth);
+  if (usesSharedApp(auth)) {
+    refineAuthorizationHeaders(mcp.headers, issue, t);
+    return;
+  }
   // A chosen client-credentials method needs its client id even while that is still empty.
   if (!code && mcp.method !== CLIENT_CREDENTIALS && !usesClientCredentials(auth)) {
     // Without a client id the secret would be dropped without a word.
@@ -218,11 +223,15 @@ function refineAuth(
     else if (secret.value === SECRET_MASK)
       issue(["mcp", "auth", "secret", "value"], t("assistant.toolsets.form.maskValue"));
   }
-  mcp.headers.forEach((row, i) => {
+  refineAuthorizationHeaders(mcp.headers, issue, t);
+  refineParams(auth.params, issue, t, options);
+}
+
+function refineAuthorizationHeaders(headers: SecretRow[], issue: Issue, t: Translate) {
+  headers.forEach((row, i) => {
     if (isAuthorizationHeader(row) && row.state !== "unchanged" && !!row.value)
       issue(["mcp", "headers", i, "key"], t("aiToolset.authorizationWithOauth"));
   });
-  refineParams(auth.params, issue, t, options);
 }
 
 function refineParams(
@@ -467,6 +476,7 @@ export function reenterReason(
   const keptHeader = mergeSecrets && values.mcp.headers.some(isKept);
   const authKept =
     mergeSecrets &&
+    !usesSharedApp(values.mcp.auth) &&
     (values.mcp.auth.secret.state === "unchanged" || values.mcp.auth.params.some(isKept));
   const keptWrite = writeHeaders && values.mcp.writeHeaders.some(isKept);
   if (!keptHeader && !authKept && !keptWrite) return null;
@@ -528,12 +538,16 @@ export function keepRefusedForUrl(
   };
 }
 
-const authKeptPaths = (values: ToolsetFormValues): string[] => [
-  ...(values.mcp.auth.secret.state === "unchanged" ? ["mcp.auth.secret"] : []),
-  ...values.mcp.auth.params.flatMap((row, i) =>
-    row.state === "unchanged" ? [`mcp.auth.params[${i}]`] : [],
-  ),
-];
+// A shared app sends no client secret or extra params, so nothing of the auth is kept.
+const authKeptPaths = (values: ToolsetFormValues): string[] =>
+  usesSharedApp(values.mcp.auth)
+    ? []
+    : [
+        ...(values.mcp.auth.secret.state === "unchanged" ? ["mcp.auth.secret"] : []),
+        ...values.mcp.auth.params.flatMap((row, i) =>
+          row.state === "unchanged" ? [`mcp.auth.params[${i}]`] : [],
+        ),
+      ];
 
 /** Field paths of every kept secret, which must be typed again before the server accepts the save. */
 export function keptSecretPaths(current: ToolsetFormValues, writeHeaders = false): string[] {

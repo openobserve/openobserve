@@ -25,13 +25,10 @@ describe("shipped toolset presets", () => {
     const { presets } = JSON.parse(
       readFileSync(resolve(root, "config/prebuilt-ai-toolsets.json"), "utf8"),
     ) as { presets: { id: string }[] };
-    const form = readFileSync(
-      resolve(__dirname, "../settings/assistant/AssistantToolsetForm.vue"),
-      "utf8",
-    );
+    const map = readFileSync(resolve(__dirname, "presetLogos.ts"), "utf8");
     for (const { id } of presets) {
       expect(existsSync(resolve(logos, `${id}.svg`)), `${id}.svg`).toBe(true);
-      expect(form, `${id} in PRESET_LOGOS`).toContain(`${id}: "${id}",`);
+      expect(map, `${id} in PRESET_LOGOS`).toContain(`${id}: "${id}",`);
     }
   });
 });

@@ -251,10 +251,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                             : t("aiToolset.oauthHint")
                       }}
                     </p>
+                    <AssistantToolsetOAuthApp
+                      v-if="authCode"
+                      :available="sharedAvailable.data.value"
+                      :loading="sharedAvailable.isPending.value"
+                      :preset="preset"
+                      :url="mcpValues.url"
+                      :editing="isEdit"
+                      :auth="mcpValues.auth"
+                      @update:auth="(auth) => form.setFieldValue('mcp.auth', auth)"
+                      @update:mode="appMode = $event"
+                    />
                     <AssistantToolsetOAuthConnection
                       v-if="authCode"
                       :redirect-uri="redirectUri.data.value?.redirect_uri"
                       :redirect-uri-failed="redirectUri.isError.value"
+                      :hide-redirect-uri="appMode === 'shared'"
                       :connection="connection"
                       :reconnect-required="reconnectRequired"
                       :connecting="oauthConnect.connecting.value"
@@ -264,25 +276,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       @disconnect="disconnect"
                     />
                     <OFormInput
-                      v-if="authCode"
+                      v-if="authCode && ownApp"
                       name="mcp.auth.authorize_url"
                       :label="t('aiToolset.oauth.authorizeUrl')"
                       data-o2-privacy="mask"
                       data-test="ai-toolset-authorize-url"
                     />
                     <OFormInput
+                      v-if="ownApp"
                       name="mcp.auth.token_url"
                       :label="t('aiToolset.tokenUrl')"
                       data-o2-privacy="mask"
                       data-test="ai-toolset-token-url"
                     />
                     <OFormInput
+                      v-if="ownApp"
                       name="mcp.auth.client_id"
                       :label="t('aiToolset.clientId')"
                       autocomplete="off"
                       data-test="ai-toolset-client-id"
                     />
                     <OFormSecretInput
+                      v-if="ownApp"
                       name="mcp.auth.secret.value"
                       :state="clientSecret.state"
                       :label="t('aiToolset.clientSecret')"
@@ -297,11 +312,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       @update:state="(state) => form.setFieldValue('mcp.auth.secret.state', state)"
                     />
                     <OFormInput
+                      v-if="ownApp"
                       name="mcp.auth.scope"
                       :label="t('aiToolset.scope')"
                       data-test="ai-toolset-scope"
                     />
                     <AssistantToolsetSecretRows
+                      v-if="ownApp"
                       :form="form"
                       :rows="extraParams"
                       field="auth.params"
@@ -453,7 +470,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-else
         mode="create"
         class="px-page-edge shrink-0"
-        :save-disabled="unchanged"
+        :save-disabled="unchanged || appBlocked"
         save-data-test="ai-toolset-save-btn"
         cancel-data-test="ai-toolset-cancel-btn"
         @cancel="close"
@@ -497,11 +514,13 @@ import {
   type Preset,
 } from "@/components/ai_toolsets/presets";
 import { aiToolsetNameRegex } from "@/components/ai_toolsets/AddAiToolset.schema";
+import { presetLogoOf } from "@/components/ai_toolsets/presetLogos";
 import {
   AUTHORIZATION_CODE,
   CLIENT_CREDENTIALS,
   connectionOf,
   sameUrl,
+  usesSharedApp,
 } from "@/components/ai_toolsets/toolsetAuth";
 import type { ToolsetUpdateRequest } from "@/services/ai_toolsets";
 import type { ToolLists } from "@/components/ai_toolsets/toolPicker";
@@ -527,7 +546,11 @@ import OFormSwitch from "@/lib/forms/Switch/OFormSwitch.vue";
 import OStep from "@/lib/navigation/Stepper/OStep.vue";
 import OStepper from "@/lib/navigation/Stepper/OStepper.vue";
 import aiToolsetsService from "@/services/ai_toolsets";
-import { aiToolsetPresetsQuery, oauthRedirectUriQuery } from "@/services/ai_toolsets.queries";
+import {
+  aiToolsetPresetsQuery,
+  oauthRedirectUriQuery,
+  sharedAppsAvailableQuery,
+} from "@/services/ai_toolsets.queries";
 import {
   createToolsetMutation,
   toolsetQuery,
@@ -543,7 +566,6 @@ import {
   useSecretPickerShown,
 } from "@/views/Secrets/useSecretConsumer";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
-import { getImageURL } from "@/utils/queryUtils";
 
 import {
   activeMcp,
@@ -560,6 +582,7 @@ import {
   type SecretRow,
   type ToolsetFormValues,
 } from "./AssistantToolsetForm.schema";
+import AssistantToolsetOAuthApp, { type OAuthAppMode } from "./AssistantToolsetOAuthApp.vue";
 import AssistantToolsetOAuthConnection from "./AssistantToolsetOAuthConnection.vue";
 import AssistantToolsetSecretRows from "./AssistantToolsetSecretRows.vue";
 import {
@@ -583,6 +606,11 @@ import { useAssistantSettingsPage } from "./useAssistantSettingsPage";
 import { useToolsetOAuthConnect } from "./useToolsetOAuthConnect";
 import { discoveryKey, readyToDiscover, useToolsetTools } from "./useToolsetTools";
 
+const SHARED_APP_ERRORS: Record<string, I18nKey> = {
+  not_set_up: "aiToolset.sharedApps.errors.not_set_up",
+  override_disabled: "aiToolset.sharedApps.errors.override_disabled",
+};
+
 const REENTER_COPY: Record<ReenterReason | "refused", I18nKey> = {
   destination: "assistant.toolsets.form.reenterDestination",
   secret: "assistant.toolsets.form.reenterSecret",
@@ -602,23 +630,6 @@ const DRAFT_FIELD_LABELS = {
   token_url: "aiToolset.tokenUrl",
   client_secret: "aiToolset.clientSecret",
 } as const satisfies Record<string, I18nKey>;
-// The server's preset has no logo field, so known ones are mapped by id.
-const PRESET_LOGOS: Record<string, string> = {
-  datadog: "datadog",
-  dynatrace: "dynatrace",
-  grafana: "grafana",
-  github: "github",
-  gitlab: "gitlab",
-  linear: "linear",
-  jira: "jira",
-  confluence: "confluence",
-  argocd: "argocd",
-  slack: "slack",
-  pagerduty: "pagerduty",
-  servicenow: "servicenow",
-};
-
-const PRESET_LOGOS_INVERT_IN_DARK = new Set(["github"]);
 
 const props = withDefaults(
   defineProps<{
@@ -777,9 +788,24 @@ const chosenClientCredentials = computed(() => values.value.mcp.method === CLIEN
 const authCode = computed(
   () => showOauth.value && activeMcp(values.value.mcp).auth.type === AUTHORIZATION_CODE,
 );
+// Only the org's own app has client fields. Starting at loading keeps them from being mounted and
+// unmounted in one flush, which the form library's field cleanup cannot survive.
+const appMode = ref<OAuthAppMode>("loading");
+watch(authCode, (on) => {
+  if (!on) appMode.value = "loading";
+});
+const ownApp = computed(() => !authCode.value || appMode.value === "own");
+// A saved toolset whose shared app is gone can still save its other fields.
+const appBlocked = computed(() => !isEdit && authCode.value && appMode.value === "blocked");
 const redirectUri = useQuery(
   computed(() => ({
     ...oauthRedirectUriQuery(org),
+    enabled: kind.value === "mcp" && authCode.value,
+  })),
+);
+const sharedAvailable = useQuery(
+  computed(() => ({
+    ...sharedAppsAvailableQuery(org),
     enabled: kind.value === "mcp" && authCode.value,
   })),
 );
@@ -801,11 +827,16 @@ const oauthConnect = useToolsetOAuthConnect({
   org,
   toolsetId: () => props.editId,
   storedAuthorizeUrl: () => loaded.value?.mcp.auth.authorize_url,
+  sharedApp: () => !!loaded.value && usesSharedApp(loaded.value.mcp.auth),
   onConnected: reloadToolset,
 });
 const disconnecting = ref(false);
 const canConnect = computed(
-  () => !connectBlockedReason.value && !oauthConnect.connecting.value && !disconnecting.value,
+  () =>
+    !connectBlockedReason.value &&
+    (appMode.value === "own" || appMode.value === "shared") &&
+    !oauthConnect.connecting.value &&
+    !disconnecting.value,
 );
 
 const presetList = useQuery(computed(() => aiToolsetPresetsQuery(org)));
@@ -841,18 +872,13 @@ const typeTiles = computed<ToolsetTypeTile[]>(() => [
   ...mcpPresets.value.map((p) => {
     const full = p.description ? stripPresetName(p.description, p.label) : "";
     const fallback = t("aiToolset.addMcpDesc", { name: p.label });
-    const logo = PRESET_LOGOS[p.id];
+    const logo = presetLogoOf(p.id);
     return {
       id: p.id,
       name: raw(p.label),
       tip: full ? raw(full) : fallback,
       // Without a logo the theme-coloured MCP icon stands in, so it reads in dark mode too.
-      ...(logo
-        ? {
-            image: getImageURL(`images/ai_toolsets/${logo}.svg`),
-            invertInDark: PRESET_LOGOS_INVERT_IN_DARK.has(p.id),
-          }
-        : { icon: "mcp" as const }),
+      ...(logo ?? { icon: "mcp" as const }),
     };
   }),
   {
@@ -1427,6 +1453,9 @@ async function showSaveError(err: unknown, values: ToolsetFormValues) {
     setServerFieldErrors(form, { [field]: raw(message) });
     return;
   }
-  formError.value = message ? raw(message) : t("assistant.toolsets.form.saveFailed");
+  const code = typeof res?.data?.code === "string" ? res.data.code : "";
+  const known = SHARED_APP_ERRORS[code];
+  if (known) formError.value = t(known);
+  else formError.value = message ? raw(message) : t("assistant.toolsets.form.saveFailed");
 }
 </script>

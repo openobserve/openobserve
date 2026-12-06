@@ -24,6 +24,7 @@ import {
   parseToolsetRows,
   presetOAuthClientCredentials,
   presetOAuthCode,
+  sharedAppUrl,
   storedAuthMethod,
 } from "./assistantToolsets";
 import type { Preset } from "@/components/ai_toolsets/presets";
@@ -149,5 +150,49 @@ describe("assistantToolsets", () => {
       expect(storedAuthMethod(undefined)).toBe("headers");
       expect(storedAuthMethod({ type: "other" })).toBe("headers");
     });
+  });
+});
+
+describe("preset OAuth defaults", () => {
+  const SLACK = {
+    id: "slack",
+    kind: "mcp" as const,
+    label: "Slack",
+    revision: 1,
+    url_template: "https://mcp.slack.com/mcp",
+    auth: {
+      type: "oauth_authorization_code",
+      authorize_url: "https://slack.com/authorize",
+      token_url: "https://slack.com/token",
+      scope: "read",
+    },
+  };
+
+  it("reads authorization-code defaults, and none from another type or no preset", () => {
+    expect(presetOAuthCode(SLACK)).toEqual({
+      authorize_url: "https://slack.com/authorize",
+      token_url: "https://slack.com/token",
+      scope: "read",
+    });
+    expect(
+      presetOAuthCode({ ...SLACK, auth: { type: "oauth_client_credentials" } }),
+    ).toBeUndefined();
+    expect(presetOAuthCode({ ...SLACK, auth: undefined })).toBeUndefined();
+    expect(presetOAuthCode(null)).toBeUndefined();
+  });
+
+  it("shares an app only for a preset with both URLs and a complete default MCP URL", () => {
+    expect(sharedAppUrl(SLACK)).toBe("https://mcp.slack.com/mcp");
+    const regional = {
+      ...SLACK,
+      url_template: "https://{region}/mcp",
+      params: [{ name: "region", label: "Region", default: "mcp.example.com" }],
+    };
+    expect(sharedAppUrl(regional)).toBe("https://mcp.example.com/mcp");
+    expect(sharedAppUrl({ ...regional, params: [{ name: "region", label: "Region" }] })).toBeNull();
+    expect(
+      sharedAppUrl({ ...SLACK, auth: { type: SLACK.auth.type, scope: "mcp_server" } }),
+    ).toBeNull();
+    expect(sharedAppUrl({ ...SLACK, url_template: undefined })).toBeNull();
   });
 });
