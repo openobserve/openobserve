@@ -702,12 +702,9 @@ pub async fn get_alert_history(
             });
         }
 
-        let alert_filter = permitted_ids
-            .iter()
-            .map(|id| format!("key LIKE {}", quote_like_pattern("%", id, "%")))
-            .collect::<Vec<_>>()
-            .join(" OR ");
-        where_clause.push_str(&format!(" AND ({alert_filter})"));
+        // Match the `/{id}` suffix only: a substring match also takes in an alert whose name
+        // contains a readable alert's id (o2-enterprise#3566).
+        where_clause.push_str(&format!(" AND ({})", alert_ids_predicate(&permitted_ids)));
     }
     // If permitted_alert_ids is None, user has access to all alerts
     // No additional filter needed in WHERE clause
@@ -2313,6 +2310,9 @@ mod tests {
         let handler = &handler[..handler.find("\n}\n").expect("handler end")];
         assert!(handler.contains("readable_alert_ids("));
         assert!(!handler.contains("list_objects_for_user("));
+        // The permitted filter matches the `/{id}` key suffix, never a substring of the name.
+        assert!(handler.contains("alert_ids_predicate(&permitted_ids)"));
+        assert!(!handler.contains("quote_like_pattern(\"%\", id, \"%\")"));
         let bulk = &history[history
             .find("pub async fn get_all_anomaly_history(")
             .expect("bulk anomaly handler")..];
