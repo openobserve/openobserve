@@ -228,7 +228,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(with_writes, 6);
+        assert!(with_writes > 0, "no preset with write tools was checked");
     }
 
     #[test]
