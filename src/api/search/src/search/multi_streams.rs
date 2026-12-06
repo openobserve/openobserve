@@ -32,7 +32,7 @@ use openobserve_core::auth::UserEmail;
 use search_service::{
     self as SearchService,
     input::SearchInput,
-    streaming::{collect, process_search_stream_request_multi},
+    streaming::{EVENT_CHANNEL_SIZE, collect, process_search_stream_request_multi},
 };
 use tokio::sync::mpsc;
 use tracing::Instrument;
@@ -52,7 +52,7 @@ use crate::{
     search::{
         context::{self, Refusal, SearchCtx},
         error_utils::map_error_to_http_response,
-        search_stream::{EVENT_CHANNEL_SIZE, sse_response},
+        search_stream::sse_response,
     },
 };
 

@@ -52,7 +52,7 @@ use crate::{
 };
 
 /// Events buffered between a search and whoever reads its events.
-const EVENT_CHANNEL_SIZE: usize = 100;
+pub const EVENT_CHANNEL_SIZE: usize = 100;
 
 /// What one streaming search carries from partition to partition.
 struct StreamRun<'a> {

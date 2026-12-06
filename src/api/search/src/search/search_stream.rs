@@ -32,7 +32,7 @@ use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
 use search_service::{
     input::SearchInput,
-    streaming::{QueryError, process_search_stream_request},
+    streaming::{EVENT_CHANNEL_SIZE, QueryError, process_search_stream_request},
 };
 use tokio::sync::mpsc;
 use tracing::Instrument;
@@ -47,9 +47,6 @@ use crate::{
         utils::SearchStreamGuard,
     },
 };
-
-/// Events buffered between the search and the client.
-pub(crate) const EVENT_CHANNEL_SIZE: usize = 100;
 
 /// An error that ends a search stream, as the SSE event the client receives.
 pub(crate) trait StreamError: std::fmt::Display + Send + 'static {
