@@ -87,7 +87,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <span class="font-semibold">{{ t("aiToolset.notConnected") }}</span>
         </div>
         <p v-if="sharedApp" class="text-text-secondary mt-1 text-sm">
-          {{ canRefresh ? t("aiToolset.stepRefresh") : t("aiToolset.refreshNeedsUrl") }}
+          {{ t("aiToolset.stepRefresh") }}
         </p>
         <ol v-else class="text-text-secondary mt-1 list-decimal ps-6 text-sm">
           <li>

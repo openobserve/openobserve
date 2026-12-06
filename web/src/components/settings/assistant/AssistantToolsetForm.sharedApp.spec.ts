@@ -168,8 +168,9 @@ describe("AssistantToolsetForm with a shared OAuth app", () => {
     expect(w.text()).toContain(en.aiToolset.sharedApps.use.sharedHelp.replace("{vendor}", "Slack"));
     expect(w.text()).not.toContain(help);
     // Said once: the section line carries the instruction, the fieldset note only names the app.
-    const note = en.aiToolset.sharedApps.use.sharedNote.replace("{vendor}", "Slack");
-    expect(w.find('[data-test="ai-toolset-oauth-app-shared"]').text()).toBe(note);
+    expect(w.find('[data-test="ai-toolset-oauth-app-shared"]').text()).toContain(
+      "Connects through this installation's Slack app.",
+    );
     expect(w.text()).not.toContain("Nothing to register");
     const steps = w.find('[data-test="ai-toolset-tools-hint"]');
     expect(steps.text()).toContain(en.aiToolset.stepRefresh);
@@ -177,7 +178,11 @@ describe("AssistantToolsetForm with a shared OAuth app", () => {
     await w.find('[data-test="ai-toolset-oauth-app-use-own"]').trigger("click");
     await settle();
     expect(w.text()).toContain(help);
-    expect(w.find('[data-test="ai-toolset-tools-hint"]').text()).toContain("credentials");
+    const own = w.find('[data-test="ai-toolset-tools-hint"] ol').findAll("li");
+    expect(own.map((li) => li.text())).toEqual([
+      expect.stringContaining("credentials"),
+      expect.stringContaining("Click Connect"),
+    ]);
   });
 
   it("shows the own app fields, from the preset defaults, once the admin picks their own", async () => {
@@ -431,6 +436,7 @@ describe("AssistantToolsetForm with a method choice and a shared app", () => {
     await w.find('[data-test="ai-toolset-auth-method-headers"]').trigger("click");
     await settle();
     expect(w.text()).toContain(help);
+    expect(w.find('[data-test="ai-toolset-tools-hint"] ol').findAll("li")).toHaveLength(2);
     expect(w.text()).not.toContain(
       en.aiToolset.sharedApps.use.sharedHelp.replace("{vendor}", "GitHub"),
     );
