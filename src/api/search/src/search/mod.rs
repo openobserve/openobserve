@@ -55,7 +55,7 @@ use search_service as SearchService;
 use search_service::{
     input::SearchInput,
     query_range::get_max_query_range,
-    streaming::{collect, collect::search_partition_mode},
+    streaming::{collect, collect::search_by_partitions},
 };
 use tracing::{Instrument, Span};
 use transform as functions;
@@ -185,7 +185,7 @@ pub async fn search(
     };
     let search_type = input.req.search_type;
     let res = if use_partition_mode {
-        search_partition_mode(input).instrument(http_span).await
+        search_by_partitions(input).instrument(http_span).await
     } else {
         collect::search(input).instrument(http_span).await
     };

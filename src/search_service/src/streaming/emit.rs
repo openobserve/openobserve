@@ -22,7 +22,7 @@ use super::vrl::apply_result_array_vrl;
 pub(crate) struct Emitter<E = infra::errors::Error> {
     trace_id: String,
     sender: mpsc::Sender<Result<StreamResponses, E>>,
-    pages: PageRules,
+    finish: PageFinish,
 }
 
 impl<E> Emitter<E> {
@@ -30,7 +30,7 @@ impl<E> Emitter<E> {
         Self {
             trace_id,
             sender,
-            pages: PageRules::default(),
+            finish: PageFinish::default(),
         }
     }
 
@@ -40,8 +40,8 @@ impl<E> Emitter<E> {
         self
     }
 
-    pub(crate) fn with_page_rules(mut self, pages: PageRules) -> Self {
-        self.pages = pages;
+    pub(crate) fn with_page_finish(mut self, finish: PageFinish) -> Self {
+        self.finish = finish;
         self
     }
 
@@ -53,13 +53,13 @@ impl<E> Emitter<E> {
         streaming_id: Option<&str>,
         (start_time, end_time): (i64, i64),
     ) -> bool {
-        results.is_histogram_eligible = self.pages.is_histogram_eligible;
-        if let Some(vrl) = &self.pages.result_array_vrl {
-            let PageRules {
+        results.is_histogram_eligible = self.finish.is_histogram_eligible;
+        if let Some(vrl) = &self.finish.result_array_vrl {
+            let PageFinish {
                 org_id,
                 all_streams,
                 ..
-            } = &self.pages;
+            } = &self.finish;
             apply_result_array_vrl(&mut results, vrl, org_id, all_streams, &self.trace_id);
         }
 
@@ -124,14 +124,14 @@ impl<E> Clone for Emitter<E> {
         Self {
             trace_id: self.trace_id.clone(),
             sender: self.sender.clone(),
-            pages: self.pages.clone(),
+            finish: self.finish.clone(),
         }
     }
 }
 
 /// What every page gets before it is sent, known once the search is planned.
 #[derive(Clone, Default)]
-pub(crate) struct PageRules {
+pub(crate) struct PageFinish {
     pub(crate) org_id: String,
     /// Comma-joined stream names, the VRL's stream context.
     pub(crate) all_streams: String,
@@ -145,12 +145,12 @@ mod tests {
     use config::meta::search::{Response, StreamResponses};
     use tokio::sync::mpsc;
 
-    use super::{Emitter, PageRules};
+    use super::{Emitter, PageFinish};
 
     #[tokio::test]
     async fn page_carries_the_histogram_flag() {
         let (tx, mut rx) = mpsc::channel(1);
-        let emit: Emitter = Emitter::new("t".to_string(), tx).with_page_rules(PageRules {
+        let emit: Emitter = Emitter::new("t".to_string(), tx).with_page_finish(PageFinish {
             is_histogram_eligible: Some(true),
             ..Default::default()
         });

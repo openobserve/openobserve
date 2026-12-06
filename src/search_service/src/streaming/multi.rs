@@ -31,7 +31,7 @@ use tokio::sync::mpsc;
 use tracing::Instrument;
 use usage_reporting::report_request_usage_stats;
 
-use super::{EVENT_CHANNEL_SIZE, collect::fold_page, emit::Emitter, process_search_stream_request};
+use super::{EVENT_CHANNEL_SIZE, collect::merge_page, emit::Emitter, stream_search};
 use crate::input::SearchInput;
 
 /// A failed query of a multi search, with its index so the client knows which query it ends.
@@ -48,7 +48,7 @@ impl std::fmt::Display for QueryError {
 }
 
 /// What the usage row of a multi search's post-search VRL records about the request.
-struct VrlUsage {
+struct PostVrlUsage {
     org_id: String,
     stream_type: StreamType,
     sqls: Vec<String>,
@@ -61,7 +61,7 @@ struct VrlUsage {
 /// Runs independent queries of one request concurrently, each in its own mode, and streams their
 /// pages and errors tagged with their query index. Returns false when the client left early.
 #[tracing::instrument(name = "service::search::search_multi_stream_h2", skip_all)]
-pub async fn process_search_stream_request_multi(
+pub async fn stream_multi_search(
     inputs: Vec<SearchInput>,
     sender: mpsc::Sender<Result<StreamResponses, QueryError>>,
     post_vrl: Option<String>,
@@ -70,7 +70,7 @@ pub async fn process_search_stream_request_multi(
         return true;
     };
     let (trace_id, org_id) = (first.trace_id.clone(), first.org_id.clone());
-    let usage = VrlUsage {
+    let usage = PostVrlUsage {
         org_id: org_id.clone(),
         stream_type: first.stream_type,
         sqls: inputs.iter().map(|i| i.req.query.sql.clone()).collect(),
@@ -111,7 +111,7 @@ pub async fn process_search_stream_request_multi(
         .collect();
     // The progress channel closes once every query task drops its sender.
     drop(progress_tx);
-    let progress = tokio::spawn(merge_progress(progress_rx, total_queries, emit.clone()));
+    let progress = tokio::spawn(average_progress(progress_rx, total_queries, emit.clone()));
 
     // Each query's last page in query order, kept only for the post-search VRL.
     let mut buffered = Vec::with_capacity(total_queries);
@@ -136,8 +136,8 @@ pub async fn process_search_stream_request_multi(
         let pages = buffered.iter().flatten();
         let records = pages.clone().map(|p| p.total).max().unwrap_or_default();
         let scan_size: usize = pages.map(|p| p.scan_size).sum();
-        apply_vrl_to_multi_results(&trace_id, &org_id, input_fn, buffered, &emit).await;
-        report_vrl_usage(usage, records, scan_size).await;
+        send_post_vrl_pages(&trace_id, &org_id, input_fn, buffered, &emit).await;
+        report_post_vrl_usage(usage, records, scan_size).await;
     }
 
     log::info!("[HTTP2_STREAM_MULTI trace_id {trace_id}] All {total_queries} queries completed");
@@ -160,7 +160,7 @@ async fn run_query(
         input.req.query.sql
     );
     let (tx, mut rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
-    tokio::spawn(process_search_stream_request(input, tx).in_current_span());
+    tokio::spawn(stream_search(input, tx).in_current_span());
 
     let mut buffered = None;
     while let Some(event) = rx.recv().await {
@@ -172,7 +172,7 @@ async fn run_query(
                 time_offset,
             }) => {
                 if buffer {
-                    fold_page(&mut buffered, results, streaming_aggs);
+                    merge_page(&mut buffered, results, streaming_aggs);
                     continue;
                 }
                 results.query_index = Some(query_index);
@@ -208,7 +208,7 @@ async fn run_query(
 }
 
 /// Sends the average progress of a multi search's queries whenever it rises.
-async fn merge_progress(
+async fn average_progress(
     mut progress: mpsc::Receiver<(usize, usize)>,
     total_queries: usize,
     emit: Emitter<QueryError>,
@@ -229,7 +229,7 @@ async fn merge_progress(
 
 /// Runs the post-search VRL over every query's last page, one response per query in query
 /// order. Synchronous because `VRLRuntimeConfig` is `!Send` and cannot cross an `.await`.
-fn compute_vrl_responses(
+fn run_post_vrl(
     trace_id: &str,
     org_id: &str,
     input_fn: &str,
@@ -262,9 +262,9 @@ fn compute_vrl_responses(
         .map(|res| std::mem::take(&mut res.hits))
         .collect();
     let (transformed, errors) = if RESULT_ARRAY.is_match(input_fn) {
-        vrl_over_all_queries(org_id, &resolver, hits)
+        post_vrl_result_array(org_id, &resolver, hits)
     } else {
-        vrl_per_row(org_id, &resolver, hits)
+        post_vrl_rows(org_id, &resolver, hits)
     };
     for msg in errors.iter().flatten() {
         log::error!("[trace_id {trace_id}] Error applying vrl function in multi_stream: {msg}");
@@ -279,7 +279,7 @@ fn compute_vrl_responses(
 
 /// A `#ResultArray#` VRL: one call over `[[query0 rows], [query1 rows], ...]`, which returns
 /// the same shape. One call fails every query's rows together, so all share its message.
-fn vrl_over_all_queries(
+fn post_vrl_result_array(
     org_id: &str,
     resolver: &VRLResultResolver,
     queries: Vec<Vec<json::Value>>,
@@ -316,7 +316,7 @@ fn vrl_over_all_queries(
 }
 
 /// A row VRL: each query's rows one by one, keeping the rows that stay objects.
-fn vrl_per_row(
+fn post_vrl_rows(
     org_id: &str,
     resolver: &VRLResultResolver,
     queries: Vec<Vec<json::Value>>,
@@ -351,14 +351,14 @@ fn vrl_per_row(
 }
 
 /// Runs the post-search VRL and sends each query's transformed rows as one page.
-async fn apply_vrl_to_multi_results(
+async fn send_post_vrl_pages(
     trace_id: &str,
     org_id: &str,
     input_fn: &str,
     pages: Vec<Option<Response>>,
     emit: &Emitter<QueryError>,
 ) {
-    for res in compute_vrl_responses(trace_id, org_id, input_fn, pages) {
+    for res in run_post_vrl(trace_id, org_id, input_fn, pages) {
         let page = StreamResponses::SearchResponse {
             results: res,
             streaming_aggs: false,
@@ -375,7 +375,7 @@ async fn apply_vrl_to_multi_results(
 }
 
 /// Writes the usage row of a post-search VRL, which runs once over every query's rows.
-async fn report_vrl_usage(usage: VrlUsage, records: usize, scan_size: usize) {
+async fn report_post_vrl_usage(usage: PostVrlUsage, records: usize, scan_size: usize) {
     let streams = usage
         .sqls
         .last()
@@ -416,10 +416,7 @@ mod tests {
     use tracing::Instrument;
     use tracing_subscriber::Registry;
 
-    use super::{
-        Emitter, QueryError, SearchInput, apply_vrl_to_multi_results,
-        process_search_stream_request_multi,
-    };
+    use super::{Emitter, QueryError, SearchInput, send_post_vrl_pages, stream_multi_search};
 
     type StreamItem = Result<StreamResponses, QueryError>;
 
@@ -473,7 +470,7 @@ for_each(result) -> |_idx, query_hits| {
             page(vec![json::json!({"msg": "x"})]),
         ];
 
-        apply_vrl_to_multi_results(
+        send_post_vrl_pages(
             "test-trace",
             "",
             vrl_fn,
@@ -509,7 +506,7 @@ for_each(result) -> |_idx, query_hits| {
             page(vec![json::json!({"msg": "b"})]),
         ];
 
-        apply_vrl_to_multi_results(
+        send_post_vrl_pages(
             "test-trace",
             "",
             invalid_vrl,
@@ -547,7 +544,7 @@ for_each(result) -> |_idx, query_hits| {
             page(vec![json::json!({"m": "not json"})]),
         ];
 
-        apply_vrl_to_multi_results(
+        send_post_vrl_pages(
             "test-trace",
             "",
             vrl_fn,
@@ -576,7 +573,7 @@ for_each(result) -> |_idx, query_hits| {
             page(vec![json::json!({"a": 3})]),
         ];
 
-        apply_vrl_to_multi_results(
+        send_post_vrl_pages(
             "test-trace",
             "",
             vrl_fn,
@@ -608,7 +605,7 @@ for_each(result) -> |_idx, query_hits| {
             None,
         ];
 
-        apply_vrl_to_multi_results(
+        send_post_vrl_pages(
             "test-trace",
             "",
             vrl_fn,
@@ -635,7 +632,7 @@ for_each(result) -> |_idx, query_hits| {
         let _subscriber = tracing::subscriber::set_default(Registry::default());
         let (tx, _rx) = full_channel();
         let mut fut = std::pin::pin!(
-            process_search_stream_request_multi(
+            stream_multi_search(
                 vec![
                     SearchInput::new("trace", "org", StreamType::Logs, Request::default())
                         .with_user_id(Some("user"))

@@ -25,8 +25,8 @@ use tokio::sync::mpsc;
 
 use super::{
     EVENT_CHANNEL_SIZE,
-    multi::{QueryError, process_search_stream_request_multi},
-    process_search_stream_request,
+    multi::{QueryError, stream_multi_search},
+    stream_search,
 };
 use crate::{
     input::{SearchInput, SearchMode},
@@ -37,16 +37,16 @@ use crate::{
 #[tracing::instrument(name = "service:search:collect:search", skip_all)]
 pub async fn search(mut input: SearchInput) -> Result<Response, infra::errors::Error> {
     input.mode = SearchMode::WholeWindow;
-    fold(input).await
+    collect_pages(input).await
 }
 
 /// Entry point for `agent_options.mode = partition`: run the partitioned
 /// streaming search and return the folded single response.
-pub async fn search_partition_mode(
+pub async fn search_by_partitions(
     mut input: SearchInput,
 ) -> Result<Response, infra::errors::Error> {
     input.mode = SearchMode::FoldedPartitions;
-    fold(input).await
+    collect_pages(input).await
 }
 
 /// The one-shot multi search: the streaming multi search with every query over its whole window,
@@ -73,16 +73,13 @@ pub async fn search_multi(
     }
 
     let (tx, rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
-    let fold = fold_multi(rx, total_queries, &trace_id);
-    let (_, folded) = futures::join!(
-        process_search_stream_request_multi(inputs, tx, post_vrl),
-        fold
-    );
+    let collect = collect_query_pages(rx, total_queries, &trace_id);
+    let (_, folded) = futures::join!(stream_multi_search(inputs, tx, post_vrl), collect);
     let (responses, failures, cancelled) = folded?;
 
     let mut multi = Response::new(from, size);
     for res in responses {
-        merge_query(&mut multi, res, per_query_response);
+        merge_query_result(&mut multi, res, per_query_response);
     }
 
     multi.trace_id = trace_id;
@@ -104,9 +101,9 @@ pub async fn search_multi(
     Ok(multi)
 }
 
-/// Folds one page into `merged`: plain pages append their rows in order, while a streaming aggs
+/// Merges one page into `merged`: plain pages append their rows in order, while a streaming aggs
 /// page holds every row so far and replaces the earlier rows. The scan cost adds up either way.
-pub(super) fn fold_page(merged: &mut Option<Response>, page: Response, streaming_aggs: bool) {
+pub(super) fn merge_page(merged: &mut Option<Response>, page: Response, streaming_aggs: bool) {
     let Some(prev) = merged.take() else {
         *merged = Some(page);
         return;
@@ -136,10 +133,10 @@ pub(super) fn fold_page(merged: &mut Option<Response>, page: Response, streaming
     *merged = Some(acc);
 }
 
-/// Runs the search and folds the pages it sends into one response.
-async fn fold(input: SearchInput) -> Result<Response, infra::errors::Error> {
+/// Runs the search and collects the pages it sends into one response.
+async fn collect_pages(input: SearchInput) -> Result<Response, infra::errors::Error> {
     let (tx, mut rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
-    let fold = async move {
+    let collect = async move {
         let mut merged: Option<Response> = None;
         while let Some(event) = rx.recv().await {
             match event {
@@ -147,7 +144,7 @@ async fn fold(input: SearchInput) -> Result<Response, infra::errors::Error> {
                     results,
                     streaming_aggs,
                     ..
-                }) => fold_page(&mut merged, results, streaming_aggs),
+                }) => merge_page(&mut merged, results, streaming_aggs),
                 Ok(StreamResponses::Done) => break,
                 Ok(StreamResponses::Cancelled) => {
                     if let Some(res) = merged.as_mut() {
@@ -162,13 +159,13 @@ async fn fold(input: SearchInput) -> Result<Response, infra::errors::Error> {
         }
         Ok(merged.unwrap_or_default())
     };
-    let (_, folded) = futures::join!(process_search_stream_request(input, tx), fold);
+    let (_, folded) = futures::join!(stream_search(input, tx), collect);
     folded
 }
 
-/// Folds a multi search's pages per query, in query order: the responses, the later queries'
+/// Collects a multi search's pages per query, in query order: the responses, the later queries'
 /// errors, and whether the search was cancelled. The first query's error is returned instead.
-async fn fold_multi(
+async fn collect_query_pages(
     mut rx: mpsc::Receiver<Result<StreamResponses, QueryError>>,
     total_queries: usize,
     trace_id: &str,
@@ -185,7 +182,7 @@ async fn fold_multi(
             }) => {
                 let idx = results.query_index.unwrap_or_default();
                 if let Some(slot) = per_query.get_mut(idx) {
-                    fold_page(slot, results, streaming_aggs);
+                    merge_page(slot, results, streaming_aggs);
                 }
             }
             Ok(StreamResponses::Done) => break,
@@ -216,7 +213,7 @@ async fn fold_multi(
 }
 
 /// Adds one query's result to the multi response, its hits as one array with `per_query`.
-fn merge_query(multi: &mut Response, res: Response, per_query: bool) {
+fn merge_query_result(multi: &mut Response, res: Response, per_query: bool) {
     add_cost(multi, &res);
     multi.total = multi.total.max(res.total);
     multi.from = res.from;
@@ -294,7 +291,7 @@ mod tests {
         })
     }
 
-    async fn fold_events(
+    async fn collect_events(
         events: Vec<Result<StreamResponses, QueryError>>,
         total_queries: usize,
     ) -> Result<(Vec<Response>, Vec<String>, bool), infra::errors::Error> {
@@ -303,17 +300,17 @@ mod tests {
             tx.try_send(event).unwrap();
         }
         tx.try_send(Ok(StreamResponses::Done)).unwrap();
-        fold_multi(rx, total_queries, "t").await
+        collect_query_pages(rx, total_queries, "t").await
     }
 
     #[tokio::test]
-    async fn fold_multi_groups_pages_by_query_in_query_order() {
+    async fn collect_query_pages_groups_pages_by_query_in_query_order() {
         let events = vec![
             query_page(1, vec![json!({"q": 1})]),
             query_page(0, vec![json!({"q": 0, "p": 0})]),
             query_page(0, vec![json!({"q": 0, "p": 1})]),
         ];
-        let (responses, failures, cancelled) = fold_events(events, 3).await.unwrap();
+        let (responses, failures, cancelled) = collect_events(events, 3).await.unwrap();
         assert!(failures.is_empty() && !cancelled);
         let hits: Vec<usize> = responses.iter().map(|r| r.hits.len()).collect();
         // The third query sent no page, yet keeps its place as an empty result.
@@ -321,26 +318,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fold_multi_fails_only_when_the_first_query_does() {
-        let first = fold_events(vec![query_page(1, vec![]), query_error(0)], 2).await;
+    async fn collect_query_pages_fails_only_when_the_first_query_does() {
+        let first = collect_events(vec![query_page(1, vec![]), query_error(0)], 2).await;
         assert!(first.unwrap_err().to_string().contains("query 0 broke"));
 
         let events = vec![query_page(0, vec![json!({"q": 0})]), query_error(1)];
-        let (responses, failures, _) = fold_events(events, 2).await.unwrap();
+        let (responses, failures, _) = collect_events(events, 2).await.unwrap();
         assert_eq!(responses.len(), 1);
         assert_eq!(failures.len(), 1);
         assert!(failures[0].contains("query 1 broke"));
     }
 
     #[test]
-    fn fold_page_merges_partitions_like_the_one_shot_response() {
+    fn merge_page_merges_partitions_like_the_one_shot_response() {
         let mut merged = None;
-        fold_page(&mut merged, page(vec![json!({"a": 1})], 100), false);
+        merge_page(&mut merged, page(vec![json!({"a": 1})], 100), false);
         let mut second = page(vec![json!({"a": 2}), json!({"a": 3})], 50);
         second.function_error = vec!["range clamped".to_string()];
         second.is_partial = true;
-        fold_page(&mut merged, second.clone(), false);
-        fold_page(&mut merged, second, false);
+        merge_page(&mut merged, second.clone(), false);
+        merge_page(&mut merged, second, false);
         let res = merged.unwrap();
         assert_eq!(
             (res.hits.len(), res.total, res.scan_size, res.took),
@@ -353,8 +350,8 @@ mod tests {
         let mut partial = page(vec![json!({"cnt": 10})], 100);
         partial.function_error = vec!["partition failed".to_string()];
         partial.is_partial = true;
-        fold_page(&mut merged, partial, true);
-        fold_page(&mut merged, page(vec![json!({"cnt": 25})], 60), true);
+        merge_page(&mut merged, partial, true);
+        merge_page(&mut merged, page(vec![json!({"cnt": 25})], 60), true);
         let res = merged.unwrap();
         assert_eq!(res.hits, vec![json!({"cnt": 25})]);
         assert_eq!((res.scan_size, res.took), (160, 20));

@@ -22,7 +22,7 @@ use config::{
 };
 
 /// Size and range accounting shared by every step of one streaming page.
-pub(crate) struct PageState {
+pub(crate) struct PageBudget {
     /// Rows the page asks for; -1 is unlimited.
     pub(crate) req_size: i64,
     curr_res_size: i64,
@@ -33,7 +33,7 @@ pub(crate) struct PageState {
     order: OrderBy,
 }
 
-impl PageState {
+impl PageBudget {
     pub(crate) fn new(req: &Request, scan_order: OrderBy) -> Self {
         // EXPLAIN hits are plan rows, which the requested result size must not cap.
         let req_size = if is_explain_query(&req.query.sql) {
@@ -56,7 +56,7 @@ impl PageState {
     }
 
     /// Rows a partition still has to fetch: the requested ones plus those still to skip.
-    pub(crate) fn rows_to_fetch(&self, size: i64, streaming_aggs: bool) -> i64 {
+    pub(crate) fn rows_needed(&self, size: i64, streaming_aggs: bool) -> i64 {
         let left = if self.req_size != -1 && !streaming_aggs {
             size - self.curr_res_size
         } else {
@@ -66,7 +66,7 @@ impl PageState {
     }
 
     /// Drops the rows `from` still skips off the front of a partition result.
-    pub(crate) fn skip(&mut self, res: &mut Response) {
+    pub(crate) fn drop_skipped_rows(&mut self, res: &mut Response) {
         let skip = self.hits_to_skip.min(res.total as i64);
         if skip > 0 {
             res.hits.drain(..skip as usize);
@@ -77,7 +77,7 @@ impl PageState {
     }
 
     /// Counts the rows of `res` toward the page and cuts the rows past the requested size.
-    pub(crate) fn count(&mut self, res: &mut Response) {
+    pub(crate) fn take_rows(&mut self, res: &mut Response) {
         let rows = res.total as i64;
         self.curr_res_size += rows;
         if self.req_size > 0 && self.curr_res_size >= self.req_size {
@@ -128,16 +128,16 @@ mod tests {
         sql::OrderBy,
     };
 
-    use super::PageState;
+    use super::PageBudget;
 
-    fn page(size: i64, from: i64) -> PageState {
+    fn page(size: i64, from: i64) -> PageBudget {
         let mut req = Request {
             search_type: Some(SearchEventType::UI),
             ..Default::default()
         };
         req.query.size = size;
         req.query.from = from;
-        PageState::new(&req, OrderBy::Desc)
+        PageBudget::new(&req, OrderBy::Desc)
     }
 
     fn rows(n: usize) -> Response {
@@ -148,8 +148,8 @@ mod tests {
         }
     }
 
-    fn window(start: i64, end: i64, order: OrderBy) -> PageState {
-        PageState {
+    fn window(start: i64, end: i64, order: OrderBy) -> PageBudget {
+        PageBudget {
             window: (start, end),
             order,
             ..page(10, 0)
@@ -168,28 +168,28 @@ mod tests {
     }
 
     #[test]
-    fn count_cuts_the_rows_past_the_requested_size() {
+    fn take_rows_cuts_the_rows_past_the_requested_size() {
         let mut page = page(5, 0);
         let mut first = rows(3);
-        page.count(&mut first);
+        page.take_rows(&mut first);
         assert_eq!(first.hits.len(), 3);
         assert!(!page.is_full());
         let mut second = rows(4);
-        page.count(&mut second);
+        page.take_rows(&mut second);
         assert_eq!((second.hits.len(), second.total), (2, 2));
         assert!(page.is_full());
     }
 
     #[test]
-    fn skip_spans_partitions_and_fetches_the_skipped_rows() {
+    fn drop_skipped_rows_spans_partitions_and_fetches_the_skipped_rows() {
         let mut page = page(2, 3);
-        assert_eq!(page.rows_to_fetch(2, false), 5);
+        assert_eq!(page.rows_needed(2, false), 5);
         let mut first = rows(2);
-        page.skip(&mut first);
+        page.drop_skipped_rows(&mut first);
         assert!(first.hits.is_empty());
         let mut second = rows(4);
-        page.skip(&mut second);
+        page.drop_skipped_rows(&mut second);
         assert_eq!(second.hits[0]["i"], 1);
-        assert_eq!(page.rows_to_fetch(2, false), 2);
+        assert_eq!(page.rows_needed(2, false), 2);
     }
 }

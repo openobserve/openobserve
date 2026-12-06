@@ -44,7 +44,7 @@ use infra::{
 use sea_orm::{IntoActiveModel, Set};
 use search_service::{
     input::{RangeLimit, SearchInput},
-    streaming::collect::search_partition_mode,
+    streaming::collect::search_by_partitions,
 };
 use serde::{Deserialize, Serialize};
 use sqlparser::{
@@ -3442,7 +3442,7 @@ pub async fn execute_anomaly_query(
     let stream_type = StreamType::from(stream_type);
     let input =
         SearchInput::new(&trace_id, org_id, stream_type, req).with_range_limit(RangeLimit::Skip);
-    let resp = search_partition_mode(input)
+    let resp = search_by_partitions(input)
         .await
         .map_err(|e| anyhow::anyhow!("[anomaly_detection {anomaly_id}] search failed: {e}"))?;
 

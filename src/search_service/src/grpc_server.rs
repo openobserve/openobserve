@@ -42,7 +42,7 @@ use crate as SearchService;
 use crate::{
     input::{RangeLimit, SearchInput},
     searcher::Searcher,
-    streaming::{collect, collect::search_partition_mode},
+    streaming::{collect, collect::search_by_partitions},
 };
 
 #[tonic::async_trait]
@@ -72,7 +72,7 @@ impl Search for Searcher {
             // A job reads its whole window, and any other sender already cut it.
             .with_range_limit(RangeLimit::Skip);
         let ret = if is_job {
-            let res = search_partition_mode(input).await;
+            let res = search_by_partitions(input).await;
             // a larger SQL LIMIT wins inside the search; cut before the rows cross gRPC
             res.map(|mut res| {
                 truncate_job_rows(&mut res, job_size);

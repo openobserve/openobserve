@@ -28,7 +28,7 @@ use hashbrown::HashMap;
 use log;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
-use search_service::streaming::{EVENT_CHANNEL_SIZE, QueryError, process_search_stream_request};
+use search_service::streaming::{EVENT_CHANNEL_SIZE, QueryError, stream_search};
 use tokio::sync::mpsc;
 use tracing::Instrument;
 
@@ -121,7 +121,7 @@ pub async fn search_http2_stream(
         Err(refusal) => return ctx.refuse(refusal).await,
     };
 
-    let run = |tx| process_search_stream_request(input, tx).map(Some);
+    let run = |tx| stream_search(input, tx).map(Some);
     serve_stream_search(ctx, run, http_span, move |results| shape.apply(results))
 }
 
@@ -190,7 +190,7 @@ pub async fn values_http2_stream(
         Err(refusal) => return ctx.refuse(refusal).await,
     };
 
-    let run = |tx| process_search_stream_request(input, tx).map(Some);
+    let run = |tx| stream_search(input, tx).map(Some);
     serve_stream_search(ctx, run, http_span, move |results| {
         reshape_values_page(results, &field)
     })

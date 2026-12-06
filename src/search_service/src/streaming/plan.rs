@@ -22,7 +22,7 @@ use config::{
     utils::sql::is_eligible_for_histogram,
 };
 
-use super::emit::PageRules;
+use super::emit::PageFinish;
 use crate::{
     cache as search_cache,
     input::{SearchInput, SearchMode},
@@ -31,7 +31,7 @@ use crate::{
 
 /// Everything a streaming search decides before it runs, for all its partitions.
 pub(crate) struct SearchPlan {
-    pub(crate) page_rules: PageRules,
+    pub(crate) page_finish: PageFinish,
     pub(crate) scan_order: OrderBy,
     /// Set when the stream's max query range cut the window; every page then reports it.
     pub(crate) range_warning: Option<String>,
@@ -66,7 +66,7 @@ impl SearchPlan {
         crate::sql::Sql::normalize_query(&mut input.req.query)?;
 
         Ok(Self {
-            page_rules: PageRules {
+            page_finish: PageFinish {
                 org_id: input.org_id.clone(),
                 all_streams: stream_names.join(","),
                 result_array_vrl,

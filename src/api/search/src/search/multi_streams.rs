@@ -33,7 +33,7 @@ use openobserve_core::auth::UserEmail;
 use search_service::{
     self as SearchService,
     input::SearchInput,
-    streaming::{collect, process_search_stream_request_multi},
+    streaming::{collect, stream_multi_search},
 };
 use tracing::Instrument;
 use usage_reporting::http_report_metrics;
@@ -721,10 +721,8 @@ pub async fn search_multi_stream(
 
     // Only a run that reached every query's end is audited, as a success. The SSE guard cancels
     // by the parent trace_id, which prefix-matches every `{trace_id}-q{n}`.
-    let run = |tx| {
-        process_search_stream_request_multi(inputs, tx, post_vrl)
-            .map(|completed| completed.then_some(Ok(())))
-    };
+    let run =
+        |tx| stream_multi_search(inputs, tx, post_vrl).map(|completed| completed.then_some(Ok(())));
     serve_stream_search(ctx, run, http_span, |_| {})
 }
 

@@ -38,12 +38,12 @@ use tokio::sync::mpsc;
 use tracing::Instrument;
 use usage_reporting::http_report_metrics;
 
-pub use self::multi::{QueryError, process_search_stream_request_multi};
+pub use self::multi::{QueryError, stream_multi_search};
 use self::{
     emit::Emitter,
-    page::{PageState, partitions_newest_first},
+    page::{PageBudget, partitions_newest_first},
     plan::SearchPlan,
-    sorting::order_search_results,
+    sorting::sort_unordered_page,
 };
 use crate::{
     self as SearchService,
@@ -56,10 +56,10 @@ use crate::{
 pub const EVENT_CHANNEL_SIZE: usize = 100;
 
 /// What one streaming search carries from partition to partition.
-struct StreamRun<'a> {
+struct PartitionedSearch<'a> {
     input: &'a SearchInput,
     emit: Emitter,
-    page: PageState,
+    budget: PageBudget,
     range_warning: Option<String>,
     row_cap: Option<usize>,
     scan_size: usize,
@@ -68,12 +68,12 @@ struct StreamRun<'a> {
     records: usize,
 }
 
-impl<'a> StreamRun<'a> {
+impl<'a> PartitionedSearch<'a> {
     fn new(input: &'a SearchInput, emit: Emitter, plan: SearchPlan) -> Self {
         Self {
             input,
-            emit: emit.with_page_rules(plan.page_rules),
-            page: PageState::new(&input.req, plan.scan_order),
+            emit: emit.with_page_finish(plan.page_finish),
+            budget: PageBudget::new(&input.req, plan.scan_order),
             range_warning: plan.range_warning,
             row_cap: plan.row_cap,
             scan_size: 0,
@@ -83,10 +83,10 @@ impl<'a> StreamRun<'a> {
     }
 
     /// Searches the whole window at once and sends the result as the search shaped it.
-    async fn search_whole(&mut self) -> Result<(), infra::errors::Error> {
+    async fn run_whole_window(&mut self) -> Result<(), infra::errors::Error> {
         let input = self.input;
         let start = Instant::now();
-        let res = self.run_partition(&input.trace_id, &input.req).await?;
+        let res = self.search_once(&input.trace_id, &input.req).await?;
 
         let window = (input.req.query.start_time, input.req.query.end_time);
         self.send_page(res, start, window, None, true).await;
@@ -95,7 +95,7 @@ impl<'a> StreamRun<'a> {
 
     /// Splits the window into partitions and searches them in order until the page is full.
     #[tracing::instrument(name = "service:search:stream_execution:search_window", skip_all)]
-    async fn search_partitions(&mut self) -> Result<(), infra::errors::Error> {
+    async fn run_partitions(&mut self) -> Result<(), infra::errors::Error> {
         let input = self.input;
         let trace_id = &input.trace_id;
         let mut req = input.req.clone();
@@ -141,8 +141,8 @@ impl<'a> StreamRun<'a> {
         if partitions.is_empty() && self.range_warning.is_some() {
             // No page would carry the clamp, so an empty one reports it.
             let mut res = Response::default();
-            self.warn_if_clamped(&mut res);
-            self.emit.page(res, None, self.page.window).await;
+            self.mark_clamped(&mut res);
+            self.emit.page(res, None, self.budget.window).await;
         }
 
         let partition_num = partitions.len();
@@ -153,7 +153,7 @@ impl<'a> StreamRun<'a> {
             part_req.query.start_time = start_time;
             part_req.query.end_time = end_time;
             part_req.query.streaming_slice_only &= streaming_aggs && !last;
-            part_req.query.size = self.page.rows_to_fetch(req.query.size, streaming_aggs);
+            part_req.query.size = self.budget.rows_needed(req.query.size, streaming_aggs);
             part_req.query.from = 0;
             let part_trace_id = if partition_num == 1 {
                 trace_id.clone()
@@ -162,13 +162,13 @@ impl<'a> StreamRun<'a> {
             };
 
             let start = Instant::now();
-            let mut res = self.run_partition(&part_trace_id, &part_req).await?;
+            let mut res = self.search_once(&part_trace_id, &part_req).await?;
 
-            self.page.skip(&mut res);
+            self.budget.drop_skipped_rows(&mut res);
             if !streaming_aggs {
-                self.page.count(&mut res);
+                self.budget.take_rows(&mut res);
             }
-            order_search_results(&mut res, input.fallback_order_by_col.as_deref());
+            sort_unordered_page(&mut res, input.fallback_order_by_col.as_deref());
             if let Some(cap) = self.row_cap {
                 // Streaming aggs pages replace each other, so each holds every row so far.
                 let before = if streaming_aggs { 0 } else { rows_sent };
@@ -188,14 +188,14 @@ impl<'a> StreamRun<'a> {
 
             if !self
                 .emit
-                .progress(self.page.progress(start_time, end_time))
+                .progress(self.budget.progress(start_time, end_time))
                 .await
             {
                 return Ok(());
             }
 
-            if self.page.is_full() {
-                let req_size = self.page.req_size;
+            if self.budget.is_full() {
+                let req_size = self.budget.req_size;
                 log::info!(
                     "{}",
                     search_inspector_fields(
@@ -222,7 +222,7 @@ impl<'a> StreamRun<'a> {
     }
 
     /// Searches one partition and reports its HTTP metrics; the search writes its usage row.
-    async fn run_partition(
+    async fn search_once(
         &self,
         trace_id: &str,
         req: &Request,
@@ -267,7 +267,7 @@ impl<'a> StreamRun<'a> {
         record: bool,
     ) -> bool {
         res.set_took(start.elapsed().as_millis() as usize);
-        self.warn_if_clamped(&mut res);
+        self.mark_clamped(&mut res);
         if record {
             self.scan_size += res.scan_size;
             self.scan_records += res.scan_records;
@@ -277,9 +277,9 @@ impl<'a> StreamRun<'a> {
     }
 
     /// Every page of a clamped window reports the cut.
-    fn warn_if_clamped(&self, res: &mut Response) {
+    fn mark_clamped(&self, res: &mut Response) {
         if let Some(warning) = &self.range_warning {
-            apply_range_warning(res, warning, self.page.window.0, self.page.window.1);
+            apply_range_warning(res, warning, self.budget.window.0, self.budget.window.1);
         }
     }
 }
@@ -287,7 +287,7 @@ impl<'a> StreamRun<'a> {
 /// Runs one streaming search, sending its events on `sender`; the caller instruments the future.
 /// On failure returns the error's HTTP status and message, for the caller's audit record.
 #[tracing::instrument(name = "service::search::search_stream_h2", skip_all)]
-pub async fn process_search_stream_request(
+pub async fn stream_search(
     mut input: SearchInput,
     sender: mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
 ) -> Result<(), (u16, String)> {
@@ -307,10 +307,10 @@ pub async fn process_search_stream_request(
         }
     };
 
-    let mut run = StreamRun::new(&input, emit, plan);
+    let mut run = PartitionedSearch::new(&input, emit, plan);
     let searched = match input.mode {
-        SearchMode::WholeWindow => run.search_whole().await,
-        SearchMode::Partitions | SearchMode::FoldedPartitions => run.search_partitions().await,
+        SearchMode::WholeWindow => run.run_whole_window().await,
+        SearchMode::Partitions | SearchMode::FoldedPartitions => run.run_partitions().await,
     };
     if let Err(e) = searched {
         return Err(run.emit.fail(e).await);
@@ -385,8 +385,7 @@ mod tests {
     use tracing_subscriber::Registry;
 
     use super::{
-        CAPPED_RESULTS_MSG, SearchInput, apply_range_warning, apply_row_cap,
-        process_search_stream_request,
+        CAPPED_RESULTS_MSG, SearchInput, apply_range_warning, apply_row_cap, stream_search,
     };
 
     #[test]
@@ -440,9 +439,8 @@ mod tests {
         tx.try_send(Ok(StreamResponses::Done)).unwrap();
         let input = SearchInput::new("trace", "org", StreamType::Logs, Request::default())
             .with_user_id(Some("user"));
-        let mut fut = std::pin::pin!(
-            process_search_stream_request(input, tx).instrument(tracing::info_span!("search"))
-        );
+        let mut fut =
+            std::pin::pin!(stream_search(input, tx).instrument(tracing::info_span!("search")));
 
         assert!(futures::poll!(fut.as_mut()).is_pending());
         assert!(tracing::Span::current().is_none());

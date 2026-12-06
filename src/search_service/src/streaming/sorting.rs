@@ -22,7 +22,7 @@ use config::{
 
 /// Sorts a page the SQL leaves unordered: by the caller's fallback column, else by the first
 /// string column, else by the first numeric column.
-pub(crate) fn order_search_results(res: &mut Response, fallback_order_by_col: Option<&str>) {
+pub(crate) fn sort_unordered_page(res: &mut Response, fallback_order_by_col: Option<&str>) {
     if res.hits.is_empty() || res.order_by.is_some() {
         return;
     }
@@ -135,7 +135,7 @@ mod tests {
         };
 
         let mut result = response.clone();
-        order_search_results(&mut result, None);
+        sort_unordered_page(&mut result, None);
 
         // Should return unchanged response for empty hits
         assert_eq!(result.hits.len(), 0);
@@ -147,7 +147,7 @@ mod tests {
         response.order_by = Some(OrderBy::Desc);
 
         let mut result = response.clone();
-        order_search_results(&mut result, Some("timestamp"));
+        sort_unordered_page(&mut result, Some("timestamp"));
 
         // Should respect SQL ORDER BY and ignore fallback
         assert_eq!(result.order_by, Some(OrderBy::Desc));
@@ -160,7 +160,7 @@ mod tests {
         response.order_by = None;
 
         let mut result = response.clone();
-        order_search_results(&mut result, Some("timestamp"));
+        sort_unordered_page(&mut result, Some("timestamp"));
 
         // Should use fallback column with descending order
         assert_eq!(result.order_by, Some(OrderBy::Desc));
@@ -175,7 +175,7 @@ mod tests {
         response.order_by = None;
 
         let mut result = response.clone();
-        order_search_results(&mut result, None);
+        sort_unordered_page(&mut result, None);
 
         // Should auto-determine sort column (first non-numeric column)
         // In this case, "level" should be chosen as it's a string
@@ -186,7 +186,7 @@ mod tests {
     #[test]
     fn test_order_search_results_sorts_by_fallback_then_auto_column() {
         let mut by_time = create_test_response();
-        order_search_results(&mut by_time, Some("timestamp"));
+        sort_unordered_page(&mut by_time, Some("timestamp"));
         let times: Vec<_> = by_time
             .hits
             .iter()
@@ -195,7 +195,7 @@ mod tests {
         assert_eq!(times, vec![json!(2000), json!(1500), json!(1000)]);
 
         let mut auto = create_test_response();
-        order_search_results(&mut auto, None);
+        sort_unordered_page(&mut auto, None);
         let levels: Vec<_> = auto.hits.iter().map(|h| h["level"].clone()).collect();
         assert_eq!(levels, vec![json!("error"), json!("info"), json!("warn")]);
     }
@@ -431,7 +431,7 @@ mod tests {
         };
 
         let mut result = response.clone();
-        order_search_results(&mut result, Some("timestamp"));
+        sort_unordered_page(&mut result, Some("timestamp"));
 
         // Should use fallback column and sort by timestamp descending
         assert_eq!(result.order_by, Some(OrderBy::Desc));
