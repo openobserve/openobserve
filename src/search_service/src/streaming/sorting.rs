@@ -22,23 +22,19 @@ use config::{
 
 /// Sorts a page the SQL leaves unordered: by the caller's fallback column, else by the first
 /// string column, else by the first numeric column.
-pub(crate) fn order_search_results(
-    mut res: Response,
-    fallback_order_by_col: Option<String>,
-) -> Response {
+pub(crate) fn order_search_results(res: &mut Response, fallback_order_by_col: Option<&str>) {
     if res.hits.is_empty() || res.order_by.is_some() {
-        return res;
+        return;
     }
-    if let Some(col) = find_fallback_column(&res, fallback_order_by_col) {
+
+    if let Some(col) = find_fallback_column(res, fallback_order_by_col) {
         let is_string = res.hits[0].get(&col).is_none_or(|v| !v.is_number());
-        // Strings sort A to Z; numbers follow the fallback's descending order.
-        sort_by_column(&mut res, &col, is_string, !is_string);
+        sort_by_column(res, &col, is_string);
         res.order_by = Some(OrderBy::Desc);
         res.order_by_metadata.push((col, OrderBy::Desc));
     } else if let Some((col, is_string)) = determine_sort_column(&res.hits[0]) {
-        sort_by_column(&mut res, &col, is_string, !is_string);
+        sort_by_column(res, &col, is_string);
     }
-    res
 }
 
 /// Orders two rows by `column`'s string, a row without one last.
@@ -67,27 +63,23 @@ fn present_first<T: PartialOrd>(a: Option<T>, b: Option<T>) -> Ordering {
 }
 
 /// The first row's key matching the fallback column, ignoring case.
-fn find_fallback_column(res: &Response, fallback_col: Option<String>) -> Option<String> {
+fn find_fallback_column(res: &Response, fallback_col: Option<&str>) -> Option<String> {
     let fallback_col = fallback_col?;
     res.hits
         .first()?
         .as_object()?
         .keys()
-        .find(|k| k.eq_ignore_ascii_case(&fallback_col))
+        .find(|k| k.eq_ignore_ascii_case(fallback_col))
         .cloned()
 }
 
-fn sort_by_column(res: &mut Response, column: &str, is_string: bool, descending: bool) {
+/// Strings sort A to Z; numbers sort largest first.
+fn sort_by_column(res: &mut Response, column: &str, is_string: bool) {
     res.hits.sort_by(|a, b| {
-        let ordering = if is_string {
+        if is_string {
             compare_string_values(a, b, column)
         } else {
-            compare_numeric_values(a, b, column)
-        };
-        if descending {
-            ordering.reverse()
-        } else {
-            ordering
+            compare_numeric_values(a, b, column).reverse()
         }
     });
 }
@@ -142,7 +134,8 @@ mod tests {
             ..Default::default()
         };
 
-        let result = order_search_results(response.clone(), None);
+        let mut result = response.clone();
+        order_search_results(&mut result, None);
 
         // Should return unchanged response for empty hits
         assert_eq!(result.hits.len(), 0);
@@ -153,7 +146,8 @@ mod tests {
         let mut response = create_test_response();
         response.order_by = Some(OrderBy::Desc);
 
-        let result = order_search_results(response.clone(), Some("timestamp".to_string()));
+        let mut result = response.clone();
+        order_search_results(&mut result, Some("timestamp"));
 
         // Should respect SQL ORDER BY and ignore fallback
         assert_eq!(result.order_by, Some(OrderBy::Desc));
@@ -165,7 +159,8 @@ mod tests {
         let mut response = create_test_response();
         response.order_by = None;
 
-        let result = order_search_results(response.clone(), Some("timestamp".to_string()));
+        let mut result = response.clone();
+        order_search_results(&mut result, Some("timestamp"));
 
         // Should use fallback column with descending order
         assert_eq!(result.order_by, Some(OrderBy::Desc));
@@ -179,7 +174,8 @@ mod tests {
         let mut response = create_test_response();
         response.order_by = None;
 
-        let result = order_search_results(response.clone(), None);
+        let mut result = response.clone();
+        order_search_results(&mut result, None);
 
         // Should auto-determine sort column (first non-numeric column)
         // In this case, "level" should be chosen as it's a string
@@ -189,7 +185,8 @@ mod tests {
 
     #[test]
     fn test_order_search_results_sorts_by_fallback_then_auto_column() {
-        let by_time = order_search_results(create_test_response(), Some("timestamp".to_string()));
+        let mut by_time = create_test_response();
+        order_search_results(&mut by_time, Some("timestamp"));
         let times: Vec<_> = by_time
             .hits
             .iter()
@@ -197,7 +194,8 @@ mod tests {
             .collect();
         assert_eq!(times, vec![json!(2000), json!(1500), json!(1000)]);
 
-        let auto = order_search_results(create_test_response(), None);
+        let mut auto = create_test_response();
+        order_search_results(&mut auto, None);
         let levels: Vec<_> = auto.hits.iter().map(|h| h["level"].clone()).collect();
         assert_eq!(levels, vec![json!("error"), json!("info"), json!("warn")]);
     }
@@ -206,25 +204,25 @@ mod tests {
     fn test_find_fallback_column_success() {
         let response = create_test_response();
 
-        let result = find_fallback_column(&response, Some("timestamp".to_string()));
+        let result = find_fallback_column(&response, Some("timestamp"));
 
-        assert_eq!(result, Some("timestamp".to_string()));
+        assert_eq!(result.as_deref(), Some("timestamp"));
     }
 
     #[test]
     fn test_find_fallback_column_case_insensitive() {
         let response = create_test_response();
 
-        let result = find_fallback_column(&response, Some("TIMESTAMP".to_string()));
+        let result = find_fallback_column(&response, Some("TIMESTAMP"));
 
-        assert_eq!(result, Some("timestamp".to_string()));
+        assert_eq!(result.as_deref(), Some("timestamp"));
     }
 
     #[test]
     fn test_find_fallback_column_not_found() {
         let response = create_test_response();
 
-        let result = find_fallback_column(&response, Some("nonexistent".to_string()));
+        let result = find_fallback_column(&response, Some("nonexistent"));
 
         assert_eq!(result, None);
     }
@@ -242,9 +240,8 @@ mod tests {
     fn test_sort_by_column_string_ascending() {
         let mut response = create_test_response();
 
-        sort_by_column(&mut response, "level", true, false);
+        sort_by_column(&mut response, "level", true);
 
-        // String columns should always sort ascending regardless of descending flag
         let levels: Vec<&str> = response
             .hits
             .iter()
@@ -255,12 +252,11 @@ mod tests {
     }
 
     #[test]
-    fn test_sort_by_column_numeric_descending() {
+    fn test_sort_by_column_numeric_largest_first() {
         let mut response = create_test_response();
 
-        sort_by_column(&mut response, "count", false, true);
+        sort_by_column(&mut response, "count", false);
 
-        // Numeric columns should respect the descending flag
         let counts: Vec<i64> = response
             .hits
             .iter()
@@ -268,21 +264,6 @@ mod tests {
             .collect();
 
         assert_eq!(counts, vec![10, 7, 5]);
-    }
-
-    #[test]
-    fn test_sort_by_column_numeric_ascending() {
-        let mut response = create_test_response();
-
-        sort_by_column(&mut response, "count", false, false);
-
-        let counts: Vec<i64> = response
-            .hits
-            .iter()
-            .map(|hit| hit["count"].as_i64().unwrap())
-            .collect();
-
-        assert_eq!(counts, vec![5, 7, 10]);
     }
 
     #[test]
@@ -400,7 +381,7 @@ mod tests {
     fn test_sort_by_column_missing_field() {
         let mut response = create_test_response();
 
-        sort_by_column(&mut response, "nonexistent", false, false);
+        sort_by_column(&mut response, "nonexistent", false);
 
         // Should not panic, should maintain original order
         assert_eq!(response.hits.len(), 3);
@@ -418,7 +399,7 @@ mod tests {
             ..Default::default()
         };
 
-        sort_by_column(&mut response, "field", true, false);
+        sort_by_column(&mut response, "field", true);
 
         // Should handle mixed types gracefully
         assert_eq!(response.hits.len(), 3);
@@ -449,7 +430,8 @@ mod tests {
             ..Default::default()
         };
 
-        let result = order_search_results(response.clone(), Some("timestamp".to_string()));
+        let mut result = response.clone();
+        order_search_results(&mut result, Some("timestamp"));
 
         // Should use fallback column and sort by timestamp descending
         assert_eq!(result.order_by, Some(OrderBy::Desc));

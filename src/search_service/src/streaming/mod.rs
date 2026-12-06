@@ -164,7 +164,7 @@ impl<'a> StreamRun<'a> {
             if !streaming_aggs {
                 self.page.count(&mut res);
             }
-            res = order_search_results(res, input.fallback_order_by_col.clone());
+            order_search_results(&mut res, input.fallback_order_by_col.as_deref());
             if let Some(cap) = self.row_cap {
                 // Streaming aggs pages replace each other, so each holds every row so far.
                 let before = if streaming_aggs { 0 } else { rows_sent };
