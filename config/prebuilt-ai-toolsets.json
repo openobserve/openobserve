@@ -401,7 +401,7 @@
         {"name": "Authorization", "placeholder": "Bearer <MCP_AUTH_TOKEN>"},
         {"name": "x-argocd-api-token", "placeholder": "Argo CD token"}
       ],
-      "help": "Enter the Authorization value as Bearer <MCP_AUTH_TOKEN>. Run mcp-for-argocd with MCP_READ_ONLY unset so the restart and sync tools exist. Give the Argo CD token an Argo project role with get, the restart actions and logs only. Add sync per application, and only where Autobot may sync: a sync with prune deletes resources under the sync permission alone. A server on a private network needs the operator to set ZO_SSRF_ALLOWED_HOSTS or ZO_SSRF_ALLOWED_CIDRS.",
+      "help": "Enter the Authorization value as Bearer <MCP_AUTH_TOKEN>. Run mcp-for-argocd with ARGOCD_BASE_URL set to your Argo CD server and MCP_READ_ONLY unset so the restart and sync tools exist. Give the Argo CD token an Argo project role with get, the restart actions and logs only. Add sync per application, and only where Autobot may sync: a sync with prune deletes resources under the sync permission alone. A server on a private network needs the operator to set ZO_SSRF_ALLOWED_HOSTS or ZO_SSRF_ALLOWED_CIDRS.",
       "allowed_tools": [
         "list_applications",
         "get_application",
