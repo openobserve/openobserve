@@ -19,22 +19,42 @@ pub mod regular_partition;
 pub mod sql_context;
 pub mod stream_files;
 
-use config::get_config;
+use config::{get_config, meta::sql::OrderBy};
 
 use crate::partition::{
     regular_partition::generate_partitions_with_mini_partition, sql_context::PartitionSqlContext,
 };
 
 const MIN_STEP_MICROS: i64 = 1_000_000;
+const MINUTE_MICROS: i64 = 60 * MIN_STEP_MICROS;
+/// Row cache cell sizes in minutes; every cell boundary is a multiple of the smallest.
+const CELL_MINUTES: [i64; 8] = [5, 10, 30, 60, 120, 360, 720, 1440];
 
-/// Cuts a time-ordered row query into partitions sized by its estimated scan seconds; a
-/// positive `max_query_range` (microseconds) caps each partition.
-pub fn time_partitions(
+/// Where a row partition's result comes from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RowsSource {
+    /// A cell the row cache holds.
+    Cached,
+    /// Whole cells past the delay window: searched, then cached.
+    Cell,
+    /// Searched and never cached.
+    Uncached,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RowsPartition {
+    pub range: [i64; 2],
+    pub source: RowsSource,
+}
+
+/// The partition length of a time-ordered row query, sized by its estimated scan seconds; a
+/// positive `max_query_range` (microseconds) caps it.
+pub fn time_step(
     trace_id: &str,
     ctx: &PartitionSqlContext,
     total_secs: usize,
     max_query_range: i64,
-) -> Vec<[i64; 2]> {
+) -> i64 {
     let cfg = get_config();
     let (start_time, end_time) = ctx.sql.time_range;
     let part_num = total_secs
@@ -49,11 +69,200 @@ pub fn time_partitions(
     log::info!(
         "[trace_id {trace_id}] search_partition: total_secs: {total_secs}, part_num: {part_num}, step: {step}"
     );
+    step
+}
+
+/// Cuts a time-ordered row query into partitions of `step`, newest or oldest first as it reads.
+pub fn time_partitions(ctx: &PartitionSqlContext, step: i64) -> Vec<[i64; 2]> {
+    let (start_time, end_time) = ctx.sql.time_range;
     generate_partitions_with_mini_partition(
         start_time,
         end_time,
         step,
         ctx.sql_order_by,
-        cfg.limit.search_mini_partition_duration_secs,
+        get_config().limit.search_mini_partition_duration_secs,
     )
+}
+
+/// Cuts `window` on the row cache grid around the `cached` cells, in read order; `None` when the
+/// window holds no whole cell no longer than `step`.
+pub fn cell_partitions(
+    window: (i64, i64),
+    step: i64,
+    order: OrderBy,
+    cached: &[[i64; 2]],
+    cacheable_before: i64,
+) -> Option<Vec<RowsPartition>> {
+    let (start, end) = window;
+    let cell = cell_size(step, end - start)?;
+    let cells_start = start + (cell - start.rem_euclid(cell)) % cell;
+    let cells_end = end.div_euclid(cell) * cell;
+    if cells_start >= cells_end {
+        return None;
+    }
+
+    // Whole cells per partition, so each one stays no longer than `step`.
+    let chunk = step - step % cell;
+    let mut parts = Vec::new();
+    push_uncached(&mut parts, start, cells_start);
+    let mut at = cells_start;
+    for &[s, e] in cached {
+        let on_grid = s % (CELL_MINUTES[0] * MINUTE_MICROS) == 0
+            && e % (CELL_MINUTES[0] * MINUTE_MICROS) == 0;
+        if !on_grid || s < at || e > cells_end {
+            continue;
+        }
+        push_cells(&mut parts, (at, s), chunk, cacheable_before);
+        parts.push(RowsPartition {
+            range: [s, e],
+            source: RowsSource::Cached,
+        });
+        at = e;
+    }
+    push_cells(&mut parts, (at, cells_end), chunk, cacheable_before);
+    push_uncached(&mut parts, cells_end, end);
+
+    if order == OrderBy::Desc {
+        parts.reverse();
+    }
+    let mini = get_config().limit.search_mini_partition_duration_secs as i64 * MIN_STEP_MICROS;
+    split_first_partition(&mut parts, order, mini);
+    Some(parts)
+}
+
+/// The largest cell no longer than `step` that fits the window four times.
+fn cell_size(step: i64, window: i64) -> Option<i64> {
+    let limit = step.min(window / 4);
+    CELL_MINUTES
+        .iter()
+        .map(|m| m * MINUTE_MICROS)
+        .rfind(|cell| *cell <= limit)
+}
+
+fn push_uncached(parts: &mut Vec<RowsPartition>, start: i64, end: i64) {
+    if start < end {
+        parts.push(RowsPartition {
+            range: [start, end],
+            source: RowsSource::Uncached,
+        });
+    }
+}
+
+/// Cuts `[start, end)` into `chunk`-long partitions; only ones ending before `cacheable_before`
+/// are cached.
+fn push_cells(
+    parts: &mut Vec<RowsPartition>,
+    (start, end): (i64, i64),
+    chunk: i64,
+    cacheable_before: i64,
+) {
+    let mut at = start;
+    while at < end {
+        let next = (at + chunk).min(end);
+        let source = if next <= cacheable_before {
+            RowsSource::Cell
+        } else {
+            RowsSource::Uncached
+        };
+        parts.push(RowsPartition {
+            range: [at, next],
+            source,
+        });
+        at = next;
+    }
+}
+
+/// Splits a `mini`-long piece off the first uncached partition, so the first page comes fast.
+fn split_first_partition(parts: &mut Vec<RowsPartition>, order: OrderBy, mini: i64) {
+    let Some(first) = parts.first().copied() else {
+        return;
+    };
+    let [start, end] = first.range;
+    if first.source != RowsSource::Uncached || mini <= 0 || end - start <= mini {
+        return;
+    }
+
+    let (head, rest) = if order == OrderBy::Desc {
+        ([end - mini, end], [start, end - mini])
+    } else {
+        ([start, start + mini], [start + mini, end])
+    };
+    parts[0].range = head;
+    parts.insert(
+        1,
+        RowsPartition {
+            range: rest,
+            source: RowsSource::Uncached,
+        },
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const M: i64 = MINUTE_MICROS;
+
+    fn ranges(parts: &[RowsPartition], source: RowsSource) -> Vec<[i64; 2]> {
+        parts
+            .iter()
+            .filter(|p| p.source == source)
+            .map(|p| p.range)
+            .collect()
+    }
+
+    #[test]
+    fn cells_snap_to_the_grid_and_fragments_stay_uncached() {
+        // 07:07..10:07 with a 30 minute step, everything past the delay window.
+        let parts =
+            cell_partitions((427 * M, 607 * M), 30 * M, OrderBy::Asc, &[], i64::MAX).unwrap();
+        assert_eq!(parts.first().unwrap().range[0], 427 * M);
+        assert_eq!(parts.last().unwrap().range[1], 607 * M);
+        let cells = ranges(&parts, RowsSource::Cell);
+        assert_eq!(cells.first().unwrap(), &[450 * M, 480 * M]);
+        assert_eq!(cells.last().unwrap(), &[570 * M, 600 * M]);
+        assert!(parts.windows(2).all(|w| w[0].range[1] == w[1].range[0]));
+    }
+
+    #[test]
+    fn cached_cells_split_the_gaps_newest_first() {
+        let cached = [[540 * M, 570 * M], [570 * M, 600 * M]];
+        let parts =
+            cell_partitions((427 * M, 607 * M), 30 * M, OrderBy::Desc, &cached, i64::MAX).unwrap();
+        assert_eq!(
+            ranges(&parts, RowsSource::Cached),
+            vec![[570 * M, 600 * M], [540 * M, 570 * M]]
+        );
+        assert!(parts.windows(2).all(|w| w[0].range[0] == w[1].range[1]));
+        assert_eq!(parts[0].source, RowsSource::Uncached);
+    }
+
+    #[test]
+    fn cells_inside_the_delay_window_are_not_cached() {
+        let parts = cell_partitions((0, 120 * M), 30 * M, OrderBy::Asc, &[], 60 * M).unwrap();
+        assert_eq!(
+            ranges(&parts, RowsSource::Cell),
+            vec![[0, 30 * M], [30 * M, 60 * M]]
+        );
+        assert_eq!(ranges(&parts, RowsSource::Uncached).len(), 2);
+    }
+
+    #[test]
+    fn a_partition_never_grows_past_the_step() {
+        let parts = cell_partitions((0, 600 * M), 47 * M, OrderBy::Asc, &[], i64::MAX).unwrap();
+        assert!(parts.iter().all(|p| p.range[1] - p.range[0] <= 47 * M));
+        assert!(cell_partitions((0, 600 * M), 4 * M, OrderBy::Asc, &[], i64::MAX).is_none());
+        assert!(cell_partitions((0, 12 * M), 30 * M, OrderBy::Asc, &[], i64::MAX).is_none());
+    }
+
+    #[test]
+    fn the_newest_fragment_gives_up_a_mini_partition() {
+        let mut parts = vec![RowsPartition {
+            range: [0, 10 * M],
+            source: RowsSource::Uncached,
+        }];
+        split_first_partition(&mut parts, OrderBy::Desc, M);
+        assert_eq!(parts[0].range, [9 * M, 10 * M]);
+        assert_eq!(parts[1].range, [0, 9 * M]);
+    }
 }
