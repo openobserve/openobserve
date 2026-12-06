@@ -98,6 +98,7 @@ pub async fn search_multi(
             },
         );
     }
+
     Ok(multi)
 }
 
@@ -108,6 +109,7 @@ pub(super) fn merge_chunk(merged: &mut Option<Response>, chunk: Response, stream
         *merged = Some(chunk);
         return;
     };
+
     let (mut acc, mut other) = if streaming_aggs {
         (chunk, prev)
     } else {
@@ -136,6 +138,7 @@ pub(super) fn merge_chunk(merged: &mut Option<Response>, chunk: Response, stream
 /// Runs the search and collects the chunks it sends into one response.
 async fn collect_chunks(input: SearchInput) -> Result<Response, infra::errors::Error> {
     let (tx, mut rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
+
     let collect = async move {
         let mut merged: Option<Response> = None;
         while let Some(event) = rx.recv().await {
@@ -159,6 +162,7 @@ async fn collect_chunks(input: SearchInput) -> Result<Response, infra::errors::E
         }
         Ok(merged.unwrap_or_default())
     };
+
     let (_, folded) = futures::join!(stream_search(input, tx), collect);
     folded
 }
@@ -173,6 +177,7 @@ async fn collect_query_chunks(
     let mut per_query: Vec<Option<Response>> = vec![None; total_queries];
     let mut failed = vec![false; total_queries];
     let (mut failures, mut cancelled) = (Vec::new(), false);
+
     while let Some(event) = rx.recv().await {
         match event {
             Ok(StreamResponses::SearchResponse {
@@ -203,6 +208,7 @@ async fn collect_query_chunks(
             }
         }
     }
+
     // A failed query adds nothing, but one that succeeded with no chunk still holds its place.
     let responses = per_query
         .into_iter()
@@ -221,14 +227,17 @@ fn merge_query_result(multi: &mut Response, res: Response, per_query: bool) {
     multi.scan_files += res.scan_files;
     multi.columns.extend(res.columns);
     multi.cached_ratio += res.cached_ratio;
+
     if multi.new_start_time.is_none() {
         (multi.new_start_time, multi.new_end_time) = (res.new_start_time, res.new_end_time);
     }
+
     if per_query {
         multi.hits.push(json::Value::Array(res.hits));
     } else {
         multi.hits.extend(res.hits);
     }
+
     if res.is_partial {
         multi.is_partial = true;
         merge_function_errors(
@@ -237,6 +246,7 @@ fn merge_query_result(multi: &mut Response, res: Response, per_query: bool) {
         );
     }
     merge_function_errors(&mut multi.function_error, res.function_error);
+
     if multi.histogram_interval.is_none() {
         multi.histogram_interval = res.histogram_interval;
     }

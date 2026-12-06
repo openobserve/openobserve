@@ -101,6 +101,7 @@ pub async fn stream_multi_search(
     let Some(first) = inputs.first() else {
         return true;
     };
+
     let (trace_id, org_id) = (first.trace_id.clone(), first.org_id.clone());
     let usage = PostVrlUsage {
         org_id: org_id.clone(),
@@ -143,6 +144,7 @@ pub async fn stream_multi_search(
             log::warn!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Sender closed, stopping early");
             return false;
         }
+
         let chunk = task.await.unwrap_or_else(|e| {
             log::error!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Task join error: {e}");
             None
@@ -192,10 +194,12 @@ async fn run_query(
         "[HTTP2_STREAM_MULTI trace_id {trace_id}] Starting query {query_index}: {}",
         input.req.query.sql
     );
+
     let (tx, rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
     let relay = async {
         // Owned here, so leaving the relay closes the channel and the search stops sending.
         let mut rx = rx;
+
         let mut buffered = None;
         while let Some(event) = rx.recv().await {
             let forwarded = match event {
@@ -232,12 +236,14 @@ async fn run_query(
                     break;
                 }
             };
+
             if !forwarded {
                 break;
             }
         }
         buffered
     };
+
     let (_, buffered) = futures::join!(stream_search(input, tx), relay);
     log::debug!(
         "[HTTP2_STREAM_MULTI trace_id {trace_id}] Query {query_index} completed, buffered {} hits",
@@ -285,6 +291,7 @@ fn run_post_vrl(
     } else {
         post_vrl_rows(org_id, &resolver, hits)
     };
+
     for msg in errors.iter().flatten() {
         log::error!("[trace_id {trace_id}] Error applying vrl function in multi_stream: {msg}");
     }
@@ -306,6 +313,7 @@ fn post_vrl_result_array(
     let query_num = queries.len();
     let rows = queries.iter().map(Vec::len).sum();
     let all = queries.into_iter().map(json::Value::Array).collect();
+
     let mut runtime = transform::init_vrl_runtime();
     let (ret, err) = transform::apply_vrl_fn_checked(
         &mut runtime,
@@ -342,6 +350,7 @@ fn post_vrl_rows(
 ) -> (Vec<Vec<json::Value>>, Vec<Option<String>>) {
     let mut runtime = transform::init_vrl_runtime();
     let mut errors = Vec::with_capacity(queries.len());
+
     let transformed = queries
         .into_iter()
         .map(|hits| {
@@ -366,6 +375,7 @@ fn post_vrl_rows(
             rows
         })
         .collect();
+
     (transformed, errors)
 }
 
@@ -376,6 +386,7 @@ async fn report_post_vrl_usage(usage: PostVrlUsage, records: usize, scan_size: u
         .last()
         .and_then(|sql| resolve_stream_names(sql).ok())
         .unwrap_or_default();
+
     let req_stats = RequestStats {
         records: records as i64,
         response_time: usage.start.elapsed().as_secs_f64() * 1000.0,
@@ -385,6 +396,7 @@ async fn report_post_vrl_usage(usage: PostVrlUsage, records: usize, scan_size: u
         search_event_context: usage.search_event_context,
         ..Default::default()
     };
+
     // The request stats already count the function, so the call names none.
     report_request_usage_stats(
         req_stats,

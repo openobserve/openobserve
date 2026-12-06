@@ -58,11 +58,13 @@ impl Search for Searcher {
         let start = std::time::Instant::now();
         let req = req.into_inner();
         set_parent_or_trace_id(&tracing::Span::current(), parent_cx, &req.trace_id);
+
         let mut request = json::from_slice::<search::Request>(&req.request)
             .map_err(|e| Status::internal(format!("failed to parse search request: {e}")))?;
         // The sender resolved the permission; an old sender without the field gets redaction.
         request.raw_streams = Some(search::RawStreams::from(req.raw_streams));
         let stream_type = StreamType::from(req.stream_type.as_str());
+
         // a job's leader runs here, so partition planning and the aggregation cache stay local
         let is_job = request.search_type == Some(search::SearchEventType::SearchJob);
         let job_size = request.query.size;
@@ -70,6 +72,7 @@ impl Search for Searcher {
             .with_user_id(req.user_id.as_deref())
             // A job reads its whole window, and any other sender already cut it.
             .with_range_limit(RangeLimit::Skip);
+
         let ret = if is_job {
             let res = search_by_partitions(input).await;
             // a larger SQL LIMIT wins inside the search; cut before the rows cross gRPC
@@ -99,14 +102,17 @@ impl Search for Searcher {
 
         let req = req.into_inner();
         set_parent_or_trace_id(&tracing::Span::current(), parent_cx, &req.trace_id);
+
         let request =
             json::from_slice::<search::MultiStreamRequest>(&req.request).map_err(|e| {
                 Status::internal(format!("failed to parse multi-stream search request: {e}"))
             })?;
+
         let stream_type = StreamType::from(req.stream_type.as_str());
         let raw_streams = search::RawStreams::from(req.raw_streams);
         let trace_id = SearchService::leader_trace_id(&req.trace_id);
         let (queries, post_vrl) = request.split_queries();
+
         let mut inputs = Vec::with_capacity(queries.len());
         for mut query in queries {
             query

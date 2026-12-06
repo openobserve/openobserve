@@ -164,17 +164,20 @@ pub async fn search(
 ) -> Response {
     let start = std::time::Instant::now();
     let http_span = context::http_span!("/api/{org_id}/_search", org_id = org_id.clone());
+
     let ctx =
         match SearchCtx::admit(org_id, user_email.user_id, &headers, &http_span, url_query).await {
             Ok(ctx) => ctx,
             Err(refusal) => return refusal.response,
         };
+
     let (org_id, trace_id, stream_type) = (&ctx.org_id, &ctx.trace_id, ctx.stream_type);
     let use_partition_mode = req
         .agent_options
         .as_ref()
         .is_some_and(|o| o.mode == AgentSearchMode::Partition);
     let output_format = req.agent_options.as_ref().map(|o| o.output_format);
+
     let Prepared {
         input,
         shape,
@@ -183,12 +186,14 @@ pub async fn search(
         Ok(v) => v,
         Err(refusal) => return refusal.response,
     };
+
     let search_type = input.req.search_type;
     let res = if use_partition_mode {
         search_by_partitions(input).instrument(http_span).await
     } else {
         collect::search(input).instrument(http_span).await
     };
+
     match res {
         Ok(mut res) => {
             res.set_took(start.elapsed().as_millis() as usize);
@@ -423,11 +428,13 @@ pub async fn values(
     );
     let start = std::time::Instant::now();
     let started_at = Utc::now().timestamp_micros();
+
     let ctx =
         match SearchCtx::admit(org_id, user_email.user_id, &headers, &http_span, url_query).await {
             Ok(ctx) => ctx,
             Err(refusal) => return refusal.response,
         };
+
     let field_reqs = match values_request_from_url(&ctx.url_query, &stream_name, ctx.stream_type) {
         Ok(values_req) => prepare_values(&ctx, values_req).await,
         Err(refusal) => Err(refusal),
@@ -436,6 +443,7 @@ pub async fn values(
         Ok(v) => v,
         Err(refusal) => return refusal.response,
     };
+
     let (org_id, trace_id, stream_type) = (ctx.org_id.as_str(), &ctx.trace_id, ctx.stream_type);
 
     let mut resp = config::meta::search::Response::default();
@@ -446,6 +454,7 @@ pub async fn values(
         (size, range) = (query.size, (query.start_time, query.end_time));
         num_fn = query.query_fn.is_some() as u16;
         sql = query.sql.clone();
+
         let ret = match collect::search(input).instrument(http_span.clone()).await {
             Ok(res) => res,
             Err(err) => {
@@ -454,6 +463,7 @@ pub async fn values(
                 return error_utils::map_error_to_http_response(&err, Some(trace_id.clone()));
             }
         };
+
         resp.hits.push(values_hit(&field, &ret.hits));
         resp.scan_size = std::cmp::max(resp.scan_size, ret.scan_size);
         resp.scan_records = std::cmp::max(resp.scan_records, ret.scan_records);
@@ -472,6 +482,7 @@ pub async fn values(
         }
         work_group_set.push(ret.work_group);
     }
+
     resp.total = resp.hits.len();
     resp.size = size;
     resp.set_took(start.elapsed().as_millis() as usize);
@@ -715,6 +726,7 @@ fn values_request_from_url(
     let Some(fields) = query.get("fields") else {
         return Err(Refusal::bad_request("fields is empty"));
     };
+
     let int = |key: &str| query.get(key).and_then(|v| v.parse::<i64>().ok());
     let list = |key: &str| {
         query.get(key).map_or(vec![], |v| {
@@ -724,6 +736,7 @@ fn values_request_from_url(
                 .collect()
         })
     };
+
     Ok(ValuesRequest {
         fields: fields.split(',').map(String::from).collect(),
         keyword: String::new(),
@@ -778,6 +791,7 @@ async fn around_inner(
         org_id = org_id.clone(),
         stream_name = stream_name.clone()
     );
+
     let ctx =
         match SearchCtx::admit(org_id, user_email.user_id, &headers, &http_span, url_query).await {
             Ok(ctx) => ctx,
@@ -798,6 +812,7 @@ async fn around_inner(
     {
         return res;
     }
+
     #[cfg(feature = "enterprise")]
     if let Some(res) = check_query_fn_permissions(
         &ctx.org_id,
@@ -820,6 +835,7 @@ async fn around_inner(
         Some(ctx.user_id.clone()),
     )
     .await;
+
     match ret {
         Ok(res) => Json(res).into_response(),
         Err(err) => {

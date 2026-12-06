@@ -898,8 +898,10 @@ pub(super) async fn run_stats_search(
     if !infra::schema::exists(org_id, StreamType::Logs, O2_DB_STATS_STREAM).await {
         return Ok(Vec::new());
     }
+
     let (lo, hi) = stats_read_range(start_time, end_time);
     let req = rollup::dbm_search_request(sql, lo, hi, STATS_READ_SIZE as i64, 30, false);
+
     // The caller's identity carries the role-derived query-range limit and the attribution of
     // every search task and audit record; it does NOT authorize (see `can_read_stream`).
     let trace_id = config::ider::generate();

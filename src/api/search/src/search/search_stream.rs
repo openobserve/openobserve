@@ -230,6 +230,7 @@ fn sse_response<E: StreamError>(
     mut shape: impl FnMut(&mut SearchResponse) + Send + 'static,
 ) -> Response {
     let mut guard = SearchStreamGuard::new(org_id, trace_id.clone());
+
     let stream = tokio_stream::wrappers::ReceiverStream::new(rx).flat_map(move |event| {
         let event = match event {
             Ok(mut v) => {
@@ -248,6 +249,7 @@ fn sse_response<E: StreamError>(
         };
         futures::stream::iter(event.to_chunks())
     });
+
     Response::builder()
         .header("content-type", "text/event-stream")
         .body(axum::body::Body::from_stream(stream))

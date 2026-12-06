@@ -165,6 +165,7 @@ impl SearchCtx {
         let Some(audit) = &self.audit else {
             return;
         };
+
         audit::report_http(
             self.user_id.clone(),
             self.org_id.clone(),
@@ -295,18 +296,22 @@ pub(crate) fn prepare(ctx: &SearchCtx, req: &mut Request) -> Result<Vec<String>,
     let (trace_id, url_query) = (&ctx.trace_id, &ctx.url_query);
     req.decode()
         .map_err(|e| Refusal::error(e.into(), trace_id))?;
+
     req.clear_cache = get_clear_cache_from_request(url_query);
     req.use_cache = get_use_cache_from_request(url_query) && !req.clear_cache;
+
     let stream_names =
         resolve_stream_names(&req.query.sql).map_err(|e| Refusal::error(e.into(), trace_id))?;
     req.search_type = get_client_search_type(req.search_type, url_query)
         .map_err(|e| Refusal::error(e.into(), trace_id))?;
+
     if req.search_event_context.is_none() {
         req.search_event_context = req
             .search_type
             .as_ref()
             .and_then(|event_type| get_search_event_context_from_request(event_type, url_query));
     }
+
     Ok(stream_names)
 }
 
