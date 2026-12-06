@@ -90,7 +90,8 @@ export const sharedAppsAvailableQuery = (org: string) =>
     queryKey: aiToolsetKeys.sharedAppsAvailable(org),
     queryFn: async (): Promise<SharedOAuthAvailable> =>
       (await aiToolsets.sharedAppsAvailable(org)).data,
-    staleTime: NORMAL_STALE_TIME,
+    // An operator change in `_meta` must reach every org's form on its next open.
+    staleTime: 0,
     retry: false,
   });
 

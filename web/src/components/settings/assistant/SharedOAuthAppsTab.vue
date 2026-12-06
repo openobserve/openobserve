@@ -302,7 +302,7 @@ async function save(app: SharedOAuthApp) {
     return;
   }
   toast({ variant: "success", message: t("aiToolset.sharedApps.saved", { name: app.label }) });
-  editing.value = null;
+  if (editing.value?.presetId === app.preset_id) editing.value = null;
 }
 
 async function remove(app: SharedOAuthApp) {
