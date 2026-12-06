@@ -65,6 +65,9 @@ pub(crate) struct SearchCtx {
     pub(crate) trace_id: String,
     pub(crate) stream_type: StreamType,
     pub(crate) url_query: HashMap<String, String>,
+    /// Set on a streaming request, whose handler answers before the search it audits ends.
+    #[cfg(feature = "enterprise")]
+    audit: Option<AuditContext>,
 }
 
 impl SearchCtx {
@@ -96,6 +99,8 @@ impl SearchCtx {
             user_id,
             trace_id,
             url_query,
+            #[cfg(feature = "enterprise")]
+            audit: None,
         })
     }
 
@@ -119,10 +124,10 @@ impl SearchCtx {
         Ok((search_type, event_context))
     }
 
-    /// The audit record of a streaming request to `route` (the path after `/api/{org_id}/`).
+    /// Audits this request as a POST to `route` (the path after `/api/{org_id}/`) with `body`.
     #[cfg(feature = "enterprise")]
-    pub(crate) fn audit_context(&self, route: &str, body: &[u8]) -> AuditContext {
-        AuditContext {
+    pub(crate) fn with_audit(mut self, route: &str, body: &[u8]) -> Self {
+        self.audit = Some(AuditContext {
             method: "POST".to_string(),
             path: format!("/api/{}/{route}", self.org_id),
             query_params: self
@@ -132,37 +137,40 @@ impl SearchCtx {
                 .collect::<Vec<_>>()
                 .join("&"),
             body: String::from_utf8_lossy(body).into_owned(),
-        }
+        });
+        self
     }
 
-    /// Audits a streaming request refused before its search, which would have audited it.
-    #[cfg(feature = "enterprise")]
-    pub(crate) async fn audit_refusal(&self, refusal: Refusal, audit: &AuditContext) -> Response {
-        audit::report_http(
-            self.user_id.clone(),
-            self.org_id.clone(),
-            self.trace_id.clone(),
-            refusal.response.status().into(),
-            Some(refusal.reason),
-            audit.method.clone(),
-            audit.path.clone(),
-            audit.query_params.clone(),
-            audit.body.clone(),
-        )
-        .await;
+    #[cfg(not(feature = "enterprise"))]
+    pub(crate) fn with_audit(self, _route: &str, _body: &[u8]) -> Self {
+        self
+    }
+
+    /// The response to `refusal`, audited when the request is.
+    pub(crate) async fn refuse(&self, refusal: Refusal) -> Response {
+        #[cfg(feature = "enterprise")]
+        {
+            let code = refusal.response.status().into();
+            self.report_audit(code, Some(refusal.reason)).await;
+        }
         refusal.response
     }
 
-    /// Audits a streaming search that ran: 200, or the failed run's status and message.
+    /// Audits a search that ran: 200, or the failed run's status and message.
+    pub(crate) async fn audit_outcome(&self, outcome: Result<(), (u16, String)>) {
+        #[cfg(feature = "enterprise")]
+        match outcome {
+            Ok(()) => self.report_audit(200, None).await,
+            Err((code, message)) => self.report_audit(code, Some(message)).await,
+        }
+        #[cfg(not(feature = "enterprise"))]
+        let _ = outcome;
+    }
+
     #[cfg(feature = "enterprise")]
-    pub(crate) async fn audit_outcome(
-        &self,
-        outcome: Result<(), (u16, String)>,
-        audit: &AuditContext,
-    ) {
-        let (code, error_msg) = match outcome {
-            Ok(()) => (200, None),
-            Err((code, message)) => (code, Some(message)),
+    async fn report_audit(&self, code: u16, error_msg: Option<String>) {
+        let Some(audit) = &self.audit else {
+            return;
         };
         audit::report_http(
             self.user_id.clone(),

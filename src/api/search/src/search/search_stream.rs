@@ -13,8 +13,6 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-#[cfg(feature = "enterprise")]
-use ::search::AuditContext;
 use axum::{
     body::Bytes,
     extract::{Path, Query},
@@ -111,11 +109,9 @@ pub async fn search_http2_stream(
         "[HTTP2_STREAM trace_id {trace_id}] Received HTTP/2 stream request at handler for org_id: {org_id}"
     );
     let ctx = match SearchCtx::admit(org_id, user_email.user_id, trace_id, query).await {
-        Ok(ctx) => ctx,
+        Ok(ctx) => ctx.with_audit("_search_stream", &body),
         Err(refusal) => return refusal.response,
     };
-    #[cfg(feature = "enterprise")]
-    let audit_ctx = ctx.audit_context("_search_stream", &body);
 
     let prepared = match json::from_slice::<Request>(&body) {
         Ok(req) => {
@@ -126,21 +122,10 @@ pub async fn search_http2_stream(
     };
     let Prepared { input, shape, .. } = match prepared {
         Ok(v) => v,
-        Err(refusal) => {
-            #[cfg(feature = "enterprise")]
-            return ctx.audit_refusal(refusal, &audit_ctx).await;
-            #[cfg(not(feature = "enterprise"))]
-            return refusal.response;
-        }
+        Err(refusal) => return ctx.refuse(refusal).await,
     };
-    serve_stream_search(
-        ctx,
-        #[cfg(feature = "enterprise")]
-        audit_ctx,
-        input,
-        http_span,
-        move |results| shape.apply(results),
-    )
+
+    serve_stream_search(ctx, input, http_span, move |results| shape.apply(results))
 }
 
 /// Values  HTTP2 streaming endpoint
@@ -186,35 +171,22 @@ pub async fn values_http2_stream(
         "[HTTP2_STREAM trace_id {trace_id}] Received values HTTP/2 stream request for org_id: {org_id}"
     );
     let mut ctx = match SearchCtx::admit(org_id, user_email.user_id, trace_id, query).await {
-        Ok(ctx) => ctx,
+        Ok(ctx) => ctx.with_audit("_values_stream", &body),
         Err(refusal) => return refusal.response,
     };
-    #[cfg(feature = "enterprise")]
-    let audit_ctx = ctx.audit_context("_values_stream", &body);
     let (input, field) = match prepare_values_stream(&mut ctx, &body).await {
         Ok(v) => v,
-        Err(refusal) => {
-            #[cfg(feature = "enterprise")]
-            return ctx.audit_refusal(refusal, &audit_ctx).await;
-            #[cfg(not(feature = "enterprise"))]
-            return refusal.response;
-        }
+        Err(refusal) => return ctx.refuse(refusal).await,
     };
 
-    serve_stream_search(
-        ctx,
-        #[cfg(feature = "enterprise")]
-        audit_ctx,
-        input,
-        http_span,
-        move |results| reshape_values_page(results, &field),
-    )
+    serve_stream_search(ctx, input, http_span, move |results| {
+        reshape_values_page(results, &field)
+    })
 }
 
 /// Runs one streaming search behind an SSE response, auditing its outcome once it ends.
 fn serve_stream_search(
     ctx: SearchCtx,
-    #[cfg(feature = "enterprise")] audit_ctx: AuditContext,
     input: SearchInput,
     http_span: tracing::Span,
     shape: impl FnMut(&mut SearchResponse) + Send + 'static,
@@ -224,9 +196,7 @@ fn serve_stream_search(
     let search = process_search_stream_request(input, tx).instrument(http_span);
     // Audits after the run, also when the client left before it ended.
     tokio::spawn(async move {
-        let _outcome = search.await;
-        #[cfg(feature = "enterprise")]
-        ctx.audit_outcome(_outcome, &audit_ctx).await;
+        ctx.audit_outcome(search.await).await;
     });
     sse_response(rx, org_id, trace_id, shape)
 }

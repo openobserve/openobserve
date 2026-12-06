@@ -708,11 +708,9 @@ pub async fn search_multi_stream(
         "[HTTP2_STREAM_MULTI trace_id {trace_id}] Received HTTP/2 multi-stream request for org_id: {org_id}"
     );
     let ctx = match SearchCtx::admit(org_id, user_email.user_id, trace_id, query).await {
-        Ok(ctx) => ctx,
+        Ok(ctx) => ctx.with_audit("_search_multi_stream", &body),
         Err(refusal) => return refusal.response,
     };
-    #[cfg(feature = "enterprise")]
-    let audit_ctx = ctx.audit_context("_search_multi_stream", &body);
     let prepared = match parse_multi_request(&body, &ctx.trace_id) {
         Ok(multi_req) => prepare_multi(&ctx, multi_req).await,
         Err(refusal) => Err(refusal),
@@ -721,12 +719,7 @@ pub async fn search_multi_stream(
         inputs, post_vrl, ..
     } = match prepared {
         Ok(v) => v,
-        Err(refusal) => {
-            #[cfg(feature = "enterprise")]
-            return ctx.audit_refusal(refusal, &audit_ctx).await;
-            #[cfg(not(feature = "enterprise"))]
-            return refusal.response;
-        }
+        Err(refusal) => return ctx.refuse(refusal).await,
     };
 
     let (tx, rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
@@ -735,10 +728,8 @@ pub async fn search_multi_stream(
     let search = process_search_stream_request_multi(inputs, tx, post_vrl).instrument(http_span);
     // Only a run that reached every query's end is audited, as a success.
     tokio::spawn(async move {
-        let _completed = search.await;
-        #[cfg(feature = "enterprise")]
-        if _completed {
-            ctx.audit_outcome(Ok(()), &audit_ctx).await;
+        if search.await {
+            ctx.audit_outcome(Ok(())).await;
         }
     });
 
