@@ -599,8 +599,8 @@ let serverDraft: ToolsetDraft | null = null;
 // Set while the leave dialog's Save runs, so a successful save does not close the form itself.
 let leaveSave: { saved: boolean } | null = null;
 let draftStarted = false;
-// Set while a Connect or Disconnect reload runs over unsaved edits, which it must not reset.
-let keepEdits = false;
+// Set while a Connect or Disconnect reload runs; its response must not reset unsaved edits.
+let reloading = false;
 // A row replicated without this region's secrets; it saves without them while its URLs stay.
 const needsCredentials = ref(false);
 const formError = ref<I18nText | string>("");
@@ -788,7 +788,7 @@ const tools = useToolsetTools({
   org,
   editId: () => props.editId,
   mcp: mcpValues,
-  connectedUrl: () => (connection.value ? loaded.value?.mcp.url : null),
+  connected: () => (connection.value ? loaded.value?.mcp : null),
   setLists: setToolLists,
 });
 const needsRetype = computed(() => isEdit && !props.mergeSecrets && headers.value.length > 0);
@@ -805,7 +805,7 @@ const keepRefused = computed(() =>
 watch(
   () => record.data.value,
   async (data) => {
-    if (!data || keepEdits) return;
+    if (!data || (reloading && !unchanged.value)) return;
     // The cached record is reactive, and structuredClone throws on a proxied array (tool_classes).
     const next = toolsetFormOf(structuredClone(toRaw(data)), props.mergeSecrets);
     needsCredentials.value = (data as { needs_credentials?: unknown }).needs_credentials === true;
@@ -1056,7 +1056,7 @@ function focusConnection() {
 
 /** Half-typed credentials can't be listed with, so Connect leads back to them. */
 function connect() {
-  if (readyToDiscover(values.value.mcp, connection.value ? loaded.value?.mcp.url : null))
+  if (readyToDiscover(values.value.mcp, connection.value ? loaded.value?.mcp : null))
     void tools.discover();
   else focusConnection();
 }
@@ -1064,7 +1064,7 @@ function connect() {
 /** Refetches the one record, so the connection state updates; unsaved edits stay in the form. */
 async function reloadToolset() {
   if (!props.editId) return;
-  keepEdits = !unchanged.value;
+  reloading = true;
   try {
     await queryClient.refetchQueries(
       { queryKey: toolsetQuery(org, props.editId).queryKey, exact: true },
@@ -1072,7 +1072,7 @@ async function reloadToolset() {
     );
     await nextTick();
   } finally {
-    keepEdits = false;
+    reloading = false;
   }
 }
 

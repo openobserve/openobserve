@@ -1212,4 +1212,24 @@ describe("AssistantToolsetForm OAuth authorization code", () => {
     ).toBeDefined();
     expect(w.find('[data-test="ai-toolset-oauth-reconnect"]').attributes("disabled")).toBeDefined();
   });
+
+  it("keeps text typed while the reload after Disconnect is still pending", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValueOnce({ data: CODE } as never);
+    let release!: (value: unknown) => void;
+    vi.mocked(aiToolsets.get).mockReturnValueOnce(
+      new Promise((resolve) => (release = resolve)) as never,
+    );
+    vi.mocked(aiToolsets.oauthDisconnect).mockResolvedValue({ data: {} } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await w.find('[data-test="ai-toolset-oauth-disconnect"]').trigger("click");
+    await settle();
+    await editDescription(w, "Typed during reload");
+    release({ data: NOT_CONNECTED });
+    await settle();
+    expect(w.find('[data-test="ai-toolset-oauth-not-connected"]').exists()).toBe(true);
+    expect(
+      (w.find('[data-test="ai-toolset-description-input"] textarea').element as HTMLTextAreaElement)
+        .value,
+    ).toBe("Typed during reload");
+  });
 });

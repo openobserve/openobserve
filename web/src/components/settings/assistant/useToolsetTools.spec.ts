@@ -46,8 +46,16 @@ describe("readyToDiscover with an authorization-code connection", () => {
     expect(readyToDiscover(code(SAVED), null)).toBe(false);
   });
 
+  it("lists only with the saved scope and client id", () => {
+    const edited = code(SAVED);
+    edited.auth.scope = "write";
+    expect(readyToDiscover(edited, code(SAVED))).toBe(false);
+    edited.auth = { ...code(SAVED).auth, client_id: "other" };
+    expect(readyToDiscover(edited, code(SAVED))).toBe(false);
+  });
+
   it("lists only at the URL the connection was made for", () => {
-    expect(readyToDiscover(code(SAVED), SAVED)).toBe(true);
-    expect(readyToDiscover(code("https://other.example/mcp"), SAVED)).toBe(false);
+    expect(readyToDiscover(code(SAVED), code(SAVED))).toBe(true);
+    expect(readyToDiscover(code("https://other.example/mcp"), code(SAVED))).toBe(false);
   });
 });

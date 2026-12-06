@@ -1,6 +1,4 @@
 // Copyright 2026 OpenObserve Inc.
-// AI Toolsets — OAuth authorization-code Connect popup E2E tests
-//
 // The vendor is stubbed at the network layer; the toolset record and oauth/* routes are
 // fulfilled by the test, so no vendor account or saved toolset is needed.
 

@@ -73,13 +73,20 @@ export function discoveryKey(mcp: Mcp): string {
   ]);
 }
 
+const sameConnection = (a: Mcp, b: Mcp): boolean =>
+  sameUrl(a.url, b.url) &&
+  sameUrl(a.auth.authorize_url, b.auth.authorize_url) &&
+  sameUrl(a.auth.token_url, b.auth.token_url) &&
+  a.auth.client_id.trim() === b.auth.client_id.trim() &&
+  a.auth.scope.trim() === b.auth.scope.trim();
+
 /** Every credential is filled in, so a discovery never runs on half-typed ones.
- * `connectedUrl`: an authorization-code toolset lists tools only at the saved URL its connection was made for. */
-export function readyToDiscover(mcp: Mcp, connectedUrl?: string | null): boolean {
+ * `saved`: an authorization-code toolset lists tools only with the settings its saved connection was made for. */
+export function readyToDiscover(mcp: Mcp, saved?: Mcp | null): boolean {
   const secret = sentValue(mcp.auth.secret);
   return (
     !!mcp.url.trim() &&
-    (!usesAuthorizationCode(mcp.auth) || (!!connectedUrl && sameUrl(mcp.url, connectedUrl))) &&
+    (!usesAuthorizationCode(mcp.auth) || (!!saved && sameConnection(mcp, saved))) &&
     authReady({ ...mcp.auth, client_secret: secret }) &&
     [...mcp.headers, ...mcp.auth.params].every((row) => !row.key.trim() === !sentValue(row))
   );
@@ -95,8 +102,8 @@ export function useToolsetTools(options: {
   org: string;
   editId: () => string | undefined;
   mcp: Ref<Mcp>;
-  /** The saved URL of a toolset that holds an authorization-code connection. */
-  connectedUrl?: () => string | null | undefined;
+  /** The saved form of a toolset that holds an authorization-code connection. */
+  connected?: () => Mcp | null | undefined;
   setLists: (lists: ToolLists) => void;
 }) {
   const tools = ref<DiscoveredTool[] | null>(null);
@@ -115,9 +122,9 @@ export function useToolsetTools(options: {
       : formLists(options.mcp.value),
   );
 
-  // Any endpoint change voids the request in flight and the tools shown.
+  // Any endpoint or connection change voids the request in flight and the tools shown.
   watch(
-    () => discoveryKey(options.mcp.value),
+    () => discoveryKey(options.mcp.value) + (options.connected?.() ? "+connected" : ""),
     (key, previous) => {
       if (key === previous) return;
       seq++;
@@ -129,7 +136,7 @@ export function useToolsetTools(options: {
 
   async function discover() {
     const mcp = options.mcp.value;
-    if (!readyToDiscover(mcp, options.connectedUrl?.())) return;
+    if (!readyToDiscover(mcp, options.connected?.())) return;
     const key = discoveryKey(mcp);
     const auth = authOf(mcp);
     const config = {
