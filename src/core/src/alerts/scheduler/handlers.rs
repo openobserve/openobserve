@@ -2618,21 +2618,6 @@ pub(crate) async fn page_for_alert_firing(
     page_for_alert_identity(trace_id, alert, &group_dimensions).await;
 }
 
-/// The destinations a firing would page through; a manual trigger checks its sender's use on them.
-#[cfg(feature = "enterprise")]
-pub(crate) async fn page_destinations_for_firing(
-    alert: &config::meta::alerts::alert::Alert,
-    rows: &[config::utils::json::Map<String, config::utils::json::Value>],
-) -> Result<Vec<String>, anyhow::Error> {
-    let groups = alert_identity(alert, rows).await;
-    o2_enterprise::enterprise::oncall::escalation::page_destinations_for_alert_groups(
-        &alert.org_id,
-        alert.oncall_team.as_deref(),
-        &groups,
-    )
-    .await
-}
-
 /// Why this firing's page was withheld, when it would have reached a team under a valid license.
 #[cfg(feature = "enterprise")]
 pub(crate) async fn unlicensed_reason_for_firing(

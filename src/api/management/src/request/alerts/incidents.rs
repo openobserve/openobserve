@@ -3806,7 +3806,7 @@ mod tests {
                 2,
                 None,
                 ResponderRole::Owner,
-                infra::table::oncall_responses::Provenance::default(),
+                None,
             )
             .await
             .unwrap();

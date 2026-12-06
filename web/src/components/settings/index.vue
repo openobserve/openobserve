@@ -74,7 +74,6 @@ import { useStore } from "vuex";
 import { useRouter, useRoute } from "vue-router";
 import config from "@/aws-exports";
 import useIsMetaOrg from "@/composables/useIsMetaOrg";
-import { useOrgRole } from "@/composables/useOrgRole";
 import { deniedOrgAdmin, isOrgAdmin } from "@/utils/orgAdmin";
 import {
   checkFeatureAccess,
@@ -101,7 +100,6 @@ export default defineComponent({
   setup() {
     const { t } = useI18nTyped();
     const store = useStore();
-    const { isRoot } = useOrgRole();
     const router: any = useRouter();
     const route = useRoute();
 
@@ -120,8 +118,6 @@ export default defineComponent({
       telephonySettings: "telephony",
       storageSettings: "storageSettings",
       cipherKeys: "cipher-keys",
-      secrets: "secrets",
-      secretStoreStatus: "secret_store_status",
       aiToolsets: "ai_toolsets",
       aiMemory: "ai_memory",
       license: "license",
@@ -318,27 +314,6 @@ export default defineComponent({
           visible: cipherKeysEnabled(z),
           dataTest: "management-cipher-key-tab",
           group: "Access & Security",
-        },
-        {
-          key: "secrets",
-          label: t("secrets.title"),
-          description: t("secrets.navDesc"),
-          icon: "lock",
-          to: { name: "secrets", query: { org_identifier: org } },
-          // The store API exists only in enterprise builds.
-          visible: config.isEnterprise == "true",
-          dataTest: "management-secrets-tab",
-          group: "Access & Security",
-        },
-        {
-          key: "secret_store_status",
-          label: t("secrets.rootStatus.title"),
-          description: t("secrets.rootStatus.navDesc"),
-          icon: "dns",
-          to: { name: "secretStoreStatus", query: { org_identifier: org } },
-          visible: config.isEnterprise == "true" && meta && isRoot.value,
-          dataTest: "management-secret-store-status-tab",
-          group: "Operations",
         },
         {
           key: "regex_patterns",

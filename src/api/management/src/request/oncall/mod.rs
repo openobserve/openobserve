@@ -3785,24 +3785,6 @@ pub async fn send_test_page(
         if !allowed(&org_id, &user_email.user_id, CONFIG, "POST").await {
             return MetaHttpResponse::forbidden("Forbidden");
         }
-        if let Ok(policy) = infra::table::oncall_policies::get_by_team(&org_id, &team_id).await
-            && let Ok(team) = infra::table::oncall_teams::get_channel(&org_id, &team_id).await
-        {
-            let policy_destinations = policy
-                .as_ref()
-                .map_or(&[][..], |policy| policy.destinations.as_slice());
-            let names =
-                config::meta::oncall::policy::team_channel(team.as_deref(), policy_destinations);
-            if let Err(refusal) = openobserve_core::alerts::destinations::authorize_human_sends(
-                &org_id,
-                &user_email.user_id,
-                names,
-            )
-            .await
-            {
-                return openobserve_core::http::secret_refusal_response(&refusal);
-            }
-        }
         let body = body.unwrap_or_default();
         match o2_enterprise::enterprise::oncall::service::send_test_page(
             &org_id,

@@ -100,6 +100,24 @@ pub(crate) async fn truncated_server() -> String {
     format!("http://127.0.0.1:{port}")
 }
 
+/// Base URL of a local server that answers 200 and keeps each raw request head, bytes unchanged.
+pub(crate) async fn capture_server() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use tokio::io::AsyncWriteExt;
+    let heads = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let kept = heads.clone();
+    tokio::spawn(async move {
+        while let Ok((mut sock, _)) = listener.accept().await {
+            let head = read_request(&mut sock).await;
+            kept.lock().unwrap().push(head);
+            let reply = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+            let _ = sock.write_all(reply.as_bytes()).await;
+        }
+    });
+    (format!("http://127.0.0.1:{port}"), heads)
+}
+
 /// The request line and headers; the body is drained so the client never sees a reset.
 async fn read_request(sock: &mut tokio::net::TcpStream) -> String {
     use tokio::io::AsyncReadExt;
