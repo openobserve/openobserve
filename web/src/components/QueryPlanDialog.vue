@@ -221,6 +221,7 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import streamingSearch from "@/services/streaming_search";
+import config from "@/aws-exports";
 import { useSearchStream } from "@/composables/useLogs/useSearchStream";
 import { searchState } from "@/composables/useLogs/searchState";
 import { generateTraceContext } from "@/utils/zincutils";
@@ -561,6 +562,9 @@ function stopServerQuery() {
   const traceId = analyzeTraceId;
   analyzeTraceId = "";
   if (!traceId) return;
+  // The query manager cancel route exists only in enterprise and cloud builds.
+  // On OSS the request answers 401, which ends the session.
+  if (config.isEnterprise !== "true" && config.isCloud !== "true") return;
   Promise.resolve()
     .then(() =>
       streamingSearch.cancelStream({
