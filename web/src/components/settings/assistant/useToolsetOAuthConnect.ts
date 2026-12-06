@@ -97,13 +97,14 @@ export function useToolsetOAuthConnect(options: UseToolsetOAuthConnectOptions) {
     connecting.value = true;
     try {
       await aiToolsets.oauthExchange(org, id, { code: callback.code, state: callback.state });
-      toast({ variant: "success", message: t("aiToolset.oauth.connectedToast") });
-      await options.onConnected();
     } catch {
       toast({ variant: "error", message: t("aiToolset.oauth.exchangeFailed") });
+      return;
     } finally {
       connecting.value = false;
     }
+    toast({ variant: "success", message: t("aiToolset.oauth.connectedToast") });
+    await options.onConnected();
   };
 
   const watchPopup = (popup: Window): void => {
@@ -159,5 +160,5 @@ export function useToolsetOAuthConnect(options: UseToolsetOAuthConnectOptions) {
     release(true);
   });
 
-  return { connecting: readonly(connecting), open, release };
+  return { connecting: readonly(connecting), open };
 }
