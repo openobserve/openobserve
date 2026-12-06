@@ -75,7 +75,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <!-- What the filter fields cannot say: values not seen lately and better spellings. They read as the note of the row they explain. -->
         <Teleport :to="helpersTo" :disabled="!helpersTo">
           <div
-            v-if="!sentence && active && (familyNote || unseenValues.length || swapOffer || otherSpellings.length)"
+            v-if="
+              !sentence &&
+              active &&
+              (familyNote || unseenValues.length || swapOffer || otherSpellings.length)
+            "
             class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm"
             data-test="add-alert-intent-helpers"
           >
@@ -106,7 +110,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               size="chip"
               data-test="add-alert-intent-also-match"
               @click="addSpellings"
-              >{{ t("alerts.intent.alsoMatch", { values: joinListMore(otherSpellings, t) }) }}</OButton
+              >{{
+                t("alerts.intent.alsoMatch", { values: joinListMore(otherSpellings, t) })
+              }}</OButton
             >
           </div>
         </Teleport>
@@ -143,6 +149,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :placeholder="t('alerts.intent.rows.pickField')"
               :aria-label="t('alerts.intent.slots.measure')"
               :dropdown-style="SLOT_MENU"
+              :error="missingShown === 'measure'"
               data-test="add-alert-intent-slot-measure"
               @update:model-value="setSlot('measure', $event)"
             />
@@ -161,12 +168,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             />
           </template>
         </i18n-t>
-        <OTag
-          v-if="needsChoice && missingSlot === 'measure'"
-          v-bind="STATE_TAG"
-          :label="t('alerts.intent.needsChoice')"
-        />
-        <template v-if="active === 'ratio' && familyText.length" #note>
+        <template v-if="missingShown === 'measure'" #note>
+          <AlertMessageLine
+            :error="t('alerts.intent.missingMeasure')"
+            error-data-test="add-alert-intent-measure-error"
+          />
+        </template>
+        <template v-else-if="active === 'ratio' && familyText.length" #note>
           <span data-test="add-alert-intent-family">{{
             t("alerts.intent.ratio.alsoCovers", { metrics: joinListMore(familyText, t) })
           }}</span>
@@ -239,11 +247,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :placeholder="t('alerts.intent.slots.valuePlaceholder')"
               :aria-label="t('alerts.intent.slots.value')"
               :dropdown-style="SLOT_MENU"
+              :error="missingShown === 'value'"
               data-test="add-alert-intent-slot-value"
               @update:model-value="setValues($event)"
               @create="addValue($event)"
               :search-debounce="300"
               @search="valueSearch = $event"
+              @open="retryValues"
               @close="reapply"
               ><template #trigger
                 ><span
@@ -263,12 +273,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </template>
         </i18n-t>
         <OTag
-          v-if="needsChoice && missingSlot === 'value'"
-          v-bind="STATE_TAG"
-          :label="t('alerts.intent.needsChoice')"
-        />
-        <OTag
-          v-else-if="unseenValues.length"
+          v-if="unseenValues.length"
           variant="warning-soft"
           size="xs"
           :label="t('alerts.intent.notSeen', { values: joinListMore(unseenValues, t) })"
@@ -290,6 +295,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @click="addSpellings"
           >{{ t("alerts.intent.alsoMatch", { values: joinListMore(otherSpellings, t) }) }}</OButton
         >
+        <template v-if="missingShown === 'value'" #note>
+          <AlertMessageLine
+            :error="t('alerts.intent.missingValue')"
+            error-data-test="add-alert-intent-value-error"
+          />
+        </template>
       </OSettingRow>
 
       <OSettingRow
@@ -314,12 +325,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :label="t('alerts.intent.rows.over')"
         data-test="add-alert-intent-row-over"
       >
-        <i18n-t
-          keypath="alerts.intent.rows.lastMinutes"
-          tag="span"
-          scope="global"
-          class="contents"
-        >
+        <i18n-t keypath="alerts.intent.rows.lastMinutes" tag="span" scope="global" class="contents">
           <template #n>
             <AlertWindowAmount
               :minutes="periodMinutes"
@@ -920,12 +926,28 @@ const patternOptions = computed<SelectOption[]>(() => {
     },
   ];
 });
+const valueState = computed(() =>
+  slots.field && !isMetrics.value
+    ? cachedValueCounts(valueContext.value, slots.field)?.state
+    : undefined,
+);
+// A failed list loads again when the menu opens.
+const retryValues = () => {
+  if (valueState.value === "failed") void loadValueCounts(valueContext.value, slots.field!);
+};
 const valueHelp = computed(() =>
   isMetrics.value
     ? t("alerts.intent.slots.valueHelpSeries", { example: raw("5xx") })
-    : hasCaseVariants(fieldValues.value)
-      ? t("alerts.intent.slots.valueHelpEventsCaseAdded", { noun: noun.value })
-      : t("alerts.intent.slots.valueHelpEvents", { noun: noun.value }),
+    : valueState.value === "failed"
+      ? t("alerts.intent.slots.valueHelpFailed")
+      : valueState.value === "ready" && !fieldValues.value.some((v) => v.value !== "")
+        ? t("alerts.intent.slots.valueHelpNone", {
+            noun: noun.value,
+            field: raw(slots.field ?? ""),
+          })
+        : hasCaseVariants(fieldValues.value)
+          ? t("alerts.intent.slots.valueHelpEventsCaseAdded", { noun: noun.value })
+          : t("alerts.intent.slots.valueHelpEvents", { noun: noun.value }),
 );
 
 // The picked values read as one joined phrase, so the field sizes to them like the other slots.
@@ -1053,6 +1075,11 @@ const missingSlotFor = (id: IntentId): "value" | "measure" | null =>
 const missingFor = (id: IntentId) => missingSlotFor(id) !== null;
 const missingSlot = computed(() => (props.active ? missingSlotFor(props.active) : null));
 const needsChoice = computed(() => missingSlot.value !== null);
+// The empty slot shows as a field error only after a Save, like the form's other fields.
+const submitAttempted = form?.useStore(
+  (s: { submissionAttempts: number }) => s.submissionAttempts > 0,
+);
+const missingShown = computed(() => (submitAttempted?.value ? missingSlot.value : null));
 
 // ── The threshold: step 2's own form fields, typed at the end of the sentence ──
 const guide = inject(ALERT_FORM_CONTEXT_KEY, null)?.thresholdGuide;
@@ -1232,7 +1259,9 @@ const picked = computed<ChipId | null>(() => {
 const helpText = computed(() => {
   const id = hovered.value ?? picked.value;
   if (!id) return "";
-  return t(id === "scratch" ? "alerts.intent.scratch.help" : (`alerts.intent.${id}.help` as I18nKey));
+  return t(
+    id === "scratch" ? "alerts.intent.scratch.help" : (`alerts.intent.${id}.help` as I18nKey),
+  );
 });
 
 // The form is the source of truth: what step 2 changed in a starter's query reads back here.
@@ -1380,8 +1409,7 @@ const addSpellings = () => {
 const setWindow = async (minutes: number | "") => {
   emit("update:period", minutes);
   const readsWindow =
-    !!props.active &&
-    fillFor(props.active).values["query_condition.type"] === "promql";
+    !!props.active && fillFor(props.active).values["query_condition.type"] === "promql";
   if (!readsWindow || !(Number(minutes) > 0)) return;
   await nextTick();
   reapply();

@@ -171,7 +171,8 @@ describe("AlertIntentStart", () => {
     await flushPromises();
     expect(select("field").props("modelValue")).toBe("reason");
     expect(select("value").props("modelValue")).toEqual([]);
-    expect(wrapper.find('[data-test="add-alert-intent-sentence-state"]').exists()).toBe(true);
+    // The empty value waits quietly; it turns into a field error only after a Save.
+    expect(wrapper.find('[data-test="add-alert-intent-value-error"]').exists()).toBe(false);
     const notSeen = () => wrapper.find('[data-test="add-alert-intent-value-not-seen"]');
     select("value").vm.$emit("create", "OOMKilled");
     await flushPromises();
