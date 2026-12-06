@@ -164,7 +164,9 @@ pub async fn search(
     let http_span = context::http_span!("/api/{org_id}/_search", org_id = org_id.clone());
 
     let ctx =
-        match SearchCtx::admit(org_id, user_email.user_id, &headers, &http_span, url_query).await {
+        match SearchCtx::from_request(org_id, user_email.user_id, &headers, &http_span, url_query)
+            .await
+        {
             Ok(ctx) => ctx,
             Err(refusal) => return refusal.response,
         };
@@ -422,7 +424,9 @@ pub async fn values(
     let started_at = Utc::now().timestamp_micros();
 
     let ctx =
-        match SearchCtx::admit(org_id, user_email.user_id, &headers, &http_span, url_query).await {
+        match SearchCtx::from_request(org_id, user_email.user_id, &headers, &http_span, url_query)
+            .await
+        {
             Ok(ctx) => ctx,
             Err(refusal) => return refusal.response,
         };
@@ -747,7 +751,9 @@ async fn around_inner(
     );
 
     let ctx =
-        match SearchCtx::admit(org_id, user_email.user_id, &headers, &http_span, url_query).await {
+        match SearchCtx::from_request(org_id, user_email.user_id, &headers, &http_span, url_query)
+            .await
+        {
             Ok(ctx) => ctx,
             Err(refusal) => return refusal.response,
         };
@@ -1080,7 +1086,9 @@ pub async fn search_partition(
     let start = std::time::Instant::now();
     let http_span = context::http_span!("/api/{org_id}/_search_partition", org_id = org_id.clone());
     let ctx =
-        match SearchCtx::admit(org_id, user_email.user_id, &headers, &http_span, url_query).await {
+        match SearchCtx::from_request(org_id, user_email.user_id, &headers, &http_span, url_query)
+            .await
+        {
             Ok(ctx) => ctx,
             Err(refusal) => return refusal.response,
         };
@@ -1366,7 +1374,7 @@ pub async fn result_schema(
     Query(url_query): Query<HashMap<String, String>>,
     Json(mut req): Json<Request>,
 ) -> Response {
-    let ctx = match SearchCtx::admit(
+    let ctx = match SearchCtx::from_request(
         org_id,
         user_email.user_id,
         &headers,

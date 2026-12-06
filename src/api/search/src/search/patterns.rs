@@ -87,11 +87,13 @@ pub async fn extract_patterns(
         let headers = axum::http::HeaderMap::new();
         let span = tracing::Span::none();
         // The URL carries no search options here, so only the body's apply and the type is logs.
-        let ctx = match SearchCtx::admit(org_id, user_id, &headers, &span, Default::default()).await
-        {
-            Ok(ctx) => ctx,
-            Err(refusal) => return refusal.response,
-        };
+        let ctx =
+            match SearchCtx::from_request(org_id, user_id, &headers, &span, Default::default())
+                .await
+            {
+                Ok(ctx) => ctx,
+                Err(refusal) => return refusal.response,
+            };
         let (org_id, user_id, trace_id) = (&ctx.org_id, &ctx.user_id, &ctx.trace_id);
 
         log::info!(

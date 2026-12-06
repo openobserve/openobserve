@@ -58,7 +58,7 @@ macro_rules! http_span {
 }
 pub(crate) use http_span;
 
-/// Who asks, under which trace, and the URL options of an admitted search request.
+/// Who asks, under which trace, and the URL options of a search request.
 pub(crate) struct SearchCtx {
     pub(crate) org_id: String,
     pub(crate) user_id: String,
@@ -72,7 +72,7 @@ pub(crate) struct SearchCtx {
 
 impl SearchCtx {
     /// Builds the context under the headers' trace id, refusing an org whose cloud trial ended.
-    pub(crate) async fn admit(
+    pub(crate) async fn from_request(
         org_id: String,
         user_id: String,
         headers: &HeaderMap,

@@ -178,7 +178,8 @@ pub async fn search_multi(
 ) -> Response {
     let start = std::time::Instant::now();
     let http_span = context::http_span!("/api/{org_id}/_search_multi", org_id = org_id.clone());
-    let ctx = match SearchCtx::admit(org_id, user_email.user_id, &headers, &http_span, query).await
+    let ctx = match SearchCtx::from_request(org_id, user_email.user_id, &headers, &http_span, query)
+        .await
     {
         Ok(ctx) => ctx,
         Err(refusal) => return refusal.response,
@@ -283,7 +284,8 @@ pub async fn _search_partition_multi(
         "/api/{org_id}/_search_partition_multi",
         org_id = org_id.clone()
     );
-    let ctx = match SearchCtx::admit(org_id, user_email.user_id, &headers, &http_span, query).await
+    let ctx = match SearchCtx::from_request(org_id, user_email.user_id, &headers, &http_span, query)
+        .await
     {
         Ok(ctx) => ctx,
         Err(refusal) => return refusal.response,
@@ -396,7 +398,8 @@ pub async fn around_multi(
         org_id = org_id.clone(),
         stream_names = stream_names.clone()
     );
-    let ctx = match SearchCtx::admit(org_id, user_email.user_id, &headers, &http_span, query).await
+    let ctx = match SearchCtx::from_request(org_id, user_email.user_id, &headers, &http_span, query)
+        .await
     {
         Ok(ctx) => ctx,
         Err(refusal) => return refusal.response,
@@ -623,7 +626,8 @@ pub async fn search_multi_stream(
     body: Bytes,
 ) -> Response {
     let http_span = context::http_span!("/api/{org_id}/_search_multi_stream");
-    let ctx = match SearchCtx::admit(org_id, user_email.user_id, &headers, &http_span, query).await
+    let ctx = match SearchCtx::from_request(org_id, user_email.user_id, &headers, &http_span, query)
+        .await
     {
         Ok(ctx) => ctx.with_audit("_search_multi_stream", &body),
         Err(refusal) => return refusal.response,

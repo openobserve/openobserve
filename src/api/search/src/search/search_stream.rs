@@ -97,7 +97,8 @@ pub async fn search_http2_stream(
     body: Bytes,
 ) -> Response {
     let http_span = context::http_span!("/api/{org_id}/_search_stream", org_id = org_id.clone());
-    let ctx = match SearchCtx::admit(org_id, user_email.user_id, &headers, &http_span, query).await
+    let ctx = match SearchCtx::from_request(org_id, user_email.user_id, &headers, &http_span, query)
+        .await
     {
         Ok(ctx) => ctx.with_audit("_search_stream", &body),
         Err(refusal) => return refusal.response,
@@ -160,11 +161,18 @@ pub async fn values_http2_stream(
     body: Bytes,
 ) -> Response {
     let http_span = context::http_span!("/api/{org_id}/_values_stream", org_id = org_id.clone());
-    let mut ctx =
-        match SearchCtx::admit(org_id, user_email.user_id, &headers, &http_span, query).await {
-            Ok(ctx) => ctx.with_audit("_values_stream", &body),
-            Err(refusal) => return refusal.response,
-        };
+    let mut ctx = match SearchCtx::from_request(
+        org_id,
+        user_email.user_id,
+        &headers,
+        &http_span,
+        query,
+    )
+    .await
+    {
+        Ok(ctx) => ctx.with_audit("_values_stream", &body),
+        Err(refusal) => return refusal.response,
+    };
     log::debug!(
         "[HTTP2_STREAM trace_id {}] Received values HTTP/2 stream request for org_id: {}",
         ctx.trace_id,
