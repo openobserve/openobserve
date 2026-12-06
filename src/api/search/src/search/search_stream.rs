@@ -35,13 +35,10 @@ use search_service::{
 use tokio::sync::mpsc;
 use tracing::Instrument;
 
-use crate::{
-    common::utils::http::get_or_create_trace_id,
-    search::{
-        context::{self, Prepared, Refusal, SearchCtx},
-        error_utils::map_error_to_http_response,
-        utils::{SearchStreamGuard, StreamPermissionResourceType},
-    },
+use crate::search::{
+    context::{self, Prepared, Refusal, SearchCtx},
+    error_utils::map_error_to_http_response,
+    utils::{SearchStreamGuard, StreamPermissionResourceType},
 };
 
 /// An error that ends a search stream, as the SSE event the client receives.
@@ -104,14 +101,16 @@ pub async fn search_http2_stream(
     body: Bytes,
 ) -> Response {
     let http_span = context::http_span!("/api/{org_id}/_search_stream", org_id = org_id.clone());
-    let trace_id = get_or_create_trace_id(&headers, &http_span);
-    log::debug!(
-        "[HTTP2_STREAM trace_id {trace_id}] Received HTTP/2 stream request at handler for org_id: {org_id}"
-    );
-    let ctx = match SearchCtx::admit(org_id, user_email.user_id, trace_id, query).await {
+    let ctx = match SearchCtx::admit(org_id, user_email.user_id, &headers, &http_span, query).await
+    {
         Ok(ctx) => ctx.with_audit("_search_stream", &body),
         Err(refusal) => return refusal.response,
     };
+    log::debug!(
+        "[HTTP2_STREAM trace_id {}] Received HTTP/2 stream request at handler for org_id: {}",
+        ctx.trace_id,
+        ctx.org_id
+    );
 
     let prepared = match json::from_slice::<Request>(&body) {
         Ok(req) => {
@@ -166,14 +165,16 @@ pub async fn values_http2_stream(
     body: Bytes,
 ) -> Response {
     let http_span = context::http_span!("/api/{org_id}/_values_stream", org_id = org_id.clone());
-    let trace_id = get_or_create_trace_id(&headers, &http_span);
+    let mut ctx =
+        match SearchCtx::admit(org_id, user_email.user_id, &headers, &http_span, query).await {
+            Ok(ctx) => ctx.with_audit("_values_stream", &body),
+            Err(refusal) => return refusal.response,
+        };
     log::debug!(
-        "[HTTP2_STREAM trace_id {trace_id}] Received values HTTP/2 stream request for org_id: {org_id}"
+        "[HTTP2_STREAM trace_id {}] Received values HTTP/2 stream request for org_id: {}",
+        ctx.trace_id,
+        ctx.org_id
     );
-    let mut ctx = match SearchCtx::admit(org_id, user_email.user_id, trace_id, query).await {
-        Ok(ctx) => ctx.with_audit("_values_stream", &body),
-        Err(refusal) => return refusal.response,
-    };
     let (input, field) = match prepare_values_stream(&mut ctx, &body).await {
         Ok(v) => v,
         Err(refusal) => return ctx.refuse(refusal).await,

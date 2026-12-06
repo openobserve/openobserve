@@ -164,11 +164,11 @@ pub async fn search(
 ) -> Response {
     let start = std::time::Instant::now();
     let http_span = context::http_span!("/api/{org_id}/_search", org_id = org_id.clone());
-    let trace_id = get_or_create_trace_id(&headers, &http_span);
-    let ctx = match SearchCtx::admit(org_id, user_email.user_id, trace_id, url_query).await {
-        Ok(ctx) => ctx,
-        Err(refusal) => return refusal.response,
-    };
+    let ctx =
+        match SearchCtx::admit(org_id, user_email.user_id, &headers, &http_span, url_query).await {
+            Ok(ctx) => ctx,
+            Err(refusal) => return refusal.response,
+        };
     let (org_id, trace_id, stream_type) = (&ctx.org_id, &ctx.trace_id, ctx.stream_type);
     let use_partition_mode = req
         .agent_options
@@ -421,8 +421,7 @@ pub async fn values(
         org_id = org_id.clone(),
         stream_name = stream_name.clone()
     );
-    let trace_id = get_or_create_trace_id(&headers, &http_span);
-    match SearchCtx::admit(org_id, user_email.user_id, trace_id, url_query).await {
+    match SearchCtx::admit(org_id, user_email.user_id, &headers, &http_span, url_query).await {
         Ok(ctx) => values_inner(ctx, &stream_name, http_span).await,
         Err(refusal) => refusal.response,
     }
@@ -809,11 +808,11 @@ async fn around_inner(
         org_id = org_id.clone(),
         stream_name = stream_name.clone()
     );
-    let trace_id = get_or_create_trace_id(&headers, &http_span);
-    let ctx = match SearchCtx::admit(org_id, user_email.user_id, trace_id, url_query).await {
-        Ok(ctx) => ctx,
-        Err(refusal) => return refusal.response,
-    };
+    let ctx =
+        match SearchCtx::admit(org_id, user_email.user_id, &headers, &http_span, url_query).await {
+            Ok(ctx) => ctx,
+            Err(refusal) => return refusal.response,
+        };
     let stream_type = ctx.stream_type;
     let stream_name = around::resolve_around_stream(&stream_name, None, &ctx.url_query);
 
@@ -1152,11 +1151,11 @@ pub async fn search_partition(
 ) -> Response {
     let start = std::time::Instant::now();
     let http_span = context::http_span!("/api/{org_id}/_search_partition", org_id = org_id.clone());
-    let trace_id = get_or_create_trace_id(&headers, &http_span);
-    let ctx = match SearchCtx::admit(org_id, user_email.user_id, trace_id, url_query).await {
-        Ok(ctx) => ctx,
-        Err(refusal) => return refusal.response,
-    };
+    let ctx =
+        match SearchCtx::admit(org_id, user_email.user_id, &headers, &http_span, url_query).await {
+            Ok(ctx) => ctx,
+            Err(refusal) => return refusal.response,
+        };
     let (org_id, user_id, trace_id) = (&ctx.org_id, &ctx.user_id, &ctx.trace_id);
     let stream_type = ctx.stream_type;
 
@@ -1458,8 +1457,15 @@ pub async fn result_schema(
     Query(url_query): Query<HashMap<String, String>>,
     Json(mut req): Json<Request>,
 ) -> Response {
-    let trace_id = get_or_create_trace_id(&headers, &Span::none());
-    let ctx = match SearchCtx::admit(org_id, user_email.user_id, trace_id, url_query).await {
+    let ctx = match SearchCtx::admit(
+        org_id,
+        user_email.user_id,
+        &headers,
+        &Span::none(),
+        url_query,
+    )
+    .await
+    {
         Ok(ctx) => ctx,
         Err(refusal) => return refusal.response,
     };

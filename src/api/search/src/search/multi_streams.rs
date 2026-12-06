@@ -44,8 +44,7 @@ use utoipa::openapi::{
 
 use crate::{
     common::{
-        meta::http::HttpResponse as MetaHttpResponse,
-        utils::http::{get_clear_cache_from_request, get_or_create_trace_id},
+        meta::http::HttpResponse as MetaHttpResponse, utils::http::get_clear_cache_from_request,
     },
     search::{
         context::{self, Refusal, SearchCtx},
@@ -178,8 +177,8 @@ pub async fn search_multi(
 ) -> Response {
     let start = std::time::Instant::now();
     let http_span = context::http_span!("/api/{org_id}/_search_multi", org_id = org_id.clone());
-    let trace_id = get_or_create_trace_id(&headers, &http_span);
-    let ctx = match SearchCtx::admit(org_id, user_email.user_id, trace_id, query).await {
+    let ctx = match SearchCtx::admit(org_id, user_email.user_id, &headers, &http_span, query).await
+    {
         Ok(ctx) => ctx,
         Err(refusal) => return refusal.response,
     };
@@ -276,8 +275,8 @@ pub async fn _search_partition_multi(
         "/api/{org_id}/_search_partition_multi",
         org_id = org_id.clone()
     );
-    let trace_id = get_or_create_trace_id(&headers, &http_span);
-    let ctx = match SearchCtx::admit(org_id, user_email.user_id, trace_id, query).await {
+    let ctx = match SearchCtx::admit(org_id, user_email.user_id, &headers, &http_span, query).await
+    {
         Ok(ctx) => ctx,
         Err(refusal) => return refusal.response,
     };
@@ -426,8 +425,8 @@ pub async fn around_multi(
         org_id = org_id.clone(),
         stream_names = stream_names.clone()
     );
-    let trace_id = get_or_create_trace_id(&headers, &http_span);
-    let ctx = match SearchCtx::admit(org_id, user_email.user_id, trace_id, query).await {
+    let ctx = match SearchCtx::admit(org_id, user_email.user_id, &headers, &http_span, query).await
+    {
         Ok(ctx) => ctx,
         Err(refusal) => return refusal.response,
     };
@@ -703,14 +702,16 @@ pub async fn search_multi_stream(
     body: Bytes,
 ) -> Response {
     let http_span = context::http_span!("/api/{org_id}/_search_multi_stream");
-    let trace_id = get_or_create_trace_id(&headers, &http_span);
-    log::debug!(
-        "[HTTP2_STREAM_MULTI trace_id {trace_id}] Received HTTP/2 multi-stream request for org_id: {org_id}"
-    );
-    let ctx = match SearchCtx::admit(org_id, user_email.user_id, trace_id, query).await {
+    let ctx = match SearchCtx::admit(org_id, user_email.user_id, &headers, &http_span, query).await
+    {
         Ok(ctx) => ctx.with_audit("_search_multi_stream", &body),
         Err(refusal) => return refusal.response,
     };
+    log::debug!(
+        "[HTTP2_STREAM_MULTI trace_id {}] Received HTTP/2 multi-stream request for org_id: {}",
+        ctx.trace_id,
+        ctx.org_id
+    );
     let prepared = match parse_multi_request(&body, &ctx.trace_id) {
         Ok(multi_req) => prepare_multi(&ctx, multi_req).await,
         Err(refusal) => Err(refusal),

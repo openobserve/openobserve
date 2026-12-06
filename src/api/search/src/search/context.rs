@@ -15,7 +15,7 @@
 
 #[cfg(feature = "enterprise")]
 use ::search::AuditContext;
-use axum::response::Response;
+use axum::{http::HeaderMap, response::Response};
 use config::meta::{
     search::{Request, Response as SearchResponse, SearchEventContext, SearchEventType},
     sql::resolve_stream_names,
@@ -36,8 +36,8 @@ use crate::{
         utils::http::{
             get_clear_cache_from_request, get_client_search_type, get_dashboard_info_from_request,
             get_fallback_order_by_col_from_request, get_is_ui_histogram_from_request,
-            get_search_event_context_from_request, get_search_type_from_request,
-            get_stream_type_from_request, get_use_cache_from_request,
+            get_or_create_trace_id, get_search_event_context_from_request,
+            get_search_type_from_request, get_stream_type_from_request, get_use_cache_from_request,
         },
     },
     search::{
@@ -71,13 +71,16 @@ pub(crate) struct SearchCtx {
 }
 
 impl SearchCtx {
-    /// Builds the context, refusing an org whose cloud free trial has ended.
+    /// Builds the context under the headers' trace id, refusing an org whose cloud trial ended.
     pub(crate) async fn admit(
         org_id: String,
         user_id: String,
-        trace_id: String,
+        headers: &HeaderMap,
+        span: &tracing::Span,
         url_query: HashMap<String, String>,
     ) -> Result<Self, Refusal> {
+        let trace_id = get_or_create_trace_id(headers, span);
+
         #[cfg(feature = "cloud")]
         {
             let expired =
@@ -86,6 +89,7 @@ impl SearchCtx {
                     Ok(false) => Some(format!("org {org_id} has expired its trial period")),
                     Err(e) => Some(e.to_string()),
                 };
+
             if let Some(reason) = expired {
                 return Err(Refusal::refused(
                     MetaHttpResponse::forbidden(&reason),
@@ -93,6 +97,7 @@ impl SearchCtx {
                 ));
             }
         }
+
         Ok(Self {
             stream_type: get_stream_type_from_request(&url_query).unwrap_or_default(),
             org_id,
