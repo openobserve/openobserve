@@ -72,8 +72,13 @@ impl PrebuiltAiToolset {
                 .map_err(|e| format!("`tool_classes`: {e}"))?;
             validate_tool_classes(&rules)?;
         }
-        self.validate_auth_options()?;
-        Ok(())
+        // The pre-`auth_options` fields would be ignored, so a stale entry fails loudly.
+        for old in ["auth", "headers"] {
+            if self.fields.contains_key(old) {
+                return Err(format!("`{old}` is replaced by `auth_options`"));
+            }
+        }
+        self.validate_auth_options()
     }
 
     fn auth_options(&self) -> Result<Vec<PresetAuth>, String> {
@@ -535,6 +540,11 @@ mod tests {
         ] {
             assert!(options(&list).is_empty(), "{list}");
         }
+        let stale = load(
+            r#"{"revision": 1, "presets": [{"id": "a", "kind": "mcp", "label": "A", "revision": 1,
+                "headers": [{"name": "A"}], "auth_options": [{"type": "oauth_authorization_code"}]}]}"#,
+        );
+        assert!(stale.presets.is_empty());
         let missing = load(
             r#"{"revision": 1, "presets": [{"id": "a", "kind": "mcp", "label": "A", "revision": 1}]}"#,
         );
