@@ -546,6 +546,8 @@ const PRESET_LOGOS: Record<string, string> = {
   datadog: "datadog",
   dynatrace: "dynatrace",
   grafana: "grafana",
+  slack: "slack",
+  pagerduty: "pagerduty",
 };
 
 const props = withDefaults(

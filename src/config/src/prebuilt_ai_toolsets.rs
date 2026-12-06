@@ -94,18 +94,37 @@ impl PrebuiltAiToolset {
 struct PresetAuth {
     #[serde(rename = "type")]
     kind: String,
-    token_url: String,
+    token_url: Option<String>,
+    authorize_url: Option<String>,
+    scope: Option<String>,
 }
 
 impl PresetAuth {
     fn validate(&self) -> Result<(), String> {
-        if self.kind != "oauth_client_credentials" {
-            return Err(format!("`auth` has unknown type '{}'", self.kind));
-        }
-        let url = url::Url::parse(&self.token_url).map_err(|e| format!("`auth.token_url`: {e}"))?;
-        match url.host_str() {
-            Some(host) if url.scheme() == "https" && !is_always_blocked_host(host) => Ok(()),
-            _ => Err("`auth.token_url` must be an https URL of a public host".to_string()),
+        match self.kind.as_str() {
+            "oauth_client_credentials" => {
+                if self.authorize_url.is_some() || self.scope.is_some() {
+                    return Err("`auth` takes only `token_url` for this type".to_string());
+                }
+                let url = self
+                    .token_url
+                    .as_deref()
+                    .ok_or("`auth.token_url` is missing")?;
+                check_public_https("token_url", url)
+            }
+            // Both URLs stay optional: a preset for a per-customer host leaves them to the admin.
+            "oauth_authorization_code" => {
+                for (name, url) in [
+                    ("token_url", &self.token_url),
+                    ("authorize_url", &self.authorize_url),
+                ] {
+                    if let Some(url) = url {
+                        check_public_https(name, url)?;
+                    }
+                }
+                Ok(())
+            }
+            other => Err(format!("`auth` has unknown type '{other}'")),
         }
     }
 }
@@ -159,6 +178,16 @@ fn load(json: &str) -> PrebuiltAiToolsets {
     }
 }
 
+fn check_public_https(name: &str, value: &str) -> Result<(), String> {
+    let url = url::Url::parse(value).map_err(|e| format!("`auth.{name}`: {e}"))?;
+    match url.host_str() {
+        Some(host) if url.scheme() == "https" && !is_always_blocked_host(host) => Ok(()),
+        _ => Err(format!(
+            "`auth.{name}` must be an https URL of a public host"
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,7 +205,18 @@ mod tests {
         let loaded = prebuilt_ai_toolsets();
         assert_eq!(loaded.presets.len(), file.presets.len());
         let ids: Vec<&str> = loaded.presets.iter().map(|p| p.id.as_str()).collect();
-        assert_eq!(ids, ["datadog", "dynatrace", "grafana"]);
+        assert_eq!(
+            ids,
+            [
+                "datadog",
+                "dynatrace",
+                "grafana",
+                "slack",
+                "pagerduty",
+                "servicenow"
+            ]
+        );
+        assert_eq!(loaded.revision, 3);
         let dynatrace = &loaded.presets[1];
         assert_eq!(dynatrace.revision, 2);
         assert_eq!(
@@ -188,6 +228,44 @@ mod tests {
         );
         assert!(dynatrace.fields.contains_key("headers"));
         assert!(!loaded.presets[0].fields.contains_key("auth"));
+    }
+
+    #[test]
+    fn a_preset_with_write_tools_lists_exact_names_and_allows_every_write() {
+        // The first presets ship read-only with globs; they predate the exact-name rule.
+        const LEGACY_READ_ONLY: [&str; 3] = ["datadog", "dynatrace", "grafana"];
+        for preset in &prebuilt_ai_toolsets().presets {
+            if LEGACY_READ_ONLY.contains(&preset.id.as_str()) {
+                continue;
+            }
+            let writes = preset.strings("write_tools").unwrap();
+            let allowed = preset.strings("allowed_tools").unwrap();
+            for tool in &allowed {
+                assert!(!tool.contains(['*', '?']), "{}: glob '{tool}'", preset.id);
+            }
+            for tool in &writes {
+                assert!(
+                    allowed.contains(tool),
+                    "{}: '{tool}' not allowed",
+                    preset.id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_oauth_presets_ship_the_auth_code_flow() {
+        let loaded = prebuilt_ai_toolsets();
+        let auth = |id: &str| {
+            let preset = loaded.presets.iter().find(|p| p.id == id).unwrap();
+            preset.fields["auth"].clone()
+        };
+        assert_eq!(auth("slack")["type"], "oauth_authorization_code");
+        assert_eq!(auth("pagerduty")["type"], "oauth_authorization_code");
+        let servicenow = auth("servicenow");
+        assert_eq!(servicenow["type"], "oauth_authorization_code");
+        assert!(servicenow.get("authorize_url").is_none());
+        assert!(servicenow.get("token_url").is_none());
     }
 
     #[test]
@@ -209,6 +287,36 @@ mod tests {
             r#"{"type": "oauth_client_credentials", "token_url": "http://sso.example.com/t"}"#,
             r#"{"type": "oauth_client_credentials", "token_url": "https://127.0.0.1/t"}"#,
             r#"{"type": "oauth_client_credentials", "token_url": "https://a.example/t", "client_secret": "s"}"#,
+        ] {
+            assert_eq!(preset(auth), 0, "{auth}");
+        }
+    }
+
+    #[test]
+    fn an_authorization_code_auth_takes_optional_urls_and_a_scope() {
+        let preset = |auth: &str| {
+            let file = load(&format!(
+                r#"{{"revision": 1, "presets": [
+                    {{"id": "a", "kind": "mcp", "label": "A", "revision": 1, "auth": {auth}}}
+                ]}}"#
+            ));
+            file.presets.len()
+        };
+        for auth in [
+            r#"{"type": "oauth_authorization_code"}"#,
+            r#"{"type": "oauth_authorization_code", "authorize_url": "https://a.example/auth", "token_url": "https://a.example/token", "scope": "read write"}"#,
+            r#"{"type": "oauth_authorization_code", "scope": "mcp_server"}"#,
+        ] {
+            assert_eq!(preset(auth), 1, "{auth}");
+        }
+        for auth in [
+            r#"{"type": "oauth_authorization_code", "authorize_url": "http://a.example/auth"}"#,
+            r#"{"type": "oauth_authorization_code", "token_url": "https://169.254.169.254/token"}"#,
+            r#"{"type": "oauth_authorization_code", "authorize_url": "not a url"}"#,
+            r#"{"type": "oauth_authorization_code", "client_id": "id"}"#,
+            r#"{"type": "oauth_authorization_code", "client_secret": "s"}"#,
+            r#"{"type": "oauth_client_credentials", "token_url": "https://a.example/t", "authorize_url": "https://a.example/a"}"#,
+            r#"{"type": "oauth_client_credentials", "token_url": "https://a.example/t", "scope": "x"}"#,
         ] {
             assert_eq!(preset(auth), 0, "{auth}");
         }

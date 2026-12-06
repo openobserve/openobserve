@@ -1,5 +1,5 @@
 {
-  "revision": 2,
+  "revision": 3,
   "presets": [
     {
       "id": "datadog",
@@ -112,6 +112,111 @@
         {"tool": "*tempo*", "class": "traces"},
         {"tool": "list_alert_groups", "class": "context"},
         {"tool": "get_annotations", "class": "change"}
+      ]
+    },
+    {
+      "id": "slack",
+      "kind": "mcp",
+      "label": "Slack",
+      "revision": 1,
+      "description": "Slack: search messages, read channels and threads, post messages and replies.",
+      "url_template": "https://mcp.slack.com/mcp",
+      "auth": {
+        "type": "oauth_authorization_code",
+        "authorize_url": "https://slack.com/oauth/v2_user/authorize",
+        "token_url": "https://slack.com/api/oauth.v2.user.access",
+        "scope": "search:read.public,search:read.users,channels:history,channels:read,users:read,chat:write"
+      },
+      "help": "Slack's MCP server accepts only apps internal to your workspace or listed on the Slack Marketplace, so register an internal app in your own workspace. Give it the redirect URL https://<your OpenObserve host>/web/ai/toolsets/oauth/callback (add your base path if OpenObserve is served under one) and these user scopes: search:read.public, search:read.users, channels:history, channels:read, users:read, chat:write. Search and history cover public channels only; an approved message can still go to any conversation the connected user may post in. Turn on the Slack MCP server for the app, paste its client ID and secret, then Connect as a dedicated Slack user: the agent acts as that user for the whole organization.",
+      "docs_url": "https://openobserve.ai/docs/integration/ai/toolsets/slack/",
+      "allowed_tools": [
+        "slack_search_public",
+        "slack_search_channels",
+        "slack_search_users",
+        "slack_read_channel",
+        "slack_read_thread",
+        "slack_read_user_profile",
+        "slack_send_message"
+      ],
+      "write_tools": ["slack_send_message"],
+      "tool_classes": [
+        {"tool": "slack_search_public", "class": "context"}
+      ]
+    },
+    {
+      "id": "pagerduty",
+      "kind": "mcp",
+      "label": "PagerDuty",
+      "revision": 1,
+      "description": "PagerDuty: incidents, alerts, on-call schedules, services and change events; acknowledge, resolve and add notes.",
+      "url_template": "https://{region}/mcp?tool_groups=full-tools",
+      "params": [
+        {
+          "name": "region",
+          "label": "Region (MCP host)",
+          "options": ["mcp.pagerduty.com", "mcp.eu.pagerduty.com"],
+          "default": "mcp.pagerduty.com"
+        }
+      ],
+      "auth": {
+        "type": "oauth_authorization_code",
+        "authorize_url": "https://app.pagerduty.com/global/oauth/authorize",
+        "token_url": "https://app.pagerduty.com/global/oauth/token",
+        "scope": "incidents.read incidents.write services.read schedules.read oncalls.read users.read teams.read escalation_policies.read change_events.read"
+      },
+      "help": "Register an OAuth app in PagerDuty (Integrations, Developer Tools, App Registration) as a confidential client with the redirect URL https://<your OpenObserve host>/web/ai/toolsets/oauth/callback (add your base path if OpenObserve is served under one). Choose Scoped OAuth with these scopes: incidents.read, incidents.write, services.read, schedules.read, oncalls.read, users.read, teams.read, escalation_policies.read, change_events.read. Paste its client ID and secret, then Connect as a dedicated PagerDuty user whose role allows acknowledging and resolving incidents. PagerDuty's manage_incidents tool also creates incidents, adds responders and starts incident workflows, so every call to it waits for approval.",
+      "docs_url": "https://openobserve.ai/docs/integration/ai/toolsets/pagerduty/",
+      "allowed_tools": [
+        "browse_incidents",
+        "browse_services",
+        "browse_schedules",
+        "browse_teams",
+        "browse_escalation_policies",
+        "browse_change_events",
+        "browse_activity",
+        "manage_incidents"
+      ],
+      "write_tools": ["manage_incidents"],
+      "tool_classes": [
+        {"tool": "browse_incidents", "class": "change", "args": {"action": "^list_change_events$"}},
+        {"tool": "browse_incidents", "class": "context"},
+        {"tool": "browse_services", "class": "context"},
+        {"tool": "browse_schedules", "class": "context"},
+        {"tool": "browse_teams", "class": "context"},
+        {"tool": "browse_escalation_policies", "class": "context"},
+        {"tool": "browse_change_events", "class": "change"},
+        {"tool": "browse_activity", "class": "change"}
+      ]
+    },
+    {
+      "id": "servicenow",
+      "kind": "mcp",
+      "label": "ServiceNow",
+      "revision": 1,
+      "description": "ServiceNow: look up and summarize incidents and cases from your instance's MCP server.",
+      "url_template": "https://{instance}.service-now.com/sncapps/mcp-server/mcp/{server}",
+      "params": [
+        {"name": "instance", "label": "Instance name", "placeholder": "acme"},
+        {"name": "server", "label": "MCP server name", "default": "sn_mcp_server_default"}
+      ],
+      "auth": {
+        "type": "oauth_authorization_code",
+        "scope": "mcp_server"
+      },
+      "help": "Needs the Zurich release or later. In Machine Identity Console, create an inbound OAuth authorization code integration with the redirect URL https://<your OpenObserve host>/web/ai/toolsets/oauth/callback (add your base path if OpenObserve is served under one), JWT token format, and \"Allow access only to APIs in selected scope\" cleared. Enter the instance's authorize URL https://<instance>.service-now.com/oauth_auth.do and token URL https://<instance>.service-now.com/oauth_token.do, paste the client ID and secret, then Connect as a dedicated user. That user's roles are the real limit, because the token reaches any REST API they may use: give them only the roles the tools need. The tools are those you curate in MCP Server Console. The lists here cover the default server's lookup tools; add the exact names of any create or update tool you expose to both Allowed tools and Write tools so each call waits for approval, and leave delete tools out.",
+      "docs_url": "https://openobserve.ai/docs/integration/ai/toolsets/servicenow/",
+      "allowed_tools": [
+        "lookup_incident_records",
+        "incident_summarization",
+        "lookup_case_records",
+        "case_summarization"
+      ],
+      "write_tools": [],
+      "tool_classes": [
+        {"tool": "lookup_incident_records", "class": "context"},
+        {"tool": "incident_summarization", "class": "context"},
+        {"tool": "lookup_case_records", "class": "context"},
+        {"tool": "case_summarization", "class": "context"}
       ]
     }
   ]
