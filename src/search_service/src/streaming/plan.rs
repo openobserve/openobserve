@@ -16,15 +16,17 @@
 use config::{
     QUERY_WITH_NO_LIMIT, get_config,
     meta::{
+        function::terminate_vrl,
         search::{Request, SearchEventType},
         sql::TableReferenceExt,
     },
-    utils::sql::is_eligible_for_histogram,
+    utils::{base64, sql::is_eligible_for_histogram},
 };
+use transform::get_all_transform_keys;
 
 use super::emit::PageFinish;
 use crate::{
-    cache as search_cache,
+    cache::is_result_array_skip_vrl,
     input::{SearchInput, SearchMode},
     query_range::apply_range_limit,
 };
@@ -46,9 +48,19 @@ impl SearchPlan {
             input.req.query.streaming_slice_only = true;
         }
 
-        let (row_fn, result_array_vrl) =
-            search_cache::split_query_fn(input.req.query.query_fn.as_deref());
-        search_cache::set_search_fn(&input.org_id, &mut input.req, row_fn).await;
+        // A `#ResultArray#` VRL runs on each page's hits, so the search itself runs none.
+        let query_fn = input.req.query.query_fn.as_deref();
+        let query_fn = query_fn.map(|v| base64::decode_url(v).unwrap_or_else(|_| v.to_string()));
+        let (row_fn, result_array_vrl) = match query_fn {
+            Some(f) if is_result_array_skip_vrl(&f) => (None, Some(f)),
+            row_fn => (row_fn, None),
+        };
+        input.req.query.query_fn = row_fn.map(terminate_vrl);
+
+        let transforms = get_all_transform_keys(&input.org_id).await;
+        let sql = &input.req.query.sql;
+        input.req.query.uses_zo_fn |= transforms.iter().any(|f| sql.contains(&format!("{f}(")));
+
         crate::raw_streams::resolve_request(
             &input.trace_id,
             &input.org_id,
@@ -57,6 +69,7 @@ impl SearchPlan {
             &mut input.req,
         )
         .await;
+
         let range_warning = apply_range_limit(input, &stream_names).await;
         let window = (input.req.query.start_time, input.req.query.end_time);
 

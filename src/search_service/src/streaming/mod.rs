@@ -31,7 +31,8 @@ use common::utils::http::get_work_group;
 use config::{
     cluster::LOCAL_NODE,
     meta::search::{
-        CAPPED_RESULTS_MSG, Request, Response, SearchPartitionRequest, StreamResponses,
+        CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE, Request, Response,
+        SearchPartitionRequest, StreamResponses,
     },
 };
 use tokio::sync::mpsc;
@@ -232,7 +233,7 @@ impl<'a> PartitionedSearch<'a> {
 
         res.set_took(start.elapsed().as_millis() as usize);
         res.set_trace_id(trace_id.to_string());
-        crate::cache::add_partial_error_message(&mut res);
+        add_partial_error_message(&mut res);
         Ok(res)
     }
 
@@ -343,6 +344,19 @@ fn apply_row_cap(res: &mut Response, cap: usize, before: usize) {
     res.size = res.size.min(cap as i64);
 }
 
+/// Adds the partial-result notice, unless a missing stream already explains the gap.
+fn add_partial_error_message(res: &mut Response) {
+    if res.is_partial
+        && !res
+            .function_error
+            .iter()
+            .any(|err| err.starts_with("Stream not found"))
+    {
+        res.function_error
+            .push(PARTIAL_ERROR_RESPONSE_MESSAGE.to_string());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use config::meta::{
@@ -354,7 +368,8 @@ mod tests {
     use tracing_subscriber::Registry;
 
     use super::{
-        CAPPED_RESULTS_MSG, SearchInput, apply_range_warning, apply_row_cap, stream_search,
+        CAPPED_RESULTS_MSG, PARTIAL_ERROR_RESPONSE_MESSAGE, SearchInput, add_partial_error_message,
+        apply_range_warning, apply_row_cap, stream_search,
     };
 
     #[test]
@@ -413,5 +428,32 @@ mod tests {
 
         assert!(futures::poll!(fut.as_mut()).is_pending());
         assert!(tracing::Span::current().is_none());
+    }
+
+    #[test]
+    fn partial_notice_is_added_unless_a_missing_stream_explains_it() {
+        let partial = |errors: &[&str]| Response {
+            is_partial: true,
+            function_error: errors.iter().map(|e| e.to_string()).collect(),
+            ..Default::default()
+        };
+        let mut res = partial(&[]);
+        add_partial_error_message(&mut res);
+        assert_eq!(res.function_error, vec![PARTIAL_ERROR_RESPONSE_MESSAGE]);
+
+        let mut res = partial(&["vrl failed"]);
+        add_partial_error_message(&mut res);
+        assert_eq!(
+            res.function_error,
+            vec!["vrl failed", PARTIAL_ERROR_RESPONSE_MESSAGE]
+        );
+
+        let mut res = partial(&["Stream not found: logs"]);
+        add_partial_error_message(&mut res);
+        assert_eq!(res.function_error, vec!["Stream not found: logs"]);
+
+        let mut res = Response::default();
+        add_partial_error_message(&mut res);
+        assert!(res.function_error.is_empty());
     }
 }
