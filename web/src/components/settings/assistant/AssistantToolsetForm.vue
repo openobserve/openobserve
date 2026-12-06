@@ -143,6 +143,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <p v-if="preset?.help" class="text-text-secondary text-xs">
                     {{ raw(preset.help) }}
                   </p>
+                  <a
+                    v-if="preset?.docs_url"
+                    :href="preset.docs_url"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="text-text-link text-xs hover:underline"
+                    data-test="ai-toolset-setup-guide-link"
+                  >
+                    {{ t("aiToolset.setupGuide") }}
+                  </a>
                   <template v-for="param in preset?.params ?? []" :key="param.name">
                     <OFormSelect
                       v-if="param.options?.length"
@@ -512,6 +522,12 @@ const PRESET_LOGOS: Record<string, string> = {
   datadog: "datadog",
   dynatrace: "dynatrace",
   grafana: "grafana",
+  github: "github",
+  gitlab: "gitlab",
+  linear: "linear",
+  jira: "jira",
+  confluence: "confluence",
+  argocd: "argocd",
 };
 
 const props = withDefaults(

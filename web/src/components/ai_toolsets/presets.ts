@@ -35,6 +35,8 @@ export interface Preset {
   /** Fills in the token URL only; a review never compares it. */
   auth?: { type: string; token_url?: string };
   help?: string;
+  /** The preset's setup guide in the public docs, shown as a link beside `help`. */
+  docs_url?: string;
   allowed_tools?: string[];
   write_tools?: string[];
   tool_classes?: unknown[];

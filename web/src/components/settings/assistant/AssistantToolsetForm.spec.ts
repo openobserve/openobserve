@@ -94,6 +94,20 @@ const DATADOG = {
   tool_classes: [{ tool: "search_logs", class: "logs" }],
 };
 
+const LINEAR = {
+  id: "linear",
+  kind: "mcp",
+  label: "Linear",
+  revision: 1,
+  url_template: "https://mcp.linear.app/mcp",
+  headers: [{ name: "Authorization" }],
+  help: "Use a key from a dedicated user.",
+  docs_url: "https://openobserve.ai/docs/integration/ai/toolsets/linear/",
+  allowed_tools: ["list_issues", "save_issue", "save_comment"],
+  write_tools: ["save_issue", "save_comment"],
+  tool_classes: [{ tool: "list_issues", class: "context" }],
+};
+
 const OAUTH = {
   ...STORED,
   needs_credentials: false,
@@ -802,6 +816,46 @@ describe("AssistantToolsetForm", () => {
       tool_classes: [{ tool: "search_logs", class: "logs" }],
       preset: { id: "datadog", revision: 3 },
     });
+  });
+
+  it("saves a preset's write tools so the agent asks before running them", async () => {
+    vi.mocked(aiToolsets.prebuilt).mockResolvedValue({ data: { presets: [LINEAR] } } as never);
+    const w = (wrapper = await mountForm({}));
+    await w.find('[data-test="ai-toolsets-add-linear"]').trigger("click");
+    await w.find('[data-test="ai-toolset-continue-btn"]').trigger("click");
+    await settle();
+    await w.find('[data-test="ai-toolset-header-0-input"] input').setValue("Bearer k");
+    await save(w);
+    const body = vi.mocked(aiToolsets.create).mock.calls[0][1];
+    expect(body.data).toMatchObject({
+      allowed_tools: ["list_issues", "save_issue", "save_comment"],
+      write_tools: ["save_issue", "save_comment"],
+      preset: { id: "linear", revision: 1 },
+    });
+  });
+
+  it("links a preset's setup guide in a new tab, and shows no link without one", async () => {
+    const plain = { ...LINEAR, id: "plain", label: "Plain", docs_url: undefined };
+    vi.mocked(aiToolsets.prebuilt).mockResolvedValue({
+      data: { presets: [LINEAR, plain] },
+    } as never);
+    const w = (wrapper = await mountForm({}));
+    await w.find('[data-test="ai-toolsets-add-linear"]').trigger("click");
+    await w.find('[data-test="ai-toolset-continue-btn"]').trigger("click");
+    await settle();
+    const link = w.find('[data-test="ai-toolset-setup-guide-link"]');
+    expect(link.text()).toBe("Setup guide");
+    expect(link.attributes()).toMatchObject({
+      href: LINEAR.docs_url,
+      target: "_blank",
+      rel: "noopener noreferrer",
+    });
+    w.unmount();
+    const other = (wrapper = await mountForm({}));
+    await other.find('[data-test="ai-toolsets-add-plain"]').trigger("click");
+    await other.find('[data-test="ai-toolset-continue-btn"]').trigger("click");
+    await settle();
+    expect(other.find('[data-test="ai-toolset-setup-guide-link"]').exists()).toBe(false);
   });
 
   it("keeps a stored OAuth client secret and lists the tools on open", async () => {

@@ -19287,6 +19287,7 @@
     "reenterSecretForUrl": "Enter this again: a URL it is sent to has changed",
     "regionOnly": "This region only",
     "regionOnlyHint": "Don't copy this toolset to other regions or take their changes to it",
+    "setupGuide": "Setup guide",
     "resync": "Re-sync AI settings",
     "resyncMessage": "Send this org's AI toolsets and recent deletes to the other regions again? Nothing is deleted that another region still has.",
     "resynced": "Sent {count} updates to the other regions",
