@@ -411,6 +411,23 @@ describe("AssistantToolsetForm with a method choice and a shared app", () => {
     expect(data.headers).toEqual({});
   });
 
+  it("brings the preset help back when the method returns to a token", async () => {
+    const help = "Use a fine-grained token.";
+    vi.mocked(aiToolsets.prebuilt).mockResolvedValue({
+      data: { presets: [{ ...GITHUB, help }] },
+    } as never);
+    const w = (wrapper = await mountForm({}, ADD_GITHUB));
+    await w.find('[data-test="ai-toolset-auth-method-oauth_authorization_code"]').trigger("click");
+    await settle();
+    expect(w.text()).not.toContain(help);
+    await w.find('[data-test="ai-toolset-auth-method-headers"]').trigger("click");
+    await settle();
+    expect(w.text()).toContain(help);
+    expect(w.text()).not.toContain(
+      en.aiToolset.sharedApps.use.sharedHelp.replace("{vendor}", "GitHub"),
+    );
+  });
+
   it("clears the own app's secrets when the method goes back to a token", async () => {
     const w = (wrapper = await mountForm({}, ADD_GITHUB));
     await w.find('[data-test="ai-toolset-auth-method-oauth_authorization_code"]').trigger("click");

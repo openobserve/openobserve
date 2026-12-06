@@ -239,7 +239,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                             : t("aiToolset.oauthClientCredentials")
                       }}
                     </legend>
-                    <p id="ai-toolset-oauth-hint" class="text-text-secondary text-xs">
+                    <p
+                      v-if="!(authCode && appMode === 'shared')"
+                      id="ai-toolset-oauth-hint"
+                      class="text-text-secondary text-xs"
+                    >
                       {{
                         authCode
                           ? t("aiToolset.oauth.hint")
