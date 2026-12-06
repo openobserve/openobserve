@@ -20,32 +20,69 @@ use std::collections::HashMap;
 use config::{
     meta::{
         function::{RESULT_ARRAY, VRLResultResolver},
-        search::{Response, StreamResponses, TimeOffset},
+        search::{Response, SearchEventContext, SearchEventType, StreamResponses, TimeOffset},
+        self_reporting::usage::{RequestStats, UsageType},
+        sql::resolve_stream_names,
+        stream::StreamType,
     },
     utils::{flatten, json},
 };
 use tokio::sync::mpsc;
 use tracing::Instrument;
+use usage_reporting::report_request_usage_stats;
 use vector_enrichment::TableRegistry;
 
 use super::{EVENT_CHANNEL_SIZE, emit::Emitter, process_search_stream_request};
 use crate::input::SearchInput;
 
 /// One query of a multi search held for the post-search VRL: its index, rows and last page.
-pub(super) type BufferedQuery = (usize, Vec<json::Value>, Option<Response>);
+type BufferedQuery = (usize, Vec<json::Value>, Option<Response>);
 
-/// Runs independent queries of one request, which share its trace id, and streams each one's
-/// results tagged with its query index. Returns false when the client left before they finished.
+/// A failed query of a multi search, with its index so the client knows which query it ends.
+#[derive(Debug)]
+pub struct QueryError {
+    pub query_index: usize,
+    pub error: infra::errors::Error,
+}
+
+impl std::fmt::Display for QueryError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "query {}: {}", self.query_index, self.error)
+    }
+}
+
+/// What the usage row of a multi search's post-search VRL records about the request.
+struct VrlUsage {
+    org_id: String,
+    stream_type: StreamType,
+    sqls: Vec<String>,
+    search_type: Option<SearchEventType>,
+    search_event_context: Option<SearchEventContext>,
+    started_at: i64,
+    start: std::time::Instant,
+}
+
+/// Runs independent queries of one request concurrently, each in its own mode, and streams their
+/// pages and errors tagged with their query index. Returns false when the client left early.
 #[tracing::instrument(name = "service::search::search_multi_stream_h2", skip_all)]
 pub async fn process_search_stream_request_multi(
     inputs: Vec<SearchInput>,
-    sender: mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
+    sender: mpsc::Sender<Result<StreamResponses, QueryError>>,
     post_vrl: Option<String>,
 ) -> bool {
     let Some(first) = inputs.first() else {
         return true;
     };
     let (trace_id, org_id) = (first.trace_id.clone(), first.org_id.clone());
+    let usage = VrlUsage {
+        org_id: org_id.clone(),
+        stream_type: first.stream_type,
+        sqls: inputs.iter().map(|i| i.req.query.sql.clone()).collect(),
+        search_type: first.req.search_type,
+        search_event_context: first.req.search_event_context.clone(),
+        started_at: chrono::Utc::now().timestamp_micros(),
+        start: std::time::Instant::now(),
+    };
     let total_queries = inputs.len();
     log::debug!(
         "[HTTP2_STREAM_MULTI trace_id {trace_id}] Processing {total_queries} queries for org_id: {org_id}, post VRL: {}",
@@ -71,7 +108,7 @@ pub async fn process_search_stream_request_multi(
                 progress_tx.clone(),
                 buffer,
             );
-            tokio::spawn(query.instrument(span.clone()))
+            (query_index, tokio::spawn(query.instrument(span.clone())))
         })
         .collect();
     // The progress channel closes once every query task drops its sender.
@@ -79,7 +116,7 @@ pub async fn process_search_stream_request_multi(
     let progress = tokio::spawn(merge_progress(progress_rx, total_queries, emit.clone()));
 
     let mut buffered_results: Vec<BufferedQuery> = Vec::with_capacity(total_queries);
-    for task in query_tasks {
+    for (query_index, task) in query_tasks {
         if emit.is_closed() {
             log::warn!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Sender closed, stopping early");
             return false;
@@ -90,7 +127,7 @@ pub async fn process_search_stream_request_multi(
             Err(e) => {
                 log::error!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Task join error: {e}");
                 if buffer {
-                    buffered_results.push((buffered_results.len(), Vec::new(), None));
+                    buffered_results.push((query_index, Vec::new(), None));
                 }
             }
         }
@@ -100,6 +137,11 @@ pub async fn process_search_stream_request_multi(
     }
 
     if let Some(input_fn) = &post_vrl {
+        let metas = buffered_results
+            .iter()
+            .filter_map(|(_, _, meta)| meta.as_ref());
+        let records = metas.clone().map(|m| m.total).max().unwrap_or_default();
+        let scan_size: usize = metas.map(|m| m.scan_size).sum();
         apply_vrl_to_multi_results(
             &trace_id,
             &org_id,
@@ -109,6 +151,7 @@ pub async fn process_search_stream_request_multi(
             &emit,
         )
         .await;
+        report_vrl_usage(usage, records, scan_size).await;
     }
     log::info!("[HTTP2_STREAM_MULTI trace_id {trace_id}] All {total_queries} queries completed");
     emit.done().await;
@@ -120,7 +163,7 @@ pub async fn process_search_stream_request_multi(
 async fn run_query(
     input: SearchInput,
     query_index: usize,
-    emit: Emitter,
+    emit: Emitter<QueryError>,
     progress: mpsc::Sender<(usize, usize)>,
     buffer: bool,
 ) -> BufferedQuery {
@@ -162,11 +205,9 @@ async fn run_query(
             }
             Ok(StreamResponses::Done) => continue,
             Ok(other) => buffer || emit.forward(Ok(other)).await,
-            Err(e) => {
-                log::error!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Query error: {e}");
-                if !buffer {
-                    emit.forward(Err(e)).await;
-                }
+            Err(error) => {
+                log::error!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Query error: {error}");
+                emit.forward(Err(QueryError { query_index, error })).await;
                 break;
             }
         };
@@ -185,7 +226,7 @@ async fn run_query(
 async fn merge_progress(
     mut progress: mpsc::Receiver<(usize, usize)>,
     total_queries: usize,
-    emit: Emitter,
+    emit: Emitter<QueryError>,
 ) {
     let mut by_query: HashMap<usize, usize> = HashMap::new();
     let mut last_sent = 0;
@@ -205,7 +246,7 @@ async fn merge_progress(
 ///
 /// This is extracted as a non-async function because `VRLRuntimeConfig` is `!Send` and
 /// cannot exist across `.await` points in the async `apply_vrl_to_multi_results`.
-pub(super) fn compute_vrl_responses(
+fn compute_vrl_responses(
     trace_id: &str,
     org_id: &str,
     input_fn: &str,
@@ -423,7 +464,7 @@ async fn apply_vrl_to_multi_results(
     input_fn: &str,
     buffered_results: &mut Vec<BufferedQuery>,
     total_queries: usize,
-    emit: &Emitter,
+    emit: &Emitter<QueryError>,
 ) {
     let responses =
         compute_vrl_responses(trace_id, org_id, input_fn, buffered_results, total_queries);
@@ -451,6 +492,35 @@ async fn apply_vrl_to_multi_results(
     }
 }
 
+/// Writes the usage row of a post-search VRL, which runs once over every query's rows.
+async fn report_vrl_usage(usage: VrlUsage, records: usize, scan_size: usize) {
+    let streams = usage
+        .sqls
+        .last()
+        .and_then(|sql| resolve_stream_names(sql).ok())
+        .unwrap_or_default();
+    let req_stats = RequestStats {
+        records: records as i64,
+        response_time: usage.start.elapsed().as_secs_f64() * 1000.0,
+        size: scan_size as f64,
+        request_body: json::to_string(&usage.sqls).ok(),
+        search_type: usage.search_type,
+        search_event_context: usage.search_event_context,
+        ..Default::default()
+    };
+    // The request stats already count the function, so the call names none.
+    report_request_usage_stats(
+        req_stats,
+        &usage.org_id,
+        &streams.join(","),
+        usage.stream_type,
+        UsageType::Functions,
+        0,
+        usage.started_at,
+    )
+    .await;
+}
+
 #[cfg(test)]
 mod tests {
     use config::{
@@ -465,10 +535,11 @@ mod tests {
     use tracing_subscriber::Registry;
 
     use super::{
-        Emitter, SearchInput, apply_vrl_to_multi_results, process_search_stream_request_multi,
+        Emitter, QueryError, SearchInput, apply_vrl_to_multi_results,
+        process_search_stream_request_multi,
     };
 
-    type StreamItem = Result<StreamResponses, infra::errors::Error>;
+    type StreamItem = Result<StreamResponses, QueryError>;
 
     fn full_channel() -> (mpsc::Sender<StreamItem>, mpsc::Receiver<StreamItem>) {
         let (tx, rx) = mpsc::channel(1);
@@ -477,9 +548,7 @@ mod tests {
     }
 
     /// Helper: collect all StreamResponses::SearchResponse from the receiver channel.
-    async fn collect_responses(
-        mut rx: mpsc::Receiver<Result<StreamResponses, infra::errors::Error>>,
-    ) -> Vec<Response> {
+    async fn collect_responses(mut rx: mpsc::Receiver<StreamItem>) -> Vec<Response> {
         let mut responses = Vec::new();
         while let Some(Ok(StreamResponses::SearchResponse { results, .. })) = rx.recv().await {
             responses.push(results);

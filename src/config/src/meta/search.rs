@@ -1921,6 +1921,9 @@ pub enum StreamResponses {
         code: u16,
         message: String,
         error_detail: Option<String>,
+        /// The multi search query that failed.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        query_index: Option<usize>,
     },
     Done,
     Cancelled,
@@ -1953,6 +1956,7 @@ impl StreamResponses {
             code,
             message,
             error_detail,
+            query_index: None,
         }
     }
 

@@ -30,7 +30,10 @@ use hashbrown::HashMap;
 use log;
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
-use search_service::{input::SearchInput, streaming::process_search_stream_request};
+use search_service::{
+    input::SearchInput,
+    streaming::{QueryError, process_search_stream_request},
+};
 use tokio::sync::mpsc;
 use tracing::Instrument;
 
@@ -47,6 +50,27 @@ use crate::{
 
 /// Events buffered between the search and the client.
 pub(crate) const EVENT_CHANNEL_SIZE: usize = 100;
+
+/// An error that ends a search stream, as the SSE event the client receives.
+pub(crate) trait StreamError: std::fmt::Display + Send + 'static {
+    fn event(&self) -> StreamResponses;
+}
+
+impl StreamError for infra::errors::Error {
+    fn event(&self) -> StreamResponses {
+        stream_error_event(self)
+    }
+}
+
+impl StreamError for QueryError {
+    fn event(&self) -> StreamResponses {
+        let mut event = stream_error_event(&self.error);
+        if let StreamResponses::Error { query_index, .. } = &mut event {
+            *query_index = Some(self.query_index);
+        }
+        event
+    }
+}
 
 /// Search HTTP2 streaming endpoint
 
@@ -222,8 +246,8 @@ fn serve_stream_search(
 
 /// Streams a search's events as SSE, letting `shape` edit each result page.
 /// Dropping the response before a terminal event cancels the search.
-pub(crate) fn sse_response(
-    rx: mpsc::Receiver<Result<StreamResponses, infra::errors::Error>>,
+pub(crate) fn sse_response<E: StreamError>(
+    rx: mpsc::Receiver<Result<StreamResponses, E>>,
     org_id: String,
     trace_id: String,
     mut shape: impl FnMut(&mut SearchResponse) + Send + 'static,
@@ -242,7 +266,7 @@ pub(crate) fn sse_response(
             Err(err) => {
                 guard.mark_finished();
                 log::error!("[HTTP2_STREAM trace_id {trace_id}] Error in search stream: {err}");
-                stream_error_event(&err)
+                err.event()
             }
         };
         futures::stream::iter(event.to_chunks())
@@ -254,7 +278,7 @@ pub(crate) fn sse_response(
 }
 
 /// The SSE event a failed search ends its stream with.
-pub(crate) fn stream_error_event(err: &infra::errors::Error) -> StreamResponses {
+fn stream_error_event(err: &infra::errors::Error) -> StreamResponses {
     match err {
         infra::errors::Error::ErrorCode(infra::errors::ErrorCodes::SearchCancelQuery(_)) => {
             StreamResponses::Cancelled
@@ -431,6 +455,21 @@ mod tests {
         };
         super::reshape_values_page(&mut notice, "level");
         assert!(notice.hits.is_empty());
+    }
+
+    #[test]
+    fn a_multi_query_error_event_names_its_query() {
+        use super::{QueryError, StreamError};
+
+        let err = QueryError {
+            query_index: 2,
+            error: infra::errors::Error::Message("broken".to_string()),
+        };
+        let event = serde_json::to_value(err.event()).unwrap();
+        assert_eq!(event["query_index"], 2);
+        let single = infra::errors::Error::Message("broken".to_string());
+        let event = serde_json::to_value(single.event()).unwrap();
+        assert!(event.get("query_index").is_none());
     }
 
     #[cfg(feature = "enterprise")]

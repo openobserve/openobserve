@@ -39,7 +39,7 @@ use tokio::sync::mpsc;
 use tracing::Instrument;
 use usage_reporting::http_report_metrics;
 
-pub use self::multi::process_search_stream_request_multi;
+pub use self::multi::{QueryError, process_search_stream_request_multi};
 use self::{
     emit::Emitter,
     page::{PageState, partitions_newest_first},

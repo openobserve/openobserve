@@ -18,19 +18,15 @@ use tokio::sync::mpsc;
 
 use crate::cache as search_cache;
 
-/// Sends every event of one streaming search to its client.
-#[derive(Clone)]
-pub(crate) struct Emitter {
+/// Sends every event of one streaming search to its client; a multi search's errors are `E`.
+pub(crate) struct Emitter<E = infra::errors::Error> {
     trace_id: String,
-    sender: mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
+    sender: mpsc::Sender<Result<StreamResponses, E>>,
     pages: PageRules,
 }
 
-impl Emitter {
-    pub(crate) fn new(
-        trace_id: String,
-        sender: mpsc::Sender<Result<StreamResponses, infra::errors::Error>>,
-    ) -> Self {
+impl<E> Emitter<E> {
+    pub(crate) fn new(trace_id: String, sender: mpsc::Sender<Result<StreamResponses, E>>) -> Self {
         Self {
             trace_id,
             sender,
@@ -90,18 +86,8 @@ impl Emitter {
             .await
     }
 
-    /// Sends the error that ended the run and returns its status and message.
-    pub(crate) async fn fail(&self, e: infra::errors::Error) -> (u16, String) {
-        let failure = (e.http_status(), e.to_string());
-        self.send(Err(e), "error").await;
-        failure
-    }
-
     /// Sends an event another search already shaped; false once the client has left.
-    pub(crate) async fn forward(
-        &self,
-        event: Result<StreamResponses, infra::errors::Error>,
-    ) -> bool {
+    pub(crate) async fn forward(&self, event: Result<StreamResponses, E>) -> bool {
         self.send(event, "forwarded event").await
     }
 
@@ -113,7 +99,7 @@ impl Emitter {
         self.send(Ok(StreamResponses::Done), "completion").await;
     }
 
-    async fn send(&self, event: Result<StreamResponses, infra::errors::Error>, what: &str) -> bool {
+    async fn send(&self, event: Result<StreamResponses, E>, what: &str) -> bool {
         let sent = self.sender.send(event).await.is_ok();
         if !sent {
             log::warn!(
@@ -122,6 +108,26 @@ impl Emitter {
             );
         }
         sent
+    }
+}
+
+impl Emitter {
+    /// Sends the error that ended the run and returns its status and message.
+    pub(crate) async fn fail(&self, e: infra::errors::Error) -> (u16, String) {
+        let failure = (e.http_status(), e.to_string());
+        self.send(Err(e), "error").await;
+        failure
+    }
+}
+
+// Derived `Clone` would require `E: Clone`, which the search error is not.
+impl<E> Clone for Emitter<E> {
+    fn clone(&self) -> Self {
+        Self {
+            trace_id: self.trace_id.clone(),
+            sender: self.sender.clone(),
+            pages: self.pages.clone(),
+        }
     }
 }
 
@@ -146,7 +152,7 @@ mod tests {
     #[tokio::test]
     async fn page_carries_the_histogram_flag() {
         let (tx, mut rx) = mpsc::channel(1);
-        let emit = Emitter::new("t".to_string(), tx).with_page_rules(
+        let emit: Emitter = Emitter::new("t".to_string(), tx).with_page_rules(
             "org".to_string(),
             "s".to_string(),
             None,
@@ -169,6 +175,7 @@ mod tests {
     async fn send_reports_a_closed_client() {
         let (tx, rx) = mpsc::channel(1);
         drop(rx);
-        assert!(!Emitter::new("t".to_string(), tx).progress(5).await);
+        let emit: Emitter = Emitter::new("t".to_string(), tx);
+        assert!(!emit.progress(5).await);
     }
 }

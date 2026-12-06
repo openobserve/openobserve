@@ -18,19 +18,14 @@
 
 use config::{
     TIMESTAMP_COL_NAME,
-    meta::{
-        search::{PARTIAL_ERROR_RESPONSE_MESSAGE, Response, StreamResponses},
-        self_reporting::usage::{RequestStats, UsageType},
-        sql::resolve_stream_names,
-    },
+    meta::search::{PARTIAL_ERROR_RESPONSE_MESSAGE, Response, StreamResponses},
     utils::json,
 };
 use tokio::sync::mpsc;
-use usage_reporting::report_request_usage_stats;
 
 use super::{
     EVENT_CHANNEL_SIZE,
-    multi::{BufferedQuery, compute_vrl_responses},
+    multi::{QueryError, process_search_stream_request_multi},
     process_search_stream_request,
 };
 use crate::{
@@ -54,53 +49,35 @@ pub async fn search_partition_mode(
     fold(input).await
 }
 
-/// The one-shot multi search: every query as one `search`, merged into one `Response` whose
-/// hits keep one array per query with `per_query_response`. Fails only when the first query does.
+/// The one-shot multi search: the streaming multi search with every query over its whole window,
+/// folded into one `Response` whose hits keep one array per query with `per_query_response`.
+/// Fails only when the first query does; a later failed query leaves the result partial.
 #[tracing::instrument(name = "service:search:collect:search_multi", skip_all)]
 pub async fn search_multi(
-    inputs: Vec<SearchInput>,
+    mut inputs: Vec<SearchInput>,
     per_query_response: bool,
     post_vrl: Option<String>,
 ) -> Result<Response, infra::errors::Error> {
     let Some(first) = inputs.first() else {
         return Ok(Response::default());
     };
-    let (trace_id, org_id, stream_type) = (
+    let (trace_id, from, size) = (
         first.trace_id.clone(),
-        first.org_id.clone(),
-        first.stream_type,
+        first.req.query.from,
+        first.req.query.size,
     );
-    let (from, size) = (first.req.query.from, first.req.query.size);
-    let (search_type, search_event_context) = (
-        first.req.search_type,
-        first.req.search_event_context.clone(),
-    );
-    let sqls: Vec<String> = inputs.iter().map(|i| i.req.query.sql.clone()).collect();
     let total_queries = inputs.len();
-    let started_at = chrono::Utc::now().timestamp_micros();
-    let start = std::time::Instant::now();
-
-    let mut done: Vec<BufferedQuery> = Vec::with_capacity(total_queries);
-    let mut failures = Vec::new();
-    for (idx, mut input) in inputs.into_iter().enumerate() {
-        input.trace_id = format!("{trace_id}-q{idx}");
-        match search(input).await {
-            Ok(mut res) => done.push((idx, std::mem::take(&mut res.hits), Some(res))),
-            Err(e) if idx == 0 => return Err(e),
-            Err(e) => {
-                log::error!("[trace_id {trace_id}] search_multi: query {idx} failed: {e}");
-                failures.push(e.to_string());
-                done.push((idx, Vec::new(), None));
-            }
-        }
+    for input in &mut inputs {
+        input.mode = SearchMode::WholeWindow;
     }
-    let responses = match &post_vrl {
-        Some(vrl) => compute_vrl_responses(&trace_id, &org_id, vrl, &mut done, total_queries),
-        None => done
-            .into_iter()
-            .filter_map(|(_, hits, res)| res.map(|res| Response { hits, ..res }))
-            .collect(),
-    };
+
+    let (tx, rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
+    let fold = fold_multi(rx, total_queries, &trace_id);
+    let (_, folded) = futures::join!(
+        process_search_stream_request_multi(inputs, tx, post_vrl),
+        fold
+    );
+    let (responses, failures, cancelled) = folded?;
 
     let mut multi = Response::new(from, size);
     for res in responses {
@@ -108,7 +85,7 @@ pub async fn search_multi(
     }
     multi.trace_id = trace_id;
     multi.cached_ratio /= total_queries;
-    if !failures.is_empty() {
+    if !failures.is_empty() || cancelled {
         multi.is_partial = true;
         merge_function_errors(&mut multi.function_error, failures);
     }
@@ -118,32 +95,6 @@ pub async fn search_multi(
             _ => std::cmp::Ordering::Equal,
         },
     );
-    if post_vrl.is_some() {
-        let req_stats = RequestStats {
-            records: multi.total as i64,
-            response_time: start.elapsed().as_secs_f64() * 1000.0,
-            size: multi.scan_size as f64,
-            request_body: json::to_string(&sqls).ok(),
-            search_type,
-            search_event_context,
-            ..Default::default()
-        };
-        let streams = sqls
-            .last()
-            .and_then(|sql| resolve_stream_names(sql).ok())
-            .unwrap_or_default();
-        // The request stats already count the function, so the call names none.
-        report_request_usage_stats(
-            req_stats,
-            &org_id,
-            &streams.join(","),
-            stream_type,
-            UsageType::Functions,
-            0,
-            started_at,
-        )
-        .await;
-    }
     Ok(multi)
 }
 
@@ -175,6 +126,55 @@ async fn fold(input: SearchInput) -> Result<Response, infra::errors::Error> {
     };
     let (_, folded) = futures::join!(process_search_stream_request(input, tx), fold);
     folded
+}
+
+/// Folds a multi search's pages per query, in query order: the responses, the later queries'
+/// errors, and whether the search was cancelled. The first query's error is returned instead.
+async fn fold_multi(
+    mut rx: mpsc::Receiver<Result<StreamResponses, QueryError>>,
+    total_queries: usize,
+    trace_id: &str,
+) -> Result<(Vec<Response>, Vec<String>, bool), infra::errors::Error> {
+    let mut per_query: Vec<Option<Response>> = vec![None; total_queries];
+    let mut failed = vec![false; total_queries];
+    let (mut failures, mut cancelled) = (Vec::new(), false);
+    while let Some(event) = rx.recv().await {
+        match event {
+            Ok(StreamResponses::SearchResponse {
+                results,
+                streaming_aggs,
+                ..
+            }) => {
+                let idx = results.query_index.unwrap_or_default();
+                if let Some(slot) = per_query.get_mut(idx) {
+                    fold_page(slot, results, streaming_aggs);
+                }
+            }
+            Ok(StreamResponses::Done) => break,
+            Ok(StreamResponses::Cancelled) => cancelled = true,
+            Ok(_) => {}
+            Err(QueryError {
+                query_index: 0,
+                error,
+            }) => return Err(error),
+            Err(QueryError { query_index, error }) => {
+                log::error!(
+                    "[trace_id {trace_id}] search_multi: query {query_index} failed: {error}"
+                );
+                failures.push(error.to_string());
+                if let Some(f) = failed.get_mut(query_index) {
+                    *f = true;
+                }
+            }
+        }
+    }
+    // A failed query adds nothing, but one that succeeded with no page still holds its place.
+    let responses = per_query
+        .into_iter()
+        .zip(failed)
+        .filter_map(|(res, failed)| res.or((!failed).then(Response::default)))
+        .collect();
+    Ok((responses, failures, cancelled))
 }
 
 /// Adds one query's result to the multi response, its hits as one array with `per_query`.
@@ -274,6 +274,69 @@ mod tests {
             took: 10,
             ..Default::default()
         }
+    }
+
+    fn query_page(
+        query_index: usize,
+        hits: Vec<json::Value>,
+    ) -> Result<StreamResponses, QueryError> {
+        Ok(StreamResponses::SearchResponse {
+            results: Response {
+                query_index: Some(query_index),
+                ..page(hits, 1)
+            },
+            streaming_aggs: false,
+            streaming_id: None,
+            time_offset: config::meta::search::TimeOffset {
+                start_time: 0,
+                end_time: 0,
+            },
+        })
+    }
+
+    fn query_error(query_index: usize) -> Result<StreamResponses, QueryError> {
+        Err(QueryError {
+            query_index,
+            error: infra::errors::Error::Message(format!("query {query_index} broke")),
+        })
+    }
+
+    async fn fold_events(
+        events: Vec<Result<StreamResponses, QueryError>>,
+        total_queries: usize,
+    ) -> Result<(Vec<Response>, Vec<String>, bool), infra::errors::Error> {
+        let (tx, rx) = mpsc::channel(events.len() + 1);
+        for event in events {
+            tx.try_send(event).unwrap();
+        }
+        tx.try_send(Ok(StreamResponses::Done)).unwrap();
+        fold_multi(rx, total_queries, "t").await
+    }
+
+    #[tokio::test]
+    async fn fold_multi_groups_pages_by_query_in_query_order() {
+        let events = vec![
+            query_page(1, vec![json!({"q": 1})]),
+            query_page(0, vec![json!({"q": 0, "p": 0})]),
+            query_page(0, vec![json!({"q": 0, "p": 1})]),
+        ];
+        let (responses, failures, cancelled) = fold_events(events, 3).await.unwrap();
+        assert!(failures.is_empty() && !cancelled);
+        let hits: Vec<usize> = responses.iter().map(|r| r.hits.len()).collect();
+        // The third query sent no page, yet keeps its place as an empty result.
+        assert_eq!(hits, vec![2, 1, 0]);
+    }
+
+    #[tokio::test]
+    async fn fold_multi_fails_only_when_the_first_query_does() {
+        let first = fold_events(vec![query_page(1, vec![]), query_error(0)], 2).await;
+        assert!(first.unwrap_err().to_string().contains("query 0 broke"));
+
+        let events = vec![query_page(0, vec![json!({"q": 0})]), query_error(1)];
+        let (responses, failures, _) = fold_events(events, 2).await.unwrap();
+        assert_eq!(responses.len(), 1);
+        assert_eq!(failures.len(), 1);
+        assert!(failures[0].contains("query 1 broke"));
     }
 
     #[test]
