@@ -22,7 +22,6 @@ use axum::{
 };
 use config::{
     meta::{search, sql::resolve_stream_names},
-    metrics,
     utils::{base64, json},
 };
 use futures::FutureExt;
@@ -472,27 +471,7 @@ pub async fn around_multi(
         let resp = match search_res {
             Ok(res) => res,
             Err(err) => {
-                let time = start.elapsed().as_secs_f64();
-                metrics::HTTP_RESPONSE_TIME
-                    .with_label_values(&[
-                        "/api/org/_around_multi",
-                        "500",
-                        org_id,
-                        stream_type.as_str(),
-                        "",
-                        "",
-                    ])
-                    .observe(time);
-                metrics::HTTP_INCOMING_REQUESTS
-                    .with_label_values(&[
-                        "/api/org/_around_multi",
-                        "500",
-                        org_id,
-                        stream_type.as_str(),
-                        "",
-                        "",
-                    ])
-                    .inc();
+                http_report_metrics(start, org_id, stream_type, "500", "_around_multi", "", "");
                 log::error!("multi search around error: {err:?}");
                 return map_error_to_http_response(&err, Some(trace_id.clone()));
             }
