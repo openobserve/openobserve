@@ -1137,9 +1137,9 @@ describe("AssistantToolsetForm OAuth authorization code", () => {
     expect(
       (w.find('[data-test="ai-toolset-authorize-url"] input').element as HTMLInputElement).value,
     ).toBe(AUTHORIZE);
-    expect(
-      (w.find('[data-test="ai-toolset-scope"] input').element as HTMLInputElement).value,
-    ).toBe("incidents.read");
+    expect((w.find('[data-test="ai-toolset-scope"] input').element as HTMLInputElement).value).toBe(
+      "incidents.read",
+    );
     expect(
       (w.find('[data-test="ai-toolset-oauth-redirect-uri"] input').element as HTMLInputElement)
         .value,
