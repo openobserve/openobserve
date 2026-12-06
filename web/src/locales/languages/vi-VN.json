@@ -2139,7 +2139,7 @@
     "synthetic": "Synthetics",
     "experience": "Trải nghiệm",
     "slos": "SLO",
-    "autoInvestigate": "@:{'brand.autobot'} Investigate (AI SRE)",
+    "autoInvestigate": "@:{'brand.autoInvestigate'}",
     "reliability": "Độ tin cậy",
     "onCall": "Trực",
     "response": "Phản hồi",
@@ -4181,7 +4181,7 @@
           "note": "Theo dõi và quản lý sự cố hiệu quả"
         },
         "sre_agent": {
-          "name": "@:{'menu.autoInvestigate'}",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "Vận hành và phân tích SRE tự động"
         },
         "ai_assistant": {

@@ -2139,7 +2139,7 @@
     "synthetic": "Sintéticos",
     "experience": "Experiência",
     "slos": "SLOs",
-    "autoInvestigate": "@:{'brand.autobot'} Investigate (AI SRE)",
+    "autoInvestigate": "@:{'brand.autoInvestigate'}",
     "reliability": "Fiabilidade",
     "onCall": "Piquete",
     "response": "Resposta",
@@ -4181,7 +4181,7 @@
           "note": "Acompanhe e gira incidentes com eficiência"
         },
         "sre_agent": {
-          "name": "@:{'menu.autoInvestigate'}",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "Operações e insights automatizados de SRE"
         },
         "ai_assistant": {
