@@ -2912,7 +2912,10 @@ mod tests {
                 "linear",
                 "jira",
                 "confluence",
-                "argocd"
+                "argocd",
+                "slack",
+                "pagerduty",
+                "servicenow"
             ]
         );
         assert_eq!(body["presets"][1]["tool_classes"][0]["tool"], "execute-dql");
@@ -3843,7 +3846,10 @@ mod tests {
                     .await
                     .unwrap();
                 let text = String::from_utf8_lossy(&bytes);
-                assert!(text.contains(&format!("auth.{field}")), "{field} {url}: {text}");
+                assert!(
+                    text.contains(&format!("auth.{field}")),
+                    "{field} {url}: {text}"
+                );
             }
         }
         let public = with("token_url", "https://8.8.8.8/token");
