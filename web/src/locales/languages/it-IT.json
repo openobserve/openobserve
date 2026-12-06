@@ -39769,7 +39769,7 @@
       "redirect": "L'indirizzo di ritorno di questa app non è consentito.",
       "request": "Questa richiesta non è valida. Ricomincia dalla tua app.",
       "expired": "Questa richiesta è scaduta. Ricomincia dalla tua app.",
-      "session": "Hai effettuato l'accesso con un account diverso. Ricomincia dalla tua app.",
+      "session": "Il tuo accesso è cambiato dopo l'apertura di questa pagina. Accedi di nuovo, poi ricomincia dalla tua app.",
       "notAllowedLocal": "La tua organizzazione ha disattivato le app sui computer delle persone.",
       "notAllowedWeb": "La tua organizzazione ha disattivato le app web.",
       "notAllowedBlocked": "Questa app è bloccata su questo server.",
