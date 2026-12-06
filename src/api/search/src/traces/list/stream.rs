@@ -191,7 +191,6 @@ async fn run(
         Some(user_id.as_str()),
         stream_type,
         &partition_req,
-        false,
         use_cache,
     )
     .await

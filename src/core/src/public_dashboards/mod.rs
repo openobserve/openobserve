@@ -2379,7 +2379,6 @@ async fn publish_estimate(
                 Some(&ctx.identity),
                 q.fields.stream_type,
                 &req,
-                false,
                 true,
             )
             .await

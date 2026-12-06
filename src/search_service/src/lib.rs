@@ -371,7 +371,6 @@ pub(crate) async fn search_with_usage(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 #[tracing::instrument(name = "service:search_partition", skip(req))]
 pub async fn search_partition(
     trace_id: &str,
@@ -379,7 +378,6 @@ pub async fn search_partition(
     user_id: Option<&str>,
     stream_type: StreamType,
     req: &search::SearchPartitionRequest,
-    skip_max_query_range: bool,
     use_cache: bool,
 ) -> Result<search::SearchPartitionResponse, Error> {
     let cfg = get_config();
@@ -422,12 +420,7 @@ pub async fn search_partition(
 
     let total_secs = estimated_secs(trace_id, &ctx, role_group, resp.original_size).await?;
     let Some(fields) = fields else {
-        let max_query_range = if skip_max_query_range {
-            0
-        } else {
-            stream_files.max_query_range
-        };
-        resp.partitions = time_partitions(trace_id, &ctx, total_secs, max_query_range);
+        resp.partitions = time_partitions(trace_id, &ctx, total_secs, stream_files.max_query_range);
         return Ok(resp);
     };
 
@@ -811,7 +804,6 @@ pub async fn search_partition_multi(
                 timezone: None,
                 raw_streams: None,
             },
-            false,
             false, // disable aggs cache
         )
         .await

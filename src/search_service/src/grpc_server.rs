@@ -141,7 +141,6 @@ impl Search for Searcher {
             None,
             stream_type,
             &request,
-            req.skip_max_query_range,
             true, // allow streamings aggs cache for grpc search partition
         )
         .await;

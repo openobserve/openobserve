@@ -119,7 +119,6 @@ impl<'a> PartitionedSearch<'a> {
             input.user_id.as_deref(),
             input.stream_type,
             &partition_req,
-            false,
             req.use_cache,
         )
         .instrument(tracing::info_span!(

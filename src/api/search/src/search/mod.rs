@@ -1147,7 +1147,6 @@ pub async fn search_partition(
         Some(user_id),
         stream_type,
         &req,
-        false,
         true, // allow streamings aggs cache for http search partition handler
     )
     .instrument(http_span)
