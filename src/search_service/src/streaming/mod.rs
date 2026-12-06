@@ -107,8 +107,8 @@ impl<'a> PartitionedSearch<'a> {
         let trace_id = &input.trace_id;
         let mut req = input.req.clone();
 
+        // The partitions only depend on the SQL; the VRL runs on each partition's rows.
         let partition_req = SearchPartitionRequest {
-            // The partitions only depend on the SQL; the VRL runs on each partition's rows.
             query_fn: None,
             streaming_output: true,
             ..(&req).into()

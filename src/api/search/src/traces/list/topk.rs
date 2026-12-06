@@ -40,8 +40,8 @@ impl TopKHeap {
     pub(super) fn new(k: usize, order_by_cols: &[(String, bool)]) -> Self {
         let default_k = config::get_config().limit.query_default_limit as usize;
         let k = if k == 0 { default_k } else { k };
+        // k comes from size or SQL LIMIT, so grow on demand instead of pre-reserving it.
         Self {
-            // k comes from size or SQL LIMIT, so grow on demand instead of pre-reserving it.
             heap: BinaryHeap::with_capacity(k.min(default_k) + 1),
             k,
             cols: order_by_cols

@@ -542,11 +542,8 @@ for_each(result) -> |_idx, query_hits| {
         // VRL that returns the input as-is
         let vrl_fn = "#ResultArray# \n. = array!(.)\n.";
 
-        let buffered = vec![
-            chunk(vec![json::json!({"msg": "data"})]),
-            // A query that failed or returned nothing leaves no chunk.
-            None,
-        ];
+        // The second query failed or returned nothing, so it leaves no chunk.
+        let buffered = vec![chunk(vec![json::json!({"msg": "data"})]), None];
 
         let responses = run_post_vrl("test-trace", "", vrl_fn, buffered);
         assert_eq!(responses.len(), 2);
