@@ -17887,8 +17887,7 @@
       "sectionDesc": "Consulta quién inicia sesión con SSO y cómo, revoca los métodos de los usuarios que se han ido y soluciona los inicios de sesión fallidos.",
       "droppedAttempts": "{count} intento anterior no se muestra (límite {limit}) | {count} intentos anteriores no se muestran (límite {limit})",
       "verifiedByDns": "Verificado mediante registro DNS"
-    },
-    "autobotDesc": "Permisos, uso compartido de chats y qué puede ver el modelo"
+    }
   },
   "reports": {
     "history": {
@@ -37911,46 +37910,9 @@
         "level": "Qué puede ver el modelo",
         "levelAggregates": "Esquema y agregados",
         "levelRaw": "Esquema, agregados y filas sin procesar",
-        "levelRawDefault": "Todos los datos accesibles (predeterminado)",
-        "levelSchema": "Solo esquema",
-        "levelStructureOnly": "Solo estructura del stream",
-        "levelStructureAndSummaries": "Estructura y resúmenes",
-        "title": "Datos enviados al modelo",
-        "description": "Elige qué puede ver el modelo de los datos a los que puede acceder cada miembro.",
-        "aboutProvider": "Las respuestas las genera {provider}.",
-        "aboutRedaction": "Se aplican primero las reglas de ocultación de datos sensibles.",
-        "levelSchemaLine": "Solo nombres de stream y de campos.",
-        "levelAggregatesLine": "Incluye recuentos y percentiles.",
-        "levelRawLine": "Incluye filas de logs y atributos de span.",
-        "notice": "El modelo puede ver registros individuales hasta que el agente se actualice para admitir otras opciones.",
-        "aboutProviderRedaction": "Las respuestas las genera {provider}. Se aplican primero las reglas de ocultación de datos sensibles."
+        "levelSchema": "Solo esquema"
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
-      "forbidden": "No tienes acceso a estos ajustes.",
-      "unsupported": "Per-organization @:{'brand.autobot'} settings need a newer server version.",
-      "saved": "@:{'brand.autobot'} settings saved",
-      "policy": {
-        "title": "Permisos y uso compartido de chats",
-        "description": "Choose what @:{'brand.autobot'} can do and how members can share chats.",
-        "tier": "Modo de permisos",
-        "tierRead": "Solo lectura",
-        "tierReadLine": "@:{'brand.autobot'} can inspect data and run queries. Changes are blocked.",
-        "tierPropose": "Modo de planificación",
-        "tierProposeLine": "@:{'brand.autobot'} can suggest changes. You apply them yourself.",
-        "tierAct": "Pedir aprobación (predeterminado)",
-        "tierActLine": "Aprueba una herramienta una vez, para este chat o para chats futuros. Las eliminaciones siempre requieren aprobación.",
-        "tierNeedsAgent": "El modo predeterminado se aplica hasta que el agente se actualice para admitir otras opciones.",
-        "orgSharing": "Compartir chats en esta organización",
-        "orgSharingLine": "Los miembros con acceso para compartir pueden compartir chats con otras personas de esta organización.",
-        "publicSharing": "Enlaces públicos de chats",
-        "publicSharingLine": "Los miembros con acceso para compartir pueden crear enlaces que abren un chat sin iniciar sesión.",
-        "publicSharingDeploymentOff": "Los enlaces públicos están desactivados en esta implementación.",
-        "publicOff": {
-          "title": "¿Desactivar los enlaces públicos?",
-          "message": "{count} enlace existente dejará de funcionar. | {count} enlaces existentes dejarán de funcionar.",
-          "confirm": "Desactivar enlaces públicos"
-        }
-      }
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
     },
     "runs": {
       "agent": {

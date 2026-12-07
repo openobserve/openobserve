@@ -175,6 +175,8 @@ const { email, checking } = useReaderSession({
 const signedIn = computed(() => !!email.value);
 const ossBuild = config.isEnterprise !== "true" && config.isCloud !== "true";
 const aiEnabled = computed(() => vuex.state.zoConfig?.ai_enabled !== false);
+// An org link is dead while the deployment has sharing off, so it reads as unavailable, not as a permission gap.
+const sharingOff = computed(() => vuex.state.zoConfig?.ai_chat_sharing_enabled === false);
 const capability = computed(() =>
   props.isPublic ? null : (runtime.value?.capability.capability.value ?? null),
 );
@@ -194,7 +196,7 @@ const chatQuery = useQuery(() =>
         retry,
       })
     : Object.assign(sharedChatQuery(org.value, props.token), {
-        enabled: !!props.token && !!org.value && !ossBuild && aiEnabled.value,
+        enabled: !!props.token && !!org.value && !ossBuild && aiEnabled.value && !sharingOff.value,
         retry,
       }),
 );
@@ -212,6 +214,7 @@ const errorStatus = computed(() => statusOfError(chatQuery.error.value));
 const pageState = computed<SharedPageState | "ready">(() => {
   if (ossBuild) return "oss";
   if (!props.isPublic && !aiEnabled.value) return "not_configured";
+  if (!props.isPublic && sharingOff.value) return "not_found";
   const status = errorStatus.value;
   // A public link answers 401 when public sharing is off on this server.
   if (status === 404 || (status === 401 && props.isPublic)) return "not_found";

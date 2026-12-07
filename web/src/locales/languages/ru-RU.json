@@ -17887,8 +17887,7 @@
       "sectionDesc": "Просматривайте, кто и как входит через SSO, отзывайте способы входа у ушедших пользователей и исправляйте неудачные входы.",
       "droppedAttempts": "Старая попытка не показана: {count} (лимит {limit}) | Старых попыток не показано: {count} (лимит {limit})",
       "verifiedByDns": "Подтверждено DNS-записью"
-    },
-    "autobotDesc": "Разрешения, общий доступ к чатам и то, что видит модель"
+    }
   },
   "reports": {
     "history": {
@@ -37911,46 +37910,9 @@
         "level": "Что видит модель",
         "levelAggregates": "Схема и агрегаты",
         "levelRaw": "Схема, агрегаты и сырые строки",
-        "levelRawDefault": "Все доступные данные (по умолчанию)",
-        "levelSchema": "Только схема",
-        "levelStructureOnly": "Только структура потока",
-        "levelStructureAndSummaries": "Структура и сводки",
-        "title": "Данные, передаваемые модели",
-        "description": "Выберите, какие данные из доступных каждому участнику может видеть модель.",
-        "aboutProvider": "Ответы генерируются {provider}.",
-        "aboutRedaction": "Сначала применяются правила маскирования конфиденциальных данных.",
-        "levelSchemaLine": "Только имена потоков и полей.",
-        "levelAggregatesLine": "Включает счётчики и перцентили.",
-        "levelRawLine": "Включает строки логов и атрибуты спанов.",
-        "notice": "Модель видит отдельные записи, пока агент не будет обновлён для поддержки других вариантов.",
-        "aboutProviderRedaction": "Ответы генерируются {provider}. Сначала применяются правила маскирования конфиденциальных данных."
+        "levelSchema": "Только схема"
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
-      "forbidden": "У вас нет доступа к этим настройкам.",
-      "unsupported": "Per-organization @:{'brand.autobot'} settings need a newer server version.",
-      "saved": "@:{'brand.autobot'} settings saved",
-      "policy": {
-        "title": "Разрешения и общий доступ к чатам",
-        "description": "Choose what @:{'brand.autobot'} can do and how members can share chats.",
-        "tier": "Режим разрешений",
-        "tierRead": "Только чтение",
-        "tierReadLine": "@:{'brand.autobot'} can inspect data and run queries. Changes are blocked.",
-        "tierPropose": "Режим плана",
-        "tierProposeLine": "@:{'brand.autobot'} can suggest changes. You apply them yourself.",
-        "tierAct": "Запрашивать подтверждение (по умолчанию)",
-        "tierActLine": "Подтвердить инструмент один раз, для этого чата или для будущих чатов. Удаление всегда требует подтверждения.",
-        "tierNeedsAgent": "Режим по умолчанию действует, пока агент не будет обновлён для поддержки других вариантов.",
-        "orgSharing": "Делиться чатами в этой организации",
-        "orgSharingLine": "Участники с правом общего доступа могут делиться чатами с другими в этой организации.",
-        "publicSharing": "Публичные ссылки на чаты",
-        "publicSharingLine": "Участники с правом общего доступа могут создавать ссылки, открывающие чат без входа в систему.",
-        "publicSharingDeploymentOff": "Публичные ссылки отключены для этого развёртывания.",
-        "publicOff": {
-          "title": "Отключить публичные ссылки?",
-          "message": "{count} существующая ссылка перестанет работать. | {count} существующих ссылок перестанут работать.",
-          "confirm": "Отключить публичные ссылки"
-        }
-      }
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
     },
     "runs": {
       "agent": {

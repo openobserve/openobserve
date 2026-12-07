@@ -17887,8 +17887,7 @@
       "sectionDesc": "Zie wie en hoe er met SSO inlogt, trek de methoden in van gebruikers die zijn vertrokken en los mislukte aanmeldingen op.",
       "droppedAttempts": "{count} oudere poging wordt niet getoond (limiet {limit}) | {count} oudere pogingen worden niet getoond (limiet {limit})",
       "verifiedByDns": "Geverifieerd via DNS-record"
-    },
-    "autobotDesc": "Machtigingen, chat delen en wat het model kan zien"
+    }
   },
   "reports": {
     "history": {
@@ -37911,46 +37910,9 @@
         "level": "Wat het model kan zien",
         "levelAggregates": "Schema en aggregaties",
         "levelRaw": "Schema, aggregaties en ruwe rijen",
-        "levelRawDefault": "Alle toegankelijke gegevens (standaard)",
-        "levelSchema": "Alleen schema",
-        "levelStructureOnly": "Alleen streamstructuur",
-        "levelStructureAndSummaries": "Structuur en samenvattingen",
-        "title": "Gegevens die naar het model worden verzonden",
-        "description": "Kies wat het model kan zien van de gegevens waartoe elk lid toegang heeft.",
-        "aboutProvider": "Antwoorden worden gegenereerd door {provider}.",
-        "aboutRedaction": "Regels voor het redigeren van gevoelige gegevens worden eerst toegepast.",
-        "levelSchemaLine": "Alleen stream- en veldnamen.",
-        "levelAggregatesLine": "Bevat aantallen en percentielen.",
-        "levelRawLine": "Bevat logregels en span-attributen.",
-        "notice": "Het model kan afzonderlijke records zien totdat de agent wordt bijgewerkt om andere opties te ondersteunen.",
-        "aboutProviderRedaction": "Antwoorden worden gegenereerd door {provider}. Regels voor het redigeren van gevoelige gegevens worden eerst toegepast."
+        "levelSchema": "Alleen schema"
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
-      "forbidden": "Je hebt geen toegang tot deze instellingen.",
-      "unsupported": "Per-organization @:{'brand.autobot'} settings need a newer server version.",
-      "saved": "@:{'brand.autobot'} settings saved",
-      "policy": {
-        "title": "Machtigingen en chat delen",
-        "description": "Choose what @:{'brand.autobot'} can do and how members can share chats.",
-        "tier": "Machtigingsmodus",
-        "tierRead": "Alleen-lezen",
-        "tierReadLine": "@:{'brand.autobot'} can inspect data and run queries. Changes are blocked.",
-        "tierPropose": "Planmodus",
-        "tierProposeLine": "@:{'brand.autobot'} can suggest changes. You apply them yourself.",
-        "tierAct": "Vragen om goedkeuring (standaard)",
-        "tierActLine": "Keur een tool één keer goed, voor deze chat of voor toekomstige chats. Verwijderingen vereisen altijd goedkeuring.",
-        "tierNeedsAgent": "De standaardmodus geldt totdat de agent wordt bijgewerkt om andere opties te ondersteunen.",
-        "orgSharing": "Chats delen binnen deze organisatie",
-        "orgSharingLine": "Leden met deeltoegang kunnen chats delen met anderen in deze organisatie.",
-        "publicSharing": "Openbare chatlinks",
-        "publicSharingLine": "Leden met deeltoegang kunnen links maken waarmee een chat wordt geopend zonder in te loggen.",
-        "publicSharingDeploymentOff": "Openbare links zijn uitgeschakeld voor deze deployment.",
-        "publicOff": {
-          "title": "Openbare links uitschakelen?",
-          "message": "{count} bestaande link werkt niet meer. | {count} bestaande links werken niet meer.",
-          "confirm": "Openbare links uitschakelen"
-        }
-      }
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
     },
     "runs": {
       "agent": {

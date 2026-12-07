@@ -17887,8 +17887,7 @@
       "sectionDesc": "Sehen Sie, wer sich wie per SSO anmeldet, widerrufen Sie die Methoden ausgeschiedener Benutzer und beheben Sie fehlgeschlagene Anmeldungen.",
       "droppedAttempts": "{count} älterer Versuch wird nicht angezeigt (Limit {limit}) | {count} ältere Versuche werden nicht angezeigt (Limit {limit})",
       "verifiedByDns": "Per DNS-Eintrag verifiziert"
-    },
-    "autobotDesc": "Berechtigungen, Chat-Freigabe und was das Modell sehen kann"
+    }
   },
   "reports": {
     "history": {
@@ -37911,46 +37910,9 @@
         "level": "Was das Modell sehen kann",
         "levelAggregates": "Schema und Aggregate",
         "levelRaw": "Schema, Aggregate und Rohzeilen",
-        "levelRawDefault": "Alle zugänglichen Daten (Standard)",
-        "levelSchema": "Nur Schema",
-        "levelStructureOnly": "Nur Stream-Struktur",
-        "levelStructureAndSummaries": "Struktur und Zusammenfassungen",
-        "title": "An das Modell gesendete Daten",
-        "description": "Wählen Sie aus, was das Modell von den Daten sehen kann, auf die jedes Mitglied zugreifen kann.",
-        "aboutProvider": "Antworten werden von {provider} generiert.",
-        "aboutRedaction": "Regeln zur Schwärzung sensibler Daten werden zuerst angewendet.",
-        "levelSchemaLine": "Nur Stream- und Feldnamen.",
-        "levelAggregatesLine": "Enthält Anzahlen und Perzentile.",
-        "levelRawLine": "Enthält Log-Zeilen und Span-Attribute.",
-        "notice": "Das Modell kann einzelne Datensätze sehen, bis der Agent aktualisiert wird, um andere Optionen zu unterstützen.",
-        "aboutProviderRedaction": "Antworten werden von {provider} generiert. Regeln zur Schwärzung sensibler Daten werden zuerst angewendet."
+        "levelSchema": "Nur Schema"
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
-      "forbidden": "Sie haben keinen Zugriff auf diese Einstellungen.",
-      "unsupported": "Per-organization @:{'brand.autobot'} settings need a newer server version.",
-      "saved": "@:{'brand.autobot'} settings saved",
-      "policy": {
-        "title": "Berechtigungen und Chat-Freigabe",
-        "description": "Choose what @:{'brand.autobot'} can do and how members can share chats.",
-        "tier": "Berechtigungsmodus",
-        "tierRead": "Schreibgeschützt",
-        "tierReadLine": "@:{'brand.autobot'} can inspect data and run queries. Changes are blocked.",
-        "tierPropose": "Planmodus",
-        "tierProposeLine": "@:{'brand.autobot'} can suggest changes. You apply them yourself.",
-        "tierAct": "Genehmigung anfordern (Standard)",
-        "tierActLine": "Ein Tool einmal, für diesen Chat oder für zukünftige Chats genehmigen. Löschungen erfordern immer eine Genehmigung.",
-        "tierNeedsAgent": "Der Standardmodus gilt, bis der Agent aktualisiert wird, um andere Optionen zu unterstützen.",
-        "orgSharing": "Chats in dieser Organisation teilen",
-        "orgSharingLine": "Mitglieder mit Freigabezugriff können Chats mit anderen in dieser Organisation teilen.",
-        "publicSharing": "Öffentliche Chat-Links",
-        "publicSharingLine": "Mitglieder mit Freigabezugriff können Links erstellen, die einen Chat ohne Anmeldung öffnen.",
-        "publicSharingDeploymentOff": "Öffentliche Links sind für diese Bereitstellung deaktiviert.",
-        "publicOff": {
-          "title": "Öffentliche Links deaktivieren?",
-          "message": "{count} vorhandener Link funktioniert nicht mehr. | {count} vorhandene Links funktionieren nicht mehr.",
-          "confirm": "Öffentliche Links deaktivieren"
-        }
-      }
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
     },
     "runs": {
       "agent": {

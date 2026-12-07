@@ -17887,8 +17887,7 @@
       "sectionDesc": "اطّلع على من يسجّل الدخول عبر SSO وكيفية ذلك، وألغِ طرق المستخدمين المغادرين، وأصلح محاولات تسجيل الدخول الفاشلة.",
       "droppedAttempts": "لا تُعرض {count} محاولة أقدم (الحد الأقصى {limit}) | لا تُعرض {count} محاولات أقدم (الحد الأقصى {limit})",
       "verifiedByDns": "تم التحقق عبر سجل DNS"
-    },
-    "autobotDesc": "الأذونات ومشاركة الدردشة وما يمكن للنموذج رؤيته"
+    }
   },
   "reports": {
     "history": {
@@ -37911,46 +37910,9 @@
         "level": "ما يمكن للنموذج رؤيته",
         "levelAggregates": "المخطط والتجميعات",
         "levelRaw": "المخطط والتجميعات والصفوف الخام",
-        "levelRawDefault": "جميع البيانات المتاحة (افتراضي)",
-        "levelSchema": "المخطط فقط",
-        "levelStructureOnly": "بنية التدفق فقط",
-        "levelStructureAndSummaries": "البنية والملخصات",
-        "title": "البيانات المرسلة إلى النموذج",
-        "description": "اختر ما يمكن للنموذج رؤيته من البيانات التي يمكن لكل عضو الوصول إليها.",
-        "aboutProvider": "يتم إنشاء الإجابات بواسطة {provider}.",
-        "aboutRedaction": "تُطبّق قواعد تنقيح البيانات الحساسة أولًا.",
-        "levelSchemaLine": "أسماء التدفقات والحقول فقط.",
-        "levelAggregatesLine": "يتضمن العدّات والمئينات.",
-        "levelRawLine": "يتضمن صفوف السجلات وسمات الامتدادات.",
-        "notice": "يمكن للنموذج رؤية السجلات الفردية حتى يتم تحديث الوكيل لدعم خيارات أخرى.",
-        "aboutProviderRedaction": "يتم إنشاء الإجابات بواسطة {provider}. تُطبّق قواعد تنقيح البيانات الحساسة أولًا."
+        "levelSchema": "المخطط فقط"
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
-      "forbidden": "ليس لديك حق الوصول إلى هذه الإعدادات.",
-      "unsupported": "Per-organization @:{'brand.autobot'} settings need a newer server version.",
-      "saved": "@:{'brand.autobot'} settings saved",
-      "policy": {
-        "title": "الأذونات ومشاركة الدردشة",
-        "description": "Choose what @:{'brand.autobot'} can do and how members can share chats.",
-        "tier": "وضع الأذونات",
-        "tierRead": "للقراءة فقط",
-        "tierReadLine": "@:{'brand.autobot'} can inspect data and run queries. Changes are blocked.",
-        "tierPropose": "وضع الخطة",
-        "tierProposeLine": "@:{'brand.autobot'} can suggest changes. You apply them yourself.",
-        "tierAct": "اطلب الموافقة (افتراضي)",
-        "tierActLine": "وافق على أداة مرة واحدة، لهذه الدردشة، أو للدردشات المستقبلية. تتطلب عمليات الحذف الموافقة دائمًا.",
-        "tierNeedsAgent": "يُطبّق الوضع الافتراضي حتى يتم تحديث الوكيل لدعم خيارات أخرى.",
-        "orgSharing": "مشاركة الدردشات في هذه المؤسسة",
-        "orgSharingLine": "يمكن للأعضاء الذين لديهم صلاحية المشاركة مشاركة الدردشات مع آخرين في هذه المؤسسة.",
-        "publicSharing": "روابط الدردشة العامة",
-        "publicSharingLine": "يمكن للأعضاء الذين لديهم صلاحية المشاركة إنشاء روابط تفتح دردشة دون تسجيل الدخول.",
-        "publicSharingDeploymentOff": "الروابط العامة معطّلة في هذا النشر.",
-        "publicOff": {
-          "title": "هل تريد إيقاف الروابط العامة؟",
-          "message": "{count} رابط موجود سيتوقف عن العمل. | {count} روابط موجودة ستتوقف عن العمل.",
-          "confirm": "إيقاف الروابط العامة"
-        }
-      }
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
     },
     "runs": {
       "agent": {

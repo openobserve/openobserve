@@ -17887,8 +17887,7 @@
       "sectionDesc": "誰がどのように SSO でサインインしているかを確認し、退職したユーザーの認証方法を取り消し、失敗したサインインを修正します。",
       "droppedAttempts": "{count} 件の古い試行は表示されていません（上限 {limit}） | {count} 件の古い試行は表示されていません（上限 {limit}）",
       "verifiedByDns": "DNS レコードで確認済み"
-    },
-    "autobotDesc": "権限、チャット共有、モデルが参照できる内容"
+    }
   },
   "reports": {
     "history": {
@@ -37911,46 +37910,9 @@
         "level": "モデルが参照できる内容",
         "levelAggregates": "スキーマと集計値",
         "levelRaw": "スキーマ、集計値、生データ行",
-        "levelRawDefault": "アクセス可能なすべてのデータ（デフォルト）",
-        "levelSchema": "スキーマのみ",
-        "levelStructureOnly": "ストリーム構造のみ",
-        "levelStructureAndSummaries": "構造とサマリー",
-        "title": "モデルに送信されるデータ",
-        "description": "各メンバーがアクセスできるデータのうち、モデルが参照できる範囲を選択します。",
-        "aboutProvider": "回答は {provider} によって生成されます。",
-        "aboutRedaction": "機密データのマスキングルールが先に適用されます。",
-        "levelSchemaLine": "ストリーム名とフィールド名のみ。",
-        "levelAggregatesLine": "件数とパーセンタイルを含みます。",
-        "levelRawLine": "ログ行とスパン属性を含みます。",
-        "notice": "エージェントが他のオプションに対応するよう更新されるまで、モデルは個々のレコードを参照できます。",
-        "aboutProviderRedaction": "回答は {provider} によって生成されます。機密データのマスキングルールが先に適用されます。"
+        "levelSchema": "スキーマのみ"
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
-      "forbidden": "これらの設定へのアクセス権がありません。",
-      "unsupported": "Per-organization @:{'brand.autobot'} settings need a newer server version.",
-      "saved": "@:{'brand.autobot'} settings saved",
-      "policy": {
-        "title": "権限とチャット共有",
-        "description": "Choose what @:{'brand.autobot'} can do and how members can share chats.",
-        "tier": "権限モード",
-        "tierRead": "読み取り専用",
-        "tierReadLine": "@:{'brand.autobot'} can inspect data and run queries. Changes are blocked.",
-        "tierPropose": "プランモード",
-        "tierProposeLine": "@:{'brand.autobot'} can suggest changes. You apply them yourself.",
-        "tierAct": "承認を求める（デフォルト）",
-        "tierActLine": "ツールを1回だけ、このチャットのみ、または今後のチャットに対して承認できます。削除操作は常に承認が必要です。",
-        "tierNeedsAgent": "エージェントが他のオプションに対応するよう更新されるまで、デフォルトモードが適用されます。",
-        "orgSharing": "この組織内でチャットを共有",
-        "orgSharingLine": "共有アクセス権を持つメンバーは、この組織内の他のメンバーとチャットを共有できます。",
-        "publicSharing": "公開チャットリンク",
-        "publicSharingLine": "共有アクセス権を持つメンバーは、サインインせずにチャットを開けるリンクを作成できます。",
-        "publicSharingDeploymentOff": "このデプロイメントでは公開リンクは無効です。",
-        "publicOff": {
-          "title": "公開リンクを無効にしますか？",
-          "message": "{count} 件の既存リンクが機能しなくなります。 | {count} 件の既存リンクが機能しなくなります。",
-          "confirm": "公開リンクを無効にする"
-        }
-      }
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
     },
     "runs": {
       "agent": {
