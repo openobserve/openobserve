@@ -1,0 +1,490 @@
+{
+  "version": 8,
+  "dashboardId": "",
+  "title": "Redfish servers",
+  "description": "Temperatures, fan speeds, power consumption and component health for servers polled over Redfish. Use the Server filter at the top.",
+  "role": "",
+  "owner": "",
+  "created": "2026-12-04T00:00:00Z",
+  "tabs": [
+    {
+      "tabId": "default",
+      "name": "Overview",
+      "panels": [
+        {
+          "id": "redfish_servers_reporting",
+          "type": "metric",
+          "title": "Servers reporting",
+          "description": "",
+          "config": {
+            "show_legends": false,
+            "legends_position": "bottom",
+            "unit": "numbers",
+            "unit_custom": null,
+            "drilldown": [],
+            "decimals": 0
+          },
+          "queryType": "promql",
+          "queries": [
+            {
+              "query": "count(count by (address)(redfish_thermal_temperatures_reading_celsius{address=~\"$address\"}))",
+              "vrlFunctionQuery": "",
+              "customQuery": true,
+              "fields": {
+                "stream": "default",
+                "stream_type": "logs",
+                "x": [],
+                "y": [],
+                "z": [],
+                "breakdown": [],
+                "filter": {
+                  "filterType": "group",
+                  "logicalOperator": "AND",
+                  "conditions": []
+                }
+              },
+              "config": {
+                "promql_legend": ""
+              }
+            }
+          ],
+          "layout": {
+            "x": 0,
+            "y": 0,
+            "w": 48,
+            "h": 6,
+            "i": 0
+          }
+        },
+        {
+          "id": "redfish_max_temperature",
+          "type": "metric",
+          "title": "Hottest sensor",
+          "description": "",
+          "config": {
+            "show_legends": false,
+            "legends_position": "bottom",
+            "unit": "celsius",
+            "unit_custom": null,
+            "drilldown": [],
+            "decimals": 0
+          },
+          "queryType": "promql",
+          "queries": [
+            {
+              "query": "max(redfish_thermal_temperatures_reading_celsius{address=~\"$address\"})",
+              "vrlFunctionQuery": "",
+              "customQuery": true,
+              "fields": {
+                "stream": "default",
+                "stream_type": "logs",
+                "x": [],
+                "y": [],
+                "z": [],
+                "breakdown": [],
+                "filter": {
+                  "filterType": "group",
+                  "logicalOperator": "AND",
+                  "conditions": []
+                }
+              },
+              "config": {
+                "promql_legend": ""
+              }
+            }
+          ],
+          "layout": {
+            "x": 48,
+            "y": 0,
+            "w": 48,
+            "h": 6,
+            "i": 1
+          }
+        },
+        {
+          "id": "redfish_total_power",
+          "type": "metric",
+          "title": "Power consumption",
+          "description": "",
+          "config": {
+            "show_legends": false,
+            "legends_position": "bottom",
+            "unit": "custom",
+            "unit_custom": " W",
+            "drilldown": [],
+            "decimals": 0
+          },
+          "queryType": "promql",
+          "queries": [
+            {
+              "query": "sum(max by (address, member_id)(redfish_power_powercontrol_power_consumed_watts{address=~\"$address\"}))",
+              "vrlFunctionQuery": "",
+              "customQuery": true,
+              "fields": {
+                "stream": "default",
+                "stream_type": "logs",
+                "x": [],
+                "y": [],
+                "z": [],
+                "breakdown": [],
+                "filter": {
+                  "filterType": "group",
+                  "logicalOperator": "AND",
+                  "conditions": []
+                }
+              },
+              "config": {
+                "promql_legend": ""
+              }
+            }
+          ],
+          "layout": {
+            "x": 96,
+            "y": 0,
+            "w": 48,
+            "h": 6,
+            "i": 2
+          }
+        },
+        {
+          "id": "redfish_components_not_ok",
+          "type": "metric",
+          "title": "Components not OK",
+          "description": "",
+          "config": {
+            "show_legends": false,
+            "legends_position": "bottom",
+            "unit": "numbers",
+            "unit_custom": null,
+            "drilldown": [],
+            "decimals": 0
+          },
+          "queryType": "promql",
+          "queries": [
+            {
+              "query": "count(count by (address, name, health)(redfish_thermal_temperatures_reading_celsius{address=~\"$address\",health=~\"Warning|Critical\"}) or count by (address, name, health)(redfish_thermal_fans_reading_rpm{address=~\"$address\",health=~\"Warning|Critical\"}) or count by (address, name, health)(redfish_thermal_fans_reading_percent{address=~\"$address\",health=~\"Warning|Critical\"}) or count by (address, name, health)(redfish_power_powersupplies_last_power_output_watts{address=~\"$address\",health=~\"Warning|Critical\"})) or vector(0)",
+              "vrlFunctionQuery": "",
+              "customQuery": true,
+              "fields": {
+                "stream": "default",
+                "stream_type": "logs",
+                "x": [],
+                "y": [],
+                "z": [],
+                "breakdown": [],
+                "filter": {
+                  "filterType": "group",
+                  "logicalOperator": "AND",
+                  "conditions": []
+                }
+              },
+              "config": {
+                "promql_legend": ""
+              }
+            }
+          ],
+          "layout": {
+            "x": 144,
+            "y": 0,
+            "w": 48,
+            "h": 6,
+            "i": 3
+          }
+        },
+        {
+          "id": "redfish_temperatures",
+          "type": "line",
+          "title": "Temperatures (top 10 sensors)",
+          "description": "",
+          "config": {
+            "show_legends": true,
+            "legends_position": "bottom",
+            "unit": "celsius",
+            "unit_custom": null,
+            "drilldown": []
+          },
+          "queryType": "promql",
+          "queries": [
+            {
+              "query": "topk(10, redfish_thermal_temperatures_reading_celsius{address=~\"$address\"})",
+              "vrlFunctionQuery": "",
+              "customQuery": true,
+              "fields": {
+                "stream": "default",
+                "stream_type": "logs",
+                "x": [],
+                "y": [],
+                "z": [],
+                "breakdown": [],
+                "filter": {
+                  "filterType": "group",
+                  "logicalOperator": "AND",
+                  "conditions": []
+                }
+              },
+              "config": {
+                "promql_legend": "{address} {name}"
+              }
+            }
+          ],
+          "layout": {
+            "x": 0,
+            "y": 6,
+            "w": 96,
+            "h": 16,
+            "i": 4
+          }
+        },
+        {
+          "id": "redfish_fan_rpm",
+          "type": "line",
+          "title": "Fan speed (RPM)",
+          "description": "",
+          "config": {
+            "show_legends": true,
+            "legends_position": "bottom",
+            "unit": "custom",
+            "unit_custom": " RPM",
+            "drilldown": []
+          },
+          "queryType": "promql",
+          "queries": [
+            {
+              "query": "topk(10, redfish_thermal_fans_reading_rpm{address=~\"$address\"})",
+              "vrlFunctionQuery": "",
+              "customQuery": true,
+              "fields": {
+                "stream": "default",
+                "stream_type": "logs",
+                "x": [],
+                "y": [],
+                "z": [],
+                "breakdown": [],
+                "filter": {
+                  "filterType": "group",
+                  "logicalOperator": "AND",
+                  "conditions": []
+                }
+              },
+              "config": {
+                "promql_legend": "{address} {name}"
+              }
+            }
+          ],
+          "layout": {
+            "x": 96,
+            "y": 6,
+            "w": 96,
+            "h": 16,
+            "i": 5
+          }
+        },
+        {
+          "id": "redfish_fan_percent",
+          "type": "line",
+          "title": "Fan speed (percent, for fans that report it)",
+          "description": "",
+          "config": {
+            "show_legends": true,
+            "legends_position": "bottom",
+            "unit": "percent",
+            "unit_custom": null,
+            "drilldown": []
+          },
+          "queryType": "promql",
+          "queries": [
+            {
+              "query": "topk(10, redfish_thermal_fans_reading_percent{address=~\"$address\"})",
+              "vrlFunctionQuery": "",
+              "customQuery": true,
+              "fields": {
+                "stream": "default",
+                "stream_type": "logs",
+                "x": [],
+                "y": [],
+                "z": [],
+                "breakdown": [],
+                "filter": {
+                  "filterType": "group",
+                  "logicalOperator": "AND",
+                  "conditions": []
+                }
+              },
+              "config": {
+                "promql_legend": "{address} {name}"
+              }
+            }
+          ],
+          "layout": {
+            "x": 0,
+            "y": 22,
+            "w": 96,
+            "h": 16,
+            "i": 6
+          }
+        },
+        {
+          "id": "redfish_power_by_server",
+          "type": "line",
+          "title": "Power consumption by server",
+          "description": "",
+          "config": {
+            "show_legends": true,
+            "legends_position": "bottom",
+            "unit": "custom",
+            "unit_custom": " W",
+            "drilldown": []
+          },
+          "queryType": "promql",
+          "queries": [
+            {
+              "query": "sum by (address, source)(max by (address, source, member_id)(redfish_power_powercontrol_power_consumed_watts{address=~\"$address\"}))",
+              "vrlFunctionQuery": "",
+              "customQuery": true,
+              "fields": {
+                "stream": "default",
+                "stream_type": "logs",
+                "x": [],
+                "y": [],
+                "z": [],
+                "breakdown": [],
+                "filter": {
+                  "filterType": "group",
+                  "logicalOperator": "AND",
+                  "conditions": []
+                }
+              },
+              "config": {
+                "promql_legend": "{address} {source}"
+              }
+            }
+          ],
+          "layout": {
+            "x": 96,
+            "y": 22,
+            "w": 96,
+            "h": 16,
+            "i": 7
+          }
+        },
+        {
+          "id": "redfish_psu_output",
+          "type": "line",
+          "title": "Power supply output",
+          "description": "",
+          "config": {
+            "show_legends": true,
+            "legends_position": "bottom",
+            "unit": "custom",
+            "unit_custom": " W",
+            "drilldown": []
+          },
+          "queryType": "promql",
+          "queries": [
+            {
+              "query": "redfish_power_powersupplies_last_power_output_watts{address=~\"$address\"}",
+              "vrlFunctionQuery": "",
+              "customQuery": true,
+              "fields": {
+                "stream": "default",
+                "stream_type": "logs",
+                "x": [],
+                "y": [],
+                "z": [],
+                "breakdown": [],
+                "filter": {
+                  "filterType": "group",
+                  "logicalOperator": "AND",
+                  "conditions": []
+                }
+              },
+              "config": {
+                "promql_legend": "{address} {name}"
+              }
+            }
+          ],
+          "layout": {
+            "x": 0,
+            "y": 38,
+            "w": 96,
+            "h": 16,
+            "i": 8
+          }
+        },
+        {
+          "id": "redfish_unhealthy",
+          "type": "table",
+          "title": "Components in Warning or Critical",
+          "description": "Temperature sensors, fans and power supplies whose BMC reports Warning or Critical health.",
+          "config": {
+            "show_legends": true,
+            "legends_position": "bottom",
+            "unit": "numbers",
+            "unit_custom": null,
+            "drilldown": [],
+            "decimals": 0,
+            "promql_table_mode": "all"
+          },
+          "queryType": "promql",
+          "queries": [
+            {
+              "query": "count by (address, name, health)(redfish_thermal_temperatures_reading_celsius{address=~\"$address\",health=~\"Warning|Critical\"}) or count by (address, name, health)(redfish_thermal_fans_reading_rpm{address=~\"$address\",health=~\"Warning|Critical\"}) or count by (address, name, health)(redfish_thermal_fans_reading_percent{address=~\"$address\",health=~\"Warning|Critical\"}) or count by (address, name, health)(redfish_power_powersupplies_last_power_output_watts{address=~\"$address\",health=~\"Warning|Critical\"})",
+              "vrlFunctionQuery": "",
+              "customQuery": true,
+              "fields": {
+                "stream": "default",
+                "stream_type": "logs",
+                "x": [],
+                "y": [],
+                "z": [],
+                "breakdown": [],
+                "filter": {
+                  "filterType": "group",
+                  "logicalOperator": "AND",
+                  "conditions": []
+                }
+              },
+              "config": {
+                "promql_legend": "{address} {name} {health}"
+              }
+            }
+          ],
+          "layout": {
+            "x": 96,
+            "y": 38,
+            "w": 96,
+            "h": 16,
+            "i": 9
+          }
+        }
+      ]
+    }
+  ],
+  "variables": {
+    "list": [
+      {
+        "type": "query_values",
+        "name": "address",
+        "label": "Server",
+        "query_data": {
+          "stream_type": "metrics",
+          "query_type": "promql",
+          "stream": "redfish_thermal_temperatures_reading_celsius",
+          "field": "address",
+          "max_record_size": 5000,
+          "filter": []
+        },
+        "value": "",
+        "options": [],
+        "multiSelect": true,
+        "selectAllValueForMultiSelect": "all",
+        "scope": "global"
+      }
+    ],
+    "showDynamicFilters": true
+  },
+  "defaultDatetimeDuration": {
+    "type": "relative",
+    "relativeTimePeriod": "3h"
+  }
+}

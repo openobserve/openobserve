@@ -72,7 +72,6 @@ type StreamResponseType =
   | "progress"
   | "error"
   | "end"
-  | "pattern_extraction_result"
   | "promql_response"
   | "promql_metadata";
 
@@ -323,9 +322,6 @@ const useHttpStreaming = () => {
               break;
             case "search_response_hits":
               onData(eventTraceId, "search_response_hits", data);
-              break;
-            case "pattern_extraction_result":
-              onData(eventTraceId, "pattern_extraction_result", data);
               break;
             case "promql_response":
               onData(eventTraceId, "promql_response", data);
@@ -596,13 +592,6 @@ const useHttpStreaming = () => {
     };
   };
 
-  const convertToPatternResult = (type: string, data: any) => {
-    return {
-      type: "pattern_extraction_result",
-      content: data,
-    };
-  };
-
   const convertToPromQLResponse = (traceId: string, response: any) => {
     // Backend sends: PromqlResponse { data: QueryResult { result_type, result } }
     // We need to extract the QueryResult and return it in a format compatible with the old API
@@ -628,7 +617,6 @@ const useHttpStreaming = () => {
   const wsMapper = {
     search_response_metadata: convertToWsResponse,
     search_response_hits: convertToWsResponse,
-    pattern_extraction_result: convertToPatternResult,
     promql_response: convertToPromQLResponse,
     promql_metadata: convertToPromQLMetadata,
     progress: convertToWsEventProgress,

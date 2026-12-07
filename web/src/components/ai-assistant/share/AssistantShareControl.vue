@@ -35,6 +35,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :z-index="zIndex"
       :aria-label="t('assistant.share.title')"
       :content-class="quickWidth"
+      @open-auto-focus="focusCopy"
     >
       <AssistantShareQuick
         v-if="open"
@@ -149,6 +150,16 @@ const created = ref<ShareView | null>(null);
 const anotherLink = ref(false);
 const escaped = ref(false);
 
+// The read-only link field would otherwise open with a focus ring before any click.
+function focusCopy(event: Event): void {
+  const copy = (event.target as HTMLElement | null)?.querySelector<HTMLElement>(
+    '[data-test="assistant-share-quick-copy"]',
+  );
+  if (!copy) return;
+  event.preventDefault();
+  copy.focus();
+}
+
 const org = computed(
   () => view.session.value?.org ?? vuex.state.selectedOrganization?.identifier ?? "",
 );
@@ -169,6 +180,7 @@ const sharesRead = useQuery(() =>
       !!org.value &&
       !!props.sid &&
       capability.value.persistence &&
+      capability.value.sharing &&
       capability.value.canShareRead !== "no" &&
       stored.value,
   }),
@@ -191,7 +203,7 @@ const state = computed(() => {
   const session = view.session.value;
   const turn = view.turn.value;
   return shareButtonState({
-    persistence: capability.value.persistence,
+    persistence: capability.value.persistence && capability.value.sharing,
     canShare: capability.value.canShare,
     denied: isShareDenied(org.value),
     // A history row's chat is not loaded, and a listed chat always holds a turn.

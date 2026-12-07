@@ -308,6 +308,15 @@ export const ALERT_FIND_ENTRIES: readonly AlertFindEntry[] = [
     targets: ["alert-notify-on-recovery-toggle"],
   },
   {
+    id: "warningDestinations",
+    labelKey: "alerts.tiers.names.warningDestinations",
+    aliases: ["warning destinations", "warning channel", "per level", "severity routing"],
+    section: "notify",
+    tier: "smart",
+    groupKey: MORE,
+    targets: ["alert-settings-warning-destinations", "warning-alert-destinations-select"],
+  },
+  {
     id: "oncall",
     labelKey: "alerts.oncallTeam",
     aliases: ["oncall", "on call", "rotation", "escalation", "pager"],

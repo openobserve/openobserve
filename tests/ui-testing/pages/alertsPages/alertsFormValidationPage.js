@@ -122,6 +122,9 @@ export class AlertsFormValidationPage {
     this.wizardStreamNameDropdown     = '[data-test="add-alert-stream-name-select-dropdown"]';
     // OSelect popovers — options carry `data-test-value` for value-specific picks
     this.wizardStreamNamePopover      = '[data-test="add-alert-stream-name-select-dropdown-popover"]';
+    this.wizardStreamTypeTrigger      = '[data-test="add-alert-stream-type-select-dropdown-trigger"]';
+    this.wizardStreamNameTrigger      = '[data-test="add-alert-stream-name-select-dropdown-trigger"]';
+    this.alertQueryEditor             = '[data-test="query-editor"]:visible';
 
     // ── Condition builder (shared FilterBuilder, prefix "alert-conditions") ──
     this.conditions = new FilterBuilderDriver(page, 'alert-conditions');
@@ -362,9 +365,22 @@ export class AlertsFormValidationPage {
   // ── Alert wizard step 1 stream selector getters ───────────────────────────
   getWizardStreamTypeDropdownLocator()     { return this.page.locator(this.wizardStreamTypeDropdown); }
   getWizardStreamNameDropdownLocator()     { return this.page.locator(this.wizardStreamNameDropdown); }
+  getWizardStreamTypeTriggerLocator()      { return this.page.locator(this.wizardStreamTypeTrigger); }
+  getWizardStreamNameTriggerLocator()      { return this.page.locator(this.wizardStreamNameTrigger); }
+  getAlertQueryEditorLocator()             { return this.page.locator(this.alertQueryEditor); }
 
   // ── Condition builder getters ─────────────────────────────────────────────
   async clickAlertSubmit()                     { await this.page.locator(this.alertSubmitBtn).click(); }
+
+  /** Clicks submit and resolves with the v2 alert-create response it fires. */
+  async submitAlertAndWaitForSave() {
+    const saved = this.page.waitForResponse(
+      (r) => /\/api\/v2\/[^/]+\/alerts(\?|$)/.test(r.url()) && r.request().method() === 'POST',
+      { timeout: 30000 },
+    );
+    await this.clickAlertSubmit();
+    return saved;
+  }
   getConditionsErrorLocator()                  { return this.page.locator(this.conditionsError); }
 
   /**

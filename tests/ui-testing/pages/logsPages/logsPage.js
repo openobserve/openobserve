@@ -5,10 +5,12 @@ import { LoginPage } from '../generalPages/loginPage.js';
 import { IngestionPage } from '../generalPages/ingestionPage.js';
 import { ManagementPage } from '../generalPages/managementPage.js';
 import { openNavFlyoutChild, clickNavUntilRoute, selectLogsViewMode, revealFieldRowAction, clickFieldRowAction } from '../commonActions.js';
-import { openOSelectDropdown } from '../alertsPages/oselectHelpers.js';
+import { openOSelectDropdown, selectOSelectOption } from '../alertsPages/oselectHelpers.js';
 import * as fs from 'fs';
 import * as path from 'path';
 import { ingestBase } from '../../playwright-tests/utils/ingest-url.js';
+import { canvasDateTimeTextsWithin } from '../../playwright-tests/utils/canvas-text-recorder.js';
+import { EDITOR_HOSTS, seedEditor, waitForMenu } from '../../playwright-tests/utils/suggest-menu-helpers.js';
 
 // The app's url-safe base64 (b64EncodeUnicode in web/src/utils/formatters.ts): '+/=' become '-_.'.
 export const encodeUrlSafeBase64 = (text) =>
@@ -49,6 +51,7 @@ export class LogsPage {
         this.queryButton = "[data-test='logs-search-bar-refresh-btn']";
         this.runQueryButton = "button[data-test='logs-search-bar-refresh-btn']:not([title*='Cancel'])";
         this.queryEditor = '[data-test="logs-search-bar-query-editor"]';
+        this.queryEditorPlaceholder = '[data-test="logs-search-bar-query-placeholder"]';
         // Post UX-revamp: renamed from logs-search-bar-quick-mode-toggle-btn
         this.quickModeToggle = '[data-test="logs-search-bar-menu-quick-mode-toggle-btn"]';
         // FieldListPagination schema-toggle buttons (data-test set per-slot in FieldListPagination.vue).
@@ -402,6 +405,12 @@ export class LogsPage {
         this.logsRowNavLive = '[data-test="logs-row-nav-live"]';
         this.logDetailDialog = '[data-test="logs-search-result-detail-dialog"]';
         this.logDetailWrapToggle = '[data-test="log-detail-wrap-values-toggle-btn"]';
+        this.firstMessageCell = '[data-test="o2-table-cell-message"]';
+        this.viewTraceStreamSelect = '[data-test="log-detail-view-trace-stream-select"]';
+        this.viewTraceBtn = '[data-test="log-detail-view-trace-btn"]';
+        this.detailChunkedContainer = '[data-test="logs-chunked-content-container"]:visible';
+        this.detailChunkedLoadMoreBtn = '[data-test^="load-more-btn-"]';
+        this.drilldownStreamSelect = '[data-test="logs-drilldown-stream-select"]';
 
         // ===== VIEW RELATED / CORRELATION SELECTORS (Enterprise Feature) =====
         this.viewRelatedBtn = '[data-test="log-correlation-btn"]';
@@ -587,6 +596,7 @@ export class LogsPage {
         this.noDataHistogram = '[data-test="logs-search-no-data-histogram"]';
         this.noQueryAppliedText = '[data-test="logs-search-apply-search-text"]';
         this.filterBuilderToggle = '[data-test="logs-search-bar-filter-builder-toggle"]';
+        this.filterBuilderUnparsableBanner = '[data-test="logs-search-bar-filter-builder-unparsable"]';
         this.recentSearchesButton = '[data-test="logs-search-bar-recent-searches-btn"]';
         this.recentSearchesDrawer = '[data-test="recent-searches-drawer"]';
         this.recentSearchesDrawerSearch = `${this.recentSearchesDrawer} [data-test="recent-searches-search"] input`;
@@ -2312,6 +2322,15 @@ export class LogsPage {
         }));
     }
 
+    /** The text a sidebar field's first value row shows on screen (its visible part, not the screen-reader copy). */
+    async getFirstFieldValueRowShownText(field) {
+        const row = this.page.locator(this.fieldValueLabelPrefix(field)).first();
+        await row.waitFor({ state: 'visible', timeout: 20000 });
+        const shown = row.locator('[data-test="field-values-panel-value-text"] > span[aria-hidden="true"]:visible').first();
+        await shown.waitFor({ state: 'visible', timeout: 10000 });
+        return await shown.innerText();
+    }
+
     /** Sidebar fields that offer an "=" filter, in render order; the set varies by dataset. */
     async getFilterableSidebarFields(count = 2) {
         const fields = await this.page
@@ -3121,6 +3140,47 @@ export class LogsPage {
         return await this.page.keyboard.type(text);
     }
 
+    // Escape closes the editor's suggestion list, which can cover the field search the user then clicks.
+    async leaveQueryEditor() {
+        await this.page.keyboard.press('Escape');
+        await this.page.locator(this.logSearchIndexListFieldSearchInput).click();
+    }
+
+    // The typewriter types its examples once and rests on the last, so recording must start before navigation.
+    async recordQueryPlaceholder() {
+        await this.page.addInitScript((selector) => {
+            window.__o2PlaceholderTexts = [];
+            window.__o2PlaceholderChangedAt = Date.now();
+            new MutationObserver(() => {
+                const texts = window.__o2PlaceholderTexts;
+                const text = document.querySelector(selector)?.textContent ?? '';
+                if (text === texts[texts.length - 1]) return;
+                texts.push(text);
+                window.__o2PlaceholderChangedAt = Date.now();
+            }).observe(document, { subtree: true, childList: true, characterData: true });
+        }, this.queryEditorPlaceholder);
+    }
+
+    // Waits for the placeholder to change and rest, then returns the examples typed out since the previous call.
+    async takeQueryPlaceholderExamples({ restMs = 3000, timeout = 60000 } = {}) {
+        // restMs exceeds the typewriter's 2s hold, so a still text is the final rest, not a pause between examples.
+        await expect.poll(() => this.page.evaluate((rest) => {
+            const texts = window.__o2PlaceholderTexts ?? [];
+            return texts.length > (window.__o2PlaceholderTaken ?? 0)
+                && Boolean(texts[texts.length - 1]?.trim())
+                && Date.now() - window.__o2PlaceholderChangedAt >= rest;
+        }, restMs), { timeout, message: 'the query placeholder must change, finish typing and rest' }).toBe(true);
+        const texts = await this.page.evaluate(() => {
+            const all = window.__o2PlaceholderTexts;
+            const taken = all.slice(window.__o2PlaceholderTaken ?? 0);
+            window.__o2PlaceholderTaken = all.length;
+            return taken;
+        });
+        const peaks = texts.filter((t, i) => t.trim() && !(texts[i + 1] ?? '').startsWith(t));
+        // An example swapped in whole, without its last keystroke, was shown but not typed.
+        return [...new Set(peaks)].filter((p) => texts.includes(p.slice(0, -1)) && !texts.some((o) => o !== p && o.startsWith(p)));
+    }
+
     /**
      * Set the Monaco query editor to exactly `text`, replacing any existing content.
      * Uses the Monaco API (same as clickQueryEditor) for reliable focus + value set.
@@ -3917,6 +3977,55 @@ export class LogsPage {
         const row = this.page.locator(this.logsSearchResultTableRows).filter({ hasText: text }).first();
         await row.locator('[data-test^="o2-table-cell-"]').first().click();
         await this.page.locator(this.logDetailDialog).waitFor({ state: 'visible', timeout: 10000 });
+    }
+
+    async openFirstRowDetail() {
+        await this.page.locator(this.firstMessageCell).first().click();
+        await expect(this.page.locator(this.logDetailDialog)).toBeVisible({ timeout: 15000 });
+    }
+
+    async viewTraceFromDetail(tracesStream) {
+        await selectOSelectOption(this.page, this.viewTraceStreamSelect, tracesStream);
+        await this.page.locator(this.viewTraceBtn).click();
+    }
+
+    detailChunkedContent(hasText) {
+        return this.page.locator(this.logDetailDialog).locator(this.detailChunkedContainer).filter({ hasText });
+    }
+
+    detailChunkedLoadMore(chunked) {
+        return chunked.locator(this.detailChunkedLoadMoreBtn);
+    }
+
+    async selectDrilldownStream(stream) {
+        await selectOSelectOption(this.page, this.drilldownStreamSelect, stream, { search: true });
+    }
+
+    /** Waits until `sent` (from trackSearchRequests) holds an insights search on `stream` and every search has finished. */
+    async expectDrilldownInsightsSettled(sent, stream) {
+        await expect
+            .poll(() => sent.filter((r) => r.searchType === 'insights' && r.sql.includes(`"${stream}"`)).length, {
+                timeout: 60000,
+                message: `Drill down sends its insight searches for ${stream}`,
+            })
+            .toBeGreaterThan(0);
+        await expect
+            .poll(() => sent.filter((r) => !r.done).length, { timeout: 60000, message: 'every search finishes' })
+            .toBe(0);
+    }
+
+    /** Opens `stream` with an empty query editor, types `word` and returns the suggest rows it offers. */
+    async typeWordAndReadSuggestions(stream, word) {
+        await this.openLogsWithParams(stream, { period: '15m', sql_mode: 'false', quick_mode: 'false' });
+        await this.ensureQueryEditorMode();
+        await this.expectNoQueryInFlight(60000);
+        await seedEditor(this.page, EDITOR_HOSTS.logs, '');
+        await this.page.keyboard.type(word, { delay: 60 });
+        return (await waitForMenu(this.page, 10000)).rows;
+    }
+
+    getFilterBuilderUnparsableBanner() {
+        return this.page.locator(this.filterBuilderUnparsableBanner);
     }
 
     async getLogDetailDialogText() {
@@ -6688,6 +6797,25 @@ export class LogsPage {
         await this.page.locator(this.fnEditor).first().waitFor({ state: 'visible', timeout: 15000 });
     }
 
+    /** Expands the first result row and picks "Create regex pattern" from `field`'s menu. */
+    async openRegexPatternFromExpandedField(field) {
+        await this.page.locator('[data-test="o2-table-expand-0"]').click();
+        const row = this.page.locator(`[data-test="log-detail-row-${field}"]`).first();
+        await row.waitFor({ state: 'visible', timeout: 15000 });
+        await row.locator('[data-test="log-details-include-exclude-field-btn"]').click();
+        await this.page.locator('[data-test="redirect-to-regex-pattern-btn"]').click();
+    }
+
+    /** Turns the function editor off from the utilities menu; the function text stays loaded. */
+    async hideFunctionEditor() {
+        const editor = this.page.locator(this.fnEditor).first();
+        await expect(editor, 'Precondition: the function editor is shown').toBeVisible({ timeout: 15000 });
+        await this.page.locator(this.utilitiesMenuButton).click();
+        await this.page.locator('[data-test="logs-search-bar-menu-transform-editor-toggle-btn"]').click();
+        await this.page.keyboard.press('Escape');
+        await expect(editor).toBeHidden({ timeout: 15000 });
+    }
+
     async clickMonacoEditor() {
         // Wait for Monaco editor to be fully rendered (Firefox needs longer)
         const monacoEditor = this.page.locator('[data-test="logs-vrl-function-editor"]').first().locator('.monaco-editor').last();
@@ -8060,6 +8188,40 @@ export class LogsPage {
         testLogger.info('Share link URL captured', { url: sharedUrl });
 
         return sharedUrl;
+    }
+
+    /** Opens `stream` in grid mode over the last 15 minutes, runs it and waits for the first page of rows. */
+    async runStreamInGrid(org, stream) {
+        await this.page.goto(
+            `${process.env.ZO_BASE_URL}/web/logs?org_identifier=${org}&stream=${stream}&stream_type=logs&period=15m&refresh=0` +
+            '&sql_mode=false&quick_mode=false&show_histogram=false',
+        );
+        await this.page.locator(`${this.queryEditor} .monaco-editor`).first().waitFor({ timeout: 60000 });
+        await this.page.locator(this.searchBarRefreshButton).click();
+        await expect(this.page.locator('[data-test="logs-search-result-logs-table"] [data-test="o2-table-row-0"]')).toBeAttached({ timeout: 60000 });
+        await expect(this.page.locator(`${this.resultsProgressBar} [role="progressbar"]`)).toHaveCount(0, { timeout: 60000 });
+    }
+
+    /** Replaces the query with `query`, runs it and waits for a 200 from `/patterns/extract`. */
+    async runPatternsQuery(query) {
+        const extracted = this.page.waitForResponse((r) => /patterns\/extract/.test(r.url()) && r.status() === 200, { timeout: 60000 });
+        await this.page.locator(`${this.queryEditor} .monaco-editor`).first().click();
+        await this.page.keyboard.press('ControlOrMeta+a');
+        await this.typeInQueryEditor(query);
+        await this.page.locator(this.searchBarRefreshButton).click();
+        await extracted;
+    }
+
+    /** Resolves a /short/<id> share link through the API and returns the long URL's query params. */
+    async sharedLinkParams(request, org, url) {
+        const match = /\/short\/([^/?#]+)/.exec(url);
+        if (!match) return this.parseUrlParams(url);
+        const response = await request.get(`${process.env.ZO_BASE_URL}/api/${org}/short/${match[1]}?type=ui`, {
+            headers: getAuthHeaders(),
+        });
+        expect(response.ok(), await response.text()).toBe(true);
+        // The API may answer with a path, so resolve it against the server.
+        return this.parseUrlParams(new URL(JSON.parse(await response.text()), process.env.ZO_BASE_URL).href);
     }
 
     /**
@@ -11512,6 +11674,15 @@ export class LogsPage {
         return count;
     }
 
+    // SQL OFF Build init resets customQuery before it writes the parsed filter, so a filter here means a Custom click sticks.
+    async expectBuildFilterConditionCount(count, timeout = 30000) {
+        const layout = this.page
+            .locator('[data-test="logs-build-query-page"] [data-test="dashboard-filter-layout"][data-condition-count]:visible')
+            .first();
+        await expect(layout).toHaveAttribute('data-condition-count', String(count), { timeout });
+        testLogger.info(`Build filter has ${count} condition(s)`);
+    }
+
     /**
      * Expect the logs table to be visible (when on Logs tab)
      */
@@ -13493,6 +13664,28 @@ export class LogsPage {
         return sent;
     }
 
+    /** Resolves with the next POST logs search response. */
+    waitForLogsSearchResponse(timeout = 60000) {
+        return this.page.waitForResponse(
+            (res) => /\/_search(_stream)?\?type=logs/.test(res.url()) && res.request().method() === 'POST',
+            { timeout },
+        );
+    }
+
+    /** Resolves with the next `/streams/{stream}/patterns/extract` response. */
+    waitForPatternsExtractResponse(timeout = 60000) {
+        return this.page.waitForResponse((res) => /\/streams\/[^/]+\/patterns\/extract/.test(res.url()), { timeout });
+    }
+
+    /** The Logs view-mode toggle for `view` (`logs`, `patterns`, `visualize`). */
+    getViewModeToggle(view) {
+        return this.page.locator(`[data-test="logs-${view}-toggle"]`);
+    }
+
+    getSearchIndexList() {
+        return this.page.locator(this.logsSearchIndexList);
+    }
+
     // An extract call follows the toggle within a second when it is made, so `timeout` without one means none.
     /** Resolves to the next `/patterns/extract` URL, or null if none is sent within `timeout`. */
     waitForPatternsExtract(timeout = 10000) {
@@ -13535,7 +13728,7 @@ export class LogsPage {
 
     /**
      * Live list of every POST `_search`/`_search_stream` sent from now on, optionally only those whose SQL names `stream`.
-     * Each entry: `{ type, searchType, histogram, size, sql, startTime, endTime, done }`, with the SQL decoded and whitespace-collapsed.
+     * Each entry: `{ type, searchType, histogram, size, from, sql, startTime, endTime, done }`, with the SQL decoded and whitespace-collapsed.
      */
     trackSearchRequests({ stream } = {}) {
         const sent = [];
@@ -13550,12 +13743,14 @@ export class LogsPage {
             if (req.method() !== 'POST' || !/\/_search(_stream)?$/.test(url.pathname)) return;
             let sql = '';
             let size;
+            let from;
             let startTime;
             let endTime;
             try {
                 const body = JSON.parse(req.postData() || '{}');
                 const q = body.query && typeof body.query === 'object' ? body.query : body;
                 size = q.size;
+                from = q.from;
                 startTime = q.start_time;
                 endTime = q.end_time;
                 sql = body.encoding === 'base64' ? decodeUrlSafeBase64(String(q.sql ?? '')) : String(q.sql ?? '');
@@ -13571,6 +13766,7 @@ export class LogsPage {
                 searchType: url.searchParams.get('search_type'),
                 histogram: url.searchParams.get('is_ui_histogram') === 'true',
                 size,
+                from,
                 sql,
                 startTime,
                 endTime,
@@ -13734,6 +13930,38 @@ export class LogsPage {
         return ((await title.textContent().catch(() => '')) || '').replace(/\s+/g, ' ').trim();
     }
 
+    // Include/Exclude only writes the filter; Run applies it.
+    /** Runs the query and polls until the visible title reports `expected` as its "out of" total. */
+    async expectResultTotalAfterRun(expected, message) {
+        await this.expectLogsTableVisible();
+        await this.runQueryAndWaitForResults();
+        await expect.poll(async () => {
+            const title = await this.getVisibleResultTitleText();
+            return Number((title.match(/out of\s+([\d,]+)/) || [])[1]?.replace(/,/g, ''));
+        }, { timeout: 60000, message }).toBe(expected);
+    }
+
+    /**
+     * Runs `query` on `stream`, opens Patterns, waits for `expectedCards` cards whose template matches `family`,
+     * and returns the index of the one matching `target`.
+     */
+    async openPatternsAndFindCard(stream, { query, range, family, expectedCards, target }) {
+        await this.openLogsWithQueryText(stream, query, range);
+        await this.runQueryAndWaitForResults();
+        await this.clickPatternsToggle();
+        expect(await this.waitForPatternsToLoad(60000), 'Precondition: the seeded stream yields patterns').toMatch(/patterns|statistics/);
+        let templates = [];
+        await expect.poll(async () => {
+            const count = await this.getPatternCardCount();
+            templates = [];
+            for (let i = 0; i < count; i++) templates.push(await this.getPatternCardTemplateText(i));
+            return templates.filter((t) => family.test(t)).length;
+        }, { timeout: 30000, message: 'Precondition: one card per seeded template' }).toBe(expectedCards);
+        const index = templates.findIndex((t) => target.test(t));
+        expect(index, `a ${target} card among ${JSON.stringify(templates)}`).toBeGreaterThanOrEqual(0);
+        return index;
+    }
+
     // Scoped to the visible title: Visualize renders a second, stale copy of SearchResult.
     /** Hits currently held by the results grid, from the title's `data-hits-count`. */
     async getResultHitsCount() {
@@ -13861,6 +14089,40 @@ export class LogsPage {
         return await actions
             .locator('[data-test^="log-details-include-field-"], [data-test^="log-details-exclude-field-"]')
             .count();
+    }
+
+    // The clipboard is emptied first so a value left by an earlier copy cannot pass for this one.
+    async waitForCopiedText(copy) {
+        await this.page.evaluate(() => navigator.clipboard.writeText(''));
+        await copy();
+        await expect.poll(() => this.readClipboard(), { timeout: 10000 }).not.toBe('');
+        return await this.readClipboard();
+    }
+
+    /** Copy a cell's value with the Copy button in its hover actions; returns the clipboard text. */
+    async copyCellValueFromHoverActions(columnId, rowIndex = 0) {
+        return await this.waitForCopiedText(async () => {
+            const cell = this.page.locator(`td[data-test="o2-table-cell-${columnId}"]`).nth(rowIndex);
+            await cell.waitFor({ state: 'visible', timeout: 30000 });
+            await cell.hover();
+            const copyBtn = this.page
+                .locator(`[data-test="o2-table-cell-hover-actions-${columnId}"]`)
+                .locator('[data-test="logs-cell-actions-copy-btn"]');
+            await copyBtn.waitFor({ state: 'visible', timeout: 10000 });
+            await copyBtn.click();
+        });
+    }
+
+    /** Copy a cell's value with Copy in its right-click menu; returns the clipboard text. */
+    async copyCellValueFromContextMenu(columnId, rowIndex = 0) {
+        return await this.waitForCopiedText(async () => {
+            const cell = this.page.locator(`td[data-test="o2-table-cell-${columnId}"]`).nth(rowIndex);
+            await cell.waitFor({ state: 'visible', timeout: 30000 });
+            await cell.click({ button: 'right' });
+            const copyItem = this.page.locator('[data-test="log-context-menu-copy-value"]');
+            await copyItem.waitFor({ state: 'visible', timeout: 10000 });
+            await copyItem.click();
+        });
     }
 
     /** Open the logs explorer already scoped to a stream type. */
@@ -14012,6 +14274,36 @@ export class LogsPage {
 
     getStreamPickerTrigger() {
         return this.page.locator(this.indexDropDownTrigger);
+    }
+
+    /** Every element on the page whose text contains `text`. */
+    getTextOnPage(text) {
+        return this.page.getByText(text);
+    }
+
+    /**
+     * Clicks Run with `org`'s results `_search_stream` parked; returns `outcome`, which resolves to "finished"
+     * or "failed: <reason>" for that request, and `release`, which lets it through.
+     */
+    async runQueryWithHeldSearchStream(org) {
+        let release;
+        const held = new Promise((resolve) => (release = resolve));
+        await this.page.route(new RegExp(`/api/${org}/_search_stream`), async (route) => {
+            await held;
+            // The request may already be aborted by then; the caller asserts its outcome.
+            await route.continue().catch(() => {});
+        });
+        const heldRequest = this.page.waitForRequest(
+            (r) => r.url().includes(`/api/${org}/_search_stream`) && !r.url().includes('is_ui_histogram'),
+            { timeout: 30000 },
+        );
+        await this.page.locator(this.runQueryButton).click();
+        const request = await heldRequest;
+        const outcome = new Promise((resolve) => {
+            this.page.on('requestfinished', (r) => r === request && resolve('finished'));
+            this.page.on('requestfailed', (r) => r === request && resolve(`failed: ${r.failure()?.errorText}`));
+        });
+        return { outcome, release };
     }
 
     getStreamPickerPopover() {
@@ -14827,6 +15119,19 @@ export class LogsPage {
         return this.page.locator(`[data-test="o-field-list-group-${name}"]`);
     }
 
+    // innerText, unlike textContent, carries CSS text-transform, so a capitalised header fails.
+    /** A field-list group header's rendered text, whitespace-collapsed; "" while it is absent. */
+    async getFieldListGroupHeaderRenderedText(name) {
+        return this.fieldListGroupHeader(name)
+            .evaluate((el) => el.innerText.replace(/\s+/g, ' ').trim())
+            .catch(() => '');
+    }
+
+    /** Date-time texts drawn on the shown Build chart's canvas only; needs recordCanvasText before load. */
+    async getBuildChartDateTimeTexts() {
+        return canvasDateTimeTextsWithin(this.page, this.page.locator('[data-test="logs-build-query-page"] canvas:visible').first());
+    }
+
     /** The open stream picker's listbox, found by role so a missing role fails. */
     streamPickerListbox() {
         return this.getStreamPickerPopover().getByRole('listbox');
@@ -14879,6 +15184,11 @@ export class LogsPage {
         }, mode);
     }
 
+    async reloadPage() {
+        await this.page.reload();
+        await this.page.waitForLoadState('domcontentloaded');
+    }
+
     /** Sets the browser's remembered Auto Run toggle for the next page load. */
     async setAutoRunBeforeLoad(enabled) {
         await this.page.addInitScript((value) => localStorage.setItem('oo_toggle_auto_run', value), String(enabled));
@@ -14908,6 +15218,15 @@ export class LogsPage {
         const response = await this.runSearchAndWaitForResults(60000);
         expect(response.status(), 'the results search must succeed').toBe(200);
         return this.getResultHitsCount();
+    }
+
+    /** Sets `sql` in the editor, runs it, fails on an error banner and returns the hit count of a 200 search. */
+    async runTypedQueryAndReadHits(sql, errorMessage) {
+        await this.setQueryEditorValue(sql);
+        await this.waitForQueryEditorValue(sql.split('\n')[0]);
+        const hits = await this.runQueryAndReadHitsCount();
+        await this.expectNoQueryError(errorMessage);
+        return hits;
     }
 
     /** Clicks the query editor's text, the way a user focuses it. */

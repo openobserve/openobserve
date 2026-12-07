@@ -819,7 +819,9 @@
       "spans": "spans",
       "traces": "trazas",
       "logs": "logs",
-      "charts": "gráficos"
+      "charts": "gráficos",
+      "rows": "filas",
+      "groups": "grupos"
     },
     "dismiss": "Descartar",
     "exitFullscreen": "Salir de pantalla completa",
@@ -2137,7 +2139,7 @@
     "synthetic": "Sintéticos",
     "experience": "Experiencia",
     "slos": "SLOs",
-    "autobotInvestigate": "@:{'brand.autobotInvestigate'}",
+    "autoInvestigate": "@:{'brand.autoInvestigate'}",
     "reliability": "Confiabilidad",
     "onCall": "Guardia",
     "response": "Respuesta",
@@ -4179,7 +4181,7 @@
           "note": "Realice un seguimiento y gestione los incidentes de manera eficiente"
         },
         "sre_agent": {
-          "name": "Agente SRE",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "Operaciones e información automatizadas de SRE"
         },
         "ai_assistant": {
@@ -4294,7 +4296,9 @@
       "body": "Hemos enviado un código de 6 dígitos a {email}. Introdúcelo para confirmar tu correo y finalizar el registro.",
       "footnote": "¿No tienes correo? Revisa tu carpeta de spam o envía un código nuevo.",
       "successTitle": "Correo confirmado",
-      "successBody": "Continúa para finalizar el registro."
+      "successBody": "Continúa e inicia sesión una vez más para completar el registro.",
+      "pausedTitle": "No hemos podido enviarte el código",
+      "pausedBody": "No hemos podido enviar por correo electrónico un código de registro a {email} ahora mismo. Vuelve a iniciar sesión dentro de unos minutos para obtener uno."
     },
     "openObserveLogoAlt": "Logo de OpenObserve",
     "getStartedBannerMessage": "Prueba OpenObserve hoy para una observabilidad más eficiente y de alto rendimiento.",
@@ -8080,6 +8084,152 @@
     "gpu": "GPU",
     "gpuExporter": "Exportador de GPU"
   },
+  "deviceSources": {
+    "snmpTagline": "Tráfico, errores y estado de las interfaces, tiempo de actividad y traps de routers, switches, firewalls y cualquier otro dispositivo que hable SNMP, recopilados con Telegraf.",
+    "snmpRuntime": "Linux, Docker o Kubernetes",
+    "snmpDashboardBadge": "Dashboard SNMP",
+    "snmpInstallTitle": "Instala el recopilador SNMP",
+    "snmpInstallDesc": "Elige dónde se ejecuta Telegraf y tu versión de SNMP, enumera tus dispositivos y luego ejecuta el **único comando** que genera.",
+    "snmpDevicesLabel": "Dispositivos",
+    "snmpDevicesHelp": "Lista separada por comas de host o host:puerto (puerto 161 por defecto). Para una lista larga, usa mejor la opción de archivo de dispositivos.",
+    "snmpDevicesFileVariant": "Archivo de dispositivos",
+    "snmpDevicesFileNote": "La primera ejecución crea `snmp-devices.conf` con ejemplos y se detiene; edítalo y vuelve a ejecutar el mismo comando, y de nuevo cada vez que cambie el archivo.",
+    "snmpDevicesRequired": "Introduce al menos un dispositivo para ver el comando.",
+    "snmpCommunityLabel": "Comunidad",
+    "snmpCommunityHelp": "Déjalo en blanco para usar public.",
+    "snmpV3UserLabel": "Nombre de usuario",
+    "snmpV3UserHelp": "Usa authPriv con SHA y AES. Para otros protocolos, añade --v3-auth-protocol o --v3-priv-protocol al comando.",
+    "snmpV3AuthPassLabel": "Contraseña de autenticación",
+    "snmpV3PrivPassLabel": "Contraseña de privacidad",
+    "snmpV3PassHelp": "Al menos 8 caracteres.",
+    "snmpLinuxInstallNote": "Instala Telegraf si no está presente, comprueba cada dispositivo y lo ejecuta como el servicio `openobserve-snmp`. Los traps llegan por UDP 162 (añade `--no-traps` para omitirlos).",
+    "snmpLinuxInstallNoteV3": "Instala Telegraf si no está presente, comprueba cada dispositivo y lo ejecuta como el servicio `openobserve-snmp`. Los traps llegan por UDP 162 solo como SNMP v1/v2c (añade `--no-traps` para omitirlos).",
+    "snmpDockerInstallNote": "Vuelve a ejecutar el comando para cambiar la lista de dispositivos. Los traps llegan por UDP 162 (añade `--no-traps` para omitirlos); Docker sustituye la IP del emisor de cada trap por la dirección de su puerta de enlace, así que para conservar las IP de los emisores, ejecuta el script de Linux en el host.",
+    "snmpDockerInstallNoteV3": "Vuelve a ejecutar el comando para cambiar la lista de dispositivos. Los traps llegan por UDP 162 solo como SNMP v1/v2c (añade `--no-traps` para omitirlos); Docker sustituye la IP del emisor de cada trap por la dirección de su puerta de enlace, así que para conservar las IP de los emisores, ejecuta el script de Linux en el host.",
+    "snmpK8sInstallNote": "Vuelve a ejecutar el comando para cambiar la lista de dispositivos; elimina el archivo local `snmp-telegraf.conf` en cuanto el secret lo contiene. Los traps llegan por UDP 162 a través de un Service de tipo LoadBalancer cuyo `externalTrafficPolicy: Local` conserva la IP de cada emisor (añade `--no-traps` para omitirlos).",
+    "snmpK8sInstallNoteV3": "Vuelve a ejecutar el comando para cambiar la lista de dispositivos; elimina el archivo local `snmp-telegraf.conf` en cuanto el secret lo contiene. Los traps llegan por UDP 162 solo como SNMP v1/v2c, a través de un Service de tipo LoadBalancer cuyo `externalTrafficPolicy: Local` conserva la IP de cada emisor (añade `--no-traps` para omitirlos).",
+    "snmpDockerNatNote": "Docker sustituye la IP del emisor de cada trap por la dirección de su puerta de enlace; para conservar las IP de los emisores, ejecuta el script de Linux en el host.",
+    "snmpK8sNatNote": "El manifiesto ejecuta un pod de Telegraf y un Service de tipo LoadBalancer para los traps en UDP 162. Su `externalTrafficPolicy: Local` conserva la IP del emisor de cada trap.",
+    "snmpManualHint": "¿Prefieres escribir tú mismo la configuración de Telegraf? Usa mejor la configuración [Manual](#manual).",
+    "snmpConfigTitle": "Escribe la configuración de Telegraf",
+    "snmpConfigDesc": "Guarda esto como `snmp-telegraf.conf`. Enumera tus dispositivos en `agents` y define el `community`. Los dispositivos con su propio usuario SNMP v3 van en el segundo bloque: descoméntalo y rellénalo.",
+    "snmpConfigNote": "OIDs numéricos, así que no se necesitan archivos MIB. Todos los dispositivos de un bloque comparten sus credenciales, así que añade un bloque por cada conjunto de credenciales.",
+    "snmpRunTitle": "Ejecuta Telegraf",
+    "snmpRunDesc": "Inicia Telegraf con la configuración del paso anterior.",
+    "snmpRunLinuxNote": "Esto reemplaza todo el `telegraf.conf`, incluida una fuente configurada así anteriormente; la primera ejecución conserva el original del paquete como `telegraf.conf.orig`. Para mantener una configuración existente o ejecutar varias fuentes en un mismo host, usa el script, que ejecuta un servicio `openobserve-snmp` independiente.",
+    "snmpVerifyDesc": "Las métricas sondeadas llegan como streams `snmp_uptime` e `interface_*` tras el primer sondeo. Cuando lleguen, añadimos el dashboard **SNMP devices** a tu carpeta Default.",
+    "snmpVerifyNote": "Los traps son opcionales: solo aparecen en el stream de logs `snmp_traps` cuando un dispositivo envía uno.",
+    "pillSnmpUptime": "Tiempo de actividad",
+    "pillSnmpTraffic": "Tráfico de interfaces",
+    "pillSnmpErrors": "Errores",
+    "pillSnmpStatus": "Estado de las interfaces",
+    "pillSnmpTraps": "Traps",
+    "snmpOpenDashboard": "Abrir dashboard SNMP",
+    "snmpFixTitle": "Revisa el log del recopilador",
+    "snmpFixBody": "El log indica cada dispositivo que agotó el tiempo de espera o rechazó las credenciales, y cualquier error al enviar a OpenObserve.",
+    "snmpTroubleTimeoutQ": "Un dispositivo agota el tiempo de espera",
+    "snmpTroubleTimeoutA": "La comunidad es incorrecta o el dispositivo no es accesible. Comprueba que el dispositivo permite SNMP desde la IP del recopilador y que ningún firewall bloquea UDP 161 entre ambos.",
+    "snmpTroubleAuthQ": "El log dice \"incoming packet is not authentic\"",
+    "snmpTroubleAuthA": "Las credenciales de SNMP v3 son incorrectas: comprueba el nombre de usuario, ambas contraseñas y los protocolos de autenticación y privacidad frente a la configuración del dispositivo.",
+    "snmpTroubleTrapsQ": "No llegan traps",
+    "snmpTroubleTrapsA": "Configura el destino de traps del dispositivo con la IP del recopilador en UDP 162 y permite ese puerto en cualquier firewall. En Docker o Kubernetes, el NAT puede reescribir la IP del emisor a menos que uses redes de host o `externalTrafficPolicy: Local`.",
+    "snmpUninstallLabel": "Eliminar el recopilador SNMP",
+    "gnmiTagline": "Tráfico, errores, descartes y estado de las interfaces que routers, switches y firewalls compatibles con gNMI envían por streaming, recopilados con Telegraf.",
+    "gnmiRuntime": "Linux, Docker o Kubernetes",
+    "gnmiDashboardBadge": "Dashboard de gNMI",
+    "gnmiInstallTitle": "Instala el colector de gNMI",
+    "gnmiInstallDesc": "Elige dónde se ejecuta Telegraf y cómo protegen gNMI tus dispositivos, enumera tus dispositivos con su nombre de usuario y contraseña y, después, ejecuta el **único comando** que genera.",
+    "gnmiTlsVariant": "TLS",
+    "gnmiSelfSignedVariant": "Certificado autofirmado",
+    "gnmiNoTlsVariant": "Sin TLS",
+    "gnmiDevicesLabel": "Dispositivos",
+    "gnmiDevicesHelp": "host:puerto separados por comas. El puerto es obligatorio porque los puertos gNMI varían según la plataforma (por ejemplo, 6030, 9339 o 57400). Para una lista larga, usa mejor la opción Archivo de dispositivos.",
+    "gnmiUsernameLabel": "Nombre de usuario",
+    "gnmiPasswordLabel": "Contraseña",
+    "gnmiCredentialsHelp": "El usuario de gNMI en los dispositivos. Todos los dispositivos de este comando comparten el nombre de usuario y la contraseña; usa la opción Archivo de dispositivos si las credenciales son distintas.",
+    "gnmiDevicesRequired": "Introduce al menos un dispositivo para ver el comando.",
+    "gnmiDevicesFileVariant": "Archivo de dispositivos",
+    "gnmiDevicesFileNote": "La primera ejecución crea `gnmi-devices.conf` con ejemplos y se detiene; edítalo y vuelve a ejecutar el mismo comando, y de nuevo cada vez que cambie el archivo. Un perfil puede definir `tls_ca` con el archivo PEM de la CA que firmó los certificados de sus dispositivos.",
+    "gnmiTlsNote": "Los certificados de los dispositivos se validan con el almacén de confianza del sistema; para una CA privada, usa la opción Archivo de dispositivos con `tls_ca`.",
+    "gnmiSelfSignedNote": "La conexión está cifrada, pero no se verifican los certificados de los dispositivos.",
+    "gnmiNoTlsNote": "La conexión no está cifrada, por lo que el nombre de usuario y la contraseña viajan en texto claro. Úsalo solo en una red de laboratorio de confianza.",
+    "gnmiInstallNote": "{platform} {tls}",
+    "gnmiLinuxInstallNote": "Instala Telegraf si no está presente, comprueba cada dispositivo y lo ejecuta como el servicio `openobserve-gnmi`.",
+    "gnmiDockerInstallNote": "Vuelve a ejecutar el comando para cambiar la lista de dispositivos. Ejecuta el contenedor `openobserve-gnmi` y no publica ningún puerto.",
+    "gnmiK8sInstallNote": "Vuelve a ejecutar el comando para cambiar la lista de dispositivos; genera la configuración en un directorio temporal y lo elimina en cuanto el Secret la contiene.",
+    "gnmiManualHint": "¿Prefieres escribir tú mismo la configuración de Telegraf? Usa mejor la configuración [Manual](#manual).",
+    "gnmiConfigTitle": "Escribe la configuración de Telegraf",
+    "gnmiConfigDesc": "Guarda esto como `gnmi-telegraf.conf`. Enumera tus dispositivos en `addresses` y define `username` y `password`. Para una CA privada o un certificado autofirmado, descomenta `tls_ca` o `insecure_skip_verify`.",
+    "gnmiConfigNote": "Todos los dispositivos de un bloque comparten sus credenciales, así que añade un bloque por cada conjunto de credenciales. Mantén el procesador de estado: convierte los nombres de estado de OpenConfig en números.",
+    "gnmiRunTitle": "Ejecuta Telegraf",
+    "gnmiRunDesc": "Inicia Telegraf con la configuración del paso anterior.",
+    "gnmiRunLinuxNote": "Esto reemplaza todo el `telegraf.conf`, incluida una fuente configurada así anteriormente; la primera ejecución conserva el original del paquete como `telegraf.conf.orig`. Para mantener una configuración existente o ejecutar varias fuentes en un mismo host, usa el script, que ejecuta un servicio `openobserve-gnmi` aparte.",
+    "gnmiRunDockerNote": "Si defines `tls_ca`, añade a ambos comandos `docker run` una opción `-v` que monte el archivo de la CA en la ruta que indica la configuración.",
+    "gnmiRunK8sNote": "El manifiesto ejecuta un único pod de Telegraf. Si defines `tls_ca`, guarda la CA como `ca.pem` junto a `gnmi-telegraf.conf`; el comando la añade al Secret, que el manifiesto monta en `/etc/openobserve-gnmi`.",
+    "gnmiVerifyDesc": "Las muestras llegan como streams `gnmi_interface_*` en uno o dos minutos. Cuando llegan, añadimos el dashboard **gNMI devices** a tu carpeta Default.",
+    "gnmiVerifyNote": "La etiqueta `source` es la dirección del dispositivo tal como la escribiste, sin el puerto.",
+    "pillGnmiTraffic": "Tráfico de interfaces",
+    "pillGnmiErrors": "Errores y descartes",
+    "pillGnmiStatus": "Estado de las interfaces",
+    "gnmiOpenDashboard": "Abrir el dashboard de gNMI",
+    "gnmiFixTitle": "Revisa el log del colector",
+    "gnmiFixBody": "El log muestra cada dispositivo que rechazó las credenciales o al que no se pudo acceder, y cualquier error al enviar a OpenObserve.",
+    "gnmiTroubleMissingQ": "Un dispositivo no aparece",
+    "gnmiTroubleMissingA": "gNMI debe estar habilitado en el dispositivo, y el colector debe poder acceder a su puerto gNMI, que varía según la plataforma (por ejemplo, 6030, 9339 o 57400). Un error de dial en el log significa que el puerto no es accesible.",
+    "gnmiTroubleAuthQ": "El log indica «Unauthenticated»",
+    "gnmiTroubleAuthA": "El nombre de usuario o la contraseña son incorrectos, o ese usuario no puede usar gNMI. Compruébalos en el dispositivo.",
+    "gnmiTroubleTlsQ": "El log indica «certificate signed by unknown authority»",
+    "gnmiTroubleTlsA": "El dispositivo usa un certificado autofirmado o uno de una CA privada. Usa la opción Certificado autofirmado o la opción Archivo de dispositivos con `tls_ca` definido con el archivo de la CA.",
+    "gnmiUninstallLabel": "Eliminar el colector de gNMI",
+    "redfishTagline": "Temperaturas, velocidades de ventilador, consumo de energía y estado de los componentes de los controladores de gestión de servidores (BMC) compatibles con Redfish, recopilados con Telegraf.",
+    "redfishRuntime": "Linux, Docker o Kubernetes",
+    "redfishDashboardBadge": "Dashboard de Redfish",
+    "redfishInstallTitle": "Instala el colector de Redfish",
+    "redfishInstallDesc": "Elige dónde se ejecuta Telegraf, indica tus BMC y el inicio de sesión para ellos y, después, ejecuta el **único comando** que genera.",
+    "redfishDevicesLabel": "BMC",
+    "redfishDevicesHelp": "Host o host:port separados por comas (puerto 443 de forma predeterminada), accesibles por HTTPS. Para una lista larga o inicios de sesión distintos, usa mejor la opción Archivo de dispositivos.",
+    "redfishUsernameLabel": "Nombre de usuario",
+    "redfishUsernameHelp": "El script de instalación lo necesita: un usuario del BMC con acceso de lectura. Se usa el mismo inicio de sesión para todos los BMC de esta lista.",
+    "redfishPasswordLabel": "Contraseña",
+    "redfishPasswordHelp": "El script de instalación lo necesita.",
+    "redfishSystemIdLabel": "ID del sistema",
+    "redfishSystemIdHelp": "El script de instalación lo necesita: el id que aparece al final de la ruta /redfish/v1/Systems/ del BMC, por ejemplo 1 o System.Embedded.1. Puedes listarlo con: curl -sk -u <user> https://<bmc>/redfish/v1/Systems",
+    "redfishVerifiedVariant": "Certificado de confianza",
+    "redfishSelfSignedVariant": "Certificado autofirmado",
+    "redfishDevicesFileVariant": "Archivo de dispositivos",
+    "redfishDevicesFileNote": "La primera ejecución crea `redfish-devices.conf` con ejemplos y se detiene; edítalo y vuelve a ejecutar el mismo comando, y de nuevo cada vez que cambie el archivo. Cada perfil contiene un inicio de sesión, un id de sistema y la opción de TLS.",
+    "redfishDevicesRequired": "Introduce al menos un BMC para ver el comando.",
+    "redfishSelfSignedNote": "Omite la verificación del certificado TLS del BMC, por lo que el inicio de sesión se envía a lo que responda en esa dirección. Úsalo solo en una red de confianza.",
+    "redfishSelfSignedInstallNote": "{platform} {tls}",
+    "redfishLinuxInstallNote": "Instala Telegraf si no está presente, comprueba todos los BMC y lo ejecuta como el servicio `openobserve-redfish`. La mayoría de los BMC vienen con un certificado autofirmado; la opción Certificado de confianza falla en esos con un error de TLS.",
+    "redfishDockerInstallNote": "Vuelve a ejecutar el comando para cambiar la lista de BMC. La mayoría de los BMC vienen con un certificado autofirmado; la opción Certificado de confianza falla en esos con un error de TLS.",
+    "redfishK8sInstallNote": "Vuelve a ejecutar el comando para cambiar la lista de BMC; elimina el archivo local `redfish-telegraf.conf` en cuanto el secreto lo contiene. La mayoría de los BMC vienen con un certificado autofirmado; la opción Certificado de confianza falla en esos con un error de TLS.",
+    "redfishManualHint": "¿Prefieres escribir tú mismo la configuración de Telegraf? Usa mejor la configuración [Manual](#manual).",
+    "redfishConfigTitle": "Escribe la configuración de Telegraf",
+    "redfishConfigDesc": "Guarda esto como `redfish-telegraf.conf`. Añade un bloque `inputs.redfish` por cada BMC con su dirección, inicio de sesión e id del sistema.",
+    "redfishConfigNote": "Los certificados se verifican de forma predeterminada. Para un BMC con un certificado autofirmado, descomenta `insecure_skip_verify`; para una CA privada, asigna a `tls_ca` la ruta a tu archivo de CA. Los inicios de sesión fallidos pueden bloquear la cuenta de un BMC, así que prueba un BMC antes de añadir muchos.",
+    "redfishRunTitle": "Ejecuta Telegraf",
+    "redfishRunDesc": "Inicia Telegraf con la configuración del paso anterior.",
+    "redfishRunLinuxNote": "Esto reemplaza todo el archivo `telegraf.conf`, incluida cualquier fuente configurada así anteriormente; la primera ejecución conserva el original del paquete como `telegraf.conf.orig`. Para mantener una configuración existente o ejecutar varias fuentes en un mismo host, usa el script, que ejecuta un servicio `openobserve-redfish` independiente.",
+    "redfishVerifyDesc": "Las métricas sondeadas llegan como streams `redfish_thermal_*` y `redfish_power_*` tras el primer sondeo. Cuando lleguen, añadimos el dashboard **Servidores Redfish** a tu carpeta Predeterminada.",
+    "redfishVerifyNote": "Los streams de ventiladores, fuentes de alimentación y voltaje solo aparecen para los sensores que reporten tus BMC.",
+    "pillRedfishTemperatures": "Temperaturas",
+    "pillRedfishFans": "Velocidad de los ventiladores",
+    "pillRedfishPower": "Potencia",
+    "pillRedfishHealth": "Estado de los componentes",
+    "redfishOpenDashboard": "Abrir dashboard de Redfish",
+    "redfishFixTitle": "Revisa el log del recopilador",
+    "redfishFixBody": "El log indica cada BMC que rechazó el inicio de sesión, no reconoció el id del sistema, falló la verificación TLS o agotó el tiempo de espera, además de cualquier error al enviar a OpenObserve.",
+    "redfishTroubleAuthQ": "El log muestra \"received status code 401\"",
+    "redfishTroubleAuthA": "El nombre de usuario o la contraseña son incorrectos, o puede que el usuario no tenga permiso para leer datos de Redfish. Los fallos repetidos pueden bloquear la cuenta en algunos BMC, así que corrige el inicio de sesión antes del siguiente sondeo.",
+    "redfishTroubleSystemQ": "El log muestra \"received status code 404\"",
+    "redfishTroubleSystemA": "El id del sistema no existe en ese BMC. Lista el correcto con `curl -sk -u USER https://BMC/redfish/v1/Systems`; los BMC de distintos fabricantes usan ids diferentes, así que asigna a cada modelo su propio perfil en el archivo de dispositivos.",
+    "redfishTroubleCertQ": "El log muestra \"certificate signed by unknown authority\"",
+    "redfishTroubleCertA": "El BMC tiene un certificado autofirmado. Vuelve a ejecutar con la opción Certificado autofirmado (o insecure_skip_verify en el archivo de dispositivos), o añade la CA del BMC al almacén de confianza del recopilador.",
+    "redfishTroubleTimeoutQ": "Un BMC agota el tiempo de espera o rechaza la conexión",
+    "redfishTroubleTimeoutA": "Comprueba que la dirección del BMC sea accesible desde el recopilador y que HTTPS (puerto 443 salvo que configures otro) esté permitido entre ambos.",
+    "redfishUninstallLabel": "Eliminar el recopilador de Redfish"
+  },
   "dashboard": {
     "panelDraft": {
       "restoreTitle": "Borrador de panel sin guardar",
@@ -11207,7 +11357,7 @@
     "aiExhaustedMessage": "Suscríbete para seguir usando la IA. El uso adicional se factura en la factura de esta organización.",
     "aiContractExhaustedMessage": "Póngase en contacto con su administrador de cuenta para agregar más créditos de IA",
     "aiPayerSubscribeMessage": "La facturación de esta organización la gestiona {payer}. Pide a un administrador de {payer} que se suscriba; el uso adicional se factura en su factura.",
-    "aiUsedByFeature": "@:{'brand.autobot'} y generación de consultas: {chat} · @:{'brand.autobotInvestigate'}: {incident} · Reanálisis: {reanalysis}",
+    "aiUsedByFeature": "@:{'brand.autobot'} y generación de consultas: {chat} · @:{'brand.autoInvestigate'}: {incident} · Reanálisis: {reanalysis}",
     "aiPaygMessage": "Créditos gratuitos agotados: el uso se factura a la suscripción",
     "billingGroup": {
       "tabLabel": "Grupo de facturación",
@@ -12201,7 +12351,7 @@
       "streamNameInvalid": "Alerta - {index}: El nombre del stream es obligatorio, debe existir en la lista de streams y debe ser una cadena válida.",
       "destinationsArray": "Alerta - {index}: Los destinos deben ser un array.",
       "enabledBoolean": "Alerta - {index}: Habilitado debe ser booleano.",
-      "tzOffsetNumber": "Alerta - {index}: El desplazamiento de zona horaria debe ser un número.",
+      "tzOffsetNumber": "Alerta - {index}: El desfase horario debe ser un número entero de minutos entre -1439 y 1439.",
       "timezoneRequiredForCron": "Alerta - {index}: La zona horaria es obligatoria cuando el tipo de frecuencia es 'cron'.",
       "destinationNotExist": "Alerta - {index}: el destino \"{destination}\" no existe",
       "createSuccess": "Alerta - {index}: \"{name}\" creado correctamente \nNota: por favor, elimine el objeto de alerta {name} creado del archivo json",
@@ -12224,12 +12374,13 @@
       "promqlRequired": "Alerta - {index}: Se debe proporcionar PromQL cuando el tipo es 'promql'.",
       "vrlFunctionString": "Alerta - {index}: La función VRL debe ser una cadena o nulo.",
       "multiTimeRangeEmpty": "Alerta - {index}: Multi Time Range debe ser un array vacío o nulo.",
+      "queryConditionRequired": "Alerta - {index}: La condición de consulta es obligatoria.",
       "triggerConditionRequired": "Alerta - {index}: La condición de activación es obligatoria.",
       "periodPositiveNumber": "Alerta - {index}: El período debe ser un número positivo mayor que 0 y debe ser un número.",
       "triggerOperatorInvalid": "Alerta - {index}: El operador debe ser uno de: '=', '!=', '>=', '<=', '>', '<', 'Contains', 'NotContains'.",
       "frequencyPositiveNumber": "Alerta - {index}: La frecuencia debe ser un número positivo mayor que 0 y debe ser un número.",
       "cronExpressionString": "Alerta - {index}: La expresión cron debe ser una cadena.",
-      "thresholdPositiveNumber": "Alerta - {index}: El umbral debe ser un número positivo mayor que 0 y debe ser un número.",
+      "thresholdWholeNumber": "Alerta - {index}: El umbral debe ser un número entero.",
       "silenceNonNegativeNumber": "Alerta - {index}: El tiempo de espera debe ser un número mayor o igual a 0.",
       "frequencyTypeInvalid": "Alerta - {index}: El tipo de frecuencia debe ser 'minutes' o 'cron' y debe ser una cadena.",
       "cronExpressionInvalid": "Alerta - {index}: La expresión cron debe ser una expresión cron válida."
@@ -12437,7 +12588,11 @@
       "conditionIncomplete": "La condición de consulta {index} debe tener columna, operador y valor",
       "invalidOperatorInCondition": "Operador \"{operator}\" no válido en la condición {index}",
       "ignoreCaseBoolean": "ignore_case debe ser un booleano en la condición {index}",
-      "invalidConditionsFormat": "Formato de condiciones no válido. Debe usar el arreglo de elementos o el arreglo or/and",
+      "invalidConditionsFormat": "Formato de condiciones no válido. Use un grupo con filterType \"group\", logicalOperator AND u OR y un array de condiciones, un array de items, o un array or/and",
+      "invalidConditionGroup": "La condición {index} debe ser una condición con filterType \"condition\", o un grupo con filterType \"group\", logicalOperator AND u OR y un array de condiciones",
+      "conditionLogicalOperator": "La condición {index} debe tener logicalOperator AND u OR",
+      "caseInsensitiveBoolean": "case_insensitive debe ser un booleano en la condición {index}",
+      "invalidConditionValue": "La condición {index} tiene un valor que el operador \"{operator}\" no puede usar",
       "multiTimeRangeEmpty": "Multi Time Range debe ser un arreglo vacío o nulo",
       "sqlQueryRequired": "Se requiere una consulta SQL",
       "selectAllNotAllowed": "No se permite seleccionar todas las columnas. Especifique las columnas explícitamente",
@@ -12818,14 +12973,14 @@
       "eventsAndCommentsAppearHere": "Los eventos y comentarios aparecerán aquí",
       "scrollToTop": "Desplazarse al principio",
       "scrollToBottom": "Desplazarse al final",
-      "aiSreBadge": "@:{'brand.autobotInvestigate'}",
+      "aiSreBadge": "@:{'brand.autoInvestigate'}",
       "aiAnalysis": {
         "column": "Análisis de IA",
         "analyze": "Analizar",
-        "analyzeTooltip": "Inicia un análisis de @:{'brand.autobotInvestigate'} de este incidente",
-        "rcaDisabled": "@:{'brand.autobotInvestigate'} desactivado",
-        "rcaOff": "@:{'brand.autobotInvestigate'} apagado",
-        "noAiSreFor": "No hay @:{'brand.autobotInvestigate'} para {severity}",
+        "analyzeTooltip": "Inicia un análisis de @:{'brand.autoInvestigate'} de este incidente",
+        "rcaDisabled": "@:{'brand.autoInvestigate'} desactivado",
+        "rcaOff": "@:{'brand.autoInvestigate'} apagado",
+        "noAiSreFor": "No hay @:{'brand.autoInvestigate'} para {severity}",
         "investigating": "Investigando",
         "rerunElapsed": "nueva ejecución · {elapsed}",
         "noUpdateFor": "sin actualizaciones desde hace {elapsed}",
@@ -12945,7 +13100,7 @@
       "rcaCancelFailed": "Error al cancelar el análisis",
       "rcaFailed": "El análisis de IA falló",
       "rcaBlocked": "El análisis de IA no se ejecutó",
-      "rcaFailedGeneric": "Error al realizar el análisis de @:{'brand.autobotInvestigate'}",
+      "rcaFailedGeneric": "Error al realizar el análisis de @:{'brand.autoInvestigate'}",
       "rcaRetry": "Reintentar análisis",
       "rcaCopy": "Copiar informe",
       "rcaCopied": "Informe copiado al portapapeles",
@@ -13062,7 +13217,7 @@
         "openAnalysisTab": "Abrir Análisis del incidente",
         "reportAfterRun": "El informe aparece después de la ejecución.",
         "noAnalysisTitle": "Aún no hay análisis",
-        "noAnalysisText": "@:{'brand.autobotInvestigate'} revisa las alertas, la topología, los cambios recientes, las trazas, los logs y las métricas de este incidente, y luego redacta un informe. Puedes seguir su trabajo en el hilo de Investigación mientras se ejecuta.",
+        "noAnalysisText": "@:{'brand.autoInvestigate'} revisa las alertas, la topología, los cambios recientes, las trazas, los logs y las métricas de este incidente, y luego redacta un informe. Puedes seguir su trabajo en el hilo de Investigación mientras se ejecuta.",
         "stageOf": "Etapa {index}/{count} · {stage}",
         "cancelRun": "Cancelar ejecución",
         "followInThread": "Seguir en el hilo",
@@ -13591,7 +13746,10 @@
           "percentile": "{percentile} de {field}"
         }
       },
-      "liveQuietSome": "{quiet} de {total} alerta en silencio ahora | {quiet} de {total} alertas en silencio ahora"
+      "liveQuietSome": "{quiet} de {total} alerta en silencio ahora | {quiet} de {total} alertas en silencio ahora",
+      "linkedCase": "Caso vinculado | {n} casos vinculados",
+      "linkedCaseUnavailable": "Caso no disponible",
+      "linkedCaseTip": "Escalado desde {n} casos de seguridad"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -13775,6 +13933,8 @@
       "notifyOnRecoveryTemplateHint": "Los destinos que reutilicen tu plantilla deben incluir {'{'}alert_status{'}'}, o el mensaje de recuperación parecerá una alerta nueva.",
       "recoveryDestinations": "Destino de recuperación",
       "recoveryDestinationsTooltip": "Déjalo vacío para anunciar la recuperación allí donde se disparó la alerta. Selecciona destinos aquí para enviarla a otro lugar distinto. PagerDuty, Opsgenie y ServiceNow siguen cerrando el ticket que abrió su propio disparo.",
+      "warningDestinations": "Destinos de advertencia",
+      "warningDestinationsTooltip": "Adónde van las notificaciones de nivel de advertencia. Déjalo vacío para usar los destinos principales de la alerta para todos los niveles. Las notificaciones de nivel crítico siempre usan los destinos principales.",
       "recoveryResolvesIncident": "resuelve el incidente",
       "recoveryClosesAlert": "cierra la alerta",
       "recoveryChatMessage": "nuevo mensaje de \"Resuelta\"",
@@ -14248,6 +14408,8 @@
       "udsFieldsNotAvailableTruncated": "{count} campos no están disponibles ({fields} y {remaining} más). Use solo los campos disponibles en sus condiciones.",
       "alertUpdated": "Alerta actualizada exitosamente.",
       "alertUpdatedNoDestination": "Alerta actualizada sin un destino.",
+      "editConflict": "Esta alerta ha cambiado desde que la abriste. Recarga para ver la versión más reciente; tus cambios sin guardar se perderán.",
+      "reloadAlert": "Recargar",
       "alertSaved": "Alerta guardada exitosamente.",
       "alertSavedNoDestination": "Alerta guardada sin un destino.",
       "cloneAnomalyFailed": "No se pudo clonar la detección de anomalías",
@@ -15506,7 +15668,7 @@
       "finish": "Finalizar",
       "interrupted": "Configuración interrumpida · {made} de {total} completados",
       "installError": "La configuración no finalizó. Inténtalo de nuevo.",
-      "comeBack": "{made} de {total} creados · puedes cerrar esto y seguir trabajando. Vuelve a encontrarlo en Paquetes de inicio, en la cabecera.",
+      "comeBack": "{made} de {total} creados · puedes cerrar este diálogo y seguir trabajando en esta pestaña. Vuelve a encontrarlo en Paquetes de inicio, en el encabezado.",
       "alertsOnTo": "Creando · activada, enviando a {destination}",
       "emailMe": "Enviarme un correo ({email})",
       "creatingOn": "Creando · activada"
@@ -15629,7 +15791,7 @@
       "emptyText": "Los paquetes aparecen cuando OpenObserve detecta datos de una fuente que conoce, como Kubernetes, hosts, Docker, PostgreSQL o AWS. Envía datos y vuelve a comprobar.",
       "back": "Atrás",
       "backToPacks": "Volver a los paquetes",
-      "keepsGoing": "Puedes cerrar esto. La configuración continúa."
+      "keepsGoing": "Puedes cerrar este diálogo. Mantén esta pestaña del navegador abierta hasta que finalice la configuración."
     },
     "viewPack": {
       "open": "Abrir",
@@ -18060,7 +18222,7 @@
         "didYouMean": "¿Querías decir {field}?",
         "didYouMeanDesc": "Sustituye {field} en la consulta y la ejecuta",
         "outOfMemoryTitle": "Esta consulta se quedó sin memoria",
-        "outOfMemoryDesc": "Las consultas sobre rangos largos pueden usar más memoria de la que permite el servidor.",
+        "outOfMemoryAdvice": "La consulta necesitó más memoria de la que permite el servidor. Selecciona menos campos, agrupa por menos columnas o reduce el intervalo de tiempo.",
         "useLastHour": "Usar la última hora",
         "useLastHourDesc": "Reduce el rango de tiempo y ejecuta la consulta",
         "missingStreamTitle": "Falta el nombre del stream después de FROM",
@@ -18625,6 +18787,7 @@
     },
     "results": {
       "tracesWithMatchingSpan": "{count} traza con un span coincidente | {count} trazas con un span coincidente",
+      "countUnavailable": "Recuento total no disponible",
       "spansColumnTooltip": "Total de spans en la traza",
       "fieldValueCountsCaption": "Los recuentos son spans con este valor, en el rango actual",
       "errorColumn": "Error",
@@ -18673,6 +18836,24 @@
       "streamNotFound": "Stream no encontrado"
     },
     "serviceGraphNodeSidePanel": {
+      "dependencies": "Dependencias",
+      "callers": "← {count} llamante | ← {count} llamantes",
+      "callees": "{count} llamado → | {count} llamados →",
+      "callerNamed": "← {name}",
+      "calleeNamed": "{name} →",
+      "callersAria": "{count} llamante: {names} | {count} llamantes: {names}",
+      "calleesAria": "{count} llamado: {names} | {count} llamados: {names}",
+      "peerNamesMore": "{names}, {count} más",
+      "failedOf": "{arrow} {peer} · {failed} de {total} fallidas",
+      "failedTooltip": "{source} → {target}: {failed} de {total} solicitudes fallidas ({rate}) en este intervalo de tiempo",
+      "pickStream": "{text} · Selecciona un stream para ver la lista completa",
+      "noDependencies": "No hay dependencias en este intervalo de tiempo",
+      "noDependenciesTitle": "Sin dependencias",
+      "noDependenciesDescription": "No se han visto llamadas hacia o desde {service} en este intervalo de tiempo. Prueba con un intervalo de tiempo más amplio.",
+      "calledBy": "Llamado por · {count}",
+      "calls": "Llamadas · {count}",
+      "service": "Servicio",
+      "requests": "Solicitudes",
       "viewRelated": "Ver relacionados",
       "logs": "Logs",
       "traces": "Trazas",
@@ -18691,6 +18872,8 @@
       "durationRange": "Duración: {start} – {end}",
       "statusError": "Estado: Error",
       "noCorrelatedStreams": "No se encontraron streams correlacionados.",
+      "serviceIdentityMissing": "No hay ningún span en el intervalo de tiempo seleccionado ni una ubicación descubierta para este servicio, por lo que no se pueden encontrar sus datos relacionados.",
+      "latestSpanFailed": "No se pudo leer el span más reciente de este servicio.",
       "enterpriseFeature": "Service Discovery es una función empresarial.",
       "failedToLoadStreams": "Error al cargar streams de servicio.",
       "errors": "Errores",
@@ -18981,7 +19164,7 @@
     "header": "Conjuntos de herramientas de IA",
     "name": "Nombre",
     "nameRequired": "El nombre es obligatorio",
-    "nameInvalid": "Usa minúsculas, dígitos y guiones simples, no al principio ni al final (p. ej., datadog-prod)",
+    "nameInvalid": "Usa letras minúsculas, dígitos y guiones individuales, no al principio ni al final (p. ej., search-prod)",
     "nameTooLong": "El nombre no debe superar los 64 caracteres",
     "kind": "Tipo",
     "kindRequired": "El tipo es obligatorio",
@@ -19113,7 +19296,8 @@
       "automationAudit": "Cada ejecución de automatización escribe un evento de auditoría {event}.",
       "automationNeedsManage": "Requiere permiso de administración sobre cada secreto de este conjunto de herramientas (faltan: {names}).",
       "headerPicker": "Insertar un secreto en el encabezado {index}"
-    }
+    },
+    "mcpUrlInvalid": "La URL del endpoint debe ser una URL válida http:// o https://"
   },
   "cipherKey": {
     "configuration": "Configuración",
@@ -22876,6 +23060,10 @@
     "openCalibrationDesc": "Consulta las ejecuciones y los hallazgos a los que tienes acceso",
     "protectedStreamInternal": "Los registros internos no se pueden buscar aquí",
     "protectedStreamInternalDesc": "Este stream contiene registros que OpenObserve guarda para su propio uso, por lo que la búsqueda lo omite.",
+    "protectedStreamAutoResolve": "Las ejecuciones de AutoResolve no se pueden buscar aquí",
+    "protectedStreamAutoResolveDesc": "Se muestran en la página de ejecuciones de AutoResolve, para las personas con el permiso de AutoResolve",
+    "openAutoResolveRuns": "Abrir ejecuciones de AutoResolve",
+    "openAutoResolveRunsDesc": "Ver las ejecuciones, sus planes y los cambios que realizaron",
     "generic": "Error de consulta",
     "genericDesc": "Se ha producido un error al procesar la consulta.",
     "configureResource": "Configurar stream",
@@ -24945,6 +25133,7 @@
       "actions": "Acciones",
       "llmProviders": "Proveedores de LLM",
       "aiToolsets": "Conjuntos de herramientas de IA",
+      "aiMemory": "Memoria de IA",
       "orgManagement": "Administración de la organización",
       "userManagement": "Gestión de usuarios",
       "rumErrors": "RUM — Seguimiento de errores",
@@ -25066,6 +25255,7 @@
       "actionsRefresh": "Actualizar lista",
       "llmProvidersRefresh": "Actualizar lista",
       "aiToolsetsRefresh": "Actualizar lista",
+      "aiMemoryRefresh": "Actualizar lista",
       "orgManagementRefresh": "Actualizar lista",
       "userManagementRefresh": "Actualizar lista",
       "rumErrorsRefresh": "Actualizar lista",
@@ -26676,7 +26866,10 @@
     "aiMonitoring": "Monitoreo de IA",
     "slackLink": "Vincular cuenta de Slack",
     "slackLinkCallback": "Vinculando cuenta de Slack",
-    "slackConnectCallback": "Iniciando sesión con Slack"
+    "slackConnectCallback": "Iniciando sesión con Slack",
+    "mcpOAuthConsent": "Conectar una aplicación",
+    "mcpOAuthError": "Conectar una aplicación",
+    "connectedApps": "Aplicaciones conectadas"
   },
   "sqlEditor": {
     "completion": {
@@ -29409,7 +29602,7 @@
     "l0MaxLevelsOption": "hasta {count} nivel | hasta {count} niveles",
     "l0ParallelSentence": "se avisa de inmediato; el agente investiga en paralelo",
     "l0OnlySentence": "el agente investiga; esta prioridad solo avisa si tus niveles lo indican",
-    "l0OffSentence": "@:{'brand.autobotInvestigate'} no se ejecuta; el aviso se comporta exactamente como lo hacía sin triaje de IA",
+    "l0OffSentence": "@:{'brand.autoInvestigate'} no se ejecuta; el aviso se comporta exactamente como lo hacía sin triaje de IA",
     "l0BudgetRange": "Entre 30 y 600 segundos — el servidor rechaza los valores fuera de este rango en lugar de limitarlos",
     "l0BudgetInvalidNotSaved": "The hold budget must be between 30 and 600 seconds.",
     "l0AllowSuppress": "Suprimir el aviso",
@@ -29436,7 +29629,7 @@
     "eventKind_page": "Aviso",
     "eventKind_ack": "Reconocimiento",
     "eventKind_note": "Nota",
-    "eventKind_rca": "@:{'brand.autobotInvestigate'}",
+    "eventKind_rca": "@:{'brand.autoInvestigate'}",
     "eventKind_handoff": "Traspaso",
     "eventKind_recovery": "Recuperación",
     "eventKind_state": "Estado",
@@ -30099,7 +30292,7 @@
     "ladderAddStep": "Añadir un paso",
     "ladderRightNow": "Ahora mismo es",
     "ladderSameLadder": "la misma escalera",
-    "ladderL0Off": "Sin @:{'brand.autobotInvestigate'}",
+    "ladderL0Off": "Sin @:{'brand.autoInvestigate'}",
     "ladderStaleDefaultTag": "La escalera nunca aprendió las rotaciones",
     "ladderStaleDefaultHint": "Cada nivel avisa a todo el equipo, pero este equipo tiene rotaciones: la escalera se creó antes de que existieran. Agregar o quitar un miembro vuelve a aplicar la configuración predeterminada, o edita la escalera a mano una vez.",
     "reachShortNoSmtp": "solo correo electrónico · sin transporte SMTP",
@@ -32400,6 +32593,8 @@
       "loadFailed": "No se pudieron cargar los usuarios",
       "noStream": "Aún no hay trazas de LLM",
       "noStreamHint": "Envía trazas desde una aplicación de LLM a esta organización para ver aquí sus usuarios.",
+      "noLlmSpans": "No hay spans de LLM en {stream} en este intervalo de tiempo",
+      "noLlmSpansHint": "Elige un intervalo de tiempo más largo u otro stream para ver sus usuarios.",
       "sessionsNoTenant": "Sesiones no tiene filtro de inquilino: muestra todas las sesiones de este usuario."
     }
   },
@@ -35745,6 +35940,8 @@
       "connectionsLabel": "MCP que puede usar esta ejecución"
     },
     "connectionPicker": {
+      "whatIsMcp": "Un MCP es un conjunto de herramientas que conecta AutoResolve con un sistema, como un clúster o un host de código, para que pueda leerlo y realizar cambios.",
+      "docs": "Cómo funcionan los conjuntos de herramientas",
       "chooseOne": "Elige al menos un MCP.",
       "upTo": "Hasta {mcps}",
       "noneYouCanUse": "No hay MCP que puedas usar. Pide acceso a un administrador en IAM › Roles.",
@@ -35840,7 +36037,10 @@
         "endedAt": "Finalizado a las {time}",
         "error": "La ejecución notificó un error: {reason}",
         "refusedReason": "Por qué se rechazó el último plan: {reason}",
-        "causeFound": "Causa encontrada por el agente: {cause}"
+        "causeFound": "Causa encontrada por el agente: {cause}",
+        "unreachableNext": "A continuación:",
+        "checkToolsets": "Comprueba el MCP en Conjuntos de herramientas de IA",
+        "startNew": "Iniciar una nueva ejecución"
       },
       "timeline": {
         "title": "Cronología",
@@ -35870,7 +36070,9 @@
         "connectionAddedRun": "{name} añadió {mcp} a esta ejecución y solicitó un nuevo plan",
         "triggerOff": "El disparador de la alerta está desactivado hasta que alguien vuelva a aprobarlo.",
         "planningAgain": "Planificando de nuevo",
-        "markedFixed": "Marcado como solucionado por {name}"
+        "markedFixed": "Marcado como solucionado por {name}",
+        "declined": "Rechazado por {name}",
+        "replanned": "{name} solicitó un plan diferente"
       },
       "facts": {
         "title": "Esta ejecución",
@@ -35880,6 +36082,7 @@
         "canApprove": "Puede aprobar",
         "option": "Opción",
         "approval": "Aprobación",
+        "declinedBy": "Rechazado por",
         "check": "Comprobación",
         "outcome": "Resultado",
         "notChosen": "Aún no elegida",
@@ -35915,7 +36118,9 @@
       "omittedNoReason": "{count} opción más se ha omitido. | {count} opciones más se han omitido.",
       "missingCapability": "Ninguno de los MCP de esta ejecución puede hacer esto: {capability}",
       "inFull": "{title} completo",
-      "changes": "Aprobando cambios en {mcps}.",
+      "changes": "Aprobar las ejecuciones realiza {count} cambio mediante {mcps}. | Aprobar las ejecuciones realiza {count} cambios mediante {mcps}.",
+      "changesProduction": "Modifica producción: {tools} mediante {mcps}",
+      "aiWritten": "Escrito por IA. Comprueba la evidencia y la llamada exacta antes de aprobar.",
       "canApprove": "Pueden aprobar: {names}",
       "lapsesAt": "Caduca a las {time}",
       "lapsesOn": "Caduca {time}",
@@ -35945,7 +36150,9 @@
       "declined": "Esta solicitud se rechazó. No se cambió nada.",
       "correctPlan": "Corregir este plan",
       "partialFix": "Corrección parcial",
-      "partialFixLeaves": "Queda sin hacer: {text}"
+      "partialFixLeaves": "Queda sin hacer: {text}",
+      "makesWorse": "Empeora las cosas",
+      "makesWorseExpected": "Se espera que empeore las cosas: {text}"
     },
     "step": {
       "runningFor": "En ejecución desde hace {elapsed}",
@@ -36137,9 +36344,10 @@
       "empty": "Ningún AutoResolve se ha ejecutado en este incidente, y no hay ninguno guardado para sus alertas."
     }
   },
-  "autobotInvestigate": {
+  "autoInvestigate": {
     "greeting": "¿Qué deberíamos investigar?",
     "greetingNamed": "¿Qué deberíamos investigar, {name}?",
+    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
     "placeholder": "Describe qué falló o pega un enlace de alerta o incidente",
     "cards": {
       "whyAlertFired": {
@@ -36188,46 +36396,6 @@
       "undoing": "Deshaciendo…",
       "undone": "Deshecho · {name} restaurado",
       "you": "tú"
-    },
-    "activity": {
-      "actor": "Filtrar por persona",
-      "approved": "Aprobado",
-      "approvedBy": "Aprobado por {user}",
-      "columns": {
-        "action": "Acción",
-        "actions": "Acciones",
-        "actor": "En nombre de",
-        "approval": "Aprobado",
-        "result": "Resultado",
-        "target": "Objetivo",
-        "when": "Cuándo"
-      },
-      "done": "Completado",
-      "empty": "No @:{'brand.autobot'} actions in this period.",
-      "emptyDescription": "Amplía el intervalo de tiempo o borra los filtros para ver acciones más antiguas.",
-      "failed": "Falló: {cause}",
-      "failedPlain": "Fallido",
-      "loadFailed": "No se pudo cargar la actividad.",
-      "next": "Siguiente",
-      "noApproval": "No requiere aprobación",
-      "openAudit": "Abrir el stream de auditoría en Logs",
-      "openChat": "Abrir chat",
-      "previous": "Anterior",
-      "rangeLabel": "Intervalo de tiempo",
-      "ranges": {
-        "day": "Últimas 24 horas",
-        "month": "Últimos 30 días",
-        "week": "Últimos 7 días"
-      },
-      "search": "Buscar actividad",
-      "standing": "Aprobación permanente",
-      "undo": "Deshacer",
-      "undoDone": "Se deshizo: {action}",
-      "undoMessage": "Deshacer \"{action}\" en {target} desde la copia guardada. Las notificaciones ya enviadas no se pueden deshacer.",
-      "undoNamed": "Deshacer {action}",
-      "undoTitle": "¿Deshacer esta acción?",
-      "undoneState": "Deshecho",
-      "unsupported": "El historial de actividad requiere una versión más reciente del servidor."
     },
     "announce": {
       "approval": "Esperando tu aprobación: {title}.",
@@ -36302,6 +36470,16 @@
       "noDecision": "No se registró ninguna respuesta para esta solicitud",
       "nothingSelected": "No hay nada seleccionado",
       "open": "Abierta",
+      "refusal": {
+        "expired": "Esta aprobación caducó antes de llegar a OpenObserve. Vuelve a solicitar una nueva tarjeta.",
+        "forbidden": "Tu rol no puede hacer este cambio. Pide acceso a un administrador.",
+        "grantRevoked": "Esta aprobación ya no es válida, así que no se cambió nada.",
+        "notAttempted": "No se intentó: se agotó el tiempo del lote aprobado. Vuelve a solicitar el resto.",
+        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "replayed": "Es posible que este cambio ya se haya hecho; compruébalo antes de volver a solicitarlo.",
+        "unknown": "No se pudo realizar este cambio.",
+        "unverified": "OpenObserve no pudo verificar tu aprobación, así que no se cambió nada."
+      },
       "reason": {
         "conflict": "Ya existe o ya está en ese estado",
         "forbidden": "sin permiso",
@@ -36337,6 +36515,7 @@
         "failedCredits": "Se han agotado los créditos de IA para esta organización.",
         "failedForbidden": "No tienes permiso para realizar este cambio.",
         "failedItem": "{name} falló: {reason}",
+        "failedRows": "No se cambió nada.",
         "itemsName": "Resultado de cada elemento",
         "narrowed": "@:{'brand.autobot'} will propose these {count} again for your approval",
         "open": "Abrir {name} (se abre en una pestaña nueva)",
@@ -36398,13 +36577,15 @@
         "youAt": "tú · {time}"
       },
       "onDashboard": "En el dashboard {name}",
+      "dashboardDestination": "Carpeta · {to}",
+      "dashboardMoveFolders": "Mover de {from} a {to}",
       "alwaysFor": "Siempre para {action}",
       "alwaysAllowed": "Siempre permitido: {action}",
       "revoke": "Revocar",
       "changedSince": "Ha cambiado desde que se preguntó",
       "recheckFailed": "No se pudo comprobar si había cambios, así que no se escribió nada",
       "more": "Más acciones",
-      "revokeFailed": "No se pudo revocar. Inténtalo de nuevo desde Ajustes.",
+      "revokeFailed": "No se pudo revocar. Inténtalo de nuevo.",
       "grantNotStored": "Approved once. @:{'brand.autobot'} will ask next time.",
       "actionPhrase": {
         "create": "creando {entity}",
@@ -36426,11 +36607,11 @@
         "access": "Hola, ¿podrías darme acceso a {product} en OpenObserve ({whereToGrant}, Chat) para la organización {org}?",
         "consent": "¿Podrías habilitar el uso de IA de pago para {org}? Facturación › Uso de pago: {link}",
         "credits": "¿Podrías habilitar el uso de IA de pago para {org}? Facturación › Uso de pago: {link}",
-        "enable": "Could you turn {product} on for {org}? Settings › @:{'brand.autobot'} › Access: {link}",
-        "settings": "Could you change the {product} settings for {org} in Settings › @:{'brand.autobot'}?",
+        "enable": "¿Podrías activar {product} para {org}?",
         "share_read": "¿Podrías darme acceso al uso compartido de chats ({whereToGrant}, Uso compartido de chats) en {org}?",
-        "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'} in Settings › @:{'brand.autobot'} › Permissions?",
-        "agent_access": "Could you let me use {agent} in {product} for {org}? Settings › @:{'brand.autobot'} › Agents: {link}"
+        "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'}?",
+        "agent_access": "¿Podrías permitirme usar {agent} en {product} para {org}?",
+        "settings": "¿Podrías cambiar los ajustes de {product} para {org}?"
       },
       "messageLabel": "Mensaje",
       "subject": {
@@ -36438,10 +36619,10 @@
         "consent": "Uso de IA de pago para {org}",
         "credits": "Uso de IA de pago para {org}",
         "enable": "Activar {product} para {org}",
-        "settings": "Configuración de {product} para {org}",
         "share_read": "Acceso al uso compartido de chats para {org}",
         "tool_policy": "Permisos de {product} para {org}",
-        "agent_access": "Acceso a {agent} para {org}"
+        "agent_access": "Acceso a {agent} para {org}",
+        "settings": "{product} settings for {org}"
       },
       "title": "Preguntar a un administrador",
       "withPrompt": "{message} Mi pregunta empieza por: \"{prompt}\""
@@ -36558,9 +36739,7 @@
       "attachImage": "Foto",
       "plus": "Añadir al mensaje",
       "connectors": {
-        "label": "Conectores",
         "on": "{count} activos",
-        "heading": "Conectores",
         "empty": "No hay ningún conjunto de herramientas activo en esta organización.",
         "failed": "No se pudieron cargar los conjuntos de herramientas.",
         "add": "Añadir un conjunto de herramientas",
@@ -36616,6 +36795,8 @@
       "queue": {
         "waiting": "En cola · se envía cuando termine esta respuesta",
         "held": "Retenido · detuviste la respuesta",
+        "heldRefused": "En espera · este mensaje no se envió",
+        "heldFailed": "En espera · la respuesta no terminó",
         "send": "Enviar {count}",
         "count": "En cola · {count}",
         "heldCount": "En espera · {count}",
@@ -37066,7 +37247,7 @@
       },
       "run_limit_member": {
         "action": "Mostrar chats en curso",
-        "title": "Hay {n} chats en curso. Tu mensaje no se ha enviado."
+        "title": "Hay {n} chats en ejecución. Tu mensaje no se envió."
       },
       "run_limit_org": {
         "action": "Reintentar",
@@ -37075,6 +37256,17 @@
       "restore_required": {
         "action": "Recargar chat",
         "title": "Este chat se ha restablecido en el servidor. Recarga para continuar."
+      },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
+      },
+      "service_account": {
+        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+      },
+      "caller_invalid": {
+        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
+        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "action": "Pide a un administrador"
       },
       "session_expired": {
         "action": "Iniciar sesión",
@@ -37144,7 +37336,7 @@
       },
       "agent_not_permitted": {
         "title": "Tu rol no puede usar {agent}. Tu mensaje no se envió.",
-        "body": "An admin can grant it in Settings › @:{'brand.autobot'} › Agents.",
+        "body": "Un administrador puede concederlo.",
         "action": "Pide a un administrador"
       },
       "agent_unreachable": {
@@ -37305,10 +37497,9 @@
         "tooltip": "{product} forma parte de OpenObserve Enterprise y Cloud"
       },
       "offForOrg": {
-        "body": "Past chats stay readable. An admin can turn it on in Settings › @:{'brand.autobot'}.",
+        "body": "Los chats anteriores siguen siendo legibles.",
         "title": "{product} está desactivado para esta organización"
       },
-      "openAccessSettings": "Abrir ajustes de acceso",
       "tryAgain": "Reintentar",
       "unhealthy": {
         "body": "The @:{'brand.autobot'} service isn't responding. Try again in a few minutes.",
@@ -37319,27 +37510,8 @@
       "whereToGrant": "{iam} › {roles} › {group}"
     },
     "grants": {
-      "always": "Siempre",
-      "browserEmpty": "Este navegador no guarda aprobaciones permanentes.",
-      "columns": {
-        "actions": "Acciones",
-        "grantedAt": "Concedido",
-        "grantedBy": "Concedido por",
-        "scope": "Ámbito",
-        "tool": "Herramienta u operación"
-      },
-      "empty": "No hay aprobaciones guardadas",
-      "emptyDescription": "Las herramientas que apruebes con \"Siempre para …\" en el chat aparecen aquí. Las eliminaciones, la facturación, IAM y la retención siempre piden confirmación.",
-      "loadFailed": "No se pudieron cargar las aprobaciones permanentes.",
-      "openChat": "Abrir chat",
       "revoke": "Revocar",
-      "revokeNamed": "Revocar el permiso permanente para {tool}",
-      "revoked": "Approval revoked. @:{'brand.autobot'} will ask next time.",
-      "thisChat": "Este chat",
-      "title": "Aprobaciones permanentes",
-      "unsupported": "Las aprobaciones para toda la organización necesitan una versión más reciente del servidor.",
-      "yours": "Tus aprobaciones",
-      "yoursInBrowser": "Tus aprobaciones en este navegador"
+      "revoked": "Approval revoked. @:{'brand.autobot'} will ask next time."
     },
     "header": {
       "announceFailed": "La respuesta falló: {title}.",
@@ -37356,7 +37528,6 @@
       "needsYouCountNameOpen": "{product}, te necesita, {count} en espera, abierto",
       "needsYouName": "{product}, te necesita",
       "needsYouNameOpen": "{product}, te necesita, abierto",
-      "offName": "{product}, no configurado",
       "open": "Abrir",
       "readyName": "{product}, respuesta lista",
       "stateDone": "Respuesta lista: {title}",
@@ -37604,7 +37775,7 @@
       "parityLine": "Tu agente obtiene las mismas herramientas y permisos que {product}. Las herramientas que {product} puede usar se configuran en {link}.",
       "replaceToken": "Sustituye {token} por el token que generaste arriba, o por el Base64 de la dirección email:token de una cuenta de servicio.",
       "skillsHint": "Enseña a tu agente a consultar, alertar y crear dashboards en {brand}.",
-      "toolsetsPath": "Settings › @:{'brand.autobot'} › Toolsets"
+      "toolsetsPath": "Settings › @:{'aiToolset.header'}"
     },
     "message": {
       "actionsName": "Acciones del mensaje",
@@ -37699,7 +37870,7 @@
     "policy": {
       "autoDeclined": "Declined by @:{'brand.autobot'} safety settings",
       "denied": "Bloqueado por la política: {tool}. {detail}",
-      "deniedAdmin": "An admin can allow it in Settings › @:{'brand.autobot'} › Permissions.",
+      "deniedAdmin": "Un administrador puede permitirlo.",
       "deniedPlain": "Bloqueado por la política: {tool}.",
       "unreviewed": "@:{'brand.autobot'} changed {count} {entity} without a review step.",
       "unreviewedAction": "Ver qué cambió",
@@ -37731,190 +37902,18 @@
       "jumpToLatestName": "Ir a lo más reciente, {count} nuevos"
     },
     "settings": {
-      "access": {
-        "builtInAdmin": "Chat, compartir, conjuntos de herramientas",
-        "builtInEditor": "Chat, conjuntos de herramientas",
-        "builtInViewer": "Sin acceso",
-        "cancel": "Cancelar",
-        "enabled": "@:{'brand.autobot'} enabled for this organization",
-        "enabledLine": "Los miembros conservan sus chats anteriores.",
-        "grantedPerRole": "El acceso se concede por rol en {whereToGrant}",
-        "noRole": "Los usuarios que han iniciado sesión sin rol (valor predeterminado de SSO) no tienen acceso.",
-        "notice": "Los controles por organización requieren una versión más reciente del servidor.",
-        "orgSharing": "Los miembros con acceso para compartir pueden compartir chats en esta organización",
-        "publicOff": {
-          "confirm": "Desactivar los enlaces públicos",
-          "message": "{count} enlace existente dejará de funcionar. | {count} enlaces existentes dejarán de funcionar.",
-          "title": "¿Desactivar los enlaces públicos?"
-        },
-        "publicSharing": "Permitir enlaces públicos",
-        "publicSharingDeploymentOff": "Los enlaces públicos están desactivados para este despliegue (ZO_PUBLIC_AI_CHAT_ENABLED).",
-        "publicSharingLine": "Las opciones de enlaces públicos desaparecen del cuadro de diálogo para compartir.",
-        "rbacOff": "Role-based access is off, so every user can use @:{'brand.autobot'}.",
-        "roles": {
-          "allRoles": "IAM › Roles",
-          "capped": "Mostrando {shown} de {total} roles. Ver todos los roles en {link}.",
-          "chat": "Puede chatear",
-          "grant": "Conceder chat",
-          "grantNamed": "Conceder chat a {role}",
-          "loadFailed": "No se pudieron cargar los roles.",
-          "noChat": "Sin chat",
-          "title": "Roles en esta organización",
-          "unknown": "Desconocido"
-        },
-        "save": "Guardar",
-        "saved": "@:{'brand.autobot'} settings saved",
-        "sharing": "Uso compartido",
-        "tier": "Nivel de permiso predeterminado",
-        "tierAct": "Actuar con aprobación",
-        "tierActLine": "Los miembros aprueban las herramientas por chat o siempre. Las eliminaciones siempre requieren aprobación.",
-        "tierNeedsAgent": "Requiere una versión más reciente del agente para aplicarse",
-        "tierPropose": "Proponer cambios",
-        "tierProposeLine": "Cada cambio necesita la aprobación de un miembro.",
-        "tierRead": "Leer y consultar",
-        "tierReadLine": "Solo ejecuta consultas. Nunca cambia nada.",
-        "tierStored": "Nivel guardado: {tier}. Se aplicará cuando el agente pueda aplicarlo.",
-        "offInOrg": "Desactivado en esta organización",
-        "onInOrg": "Activado en esta organización",
-        "turnOff": {
-          "confirm": "Desactivar",
-          "done": "{product} desactivado para {org}",
-          "message": "¿Desactivar {product} para {org}? Las respuestas en curso se detendrán. Los miembros conservan su historial de chats.",
-          "pending": "Se desactivará cuando confirmes",
-          "title": "¿Desactivar {product}?"
-        },
-        "valueOff": "Desactivado",
-        "valueOn": "Activado",
-        "whoCanUse": "Quién puede usarlo",
-        "you": "Tú: {access}",
-        "youChat": "chat",
-        "youChatShare": "chat, compartir",
-        "youNone": "sin acceso",
-        "youUnknown": "aún no se conoce"
-      },
-      "adminOnly": "Solo los administradores de la organización pueden cambiar estos ajustes.",
       "data": {
-        "about": "Acerca del uso compartido de datos",
-        "aboutProvider": "Las respuestas las genera {provider}.",
-        "aboutRedaction": "Las reglas de redacción de datos confidenciales se aplican primero.",
-        "level": "Datos compartidos con el modelo",
+        "level": "Qué puede ver el modelo",
         "levelAggregates": "Esquema y agregados",
-        "levelAggregatesLine": "Recuentos, percentiles e histogramas; no se incluyen filas individuales.",
         "levelRaw": "Esquema, agregados y filas sin procesar",
-        "levelRawLine": "Se pueden enviar filas de logs, atributos de span y valores de muestra.",
-        "levelSchema": "Solo esquema",
-        "levelSchemaLine": "Solo nombres de stream y de campos; sin valores.",
-        "notice": "Los niveles de uso compartido de datos requieren una versión más reciente del servidor y del agente."
+        "levelSchema": "Solo esquema"
       },
-      "env": {
-        "help": "Definido por el despliegue",
-        "notReported": "No informado por esta versión del servidor",
-        "setBy": "Definido por {env}"
-      },
-      "forbidden": "No tienes acceso a este ajuste.",
-      "history": {
-        "browserBody": "No se comparte entre dispositivos. Hasta 100 chats por miembro, se eliminan con los datos del navegador.",
-        "browserTitle": "Se guarda solo en el navegador de cada miembro",
-        "deleteLine": "Eliminar un chat lo borra en todas partes y revoca sus enlaces.",
-        "off": "Desactivado",
-        "on": "Activado",
-        "persistence": "Historial del servidor",
-        "persistenceHelp": "Actívalo en el despliegue para conservar los chats en el servidor.",
-        "publicLinks": "Enlaces públicos",
-        "publicLinksOff": "desactivados",
-        "publicLinksOn": "activados, hasta {days} día | activados, hasta {days} días",
-        "retention": "Retención",
-        "retentionDays": "{days} día | {days} días",
-        "retentionForever": "hasta que se elimine",
-        "serverTitle": "Se guarda en el servidor"
-      },
-      "leaveName": "the @:{'brand.autobot'} settings of {org}",
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
-      "pageTitle": "@:{'brand.autobot'}",
-      "railDesc": "Estado, acceso, datos, historial, uso, conjuntos de herramientas, permisos y actividad",
-      "subtitle": "Acceso, datos, herramientas y memoria",
-      "status": {
-        "agentEnabled": "@:{'brand.autobot'} enabled",
-        "agentHa": "Alta disponibilidad",
-        "agentUrl": "Dirección del agente",
-        "agentVersion": "Versión del agente",
-        "approvals": "Changes by @:{'brand.autobot'}",
-        "approvalsNotEnforced": "Rechazado: O2_AI_INTERNAL_SECRET no está definido, por lo que no se puede aplicar ningún cambio aprobado.",
-        "checked": "Comprobado",
-        "clientError": "El agente no respondió · última vez visto en este navegador",
-        "configured": "Configurado",
-        "dataShared": "Datos compartidos",
-        "healthUnsupported": "La comprobación de estado requiere una versión más reciente del servidor.",
-        "lastError": "Último error",
-        "lastErrorNone": "ninguno",
-        "model": "Modelo",
-        "notSetUp": "No configurado",
-        "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
-        "offBody": "Desactivado por {actor} el {date}. Los miembros aún pueden abrir sus chats anteriores.",
-        "offBodyUnknown": "Desactivado para esta organización. Los miembros aún pueden abrir sus chats anteriores.",
-        "offForOrg": "Desactivado para esta organización",
-        "openAccess": "Abrir ajustes de acceso",
-        "reachable": "Accesible",
-        "unreachable": "Inaccesible",
-        "unreachableBody": "Members see @:{'brand.autobot'} as unavailable.",
-        "notEntitled": "No incluido en tu licencia",
-        "notEntitledBody": "Your license doesn't include @:{'brand.autobot'}. Contact your account team."
-      },
-      "tabs": {
-        "access": "Acceso",
-        "activity": "Actividad",
-        "data": "Datos",
-        "history": "Historial",
-        "memory": "Memoria de IA",
-        "permissions": "Permisos",
-        "status": "Estado",
-        "toolsets": "Conjuntos de herramientas",
-        "usage": "Uso"
-      },
-      "test": {
-        "button": "Probar",
-        "failed": "La prueba ha fallado: {cause}",
-        "failedRow": "fallida · {cause} · {when}",
-        "lastTest": "Última prueba",
-        "passed": "Prueba superada en {duration}",
-        "passedRow": "superada {duration} · {when}",
-        "running": "Probando…",
-        "unknownCause": "no se indicó ningún motivo"
-      },
-      "title": "@:{'brand.autobot'}",
-      "usage": {
-        "allowance": "Asignación de créditos",
-        "answered": "Respondidas",
-        "caps": "Límites",
-        "capsLine": "Las respuestas adicionales se bloquean y no se cobran.",
-        "consentLine": "No se ha habilitado el uso de pago. Se solicita consentimiento a los miembros en su siguiente respuesta.",
-        "exhaustedLine": "Los miembros ven «Los créditos de IA se han agotado para {org}».",
-        "failed": "Fallidas",
-        "longest": "Respuesta más larga",
-        "managePaid": "Gestionar el uso de pago",
-        "notMetered": "Esta implementación no tiene medición de consumo.",
-        "perMember": "Respuestas activas por miembro",
-        "perNode": "Respuestas activas por nodo",
-        "perOrg": "Respuestas activas por organización",
-        "period": "Este período de facturación",
-        "stopped": "Detenidas",
-        "turns": "Turnos"
-      },
-      "voice": {
-        "browser": "En el navegador",
-        "browserHelp": "La mayoría de los navegadores envían el audio al servicio de voz de su proveedor.",
-        "help": "Los miembros pueden dictar y editar el texto antes de enviarlo.",
-        "localOnly": "Guardado en este navegador, solo para ti.",
-        "off": "Desactivado",
-        "offHelp": "Nadie puede dictar en este navegador.",
-        "readOnly": "El reconocimiento de voz del servidor requiere una versión más reciente del servidor.",
-        "title": "Dictado por voz"
-      }
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
     },
     "runs": {
       "agent": {
         "general": "{product}",
-        "investigator": "@:{'brand.autobotInvestigate'}",
+        "investigator": "@:{'brand.autoInvestigate'}",
         "queryBuilder": "Generador de consultas"
       },
       "chatInOrg": "Un chat en {org}",
@@ -38042,6 +38041,7 @@
       "copyMarkdown": "Copiar como Markdown",
       "goToApp": "Ir a OpenObserve",
       "goToChats": "Ir a mis chats",
+      "hiddenSummary": "Parte del contenido está oculto",
       "live": "En tiempo real · último cambio {time}",
       "loadFailed": "No se pudo cargar este chat compartido",
       "markdownYou": "Tú",
@@ -38273,6 +38273,9 @@
       "titleName": "{title}, chats y acciones de chat",
       "titleNameNeeds": "{title}, chats y acciones de chat, {count} otro chat te necesita | {title}, chats y acciones de chat, {count} otros chats te necesitan",
       "titleNameAnswering": "{title}, chats y acciones de chat, {count} otro chat respondiendo | {title}, chats y acciones de chat, {count} otros chats respondiendo",
+      "titleChats": "{title}, chats",
+      "titleChatsNeeds": "{title}, chats, {count} otro chat te necesita | {title}, chats, {count} otros chats te necesitan",
+      "titleChatsAnswering": "{title}, chats, {count} otro chat respondiendo | {title}, chats, {count} otros chats respondiendo",
       "titleTooltip": "{title} · {summary}",
       "toolbar": {
         "more": "Más acciones",
@@ -38332,7 +38335,6 @@
         "skill": "Habilidad"
       },
       "loadFailed": "No se han podido cargar los conjuntos de herramientas.",
-      "notSetUp": "Toolsets take effect once @:{'brand.autobot'} is set up.",
       "search": "Buscar conjuntos de herramientas",
       "secret": {
         "hide": "Ocultar valor",
@@ -38470,6 +38472,7 @@
     "welcome": {
       "lastRange": "últimos {period}",
       "launcher": {
+        "fixedOff": "{agent}: {reason}",
         "ask": "Preguntar",
         "inputName": "Pregunta a {product}",
         "recentThreads": "Chats recientes",
@@ -38583,7 +38586,7 @@
         "purpose": "Responde preguntas y ayuda con las tareas"
       },
       "investigator": {
-        "name": "@:{'brand.autobotInvestigate'}",
+        "name": "@:{'brand.autoInvestigate'}",
         "purpose": "Encuentra causas"
       },
       "queryBuilder": {
@@ -38808,10 +38811,6 @@
     "none": "—",
     "noMemories": "Aún no hay memorias",
     "noMemoriesHint": "La memoria de la organización y la de cada conjunto de herramientas MCP aparecen aquí.",
-    "noAccess": "You can't read these memories",
-    "noAccessHint": "Your role doesn't allow reading org memory or toolset memory.",
-    "noAccessPendingHint": "Your role doesn't allow reading org memory or toolset memory. You can still review changes the AI proposed with Review pending.",
-    "someHidden": "Some memories are hidden because your role can't read them.",
     "noPendingHint": "Los cambios que propone la IA aparecen aquí para su revisión.",
     "noHistory": "Aún no hay historial",
     "noHistoryHint": "Los cambios guardados y propuestos en esta memoria aparecen aquí.",
@@ -38831,6 +38830,7 @@
     "sizeLimit": "Límite de tamaño (KiB)",
     "sizeLimitUser": "Límite de tamaño por usuario (KiB)",
     "sizeInvalid": "Introduce un tamaño mayor que 0",
+    "sizeOutOfRange": "Introduce un tamaño entre {min} y {max} KiB",
     "sizeHint": "{size} de {max} usados",
     "placeholder": "Aún no hay nada guardado. Escribe notas que la IA deba leer en cada chat.",
     "placeholderCleared": "Notes are empty. Write notes the AI should read in every chat.",
@@ -38841,7 +38841,9 @@
       "auto": "La IA guarda los cambios de inmediato, sin aprobación.",
       "off": "La IA no puede cambiar esta memoria."
     },
-    "notesHint": "La IA lee la memoria de la organización y la de cada conjunto de herramientas en cada chat, incluso cuando no usa ese conjunto de herramientas."
+    "notesHint": "La IA lee la memoria de la organización y la de cada conjunto de herramientas en cada chat, incluso cuando no usa ese conjunto de herramientas.",
+    "about": "Acerca de la memoria",
+    "authorAgent": "Agente de IA"
   },
   "aiFactory": {
     "title": "Fábrica de IA",
@@ -39679,6 +39681,154 @@
       "rotateHint": "Este token se creó antes de que los tokens de agentes pasaran a ser exclusivos de administradores. Rótalo en Tokens de agentes e instala el token nuevo en el agente.",
       "rotateBanner": "{count} token de agente se creó antes de que los tokens de agentes pasaran a ser exclusivos de administradores. Una vez que se activen los secretos, los agentes que lo usen no podrán ejecutar comprobaciones con secretos o credenciales de solo escritura. Rota el token y actualiza los agentes que lo usan. | {count} tokens de agente se crearon antes de que los tokens de agentes pasaran a ser exclusivos de administradores. Una vez que se activen los secretos, los agentes que los usen no podrán ejecutar comprobaciones con secretos o credenciales de solo escritura. Rota cada token y actualiza los agentes que lo usan.",
       "viewFailed": "No se pudo mostrar el token"
+    }
+  },
+  "mcpOAuth": {
+    "thisOrganization": "esta organización",
+    "app": {
+      "unverifiedLocal": "Aplicación no verificada en este equipo",
+      "unverified": "Aplicación no verificada",
+      "callsItself": "se identifica como {name}",
+      "callsItselfAfterDot": "· se identifica como {name}"
+    },
+    "consent": {
+      "pageTitle": "Conectar una aplicación",
+      "wantsToConnect": "quiere conectarse a {org}",
+      "signedInAs": "Sesión iniciada como {email}",
+      "accessLabel": "Acceso",
+      "accessReadLabel": "Solo lectura",
+      "accessReadHint": "Puede buscar y leer, pero nunca cambiar nada",
+      "accessRoleLabel": "Lo que permite tu rol",
+      "accessRoleHint": "También puede hacer los cambios que tu rol permita en {org}",
+      "accessRoleReadOnly": "Solo lectura (tu rol)",
+      "accessAdminReadOnly": "Un administrador ha limitado tus aplicaciones a solo lectura en esta organización.",
+      "lastsLabel": "Duración",
+      "lasts": "Hasta que lo revoques, o 90 días sin usarlo (180 días como máximo)",
+      "returnsToLabel": "Devuelve a",
+      "redirectLoopback": "Envía el resultado a una aplicación de este equipo. Nunca pegues la dirección que abre en un chat, un correo electrónico o un sitio web.",
+      "hostedWarning": "Esto conecta tu organización con la cuenta en {domain} que inició esta solicitud. Continúa solo si la iniciaste aquí.",
+      "hostedWarningOtherHost": "Esto conecta tu organización con la cuenta en {domain} que inició esta solicitud y envía el resultado a {host}. Continúa solo si la iniciaste aquí.",
+      "sharedGrant": "Si vuelves a iniciar sesión en otro dispositivo, este se añadirá a esta conexión.",
+      "remoteMachine": "Otro equipo",
+      "remoteMachineHint": "Termina de iniciar sesión en otro equipo.",
+      "remoteMachineWarning": "Elige esta opción solo si tú iniciaste la sesión desde una sesión SSH o un Codespace. Cualquier persona a la que envíes la dirección obtendrá acceso.",
+      "remoteMachineSeen": "La última vez, esta aplicación terminó de iniciar sesión en otro equipo. Si estás en una sesión SSH o un Codespace, elige Otro equipo.",
+      "allow": "Permitir",
+      "pickOrgTitle": "Elige una organización",
+      "orgSearch": "Buscar organizaciones",
+      "noOrgMatch": "Ninguna organización coincide con tu búsqueda.",
+      "continue": "Continuar",
+      "framed": "Esta página no se puede abrir dentro de otro sitio.",
+      "loading": "Cargando esta solicitud…"
+    },
+    "continue": {
+      "as": "Continuar como {email}",
+      "switchAccount": "¿No eres tú? Cambiar de cuenta",
+      "changeAccess": "Cambiar"
+    },
+    "error": {
+      "client": "Esta aplicación no está registrada.",
+      "redirect": "La dirección de retorno de esta aplicación no está permitida.",
+      "request": "Esta solicitud no es válida. Vuelve a empezar desde tu aplicación.",
+      "expired": "Esta solicitud ha caducado. Vuelve a empezar desde tu aplicación.",
+      "session": "Tu inicio de sesión cambió después de abrir esta página. Vuelve a iniciar sesión y, después, empieza de nuevo desde tu aplicación.",
+      "notAllowedLocal": "Tu organización ha desactivado las aplicaciones en los equipos de los usuarios.",
+      "notAllowedWeb": "Tu organización ha desactivado las aplicaciones web.",
+      "notAllowedBlocked": "Esta aplicación está bloqueada en este servidor.",
+      "noMcpAccess": "No tienes acceso a MCP en esta organización. Pide a un administrador que te dé acceso.",
+      "notAllowed": "No puedes conectar aplicaciones a esta organización.",
+      "accountNotAllowed": "Esta cuenta no puede conectar aplicaciones. Inicia sesión con tu propia cuenta.",
+      "accessChanged": "Tu acceso a esta organización ha cambiado recientemente. Vuelve a intentarlo en {count} minuto. | Tu acceso a esta organización ha cambiado recientemente. Vuelve a intentarlo en {count} minutos.",
+      "httpsRequired": "Para conectar aplicaciones se necesita una dirección segura (https).",
+      "unknown": "Algo ha ido mal con esta solicitud. Vuelve a empezar desde tu aplicación.",
+      "tooMany": "Demasiadas solicitudes. Espera un minuto e inténtalo de nuevo.",
+      "unavailable": "La conexión de aplicaciones no está disponible en este momento. Inténtalo de nuevo en un momento.",
+      "unreadable": "No se pudieron leer los datos de registro de esta aplicación. Vuelve a empezar desde tu aplicación."
+    },
+    "appClass": {
+      "local": "En un ordenador",
+      "web": "Aplicación web"
+    },
+    "access": {
+      "read": "Solo lectura",
+      "role": "Tu rol",
+      "setByAdmin": "Configurado por un administrador"
+    },
+    "makeReadOnly": "Hacer solo lectura",
+    "makeReadOnlyFailed": "No se pudo hacer que la conexión de {app} sea de solo lectura. Inténtalo de nuevo.",
+    "columns": {
+      "app": "Aplicación",
+      "type": "Tipo",
+      "connected": "Conectada",
+      "lastUsed": "Último uso",
+      "access": "Acceso",
+      "person": "Persona"
+    },
+    "never": "Nunca",
+    "revoke": "Revocar",
+    "tryAgain": "Reintentar",
+    "switchAccount": "Cambiar de cuenta",
+    "loadMore": "Cargar más",
+    "loadFailed": "No se pudieron cargar las aplicaciones conectadas.",
+    "revokeFailed": "No se pudo revocar la conexión de {app}. Inténtalo de nuevo.",
+    "revokeAll": "Revocar todas las conexiones",
+    "revokeAllOk": "Revocar todas",
+    "revokeAllConfirm": "¿Revocar todas las conexiones MCP en {org}? Las personas tendrán que volver a conectar sus aplicaciones para seguir usándolas. Se aplica en todas las regiones.",
+    "revokeAllHint": "Desconecta todas las aplicaciones de {org}, en todas las regiones. Los tokens de acceso y las sesiones iniciadas de los propios usuarios siguen funcionando.",
+    "revokeAllFailed": "No se pudieron revocar las conexiones. Inténtalo de nuevo.",
+    "myApps": {
+      "menuItem": "Aplicaciones conectadas",
+      "title": "Aplicaciones conectadas",
+      "subtitle": "Aplicaciones que conectaste a {org}",
+      "emptyTitle": "No hay aplicaciones conectadas",
+      "emptyDetail": "Las aplicaciones que conectes a {org} mediante MCP aparecerán aquí.",
+      "confirmTitle": "Revocar conexión",
+      "confirmMessage": "¿Revocar la conexión de {app} con {org}? La aplicación dejará de funcionar hasta que la vuelvas a conectar.",
+      "alreadyGone": "Esa conexión ya no existe. Se revocó o caducó.",
+      "notHere": "Esta conexión no está en {org}. Cambia de organización en el encabezado para encontrarla, o ya se había revocado.",
+      "lookupFailed": "No se pudo buscar la conexión a partir de tu correo electrónico."
+    },
+    "regionNote": "Mostrando las conexiones realizadas en {region}. Las conexiones realizadas en {others} se muestran allí.",
+    "otherRegions": "{count} otras regiones",
+    "otherRegionsLabel": "Otras regiones",
+    "admin": {
+      "tabSetup": "Configuración",
+      "tabConnected": "Aplicaciones conectadas",
+      "tabPolicy": "Política",
+      "search": "Buscar personas o aplicaciones",
+      "connections": "{count} conexión | {count} conexiones",
+      "showMore": "Mostrar {count} más",
+      "rowRevokePerson": "Revocar todas las conexiones de {person}",
+      "confirmOneTitle": "Revocar conexión",
+      "confirmOne": "¿Revocar la conexión de {app} para {person}? Podrá volver a conectar la aplicación.",
+      "confirmPerson": "¿Revocar todas las conexiones MCP que {person} realizó en {org}? Se aplica en todas las regiones.",
+      "revokePersonFailed": "No se pudieron revocar las conexiones de {person}. Inténtalo de nuevo.",
+      "rowMakeReadOnly": "Hacer que todas las aplicaciones de {person} sean de solo lectura",
+      "rowAllowFull": "Permitir acceso completo a las aplicaciones de {person}",
+      "allowFull": "Permitir acceso completo",
+      "confirmAllowFull": "Esto abarca todas las aplicaciones que {person} ha conectado a {org}. Cada aplicación recupera el acceso que se aprobó para ella.",
+      "allowFullFailed": "No se pudo permitir el acceso completo a las aplicaciones de {person}. Inténtalo de nuevo.",
+      "confirmReadOnly": "Esto abarca todas las aplicaciones que {person} ha conectado a {org} o conecte más adelante. Ninguna de ellas puede hacer cambios hasta que un administrador permita el acceso completo.",
+      "makeReadOnlyFailed": "No se pudo hacer que las aplicaciones de {person} sean de solo lectura. Inténtalo de nuevo.",
+      "showingFirst": "Mostrando las primeras {count} conexiones",
+      "emptyTitle": "Aún no hay aplicaciones conectadas",
+      "emptyDetail": "Cuando alguien conecta una aplicación MCP a {org}, aparece aquí.",
+      "forbiddenTitle": "No tienes acceso",
+      "forbiddenDetail": "Pide a un administrador de {org} acceso a sus conexiones MCP."
+    },
+    "policy": {
+      "mcpAccess": "Acceso a MCP",
+      "mcpAccessOff": "Desactivado: las aplicaciones conectadas y los tokens de acceso dejan de funcionar con MCP en esta organización. Las sesiones iniciadas de los propios usuarios siguen funcionando.",
+      "mcpAccessIsOff": "MCP está desactivado para esta organización.",
+      "localApps": "Aplicaciones en los ordenadores de los usuarios",
+      "localAppsOff": "Desactivado: las aplicaciones que se ejecutan en los ordenadores de los usuarios, como los agentes de programación, no pueden conectarse.",
+      "localAppsIsOff": "Las aplicaciones en los ordenadores de los usuarios están desactivadas para esta organización.",
+      "webApps": "Aplicaciones web",
+      "webAppsOff": "Desactivado: las aplicaciones alojadas no pueden conectarse.",
+      "webAppsIsOff": "Las aplicaciones web están desactivadas para esta organización.",
+      "offTail": "Las conexiones existentes se restablecen si vuelves a activar esta opción. Para finalizarlas, usa Revocar todas las conexiones.",
+      "toggleOnFailed": "No se pudo activar {switch}. Inténtalo de nuevo.",
+      "toggleOffFailed": "No se pudo desactivar {switch}. Inténtalo de nuevo."
     }
   }
 }

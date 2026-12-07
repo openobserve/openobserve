@@ -121,7 +121,7 @@ fn downtimes_enabled() -> bool {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Folders", "operation": "create"})),
-        ("x-o2-mcp" = json!({"description": "Create a new folder", "category": "folders"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Create a new folder", "category": "folders"}))
     ),
 )]
 pub async fn create_folder(
@@ -173,7 +173,7 @@ pub async fn create_folder(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Folders", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Update folder properties", "category": "folders"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Update folder properties", "category": "folders"}))
     ),
 )]
 pub async fn update_folder(
@@ -209,6 +209,8 @@ pub async fn update_folder(
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Folders", "operation": "list"})),
         ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": true,
             "description": "List all folders",
             "category": "folders",
             "summary_fields": ["folderId", "name", "description"]
@@ -272,7 +274,7 @@ pub async fn list_folders(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Folders", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get folder details by ID", "category": "folders"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get folder details by ID", "category": "folders"}))
     ),
 )]
 pub async fn get_folder(
@@ -310,7 +312,7 @@ pub async fn get_folder(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Folders", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get folder by name", "category": "folders"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get folder by name", "category": "folders"}))
     ),
 )]
 #[allow(unused_variables)]
@@ -367,7 +369,7 @@ pub async fn get_folder_by_name(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Folders", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"description": "Delete a folder by ID", "category": "folders", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete a folder by ID", "category": "folders", "requires_confirmation": true}))
     ),
 )]
 pub async fn delete_folder(

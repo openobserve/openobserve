@@ -57,6 +57,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :list="list"
         :describe="destinationDetails"
         :suggested="suggestedDestinations"
+        :data-test-prefix="dataTestPrefix"
         @update:destinations="emit('update:destinations', $event)"
         @update:workflows="emit('update:workflows', $event)"
         @refresh="refreshTargets"
@@ -163,6 +164,8 @@ const props = withDefaults(
     destinationDetails?: Record<string, DestinationDescription>;
     /** Destinations alerts on this stream already send to, listed first under Suggested (opt-in). */
     suggestedDestinations?: { name: string; alertCount: number }[];
+    /** Prepended to the picker's data-test ids, for a second picker on the same form. */
+    dataTestPrefix?: string;
   }>(),
   {
     supportsWorkflows: true,

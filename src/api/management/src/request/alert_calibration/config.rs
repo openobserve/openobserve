@@ -53,7 +53,7 @@ struct ConfigView {
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Alert Calibration", "operation": "list"}))
     )
 )]
@@ -101,7 +101,7 @@ pub async fn get_alert_calibration_config(
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Alert Calibration", "operation": "update"}))
     )
 )]

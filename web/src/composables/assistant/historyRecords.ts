@@ -29,13 +29,15 @@ import {
   mergeChatDetail,
 } from "@/services/assistant.queries";
 import type { ChatMessage, ContentBlock } from "@/ts/interfaces/chat";
-import { raw } from "@/types/i18n";
+import { gt, raw } from "@/types/i18n";
 
 import { approvalAnnotationKey, MAX_LEDGER } from "./actions/appliers/approval";
 import { approvalVerb } from "./approvalAnatomy";
+import { approvalFailureText } from "./approvalRefusal";
 import { toAssistantError } from "./assistantErrors";
 import { periodMs } from "./context/contextChips";
 import { turnAnnotationKey } from "./evidence";
+import { parseFrame, type ConfirmationResolvedFrame } from "./frames";
 import type { AdoptInit } from "./assistantStore";
 import type {
   ActionLedgerEntry,
@@ -562,10 +564,20 @@ export function serverCardOf(
   kind?: ApprovalBlockData["kind"],
   hold?: CardHold,
   now = Date.now(),
-): Pick<ConfirmResponse, "expires_at" | "user_extends_left"> & { ending: CardEnding | null } {
-  const row = approvalRowOf(detail.approvals, refOf(card).id);
+): Pick<ConfirmResponse, "expires_at" | "user_extends_left"> & {
+  ending: CardEnding | null;
+  resolution?: ConfirmationResolvedFrame;
+} {
+  const id = refOf(card).id;
+  const row = approvalRowOf(detail.approvals, id);
+  const saved = detail.turns
+    ?.find((turn) => turn.turn_id === turnId)
+    ?.frames?.findLast((frame) => frame?.type === "confirmation_resolved" && frame.id === id);
+  const resolved = row && row.status !== "pending" ? { ...saved, ...resolutionOf(row) } : saved;
+  const frame = resolved ? parseFrame(JSON.stringify(resolved)) : undefined;
   return {
     ending: cardEnding(detail, turnId, card, kind, now, hold),
+    ...(frame?.type === "confirmation_resolved" && { resolution: frame }),
     expires_at: row?.expires_at === undefined ? undefined : Math.floor(row.expires_at / 1000),
     user_extends_left: row?.user_extends_left,
   };
@@ -975,7 +987,10 @@ function ledgerEntryOf(
     status,
     undoable: status === "done" && row.undo.available,
     at: Math.floor(row.at / 1000),
-    ...(status === "failed" && row.result.message && { reason: row.result.message }),
+    ...(status === "failed" &&
+      row.result.message && {
+        reason: approvalFailureText({ message: row.result.message }, gt),
+      }),
   };
 }
 

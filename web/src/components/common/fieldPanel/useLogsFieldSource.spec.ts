@@ -478,6 +478,15 @@ describe("useLogsFieldSource", () => {
       expect(onStreamChangeMock).toHaveBeenCalledWith("", { origin: "selector" });
     });
 
+    it("remembers the type the user picks, per org", async () => {
+      store.state.zoConfig = { ...zoConfig, query_on_stream_selection: false };
+      source.changeStreamType("traces");
+      await flushPromises();
+      expect(
+        localStorage.getItem(`oo_logs_stream_type_${store.state.selectedOrganization.identifier}`),
+      ).toBe("traces");
+    });
+
     it("drops a delayed list that lands after a newer type switch", async () => {
       store.state.zoConfig = { ...zoConfig, query_on_stream_selection: false };
       let releaseMetrics: (value: unknown) => void = () => undefined;

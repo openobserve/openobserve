@@ -71,6 +71,7 @@ const FIELD_LABELS: Record<string, I18nKey> = {
   pending_period_sec: "alerts.editMode.unsaved.fields.holdFor",
   destinations: "alerts.editMode.unsaved.fields.destinations",
   recovery_destinations: "alerts.editMode.unsaved.fields.recoveryDestinations",
+  warning_destinations: "alerts.alertSettings.warningDestinations",
   notify_on_recovery: "alerts.editMode.unsaved.fields.notifyOnRecovery",
   keep_firing_for: "alerts.editMode.unsaved.fields.keepFiring",
   creates_incident: "alerts.editMode.unsaved.fields.createsIncident",

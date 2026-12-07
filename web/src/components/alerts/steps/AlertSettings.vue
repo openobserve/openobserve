@@ -347,6 +347,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 @refresh="refreshDestinations"
               />
             </AlertTierPlace>
+
+            <AlertTierPlace id="warningDestinations">
+              <AlertDestinationsField
+                v-if="tierShows('warningDestinations')"
+                :wrap="!!sectionTargets"
+                :setting-row="!!sectionTargets"
+                :class="sectionTargets ? '' : 'me-2 mb-4!'"
+                data-test="alert-settings-warning-destinations"
+                :destinations="warningDestinations"
+                :workflows="[]"
+                :destination-options="formattedDestinations"
+                :label="t('alerts.alertSettings.warningDestinations')"
+                :tooltip="t('alerts.alertSettings.warningDestinationsTooltip')"
+                :supports-workflows="false"
+                :destination-details="destinationDetails"
+                data-test-prefix="warning-"
+                @update:destinations="$emit('update:warningDestinations', $event)"
+                @refresh="refreshDestinations"
+              />
+            </AlertTierPlace>
           </template>
         </Teleport>
 
@@ -566,6 +586,11 @@ export default defineComponent({
       type: Array as PropType<any[]>,
       default: () => [],
     },
+    // Empty = warning-level sends use the firing's destinations.
+    warningDestinations: {
+      type: Array as PropType<any[]>,
+      default: () => [],
+    },
   },
   emits: [
     "update:trigger",
@@ -573,6 +598,7 @@ export default defineComponent({
     "update:isAggregationEnabled",
     "update:destinations",
     "update:recoveryDestinations",
+    "update:warningDestinations",
     "refresh:destinations",
     "update:workflows",
     "update:promqlCondition",

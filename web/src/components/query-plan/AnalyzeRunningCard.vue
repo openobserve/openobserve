@@ -41,7 +41,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       size="xs"
       :aria-label="t('search.queryProfile.runningAria')"
     />
-    <p class="text-text-secondary m-0 text-sm leading-relaxed">
+    <p v-if="cancellable" class="text-text-secondary m-0 text-sm leading-relaxed">
       {{ rerun ? t("search.queryProfile.rerunNote") : t("search.queryProfile.runningNote") }}
     </p>
     <div>
@@ -50,6 +50,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         size="sm"
         icon-left="stop-circle"
         data-test="query-plan-analyze-cancel"
+        :disabled="!cancellable"
         @click="emit('cancel')"
         >{{ t("common.cancel") }}</OButton
       >
@@ -68,6 +69,7 @@ const props = defineProps<{
   elapsed: string;
   rerun: boolean;
   reference: string | null;
+  cancellable: boolean;
 }>();
 
 const emit = defineEmits<{ cancel: [] }>();

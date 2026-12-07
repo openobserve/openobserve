@@ -107,6 +107,7 @@ prometheus.workspace = true
 promql-parser.workspace = true
 prost.workspace = true
 prost-wkt-types.workspace = true
+psl.workspace = true
 proto.workspace = true
 pulldown-cmark.workspace = true
 rand.workspace = true
@@ -130,7 +131,7 @@ tracing.workspace = true
 tracing-opentelemetry.workspace = true
 url.workspace = true
 utoipa.workspace = true
-unicode-normalization = "0.1"
+unicode-normalization.workspace = true
 version-compare = { workspace = true, optional = true }
 config.workspace = true
 infra.workspace = true

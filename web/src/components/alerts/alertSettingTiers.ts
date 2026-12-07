@@ -43,6 +43,7 @@ export type AlertSettingId =
   | "variables"
   | "anomalyTemplate"
   | "recovery"
+  | "warningDestinations"
   | "keepFiring"
   | "suppressRepeats"
   | "oncall"
@@ -88,6 +89,7 @@ export interface AlertTierForm {
   creates_incident?: boolean;
   notify_on_recovery?: boolean;
   recovery_destinations?: unknown[];
+  warning_destinations?: unknown[];
   keep_firing_for?: unknown;
   suppress_repeats?: boolean;
   oncall_team?: unknown;
@@ -170,6 +172,9 @@ export const ALERT_SETTING_TIERS: readonly AlertSettingTierDef[] = [
     rules: true,
   }),
   tierDef("recovery", "notify", "smart", "alerts.tiers.names.recovery", { rules: true }),
+  tierDef("warningDestinations", "notify", "smart", "alerts.tiers.names.warningDestinations", {
+    rules: true,
+  }),
   tierDef("oncall", "notify", "smart", "alerts.tiers.names.oncall"),
   tierDef("anomalyRecordOnly", "notify", "more", "alerts.tiers.names.anomalyRecordOnly", {
     noteKey: "alerts.tiers.notes.anomalyRecordOnly",
@@ -196,7 +201,8 @@ export type OptionalItemId =
   | "keepFiring"
   | "suppressRepeats"
   | "createsIncident"
-  | "recovery";
+  | "recovery"
+  | "warningDestinations";
 export const OPTIONAL_CONDITION_ITEMS: readonly OptionalItemId[] = [
   "holdFor",
   "warning",
@@ -205,7 +211,11 @@ export const OPTIONAL_CONDITION_ITEMS: readonly OptionalItemId[] = [
   "keepFiring",
   "suppressRepeats",
 ];
-export const OPTIONAL_NOTIFY_ITEMS: readonly OptionalItemId[] = ["createsIncident", "recovery"];
+export const OPTIONAL_NOTIFY_ITEMS: readonly OptionalItemId[] = [
+  "createsIncident",
+  "recovery",
+  "warningDestinations",
+];
 export const OPTIONAL_ITEM_NAMES: Record<OptionalItemId, I18nKey> = {
   holdFor: "alerts.tiers.names.holdFor",
   warning: "alerts.form.warning.label",
@@ -215,6 +225,7 @@ export const OPTIONAL_ITEM_NAMES: Record<OptionalItemId, I18nKey> = {
   suppressRepeats: "alerts.tiers.names.suppressRepeats",
   createsIncident: "alerts.plain.openIncident",
   recovery: "alerts.tiers.names.recovery",
+  warningDestinations: "alerts.tiers.names.warningDestinations",
 };
 
 // Composite is the one kind whose More options line puts Must last after its own settings.
@@ -291,6 +302,7 @@ export function tierAvailable(id: AlertSettingId, ctx: AlertTierContext): boolea
       return scheduled && ctx.shape === "promql";
     case "warning":
     case "recovery":
+    case "warningDestinations":
     case "keepFiring":
       return scheduled;
     case "suppressRepeats":
@@ -400,6 +412,8 @@ export function tierIsSet(id: AlertSettingId, v: AlertTierValues): boolean {
       );
     case "recovery":
       return fd.notify_on_recovery === true || (fd.recovery_destinations ?? []).length > 0;
+    case "warningDestinations":
+      return filled(fd.warning_destinations);
     case "keepFiring":
       return Number(fd.keep_firing_for) > 0;
     case "suppressRepeats":

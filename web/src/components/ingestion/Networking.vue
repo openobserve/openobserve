@@ -101,6 +101,42 @@ export default defineComponent({
         label: raw("Netflow"),
         contentClass: "tab_content",
       },
+      {
+        name: "snmp",
+        to: {
+          name: "snmp",
+          query: {
+            org_identifier: store.state.selectedOrganization.identifier,
+          },
+        },
+        icon: "img:" + getImageURL("images/ingestion/snmp.svg"),
+        label: raw("SNMP"),
+        contentClass: "tab_content",
+      },
+      {
+        name: "gnmi",
+        to: {
+          name: "gnmi",
+          query: {
+            org_identifier: store.state.selectedOrganization.identifier,
+          },
+        },
+        icon: "img:" + getImageURL("images/ingestion/gnmi.svg"),
+        label: raw("gNMI"),
+        contentClass: "tab_content",
+      },
+      {
+        name: "redfish",
+        to: {
+          name: "redfish",
+          query: {
+            org_identifier: store.state.selectedOrganization.identifier,
+          },
+        },
+        icon: "img:" + getImageURL("images/ingestion/redfish.svg"),
+        label: raw("Redfish"),
+        contentClass: "tab_content",
+      },
     ];
 
     return {

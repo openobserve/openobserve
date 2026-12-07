@@ -604,6 +604,7 @@ pub async fn handle_otlp_request(
         org_id,
         &stream_executable_pipelines,
         stream_pipeline_inputs,
+        |_| Ok(()),
         &user_defined_schema_map,
         &mut stream_partitioning_map,
     )
@@ -614,6 +615,9 @@ pub async fn handle_otlp_request(
                 partial_success.error_message = message;
             }
             PipelineFailure::Batch {
+                records, message, ..
+            }
+            | PipelineFailure::DroppedOutputs {
                 records, message, ..
             } => {
                 partial_success.rejected_data_points += records as i64;

@@ -56,6 +56,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OText>
       <ul class="flex min-w-0 flex-col">
         <li v-for="row in rows" :key="row.step.callId" class="min-w-0">
+          <OText
+            v-for="(line, index) in narrationFor(row.step.callId, row.folded)"
+            :key="index"
+            variant="meta"
+            wrap
+            as="p"
+            class="py-1 break-words whitespace-pre-line"
+            data-test="assistant-queries-narration"
+          >
+            {{ line }}
+          </OText>
           <OCollapsible
             v-if="expandable(row.step)"
             :model-value="expanded.includes(row.step.callId)"
@@ -161,34 +172,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </OButton>
       <slot name="line-end" />
     </div>
-    <div
-      v-if="unavailable > 0"
-      class="text-text-secondary flex min-w-0 flex-wrap items-center gap-x-1 text-xs leading-5"
-      data-test="assistant-queries-no-access"
-    >
-      <span>{{ noAccessLine }}</span>
-      <template v-if="!readonly && !isAdmin">
-        <span aria-hidden="true">·</span>
-        <AssistantAskAdminPopover kind="access" :org="turn?.org ?? ''">
-          <template #trigger>
-            <OButton
-              variant="ghost-primary"
-              size="chip"
-              :class="TOUCH_TARGET_CLASS"
-              data-test="assistant-queries-ask-admin"
-            >
-              {{ t("assistant.evidence.askAdmin") }}
-            </OButton>
-          </template>
-        </AssistantAskAdminPopover>
-      </template>
-    </div>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, inject, ref, watch } from "vue";
+import { computed, inject, ref, watch } from "vue";
 import { useRouter } from "vue-router";
+import { useStore } from "vuex";
 
 import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import { TOUCH_TARGET_CLASS } from "@/components/ai-assistant/common/assistantUi";
@@ -212,11 +202,13 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OCollapsible from "@/lib/core/Collapsible/OCollapsible.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OText from "@/lib/core/Typography/OText.vue";
+import { narrationOf, rowNarration } from "@/composables/assistant/pure";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import type { ChatMessage } from "@/ts/interfaces/chat";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { explorerOf, explorerTarget } from "@/utils/assistant/explorerRoutes";
 import { formatCount } from "@/utils/formatters";
+import { isOrgAdmin } from "@/utils/orgAdmin";
 
 import AssistantQueryText from "./AssistantQueryText.vue";
 import AssistantStepRowHead, { type StepRow } from "./AssistantStepRowHead.vue";
@@ -234,35 +226,29 @@ import {
 // Important: OCollapsible's own px-2 would otherwise indent expandable rows past plain ones.
 const ROW_CLASS = "min-h-7 w-full px-0! py-0! hover:bg-surface-subtle max-md:min-h-11";
 
-// The request flow reads the org's members, so it loads only when the line offers Ask an admin.
-const AssistantAskAdminPopover = defineAsyncComponent(
-  () => import("@/components/ai-assistant/gate/AssistantAskAdminPopover.vue"),
-);
-
 const props = withDefaults(
   defineProps<{
     message: ChatMessage;
     readonly?: boolean;
     turn?: AssistantTurnView | null;
-    /** Citations the reader may not open; the line says why. */
-    unavailable?: number;
     /** The full page lists the steps in the walkthrough pane, so the control opens the pane instead. */
     inPane?: boolean;
   }>(),
-  { readonly: false, turn: null, unavailable: 0, inPane: false },
+  { readonly: false, turn: null, inPane: false },
 );
 
 const { t } = useI18nTyped();
 const router = useRouter();
+const store = useStore();
 const evidence = props.readonly ? null : inject(assistantEvidenceHostKey, null);
 const walkthrough = props.inPane ? inject(assistantWalkthroughKey, null) : null;
 const root = ref<HTMLElement | null>(null);
 const open = ref(false);
 const expanded = ref<string[]>([]);
 
-// The page is registered only where its feature is offered (`useManagementRoutes`).
+// The page is registered only where its feature is offered (`useManagementRoutes`), and is admin only.
 const memoryPage = computed(() => {
-  if (props.readonly || !router?.hasRoute?.("aiMemory")) return null;
+  if (props.readonly || !isOrgAdmin(store?.state) || !router?.hasRoute?.("aiMemory")) return null;
   const org = props.turn?.org || evidence?.currentOrg() || undefined;
   return router.resolve({ name: "aiMemory", query: { org_identifier: org } });
 });
@@ -286,6 +272,7 @@ const chat = computed(() => {
 });
 const steps = computed(() => stepsOf(props.message, props.turn?.org ?? "", chat.value));
 const queries = computed(() => queryCount(steps.value));
+const narration = computed(() => narrationOf(props.message.contentBlocks ?? []).byStep);
 
 // The line counts the rows it opens to; it says queries only when every row is one.
 const lineText = computed<I18nText>(() => {
@@ -352,16 +339,6 @@ const widerOffer = computed(() => {
 });
 const widerDuration = computed(() => widerPeriodText());
 
-// An admin is who the reader would ask, so the ask is never offered to one.
-const isAdmin = computed(() => !!evidence?.capability().isAdmin);
-const noAccessLine = computed<I18nText>(() => {
-  const n = props.unavailable;
-  const stream = chatStream.value;
-  return stream
-    ? t("assistant.evidence.noAccess", { n, stream: raw(stream) }, n)
-    : t("assistant.evidence.noAccessPlain", { n }, n);
-});
-
 // The region name keeps the distinguishing fragment, as two regions of one name are one landmark.
 function regionLabel(row: StepRow): I18nText {
   const fragment = fragments.value.get(row.step.callId);
@@ -383,6 +360,10 @@ function plainRow(step: StepFacts, n: number): StepRow {
         ? t("assistant.steps.rows", { count: formatCount(step.rows) }, step.rows)
         : null,
   };
+}
+
+function narrationFor(callId: string, folded: string[]): I18nText[] {
+  return rowNarration(narration.value, [callId, ...folded]).map((text) => raw(text));
 }
 
 function expandable(step: StepFacts): boolean {

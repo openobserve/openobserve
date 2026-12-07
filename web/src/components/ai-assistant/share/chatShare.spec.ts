@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, it, expect } from "vitest";
+import { markFullConfigLoaded } from "@/composables/useFullConfigLoad";
 import {
   EXPIRY_PRESETS,
   QUICK_SHARE_EXPIRY_SECS,
@@ -32,6 +33,7 @@ import {
   defaultShareForm,
   expiryPresetsFor,
   isChatPersistenceEnabled,
+  isChatSharingEnabled,
   isAdminInMembers,
   orgAdminFlag,
   isPublicChatEnabled,
@@ -130,10 +132,22 @@ describe("chatShare", () => {
   });
 
   it("reads the server's org admin flag first, then a root login, else unknown", () => {
-    expect(orgAdminFlag({ zoConfig: { is_org_admin: true } })).toBe(true);
-    expect(orgAdminFlag({ zoConfig: { is_org_admin: false }, userInfo: { role: "root" } })).toBe(
-      false,
-    );
+    markFullConfigLoaded("o1");
+    const o1 = { identifier: "o1" };
+    expect(orgAdminFlag({ selectedOrganization: o1, zoConfig: { is_org_admin: true } })).toBe(true);
+    expect(
+      orgAdminFlag({
+        selectedOrganization: o1,
+        zoConfig: { is_org_admin: false },
+        userInfo: { role: "root" },
+      }),
+    ).toBe(false);
+    expect(
+      orgAdminFlag({
+        selectedOrganization: { identifier: "o2" },
+        zoConfig: { is_org_admin: true },
+      }),
+    ).toBeUndefined();
     expect(
       orgAdminFlag({
         selectedOrganization: { identifier: "o1" },
@@ -178,12 +192,22 @@ describe("chatShare", () => {
       isPublicChatEnabled({
         ai_enabled: true,
         ai_chat_persistence_enabled: true,
+        ai_chat_sharing_enabled: true,
         public_ai_chat_enabled: true,
       }),
     ).toBe(true);
     expect(isPublicChatEnabled({ ai_enabled: true, ai_chat_persistence_enabled: true })).toBe(
       false,
     );
+  });
+
+  it("gates sharing on its own flag, while history keeps persisting", () => {
+    const persisted = { ai_enabled: true, ai_chat_persistence_enabled: true };
+    expect(isChatSharingEnabled({ ...persisted, ai_chat_sharing_enabled: true })).toBe(true);
+    expect(isChatSharingEnabled(persisted)).toBe(false);
+    expect(isChatPersistenceEnabled(persisted)).toBe(true);
+    expect(isChatSharingEnabled({ ai_enabled: true, ai_chat_sharing_enabled: true })).toBe(false);
+    expect(isPublicChatEnabled({ ...persisted, public_ai_chat_enabled: true })).toBe(false);
   });
 
   it("allows sharing only a persisted, settled chat with messages", () => {

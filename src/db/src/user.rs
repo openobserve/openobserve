@@ -470,16 +470,20 @@ async fn delete_row(name: &str) -> Result<UserDeleted, anyhow::Error> {
     #[cfg(test)]
     tests::at_stage(name, tests::Stage::Noted).await?;
     let token = crate::session::native_session_token(&stored_email(name).await);
+    let noted = crate::mcp_policy::cut_off_entry_on_delete(name)?;
+    let cut_off = infra::mcp_oauth::policy::CutOffOnDelete {
+        outbox_entry: noted.as_ref().map(|noted| (noted.id(), noted.value())),
+    };
     // One transaction: a failed notification must not leave a users row whose memberships are
     // gone, and no native session outlives the row.
-    let ended = users::remove_ending_sessions(name, true, &token)
+    let ended = users::remove_ending_sessions_cutting_off_mcp(name, true, &token, cut_off)
         .await
         .map_err(|e| {
             log::error!("Error deleting user: {e}");
             anyhow::anyhow!("Error deleting user: {}", e)
         })?;
     Ok(UserDeleted {
-        notified: notify_user_deleted(name, &ended, intent.as_ref()).await,
+        notified: notify_user_deleted(name, &ended, intent.as_ref(), noted).await,
     })
 }
 
@@ -545,9 +549,13 @@ async fn notify_user_deleted(
     name: &str,
     ended: &[String],
     intent: Option<&crate::sso_binding::Deleting>,
+    noted: Option<crate::sso_outbox::Noted>,
 ) -> Result<(), anyhow::Error> {
     #[cfg(test)]
     tests::at_stage(name, tests::Stage::RowGone).await?;
+    if let Some(noted) = noted {
+        crate::sso_outbox::send_noted(noted).await;
+    }
     let evicted = evict_ended_sessions(name, ended).await;
     org_users::notify_removed_by_user(name).await?;
     let key = format!("{USER_RECORD_KEY}{name}");
@@ -1121,6 +1129,7 @@ mod tests {
                 rows: Default::default(),
                 first: false,
                 moved_to: None,
+                retired_at: None,
                 created_at: 1,
                 updated_at: 1,
             }
@@ -1180,6 +1189,7 @@ mod tests {
             "a sign-up during the delete",
             "re-created before the sweep",
             "inside the email's lock",
+            "replicating, crashes after the commit",
         ];
         let mut failed = Vec::new();
         for row in rows {
@@ -1215,18 +1225,23 @@ mod tests {
                         Ok(())
                     })
                 }
-                "re-created before the sweep" => {
+                "re-created before the sweep" | "replicating, crashes after the commit" => {
                     hook(&email, Stage::RowGone, async { anyhow::bail!("crashed") })
                 }
                 _ => {}
             }
-            let deleted = if row == "inside the email's lock" {
-                let keys = [LockKey::Email(&email)];
-                serialized(&keys, delete(&email)).await
-            } else {
-                delete(&email).await
+            let started = config::utils::time::now_micros();
+            let deleted = match row {
+                "inside the email's lock" => {
+                    let keys = [LockKey::Email(&email)];
+                    serialized(&keys, delete(&email)).await
+                }
+                "replicating, crashes after the commit" => {
+                    crate::sso_outbox::replicating(delete(&email)).await
+                }
+                _ => delete(&email).await,
             }
-            .and_then(|d| d.notified);
+            .and_then(|deleted| deleted.notified);
             STAGE_HOOKS
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -1271,6 +1286,41 @@ mod tests {
                         && !kept(pair(&email, &old, "old")).await
                         && names("deleted_accounts", &old)
                         && old_key.is_some_and(|k| names("deleted_keys", &k))
+                }
+                // The entry committed with the in-transaction cut-off, and the sweep sends that.
+                "replicating, crashes after the commit" => {
+                    use infra::mcp_oauth::policy::{
+                        CONSENT_DURING_DELETE_MICROS, user_cut_off_key,
+                    };
+
+                    use crate::sso_outbox::{Replica, queued_for};
+                    let key = user_cut_off_key(&email).unwrap();
+                    let stored = infra::db::get_db().await.get(&key).await.unwrap();
+                    let value: serde_json::Value = serde_json::from_slice(&stored).unwrap();
+                    let queued = queued_for(&key).await;
+                    let sent: Arc<Mutex<Vec<Replica>>> = Arc::default();
+                    let after = crate::sso_outbox::RESEND_AFTER.as_micros() + 1_000_000;
+                    let due = config::utils::time::now_micros() + i64::try_from(after).unwrap();
+                    crate::sso_outbox::sweep_with(due, |replica| {
+                        let sent = Arc::clone(&sent);
+                        async move {
+                            sent.lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .push(replica);
+                            Ok(())
+                        }
+                    })
+                    .await;
+                    let resent = sent
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .contains(&Replica::Put(key.clone(), stored));
+                    deleted.is_err()
+                        && left.is_none()
+                        && queued == 1
+                        && value["at"].as_i64() >= Some(started + CONSENT_DURING_DELETE_MICROS)
+                        && resent
+                        && queued_for(&key).await == 0
                 }
                 _ => deleted.is_ok() && left.is_none(),
             };

@@ -32,8 +32,8 @@ export type CodePhase =
   | "restart"
   | "success";
 
-// Phases where the boxes take no input until Resend.
-const LOCKED: CodePhase[] = ["too_many_tries", "expired", "limited", "restart", "success"];
+// Phases where the boxes take no input until Resend; at the send limit the sent codes still verify.
+const LOCKED: CodePhase[] = ["too_many_tries", "expired", "restart", "success"];
 
 /** One code attempt's state; every answer reads the same whether or not a code went out. */
 export function useSsoCode(lifetimeMinutes: number) {
@@ -41,12 +41,18 @@ export function useSsoCode(lifetimeMinutes: number) {
   const phase = ref<CodePhase>("idle");
   const resendIn = ref(RESEND_AFTER_SECS);
   const location = ref<string | undefined>();
+  // The digits the server last called wrong; sending them again would only spend a try.
+  const wrongDigits = ref("");
   let ticker: ReturnType<typeof setInterval> | undefined;
   let expiry: ReturnType<typeof setTimeout> | undefined;
 
   const locked = computed(() => LOCKED.includes(phase.value));
   const canVerify = computed(
-    () => digits.value.length === CODE_LENGTH && !locked.value && phase.value !== "verifying",
+    () =>
+      digits.value.length === CODE_LENGTH &&
+      !locked.value &&
+      phase.value !== "verifying" &&
+      !(phase.value === "wrong" && digits.value === wrongDigits.value),
   );
   // Too many tries offers Resend at once; the countdown only paces repeat sends.
   const canResend = computed(
@@ -75,11 +81,14 @@ export function useSsoCode(lifetimeMinutes: number) {
   const verify = async () => {
     if (!canVerify.value) return;
     phase.value = "verifying";
+    const sent = digits.value;
     let status: CodeStatus = "wrong";
+    let answered = false;
     try {
-      const res = await ssoCode.verify(digits.value);
+      const res = await ssoCode.verify(sent);
       status = res.data.status;
       location.value = res.data.location;
+      answered = true;
     } catch {
       status = "wrong";
     }
@@ -89,6 +98,8 @@ export function useSsoCode(lifetimeMinutes: number) {
       return;
     }
     if (status !== "wrong") digits.value = "";
+    // A failed request never reached the code check, so the same digits may be sent again.
+    else if (answered) wrongDigits.value = sent;
     phase.value = status;
   };
 
@@ -96,7 +107,8 @@ export function useSsoCode(lifetimeMinutes: number) {
   const setDigits = (value: string) => {
     if (locked.value || phase.value === "verifying") return;
     digits.value = value.replace(/\D/g, "").slice(0, CODE_LENGTH);
-    phase.value = "idle";
+    const again = digits.value.length === CODE_LENGTH && digits.value === wrongDigits.value;
+    phase.value = again ? "wrong" : "idle";
     if (digits.value.length === CODE_LENGTH) void verify();
   };
 
@@ -108,6 +120,8 @@ export function useSsoCode(lifetimeMinutes: number) {
     } catch {
       // A failed resend reads like a sent one; the next try says more.
     }
+    // The code typed while this send was in flight may already have been accepted.
+    if (phase.value === "success") return;
     digits.value = "";
     resendIn.value = answer.retry_in ?? RESEND_AFTER_SECS;
     if (answer.status === "limited") {
@@ -119,6 +133,7 @@ export function useSsoCode(lifetimeMinutes: number) {
       phase.value = "restart";
       return;
     }
+    wrongDigits.value = "";
     phase.value = "resent";
     startExpiry();
   };

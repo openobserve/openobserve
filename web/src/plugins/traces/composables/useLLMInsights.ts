@@ -18,9 +18,8 @@ import { gt } from "@/types/i18n";
 import { b64EncodeUnicode, generateTraceContext } from "@/utils/zincutils";
 import type { GenAiAgentListItem } from "@/services/gen-ai-agent-mapping.service";
 import { buildAgentTraceFilter } from "../llmAgentFilter";
-import { agentParentsJoin, compactSql, LLM_SPAN_FILTER } from "../config/llmInsightsPanels";
+import { compactSql, LLM_SPAN_FILTER } from "../config/llmInsightsPanels";
 import { traceUsageSum } from "../llmAttribution";
-import { streamHasParentSpan } from "../llmStreamColumns";
 import { TRACE_ERRORED_SQL } from "../llmTraceOutcome";
 import useHttpStreaming from "@/composables/useStreamingSearch";
 import { streamQueryError } from "./useLLMStreamQuery";
@@ -132,11 +131,12 @@ export function useLLMInsights() {
     streamName: string,
     startTime: number,
     endTime: number,
-    onData: (hits: any[]) => void,
+    onData: (hits: any[], replace: boolean) => void,
     size: number = 100,
   ): Promise<void> {
     return new Promise((resolve, reject) => {
       const traceId = generateTraceContext().traceId;
+      let streamingAggs = false;
       activeTraceIds.push(traceId);
       settleCancelled.set(traceId, resolve);
 
@@ -161,8 +161,10 @@ export function useLLMInsights() {
         },
         {
           data: (_payload: any, response: any) => {
-            const hits: any[] = response.content?.results?.hits || [];
-            if (hits.length > 0) onData(hits);
+            const content = response.content;
+            streamingAggs ||= !!(content?.streaming_aggs ?? content?.results?.streaming_aggs);
+            const hits: any[] = content?.results?.hits || [];
+            if (hits.length > 0) onData(hits, streamingAggs);
           },
           error: (_payload: any, response: any) => {
             settleCancelled.delete(traceId);
@@ -210,14 +212,12 @@ export function useLLMInsights() {
     endTime: number,
     agent?: GenAiAgentListItem | null,
     extraFilter = "",
-    hasParentSpan = false,
   ): Promise<{ totals: Omit<LLMKPI, "p95DurationMicros">; series: LLMSparklineSeries }> {
     // One size must cover every bucket — there's no pagination here. 10_000
     // is a wide margin (even a 1-year window at a coarse interval stays under).
     const size = 10_000;
 
     const where = scopeWhere(agent, streamName, extraFilter);
-    const from = `${quoteStream(streamName)}${agentParentsJoin(streamName, hasParentSpan)}`;
     const mainSql = compactSql(`
       SELECT
         histogram(_timestamp) as ts,
@@ -227,7 +227,7 @@ export function useLLMInsights() {
         ${traceUsageSum("gen_ai_usage_total_tokens")} as total_tokens,
         ${traceUsageSum("gen_ai_usage_cost")} as total_cost,
         COALESCE(approx_percentile_cont(duration, 0.95) FILTER (WHERE gen_ai_operation_name IS NOT NULL), 0) as p95_duration
-      FROM ${from}
+      FROM ${quoteStream(streamName)}
       ${where}
       GROUP BY ts
       ORDER BY ts
@@ -243,7 +243,7 @@ export function useLLMInsights() {
           ${TRACE_ERRORED_SQL} as errored,
           ${traceUsageSum("gen_ai_usage_total_tokens")} as tokens,
           ${traceUsageSum("gen_ai_usage_cost")} as cost
-        FROM ${from}
+        FROM ${quoteStream(streamName)}
         ${where}
         GROUP BY trace_id
       )
@@ -269,9 +269,12 @@ export function useLLMInsights() {
       streamName,
       startTime,
       endTime,
-      (hits) => {
-        // Rows arrive in `ORDER BY ts` order (across streaming chunks too),
-        // so appending preserves the time-series order for the sparkline.
+      (hits, replace) => {
+        // Under streaming_aggs every batch is the whole series so far, so it replaces.
+        if (replace) {
+          for (const points of Object.values(series)) points.length = 0;
+          totals.requestCount = 0;
+        }
         for (const row of hits) {
           const traceCount = Number(row.trace_count) || 0;
           const errorCount = Number(row.error_count) || 0;
@@ -315,14 +318,6 @@ export function useLLMInsights() {
     p95Unavailable.value = false;
     error.value = null;
 
-    // Usage falls back to top-level agents, found via span parents when the stream stores them.
-    const hasParentSpan = await streamHasParentSpan(
-      store.state.selectedOrganization.identifier,
-      streamName,
-    );
-    // Cancelled or superseded during the lookup: start no queries.
-    if (!isLatest()) return null;
-
     // The returned snapshot (KPI cache) is built from these, never from the shared refs.
     const own: {
       summary?: { totals: Omit<LLMKPI, "p95DurationMicros">; series: LLMSparklineSeries };
@@ -331,14 +326,7 @@ export function useLLMInsights() {
     } = { p95: 0 };
 
     // Resolves independently of P95 so the strip never waits on the slower query.
-    const summaryPromise = fetchSummary(
-      streamName,
-      startTime,
-      endTime,
-      agent,
-      extraFilter,
-      hasParentSpan,
-    )
+    const summaryPromise = fetchSummary(streamName, startTime, endTime, agent, extraFilter)
       .then((summary) => {
         own.summary = summary;
         if (!isLatest()) return;

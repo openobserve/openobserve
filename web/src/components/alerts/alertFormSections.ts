@@ -130,6 +130,7 @@ const FIELD_SECTION_PREFIXES: ReadonlyArray<[string, AlertSectionId]> = [
   ["destinations", "notify"],
   ["workflows", "notify"],
   ["recovery_destinations", "notify"],
+  ["warning_destinations", "notify"],
   ["notify_on_recovery", "notify"],
   ["keep_firing_for", "condition"],
   ["creates_incident", "notify"],
@@ -155,4 +156,3 @@ export function sectionOfField(name: string): AlertSectionId {
   );
   return hit ? hit[1] : "watch";
 }
-

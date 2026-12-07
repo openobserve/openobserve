@@ -15,6 +15,7 @@
 
 use std::sync::Arc;
 
+use config::utils::sql::PER_RUN_FUNCTIONS;
 use datafusion::{
     common::tree_node::{TreeNode, TreeNodeRecursion},
     datasource::source::DataSourceExec,
@@ -42,15 +43,6 @@ use crate::datafusion::{
         },
     },
 };
-
-/// Stable builtins whose value depends on when the query runs, with their DataFusion aliases.
-const TIME_DEPENDENT_FUNCTIONS: [&str; 5] = [
-    "now",
-    "current_timestamp",
-    "current_date",
-    "today",
-    "current_time",
-];
 
 /// Where the aggregation cache stores per-slice state: `node` yields the Partial state that
 /// `final_aggregate` merges.
@@ -167,11 +159,11 @@ pub fn has_time_dependent_function(plan: &LogicalPlan) -> bool {
 
 fn is_time_dependent(func: &ScalarUDF) -> bool {
     func.signature().volatility == Volatility::Volatile
-        || TIME_DEPENDENT_FUNCTIONS.contains(&func.name())
+        || PER_RUN_FUNCTIONS.contains(&func.name())
         || func
             .aliases()
             .iter()
-            .any(|alias| TIME_DEPENDENT_FUNCTIONS.contains(&alias.as_str()))
+            .any(|alias| PER_RUN_FUNCTIONS.contains(&alias.as_str()))
 }
 
 fn is_scan(node: &Arc<dyn ExecutionPlan>) -> bool {

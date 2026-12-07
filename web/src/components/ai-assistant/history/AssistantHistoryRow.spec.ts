@@ -62,12 +62,12 @@ afterEach(() => {
 });
 
 describe("AssistantHistoryRow", () => {
-  it("is a list item with one row button named by its title alone, and a separate menu", () => {
+  it("is a list item with one row button named by its title and time, and a separate menu", () => {
     const wrapper = setup();
     expect(wrapper.element.tagName).toBe("LI");
     const button = wrapper.get('[data-test="assistant-history-row"]');
     expect(button.attributes("aria-label")).toBeUndefined();
-    expect(button.text()).toBe("Checkout 5xx spike");
+    expect(button.get('[data-test="o-truncated-text"]').text()).toBe("Checkout 5xx spike");
     expect(button.attributes("tabindex")).toBe("0");
     expect(button.find('[data-test="assistant-history-row-menu"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="assistant-history-row-menu"]').attributes("aria-label")).toBe(
@@ -82,10 +82,9 @@ describe("AssistantHistoryRow", () => {
     );
   });
 
-  it("shows no time on a row, and keeps pin and menu hidden until hover or focus, always on touch", () => {
+  it("keeps pin and menu hidden until hover or focus, always on touch", () => {
     for (const compact of [false, true]) {
       const wrapper = setup({}, { compact });
-      expect(wrapper.find('[data-test="assistant-history-row-time"]').exists()).toBe(false);
       const actions = wrapper.get('[data-test="assistant-history-row-actions"]').classes();
       expect(actions).toEqual(
         expect.arrayContaining([
@@ -102,6 +101,73 @@ describe("AssistantHistoryRow", () => {
       );
       document.body.innerHTML = "";
     }
+  });
+
+  describe("last-activity time", () => {
+    const NOW = Date.UTC(2026, 10, 28, 15, 0);
+    const time = (row: Partial<HistoryRow>, props: Partial<AssistantHistoryRowProps> = {}) =>
+      setup(row, { now: NOW, ...props }).get('[data-test="assistant-history-row-time"]');
+
+    it("shows the clock today, a weekday this week, a date this year and a dated year before", () => {
+      expect(time({ updatedAt: Date.UTC(2026, 10, 28, 9, 5) }).text()).toContain("09:05");
+      expect(time({ updatedAt: Date.UTC(2026, 10, 25, 9, 5) }).text()).toContain("Wed");
+      expect(time({ updatedAt: Date.UTC(2026, 10, 10, 9, 5) }).text()).toContain("Nov 10");
+      expect(time({ updatedAt: Date.UTC(2025, 10, 28, 9, 5) }).text()).toContain("Nov 28, 2025");
+    });
+
+    it("prefers the last turn's end over the record's update time", () => {
+      const el = time({
+        updatedAt: Date.UTC(2026, 10, 28, 14, 0),
+        lastTurnEndedAt: Date.UTC(2026, 10, 28, 9, 5),
+      });
+      expect(el.text()).toContain("09:05");
+      expect(el.attributes("datetime")).toBe("2026-11-28T09:05:00.000Z");
+    });
+
+    it("sits right-aligned and muted at the end of the row, after the title", () => {
+      const wrapper = setup({}, { now: NOW });
+      const el = wrapper.get('[data-test="assistant-history-row-time"]');
+      expect(el.classes()).toEqual(expect.arrayContaining(["shrink-0", "text-end"]));
+      expect(el.classes().join(" ")).toContain("text-typography-meta");
+      expect(el.element.parentElement?.lastElementChild).toBe(el.element);
+    });
+
+    it("lets the title truncate before the time", () => {
+      const wrapper = setup({}, { now: NOW });
+      const title = wrapper.get('[data-test="o-truncated-text"]');
+      expect(title.classes()).toContain("min-w-12");
+      expect(title.element.parentElement?.className).toContain("flex-1");
+      expect(wrapper.get('[data-test="assistant-history-row-time"]').classes()).toContain(
+        "shrink-0",
+      );
+    });
+
+    it("hands its slot to the actions on hover, focus and the open chat, but not on touch", () => {
+      for (const current of [false, true]) {
+        const classes = time({}, { current }).classes();
+        expect(classes).toEqual(
+          expect.arrayContaining([
+            "group-hover/row:invisible",
+            "group-focus-within/row:invisible",
+            "group-data-[current]/row:invisible",
+            "max-md:visible!",
+            "pointer-coarse:visible!",
+          ]),
+        );
+        document.body.innerHTML = "";
+      }
+    });
+
+    it("holds the width of the controls, so the title keeps its width on hover", () => {
+      expect(time({}).classes()).toContain("md:pointer-fine:min-w-12");
+      const button = setup({}, { now: NOW }).get('[data-test="assistant-history-row"]');
+      expect(button.classes().join(" ")).not.toContain("group-hover/row:pe-14!");
+    });
+
+    it("shows no time while a change is pending", () => {
+      const wrapper = setup({}, { now: NOW, pending: "delete" });
+      expect(wrapper.find('[data-test="assistant-history-row-time"]').exists()).toBe(false);
+    });
   });
 
   it("names a truncated title with the title alone, never a raw date", () => {
@@ -164,8 +230,8 @@ describe("AssistantHistoryRow", () => {
     );
   });
 
-  it("ends the title before the row's controls when they show, so it never runs under them", () => {
-    const row = setup({}, { current: true });
+  it("ends the title before the row's controls when they show and no time holds the slot", () => {
+    const row = setup({}, { current: true, pending: "pin" });
     const classes = row.get('[data-test="assistant-history-row"]').classes().join(" ");
     expect(classes).toContain("md:pointer-fine:group-data-[current]/row:pe-14!");
     expect(classes).toContain("md:pointer-fine:group-hover/row:pe-14!");

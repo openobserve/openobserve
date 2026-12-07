@@ -81,6 +81,9 @@ import {
   getAlertPayload as getAlertPayloadUtil,
   prepareAndSaveAlert as prepareAndSaveAlertUtil,
   stripFormExtras,
+  editVersionOf,
+  isEditConflict,
+  versionAfterSave,
   type PayloadContext,
   type PayloadFormData,
   type SaveAlertContext,
@@ -127,6 +130,7 @@ import {
   type ForecastAlert,
 } from "@/utils/alerts/forecastAlert";
 import { createAlertsContextProvider, contextRegistry } from "@/composables/contextProviders";
+import { useActiveFolderContext } from "@/composables/contextProviders/activeFolder";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { anomalyWhereClause, toDetectionFunctionSql } from "@/utils/alerts/anomalySqlBuilder";
 import { invalidateSiemDetections } from "@/composables/security/useSiemDetections";
@@ -231,6 +235,8 @@ export const defaultAlertValue: any = () => {
     // Off by default: a recovery is a new outbound message class, so it is opted into.
     notify_on_recovery: false,
     recovery_destinations: [],
+    // Empty = warning-level sends use `destinations`, same as every other level.
+    warning_destinations: [],
     // Seconds the condition must stay clear before recovering. 0 = immediately.
     keep_firing_for: 0,
     // Off by default: on, a still-firing alert sends nothing until its state changes.
@@ -599,6 +605,8 @@ export function useAlertForm(
   // ── Core State ──────────────────────────────────────────────────────────
 
   const beingUpdated = ref(false);
+  /** The `If-Match` for this edit, kept out of the form so neither save path can lose or change it. */
+  const editVersion = ref<string | null>(null);
   const addAlertForm: any = ref(null);
   const disableColor: any = ref("");
 
@@ -956,6 +964,7 @@ export function useAlertForm(
       (Array.isArray(activeFolderId.value) ? activeFolderId.value[0] : activeFolderId.value) ||
         "default",
     );
+  useActiveFolderContext("alerts", currentFolder);
   /** The org and folder a save writes to, read once when the save starts. */
   const saveTargetNow = (): SaveTarget => ({
     org: store.state.selectedOrganization.identifier,
@@ -2018,6 +2027,10 @@ export function useAlertForm(
     setF("recovery_destinations", destinations);
   };
 
+  const updateWarningDestinations = (destinations: any[]) => {
+    setF("warning_destinations", destinations);
+  };
+
   const updateWorkflows = (workflows: any[]) => {
     setF("workflows", workflows);
   };
@@ -2083,7 +2096,32 @@ export function useAlertForm(
   // ── Error Handling ──────────────────────────────────────────────────────
 
   const HTTP_FORBIDDEN = 403;
+
+  // The host drops its local draft here, or the reopened editor would offer the stale edits back.
+  let beforeConflictReload = () => {};
+  const onBeforeConflictReload = (run: () => void) => {
+    beforeConflictReload = run;
+  };
+  /** Reopens the editor from its URL, so every step component starts from the stored alert. */
+  const reloadEditedAlert = () => {
+    beforeConflictReload();
+    window.location.reload();
+  };
+
   const handleAlertError = (err: any) => {
+    if (isEditConflict(err)) {
+      toast({
+        variant: "error",
+        message: t("alerts.messages.editConflict"),
+        timeout: 0,
+        action: {
+          label: t("alerts.messages.reloadAlert"),
+          handler: reloadEditedAlert,
+          dataTest: "alert-edit-conflict-reload-btn",
+        },
+      });
+      return;
+    }
     if (err.response?.status !== HTTP_FORBIDDEN) {
       toast({
         variant: "error",
@@ -2134,6 +2172,7 @@ export function useAlertForm(
         value: Array.isArray(activeFolderId.value) ? activeFolderId.value[0] : activeFolderId.value,
       },
       handleAlertError,
+      editVersion,
     };
 
     // The JSON check awaits the streams list too, so the org and folder are checked again right before the write.
@@ -2835,12 +2874,14 @@ export function useAlertForm(
         store.state.selectedOrganization.identifier,
         payload,
         activeFolderId.value,
+        editVersion.value,
       );
       // Hold the settled promise so onSubmit (and therefore the form's
       // isSubmitting) spans the whole request — otherwise the Save button
       // re-enables in the same tick and repeat clicks fire duplicate saves.
       const request = callAlert
         .then((res: { data: any }) => {
+          editVersion.value = versionAfterSave(res);
           invalidateSiemDetections();
           emit("update:list", activeFolderId.value);
           addAlertForm.value?.resetValidation();
@@ -2988,6 +3029,7 @@ export function useAlertForm(
       // Same guard: the full swap above drops any key the GET omitted, and an undefined list
       // would make the edit-save wipe the override.
       if (!Array.isArray(data.recovery_destinations)) data.recovery_destinations = [];
+      if (!Array.isArray(data.warning_destinations)) data.warning_destinations = [];
       // BE stores seconds; the form field displays minutes (mirrors the
       // frequency field's display unit). Falls back to 0 for any alert type
       // where the field is absent from the GET response (older cached
@@ -3041,6 +3083,8 @@ export function useAlertForm(
     }
 
     data.is_real_time = data.is_real_time.toString();
+    editVersion.value = beingUpdated.value ? editVersionOf(data) : null;
+    delete data.version;
 
     // Convert context_attributes from object to array format
     if (
@@ -3595,6 +3639,8 @@ export function useAlertForm(
 
     // Core state
     beingUpdated,
+    editVersion,
+    onBeforeConflictReload,
     addAlertForm,
     disableColor,
     formData,
@@ -3750,6 +3796,7 @@ export function useAlertForm(
     refreshTemplates,
     updateDestinations,
     updateRecoveryDestinations,
+    updateWarningDestinations,
     updateWorkflows,
     updateTab,
     handleGoToSqlEditor,

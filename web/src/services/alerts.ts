@@ -174,7 +174,13 @@ const alerts = {
       return res;
     });
   },
-  update_by_alert_id: (org_identifier: string, data: any, folder_id?: any) => {
+  /** With `version` (the editor's `If-Match`), the save fails with 409 once someone else saved. */
+  update_by_alert_id: (
+    org_identifier: string,
+    data: any,
+    folder_id?: any,
+    version?: string | null,
+  ) => {
     let url = `/api/v2/${org_identifier}/alerts/${data.id}`;
     if (folder_id) {
       url += `?folder=${folder_id}`;
@@ -188,12 +194,13 @@ const alerts = {
           return res;
         });
     }
-    return http()
-      .put(url, data)
-      .then((res) => {
-        analytics.track("alert_updated");
-        return res;
-      });
+    const request = version
+      ? http().put(url, data, { headers: { "If-Match": version } })
+      : http().put(url, data);
+    return request.then((res) => {
+      analytics.track("alert_updated");
+      return res;
+    });
   },
   delete_by_alert_id: (
     org_identifier: string,

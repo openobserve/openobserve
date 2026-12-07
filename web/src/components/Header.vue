@@ -477,8 +477,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   </template>
                   {{ t("menu.linkedAccounts") }}
                 </ODropdownItem>
-                <ODropdownSeparator />
               </template>
+              <ODropdownItem
+                v-if="connectedAppsVisible"
+                data-test="menu-link-connected-apps-item"
+                @select="openConnectedApps"
+              >
+                <template #icon-left>
+                  <OIcon size="xs" name="apps" class="padding-none" />
+                </template>
+                {{ t("mcpOAuth.myApps.menuItem") }}
+              </ODropdownItem>
+              <ODropdownSeparator v-if="linkedAccountsVisible || connectedAppsVisible" />
 
               <!-- Logout -->
               <ODropdownItem
@@ -780,6 +790,16 @@ export default defineComponent({
         }).allowed && readSlackOrgConfig(props.store.state.zoConfig).enabled,
     );
     const showLinkedAccounts = ref(false);
+    // The builds that register the /connected-apps route, so the menu never links to a missing page.
+    const connectedAppsVisible = computed(
+      () => props.config.isEnterprise === "true" || props.config.isCloud === "true",
+    );
+    const openConnectedApps = () => {
+      router.push({
+        name: "connectedApps",
+        query: { org_identifier: props.store.state.selectedOrganization?.identifier },
+      });
+    };
 
     // Computed property for enterprise button text based on deployment type
     const enterpriseButtonText = computed(() => {
@@ -897,6 +917,8 @@ export default defineComponent({
       aiAssistantShown,
       linkedAccountsVisible,
       showLinkedAccounts,
+      connectedAppsVisible,
+      openConnectedApps,
       openSlack,
       navigateToOpenAPI,
       navigateToDocs,

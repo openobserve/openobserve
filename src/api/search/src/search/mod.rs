@@ -145,7 +145,9 @@ pub mod utils;
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Search", "operation": "get"})),
         ("x-o2-mcp" = json!({
-            "description": "Search data with SQL, you can use `match_all('foo')` to search with full text search, also you can use `str_match(field, 'bar')` to search in a specific field; start_time, end_time can't be zero, need to be a valid micro timestamp. Note: in summary mode only took/hits/total/from/size/columns/scan_size/function_error are returned; rows are never capped, so `size` is what controls how many you get. Tip: set agent_options.output_format='csv' to receive tabular hits as a compact csv block (~40% fewer tokens than json); 'md_table' for small result sets. Tip: set agent_options.mode='partition' when querying a large time range: the server scans time partitions one by one and stops early once enough rows are collected (less data scanned), and aggregation queries build up reusable cache partition by partition. Do NOT split the time range yourself and query partitions in a loop — one call does it server-side.",
+            "enabled": true,
+            "readOnlyHint": true,
+            "description": "Search data with SQL, you can use `match_all('foo')` to search with full text search, also you can use `str_match(field, 'bar')` to search in a specific field; start_time, end_time can't be zero, need to be a valid micro timestamp. Note: in summary mode only took/hits/total/from/size/columns/scan_size/function_error are returned; rows are never capped, so `size` is what controls how many you get. Tip: set agent_options.output_format='csv' to receive tabular hits as a compact csv block (~40% fewer tokens than json); 'md_table' for small result sets. Note: MCP defaults agent_options.mode to 'partition', so the server scans time partitions one by one, stops early once enough rows are collected, and accumulates reusable aggregation cache per partition — no need to set mode or split the time range into a loop.",
             "category": "search",
             "pinned": true
         }))
@@ -210,9 +212,6 @@ pub async fn search(
         return MetaHttpResponse::bad_request(e);
     }
 
-    if let Ok(sql) = config::utils::query_select_utils::replace_o2_custom_patterns(&req.query.sql) {
-        req.query.sql = sql;
-    };
     req.clear_cache = get_clear_cache_from_request(&url_query);
     req.use_cache = get_use_cache_from_request(&url_query) && !req.clear_cache;
 
@@ -484,7 +483,7 @@ pub async fn search(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Search", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Search logs around a timestamp. Note: in summary mode only took/hits/total/from/size/columns/scan_size/function_error are returned; rows are never capped, so `size` is what controls how many records you get around the key.", "category": "search"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Search logs around a timestamp. Note: in summary mode only took/hits/total/from/size/columns/scan_size/function_error are returned; rows are never capped, so `size` is what controls how many records you get around the key.", "category": "search"}))
     )
 )]
 pub async fn around_v1(
@@ -758,7 +757,7 @@ pub async fn around_v2(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Search", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get distinct values for a field", "category": "search"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get distinct values for a field", "category": "search"}))
     )
 )]
 pub async fn values(
@@ -1019,9 +1018,6 @@ async fn values_inner(
             Err(e) => return MetaHttpResponse::bad_request(e),
         },
     };
-    if let Ok(sql) = config::utils::query_select_utils::replace_o2_custom_patterns(&query_sql) {
-        query_sql = sql;
-    }
 
     let keyword = query.get("keyword").map_or("", |v| v.trim());
     let no_count = match query.get("no_count") {
@@ -1173,11 +1169,6 @@ async fn values_inner(
         };
         let mut req = req.clone();
         req.query.sql = sql;
-        if let Ok(sql) =
-            config::utils::query_select_utils::replace_o2_custom_patterns(&req.query.sql)
-        {
-            req.query.sql = sql;
-        }
 
         let search_res = SearchService::cache::search(
             &trace_id,
@@ -1574,7 +1565,7 @@ pub(crate) async fn security_scope_admits(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Search", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get search partitions then you can call _search api by partitions to give the result looks faster", "category": "search"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get search partitions then you can call _search api by partitions to give the result looks faster", "category": "search"}))
     )
 )]
 pub async fn search_partition(
@@ -1621,10 +1612,6 @@ pub async fn search_partition(
             }
             _ => {}
         }
-    }
-
-    if let Ok(sql) = config::utils::query_select_utils::replace_o2_custom_patterns(&req.sql) {
-        req.sql = sql;
     }
 
     if let Err(e) = req.decode() {
@@ -1771,7 +1758,7 @@ pub async fn search_partition(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Search", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get search history", "category": "search"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get search history", "category": "search"}))
     )
 )]
 pub async fn search_history(
@@ -1982,10 +1969,6 @@ pub async fn result_schema(
         .and_then(|v| v.to_lowercase().parse::<bool>().ok())
         .unwrap_or_default();
 
-    if let Ok(sql) = config::utils::query_select_utils::replace_o2_custom_patterns(&req.query.sql) {
-        req.query.sql = sql;
-    };
-
     // set search event type
     req.search_type = match get_client_search_type(req.search_type, &url_query) {
         Ok(v) => v,
@@ -2072,6 +2055,8 @@ pub async fn result_schema(
                 .into_response();
         }
     };
+    // From the resolved SQL like the schema below, so the drilldown WHERE is the one that runs.
+    let where_info = extract_where(&sql.sql);
 
     let res_schema = match get_result_schema(sql, is_streaming, use_cache).await {
         Ok(v) => v,
@@ -2174,8 +2159,6 @@ pub async fn result_schema(
         None
     };
 
-    // Single parse → both the full WHERE and the per-stream (join) WHERE.
-    let where_info = extract_where(&req.query.sql);
     Json(ResultSchemaResponse {
         projections: res_schema.projections,
         group_by: res_schema.group_by.into_iter().collect(),

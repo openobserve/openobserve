@@ -5,6 +5,7 @@ import {
   ALERT_SETTING_TIERS,
   alertTierContext,
   isTierVisible,
+  OPTIONAL_NOTIFY_ITEMS,
   sectionPlacementOrder,
   sectionTierView,
   tierApplies,
@@ -220,5 +221,29 @@ describe("tierIsSet", () => {
     ],
   ])("%s %#", (id, values, expected) => {
     expect(tierIsSet(id, values)).toBe(expected);
+  });
+});
+
+describe("warningDestinations: per-level routing in Who to tell's Optional Settings", () => {
+  const values = (warning_destinations: unknown[]): AlertTierValues => ({
+    form: { warning_destinations },
+    anomaly: null,
+  });
+
+  it("applies to scheduled alerts only, the kind that fires at warning level", () => {
+    expect(tierAvailable("warningDestinations", ctx())).toBe(true);
+    for (const kind of ["realtime", "composite", "anomaly"] as const) {
+      expect(tierAvailable("warningDestinations", ctx({ kind })), kind).toBe(false);
+    }
+    expect(OPTIONAL_NOTIFY_ITEMS).toContain("warningDestinations");
+  });
+
+  it("is set once a warning destination is picked, so an edited alert shows the row", () => {
+    expect(tierIsSet("warningDestinations", values([]))).toBe(false);
+    expect(tierIsSet("warningDestinations", values(["team-slack"]))).toBe(true);
+    const c = ctx();
+    const isSet = (id: AlertSettingId) => tierIsSet(id, values(["team-slack"]));
+    expect(isTierVisible("warningDestinations", state(c, { isSet }))).toBe(true);
+    expect(isTierVisible("warningDestinations", state(c))).toBe(false);
   });
 });

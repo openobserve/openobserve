@@ -91,7 +91,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :group-header-class="describe ? GROUP_HEADER_CLASS : undefined"
       class="max-w-[18.75rem] min-w-[11.25rem] max-md:max-w-none max-md:min-w-0 max-md:flex-1 max-md:basis-[calc(100%-2rem)]"
       :class="[wrap && 'flex-1', oneLine && 'min-w-0!']"
-      data-test="alert-destinations-select"
+      :data-test="`${testPrefix}alert-destinations-select`"
       @update:model-value="onUpdate"
     >
       <template #empty>{{
@@ -115,7 +115,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <OButton
       v-if="!oneLine"
-      data-test="alert-settings-refresh-destinations-btn"
+      :data-test="`${testPrefix}alert-settings-refresh-destinations-btn`"
       class="ms-1"
       variant="ghost"
       size="icon-circle-sm"
@@ -126,7 +126,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </OButton>
     <OButton
       v-if="!oneLine"
-      data-test="create-destination-btn"
+      :data-test="`${testPrefix}create-destination-btn`"
       variant="outline"
       size="sm"
       class="ms-2 max-md:ms-0"
@@ -233,6 +233,8 @@ const props = defineProps<{
   describe?: Record<string, DestinationDescription>;
   /** Destinations alerts on this stream already send to, most used first: listed first under Suggested. */
   suggested?: { name: string; alertCount: number }[];
+  /** Prepended to every data-test, so two pickers on one form stay distinct. */
+  dataTestPrefix?: string;
 }>();
 
 const emit = defineEmits<{
@@ -244,6 +246,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18nTyped();
+const testPrefix = computed(() => props.dataTestPrefix ?? "");
 
 // Room for "<type> · <reason>" under each name.
 const DESCRIBED_MENU = { width: "min(26rem, calc(100vw - 1.5rem))" };
@@ -387,7 +390,9 @@ const destinationGroups = (dests: Option[], missing: Option[], headed: boolean) 
   return [
     { header: true, label: t("alerts.discovery.groupSuggested") },
     ...suggested,
-    ...(rest.length ? [{ header: true, label: t("alerts.destinationPicker.groupAll") }, ...rest] : []),
+    ...(rest.length
+      ? [{ header: true, label: t("alerts.destinationPicker.groupAll") }, ...rest]
+      : []),
   ];
 };
 
@@ -412,12 +417,7 @@ const options = computed(() => {
   }
   const wfs = toTagged(props.workflowOptions, WF);
   const missingWfs = missingOptions(props.workflows, wfs, WF);
-  return [
-    ...destinationGroups(dests, missingDests, true),
-    workflowsHeader,
-    ...wfs,
-    ...missingWfs,
-  ];
+  return [...destinationGroups(dests, missingDests, true), workflowsHeader, ...wfs, ...missingWfs];
 });
 
 const listOptions = computed(() =>
