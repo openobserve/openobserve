@@ -112,16 +112,16 @@ impl Drop for AbortQueries {
     }
 }
 
-/// Runs independent queries of one request concurrently, each in its own mode, and streams their
-/// chunks and errors tagged with their query index. Returns false when the client left early.
+/// Runs a request's queries concurrently and streams their chunks and errors by query index.
+/// Returns None if the client left, else the failures it reported only in post-VRL pages.
 #[tracing::instrument(name = "service::search::search_multi_stream_h2", skip_all)]
 pub async fn stream_multi_search(
     inputs: Vec<SearchInput>,
     sender: mpsc::Sender<Result<StreamResponses, QueryError>>,
     post_vrl: Option<String>,
-) -> bool {
+) -> Option<Vec<QueryError>> {
     let Some(first) = inputs.first() else {
-        return true;
+        return Some(vec![]);
     };
 
     let (trace_id, org_id) = (first.trace_id.clone(), first.org_id.clone());
@@ -143,7 +143,7 @@ pub async fn stream_multi_search(
 
     let emit = Emitter::new(trace_id.clone(), sender).start().await;
     if emit.is_closed() {
-        return false;
+        return None;
     }
 
     let buffer = post_vrl.is_some();
@@ -162,18 +162,29 @@ pub async fn stream_multi_search(
 
     // Each query's last chunk in query order, kept only for the post-search VRL.
     let mut buffered = Vec::with_capacity(total_queries);
+    let mut held = Vec::new();
     for (query_index, task) in query_tasks.into_iter().enumerate() {
         if emit.is_closed() {
             log::warn!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Sender closed, stopping early");
-            return false;
+            return None;
         }
 
         // A panicked query sent no error of its own, so the client hears it here.
-        let chunk = match task.await {
+        let result = task.await.unwrap_or_else(|e| {
+            log::error!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Task join error: {e}");
+            Err(infra::errors::Error::Message(format!(
+                "query task failed: {e}"
+            )))
+        });
+
+        // An error event ends the client's whole stream, so a buffered query's waits for its page.
+        let chunk = match result {
             Ok(chunk) => chunk,
-            Err(e) => {
-                log::error!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Task join error: {e}");
-                let error = infra::errors::Error::Message(format!("query task failed: {e}"));
+            Err(error) if buffer => {
+                held.push(QueryError { query_index, error });
+                None
+            }
+            Err(error) => {
                 emit.send(Err(QueryError { query_index, error })).await;
                 None
             }
@@ -187,37 +198,25 @@ pub async fn stream_multi_search(
         let chunks = buffered.iter().flatten();
         let records = chunks.clone().map(|p| p.total).max().unwrap_or_default();
         let scan_size: usize = chunks.map(|p| p.scan_size).sum();
-        for results in run_post_vrl(&trace_id, &org_id, input_fn, buffered) {
-            let chunk = StreamResponses::SearchResponse {
-                results,
-                streaming_aggs: false,
-                streaming_id: None,
-                time_offset: TimeOffset {
-                    start_time: 0,
-                    end_time: 0,
-                },
-            };
-            if !emit.send(Ok(chunk)).await {
-                break;
-            }
-        }
+        let pages = run_post_vrl(&trace_id, &org_id, input_fn, buffered);
+        send_post_vrl_pages(&emit, pages, &held).await;
         report_post_vrl_usage(usage, records, scan_size).await;
     }
 
     log::info!("[HTTP2_STREAM_MULTI trace_id {trace_id}] All {total_queries} queries completed");
     emit.done().await;
-    true
+    Some(held)
 }
 
 /// Runs one query of a multi search and forwards its events tagged with `query_index`. With
-/// `buffer`, returns its last chunk for the post-search VRL instead and forwards no chunk.
+/// `buffer`, returns its last chunk or its error for the post-search VRL instead of forwarding.
 async fn run_query(
     input: SearchInput,
     query_index: usize,
     emit: Emitter<QueryError>,
     progress: Arc<QueryProgress>,
     buffer: bool,
-) -> Option<Response> {
+) -> Result<Option<Response>, infra::errors::Error> {
     let trace_id = input.trace_id.clone();
     log::debug!(
         "[HTTP2_STREAM_MULTI trace_id {trace_id}] Starting query {query_index}: {}",
@@ -229,7 +228,7 @@ async fn run_query(
         // Owned here, so leaving the relay closes the channel and the search stops sending.
         let mut rx = rx;
 
-        let mut buffered = None;
+        let (mut buffered, mut failure) = (None, None);
         while let Some(event) = rx.recv().await {
             let forwarded = match event {
                 Ok(StreamResponses::SearchResponse {
@@ -258,7 +257,11 @@ async fn run_query(
                 Ok(other) => buffer || emit.send(Ok(other)).await,
                 Err(error) => {
                     log::error!("[HTTP2_STREAM_MULTI trace_id {trace_id}] Query error: {error}");
-                    emit.send(Err(QueryError { query_index, error })).await;
+                    if buffer {
+                        failure = Some(error);
+                    } else {
+                        emit.send(Err(QueryError { query_index, error })).await;
+                    }
                     break;
                 }
             };
@@ -267,15 +270,46 @@ async fn run_query(
                 break;
             }
         }
-        buffered
+        failure.map_or(Ok(buffered), Err)
     };
 
     let (_, buffered) = futures::join!(stream_search(input, tx), relay);
     log::debug!(
         "[HTTP2_STREAM_MULTI trace_id {trace_id}] Query {query_index} completed, buffered {} hits",
-        buffered.as_ref().map_or(0, |res: &Response| res.hits.len())
+        buffered
+            .as_ref()
+            .map_or(0, |res| res.as_ref().map_or(0, |r| r.hits.len()))
     );
     buffered
+}
+
+/// Sends the post-search VRL's pages, a held query failure marking its page partial.
+async fn send_post_vrl_pages(
+    emit: &Emitter<QueryError>,
+    mut pages: Vec<Response>,
+    held: &[QueryError],
+) {
+    for failure in held {
+        if let Some(page) = pages.get_mut(failure.query_index) {
+            page.is_partial = true;
+            page.function_error.push(failure.error.to_string());
+        }
+    }
+
+    for results in pages {
+        let chunk = StreamResponses::SearchResponse {
+            results,
+            streaming_aggs: false,
+            streaming_id: None,
+            time_offset: TimeOffset {
+                start_time: 0,
+                end_time: 0,
+            },
+        };
+        if !emit.send(Ok(chunk)).await {
+            break;
+        }
+    }
 }
 
 /// Runs the post-search VRL over every query's last chunk, one response per query in query
@@ -451,7 +485,7 @@ mod tests {
 
     use super::{
         AbortQueries, Emitter, QueryError, QueryProgress, SearchInput, run_post_vrl,
-        stream_multi_search,
+        send_post_vrl_pages, stream_multi_search,
     };
 
     type StreamItem = Result<StreamResponses, QueryError>;
@@ -616,6 +650,31 @@ for_each(result) -> |_idx, query_hits| {
             sent.push(percent);
         }
         assert_eq!(sent, vec![20, 50]);
+    }
+
+    #[tokio::test]
+    async fn a_held_failure_marks_its_page_partial_instead_of_ending_the_stream() {
+        let (tx, mut rx) = mpsc::channel(8);
+        let emit = Emitter::new("t".to_string(), tx);
+        let held = [QueryError {
+            query_index: 1,
+            error: infra::errors::Error::Message("query 1 broke".to_string()),
+        }];
+
+        send_post_vrl_pages(&emit, vec![Response::default(), Response::default()], &held).await;
+        drop(emit);
+
+        let mut pages = vec![];
+        while let Some(event) = rx.recv().await {
+            let Ok(StreamResponses::SearchResponse { results, .. }) = event else {
+                panic!("expected only pages");
+            };
+            pages.push(results);
+        }
+        assert_eq!(pages.len(), 2);
+        assert!(!pages[0].is_partial);
+        assert!(pages[1].is_partial);
+        assert!(pages[1].function_error[0].contains("query 1 broke"));
     }
 
     #[tokio::test]

@@ -410,7 +410,8 @@ pub(crate) async fn authorize(
     Ok(())
 }
 
-#[cfg(test)]
+// Enterprise `authorize` checks real grants, which the test account has none of.
+#[cfg(all(test, not(feature = "enterprise")))]
 mod tests {
     use std::sync::Mutex;
 

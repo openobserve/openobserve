@@ -21,6 +21,7 @@ use config::{
     meta::search::{PARTIAL_ERROR_RESPONSE_MESSAGE, Response, StreamResponses},
     utils::json,
 };
+use infra::errors::{Error, ErrorCodes};
 use tokio::sync::mpsc;
 
 use super::{
@@ -32,6 +33,27 @@ use crate::{
     input::{SearchInput, SearchMode},
     merge_function_errors,
 };
+
+/// Which failed query fails a whole one-shot multi search; any other leaves it partial.
+#[derive(Clone, Copy, Debug)]
+pub enum FailOn {
+    /// A cancelled query, which `_search_multi` answers with 429.
+    Cancel,
+    /// The first query, as the gRPC multi search that alerts call always failed.
+    FirstQuery,
+}
+
+impl FailOn {
+    fn fails(self, failure: &QueryError) -> bool {
+        match self {
+            Self::Cancel => matches!(
+                failure.error,
+                Error::ErrorCode(ErrorCodes::SearchCancelQuery(_))
+            ),
+            Self::FirstQuery => failure.query_index == 0,
+        }
+    }
+}
 
 /// The one-shot search: the whole window as one search, returned as that search shaped it.
 #[tracing::instrument(name = "service:search:collect:search", skip_all)]
@@ -51,12 +73,12 @@ pub async fn search_by_partitions(
 
 /// The one-shot multi search: the streaming multi search with every query over its whole window,
 /// folded into one `Response` whose hits keep one array per query with `per_query_response`.
-/// Fails only when the first query does; a later failed query leaves the result partial.
 #[tracing::instrument(name = "service:search:collect:search_multi", skip_all)]
 pub async fn search_multi(
     mut inputs: Vec<SearchInput>,
     per_query_response: bool,
     post_vrl: Option<String>,
+    fail_on: FailOn,
 ) -> Result<Response, infra::errors::Error> {
     let Some(first) = inputs.first() else {
         return Ok(Response::default());
@@ -74,8 +96,16 @@ pub async fn search_multi(
 
     let (tx, rx) = mpsc::channel(EVENT_CHANNEL_SIZE);
     let collect = collect_query_chunks(rx, total_queries, &trace_id);
-    let (_, folded) = futures::join!(stream_multi_search(inputs, tx, post_vrl), collect);
-    let (responses, failures, cancelled) = folded?;
+    let (held, (responses, mut failures, cancelled)) =
+        futures::join!(stream_multi_search(inputs, tx, post_vrl), collect);
+
+    // Held failures already name themselves in their query's post-search VRL page.
+    let messages: Vec<String> = failures.iter().map(|f| f.error.to_string()).collect();
+    failures.extend(held.into_iter().flatten());
+    failures.sort_by_key(|f| f.query_index);
+    if let Some(i) = failures.iter().position(|f| fail_on.fails(f)) {
+        return Err(failures.swap_remove(i).error);
+    }
 
     let mut multi = Response::new(from, size);
     for res in responses {
@@ -86,7 +116,7 @@ pub async fn search_multi(
     multi.cached_ratio /= total_queries;
     if !failures.is_empty() || cancelled {
         multi.is_partial = true;
-        merge_function_errors(&mut multi.function_error, failures);
+        merge_function_errors(&mut multi.function_error, messages);
     }
 
     // Per-query hits are one array per query, which stay in query order.
@@ -167,13 +197,13 @@ async fn collect_chunks(input: SearchInput) -> Result<Response, infra::errors::E
     folded
 }
 
-/// Collects a multi search's chunks per query, in query order: the responses, the later queries'
-/// errors, and whether the search was cancelled. The first query's error is returned instead.
+/// Collects a multi search's chunks per query, in query order: the responses of the queries that
+/// did not fail, the failures, and whether the search was cancelled.
 async fn collect_query_chunks(
     mut rx: mpsc::Receiver<Result<StreamResponses, QueryError>>,
     total_queries: usize,
     trace_id: &str,
-) -> Result<(Vec<Response>, Vec<String>, bool), infra::errors::Error> {
+) -> (Vec<Response>, Vec<QueryError>, bool) {
     let mut per_query: Vec<Option<Response>> = vec![None; total_queries];
     let mut failed = vec![false; total_queries];
     let (mut failures, mut cancelled) = (Vec::new(), false);
@@ -193,18 +223,12 @@ async fn collect_query_chunks(
             Ok(StreamResponses::Done) => break,
             Ok(StreamResponses::Cancelled) => cancelled = true,
             Ok(_) => {}
-            Err(QueryError {
-                query_index: 0,
-                error,
-            }) => return Err(error),
-            Err(QueryError { query_index, error }) => {
-                log::error!(
-                    "[trace_id {trace_id}] search_multi: query {query_index} failed: {error}"
-                );
-                failures.push(error.to_string());
-                if let Some(f) = failed.get_mut(query_index) {
+            Err(failure) => {
+                log::error!("[trace_id {trace_id}] search_multi: {failure}");
+                if let Some(f) = failed.get_mut(failure.query_index) {
                     *f = true;
                 }
+                failures.push(failure);
             }
         }
     }
@@ -215,7 +239,7 @@ async fn collect_query_chunks(
         .zip(failed)
         .filter_map(|(res, failed)| res.or((!failed).then(Response::default)))
         .collect();
-    Ok((responses, failures, cancelled))
+    (responses, failures, cancelled)
 }
 
 /// Adds one query's result to the multi response, its hits as one array with `per_query`.
@@ -304,7 +328,7 @@ mod tests {
     async fn collect_events(
         events: Vec<Result<StreamResponses, QueryError>>,
         total_queries: usize,
-    ) -> Result<(Vec<Response>, Vec<String>, bool), infra::errors::Error> {
+    ) -> (Vec<Response>, Vec<QueryError>, bool) {
         let (tx, rx) = mpsc::channel(events.len() + 1);
         for event in events {
             tx.try_send(event).unwrap();
@@ -320,7 +344,7 @@ mod tests {
             query_chunk(0, vec![json!({"q": 0, "p": 0})]),
             query_chunk(0, vec![json!({"q": 0, "p": 1})]),
         ];
-        let (responses, failures, cancelled) = collect_events(events, 3).await.unwrap();
+        let (responses, failures, cancelled) = collect_events(events, 3).await;
         assert!(failures.is_empty() && !cancelled);
         let hits: Vec<usize> = responses.iter().map(|r| r.hits.len()).collect();
         // The third query sent no chunk, yet keeps its place as an empty result.
@@ -328,15 +352,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn collect_query_chunks_fails_only_when_the_first_query_does() {
-        let first = collect_events(vec![query_chunk(1, vec![]), query_error(0)], 2).await;
-        assert!(first.unwrap_err().to_string().contains("query 0 broke"));
-
-        let events = vec![query_chunk(0, vec![json!({"q": 0})]), query_error(1)];
-        let (responses, failures, _) = collect_events(events, 2).await.unwrap();
+    async fn collect_query_chunks_keeps_the_queries_that_did_not_fail() {
+        let events = vec![query_chunk(1, vec![json!({"q": 1})]), query_error(0)];
+        let (responses, failures, _) = collect_events(events, 2).await;
         assert_eq!(responses.len(), 1);
+        assert_eq!(responses[0].hits, vec![json!({"q": 1})]);
         assert_eq!(failures.len(), 1);
-        assert!(failures[0].contains("query 1 broke"));
+        assert_eq!(failures[0].query_index, 0);
+    }
+
+    #[test]
+    fn fail_on_picks_the_failure_that_fails_the_request() {
+        let cancelled = QueryError {
+            query_index: 1,
+            error: Error::ErrorCode(ErrorCodes::SearchCancelQuery("cancelled".to_string())),
+        };
+        let broke = QueryError {
+            query_index: 0,
+            error: Error::Message("broke".to_string()),
+        };
+        assert!(FailOn::Cancel.fails(&cancelled) && !FailOn::Cancel.fails(&broke));
+        assert!(FailOn::FirstQuery.fails(&broke) && !FailOn::FirstQuery.fails(&cancelled));
     }
 
     #[test]

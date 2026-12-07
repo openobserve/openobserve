@@ -2217,7 +2217,7 @@ mod tests {
             .expect("search_stream prepares")..];
         let call = &call[..call.find(".await").expect("call end")];
         assert!(
-            stream.contains("let resource = stream_resource_type(") && call.contains("resource"),
+            call.contains("stream_resource_type"),
             "an Insights search must not fall back to the Search permission"
         );
     }
