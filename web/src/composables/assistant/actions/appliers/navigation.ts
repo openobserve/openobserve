@@ -26,7 +26,7 @@ import {
   EXPLORER_ROUTE_NAMES,
   explorerTarget,
 } from "@/utils/assistant/explorerRoutes";
-import { featureState, routeLicenseFeature } from "@/utils/featureGate";
+import { featureState, routeLockedFeature } from "@/utils/featureGate";
 import {
   ASSISTANT_SET_QUERY_KEY,
   encodeAssistantSet,
@@ -39,9 +39,13 @@ import { MARKDOWN_LINK_ROUTES } from "../../navigationRoutes";
 import { registerApplier, type ActionEnv, type Applier } from "../registry";
 import type { ActionResult, AssistantAction, RouteTarget } from "../types";
 
+const DASHBOARD_ROUTE_NAME = "viewDashboard";
+
 // Every route a link card may open; anything else is refused before the router sees it.
+// The walkthrough also opens the streams list, which answers never link to.
 const LINK_ROUTE_NAMES: ReadonlySet<string> = new Set([
   ...MARKDOWN_LINK_ROUTES,
+  "logstreams",
   EXPLORER_ROUTE_NAMES.logs,
   EXPLORER_ROUTE_NAMES.metrics,
   EXPLORER_ROUTE_NAMES.traces,
@@ -123,10 +127,19 @@ function assistantSetOf(query: Record<string, string>): string {
 }
 
 function isLicenseLocked(router: Pick<Router, "resolve">, target: RouteTarget): boolean {
-  const key = routeLicenseFeature(
-    router.resolve({ name: target.name, params: target.params ?? {}, query: target.query ?? {} }),
+  const route = router.resolve({
+    name: target.name,
+    params: target.params ?? {},
+    query: target.query ?? {},
+  });
+  return !!routeLockedFeature(
+    route,
+    (key) => featureState(store.state.zoConfig?.features, key) === "locked",
   );
-  return !!key && featureState(store.state.zoConfig?.features, key) === "locked";
+}
+
+function isOnDashboard(env: Pick<ActionEnv, "router">): boolean {
+  return env.router()?.currentRoute?.value.name === DASHBOARD_ROUTE_NAME;
 }
 
 // A docked container or a host with unsaved changes never navigates its own page.
@@ -135,7 +148,7 @@ export function mustOpenElsewhere(env: Pick<ActionEnv, "store" | "hosts">): bool
   return env.hosts.mounted.value.some((id) => env.hosts.get(id)?.isDirty() === true);
 }
 
-/** Open in {explorer}: the typed route with stream, absolute range and query; the page applies it and never runs it. */
+/** Open in {explorer}: the typed route with stream, absolute range and query; a dashboard stays open behind a new tab. */
 export const explorerApplier: Applier<Extract<AssistantAction, { kind: "open_in_explorer" }>> = (
   sid,
   action,
@@ -144,7 +157,7 @@ export const explorerApplier: Applier<Extract<AssistantAction, { kind: "open_in_
   const session = env.store().state.sessions[sid];
   if (!session) return { ok: false, reason: "failed" };
   const target = explorerTarget({ ...action.query, org: session.org }, action.explorer, "");
-  return openTarget(sid, target, env, { newTab: false });
+  return openTarget(sid, target, env, { newTab: isOnDashboard(env) });
 };
 
 export function registerExplorerAppliers(): void {

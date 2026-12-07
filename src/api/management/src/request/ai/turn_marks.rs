@@ -15,34 +15,30 @@
 
 //! Cluster-visible marks of a turn: whose turn runs a session, and the approvals it asked.
 
-use std::{
-    collections::HashMap,
-    sync::{
-        Mutex,
-        atomic::{AtomicI64, Ordering},
-    },
+use std::sync::{
+    Mutex,
+    atomic::{AtomicI64, Ordering},
 };
 
 use config::utils::time::now_micros;
 use infra::table::{
     ai_approvals::{self, Decision, NewApproval},
-    ai_turn_marks::{self, KIND_ANSWERED, KIND_SEEN, KIND_TURN, NewMark},
+    ai_turn_marks::{self, KIND_TURN, NewMark},
 };
 use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
+use openobserve_core::ai_chat::projection::DELETE_CONFIRMATION_TTL_MS;
 use serde_json::Value;
 
 const MICROS_PER_SEC: i64 = 1_000_000;
 const TURN_GRACE_SECS: i64 = 60;
-// Outlives the 24 h a chat's newest turn may report a pending approval.
-const ANSWERED_TTL_SECS: i64 = 25 * 3600;
-// Past this a turn counts as seen anyway, so the `state=active` window never loses a mark.
-const SEEN_TTL_SECS: i64 = 25 * 3600;
 const CONFIRMATION_REQUIRED: &str = "confirmation_required";
 const CONFIRMATION_RESOLVED: &str = "confirmation_resolved";
 // A frame line longer than this is not an approval frame worth buffering.
 const MAX_PENDING_LINE: usize = 1 << 20;
 // Each node sweeps expired and old approvals at most this often, when a new card arrives.
 const PURGE_EVERY_MICROS: i64 = 3600 * MICROS_PER_SEC;
+/// How long (ms) an untimed non-delete card stays answerable; the web's `PERMISSION_TTL_MS`.
+const PERMISSION_CONFIRMATION_TTL_MS: i64 = 25_000;
 
 static LAST_PURGE: AtomicI64 = AtomicI64::new(0);
 
@@ -146,82 +142,6 @@ pub(crate) async fn mark_turn(org_id: &str, session_id: &str, user_email: &str) 
     }
 }
 
-/// Notes that `user_email` saw how `turn_id` ended; best effort, as the marker is a hint.
-pub(crate) async fn mark_seen(org_id: &str, session_id: &str, user_email: &str, turn_id: &str) {
-    let now = now_micros();
-    let mark = NewMark {
-        org_id,
-        session_id,
-        user_email,
-        kind: KIND_SEEN,
-        value: Some(turn_id),
-        expires_at: now + SEEN_TTL_SECS * MICROS_PER_SEC,
-    };
-    if let Err(e) = ai_turn_marks::insert(&mark, now).await {
-        log::warn!("[org_id:{org_id}] seen marker of {session_id} not written: {e}");
-    }
-}
-
-/// The turns `user_email` has marked seen, per session; an unreadable mark reads as unseen.
-pub(crate) async fn seen_turns(
-    org_id: &str,
-    user_email: &str,
-    session_ids: &[String],
-) -> HashMap<String, Vec<String>> {
-    ai_turn_marks::values_per_session(org_id, user_email, KIND_SEEN, session_ids, now_micros())
-        .await
-        .unwrap_or_else(|e| {
-            log::warn!("[org_id:{org_id}] cannot read the seen markers: {e}");
-            HashMap::new()
-        })
-}
-
-/// Notes that `user_email` answered the session's pending confirmation now; best effort.
-pub(crate) async fn mark_answered(org_id: &str, session_id: &str, user_email: &str) {
-    let now = now_micros();
-    let mark = NewMark {
-        org_id,
-        session_id,
-        user_email,
-        kind: KIND_ANSWERED,
-        value: None,
-        expires_at: now + ANSWERED_TTL_SECS * MICROS_PER_SEC,
-    };
-    if let Err(e) = ai_turn_marks::insert(&mark, now).await {
-        log::warn!("[org_id:{org_id}] answer to the confirmation of {session_id} not noted: {e}");
-    }
-}
-
-/// Confirmations `user_email` answered per session since its `since` time; 0 when unreadable.
-pub(crate) async fn answers_since(
-    org_id: &str,
-    user_email: &str,
-    sessions: &[(String, i64)],
-) -> HashMap<String, usize> {
-    let session_ids: Vec<String> = sessions.iter().map(|(id, _)| id.clone()).collect();
-    let created = ai_turn_marks::created_per_session(
-        org_id,
-        user_email,
-        KIND_ANSWERED,
-        &session_ids,
-        now_micros(),
-    )
-    .await
-    .unwrap_or_else(|e| {
-        log::warn!("[org_id:{org_id}] answered confirmations unreadable: {e}");
-        HashMap::new()
-    });
-    sessions
-        .iter()
-        .map(|(id, since)| {
-            let answers = created
-                .get(id)
-                .map_or(0, |times| times.iter().filter(|at| *at >= since).count());
-            (id.clone(), answers)
-        })
-        .collect()
-}
-
 /// Whether a turn of `user_email` runs `session_id` on any node.
 pub(crate) async fn turn_runs(org_id: &str, session_id: &str, user_email: &str) -> bool {
     ai_turn_marks::exists(
@@ -269,10 +189,7 @@ async fn record_frame(org_id: &str, session_id: &str, user_email: &str, frame: &
             user_email,
             tool: frame["tool"].as_str().filter(|t| !t.is_empty()),
             card: &frame.to_string(),
-            expires_at: frame["expires_at"]
-                .as_i64()
-                .unwrap_or(0)
-                .saturating_mul(1000),
+            expires_at: stored_expiry(frame, now),
         };
         maybe_purge(now);
         ai_approvals::insert_pending(&approval, now).await
@@ -283,6 +200,21 @@ async fn record_frame(org_id: &str, session_id: &str, user_email: &str, frame: &
     if let Err(e) = stored {
         log::warn!("[org_id:{org_id}] approval {id} of {session_id} not stored: {e}");
     }
+}
+
+/// A card's expiry (µs): its own positive `expires_at` (ms), else `now` plus its kind's TTL.
+fn stored_expiry(frame: &Value, now: i64) -> i64 {
+    // An untimed row would read as expired the moment the card is reconciled.
+    if let Some(ms) = frame["expires_at"].as_i64().filter(|at| *at > 0) {
+        return ms.saturating_mul(1000);
+    }
+    let destructive = frame["kind"] == "delete" || frame["destructive"] == true;
+    let ttl_ms = if destructive {
+        DELETE_CONFIRMATION_TTL_MS
+    } else {
+        PERMISSION_CONFIRMATION_TTL_MS
+    };
+    now.saturating_add(ttl_ms.saturating_mul(1000))
 }
 
 fn maybe_purge(now: i64) {
@@ -348,5 +280,18 @@ mod tests {
             status(json!({"approved": false, "withdrawn": true})),
             ai_approvals::STATUS_DENIED
         );
+    }
+
+    #[test]
+    fn an_untimed_card_is_stored_with_a_future_expiry() {
+        let now = 5_000_000;
+        let delete_ttl = DELETE_CONFIRMATION_TTL_MS * 1000;
+        let permission_ttl = PERMISSION_CONFIRMATION_TTL_MS * 1000;
+        assert_eq!(stored_expiry(&json!({"expires_at": 7}), now), 7_000);
+        let delete = json!({"expires_at": 0, "kind": "delete"});
+        assert_eq!(stored_expiry(&delete, now), now + delete_ttl);
+        let destructive = json!({"destructive": true});
+        assert_eq!(stored_expiry(&destructive, now), now + delete_ttl);
+        assert_eq!(stored_expiry(&json!({}), now), now + permission_ttl);
     }
 }

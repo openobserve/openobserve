@@ -78,6 +78,7 @@ import { expireSession } from "@/utils/sessionServices";
 import { isSameOriginRedirect } from "@/utils/safeUrl";
 import { withDisambiguatedOrgLabels } from "@/utils/organizationLabel";
 import { capturePrefill } from "@/components/login/firstSourceOptions";
+import { takeAddedSignIn } from "@/utils/ssoLink";
 
 export default defineComponent({
   name: "LoginPage",
@@ -377,6 +378,9 @@ export default defineComponent({
               loginState: true,
               userInfo: this.userInfo,
             });
+            if (takeAddedSignIn()) {
+              toast({ variant: "success", message: this.t("login.ssoCode.signedInAdded") });
+            }
             this.getDefaultOrganization();
             // this.redirectUser();
           } else {

@@ -94,6 +94,11 @@ export function createHistoryImport(ctx: HistoryCtx, list: HistoryList) {
         if (!created.has(skipped)) created.set(skipped, skipped);
       const gone = batch.map(([record]) => record).filter((r) => created.has(clientIdOf(r)));
       if (gone.length) await forgetMoved(gone, created, userOrgKey, ctx);
+      // A moved chat open in a tab would list again under its browser id beside its server row.
+      for (const record of gone) {
+        const sid = clientIdOf(record);
+        if (created.get(sid) !== sid) ctx.deleted.add(sid);
+      }
       for (const entry of result.failed) failed.push(entry.client_id);
       done += gone.length;
       yield { done, total, failed: [...failed] };

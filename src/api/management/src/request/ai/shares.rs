@@ -35,7 +35,7 @@ use config::{
     },
 };
 use infra::table::{
-    ai_approvals, ai_chat_imports,
+    ai_approvals,
     ai_chat_sessions::{self, Model as ChatModel, NO_SEQ, NewFork, STATUS_ACTIVE},
     ai_chat_shares::{
         self, MODE_LIVE, MODE_SNAPSHOT, Model as ShareModel, NewShare, ShareSettings,
@@ -628,24 +628,20 @@ pub async fn create(
         Ok(chat) => chat,
         Err(resp) => return resp,
     };
+    if let Err(resp) = super::chats::refuse_system_session(&chat.agent_type) {
+        return resp;
+    }
     if chat.last_committed_seq == NO_SEQ {
         return error::invalid_request("A conversation with no stored messages cannot be shared");
     }
     // A share reads the stored events, which hold none of the imported turns.
-    match ai_chat_imports::is_imported(&org_id, &chat.session_id).await {
-        Ok(false) => {}
-        Ok(true) => {
-            return AiErrorEnvelope::new(
-                AiErrorCode::InvalidRequest,
-                "A conversation moved from this browser cannot be shared",
-            )
-            .with("reason", IMPORTED_CHAT)
-            .into_response();
-        }
-        Err(e) => {
-            log::error!("[AI-CHAT-SHARE] cannot read the import of {org_id}/{session_id}: {e}");
-            return unavailable();
-        }
+    if chat.import_client_id.is_some() {
+        return AiErrorEnvelope::new(
+            AiErrorCode::InvalidRequest,
+            "A conversation moved from this browser cannot be shared",
+        )
+        .with("reason", IMPORTED_CHAT)
+        .into_response();
     }
     let now = now_micros();
     let new = NewShare {
@@ -972,7 +968,7 @@ pub async fn get_shared(
     }
     let viewer = user_email(&in_req);
     let (parts, _) = in_req.into_parts();
-    let auth = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
+    let auth = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
     let reader = Reader {
         auth: Some(&auth),
         viewer: viewer.as_deref(),
@@ -1040,8 +1036,12 @@ pub async fn fork(
     if !org_allows(&share).await {
         return not_found();
     }
+    // A share made before runs were refused must not become a person's chat either.
+    if let Err(resp) = super::chats::refuse_system_session(&chat.agent_type) {
+        return resp;
+    }
     let (parts, _) = in_req.into_parts();
-    let auth = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
+    let auth = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
     let reader = Reader {
         auth: Some(&auth),
         viewer: Some(&user_email),
@@ -1177,8 +1177,7 @@ pub(super) async fn first_turn_seed(
     }
     let (Some(share_id), Some(seed_seq)) = (row.forked_from_share.as_deref(), row.fork_seed_seq)
     else {
-        let read = ai_chat_imports::turns_for_session(org_id, &row.session_id).await;
-        return Ok(import_seed(read, &row.session_id));
+        return Ok(None);
     };
     let source = match seed_source(org_id, share_id).await {
         Ok(Some(source)) => source,
@@ -1205,7 +1204,7 @@ pub(super) async fn history_before(
     row: &ChatModel,
     before_seq: i64,
 ) -> Result<(Vec<Value>, bool), Response> {
-    let carried = carried_seed(row).await?;
+    let carried = carried_seed(row);
     let mut cut = row.clone();
     cut.last_committed_seq = cut.last_committed_seq.min(before_seq - 1);
     let own = if cut.last_committed_seq <= NO_SEQ {
@@ -1261,6 +1260,15 @@ fn fork_seed(owner_name: Option<String>, title: &str, as_of: i64, turns: Vec<Val
         "as_of": as_of,
         "turns": turns,
     })
+}
+
+/// The chat's owner and the root user get nothing hidden: the owner saw every step.
+fn sees_every_stream(viewer: Option<&str>, owner_email: &str, is_root: bool) -> bool {
+    is_root || viewer == Some(owner_email)
+}
+
+fn is_root_user(viewer: Option<&str>) -> bool {
+    viewer.is_some_and(db::user::is_root_user)
 }
 
 /// `{call_id: {reason, stream}}` of steps on streams `viewer` cannot read, one check per stream.
@@ -1328,26 +1336,11 @@ async fn can_read_stream(org_id: &str, user_email: &str, stream_type: &str, stre
     .is_none()
 }
 
-/// Messages of the turns a chat carries from elsewhere: a fork's stored seed or its import.
-async fn carried_seed(row: &ChatModel) -> Result<Vec<Value>, Response> {
-    if let Some(turns) = stored_seed(row) {
-        return Ok(seed_messages(&turns));
-    }
-    // Only a chat that is no fork can have begun as an import.
-    if row.forked_from_share.is_some() {
-        return Ok(Vec::new());
-    }
-    match ai_chat_imports::turns_for_session(&row.org_id, &row.session_id).await {
-        Ok(Some(Value::Array(turns))) => Ok(seed_messages(&turns)),
-        Ok(_) => Ok(Vec::new()),
-        Err(e) => {
-            log::error!(
-                "[AI-CHAT] cannot read the import of {}: {e}",
-                row.session_id
-            );
-            Err(unavailable())
-        }
-    }
+/// Messages of the turns a chat carries from elsewhere: a fork's or an import's stored seed.
+fn carried_seed(row: &ChatModel) -> Vec<Value> {
+    stored_seed(row)
+        .map(|turns| seed_messages(&turns))
+        .unwrap_or_default()
 }
 
 /// The active chat a fork's share points at, while the share is live and the chat exists.
@@ -1567,7 +1560,12 @@ async fn shared_turns(
     for turn in turns.iter_mut() {
         projection::attach_card_outcomes(turn, cards, at);
     }
-    let hidden = hidden_steps(&chat.org_id, &turns, reader.viewer, share.redact_tools).await;
+    let hidden = if sees_every_stream(reader.viewer, &chat.user_email, is_root_user(reader.viewer))
+    {
+        serde_json::Map::new()
+    } else {
+        hidden_steps(&chat.org_id, &turns, reader.viewer, share.redact_tools).await
+    };
     let view = projection::ReaderView {
         hidden: Some(&hidden),
         hide_attachments: share.hide_attachments,
@@ -1972,6 +1970,7 @@ fn reader_view(
         projection::Audience::Viewer
     };
     projection::for_audience(&mut turns, audience, view);
+    projection::drop_list_previews(&mut turns);
     for turn in &mut turns {
         if let Some(turn) = turn.as_object_mut() {
             turn.remove("user_message_id");
@@ -2097,23 +2096,6 @@ pub(super) fn stored_seed(row: &ChatModel) -> Option<Vec<Value>> {
         },
         _ => None,
     }
-}
-
-/// The first-turn seed of a chat that may be an import; an unreadable import seeds nothing.
-fn import_seed(
-    read: Result<Option<Value>, infra::errors::Error>,
-    session_id: &str,
-) -> Option<Vec<Value>> {
-    let turns = match read {
-        Ok(Some(Value::Array(turns))) => turns,
-        Ok(_) => return None,
-        Err(e) => {
-            log::warn!("[AI-CHAT] first turn of {session_id} goes unseeded, import unread: {e}");
-            return None;
-        }
-    };
-    let seed = fit_seed(seed_messages(&turns));
-    (!seed.is_empty()).then_some(seed)
 }
 
 /// Stored seed turns as `{role, content}` messages: the user's words and the assistant's text.
@@ -2996,6 +2978,33 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_member_without_folder_access_sees_no_listed_alert_names() {
+        let turns = vec![json!({"frames": [
+            {"type": "tool_call", "tool": "ListAlerts", "call_id": "c1", "context": {"folder": "payroll"}},
+            {"type": "tool_result", "tool": "ListAlerts", "call_id": "c1", "success": true,
+             "message": "ListAlerts completed successfully",
+             "response": {"columns": ["name"], "items": [{"name": "payroll-private-alert"}], "total": 1}},
+            {"type": "tool_result", "tool": "StreamList", "call_id": "c2", "success": true,
+             "response": {"columns": ["name"], "items": [{"name": "payroll_audit"}], "total": 1}},
+            {"type": "tool_result", "tool": "UserList", "call_id": "c3", "success": true,
+             "response": {"columns": ["email"], "items": [{"email": "cfo@example.com"}], "total": 1}},
+        ]})];
+        let hidden = hidden_steps_with(&turns, true, |_| async { false }).await;
+        let view = projection::ReaderView {
+            hidden: Some(&hidden),
+            hide_attachments: false,
+        };
+        let shown = Value::Array(reader_view(turns, false, &view)).to_string();
+        for private in ["payroll-private-alert", "payroll_audit", "cfo@example.com"] {
+            assert!(
+                !shown.contains(private),
+                "{private} reached the reader: {shown}"
+            );
+        }
+        assert!(shown.contains("ListAlerts completed successfully"));
+    }
+
     #[test]
     fn readers_never_see_hidden_attachments_or_model_names() {
         let turns = vec![json!({
@@ -3074,6 +3083,35 @@ mod tests {
         .await;
         assert_eq!(calls.get(), MAX_STREAM_CHECKS);
         assert_eq!(hidden.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn only_steps_on_a_stream_the_reader_cannot_read_are_hidden() {
+        let turns = vec![json!({"frames": [
+            {"type": "tool_call", "tool": "GetDashboard", "call_id": "d1"},
+            {"type": "tool_call", "tool": "SearchSQL", "call_id": "ok", "context": {"stream_name": "default"}},
+            {"type": "tool_call", "tool": "SearchSQL", "call_id": "no", "context": {"stream_name": "payments"}},
+        ]})];
+        let can_read = |place: Option<(String, String)>| async move {
+            place.is_some_and(|(_, stream)| stream == "default")
+        };
+        let hidden = hidden_steps_with(&turns, true, can_read).await;
+        assert_eq!(
+            Value::Object(hidden),
+            json!({
+                "d1": {"reason": "stream_forbidden", "stream": ""},
+                "no": {"reason": "stream_forbidden", "stream": "payments"},
+            })
+        );
+    }
+
+    #[test]
+    fn only_the_owner_and_root_skip_the_stream_check() {
+        assert!(sees_every_stream(Some("o@x.io"), "o@x.io", false));
+        assert!(sees_every_stream(Some("root@x.io"), "o@x.io", true));
+        assert!(!sees_every_stream(Some("u@x.io"), "o@x.io", false));
+        assert!(!sees_every_stream(None, "o@x.io", false));
+        assert!(!is_root_user(None));
     }
 
     #[test]
@@ -3164,22 +3202,6 @@ mod tests {
                 json!({"role": "user", "content": "first"}),
                 json!({"role": "assistant", "content": "one"}),
             ]
-        );
-    }
-
-    #[test]
-    fn an_unreadable_import_seeds_nothing_and_never_fails_the_turn() {
-        let failed = Err(infra::errors::Error::Message("db down".into()));
-        assert_eq!(import_seed(failed, "s1"), None);
-        assert_eq!(import_seed(Ok(None), "s1"), None);
-        assert_eq!(import_seed(Ok(Some(json!([]))), "s1"), None);
-        let turns = json!([{"user": {"text": "why?"}, "frames": [{"type": "message_delta", "content": "GC"}]}]);
-        assert_eq!(
-            import_seed(Ok(Some(turns)), "s1"),
-            Some(vec![
-                json!({"role": "user", "content": "why?"}),
-                json!({"role": "assistant", "content": "GC"}),
-            ])
         );
     }
 }

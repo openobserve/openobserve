@@ -22,3 +22,7 @@ export const PUBLIC_LINKS_FOLDER_ID = "__public_links__";
 /** Rail entries with no backend folder behind them, so they cannot be edited or deleted. */
 export const isPseudoFolder = (folderId: string) =>
   folderId === FAVORITES_FOLDER_ID || folderId === PUBLIC_LINKS_FOLDER_ID;
+
+export function dashboardFolderIdOf(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() && !isPseudoFolder(value) ? value : undefined;
+}

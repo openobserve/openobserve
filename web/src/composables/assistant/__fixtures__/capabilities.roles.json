@@ -11,8 +11,10 @@
     "redaction_applied": false,
     "can_chat": true,
     "can_write": true,
+    "can_use_tools": true,
     "can_share": true,
     "can_read_shares": true,
+    "can_read_history": true,
     "persistence": true,
     "public_links": false,
     "retention_days": 90,
@@ -51,7 +53,8 @@
     "answer_locale": true,
     "context_used": true,
     "attachments": true,
-    "data_sharing_level": "raw"
+    "data_sharing_level": "raw",
+    "live_sync": false
   },
   "custom": {
     "health": {
@@ -64,9 +67,11 @@
     "model_provider": "openai",
     "redaction_applied": false,
     "can_chat": true,
-    "can_write": true,
+    "can_write": false,
+    "can_use_tools": false,
     "can_share": false,
     "can_read_shares": true,
+    "can_read_history": false,
     "persistence": true,
     "public_links": false,
     "retention_days": 90,
@@ -99,7 +104,8 @@
     "answer_locale": true,
     "context_used": true,
     "attachments": true,
-    "data_sharing_level": "raw"
+    "data_sharing_level": "raw",
+    "live_sync": false
   },
   "editor": {
     "health": {
@@ -113,8 +119,10 @@
     "redaction_applied": false,
     "can_chat": true,
     "can_write": true,
+    "can_use_tools": true,
     "can_share": false,
     "can_read_shares": false,
+    "can_read_history": true,
     "persistence": true,
     "public_links": false,
     "retention_days": 90,
@@ -153,7 +161,8 @@
     "answer_locale": true,
     "context_used": true,
     "attachments": true,
-    "data_sharing_level": "raw"
+    "data_sharing_level": "raw",
+    "live_sync": false
   },
   "user": {
     "health": {
@@ -167,8 +176,10 @@
     "redaction_applied": false,
     "can_chat": false,
     "can_write": false,
+    "can_use_tools": false,
     "can_share": false,
     "can_read_shares": false,
+    "can_read_history": false,
     "persistence": true,
     "public_links": false,
     "retention_days": 90,
@@ -203,7 +214,8 @@
     "answer_locale": true,
     "context_used": true,
     "attachments": true,
-    "data_sharing_level": "raw"
+    "data_sharing_level": "raw",
+    "live_sync": false
   },
   "viewer": {
     "health": {
@@ -217,8 +229,10 @@
     "redaction_applied": false,
     "can_chat": false,
     "can_write": false,
+    "can_use_tools": true,
     "can_share": false,
     "can_read_shares": false,
+    "can_read_history": true,
     "persistence": true,
     "public_links": false,
     "retention_days": 90,
@@ -259,6 +273,7 @@
     "answer_locale": true,
     "context_used": true,
     "attachments": true,
-    "data_sharing_level": "raw"
+    "data_sharing_level": "raw",
+    "live_sync": false
   }
 }

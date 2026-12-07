@@ -19,7 +19,7 @@ import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
-import type { AutoResolveRun } from "@/services/autoresolve";
+import type { AutoResolveOutcome, AutoResolveRun } from "@/services/autoresolve";
 import {
   autoresolveOption,
   autoresolveRun,
@@ -34,6 +34,15 @@ import {
   rcaToolCall,
   sec,
 } from "@/test/unit/fixtures/rcaThread";
+
+for (const [name, path] of [
+  ["autoresolve", "/autoresolve"],
+  ["aiToolsets", "/ai_toolsets"],
+]) {
+  if (!router.hasRoute(name)) {
+    router.addRoute({ name, path, component: { render: () => null } });
+  }
+}
 
 const shown = ref<AutoResolveRun | null>(null);
 vi.mock("@/composables/useAutoResolveRun", () => ({
@@ -152,6 +161,22 @@ describe("AutoResolveRunView", () => {
     );
   });
 
+  it("a plan with no option reads as no change proposed, not as a proposed plan", () => {
+    const run = corrected();
+    const w = mountView({
+      ...run,
+      plan_history: [
+        { ...planned(1, 100, []), missing_capability: "needs k8s: raise the memory limit" },
+        ...run.plan_history.slice(1),
+      ],
+    });
+
+    const plans = w.findAll('[data-test="autoresolve-run-timeline-plan"]');
+    expect(plans[0].text()).toContain(i18n.global.t("autoresolve.run.timeline.plannedNoOption"));
+    expect(plans[0].text()).not.toContain(i18n.global.t("autoresolve.run.timeline.planned"));
+    expect(plans[1].text()).toContain(i18n.global.t("autoresolve.run.timeline.planned"));
+  });
+
   it("after a not-fixed replan the timeline keeps the first attempt's approval, step and end", () => {
     const first = {
       ...planned(1, 100, [["Scale up", "high"]]),
@@ -207,6 +232,56 @@ describe("AutoResolveRunView", () => {
     expect(text(3)).toContain("dana@example.com approved Scale up");
     expect(text(5)).toContain("Ended: Worked");
     expect(text(6)).toContain("Scale up didn't fix it: Lag is still up.");
+  });
+
+  it("a declined run names who declined it: in the timeline before the end and in the Approval row", () => {
+    const at = RCA_T0 + sec(400);
+    const w = mountView(
+      autoresolveRun({
+        state: "declined",
+        ended_at_us: at,
+        declined_by: "ada@example.com",
+        declined_at_us: at,
+      }),
+    );
+
+    const kinds = w
+      .find('[data-test="autoresolve-run-timeline"]')
+      .findAll("li")
+      .map((li) => li.attributes("data-test"));
+    const declined = kinds.indexOf("autoresolve-run-timeline-declined");
+    expect(declined).toBeGreaterThan(0);
+    expect(declined).toBeLessThan(kinds.indexOf("autoresolve-run-timeline-ended"));
+    const entry = w.find('[data-test="autoresolve-run-timeline-declined"]');
+    expect(entry.text()).toContain("Declined by ada@example.com");
+    const fact = w.find('[data-test="autoresolve-run-declined-fact"]');
+    expect(fact.text()).toContain("Declined by");
+    expect(fact.text()).toContain("ada@example.com");
+  });
+
+  it("a declined run without a recorded decliner keeps the plain Declined and gets no entry", () => {
+    const at = RCA_T0 + sec(400);
+    const w = mountView(autoresolveRun({ state: "declined", ended_at_us: at }));
+
+    expect(w.find('[data-test="autoresolve-run-timeline-declined"]').exists()).toBe(false);
+    expect(w.find('[data-test="autoresolve-run-declined-fact"]').exists()).toBe(false);
+    expect(w.find('[data-test="autoresolve-run-facts"]').text()).toContain("Declined");
+  });
+
+  it("a replan sent without a correction shows who asked for a different plan", () => {
+    const run = corrected();
+    const asked = { by: "lead@example.com", at_us: RCA_T0 + sec(150) };
+    const w = mountView({
+      ...run,
+      corrections: [],
+      plan_history: [
+        { ...planned(1, 100, [["Revert", "high"]]), replan: asked },
+        run.plan_history[1],
+      ],
+    });
+
+    const entry = w.find('[data-test="autoresolve-run-timeline-replan"]');
+    expect(entry.text()).toContain("lead@example.com asked for a different plan");
   });
 
   it("a replan's live list holds only its own turn; earlier steps stay in Investigated", () => {
@@ -310,5 +385,46 @@ describe("AutoResolveRunView", () => {
     const heading = investigated.find('[data-test="autoresolve-run-investigated-pass"]');
     expect(heading.text()).toMatch(/^Corrected by lead@example\.com at /);
     expect(investigated.findAll('[data-test="autoresolve-run-investigated-pass"]')).toHaveLength(1);
+  });
+
+  describe("an investigation that could not reach its MCP", () => {
+    const said = "The hang MCP did not answer when the investigation started.";
+    const ended = (state: AutoResolveRun["state"], outcome: Partial<AutoResolveOutcome>) =>
+      autoresolveRun({
+        state,
+        plan: null,
+        ended_at_us: RCA_T0 + sec(60),
+        outcome: {
+          verdict: null,
+          prior_verdict: null,
+          system_summary: "",
+          explanation: null,
+          error: said,
+          ...outcome,
+        },
+      });
+    const NEXT = '[data-test="autoresolve-unreachable-next"]';
+
+    it.each([
+      ["a failed run with no verdict", "failed", null],
+      ["a run that ended with no change", "no_change", "no_change"],
+    ] as const)("%s links to AI Toolsets and a new run", (_case, state, verdict) => {
+      const w = mountView(ended(state, { verdict, mcp_unreachable: true }));
+
+      expect(w.findAll(NEXT)).toHaveLength(1);
+      expect(w.text()).toContain(said);
+      expect(w.get('[data-test="autoresolve-unreachable-start-new"]').attributes("href")).toContain(
+        "goal=",
+      );
+    });
+
+    it.each([
+      ["a failed run with no verdict", "failed", null],
+      ["a run that ended with no change", "no_change", "no_change"],
+    ] as const)("%s without the flag shows no next steps", (_case, state, verdict) => {
+      const w = mountView(ended(state, { verdict, mcp_unreachable: false }));
+
+      expect(w.find(NEXT).exists()).toBe(false);
+    });
   });
 });

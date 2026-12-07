@@ -15,51 +15,45 @@
 
 pub mod aggregate;
 pub mod cpu_cores;
-pub mod histogram;
 pub mod regular_partition;
-pub mod settings;
 pub mod sql_context;
 pub mod stream_files;
 
 use config::get_config;
 
 use crate::partition::{
-    histogram::generate_partitions_aligned_with_histogram_interval,
-    regular_partition::generate_partitions_with_mini_partition, settings::PartitionSettings,
-    sql_context::PartitionSqlContext,
+    regular_partition::generate_partitions_with_mini_partition, sql_context::PartitionSqlContext,
 };
 
-/// Generate partitions for a time range derived from the SQL context.
-///
-/// # Returns
-/// Vector of [start, end] time ranges in microseconds
-pub fn generate_partitions(
-    ctx: &PartitionSqlContext,
-    partition_settings: &PartitionSettings,
-) -> Vec<[i64; 2]> {
-    let (start_time, end_time) = ctx.sql.time_range;
-    let order_by = ctx.sql_order_by;
-    let step = partition_settings.step;
-    let min_step = partition_settings.min_step;
+const MIN_STEP_MICROS: i64 = 1_000_000;
 
-    if ctx.sql.histogram_interval.is_some() {
-        // Histograms with different offsets have no common bucket grid to split on.
-        let Some(offset) = ctx.sql.histogram_offset else {
-            return vec![[start_time, end_time]];
-        };
-        generate_partitions_aligned_with_histogram_interval(
-            start_time, end_time, step, order_by, min_step, offset,
-        )
-    } else if ctx.is_complex_query {
-        vec![[start_time, end_time]]
-    } else {
-        let mini_partition_duration_secs = get_config().limit.search_mini_partition_duration_secs;
-        generate_partitions_with_mini_partition(
-            start_time,
-            end_time,
-            step,
-            order_by,
-            mini_partition_duration_secs,
-        )
+/// Cuts a time-ordered row query into partitions sized by its estimated scan seconds; a
+/// positive `max_query_range` (microseconds) caps each partition.
+pub fn time_partitions(
+    trace_id: &str,
+    ctx: &PartitionSqlContext,
+    total_secs: usize,
+    max_query_range: i64,
+) -> Vec<[i64; 2]> {
+    let cfg = get_config();
+    let (start_time, end_time) = ctx.sql.time_range;
+    let part_num = total_secs
+        .div_ceil(cfg.limit.query_partition_by_secs)
+        .clamp(1, cfg.limit.query_partition_max_num.max(1));
+    let mut step = ((end_time - start_time) / part_num as i64).max(MIN_STEP_MICROS);
+    step -= step % MIN_STEP_MICROS;
+    // The range limit is whole hours, so capping keeps the step a whole number of seconds.
+    if max_query_range > 0 {
+        step = step.min(max_query_range);
     }
+    log::info!(
+        "[trace_id {trace_id}] search_partition: total_secs: {total_secs}, part_num: {part_num}, step: {step}"
+    );
+    generate_partitions_with_mini_partition(
+        start_time,
+        end_time,
+        step,
+        ctx.sql_order_by,
+        cfg.limit.search_mini_partition_duration_secs,
+    )
 }

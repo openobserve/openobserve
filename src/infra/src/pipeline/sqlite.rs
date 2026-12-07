@@ -394,6 +394,19 @@ UPDATE pipeline
         drop(client);
         Ok(pipeline)
     }
+
+    async fn list_refs(&self) -> Result<Vec<super::PipelineRef>> {
+        let client = CLIENT_RW.clone();
+        Ok(sqlx::query_as(super::LIST_REFS).fetch_all(&client).await?)
+    }
+
+    async fn get_ref(&self, pipeline_id: &str) -> Result<Option<super::PipelineRef>> {
+        let client = CLIENT_RW.clone();
+        Ok(sqlx::query_as(super::GET_REF)
+            .bind(pipeline_id)
+            .fetch_optional(&client)
+            .await?)
+    }
 }
 
 /// Named columns, not `*`: a reader prepared on a pre-migration schema re-prepares, not panics.
@@ -406,10 +419,13 @@ fn select_pipelines(tail: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use config::meta::stream::StreamType;
+    use config::meta::{pipeline::PipelineKind, stream::StreamType};
 
     use super::*;
-    use crate::table::testing::{capture_error_logs, logged_errors_containing};
+    use crate::{
+        pipeline::PipelineRef,
+        table::testing::{capture_error_logs, logged_errors_containing},
+    };
 
     fn stream_node() -> json::Value {
         json::json!({"id": "in", "io_type": "input", "position": {"x": 0.0, "y": 0.0},
@@ -611,6 +627,82 @@ mod tests {
             missing,
             Err(Error::DbError(DbError::KeyNotExists(_)))
         ));
+    }
+
+    /// A readable user pipeline, one whose nodes do not decode, a disabled evaluation pipeline in
+    /// another org, and one with a kind this version does not know.
+    async fn pool_for_refs() -> sqlx::Pool<sqlx::Sqlite> {
+        let pool = pool_with_unreadable_rows().await;
+        sqlx::query("ALTER TABLE pipeline ADD COLUMN kind TEXT NOT NULL DEFAULT 'user';")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM pipeline WHERE id NOT IN ('p1_good', 'p4_junk');")
+            .execute(&pool)
+            .await
+            .unwrap();
+        for (id, org, enabled, kind) in [
+            ("p5_eval", "other", false, "evaluation"),
+            ("p6_future", "o", true, "future_kind"),
+        ] {
+            sqlx::query(
+                "INSERT INTO pipeline VALUES ($1, 1, $2, $3, '', $4, 'realtime', $4, 's', 'logs',
+                 NULL, 'not json', '[]', $5);",
+            )
+            .bind(id)
+            .bind(enabled)
+            .bind(format!("{id}_name"))
+            .bind(org)
+            .bind(kind)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        pool
+    }
+
+    fn pipeline_ref(id: &str, org: &str, name: &str, enabled: bool, kind: &str) -> PipelineRef {
+        PipelineRef {
+            id: id.to_string(),
+            org: org.to_string(),
+            name: name.to_string(),
+            enabled,
+            kind: PipelineKind::from_column(kind),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_list_refs_reads_every_row_without_decoding_bodies() {
+        let pool = pool_for_refs().await;
+        let mut refs: Vec<PipelineRef> = sqlx::query_as(super::super::LIST_REFS)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        refs.sort_by(|a, b| a.id.cmp(&b.id));
+        assert_eq!(
+            refs,
+            [
+                pipeline_ref("p1_good", "o", "p1_good", true, "user"),
+                pipeline_ref("p4_junk", "o", "p4_junk", true, "user"),
+                pipeline_ref("p5_eval", "other", "p5_eval_name", false, "evaluation"),
+                pipeline_ref("p6_future", "o", "p6_future_name", true, "user"),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn test_get_ref_finds_an_unreadable_row_and_misses_a_gone_one() {
+        let pool = pool_for_refs().await;
+        let fetch = |id: &'static str| {
+            sqlx::query_as::<_, PipelineRef>(super::super::GET_REF)
+                .bind(id)
+                .fetch_optional(&pool)
+        };
+        assert_eq!(
+            fetch("p4_junk").await.unwrap(),
+            Some(pipeline_ref("p4_junk", "o", "p4_junk", true, "user"))
+        );
+        assert_eq!(fetch("gone").await.unwrap(), None);
     }
 
     #[test]

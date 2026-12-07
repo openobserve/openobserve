@@ -95,15 +95,16 @@ const stream = {
     clear_cache?: boolean;
     signal?: AbortSignal;
   }) => {
-    if (!traceId) {
-      traceId = generateTraceContext()?.traceId;
-    }
+    const trace = generateTraceContext();
+    traceId ||= trace.traceId;
 
     const use_cache: boolean =
       (window as any).use_cache !== undefined ? (window as any).use_cache : true;
 
     const url = `/api/${org_identifier}/_search_stream?type=${page_type}&search_type=${search_type}&use_cache=${use_cache}&trace_id=${traceId}&clear_cache=${clear_cache}`;
-    return signal ? http().post(url, query, { signal }) : http().post(url, query);
+    // The server takes the trace id (used by cancel) only from a header, not from `trace_id=`.
+    const client = http({ headers: { traceparent: `00-${traceId}-${trace.spanId}-01` } });
+    return signal ? client.post(url, query, { signal }) : client.post(url, query);
   },
 
   // Start a streaming multi-stream search request

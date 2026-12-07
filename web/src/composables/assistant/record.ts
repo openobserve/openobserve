@@ -126,6 +126,9 @@ export const KNOWN_FRAME_TYPES: ReadonlySet<string> = new Set([
   "findings",
   "ask_user",
   "follow_ups",
+  "steer",
+  "steer_read",
+  "steer_unread",
   "sync",
   "sync_state",
 ]);
@@ -268,7 +271,8 @@ function foldTurn(
     if (state.halted) break;
     reduce(state, frame, ctx);
   }
-  if (ctx.phase === "replay") markReplayStatus(shown, own, state);
+  // The refusal's code is on the dropped frames, so the outcome reads the turn as stored.
+  if (ctx.phase === "replay") markReplayStatus(turn, own, state);
   else markTurnStatus(shown, own, 0, state, ctx, audience);
   stampTurnAgent(turn, own);
   messages.push(...own);
@@ -567,6 +571,17 @@ export function hidesAttachments(share: {
   return share.hide_attachments ?? share.visibility === "public";
 }
 
+/** A card's stored row; a card cached before cards took the server id is keyed by its tool call. */
+export function approvalRowOf<T extends Pick<ChatApproval, "id" | "card">>(
+  approvals: readonly T[] | undefined,
+  cardId: string,
+): T | undefined {
+  return (
+    approvals?.find((approval) => approval.id === cardId) ??
+    approvals?.find((approval) => !!cardId && approval.card?.call_id === cardId)
+  );
+}
+
 /** "02:14" in the org's zone; the browser's zone only when the name is unknown to `Intl`. */
 export function minuteLabel(ms: number, timezone: string): string {
   const format = (timeZone?: string) =>
@@ -731,7 +746,7 @@ function withRecordedDecision(
   approvals: readonly ChatApproval[] | undefined,
   now?: number,
 ): ApprovalBlockData {
-  const found = approvals?.find((approval) => approval.id === card.id);
+  const found = approvalRowOf(approvals, card.id);
   const lapsed =
     found?.status === "pending" &&
     now !== undefined &&

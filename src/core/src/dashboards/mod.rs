@@ -38,7 +38,7 @@ use infra::{
     schema::get_stream_setting_fts_fields,
     table::{
         self,
-        dashboards::PutMode,
+        dashboards::{DashboardRef, PutMode},
         distinct_values::{DistinctFieldRecord, OriginType},
     },
 };
@@ -123,6 +123,9 @@ pub enum DashboardError {
     /// or destination folder is not specified.
     #[error("missing source or destination folder for dashboard move")]
     MoveMissingFolderParam,
+
+    #[error("dashboard is no longer in the requested source folder")]
+    MoveSourceFolderChanged,
 
     /// Error that occurs when trying to move a dashboard but either the source
     /// or destination folder is not specified.
@@ -656,10 +659,7 @@ pub async fn delete_dashboard(org_id: &str, dashboard_id: &str) -> Result<(), Da
     if let Err(e) = infra::coordinator::dashboards::emit_delete_event(org_id, dashboard_id).await {
         log::error!("[Dashboard] error emitting coordinator delete event for {dashboard_id}: {e}");
     }
-    common::infra::config::DASHBOARD_ID_TO_ORG
-        .write()
-        .await
-        .remove(dashboard_id);
+    db::dashboards::cache_remove(org_id, dashboard_id);
     distinct_values::batch_remove(OriginType::Dashboard, dashboard_id).await?;
     remove_ownership(
         org_id,
@@ -695,10 +695,7 @@ pub async fn delete_by_org(org_id: &str) -> Result<(), DashboardError> {
     .await?;
     let dashboards = table::dashboards::list_ids_by_org(org_id).await?;
     let local = |(dashboard_id, _): (String, String)| async move {
-        common::infra::config::DASHBOARD_ID_TO_ORG
-            .write()
-            .await
-            .remove(&dashboard_id);
+        db::dashboards::cache_remove(org_id, &dashboard_id);
     };
     let broadcast = |(dashboard_id, _): (String, String)| async move {
         infra::coordinator::dashboards::emit_delete_event(org_id, &dashboard_id).await?;
@@ -733,6 +730,7 @@ pub async fn delete_by_org(org_id: &str) -> Result<(), DashboardError> {
 pub async fn move_dashboard(
     org_id: &str,
     dashboard_id: &str,
+    from_folder: Option<&str>,
     to_folder: &str,
     _user_id: &str,
     _check_openfga: bool,
@@ -744,6 +742,10 @@ pub async fn move_dashboard(
     let (curr_folder, dashboard) = table::dashboards::get_by_id_primary(org_id, dashboard_id)
         .await?
         .ok_or(DashboardError::DashboardNotFound)?;
+
+    if from_folder.is_some_and(|from| from != curr_folder.folder_id) {
+        return Err(DashboardError::MoveSourceFolderChanged);
+    }
 
     #[cfg(feature = "enterprise")]
     if _check_openfga && get_openfga_config().enabled {
@@ -837,7 +839,7 @@ pub async fn move_dashboards(
 
     let futs = distinct_ids(dashboard_ids)
         .into_iter()
-        .map(|d_id| move_dashboard(org_id, d_id, to_folder, user_id, check_openfga));
+        .map(|d_id| move_dashboard(org_id, d_id, None, to_folder, user_id, check_openfga));
     let _ = join_all(futs)
         .await
         .into_iter()
@@ -870,7 +872,7 @@ async fn put(
     let mode = put_mode(old_version.as_ref(), hash, create)?;
 
     let title = checked_title(&dashboard)?;
-    dashboard.set_title(title);
+    dashboard.set_title(title.clone());
     checked_annotation_sources_count(&dashboard)?;
     checked_annotation_sources(&mut dashboard)?;
     prune_annotation_source_panels(&mut dashboard);
@@ -888,13 +890,16 @@ async fn put(
         );
     }
     if let Some(id) = dash.dashboard_id() {
+        // Before the event: its re-read of the primary must land last, in case a delete raced.
+        db::dashboards::cache_upsert(DashboardRef {
+            org_id: org_id.to_string(),
+            dashboard_id: id.to_string(),
+            title,
+            folder_id: new_folder_id.unwrap_or(folder_id).to_string(),
+        });
         if let Err(e) = infra::coordinator::dashboards::emit_put_event(org_id, id).await {
             log::error!("[Dashboard] error emitting coordinator put event for {id}: {e}");
         }
-        common::infra::config::DASHBOARD_ID_TO_ORG
-            .write()
-            .await
-            .insert(id.to_string(), org_id.to_string());
     }
     Ok(dash)
 }

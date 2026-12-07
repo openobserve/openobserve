@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
@@ -23,10 +23,23 @@
     </script>
     <script>
       (function () {
-        if ("%VITE_OPENOBSERVE_CLOUD%" !== "true" || !/\/(login|signup)\/?$/.test(location.pathname)) return;
+        if (
+          "%VITE_OPENOBSERVE_CLOUD%" !== "true" ||
+          !/\/(login|signup)\/?$/.test(location.pathname)
+        )
+          return;
         if (location.hash) return;
+        // A tab holding an invitation's proof starts its sign-in from the app, which sends the proof.
+        try {
+          if (sessionStorage.getItem("o2_invite_accept_proof")) return;
+        } catch (e) {}
         var query = new URLSearchParams(location.search);
-        if (query.has("utm_content") || /^https?:\/\/([^/]*\.)?openobserve\.ai\/docs/i.test(document.referrer)) return;
+        if (
+          query.has("utm_content") ||
+          query.has("sso_error") ||
+          /^https?:\/\/([^/]*\.)?openobserve\.ai\/docs/i.test(document.referrer)
+        )
+          return;
         var api = "%VITE_OPENOBSERVE_ENDPOINT%";
         if (api.charAt(0) === "%") {
           var pos = location.pathname.indexOf("/web/");

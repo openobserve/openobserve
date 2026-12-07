@@ -13,6 +13,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+// utoipa builds every IncidentEventType variant's schema in one generated function.
+#![allow(clippy::large_unopt_stack_frames)]
+
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
@@ -23,9 +26,19 @@ use super::rca_steering::SteerKind;
 /// The `Reopened` reason of a manual status change; an unacknowledge writes another one.
 pub const MANUAL_REOPEN_REASON: &str = "Manually reopened";
 
+/// The `Resolved` reason of a security case the sweep closed after it went quiet.
+pub const NO_FURTHER_ACTIVITY_REASON: &str = "No further activity";
+
+/// The author of the events and verdicts the system records on its own.
+pub const SYSTEM_USER_EMAIL: &str = "system@openobserve.ai";
+
 pub const FIRING_LABELS_MAX_KEYS: usize = 64;
 pub const FIRING_LABELS_MAX_BYTES: usize = 4096;
 const FIRING_LABEL_VALUE_MAX_BYTES: usize = 256;
+/// Related cases a case's detail lists; the rest are counted in `related_more`.
+pub const MAX_RELATED_CASES: usize = 10;
+/// Shared entities a related case names; `shared_count` counts them all.
+pub const MAX_SHARED_ENTITIES: usize = 3;
 
 /// Incident status lifecycle: Open → Acknowledged → Resolved
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ToSchema)]
@@ -388,6 +401,22 @@ pub struct Incident {
     /// When a different detection last joined the security case while someone was working it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_detection_at: Option<i64>,
+
+    /// The incidents a security case escalated to, or the cases escalated to this incident.
+    #[serde(default)]
+    pub linked_ids: Vec<String>,
+
+    /// Security case only: the cases a promotion split it from or into; never in `linked_ids`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linked_case_ids: Option<Vec<String>>,
+
+    /// Security case only: why it is a case of its own; absent for a detection's one case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<CaseOrigin>,
+
+    /// Security case only: set when none of its detections exists any more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detection_gone: Option<DetectionGone>,
 }
 
 /// One alert's firings within an incident, for the list row.
@@ -502,6 +531,97 @@ pub struct IncidentWithAlerts {
     /// Live composite definitions for incident members (`alert_type="composite"`).
     #[serde(default)]
     pub composite_alerts: Vec<CompositeAlertSummary>,
+    /// Security case only, so an ops incident's response is unchanged: the other open cases
+    /// naming one of its entities ([related_cases]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub related_cases: Option<Vec<RelatedCase>>,
+    /// Security case only: related cases past the listed ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub related_more: Option<usize>,
+    /// Security case only: the latest case of a removed detection whose alerts now come here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub older_case: Option<OlderCase>,
+}
+
+/// Another open security case naming an entity the case read names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct RelatedCase {
+    pub id: String,
+    pub title: Option<String>,
+    pub status: IncidentStatus,
+    pub severity: IncidentSeverity,
+    pub last_alert_at: i64,
+    /// The first [MAX_SHARED_ENTITIES] shared entities, in the related case's own order.
+    pub shared: Vec<JoinedEntity>,
+    pub shared_count: usize,
+}
+
+/// Why a security case is one of its own rather than its detection's one case.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct CaseOrigin {
+    pub kind: CaseOriginKind,
+    /// `moved_out`: the case it moved out of; `came_back`: the earlier, closed case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_case: Option<CaseRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entity: Option<JoinedEntity>,
+    /// `moved_out`: the evaluations counted when it moved; absent for older moves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alert_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub span_secs: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CaseOriginKind {
+    /// Its entity kept alerting and was promoted out of the detection's case.
+    MovedOut,
+    /// It opened as a recurrence of a closed case.
+    CameBack,
+    /// Its detection's grouping setting gives each entity its own case.
+    OwnCaseBySetting,
+}
+
+/// Another security case, as a reason names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct CaseRef {
+    pub id: String,
+    pub title: Option<String>,
+}
+
+/// A security case none of whose detections exists any more.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct DetectionGone {
+    /// A live security detection has the detection title this case was named from.
+    pub replaced: bool,
+    /// The open case that live detection files this case's alerts in now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newer_case: Option<NewerCase>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct NewerCase {
+    pub id: String,
+    pub title: Option<String>,
+    pub status: IncidentStatus,
+    pub alert_count: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct OlderCase {
+    pub id: String,
+    pub title: Option<String>,
+    pub first_alert_at: i64,
+    pub last_alert_at: i64,
+    pub alert_count: i32,
+}
+
+/// The evaluations that promoted an entity to its own case and their span.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PromotionCount {
+    pub evaluations: u32,
+    pub span_secs: i64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
@@ -730,6 +850,8 @@ pub enum CaseVerdict {
     Duplicate,
     /// Real activity, but too old to act on, such as a backfill over past data.
     Stale,
+    /// Closed without an analyst's verdict, such as a quiet case the sweep closed.
+    Undetermined,
 }
 
 impl CaseVerdict {
@@ -740,6 +862,7 @@ impl CaseVerdict {
             Self::Benign => "benign",
             Self::Duplicate => "duplicate",
             Self::Stale => "stale",
+            Self::Undetermined => "undetermined",
         }
     }
 }
@@ -797,6 +920,10 @@ pub enum IncidentEventType {
     Resolved {
         /// None = auto-resolved by background job
         user_id: Option<String>,
+        /// Why the system closed it, such as [`NO_FURTHER_ACTIVITY_REASON`]; older events have
+        /// none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
     },
 
     /// Resolved incident reopened
@@ -937,6 +1064,78 @@ pub enum IncidentEventType {
         reason: String,
     },
 
+    /// Opens a security case that carries on one whose span ran out; that case stays open.
+    ContinuationOf {
+        incident_id: String,
+    },
+
+    /// On a security case whose span ran out: the case its later firings opened.
+    ContinuedAs {
+        incident_id: String,
+    },
+
+    /// Opens a security case for a firing whose matching case was resolved.
+    RecurrenceOf {
+        incident_id: String,
+    },
+
+    /// On a resolved security case: the case its recurrence opened.
+    RecurredAs {
+        incident_id: String,
+    },
+
+    /// Opens an entity's own security case once it fired often enough in its detection's case.
+    PromotedFrom {
+        incident_id: String,
+        /// The evaluations that promoted the entity; absent on events written before it was kept.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        evaluations: Option<u32>,
+        /// Seconds from the first to the last of those evaluations.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        span_secs: Option<i64>,
+    },
+
+    /// On a detection's security case: the case one of its entities was promoted to.
+    PromotedTo {
+        incident_id: String,
+        entity: JoinedEntity,
+    },
+
+    /// A detection opened `limit` entity cases within the hour, so its next entities file here.
+    Overflow {
+        alert_id: String,
+        alert_name: String,
+        limit: u32,
+    },
+
+    /// Entities that joined the case since its last digest, as sent to its destinations.
+    EntitiesDigest {
+        entities: Vec<JoinedEntity>,
+    },
+
+    /// Entities new to the case, which its next digest names.
+    EntitiesJoined {
+        entities: Vec<JoinedEntity>,
+    },
+
+    /// A node is sending the case's digest; another may claim it once `until` passes.
+    EntitiesDigestClaimed {
+        until: i64,
+    },
+
+    /// On a security case: the observability incident it was escalated to.
+    EscalatedTo {
+        incident_id: String,
+    },
+
+    /// On an observability incident: the security case escalated to it.
+    EscalatedFrom {
+        case_id: String,
+        /// Set when the escalation opened the incident: its announcement steps done so far.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        announced: Option<Vec<String>>,
+    },
+
     /// Forward-compatibility catch-all for event types this binary does not know.
     ///
     /// During a rolling deploy an old node reads rows written by a newer node. Without
@@ -986,6 +1185,18 @@ impl IncidentEventType {
         "ai_analysis_steered",
         "ai_analysis_needs_input",
         "SplitFrom",
+        "ContinuationOf",
+        "ContinuedAs",
+        "RecurrenceOf",
+        "RecurredAs",
+        "PromotedFrom",
+        "PromotedTo",
+        "Overflow",
+        "EntitiesDigest",
+        "EntitiesJoined",
+        "EntitiesDigestClaimed",
+        "EscalatedTo",
+        "EscalatedFrom",
     ];
 
     /// True when `raw` carries a `type` tag this binary recognizes.
@@ -1088,7 +1299,91 @@ impl IncidentEvent {
     }
 
     pub fn resolved(user_id: Option<String>) -> Self {
-        Self::now(IncidentEventType::Resolved { user_id })
+        Self::now(IncidentEventType::Resolved {
+            user_id,
+            reason: None,
+        })
+    }
+
+    /// The sweep's close of a quiet security case.
+    pub fn auto_closed() -> Self {
+        Self::now(IncidentEventType::Resolved {
+            user_id: None,
+            reason: Some(NO_FURTHER_ACTIVITY_REASON.to_string()),
+        })
+    }
+
+    pub fn continuation_of(incident_id: impl Into<String>) -> Self {
+        Self::now(IncidentEventType::ContinuationOf {
+            incident_id: incident_id.into(),
+        })
+    }
+
+    pub fn continued_as(incident_id: impl Into<String>) -> Self {
+        Self::now(IncidentEventType::ContinuedAs {
+            incident_id: incident_id.into(),
+        })
+    }
+
+    pub fn recurrence_of(incident_id: impl Into<String>) -> Self {
+        Self::now(IncidentEventType::RecurrenceOf {
+            incident_id: incident_id.into(),
+        })
+    }
+
+    pub fn recurred_as(incident_id: impl Into<String>) -> Self {
+        Self::now(IncidentEventType::RecurredAs {
+            incident_id: incident_id.into(),
+        })
+    }
+
+    pub fn promoted_from(incident_id: impl Into<String>, counted: Option<PromotionCount>) -> Self {
+        Self::now(IncidentEventType::PromotedFrom {
+            incident_id: incident_id.into(),
+            evaluations: counted.map(|c| c.evaluations),
+            span_secs: counted.map(|c| c.span_secs),
+        })
+    }
+
+    pub fn promoted_to(incident_id: impl Into<String>, entity: JoinedEntity) -> Self {
+        Self::now(IncidentEventType::PromotedTo {
+            incident_id: incident_id.into(),
+            entity,
+        })
+    }
+
+    pub fn escalated_to(incident_id: impl Into<String>) -> Self {
+        Self::now(IncidentEventType::EscalatedTo {
+            incident_id: incident_id.into(),
+        })
+    }
+
+    /// `opened` when the escalation opened the incident, so its announcement can be resumed.
+    pub fn escalated_from(case_id: impl Into<String>, opened: bool) -> Self {
+        Self::now(IncidentEventType::EscalatedFrom {
+            case_id: case_id.into(),
+            announced: opened.then(Vec::new),
+        })
+    }
+
+    pub fn overflow(
+        alert_id: impl Into<String>,
+        alert_name: impl Into<String>,
+        limit: u32,
+    ) -> Self {
+        Self::now(IncidentEventType::Overflow {
+            alert_id: alert_id.into(),
+            alert_name: alert_name.into(),
+            limit,
+        })
+    }
+
+    pub fn entities_digest(entities: Vec<JoinedEntity>) -> Self {
+        Self::now(IncidentEventType::EntitiesDigest { entities })
+    }
+
+    pub fn entities_joined(entities: Vec<JoinedEntity>) -> Self {
+        Self::now(IncidentEventType::EntitiesJoined { entities })
     }
 
     pub fn ack_ended_by_page_resolve(user_id: impl Into<String>) -> Self {
@@ -1292,6 +1587,79 @@ impl IncidentEvent {
             IncidentEventType::Alert { alert_id: id, .. } if id == alert_id
         )
     }
+}
+
+/// An entity a case names, as [`IncidentEventType::EntitiesJoined`] or a [RelatedCase] lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+pub struct JoinedEntity {
+    /// `ip`, `user` or `host`.
+    pub kind: String,
+    pub value: String,
+}
+
+/// The digest line for entities joining a case, e.g. "4 new source IPs joined Path Traversal: a,
+/// b, c and 1 more"; names past the third are counted, not listed.
+pub fn entities_joined_text(entities: &[JoinedEntity], detection: &str) -> String {
+    const NAMED: usize = 3;
+    let kind = entities
+        .first()
+        .map(|e| e.kind.as_str())
+        .filter(|kind| entities.iter().all(|e| e.kind == *kind));
+    let (one, many) = match kind {
+        Some("ip") => ("source IP", "source IPs"),
+        Some("user") => ("user", "users"),
+        Some("host") => ("host", "hosts"),
+        _ => ("entity", "entities"),
+    };
+    let count = entities.len();
+    let noun = if count == 1 { one } else { many };
+    let names: Vec<&str> = entities
+        .iter()
+        .take(NAMED)
+        .map(|e| e.value.as_str())
+        .collect();
+    let listed = match (names.split_last(), count.saturating_sub(NAMED)) {
+        (None, _) => String::new(),
+        (Some((last, [])), 0) => (*last).to_string(),
+        (Some((last, rest)), 0) => format!("{} and {last}", rest.join(", ")),
+        (Some(_), more) => format!("{} and {more} more", names.join(", ")),
+    };
+    format!("{count} new {noun} joined {detection}: {listed}")
+}
+
+/// The cases of `open` other than `case_id` naming one of `entities` (same kind and value), P1
+/// first and then latest first, capped at [MAX_RELATED_CASES], and how many more there are.
+pub fn related_cases(
+    case_id: &str,
+    entities: &[(&str, String)],
+    open: impl IntoIterator<Item = (RelatedCase, Vec<(&'static str, String)>)>,
+) -> (Vec<RelatedCase>, usize) {
+    let mut related: Vec<RelatedCase> = open
+        .into_iter()
+        .filter(|(case, _)| case.id != case_id)
+        .filter_map(|(mut case, theirs)| {
+            let shared: Vec<JoinedEntity> = theirs
+                .into_iter()
+                .filter(|entity| entities.contains(entity))
+                .map(|(kind, value)| JoinedEntity {
+                    kind: kind.to_string(),
+                    value,
+                })
+                .collect();
+            case.shared_count = shared.len();
+            case.shared = shared;
+            case.shared.truncate(MAX_SHARED_ENTITIES);
+            (case.shared_count > 0).then_some(case)
+        })
+        .collect();
+    related.sort_by(|a, b| {
+        (a.severity.as_str().cmp(b.severity.as_str()))
+            .then(b.last_alert_at.cmp(&a.last_alert_at))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    let more = related.len().saturating_sub(MAX_RELATED_CASES);
+    related.truncate(MAX_RELATED_CASES);
+    (related, more)
 }
 
 /// Counts a firing into the trailing block of Alert events, or appends a new Alert event.
@@ -1762,7 +2130,10 @@ mod tests {
             IncidentEventType::Acknowledged {
                 user_id: "u".into(),
             },
-            IncidentEventType::Resolved { user_id: None },
+            IncidentEventType::Resolved {
+                user_id: None,
+                reason: None,
+            },
             IncidentEventType::Reopened {
                 user_id: "u".into(),
                 reason: "r".into(),
@@ -1839,6 +2210,45 @@ mod tests {
                 alert_name: "n".into(),
                 inferred_by: InferredBy::Ai,
                 reason: "r".into(),
+            },
+            IncidentEventType::ContinuationOf {
+                incident_id: "i".into(),
+            },
+            IncidentEventType::ContinuedAs {
+                incident_id: "i".into(),
+            },
+            IncidentEventType::RecurrenceOf {
+                incident_id: "i".into(),
+            },
+            IncidentEventType::RecurredAs {
+                incident_id: "i".into(),
+            },
+            IncidentEventType::PromotedFrom {
+                incident_id: "i".into(),
+                evaluations: Some(5),
+                span_secs: Some(7200),
+            },
+            IncidentEventType::PromotedTo {
+                incident_id: "i".into(),
+                entity: JoinedEntity {
+                    kind: "ip".into(),
+                    value: "203.0.113.4".into(),
+                },
+            },
+            IncidentEventType::Overflow {
+                alert_id: "a".into(),
+                alert_name: "n".into(),
+                limit: 5,
+            },
+            IncidentEventType::EntitiesDigest { entities: vec![] },
+            IncidentEventType::EntitiesJoined { entities: vec![] },
+            IncidentEventType::EntitiesDigestClaimed { until: 1 },
+            IncidentEventType::EscalatedTo {
+                incident_id: "i".into(),
+            },
+            IncidentEventType::EscalatedFrom {
+                case_id: "c".into(),
+                announced: None,
             },
         ];
 
@@ -2584,6 +2994,10 @@ mod tests {
             historical: false,
             group_values_display: None,
             last_detection_at: None,
+            linked_ids: vec![],
+            linked_case_ids: None,
+            origin: None,
+            detection_gone: None,
         }
     }
 
@@ -2836,17 +3250,95 @@ mod tests {
         assert!(event.timestamp > 0);
         assert!(matches!(
             event.event_type,
-            IncidentEventType::Resolved { user_id: Some(ref u) } if u == "user@test.com"
+            IncidentEventType::Resolved { user_id: Some(ref u), .. } if u == "user@test.com"
         ));
     }
 
     #[test]
-    fn test_incident_event_factory_resolved_without_user() {
-        let event = IncidentEvent::resolved(None);
+    fn test_the_entity_digest_line_reads_well_for_one_a_few_and_many() {
+        let of = |kind: &str, values: &[&str]| -> Vec<JoinedEntity> {
+            values
+                .iter()
+                .map(|v| JoinedEntity {
+                    kind: kind.to_string(),
+                    value: v.to_string(),
+                })
+                .collect()
+        };
+        let mut mixed = of("ip", &["1.1.1.1"]);
+        mixed.extend(of("user", &["bob"]));
+        for (entities, line) in [
+            (
+                of("ip", &["1.1.1.1"]),
+                "1 new source IP joined Scan: 1.1.1.1",
+            ),
+            (of("user", &["a", "b"]), "2 new users joined Scan: a and b"),
+            (
+                of("host", &["a", "b", "c"]),
+                "3 new hosts joined Scan: a, b and c",
+            ),
+            (
+                of("ip", &["a", "b", "c", "d", "e"]),
+                "5 new source IPs joined Scan: a, b, c and 2 more",
+            ),
+            (mixed, "2 new entities joined Scan: 1.1.1.1 and bob"),
+        ] {
+            assert_eq!(entities_joined_text(&entities, "Scan"), line);
+        }
+    }
+
+    #[test]
+    fn test_a_resolved_event_reads_without_a_reason_and_round_trips_with_one() {
+        let stored: IncidentEvent =
+            serde_json::from_str(r#"{"timestamp":1,"type":"Resolved","data":{"user_id":null}}"#)
+                .unwrap();
         assert!(matches!(
-            event.event_type,
-            IncidentEventType::Resolved { user_id: None }
+            stored.event_type,
+            IncidentEventType::Resolved {
+                user_id: None,
+                reason: None
+            }
         ));
+        let plain = serde_json::to_value(IncidentEvent::resolved(None)).unwrap();
+        assert_eq!(plain["data"], serde_json::json!({"user_id": null}));
+
+        let closed = serde_json::to_value(IncidentEvent::auto_closed()).unwrap();
+        let back: IncidentEvent = serde_json::from_value(closed.clone()).unwrap();
+        assert!(matches!(
+            &back.event_type,
+            IncidentEventType::Resolved { user_id: None, reason: Some(r) } if r == NO_FURTHER_ACTIVITY_REASON
+        ));
+        assert_eq!(serde_json::to_value(&back).unwrap(), closed);
+    }
+
+    #[test]
+    fn test_escalation_events_round_trip_under_their_own_tag() {
+        for (event, tag, data) in [
+            (
+                IncidentEvent::escalated_to("inc"),
+                "EscalatedTo",
+                serde_json::json!({"incident_id": "inc"}),
+            ),
+            (
+                IncidentEvent::escalated_from("case", false),
+                "EscalatedFrom",
+                serde_json::json!({"case_id": "case"}),
+            ),
+            (
+                IncidentEvent::escalated_from("case", true),
+                "EscalatedFrom",
+                serde_json::json!({"case_id": "case", "announced": []}),
+            ),
+        ] {
+            let v = serde_json::to_value(&event).unwrap();
+            assert_eq!((&v["type"], &v["data"]), (&serde_json::json!(tag), &data));
+            let back: IncidentEvent = serde_json::from_value(v.clone()).unwrap();
+            assert!(
+                !matches!(back.event_type, IncidentEventType::Unknown(_)),
+                "{tag}"
+            );
+            assert_eq!(serde_json::to_value(&back).unwrap(), v, "{tag}");
+        }
     }
 
     #[test]
@@ -3068,5 +3560,112 @@ mod tests {
             serde_json::to_string(&node).unwrap(),
             r#"{"alert_id":"a","alert_name":"n","service_name":"checkoutservice","alert_count":1,"first_fired_at":1,"last_fired_at":2}"#
         );
+    }
+
+    #[test]
+    fn related_cases_share_an_entity_most_severe_and_latest_first() {
+        use IncidentSeverity::{P1, P2, P3, P4};
+        let ip = |v: &str| ("ip", v.to_string());
+        let user = |v: &str| ("user", v.to_string());
+        let case = |id: &str, severity, at, entities: Vec<(&'static str, String)>| {
+            let case = RelatedCase {
+                id: id.to_string(),
+                title: Some(id.to_string()),
+                status: IncidentStatus::Open,
+                severity,
+                last_alert_at: at,
+                shared: vec![],
+                shared_count: 0,
+            };
+            (case, entities)
+        };
+        let probing = vec![ip("198.51.100.47"), ip("198.51.100.77")];
+        let success = vec![ip("198.51.100.77"), user("svc")];
+        let pair = || {
+            vec![
+                case("probing", P3, 1, probing.clone()),
+                case("success", P1, 2, success.clone()),
+            ]
+        };
+        let wide: Vec<_> = (1..=4).map(|i| ip(&format!("10.0.0.{i}"))).collect();
+        let many = (0..12)
+            .map(|i| {
+                case(
+                    &format!("c{i:02}"),
+                    [P2, P1][i % 2],
+                    i as i64,
+                    vec![user("dave")],
+                )
+            })
+            .collect();
+        let newest = [11, 9, 7, 5, 3, 1, 10, 8, 6, 4].map(|i| format!("c{i:02}"));
+        // (row, case read, its entities, open cases, listed (id, shared_count, named), more)
+        for (row, id, entities, open, want, more) in [
+            (
+                "an IP, one way",
+                "probing",
+                probing.clone(),
+                pair(),
+                vec![("success", 1, 1)],
+                0,
+            ),
+            (
+                "an IP, the other way",
+                "success",
+                success.clone(),
+                pair(),
+                vec![("probing", 1, 1)],
+                0,
+            ),
+            (
+                "a user; a host spelled as the IP is another kind",
+                "x",
+                vec![user("dave"), ip("10.0.0.9")],
+                vec![
+                    case("u", P4, 1, vec![("host", "10.0.0.9".into()), user("dave")]),
+                    case("eve", P1, 9, vec![user("eve")]),
+                ],
+                vec![("u", 1, 1)],
+                0,
+            ),
+            (
+                "four shared, three named",
+                "x",
+                wide.clone(),
+                vec![case("w", P2, 1, wide)],
+                vec![("w", 4, 3)],
+                0,
+            ),
+            (
+                "12 related",
+                "x",
+                vec![user("dave")],
+                many,
+                newest.iter().map(|id| (id.as_str(), 1, 1)).collect(),
+                2,
+            ),
+        ] {
+            let (related, rest) = related_cases(id, &entities, open);
+            let got: Vec<(&str, usize, usize)> = (related.iter())
+                .map(|c| (c.id.as_str(), c.shared_count, c.shared.len()))
+                .collect();
+            assert_eq!((got, rest), (want, more), "{row}");
+        }
+        for (related_cases, related_more, present) in
+            [(None, None, false), (Some(vec![]), Some(0), true)]
+        {
+            let detail = IncidentWithAlerts {
+                incident: make_incident(None, None, None, None),
+                triggers: vec![],
+                alerts: vec![],
+                composite_alerts: vec![],
+                related_cases,
+                related_more,
+                older_case: None,
+            };
+            let json = serde_json::to_value(&detail).unwrap();
+            let keys = ["related_cases", "related_more"].map(|k| json.get(k).is_some());
+            assert_eq!(keys, [present; 2], "{json}");
+        }
     }
 }

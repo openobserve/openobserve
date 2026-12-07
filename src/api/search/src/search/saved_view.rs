@@ -56,7 +56,7 @@ use crate::common::meta::{
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Saved Views", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get saved view details", "category": "search"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get saved view details", "category": "search"}))
     )
 )]
 pub async fn get_view(Path(path): Path<(String, String)>) -> Response {
@@ -99,7 +99,7 @@ pub async fn get_view(Path(path): Path<(String, String)>) -> Response {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Saved Views", "operation": "list"})),
-        ("x-o2-mcp" = json!({"description": "List all saved views", "category": "search"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List all saved views", "category": "search"}))
     )
 )]
 pub async fn get_views(Path(path): Path<String>) -> Response {
@@ -133,20 +133,22 @@ pub async fn get_views(Path(path): Path<String>) -> Response {
             "view_id": "view_id",
         }])),
         (status = 400, description = "Failure", content_type = "application/json", body = ()),
+        (status = 404, description = "Saved view not found", content_type = "application/json", body = ()),
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Saved Views", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"description": "Delete a saved view", "category": "search", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete a saved view", "category": "search", "requires_confirmation": true}))
     )
 )]
 pub async fn delete_view(Path(path): Path<(String, String)>) -> Response {
     let (org_id, view_id) = path;
     match saved_view::delete_view(&org_id, &view_id).await {
-        Ok(_) => {
+        Ok(true) => {
             remove_ownership(&org_id, "savedviews", Authz::new(&view_id)).await;
             MetaHttpResponse::json(DeleteViewResponse { org_id, view_id })
         }
+        Ok(false) => MetaHttpResponse::not_found("Saved view not found"),
         Err(e) => MetaHttpResponse::bad_request(e),
     }
 }
@@ -178,7 +180,7 @@ pub async fn delete_view(Path(path): Path<(String, String)>) -> Response {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Saved Views", "operation": "create"})),
-        ("x-o2-mcp" = json!({"description": "Create a saved view", "category": "search"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Create a saved view", "category": "search"}))
     )
 )]
 pub async fn create_view(
@@ -230,7 +232,7 @@ pub async fn create_view(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Saved Views", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Update a saved view", "category": "search"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Update a saved view", "category": "search"}))
     )
 )]
 pub async fn update_view(
@@ -263,7 +265,7 @@ mod tests {
             .route("/{org_id}/savedviews", post(create_view).get(get_views))
             .route(
                 "/{org_id}/savedviews/{view_id}",
-                put(update_view).get(get_view),
+                put(update_view).get(get_view).delete(delete_view),
             )
     }
 
@@ -300,7 +302,7 @@ mod tests {
     }
 
     fn new_org() -> String {
-        format!("svorg{}", config::ider::uuid()).to_lowercase()
+        format!("svorg{}", config::ider::ksuid()).to_lowercase()
     }
 
     #[tokio::test]
@@ -308,7 +310,7 @@ mod tests {
         infra::db::create_table().await.unwrap();
         let payload = CreateViewRequest {
             data: "base64-encoded-data".into(),
-            view_name: format!("query-for-blah-{}", config::ider::uuid()),
+            view_name: format!("query-for-blah-{}", config::ider::ksuid()),
             view_type: None,
         };
         let app = Router::new().route("/{org_id}/savedviews", post(create_view));
@@ -380,6 +382,27 @@ mod tests {
             create(&org, "dup", Some("logs")).await.0,
             StatusCode::BAD_REQUEST
         );
+    }
+
+    #[tokio::test]
+    async fn test_delete_requires_an_existing_view_id() {
+        infra::db::create_table().await.unwrap();
+        let org = new_org();
+        let (status, created) = create(&org, "checkout", None).await;
+        assert_eq!(status, StatusCode::OK);
+        let view_id = created["view_id"].as_str().unwrap();
+        let path = format!("/{org}/savedviews/{view_id}");
+
+        assert_eq!(
+            call("DELETE", &format!("/{org}/savedviews/checkout"), None)
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(list(&org).await[0]["view_id"], view_id);
+        assert_eq!(call("DELETE", &path, None).await.0, StatusCode::OK);
+        assert_eq!(call("DELETE", &path, None).await.0, StatusCode::NOT_FOUND);
+        assert!(list(&org).await.is_empty());
     }
 
     #[tokio::test]

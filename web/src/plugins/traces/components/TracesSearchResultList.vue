@@ -338,6 +338,8 @@ interface Props {
   rowsPerPage?: number;
   /** Whether to show the pagination controls. */
   showPagination?: boolean;
+  /** Page count to page across when there is no total; overrides the one read from `total`. */
+  pageCount?: number;
   /** Error trace count from the count query. */
   errorCount?: number;
   /** Active sort field (backend field name, e.g. "zo_sql_timestamp") */
@@ -379,6 +381,7 @@ const props = withDefaults(defineProps<Props>(), {
   currentPage: 1,
   rowsPerPage: 25,
   showPagination: false,
+  pageCount: undefined,
   errorCount: undefined,
   sortBy: undefined,
   sortOrder: undefined,
@@ -728,9 +731,12 @@ const localNavigation = reactive({
 const navigation = () =>
   ownsColumns.value ? localNavigation : searchObj.meta.resultGrid.navigation;
 
-const totalPages = computed(() =>
-  props.total && props.rowsPerPage ? Math.max(1, Math.ceil(props.total / props.rowsPerPage)) : 1,
-);
+const totalPages = computed(() => {
+  if (props.pageCount) return props.pageCount;
+  return props.total && props.rowsPerPage
+    ? Math.max(1, Math.ceil(props.total / props.rowsPerPage))
+    : 1;
+});
 const canChangePage = computed(() => props.showPagination);
 const activeRowIndex = computed(() =>
   navigation().selectionActive ? (navigation().currentRowIndex ?? null) : null,

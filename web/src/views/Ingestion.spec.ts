@@ -1085,11 +1085,11 @@ describe("Ingestion", () => {
   });
 
   describe("RUM license lock", () => {
-    const mountLocked = async () => {
+    const mountLocked = async (pageRouter = router) => {
       const w = mount(Ingestion, {
         global: {
           provide: { store },
-          plugins: [i18n, router],
+          plugins: [i18n, pageRouter],
           stubs: {
             ConfirmDialog: true,
             OTooltip: { template: "<span><slot /></span>" },
@@ -1127,16 +1127,13 @@ describe("Ingestion", () => {
 
     it("leaves the lock to the page on the RUM token button when rum is locked", async () => {
       store.state.zoConfig.features = { rum: "locked" };
-      if (!router.hasRoute("frontendMonitoring")) {
-        router.addRoute({
-          name: "frontendMonitoring",
-          path: "/rum-lock-test",
-          component: { template: "<div />" },
-        });
-      }
-      const before = router.currentRoute.value.fullPath;
-      await router.push({ name: "frontendMonitoring" });
-      const w = await mountLocked();
+      // The shared router lazy-loads the real RUM page (slow cold) and a timeout would leave it there.
+      const rumRouter = createRouter({
+        history: createMemoryHistory(),
+        routes: [{ name: "frontendMonitoring", path: "/rum", component: { template: "<div />" } }],
+      });
+      await rumRouter.push({ name: "frontendMonitoring" });
+      const w = await mountLocked(rumRouter);
 
       const btn = w
         .findAllComponents({ name: "OButton" })
@@ -1144,7 +1141,6 @@ describe("Ingestion", () => {
       expect(btn?.exists()).toBe(true);
       expect(btn?.props("iconLeft")).not.toBe("lock");
       w.unmount();
-      await router.push(before);
     });
 
     it("keeps the section tabs, search and Manage Tokens live on a locked page", async () => {

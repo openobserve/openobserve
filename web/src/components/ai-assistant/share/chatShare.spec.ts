@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, it, expect } from "vitest";
+import { markFullConfigLoaded } from "@/composables/useFullConfigLoad";
 import {
   EXPIRY_PRESETS,
   QUICK_SHARE_EXPIRY_SECS,
@@ -130,10 +131,22 @@ describe("chatShare", () => {
   });
 
   it("reads the server's org admin flag first, then a root login, else unknown", () => {
-    expect(orgAdminFlag({ zoConfig: { is_org_admin: true } })).toBe(true);
-    expect(orgAdminFlag({ zoConfig: { is_org_admin: false }, userInfo: { role: "root" } })).toBe(
-      false,
-    );
+    markFullConfigLoaded("o1");
+    const o1 = { identifier: "o1" };
+    expect(orgAdminFlag({ selectedOrganization: o1, zoConfig: { is_org_admin: true } })).toBe(true);
+    expect(
+      orgAdminFlag({
+        selectedOrganization: o1,
+        zoConfig: { is_org_admin: false },
+        userInfo: { role: "root" },
+      }),
+    ).toBe(false);
+    expect(
+      orgAdminFlag({
+        selectedOrganization: { identifier: "o2" },
+        zoConfig: { is_org_admin: true },
+      }),
+    ).toBeUndefined();
     expect(
       orgAdminFlag({
         selectedOrganization: { identifier: "o1" },

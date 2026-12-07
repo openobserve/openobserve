@@ -20,7 +20,7 @@ import authService from "@/services/auth";
 import store from "@/stores";
 import { getUUID } from "@/utils/zincutils";
 import { expireSession } from "@/utils/sessionServices";
-import { attemptTokenRefresh } from "@/services/http";
+import { attemptTokenRefresh, endSession } from "@/services/http";
 import { patchLargeNumbersInJson } from "@/utils/nsFieldsPatch";
 import { isNetworkFailure } from "@/utils/networkFailure";
 
@@ -72,7 +72,6 @@ type StreamResponseType =
   | "progress"
   | "error"
   | "end"
-  | "pattern_extraction_result"
   | "promql_response"
   | "promql_metadata";
 
@@ -289,8 +288,9 @@ const useHttpStreaming = () => {
       // This mirrors the axios interceptor in http.ts for non-streaming requests.
       if (!response.ok && response.status === 401) {
         try {
-          await attemptTokenRefresh(url);
+          const outcome = await attemptTokenRefresh(url);
           response = await fetch(url, fetchOptions);
+          if (outcome === "refused" && response.status === 401) await endSession();
         } catch {
           // Refresh failed — logout/reload already handled inside attemptTokenRefresh
           return;
@@ -321,9 +321,6 @@ const useHttpStreaming = () => {
               break;
             case "search_response_hits":
               onData(eventTraceId, "search_response_hits", data);
-              break;
-            case "pattern_extraction_result":
-              onData(eventTraceId, "pattern_extraction_result", data);
               break;
             case "promql_response":
               onData(eventTraceId, "promql_response", data);
@@ -594,13 +591,6 @@ const useHttpStreaming = () => {
     };
   };
 
-  const convertToPatternResult = (type: string, data: any) => {
-    return {
-      type: "pattern_extraction_result",
-      content: data,
-    };
-  };
-
   const convertToPromQLResponse = (traceId: string, response: any) => {
     // Backend sends: PromqlResponse { data: QueryResult { result_type, result } }
     // We need to extract the QueryResult and return it in a format compatible with the old API
@@ -626,7 +616,6 @@ const useHttpStreaming = () => {
   const wsMapper = {
     search_response_metadata: convertToWsResponse,
     search_response_hits: convertToWsResponse,
-    pattern_extraction_result: convertToPatternResult,
     promql_response: convertToPromQLResponse,
     promql_metadata: convertToPromQLMetadata,
     progress: convertToWsEventProgress,

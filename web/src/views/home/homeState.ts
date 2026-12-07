@@ -68,6 +68,8 @@ export interface AiTabInput {
   menu: "hidden" | "locked" | "enabled" | string;
   /** False until the full config has arrived, so `menu` cannot be trusted yet. */
   configLoaded: boolean;
+  /** The role may list its chats though not chat, so they stay readable. */
+  readsHistory?: boolean;
 }
 
 /** The Overview's range as the picker emits it; absolute bounds in microseconds. */
@@ -79,9 +81,14 @@ export interface HomeUrlState {
   range: HomeRange | null;
 }
 
-/** The gates whose chats Home's rail lists: the same ones the hero and the full view chat under. */
-export function railGate(gate: GateCode): boolean {
-  return CHAT_GATES.has(gate);
+/** The gates whose chats Home's rail lists, and a role that may only read its chats. */
+export function railGate(gate: GateCode, readsHistory = false): boolean {
+  return CHAT_GATES.has(gate) || historyOnly(gate, readsHistory);
+}
+
+/** A role that may list its chats but not chat: its chats show read-only. */
+export function historyOnly(gate: GateCode, readsHistory: boolean): boolean {
+  return gate === "no_permission" && readsHistory;
 }
 
 export function agentHomeState(input: AgentHomeInput): AgentHomeState {
@@ -103,13 +110,13 @@ export function aiTabMode(input: AiTabInput): AiTabMode {
   if (!input.isEnterprise && !input.isCloud) return "hidden";
   if (input.menu === "locked") return "default";
   if (input.gate === "loading" && !input.configLoaded) return "default";
-  if (input.menu === "hidden" || HIDDEN_GATES.has(input.gate)) return "hidden";
-  return "default";
+  if (input.menu === "hidden") return "hidden";
+  return gateHidesAiTab(input.gate, input.readsHistory) ? "hidden" : "default";
 }
 
 /** True when the gate itself, not a config still loading, keeps the AI tab away. */
-export function gateHidesAiTab(gate: GateCode): boolean {
-  return HIDDEN_GATES.has(gate);
+export function gateHidesAiTab(gate: GateCode, readsHistory = false): boolean {
+  return HIDDEN_GATES.has(gate) && !historyOnly(gate, readsHistory);
 }
 
 /** Reads `period` or `from` + `to`; a malformed value restores nothing. */

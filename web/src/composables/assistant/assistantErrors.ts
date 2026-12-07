@@ -78,6 +78,10 @@ export const ASSISTANT_ERROR_CODES = [
   "agent_not_permitted",
   "agent_unreachable",
   "handoff_failed",
+  "prompt_too_large",
+  "resume_refused",
+  "service_account",
+  "caller_invalid",
 ] as const satisfies readonly AssistantErrorCode[];
 
 /** `80` §1.3; role-split codes carry the admin action, the member one is `.actionMember`. */
@@ -126,6 +130,10 @@ export const ERROR_LEDGER: Record<AssistantErrorCode, ErrorLedgerRow> = {
   agent_not_permitted: { phase: "pre_admission", retryable: false, action: "ask_admin" },
   agent_unreachable: { phase: "pre_admission", retryable: true, action: "retry" },
   handoff_failed: { phase: "post_admission", retryable: true, action: "retry" },
+  prompt_too_large: { phase: "pre_admission", retryable: false, action: "none" },
+  resume_refused: { phase: "pre_admission", retryable: false, action: "none" },
+  service_account: { phase: "pre_admission", retryable: false, action: "none" },
+  caller_invalid: { phase: "pre_admission", retryable: false, action: "ask_admin" },
 };
 
 /** The closed `action` vocabulary of the B-01 envelope; the client words every button from the code (WP-17). */
@@ -169,6 +177,7 @@ const CODE_ALIASES: Record<string, AssistantErrorCode> = {
   consent_required: "consent_declined",
   credit_exhausted: "credits_exhausted",
   lease_conflict: "turn_busy",
+  unauthorized: "permission_denied",
 };
 
 // A stored turn and an `error` frame still say `agent_unreachable` for the service-wide failure; only an HTTP refusal is per agent.
@@ -323,6 +332,8 @@ function actionOf(
   if (code === "provider_error" && (body.recoverable === false || body.retryable === false))
     return "edit_resend";
   if (code === "unknown" && isWireAction(body.action)) return WIRE_ACTION_MEANING[body.action];
+  // The server keeps its own history, so a save it reports failed has nothing this tab can retry.
+  if (code === "persistence_failed" && body.action === "none") return "none";
   return row.action;
 }
 
@@ -376,6 +387,7 @@ function statusCode(status: number, body: WireBody): AssistantErrorCode {
   if (status === 402)
     return body.remedy === "subscribe" ? "subscription_required" : "credits_exhausted";
   if (status === 429) return "rate_limited";
+  if (status === 413 && body.reason === "prompt_too_large") return "prompt_too_large";
   // The 409s and the 400 differ only by their fixed server sentence until B-01 (`80` §1.3).
   if (status === 409)
     return message.includes("already submitted") ? "already_submitted" : "turn_busy";

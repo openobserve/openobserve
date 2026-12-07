@@ -72,6 +72,10 @@ const FILE_ROWS_BATCH: i64 = 10_000;
 const PARK_MICROS: i64 = 3600 * 1_000_000;
 // The statuses the promotion tick re-sends, for nodes that missed their broadcast.
 const RESENT_STATUS_SET: [&str; 3] = [STATUS_PENDING_DELETION, STATUS_DELETING, STATUS_BLOCKED];
+// The users step's last sweep: after one listing, at most this many passes take the rest.
+const REMAINING_MEMBER_PASSES: usize = 3;
+// Pages one pass reads, so members joining ahead of its cursor cannot keep it going.
+const MEMBER_PAGES_PER_PASS: usize = 10;
 
 // Per process, so each compactor alerts at most once per org until the org recovers.
 static FAILED_ORGS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
@@ -1066,7 +1070,7 @@ async fn delete_org_workflow_rows<C: ConnectionTrait>(
 ) -> Result<Vec<String>, anyhow::Error> {
     use infra::{
         secrets::SecretOwnerKind,
-        table::{llm_secrets, workflow_http_trigger_requests, workflow_http_triggers},
+        table::{credential_values, workflow_http_trigger_requests, workflow_http_triggers},
     };
 
     let trigger_ids = workflow_http_triggers::list_by_org(db, org_id)
@@ -1076,8 +1080,12 @@ async fn delete_org_workflow_rows<C: ConnectionTrait>(
         .collect();
     workflow_http_trigger_requests::delete_by_org(db, org_id).await?;
     workflow_http_triggers::delete_by_org(db, org_id).await?;
-    llm_secrets::delete_by_org_owner_kind(db, org_id, SecretOwnerKind::WorkflowTrigger.as_str())
-        .await?;
+    credential_values::delete_by_org_owner_kind(
+        db,
+        org_id,
+        SecretOwnerKind::WorkflowTrigger.as_str(),
+    )
+    .await?;
     Ok(trigger_ids)
 }
 
@@ -1164,6 +1172,7 @@ async fn delete_org_offsets_and_caches(org_id: &str) -> Result<(), anyhow::Error
         format!("/compact/organization/{org_id}/"),
         format!("/service_graph/v4/offsets/{org_id}/"),
         format!("/db_monitoring/offsets/{org_id}/"),
+        format!("/ai_factory/offsets/{org_id}/"),
         format!(
             "{}/{org_id}/",
             crate::db::enrichment_table::ENRICHMENT_TABLE_SIZE_KEY
@@ -1253,12 +1262,12 @@ async fn delete_org_ai_assistant_resources(org_id: &str) -> Result<(), anyhow::E
     crate::ai_chat::purge_org_replicas(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_chat_replicas: {e}"))?;
-    infra::table::ai_access_requests::delete_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_access_requests: {e}"))?;
     infra::table::ai_actions::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_actions: {e}"))?;
+    infra::table::ai_factory_jobs::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_factory_jobs: {e}"))?;
     infra::table::ai_grants::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_grants: {e}"))?;
@@ -1268,9 +1277,6 @@ async fn delete_org_ai_assistant_resources(org_id: &str) -> Result<(), anyhow::E
     infra::table::ai_chat_feedback::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_chat_feedback: {e}"))?;
-    infra::table::ai_chat_imports::delete_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_chat_imports: {e}"))?;
     infra::table::ai_approvals::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_approvals: {e}"))?;
@@ -1287,6 +1293,10 @@ async fn delete_org_ai_assistant_resources(org_id: &str) -> Result<(), anyhow::E
     ai_chat_sessions::delete_by_org_except_repurging(org_id, repurge_since)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_chat_sessions: {e}"))?;
+    // Last: every bump goes through a turn or chat row, so none can recreate a counter now.
+    infra::table::ai_chat_user_versions::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_chat_user_versions: {e}"))?;
     Ok(())
 }
 
@@ -1300,7 +1310,7 @@ async fn delete_org_pipelines(org_id: &str) -> Result<(), anyhow::Error> {
             .map_err(|e| anyhow::anyhow!("step_delete_db_resources/pipeline {id}: {e}"))?;
     }
     // One delete takes any pipeline the listing missed; its triggers and jobs go at later steps.
-    for id in infra::pipeline::delete_by_org(org_id)
+    for id in crate::pipeline::db::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/pipelines: {e}"))?
     {
@@ -1317,18 +1327,63 @@ async fn delete_org_pipelines(org_id: &str) -> Result<(), anyhow::Error> {
     Ok(())
 }
 
+async fn delete_org_secret_store_rows(org_id: &str) -> Result<(), anyhow::Error> {
+    use infra::table::{
+        org_secret_consumers, org_secret_values, org_secrets, secret_aliases,
+        secret_backend_identities, secret_backends, secret_consumer_auth, secret_dependencies,
+        secret_identity_jobs, secret_refs, secret_store_job_markers,
+    };
+
+    // Values go first: the allowlist cache is keyed by policy_rev, which this teardown never bumps.
+    org_secret_values::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/org_secret_values: {e}"))?;
+    org_secret_consumers::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/org_secret_consumers: {e}"))?;
+    org_secrets::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/org_secrets: {e}"))?;
+    secret_aliases::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/secret_aliases: {e}"))?;
+    secret_identity_jobs::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/secret_identity_jobs: {e}"))?;
+    secret_backend_identities::delete_manual_by_org_in(get_orm_client_rw().await, org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/secret_backend_identities: {e}"))?;
+    secret_backends::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/secret_backends: {e}"))?;
+    secret_consumer_auth::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/secret_consumer_auth: {e}"))?;
+    secret_dependencies::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/secret_dependencies: {e}"))?;
+    secret_refs::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/secret_refs: {e}"))?;
+    secret_store_job_markers::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/secret_store_job_markers: {e}"))?;
+    Ok(())
+}
+
 async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
     #[cfg(feature = "cloud")]
     use infra::table::trial_quota_usage;
     use infra::table::{
-        alert_acks, alert_calibration, alert_incidents, alert_leases, anomaly_detection,
+        ai_memory, alert_acks, alert_calibration, alert_incidents, alert_leases, anomaly_detection,
         autoresolve, autoresolve_corrections, autoresolve_run_connections, autoresolve_runs,
-        autoresolve_steps, compactor_manual_jobs, distinct_values, external_alerts, gen_ai_agents,
-        incident_events, incident_integrations, llm_eval, llm_prompts, llm_secrets, oncall_teams,
-        online_eval_jobs, org_ai_toolsets, org_telephony, providers, query_history, ratelimit,
-        rca_runs, rca_steering, re_pattern, re_pattern_stream_map, rum_pa, score_configs, scorers,
-        search_queue, slack_alert_messages, slo, slo_backfill_jobs, slo_budget, slos, status_pages,
-        synthetics_agents, synthetics_checks, synthetics_environments, synthetics_locations,
+        autoresolve_steps, compactor_manual_jobs, credential_values, distinct_values,
+        external_alerts, gen_ai_agents, incident_events, incident_integrations, llm_eval,
+        llm_prompts, oncall_teams, online_eval_jobs, org_ai_toolsets, org_telephony, providers,
+        query_history, ratelimit, rca_runs, rca_steering, re_pattern, re_pattern_stream_map,
+        rum_pa, score_configs, scorers, search_queue, slack_alert_messages, slo, slo_backfill_jobs,
+        slo_budget, slos, status_pages, synthetics_agents, synthetics_checks,
+        synthetics_env_retired, synthetics_environments, synthetics_locations,
         synthetics_probe_tokens, synthetics_variables, timed_annotations, workflows,
     };
 
@@ -1457,12 +1512,23 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
     providers::delete_all_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/providers: {e}"))?;
-    llm_secrets::delete_by_org(org_id)
+    // Before credential_values: a repair pass would otherwise re-seal a token row's owned value.
+    synthetics_probe_tokens::delete_by_org(org_id)
         .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/llm_secrets: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/synthetics_probe_tokens: {e}"))?;
+    credential_values::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/credential_values: {e}"))?;
+    ai_memory::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_memory: {e}"))?;
     org_ai_toolsets::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/org_ai_toolsets: {e}"))?;
+    org_ai_toolsets::delete_tombstones_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/ai_toolset_tombstones: {e}"))?;
+    delete_org_secret_store_rows(org_id).await?;
     delete_org_ai_assistant_resources(org_id).await?;
     // A queued write would re-insert the rows; other nodes' flushes refuse an inactive org.
     #[cfg(feature = "enterprise")]
@@ -1494,15 +1560,15 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
     synthetics_checks::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/synthetics: {e}"))?;
-    synthetics_probe_tokens::delete_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/synthetics_probe_tokens: {e}"))?;
     synthetics_variables::delete_by_org(get_orm_client_rw().await, org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/synthetics_variables: {e}"))?;
     synthetics_environments::delete_by_org(get_orm_client_rw().await, org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/synthetics_environments: {e}"))?;
+    synthetics_env_retired::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/synthetics_env_retired: {e}"))?;
     synthetics_agents::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/synthetics_agents: {e}"))?;
@@ -1530,9 +1596,10 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
     crate::db::workflows::evict_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/workflows_cache: {e}"))?;
-    status_pages::delete_by_org(org_id)
+    let cert_hostnames = status_pages::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/status_pages: {e}"))?;
+    crate::status_pages::emit_cert_changes(&cert_hostnames).await;
     // folders are safe to delete after dashboards, annotations, reports, and prompts are gone
     crate::db::folders::delete_by_org(org_id)
         .await
@@ -1554,9 +1621,7 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/org_telephony: {e}"))?;
     delete_org_fleet_resources(org_id).await?;
-    crate::db::kv::delete_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/kv_store: {e}"))?;
+    delete_org_kv_resources(org_id).await?;
     rum_pa::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/rum_pa: {e}"))?;
@@ -1590,10 +1655,6 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
     trial_quota_usage::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/trial_quota_usage: {e}"))?;
-    #[cfg(feature = "cloud")]
-    infra::table::paid_overage_attribution::delete_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/paid_overage_attribution: {e}"))?;
     // Through the db layer, not the table layer: it also evicts the token caches cluster-wide.
     crate::db::org_ingestion_tokens::delete_by_org(org_id)
         .await
@@ -1709,6 +1770,15 @@ async fn delete_org_service_rows(org_id: &str) -> Result<(), anyhow::Error> {
     Ok(())
 }
 
+async fn delete_org_kv_resources(org_id: &str) -> Result<(), anyhow::Error> {
+    crate::db::kv::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/kv_store: {e}"))?;
+    infra::mcp_oauth::grant::delete_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/mcp_oauth: {e}"))
+}
+
 async fn step_delete_scheduler_triggers(org_id: &str) -> Result<(), anyhow::Error> {
     infra::scheduler::delete_by_org(org_id)
         .await
@@ -1733,26 +1803,119 @@ fn user_fga_role(role: &config::meta::user::UserRole) -> String {
 async fn step_delete_users(org_id: &str) -> Result<(), anyhow::Error> {
     use infra::table::org_users;
     for member in org_users::list_users_by_org(org_id).await? {
-        // Only this org's tuples go first; the transaction below decides the user.
-        drop_member_tuples(org_id, &member.email, &member.role, false).await?;
-        // Evicted while the rows exist, so a failed notification leaves the member for the retry.
-        crate::db::org_users::evict_cached(org_id, &member.email)
-            .await
-            .map_err(|e| anyhow::anyhow!("evict org_user {}: {e}", member.email))?;
-        let user_removed = org_users::remove_member(org_id, &member.email)
-            .await
-            .map_err(|e| anyhow::anyhow!("remove member {}: {e}", member.email))?;
-        if user_removed {
-            drop_member_tuples(org_id, &member.email, &member.role, true).await?;
-        }
-        announce_removed_member(org_id, &member.email, user_removed).await?;
+        remove_org_member(org_id, &member.email, &member.role).await?;
     }
-    // One transaction takes any member the listing missed; its tuples and events follow the rows.
-    for member in org_users::remove_all_members(org_id).await? {
-        drop_member_tuples(org_id, &member.email, &member.role, member.user_removed).await?;
-        announce_removed_member(org_id, &member.email, member.user_removed).await?;
+    remove_remaining_members(org_id).await
+}
+
+/// Takes the members the listing missed, each the same way; one that joins meanwhile waits for
+/// the next pass.
+async fn remove_remaining_members(org_id: &str) -> Result<(), anyhow::Error> {
+    for _ in 0..REMAINING_MEMBER_PASSES {
+        if !remove_member_pages(org_id).await? {
+            return Ok(());
+        }
+    }
+    if members_after(org_id, None).await?.is_empty() {
+        return Ok(());
+    }
+    anyhow::bail!("members kept joining org {org_id} while its users were deleted")
+}
+
+/// Removes up to `MEMBER_PAGES_PER_PASS` pages of the org's members, by email; false when it
+/// found none.
+async fn remove_member_pages(org_id: &str) -> Result<bool, anyhow::Error> {
+    let mut after: Option<String> = None;
+    for _ in 0..MEMBER_PAGES_PER_PASS {
+        let page = members_after(org_id, after.as_deref()).await?;
+        let Some(last) = page.last() else {
+            return Ok(after.is_some());
+        };
+        after = Some(last.email.clone());
+        for member in &page {
+            remove_org_member(org_id, &member.email, &member.role).await?;
+        }
+    }
+    Ok(true)
+}
+
+/// The org's next page of members after `after`, read on the writer by a removal that lists none.
+async fn members_after(
+    org_id: &str,
+    after: Option<&str>,
+) -> Result<Vec<infra::table::org_users::OrgMember>, anyhow::Error> {
+    use infra::table::org_users::{self, LeftMembers};
+    let removal = org_users::remove_listed_members(org_id, &[], LeftMembers::After(after)).await?;
+    #[cfg(test)]
+    tests::read_rows(org_id, removal.left.len());
+    Ok(removal.left)
+}
+
+/// Removes one member under its email's lock, held from its pending tombstone until its binding
+/// cleanup, so no sweep or sign-in lands in between.
+async fn remove_org_member(
+    org_id: &str,
+    email: &str,
+    role: &config::meta::user::UserRole,
+) -> Result<(), anyhow::Error> {
+    let removal = async {
+        let intent = note_deleting(email).await?;
+        #[cfg(test)]
+        tests::at_stage(email, tests::Stage::Noted).await?;
+        let account = intent.as_ref().and_then(|i| i.account_id.as_deref());
+        remove_member_rows(org_id, email, role, account).await?;
+        if let Some(intent) = &intent {
+            crate::db::sso_outbox::forget_tombstone(&intent.entry).await;
+        }
+        Ok(())
+    };
+    if !cfg!(feature = "enterprise") {
+        return removal.await;
+    }
+    let keys = [crate::db::sso_lock::LockKey::Email(email)];
+    crate::db::sso_lock::serialized(&keys, removal).await
+}
+
+/// Deletes the member's rows while its users row is still `account`, then its tuples and events.
+async fn remove_member_rows(
+    org_id: &str,
+    email: &str,
+    role: &config::meta::user::UserRole,
+    account: Option<&str>,
+) -> Result<(), anyhow::Error> {
+    use infra::table::org_users::{self, LeftMembers};
+    // Only this org's tuples go first; the transaction below decides the user.
+    drop_member_tuples(org_id, email, role, false).await?;
+    // Evicted while the rows exist, so a failed notification leaves the member for the retry.
+    crate::db::org_users::evict_cached(org_id, email)
+        .await
+        .map_err(|e| anyhow::anyhow!("evict org_user {email}: {e}"))?;
+    let listed = [org_users::ListedMember {
+        email,
+        account_id: account,
+    }];
+    let removal = org_users::remove_listed_members(org_id, &listed, LeftMembers::Skip)
+        .await
+        .map_err(|e| anyhow::anyhow!("remove member {email}: {e}"))?;
+    #[cfg(test)]
+    tests::read_rows(org_id, removal.removed.len() + removal.left.len());
+    #[cfg(test)]
+    tests::at_stage(email, tests::Stage::RowsGone).await?;
+    for member in &removal.removed {
+        if member.user_removed {
+            drop_member_tuples(org_id, email, role, true).await?;
+        }
+        announce_removed_member(org_id, email, member.user_removed).await?;
     }
     Ok(())
+}
+
+async fn note_deleting(
+    email: &str,
+) -> Result<Option<crate::db::sso_binding::Deleting>, anyhow::Error> {
+    #[cfg(test)]
+    tests::at_stage(email, tests::Stage::Noting).await?;
+    crate::db::sso_binding::note_deleting(email).await
 }
 
 /// Drops the member's tuples in this org, or every tuple of the user once it has no other org.
@@ -1790,6 +1953,10 @@ async fn announce_removed_member(
         crate::db::user::evict_cached(email)
             .await
             .map_err(|e| anyhow::anyhow!("evict user {email}: {e}"))?;
+        #[cfg(feature = "enterprise")]
+        crate::db::sso_binding::delete_for_email(email)
+            .await
+            .map_err(|e| anyhow::anyhow!("delete the SSO bindings of {email}: {e}"))?;
     } else {
         crate::db::org_users::evict_cached(org_id, email)
             .await
@@ -2499,7 +2666,7 @@ mod tests {
     ];
 
     /// Every infra and db-layer source the org-deletion program touches, by path under `src/`.
-    const TEARDOWN_SOURCES: [(&str, &str); 92] = [
+    const TEARDOWN_SOURCES: [(&str, &str); 105] = [
         (
             "db/src/alerts/alert.rs",
             include_str!("../../../db/src/alerts/alert.rs"),
@@ -2661,12 +2828,16 @@ mod tests {
             include_str!("../../../infra/src/table/ai_chat_turns.rs"),
         ),
         (
+            "infra/src/table/ai_memory.rs",
+            include_str!("../../../infra/src/table/ai_memory.rs"),
+        ),
+        (
             "infra/src/table/alerts/mod.rs",
             include_str!("../../../infra/src/table/alerts/mod.rs"),
         ),
         (
-            "infra/src/table/anomaly_detection/config.rs",
-            include_str!("../../../infra/src/table/anomaly_detection/config.rs"),
+            "infra/src/table/anomaly_detection/config/mod.rs",
+            include_str!("../../../infra/src/table/anomaly_detection/config/mod.rs"),
         ),
         (
             "infra/src/table/anomaly_detection/models.rs",
@@ -2683,6 +2854,10 @@ mod tests {
         (
             "infra/src/table/compactor_manual_jobs.rs",
             include_str!("../../../infra/src/table/compactor_manual_jobs.rs"),
+        ),
+        (
+            "infra/src/table/credential_values.rs",
+            include_str!("../../../infra/src/table/credential_values.rs"),
         ),
         (
             "infra/src/table/dashboards.rs",
@@ -2709,8 +2884,8 @@ mod tests {
             include_str!("../../../infra/src/table/external_alerts.rs"),
         ),
         (
-            "infra/src/table/folders.rs",
-            include_str!("../../../infra/src/table/folders.rs"),
+            "infra/src/table/folders/mod.rs",
+            include_str!("../../../infra/src/table/folders/mod.rs"),
         ),
         (
             "infra/src/table/gen_ai_agents.rs",
@@ -2727,10 +2902,6 @@ mod tests {
         (
             "infra/src/table/llm_eval.rs",
             include_str!("../../../infra/src/table/llm_eval.rs"),
-        ),
-        (
-            "infra/src/table/llm_secrets.rs",
-            include_str!("../../../infra/src/table/llm_secrets.rs"),
         ),
         (
             "infra/src/table/mod.rs",
@@ -2769,6 +2940,18 @@ mod tests {
             include_str!("../../../infra/src/table/org_ingestion_tokens.rs"),
         ),
         (
+            "infra/src/table/org_secret_consumers.rs",
+            include_str!("../../../infra/src/table/org_secret_consumers.rs"),
+        ),
+        (
+            "infra/src/table/org_secret_values.rs",
+            include_str!("../../../infra/src/table/org_secret_values.rs"),
+        ),
+        (
+            "infra/src/table/org_secrets.rs",
+            include_str!("../../../infra/src/table/org_secrets.rs"),
+        ),
+        (
             "infra/src/table/org_storage_providers.rs",
             include_str!("../../../infra/src/table/org_storage_providers.rs"),
         ),
@@ -2793,6 +2976,38 @@ mod tests {
             include_str!("../../../infra/src/table/search_job/search_jobs.rs"),
         ),
         (
+            "infra/src/table/secret_aliases.rs",
+            include_str!("../../../infra/src/table/secret_aliases.rs"),
+        ),
+        (
+            "infra/src/table/secret_backend_identities.rs",
+            include_str!("../../../infra/src/table/secret_backend_identities.rs"),
+        ),
+        (
+            "infra/src/table/secret_backends.rs",
+            include_str!("../../../infra/src/table/secret_backends.rs"),
+        ),
+        (
+            "infra/src/table/secret_consumer_auth.rs",
+            include_str!("../../../infra/src/table/secret_consumer_auth.rs"),
+        ),
+        (
+            "infra/src/table/secret_dependencies.rs",
+            include_str!("../../../infra/src/table/secret_dependencies.rs"),
+        ),
+        (
+            "infra/src/table/secret_identity_jobs.rs",
+            include_str!("../../../infra/src/table/secret_identity_jobs.rs"),
+        ),
+        (
+            "infra/src/table/secret_refs.rs",
+            include_str!("../../../infra/src/table/secret_refs.rs"),
+        ),
+        (
+            "infra/src/table/secret_store_job_markers.rs",
+            include_str!("../../../infra/src/table/secret_store_job_markers.rs"),
+        ),
+        (
             "infra/src/table/short_urls.rs",
             include_str!("../../../infra/src/table/short_urls.rs"),
         ),
@@ -2809,8 +3024,12 @@ mod tests {
             include_str!("../../../infra/src/table/synthetics_agents.rs"),
         ),
         (
-            "infra/src/table/synthetics_checks.rs",
-            include_str!("../../../infra/src/table/synthetics_checks.rs"),
+            "infra/src/table/synthetics_checks/mod.rs",
+            include_str!("../../../infra/src/table/synthetics_checks/mod.rs"),
+        ),
+        (
+            "infra/src/table/synthetics_env_retired.rs",
+            include_str!("../../../infra/src/table/synthetics_env_retired.rs"),
         ),
         (
             "infra/src/table/synthetics_environments.rs",
@@ -2899,9 +3118,13 @@ mod tests {
         (
             "organizations",
             "org_users",
-            "org_users::remove_all_members(org_id)",
+            "org_users::remove_listed_members(org_id, &listed, LeftMembers::Skip)",
         ),
-        ("users", "org_users", "org_users::remove_member(org_id"),
+        (
+            "users",
+            "org_users",
+            "org_users::remove_listed_members(org_id, &listed, LeftMembers::Skip)",
+        ),
     ];
     /// The membership and user deletes step 600 runs, each in one transaction.
     const INFRA_ORG_USERS_SOURCE: &str = include_str!("../../../infra/src/table/org_users.rs");
@@ -2912,6 +3135,22 @@ mod tests {
     // Orgs whose unblock eviction a test makes fail; per org, so parallel tests stay independent.
     pub(super) static FAILING_EVICTIONS: LazyLock<Mutex<HashSet<String>>> =
         LazyLock::new(Default::default);
+    // Per member, what a test runs at a step of its removal; an error fails the removal there.
+    pub(super) static STAGE_HOOKS: LazyLock<Mutex<HashMap<(String, Stage), StageHook>>> =
+        LazyLock::new(Default::default);
+    // Per org, the member rows its removal path got back from the database.
+    static ROWS_READ: LazyLock<Mutex<HashMap<String, usize>>> = LazyLock::new(Default::default);
+
+    /// The steps of `remove_org_member` a test can fail or pause at.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub(super) enum Stage {
+        Noting,
+        Noted,
+        RowsGone,
+    }
+
+    pub(super) type StageHook =
+        Arc<dyn Fn() -> futures::future::BoxFuture<'static, anyhow::Result<()>> + Send + Sync>;
 
     struct FailingStreamDataCleanup;
 
@@ -4749,6 +4988,359 @@ mod tests {
         assert_eq!(status.as_deref(), Some("deleting"));
     }
 
+    // A failed pending-tombstone write stops the last pass before any listed row goes, and a
+    // retry records it and removes the member.
+    #[tokio::test]
+    async fn test_a_remaining_member_keeps_its_row_until_its_tombstone_is_recorded() {
+        use config::meta::user::UserRole;
+        use infra::table::{org_users, users};
+        if !meta_store().await {
+            return;
+        }
+        let org_id = format!("t_intents_{}", config::utils::time::now_micros());
+        organizations::add(
+            &org_id,
+            &org_id,
+            config::meta::organization::OrganizationType::Custom,
+        )
+        .await
+        .unwrap();
+        let emails: Vec<String> = (0..3).map(|i| format!("m{i}-{org_id}@x.io")).collect();
+        for email in &emails {
+            users::add(user_record(email)).await.unwrap();
+            org_users::add(
+                &org_id,
+                email,
+                UserRole::Admin,
+                &config::ider::ksuid(),
+                None,
+            )
+            .await
+            .unwrap();
+        }
+        let failing: StageHook =
+            Arc::new(|| Box::pin(async { anyhow::bail!("intent write failed") }));
+        let key = (emails[1].clone(), Stage::Noting);
+        let hooks = || STAGE_HOOKS.lock().unwrap_or_else(PoisonError::into_inner);
+        hooks().insert(key.clone(), failing);
+        let failed = remove_remaining_members(&org_id).await;
+        hooks().remove(&key);
+        let members = || async {
+            let listed = org_users::list_users_by_org(&org_id).await.unwrap();
+            listed.into_iter().map(|m| m.email).collect::<Vec<_>>()
+        };
+        let left = members().await;
+        let retried = remove_remaining_members(&org_id).await;
+        let gone = members().await;
+        organizations::remove(&org_id).await.unwrap();
+
+        assert!(failed.is_err(), "the cleanup errors");
+        assert!(
+            left.contains(&emails[1]),
+            "the member without a tombstone keeps its row"
+        );
+        assert!(retried.is_ok() && gone.is_empty(), "a retry finishes it");
+        assert!(users::get(&emails[1]).await.is_err(), "its user went too");
+    }
+
+    // A removal holds its email lock from the pending tombstone to the binding
+    // cleanup, deletes only the row that tombstone names, reads O(members) rows and ends on joins.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_a_member_removal_holds_its_email_lock_and_its_recorded_row() {
+        use config::meta::user::UserRole;
+        use infra::table::{org_users, users};
+        if !meta_store().await {
+            return;
+        }
+        let mut failed = Vec::new();
+        for row in [
+            "bound after the delete",
+            "swept while noted",
+            "row replaced",
+            "five members",
+            "members keep joining",
+        ] {
+            let org_id = format!("t_locked_{}", config::utils::time::now_micros());
+            organizations::add(
+                &org_id,
+                &org_id,
+                config::meta::organization::OrganizationType::Custom,
+            )
+            .await
+            .unwrap();
+            let email = format!("m-{org_id}@x.io");
+            let old_row = config::ider::ksuid();
+            users::add_new(user_record(&email), Some(old_row.clone()))
+                .await
+                .unwrap();
+            org_users::add(
+                &org_id,
+                &email,
+                UserRole::Admin,
+                &config::ider::ksuid(),
+                None,
+            )
+            .await
+            .unwrap();
+            let old_pair = sso_pair(&email, &old_row, "old");
+            bind_under_lock(old_pair.clone()).await.unwrap();
+            let new_row = config::ider::ksuid();
+            let new_pair = sso_pair(&email, &new_row, "new");
+            let task: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>> = Arc::default();
+            let hook = |stage: Stage, run: StageHook| {
+                let mut hooks = STAGE_HOOKS.lock().unwrap_or_else(PoisonError::into_inner);
+                hooks.insert((email.clone(), stage), run);
+            };
+            let (spawned, mail) = (Arc::clone(&task), email.clone());
+            let (pair, account) = (new_pair.clone(), new_row.clone());
+            let others: Vec<String> = if row == "five members" {
+                (1..5).map(|i| format!("m{i}-{org_id}@x.io")).collect()
+            } else {
+                vec![]
+            };
+            let joiners: Vec<String> = if row == "members keep joining" {
+                let cap = REMAINING_MEMBER_PASSES * MEMBER_PAGES_PER_PASS + 2;
+                (0..cap).map(|i| format!("n{i:04}-{org_id}@x.io")).collect()
+            } else {
+                vec![]
+            };
+            for other in &others {
+                users::add(user_record(other)).await.unwrap();
+                let token = config::ider::ksuid();
+                org_users::add(&org_id, other, UserRole::Admin, &token, None)
+                    .await
+                    .unwrap();
+            }
+            match row {
+                "bound after the delete" => hook(
+                    Stage::RowsGone,
+                    Arc::new(move || {
+                        let (spawned, mail, pair) = (spawned.clone(), mail.clone(), pair.clone());
+                        let account = account.clone();
+                        Box::pin(async move {
+                            users::add_new(user_record(&mail), Some(account)).await?;
+                            let bind = tokio::spawn(async move {
+                                bind_under_lock(pair).await.unwrap();
+                            });
+                            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                            *spawned.lock().unwrap_or_else(PoisonError::into_inner) = Some(bind);
+                            Ok(())
+                        })
+                    }),
+                ),
+                "swept while noted" => {
+                    hook(
+                        Stage::Noted,
+                        Arc::new(move || {
+                            let spawned = spawned.clone();
+                            Box::pin(async move {
+                                let sweep = tokio::spawn(async {
+                                    crate::db::sso_outbox::sweep(due()).await;
+                                });
+                                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                                *spawned.lock().unwrap_or_else(PoisonError::into_inner) =
+                                    Some(sweep);
+                                Ok(())
+                            })
+                        }),
+                    );
+                    let crash: StageHook = Arc::new(|| {
+                        Box::pin(async { anyhow::bail!("crashed before the tombstone") })
+                    });
+                    hook(Stage::RowsGone, crash);
+                }
+                "five members" => {}
+                "members keep joining" => join_ahead(&org_id, &email, joiners.clone()),
+                _ => {
+                    let org = org_id.clone();
+                    hook(
+                        Stage::Noted,
+                        Arc::new(move || {
+                            let (org, mail, account) = (org.clone(), mail.clone(), account.clone());
+                            Box::pin(async move {
+                                users::remove_with_memberships(&mail).await?;
+                                users::add_new(user_record(&mail), Some(account)).await?;
+                                let token = config::ider::ksuid();
+                                org_users::add(&org, &mail, UserRole::Admin, &token, None).await?;
+                                Ok(())
+                            })
+                        }),
+                    );
+                }
+            }
+
+            let removed = if row == "row replaced" {
+                let removed = remove_org_member(&org_id, &email, &UserRole::Admin).await;
+                let left = org_users::list_users_by_org(&org_id).await.unwrap();
+                removed.map(|()| left.iter().any(|m| m.email == email))
+            } else {
+                remove_remaining_members(&org_id).await.map(|()| false)
+            };
+            STAGE_HOOKS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|(mail, _), _| !mail.contains(&org_id));
+            let spawned = task.lock().unwrap_or_else(PoisonError::into_inner).take();
+            if let Some(spawned) = spawned {
+                spawned.await.unwrap();
+            }
+            let pair_of = |pair: &crate::db::sso_binding::Binding| {
+                let identity = pair.identity.clone();
+                async move {
+                    let found = crate::db::sso_binding::get_pair(&identity).await.unwrap();
+                    found.is_some()
+                }
+            };
+            let ok = match row {
+                "bound after the delete" => {
+                    removed.is_ok() && pair_of(&new_pair).await && !pair_of(&old_pair).await
+                }
+                "swept while noted" => {
+                    crate::db::sso_outbox::sweep(due()).await;
+                    removed.is_err() && !pair_of(&old_pair).await
+                }
+                "five members" => {
+                    let left = org_users::list_users_by_org(&org_id).await.unwrap();
+                    removed.is_ok() && left.is_empty() && rows_read(&org_id) <= 2 * 5
+                }
+                "members keep joining" => {
+                    let left = org_users::list_users_by_org(&org_id).await.unwrap();
+                    let stopped = removed.is_err_and(|e| e.to_string().contains("kept joining"));
+                    stopped && !left.is_empty()
+                }
+                _ => {
+                    let kept = users::find_row_primary(&email).await.unwrap();
+                    bind_under_lock(new_pair.clone()).await.unwrap();
+                    crate::db::sso_outbox::sweep(due()).await;
+                    let untouched = kept.is_some_and(|kept| kept.id == new_row);
+                    removed.unwrap_or(false) && untouched && pair_of(&new_pair).await
+                }
+            };
+            for mail in others.iter().chain(&joiners).chain([&email]) {
+                let _ = users::remove_with_memberships(mail).await;
+            }
+            organizations::remove(&org_id).await.unwrap();
+            if !ok {
+                failed.push(row);
+            }
+        }
+        assert!(failed.is_empty(), "rows failed: {failed:?}");
+    }
+
+    /// Before `before` leaves, the first joiner joins with a later email, then the next, and so on.
+    #[cfg(feature = "enterprise")]
+    fn join_ahead(org_id: &str, before: &str, joiners: Vec<String>) {
+        use infra::table::{org_users, users};
+        if joiners.is_empty() {
+            return;
+        }
+        let org_id = org_id.to_string();
+        let hook: StageHook = Arc::new(move || {
+            let (org_id, mut rest) = (org_id.clone(), joiners.clone());
+            Box::pin(async move {
+                let joiner = rest.remove(0);
+                users::add(user_record(&joiner)).await?;
+                let (role, token) = (config::meta::user::UserRole::Admin, config::ider::ksuid());
+                org_users::add(&org_id, &joiner, role, &token, None).await?;
+                join_ahead(&org_id, &joiner, rest);
+                Ok(())
+            })
+        });
+        let mut hooks = STAGE_HOOKS.lock().unwrap_or_else(PoisonError::into_inner);
+        hooks.insert((before.to_string(), Stage::Noted), hook);
+    }
+
+    fn user_record(email: &str) -> infra::table::users::UserRecord {
+        infra::table::users::UserRecord {
+            email: email.to_string(),
+            first_name: String::new(),
+            last_name: String::new(),
+            password: String::new(),
+            salt: String::new(),
+            is_root: false,
+            password_ext: None,
+            user_type: config::meta::user::UserType::Internal,
+            created_at: 0,
+            updated_at: 0,
+            must_reset_password: false,
+            password_reset_reason: None,
+            flagged_at: None,
+            password_updated_at: None,
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    fn sso_pair(email: &str, account: &str, subject: &str) -> crate::db::sso_binding::Binding {
+        use crate::db::sso_binding::{BindMethod, Binding, BindingState, Identity, SubjectKind};
+        Binding {
+            identity: Identity {
+                issuer: "dex:x#google".into(),
+                connector_id: "google".into(),
+                subject: format!("{email}-{subject}"),
+            },
+            email: email.to_string(),
+            state: BindingState::Bound,
+            subject_kind: SubjectKind::Upstream,
+            bind_method: BindMethod::SignUp,
+            remap_from: None,
+            account_id: Some(account.to_string()),
+            sign_up_token: None,
+            account_key: None,
+            row_region: None,
+            rows: Default::default(),
+            first: false,
+            moved_to: None,
+            retired_at: None,
+            created_at: 1,
+            updated_at: 1,
+        }
+    }
+
+    /// Commits `pair` under its email's lock, as a sign-in does.
+    #[cfg(feature = "enterprise")]
+    async fn bind_under_lock(pair: crate::db::sso_binding::Binding) -> anyhow::Result<()> {
+        use crate::db::sso_binding::{EmailGuard, WriteOutcome, commit};
+        let keys = [crate::db::sso_lock::LockKey::Email(&pair.email)];
+        let written = crate::db::sso_lock::serialized(&keys, async {
+            commit(&pair, None, EmailGuard::Latest).await
+        });
+        match written.await? {
+            WriteOutcome::Written => Ok(()),
+            other => anyhow::bail!("binding {} not written: {other:?}", pair.email),
+        }
+    }
+
+    /// A sweep time that finds every outbox entry due.
+    #[cfg(feature = "enterprise")]
+    fn due() -> i64 {
+        let after = crate::db::sso_outbox::RESEND_AFTER.as_micros() + 1_000_000;
+        config::utils::time::now_micros() + i64::try_from(after).unwrap()
+    }
+
+    pub(super) fn read_rows(org_id: &str, rows: usize) {
+        let mut read = ROWS_READ.lock().unwrap_or_else(PoisonError::into_inner);
+        *read.entry(org_id.to_string()).or_default() += rows;
+    }
+
+    #[cfg(feature = "enterprise")]
+    fn rows_read(org_id: &str) -> usize {
+        let read = ROWS_READ.lock().unwrap_or_else(PoisonError::into_inner);
+        read.get(org_id).copied().unwrap_or_default()
+    }
+
+    pub(super) async fn at_stage(email: &str, stage: Stage) -> anyhow::Result<()> {
+        let hook = STAGE_HOOKS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&(email.to_string(), stage))
+            .cloned();
+        match hook {
+            Some(hook) => hook().await,
+            None => Ok(()),
+        }
+    }
+
     /// A pending org whose soft delete happened at `deleted_at`, as another node writes it.
     async fn pending_org(org_id: &str, deleted_at: i64) {
         organizations::add(
@@ -5220,6 +5812,11 @@ mod tests {
         let shares = at("ai_chat_shares::delete_by_org(org_id)");
         assert!(turns < sessions && shares < sessions);
         assert!(at("crate::ai_chat::purge_org_replicas(org_id)") < turns.min(shares));
+        // A late turn writer bumps through its turn or chat row; with both gone it cannot.
+        assert!(
+            sessions < at("ai_chat_user_versions::delete_by_org(org_id)"),
+            "list counters go last"
+        );
     }
 
     #[test]
@@ -5277,6 +5874,11 @@ mod tests {
             fn_body(SOURCE, "delete_org_pipelines")
                 .contains("crate::pipeline::delete_listed_pipeline(p)"),
             "the pipeline teardown must delete the pipeline it listed"
+        );
+        assert!(
+            fn_body(SOURCE, "delete_org_pipelines")
+                .contains("crate::pipeline::db::delete_by_org(org_id)"),
+            "rows the listing missed must be evicted from every node's pipeline caches"
         );
         let body = fn_body(include_str!("../pipeline/mod.rs"), "delete_listed_pipeline");
         assert!(
@@ -5390,9 +5992,216 @@ mod tests {
         position_of("delete_org_service_rows(org_id)");
     }
 
+    const SECRET_STORE_TABLES: [&str; 10] = [
+        "org_secret_consumers",
+        "org_secret_values",
+        "org_secrets",
+        "secret_aliases",
+        "secret_backends",
+        "secret_consumer_auth",
+        "secret_dependencies",
+        "secret_identity_jobs",
+        "secret_refs",
+        "secret_store_job_markers",
+    ];
+
+    #[test]
+    fn test_db_resources_deletes_every_secret_store_table() {
+        let body = fn_body(SOURCE, "delete_org_secret_store_rows");
+        for table in SECRET_STORE_TABLES {
+            let call = format!("{table}::delete_by_org(org_id)");
+            assert!(
+                body.contains(&call),
+                "the store teardown never calls {call}"
+            );
+        }
+        assert!(body.contains("secret_backend_identities::delete_manual_by_org_in("));
+        position_of("delete_org_secret_store_rows(org_id)");
+    }
+
+    #[test]
+    fn test_store_teardown_drops_values_before_the_allowlist() {
+        let body = fn_body(SOURCE, "delete_org_secret_store_rows");
+        let at = |call: &str| body.find(call).unwrap_or_else(|| panic!("missing {call}"));
+        assert!(
+            at("org_secret_values::delete_by_org(") < at("org_secret_consumers::delete_by_org("),
+            "a resolve between the two deletes would pass a cached allowlist and read the value"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_store_teardown_removes_the_orgs_job_markers_only() {
+        use infra::table::{kv_store, secret_store_job_markers as markers};
+
+        if !meta_store().await {
+            return;
+        }
+        let conn = infra::db::get_orm_client_rw().await;
+        let org = format!("t_store_rows_{}", config::utils::time::now_micros());
+        let other = format!("{org}_other");
+        for o in [&org, &other] {
+            markers::insert_value_if_absent_in(conn, o, "prescan", 1, b"[]")
+                .await
+                .unwrap();
+            kv_store::set(o, "user_key", b"v").await.unwrap();
+        }
+
+        delete_org_secret_store_rows(&org).await.unwrap();
+
+        let marked = |o: String| async move {
+            markers::get_marker_in(infra::db::get_orm_client_rw().await, &o, "prescan")
+                .await
+                .unwrap()
+                .is_some()
+        };
+        assert!(!marked(org.clone()).await);
+        assert!(marked(other.clone()).await);
+        assert!(kv_store::get(&org, "user_key").await.unwrap().is_some());
+        delete_org_secret_store_rows(&other).await.unwrap();
+        for o in [&org, &other] {
+            kv_store::delete(o, "user_key").await.unwrap();
+        }
+    }
+
+    async fn seed_external_secret_backend(org: &str) -> String {
+        use infra::table::entity::{
+            secret_backend_identities, secret_backends, secret_identity_jobs,
+        };
+        use sea_orm::{ActiveModelTrait, Set};
+
+        let conn = get_orm_client_rw().await;
+        let id = config::ider::ksuid();
+        secret_backends::ActiveModel {
+            id: Set(id.clone()),
+            org_id: Set(org.into()),
+            kind: Set("aws_sm".into()),
+            name: Set("primary".into()),
+            config: Set("{}".into()),
+            path_prefixes: Set("[]".into()),
+            auth_mode: Set("mapped".into()),
+            state: Set("active".into()),
+            backend_rev: Set("b1".into()),
+            created_by: Set("u".into()),
+            updated_by: Set("u".into()),
+            created_at: Set(1),
+            updated_at: Set(1),
+            ready_backend_rev: Set("b1".into()),
+            ready_identity_rev: Set("r1".into()),
+            ready_at: Set(1),
+            ..Default::default()
+        }
+        .insert(conn)
+        .await
+        .unwrap();
+        for (provider, source) in [("aws_sm", "manual"), ("gcp_sm", "provisioned")] {
+            secret_backend_identities::ActiveModel {
+                org_id: Set(org.into()),
+                provider: Set(provider.into()),
+                principal: Set("principal".into()),
+                source: Set(source.into()),
+                state: Set("active".into()),
+                incarnation: Set(config::ider::ksuid()),
+                policy_hash: Set("hash".into()),
+                desired_gen: Set(1),
+                applied_gen: Set(1),
+                rotate_requested: Set(false),
+                created_by: Set("u".into()),
+                created_at: Set(1),
+                updated_at: Set(1),
+                ..Default::default()
+            }
+            .insert(conn)
+            .await
+            .unwrap();
+        }
+        secret_identity_jobs::ActiveModel {
+            id: Set(config::ider::ksuid()),
+            org_id: Set(org.into()),
+            provider: Set("aws_sm".into()),
+            r#gen: Set(1),
+            did: Set("verify".into()),
+            state: Set("done".into()),
+            attempts: Set(1),
+            requested_by: Set("u".into()),
+            created_at: Set(1),
+            updated_at: Set(1),
+            ..Default::default()
+        }
+        .insert(conn)
+        .await
+        .unwrap();
+        id
+    }
+
+    #[tokio::test]
+    async fn test_store_teardown_preserves_provisioned_identities_and_other_org() {
+        use infra::table::{secret_backend_identities, secret_backends, secret_identity_jobs};
+
+        if !meta_store().await {
+            return;
+        }
+        let conn = get_orm_client_rw().await;
+        let org = config::ider::ksuid();
+        let other = config::ider::ksuid();
+        let id = seed_external_secret_backend(&org).await;
+        let other_id = seed_external_secret_backend(&other).await;
+        delete_org_secret_store_rows(&org).await.unwrap();
+        for (tenant, backend, retained) in [(&org, &id, false), (&other, &other_id, true)] {
+            assert_eq!(
+                secret_backends::get_in(conn, tenant, backend)
+                    .await
+                    .unwrap()
+                    .is_some(),
+                retained
+            );
+            assert_eq!(
+                secret_backends::get_ready_pass_in(conn, tenant, backend, "r1")
+                    .await
+                    .unwrap()
+                    .is_some(),
+                retained
+            );
+            assert_eq!(
+                secret_identity_jobs::list_in(conn, tenant, "aws_sm")
+                    .await
+                    .unwrap()
+                    .len(),
+                usize::from(retained)
+            );
+            assert_eq!(
+                secret_backend_identities::get_in(conn, tenant, "aws_sm")
+                    .await
+                    .unwrap()
+                    .is_some(),
+                retained
+            );
+            assert!(
+                secret_backend_identities::get_in(conn, tenant, "gcp_sm")
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
+        }
+        delete_org_secret_store_rows(&other).await.unwrap();
+        for tenant in [&org, &other] {
+            secret_backend_identities::delete_by_org(tenant)
+                .await
+                .unwrap();
+        }
+    }
+
     #[test]
     fn test_db_resources_deletes_query_history() {
         position_of("query_history::delete_by_org(org_id)");
+    }
+
+    #[test]
+    fn test_probe_tokens_are_deleted_before_their_owned_credential_rows() {
+        assert!(
+            position_of("synthetics_probe_tokens::delete_by_org(org_id)")
+                < position_of("credential_values::delete_by_org(org_id)"),
+            "a probe-token repair between the two deletes would strand an owned credential row"
+        );
     }
 
     #[test]
@@ -5416,7 +6225,8 @@ mod tests {
     #[test]
     fn test_the_dek_outlives_every_row_encrypted_under_it() {
         for call in [
-            "llm_secrets::delete_by_org(org_id)",
+            "ai_memory::delete_by_org(org_id)",
+            "credential_values::delete_by_org(org_id)",
             "org_ai_toolsets::delete_by_org(org_id)",
             "providers::delete_all_by_org(org_id)",
             "synthetics_checks::delete_by_org(org_id)",
@@ -5626,6 +6436,21 @@ mod tests {
                 "{child} must run before {parent}"
             );
         }
+    }
+
+    #[test]
+    fn test_ai_memory_revisions_go_before_their_memory() {
+        let (_, source) = TEARDOWN_SOURCES
+            .iter()
+            .find(|(path, _)| *path == "infra/src/table/ai_memory.rs")
+            .unwrap();
+        let body = fn_body(source, "delete_by_org");
+        let at = |table: &str| {
+            body.find(&format!("{table}::Entity::delete_many()"))
+                .unwrap_or_else(|| panic!("ai_memory::delete_by_org never deletes {table}"))
+        };
+        assert!(at("ai_memory_revisions") < at("ai_memory"));
+        position_of("ai_memory::delete_by_org(org_id)");
     }
 
     #[test]
@@ -5939,19 +6764,17 @@ mod tests {
                 "step_delete_users never empties {child} ({target})"
             );
         }
-        for teardown in ["remove_member", "remove_all_members"] {
-            let body = fn_body(INFRA_ORG_USERS_SOURCE, teardown);
-            let membership = body
-                .find("Entity::delete_many()")
-                .unwrap_or_else(|| panic!("{teardown} deletes the memberships"));
-            let orphaned = body
-                .find("remove_orphaned_users(")
-                .unwrap_or_else(|| panic!("{teardown} deletes the users it leaves in no org"));
-            assert!(
-                body.contains(".begin()") && membership < orphaned && body.contains("txn.commit()"),
-                "{teardown} must decide and delete the user in the membership delete's transaction"
-            );
-        }
+        let body = fn_body(INFRA_ORG_USERS_SOURCE, "remove_listed_members");
+        let membership = body
+            .find("Entity::delete_many()")
+            .expect("remove_listed_members deletes the memberships");
+        let orphaned = body
+            .find("remove_orphaned_users(")
+            .expect("remove_listed_members deletes the users it leaves in no org");
+        assert!(
+            body.contains(".begin()") && membership < orphaned && body.contains("txn.commit()"),
+            "the user must be decided and deleted in the membership delete's transaction"
+        );
         let orphaned = INFRA_ORG_USERS_SOURCE
             .split("fn remove_orphaned_users<")
             .nth(1)
@@ -5960,9 +6783,11 @@ mod tests {
             orphaned[..orphaned.find("\n}\n").unwrap()].contains("Expr::exists(membership).not()"),
             "a user with a membership in another org must survive"
         );
-        let removed = users.find("org_users::remove_member(").unwrap();
+        let removed = users
+            .find("org_users::remove_listed_members(org_id, &listed, LeftMembers::Skip)")
+            .unwrap();
         let announced = users
-            .find("announce_removed_member(org_id, &member.email, user_removed)")
+            .find("announce_removed_member(org_id, email, member.user_removed)")
             .expect("step_delete_users announces each removed member");
         assert!(
             removed < announced,
@@ -5974,9 +6799,14 @@ mod tests {
     fn test_users_step_propagates_tuple_errors_before_removing_membership() {
         let users = users_step();
         let tuples = users
-            .find("drop_member_tuples(org_id, &member.email, &member.role, false).await?;")
+            .find("drop_member_tuples(org_id, email, role, false).await?;")
             .expect("a failed tuple delete must stop the step");
-        assert!(tuples < users.find("org_users::remove_member(").unwrap());
+        assert!(
+            tuples
+                < users
+                    .find("org_users::remove_listed_members(org_id, &listed, LeftMembers::Skip)")
+                    .unwrap()
+        );
         let drop = fn_body(SOURCE, "drop_member_tuples");
         for call in ["delete_user_tuples(", "delete_user_from_org("] {
             let at = drop.find(call).unwrap();
@@ -5990,13 +6820,13 @@ mod tests {
 
     #[test]
     fn test_users_step_evicts_caches_before_deleting_rows() {
-        let step = fn_body(SOURCE, "step_delete_users");
+        let step = fn_body(SOURCE, "remove_member_rows");
         let first_delete = step
-            .find("org_users::remove_member(")
-            .expect("step_delete_users deletes rows");
+            .find("org_users::remove_listed_members(org_id, &listed, LeftMembers::Skip)")
+            .expect("remove_member_rows deletes rows");
         let at = step
             .find("crate::db::org_users::evict_cached(")
-            .expect("step_delete_users evicts the membership");
+            .expect("remove_member_rows evicts the membership");
         assert!(
             at < first_delete,
             "the membership must be evicted while its row exists"
@@ -6012,29 +6842,26 @@ mod tests {
 
     #[test]
     fn test_only_the_membership_delete_decides_the_whole_user_tuple_drop() {
-        let step = fn_body(SOURCE, "step_delete_users");
         assert!(
-            !step.contains("list_orgs_by_user") && !step.contains("sole_org"),
+            !users_step().contains("list_orgs_by_user") && !users_step().contains("sole_org"),
             "no listing may decide that the member holds no other org"
         );
+        let step = fn_body(SOURCE, "remove_member_rows");
         let removed = step
-            .find("let user_removed = org_users::remove_member(")
-            .expect("remove_member returns whether it removed the user");
+            .find("let removal = org_users::remove_listed_members(")
+            .expect("the removal says whether it removed the user");
         let before = &step[..removed];
         assert_eq!(before.matches("drop_member_tuples(").count(), 1);
-        assert!(before.contains("drop_member_tuples(org_id, &member.email, &member.role, false)"));
+        assert!(before.contains("drop_member_tuples(org_id, email, role, false)"));
         let after = &step[removed..];
-        let gate = after.find("if user_removed {").unwrap();
+        let gate = after.find("if member.user_removed {").unwrap();
         let whole = after
-            .find("drop_member_tuples(org_id, &member.email, &member.role, true)")
+            .find("drop_member_tuples(org_id, email, role, true)")
             .expect("a removed user loses every tuple");
         assert!(
             gate < whole,
             "only a user the transaction removed loses every tuple"
         );
-        assert!(step.contains(
-            "drop_member_tuples(org_id, &member.email, &member.role, member.user_removed)"
-        ));
     }
 
     mod workflow_teardown {
@@ -6042,7 +6869,7 @@ mod tests {
             secrets::{self, SecretOwnerKind},
             table::{
                 entity::{
-                    llm_secrets, workflow_http_trigger_credentials as credentials,
+                    credential_values, workflow_http_trigger_credentials as credentials,
                     workflow_http_trigger_requests as requests, workflow_http_triggers as triggers,
                 },
                 workflow_http_trigger_requests::{self as ledger, NewHookRequest},
@@ -6160,9 +6987,9 @@ mod tests {
                     .count(db)
                     .await
                     .unwrap(),
-                llm_secrets::Entity::find()
-                    .filter(llm_secrets::Column::OrgId.eq(org))
-                    .filter(llm_secrets::Column::OwnerKind.eq("workflow_trigger"))
+                credential_values::Entity::find()
+                    .filter(credential_values::Column::OrgId.eq(org))
+                    .filter(credential_values::Column::OwnerKind.eq("workflow_trigger"))
                     .count(db)
                     .await
                     .unwrap(),

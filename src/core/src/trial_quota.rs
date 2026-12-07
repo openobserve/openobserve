@@ -225,7 +225,12 @@ impl TrialQuotaPool {
     /// [`TrialQuotaFeature::pool`] (`every_feature_is_listed_by_its_own_pool`).
     pub fn feature_keys(&self) -> &'static [&'static str] {
         match self {
-            TrialQuotaPool::AiCredits => &["ai_chat", "new_incident", "incident_reanalysis"],
+            TrialQuotaPool::AiCredits => &[
+                "ai_chat",
+                "new_incident",
+                "incident_reanalysis",
+                "handoff_summary",
+            ],
             TrialQuotaPool::SyntheticsBrowserSteps => &["synthetics_browser_steps"],
             // `synthetics_steps` is the pre-split feature key: existing rows keep
             // counting here, so no migration is needed and no balance is reset.
@@ -313,6 +318,8 @@ fn fold_paid_overage<'a>(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrialQuotaFeature {
     AiChat,
+    /// One coding-agent handoff summary of a chat, charged as one chat turn.
+    HandoffSummary,
     NewIncident,
     IncidentReAnalysis,
     /// One unit is one EXECUTED browser step, so a 14-step journey over 2 combos costs 28.
@@ -326,6 +333,7 @@ impl TrialQuotaFeature {
     pub fn feature_key(&self) -> &'static str {
         match self {
             TrialQuotaFeature::AiChat => "ai_chat",
+            TrialQuotaFeature::HandoffSummary => "handoff_summary",
             TrialQuotaFeature::NewIncident => "new_incident",
             TrialQuotaFeature::IncidentReAnalysis => "incident_reanalysis",
             TrialQuotaFeature::SyntheticsBrowserSteps => "synthetics_browser_steps",
@@ -337,6 +345,7 @@ impl TrialQuotaFeature {
     pub fn pool(&self) -> TrialQuotaPool {
         match self {
             TrialQuotaFeature::AiChat
+            | TrialQuotaFeature::HandoffSummary
             | TrialQuotaFeature::NewIncident
             | TrialQuotaFeature::IncidentReAnalysis => TrialQuotaPool::AiCredits,
             TrialQuotaFeature::SyntheticsBrowserSteps => TrialQuotaPool::SyntheticsBrowserSteps,
@@ -350,7 +359,9 @@ impl TrialQuotaFeature {
     pub fn cost(&self) -> u64 {
         let cfg = o2_enterprise::enterprise::common::config::get_config();
         match self {
-            TrialQuotaFeature::AiChat => cfg.cloud.ai_credit_cost_chat,
+            TrialQuotaFeature::AiChat | TrialQuotaFeature::HandoffSummary => {
+                cfg.cloud.ai_credit_cost_chat
+            }
             TrialQuotaFeature::NewIncident => cfg.cloud.ai_credit_cost_incident,
             TrialQuotaFeature::IncidentReAnalysis => cfg.cloud.ai_credit_cost_incident_reanalysis,
             TrialQuotaFeature::SyntheticsBrowserSteps
@@ -364,6 +375,8 @@ impl TrialQuotaFeature {
             TrialQuotaFeature::AiChat => Some(UsageEvent::AiChat),
             TrialQuotaFeature::NewIncident => Some(UsageEvent::NewIncident),
             TrialQuotaFeature::IncidentReAnalysis => Some(UsageEvent::IncidentReAnalysis),
+            // Its credit event names `handoff_summary`; a chat count would misattribute it.
+            TrialQuotaFeature::HandoffSummary => None,
             // Synthetics emits from `job_api::events_for_ack`, never here.
             TrialQuotaFeature::SyntheticsBrowserSteps
             | TrialQuotaFeature::SyntheticsProtocolSteps => None,
@@ -599,11 +612,7 @@ pub async fn set_paid_overage_enabled_for_pool(
 ) -> Result<(), anyhow::Error> {
     infra::table::trial_quota_usage::set_paid_overage_enabled_for_features(
         org_id,
-        infra::table::trial_quota_usage::PaidOverageConsent {
-            pool: pool.key(),
-            enabled,
-            actor,
-        },
+        infra::table::trial_quota_usage::PaidOverageConsent { enabled, actor },
         pool.feature_keys(),
     )
     .await?;
@@ -1143,6 +1152,7 @@ fn record_usage_internal(
         hour: now.hour(),
         event_time_hour: event_time_hour.clone(),
         org_id: org_id.to_string(),
+        org_name: None,
         request_body: serde_json::to_string(&AiUsageRequestBody {
             feature: feature.feature_key(),
             session_id: ctx.session_id.as_deref(),
@@ -1218,7 +1228,7 @@ impl PaidOverageOrganizationStatus {
     /// Attaches the side of `row` that matches the flag, and nothing unless the caller can manage.
     fn with_attribution(
         mut self,
-        row: Option<&infra::table::entity::paid_overage_attribution::Model>,
+        row: Option<&infra::table::trial_quota_usage::PaidOverageAttribution>,
     ) -> Self {
         // Only managers see the actor: it names a member by email.
         let Some(row) = row.filter(|_| self.can_manage) else {
@@ -1295,7 +1305,7 @@ where
     A: Fn(String) -> AF,
     AF: std::future::Future<
             Output = Result<
-                Option<infra::table::entity::paid_overage_attribution::Model>,
+                Option<infra::table::trial_quota_usage::PaidOverageAttribution>,
                 sea_orm::DbErr,
             >,
         >,
@@ -1335,7 +1345,7 @@ where
     A: Fn(String) -> AF,
     AF: std::future::Future<
             Output = Result<
-                Option<infra::table::entity::paid_overage_attribution::Model>,
+                Option<infra::table::trial_quota_usage::PaidOverageAttribution>,
                 sea_orm::DbErr,
             >,
         >,
@@ -1430,7 +1440,8 @@ pub async fn paid_overage_status_for_user(
         resolution,
         |org: String| async move { can_manage_paid_overage(&org, user_email).await },
         |org: String| async move {
-            infra::table::paid_overage_attribution::get(&org, pool.key()).await
+            infra::table::trial_quota_usage::get_paid_overage_attribution(&org, pool.seed_feature())
+                .await
         },
     )
     .await
@@ -1991,7 +2002,8 @@ pub async fn get_usage(org_id: &str) -> AiUsageResponse {
                     total.max(0) as u64
                 };
                 AiCreditCosts {
-                    chat: used(TrialQuotaFeature::AiChat),
+                    // A handoff summary is priced as a chat turn, so it shows as chat usage.
+                    chat: used(TrialQuotaFeature::AiChat) + used(TrialQuotaFeature::HandoffSummary),
                     incident: used(TrialQuotaFeature::NewIncident),
                     incident_reanalysis: used(TrialQuotaFeature::IncidentReAnalysis),
                 }
@@ -2427,6 +2439,7 @@ mod tests {
     fn every_feature_is_listed_by_its_own_pool() {
         for feature in [
             TrialQuotaFeature::AiChat,
+            TrialQuotaFeature::HandoffSummary,
             TrialQuotaFeature::NewIncident,
             TrialQuotaFeature::IncidentReAnalysis,
             TrialQuotaFeature::SyntheticsBrowserSteps,
@@ -2996,6 +3009,10 @@ mod tests {
             paid_overage_enabled: false,
             updated_at: 0,
             notified_checkpoint: 0,
+            paid_overage_enabled_by: None,
+            paid_overage_enabled_at: None,
+            paid_overage_disabled_by: None,
+            paid_overage_disabled_at: None,
         }
     }
 
@@ -3737,16 +3754,14 @@ mod tests {
         assert!(!limit_is_below_usage(500, 100, 300, false));
     }
 
-    fn attribution(enabled: bool) -> infra::table::entity::paid_overage_attribution::Model {
+    fn attribution(enabled: bool) -> infra::table::trial_quota_usage::PaidOverageAttribution {
         let at = 1_792_591_200_000_000;
         let (enabled_by, disabled_by) = if enabled {
             (Some("admin@acme.io".to_string()), None)
         } else {
             (None, Some("owner@acme.io".to_string()))
         };
-        infra::table::entity::paid_overage_attribution::Model {
-            org_id: "acme".to_string(),
-            pool: "ai_credits".to_string(),
+        infra::table::trial_quota_usage::PaidOverageAttribution {
             enabled_at: enabled_by.as_ref().map(|_| at),
             enabled_by_email: enabled_by,
             disabled_at: disabled_by.as_ref().map(|_| at),

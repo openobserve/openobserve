@@ -225,6 +225,56 @@ describe("useSearchResponseHandler", () => {
     });
   });
 
+  describe("histogram partitions", () => {
+    const bucket = (minute: number, count: number) => ({
+      zo_sql_key: `2024-01-01T00:0${minute}:00`,
+      zo_sql_num: count,
+    });
+
+    const sendPartition = (streamingAggs: boolean, chunks: unknown[][]) => {
+      const payload = { type: "histogram", traceId: "h", queryReq: { query: {} }, meta: {} };
+      responseHandler.handleSearchResponse(
+        payload as any,
+        {
+          type: "search_response_metadata",
+          content: {
+            results: { scan_size: 1, took: 1, result_cache_ratio: 0, order_by: "desc" },
+            streaming_aggs: streamingAggs,
+          },
+        } as any,
+      );
+      for (const hits of chunks) {
+        responseHandler.handleSearchResponse(
+          payload as any,
+          { type: "search_response_hits", content: { results: { hits } } } as any,
+        );
+      }
+    };
+
+    it("keeps only the last partition's buckets under streaming_aggs", () => {
+      sendPartition(true, [[bucket(1, 5)]]);
+      sendPartition(true, [[bucket(1, 8)], [bucket(2, 3)]]);
+
+      expect(mockState.searchObj.data.queryResults.aggs).toEqual([bucket(1, 8), bucket(2, 3)]);
+    });
+
+    it("lays the zero-fill once per run although streaming_aggs empties the buckets", () => {
+      sendPartition(true, [[bucket(1, 5)]]);
+      const filled = mockState.histogramResults.value.length;
+      sendPartition(true, [[bucket(1, 8)]]);
+
+      expect(filled).toBeGreaterThan(0);
+      expect(mockState.histogramResults.value).toHaveLength(filled);
+    });
+
+    it("appends each partition's buckets without streaming_aggs", () => {
+      sendPartition(false, [[bucket(2, 3)]]);
+      sendPartition(false, [[bucket(1, 5)]]);
+
+      expect(mockState.searchObj.data.queryResults.aggs).toEqual([bucket(2, 3), bucket(1, 5)]);
+    });
+  });
+
   describe("constructErrorMessage", () => {
     it("should construct error message with default message", () => {
       const result = responseHandler.constructErrorMessage({

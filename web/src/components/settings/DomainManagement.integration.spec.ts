@@ -128,6 +128,10 @@ vi.mock("vue-router", () => ({
   onBeforeRouteUpdate: vi.fn(),
 }));
 
+vi.mock("./SignInMethods.vue", () => ({
+  default: { name: "SignInMethods", template: "<div />" },
+}));
+
 describe("DomainManagement Integration Tests", () => {
   let wrapper: any = null;
 

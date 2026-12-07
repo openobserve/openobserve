@@ -3125,6 +3125,52 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </OInput>
         </div>
 
+        <OToggleGroup
+          v-if="
+            dashboardPanelData.data.config.trellis?.layout &&
+            !(isBreakdownFieldEmpty || hasTimeShifts)
+          "
+          v-show="isConfigOptionVisible('layout', 'trellis-y-axis-scale')"
+          type="single"
+          label-position="top"
+          v-model="trellisYAxisModeModel"
+          data-test="dashboard-config-trellis-y-axis-mode"
+          :data-test-selected-value="trellisYAxisModeModel"
+        >
+          <template #label>
+            <span class="flex items-center gap-1">
+              {{ t("dashboard.trellisYAxisScale") }}
+              <span
+                tabindex="0"
+                role="img"
+                :aria-label="
+                  t('components.select.moreInfoAbout', { field: t('dashboard.trellisYAxisScale') })
+                "
+                data-test="dashboard-config-trellis-y-axis-mode-info"
+                class="rounded-default focus-visible:ring-focus-ring-accent inline-flex cursor-help focus-visible:ring-2 focus-visible:outline-none"
+                ><OTooltip max-width="15.625rem">
+                  <template #content>
+                    <div class="flex flex-col gap-2">
+                      <span>{{ t("dashboard.trellisYAxisScaleAutoTooltip") }}</span>
+                      <span>{{ t("dashboard.trellisYAxisScaleSharedTooltip") }}</span>
+                      <span>{{ t("dashboard.trellisYAxisScaleIndependentTooltip") }}</span>
+                    </div>
+                  </template> </OTooltip
+                ><OIcon name="info-outline" size="sm"
+              /></span>
+            </span>
+          </template>
+          <OToggleGroupItem
+            v-for="opt in trellisYAxisModeOptions"
+            :key="opt.value"
+            :value="opt.value"
+            size="sm"
+            data-test="dashboard-config-trellis-y-axis-mode-option"
+            :data-test-label="opt.label"
+            >{{ opt.label }}</OToggleGroupItem
+          >
+        </OToggleGroup>
+
         <div
           v-if="
             dashboardPanelData.data.config.trellis?.layout &&
@@ -3626,6 +3672,7 @@ import {
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { getVariableSuggestions } from "@/utils/dashboard/variableSuggestions";
 import type { AxisLabelMode } from "@/utils/dashboard/fieldLabel";
+import type { TrellisYAxisMode } from "@/ts/interfaces/dashboard";
 import { isGaugeFixedRangeValid } from "@/utils/dashboard/gaugeDial";
 import { hostmapLabelSuggestions } from "@/utils/dashboard/convertHostmapData";
 import Drilldown from "./Drilldown.vue";
@@ -4333,6 +4380,25 @@ export default defineComponent({
         label: t("common.custom"),
         value: "custom",
       },
+    ];
+
+    const TRELLIS_Y_AXIS_MODES: readonly TrellisYAxisMode[] = ["shared", "independent"];
+    // Auto stores null, which renders exactly like an unset mode.
+    const trellisYAxisModeModel = computed({
+      get: (): string => {
+        const mode = dashboardPanelData.data.config.trellis?.y_axis_mode;
+        return TRELLIS_Y_AXIS_MODES.includes(mode) ? mode : TOGGLE_AUTO;
+      },
+      set: (v: string) => {
+        const trellis = dashboardPanelData.data.config.trellis;
+        if (!trellis) return;
+        trellis.y_axis_mode = TRELLIS_Y_AXIS_MODES.includes(v as TrellisYAxisMode) ? v : null;
+      },
+    });
+    const trellisYAxisModeOptions: { label: I18nText; value: string }[] = [
+      { label: t("dashboard.auto"), value: TOGGLE_AUTO },
+      { label: t("dashboard.trellisYAxisScaleShared"), value: "shared" },
+      { label: t("dashboard.trellisYAxisScaleIndependent"), value: "independent" },
     ];
 
     // options for legends position
@@ -5149,6 +5215,8 @@ export default defineComponent({
       removeTimeShift,
       showColorPalette,
       trellisOptions,
+      trellisYAxisModeModel,
+      trellisYAxisModeOptions,
       showTrellisConfig,
       isBreakdownFieldEmpty,
       hasTimeShifts,

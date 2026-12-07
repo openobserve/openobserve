@@ -40,6 +40,7 @@ import {
   timezoneAbbr,
   formatUtcWindowsInTz,
   uiIntlLocale,
+  formatOrgListTime,
   formatOrgTime,
   formatOrgRange,
   formatRelative,
@@ -824,6 +825,23 @@ describe("assistant formatters", () => {
       uiIntlLocale();
       formatCount(1);
       expect(spy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("formatOrgListTime", () => {
+    beforeEach(() => setLocale("en-us"));
+    const at = (y: number, m: number, d: number) => Date.UTC(y, m, d, 12, 0);
+    const now = at(2026, 10, 28);
+
+    it("renders the clock today, the weekday within a week, then the date with the year once it differs", () => {
+      expect(formatOrgListTime(now, { timeZone: "UTC", now })).toBe("12:00");
+      expect(formatOrgListTime(at(2026, 10, 25), { timeZone: "UTC", now })).toBe("Wed");
+      expect(formatOrgListTime(at(2026, 10, 21), { timeZone: "UTC", now })).toBe("Nov 21");
+      expect(formatOrgListTime(at(2025, 10, 28), { timeZone: "UTC", now })).toBe("Nov 28, 2025");
+    });
+
+    it("keeps a stamp ahead of the clock on the clock, never a date", () => {
+      expect(formatOrgListTime(now + 60_000, { timeZone: "UTC", now })).toBe("12:01");
     });
   });
 

@@ -15,11 +15,14 @@
 
 #[cfg(feature = "enterprise")]
 use axum::Json;
-#[cfg(feature = "enterprise")]
-use axum::response::IntoResponse;
 use axum::{extract::Path, response::Response};
 use openobserve_api_common::extractors::Headers;
 use openobserve_core::auth::UserEmail;
+#[cfg(any(feature = "enterprise", test))]
+use {
+    axum::{http::StatusCode, response::IntoResponse},
+    config::meta::secret_store::{SecretErrorCode, api::SecretErrorBody},
+};
 #[cfg(feature = "enterprise")]
 use {o2_dex::meta::auth::RoleRequest, openobserve_core::auth::check_permissions};
 
@@ -324,7 +327,7 @@ pub async fn delete_role(Path(_path): Path<(String, String)>) -> Response {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Roles", "operation": "list"})),
-        ("x-o2-mcp" = json!({"description": "List all roles", "category": "authorization"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List all roles", "category": "authorization"}))
     )
 )]
 pub async fn get_roles(
@@ -392,7 +395,7 @@ pub async fn get_roles(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Roles", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
     )
 )]
 pub async fn get_roles(Path(_org_id): Path<String>) -> Response {
@@ -439,7 +442,7 @@ pub async fn update_role(
         update_role.add_users.as_ref(),
         update_role.remove_users.as_ref(),
     ) {
-        return MetaHttpResponse::bad_request(msg);
+        return role_update_refusal(msg);
     }
     match o2_openfga::authorizer::roles::update_role(
         &org_id,
@@ -510,7 +513,7 @@ pub async fn update_role(Path(_path): Path<(String, String)>) -> Response {
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Roles", "operation": "get"}))
     )
 )]
@@ -549,7 +552,7 @@ pub async fn get_role_permissions(
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Roles", "operation": "list"}))
     )
 )]
@@ -584,7 +587,7 @@ pub async fn get_all_role_permissions(Path((org_id, role_id)): Path<(String, Str
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Roles", "operation": "list"}))
     )
 )]
@@ -614,7 +617,7 @@ pub async fn get_all_role_permissions(Path(_path): Path<(String, String)>) -> Re
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Roles", "operation": "get"}))
     )
 )]
@@ -645,7 +648,7 @@ pub async fn get_role_permissions(Path(_path): Path<(String, String, String)>) -
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Roles", "operation": "list"}))
     )
 )]
@@ -680,7 +683,7 @@ pub async fn get_users_with_role(Path((org_id, role_id)): Path<(String, String)>
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Roles", "operation": "list"}))
     )
 )]
@@ -711,7 +714,7 @@ pub async fn get_users_with_role(Path(_path): Path<(String, String)>) -> Respons
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Users", "operation": "list"}))
     )
 )]
@@ -746,7 +749,7 @@ pub async fn get_roles_for_user(Path((org_id, user_email)): Path<(String, String
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Users", "operation": "list"}))
     )
 )]
@@ -775,7 +778,7 @@ pub async fn get_roles_for_user(Path(_path): Path<(String, String)>) -> Response
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Users", "operation": "list"}))
     )
 )]
@@ -806,7 +809,7 @@ pub async fn get_roles_for_all_users(Path(org_id): Path<String>) -> Response {
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Users", "operation": "list"}))
     )
 )]
@@ -837,7 +840,7 @@ pub async fn get_roles_for_all_users(Path(_path): Path<String>) -> Response {
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Users", "operation": "list"}))
     )
 )]
@@ -872,7 +875,7 @@ pub async fn get_groups_for_user(Path((org_id, user_email)): Path<(String, Strin
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Users", "operation": "list"}))
     )
 )]
@@ -1092,7 +1095,7 @@ pub async fn update_group(Path(_path): Path<(String, String)>) -> Response {
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Groups", "operation": "list"}))
     )
 )]
@@ -1160,7 +1163,7 @@ pub async fn get_groups(
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Groups", "operation": "list"}))
     )
 )]
@@ -1191,7 +1194,7 @@ pub async fn get_groups(Path(_path): Path<String>) -> Response {
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Groups", "operation": "get"}))
     )
 )]
@@ -1226,7 +1229,7 @@ pub async fn get_group_details(Path((org_id, group_name)): Path<(String, String)
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Groups", "operation": "get"}))
     )
 )]
@@ -1507,6 +1510,20 @@ fn lookup_response<T: serde::Serialize>(
         Ok(found) => Json(found).into_response(),
         Err(e) => failure_response(&e, failure),
     }
+}
+
+// The store's own code lets a client tell this refusal from a malformed role update.
+#[cfg(any(feature = "enterprise", test))]
+fn role_update_refusal(msg: &str) -> Response {
+    let code = SecretErrorCode::SecretGrantsViaStoreOnly;
+    if msg != code.as_str() {
+        return MetaHttpResponse::bad_request(msg);
+    }
+    let body = SecretErrorBody {
+        code,
+        message: "Secret grants are managed on the secret, not on the role".to_string(),
+    };
+    (StatusCode::BAD_REQUEST, axum::Json(body)).into_response()
 }
 
 #[cfg(feature = "enterprise")]
@@ -2360,7 +2377,7 @@ mod tests {
                 .clone()
         };
         let ai = by_key("ai");
-        assert_eq!(ai["display_name"], "O2 Assistant");
+        assert_eq!(ai["display_name"], "Autobot");
         assert_eq!(ai["group"], "assistant");
         assert!(ai["description"].as_str().is_some_and(|d| !d.is_empty()));
         for (key, label) in [
@@ -2390,6 +2407,19 @@ mod tests {
         let on = hide_slack_unless_enabled(all.clone(), true);
         assert!(keys(&on).contains(&"slack_integration".to_string()));
         assert_eq!(on.len(), all.len());
+    }
+
+    #[tokio::test]
+    async fn store_only_role_grants_get_their_own_code() {
+        let response = role_update_refusal("secret_grants_via_store_only");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["code"], "secret_grants_via_store_only");
+        let other = role_update_refusal("Invalid role name");
+        assert_eq!(other.status(), StatusCode::BAD_REQUEST);
     }
 
     #[cfg(feature = "enterprise")]

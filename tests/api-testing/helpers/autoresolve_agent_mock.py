@@ -1,5 +1,6 @@
 """Scripted stand-in for the o2-ai AutoResolve agent (O2_AGENT_URL) in the e2e / AutoResolve shard. It plans on the first
-connection (a replan gets one option, `[af-needs:<name>]` a partial one and missing_capability), then runs steps."""
+connection (a replan gets one option, `[af-needs:<name>]` a partial one and missing_capability), then runs steps.
+`[af-step:fail]` makes the first step fail with no outcome, `[af-verdict:worse]` ends the run as worse."""
 
 from __future__ import annotations
 
@@ -26,6 +27,9 @@ INTERNAL_HEADER = "x-o2-internal-secret"
 TOOL_DEF_HASH = "autoresolve-mock-tool-def-v1"
 O2_TIMEOUT_SECS = 15
 NEEDS_MARKER = re.compile(r"\[af-needs(?::([a-z0-9_-]+))?\]")
+STEP_FAIL_MARKER = re.compile(r"\[af-step:fail\]")
+VERDICT_MARKER = re.compile(r"\[af-verdict:(worse)\]")
+STEP_FAILURE = "The scripted MCP refused the change."
 
 
 def plan_body(connection: str, goal: str = "", autoresolve: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -113,8 +117,9 @@ def sse(frame: dict[str, Any]) -> bytes:
 class Turn:
     """One agent turn: what OpenObserve sent and every call the mock made back to it."""
 
-    def __init__(self, o2_url: str, headers: Any, body: dict[str, Any]):
+    def __init__(self, o2_url: str, headers: Any, body: dict[str, Any], goals: dict[str, str] | None = None):
         self.o2_url = o2_url.rstrip("/")
+        self.goals = goals if goals is not None else {}
         self.body = body
         self.context = body.get("context") or {}
         self.autoresolve = self.context.get("autoresolve") or {}
@@ -174,6 +179,8 @@ class Turn:
             self.record["error"] = "the request carried no mcps"
             return
         goal = str(self.body.get("query") or "")
+        # The first plan turn's goal: an execute turn may not repeat it.
+        self.goals.setdefault(str(self.autoresolve.get("run_id")), goal)
         try:
             body = plan_body(mcps[0]["name"], goal, self.autoresolve)
         except ValueError as exc:
@@ -185,6 +192,8 @@ class Turn:
             self.record["error"] = f"plan refused with HTTP {status}"
 
     def execute(self) -> None:
+        # Markers in the turn's own query count too; an execute turn that repeats no goal reads the plan turn's.
+        goal = f"{self.body.get('query') or ''} {self.goals.get(str(self.autoresolve.get('run_id')), '')}"
         urls = {m.get("name"): m.get("url") for m in self.body.get("mcps") or []}
         for step in self.autoresolve.get("steps") or []:
             request = {
@@ -198,13 +207,26 @@ class Turn:
             if status != 200 or not isinstance(answer, dict) or answer.get("decision") != "run":
                 self.record["error"] = f"step {step.get('seq')} not run: HTTP {status}"
                 return
+            failing = bool(STEP_FAIL_MARKER.search(goal))
             result = {"content": [{"type": "text", "text": f"{step['tool']} done"}]}
-            outcome = {"ok": True, "unknown": False, "result": result, "error": None}
+            outcome = (
+                {"ok": False, "unknown": False, "result": None, "error": STEP_FAILURE}
+                if failing
+                else {"ok": True, "unknown": False, "result": result, "error": None}
+            )
             status, _ = self.post(f"steps/{quote(answer['step_id'], safe='')}/result", outcome)
             if not 200 <= status < 300:
                 self.record["error"] = f"result of step {step.get('seq')} refused with HTTP {status}"
                 return
-        verdict = {"verdict": "worked", "explanation": "The error rate is back under its threshold."}
+            if failing:
+                # A failed step ends the run by itself: the agent reports no outcome.
+                return
+        worse = VERDICT_MARKER.search(goal)
+        verdict = (
+            {"verdict": "worse", "explanation": "The error rate rose after the change."}
+            if worse
+            else {"verdict": "worked", "explanation": "The error rate is back under its threshold."}
+        )
         status, _ = self.post("outcome", verdict)
         if not 200 <= status < 300:
             self.record["error"] = f"outcome refused with HTTP {status}"
@@ -213,6 +235,7 @@ class Turn:
 class AgentMockHandler(BaseHTTPRequestHandler):
     o2_url = DEFAULT_O2_URL
     turns: list[dict[str, Any]] = []
+    goals: dict[str, str] = {}
     lock = threading.Lock()
 
     def log_message(self, fmt: str, *args: Any) -> None:
@@ -240,7 +263,7 @@ class AgentMockHandler(BaseHTTPRequestHandler):
             body = json.loads(raw or b"{}")
         except ValueError:
             return self.reply(400, {"error": "invalid_json"})
-        self.stream(Turn(self.o2_url, self.headers, body))
+        self.stream(Turn(self.o2_url, self.headers, body, self.goals))
 
     def stream(self, turn: Turn) -> None:
         self.send_response(200)
@@ -288,7 +311,9 @@ class AgentMockHandler(BaseHTTPRequestHandler):
 
 def make_server(host: str = "127.0.0.1", port: int = 0, o2_url: str = DEFAULT_O2_URL) -> ThreadingHTTPServer:
     bound = type(
-        "BoundAgentMockHandler", (AgentMockHandler,), {"o2_url": o2_url, "turns": [], "lock": threading.Lock()}
+        "BoundAgentMockHandler",
+        (AgentMockHandler,),
+        {"o2_url": o2_url, "turns": [], "goals": {}, "lock": threading.Lock()},
     )
     return ThreadingHTTPServer((host, port), bound)
 

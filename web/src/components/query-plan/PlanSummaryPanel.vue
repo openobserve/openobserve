@@ -25,6 +25,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :label="t('search.queryProfile.streamTile', { count: streamCount }, streamCount)"
         :value="streamValue"
         :sub="streamCount > 1 ? raw(summary.streams.join(', ')) : undefined"
+        wrap
         data-test="query-plan-tile-stream"
       />
       <ProfileStatTile
