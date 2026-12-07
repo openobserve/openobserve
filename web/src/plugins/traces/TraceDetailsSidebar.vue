@@ -48,22 +48,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OTruncatedText>{{ span.operation_name }}</OTruncatedText>
       </div>
 
-      <!-- Labelled: a play icon alone does not say it hands the span to the Playground. -->
-      <OButton
-        v-if="canOpenPlayground"
-        variant="outline"
-        size="xs"
-        class="me-1 shrink-0 text-xs!"
-        data-test="trace-details-sidebar-playground-span-btn"
-        @click.stop="openInPlayground"
-      >
-        <template #icon-left>
-          <OIcon name="play-circle" size="sm" />
-        </template>
-        {{ t("aiObservability.traceActions.playground.button") }}
-        <OTooltip side="bottom" :content="t('aiObservability.traceActions.playground.hint')" />
-      </OButton>
       <div class="flex shrink-0 items-center gap-0.5">
+        <OButton
+          v-if="canOpenPlayground"
+          variant="ghost"
+          size="icon"
+          :aria-label="t('aiObservability.traceActions.playground.button')"
+          data-test="trace-details-sidebar-playground-span-btn"
+          @click.stop="openInPlayground"
+        >
+          <OIcon name="play-circle" size="sm" />
+          <OTooltip side="bottom" :content="t('aiObservability.traceActions.playground.hint')" />
+        </OButton>
         <AiEntryButton
           v-if="hasSpanError"
           v-bind="spanDoor('troubleshoot')"

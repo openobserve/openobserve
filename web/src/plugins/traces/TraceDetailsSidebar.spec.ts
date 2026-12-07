@@ -3342,9 +3342,9 @@ describe("TraceDetailsSidebar — Open in Playground", () => {
     gen_ai_input_messages: JSON.stringify([{ role: "user", content: "Hello" }]),
   };
 
-  it("shows a labelled button for an LLM span that carries a conversation", () => {
+  it("shows an icon button named Open in Playground for an LLM span that carries a conversation", () => {
     const w = mountSidebar({ span: llmSpan, showAnnotateButtons: true });
-    expect(w.find(PLAYGROUND).text()).toBe("Open in Playground");
+    expect(w.find(PLAYGROUND).attributes("aria-label")).toBe("Open in Playground");
     w.unmount();
   });
 
