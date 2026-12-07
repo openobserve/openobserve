@@ -89,13 +89,7 @@ async fn invalidate_and_publish() {
 /// whole table — `get`/`find_by_pool` run on every scheduler tick and every
 /// probe lease, so cloning ~20 records per call to return one would be the bulk
 /// of the work this cache exists to avoid.
-async fn with_cached<T>(
-    f: impl FnOnce(&[SyntheticsLocationRecord]) -> T,
-) -> Result<T, errors::Error> {
-    read_through(&LOCATIONS_CACHE, load_all, f).await
-}
-
-async fn read_through<T, Fut>(
+async fn with_cached<T, Fut>(
     lock: &RwLock<CachedLocations>,
     load: impl FnOnce() -> Fut,
     f: impl FnOnce(&[SyntheticsLocationRecord]) -> T,
@@ -203,7 +197,7 @@ pub async fn add(record: &SyntheticsLocationRecord) -> Result<(), errors::Error>
 /// `list_visible("")` matches public rows only, which is how `dispatcher_pools()`
 /// enumerates the public net pools.
 pub async fn list_visible(org_id: &str) -> Result<Vec<SyntheticsLocationRecord>, errors::Error> {
-    with_cached(|rows| {
+    with_cached(&LOCATIONS_CACHE, load_all, |rows| {
         rows.iter()
             .filter(|r| match &r.org_id {
                 None => true,
@@ -228,12 +222,18 @@ pub async fn list_private() -> Result<Vec<SyntheticsLocationRecord>, errors::Err
 
 /// Find one location by id. Served from the whole-table cache.
 pub async fn get(id: &str) -> Result<Option<SyntheticsLocationRecord>, errors::Error> {
-    with_cached(|rows| rows.iter().find(|r| r.id == id).cloned()).await
+    with_cached(&LOCATIONS_CACHE, load_all, |rows| {
+        rows.iter().find(|r| r.id == id).cloned()
+    })
+    .await
 }
 
 /// Find one location by its pool routing key. Served from the whole-table cache.
 pub async fn find_by_pool(pool: &str) -> Result<Option<SyntheticsLocationRecord>, errors::Error> {
-    with_cached(|rows| rows.iter().find(|r| r.pool == pool).cloned()).await
+    with_cached(&LOCATIONS_CACHE, load_all, |rows| {
+        rows.iter().find(|r| r.pool == pool).cloned()
+    })
+    .await
 }
 
 /// Builds the `UPDATE` a location edit issues.
@@ -437,7 +437,7 @@ mod tests {
                     release_rx.await.unwrap();
                     Ok(vec![location("old")])
                 };
-                read_through(&lock, load, |rows| rows.len()).await
+                with_cached(&lock, load, |rows| rows.len()).await
             }
         });
         started_rx.await.unwrap();
@@ -461,7 +461,7 @@ mod tests {
             "the stale load overwrote the invalidation"
         );
 
-        let ids = read_through(
+        let ids = with_cached(
             &lock,
             || async { Ok(vec![location("old"), location("new")]) },
             |rows| rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>(),
