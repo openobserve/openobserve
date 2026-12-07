@@ -14403,6 +14403,8 @@
       "sqlValidationRequestFailed": "驗證 SQL 查詢時發生錯誤。請檢查查詢後重試。",
       "alertUpdated": "警示已成功更新。",
       "alertUpdatedNoDestination": "警示已更新，但未設定目標。",
+      "editConflict": "此警示自上一個開啟後已遭到變更。請重新載入以查看最新版本；您在此處尚未儲存的編輯將會遺失。",
+      "reloadAlert": "重新載入",
       "alertSaved": "警示已成功儲存。",
       "alertSavedNoDestination": "警示已儲存，但未設定目標。",
       "cloneAnomalyFailed": "複製異常偵測失敗",

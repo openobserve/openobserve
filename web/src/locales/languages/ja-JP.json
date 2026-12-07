@@ -14408,6 +14408,8 @@
       "sqlValidationRequestFailed": "SQLクエリの検証中にエラーが発生しました。クエリを確認して再試行してください。",
       "alertUpdated": "アラートが正常に更新されました。",
       "alertUpdatedNoDestination": "宛先なしでアラートを更新しました。",
+      "editConflict": "このアラートは開いた後に変更されました。最新バージョンを表示するには再読み込みしてください。ここでの未保存の編集内容は失われます。",
+      "reloadAlert": "再読み込み",
       "alertSaved": "アラートが正常に保存されました。",
       "alertSavedNoDestination": "宛先なしでアラートを保存しました。",
       "cloneAnomalyFailed": "異常検知のクローンに失敗しました",

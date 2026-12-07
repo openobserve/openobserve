@@ -1564,6 +1564,11 @@ function parseQueryChoice<T extends string>(value: unknown, choices: readonly T[
     : null;
 }
 
+// Natural and case-insensitive, so alert_2 sorts before alert_10.
+const alertNameCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+const compareAlertNames = (a: any, b: any): number =>
+  alertNameCollator.compare(String(a?.name ?? ""), String(b?.name ?? ""));
+
 export default defineComponent({
   name: "AlertList",
   components: {
@@ -2241,7 +2246,9 @@ export default defineComponent({
               leftFilterIds.value.has(String(r.alert_id)),
           )
         : rows;
-      return level ? byState.filter((r: any) => r.level === level) : byState;
+      const byLevel = level ? byState.filter((r: any) => r.level === level) : byState;
+      // The server lists names in byte order; unsorted rows follow the Name column's order instead.
+      return [...byLevel].sort(compareAlertNames);
     });
     // Only the state tiles emptied the table: the scope still holds alerts, so the copy names the tile, not a search.
     const stateFilterEmptied = computed(
@@ -2425,6 +2432,7 @@ export default defineComponent({
           accessorKey: "name",
           header: t("alerts.name"),
           sortable: true,
+          sortingFn: compareAlertNames,
           hideable: true,
           size: 280,
           minSize: 320,
@@ -4079,7 +4087,7 @@ export default defineComponent({
           }
           toast({
             variant: "error",
-            message: err?.data?.message || t("alerts.messages.deleteAlertFailed"),
+            message: err?.response?.data?.message || t("alerts.messages.deleteAlertFailed"),
           });
         });
       analytics.track("Button Click", {
