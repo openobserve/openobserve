@@ -857,6 +857,7 @@ fn pending_migrations(latest: &str, existing: &str) -> PendingMigrations {
         pending.ownership_repair = true;
         pending.profiles = true;
     }
+    // `telemetry_advisor` (0.0.74), like `alert_calibration`, uses explicit grants only.
     // `security` (0.0.64) and `autoresolve` use explicit grants only; 0.0.67 drops
     // `autoflow_connection`. Per-toolset `ai_toolsets` grants are written lazily: no back-fill.
     // 0.0.65 (`logs_unredacted`) also relies on explicit grants only.

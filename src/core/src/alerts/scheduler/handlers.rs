@@ -1044,6 +1044,9 @@ pub async fn handle_triggers(
             handle_oncall_slack_sync_triggers(trigger).await
         }
         db::scheduler::TriggerModule::AutoObserve => handle_autoobserve_triggers(trigger).await,
+        db::scheduler::TriggerModule::TelemetryAdvisor => {
+            super::telemetry_advisor::handle_triggers(trace_id, trigger).await
+        }
     }
 }
 

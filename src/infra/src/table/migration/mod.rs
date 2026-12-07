@@ -325,6 +325,7 @@ mod m20261231_000003_add_alert_warning_destinations;
 mod m20261231_000004_add_autoresolve_run_declined_by;
 mod m20261231_000005_create_security_entity_evaluations;
 mod m20261231_000006_move_system_templates_to_meta;
+mod m20261231_000007_create_advisor_tables;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -542,6 +543,15 @@ pub(crate) async fn create_alert_calibration_configs_for_test(
     db: &sea_orm::DatabaseConnection,
 ) -> Result<(), DbErr> {
     m20261012_000001_create_alert_calibration_configs::Migration
+        .up(&SchemaManager::new(db))
+        .await
+}
+
+#[cfg(test)]
+pub(crate) async fn create_advisor_tables_for_test(
+    db: &sea_orm::DatabaseConnection,
+) -> Result<(), DbErr> {
+    m20261231_000007_create_advisor_tables::Migration
         .up(&SchemaManager::new(db))
         .await
 }
@@ -1095,6 +1105,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261231_000004_add_autoresolve_run_declined_by::Migration),
             Box::new(m20261231_000005_create_security_entity_evaluations::Migration),
             Box::new(m20261231_000006_move_system_templates_to_meta::Migration),
+            Box::new(m20261231_000007_create_advisor_tables::Migration),
         ]
     }
 }
@@ -1272,6 +1283,7 @@ mod tests {
         (189, "m20261231_000004_add_autoresolve_run_declined_by"),
         (190, "m20261231_000005_create_security_entity_evaluations"),
         (191, "m20261231_000006_move_system_templates_to_meta"),
+        (192, "m20261231_000007_create_advisor_tables"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail

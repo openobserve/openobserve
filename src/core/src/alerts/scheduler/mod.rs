@@ -21,6 +21,7 @@ pub mod handlers;
 pub mod query_optimization_recommendation;
 #[cfg(feature = "enterprise")]
 mod siem;
+mod telemetry_advisor;
 pub mod worker;
 
 pub use calibration::{LastRun, last_run};

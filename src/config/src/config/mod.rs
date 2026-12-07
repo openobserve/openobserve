@@ -203,7 +203,7 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 189: add autoresolve_runs.declined_by.
 // 190: create security_entity_evaluations, the week of SIEM detection evaluations per entity.
 // 191: move the system templates from the default org to _meta.
-pub const DB_SCHEMA_VERSION: u64 = 191;
+pub const DB_SCHEMA_VERSION: u64 = 192;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables

@@ -21,6 +21,9 @@ use sea_orm_migration::{MigratorTrait, SchemaManager};
 
 use crate::{db::get_orm_client_ddl, dist_lock};
 
+pub mod advisor_configs;
+pub mod advisor_ignores;
+pub mod advisor_rules;
 pub mod ai_actions;
 pub mod ai_approvals;
 pub mod ai_chat_feedback;
