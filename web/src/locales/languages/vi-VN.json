@@ -36689,7 +36689,6 @@
           "pipelines": "pipeline",
           "streams": "stream"
         },
-        "noAccess": "Không có quyền truy cập {kind}",
         "optionName": "{group}, {label}",
         "pageTime": "Thời gian trang",
         "retry": "Không thể tải {kind} · Thử lại",

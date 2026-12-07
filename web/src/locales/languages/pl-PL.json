@@ -36689,7 +36689,6 @@
           "pipelines": "potoki",
           "streams": "strumienie"
         },
-        "noAccess": "Brak dostępu: {kind}",
         "optionName": "{group}, {label}",
         "pageTime": "Czas strony",
         "retry": "Nie udało się wczytać {kind} · Ponów",

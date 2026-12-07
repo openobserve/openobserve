@@ -36689,7 +36689,6 @@
           "pipelines": "işlem hatları",
           "streams": "akışlar"
         },
-        "noAccess": "{kind} için erişim yok",
         "optionName": "{group}, {label}",
         "pageTime": "Sayfa zamanı",
         "retry": "{kind} yüklenemedi · Yeniden dene",

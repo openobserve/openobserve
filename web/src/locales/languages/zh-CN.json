@@ -36689,7 +36689,6 @@
           "pipelines": "流水线",
           "streams": "数据流"
         },
-        "noAccess": "无权访问{kind}",
         "optionName": "{group}，{label}",
         "pageTime": "页面时间",
         "retry": "无法加载{kind} · 重试",

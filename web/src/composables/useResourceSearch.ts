@@ -26,8 +26,11 @@ export function useResourceSearch(input: {
   picked: Ref<ResourceKind[]>;
   /** The kinds this user's navigation shows; no pick searches only these. */
   kinds: Ref<ResourceKind[]>;
+  /** Hits per kind; 20 when absent. */
+  limit?: Ref<number>;
 }) {
   const scope = ++scopeSequence;
+  const limit = () => input.limit?.value ?? 20;
   const client = useQueryClient();
   const debouncing = ref(true);
   const params = ref<ResourceSearchParams>({ q: "", limit: 20 });
@@ -62,7 +65,7 @@ export function useResourceSearch(input: {
     client.removeQueries({ queryKey: previousScope });
   };
   watch(
-    [input.open, input.org, input.subject, input.query, () => types.value?.join(",")],
+    [input.open, input.org, input.subject, input.query, () => types.value?.join(","), limit],
     () => {
       sequence += 1;
       debouncing.value = eligible.value;
@@ -73,7 +76,7 @@ export function useResourceSearch(input: {
       retrying.value = false;
       if (!eligible.value) return;
       timer = setTimeout(() => {
-        params.value = { q: input.query.value.trim(), types: types.value ?? [], limit: 20 };
+        params.value = { q: input.query.value.trim(), types: types.value ?? [], limit: limit() };
         debouncing.value = false;
       }, 200);
     },
@@ -90,8 +93,12 @@ export function useResourceSearch(input: {
       };
     }, query.data.value);
   });
-  const retryFailed = async () => {
-    const failed = data.value?.sources.filter(retryable).map((s) => s.type) ?? [];
+  /** Re-asks the retryable kinds, or only those of them in `only`. */
+  const retryFailed = async (only?: ResourceKind[]) => {
+    const failed =
+      data.value?.sources
+        .filter((s) => retryable(s) && (!only || only.includes(s.type)))
+        .map((s) => s.type) ?? [];
     if (!failed.length || retrying.value) return;
     const token = sequence;
     retrying.value = true;

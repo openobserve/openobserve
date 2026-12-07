@@ -36687,7 +36687,6 @@
           "pipelines": "pipelines",
           "streams": "streams"
         },
-        "noAccess": "No access to {kind}",
         "optionName": "{group}, {label}",
         "pageTime": "Page time",
         "retry": "Couldn't load {kind} · Retry",

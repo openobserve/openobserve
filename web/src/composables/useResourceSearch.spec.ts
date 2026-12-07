@@ -1,4 +1,4 @@
-import { defineComponent, h, ref } from "vue";
+import { defineComponent, h, ref, type Ref } from "vue";
 import { mount, flushPromises } from "@vue/test-utils";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { useResourceSearch } from "./useResourceSearch";
@@ -15,6 +15,7 @@ afterEach(() => {
 function setup(
   initialPicked: ResourceKind[] = [],
   visible: ResourceKind[] = ["function", "dashboard"],
+  limit?: Ref<number>,
 ) {
   const open = ref(true),
     org = ref("acme"),
@@ -27,7 +28,7 @@ function setup(
     mount(
       defineComponent({
         setup() {
-          search = useResourceSearch({ open, org, subject, query, picked, kinds });
+          search = useResourceSearch({ open, org, subject, query, picked, kinds, limit });
           return () => h("div");
         },
       }),
@@ -55,7 +56,7 @@ const partial: ResourceSearchResponse = {
   ],
   took_ms: 0,
 };
-describe("Command K search lifecycle", () => {
+describe("resource search lifecycle", () => {
   it("searches only the visible kinds, and nothing when none are visible", async () => {
     vi.useFakeTimers();
     vi.mocked(resources.search).mockResolvedValue(empty);
@@ -172,5 +173,45 @@ describe("Command K search lifecycle", () => {
     resolve(partial);
     await flushPromises();
     expect(s.search.data.value?.hits ?? []).toEqual([]);
+  });
+  it("searches an empty query for picked kinds and debounces a new search when the limit changes", async () => {
+    vi.useFakeTimers();
+    vi.mocked(resources.search).mockResolvedValue(empty);
+    const limit = ref(20);
+    setup(["stream", "alert"], ["stream", "alert"], limit);
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(vi.mocked(resources.search).mock.calls[0][1]).toEqual({
+      q: "",
+      types: ["stream", "alert"],
+      limit: 20,
+    });
+    limit.value = 100;
+    await flushPromises();
+    expect(resources.search).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(vi.mocked(resources.search).mock.calls.at(-1)?.[1].limit).toBe(100);
+  });
+  it("retries only the named kinds when asked for some of the retryable ones", async () => {
+    vi.useFakeTimers();
+    vi.mocked(resources.search)
+      .mockResolvedValueOnce({
+        hits: [],
+        sources: [
+          { type: "function", status: "partial", has_more: null, reason: "loading" },
+          {
+            type: "dashboard",
+            status: "unavailable",
+            has_more: null,
+            reason: "source_unavailable",
+          },
+        ],
+        took_ms: 0,
+      })
+      .mockResolvedValue(empty);
+    const s = setup();
+    await typeQuery(s, "pay");
+    await s.search.retryFailed(["function"]);
+    expect(vi.mocked(resources.search).mock.calls[1][1].types).toEqual(["function"]);
   });
 });
