@@ -18,6 +18,10 @@
 use axum::{Json, extract::Path, response::Response};
 use common::meta::http::HttpResponse as MetaHttpResponse;
 use config::meta::telemetry_advisor::{RunResponse, UpdateAdvisorConfig};
+use infra::table::entity::advisor_configs::Model as AdvisorConfig;
+use openobserve_api_common::extractors::Headers;
+use openobserve_core::auth::UserEmail;
+use serde::Serialize;
 #[cfg(feature = "enterprise")]
 use {
     axum::response::IntoResponse,
@@ -27,6 +31,18 @@ use {
 #[cfg(feature = "enterprise")]
 const DISABLED_MESSAGE: &str =
     "Telemetry Advisor is disabled for this deployment (O2_TELEMETRY_ADVISOR_ENABLED=false)";
+/// The OpenFGA object every Advisor route checks, `telemetry_advisor:{org}`.
+#[cfg(feature = "enterprise")]
+const RESOURCE: &str = "telemetry_advisor";
+
+/// The config and what this caller may do with it, so the page offers only what will be allowed.
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct AdvisorConfigView {
+    #[serde(flatten)]
+    pub config: AdvisorConfig,
+    pub can_edit: bool,
+    pub can_run: bool,
+}
 
 #[utoipa::path(
     get,
@@ -35,11 +51,11 @@ const DISABLED_MESSAGE: &str =
     tag = "Telemetry Advisor",
     operation_id = "GetTelemetryAdvisorConfig",
     summary = "Get the org's Telemetry Advisor settings",
-    description = "Returns whether the Advisor runs for the organization, how often, and how many days of query history it analyses. An organization that never saved settings gets the defaults: off, daily, 30 days.",
+    description = "Returns whether the Advisor runs for the organization, how often, and how many days of query history it analyses. An organization that never saved settings gets the defaults: off, daily, 30 days. `can_edit` and `can_run` say whether the caller may save the settings and request a run, by the same checks those routes make.",
     security(("Authorization" = [])),
     params(("org_id" = String, Path, description = "Organization name")),
     responses(
-        (status = 200, description = "Success", content_type = "application/json", body = infra::table::entity::advisor_configs::Model),
+        (status = 200, description = "Success", content_type = "application/json", body = AdvisorConfigView),
         (status = 403, description = "Forbidden, or not an enterprise build", content_type = "application/json", body = Object),
         (status = 404, description = "Telemetry Advisor is disabled for this deployment", content_type = "application/json", body = Object),
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = Object),
@@ -49,20 +65,34 @@ const DISABLED_MESSAGE: &str =
         ("x-o2-ratelimit" = json!({"module": "Telemetry Advisor", "operation": "get"}))
     )
 )]
-pub async fn get_advisor_config(Path(org_id): Path<String>) -> Response {
+pub async fn get_advisor_config(
+    Path(org_id): Path<String>,
+    Headers(user): Headers<UserEmail>,
+) -> Response {
     #[cfg(feature = "enterprise")]
     {
+        use crate::request::alert_grants::org_wide_allows;
         if let Some(disabled) = deployment_disabled() {
             return disabled;
         }
-        match telemetry_advisor::get_config(&org_id).await {
-            Ok(config) => MetaHttpResponse::json(config),
-            Err(error) => error_response(&error),
-        }
+        let config = match telemetry_advisor::get_config(&org_id).await {
+            Ok(config) => config,
+            Err(error) => return error_response(&error),
+        };
+        // The PUT config and POST run routes check these grants on `telemetry_advisor:{org}`.
+        let (can_edit, can_run) = tokio::join!(
+            org_wide_allows(&org_id, &user.user_id, RESOURCE, "PUT"),
+            org_wide_allows(&org_id, &user.user_id, RESOURCE, "POST"),
+        );
+        MetaHttpResponse::json(AdvisorConfigView {
+            config,
+            can_edit,
+            can_run,
+        })
     }
     #[cfg(not(feature = "enterprise"))]
     {
-        drop(org_id);
+        drop((org_id, user));
         not_enterprise()
     }
 }
@@ -175,15 +205,47 @@ fn not_enterprise() -> Response {
     MetaHttpResponse::forbidden("Telemetry Advisor is an enterprise feature")
 }
 
-#[cfg(all(test, not(feature = "enterprise")))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_config_carries_what_the_caller_may_do_beside_its_fields() {
+        let config = AdvisorConfig {
+            org: "acme".into(),
+            enabled: true,
+            frequency_minutes: 360,
+            window_days: 30,
+            history_from: None,
+            history_to: None,
+            created_at: 1,
+            updated_at: 2,
+        };
+        let view = serde_json::to_value(AdvisorConfigView {
+            config,
+            can_edit: false,
+            can_run: true,
+        })
+        .unwrap();
+        assert_eq!(view["frequency_minutes"], 360);
+        assert_eq!(
+            (&view["can_edit"], &view["can_run"]),
+            (&false.into(), &true.into())
+        );
+    }
+
+    #[cfg(not(feature = "enterprise"))]
     #[tokio::test]
     async fn every_route_answers_403_without_the_enterprise_build() {
         let org = || Path("acme".to_string());
         let responses = [
-            get_advisor_config(org()).await,
+            get_advisor_config(
+                org(),
+                Headers(UserEmail {
+                    user_id: "u@acme".into(),
+                }),
+            )
+            .await,
             update_advisor_config(org(), Json(UpdateAdvisorConfig::default())).await,
             run_advisor(org()).await,
         ];
