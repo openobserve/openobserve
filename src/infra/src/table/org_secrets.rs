@@ -17,8 +17,8 @@
 //! another org's row.
 
 use sea_orm::{
-    ActiveValue::NotSet, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, IntoActiveModel,
-    QueryFilter, QueryOrder, QuerySelect, Set, SqlErr,
+    ActiveValue::NotSet, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, FromQueryResult,
+    IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, Set, SqlErr,
 };
 
 use super::entity::org_secrets::{ActiveModel, Column, Entity};
@@ -28,10 +28,49 @@ use crate::{db::get_orm_client_rw, errors};
 pub const SOURCE_LOCAL: &str = "local";
 pub const SOURCE_POINTER: &str = "pointer";
 
-pub async fn list<C: ConnectionTrait>(conn: &C, org_id: &str) -> Result<Vec<Model>, DbErr> {
+/// A row without its ciphertext, so a list does not load every sealed value.
+#[derive(Clone, Debug, PartialEq, Eq, FromQueryResult)]
+pub struct Listed {
+    pub id: String,
+    pub org_id: String,
+    pub name: String,
+    pub description: String,
+    pub source: String,
+    pub backend_id: String,
+    pub locator: String,
+    pub version: String,
+    pub json_key: String,
+    pub allowed_hosts: String,
+    pub created_by: String,
+    pub updated_by: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub has_value: bool,
+}
+
+pub async fn list<C: ConnectionTrait>(conn: &C, org_id: &str) -> Result<Vec<Listed>, DbErr> {
     Entity::find()
+        .select_only()
+        .columns([
+            Column::Id,
+            Column::OrgId,
+            Column::Name,
+            Column::Description,
+            Column::Source,
+            Column::BackendId,
+            Column::Locator,
+            Column::Version,
+            Column::JsonKey,
+            Column::AllowedHosts,
+            Column::CreatedBy,
+            Column::UpdatedBy,
+            Column::CreatedAt,
+            Column::UpdatedAt,
+        ])
+        .expr_as(Column::Ciphertext.ne(""), "has_value")
         .filter(Column::OrgId.eq(org_id))
         .order_by_asc(Column::Name)
+        .into_model::<Listed>()
         .all(conn)
         .await
 }
@@ -278,10 +317,16 @@ mod tests {
         ] {
             let mut entry = row(org, id, name);
             entry.backend_id = backend.to_string();
+            if id == "s3" {
+                entry.ciphertext = String::new().into();
+            }
             insert(&db, entry).await.unwrap();
         }
-        let names = |rows: Vec<Model>| rows.into_iter().map(|r| r.name).collect::<Vec<_>>();
-        assert_eq!(names(list(&db, "o1").await.unwrap()), ["A", "B", "C"]);
+        let listed = list(&db, "o1").await.unwrap();
+        let names: Vec<_> = listed.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["A", "B", "C"]);
+        let set: Vec<_> = listed.iter().map(|r| r.has_value).collect();
+        assert_eq!(set, [true, true, false]);
         assert!(has_pointer_to(&db, "o1", "k1").await.unwrap());
         assert!(!has_pointer_to(&db, "o1", "k2").await.unwrap());
         assert!(!has_pointer_to(&db, "o3", "k1").await.unwrap());
