@@ -24,12 +24,14 @@ import {
   type AgentHomeInput,
   type AgentHomeState,
   type AskOffReason,
+  historyOnly,
 } from "./homeState";
 
 /** Home's state from the assistant gate, the credit mode and the edition. */
 export function useAgentHomeState(): {
   state: ComputedRef<AgentHomeState>;
   offReason: ComputedRef<AskOffReason | null>;
+  historyOnly: ComputedRef<boolean>;
 } {
   const capability = useAssistantCapability();
   const input = computed<AgentHomeInput>(() => ({
@@ -41,5 +43,8 @@ export function useAgentHomeState(): {
   return {
     state: computed(() => agentHomeState(input.value)),
     offReason: computed(() => askOffReason(input.value)),
+    historyOnly: computed(() =>
+      historyOnly(capability.gate.value, capability.value.canReadHistory === true),
+    ),
   };
 }

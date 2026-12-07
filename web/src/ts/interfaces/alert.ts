@@ -122,6 +122,8 @@ export interface DestinationMetadata {
 }
 
 export interface Destination {
+  /** Server-assigned consumer id that secret allowlists key on; read-only. */
+  id?: string;
   name: string;
   url?: string;
   url_endpoint?: string; // Frontend only - used for display/editing
@@ -140,6 +142,8 @@ export interface Destination {
 }
 
 export interface DestinationPayload {
+  /** Server-assigned consumer id that secret allowlists key on; read-only. */
+  id?: string;
   name: string;
   url?: string; // Full URL (merged with endpoint before sending)
   method?: string;

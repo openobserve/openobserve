@@ -4,6 +4,8 @@ import { afterAll, beforeAll, describe, it, expect } from "vitest";
 import type { RouteRecordRaw } from "vue-router";
 import config from "@/aws-exports";
 import useRoutes from "@/composables/shared/router";
+import i18n from "@/locales";
+import enUS from "@/locales/languages/en-US.json";
 import { groupNavLinks, NAV_GROUPS, NAV_SUBNAV, GATE_PREDICATES } from "./navGroups";
 import type { NavGateContext } from "./ONavbar.types";
 import type { NavItem, RailEntry } from "./ONavbar.types";
@@ -299,7 +301,7 @@ describe("groupNavLinks", () => {
       "alertLibrary",
       "alertSources",
       "sloList",
-      "autobotInvestigate",
+      "autoInvestigate",
       "incidentList",
       "autoresolve",
       "alertCalibration",
@@ -345,7 +347,7 @@ describe("groupNavLinks", () => {
       .map((c) => c.name);
     expect(response).toEqual([
       "sloList",
-      "autobotInvestigate",
+      "autoInvestigate",
       "incidentList",
       "autoresolve",
       "alertCalibration",
@@ -370,7 +372,7 @@ describe("groupNavLinks", () => {
       "alertTemplates",
       "alertLibrary",
       "sloList",
-      "autobotInvestigate",
+      "autoInvestigate",
     ]);
   });
 
@@ -386,7 +388,7 @@ describe("groupNavLinks", () => {
       "alertDestinations",
       "alertTemplates",
       "alertLibrary",
-      "autobotInvestigate",
+      "autoInvestigate",
       "autoresolve",
       "alertCalibration",
     ]);
@@ -640,6 +642,7 @@ describe("groupNavLinks", () => {
       "infraHosts",
       "dbmDatabases",
       "infraKubernetes",
+      "aiFactoryOverview",
     ]);
   });
 
@@ -718,6 +721,23 @@ describe("groupNavLinks", () => {
     expect(NAV_SUBNAV.traces.some((c) => c.name === "dbmDatabases")).toBe(false);
   });
 
+  it("gates the AI Factory child on its licence feature and keeps it lit on every tab", () => {
+    const child = NAV_GROUPS.find((g) => g.key === "infra")?.children.find(
+      (c) => c.name === "aiFactoryOverview",
+    );
+    expect(child?.feature).toBe("ai_factory");
+    expect(child?.activeOnRoutes).toEqual([
+      "aiFactoryFleet",
+      "aiFactoryWorkloads",
+      "aiFactoryFacility",
+      "aiFactoryGpuFleet",
+      "aiFactoryFabric",
+      "aiFactoryComputeTrays",
+      "aiFactoryTenants",
+      "aiFactorySettings",
+    ]);
+  });
+
   it("emits Infra even though it absorbs nothing", () => {
     // The ≥2-children / hasAbsorbed rule that collapses the other groups would
     // silently drop Infra; `standalone` is the explicit opt-out. Without it this
@@ -725,7 +745,7 @@ describe("groupNavLinks", () => {
     const infra = NAV_GROUPS.find((g) => g.key === "infra");
     expect(infra?.standalone).toBe(true);
     expect(infra?.absorbs).toEqual([]);
-    expect(infra?.children).toHaveLength(3);
+    expect(infra?.children).toHaveLength(4);
     expect(infraGroup(groupNavLinks([link("home"), link("traces")]))).toBeTruthy();
   });
 
@@ -853,14 +873,15 @@ describe("ship guards (AC-15, AC-22, D-27)", () => {
   it("puts the investigate page between SLOs and Incidents under Response, behind the AI license and with no BETA", () => {
     const children = NAV_GROUPS.find((g) => g.key === "reliability")!.children;
     const names = children.map((c) => c.name);
-    expect(names.indexOf("autobotInvestigate")).toBe(names.indexOf("sloList") + 1);
-    expect(names.indexOf("incidentList")).toBe(names.indexOf("autobotInvestigate") + 1);
-    const item = children.find((c) => c.name === "autobotInvestigate")!;
+    expect(names.indexOf("autoInvestigate")).toBe(names.indexOf("sloList") + 1);
+    expect(names.indexOf("incidentList")).toBe(names.indexOf("autoInvestigate") + 1);
+    const item = children.find((c) => c.name === "autoInvestigate")!;
     expect(item).toMatchObject({
-      titleKey: "menu.autobotInvestigate",
+      titleKey: "menu.autoInvestigate",
       categoryKey: "menu.response",
       feature: "ai_assistant",
     });
+    expect(i18n.global.t(item.titleKey!)).toBe(enUS.brand.autoInvestigate);
     expect(item.beta).toBeFalsy();
     expect(item.icon).not.toBe(children.find((c) => c.name === "sloList")!.icon);
   });
@@ -874,7 +895,7 @@ describe("ship guards (AC-15, AC-22, D-27)", () => {
       "alertLibrary",
       "alertSources",
       "sloList",
-      "autobotInvestigate",
+      "autoInvestigate",
       "incidentList",
       "autoresolve",
       "downtimes",

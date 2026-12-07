@@ -80,32 +80,6 @@ describe("Command K search lifecycle", () => {
     expect(resources.search).toHaveBeenCalledTimes(1);
     expect(vi.mocked(resources.search).mock.calls[0][1].q).toBe("pay");
   });
-  it("polls only loading sources in the background, outside the pending state", async () => {
-    vi.useFakeTimers();
-    let finishPoll!: (value: ResourceSearchResponse) => void;
-    vi.mocked(resources.search)
-      .mockResolvedValueOnce({
-        hits: [],
-        sources: [
-          { type: "function", status: "complete", has_more: false },
-          { type: "dashboard", status: "unavailable", has_more: null, reason: "loading" },
-        ],
-        took_ms: 0,
-      })
-      .mockReturnValueOnce(new Promise((resolve) => (finishPoll = resolve)) as never);
-    const s = setup();
-    await typeQuery(s, "pay");
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(vi.mocked(resources.search).mock.calls[1][1].types).toEqual(["dashboard"]);
-    expect(s.search.pending.value).toBe(false);
-    finishPoll({
-      hits: [],
-      sources: [{ type: "dashboard", status: "complete", has_more: false }],
-      took_ms: 0,
-    });
-    await flushPromises();
-    expect(s.search.data.value?.sources.every((source) => source.status === "complete")).toBe(true);
-  });
   it("manual retry asks only failed sources and keeps successful groups", async () => {
     vi.useFakeTimers();
     vi.mocked(resources.search)
@@ -151,50 +125,37 @@ describe("Command K search lifecycle", () => {
     await flushPromises();
     expect(s.search.data.value?.hits.map((hit) => hit.id)).toEqual(["d"]);
   });
-  it("ignores a poll answer that lands after a fresh fetch", async () => {
+  it("ignores a retry answer that lands after a fresh fetch", async () => {
     vi.useFakeTimers();
-    let finishPoll!: (value: ResourceSearchResponse) => void;
+    let finishRetry!: (value: ResourceSearchResponse) => void;
     const fresh: ResourceSearchResponse = {
       hits: [{ type: "function", id: "new", name: "pay", route_ref: { function_name: "new" } }],
-      sources: [{ type: "function", status: "complete", has_more: false }],
+      sources: [
+        { type: "function", status: "complete", has_more: false },
+        { type: "dashboard", status: "complete", has_more: false },
+      ],
       took_ms: 0,
     };
     vi.mocked(resources.search)
-      .mockResolvedValueOnce({
-        hits: [],
-        sources: [{ type: "function", status: "unavailable", has_more: null, reason: "loading" }],
-        took_ms: 0,
-      })
-      .mockReturnValueOnce(new Promise((resolve) => (finishPoll = resolve)) as never)
+      .mockResolvedValueOnce(partial)
+      .mockReturnValueOnce(new Promise((resolve) => (finishRetry = resolve)) as never)
       .mockResolvedValue(fresh);
-    const s = setup(["function"]);
+    const s = setup();
     await typeQuery(s, "pay");
-    await vi.advanceTimersByTimeAsync(1000);
+    const retry = s.search.retryFailed();
     await s.search.refetch();
     await flushPromises();
-    finishPoll({
+    finishRetry({
       hits: [],
-      sources: [{ type: "function", status: "unavailable", has_more: null, reason: "loading" }],
+      sources: [
+        { type: "dashboard", status: "unavailable", has_more: null, reason: "source_unavailable" },
+      ],
       took_ms: 0,
     });
+    await retry;
     await flushPromises();
     expect(s.search.data.value?.hits.map((hit) => hit.id)).toEqual(["new"]);
-  });
-  it("keeps polling after a Retry that answers loading again", async () => {
-    vi.useFakeTimers();
-    const loading: ResourceSearchResponse = {
-      hits: [],
-      sources: [{ type: "function", status: "unavailable", has_more: null, reason: "loading" }],
-      took_ms: 0,
-    };
-    vi.mocked(resources.search).mockResolvedValue(loading);
-    const s = setup(["function"]);
-    await typeQuery(s, "pay");
-    await s.search.refetch();
-    await flushPromises();
-    const calls = vi.mocked(resources.search).mock.calls.length;
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(vi.mocked(resources.search).mock.calls.length).toBe(calls + 1);
+    expect(s.search.data.value?.sources.every((source) => source.status === "complete")).toBe(true);
   });
   it("cancels a request on identity switch and never shows the old account result", async () => {
     vi.useFakeTimers();

@@ -40,6 +40,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ t("autoresolve.saved.form.connectionsPlaceholder") }}
           </span>
         </template>
+        <template #after-options>
+          <AutoResolveConnectionHelp :test-prefix="testPrefix" />
+        </template>
       </OFormSelect>
       <OSelect
         v-else
@@ -53,6 +56,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <span class="text-select-placeholder flex-1 text-start text-sm">
             {{ t("autoresolve.saved.form.connectionsPlaceholder") }}
           </span>
+        </template>
+        <template #after-options>
+          <AutoResolveConnectionHelp :test-prefix="testPrefix" />
         </template>
       </OSelect>
       <ul
@@ -103,6 +109,7 @@ import OTag from "@/lib/core/Badge/OTag.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
+import AutoResolveConnectionHelp from "@/components/autoresolve/AutoResolveConnectionHelp.vue";
 import AutoResolveRemovedConnection from "@/components/autoresolve/AutoResolveRemovedConnection.vue";
 import type { AutoResolveConnectionRef } from "@/services/autoresolve";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";

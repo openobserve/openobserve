@@ -29,7 +29,7 @@ describe("AssistantMark", () => {
       expect(mark.attributes("data-spark")).toBe("");
       expect(mark.attributes("aria-hidden")).toBe("true");
       expect(mark.find('[data-test="assistant-spark"]').attributes("data-tone")).toBe("brand");
-      expect(mark.find("img").exists()).toBe(false);
+      expect(mark.find('[data-test="assistant-spark-logo"]').exists()).toBe(true);
       expect(mark.classes()).not.toContain("bg-assistant-mark-bg");
     }
   });

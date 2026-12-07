@@ -71,7 +71,7 @@ describe("AssistantWelcome", () => {
     expect(greeting.find('[data-test="assistant-spark"]').attributes("data-size")).toBe("20");
     expect(greeting.find('[data-test="assistant-mark"]').exists()).toBe(false);
     expect(greeting.find("p").exists()).toBe(false);
-    expect(wrapper.find("img").exists()).toBe(false);
+    expect(wrapper.findAll("img")).toHaveLength(greeting.findAll("img").length);
     expect(wrapper.findAll("li")).toHaveLength(3);
     expect(wrapper.findAll("h2")).toHaveLength(1);
     expect(wrapper.find('[data-test="assistant-welcome-scope"]').exists()).toBe(false);

@@ -449,8 +449,7 @@ pub fn plan(
 ) -> Option<Plan> {
     let origin = origin?;
     let method = metadata.method.to_ascii_uppercase();
-    let read_only = super::tools::tool_class(&metadata.name)
-        .map_or_else(|| !is_mutating(&method, &metadata.path), |c| c.read_only);
+    let read_only = super::tools::tool_class(&metadata.name).is_some_and(|c| c.read_only);
     if read_only {
         return None;
     }
@@ -1184,11 +1183,13 @@ mod tests {
         assert!(Origin::checked(&headers).unwrap().is_some());
     }
 
-    #[test]
-    fn reads_and_calls_without_a_session_are_never_planned() {
-        assert!(planned("GET", "/api/{org_id}/dashboards/{dashboard_id}", json!({})).is_none());
-        assert!(planned("POST", "/api/{org_id}/_search", json!({})).is_none());
-        assert!(planned("POST", "/api/{org_id}/alerts/destinations/test", json!({})).is_none());
+    #[tokio::test]
+    async fn reads_and_calls_without_a_session_are_never_planned() {
+        crate::tools::init_test_tools().await;
+        let read = tool("TestReadTool", "GET", "/api/{org_id}/test", &[]);
+        assert!(plan("o", &read, &json!({}), Some(&origin())).is_none());
+        // A route the registry does not class as a read is recorded, whatever its method.
+        assert!(planned("GET", "/api/{org_id}/dashboards/{dashboard_id}", json!({})).is_some());
         let metadata = tool("T", "DELETE", "/api/v2/{org_id}/alerts/{alert_id}", &[]);
         assert!(plan("o", &metadata, &json!({"alert_id": "a1"}), None).is_none());
     }

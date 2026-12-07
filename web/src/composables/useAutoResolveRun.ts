@@ -16,12 +16,13 @@
 import { onScopeDispose, ref, watch, type Ref } from "vue";
 import autoresolve, {
   autoresolveErrorStatus,
+  autoresolveForbiddenMessage,
   isForbidden,
   isTerminalRunState,
   type AutoResolveRun,
 } from "@/services/autoresolve";
 import { useOrgId } from "@/composables/query/useOrgId";
-import { useI18nTyped, type I18nText } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 
 /** The waits before each reconnect of a dropped live stream; the last repeats. */
 const LIVE_RECONNECT_MS = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000];
@@ -113,7 +114,10 @@ export function useAutoResolveRun(runId: Ref<string>) {
         if (forbidden || autoresolveErrorStatus(err) === 404) {
           stop();
           errorStatus.value = forbidden ? 403 : 404;
-          error.value = forbidden ? t("autoresolve.runForbidden") : t("autoresolve.runNotFound");
+          const refusal = forbidden ? autoresolveForbiddenMessage(err) : undefined;
+          error.value = refusal
+            ? raw(refusal)
+            : t(forbidden ? "autoresolve.runForbidden" : "autoresolve.runNotFound");
           return;
         }
         console.error("AutoResolve live stream failed:", err);

@@ -97,6 +97,8 @@ describe("cases", () => {
       data: { alert_name: "Brute force", count: 3, alert_id: "x", first_at: 1, last_at: 2 },
     });
     expect(alert.params).toEqual({ name: "Brute force", n: 3 });
+    const uncounted = toTimelineEntry({ timestamp: 2, type: "Alert", data: { count: 0 } });
+    expect(uncounted.params.n).toBe(1);
     const comment = toTimelineEntry({
       timestamp: 3,
       type: "Comment",
@@ -138,24 +140,79 @@ describe("cases", () => {
       type: "AlertsAttached",
       data: { user_id: "a@b.c", alert_ids: ["1", "2"], alert_names: ["X", "Y"] },
     });
-    expect(attached).toMatchObject({ key: "alertsAttached", params: { names: "X, Y" } });
+    expect(attached).toMatchObject({ key: "alertsAttached", alertNames: ["X", "Y"] });
   });
 
   it("keeps an event type it does not know instead of dropping it", () => {
     expect(toTimelineEntry({ timestamp: 5, type: "FutureThing" }).key).toBe("other");
   });
 
-  it("orders the timeline newest first", () => {
+  it("orders the timeline newest first and leaves out the server's bookkeeping", () => {
     expect(
       toTimeline([
         { timestamp: 1, type: "Created" },
         { timestamp: 9, type: "Acknowledged", data: { user_id: "u" } },
+        { timestamp: 5, type: "EntitiesJoined", data: { entities: [] } },
+        { timestamp: 6, type: "EntitiesDigestClaimed", data: { until: 7 } },
       ]).map((e) => e.timestamp),
     ).toEqual([9, 1]);
   });
 
-  it("flattens correlation dimensions, skipping empty ones", () => {
-    expect(groupValueRows({ host: "db1", user: "", n: 2 })).toEqual([
+  it("reads the grouping lifecycle events", () => {
+    const ip = (value: string) => ({ kind: "ip", value });
+    for (const [event, key, params] of [
+      [{ type: "ContinuationOf", data: { incident_id: "c1" } }, "continues", { id: "c1" }],
+      [{ type: "ContinuedAs", data: { incident_id: "c2" } }, "continuedIn", { id: "c2" }],
+      [{ type: "RecurrenceOf", data: { incident_id: "c3" } }, "recurrenceOf", { id: "c3" }],
+      [{ type: "RecurredAs", data: { incident_id: "c4" } }, "recurredAs", { id: "c4" }],
+      [{ type: "PromotedFrom", data: { incident_id: "c6" } }, "promotedFrom", { id: "c6" }],
+      [{ type: "PromotedTo", data: { incident_id: "c7" } }, "promotedTo", { id: "c7" }],
+      [
+        { type: "PromotedTo", data: { incident_id: "c8", entity: { kind: "user", value: "bob" } } },
+        "promotedTo",
+        { id: "c8", entity: "bob" },
+      ],
+      [{ type: "EscalatedTo", data: { incident_id: "i1" } }, "escalatedTo", { id: "i1" }],
+      [{ type: "EscalatedFrom", data: { case_id: "c5" } }, "escalatedFrom", { id: "c5" }],
+      [
+        { type: "Overflow", data: { alert_id: "a", alert_name: "Scan", limit: 5 } },
+        "overflow",
+        { name: "Scan", n: 5 },
+      ],
+      [
+        { type: "EntitiesDigest", data: { entities: [ip("1.1.1.1"), ip("2.2.2.2")] } },
+        "entitiesDigest.ip",
+        { n: 2 },
+      ],
+      [
+        {
+          type: "EntitiesDigest",
+          data: { entities: [ip("1.1.1.1"), { kind: "user", value: "bob" }] },
+        },
+        "entitiesDigest.mixed",
+        { n: 2 },
+      ],
+      [
+        { type: "Resolved", data: { user_id: null, reason: "No further activity" } },
+        "closedQuiet",
+        {},
+      ],
+      [
+        { type: "Verdict", data: { verdict: "undetermined", user_id: "system@openobserve.ai" } },
+        "verdict.undetermined",
+        {},
+      ],
+    ] as const) {
+      expect(toTimelineEntry({ timestamp: 1, ...event }), event.type).toMatchObject({
+        key,
+        params,
+      });
+    }
+  });
+
+  it("flattens correlation dimensions, skipping empty ones and the security case keys", () => {
+    const keyed = { security_entities: '[{"kind":"ip","value":"1.1.1.1"}]', security_user: "bob" };
+    expect(groupValueRows({ host: "db1", user: "", n: 2, ...keyed })).toEqual([
       { key: "host", value: "db1" },
       { key: "n", value: "2" },
     ]);
@@ -218,11 +275,18 @@ describe("case detections from a real incident payload", () => {
     ],
   };
 
-  it("counts firings per detection from triggers, busiest first", () => {
+  it("counts firings per detection from triggers, busiest first, keyed by alert id", () => {
     expect(caseDetections(payload.triggers)).toEqual([
-      { alertName: "AWS_Root_Account_Activity", count: 2, last: 9_000 },
-      { alertName: "AWS_IAM_Access_Key_Created", count: 1, last: 5_000 },
+      { alertId: "a1", alertName: "AWS_Root_Account_Activity", count: 2, last: 9_000 },
+      { alertId: "a2", alertName: "AWS_IAM_Access_Key_Created", count: 1, last: 5_000 },
     ]);
+    const reused = { alert_name: "AWS_Root_Account_Activity", alert_fired_at: 2_000 };
+    expect(
+      caseDetections([
+        { ...reused, alert_id: "a1" },
+        { ...reused, alert_id: "a9" },
+      ]).map((d) => d.alertId),
+    ).toEqual(["a1", "a9"]);
   });
 
   it("never reads the definitions as firings", () => {

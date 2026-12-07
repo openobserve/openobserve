@@ -66,12 +66,18 @@ pub async fn save(
     Headers(user_email): Headers<UserEmail>,
     Json(body): Json<KeyAddRequest>,
 ) -> Response {
+    if let Some(denied) = disabled() {
+        return denied;
+    }
     let req = body;
 
     let user_id = user_email.user_id;
 
     if req.name.contains(":") {
         return MetaHttpResponse::bad_request("Key name cannot have ':' in it");
+    }
+    if is_reserved_key_name(&req.name) {
+        return reserved_key_name_response();
     }
 
     let cd: CipherData = match req.key.try_into() {
@@ -81,7 +87,7 @@ pub async fn save(
 
     match cd.get_key().await {
         // here we are just checking that the key can encrypt a string, i.e.
-        // it is set up correctly. We don't care what the actual entrypted string is.
+        // it is set up correctly. We don't care what the actual encrypted string is.
         Ok(mut k) => match k.encrypt("hello world") {
             Ok(_) => {}
             Err(e) => return MetaHttpResponse::bad_request(e),
@@ -175,6 +181,9 @@ pub async fn save(Path(_org_id): Path<String>) -> Response {
 pub async fn get(Path(path): Path<(String, String)>) -> Response {
     #[cfg(feature = "enterprise")]
     {
+        if let Some(denied) = disabled() {
+            return denied;
+        }
         let (org_id, key_name) = path;
 
         let kdata = match infra::table::cipher::get_data(
@@ -242,6 +251,9 @@ pub async fn get(Path(path): Path<(String, String)>) -> Response {
 pub async fn list(Path(org_id): Path<String>) -> Response {
     #[cfg(feature = "enterprise")]
     {
+        if let Some(denied) = disabled() {
+            return denied;
+        }
         if org_id.is_empty() {
             return MetaHttpResponse::not_found("Organization not found");
         }
@@ -313,6 +325,9 @@ pub async fn list(Path(org_id): Path<String>) -> Response {
 pub async fn delete(Path(path): Path<(String, String)>) -> Response {
     #[cfg(feature = "enterprise")]
     {
+        if let Some(denied) = disabled() {
+            return denied;
+        }
         let (org_id, key_name) = path;
         match db::keys::remove(
             &org_id,
@@ -372,6 +387,9 @@ pub async fn delete_bulk(
     Headers(user_email): Headers<UserEmail>,
     Json(body): Json<BulkDeleteRequest>,
 ) -> Response {
+    if let Some(denied) = disabled() {
+        return denied;
+    }
     let org_id = path;
     let user_id = &user_email.user_id;
     for key in &body.ids {
@@ -462,6 +480,9 @@ pub async fn update(
     Headers(user_email): Headers<UserEmail>,
     Json(req): Json<KeyAddRequest>,
 ) -> Response {
+    if let Some(denied) = disabled() {
+        return denied;
+    }
     let (org_id, key_name) = path;
 
     if key_name != req.name {
@@ -507,7 +528,7 @@ pub async fn update(
 
     match cd.get_key().await {
         // here we are just checking that the key can encrypt a string, i.e.
-        // it is set up correctly. We don't care what the actual entrypted string is.
+        // it is set up correctly. We don't care what the actual encrypted string is.
         Ok(mut k) => match k.encrypt("hello world") {
             Ok(_) => {}
             Err(e) => return MetaHttpResponse::bad_request(e),
@@ -564,4 +585,56 @@ pub async fn update(
 )]
 pub async fn update(Path(_path): Path<(String, String)>) -> Response {
     MetaHttpResponse::forbidden("not supported")
+}
+
+/// Cipher key management answers 403 unless `O2_CIPHER_KEYS_ENABLED` turns it on.
+#[cfg(feature = "enterprise")]
+fn disabled() -> Option<Response> {
+    let enabled = o2_enterprise::enterprise::common::config::get_config()
+        .common
+        .cipher_keys_enabled;
+    (!enabled).then(|| MetaHttpResponse::forbidden("Cipher keys are not enabled"))
+}
+
+// Names starting with `__` belong to system rows such as the org DEK; updates still accept them.
+#[cfg(any(feature = "enterprise", test))]
+fn is_reserved_key_name(name: &str) -> bool {
+    name.starts_with("__")
+}
+
+#[cfg(feature = "enterprise")]
+fn reserved_key_name_response() -> Response {
+    use config::meta::secret_store::{SecretErrorCode, api::SecretErrorBody};
+    let body = SecretErrorBody {
+        code: SecretErrorCode::ReservedKeyName,
+        message: "Key names starting with '__' are reserved".to_string(),
+    };
+    (StatusCode::BAD_REQUEST, Json(body)).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_double_underscore_names_are_reserved() {
+        assert!(is_reserved_key_name("__default__"));
+        assert!(is_reserved_key_name("__payments"));
+        assert!(!is_reserved_key_name("_single"));
+        assert!(!is_reserved_key_name("payments__"));
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn management_is_forbidden_while_cipher_keys_are_off() {
+        // CI workflows that run the cipher suites pin the flag on.
+        if o2_enterprise::enterprise::common::config::get_config()
+            .common
+            .cipher_keys_enabled
+        {
+            return;
+        }
+        let resp = list(axum::extract::Path("default".to_string())).await;
+        assert_eq!(resp.status(), axum::http::StatusCode::FORBIDDEN);
+    }
 }

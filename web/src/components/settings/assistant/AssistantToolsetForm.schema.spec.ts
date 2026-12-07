@@ -19,12 +19,14 @@ import {
   SECRET_MASK,
   keptSecretPaths,
   makeToolsetFormSchema,
+  keepRefusedForUrl,
   reenterReason,
   refusedSecretPaths,
   toolsetDataOf,
   toolsetFormDefaults,
   toolsetFormOf,
 } from "./AssistantToolsetForm.schema";
+import { toolsetBadges } from "@/components/ai_toolsets/toolPicker";
 
 const t = (key: string, params?: Record<string, unknown>) =>
   params ? `${key}:${JSON.stringify(params)}` : key;
@@ -90,6 +92,19 @@ describe("toolset form schema and payload", () => {
     expect(issuesOf(values, { ...NONE, mergeSecrets: false })).toEqual([]);
   });
 
+  it("flags an MCP URL that is not http(s) on the URL field, before the server sees it", () => {
+    const defaults = toolsetFormDefaults();
+    const withUrl = (url: string) => ({
+      ...defaults,
+      name: "my-tool",
+      mcp: { ...defaults.mcp, url },
+    });
+    for (const url of ["notaurl", "ftp://host/mcp", "mcp.example.com/mcp"])
+      expect(issuesOf(withUrl(url))).toEqual(["mcp.url=aiToolset.mcpUrlInvalid"]);
+    for (const url of ["http://localhost:8080/mcp", "https://mcp.example.com/mcp"])
+      expect(issuesOf(withUrl(url))).toEqual([]);
+  });
+
   it("loads and saves skill content", () => {
     const values = toolsetFormOf(
       { name: "triage", kind: "skill", data: { content: "## When to use" } },
@@ -101,10 +116,11 @@ describe("toolset form schema and payload", () => {
   });
 
   it("rejects a name another toolset already reaches the agent under", () => {
+    const defaults = toolsetFormDefaults();
     const values = {
-      ...toolsetFormDefaults(),
-      name: "My_Tool",
-      mcp: { url: "u", timeout_seconds: 30, headers: [] },
+      ...defaults,
+      name: "my-tool",
+      mcp: { ...defaults.mcp, url: "https://mcp.example.com/mcp" },
     };
     expect(issuesOf(values, { ...NONE, isTaken: (agent) => agent === "my-tool" })).toEqual([
       'name=assistant.toolsets.form.nameClash:{"agent":"my-tool"}',
@@ -112,6 +128,8 @@ describe("toolset form schema and payload", () => {
     expect(
       issuesOf(values, { ...NONE, editing: true, isTaken: (agent) => agent === "my-tool" }),
     ).toEqual([]);
+    // A new name must already be the one the agent sees, as the server requires.
+    expect(issuesOf({ ...values, name: "My_Tool" })).toEqual(["name=aiToolset.nameInvalid"]);
   });
 
   it("rejects *** typed as a secret value", () => {
@@ -143,6 +161,194 @@ describe("toolset form schema and payload", () => {
     const removed = structuredClone(loaded);
     removed.mcp.headers.pop();
     expect(reenterReason(removed, loaded, true)).toBeNull();
+  });
+
+  describe("OAuth, presets and tool lists", () => {
+    it("saves a new MCP never connected with no tools allowed, as its picker says", () => {
+      const values = toolsetFormDefaults();
+      values.name = "mock";
+      values.mcp.url = "https://mock.example/mcp";
+      const data = toolsetDataOf(values, true);
+      // An absent list would allow every tool; an empty one allows none.
+      expect(data.allowed_tools).toEqual([]);
+      expect(toolsetBadges(data)).toEqual(["noTools", "notVerified"]);
+    });
+
+    const OAUTH = {
+      ...STORED,
+      region_only: true,
+      data: {
+        url: "https://dt.example/mcp",
+        timeout_seconds: 30,
+        headers: { "X-Tenant": "***" },
+        auth: {
+          type: "oauth_client_credentials",
+          token_url: "https://sso.example/token",
+          client_id: "id-1",
+          client_secret: "***",
+          scope: "a b",
+          extra_params: { resource: "***" },
+        },
+        allowed_tools: ["search_*"],
+        write_tools: [],
+        tool_classes: [{ tool: "search_logs", class: "logs" }],
+        preset: { id: "dynatrace", revision: 2, params: { env: "https://dt.example" } },
+        tools_verified_at: 5,
+      },
+    };
+
+    it("keeps the stored client secret, lists and keys it doesn't edit, without URL copies", () => {
+      const values = toolsetFormOf(OAUTH, true);
+      expect(values.region_only).toBe(true);
+      expect(values.mcp.auth.secret).toEqual({
+        key: "client_secret",
+        value: null,
+        state: "unchanged",
+        stored: "client_secret",
+      });
+      expect(toolsetDataOf(values, true)).toEqual({
+        schema: 2,
+        url: "https://dt.example/mcp",
+        headers: { "X-Tenant": SECRET_MASK },
+        timeout_seconds: 30,
+        auth: {
+          type: "oauth_client_credentials",
+          token_url: "https://sso.example/token",
+          client_id: "id-1",
+          client_secret: SECRET_MASK,
+          scope: "a b",
+          extra_params: { resource: "***" },
+        },
+        allowed_tools: ["search_*"],
+        write_tools: [],
+        tool_classes: [{ tool: "search_logs", class: "logs" }],
+        preset: { id: "dynatrace", revision: 2 },
+      });
+    });
+
+    it("asks for the client secret again when the token URL moves", () => {
+      const loaded = toolsetFormOf(OAUTH, true);
+      const values = structuredClone(loaded);
+      values.mcp.auth.token_url = "https://other.example/token";
+      expect(reenterReason(values, loaded, true)).toBe("destination");
+      expect(keptSecretPaths(values)).toEqual([
+        "mcp.headers[0]",
+        "mcp.auth.secret",
+        "mcp.auth.params[0]",
+      ]);
+    });
+
+    it("loads extra params as kept rows and sends new, kept, replaced and removed ones", () => {
+      const values = toolsetFormOf(OAUTH, true);
+      expect(values.mcp.auth.params).toEqual([
+        { key: "resource", value: null, state: "unchanged", stored: "resource" },
+      ]);
+      expect(values.mcp.auth.extra).toEqual({});
+      values.mcp.auth.params.push({ key: " audience ", value: "aud", state: "new" });
+      expect(toolsetDataOf(values, true).auth).toMatchObject({
+        extra_params: { resource: SECRET_MASK, audience: "aud" },
+      });
+      values.mcp.auth.params[0] = { ...values.mcp.auth.params[0], value: "u2", state: "replacing" };
+      expect(toolsetDataOf(values, true).auth).toMatchObject({
+        extra_params: { resource: "u2", audience: "aud" },
+      });
+      values.mcp.auth.params = [];
+      expect(toolsetDataOf(values, true).auth).not.toHaveProperty("extra_params");
+      // An older server can't keep a masked value, so each must be typed again.
+      const plain = toolsetFormOf(OAUTH, false);
+      expect(plain.mcp.auth.params[0]).toMatchObject({ value: "", state: "new" });
+      expect(toolsetDataOf(plain, false).auth).not.toHaveProperty("extra_params");
+    });
+
+    it("refuses a reserved extra param name, a typed mask and a value without a name", () => {
+      const values = toolsetFormOf(OAUTH, true);
+      values.mcp.auth.secret = { key: "client_secret", value: "s", state: "replacing" };
+      const editing = { ...NONE, editing: true };
+      expect(issuesOf(values, editing)).toEqual([]);
+      values.mcp.auth.params = [
+        { key: "Grant_Type", value: "x", state: "new" },
+        { key: "aud", value: SECRET_MASK, state: "new" },
+        { key: "", value: "orphan", state: "new" },
+      ];
+      expect(issuesOf(values, editing)).toEqual([
+        'mcp.auth.params.0.key=aiToolset.extraParamReserved:{"name":"Grant_Type"}',
+        "mcp.auth.params.1.value=assistant.toolsets.form.maskValue",
+        "mcp.auth.params.2.key=aiToolset.extraParamNameRequired",
+      ]);
+    });
+
+    it("treats a kept extra param like the client secret when a URL moves", () => {
+      const loaded = toolsetFormOf(OAUTH, true);
+      const values = structuredClone(loaded);
+      values.mcp.headers = [];
+      values.mcp.auth.secret = { key: "client_secret", value: "s", state: "replacing" };
+      expect(reenterReason(values, loaded, true)).toBeNull();
+      values.mcp.auth.token_url = "https://other.example/token";
+      expect(reenterReason(values, loaded, true)).toBe("destination");
+      expect(refusedSecretPaths(values, loaded, true)).toEqual(["mcp.auth.params[0]"]);
+    });
+
+    it("refuses every auth secret on a token URL change, and the headers only on an MCP URL change", () => {
+      const loaded = toolsetFormOf(OAUTH, true);
+      const values = structuredClone(loaded);
+      values.mcp.auth.token_url = "https://other.example/token";
+      expect(refusedSecretPaths(values, loaded, true)).toEqual([
+        "mcp.auth.secret",
+        "mcp.auth.params[0]",
+      ]);
+      values.mcp.url = "https://other.example/mcp";
+      expect(refusedSecretPaths(values, loaded, true)).toEqual([
+        "mcp.headers[0]",
+        "mcp.auth.secret",
+        "mcp.auth.params[0]",
+      ]);
+    });
+
+    it("refuses keeping a stored value only on the lists whose URL moved, and only while it is moved", () => {
+      const loaded = toolsetFormOf(OAUTH, true);
+      const values = structuredClone(loaded);
+      const none = { headers: false, auth: false, writeHeaders: false };
+      expect(keepRefusedForUrl(values, loaded, true, true)).toEqual(none);
+      values.mcp.auth.token_url = "https://other.example/token";
+      expect(keepRefusedForUrl(values, loaded, true, true)).toEqual({ ...none, auth: true });
+      values.mcp.url = "https://other.example/mcp";
+      expect(keepRefusedForUrl(values, loaded, true, true)).toEqual({
+        headers: true,
+        auth: true,
+        writeHeaders: true,
+      });
+      expect(keepRefusedForUrl(values, loaded, false, false)).toEqual(none);
+      values.mcp.url = loaded.mcp.url;
+      values.mcp.auth.token_url = loaded.mcp.auth.token_url;
+      expect(keepRefusedForUrl(values, loaded, true, true)).toEqual(none);
+    });
+
+    it("needs a client secret and an https token URL, and no typed Authorization header", () => {
+      const values = toolsetFormDefaults();
+      values.name = "dt";
+      values.mcp.url = "https://dt.example/mcp";
+      values.mcp.auth.client_id = "id-1";
+      values.mcp.auth.token_url = "http://sso.example/token";
+      values.mcp.headers = [{ key: "Authorization", value: "Bearer x", state: "new" }];
+      expect(issuesOf(values)).toEqual([
+        "mcp.auth.token_url=aiToolset.tokenUrlHttps",
+        "mcp.auth.secret.value=aiToolset.clientSecretRequired",
+        "mcp.headers.0.key=aiToolset.authorizationWithOauth",
+      ]);
+      const replicated = { ...NONE, missingSecretOk: () => true };
+      values.mcp.auth.token_url = "https://sso.example/token";
+      values.mcp.headers = [];
+      expect(issuesOf(values, replicated)).toEqual([]);
+    });
+
+    it("starts a new MCP with every tool off and refuses an empty preset field", () => {
+      const values = toolsetFormDefaults();
+      values.name = "dd";
+      values.mcp.url = "https://dd.example/mcp";
+      expect(toolsetDataOf(values, true).allowed_tools).toEqual([]);
+      values.mcp.preset_params = { site: " " };
+      expect(issuesOf(values)).toEqual(["mcp.preset_params.site=aiToolset.presetParamRequired"]);
+    });
   });
 
   it("loads AutoResolve's write headers by name only and keeps each unless it is replaced", () => {

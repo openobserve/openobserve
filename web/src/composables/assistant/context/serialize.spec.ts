@@ -591,6 +591,71 @@ describe("the request", () => {
     expect(request.context).not.toHaveProperty("timeRange");
   });
 
+  it("sends the selected dashboard folder unless removed or outside the chat's org", () => {
+    const page = { ...PAGE_CONTEXTS.dashboards, dashboardFolderId: "folder-123" };
+    const composer = { chips: [], timeOverride: null, removedPageKeys: [] };
+
+    expect(wireContextOf(page, composer, { org: "acme-prod" }).dashboardFolderId).toBe(
+      "folder-123",
+    );
+    expect(
+      wireContextOf(
+        page,
+        { ...composer, removedPageKeys: ["dashboardFolderId"] },
+        { org: "acme-prod" },
+      ),
+    ).not.toHaveProperty("dashboardFolderId");
+    expect(wireContextOf(page, composer, { org: "another-org" })).not.toHaveProperty(
+      "dashboardFolderId",
+    );
+  });
+
+  it("keeps an active alert folder in the page's org and drops it for another alert", () => {
+    const activeFolder = { type: "alerts" as const, id: "payments-folder" };
+    const page = { ...PAGE_CONTEXTS.alerts, activeFolder };
+    const composer = { chips: [], timeOverride: null, removedPageKeys: [] };
+
+    expect(wireContextOf(page, composer, { org: "acme-prod" }).activeFolder).toEqual(activeFolder);
+    expect(wireContextOf(page, composer, { org: "other-org" })).not.toHaveProperty("activeFolder");
+    expect(
+      wireContextOf(page, { ...composer, removedPageKeys: ["activeFolder"] }, { org: "acme-prod" }),
+    ).not.toHaveProperty("activeFolder");
+
+    const otherAlert: ContextChip = {
+      id: "mention-other-alert",
+      kind: "alert",
+      label: raw("Alert · Other"),
+      ref: { type: "alert", id: "other-id", org: "acme-prod" },
+      sizeBytes: 0,
+      provenance: "mention",
+      sent: "whitelist",
+    };
+    const wire = wireContextOf(page, { ...composer, chips: [otherAlert] }, { org: "acme-prod" });
+    expect(wire.alertId).toBe("other-id");
+    expect(wire).not.toHaveProperty("activeFolder");
+  });
+
+  it("drops folder context while the route still points to the previous organization", () => {
+    const context = {
+      organization_identifier: "acme-prod",
+      routeQuery: { org_identifier: "old-org" },
+    };
+    const composer = { chips: [], timeOverride: null, removedPageKeys: [] };
+    const opts = { org: "acme-prod" };
+    const alerts = {
+      ...PAGE_CONTEXTS.alerts,
+      ...context,
+      activeFolder: { type: "alerts" as const, id: "old-alert-folder" },
+    };
+    const dashboards = {
+      ...PAGE_CONTEXTS.dashboards,
+      ...context,
+      dashboardFolderId: "old-dashboard-folder",
+    };
+    expect(wireContextOf(alerts, composer, opts)).not.toHaveProperty("activeFolder");
+    expect(wireContextOf(dashboards, composer, opts)).not.toHaveProperty("dashboardFolderId");
+  });
+
   it("sends a mention of another stream type under its own type, never mislabelled (F5)", () => {
     const traces: ContextChip = {
       id: "m",
@@ -694,6 +759,13 @@ describe("the request", () => {
       alertId: "a9",
       dashboardId: "d3",
     });
+    const fromAnotherDashboard = wireContextOf(
+      { ...PAGE_CONTEXTS.dashboards, dashboardFolderId: "folder-123" },
+      { chips: mentioned, timeOverride: null, removedPageKeys: [] },
+      { org: "acme-prod" },
+    );
+    expect(fromAnotherDashboard.dashboardId).toBe("d3");
+    expect(fromAnotherDashboard).not.toHaveProperty("dashboardFolderId");
   });
 
   it("sends the alert page's name, state and condition, and drops them all with the alert chip", () => {
@@ -926,5 +998,52 @@ describe("Sent rows equal the wire", () => {
     );
     expect([...sent].sort()).toEqual([...wire].sort());
     scope.stop();
+  });
+});
+
+describe("serialize: a drained queue's steer ids (F1 dedupe)", () => {
+  const parts = [
+    { text: "check the deploy", steerId: "stg_2QabcdefghijklmnopqrstuvWXY" },
+    { text: "why?" },
+  ];
+
+  it("names each part as o2-ai reads `context.queued_steers`", () => {
+    const text = "check the deploy\n\nwhy?";
+    const request = serialize(
+      session(),
+      snapshot({ text, queuedParts: parts }),
+      CLIENT,
+      turn(null),
+    );
+    expect(request.message.text).toBe(text);
+    expect(request.context.queued_steers).toEqual([
+      { text: "check the deploy", steer_id: "stg_2QabcdefghijklmnopqrstuvWXY" },
+      { text: "why?" },
+    ]);
+  });
+
+  it("keeps them when an attachment-only item follows the steer", () => {
+    const request = serialize(
+      session(),
+      snapshot({
+        text: "check the deploy",
+        queuedParts: [parts[0]!, { text: "" }],
+      }),
+      CLIENT,
+      turn(null),
+    );
+    expect(request.context.queued_steers).toEqual([
+      { text: "check the deploy", steer_id: "stg_2QabcdefghijklmnopqrstuvWXY" },
+    ]);
+  });
+
+  it("leaves them out when the parts no longer start the message", () => {
+    const request = serialize(
+      session(),
+      snapshot({ text: "edited", queuedParts: parts }),
+      CLIENT,
+      turn(null),
+    );
+    expect(request.context.queued_steers).toBeUndefined();
   });
 });

@@ -15,7 +15,7 @@
 
 import { watch } from "vue";
 
-import type { ChatDetail } from "@/services/assistant";
+import assistant, { type ChatDetail } from "@/services/assistant";
 import { assistantChatQuery } from "@/services/assistant.queries";
 import { raw } from "@/types/i18n";
 
@@ -114,6 +114,8 @@ export function createHistoryCrossTab(ctx: HistoryCtx, records: HistoryRecords) 
     session.turn = { state: "responding.thinking" };
     session.turnMeta.ownedByThisTab = false;
     session.turnMeta.turnId = active.turnId;
+    // An id from a turn this tab ran earlier would name an answer that already ended.
+    session.turnMeta.serverTurnId = active.turnId ?? null;
     session.turnMeta.startedAt ??= deps.now();
     const view = {
       turnId: active.turnId,
@@ -198,7 +200,7 @@ export function createHistoryCrossTab(ctx: HistoryCtx, records: HistoryRecords) 
   ) => {
     const kept = restored.get(sid);
     if (!kept) return;
-    const ending = cardEnding(detail, kept.turnId, kept.card.id, kept.card.kind);
+    const ending = cardEnding(detail, kept.turnId, kept.card, kept.card.kind);
     if (ending) deps.approvals?.()?.release(sid, kept.card.id, ending);
   };
 
@@ -306,6 +308,8 @@ export function createHistoryCrossTab(ctx: HistoryCtx, records: HistoryRecords) 
       if (elsewhere.views[hint.sid]) elsewhere.start(hint.sid, { approval: true, turnId: null });
     }),
     deps.hints.on("history_changed", (hint) => {
+      const org = deps.org();
+      if (org) assistant.noteListChange(org, true);
       if (hint.op === "delete" || hint.op === "clear")
         deletedThere(hint.op === "clear" ? null : hint.sid);
       if (hint.op === "rename" || hint.op === "pin") void changedThere(hint.sid, hint.op);
@@ -332,7 +336,19 @@ export function createHistoryCrossTab(ctx: HistoryCtx, records: HistoryRecords) 
 
   return {
     elsewhere: (sid: Sid | null) => (sid ? (elsewhere.views[sid] ?? null) : null),
-    refreshElsewhere: (sid: Sid) => elsewhere.refresh(sid),
+    refreshElsewhere(sid: Sid) {
+      if (elsewhere.views[sid]) return elsewhere.refresh(sid);
+      const session = ctx.session(sid);
+      // A queued approval can outlive its turn and have no follow watcher.
+      if (
+        ctx.serverMode() &&
+        session?.record.serverBacked &&
+        session.pendingApproval &&
+        session.userOrgKey === ctx.key() &&
+        session.org === deps.org()
+      )
+        void deps.approvals?.()?.reconcile(sid);
+    },
     takeHandedCard,
     dispose() {
       stopLocks();

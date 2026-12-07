@@ -105,6 +105,9 @@ export const alertSettingsSuppressRepeatsSchema = z.boolean().optional();
 /** recovery_destinations: optional. Empty = the recovery follows the firing's destinations. */
 export const alertSettingsRecoveryDestinationsSchema = z.array(z.string()).optional();
 
+/** warning_destinations: optional. Empty = warning-level sends use the firing's destinations. */
+export const alertSettingsWarningDestinationsSchema = z.array(z.string()).optional();
+
 // Seconds the condition must stay clear before recovering; 0 recovers immediately.
 export const makeKeepFiringForSchema = (t: Translator) =>
   z.coerce
@@ -132,6 +135,7 @@ export const makeAlertSettingsShape = (t: Translator) =>
     incident_title_template: alertSettingsIncidentTitleTemplateSchema,
     notify_on_recovery: alertSettingsNotifyOnRecoverySchema,
     recovery_destinations: alertSettingsRecoveryDestinationsSchema,
+    warning_destinations: alertSettingsWarningDestinationsSchema,
     keep_firing_for: makeKeepFiringForSchema(t),
     suppress_repeats: alertSettingsSuppressRepeatsSchema,
   }) as const;
@@ -158,6 +162,7 @@ export const createAlertSettingsSchema = (t: Translator, isRealTime: boolean) =>
     incident_title_template: alertSettingsIncidentTitleTemplateSchema,
     notify_on_recovery: alertSettingsNotifyOnRecoverySchema,
     recovery_destinations: alertSettingsRecoveryDestinationsSchema,
+    warning_destinations: alertSettingsWarningDestinationsSchema,
     keep_firing_for: makeKeepFiringForSchema(t),
     suppress_repeats: alertSettingsSuppressRepeatsSchema,
   });

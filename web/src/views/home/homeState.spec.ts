@@ -19,7 +19,9 @@ import {
   agentHomeState,
   aiTabMode,
   askOffReason,
+  gateHidesAiTab,
   periodToMs,
+  railGate,
   readHomeUrl,
   threadPeriodOf,
 } from "./homeState";
@@ -61,6 +63,15 @@ describe("aiTabMode", () => {
     expect(aiTabMode({ ...loaded, gate: "off_for_org", menu: "enabled" })).toBe("hidden");
     expect(aiTabMode({ ...loaded, gate: "no_permission", menu: "enabled" })).toBe("hidden");
     expect(aiTabMode({ ...loaded, gate: "available", menu: "hidden" })).toBe("hidden");
+  });
+
+  it("keeps the tab, its rail and no Ask box for a role that may read its chats but not chat", () => {
+    const viewer = { ...loaded, gate: "no_permission" as const, menu: "enabled" };
+    expect(aiTabMode({ ...viewer, readsHistory: true })).toBe("default");
+    expect(gateHidesAiTab("no_permission", true)).toBe(false);
+    expect(railGate("no_permission", true)).toBe(true);
+    expect(railGate("no_permission")).toBe(false);
+    expect(railGate("off_for_org", true)).toBe(false);
   });
 
   it("keeps a license-locked tab", () => {

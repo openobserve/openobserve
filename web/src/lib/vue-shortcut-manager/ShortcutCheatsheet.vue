@@ -276,6 +276,7 @@ const capabilities = computed<ShortcutCapabilities>(() => ({
   rbacEnabled: Boolean(store.state.zoConfig?.rbac_enabled),
   aiEnabled: Boolean(store.state.zoConfig?.ai_enabled),
   downtimesEnabled: store.state.zoConfig?.downtimes_enabled === true,
+  cipherKeysEnabled: store.state.zoConfig?.cipher_keys_enabled === true,
   assistantCanChat: assistantCanChat.value?.() ?? false,
 }));
 

@@ -873,3 +873,54 @@ describe("alert lists after an applied write (J4-8)", () => {
     expect(approvalTargetKey({ name: "CPU" })).toBe("CPU");
   });
 });
+
+describe("the follow-up turn an approved write offers", () => {
+  const CREATE = {
+    type: "confirmation_required",
+    id: "apr_8322fe27c073007f4499",
+    kind: "create",
+    operation: "CreateDashboard",
+    tool: "CreateDashboard",
+    targets: [{ type: "dashboard", name: "Checkout" }],
+    args: {},
+  };
+  const RESUME = {
+    approval_id: "apr_8322fe27c073007f4499",
+    query: "[o2-approval-result apr_8322fe27c073007f4499]",
+  };
+
+  async function decide(response: Record<string, unknown>, approved = true) {
+    const { sid, env, dispatcher } = withCard(CREATE);
+    env.confirm.mockResolvedValueOnce(response);
+    return dispatcher.approvals(sid, {
+      kind: "approval",
+      approvalId: CREATE.id,
+      decision: approved ? { approved: true, scope: "once" } : { approved: false, reason: "deny" },
+    });
+  }
+
+  it("hands an approve's resume to the runtime, whether the write succeeded or failed", async () => {
+    const done = await decide({ approved: true, status: "done", resume: RESUME });
+    expect(done).toMatchObject({
+      ok: true,
+      detail: { resume: { approvalId: RESUME.approval_id, query: RESUME.query } },
+    });
+    const failed = await decide({ approved: true, status: "failed", resume: RESUME });
+    expect(failed).toMatchObject({
+      ok: true,
+      detail: { resume: { approvalId: RESUME.approval_id } },
+    });
+  });
+
+  it("offers none without a resume, on a decline, or when the query names another card", async () => {
+    const plain = await decide({ approved: true });
+    expect(plain.ok && (plain.detail as { resume?: unknown }).resume).toBeUndefined();
+    const declined = await decide({ approved: false, resume: RESUME }, false);
+    expect(declined.ok && (declined.detail as { resume?: unknown }).resume).toBeUndefined();
+    const other = await decide({
+      approved: true,
+      resume: { ...RESUME, query: "[o2-approval-result apr_00000000000000000000]" },
+    });
+    expect(other.ok && (other.detail as { resume?: unknown }).resume).toBeUndefined();
+  });
+});

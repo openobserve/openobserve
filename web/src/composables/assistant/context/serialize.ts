@@ -19,6 +19,7 @@ import { uiIntlLocale } from "@/utils/formatters";
 
 import type {
   AssistantSession,
+  ComposerSnapshot,
   ComposerState,
   RequestBuilder,
   SendRequest,
@@ -100,6 +101,8 @@ export const serialize: RequestBuilder = (session, snapshot, client, turn) => {
   const incidentId =
     turn?.rcaChatMode && (turn.mode ?? "chat") === "chat" ? incidentIdOf(page, composer) : null;
   if (incidentId) context.incident_id = incidentId;
+  const queuedSteers = queuedSteersOf(snapshot, typedText);
+  if (queuedSteers) context.queued_steers = queuedSteers;
   const request: SendRequest = {
     org: session.org,
     sid: session.sid,
@@ -127,6 +130,22 @@ export const serialize: RequestBuilder = (session, snapshot, client, turn) => {
   return { ...request, transcript: transcriptOf(session.messages, turn?.userIndex) } as SendRequest;
 };
 
+/** A drained queue's parts as the message starts with them, so the server can drop a steer it already delivered. */
+function queuedSteersOf(
+  snapshot: ComposerSnapshot,
+  typedText: string,
+): { text: string; steer_id?: string }[] | null {
+  // An attachment-only item adds no text, so it is no part of the message's start.
+  const parts = snapshot.queuedParts
+    ?.map((part) => ({
+      text: neutralizeBlockSyntax(part.text.trim()),
+      ...(part.steerId && { steer_id: part.steerId }),
+    }))
+    .filter((part) => part.text || part.steer_id);
+  if (!parts?.some((part) => part.steer_id)) return null;
+  return parts.map((part) => part.text).join("\n\n") === typedText ? parts : null;
+}
+
 /** The whitelist fields of `context` after removals and the time override; never `agent_type` (constraint 41). */
 export function wireContextOf(
   page: PageContext | null,
@@ -141,14 +160,25 @@ export function wireContextOf(
     if (!removed.has(field) && isPresent(value)) out[field] = value;
   }
   delete out.organization_identifier;
-  out.org_id = opts.org || page?.org_id || page?.organization_identifier || "";
+  const pageOrg = page?.org_id || page?.organization_identifier;
+  out.org_id = opts.org || pageOrg || "";
+  const routeOrg = page?.routeQuery?.org_identifier;
+  const differentOrg =
+    (pageOrg && pageOrg !== out.org_id) ||
+    (typeof routeOrg === "string" && routeOrg !== out.org_id);
+  if (differentOrg) delete out.dashboardFolderId;
+  if (!pageOrg || differentOrg) delete out.activeFolder;
   out.currentPage = page?.routeName || page?.currentPage || "";
   const window = opts.window ?? timeWindowOf(page, composer.timeOverride, now);
   // A page with no range sends none, so the agent picks the window from the question.
   if (window.source !== "default") out.timeRange = wireTimeRange(window);
   out.request_timestamp = Math.round(now * 1000);
   delete out.user_timezone;
+  const pageDashboard = out.dashboardId;
+  const pageAlert = out.alertId;
   applyMentions(out, composer.chips);
+  if (out.dashboardId !== pageDashboard) delete out.dashboardFolderId;
+  if (page?.activeFolder?.type === "alerts" && out.alertId !== pageAlert) delete out.activeFolder;
   if (!Array.isArray(out.selectedStreams)) delete out.streamType;
   if (!out.org_id) delete out.org_id;
   if (!out.currentPage) delete out.currentPage;
