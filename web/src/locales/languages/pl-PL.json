@@ -36350,6 +36350,7 @@
   "autoInvestigate": {
     "greeting": "Co powinniśmy zbadać?",
     "greetingNamed": "Co powinniśmy zbadać, {name}?",
+    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
     "placeholder": "Opisz, co poszło nie tak, lub wklej link do alertu bądź incydentu",
     "cards": {
       "whyAlertFired": {
@@ -38511,6 +38512,7 @@
     "welcome": {
       "lastRange": "ostatnie {period}",
       "launcher": {
+        "fixedOff": "{agent}: {reason}",
         "ask": "Zapytaj",
         "inputName": "Zapytaj {product}",
         "recentThreads": "Ostatnie rozmowy",

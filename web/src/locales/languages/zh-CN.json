@@ -36350,6 +36350,7 @@
   "autoInvestigate": {
     "greeting": "我们要调查什么？",
     "greetingNamed": "我们要调查什么，{name}？",
+    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
     "placeholder": "描述出了什么问题，或粘贴告警或事件链接",
     "cards": {
       "whyAlertFired": {
@@ -38511,6 +38512,7 @@
     "welcome": {
       "lastRange": "最近 {period}",
       "launcher": {
+        "fixedOff": "{agent}：{reason}",
         "ask": "提问",
         "inputName": "向 {product} 提问",
         "recentThreads": "最近对话",

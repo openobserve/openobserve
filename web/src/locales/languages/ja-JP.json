@@ -36350,6 +36350,7 @@
   "autoInvestigate": {
     "greeting": "何を調査しましょうか？",
     "greetingNamed": "{name} さん、何を調査しましょうか？",
+    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
     "placeholder": "何が問題だったかを説明するか、アラートやインシデントのリンクを貼り付けてください",
     "cards": {
       "whyAlertFired": {
@@ -38511,6 +38512,7 @@
     "welcome": {
       "lastRange": "過去 {period}",
       "launcher": {
+        "fixedOff": "{agent}: {reason}",
         "ask": "質問",
         "inputName": "{product} に質問",
         "recentThreads": "最近のチャット",

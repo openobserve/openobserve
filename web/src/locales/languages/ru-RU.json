@@ -36350,6 +36350,7 @@
   "autoInvestigate": {
     "greeting": "Что нужно расследовать?",
     "greetingNamed": "Что нужно расследовать, {name}?",
+    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
     "placeholder": "Опишите, что пошло не так, или вставьте ссылку на оповещение или инцидент",
     "cards": {
       "whyAlertFired": {
@@ -38511,6 +38512,7 @@
     "welcome": {
       "lastRange": "за последние {period}",
       "launcher": {
+        "fixedOff": "{agent}: {reason}",
         "ask": "Спросить",
         "inputName": "Спросить {product}",
         "recentThreads": "Недавние чаты",
