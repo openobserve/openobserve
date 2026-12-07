@@ -557,13 +557,32 @@ impl Condition {
     /// `""`, so negations and empty-string matches also return the NULL rows.
     pub fn is_exact(&self) -> bool {
         match self {
-            Condition::NotEqual(..) | Condition::Not(_) | Condition::In(_, _, true) => false,
+            Condition::NotEqual(..) | Condition::In(_, _, true) => false,
+            // SQL drops a negated NULL, while the index keeps every row the inner query misses
+            Condition::Not(condition) => condition.is_exact() && condition.is_never_null(),
             Condition::Equal(_, value) | Condition::StrMatch(_, value, _) => !value.is_empty(),
             Condition::In(_, values, false) => values.iter().all(|value| !value.is_empty()),
             // the plan keeps its own LIKE filter, so the index adds nothing back for it
             Condition::Like { .. } => true,
             Condition::MatchAll(_) | Condition::FuzzyMatchAll(..) | Condition::All() => true,
             Condition::Or(items) | Condition::And(items) => items.iter().all(Condition::is_exact),
+        }
+    }
+
+    /// Whether the SQL filter never yields NULL; match_all guards each field with IS NOT NULL.
+    fn is_never_null(&self) -> bool {
+        match self {
+            Condition::MatchAll(_) | Condition::All() => true,
+            Condition::Or(items) | Condition::And(items) => {
+                items.iter().all(Condition::is_never_null)
+            }
+            Condition::Not(condition) => condition.is_never_null(),
+            Condition::Equal(..)
+            | Condition::NotEqual(..)
+            | Condition::StrMatch(..)
+            | Condition::In(..)
+            | Condition::FuzzyMatchAll(..)
+            | Condition::Like { .. } => false,
         }
     }
 }
@@ -1061,6 +1080,21 @@ mod tests {
                 false,
             ),
             (Condition::MatchAll("error".to_string()), true),
+            (
+                Condition::Not(Box::new(Condition::MatchAll("error".to_string()))),
+                true,
+            ),
+            (
+                Condition::Not(Box::new(Condition::FuzzyMatchAll("error".to_string(), 1))),
+                false,
+            ),
+            (
+                Condition::Not(Box::new(Condition::Or(vec![
+                    Condition::MatchAll("error".to_string()),
+                    eq("auth"),
+                ]))),
+                false,
+            ),
             (Condition::All(), true),
             (Condition::Or(vec![eq("auth"), eq("api")]), true),
             (Condition::Or(vec![eq("auth"), not_eq("api")]), false),
@@ -1080,27 +1114,45 @@ mod tests {
         assert!(!index_condition.is_exact());
     }
 
-    // rows: "auth", "api", NULL, ""; the index writes NULL as "" like the index builder
+    // the index writes NULL as "" like the index builder, and `message` is the FTS field
     fn index_and_sql_rows(condition: &Condition) -> (Vec<u32>, Vec<u32>) {
+        use config::tantivy::tokenizer::{CollectType, O2_TOKENIZER, o2_tokenizer_build};
         use datafusion::arrow::{
-            array::{AsArray, RecordBatch, StringArray},
+            array::{ArrayRef, AsArray, RecordBatch, StringArray, StringViewArray},
             datatypes::Field as ArrowField,
         };
+        use tantivy::schema::{TextFieldIndexing, TextOptions};
 
-        let values = [Some("auth"), Some("api"), None, Some("")];
+        let services = [Some("auth"), Some("api"), None, Some("")];
+        let messages = [Some("disk error"), None, Some("all good"), Some("")];
         let mut builder = tantivy::schema::SchemaBuilder::new();
+        let all = builder.add_text_field(
+            INDEX_FIELD_NAME_FOR_ALL,
+            TextOptions::default().set_indexing_options(
+                TextFieldIndexing::default()
+                    .set_index_option(IndexRecordOption::Basic)
+                    .set_tokenizer(O2_TOKENIZER),
+            ),
+        );
         let service = builder.add_text_field("service", tantivy::schema::STRING);
         let index = tantivy::Index::create_in_ram(builder.build());
+        index
+            .tokenizers()
+            .register(O2_TOKENIZER, o2_tokenizer_build(CollectType::Ingest));
         let mut writer: tantivy::IndexWriter =
             index.writer_with_num_threads(1, 15_000_000).unwrap();
-        for value in values {
+        for (svc, message) in services.iter().zip(messages) {
             writer
-                .add_document(tantivy::doc!(service => value.unwrap_or("")))
+                .add_document(
+                    tantivy::doc!(service => svc.unwrap_or(""), all => message.unwrap_or("")),
+                )
                 .unwrap();
         }
         writer.commit().unwrap();
 
-        let query = condition.to_tantivy_query(&index.schema(), None).unwrap();
+        let query = condition
+            .to_tantivy_query(&index.schema(), Some(all))
+            .unwrap();
         let searcher = index.reader().unwrap().searcher();
         let docs = searcher
             .search(&query, &tantivy::collector::DocSetCollector)
@@ -1108,17 +1160,34 @@ mod tests {
         let mut index_rows = docs.into_iter().map(|doc| doc.doc_id).collect::<Vec<_>>();
         index_rows.sort_unstable();
 
-        let schema = Arc::new(arrow_schema::Schema::new(vec![ArrowField::new(
-            "service",
-            DataType::Utf8,
-            true,
-        )]));
+        // match_all builds its pattern in the configured string type
+        let (message_type, message_array): (DataType, ArrayRef) =
+            if get_config().common.utf8_view_enabled {
+                (
+                    DataType::Utf8View,
+                    Arc::new(StringViewArray::from(messages.to_vec())),
+                )
+            } else {
+                (
+                    DataType::Utf8,
+                    Arc::new(StringArray::from(messages.to_vec())),
+                )
+            };
+        let schema = Arc::new(arrow_schema::Schema::new(vec![
+            ArrowField::new("service", DataType::Utf8, true),
+            ArrowField::new("message", message_type, true),
+        ]));
         let batch = RecordBatch::try_new(
             schema.clone(),
-            vec![Arc::new(StringArray::from(values.to_vec()))],
+            vec![
+                Arc::new(StringArray::from(services.to_vec())),
+                message_array,
+            ],
         )
         .unwrap();
-        let expr = condition.to_physical_expr(&schema, &[]).unwrap();
+        let expr = condition
+            .to_physical_expr(&schema, &["message".to_string()])
+            .unwrap();
         let result = expr
             .evaluate(&batch)
             .unwrap()
@@ -1144,6 +1213,11 @@ mod tests {
             in_list(&["auth"], true),
             Condition::Not(Box::new(eq("auth"))),
             Condition::Or(vec![eq("auth"), not_eq("api")]),
+            Condition::Not(Box::new(Condition::MatchAll("error".to_string()))),
+            Condition::Not(Box::new(Condition::Or(vec![
+                Condition::MatchAll("error".to_string()),
+                eq("auth"),
+            ]))),
         ];
         for condition in cases {
             let (index_rows, sql_rows) = index_and_sql_rows(&condition);
