@@ -36692,7 +36692,6 @@
           "pipelines": "مسارات معالجة",
           "streams": "تدفقات"
         },
-        "noAccess": "لا يوجد وصول إلى {kind}",
         "optionName": "{group}، {label}",
         "pageTime": "وقت الصفحة",
         "retry": "تعذّر تحميل {kind} · إعادة المحاولة",

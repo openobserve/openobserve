@@ -36690,7 +36690,6 @@
           "pipelines": "ไปป์ไลน์",
           "streams": "สตรีม"
         },
-        "noAccess": "ไม่มีสิทธิ์เข้าถึง {kind}",
         "optionName": "{group}, {label}",
         "pageTime": "เวลาของหน้า",
         "retry": "ไม่สามารถโหลด {kind} · ลองใหม่",

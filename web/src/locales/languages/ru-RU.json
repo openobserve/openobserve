@@ -36692,7 +36692,6 @@
           "pipelines": "конвейеры",
           "streams": "потоки"
         },
-        "noAccess": "Нет доступа: {kind}",
         "optionName": "{group}, {label}",
         "pageTime": "Время страницы",
         "retry": "Не удалось загрузить {kind} · Повторить",

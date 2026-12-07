@@ -36692,7 +36692,6 @@
           "pipelines": "パイプライン",
           "streams": "ストリーム"
         },
-        "noAccess": "{kind} へのアクセス権がありません",
         "optionName": "{group}、{label}",
         "pageTime": "ページの時刻",
         "retry": "{kind} を読み込めませんでした · 再試行",

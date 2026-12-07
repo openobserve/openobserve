@@ -36687,7 +36687,6 @@
           "pipelines": "管線",
           "streams": "串流"
         },
-        "noAccess": "無權存取 {kind}",
         "optionName": "{group}，{label}",
         "pageTime": "頁面時間",
         "retry": "無法載入 {kind} · 重試",

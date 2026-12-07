@@ -36692,7 +36692,6 @@
           "pipelines": "pipelines",
           "streams": "streams"
         },
-        "noAccess": "Sem acesso a {kind}",
         "optionName": "{group}, {label}",
         "pageTime": "Hora da página",
         "retry": "Não foi possível carregar {kind} · Tentar novamente",
