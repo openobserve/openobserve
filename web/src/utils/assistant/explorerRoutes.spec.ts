@@ -198,6 +198,24 @@ describe("sqlStatements", () => {
     for (const text of one) expect(sqlStatements(text)).toEqual([text]);
   });
 
+  it("never cuts inside a dollar-quoted literal or a nested comment, as the search parser reads them", () => {
+    const one = [
+      "SELECT $$a;b$$ AS msg FROM logs;",
+      "SELECT $tag$a;$$;b$tag$ AS msg FROM logs",
+      "SELECT * FROM t /* a /* b; */ c; */ WHERE x = 1",
+      "SELECT a$b, 'x' FROM t WHERE c = 1",
+    ];
+    for (const text of one) expect(sqlStatements(text)).toEqual([text]);
+    expect(sqlStatements("SELECT a$x FROM t; SELECT b$x FROM u")).toEqual([
+      "SELECT a$x FROM t",
+      "SELECT b$x FROM u",
+    ]);
+    expect(sqlStatements("SELECT 1; /* a /* b */")).toEqual(["SELECT 1; /* a /* b */"]);
+    expect(whereClauseOf("SELECT * FROM t WHERE msg = $$a  -- b$$ /* x /* y */ */ LIMIT 1")).toBe(
+      "msg = $$a  -- b$$",
+    );
+  });
+
   it("keeps a text with one statement as written, its own semicolon included", () => {
     expect(sqlStatements("SELECT 1;\n")).toEqual(["SELECT 1;\n"]);
     expect(sqlStatements("SELECT 1; -- one")).toEqual(["SELECT 1; -- one"]);

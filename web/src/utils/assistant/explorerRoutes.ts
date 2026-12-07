@@ -39,6 +39,10 @@ const FROM_STREAM = /\bfrom\s+["'`]?([^"'`\s,()]+)["'`]?/i;
 
 const STATEMENT = /^\s*(select|with)\b/i;
 
+// The search parser (sqlparser's PostgreSQL dialect) reads `$tag$…$tag$` as a literal, unless `$` continues a name.
+const DOLLAR_TAG = /^\$[\p{L}\p{N}_]*\$/u;
+const NAME_PART = /[\w$\u0080-\uffff]/;
+
 /** The stream type a URL or the search API may carry; anything else is dropped. */
 export function streamTypeOf(value: unknown): Explorer | undefined {
   return typeof value === "string" && STREAM_TYPES.has(value) ? (value as Explorer) : undefined;
@@ -193,7 +197,7 @@ function withoutComments(clause: string): string {
   for (let i = 0; i < clause.length;) {
     const end = skipSpan(clause, i) ?? clause.length;
     if (end === i) code += clause[i++];
-    else if (clause[i] === "'" || clause[i] === '"') {
+    else if (clause[i] === "'" || clause[i] === '"' || clause[i] === "$") {
       out += code.replace(/\s+/g, " ") + clause.slice(i, end);
       code = "";
       i = end;
@@ -220,9 +224,25 @@ function skipSpan(sql: string, i: number): number | null {
     const eol = sql.indexOf("\n", i);
     return eol < 0 ? sql.length : eol + 1;
   }
-  if (sql.startsWith("/*", i)) {
-    const close = sql.indexOf("*/", i + 2);
-    return close < 0 ? null : close + 2;
+  const tag =
+    char === "$" && !NAME_PART.test(sql[i - 1] ?? "") ? DOLLAR_TAG.exec(sql.slice(i))?.[0] : null;
+  if (tag) {
+    const close = sql.indexOf(tag, i + tag.length);
+    return close < 0 ? null : close + tag.length;
   }
+  if (sql.startsWith("/*", i)) return commentEnd(sql, i);
   return i;
+}
+
+// Block comments nest in the search parser's dialect, so `/* a /* b */ c */` is one comment.
+function commentEnd(sql: string, i: number): number | null {
+  let depth = 0;
+  for (let j = i; j < sql.length - 1; j++) {
+    if (sql.startsWith("/*", j)) depth += 1;
+    else if (sql.startsWith("*/", j)) depth -= 1;
+    else continue;
+    if (depth === 0) return j + 2;
+    j += 1;
+  }
+  return null;
 }
