@@ -269,6 +269,7 @@ describe("ViewPanel", () => {
               "variablesData",
               "width",
               "searchType",
+              "allowPointExplore",
             ],
             emits: [
               "error",
@@ -1033,6 +1034,21 @@ describe("ViewPanel", () => {
 
       expect(wrapper.vm.showLegendsDialog).toBe(false);
       expect(popup.props("open")).toBe(false);
+    });
+  });
+
+  describe("point menu", () => {
+    const renderer = () =>
+      wrapper.findComponent('[data-test="dashboard-viewpanel-panel-schema-renderer"]');
+
+    it.each([
+      [undefined, false],
+      [true, true],
+    ])("allowPointExplore %s gives the chart's point menu %s", async (allow, expected) => {
+      wrapper = createWrapper(allow === undefined ? {} : { allowPointExplore: allow });
+      wrapper.vm.chartData = mockDashboardPanelData.data;
+      await wrapper.vm.$nextTick();
+      expect(renderer().props("allowPointExplore")).toBe(expected);
     });
   });
 

@@ -225,6 +225,7 @@
                     :searchType="searchType"
                     :showLegendsButton="true"
                     :exemplars-override="viewExemplarOverride"
+                    :allowPointExplore="allowPointExplore"
                     @error="handleChartApiError"
                     @updated:data-zoom="onDataZoom"
                     @update:initialVariableValues="onUpdateInitialVariableValues"
@@ -399,6 +400,11 @@ export default defineComponent({
     },
     /** Read-only embedding: hides the notices' editor actions (Use Top N, Edit function). */
     viewOnly: {
+      type: Boolean,
+      default: false,
+    },
+    /** Offers View logs / traces / metrics on a right-clicked point, as the dashboard's own panels do. */
+    allowPointExplore: {
       type: Boolean,
       default: false,
     },

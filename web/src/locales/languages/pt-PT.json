@@ -12624,6 +12624,7 @@
     "edit": "Editar",
     "clone": "Clonar alerta",
     "search": "Pesquisar alertas",
+    "tagFilter": "Filtrar por etiqueta",
     "name": "Nome",
     "addConditions": "Adicionar condições",
     "addCondition": "Adicionar condição",
@@ -18747,6 +18748,7 @@
       "compareEntryHint": "Compare duas versões deste agente lado a lado",
       "failedToLoad": "Falha ao carregar Insights",
       "retry": "Tentar novamente",
+      "cancelledDescription": "Não foram carregados resultados. Atualize para carregar os Insights.",
       "noAgentsInRange": "Nenhum Agente Neste Intervalo",
       "noAgentsDescription": "Nenhum agente GenAI foi detetado para o período selecionado. Tente um intervalo maior, mude para o separador Stream ou configure o mapeamento de agentes nas definições.",
       "viewByStream": "Visualizar por Stream",
@@ -20326,7 +20328,14 @@
       "quality": {
         "issue": "Problema",
         "multiple": "Múltiplo",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (saudável {operator} {threshold})",
+        "namedIssue": "{name}: {value} (saudável: {rule})",
+        "failingScores": "Pontuações com falha",
+        "failingCount": "{count} com falha",
+        "failingScoresLabel": "{count} pontuação com falha: {names} | {count} pontuações com falha: {names}",
+        "openEvaluator": "Abrir trace do avaliador",
+        "openNamedEvaluator": "Abrir trace do avaliador de {name}"
       },
       "inQueue": {
         "none": "Não Enfileirado",
@@ -20865,6 +20874,7 @@
     "datasets": {
       "searchPlaceholder": "Pesquisar Datasets...",
       "newButton": "Novo Dataset",
+      "importButton": "Importar conjunto de dados",
       "loadError": "Falha ao carregar datasets",
       "columns": {
         "name": "Nome",
@@ -20888,10 +20898,19 @@
       "deleteMessage": "Eliminar o conjunto de dados {name} e todos os seus itens? Esta ação não pode ser anulada.",
       "deleteSuccess": "Dataset eliminado",
       "deleteError": "Falha ao eliminar dataset",
+      "import": {
+        "title": "Importar conjunto de dados",
+        "submit": "Importar",
+        "itemsError": "Conjunto de dados criado, mas a importação do CSV falhou. Utilize Importar itens para tentar novamente.",
+        "errors": {
+          "file": "Escolha um ficheiro CSV para importar"
+        }
+      },
       "create": {
         "title": "Novo Dataset",
         "errors": {
-          "name": "O nome é obrigatório"
+          "name": "O nome é obrigatório",
+          "nameInUse": "Já existe outro conjunto de dados com este nome"
         },
         "nameLabel": "Nome",
         "namePlaceholder": "ex.: Qualidade da Resposta de Suporte",
