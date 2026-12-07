@@ -368,6 +368,11 @@ pub(crate) async fn authorize(
         return Err(Refusal::refused(refused, "Search refused by the license"));
     }
 
+    // Before the permission check, whose refusal a security scope can waive.
+    if let Some(refusal) = super::digest_query_refusal(sql, stream_type, &ctx.trace_id) {
+        return Err(refusal);
+    }
+
     if let Some(res) = super::check_sql_stream_permissions(
         sql,
         org_id,

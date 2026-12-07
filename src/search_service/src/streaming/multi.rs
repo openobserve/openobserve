@@ -198,9 +198,11 @@ pub async fn stream_multi_search(
         let chunks = buffered.iter().flatten();
         let records = chunks.clone().map(|p| p.total).max().unwrap_or_default();
         let scan_size: usize = chunks.map(|p| p.scan_size).sum();
-        let pages = run_post_vrl(&trace_id, &org_id, input_fn, buffered);
+        let (pages, compiled) = run_post_vrl(&trace_id, &org_id, input_fn, buffered);
         send_post_vrl_pages(&emit, pages, &held).await;
-        report_post_vrl_usage(usage, records, scan_size).await;
+        if compiled {
+            report_post_vrl_usage(usage, records, scan_size).await;
+        }
     }
 
     log::info!("[HTTP2_STREAM_MULTI trace_id {trace_id}] All {total_queries} queries completed");
@@ -313,13 +315,13 @@ async fn send_post_vrl_pages(
 }
 
 /// Runs the post-search VRL over every query's last chunk, one response per query in query
-/// order. Synchronous because `VRLRuntimeConfig` is `!Send` and cannot cross an `.await`.
+/// order, and whether it compiled. Synchronous because `VRLRuntimeConfig` is `!Send`.
 fn run_post_vrl(
     trace_id: &str,
     org_id: &str,
     input_fn: &str,
     chunks: Vec<Option<Response>>,
-) -> Vec<Response> {
+) -> (Vec<Response>, bool) {
     let mut responses: Vec<Response> = chunks
         .into_iter()
         .enumerate()
@@ -340,16 +342,26 @@ fn run_post_vrl(
                 res.is_partial = true;
                 res.function_error.push(err.clone());
             }
-            return responses;
+            return (responses, false);
         }
     };
 
-    let hits = responses
+    let hits: Vec<Vec<json::Value>> = responses
         .iter_mut()
         .map(|res| std::mem::take(&mut res.hits))
         .collect();
     let (transformed, errors) = if RESULT_ARRAY.is_match(input_fn) {
-        post_vrl_result_array(org_id, &resolver, hits)
+        let query_num = hits.len();
+        match post_vrl_result_array(org_id, &resolver, &hits) {
+            (Some(rows), error) => (rows, vec![error; query_num]),
+            (None, error) => {
+                // Partial, so an alert does not judge rows the VRL never shaped.
+                for res in &mut responses {
+                    res.is_partial = true;
+                }
+                (hits, vec![error; query_num])
+            }
+        }
     } else {
         post_vrl_rows(org_id, &resolver, hits)
     };
@@ -362,19 +374,19 @@ fn run_post_vrl(
         res.hits = rows;
         res.function_error.extend(error);
     }
-    responses
+    (responses, true)
 }
 
-/// A `#ResultArray#` VRL: one call over `[[query0 rows], [query1 rows], ...]`, which returns
-/// the same shape. One call fails every query's rows together, so all share its message.
+/// A `#ResultArray#` VRL: one call over `[[query0 rows], [query1 rows], ...]`, which must return
+/// the same shape, else None. One call fails every query's rows together, so all share its message.
 fn post_vrl_result_array(
     org_id: &str,
     resolver: &VRLResultResolver,
-    queries: Vec<Vec<json::Value>>,
-) -> (Vec<Vec<json::Value>>, Vec<Option<String>>) {
+    queries: &[Vec<json::Value>],
+) -> (Option<Vec<Vec<json::Value>>>, Option<String>) {
     let query_num = queries.len();
     let rows = queries.iter().map(Vec::len).sum();
-    let all = queries.into_iter().map(json::Value::Array).collect();
+    let all = queries.iter().cloned().map(json::Value::Array).collect();
 
     let mut runtime = transform::init_vrl_runtime();
     let (ret, err) = transform::apply_vrl_fn_checked(
@@ -387,7 +399,16 @@ fn post_vrl_result_array(
     let mut errors = transform::VrlRunErrors::default();
     errors.record_rows(rows, err);
 
-    let per_query = ret.as_array().map(Vec::as_slice).unwrap_or_default();
+    let Some(per_query) = ret
+        .as_array()
+        .filter(|q| q.iter().all(json::Value::is_array))
+    else {
+        let message = errors.message();
+        return (
+            None,
+            message.or_else(|| Some("the function must return one array per query".to_string())),
+        );
+    };
     let transformed = (0..query_num)
         .map(|qi| {
             let rows = per_query.get(qi).and_then(|v| v.as_array());
@@ -401,7 +422,7 @@ fn post_vrl_result_array(
                 .collect()
         })
         .collect();
-    (transformed, vec![errors.message(); query_num])
+    (Some(transformed), errors.message())
 }
 
 /// A row VRL: each query's rows one by one, keeping the rows that stay objects.
@@ -510,7 +531,8 @@ mod tests {
         let mut first = chunk(vec![json::json!({"a": 1})]);
         first.as_mut().unwrap().function_error = vec!["clamped".to_string()];
 
-        let responses = run_post_vrl("t", "", "#ResultArray#\n. = [", vec![first]);
+        let (responses, compiled) = run_post_vrl("t", "", "#ResultArray#\n. = [", vec![first]);
+        assert!(!compiled);
         assert!(responses[0].is_partial);
         assert_eq!(responses[0].function_error.len(), 2);
         assert_eq!(responses[0].function_error[0], "clamped");
@@ -543,7 +565,7 @@ for_each(result) -> |_idx, query_hits| {
             chunk(vec![json::json!({"msg": "x"})]),
         ];
 
-        let responses = run_post_vrl("test-trace", "", vrl_fn, buffered);
+        let (responses, _) = run_post_vrl("test-trace", "", vrl_fn, buffered);
         assert_eq!(responses.len(), 2, "Should send one response per query");
 
         // Query 0 had 3 hits → summary should have total=3
@@ -568,7 +590,7 @@ for_each(result) -> |_idx, query_hits| {
             chunk(vec![json::json!({"msg": "b"})]),
         ];
 
-        let responses = run_post_vrl("test-trace", "", invalid_vrl, buffered);
+        let (responses, _) = run_post_vrl("test-trace", "", invalid_vrl, buffered);
         assert_eq!(
             responses.len(),
             2,
@@ -596,7 +618,7 @@ for_each(result) -> |_idx, query_hits| {
             chunk(vec![json::json!({"m": "not json"})]),
         ];
 
-        let responses = run_post_vrl("test-trace", "", vrl_fn, buffered);
+        let (responses, _) = run_post_vrl("test-trace", "", vrl_fn, buffered);
         assert_eq!(responses.len(), 2);
         assert!(responses[0].function_error.is_empty());
         assert_eq!(responses[1].function_error.len(), 1);
@@ -615,12 +637,33 @@ for_each(result) -> |_idx, query_hits| {
             chunk(vec![json::json!({"a": 3})]),
         ];
 
-        let responses = run_post_vrl("test-trace", "", vrl_fn, buffered);
+        let (responses, _) = run_post_vrl("test-trace", "", vrl_fn, buffered);
         assert!(
             responses[0].function_error[0].starts_with("Query function failed on 3 of 3 rows: "),
             "{:?}",
             responses[0].function_error
         );
+        assert_eq!(responses[1].hits, vec![json::json!({"a": 3})]);
+    }
+
+    #[test]
+    fn a_result_array_vrl_returning_one_flat_array_keeps_the_rows() {
+        let buffered = vec![
+            chunk(vec![json::json!({"a": 1})]),
+            chunk(vec![json::json!({"a": 2})]),
+        ];
+
+        let vrl_fn = "#ResultArray# \n. = [{\"flat\": 1}]";
+        let (responses, compiled) = run_post_vrl("t", "", vrl_fn, buffered);
+        assert!(compiled);
+        for (res, a) in responses.iter().zip([1, 2]) {
+            assert!(res.is_partial);
+            assert_eq!(res.hits, vec![json::json!({"a": a})]);
+            assert_eq!(
+                res.function_error,
+                vec!["the function must return one array per query"]
+            );
+        }
     }
 
     /// Test with empty hits for some queries — VRL should still process correctly
@@ -633,7 +676,7 @@ for_each(result) -> |_idx, query_hits| {
         // The second query failed or returned nothing, so it leaves no chunk.
         let buffered = vec![chunk(vec![json::json!({"msg": "data"})]), None];
 
-        let responses = run_post_vrl("test-trace", "", vrl_fn, buffered);
+        let (responses, _) = run_post_vrl("test-trace", "", vrl_fn, buffered);
         assert_eq!(responses.len(), 2);
 
         assert_eq!(responses[0].query_index, Some(0));

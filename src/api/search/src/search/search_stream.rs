@@ -21,7 +21,8 @@ use axum::{
 };
 use config::{
     meta::search::{
-        Request, Response as SearchResponse, SearchEventType, StreamResponses, ValuesRequest,
+        PARTIAL_ERROR_RESPONSE_MESSAGE, Request, Response as SearchResponse, SearchEventType,
+        StreamResponses, ValuesRequest,
     },
     utils::json,
 };
@@ -201,7 +202,15 @@ pub async fn values_http2_stream(
     let run = |tx| stream_search(input, tx).map(Some);
     serve_stream_search(ctx, run, http_span, move |results| {
         reshape_values_page(results, &field, from);
-        if let Some(vrl) = &query_fn {
+
+        // A chunk the search cut short carries the partial notice; the range cut alone does not.
+        let cut_short = results
+            .function_error
+            .iter()
+            .any(|e| e == PARTIAL_ERROR_RESPONSE_MESSAGE);
+        if let Some(vrl) = &query_fn
+            && !cut_short
+        {
             apply_result_array_vrl(results, vrl, &org_id, &stream_name, &trace_id);
         }
     })

@@ -592,7 +592,7 @@ async fn build_search_request_per_field(
     };
 
     // The handlers drop the first `from` rows, since an explicit LIMIT makes the engine ignore it.
-    let limit = req.query.size + from;
+    let limit = req.query.size.saturating_add(from);
     let stream = quote_identifier(stream_name);
     let mut base = req.clone();
     base.query.sql = format!("SELECT {TIMESTAMP_COL_NAME} FROM {stream} {sql_where}");
@@ -1694,10 +1694,16 @@ mod tests {
             );
         }
         let context = include_str!("context.rs");
-        let oss = &context[context
-            .find("#[cfg(not(feature = \"enterprise\"))]\npub(crate) async fn authorize(")
-            .expect("OSS authorize")..];
-        assert!(oss[..oss.find("\n}\n").unwrap()].contains("digest_query_refusal("));
+        for build in ["not(feature = \"enterprise\")", "feature = \"enterprise\""] {
+            let start = context
+                .find(&format!("#[cfg({build})]\npub(crate) async fn authorize("))
+                .unwrap_or_else(|| panic!("{build} authorize"));
+            let body = &context[start..];
+            assert!(
+                body[..body.find("\n}\n").unwrap()].contains("digest_query_refusal("),
+                "{build} authorize must refuse the digest"
+            );
+        }
         for (text, signature, prepare) in [
             (
                 include_str!("mod.rs"),

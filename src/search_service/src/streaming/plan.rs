@@ -18,7 +18,7 @@ use config::{
     meta::{
         function::terminate_vrl,
         search::{Request, Response, SearchEventType},
-        sql::TableReferenceExt,
+        sql::{TableReferenceExt, resolve_stream_names},
     },
     utils::{base64, sql::is_eligible_for_histogram},
 };
@@ -41,6 +41,12 @@ pub(crate) struct SearchPlan {
 impl SearchPlan {
     /// Plans `input` and rewrites its request into the form every partition runs.
     pub(crate) async fn build(input: &mut SearchInput) -> Result<Self, infra::errors::Error> {
+        // The histogram interval follows the window, so the max query range cuts it first; SQL
+        // that does not parse skips the cut and fails in `parse_sql`.
+        let range_streams = resolve_stream_names(&input.req.query.sql).unwrap_or_default();
+        let range_warning = apply_range_limit(input, &range_streams).await;
+        let window = (input.req.query.start_time, input.req.query.end_time);
+
         let (stream_names, row_cap) = parse_sql(input).await?;
 
         // A fold keeps only the last streaming aggs chunk, so earlier slices need not merge.
@@ -55,7 +61,7 @@ impl SearchPlan {
             Some(f) if is_result_array_skip_vrl(&f) => (None, Some(f)),
             row_fn => (row_fn, None),
         };
-        input.req.query.query_fn = row_fn.map(terminate_vrl);
+        input.req.query.query_fn = row_fn.filter(|f| !f.trim().is_empty()).map(terminate_vrl);
 
         let transforms = get_all_transform_keys(&input.org_id).await;
         let sql = &input.req.query.sql;
@@ -69,9 +75,6 @@ impl SearchPlan {
             &mut input.req,
         )
         .await;
-
-        let range_warning = apply_range_limit(input, &stream_names).await;
-        let window = (input.req.query.start_time, input.req.query.end_time);
 
         let is_histogram_eligible = is_eligible_for_histogram(&input.req.query.sql).ok();
         crate::sql::Sql::normalize_query(&mut input.req.query)?;
