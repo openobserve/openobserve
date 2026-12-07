@@ -1941,23 +1941,15 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
 
   const HTTP_FORBIDDEN = 403;
 
-  /** Drops this tab's edits for the stored alert, so the other save is what the form shows. */
-  const reloadEditedAlert = async () => {
-    const id = formData.value.id;
-    if (!id) return;
-    try {
-      const res = await alertsService.get_by_alert_id(
-        store.state.selectedOrganization.identifier,
-        id,
-        activeFolderId.value,
-      );
-      await initializeFormData(res.data);
-    } catch (err: any) {
-      toast({
-        variant: "error",
-        message: err?.response?.data?.message || t("alerts.messages.editConflictReloadFailed"),
-      });
-    }
+  // The host drops its local draft here, or the reopened editor would offer the stale edits back.
+  let beforeConflictReload = () => {};
+  const onBeforeConflictReload = (run: () => void) => {
+    beforeConflictReload = run;
+  };
+  /** Reopens the editor from its URL, so every step component starts from the stored alert. */
+  const reloadEditedAlert = () => {
+    beforeConflictReload();
+    window.location.reload();
   };
 
   const handleAlertError = (err: any) => {
@@ -1968,7 +1960,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
         timeout: 0,
         action: {
           label: t("alerts.messages.reloadAlert"),
-          handler: () => void reloadEditedAlert(),
+          handler: reloadEditedAlert,
           dataTest: "alert-edit-conflict-reload-btn",
         },
       });
@@ -2789,13 +2781,13 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
   // A V0/V1 rule is shown as V2; while it stays unedited, Save writes back the stored shape.
   let loadedLegacyConditions: LegacyAlertConditions | null = null;
 
-  const initializeFormData = async (source: any = props.modelValue) => {
+  const initializeFormData = async () => {
     loadedLegacyConditions = null;
     // Build the full alert object in a LOCAL var, apply every transform, then
     // seed the ONE form with a single form.reset (Rule ③ — NOT a per-field
     // setFieldValue loop, NOT a mirror). The form-only extras (logGroupBy /
     // _meta) are added by resetForm().
-    const data: any = { ...defaultAlertValue(), ...cloneDeep(source) };
+    const data: any = { ...defaultAlertValue(), ...cloneDeep(props.modelValue) };
 
     const route = router.currentRoute.value;
     // A calibration handoff edits the loaded alert after the draft guard starts; it never seeds a new one.
@@ -2818,13 +2810,13 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
 
     // Edit prefill (modelValue carries a saved alert).
     let pendingTimezoneOffset: number | null = null;
-    if (source && source.name != undefined && source.name != "") {
+    if (props.modelValue && props.modelValue.name != undefined && props.modelValue.name != "") {
       beingUpdated.value = true;
       disableColor.value = "grey-5";
       // Replace the working object with the saved alert (mirrors the old
       // `formData.value = cloneDeep(modelValue)` full swap).
       Object.keys(data).forEach((k) => delete data[k]);
-      Object.assign(data, cloneDeep(source));
+      Object.assign(data, cloneDeep(props.modelValue));
       // The swap above replaces every key with the raw GET response, which for
       // a composite carries `alert_type` but not `is_real_time`. Re-derive the
       // composite flag so the composite form (not the scheduled form) renders.
@@ -3434,6 +3426,7 @@ export function useAlertForm(props: AlertFormProps, emit: AlertFormEmit) {
     // Core state
     beingUpdated,
     editVersion,
+    onBeforeConflictReload,
     addAlertForm,
     disableColor,
     formData,

@@ -1005,19 +1005,21 @@ describe("AddAlert (OForm owner)", () => {
       expect(wrapper.vm.editVersion).toBe('"1765000000000002"');
     });
 
-    it("on a conflict offers a reload that shows the other tab's save", async () => {
+    it("on a conflict offers a reload that reopens the editor from the stored alert", async () => {
       (alertsService.update_by_alert_id as any).mockRejectedValueOnce(conflict);
-      const fresh = stored({
-        version: 1765000000000009,
-        trigger_condition: { ...stored().trigger_condition, silence: 33 },
+      const reload = vi.fn();
+      const location = window.location;
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: { ...location, reload },
       });
-      const get = vi.spyOn(alertsService, "get_by_alert_id").mockResolvedValue({ data: fresh });
       wrapper = mountAlert({
         isUpdated: true,
         modelValue: stored(),
         destinations: [{ name: "email" }],
       });
       await flushPromises();
+      const discard = vi.spyOn(wrapper.vm.alertDraft, "discard");
       wrapper.vm.form.setFieldValue("trigger_condition.threshold", 999);
 
       await wrapper.vm.form.handleSubmit();
@@ -1028,15 +1030,13 @@ describe("AddAlert (OForm owner)", () => {
       )?.[0];
       expect(shown).toEqual(expect.objectContaining({ variant: "error", timeout: 0 }));
       expect(wrapper.vm.editVersion).toBe('"1765000000000001"');
+      expect(reload).not.toHaveBeenCalled();
 
       shown.action.handler();
-      await flushPromises();
 
-      expect(get).toHaveBeenCalledWith("default", "alert-1", expect.anything());
-      expect(wrapper.vm.form.state.values.trigger_condition.silence).toBe(33);
-      expect(wrapper.vm.form.state.values.trigger_condition.threshold).toBe(5);
-      expect(wrapper.vm.editVersion).toBe('"1765000000000009"');
-      get.mockRestore();
+      expect(discard).toHaveBeenCalled();
+      expect(reload).toHaveBeenCalledTimes(1);
+      Object.defineProperty(window, "location", { configurable: true, value: location });
     });
 
     it("keeps the plain error toast for a conflict that is not an edit conflict", async () => {

@@ -1714,7 +1714,11 @@ pub async fn update_where<C: ConnectionTrait + TransactionTrait>(
     let old_workflows = if let Some(id) = alert.id
         && guard.is_none()
     {
-        Some(get_by_id(conn, org_id, id).await?.1.workflows)
+        // From the row, not the cache: a cache another node has not refreshed misses a recent link.
+        let (_, stored) = table::alerts::get_by_id(conn, org_id, id)
+            .await?
+            .ok_or(AlertError::AlertNotFound)?;
+        Some(stored.workflows)
     } else {
         None
     };
@@ -2679,6 +2683,10 @@ mod slo_source_guard_tests {
             .unwrap();
         let sync = body.find("delete_workflow_association(").unwrap();
         let announced = body.find("db::alerts::alert::announce_update(").unwrap();
+        assert!(
+            body.contains("table::alerts::get_by_id(conn, org_id, id)"),
+            "the workflows a save diffs against come from the row, not the cache"
+        );
         assert!(precheck < merged && merged < written && written < sync && sync < announced);
     }
 
