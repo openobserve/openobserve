@@ -130,6 +130,17 @@ const mountStep = (stream: "metrics" | "logs" = "metrics") => {
 };
 
 describe("AlertIntentStart", () => {
+  it("offers Write PromQL on a metric only, and hands up a starter query for it", async () => {
+    const metric = mountStep();
+    await flushPromises();
+    await metric.wrapper.find('[data-test="add-alert-intent-promql"]').trigger("click");
+    const [[promql]] = metric.wrapper.findComponent(AlertIntentStart).emitted("scratch")!;
+    expect(promql).toContain("m");
+    const logs = mountStep("logs");
+    await flushPromises();
+    expect(logs.wrapper.find('[data-test="add-alert-intent-promql"]').exists()).toBe(false);
+  });
+
   it("opens a starter as one alert, and keeps the user's picks when the step folds away and back", async () => {
     const { wrapper, select, toggleStep, fills, values } = mountStep();
     await flushPromises();

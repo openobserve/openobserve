@@ -2719,9 +2719,19 @@ export default defineComponent({
       )?.handlePeriodChange?.(minutes);
 
     // The builder or editor sits in section 1, under the chips, so Build It Myself stays here.
-    const startFromScratch = () => {
+    const startFromScratch = (promql?: string) => {
       restoreIntent();
       builtByHand.value = true;
+      const queryConfig = alertForm.step2Ref.value as {
+        updateTab?: (tab: "promql" | "custom") => void;
+      } | null;
+      const onPromql = alertForm.formData.value.query_condition?.type === "promql";
+      // Write PromQL opens the editor on a starter query; Build It Myself goes back to the builder.
+      if (promql !== undefined) {
+        queryConfig?.updateTab?.("promql");
+        if (!alertForm.formData.value.query_condition?.promql)
+          alertForm.setF("query_condition.promql", promql);
+      } else if (onPromql) queryConfig?.updateTab?.("custom");
       void nextTick(() => {
         const row = document.querySelector<HTMLElement>('[data-test="add-alert-watch-row-watch"]');
         if (row) snapScrollRef.value?.revealElement(row);

@@ -50,6 +50,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <!-- Set apart from the starters: it skips them rather than being one. -->
             <span aria-hidden="true" class="bg-border-default mx-1.5 h-4 w-px self-center" />
             <OButton
+              v-if="isMetrics"
+              variant="outline"
+              size="chip"
+              icon-left="code"
+              :class="picked === 'promql' && SELECTED"
+              :aria-pressed="picked === 'promql'"
+              data-test="add-alert-intent-promql"
+              @pointerenter="hovered = 'promql'"
+              @focus="hovered = 'promql'"
+              @blur="hovered = null"
+              @click="pickScratch('promql')"
+              >{{ t("alerts.intent.promql.label") }}</OButton
+            >
+            <OButton
               variant="outline"
               size="chip"
               icon-left="edit"
@@ -59,7 +73,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @pointerenter="hovered = 'scratch'"
               @focus="hovered = 'scratch'"
               @blur="hovered = null"
-              @click="pickScratch"
+              @click="pickScratch()"
               >{{ t("alerts.intent.scratch.label") }}</OButton
             >
           </div>
@@ -506,6 +520,7 @@ import {
   familyMember,
   labelSpellings,
   metricFamilySiblings,
+  metricPromql,
   rankCategory,
   rankGroup,
   rankMeasure,
@@ -562,7 +577,8 @@ const emit = defineEmits<{
   (e: "apply", payload: { fill: IntentFill; label: I18nText }): void;
   /** The chosen intent has a slot nothing on this stream passes for; the form waits for the user's pick. */
   (e: "pending", payload: { intent: IntentId; label: I18nText }): void;
-  (e: "scratch"): void;
+  /** With `promql`, the PromQL editor opens with a starter query for the metric. */
+  (e: "scratch", promql?: string): void;
   /** The sentence's window is the alert's look back. */
   (e: "update:period", minutes: number | ""): void;
   /** The user typed a threshold in the sentence, so it is theirs as if typed in step 2. */
@@ -1235,14 +1251,21 @@ const choose = async (id: IntentId) => {
 const reapply = () => props.active && apply(props.active);
 
 const scratchPressed = computed(() => state.scratch && !props.active);
-const pickScratch = () => {
+const pickScratch = (tab?: "promql") => {
   choosing.value = null;
   state.scratch = true;
-  emit("scratch");
+  if (tab !== "promql") return emit("scratch");
+  emit(
+    "scratch",
+    metricPromql(props.streamName, {
+      counter: isCounter.value,
+      windowMinutes: props.periodMinutes,
+    }),
+  );
 };
 
 // ── Which chip reads as picked, and the one line under the chips ──────────────
-type ChipId = IntentId | "scratch";
+type ChipId = IntentId | "scratch" | "promql";
 // The Alert Type toggle's selected look; colours only, so picking never resizes a chip.
 const SELECTED =
   "bg-toggle-item-active-bg! text-toggle-item-active-text! border-toggle-item-active-border! shadow-xs";
@@ -1252,16 +1275,18 @@ const picked = computed<ChipId | null>(() => {
   const id: ChipId | null =
     choosing.value ??
     props.active ??
-    (scratchPressed.value ? "scratch" : null) ??
+    (scratchPressed.value
+      ? read("query_condition.type") === "promql"
+        ? "promql"
+        : "scratch"
+      : null) ??
     (props.plainCount ? "countWhere" : null);
-  return id === "scratch" || (id && intents.value.includes(id)) ? id : null;
+  return id === "scratch" || id === "promql" || (id && intents.value.includes(id)) ? id : null;
 });
 const helpText = computed(() => {
   const id = hovered.value ?? picked.value;
   if (!id) return "";
-  return t(
-    id === "scratch" ? "alerts.intent.scratch.help" : (`alerts.intent.${id}.help` as I18nKey),
-  );
+  return t(`alerts.intent.${id}.help` as I18nKey);
 });
 
 // The form is the source of truth: what step 2 changed in a starter's query reads back here.

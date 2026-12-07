@@ -16207,6 +16207,10 @@
         "aggOfMeasure": "{agg} of {measure}",
         "aggOfRate": "{agg} of {metric} per second"
       },
+      "promql": {
+        "label": "Write PromQL",
+        "help": "Skip the starters and write the PromQL query yourself."
+      },
       "scratch": {
         "label": "Build It Myself",
         "help": "Skip the starters and write the condition yourself."
