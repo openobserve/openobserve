@@ -707,7 +707,10 @@ const shares = useQuery(
   computed(() => ({
     ...mySharesQuery(org.value),
     enabled:
-      history.mode.value === "server" && !!org.value && capability.value.canShareRead !== "no",
+      history.mode.value === "server" &&
+      !!org.value &&
+      capability.value.sharing &&
+      capability.value.canShareRead !== "no",
   })),
   queryClient,
 );
@@ -743,11 +746,10 @@ const searchLabel = computed(() =>
     ? t("assistant.history.searchInvestigations")
     : t("assistant.history.search"),
 );
-const sharesOffered = computed(
-  () => capability.value.persistence && capability.value.canShare !== "no",
-);
+const sharingOn = computed(() => capability.value.persistence && capability.value.sharing);
+const sharesOffered = computed(() => sharingOn.value && capability.value.canShare !== "no");
 const shareReason = computed(() =>
-  capability.value.persistence && capability.value.canShare === "no"
+  sharingOn.value && capability.value.canShare === "no"
     ? t("assistant.gate.noShare.tooltip")
     : null,
 );

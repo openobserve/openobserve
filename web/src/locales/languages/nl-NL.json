@@ -12350,7 +12350,7 @@
       "streamNameInvalid": "Alarm - {index}: Streamnaam is verplicht, moet in de streamlijst voorkomen en moet een geldige tekenreeks zijn.",
       "destinationsArray": "Alarm - {index}: Bestemmingen moeten een array zijn.",
       "enabledBoolean": "Alarm - {index}: Ingeschakeld moet een Booleaanse waarde zijn.",
-      "tzOffsetNumber": "Alarm - {index}: Tijdzone-offset moet een getal zijn.",
+      "tzOffsetNumber": "Alarm - {index}: De tijdzone-offset moet een geheel aantal minuten van -1439 tot 1439 zijn.",
       "timezoneRequiredForCron": "Alarm - {index}: Tijdzone is vereist wanneer het frequentie type 'cron' is.",
       "destinationNotExist": "Alarm - {index}: de bestemming \"{destination}\" bestaat niet.",
       "createSuccess": "Alarm - {index}: \"{name}\" succesvol aangemaakt \nOpmerking: verwijder het aangemaakte alarmobject {name} uit het json-bestand.",
@@ -12373,12 +12373,13 @@
       "promqlRequired": "Alarm - {index}: PromQL moet worden opgegeven wanneer het type 'promql' is.",
       "vrlFunctionString": "Alarm - {index}: VRL-functie moet een string of null zijn.",
       "multiTimeRangeEmpty": "Alarm - {index}: Multi Time Range moet een lege array of null zijn.",
+      "queryConditionRequired": "Alarm - {index}: Queryvoorwaarde is vereist.",
       "triggerConditionRequired": "Alarm - {index}: Trigger Condition is vereist.",
       "periodPositiveNumber": "Alarm - {index}: Periode moet een positief getal groter dan 0 zijn en moet een getal zijn.",
       "triggerOperatorInvalid": "Alarm - {index}: Operator moet een van de volgende zijn: '=', '!=', '>=', '<=', '>', '<', 'Contains', 'NotContains'.",
       "frequencyPositiveNumber": "Alarm - {index}: Frequentie moet een positief getal groter dan 0 zijn en moet een getal zijn.",
       "cronExpressionString": "Alarm - {index}: Cron-expressie moet een string zijn.",
-      "thresholdPositiveNumber": "Alarm - {index}: Drempelwaarde moet een positief getal groter dan 0 zijn en moet een getal zijn.",
+      "thresholdWholeNumber": "Alarm - {index}: Drempelwaarde moet een geheel getal zijn.",
       "silenceNonNegativeNumber": "Alarm - {index}: De afkoelingsperiode moet een positief getal groter dan of gelijk aan 0 zijn en moet een getal zijn.",
       "frequencyTypeInvalid": "Alarm - {index}: Frequentie Type moet 'minutes' of 'cron' zijn en moet een string zijn.",
       "cronExpressionInvalid": "Alarm - {index}: Cron-expressie moet een geldige cron-expressie zijn."
@@ -12586,7 +12587,11 @@
       "conditionIncomplete": "Queryconditie {index} moet kolom, operator en waarde hebben",
       "invalidOperatorInCondition": "Ongeldige operator \"{operator}\" in conditie {index}",
       "ignoreCaseBoolean": "ignore_case moet een boolean zijn in conditie {index}",
-      "invalidConditionsFormat": "Ongeldig conditieformaat. Moet ofwel items-array of or/and-array gebruiken",
+      "invalidConditionsFormat": "Ongeldig formaat voor voorwaarden. Gebruik een groep met filterType \"group\", logicalOperator AND of OR en een conditions-array, een items-array of een or/and-array",
+      "invalidConditionGroup": "Voorwaarde {index} moet een voorwaarde zijn met filterType \"condition\", of een groep met filterType \"group\", logicalOperator AND of OR en een conditions-array",
+      "conditionLogicalOperator": "Voorwaarde {index} moet logicalOperator AND of OR hebben",
+      "caseInsensitiveBoolean": "case_insensitive moet een boolean zijn in voorwaarde {index}",
+      "invalidConditionValue": "Voorwaarde {index} heeft een waarde die operator \"{operator}\" niet kan gebruiken",
       "multiTimeRangeEmpty": "Multi-tijdbereik moet een lege array of null zijn",
       "sqlQueryRequired": "SQL-query is vereist",
       "selectAllNotAllowed": "Het selecteren van alle kolommen is niet toegestaan. Geef de kolommen expliciet op",
@@ -14407,6 +14412,8 @@
       "sqlValidationRequestFailed": "Fout bij het valideren van de SQL-query. Controleer de query en probeer het opnieuw.",
       "alertUpdated": "Melding succesvol bijgewerkt.",
       "alertUpdatedNoDestination": "Alarm bijgewerkt zonder bestemming.",
+      "editConflict": "Dit alarm is gewijzigd sinds je het hebt geopend. Herlaad om de nieuwste versie te zien; je niet-opgeslagen wijzigingen hier gaan verloren.",
+      "reloadAlert": "Herladen",
       "alertSaved": "Melding succesvol opgeslagen.",
       "alertSavedNoDestination": "Alarm opgeslagen zonder bestemming.",
       "cloneAnomalyFailed": "Kan anomaliedetectie niet klonen",
@@ -17884,8 +17891,7 @@
       "sectionDesc": "Zie wie en hoe er met SSO inlogt, trek de methoden in van gebruikers die zijn vertrokken en los mislukte aanmeldingen op.",
       "droppedAttempts": "{count} oudere poging wordt niet getoond (limiet {limit}) | {count} oudere pogingen worden niet getoond (limiet {limit})",
       "verifiedByDns": "Geverifieerd via DNS-record"
-    },
-    "autobotDesc": "Machtigingen, chat delen en wat het model kan zien"
+    }
   },
   "reports": {
     "history": {
@@ -37942,46 +37948,9 @@
         "level": "Wat het model kan zien",
         "levelAggregates": "Schema en aggregaties",
         "levelRaw": "Schema, aggregaties en ruwe rijen",
-        "levelRawDefault": "Alle toegankelijke gegevens (standaard)",
-        "levelSchema": "Alleen schema",
-        "levelStructureOnly": "Alleen streamstructuur",
-        "levelStructureAndSummaries": "Structuur en samenvattingen",
-        "title": "Gegevens die naar het model worden verzonden",
-        "description": "Kies wat het model kan zien van de gegevens waartoe elk lid toegang heeft.",
-        "aboutProvider": "Antwoorden worden gegenereerd door {provider}.",
-        "aboutRedaction": "Regels voor het redigeren van gevoelige gegevens worden eerst toegepast.",
-        "levelSchemaLine": "Alleen stream- en veldnamen.",
-        "levelAggregatesLine": "Bevat aantallen en percentielen.",
-        "levelRawLine": "Bevat logregels en span-attributen.",
-        "notice": "Het model kan afzonderlijke records zien totdat de agent wordt bijgewerkt om andere opties te ondersteunen.",
-        "aboutProviderRedaction": "Antwoorden worden gegenereerd door {provider}. Regels voor het redigeren van gevoelige gegevens worden eerst toegepast."
+        "levelSchema": "Alleen schema"
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
-      "forbidden": "Je hebt geen toegang tot deze instellingen.",
-      "unsupported": "Per-organization @:{'brand.autobot'} settings need a newer server version.",
-      "saved": "@:{'brand.autobot'} settings saved",
-      "policy": {
-        "title": "Machtigingen en chat delen",
-        "description": "Choose what @:{'brand.autobot'} can do and how members can share chats.",
-        "tier": "Machtigingsmodus",
-        "tierRead": "Alleen-lezen",
-        "tierReadLine": "@:{'brand.autobot'} can inspect data and run queries. Changes are blocked.",
-        "tierPropose": "Planmodus",
-        "tierProposeLine": "@:{'brand.autobot'} can suggest changes. You apply them yourself.",
-        "tierAct": "Vragen om goedkeuring (standaard)",
-        "tierActLine": "Keur een tool één keer goed, voor deze chat of voor toekomstige chats. Verwijderingen vereisen altijd goedkeuring.",
-        "tierNeedsAgent": "De standaardmodus geldt totdat de agent wordt bijgewerkt om andere opties te ondersteunen.",
-        "orgSharing": "Chats delen binnen deze organisatie",
-        "orgSharingLine": "Leden met deeltoegang kunnen chats delen met anderen in deze organisatie.",
-        "publicSharing": "Openbare chatlinks",
-        "publicSharingLine": "Leden met deeltoegang kunnen links maken waarmee een chat wordt geopend zonder in te loggen.",
-        "publicSharingDeploymentOff": "Openbare links zijn uitgeschakeld voor deze deployment.",
-        "publicOff": {
-          "title": "Openbare links uitschakelen?",
-          "message": "{count} bestaande link werkt niet meer. | {count} bestaande links werken niet meer.",
-          "confirm": "Openbare links uitschakelen"
-        }
-      }
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
     },
     "runs": {
       "agent": {

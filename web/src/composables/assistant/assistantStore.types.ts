@@ -609,6 +609,8 @@ export interface AssistantCapability {
   canShare: Tri;
   canShareRead: Tri;
   persistence: boolean;
+  /** Deployment-wide chat sharing (`ai_chat_sharing_enabled`); independent of history. */
+  sharing: boolean;
   publicLinks: boolean;
   publicMaxExpiryDays: number;
   retentionDays?: number;

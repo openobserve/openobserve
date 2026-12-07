@@ -13948,6 +13948,40 @@ export class LogsPage {
             .count();
     }
 
+    // The clipboard is emptied first so a value left by an earlier copy cannot pass for this one.
+    async waitForCopiedText(copy) {
+        await this.page.evaluate(() => navigator.clipboard.writeText(''));
+        await copy();
+        await expect.poll(() => this.readClipboard(), { timeout: 10000 }).not.toBe('');
+        return await this.readClipboard();
+    }
+
+    /** Copy a cell's value with the Copy button in its hover actions; returns the clipboard text. */
+    async copyCellValueFromHoverActions(columnId, rowIndex = 0) {
+        return await this.waitForCopiedText(async () => {
+            const cell = this.page.locator(`td[data-test="o2-table-cell-${columnId}"]`).nth(rowIndex);
+            await cell.waitFor({ state: 'visible', timeout: 30000 });
+            await cell.hover();
+            const copyBtn = this.page
+                .locator(`[data-test="o2-table-cell-hover-actions-${columnId}"]`)
+                .locator('[data-test="logs-cell-actions-copy-btn"]');
+            await copyBtn.waitFor({ state: 'visible', timeout: 10000 });
+            await copyBtn.click();
+        });
+    }
+
+    /** Copy a cell's value with Copy in its right-click menu; returns the clipboard text. */
+    async copyCellValueFromContextMenu(columnId, rowIndex = 0) {
+        return await this.waitForCopiedText(async () => {
+            const cell = this.page.locator(`td[data-test="o2-table-cell-${columnId}"]`).nth(rowIndex);
+            await cell.waitFor({ state: 'visible', timeout: 30000 });
+            await cell.click({ button: 'right' });
+            const copyItem = this.page.locator('[data-test="log-context-menu-copy-value"]');
+            await copyItem.waitFor({ state: 'visible', timeout: 10000 });
+            await copyItem.click();
+        });
+    }
+
     /** Open the logs explorer already scoped to a stream type. */
     async openExplorerForStreamType(streamType) {
         const orgId = getOrgIdentifier();

@@ -167,6 +167,8 @@ pub fn cors_layer() -> CorsLayer {
             header::HeaderName::from_static("last-event-id"),
             // The public dashboard viewer polls conditionally.
             header::IF_NONE_MATCH,
+            // The alert editor saves only while the alert is still at the version it opened.
+            header::IF_MATCH,
             header::HeaderName::from_static(status::INVITE_PROOF_HEADER),
             // MCP OAuth consent and Connected apps calls carry it, and the server refuses them
             // without.
@@ -1665,7 +1667,7 @@ pub fn basic_routes() -> Router {
 
     // Unauthenticated like status pages: the share token is checked in the handler.
     #[cfg(feature = "enterprise")]
-    if get_config().public_ai_chat.enabled {
+    if get_config().ai_chat_sharing.enabled && get_config().public_ai_chat.enabled {
         router = router.route(
             "/api/public/ai_chats/{token}",
             get(openobserve_api_management::request::ai::shares::get_public).route_layer(
@@ -6558,7 +6560,7 @@ mod tests {
             .header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
             .header(
                 header::ACCESS_CONTROL_REQUEST_HEADERS,
-                "if-none-match,x-o2-csrf",
+                "if-none-match,if-match,x-o2-csrf",
             )
             .body(Body::empty())
             .unwrap();
@@ -6573,7 +6575,7 @@ mod tests {
             .to_str()
             .unwrap()
             .to_lowercase();
-        for name in ["if-none-match", "x-o2-csrf"] {
+        for name in ["if-none-match", "if-match", "x-o2-csrf"] {
             assert!(allowed.contains(name), "{allowed}");
         }
         let exposed = get_resp.headers()[header::ACCESS_CONTROL_EXPOSE_HEADERS]

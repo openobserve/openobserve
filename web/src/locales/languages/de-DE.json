@@ -12350,7 +12350,7 @@
       "streamNameInvalid": "Alarm - {index}: Stream-Name ist erforderlich, sollte in der Stream-Liste vorhanden sein und muss eine gültige Zeichenfolge sein.",
       "destinationsArray": "Alarm – {index}: Ziele müssen ein Array sein.",
       "enabledBoolean": "Alarm - {index}: Enabled sollte Boolean sein.",
-      "tzOffsetNumber": "Alarm - {index}: Zeitzonen-Offset sollte eine Zahl sein.",
+      "tzOffsetNumber": "Alarm - {index}: Der Zeitzonen-Offset sollte eine ganze Zahl von Minuten zwischen -1439 und 1439 sein.",
       "timezoneRequiredForCron": "Alarm - {index}: Zeitzone ist erforderlich, wenn der Häufigkeitstyp 'cron' ist.",
       "destinationNotExist": "Alarm - {index}: Das Ziel \"{destination}\" existiert nicht.",
       "createSuccess": "Alarm - {index}: \"{name}\" erfolgreich erstellt \nHinweis: Bitte entfernen Sie das erstellte Alarm-Objekt {name} aus der JSON-Datei.",
@@ -12373,12 +12373,13 @@
       "promqlRequired": "Alarm - {index}: PromQL sollte angegeben werden, wenn der Typ 'promql' ist.",
       "vrlFunctionString": "Alarm - {index}: Die VRL-Funktion sollte eine Zeichenfolge oder null sein.",
       "multiTimeRangeEmpty": "Alarm - {index}: Mehrfacher Zeitbereich sollte ein leeres Array oder null sein.",
+      "queryConditionRequired": "Alarm - {index}: Abfragebedingung ist erforderlich.",
       "triggerConditionRequired": "Alarm - {index}: Auslösebedingung ist erforderlich.",
       "periodPositiveNumber": "Alarm - {index}: Der Zeitraum sollte eine positive Zahl größer als 0 sein und eine Zahl sein.",
       "triggerOperatorInvalid": "Alarm - {index}: Operator sollte einer der folgenden sein: '=', '!=', '>=', '<=', '>', '<', 'Contains', 'NotContains'.",
       "frequencyPositiveNumber": "Alarm - {index}: Die Häufigkeit sollte eine positive Zahl größer als 0 sein und eine Zahl sein.",
       "cronExpressionString": "Alarm - {index}: Der Cron-Ausdruck sollte eine Zeichenfolge sein.",
-      "thresholdPositiveNumber": "Alarm - {index}: Der Schwellenwert sollte eine positive Zahl größer als 0 sein und eine Zahl sein.",
+      "thresholdWholeNumber": "Alarm - {index}: Der Schwellenwert sollte eine ganze Zahl sein.",
       "silenceNonNegativeNumber": "Alarm - {index}: Der Cooldown-Zeitraum sollte eine Zahl größer oder gleich 0 sein.",
       "frequencyTypeInvalid": "Alarm - {index}: Der Häufigkeitstyp muss 'minutes' oder 'cron' sein und sollte eine Zeichenfolge sein.",
       "cronExpressionInvalid": "Alarm - {index}: Der Cron-Ausdruck sollte ein gültiger Cron-Ausdruck sein."
@@ -12586,7 +12587,11 @@
       "conditionIncomplete": "Abfragebedingung {index} muss Spalte, Operator und Wert haben",
       "invalidOperatorInCondition": "Ungültiger Operator \"{operator}\" in Bedingung {index}",
       "ignoreCaseBoolean": "ignore_case muss ein Boolean in Bedingung {index} sein",
-      "invalidConditionsFormat": "Ungültiges Bedingungsformat. Es muss entweder ein Items-Array oder ein Oder/Und-Array verwendet werden",
+      "invalidConditionsFormat": "Ungültiges Bedingungsformat. Verwenden Sie eine Gruppe mit filterType \"group\", logischem Operator AND oder OR und einem conditions-Array, einem items-Array oder einem or/and-Array",
+      "invalidConditionGroup": "Bedingung {index} muss eine Bedingung mit filterType \"condition\" oder eine Gruppe mit filterType \"group\", logicalOperator AND oder OR und einem conditions-Array sein",
+      "conditionLogicalOperator": "Bedingung {index} muss logicalOperator AND oder OR haben",
+      "caseInsensitiveBoolean": "case_insensitive muss in Bedingung {index} ein Boolean sein",
+      "invalidConditionValue": "Bedingung {index} hat einen Wert, den der Operator \"{operator}\" nicht verwenden kann",
       "multiTimeRangeEmpty": "Multi-Zeitraum sollte ein leeres Array oder null sein",
       "sqlQueryRequired": "SQL-Abfrage ist erforderlich",
       "selectAllNotAllowed": "Auswahl aller Spalten ist nicht erlaubt. Bitte geben Sie die Spalten explizit an",
@@ -14407,6 +14412,8 @@
       "sqlValidationRequestFailed": "Fehler bei der Validierung der SQL-Abfrage. Bitte überprüfen Sie die Abfrage und versuchen Sie es erneut.",
       "alertUpdated": "Benachrichtigung erfolgreich aktualisiert.",
       "alertUpdatedNoDestination": "Alarm ohne Ziel aktualisiert.",
+      "editConflict": "Dieser Alarm wurde geändert, seit Sie ihn geöffnet haben. Laden Sie neu, um die neueste Version zu sehen; Ihre hier nicht gespeicherten Änderungen gehen verloren.",
+      "reloadAlert": "Neu laden",
       "alertSaved": "Benachrichtigung erfolgreich gespeichert.",
       "alertSavedNoDestination": "Alarm ohne Ziel gespeichert.",
       "cloneAnomalyFailed": "Fehler beim Klonen der Anomalieerkennung",
@@ -17884,8 +17891,7 @@
       "sectionDesc": "Sehen Sie, wer sich wie per SSO anmeldet, widerrufen Sie die Methoden ausgeschiedener Benutzer und beheben Sie fehlgeschlagene Anmeldungen.",
       "droppedAttempts": "{count} älterer Versuch wird nicht angezeigt (Limit {limit}) | {count} ältere Versuche werden nicht angezeigt (Limit {limit})",
       "verifiedByDns": "Per DNS-Eintrag verifiziert"
-    },
-    "autobotDesc": "Berechtigungen, Chat-Freigabe und was das Modell sehen kann"
+    }
   },
   "reports": {
     "history": {
@@ -37942,46 +37948,9 @@
         "level": "Was das Modell sehen kann",
         "levelAggregates": "Schema und Aggregate",
         "levelRaw": "Schema, Aggregate und Rohzeilen",
-        "levelRawDefault": "Alle zugänglichen Daten (Standard)",
-        "levelSchema": "Nur Schema",
-        "levelStructureOnly": "Nur Stream-Struktur",
-        "levelStructureAndSummaries": "Struktur und Zusammenfassungen",
-        "title": "An das Modell gesendete Daten",
-        "description": "Wählen Sie aus, was das Modell von den Daten sehen kann, auf die jedes Mitglied zugreifen kann.",
-        "aboutProvider": "Antworten werden von {provider} generiert.",
-        "aboutRedaction": "Regeln zur Schwärzung sensibler Daten werden zuerst angewendet.",
-        "levelSchemaLine": "Nur Stream- und Feldnamen.",
-        "levelAggregatesLine": "Enthält Anzahlen und Perzentile.",
-        "levelRawLine": "Enthält Log-Zeilen und Span-Attribute.",
-        "notice": "Das Modell kann einzelne Datensätze sehen, bis der Agent aktualisiert wird, um andere Optionen zu unterstützen.",
-        "aboutProviderRedaction": "Antworten werden von {provider} generiert. Regeln zur Schwärzung sensibler Daten werden zuerst angewendet."
+        "levelSchema": "Nur Schema"
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
-      "forbidden": "Sie haben keinen Zugriff auf diese Einstellungen.",
-      "unsupported": "Per-organization @:{'brand.autobot'} settings need a newer server version.",
-      "saved": "@:{'brand.autobot'} settings saved",
-      "policy": {
-        "title": "Berechtigungen und Chat-Freigabe",
-        "description": "Choose what @:{'brand.autobot'} can do and how members can share chats.",
-        "tier": "Berechtigungsmodus",
-        "tierRead": "Schreibgeschützt",
-        "tierReadLine": "@:{'brand.autobot'} can inspect data and run queries. Changes are blocked.",
-        "tierPropose": "Planmodus",
-        "tierProposeLine": "@:{'brand.autobot'} can suggest changes. You apply them yourself.",
-        "tierAct": "Genehmigung anfordern (Standard)",
-        "tierActLine": "Ein Tool einmal, für diesen Chat oder für zukünftige Chats genehmigen. Löschungen erfordern immer eine Genehmigung.",
-        "tierNeedsAgent": "Der Standardmodus gilt, bis der Agent aktualisiert wird, um andere Optionen zu unterstützen.",
-        "orgSharing": "Chats in dieser Organisation teilen",
-        "orgSharingLine": "Mitglieder mit Freigabezugriff können Chats mit anderen in dieser Organisation teilen.",
-        "publicSharing": "Öffentliche Chat-Links",
-        "publicSharingLine": "Mitglieder mit Freigabezugriff können Links erstellen, die einen Chat ohne Anmeldung öffnen.",
-        "publicSharingDeploymentOff": "Öffentliche Links sind für diese Bereitstellung deaktiviert.",
-        "publicOff": {
-          "title": "Öffentliche Links deaktivieren?",
-          "message": "{count} vorhandener Link funktioniert nicht mehr. | {count} vorhandene Links funktionieren nicht mehr.",
-          "confirm": "Öffentliche Links deaktivieren"
-        }
-      }
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
     },
     "runs": {
       "agent": {

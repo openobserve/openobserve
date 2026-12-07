@@ -390,6 +390,12 @@ describe("AssistantShareControl", () => {
     expect(api.listForChat).not.toHaveBeenCalled();
   });
 
+  it("renders nothing and reads no links when the deployment turns sharing off", async () => {
+    await setup({ sharing: false }, { serverBacked: true });
+    expect(document.querySelector('[data-test="assistant-share-settings"]')).toBeNull();
+    expect(api.listForChat).not.toHaveBeenCalled();
+  });
+
   it("renders nothing without persistence (G5)", async () => {
     await setup({ persistence: false });
     expect(document.querySelector('[data-test="assistant-share-settings"]')).toBeNull();

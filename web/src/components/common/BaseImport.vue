@@ -419,6 +419,7 @@ export default defineComponent({
     watch(jsonFiles, async (newVal: any) => {
       if (newVal && newVal.length > 0) {
         let combinedJson: any[] = [];
+        let parseFailed = false;
 
         for (const file of newVal) {
           try {
@@ -437,16 +438,24 @@ export default defineComponent({
                     }),
                     variant: "error",
                   });
-                  resolve([]);
+                  resolve(null);
                 }
               };
               reader.readAsText(file);
             });
 
-            combinedJson = [...combinedJson, ...result];
+            if (result === null) parseFailed = true;
+            else combinedJson = [...combinedJson, ...result];
           } catch (error) {
             console.error("Error reading file:", error);
           }
+        }
+
+        // "[]" in the editor would import nothing and report success, so leave it empty instead.
+        if (parseFailed && combinedJson.length === 0) {
+          clearRejectedJson();
+          emit("update:jsonArray", jsonArrayOfObj.value);
+          return;
         }
 
         // Update the refs with combined JSON data

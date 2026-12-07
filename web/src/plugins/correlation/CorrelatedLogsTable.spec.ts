@@ -21,6 +21,9 @@ import store from "@/test/unit/helpers/store";
 import rootStore from "@/stores";
 import { nextTick } from "vue";
 
+const { clipboardMock } = vi.hoisted(() => ({ clipboardMock: vi.fn() }));
+vi.mock("@/utils/clipboard", () => ({ copyToClipboard: clipboardMock }));
+
 // Mock the useCorrelatedLogs composable
 vi.mock("@/composables/useCorrelatedLogs", () => ({
   useCorrelatedLogs: vi.fn(() => ({
@@ -720,6 +723,32 @@ describe("CorrelatedLogsTable.vue", () => {
       await nextTick();
 
       expect(wrapper.vm.columnOrder).toEqual(["_timestamp", "field1"]);
+    });
+  });
+
+  describe("Copy", () => {
+    it("copies a text cell value without surrounding quotes", () => {
+      wrapper = createWrapper();
+
+      wrapper.vm.handleCopy("slackb.com");
+
+      expect(clipboardMock).toHaveBeenCalledWith(
+        "slackb.com",
+        expect.anything(),
+        expect.anything(),
+      );
+    });
+
+    it("still copies an object as JSON", () => {
+      wrapper = createWrapper();
+
+      wrapper.vm.handleCopy({ env: "prod" });
+
+      expect(clipboardMock).toHaveBeenCalledWith(
+        '{"env":"prod"}',
+        expect.anything(),
+        expect.anything(),
+      );
     });
   });
 

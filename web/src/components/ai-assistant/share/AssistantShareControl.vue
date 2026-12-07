@@ -182,6 +182,7 @@ const sharesRead = useQuery(() =>
       !!org.value &&
       !!props.sid &&
       capability.value.persistence &&
+      capability.value.sharing &&
       capability.value.canShareRead !== "no" &&
       stored.value,
   }),
@@ -211,7 +212,7 @@ const state = computed(() => {
   const session = view.session.value;
   const turn = view.turn.value;
   return shareButtonState({
-    persistence: capability.value.persistence,
+    persistence: capability.value.persistence && capability.value.sharing,
     canShare: capability.value.canShare,
     denied: isShareDenied(org.value),
     // A history row's chat is not loaded, and a listed chat always holds a turn.

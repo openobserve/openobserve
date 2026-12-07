@@ -230,9 +230,9 @@ export const promRulePreviewQuery = (org: string, expression: string, at: number
 /** Create or update, chosen by the caller; the scope is `alertKeys.all` because the folder a row lands in is rarely the one on screen. */
 export const saveAlertMutation = (org: string, isUpdate: () => boolean) =>
   mutationOptions({
-    mutationFn: (vars: { payload: any; folderId?: string }) =>
+    mutationFn: (vars: { payload: any; folderId?: string; version?: string | null }) =>
       isUpdate()
-        ? alerts.update_by_alert_id(org, vars.payload, vars.folderId)
+        ? alerts.update_by_alert_id(org, vars.payload, vars.folderId, vars.version)
         : alerts.create_by_alert_id(org, vars.payload, vars.folderId),
     // Callers compose their own per-row or per-batch outcome messages.
     meta: { invalidates: [alertKeys.all(org)], silentError: true },

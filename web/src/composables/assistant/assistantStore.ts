@@ -1726,6 +1726,7 @@ function initialCapability(): AssistantCapability {
     canShare: "unknown",
     canShareRead: "unknown",
     persistence: false,
+    sharing: false,
     publicLinks: false,
     publicMaxExpiryDays: 0,
     isAdmin: false,

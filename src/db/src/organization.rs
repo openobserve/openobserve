@@ -338,7 +338,12 @@ pub async fn rename_org(org_id: &str, new_name: &str) -> Result<Organization, an
             return Err(anyhow::anyhow!("Error updating org: {}", e));
         }
         organizations::invalidate_cache(Some(org_id)).await;
-        let org = get_org(org_id).await?;
+        // Both caches may still hold the old name until the watch sees the notice sent below.
+        let org = to_organization(
+            organizations::get_on_writer(org_id)
+                .await
+                .map_err(|e| anyhow::anyhow!("Error getting org: {}", e))?,
+        );
         let _ = put_into_db_coordinator(&key, json::to_vec(&org).unwrap().into(), true, None).await;
 
         #[cfg(feature = "enterprise")]
@@ -1281,6 +1286,30 @@ mod tests {
         }
 
         assert_eq!(listed, [orgs[0].0.clone()]);
+    }
+
+    #[tokio::test]
+    async fn test_rename_returns_the_new_name_while_caches_hold_the_old_one() {
+        if !meta_store_ready().await {
+            return;
+        }
+        let id = format!("t_rename_{}", config::utils::time::now_micros());
+        organizations::add(
+            &id,
+            "old name",
+            config::meta::organization::OrganizationType::Custom,
+        )
+        .await
+        .unwrap();
+        // The watch refreshes this map only after the rename's own notice.
+        let cached = get_org(&id).await.unwrap();
+        ORGANIZATIONS.write().await.insert(id.clone(), cached);
+
+        let renamed = rename_org(&id, "new name").await;
+        ORGANIZATIONS.write().await.remove(&id);
+        organizations::remove(&id).await.unwrap();
+
+        assert_eq!(renamed.unwrap().name, "new name");
     }
 
     #[tokio::test]
