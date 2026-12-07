@@ -1841,6 +1841,8 @@ describe("SearchResult Component", () => {
         service: "checkout",
       });
       await wrapper.vm.openCorrelationFromLog({ _timestamp: 1_000_000_000, service: "payments" });
+      const [oldSignal, newSignal] = findRelatedTelemetry.mock.calls.map((call) => call[5].signal);
+      expect([oldSignal?.aborted, newSignal?.aborted]).toEqual([true, false]);
       answerOld(related("checkout"));
       await old;
       expect(findRelatedTelemetry).toHaveBeenCalledTimes(2);

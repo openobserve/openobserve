@@ -263,11 +263,12 @@ where
     Ok(())
 }
 
-/// Why the request is refused: more `check_streams` than a service lists streams of one type.
-pub(crate) fn check_streams_error(req: &CorrelationRequest, cap: usize) -> Option<String> {
-    let asked = req.check_streams.as_ref()?.len();
-    (asked > cap)
-        .then(|| format!("check_streams lists {asked} streams; at most {cap} can be checked"))
+/// Keeps the first `cap` `check_streams`, the most one registry row lists of a type; the rest
+/// stay unknown, like streams the budget did not reach.
+pub(crate) fn keep_first_check_streams(req: &mut CorrelationRequest, cap: usize) {
+    if let Some(names) = req.check_streams.as_mut() {
+        names.truncate(cap);
+    }
 }
 
 /// Sets `has_data` on the `only` streams, else all, only from a query that finished; errors and
@@ -385,7 +386,8 @@ pub(crate) fn existence_sql(stream: &str, predicate: &Predicate) -> String {
     }
 }
 
-/// Keeps the `ambiguous_locations` of the `places` holding a stream the response still lists.
+/// Keeps the `ambiguous_locations` of the `places` holding a stream the response still lists, and
+/// none when fewer than two are left.
 fn keep_readable_places(response: &mut CorrelationResponse, places: &[PlaceStreams]) {
     let related = &response.related_streams;
     let readable: HashSet<(StreamType, &str)> = [
@@ -407,6 +409,9 @@ fn keep_readable_places(response: &mut CorrelationResponse, places: &[PlaceStrea
     response
         .ambiguous_locations
         .retain(|location| shown.contains(&location));
+    if response.ambiguous_locations.len() < 2 {
+        response.ambiguous_locations.clear();
+    }
 }
 
 /// Adds the batch's answers by stream index to `answered`: one query for the streams whose schema
@@ -947,15 +952,33 @@ mod tests {
         assert_eq!(skipped, ["app_logs", "cart_logs"]);
         // A place none of whose streams the caller may read is not named.
         assert_eq!(r.ambiguous_locations, [at("c1"), at("c3")]);
+        keep_readable_places(&mut r, &places[..2]);
+        assert!(
+            r.ambiguous_locations.is_empty(),
+            "one place is not a choice"
+        );
     }
 
-    #[test]
-    fn more_check_streams_than_the_stream_cap_are_refused() {
-        for (count, refused) in [(2, false), (3, true)] {
-            let mut req = request(true);
-            req.check_streams = Some((0..count).map(|i| format!("m{i}")).collect());
-            assert_eq!(check_streams_error(&req, 2).is_some(), refused, "{count}");
-        }
+    #[tokio::test]
+    async fn only_the_first_cap_check_streams_are_checked_the_rest_stay_unknown() {
+        let names = ["m0", "m1", "m2"];
+        let probe = (names.iter()).fold(FakeProbe::default(), |p, s| {
+            p.with(s, &["service"], Some(true))
+        });
+        let mut r = response(names.map(|s| metric(s, &[("service", "api")])).to_vec());
+        let mut req = request(true);
+        req.check_streams = Some(vec!["m2".into(), "m0".into(), "m1".into()]);
+        keep_first_check_streams(&mut req, 2);
+        filter_then_annotate(&req, &mut r, &[], keep_all, &probe, 0, BUDGET)
+            .await
+            .unwrap();
+        let got: Vec<_> = r
+            .related_streams
+            .metrics
+            .iter()
+            .map(|s| s.has_data)
+            .collect();
+        assert_eq!(got, [Some(true), None, Some(true)], "the first names sent");
     }
 
     #[tokio::test]

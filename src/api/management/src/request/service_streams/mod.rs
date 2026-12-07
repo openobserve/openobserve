@@ -308,7 +308,7 @@ pub async fn list_services(
 pub async fn correlate_streams(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>, // Require authentication
-    #[cfg(feature = "enterprise")] Json(req): Json<CorrelationRequest>,
+    #[cfg(feature = "enterprise")] Json(mut req): Json<CorrelationRequest>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
@@ -330,9 +330,7 @@ pub async fn correlate_streams(
         let cap = o2_enterprise::enterprise::common::config::get_config()
             .service_streams
             .max_streams_per_type;
-        if let Some(e) = has_data::check_streams_error(&req, cap) {
-            return MetaHttpResponse::bad_request(e);
-        }
+        has_data::keep_first_check_streams(&mut req, cap);
         let identity_config = db::system_settings::get_service_identity_config(&org_id).await;
         log::debug!(
             "[correlation] Loaded service_identity config for org {}: sets={}, tracked_alias_ids={:?}",

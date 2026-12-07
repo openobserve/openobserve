@@ -1577,6 +1577,8 @@ export default defineComponent({
 
     // Each lookup and each row change is a new request; an older answer, error or cleanup is dropped.
     let correlationRequest = 0;
+    // Aborting the older lookup stops its server-side search, not only its answer.
+    let correlationAbort: AbortController | null = null;
     const { locked: correlationLicenseLocked } = useLicenseLock("correlation");
 
     const shouldShowInlineDialog = computed(() => {
@@ -1952,6 +1954,9 @@ export default defineComponent({
     const openCorrelationFromLog = async (logData: any, asked: PlaceChoice = {}) => {
       if (correlationLicenseLocked.value) return;
       const call = ++correlationRequest;
+      correlationAbort?.abort();
+      const abort = new AbortController();
+      correlationAbort = abort;
 
       try {
         correlationLoading.value = true;
@@ -1985,7 +1990,7 @@ export default defineComponent({
           5, // 5 minute time window
           sourceStream,
           { start: startTimeMicros, end: endTimeMicros },
-          lookup,
+          { ...lookup, signal: abort.signal },
         );
         if (call !== correlationRequest) return;
 
@@ -2120,6 +2125,8 @@ export default defineComponent({
 
     const clearCorrelationState = () => {
       correlationRequest += 1;
+      correlationAbort?.abort();
+      correlationAbort = null;
       correlationDashboardProps.value = null;
       correlationLoading.value = false;
       correlationError.value = null;
