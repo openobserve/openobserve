@@ -133,7 +133,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OSettingRow
             ref="silenceFieldRef"
             :label="t('alerts.form.remind.label')"
-            :info="
+            :description="
               isRealTime === 'true' ? t('alerts.form.remind.realtimeHelp') : notifyLines.remind
             "
             fill
