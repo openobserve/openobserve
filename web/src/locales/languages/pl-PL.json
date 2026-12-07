@@ -4181,7 +4181,7 @@
           "note": "Efektywne śledzenie i zarządzanie incydentami"
         },
         "sre_agent": {
-          "name": "Agent SRE",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "Automatyczne operacje SRE i spostrzeżenia"
         },
         "ai_assistant": {
@@ -36350,6 +36350,7 @@
   "autoInvestigate": {
     "greeting": "Co powinniśmy zbadać?",
     "greetingNamed": "Co powinniśmy zbadać, {name}?",
+    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
     "placeholder": "Opisz, co poszło nie tak, lub wklej link do alertu bądź incydentu",
     "cards": {
       "whyAlertFired": {
@@ -38511,6 +38512,7 @@
     "welcome": {
       "lastRange": "ostatnie {period}",
       "launcher": {
+        "fixedOff": "{agent}: {reason}",
         "ask": "Zapytaj",
         "inputName": "Zapytaj {product}",
         "recentThreads": "Ostatnie rozmowy",
@@ -39769,7 +39771,7 @@
       "redirect": "Adres powrotny tej aplikacji nie jest dozwolony.",
       "request": "To żądanie jest nieprawidłowe. Zacznij ponownie w swojej aplikacji.",
       "expired": "To żądanie wygasło. Zacznij ponownie w swojej aplikacji.",
-      "session": "Zalogowano się przy użyciu innego konta. Zacznij ponownie w swojej aplikacji.",
+      "session": "Twoje logowanie zmieniło się po otwarciu tej strony. Zaloguj się ponownie, a następnie rozpocznij ponownie z aplikacji.",
       "notAllowedLocal": "Twoja organizacja wyłączyła aplikacje na komputerach użytkowników.",
       "notAllowedWeb": "Twoja organizacja wyłączyła aplikacje internetowe.",
       "notAllowedBlocked": "Ta aplikacja jest zablokowana na tym serwerze.",

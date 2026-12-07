@@ -25,13 +25,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::sso_lock::LockKey;
 
-#[cfg(all(test, feature = "enterprise"))]
+#[cfg(test)]
 tokio::task_local! {
     static REPLICATING: bool;
 }
 
 /// Not under a replicated prefix: an entry describes this region's writes only.
 const OUTBOX_PREFIX: &str = "/sso_outbox/";
+/// Org entries: a build that predates them would sweep one as a KV delete, and never lists this.
+const ORG_OUTBOX_PREFIX: &str = "/sso_outbox_org/";
 const OWNERSHIP_PREFIX: &str = "/org_domain_ownership/";
 /// An older entry is a send that failed or never ran; a younger one may still be in flight.
 pub const RESEND_AFTER: Duration = Duration::from_secs(60);
@@ -91,16 +93,17 @@ impl Noted {
 
 /// Whether SSO writes replicate: Enterprise with the super cluster on.
 pub fn enabled() -> bool {
-    #[cfg(all(test, feature = "enterprise"))]
-    if REPLICATING.try_with(|on| *on).unwrap_or(false) {
-        return true;
-    }
+    #[cfg(test)]
+    let forced = REPLICATING.try_with(|on| *on).unwrap_or(false);
+    #[cfg(not(test))]
+    let forced = false;
     #[cfg(feature = "enterprise")]
-    return o2_enterprise::enterprise::common::config::get_config()
+    let on = o2_enterprise::enterprise::common::config::get_config()
         .super_cluster
         .enabled;
     #[cfg(not(feature = "enterprise"))]
-    false
+    let on = false;
+    forced || on
 }
 
 /// This region's name in a super cluster, which orders two regions' writes of one generation.
@@ -188,15 +191,27 @@ pub fn note_in_transaction(key: &str) -> anyhow::Result<Option<Noted>> {
     Ok(Some(Noted { entry, value }))
 }
 
+/// Writes the entry on the caller's transaction; a meta store outside it (NATS) gets it at once,
+/// so a write that rolls back costs only a sweep resending its key as it stands.
+pub async fn write_noted_on<C: sea_orm::ConnectionTrait>(
+    conn: &C,
+    noted: &Noted,
+) -> anyhow::Result<()> {
+    if infra::mcp_oauth::kv_outside_orm() {
+        get_db()
+            .await
+            .put(&noted.entry.id, noted.value.clone(), false, None)
+            .await?;
+    } else {
+        infra::db::update_on(conn, &noted.entry.id, |_| noted.value.clone()).await?;
+    }
+    Ok(())
+}
+
 /// After the commit, best-effort: an entry not delivered stays for the sweep, which sends the key
 /// as it stands.
 pub async fn send_noted(noted: Noted) {
-    let key = noted.entry.key.clone();
-    let keys = [LockKey::Key(&key)];
-    let work = async { deliver_with(noted.entry, current(&key).await, send).await };
-    if let Err(e) = Box::pin(crate::sso_lock::serialized(&keys, work)).await {
-        log::warn!("[SSO] sending {key} after its commit failed; the outbox resends it: {e}");
-    }
+    send_noted_with(noted, send).await;
 }
 
 /// Writes the org's domain row at a new stamp and sends it as it stands to the other regions; the
@@ -294,7 +309,7 @@ where
             return Err(e);
         }
     }
-    deliver_with(entry, Ok(replica), emit).await?;
+    deliver_with(entry, Ok(Some(replica)), emit).await?;
     Ok(true)
 }
 
@@ -327,7 +342,7 @@ where
 /// have removed the entry, so a lost lease or a failed send puts it back before returning.
 async fn deliver_with<E, EF>(
     entry: Entry,
-    replica: anyhow::Result<Replica>,
+    replica: anyhow::Result<Option<Replica>>,
     emit: E,
 ) -> anyhow::Result<()>
 where
@@ -336,7 +351,10 @@ where
 {
     let sent = async {
         crate::sso_lock::fence().await?;
-        emit(replica?).await
+        match replica? {
+            Some(replica) => emit(replica).await,
+            None => Ok(()),
+        }
     };
     if let Err(e) = sent.await {
         log::error!(
@@ -383,18 +401,34 @@ where
     deliver_with(entry, replica, emit).await
 }
 
+pub(crate) async fn send_noted_with<E, EF>(noted: Noted, emit: E)
+where
+    E: FnOnce(Replica) -> EF,
+    EF: Future<Output = anyhow::Result<()>>,
+{
+    let key = noted.entry.key.clone();
+    let keys = [LockKey::Key(&key)];
+    let work = async { deliver_with(noted.entry, current(&key).await, emit).await };
+    if let Err(e) = Box::pin(crate::sso_lock::serialized(&keys, work)).await {
+        log::warn!("[SSO] sending {key} after its commit failed; the outbox resends it: {e}");
+    }
+}
+
 pub(crate) async fn sweep_with<E, EF>(now: i64, emit: E) -> usize
 where
     E: Fn(Replica) -> EF,
     EF: Future<Output = anyhow::Result<()>>,
 {
-    let listed = match get_db().await.list(OUTBOX_PREFIX).await {
-        Ok(listed) => listed,
-        Err(e) => {
-            log::error!("[SSO] reading the replication outbox failed: {e}");
-            return 0;
+    let mut listed = Vec::new();
+    for prefix in [OUTBOX_PREFIX, ORG_OUTBOX_PREFIX] {
+        match get_db().await.list(prefix).await {
+            Ok(entries) => listed.extend(entries),
+            Err(e) => {
+                log::error!("[SSO] reading the replication outbox {prefix} failed: {e}");
+                return 0;
+            }
         }
-    };
+    }
     let cutoff = now.saturating_sub(i64::try_from(RESEND_AFTER.as_micros()).unwrap_or(i64::MAX));
     let mut due: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut deletes = Vec::new();
@@ -448,7 +482,9 @@ where
         return Ok(false);
     }
     crate::sso_lock::fence().await?;
-    emit(current(key).await?).await?;
+    if let Some(replica) = current(key).await? {
+        emit(replica).await?;
+    }
     for (id, revision) in held {
         if let Err(e) = db.delete_if_revision(id, revision).await {
             log::warn!("[SSO] removing the outbox entry {id} failed: {e}");
@@ -502,19 +538,26 @@ fn writer_lock(key: &str) -> LockKey<'_> {
         .map_or(LockKey::Key(key), |(_, domain)| LockKey::Domain(domain))
 }
 
-/// The message that brings another region to this region's state of `key`.
-async fn current(key: &str) -> anyhow::Result<Replica> {
+/// The message that brings another region to this region's state of `key`; `None` for an org that
+/// is gone, since its delete travels as its own message.
+async fn current(key: &str) -> anyhow::Result<Option<Replica>> {
     if let Some(rest) = key.strip_prefix(OWNERSHIP_PREFIX) {
         let (org_id, domain) = rest
             .split_once('/')
             .ok_or_else(|| anyhow::anyhow!("not an org domain key: {key}"))?;
         let value = infra::table::org_domain_ownership::replica(org_id, domain).await?;
-        return Ok(Replica::Put(key.to_string(), value));
+        return Ok(Some(Replica::Put(key.to_string(), value)));
     }
-    Ok(match get_db().await.get_with_revision_primary(key).await? {
-        Some((value, _)) => Replica::Put(key.to_string(), value),
-        None => Replica::Delete(key.to_string()),
-    })
+    if let Some(org_id) = key.strip_prefix(crate::organization::ORG_KEY_PREFIX) {
+        let value = crate::organization::replica(org_id).await?;
+        return Ok(value.map(|value| Replica::Put(key.to_string(), value)));
+    }
+    Ok(Some(
+        match get_db().await.get_with_revision_primary(key).await? {
+            Some((value, _)) => Replica::Put(key.to_string(), value),
+            None => Replica::Delete(key.to_string()),
+        },
+    ))
 }
 
 async fn note_entry(key: &str, at: i64) -> anyhow::Result<Entry> {
@@ -524,8 +567,13 @@ async fn note_entry(key: &str, at: i64) -> anyhow::Result<Entry> {
 }
 
 fn new_entry(key: &str) -> Entry {
+    let prefix = if key.starts_with(crate::organization::ORG_KEY_PREFIX) {
+        ORG_OUTBOX_PREFIX
+    } else {
+        OUTBOX_PREFIX
+    };
     Entry {
-        id: format!("{OUTBOX_PREFIX}{}", config::ider::generate()),
+        id: format!("{prefix}{}", config::ider::generate()),
         key: key.to_string(),
     }
 }
@@ -588,14 +636,15 @@ async fn forget(id: &str) {
 }
 
 /// Runs `work` as if writes replicated, so a test sees the outbox entries a super cluster writes.
-#[cfg(all(test, feature = "enterprise"))]
+#[cfg(test)]
 pub(crate) async fn replicating<F: Future>(work: F) -> F::Output {
     REPLICATING.scope(true, work).await
 }
 
 #[cfg(test)]
 pub(crate) async fn queued_for(key: &str) -> usize {
-    let listed = get_db().await.list(OUTBOX_PREFIX).await.unwrap();
+    let mut listed = get_db().await.list(OUTBOX_PREFIX).await.unwrap();
+    listed.extend(get_db().await.list(ORG_OUTBOX_PREFIX).await.unwrap());
     listed
         .values()
         .filter_map(|v| serde_json::from_slice::<Stored>(v).ok())
@@ -609,6 +658,10 @@ pub(crate) async fn send(replica: Replica) -> anyhow::Result<()> {
     {
         use o2_enterprise::enterprise::super_cluster::queue;
         match replica {
+            // Other regions insert an org only from its own message type, never from a plain put.
+            Replica::Put(key, value) if key.starts_with(crate::organization::ORG_KEY_PREFIX) => {
+                queue::organization_add(&key, value, infra::db::NEED_WATCH, None).await?
+            }
             Replica::Put(key, value) => queue::put(&key, value, false, None).await?,
             Replica::Delete(key) => queue::delete(&key, false, false, None).await?,
         }

@@ -4181,7 +4181,7 @@
           "note": "Incidenten efficiënt volgen en beheren"
         },
         "sre_agent": {
-          "name": "SRE-agent",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "Geautomatiseerde SRE-activiteiten en -inzichten"
         },
         "ai_assistant": {
@@ -36350,6 +36350,7 @@
   "autoInvestigate": {
     "greeting": "Wat moeten we onderzoeken?",
     "greetingNamed": "Wat moeten we onderzoeken, {name}?",
+    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
     "placeholder": "Beschrijf wat er misging, of plak een link naar een alarm of incident",
     "cards": {
       "whyAlertFired": {
@@ -38511,6 +38512,7 @@
     "welcome": {
       "lastRange": "afgelopen {period}",
       "launcher": {
+        "fixedOff": "{agent}: {reason}",
         "ask": "Vraag",
         "inputName": "Vraag {product}",
         "recentThreads": "Recente chats",
@@ -39769,7 +39771,7 @@
       "redirect": "Het retourneringsadres van deze app is niet toegestaan.",
       "request": "Dit verzoek is ongeldig. Begin opnieuw vanuit je app.",
       "expired": "Dit verzoek is verlopen. Begin opnieuw vanuit je app.",
-      "session": "Je bent met een ander account aangemeld. Begin opnieuw vanuit je app.",
+      "session": "Je aanmelding is gewijzigd sinds deze pagina is geopend. Meld je opnieuw aan en start daarna opnieuw vanuit je app.",
       "notAllowedLocal": "Je organisatie heeft apps op computers van gebruikers uitgeschakeld.",
       "notAllowedWeb": "Je organisatie heeft webapps uitgeschakeld.",
       "notAllowedBlocked": "Deze app is geblokkeerd op deze server.",

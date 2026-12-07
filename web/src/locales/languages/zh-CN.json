@@ -4181,7 +4181,7 @@
           "note": "高效跟踪和管理事件"
         },
         "sre_agent": {
-          "name": "SRE 智能体",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "自动化 SRE 操作和见解"
         },
         "ai_assistant": {
@@ -36350,6 +36350,7 @@
   "autoInvestigate": {
     "greeting": "我们要调查什么？",
     "greetingNamed": "我们要调查什么，{name}？",
+    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
     "placeholder": "描述出了什么问题，或粘贴告警或事件链接",
     "cards": {
       "whyAlertFired": {
@@ -38511,6 +38512,7 @@
     "welcome": {
       "lastRange": "最近 {period}",
       "launcher": {
+        "fixedOff": "{agent}：{reason}",
         "ask": "提问",
         "inputName": "向 {product} 提问",
         "recentThreads": "最近对话",
@@ -39769,7 +39771,7 @@
       "redirect": "不允许使用此应用的返回地址。",
       "request": "此请求无效。请从您的应用重新开始。",
       "expired": "此请求已过期。请从您的应用重新开始。",
-      "session": "您使用了其他账户登录。请从您的应用重新开始。",
+      "session": "此页面打开后，您的登录状态已发生变化。请重新登录，然后从您的应用重新开始。",
       "notAllowedLocal": "您的组织已关闭用户计算机上的应用。",
       "notAllowedWeb": "您的组织已关闭 Web 应用。",
       "notAllowedBlocked": "此应用在此服务器上已被阻止。",
