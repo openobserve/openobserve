@@ -620,6 +620,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @sankey-notice-update="handleSankeyNoticeUpdate"
         @treemap-notice-update="handleTreemapNoticeUpdate"
         @funnel-notice-update="handleFunnelNoticeUpdate"
+        @flame-graph-notice-update="handleFlameGraphNoticeUpdate"
         @panel-diagnostics-update="handlePanelDiagnosticsUpdate"
         @result-metadata-update="handleResultMetadataUpdate"
         @last-triggered-at-update="handleLastTriggeredAtUpdate"
@@ -636,7 +637,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         ref="PanleSchemaRendererRef"
         :allowAnnotationsAdd="!props.injectedPanelData"
         :allowDrilldown="!props.injectedPanelData"
-        :allowPointExplore="!props.injectedPanelData"
+        :allowPointExplore="!!props.allowPointExplore"
         :allowAlertCreation="allowAlertCreation"
         @show-legends="showLegendsDialog = true"
         :showLegendsButton="props.showLegendsButton"
@@ -859,6 +860,7 @@ export default defineComponent({
     "dashboardName",
     "folderName",
     "allowAlertCreation",
+    "allowPointExplore",
     "panelVariablesConfig",
     "simplifiedPanelView",
     "shouldRefreshWithoutCache",
@@ -1092,6 +1094,7 @@ export default defineComponent({
       sankeyNotice,
       treemapNotice,
       funnelNotice,
+      flameGraphNotice,
       maxQueryRangeWarning,
       noticeProps,
       handleResultMetadataUpdate,
@@ -1101,6 +1104,7 @@ export default defineComponent({
       handleSankeyNoticeUpdate,
       handleTreemapNoticeUpdate,
       handleFunnelNoticeUpdate,
+      handleFlameGraphNoticeUpdate,
     } = usePanelNotices(() => store.state.timezone);
 
     // to store and show when the panel was last loaded
@@ -1195,6 +1199,9 @@ export default defineComponent({
         !!treemapNotice.value?.ignoredQueries ||
         !!funnelNotice.value?.skippedRows ||
         !!funnelNotice.value?.ignoredQueries ||
+        !!flameGraphNotice.value?.skippedRows ||
+        !!flameGraphNotice.value?.ignoredQueries ||
+        (!!flameGraphNotice.value?.capped && flameGraphNotice.value.drawnRows > 0) ||
         !!panelDiagnostics.value?.serverPartial ||
         injectedPartial.value ||
         !!panelDiagnostics.value?.functionErrors?.length ||
@@ -1786,6 +1793,7 @@ export default defineComponent({
       handleSankeyNoticeUpdate,
       handleTreemapNoticeUpdate,
       handleFunnelNoticeUpdate,
+      handleFlameGraphNoticeUpdate,
       canEditFromNotice,
       canRefreshFromNotice,
       panelNoticeProps,

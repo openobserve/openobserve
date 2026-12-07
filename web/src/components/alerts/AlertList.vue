@@ -58,6 +58,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           ref="alertStarterRef"
           :alert-type="activeTab === 'anomalyDetection' ? 'anomaly_detection' : 'scheduled'"
           :disabled="!templates.length"
+          :unavailable-reason="newAlertNeedsTemplate ? t('alerts.noTemplatesMsg') : undefined"
           :has-draft="hasNewDraft"
           :draft-saved-at="newDraftSavedAt"
           @open-form="openNewAlertForm"
@@ -1508,7 +1509,7 @@ import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { forbiddenState, type ForbiddenState } from "@/utils/featureGate";
-import { useLicenseLock } from "@/composables/useFeatureLock";
+import { useFeatureLock, useLicenseLock } from "@/composables/useFeatureLock";
 import { announcePolite } from "@/lib/feedback/RegionStatus/announcer";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { focusSearchInput, isInputFocused } from "@/utils/keyboardShortcuts";
@@ -2674,6 +2675,11 @@ export default defineComponent({
     const allAlerts: Ref<any[]> = ref([]);
     // Template onboarding is a first run: a folder holding alerts that a tile or search emptied keeps its own state.
     const noTemplatesEmpty = computed(() => !templates.value.length && !allAlerts.value.length);
+    const { locked: pageLicenseLocked } = useFeatureLock();
+    // A license lock on the page or the Anomaly tab disables New alert too; then the template is not the reason.
+    const newAlertNeedsTemplate = computed(
+      () => !templates.value.length && !pageLicenseLocked.value && !anomalyTabLicenseLocked.value,
+    );
 
     // Watched rather than called from `getAlertsFn`: a folder revisit is served
     // from `allAlertsListByFolderId` by `getAlertsByFolderId`, which never
@@ -3642,8 +3648,10 @@ export default defineComponent({
 
     const getTemplates = (force = false) => {
       const options = templatesQuery(store.state.selectedOrganization.identifier);
-      // The mount read stays cache-first; only the form's refresh button forces a server read.
-      const ready = force
+      // Cache-first, except a cached empty list: it disables New alert, and a template made in
+      // another tab never expires it. The form's refresh button always forces a server read.
+      const reread = force || queryClient.getQueryData(options.queryKey)?.length === 0;
+      const ready = reread
         ? queryClient.invalidateQueries({
             queryKey: options.queryKey,
             exact: true,
@@ -5229,7 +5237,15 @@ export default defineComponent({
       {
         id: "alertsCreate",
         handler: () => {
-          if (isInputFocused() || !templates.value.length) return;
+          if (isInputFocused()) return;
+          if (!templates.value.length) {
+            // The editor and import screens replace the list, so `n` there has no button to explain.
+            const listShown = !showAddAlertDialog.value && !showImportAlertDialog.value;
+            if (newAlertNeedsTemplate.value && listShown) {
+              toast({ variant: "warning", message: t("alerts.noTemplatesMsg") });
+            }
+            return;
+          }
           startNewAlert();
         },
       },
@@ -5289,6 +5305,7 @@ export default defineComponent({
       listFiltered,
       statusErrorEmpty,
       noTemplatesEmpty,
+      newAlertNeedsTemplate,
       noFiringCopy,
       statusUnavailable,
       listLoadFailed,

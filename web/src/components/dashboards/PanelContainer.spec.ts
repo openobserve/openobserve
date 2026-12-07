@@ -2115,6 +2115,25 @@ describe("PanelContainer", () => {
       );
     });
 
+    it("passes the renderer's flame graph notice to the header chips", async () => {
+      wrapper = mountWithChips();
+      wrapper.findComponent({ name: "PanelSchemaRenderer" }).vm.$emit("flame-graph-notice-update", {
+        skippedRows: 0,
+        stackField: "stack",
+        valueField: "value",
+        drawnRows: 1000,
+        largestFirst: true,
+        ignoredQueries: 0,
+        queryIndex: 0,
+        capped: true,
+      });
+      await flushPromises();
+      expect(wrapper.find('[data-test="panel-notice-chip-capped-stacks"]').text()).toBe(
+        "Top 1,000 stacks",
+      );
+      expect(wrapper.vm.hoverRevealClass).toContain("@max-[28rem]/panelbar:hidden");
+    });
+
     it("opens the Query Inspector when a chip is clicked", async () => {
       wrapper = mountWithChips();
       wrapper.vm.metaDataValue({ queries: [{ query: "SELECT 1", variables: [] }] });
@@ -2602,13 +2621,14 @@ describe("PanelContainer", () => {
       expect(body.attributes("data-curated-stale")).toBe("true");
     });
 
-    it("offers the point menu on a dashboard panel, never on an injected result", () => {
+    // Charts embedded outside a dashboard keep the browser's own menu, so the menu is opt-in.
+    it("offers the point menu only where its host opts in", () => {
       const pointExplore = () =>
         wrapper.findComponent({ name: "PanelSchemaRenderer" }).vm.$attrs.allowPointExplore;
       wrapper = createWrapper({ viewOnly: true });
-      expect(pointExplore()).toBe(true);
-      wrapper = createWrapper({ viewOnly: true, injectedPanelData: { data: [] } });
       expect(pointExplore()).toBe(false);
+      wrapper = createWrapper({ viewOnly: true, allowPointExplore: true });
+      expect(pointExplore()).toBe(true);
     });
 
     it("shows an injected result's own note and dims it only when it asks to be", () => {

@@ -245,7 +245,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :key="`${warning.key}-${index}`"
           dense
           :variant="warning.level === 'info' ? 'info' : 'warning'"
-          :content="t(`alerts.prefill.warnings.${warning.key}`, warning.params ?? {})"
+          :content="prefillWarningText(warning, t)"
           :data-test="`add-alert-prefill-warning-${warning.key}`"
         />
       </div>
@@ -1321,6 +1321,7 @@ import {
   isSixFieldCron,
   type AlertFormEmit,
 } from "@/composables/useAlertForm";
+import { prefillWarningText } from "@/utils/alerts/alertPrefill";
 import { useAlertEditorDraft } from "@/composables/alerts/useAlertEditorDraft";
 import { useCalibrationHandoff } from "@/composables/alerts/useCalibrationHandoff";
 import EditorDraftDialogs from "@/components/common/drafts/EditorDraftDialogs.vue";
@@ -2863,6 +2864,7 @@ export default defineComponent({
       STREAM_MENU: { minWidth: "min(28rem, calc(100vw - 2rem))" },
       streamRowSize,
       raw,
+      prefillWarningText,
       siemDetectionId,
       openInSecurity,
       streamPickerOptions,

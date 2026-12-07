@@ -37,24 +37,30 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @click="toggle"
         >{{ t("alertStarter.shell.anotherWay") }}</OButton
       >
-      <OButton
-        v-else
-        variant="primary"
-        size="sm"
-        :disabled="disabled"
-        :aria-label="newLabel"
-        aria-haspopup="dialog"
-        :aria-expanded="isOpen"
-        data-test="alert-list-add-alert-btn"
-        @click="toggle"
-        >{{ t("alerts.add") }}
-        <EditorDraftDot
-          v-if="hasDraft"
-          :saved-at="draftSavedAt ?? null"
-          corner
-          data-test="alert-list-add-alert-draft-dot"
-        />
-      </OButton>
+      <span v-else class="inline-flex">
+        <OButton
+          variant="primary"
+          size="sm"
+          :disabled="disabled"
+          :focusable-unavailable="!!unavailableReason"
+          :aria-label="newLabel"
+          aria-haspopup="dialog"
+          :aria-expanded="isOpen"
+          data-test="alert-list-add-alert-btn"
+          @click="toggle"
+          >{{ t("alerts.add") }}
+          <!-- Its bubble would cover the reason's; the button's name still says draft. -->
+          <EditorDraftDot
+            v-if="hasDraft"
+            :saved-at="draftSavedAt ?? null"
+            corner
+            :tooltip="!unavailableReason"
+            data-test="alert-list-add-alert-draft-dot"
+          />
+          <template v-if="unavailableReason" #unavailable-reason>{{ unavailableReason }}</template>
+        </OButton>
+        <OTooltip v-if="unavailableReason" side="bottom" :content="unavailableReason" />
+      </span>
     </template>
 
     <template v-if="hasDraft && trigger === 'new'" #resume>
@@ -124,6 +130,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import EditorDraftDot from "@/components/common/drafts/EditorDraftDot.vue";
 import CreateStarter from "@/components/create-starter/CreateStarter.vue";
 import type {
@@ -151,6 +158,8 @@ const props = withDefaults(
     /** "new" is the list's New alert button; "another-way" is the new-alert form header's Start another way. */
     trigger?: "new" | "another-way";
     disabled?: boolean;
+    /** Why New alert is disabled; keeps the button focusable so the reason can be read. */
+    unavailableReason?: string;
     /** An unsaved new alert waits in this browser. */
     hasDraft?: boolean;
     draftSavedAt?: number | null;
