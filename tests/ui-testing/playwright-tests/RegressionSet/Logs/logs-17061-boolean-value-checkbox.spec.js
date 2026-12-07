@@ -1,15 +1,14 @@
 const { test, expect, navigateToBase } = require('../../utils/enhanced-baseFixtures.js');
 const testLogger = require('../../utils/test-logger.js');
 const PageManager = require('../../../pages/page-manager.js');
+const { LogsFieldValuesPage } = require('../../../pages/logsPages/logsFieldValuesPage.js');
 const { ingestRows, waitForSearchable, deleteStreamOrFail } = require('../../utils/auto-run-helpers.js');
 const { getOrgIdentifier } = require('../../utils/cloud-auth.js');
 
 const ORG = getOrgIdentifier() || 'default';
 const STREAM = 'e2e_17061_' + Math.random().toString(36).slice(2, 8);
 const FIELD = 'is_filtered';
-// The values list keys rows that lack the field as "\u0000null", which the panel's test id renders as __null__.
-const TRUE_BOX = `[data-test="field-values-panel-checkbox-${FIELD}-true"] button[role="checkbox"]`;
-const MISSING_BOX = `[data-test="field-values-panel-checkbox-${FIELD}-__null__"] button[role="checkbox"]`;
+const MISSING = null;
 
 function fixtureRows() {
   const now = Date.now() * 1000;
@@ -26,6 +25,7 @@ test.describe.configure({ mode: 'serial' });
 
 test.describe('Logs boolean field value checkboxes (PR 17061)', () => {
   let pm;
+  let fieldValues;
 
   test.beforeAll(async ({ request }) => {
     await ingestRows(request, ORG, STREAM, FIXTURE);
@@ -41,43 +41,36 @@ test.describe('Logs boolean field value checkboxes (PR 17061)', () => {
     testLogger.testStart(testInfo.title, testInfo.file);
     await navigateToBase(page);
     pm = new PageManager(page);
+    fieldValues = new LogsFieldValuesPage(page);
     await pm.logsPage.selectStream(STREAM);
     await pm.logsPage.clickRefreshButton();
     await pm.logsPage.clickFieldExpandButton(FIELD);
-    await expect(pm.page.locator(TRUE_BOX)).toBeVisible({ timeout: 30000 });
-    await expect(pm.page.locator(MISSING_BOX)).toBeVisible({ timeout: 30000 });
+    await fieldValues.expectValueCheckboxVisible(FIELD, 'true');
+    await fieldValues.expectValueCheckboxVisible(FIELD, MISSING);
   });
 
   const queryText = async () => (await pm.logsPage.getQueryEditorText()) || '';
 
   test('ticking true checks the true row, not the blank row, and unticking it clears the filter @bug-17061 @P1 @regression @logsRegression', async () => {
-    const trueBox = pm.page.locator(TRUE_BOX);
-    const missingBox = pm.page.locator(MISSING_BOX);
-
-    await trueBox.click();
+    await fieldValues.toggleValue(FIELD, 'true');
     await expect.poll(queryText, { timeout: 15000 }).toMatch(new RegExp(`${FIELD} is true`, 'i'));
-    await expect(trueBox).toHaveAttribute('data-state', 'checked');
-    await expect(missingBox).toHaveAttribute('data-state', 'unchecked');
+    await fieldValues.expectValueChecked(FIELD, 'true', true);
+    await fieldValues.expectValueChecked(FIELD, MISSING, false);
     expect(await queryText()).not.toMatch(/is null/i);
 
-    await trueBox.click();
+    await fieldValues.toggleValue(FIELD, 'true');
     await expect.poll(queryText, { timeout: 15000 }).not.toContain(FIELD);
-    await expect(trueBox).toHaveAttribute('data-state', 'unchecked');
-    await expect(missingBox).toHaveAttribute('data-state', 'unchecked');
+    await fieldValues.expectValueChecked(FIELD, 'true', false);
+    await fieldValues.expectValueChecked(FIELD, MISSING, false);
     expect(await queryText()).not.toMatch(/is null/i);
   });
 
   test('excluding true writes is not true and keeps the true row checked @bug-17061 @P1 @regression @logsRegression', async () => {
-    const trueBox = pm.page.locator(TRUE_BOX);
-    const missingBox = pm.page.locator(MISSING_BOX);
-
-    await pm.page
-      .locator(`[data-test="o-field-list-expansion-${FIELD}"] [data-test="field-values-panel-exclude-mode-btn"]`)
-      .click();
-    await trueBox.click();
+    await fieldValues.switchToExcludeMode(FIELD);
+    await fieldValues.toggleValue(FIELD, 'true');
     await expect.poll(queryText, { timeout: 15000 }).toMatch(new RegExp(`${FIELD} is not true`, 'i'));
-    await expect(trueBox).toHaveAttribute('data-state', 'checked');
-    await expect(missingBox).toHaveAttribute('data-state', 'unchecked');
+    await fieldValues.expectValueChecked(FIELD, 'true', true);
+    await fieldValues.expectValueChecked(FIELD, MISSING, false);
     expect(await queryText()).not.toMatch(/is (not )?null/i);
   });
 });
