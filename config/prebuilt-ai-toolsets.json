@@ -165,14 +165,10 @@
       "label": "Kubernetes",
       "revision": 1,
       "description": "Kubernetes: pod and node logs, resource usage, events, workloads and Helm releases.",
-      "url_template": "{url}",
-      "params": [
-        {"name": "url", "label": "kubernetes-mcp-server URL", "placeholder": "http://kubernetes-mcp-server.<namespace>.svc:8080/mcp"}
-      ],
       "headers": [
         {"name": "Authorization", "placeholder": "Bearer <ServiceAccount token bound to the view ClusterRole>"}
       ],
-      "help": "Run kubernetes-mcp-server with read_only = true and require_oauth = true (plus skip_jwt_verification = true for ServiceAccount tokens), so a request without a token is refused instead of using the server's own credentials. Paste the token of a ServiceAccount bound to the built-in view ClusterRole; it is passed through, so its RBAC limits what the AI can read.",
+      "help": "Enter your kubernetes-mcp-server endpoint, e.g. http://kubernetes-mcp-server.<namespace>.svc:8080/mcp. Run it with read_only = true and require_oauth = true (plus skip_jwt_verification = true for ServiceAccount tokens), so a request without a token is refused instead of using the server's own credentials. Paste the token of a ServiceAccount bound to the built-in view ClusterRole; it is passed through, so its RBAC limits what the AI can read.",
       "allowed_tools": [
         "pods_log",
         "nodes_log",
