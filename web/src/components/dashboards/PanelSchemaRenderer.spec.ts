@@ -979,6 +979,8 @@ describe("PanelSchemaRenderer", () => {
     });
 
     it("keeps a license-locked item visible with its lock and reason", async () => {
+      // A logs chart opens traces only through correlation, so only there can a lock show.
+      asBuild("enterprise");
       const zoConfig = store.state.zoConfig as any;
       const previous = zoConfig.features;
       zoConfig.features = { traces: "locked" };
@@ -1090,6 +1092,75 @@ describe("PanelSchemaRenderer", () => {
       });
       await flushPromises();
       expect(wrapper.vm.pointExplore?.target.queryIndex).toBe(1);
+    });
+
+    it("a time-shifted query before it: View logs reads the clicked query's own panel WHERE", async () => {
+      asBuild("oss");
+      const resultSchema = vi.spyOn(searchService, "result_schema").mockResolvedValue({
+        data: { where_clause: "level = 'info'", cross_links: { stream_links: [], org_links: [] } },
+      } as any);
+      onTestFinished(() => resultSchema.mockRestore());
+      const query = breakdownPanel().queries[0];
+      const errors = "SELECT * FROM \"logs\" WHERE level = 'error'";
+      const infos = "SELECT * FROM \"logs\" WHERE level = 'info'";
+      mockLoadedData(
+        [[{ breakdown_1: "cart" }], [{ breakdown_1: "cart" }], [{ breakdown_1: "cart" }]],
+        [
+          { panelQueryIndex: 0, query: errors, timeRangeGap: { seconds: 0 } },
+          { panelQueryIndex: 0, query: errors, timeRangeGap: { seconds: 86_400_000 } },
+          { panelQueryIndex: 1, query: infos, timeRangeGap: { seconds: 0 } },
+        ],
+      );
+      await mountPanel({
+        panelSchema: breakdownPanel({
+          queries: [{ ...query, config: { time_shift: [{ offSet: "1d" }] } }, { ...query }],
+        }),
+      });
+      wrapper.vm.panelData = {
+        options: {
+          series: [0, 1, 2].map((i) => ({ originalSeriesName: "cart", _queryIndex: i })),
+        },
+        extras: { isTimeSeries: true },
+      };
+      await wrapper.vm.onChartDomContextMenu({
+        x: 10,
+        y: 10,
+        value: 3,
+        seriesIndex: 2,
+        dataIndex: 0,
+        point: { ...pointClick, seriesIndex: 2 },
+      });
+      await flushPromises();
+      await vi.waitFor(() => expect(item("view-logs").exists()).toBe(true));
+      await item("view-logs").trigger("click");
+      await flushPromises();
+
+      expect(resultSchema).toHaveBeenCalledTimes(1);
+      expect((resultSchema.mock.calls[0][0] as any).query.query.sql).toBe(infos);
+      expect(wrapper.vm.cellDrawer).toMatchObject({ open: true, baseWhere: "level = 'info'" });
+    });
+
+    it("a right-click on empty space drops the point lookup still running, so its rows never join the menu", async () => {
+      asBuild("oss");
+      await mountPanel({ allowAlertCreation: true });
+      const onPoint = wrapper.vm.onChartDomContextMenu({
+        x: 10,
+        y: 10,
+        value: 3,
+        seriesIndex: 0,
+        dataIndex: 0,
+        point: pointClick,
+      });
+      wrapper.vm.onChartDomContextMenu({ x: 40, y: 40, value: 2 });
+      await onPoint;
+      await flushPromises();
+      await vi.waitFor(() =>
+        expect(wrapper.find('[data-test="alert-context-menu"]').exists()).toBe(true),
+      );
+
+      expect(wrapper.vm.pointExplore).toBeNull();
+      expect(item("view-logs").exists()).toBe(false);
+      expect(wrapper.find('[data-test="alert-context-menu-above"]').exists()).toBe(true);
     });
 
     it("a point lookup that fails opens the menu as if no point were clicked: Create alert only", async () => {
@@ -1405,6 +1476,53 @@ describe("PanelSchemaRenderer", () => {
       const { drawerOpen, query } = await exploreFromTable(false);
       expect(drawerOpen).toBe(false);
       expect(query.cell_value).toBeUndefined();
+    });
+  });
+
+  // A shared link carries the names into the logs drawer, whose SQL takes them as written.
+  describe("Cell drawer restored from the URL", () => {
+    const restoreFrom = async (names: { field: string; stream: string }) => {
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [{ path: "/", component: { template: "<div />" } }],
+      });
+      await router.push({
+        path: "/",
+        query: {
+          cell_panel: "panel-1",
+          cell_field: names.field,
+          cell_value: "7",
+          cell_vtype: "number",
+          cell_stream: names.stream,
+          cell_stype: "logs",
+          cell_t0: "1",
+          cell_t1: "2",
+        },
+      });
+      wrapper = createWrapper(
+        { panelSchema: { ...defaultProps.panelSchema, type: "table" } },
+        { plugins: [router], stubs: { DashboardLogDrawer: true } },
+      );
+      await flushPromises();
+      return wrapper.vm.cellDrawer;
+    };
+
+    it("reopens the drawer for a plain stream name and a dotted field name", async () => {
+      expect(await restoreFrom({ field: "k8s.pod_name", stream: "default_logs" })).toMatchObject({
+        open: true,
+        field: "k8s.pod_name",
+        stream: "default_logs",
+        value: 7,
+        startTime: 1,
+        endTime: 2,
+      });
+    });
+
+    it.each([
+      ["the field", { field: "level' OR '1'='1", stream: "default" }],
+      ["the stream", { field: "level", stream: "default-logs" }],
+    ])("leaves the drawer closed when %s is not a plain name", async (_case, names) => {
+      expect((await restoreFrom(names)).open).toBe(false);
     });
   });
 
@@ -2611,7 +2729,10 @@ describe("PanelSchemaRenderer", () => {
     });
 
     // Conversion runs when the loader's rows change, so the rows arrive after mount.
-    const loadRowsAfterMount = (metadataQueries: Record<string, unknown>[]) => {
+    const loadRowsAfterMount = (
+      metadataQueries: Record<string, unknown>[],
+      panelDiagnostics = ref<any>(null),
+    ) => {
       const data = ref<any[]>([]);
       vi.mocked(usePanelDataLoader).mockReturnValueOnce({
         data,
@@ -2625,13 +2746,18 @@ describe("PanelSchemaRenderer", () => {
         searchRequestTraceIds: ref([]),
         loadingProgressPercentage: ref(0),
         isPartialData: ref(false),
+        panelDiagnostics,
       } as unknown as ReturnType<typeof usePanelDataLoader>);
       return data;
     };
 
-    it("names the drawn query's own result in a box plot notice past a hidden query", async () => {
+    it("caps a box plot notice past a hidden query by the drawn query's own row limit", async () => {
       const rows = [{ x_axis_1: "a", y_axis_1: 2 }];
-      const data = loadRowsAfterMount([{ panelQueryIndex: 0 }, { panelQueryIndex: 1 }]);
+      const diagnostics = ref<any>({ queries: [{ rowsCapped: true }, { rowsCapped: false }] });
+      const data = loadRowsAfterMount(
+        [{ panelQueryIndex: 0 }, { panelQueryIndex: 1 }],
+        diagnostics,
+      );
       vi.mocked(convertPanelData).mockResolvedValueOnce({
         chartType: "boxplot",
         options: { series: [] },
@@ -2649,8 +2775,119 @@ describe("PanelSchemaRenderer", () => {
       data.value = [rows, rows];
       await flushPromises();
       expect(wrapper.emitted("boxplot-notice-update")?.at(-1)).toEqual([
-        { rawRows: 1, resultIndex: 1 },
+        { rawRows: 1, resultIndex: 0, capped: false },
       ]);
+      diagnostics.value = { queries: [{ rowsCapped: false }, { rowsCapped: true }] };
+      await flushPromises();
+      expect(wrapper.emitted("boxplot-notice-update")?.at(-1)).toEqual([
+        { rawRows: 1, resultIndex: 0, capped: true },
+      ]);
+    });
+
+    it("tells the SQL converter each shown query's own index past a hidden query", async () => {
+      const rows = [{ timestamp: 1, count: 2 }];
+      const data = loadRowsAfterMount([
+        { panelQueryIndex: 0 },
+        { panelQueryIndex: 1 },
+        { panelQueryIndex: 2 },
+      ]);
+      const query = { ...defaultProps.panelSchema.queries[0], customQuery: true };
+      wrapper = createWrapper({
+        panelSchema: {
+          ...defaultProps.panelSchema,
+          queries: [query, { ...query, config: { hide: true } }, query],
+        },
+      });
+      await flushPromises();
+      data.value = [rows, rows, rows];
+      await flushPromises();
+      const schema: any = vi.mocked(convertPanelData).mock.calls.at(-1)?.[0];
+      expect(schema.queries).toHaveLength(2);
+      expect(schema.panelQueryIndexes).toEqual([0, 2]);
+    });
+
+    describe("a hidden SQL query beside a time-shifted one, drawn by the real converter", () => {
+      const countQuery = (config: Record<string, unknown> = {}) => ({
+        query: 'SELECT x_axis_1, count FROM "s"',
+        customQuery: true,
+        fields: {
+          stream: "s",
+          stream_type: "logs",
+          x: [{ alias: "x_axis_1", label: "x_axis_1" }],
+          y: [{ alias: "count", label: "count" }],
+        },
+        config,
+      });
+      const result = (panelQueryIndex: number, periodAsStr = "") => ({
+        panelQueryIndex,
+        timeRangeGap: { seconds: periodAsStr ? 3600 : 0, periodAsStr },
+      });
+      const drawn = async (queries: any[], results: Record<string, unknown>[]) => {
+        const actual = await vi.importActual<typeof import("@/utils/dashboard/convertPanelData")>(
+          "@/utils/dashboard/convertPanelData",
+        );
+        vi.mocked(convertPanelData).mockImplementation(actual.convertPanelData as any);
+        onTestFinished(() => {
+          vi.mocked(convertPanelData).mockResolvedValue({
+            chartType: "line",
+            options: {},
+            extras: { isTimeSeries: true },
+          } as any);
+        });
+        const data = loadRowsAfterMount(results);
+        wrapper = createWrapper({
+          panelSchema: { ...defaultProps.panelSchema, type: "bar", queries },
+        });
+        await flushPromises();
+        // Each result carries its own position + 1, so a mis-paired result shows up in the data.
+        data.value = results.map((_, index) => [{ x_axis_1: "a", count: index + 1 }]);
+        await flushPromises();
+        return wrapper.vm.panelData.options.series.filter((s: any) => s.name);
+      };
+      const hidden = countQuery({ hide: true });
+      const shift = { time_shift: [{ offSet: "1h" }] };
+
+      it.each([
+        [
+          "hidden, shifted, plain",
+          [hidden, countQuery(shift), countQuery()],
+          [result(0), result(1), result(1, "1 Hour ago"), result(2)],
+          ["count", "count (1 Hour ago)", "count (Query 3)"],
+          [2, 3, 4],
+        ],
+        [
+          "hidden, plain, shifted",
+          [hidden, countQuery(), countQuery(shift)],
+          [result(0), result(1), result(2), result(2, "1 Hour ago")],
+          ["count", "count (Query 3)", "count (Query 3) (1 Hour ago)"],
+          [2, 3, 4],
+        ],
+        [
+          "shifted, hidden, plain",
+          [countQuery(shift), hidden, countQuery()],
+          [result(0), result(0, "1 Hour ago"), result(1), result(2)],
+          ["count", "count (1 Hour ago)", "count (Query 3)"],
+          [1, 2, 4],
+        ],
+      ])(
+        "%s: each shown result is drawn and named by its own query",
+        async (_, queries, results, names, values) => {
+          const series = await drawn(queries, results);
+          expect(series.map((s: any) => s.name)).toEqual(names);
+          expect(series.map((s: any) => [s.data].flat(2)[0]?.value ?? [s.data].flat(2)[0])).toEqual(
+            values,
+          );
+        },
+      );
+
+      it("keeps a shifted twin on its primary's colour, apart from the other query", async () => {
+        const [plain, numbered, twin] = await drawn(
+          [hidden, countQuery(), countQuery({ time_shift: [{ offSet: "1h" }] })],
+          [result(0), result(1), result(2), result(2, "1 Hour ago")],
+        );
+        expect(twin.color).toBe(numbered.color);
+        expect(numbered.color).not.toBe(plain.color);
+      });
     });
 
     it("maps a SQL series past a hidden query to its own panel query", () => {
@@ -3451,7 +3688,7 @@ describe("PanelSchemaRenderer", () => {
       extras: {},
     });
 
-    const mountRacing = async () => {
+    const mountRacing = async (panelDiagnostics = ref<any>(null)) => {
       const data = ref<any[]>([]);
       const loading = ref(false);
       const errorDetail = ref({ message: "", code: "" });
@@ -3475,6 +3712,7 @@ describe("PanelSchemaRenderer", () => {
         searchRequestTraceIds: ref([]),
         loadingProgressPercentage: ref(0),
         isPartialData: ref(false),
+        panelDiagnostics,
       } as any);
 
       wrapper = mount(PanelSchemaRenderer, {
@@ -3659,6 +3897,35 @@ describe("PanelSchemaRenderer", () => {
       data.value = [{ ...primary }];
       await flushPromises();
       expect(host.find('[data-test="panel-notice-chip-series-cap"]').exists()).toBe(false);
+    });
+
+    it("emits the flame graph notice with the drawn query's own row cap", async () => {
+      const diagnostics = ref<any>({ queries: [{ rowsCapped: false }, { rowsCapped: true }] });
+      const { data } = await mountRacing(diagnostics);
+      const notice = {
+        skippedRows: 0,
+        stackField: "stack",
+        valueField: "value",
+        drawnRows: 1,
+        largestFirst: true,
+        ignoredQueries: 1,
+        queryIndex: 0,
+      };
+      expect(wrapper.emitted("flame-graph-notice-update")?.[0]).toEqual([null]);
+      vi.mocked(convertPanelData).mockResolvedValueOnce({
+        ...optionsWith("a"),
+        extras: { flameGraphNotice: notice },
+      });
+      data.value = [primary];
+      await flushPromises();
+      expect(wrapper.emitted("flame-graph-notice-update")?.at(-1)).toEqual([
+        { ...notice, capped: false },
+      ]);
+      diagnostics.value = { queries: [{ rowsCapped: true }, { rowsCapped: true }] };
+      await flushPromises();
+      expect(wrapper.emitted("flame-graph-notice-update")?.at(-1)).toEqual([
+        { ...notice, capped: true },
+      ]);
     });
 
     it("emits an empty map notice on mount, clearing a previous chart's chip", async () => {

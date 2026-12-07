@@ -139,6 +139,7 @@ export function usePanelEditor(options: UsePanelEditorOptions) {
     handleSankeyNoticeUpdate,
     handleTreemapNoticeUpdate,
     handleFunnelNoticeUpdate,
+    handleFlameGraphNoticeUpdate,
     handleBoxplotNoticeUpdate,
   } = usePanelNotices(() => store.state.timezone);
 
@@ -881,6 +882,7 @@ export function usePanelEditor(options: UsePanelEditorOptions) {
     handleSankeyNoticeUpdate,
     handleTreemapNoticeUpdate,
     handleFunnelNoticeUpdate,
+    handleFlameGraphNoticeUpdate,
     handleBoxplotNoticeUpdate,
     metaDataValue,
     seriesDataUpdate,

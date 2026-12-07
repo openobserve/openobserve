@@ -10143,6 +10143,14 @@
       "skippedRowsBody": "{count} row has no source or target, or a value that is not a positive number, so it is not drawn. | {count} rows have no source or target, or a value that is not a positive number, so they are not drawn.",
       "treemapSkippedRowsBody": "{count} แถวมีขนาดที่ไม่ใช่จำนวนบวก จึงไม่ถูกวาดและไม่นับรวมในยอดรวม | {count} แถวมีขนาดที่ไม่ใช่จำนวนบวก จึงไม่ถูกวาดและไม่นับรวมในยอดรวม",
       "funnelSkippedRowsBody": "มี {count} แถวที่มีค่าหายไป ไม่ใช่ตัวเลข หรือเป็นค่าติดลบ จึงไม่ถูกวาด | มี {count} แถวที่มีค่าหายไป ไม่ใช่ตัวเลข หรือเป็นค่าติดลบ จึงไม่ถูกวาด",
+      "flameGraphSkippedRowsBody": "{count} แถวไม่มีสแตกใน \"{stackField}\" หรือไม่มีจำนวนที่เป็นบวกใน \"{valueField}\" จึงไม่ถูกวาดหรือนับในยอดรวม | {count} แถวไม่มีสแตกใน \"{stackField}\" หรือไม่มีจำนวนที่เป็นบวกใน \"{valueField}\" จึงไม่ถูกวาดหรือนับในยอดรวม",
+      "flameGraphSkippedRowsCountBody": "{count} แถวไม่มีสแตกใน \"{stackField}\" จึงไม่ถูกวาดหรือนับในยอดรวม | {count} แถวไม่มีสแตกใน \"{stackField}\" จึงไม่ถูกวาดหรือนับในยอดรวม",
+      "flameGraphNoStackBody": "ไม่มีคอลัมน์ใดเก็บสแตกแบบพับ (เฟรมที่เชื่อมด้วย \";\") ดังนั้น {count} แถวจึงไม่ถูกวาด ตั้งค่าฟิลด์สแตกในการกำหนดค่าพาเนล | ไม่มีคอลัมน์ใดเก็บสแตกแบบพับ (เฟรมที่เชื่อมด้วย \";\") ดังนั้น {count} แถวจึงไม่ถูกวาด ตั้งค่าฟิลด์สแตกในการกำหนดค่าพาเนล",
+      "flameGraphCappedTitle": "สแตกถูกตัดตามขีดจำกัดจำนวนแถว",
+      "flameGraphTopStacksChip": "สแตกอันดับสูงสุด {count} รายการ | สแตกอันดับสูงสุด {count} รายการ",
+      "flameGraphTopStacksBody": "คิวรีถึงขีดจำกัดจำนวนแถวแล้ว จึงวาดเฉพาะสแตกอันดับสูงสุด {count} รายการ และยอดรวมนับเฉพาะรายการเหล่านั้น | คิวรีถึงขีดจำกัดจำนวนแถวแล้ว จึงวาดเฉพาะสแตกอันดับสูงสุด {count} รายการ และยอดรวมนับเฉพาะรายการเหล่านั้น",
+      "flameGraphQueryOrderStacksChip": "สแตก {count} รายการตามลำดับคิวรี | สแตก {count} รายการตามลำดับคิวรี",
+      "flameGraphQueryOrderStacksBody": "คิวรีถึงขีดจำกัดจำนวนแถวโดยไม่ได้เรียงตามค่าจากมากไปน้อย จึงวาดสแตก {count} รายการตามลำดับของคิวรี สแตกที่ใหญ่ที่สุดอาจหายไป และยอดรวมนับเฉพาะรายการเหล่านั้น เรียงตามค่าจากมากไปน้อยเพื่อเก็บสแตกที่ใหญ่ที่สุด | คิวรีถึงขีดจำกัดจำนวนแถวโดยไม่ได้เรียงตามค่าจากมากไปน้อย จึงวาดสแตก {count} รายการตามลำดับของคิวรี สแตกที่ใหญ่ที่สุดอาจหายไป และยอดรวมนับเฉพาะรายการเหล่านั้น เรียงตามค่าจากมากไปน้อยเพื่อเก็บสแตกที่ใหญ่ที่สุด",
       "boxplotCappedChip": "สถิติแบบสุ่มตัวอย่าง",
       "boxplotCappedTitle": "สถิติจากแถวแรกเท่านั้น",
       "boxplotCappedBody": "สถิติใช้เฉพาะแถวแรก {count} แถวที่คิวรีส่งคืนเท่านั้น โหมด Builder ให้สถิติที่แม่นยำ | สถิติใช้เฉพาะแถวแรก {count} แถวที่คิวรีส่งคืนเท่านั้น โหมด Builder ให้สถิติที่แม่นยำ",
@@ -10408,6 +10416,7 @@
       "invalidVariableDependency": "Invalid dependency: {child} cannot depend on {parent}",
       "nestedArgPath": "{field} → Arg {index}",
       "seriesLimitWarningCounts": "Showing {shown} of {total} series to keep the chart fast",
+      "querySeriesName": "{name} (คิวรี {index})",
       "heatmapRowsCapped": "Showing {shown} of {total} rows to stay within the heatmap cell limit",
       "heatmapColumnsCapped": "Showing the last {shownColumns} of {totalColumns} columns and {shownRows} of {totalRows} rows to stay within the heatmap cell limit",
       "heatmapDuplicateCells": "Duplicate (x, y) rows found: {count}; each affected cell shows the first row's value",
@@ -12625,6 +12634,7 @@
     "edit": "แก้ไข",
     "clone": "Clone alert",
     "search": "Search Alert",
+    "tagFilter": "กรองตามแท็ก",
     "name": "ชื่อ",
     "addConditions": "Add Conditions",
     "addCondition": "Add Condition",
@@ -14651,7 +14661,7 @@
         "noResults": "Your query returned no results — the alert will only fire once matching data appears.",
         "savedFunctionCopied": "The function body was copied into the alert. Later edits to the saved function will not apply to it.",
         "panelVariablesFixed": "ตัวแปรแดชบอร์ด {variables} ถูกแทนที่ด้วยค่าปัจจุบันแล้ว การแจ้งเตือนจะเก็บค่าเหล่านั้นไว้และไม่ติดตามการเปลี่ยนแปลงในแดชบอร์ดในภายหลัง",
-        "unsupportedPanelType": "The \"{type}\" panel type has no row count to alert on; check the query before saving.",
+        "unsupportedPanelType": "พาเนล {type} ไม่มีจำนวนแถวสำหรับการแจ้งเตือน ตรวจสอบคิวรีก่อนบันทึก",
         "unresolvedQuery": "The query could not be resolved into something an alert can run.",
         "noStream": "No stream is selected, so there is nothing to alert on.",
         "emptyQuery": "There is no query to create an alert from.",
@@ -18748,7 +18758,7 @@
       "compareEntryHint": "Compare two versions of this agent side by side",
       "failedToLoad": "Failed to load Insights",
       "retry": "Retry",
-      "cancelledDescription": "ยังไม่ได้โหลดผลลัพธ์ รีเฟรชเพื่อโหลด Insights",
+      "cancelledDescription": "ไม่มีผลลัพธ์ที่โหลด กรุณารีเฟรชเพื่อโหลด Insights",
       "noAgentsInRange": "No Agents In This Range",
       "noAgentsDescription": "No GenAI agents were detected for the selected time window. Try a wider range, switch to the Stream tab, or configure agent mapping in settings.",
       "viewByStream": "View by Stream",
@@ -20332,10 +20342,10 @@
         "numericIssue": "{name} {value} (ค่าปกติ {operator} {threshold})",
         "namedIssue": "{name}: {value} (ค่าปกติ: {rule})",
         "failingScores": "คะแนนที่ไม่ผ่าน",
-        "failingCount": "{count} คะแนนไม่ผ่าน",
-        "failingScoresLabel": "{count} คะแนนไม่ผ่าน: {names} | {count} คะแนนไม่ผ่าน: {names}",
-        "openEvaluator": "เปิดเทรซตัวประเมิน",
-        "openNamedEvaluator": "เปิดเทรซตัวประเมินสำหรับ {name}"
+        "failingCount": "{count} รายการไม่ผ่าน",
+        "failingScoresLabel": "{count} คะแนนที่ไม่ผ่าน: {names} | {count} คะแนนที่ไม่ผ่าน: {names}",
+        "openEvaluator": "เปิดเทรซของตัวประเมิน",
+        "openNamedEvaluator": "เปิดเทรซของตัวประเมินสำหรับ {name}"
       },
       "inQueue": {
         "none": "Not Enqueued",
@@ -20901,9 +20911,9 @@
       "import": {
         "title": "นำเข้าชุดข้อมูล",
         "submit": "นำเข้า",
-        "itemsError": "สร้างชุดข้อมูลแล้ว แต่การนำเข้า CSV ล้มเหลว ใช้ นำเข้ารายการ เพื่อลองใหม่",
+        "itemsError": "สร้างชุดข้อมูลแล้ว แต่การนำเข้า CSV ล้มเหลว โปรดใช้ นำเข้ารายการ เพื่อลองอีกครั้ง",
         "errors": {
-          "file": "เลือกไฟล์ CSV ที่ต้องการนำเข้า"
+          "file": "เลือกไฟล์ CSV เพื่อนำเข้า"
         }
       },
       "create": {
@@ -22844,7 +22854,7 @@
       "noFunctionDefinition": "No function definition found.",
       "noStreamSaveView": "No stream available to save view.",
       "viewAppliedSuccess": "{name} view applied successfully.",
-      "viewAppliedRangeShortened": "นำมุมมอง {name} ไปใช้แล้ว โดยปรับช่วงเวลาให้สั้นลงเหลือ {hours} ชั่วโมงสุดท้ายของช่วงเวลาที่บันทึกไว้ ซึ่งเป็นช่วงเวลาคิวรีสูงสุดสำหรับสตรีมนี้",
+      "viewAppliedRangeShortened": "นำไปใช้วิว {name} แล้ว ช่วงเวลาถูกย่อให้เหลือ {hours} ชั่วโมงล่าสุดของช่วงที่บันทึกไว้ ซึ่งเป็นช่วงเวลาคิวรีสูงสุดสำหรับสตรีมนี้ | นำไปใช้วิว {name} แล้ว ช่วงเวลาถูกย่อให้เหลือ {hours} ชั่วโมงล่าสุดของช่วงที่บันทึกไว้ ซึ่งเป็นช่วงเวลาคิวรีสูงสุดสำหรับสตรีมนี้",
       "errorApplyingSavedView": "Error while applying saved view.",
       "provideValidViewName": "Please provide valid view name.",
       "errorSavingView": "Error while saving view: {e}",

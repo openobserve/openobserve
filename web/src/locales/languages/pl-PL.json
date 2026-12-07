@@ -10145,6 +10145,14 @@
       "skippedRowsBody": "{count} wiersz: brak źródła lub celu albo wartość nie jest liczbą dodatnią, więc nie jest rysowany. | {count} wierszy: brak źródła lub celu albo wartość nie jest liczbą dodatnią, więc nie są rysowane.",
       "treemapSkippedRowsBody": "{count} wiersz ma rozmiar, który nie jest liczbą dodatnią, więc nie jest rysowany ani liczony w sumach. | {count} wierszy ma rozmiar, który nie jest liczbą dodatnią, więc nie są rysowane ani liczone w sumach.",
       "funnelSkippedRowsBody": "{count} wiersz zawiera wartość brakującą, niebędącą liczbą lub ujemną, dlatego nie jest rysowany. | {count} wierszy zawiera wartość brakującą, niebędącą liczbą lub ujemną, dlatego nie są rysowane.",
+      "flameGraphSkippedRowsBody": "{count} wiersz nie ma stosu w \"{stackField}\" ani liczby dodatniej w \"{valueField}\", więc nie jest rysowany ani liczony w sumie. | {count} wierszy nie ma stosu w \"{stackField}\" ani liczby dodatniej w \"{valueField}\", więc nie jest rysowanych ani liczonych w sumie.",
+      "flameGraphSkippedRowsCountBody": "{count} wiersz nie ma stosu w \"{stackField}\", więc nie jest rysowany ani liczony w sumie. | {count} wierszy nie ma stosu w \"{stackField}\", więc nie jest rysowanych ani liczonych w sumie.",
+      "flameGraphNoStackBody": "Żadna kolumna nie zawiera złożonych stosów (ramki połączone \";\"), więc {count} wiersz nie jest rysowany. Ustaw pole stosu w konfiguracji panelu. | Żadna kolumna nie zawiera złożonych stosów (ramki połączone \";\"), więc {count} wierszy nie jest rysowanych. Ustaw pole stosu w konfiguracji panelu.",
+      "flameGraphCappedTitle": "Stosy obcięte na limicie wierszy",
+      "flameGraphTopStacksChip": "Top {count} stos | Top {count} stosów",
+      "flameGraphTopStacksBody": "Zapytanie osiągnęło limit wierszy, więc rysowany jest tylko top {count} stos, a suma uwzględnia tylko jego. | Zapytanie osiągnęło limit wierszy, więc rysowane są tylko top {count} stosów, a suma uwzględnia tylko je.",
+      "flameGraphQueryOrderStacksChip": "{count} stos w kolejności zapytania | {count} stosów w kolejności zapytania",
+      "flameGraphQueryOrderStacksBody": "Zapytanie osiągnęło limit wierszy bez sortowania po wartości od największej, więc {count} stos jest rysowany w kolejności zapytania, największy może brakować, a suma uwzględnia tylko jego. Sortuj po wartości od największej, aby zachować największe. | Zapytanie osiągnęło limit wierszy bez sortowania po wartości od największej, więc {count} stosów jest rysowanych w kolejności zapytania, największe mogą brakować, a suma uwzględnia tylko je. Sortuj po wartości od największej, aby zachować największe.",
       "boxplotCappedChip": "Statystyki próbkowane",
       "boxplotCappedTitle": "Statystyki tylko z pierwszych wierszy",
       "boxplotCappedBody": "Statystyki obejmują tylko pierwszy {count} wiersz zwrócony przez zapytanie. Tryb Builder zapewnia dokładne statystyki. | Statystyki obejmują tylko pierwsze {count} wiersze zwrócone przez zapytanie. Tryb Builder zapewnia dokładne statystyki.",
@@ -10410,6 +10418,7 @@
       "invalidVariableDependency": "Nieprawidłowa zależność: {child} nie może zależeć od {parent}",
       "nestedArgPath": "{field} → Argument {index}",
       "seriesLimitWarningCounts": "Wyświetlane serie: {shown} z {total}, aby wykres działał szybko",
+      "querySeriesName": "{name} (Zapytanie {index})",
       "heatmapRowsCapped": "Wyświetlono {shown} z {total} wierszy, aby nie przekroczyć limitu komórek mapy cieplnej",
       "heatmapColumnsCapped": "Wyświetlono ostatnie {shownColumns} z {totalColumns} kolumn i {shownRows} z {totalRows} wierszy, aby nie przekroczyć limitu komórek mapy cieplnej",
       "heatmapDuplicateCells": "Znaleziono zduplikowane wiersze (x, y): {count}; w każdej takiej komórce wyświetlana jest wartość pierwszego wiersza",
@@ -12627,6 +12636,7 @@
     "edit": "Edytuj",
     "clone": "Klonuj alert",
     "search": "Szukaj alertu",
+    "tagFilter": "Filtruj według tagu",
     "name": "Nazwa",
     "addConditions": "Dodaj warunki",
     "addCondition": "Dodaj warunek",
@@ -14653,7 +14663,7 @@
         "noResults": "Twoje zapytanie nie zwróciło wyników — alert uruchomi się dopiero, gdy pojawią się pasujące dane.",
         "savedFunctionCopied": "Treść funkcji została skopiowana do alertu. Późniejsze edycje zapisanej funkcji nie będą do niego zastosowane.",
         "panelVariablesFixed": "Zmienne pulpitu {variables} zostały zastąpione bieżącymi wartościami. Alert zachowuje te wartości i nie podąża za późniejszymi zmianami na pulpicie.",
-        "unsupportedPanelType": "Typ panelu \"{type}\" nie ma liczby wierszy do alertów; sprawdź zapytanie przed zapisaniem.",
+        "unsupportedPanelType": "Panele {type} nie mają liczby wierszy, na której można oprzeć alert; sprawdź zapytanie przed zapisaniem.",
         "unresolvedQuery": "Nie można rozwiązać zapytania w coś, co może uruchomić alert.",
         "noStream": "Nie wybrano strumienia, więc nie ma na czym oprzeć alertu.",
         "emptyQuery": "Brak zapytania, na podstawie którego można utworzyć alert.",
@@ -18750,7 +18760,7 @@
       "compareEntryHint": "Porównaj dwie wersje tego agenta obok siebie",
       "failedToLoad": "Nie udało się załadować Insights",
       "retry": "Ponów",
-      "cancelledDescription": "Nie wczytano żadnych wyników. Odśwież, aby wczytać Insights.",
+      "cancelledDescription": "Nie załadowano żadnych wyników. Odśwież, aby załadować Insights.",
       "noAgentsInRange": "Brak agentów w tym zakresie",
       "noAgentsDescription": "Nie wykryto agentów GenAI w wybranym przedziale czasu. Spróbuj szerszego zakresu, przełącz na zakładkę Strumień lub skonfiguruj mapowanie agentów w ustawieniach.",
       "viewByStream": "Widok według strumienia",
@@ -20331,11 +20341,11 @@
         "issue": "Problem",
         "multiple": "Wiele",
         "issueCount": "({count})",
-        "numericIssue": "{name} {value} (prawidłowo {operator} {threshold})",
+        "numericIssue": "{name} {value} (prawidłowo, gdy {operator} {threshold})",
         "namedIssue": "{name}: {value} (prawidłowo: {rule})",
-        "failingScores": "Nieudane oceny",
-        "failingCount": "Nieudane: {count}",
-        "failingScoresLabel": "Nieudana ocena ({count}): {names} | Nieudane oceny ({count}): {names}",
+        "failingScores": "Oceny poniżej progu",
+        "failingCount": "{count} poniżej progu",
+        "failingScoresLabel": "Ocena poniżej progu ({count}): {names} | Oceny poniżej progu ({count}): {names}",
         "openEvaluator": "Otwórz trace ewaluatora",
         "openNamedEvaluator": "Otwórz trace ewaluatora dla {name}"
       },
@@ -20876,7 +20886,7 @@
     "datasets": {
       "searchPlaceholder": "Szukaj zbiorów danych...",
       "newButton": "Nowy zbiór danych",
-      "importButton": "Importuj zbiór danych",
+      "importButton": "Importuj zestaw danych",
       "loadError": "Nie udało się załadować zbiorów danych",
       "columns": {
         "name": "Nazwa",
@@ -20901,18 +20911,18 @@
       "deleteSuccess": "Zbiór danych usunięty",
       "deleteError": "Nie udało się usunąć zbioru danych",
       "import": {
-        "title": "Import zbioru danych",
+        "title": "Import zestawu danych",
         "submit": "Importuj",
-        "itemsError": "Zbiór danych utworzono, ale import CSV nie powiódł się. Użyj opcji Importuj elementy, aby ponowić próbę.",
+        "itemsError": "Zestaw danych został utworzony, ale import CSV nie powiódł się. Użyj opcji Importuj elementy, aby ponowić próbę.",
         "errors": {
-          "file": "Wybierz plik CSV do zaimportowania"
+          "file": "Wybierz plik CSV do importu"
         }
       },
       "create": {
         "title": "Nowy zbiór danych",
         "errors": {
           "name": "Nazwa jest wymagana",
-          "nameInUse": "Inny zbiór danych już używa tej nazwy"
+          "nameInUse": "Inny zestaw danych już używa tej nazwy"
         },
         "nameLabel": "Nazwa",
         "namePlaceholder": "np. Jakość odpowiedzi wsparcia",
@@ -22846,7 +22856,7 @@
       "noFunctionDefinition": "Nie znaleziono definicji funkcji.",
       "noStreamSaveView": "Brak dostępnego strumienia do zapisania widoku.",
       "viewAppliedSuccess": "Widok {name} zastosowany pomyślnie.",
-      "viewAppliedRangeShortened": "Zastosowano widok {name}. Zakres czasu został skrócony do ostatnich {hours} godzin zapisanego zakresu, czyli maksymalnego zakresu zapytania dla tego strumienia.",
+      "viewAppliedRangeShortened": "Zastosowano widok {name}. Zakres czasu został skrócony do ostatniej {hours} godziny zapisanego zakresu, czyli maksymalnego zakresu zapytania dla tego strumienia. | Zastosowano widok {name}. Zakres czasu został skrócony do ostatnich {hours} godzin zapisanego zakresu, czyli maksymalnego zakresu zapytania dla tego strumienia.",
       "errorApplyingSavedView": "Błąd podczas stosowania zapisanego widoku.",
       "provideValidViewName": "Podaj prawidłową nazwę widoku.",
       "errorSavingView": "Błąd podczas zapisywania widoku: {e}",

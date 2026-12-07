@@ -7136,7 +7136,7 @@
         "tracesSeedUnavailable": "0eeb0bb9b1a96b48",
         "tracesStoredSpans": "76b5019e760436d4",
         "unresolvedQuery": "4cd999a9b4222ad7",
-        "unsupportedPanelType": "1f9928c4b86b85bb"
+        "unsupportedPanelType": "0e4574a55adb2e27"
       }
     },
     "preview": "324b134f57c70c72",
@@ -7416,6 +7416,7 @@
     "suppressed": "feb3abdafeb72a33",
     "suppressedAsRepeat": "e37596eb0cf6120b",
     "suppression": "858c847b742b96bd",
+    "tagFilter": "b9274474d0990cb9",
     "tags": "1331275bc537b4c2",
     "tagsTooltip": "a56e372b90037999",
     "template": "84de89c26b0ff73f",
@@ -14874,6 +14875,14 @@
       "displayCapChip": "4eaea507292793b2",
       "displayCapTitle": "80c673f106d5a9de",
       "editFunction": "683c19bb3635626a",
+      "flameGraphCappedTitle": "61c8ee7e8bb47fc1",
+      "flameGraphNoStackBody": "09869d5348c141f6",
+      "flameGraphQueryOrderStacksBody": "c82c0f53c5d968fb",
+      "flameGraphQueryOrderStacksChip": "3a4935d9b8386eec",
+      "flameGraphSkippedRowsBody": "acec04a69a94410c",
+      "flameGraphSkippedRowsCountBody": "d9d46773b2fe6365",
+      "flameGraphTopStacksBody": "3a13826ef41d351f",
+      "flameGraphTopStacksChip": "cc5a17361051882d",
       "functionErrorBody": "eaee77ceeaae3c05",
       "functionErrorChip": "4e1a0cd132d0c7d4",
       "functionErrorTitle": "d4ccae1abe456b75",
@@ -15924,6 +15933,7 @@
       "promqlYAxisUnsupported": "c63e878fc146383e",
       "queryErrorPrefix": "51f9067637996c33",
       "queryIsEmpty": "097a5115452c30d9",
+      "querySeriesName": "aba49003d2afc39e",
       "rawQueryCannotBeEmpty": "ff339aa4a7a980e0",
       "rawValueSampled": "0b75647dc9abce9d",
       "requiresAtLeastArguments": "e3733b67e0f87eba",
@@ -23264,7 +23274,7 @@
       "transformTypeFunction": "c803710302d5769d",
       "updatingSavedView": "343e7786d740bcab",
       "viewAddedFavorites": "e12c9fbf6d185268",
-      "viewAppliedRangeShortened": "99e9fb1c93fc5ada",
+      "viewAppliedRangeShortened": "ac12dabf08cbd538",
       "viewAppliedSuccess": "778fa32ba430b5d9",
       "viewRemovedFavorites": "329762be509af0fd"
     },

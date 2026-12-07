@@ -38,14 +38,18 @@ describe("buildPanelNotices on a box plot from raw values", () => {
     buildPanelNotices(input, gt).map((notice) => notice.id);
 
   it.each([
-    [{ boxplotNotice: { rawRows: 10000, resultIndex: 0 } }, ["boxplot-capped"]],
+    [{ boxplotNotice: { rawRows: 10000, resultIndex: 0, capped: true } }, ["boxplot-capped"]],
+    [{ boxplotNotice: { rawRows: 10000, resultIndex: 0, capped: false } }, []],
     [{ boxplotNotice: null }, []],
   ])("%j -> %j", (input, expected) => {
     expect(ids(input)).toEqual(expected);
   });
 
   it("says the statistics use only the first rows and that Builder mode is exact", () => {
-    const [notice] = buildPanelNotices({ boxplotNotice: { rawRows: 10000, resultIndex: 0 } }, gt);
+    const [notice] = buildPanelNotices(
+      { boxplotNotice: { rawRows: 10000, resultIndex: 0, capped: true } },
+      gt,
+    );
     expect(String(notice.body)).toBe(
       "Statistics use only the first 10,000 rows the query returned. Builder mode gives exact statistics.",
     );

@@ -225,6 +225,7 @@
                     :searchType="searchType"
                     :showLegendsButton="true"
                     :exemplars-override="viewExemplarOverride"
+                    :allowPointExplore="allowPointExplore"
                     @error="handleChartApiError"
                     @updated:data-zoom="onDataZoom"
                     @update:initialVariableValues="onUpdateInitialVariableValues"
@@ -236,6 +237,7 @@
                     @sankey-notice-update="handleSankeyNoticeUpdate"
                     @treemap-notice-update="handleTreemapNoticeUpdate"
                     @funnel-notice-update="handleFunnelNoticeUpdate"
+                    @flame-graph-notice-update="handleFlameGraphNoticeUpdate"
                     @boxplot-notice-update="handleBoxplotNoticeUpdate"
                     @limit-number-of-series-warning-message-update="
                       handleLimitNumberOfSeriesWarningMessage
@@ -403,6 +405,11 @@ export default defineComponent({
       type: Boolean,
       default: false,
     },
+    /** Offers View logs / traces / metrics on a right-clicked point, as the dashboard's own panels do. */
+    allowPointExplore: {
+      type: Boolean,
+      default: false,
+    },
   },
   emits: ["closePanel", "update:initialVariableValues"],
   setup(props, { emit }) {
@@ -506,6 +513,7 @@ export default defineComponent({
       handleSankeyNoticeUpdate,
       handleTreemapNoticeUpdate,
       handleFunnelNoticeUpdate,
+      handleFlameGraphNoticeUpdate,
       handleBoxplotNoticeUpdate,
     } = usePanelNotices(() => store.state.timezone);
     const limitNumberOfSeriesWarningMessage = ref("");
@@ -1095,6 +1103,7 @@ export default defineComponent({
       handleSankeyNoticeUpdate,
       handleTreemapNoticeUpdate,
       handleFunnelNoticeUpdate,
+      handleFlameGraphNoticeUpdate,
       handleBoxplotNoticeUpdate,
       canEditFromNotice,
       onNoticeEditPanel,

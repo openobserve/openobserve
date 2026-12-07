@@ -10145,6 +10145,14 @@
       "skippedRowsBody": "{count} riga non ha un'origine o una destinazione, oppure un valore che non è un numero positivo, quindi non viene disegnata. | {count} righe non hanno un'origine o una destinazione, oppure un valore che non è un numero positivo, quindi non vengono disegnate.",
       "treemapSkippedRowsBody": "{count} riga ha una dimensione che non è un numero positivo, quindi non viene disegnata né conteggiata nei totali. | {count} righe hanno una dimensione che non è un numero positivo, quindi non vengono disegnate né conteggiate nei totali.",
       "funnelSkippedRowsBody": "{count} riga ha un valore mancante, non numerico o negativo, quindi non viene disegnata. | {count} righe hanno un valore mancante, non numerico o negativo, quindi non vengono disegnate.",
+      "flameGraphSkippedRowsBody": "{count} riga non ha uno stack in \"{stackField}\" o non ha un numero positivo in \"{valueField}\", quindi non viene disegnata né conteggiata nel totale. | {count} righe non hanno uno stack in \"{stackField}\" o non hanno un numero positivo in \"{valueField}\", quindi non vengono disegnate né conteggiate nel totale.",
+      "flameGraphSkippedRowsCountBody": "{count} riga non ha uno stack in \"{stackField}\", quindi non viene disegnata né conteggiata nel totale. | {count} righe non hanno uno stack in \"{stackField}\", quindi non vengono disegnate né conteggiate nel totale.",
+      "flameGraphNoStackBody": "Nessuna colonna contiene stack compattati (frame uniti da \";\"), quindi {count} riga non viene disegnata. Imposta il campo stack nella configurazione del pannello. | Nessuna colonna contiene stack compattati (frame uniti da \";\"), quindi {count} righe non vengono disegnate. Imposta il campo stack nella configurazione del pannello.",
+      "flameGraphCappedTitle": "Stack troncati al limite di righe",
+      "flameGraphTopStacksChip": "Primi {count} stack | Primi {count} stack",
+      "flameGraphTopStacksBody": "La query ha raggiunto il limite di righe, quindi viene disegnato solo il primo {count} stack e il totale conta solo quello. | La query ha raggiunto il limite di righe, quindi vengono disegnati solo i primi {count} stack e il totale conta solo quelli.",
+      "flameGraphQueryOrderStacksChip": "{count} stack nell'ordine della query | {count} stack nell'ordine della query",
+      "flameGraphQueryOrderStacksBody": "La query ha raggiunto il limite di righe senza ordinare per valore, dal più grande, quindi {count} stack viene disegnato nell'ordine della query, il più grande può mancare e il totale conta solo quello. Ordina per valore, dal più grande, per mantenere i maggiori. | La query ha raggiunto il limite di righe senza ordinare per valore, dal più grande, quindi {count} stack vengono disegnati nell'ordine della query, il più grande può mancare e il totale conta solo quelli. Ordina per valore, dal più grande, per mantenere i maggiori.",
       "boxplotCappedChip": "Statistiche campionate",
       "boxplotCappedTitle": "Statistiche solo dalle prime righe",
       "boxplotCappedBody": "Statistics use only the first {count} row the query returned. Builder mode gives exact statistics. | Statistics use only the first {count} rows the query returned. Builder mode gives exact statistics.",
@@ -10410,6 +10418,7 @@
       "invalidVariableDependency": "Dipendenza non valida: {child} non può dipendere da {parent}",
       "nestedArgPath": "{field} → Argomento {index}",
       "seriesLimitWarningCounts": "Visualizzazione di {shown} serie su {total} per mantenere il grafico veloce",
+      "querySeriesName": "{name} (Query {index})",
       "heatmapRowsCapped": "Visualizzazione di {shown} righe su {total} per restare entro il limite di celle della heatmap",
       "heatmapColumnsCapped": "Visualizzazione delle ultime {shownColumns} colonne su {totalColumns} e delle ultime {shownRows} righe su {totalRows} per restare entro il limite di celle della heatmap",
       "heatmapDuplicateCells": "Trovate righe (x, y) duplicate: {count}; ogni cella interessata mostra il valore della prima riga",
@@ -12627,6 +12636,7 @@
     "edit": "Modifica",
     "clone": "Clona avviso",
     "search": "Cerca avviso",
+    "tagFilter": "Filtra per tag",
     "name": "Nome",
     "addConditions": "Aggiungi condizioni",
     "addCondition": "Aggiungi condizione",
@@ -14653,7 +14663,7 @@
         "noResults": "La tua query non ha restituito risultati — l'avviso si attiverà solo quando appariranno dati corrispondenti.",
         "savedFunctionCopied": "Il corpo della funzione è stato copiato nell'avviso. Le modifiche successive alla funzione salvata non verranno applicate ad esso.",
         "panelVariablesFixed": "Le variabili della dashboard {variables} sono state sostituite con i loro valori attuali. L'avviso mantiene quei valori e non segue le modifiche successive apportate alla dashboard.",
-        "unsupportedPanelType": "Il tipo di pannello \"{type}\" non ha un conteggio di righe su cui generare un avviso; controlla la query prima di salvare.",
+        "unsupportedPanelType": "I pannelli {type} non hanno un conteggio di righe su cui generare avvisi; controlla la query prima di salvare.",
         "unresolvedQuery": "La query non può essere risolta in qualcosa su cui un avviso possa essere eseguito.",
         "noStream": "Nessuno stream è selezionato, quindi non c'è nulla su cui generare un avviso.",
         "emptyQuery": "Non c'è alcuna query da cui creare un avviso.",
@@ -20336,8 +20346,8 @@
         "failingScores": "Punteggi non superati",
         "failingCount": "{count} non superati",
         "failingScoresLabel": "{count} punteggio non superato: {names} | {count} punteggi non superati: {names}",
-        "openEvaluator": "Apri traccia del valutatore",
-        "openNamedEvaluator": "Apri traccia del valutatore per {name}"
+        "openEvaluator": "Apri la traccia del valutatore",
+        "openNamedEvaluator": "Apri la traccia del valutatore per {name}"
       },
       "inQueue": {
         "none": "Non in coda",
@@ -20903,7 +20913,7 @@
       "import": {
         "title": "Importa dataset",
         "submit": "Importa",
-        "itemsError": "Dataset creato, ma l'importazione CSV non è riuscita. Usa Importa elementi per riprovare.",
+        "itemsError": "Dataset creato, ma l'importazione del CSV non è riuscita. Usa Importa elementi per riprovare.",
         "errors": {
           "file": "Scegli un file CSV da importare"
         }
@@ -22846,7 +22856,7 @@
       "noFunctionDefinition": "Nessuna definizione di funzione trovata.",
       "noStreamSaveView": "Nessuno stream disponibile per salvare la vista.",
       "viewAppliedSuccess": "Vista {name} applicata con successo.",
-      "viewAppliedRangeShortened": "Vista {name} applicata. L'intervallo di tempo è stato ridotto alle ultime {hours} ore dell'intervallo salvato, il massimo intervallo di query per questo stream.",
+      "viewAppliedRangeShortened": "Vista {name} applicata. L'intervallo di tempo è stato ridotto all'ultima {hours} ora dell'intervallo salvato, l'intervallo massimo di query per questo stream. | Vista {name} applicata. L'intervallo di tempo è stato ridotto alle ultime {hours} ore dell'intervallo salvato, l'intervallo massimo di query per questo stream.",
       "errorApplyingSavedView": "Errore durante l'applicazione della vista salvata.",
       "provideValidViewName": "Fornisci un nome valido per la vista.",
       "errorSavingView": "Errore durante il salvataggio della vista: {e}",

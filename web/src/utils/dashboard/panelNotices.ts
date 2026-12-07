@@ -20,6 +20,7 @@ import type { RegionJoinInfo } from "./convertMapsData";
 import type { SankeyNotice } from "./convertSankeyData";
 import type { TreemapNotice } from "./convertTreemapData";
 import type { FunnelNotice } from "./convertFunnelData";
+import type { FlameGraphNotice } from "./convertFlameGraphPanelData";
 import type { BoxplotNotice } from "./convertBoxplotData";
 import type { PanelDiagnostics, SeriesLimitInfo } from "./panelDiagnostics";
 
@@ -30,6 +31,7 @@ export type PanelNoticeId =
   | "ignored-queries"
   | "return-links"
   | "skipped-rows"
+  | "capped-stacks"
   | "boxplot-capped"
   | "partial"
   | "interrupted";
@@ -57,6 +59,7 @@ export interface PanelNoticeInput {
   sankeyNotice?: SankeyNotice | null;
   treemapNotice?: TreemapNotice | null;
   funnelNotice?: FunnelNotice | null;
+  flameGraphNotice?: FlameGraphNotice | null;
   boxplotNotice?: BoxplotNotice | null;
   serverPartial?: boolean;
   partialReasons?: string[];
@@ -199,6 +202,40 @@ const skippedRowsNotice = (count: number, body: I18nText, t: TranslateFn): Panel
   details: [],
 });
 
+const flameGraphSkippedBody = (notice: FlameGraphNotice, t: TranslateFn): I18nText => {
+  const count = notice.skippedRows;
+  const params = {
+    count: addCommasToNumber(count),
+    stackField: notice.stackField ?? "",
+    valueField: notice.valueField ?? "",
+  };
+  if (!notice.stackField) {
+    return t("dashboard.panelErrorButtons.flameGraphNoStackBody", params, count);
+  }
+  return notice.valueField
+    ? t("dashboard.panelErrorButtons.flameGraphSkippedRowsBody", params, count)
+    : t("dashboard.panelErrorButtons.flameGraphSkippedRowsCountBody", params, count);
+};
+
+// The row limit keeps the first rows, so they are the top stacks only when sorted by value, largest first.
+const cappedStacksNotice = (notice: FlameGraphNotice, t: TranslateFn): PanelNotice => {
+  const count = notice.drawnRows;
+  const params = { count: addCommasToNumber(count) };
+  return {
+    id: "capped-stacks",
+    tone: "warning",
+    icon: "filter-list",
+    chipLabel: notice.largestFirst
+      ? t("dashboard.panelErrorButtons.flameGraphTopStacksChip", params, count)
+      : t("dashboard.panelErrorButtons.flameGraphQueryOrderStacksChip", params, count),
+    title: t("dashboard.panelErrorButtons.flameGraphCappedTitle"),
+    body: notice.largestFirst
+      ? t("dashboard.panelErrorButtons.flameGraphTopStacksBody", params, count)
+      : t("dashboard.panelErrorButtons.flameGraphQueryOrderStacksBody", params, count),
+    details: [],
+  };
+};
+
 /** The header notices in severity order: errors first, then what was hidden, then what was cut short. */
 export const buildPanelNotices = (input: PanelNoticeInput, t: TranslateFn): PanelNotice[] => {
   const notices: PanelNotice[] = [];
@@ -227,7 +264,9 @@ export const buildPanelNotices = (input: PanelNoticeInput, t: TranslateFn): Pane
   if (input.regionJoin) notices.push(unmatchedRegionsNotice(input.regionJoin, t));
 
   const ignoredQueries =
-    (input.funnelNotice?.ignoredQueries ?? 0) + (input.treemapNotice?.ignoredQueries ?? 0);
+    (input.funnelNotice?.ignoredQueries ?? 0) +
+    (input.treemapNotice?.ignoredQueries ?? 0) +
+    (input.flameGraphNotice?.ignoredQueries ?? 0);
   if (ignoredQueries) {
     const count = addCommasToNumber(ignoredQueries);
     notices.push({
@@ -294,7 +333,13 @@ export const buildPanelNotices = (input: PanelNoticeInput, t: TranslateFn): Pane
     );
   }
 
-  const boxplotRows = input.boxplotNotice?.rawRows ?? 0;
+  const flame = input.flameGraphNotice;
+  if (flame?.skippedRows) {
+    notices.push(skippedRowsNotice(flame.skippedRows, flameGraphSkippedBody(flame, t), t));
+  }
+  if (flame?.capped && flame.drawnRows > 0) notices.push(cappedStacksNotice(flame, t));
+
+  const boxplotRows = input.boxplotNotice?.capped ? input.boxplotNotice.rawRows : 0;
   if (boxplotRows) {
     const count = addCommasToNumber(boxplotRows);
     notices.push({

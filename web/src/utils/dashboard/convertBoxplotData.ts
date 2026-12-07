@@ -58,6 +58,8 @@ export interface BoxStats {
 export interface BoxplotNotice {
   rawRows: number;
   resultIndex: number;
+  /** The drawn query stopped at the server's row limit; set by the renderer from that query's diagnostics. */
+  capped?: boolean;
 }
 
 const toNumber = (value: unknown): number | null => {
