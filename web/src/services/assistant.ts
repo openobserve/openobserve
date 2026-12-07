@@ -146,10 +146,10 @@ export interface AnswerFeedbackBody {
   trace_id?: string;
 }
 
-/** `stored` is false when the vote reached the AI service but not the chat's record. */
+/** `stored` is false when the vote reached the AI service but not the chat's record; `unavailable` is a storage error. */
 export interface AnswerFeedbackResponse {
   stored?: boolean;
-  stored_reason?: string;
+  stored_reason?: "history_disabled" | "not_a_vote" | "no_session" | "unknown_turn" | "unavailable";
 }
 
 /** One row of `GET /api/{org}/ai/chats`; the marker, pin and agent fields are absent on today's server. */

@@ -397,6 +397,32 @@ describe("AssistantMessageActions", () => {
       expect(feedbackTracked()).toHaveLength(0);
     });
 
+    it("takes a vote back when the server could not store it with the chat", async () => {
+      sent.mockResolvedValue({ stored: false, stored_reason: "unavailable" });
+      const wrapper = mountRated({ turnId: "t-unstored" });
+      const up = wrapper.get('[data-test="assistant-msg-helpful"]');
+      await up.trigger("click");
+      await flushPromises();
+      expect(up.attributes("aria-pressed")).toBe("false");
+      expect(toast).toHaveBeenCalledWith({
+        variant: "error",
+        message: "Couldn't save your feedback. Try again.",
+      });
+      expect(feedbackTracked()).toHaveLength(0);
+    });
+
+    it("keeps a vote the AI service took when the chat has no stored turn to keep it with", async () => {
+      for (const reason of ["history_disabled", "unknown_turn"] as const) {
+        sent.mockResolvedValue({ stored: false, stored_reason: reason });
+        const up = mountRated({ turnId: `t-${reason}` }).get('[data-test="assistant-msg-helpful"]');
+        await up.trigger("click");
+        await flushPromises();
+        expect(up.attributes("aria-pressed")).toBe("true");
+      }
+      expect(toast).not.toHaveBeenCalled();
+      expect(feedbackTracked()).toHaveLength(2);
+    });
+
     it("shows the vote a reopened chat carries, with the reason picked", () => {
       const stored = (turnId: string, feedback: ChatMessage["feedback"]) =>
         mountRated({ turnId, message: { ...answer, feedback } });

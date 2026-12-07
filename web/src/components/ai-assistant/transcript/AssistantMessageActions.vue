@@ -356,8 +356,8 @@ async function record(next: AnswerVote): Promise<void> {
   votes.set(key, next);
   const footer = footerOf(props.message);
   const traceId = footer?.traceId;
-  try {
-    await feedback.mutateAsync({
+  const reply = await feedback
+    .mutateAsync({
       rating: next.vote,
       feedback_type: next.vote === "up" ? "thumbs_up" : "thumbs_down",
       ...(next.vote === "down" && { comment: next.reason }),
@@ -365,15 +365,18 @@ async function record(next: AnswerVote): Promise<void> {
       turn_id: footer?.serverTurnId ?? props.turnId,
       session_id: props.sid,
       ...(traceId && { trace_id: traceId }),
-    });
+    })
+    .catch(() => null);
+  // Only a storage error loses the vote; with history off or a turn the chat lacks, nothing could keep it.
+  if (reply && reply.stored_reason !== "unavailable") {
     trackAssistant("ai_answer_feedback", next, { sid: props.sid, turnId: props.turnId, traceId });
-  } catch {
-    // A later vote that replaced this one keeps its own state.
-    if (toRaw(votes.get(key)) !== next) return;
-    if (before) votes.set(key, before);
-    else votes.delete(key);
-    toast({ variant: "error", message: t("assistant.message.feedbackFailed") });
+    return;
   }
+  // A later vote that replaced this one keeps its own state.
+  if (toRaw(votes.get(key)) !== next) return;
+  if (before) votes.set(key, before);
+  else votes.delete(key);
+  toast({ variant: "error", message: t("assistant.message.feedbackFailed") });
 }
 
 // The edit is captioned with its message's 1-based place among this chat's prompts.
