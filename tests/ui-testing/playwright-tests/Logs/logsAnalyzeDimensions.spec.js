@@ -266,13 +266,9 @@ test.describe("Logs Analyze Dimensions testcases", () => {
     await page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {});
 
     // No results: Drill down shows the results pane's empty state (pick a stream, else run a query).
-    await page.locator('[data-test="logs-drilldown-toggle"]').click();
-    await expect(
-      page
-        .locator('[data-test="logs-drill-down-no-stream-selected-text"]')
-        .or(page.locator('[data-test="logs-drill-down-apply-search-text"]')),
-    ).toBeVisible({ timeout: 10000 });
-    await expect(page.locator('[data-test="logs-drilldown"]')).not.toBeVisible();
+    await pm.logsPage.drillDownToggle().click();
+    await expect(pm.logsPage.drillDownEmptyPrompt()).toBeVisible({ timeout: 10000 });
+    await expect(pm.logsPage.drillDownDashboard()).not.toBeVisible();
 
     testLogger.info('Drill down correctly shows no dashboard when no results');
   });
@@ -284,18 +280,11 @@ test.describe("Logs Analyze Dimensions testcases", () => {
 
     await searchAndOpenAnalyzeButton(page);
 
-    // Drill down's panel queries stream with search_type=insights; holding them keeps its placeholders on screen to assert.
-    const delayed = (url) =>
-      url.pathname.startsWith('/api/') &&
-      url.pathname.endsWith('/_search_stream') &&
-      url.searchParams.get('search_type') === 'insights';
-    await page.route(delayed, async (route) => {
-      await new Promise((resolve) => setTimeout(resolve, 2000));
-      await route.continue();
-    });
+    // Holding the panel queries keeps Drill down's placeholders on screen to assert.
+    const release = await pm.logsPage.delayDrillDownPanelQueries(2000);
     await pm.logsPage.clickAnalyzeDimensionsButton();
     await expect(page.locator(pm.logsPage.drillDownLoading).first()).toBeVisible({ timeout: 10000 });
-    await page.unroute(delayed);
+    await release();
 
     // Wait for load to complete
     await pm.logsPage.waitForAnalysisDashboardLoad();

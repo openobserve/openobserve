@@ -7,6 +7,7 @@ const {
   TracesPage,
   decodedSqlOf,
   isTableSearch,
+  isDrillDownQuery,
   bandSql,
 } = require('../../pages/tracesPages/tracesPage.js');
 
@@ -14,28 +15,6 @@ const USER_FILTER = "duration >= '1ms'";
 
 // The default brush spans 35-75% of a 15m range (~10-4 min ago); spans stamped now sit right of it.
 const BRUSH_WINDOW_AGE_MS = 6 * 60 * 1000;
-
-// Shapes only Drill down sends: per-field value counts, its histogram strip, and a selection/baseline split.
-const DRILL_DOWN_SHAPES = [
-  /COALESCE\(CAST\(.+ AS VARCHAR\), '.*'\) AS value\b/i,
-  /\bhistogram\("[^"]+"\) AS t, /i,
-  /'(selection|baseline)' AS series\b/i,
-];
-const isDrillDownQuery = (q) =>
-  !isTableSearch(q) && /\bFROM "default"/.test(q.sql) && DRILL_DOWN_SHAPES.some((shape) => shape.test(q.sql));
-
-// Charts re-render after a search, and a drag landing mid-render is dropped; wait until no search has gone out for a while.
-async function waitForQuietSearches(page, list) {
-  await page.waitForLoadState('networkidle');
-  let seen = -1;
-  await expect
-    .poll(() => {
-      const quiet = list.length === seen;
-      seen = list.length;
-      return quiet;
-    }, { intervals: [1000], timeout: 30000 })
-    .toBe(true);
-}
 
 test.describe('Traces triage loop', () => {
   let pm;
@@ -59,7 +38,7 @@ test.describe('Traces triage loop', () => {
     await pm.tracesPage.navigateToTraces();
     await pm.tracesPage.isStreamSelectVisible();
     await pm.tracesPage.selectTraceStream('default');
-    await waitForQuietSearches(page, queries);
+    await pm.tracesPage.waitForQuietSearches(queries);
     await pm.tracesPage.switchToSpansMode();
   });
 
@@ -74,7 +53,7 @@ test.describe('Traces triage loop', () => {
     await pm.tracesPage.waitForTraceSearchResults();
     expect(await pm.tracesPage.ensureMetricsDashboardVisible(), 'RED charts must be visible').toBeTruthy();
     expect((await pm.tracesPage.waitForMetricsPanels()).includes('Duration'), 'Heatmap must render').toBeTruthy();
-    await waitForQuietSearches(pm.tracesPage.page, queries);
+    await pm.tracesPage.waitForQuietSearches(queries);
   }
 
   for (const live of [true, false]) {
@@ -156,7 +135,7 @@ test.describe('Traces triage loop', () => {
 
       // Step 7: the heatmap is back and accepts another box, which Filter to selection applies.
       expect((await pm.tracesPage.waitForMetricsPanels()).includes('Duration')).toBeTruthy();
-      await waitForQuietSearches(page, queries);
+      await pm.tracesPage.waitForQuietSearches(queries);
       expect(await pm.tracesPage.zoomDurationBand()).toBeTruthy();
       expect((await pm.tracesPage.getQueryEditorContent()).trim()).toMatch(/duration (>=|<) '\d+(us|ms|s)'$/);
       if (live) await pm.tracesPage.setLiveMode(false);
@@ -243,7 +222,7 @@ test.describe('Traces triage loop across time zones', () => {
     await pm.tracesPage.runTraceSearch();
     await pm.tracesPage.waitForTraceSearchResults();
     await pm.tracesPage.waitForMetricsPanels();
-    await waitForQuietSearches(page, queries);
+    await pm.tracesPage.waitForQuietSearches(queries);
     const preBox = queries.filter(isTableSearch).at(-1);
     const beforeOpen = queries.length;
     expect(await pm.tracesPage.zoomOnMetricsPanel('Errors')).toBeTruthy();

@@ -19,6 +19,9 @@ const { searchStream } = require("../../utils/traces-api.js");
 const { deleteStreamOrFail } = require("../../utils/auto-run-helpers.js");
 const { getOrgIdentifier } = require("../../utils/cloud-auth.js");
 const { decodedSqlOf } = require("../../../pages/tracesPages/tracesPage.js");
+const {
+  DRILL_DOWN_SELECTION_WINDOW,
+} = require("../../../pages/logsPages/logsPage.js");
 
 // Drill down is the Logs page's web/src/plugins/logs/drilldown/LogsDrillDown.vue; a sidebar checkbox shows and keeps a field.
 const ROWS = 40;
@@ -100,17 +103,19 @@ test.describe("Drill down kept fields and empty states (#16952)", () => {
       await tr.openDrillDown();
 
       await expect(
-        page.locator('[data-test="logs-drill-down-no-events-found-text"]'),
+        pm.logsPage.drillDownNoEventsMessage(),
         "with no results Drill down shows the no-events state",
       ).toBeVisible({ timeout: 15000 });
-      const row = pm.logsPage.drillDownStreamRow();
-      await expect(row, "with no results the stream picker row is shown").toBeVisible();
       await expect(
-        row.locator('[data-test="logs-drilldown-stream-select-trigger"]'),
+        pm.logsPage.drillDownStreamRow(),
+        "with no results the stream picker row is shown",
+      ).toBeVisible();
+      await expect(
+        pm.logsPage.drillDownStreamRowSelect(),
         "the row holds the stream picker",
       ).toBeVisible();
       await expect(
-        row.locator('[data-test="logs-drill-down-stream-row-compare"]'),
+        pm.logsPage.drillDownStreamRowCompare(),
         "Compare holds its place, disabled, so the row does not jump",
       ).toBeDisabled();
     },
@@ -138,8 +143,7 @@ test.describe("Drill down kept fields and empty states (#16952)", () => {
           pm.logsPage.toggleDrillDownField(field),
         );
       const picked = [...initial, ...extra].sort();
-      const checkedNow = async () =>
-        (await pm.logsPage.getDrillDownCheckedFields()).sort();
+      const checkedNow = () => pm.logsPage.getDrillDownCheckedFieldsSorted();
       await expect.poll(checkedNow).toEqual(picked);
       await expect
         .poll(() =>
@@ -185,9 +189,6 @@ test.describe("Drill down kept fields and empty states (#16952)", () => {
 });
 
 const SERVICES = ["api", "web", "db", "auth"];
-// The selection side's batch query bounds the brushed window; the baseline side uses `<` ... `OR`.
-const SELECTION_WINDOW = /"_timestamp" >= (\d+) AND "_timestamp" <= (\d+)/;
-const BASELINE_WINDOW = /"_timestamp" < \d+ OR "_timestamp" > \d+/;
 test.describe("Drill down after a brush on its strip (#16987)", () => {
   test.describe.configure({ mode: "serial" });
   const stream = uniqueTraceStream("16987dd");
@@ -220,21 +221,8 @@ test.describe("Drill down after a brush on its strip (#16987)", () => {
       await tr.openDrillDown();
       await tr.waitForDrillDownDashboard();
 
-      // Comparing, the service panel asks both sides in one streamed UNION ALL query.
-      const serviceCompare = (r) => {
-        if (!/\/_search_stream\b/.test(r.url())) return false;
-        const sql = decodedSqlOf(r)?.sql || "";
-        return (
-          sql.includes('GROUP BY "service"') &&
-          sql.includes(" UNION ALL ") &&
-          SELECTION_WINDOW.test(sql) &&
-          BASELINE_WINDOW.test(sql)
-        );
-      };
-      const compareResponse = page.waitForResponse(
-        (r) => serviceCompare(r.request()),
-        { timeout: 60000 },
-      );
+      const compareResponse =
+        pm.logsPage.waitForDrillDownCompareResponse("service");
       await pm.logsPage.brushDrillDownStrip(0.3, 0.6);
       await expect
         .poll(() => new URL(page.url()).searchParams.get("drilldown_sel"), {
@@ -249,7 +237,9 @@ test.describe("Drill down after a brush on its strip (#16987)", () => {
         "a logs panel query is an Insights query",
       ).toBe("insights");
       const issued = decodedSqlOf(response.request());
-      const [, selStart, selEnd] = issued.sql.match(SELECTION_WINDOW).map(Number);
+      const [, selStart, selEnd] = issued.sql
+        .match(DRILL_DOWN_SELECTION_WINDOW)
+        .map(Number);
       const expected = await searchStream(
         page.request,
         `SELECT service, count(*) AS c FROM "${stream}" WHERE status = 500 AND _timestamp >= ${selStart} AND _timestamp <= ${selEnd} GROUP BY service`,
@@ -285,16 +275,11 @@ test.describe("Drill down after a brush on its strip (#16987)", () => {
         "every service keeps its Baseline count",
       ).toEqual([...SERVICES].sort());
 
-      const card = page.locator(
-        '[data-test="logs-drilldown-card"][data-field="service"]',
-      );
       await expect(
-        card.locator('[data-test="logs-drilldown-card-plot"]'),
+        pm.logsPage.drillDownFieldCardPlot("service"),
         "the service panel charts its values",
       ).toBeVisible({ timeout: 30000 });
-      await expect(
-        card.locator('[data-test="logs-drilldown-card-error"]'),
-      ).toHaveCount(0);
+      await expect(pm.logsPage.drillDownFieldCardError("service")).toHaveCount(0);
     },
   );
 });

@@ -34,6 +34,15 @@ export function decodedSqlOf(request) {
 // The table search: spans mode posts a base64 `SELECT *` SQL.
 export const isTableSearch = (q) => /^SELECT \* FROM/.test(q.sql);
 
+// Shapes only Drill down sends: per-field value counts, its histogram strip, and a selection/baseline split.
+export const DRILL_DOWN_SHAPES = [
+  /COALESCE\(CAST\(.+ AS VARCHAR\), '.*'\) AS value\b/i,
+  /\bhistogram\("[^"]+"\) AS t, /i,
+  /'(selection|baseline)' AS series\b/i,
+];
+export const isDrillDownQuery = (q) =>
+  !isTableSearch(q) && /\bFROM "default"/.test(q.sql) && DRILL_DOWN_SHAPES.some((shape) => shape.test(q.sql));
+
 // The band's bounds in µs as the SQL writes them; a missing side is absent.
 export function bandSql(editorBand) {
   const toUs = (m) => (m ? Number(m[1]) * DURATION_UNIT_US[m[2]] : null);
@@ -2660,6 +2669,19 @@ export class TracesPage {
   /**
    * Wait for trace search results to load after running search.
    */
+  // Charts re-render after a search, and a drag landing mid-render is dropped; wait until no search has gone out for a while.
+  async waitForQuietSearches(list) {
+    await this.page.waitForLoadState('networkidle');
+    let seen = -1;
+    await expect
+      .poll(() => {
+        const quiet = list.length === seen;
+        seen = list.length;
+        return quiet;
+      }, { intervals: [1000], timeout: 30000 })
+      .toBe(true);
+  }
+
   async waitForTraceSearchResults() {
     try {
       await this.page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});

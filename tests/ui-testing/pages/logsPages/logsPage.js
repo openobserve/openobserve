@@ -9,6 +9,11 @@ import { openOSelectDropdown } from '../alertsPages/oselectHelpers.js';
 import * as fs from 'fs';
 import * as path from 'path';
 import { ingestBase } from '../../playwright-tests/utils/ingest-url.js';
+import { decodedSqlOf } from '../tracesPages/tracesPage.js';
+
+// A Drill down compare query bounds the selection side by the brushed window; the baseline side uses `<` ... `OR`.
+export const DRILL_DOWN_SELECTION_WINDOW = /"_timestamp" >= (\d+) AND "_timestamp" <= (\d+)/;
+export const DRILL_DOWN_BASELINE_WINDOW = /"_timestamp" < \d+ OR "_timestamp" > \d+/;
 
 // The app's url-safe base64 (b64EncodeUnicode in web/src/utils/formatters.ts): '+/=' become '-_.'.
 export const encodeUrlSafeBase64 = (text) =>
@@ -448,7 +453,13 @@ export class LogsPage {
         this.drillDownCardFor = (field) => `[data-test="logs-drilldown-card"][data-field="${field}"]`;
         this.drillDownCardMenu = '[data-test="logs-drilldown-card-menu"]';
         this.drillDownCardChartKindToggle = '[data-test="logs-drilldown-card-chart-kind"]';
-        this.drillDownSidebarStreamSelect = '[data-test="logs-drilldown"] [data-test="logs-drilldown-stream-select-trigger"]';
+        this.drillDownSidebarStreamSelectSelector = '[data-test="logs-drilldown"] [data-test="logs-drilldown-stream-select-trigger"]';
+        this.drillDownStreamRowCompareSelector = '[data-test="logs-drill-down-stream-row-compare"]';
+        this.drillDownCardPlot = '[data-test="logs-drilldown-card-plot"]';
+        this.drillDownCardError = '[data-test="logs-drilldown-card-error"]';
+        this.drillDownNoEventsText = '[data-test="logs-drill-down-no-events-found-text"]';
+        this.drillDownNoStreamText = '[data-test="logs-drill-down-no-stream-selected-text"]';
+        this.drillDownApplySearchText = '[data-test="logs-drill-down-apply-search-text"]';
         // SQL Mode toggle (OSwitch) — sourced from SearchBar.vue
         this.sqlModeToggleBtn = '[data-test="logs-search-bar-sql-mode-toggle-btn"]';
         // Inner <button role="switch"> rendered by OSwitch — carries data-state="checked|unchecked"
@@ -13863,7 +13874,76 @@ export class LogsPage {
     }
 
     drillDownSidebarStreamSelect() {
-        return this.page.locator(this.drillDownSidebarStreamSelect);
+        return this.page.locator(this.drillDownSidebarStreamSelectSelector);
+    }
+
+    drillDownStreamRowSelect() {
+        return this.drillDownStreamRow().locator(this.drillDownStreamSelectTrigger);
+    }
+
+    drillDownStreamRowCompare() {
+        return this.drillDownStreamRow().locator(this.drillDownStreamRowCompareSelector);
+    }
+
+    drillDownToggle() {
+        return this.page.locator(this.logsAnalyzeDimensionsButton);
+    }
+
+    drillDownDashboard() {
+        return this.page.locator(this.analysisDashboardCard);
+    }
+
+    drillDownNoEventsMessage() {
+        return this.page.locator(this.drillDownNoEventsText);
+    }
+
+    // Without results Drill down asks for a stream, or for a query once one is picked.
+    drillDownEmptyPrompt() {
+        return this.page.locator(this.drillDownNoStreamText).or(this.page.locator(this.drillDownApplySearchText));
+    }
+
+    drillDownFieldCard(field) {
+        return this.page.locator(this.drillDownCardFor(field));
+    }
+
+    drillDownFieldCardPlot(field) {
+        return this.drillDownFieldCard(field).locator(this.drillDownCardPlot);
+    }
+
+    drillDownFieldCardError(field) {
+        return this.drillDownFieldCard(field).locator(this.drillDownCardError);
+    }
+
+    async getDrillDownCheckedFieldsSorted() {
+        return (await this.getDrillDownCheckedFields()).sort();
+    }
+
+    // Comparing, a field's panel asks both sides in one streamed UNION ALL query.
+    waitForDrillDownCompareResponse(field, timeout = 60000) {
+        const isCompare = (request) => {
+            if (!/\/_search_stream\b/.test(request.url())) return false;
+            const sql = decodedSqlOf(request)?.sql || '';
+            return (
+                sql.includes(`GROUP BY "${field}"`) &&
+                sql.includes(' UNION ALL ') &&
+                DRILL_DOWN_SELECTION_WINDOW.test(sql) &&
+                DRILL_DOWN_BASELINE_WINDOW.test(sql)
+            );
+        };
+        return this.page.waitForResponse((r) => isCompare(r.request()), { timeout });
+    }
+
+    // Drill down's panel queries stream with search_type=insights; holding them keeps its placeholders on screen. Returns the unroute.
+    async delayDrillDownPanelQueries(ms = 2000) {
+        const delayed = (url) =>
+            url.pathname.startsWith('/api/') &&
+            url.pathname.endsWith('/_search_stream') &&
+            url.searchParams.get('search_type') === 'insights';
+        await this.page.route(delayed, async (route) => {
+            await new Promise((resolve) => setTimeout(resolve, ms));
+            await route.continue();
+        });
+        return () => this.page.unroute(delayed);
     }
 
     // Renders only while a brushed window is compared.
