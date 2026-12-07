@@ -1573,13 +1573,29 @@ describe("Dashboards.vue", () => {
     });
   });
   describe("No-match empty state", () => {
+    const scopes = [
+      { scope: "This folder", acrossFolders: false, model: "filterQuery" },
+      { scope: "All folders", acrossFolders: true, model: "searchQuery" },
+    ];
     beforeEach(() => resetListViewState());
     afterEach(() => resetListViewState());
 
-    it.each([
-      { scope: "This folder", acrossFolders: false, model: "filterQuery" },
-      { scope: "All folders", acrossFolders: true, model: "searchQuery" },
-    ])(
+    it.each(scopes)(
+      "hands a $scope search with no match to the template cards, which hide on it",
+      async ({ acrossFolders, model }) => {
+        wrapper = shallowMount(Dashboards, { global: buildGlobalConfig(store, router, i18n) });
+        await flushPromises();
+        wrapper.vm.searchAcrossFolders = acrossFolders;
+        await flushPromises();
+        wrapper.vm[model] = "no such dashboard";
+        await flushPromises();
+        // The cards' own spec pins that a non-empty filterQuery hides them.
+        const cards = wrapper.findComponent({ name: "TemplateSuggestionCards" });
+        expect(cards.props("filterQuery")).toBe("no such dashboard");
+      },
+    );
+
+    it.each(scopes)(
       "reads a $scope search with no match as filtered, and Clear clears that search",
       async ({ acrossFolders, model }) => {
         wrapper = shallowMount(Dashboards, { global: buildGlobalConfig(store, router, i18n) });

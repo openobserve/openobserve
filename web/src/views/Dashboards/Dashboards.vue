@@ -431,7 +431,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :active-folder-id="
                       showFavoritesOnly ? '__favorites__' : (activeFolderId ?? 'default')
                     "
-                    :filter-query="filterQuery"
+                    :filter-query="dynamicQueryModel"
                     @open-drawer="showAddDashboardFromGitHub = true"
                     @imported="refreshDashboards"
                   />
