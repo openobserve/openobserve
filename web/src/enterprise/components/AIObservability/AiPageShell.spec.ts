@@ -122,6 +122,39 @@ describe("AiPageShell", () => {
     expect(w.emitted("refresh")).toBeTruthy();
   });
 
+  // Eight of the nine pages cannot stop their load, so Cancel has to be asked for.
+  it("keeps Refresh while loading on a page that is not cancellable", () => {
+    const w = mountShell({ isLoading: true });
+    const btn = w.find('[data-test="ai-agent-behavior-refresh-btn"]');
+    expect(btn.text()).not.toContain("Cancel");
+    expect(btn.attributes("data-o2-variant")).toBe("primary");
+  });
+
+  it("turns the refresh button into an enabled Cancel while a cancellable page loads", async () => {
+    const w = mountShell({ isLoading: true, cancellable: true });
+    const btn = w.find('[data-test="ai-agent-behavior-refresh-btn"]');
+    expect(btn.text()).toContain("Cancel");
+    expect(btn.attributes("data-o2-variant")).toBe("cancel-query");
+    expect(btn.attributes("disabled")).toBeUndefined();
+    expect(btn.attributes("aria-busy")).toBeUndefined();
+
+    await btn.trigger("click");
+    expect(w.emitted("cancel")).toHaveLength(1);
+    expect(w.emitted("refresh")).toBeUndefined();
+  });
+
+  it("is Refresh again once a cancellable page stops loading", async () => {
+    const w = mountShell({ isLoading: true, cancellable: true });
+    await w.setProps({ isLoading: false });
+    const btn = w.find('[data-test="ai-agent-behavior-refresh-btn"]');
+    expect(btn.text()).not.toContain("Cancel");
+    expect(btn.attributes("disabled")).toBeUndefined();
+
+    await btn.trigger("click");
+    expect(w.emitted("refresh")).toHaveLength(1);
+    expect(w.emitted("cancel")).toBeUndefined();
+  });
+
   it("renders the subnav and default slots", () => {
     const w = mountShell(
       {},

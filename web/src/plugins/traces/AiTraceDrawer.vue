@@ -28,7 +28,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <template #header-right>
       <div class="flex items-center gap-2">
         <OToggleGroup
-          v-if="evaluator && trace"
+          v-if="hasEvaluator"
+          mobile-dropdown
           :model-value="view"
           data-test="ai-trace-drawer-view"
           @update:model-value="(v) => (view = v === 'evaluator' ? 'evaluator' : 'trace')"
@@ -42,12 +43,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OToggleGroup>
         <OButton
           variant="outline"
-          size="sm"
+          :size="compactHeader ? 'icon-sm' : 'sm'"
+          :aria-label="t('traces.openInTraces')"
           icon-left="open-in-new"
           data-test="ai-trace-drawer-open-in-traces"
           @click="traceRef?.handleExpandToFullView()"
         >
-          {{ t("traces.openInTraces") }}
+          <template v-if="!compactHeader">{{ t("traces.openInTraces") }}</template>
         </OButton>
       </div>
     </template>
@@ -85,6 +87,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script lang="ts" setup>
 import { computed, defineAsyncComponent, ref } from "vue";
 import { useI18nTyped } from "@/types/i18n";
+import useBreakpoint from "@/composables/useBreakpoint";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
@@ -105,7 +108,10 @@ const emit = defineEmits<{ (e: "update:open", value: boolean): void }>();
 const view = defineModel<"trace" | "evaluator">("view", { default: "trace" });
 
 const { t } = useI18nTyped();
+const { isMobile } = useBreakpoint();
 const traceRef = ref<{ handleExpandToFullView: () => void } | null>(null);
+const hasEvaluator = computed(() => Boolean(props.evaluator && props.trace));
+const compactHeader = computed(() => isMobile.value && hasEvaluator.value);
 
 const current = computed(() =>
   view.value === "evaluator" && props.evaluator ? props.evaluator : props.trace,
