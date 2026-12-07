@@ -25,7 +25,11 @@ import { convertSQLChartData } from "./sql";
 import { applySeriesColorMappings } from "./chartColorUtils";
 import { getSeriesItemOpacity, getShiftedLineStyle } from "./promqlChartSeriesProps";
 import { layoutMetricGrid } from "./metricGrid";
-import { calculateGridPositions, getTrellisGrid } from "./calculateGridForSubPlot";
+import {
+  calculateGridPositions,
+  getTrellisGrid,
+  type TrellisGrid,
+} from "./calculateGridForSubPlot";
 import { formatUnitValue, getUnitValue } from "./convertDataIntoUnitValue";
 import { escapeHtml } from "@/utils/html";
 import { applyGaugeSeriesThresholds, applyLineAreaThresholds } from "./thresholds";
@@ -47,8 +51,22 @@ import { sharedHeatmapTimeAxis } from "./heatmapTimeAxis";
 import { applyPieDonutLegendLayout } from "./legendConfiguration";
 import { isTimeSeries, isTimeStamp } from "./dateTimeUtils";
 import { fitStackedAxisBounds } from "./stackTotals";
-import { mergeBarTrackMax } from "./barTrack";
+import { mergeBarTrackMax, pinBarTrackAxesPerCell } from "./barTrack";
 import { breakdownValueLabel } from "./sqlProcessData";
+import {
+  TRELLIS_VALUE_LABEL_ROW_PX,
+  echartsDefaultAxisLabel,
+  fitTrellisCellAxis,
+  isIndependentTrellisYAxis,
+  seriesValueExtent,
+  isTrellisValueAxisEdge,
+  trellisCellSplitNumber,
+  trellisIndependentAxisLabel,
+  trellisCellLabelRoom,
+  trellisTickLabelWidth,
+  type TrellisValueAxis,
+  type TrellisCellExtent,
+} from "./trellisValueAxis";
 import type { SeriesLimitInfo } from "./panelDiagnostics";
 import { gt } from "@/types/i18n";
 import { addCommasToNumber } from "@/utils/formatters";
@@ -95,16 +113,6 @@ function reapplyTrellisLayout(
     });
 
     const numGrids = groups.size;
-    const gridData = getTrellisGrid(
-      chartPanelRef.value.offsetWidth,
-      chartPanelRef.value.offsetHeight,
-      numGrids,
-      0,
-      customCols,
-      panelSchema.config?.axis_width,
-    );
-
-    const gridNoOfCol = gridData.gridNoOfCol ?? 1;
 
     // Deep-clone helper (axis objects have nested axisLabel / nameTextStyle)
     const cloneObj = (o: any) => JSON.parse(JSON.stringify(o));
@@ -115,12 +123,61 @@ function reapplyTrellisLayout(
       Array.isArray(opts.yAxis) ? (opts.yAxis[0] ?? opts.yAxis) : opts.yAxis,
     );
 
+    // The per-query h-bar conversion has already swapped axes, so its value axis is the x axis.
+    const independent = isIndependentTrellisYAxis(panelSchema.config);
+    const cellExtents = independent
+      ? Array.from(groups.values()).map((seriesList) => seriesValueExtent(seriesList))
+      : [];
+    // The cloned axes lose their formatter, so the drawn text is ECharts' default.
+    const valueLabelWidth = independent
+      ? trellisTickLabelWidth(cellExtents, panelSchema.config, echartsDefaultAxisLabel)
+      : 0;
+    const cellLabelRoom = !independent
+      ? {}
+      : isHorizontalChart
+        ? { bottom: TRELLIS_VALUE_LABEL_ROW_PX }
+        : { left: valueLabelWidth };
+
+    const gridData = getTrellisGrid(
+      chartPanelRef.value.offsetWidth,
+      chartPanelRef.value.offsetHeight,
+      numGrids,
+      independent && !isHorizontalChart ? valueLabelWidth : 0,
+      customCols,
+      panelSchema.config?.axis_width,
+      cellLabelRoom,
+    );
+
+    const gridNoOfCol = gridData.gridNoOfCol ?? 1;
+
     // Rebuild grid, axes, titles, series
     opts.grid = gridData.gridArray;
     opts.xAxis = [];
     opts.yAxis = [];
     opts.title = [];
     opts.series = [];
+
+    const fitIndependentCellAxis = (
+      axis: TrellisValueAxis,
+      extent: TrellisCellExtent | null,
+      cellIndex: number,
+    ) => {
+      fitTrellisCellAxis(axis, panelSchema.config, extent);
+      const cell: TrellisGrid["gridArray"][number] | undefined = gridData.gridArray[cellIndex];
+      const cellLengthPx = isHorizontalChart
+        ? (parseFloat(cell?.width ?? "0") * chartPanelRef.value.offsetWidth) / 100
+        : (parseFloat(cell?.height ?? "0") * (gridData.panelHeight ?? 0)) / 100;
+      axis.splitNumber = trellisCellSplitNumber(cellLengthPx, isHorizontalChart ? 70 : 30);
+      axis.axisLabel = {
+        ...axis.axisLabel,
+        ...trellisIndependentAxisLabel(
+          isHorizontalChart,
+          valueLabelWidth,
+          trellisCellLabelRoom(gridData, cellIndex),
+        ),
+      };
+      if (axis.axisTick) axis.axisTick.length = 5;
+    };
 
     let gridIdx = 0;
     groups.forEach((seriesList: any[], groupName: string) => {
@@ -158,15 +215,16 @@ function reapplyTrellisLayout(
         xAxis.name = "";
         xAxis.nameGap = 0;
       }
+      if (independent && isHorizontalChart) {
+        fitIndependentCellAxis(xAxis, cellExtents[gridIdx], gridIdx);
+      }
       opts.xAxis.push(xAxis);
 
       // --- yAxis for this subplot ---
       const yAxis = cloneObj(baseYAxis);
       yAxis.gridIndex = gridIdx;
       // Show y-axis labels only on the first column (or bottom row for h-charts)
-      const showYLabel = isHorizontalChart
-        ? gridIdx >= numGrids - gridNoOfCol
-        : gridIdx % gridNoOfCol === 0;
+      const showYLabel = isTrellisValueAxisEdge(gridIdx, numGrids, gridNoOfCol, isHorizontalChart);
       if (yAxis.axisLabel) {
         yAxis.axisLabel.show = showYLabel;
         yAxis.axisLabel.margin = showYLabel ? 5 : 0;
@@ -174,6 +232,9 @@ function reapplyTrellisLayout(
       if (!showYLabel) {
         yAxis.name = "";
         yAxis.nameGap = 0;
+      }
+      if (independent && !isHorizontalChart) {
+        fitIndependentCellAxis(yAxis, cellExtents[gridIdx], gridIdx);
       }
       opts.yAxis.push(yAxis);
 
@@ -200,6 +261,11 @@ function reapplyTrellisLayout(
 
       gridIdx++;
     });
+
+    // The merged track max was pinned before the layout; an independent cell tracks its own max instead.
+    if (independent && isHorizontalChart && panelSchema.config?.show_bar_track) {
+      pinBarTrackAxesPerCell(opts.xAxis, opts.series, panelSchema.config?.y_axis_max);
+    }
 
     // Update panel height to fit all subplots
     if (gridData.panelHeight && chartPanelStyle) {

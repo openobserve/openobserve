@@ -30,6 +30,7 @@ vi.mock("@/services/organizations", async (importOriginal) => {
   return overlayServiceMock(await importOriginal(), {
     default: {
       add_members: vi.fn(),
+      update_member_role: vi.fn(),
     },
   });
 });
@@ -286,7 +287,7 @@ describe("InviteMembersDialog", () => {
       expect(wrapper.emitted("inviteSent")).toBeTruthy();
       expect(wrapper.emitted("update:open")?.[0]).toEqual([false]);
       expect(mockToast).toHaveBeenCalledWith(
-        expect.objectContaining({ variant: "success", message: "Invited" }),
+        expect.objectContaining({ variant: "success", message: "1 invite sent" }),
       );
     });
 
@@ -340,6 +341,193 @@ describe("InviteMembersDialog", () => {
       wrapper = await mountDialog();
       wrapper.findComponent({ name: "ODialog" }).vm.$emit("click:secondary");
       expect(wrapper.emitted("update:open")?.[0]).toEqual([false]);
+    });
+  });
+  describe("invitees who are already members", () => {
+    const answer = (rows: [string, string | null][]) =>
+      ({
+        data: {
+          message: "x",
+          data: {
+            invalid_members: null,
+            invitees: rows.map(([email, role]) => ({
+              email,
+              status: role ? "member" : "invited",
+              current_role: role ?? undefined,
+            })),
+          },
+        },
+      }) as any;
+    const note = () =>
+      document.querySelector('[data-test="invite-members-dialog-member-note"]')?.textContent ?? "";
+    const changeButton = () =>
+      document.querySelector<HTMLButtonElement>('[data-test="invite-members-dialog-change-roles"]');
+    const toasts = () => mockToast.mock.calls.map((call) => call[0].message);
+
+    it("a mixed batch toasts only the sent invites and keeps the member's note", async () => {
+      vi.mocked(organizationsService.add_members).mockResolvedValue(
+        answer([
+          ["gina@acme.io", "viewer"],
+          ["carol@acme.io", null],
+          ["ed@globex.io", null],
+        ]),
+      );
+      wrapper = await mountDialog();
+      setEmail(wrapper, "gina@acme.io, carol@acme.io, ed@globex.io");
+      await submitForm(wrapper);
+
+      expect(toasts()).toEqual(["2 invites sent"]);
+      expect(wrapper.emitted("inviteSent")).toHaveLength(1);
+      expect(wrapper.emitted("update:open")).toBeFalsy();
+      expect(note()).toContain("gina@acme.io is already a member as Viewer.");
+      expect(changeButton()?.textContent?.trim()).toBe("Change to Editor");
+      expect(getForm(wrapper).vm.form.state.values.email).toBe("gina@acme.io");
+    });
+
+    const free = ["fay", "hal", "ivy", "jo", "kim"].map((name) => `${name}@free.io`);
+    it.each([
+      {
+        name: "one, limit of one",
+        limit: 1,
+        refused: [["fay@free.io", "free_org_limit"]],
+        lines: ["1 user was not invited", "Already in 1 free organization: fay@free.io"],
+      },
+      {
+        name: "many, grouped by reason",
+        limit: 3,
+        refused: [
+          ...free.map((email) => [email, "free_org_limit"]),
+          ["x@blocked.example", "domain_not_allowed"],
+          ["y@blocked.example", "domain_not_allowed"],
+          ["ann@bad.example", "invalid_email"],
+        ],
+        lines: [
+          "8 users were not invited",
+          "Already in 3 free organizations: fay@free.io, hal@free.io, ivy@free.io, and 2 more",
+          "Email domain not allowed: x@blocked.example and y@blocked.example",
+          "Not a valid email address: ann@bad.example",
+        ],
+      },
+      {
+        name: "several per reason",
+        limit: 3,
+        refused: [
+          ["x@blocked.example", "domain_not_allowed"],
+          ["z@closed.example", "domain_not_allowed"],
+          ["ann@bad.example", "invalid_email"],
+          ["bo@bad.example", "invalid_email"],
+        ],
+        lines: [
+          "4 users were not invited",
+          "Email domains not allowed: x@blocked.example and z@closed.example",
+          "Not valid email addresses: ann@bad.example and bo@bad.example",
+        ],
+      },
+    ])(
+      "refused invitees are named by reason and the rest are sent: $name",
+      async ({ limit, refused, lines }) => {
+        const refusedAnswer = answer([["carol@acme.io", null]]);
+        for (const [email, code] of refused) {
+          refusedAnswer.data.data.invitees.push({
+            email,
+            status: "not_invited",
+            reason: `server text for ${email}`,
+            reason_code: code,
+            free_org_limit: code === "free_org_limit" ? limit : undefined,
+          });
+        }
+        vi.mocked(organizationsService.add_members).mockResolvedValue(refusedAnswer);
+        wrapper = await mountDialog();
+        const emails = refused.map(([email]) => email);
+        setEmail(wrapper, ["carol@acme.io", ...emails].join(", "));
+        await submitForm(wrapper);
+
+        const note = document.querySelector('[data-test="invite-members-dialog-not-invited-note"]');
+        const shown = Array.from(
+          note?.querySelectorAll("[data-test^='invite-members-dialog-not-invited-line']") ?? [],
+        );
+        expect(toasts()).toEqual(["1 invite sent"]);
+        expect(wrapper.emitted("update:open")).toBeFalsy();
+        expect(shown.map((line) => line.textContent?.trim())).toEqual(lines);
+        expect(getForm(wrapper).vm.form.state.values.email).toBe(emails.join(", "));
+      },
+    );
+
+    it("nothing sent: no toast, then several roles change only after the confirm", async () => {
+      vi.mocked(organizationsService.add_members).mockResolvedValue(
+        answer([
+          ["dana@acme.io", "viewer"],
+          ["eli@acme.io", "admin"],
+          ["kai@acme.io", "viewer"],
+          ["lou@acme.io", "editor"],
+          ["max@acme.io", "editor"],
+        ]),
+      );
+      vi.mocked(organizationsService.update_member_role).mockResolvedValue({ data: {} } as any);
+      wrapper = await mountDialog();
+      setEmail(wrapper, "dana@acme.io, eli@acme.io, kai@acme.io, lou@acme.io, max@acme.io");
+      await submitForm(wrapper);
+
+      expect(mockToast).not.toHaveBeenCalled();
+      expect(wrapper.emitted("inviteSent")).toBeFalsy();
+      expect(note()).toContain("5 are already members of default Organization. No invites sent.");
+      expect(note()).toContain("already Editor, no change");
+      expect(changeButton()?.textContent?.trim()).toBe("Change 3 roles to Editor");
+      changeButton()?.click();
+      await flushPromises();
+      expect(organizationsService.update_member_role).not.toHaveBeenCalled();
+
+      await (wrapper.vm as any).$.setupState.changeRoles();
+      await flushPromises();
+      const changed = vi
+        .mocked(organizationsService.update_member_role)
+        .mock.calls.map(([body]) => (body as { email: string }).email);
+      expect(changed).toEqual(["dana@acme.io", "eli@acme.io", "kai@acme.io"]);
+      expect(toasts()).toEqual(["3 roles changed to Editor"]);
+      expect(note()).toContain("All 5 are Editor now.");
+      expect(changeButton()).toBeNull();
+    });
+
+    it("members who already have the role leave nothing to change", async () => {
+      vi.mocked(organizationsService.add_members).mockResolvedValue(
+        answer([
+          ["lou@acme.io", "editor"],
+          ["max@acme.io", "editor"],
+        ]),
+      );
+      wrapper = await mountDialog();
+      setEmail(wrapper, "lou@acme.io, max@acme.io");
+      await submitForm(wrapper);
+
+      expect(mockToast).not.toHaveBeenCalled();
+      expect(note()).toContain(
+        "2 are already members of default Organization as Editor. Nothing to change.",
+      );
+      expect(changeButton()).toBeNull();
+    });
+
+    it.each([
+      ["its own mapping", { domain_org_mappings: [{ domain: "acme.io", org_id: ORG }] }],
+      ["its billing group owner's mapping", { joining_domains: ["acme.io"] }],
+    ])("says the invited role wins only for a domain that joins this org: %s", async (_, joins) => {
+      const settings = store.state.organizationData.organizationSettings as any;
+      Object.assign(settings, joins);
+      try {
+        wrapper = await mountDialog();
+        const hint = () =>
+          document.querySelector('[data-test="invite-members-dialog-role-hint"]')?.textContent;
+        setEmail(wrapper, "ed@globex.io");
+        await flushPromises();
+        expect(hint()?.trim()).toBe("");
+        setEmail(wrapper, "ed@globex.io, carol@acme.io");
+        await flushPromises();
+        expect(hint()?.trim()).toBe(
+          "Users who join through acme.io get this role instead of the domain default",
+        );
+      } finally {
+        delete settings.domain_org_mappings;
+        delete settings.joining_domains;
+      }
     });
   });
 });

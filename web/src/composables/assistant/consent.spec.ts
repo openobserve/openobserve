@@ -24,7 +24,8 @@ vi.mock("@/composables/usePaidOverageConsent", () => ({
 import type { PaidOverageStatus } from "@/services/paidOverage";
 
 import { fakeRuntime } from "./__tests__/fakeRuntime";
-import { createTurnConsent, isMeteredCredit, orgDisplayName } from "./consent";
+import { orgDisplayName } from "./chatHelpers";
+import { createTurnConsent, isMeteredCredit } from "./consent";
 
 const status = {
   feature: "ai_credits",
@@ -92,8 +93,12 @@ describe("consent helpers", () => {
     expect(isMeteredCredit(undefined)).toBe(false);
   });
 
-  it("names the selected org by its label, any other by its id", () => {
+  it("names the org by its label or its listed name, else by its id", () => {
     expect(orgDisplayName("o1", { identifier: "o1", label: "Acme" })).toBe("Acme");
     expect(orgDisplayName("o2", { identifier: "o1", label: "Acme" })).toBe("o2");
+    const listed = [{ identifier: "o1", name: "Acme" }];
+    expect(orgDisplayName("o1", { identifier: "o1" }, listed)).toBe("Acme");
+    expect(orgDisplayName("o1", { identifier: "o1", label: "" }, listed)).toBe("Acme");
+    expect(orgDisplayName("o3", { identifier: "o3" }, listed)).toBe("o3");
   });
 });

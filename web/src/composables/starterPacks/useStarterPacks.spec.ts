@@ -1002,6 +1002,7 @@ describe("useStarterPacks", () => {
     });
 
     describe("a setup that stopped partway", () => {
+      afterEach(() => sessionStorage.clear());
       const ago = (us: number) => Date.now() * 1000 - us;
       // An install that failed one alert, then handed to another user and left quiet.
       const stopIt = async (patch: Record<string, unknown> = {}) => {
@@ -1031,6 +1032,33 @@ describe("useStarterPacks", () => {
         expect(JSON.parse(fake.state.kv.get(key)!).installedBy).toBe("first@example.com");
         expect([...fake.state.kv.keys()]).toEqual([key]);
         expect(counts()).toEqual(FULL);
+      });
+
+      it("finishes this tab's own setup at once after a reload stopped it", async () => {
+        const { api, first, key } = await stopIt({ status: "installing", updatedAt: ago(5e6) });
+        window.dispatchEvent(new Event("pagehide"));
+
+        const record = await api.installPack(PACK, { resumeOf: first.installId });
+
+        expect(record.installId).toBe(first.installId);
+        expect(record.status).toBe("complete");
+        expect(JSON.parse(fake.state.kv.get(key)!).runId).not.toBe(first.runId);
+        expect(counts()).toEqual(FULL);
+      });
+
+      it("still refuses a live setup this tab did not start, after a reload", async () => {
+        const { api, first } = await stopIt({
+          status: "installing",
+          updatedAt: ago(5e6),
+          runId: "other-tab",
+        });
+        window.dispatchEvent(new Event("pagehide"));
+
+        const error = await api
+          .installPack(PACK, { resumeOf: first.installId })
+          .catch((caught) => caught);
+
+        expect(error).toBeInstanceOf(StarterPackBusyError);
       });
 
       it("finishes an older record with no updatedAt once its start is old", async () => {

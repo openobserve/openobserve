@@ -47,7 +47,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :input-attrs="{
           'aria-label': t('assistant.welcome.launcher.inputName', { product }),
           'aria-describedby': notice ? noticeId : undefined,
-          maxlength: MAX_LAUNCHER_CHARS,
+          maxlength: MAX_PROMPT_CHARS,
           enterkeyhint: 'send',
           ...(mentionAt !== null && {
             role: 'combobox',
@@ -109,7 +109,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
             <template v-if="mentionsOn" #plus>
               <AssistantComposerPlusMenu
-                :actions="['attach', 'connectors']"
+                :actions="['context', 'attach', 'connectors']"
                 :disabled="fieldLoading"
                 @select="onPlus"
               />
@@ -137,6 +137,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               />
             </template>
             <template #send>
+              <AssistantIconButton
+                v-if="windowAskShown"
+                :size="BAR_CONTROL_SIZE"
+                :label="t('assistant.welcome.launcher.askInWindow')"
+                :icon="assistantGlyph.floatingWindow"
+                :disabled="!canSend"
+                shortcut-id="assistantComposerSendWindow"
+                data-test="assistant-launcher-ask-window"
+                @click="askInWindow()"
+              />
               <AssistantIconButton
                 variant="primary"
                 :size="BAR_CONTROL_SIZE"
@@ -178,9 +188,6 @@ import type { AgentId, ContextChip, Sid } from "@/composables/assistant";
 // Dictation writes here, never to a chat; the line becomes a chat only when it is sent.
 const LAUNCHER_DRAFT: Sid = "assistant-launcher";
 
-/** The launcher's line is one prompt; longer text belongs in the full view's composer. */
-export const MAX_LAUNCHER_CHARS = 4_000;
-
 // G0 and G1 leave no gap on Home: the header carries the locked or muted button (DG-04 AC 3, DG-05 AC 1).
 const HIDDEN_GATES: ReadonlySet<string> = new Set([
   "not_entitled",
@@ -221,7 +228,9 @@ import AssistantMentionMenu, {
   type MentionOption,
 } from "@/components/ai-assistant/context/AssistantMentionMenu.vue";
 import {
+  MAX_FLOATING_CHATS,
   MAX_IMAGES,
+  MAX_PROMPT_CHARS,
   focusWhenReady,
   openAssistant,
   openTabWithoutOpener,
@@ -229,7 +238,7 @@ import {
   useAssistantName,
   useAssistantStore,
 } from "@/composables/assistant";
-import { agentReason } from "@/composables/assistant/pure";
+import { agentName, agentReason } from "@/composables/assistant/pure";
 import { onOverviewFocusRequest } from "@/composables/goto/goToRequests";
 import useBreakpoint from "@/composables/useBreakpoint";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -294,7 +303,7 @@ const route = useRoute();
 const vuex = useStore();
 const capability = useAssistantCapability();
 const assistant = useAssistantStore();
-const { mdUp } = useBreakpoint();
+const { mdUp, lgUp } = useBreakpoint();
 const text = ref("");
 const input = ref<InstanceType<typeof AssistantComposerFrame> | null>(null);
 const mention = ref<InstanceType<typeof AssistantMentionMenu> | null>(null);
@@ -317,11 +326,15 @@ const canSend = computed(
   () =>
     !fieldLoading.value &&
     !fixedOff.value &&
+    text.value.length <= MAX_PROMPT_CHARS &&
     (voice.mine.value || text.value.trim() !== "" || images.value.length > 0),
 );
 // The ask field stays with the dock open, and always starts a new chat.
 const shown = computed(() => state.value !== null);
-const sidebarOpen = computed(() => assistant.state.shell.placement.kind === "sidebar");
+// Floating windows exist only on wide screens and up to their cap.
+const windowAskShown = computed(
+  () => lgUp.value && assistant.state.shell.windows.length < MAX_FLOATING_CHATS,
+);
 
 // The Home field folds chips into "+N" at the composer's widths, so a phone never squashes them.
 const field = ref<HTMLElement | null>(null);
@@ -371,6 +384,7 @@ const voice = useAssistantVoice({
 });
 const shownText = computed(() => voice.shown(text.value));
 const noticeId = `assistant-launcher-notice-${useId()}`;
+const atPromptCap = computed(() => text.value.length >= MAX_PROMPT_CHARS);
 
 // The same voice lines the chat composer's strip shows, so dictation reads alike in every host.
 const notice = computed<ComposerNotice | null>(() => {
@@ -385,8 +399,15 @@ const notice = computed<ComposerNotice | null>(() => {
       links: [{ action: "voiceCancel", label: t("common.cancel") }],
     };
   }
+  if (fixedOff.value && props.fixedAgent) {
+    const sentence = t("assistant.welcome.launcher.fixedOff", {
+      agent: agentName(props.fixedAgent, t),
+      reason: fixedOff.value,
+    });
+    return { id: "blocked", tone: "warning", title: sentence, sentence, links: [] };
+  }
   const line = voice.helperLine.value;
-  if (!line) return null;
+  if (!line) return atPromptCap.value ? promptCapNotice() : null;
   if (voice.action.value === "how")
     return {
       id: "voice",
@@ -403,6 +424,14 @@ const notice = computed<ComposerNotice | null>(() => {
       : [];
   return sentenceNotice("voice", line, voice.failure.value ? "warning" : "info", links);
 });
+
+function promptCapNotice(): ComposerNotice {
+  return sentenceNotice(
+    "cap",
+    t("assistant.composer.promptCap", { max: MAX_PROMPT_CHARS.toLocaleString() }),
+    "info",
+  );
+}
 
 function onNoticeAction(action: NoticeAction): void {
   if (action === "voiceCancel") voice.stop("other");
@@ -514,6 +543,21 @@ function onMicPress(event: MouseEvent): void {
 
 function onPlus(action: ComposerPlusAction): void {
   if (action === "attach") file.value?.open();
+  else if (action === "context") startMention();
+}
+
+// Add to context types the `@` at the caret, so it opens the same menu typing does.
+function startMention(): void {
+  const at = input.value?.textarea?.selectionStart ?? text.value.length;
+  const before = text.value.slice(0, at);
+  const lead = before && !/\s$/.test(before) ? " " : "";
+  text.value = `${before}${lead}@${text.value.slice(at)}`;
+  const caret = at + lead.length + 1;
+  void nextTick(() => {
+    input.value?.focus();
+    input.value?.textarea?.setSelectionRange(caret, caret);
+    detectMention();
+  });
 }
 
 function onPicked(value: FileValue): void {
@@ -585,8 +629,11 @@ onBeforeUnmount(() => {
 function onKeydown(event: KeyboardEvent): void {
   if (event.isComposing || event.keyCode === 229) return;
   if (mentionAt.value !== null && mentionKey(event)) return;
-  // Shift+Enter is a new line, as in every composer.
-  if (event.key === "Enter" && !event.shiftKey) {
+  // Shift+Enter is a new line, as in every composer; Alt+Enter asks in a floating window.
+  if (event.key === "Enter" && event.altKey && !event.shiftKey) {
+    event.preventDefault();
+    askInWindow();
+  } else if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     ask();
   } else if (event.key === "Escape") {
@@ -596,31 +643,69 @@ function onKeydown(event: KeyboardEvent): void {
   }
 }
 
-// The launcher is a door, not a composer: the line goes to `/assistant` and nothing stays here (`70` §5 note 6).
-function ask(): void {
-  if (!fieldReady.value) return;
-  if (fixedOff.value) return announceComposer(LAUNCHER_DRAFT, fixedOff.value);
-  if (props.fixedAgent && !fixedAvailable.value) return;
+// The draft the box hands on, cleared here; null when there is nothing to ask or the box may not ask.
+function takeDraft(): {
+  line: string;
+  chips: ContextChip[];
+  attached: ImageAttachment[];
+  picked: AgentId | null;
+} | null {
+  if (!fieldReady.value) return null;
+  if (fixedOff.value) {
+    announceComposer(LAUNCHER_DRAFT, fixedOff.value);
+    return null;
+  }
+  if (props.fixedAgent && !fixedAvailable.value) return null;
   if (voice.mine.value) voice.stop("send");
   const line = text.value.trim();
   const attached = images.value;
   // Home's box is the assistant there, so an empty ask only says why instead of leaving the page.
-  if (!line && attached.length === 0)
-    return announceComposer(LAUNCHER_DRAFT, t("assistant.welcome.launcher.askEmpty"));
-  text.value = "";
+  if (!line && attached.length === 0) {
+    announceComposer(LAUNCHER_DRAFT, t("assistant.welcome.launcher.askEmpty"));
+    return null;
+  }
   const chips = mentionChips.value;
   const picked = props.fixedAgent ?? agent.value;
+  text.value = "";
   mentionChips.value = [];
   images.value = [];
   agent.value = null;
+  return { line, chips, attached, picked };
+}
+
+// A chat asked into a floating window answers there, and Home stays on its Ask box.
+function askInWindow(): void {
+  if (!windowAskShown.value) return ask();
+  const draft = takeDraft();
+  if (!draft) return;
+  const sid = assistant.createSession({
+    origin: { entryKind: "home_launcher", objectKind: "none", container: "window" },
+    detached: true,
+  });
+  if (draft.picked) assistant.pickAgent(sid, draft.picked, "picker");
+  assistant.stage(sid, { chips: draft.chips, text: draft.line, mode: "replace" });
+  for (const image of draft.attached) assistant.addImage(sid, image);
+  // A window that cannot open after all (cap or room) sends the same draft to the full page instead.
+  if (!assistant.floatChat(sid, { focus: "none" }).ok) return askFull(draft);
+  void assistant.send(sid);
+}
+
+// The launcher is a door, not a composer: the line goes to `/assistant` and nothing stays here (`70` §5 note 6).
+function ask(): void {
+  const draft = takeDraft();
+  if (draft) askFull(draft);
+}
+
+function askFull(draft: NonNullable<ReturnType<typeof takeDraft>>): void {
+  const { line, chips, attached, picked } = draft;
   void openAssistant({
     entryKind: "home_launcher",
     entryVerb: "ask",
     objectKind: "none",
     intent: "send",
     thread: "new",
-    // A fixed-agent page keeps its chats on the page, even with the sidebar open.
-    container: sidebarOpen.value && !props.fixedAgent ? "sidebar" : "full",
+    // A chat started here stays here, even while the sidebar shows another one.
+    container: "full",
     ...(picked && { agent: picked }),
     payload: {
       text: line,
@@ -631,6 +716,8 @@ function ask(): void {
 }
 
 defineExpose({
+  /** The agent picked in the pill, so the cards under the box can follow it. */
+  agent,
   /** Focus on arrival; skipped when the field is gated or the user is elsewhere. */
   focusAsk: () => focusWhenReady(() => input.value?.textarea),
   /** Puts an example prompt in the field, with the agent it is for when that one can answer, and focuses it. */

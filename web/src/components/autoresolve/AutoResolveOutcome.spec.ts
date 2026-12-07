@@ -13,12 +13,78 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, beforeEach } from "vitest";
+import { markFullConfigLoaded } from "@/composables/useFullConfigLoad";
 import { mount } from "@vue/test-utils";
 import i18n from "@/locales";
+import router from "@/test/unit/helpers/router";
+import store from "@/test/unit/helpers/store";
 import AutoResolveOutcome from "./AutoResolveOutcome.vue";
+import AutoResolveUnreachableNext from "./AutoResolveUnreachableNext.vue";
+
+if (!router.hasRoute("autoresolve")) {
+  router.addRoute({ name: "autoresolve", path: "/autoresolve", component: { render: () => null } });
+}
+
+beforeEach(() => markFullConfigLoaded("default"));
 
 describe("AutoResolveOutcome", () => {
+  it("leads with the MCP that did not answer, keeps the agent's words as detail, and offers next steps", () => {
+    const said = "The fqa-hang MCP did not answer when the investigation started.";
+    const w = mount(AutoResolveOutcome, {
+      props: {
+        outcome: {
+          verdict: "no_change",
+          system_summary: "None of this run's MCPs can do this, so nothing was changed.",
+          explanation: "MCP tools unavailable: session has no credentials",
+          error: said,
+          mcp_unreachable: true,
+        },
+        endedAtUs: null,
+        error: said,
+        cantFix: true,
+      },
+      global: { plugins: [i18n, store, router] },
+    });
+
+    expect(w.find('[data-test="autoresolve-outcome-summary"]').text()).toBe(said);
+    expect(w.text()).not.toContain("None of this run's MCPs can do this");
+    expect(w.find('[data-test="autoresolve-outcome-explanation"]').text()).toContain(
+      "MCP tools unavailable",
+    );
+    expect(w.find('[data-test="autoresolve-outcome-error"]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it("the next steps link to AI Toolsets and to a new run with the same goal", () => {
+    store.state.zoConfig.is_org_admin = true;
+    const w = mount(AutoResolveUnreachableNext, {
+      props: { goal: "checkout-api keeps restarting" },
+      global: { plugins: [i18n, store, router] },
+    });
+
+    const check = w.get('[data-test="autoresolve-unreachable-check-toolsets"]');
+    expect(check.text()).toBe("Check the MCP in AI Toolsets");
+    expect(check.attributes("href")).toContain("ai_toolsets");
+    const again = w.get('[data-test="autoresolve-unreachable-start-new"]');
+    expect(again.text()).toBe("Start a new run");
+    expect(again.attributes("href")).toContain("goal=checkout-api");
+    w.unmount();
+    delete store.state.zoConfig.is_org_admin;
+  });
+
+  it("offers a member only the new run, since AI Toolsets is admin only", () => {
+    store.state.zoConfig.is_org_admin = false;
+    const w = mount(AutoResolveUnreachableNext, {
+      props: { goal: "checkout-api keeps restarting" },
+      global: { plugins: [i18n, store, router] },
+    });
+    expect(w.find('[data-test="autoresolve-unreachable-check-toolsets"]').exists()).toBe(false);
+    expect(w.find('[data-test="autoresolve-unreachable-start-new"]').exists()).toBe(true);
+    w.unmount();
+    delete store.state.zoConfig.is_org_admin;
+  });
+
   it("renders the explanation's markdown, sanitized, and the run's error apart from it, in red", () => {
     const explanation =
       "<img src=https://x.test/p.png onerror=alert(1)> **b** and `idx`\n<script>alert(2)</script>";
@@ -66,6 +132,12 @@ describe("AutoResolveOutcome", () => {
   it.each([
     ["no MCP could fix", { cantFix: true }, "autoresolve.state.cantFix", "warning"],
     ["no longer needed", { notNeeded: true }, "autoresolve.state.notNeeded", "neutral"],
+    [
+      "whose plans were refused",
+      { plansRefused: true },
+      "autoresolve.state.plansRefused",
+      "warning",
+    ],
   ] as const)("names a run %s as its own end, ended not checked", (_case, end, label, tone) => {
     const w = mount(AutoResolveOutcome, {
       props: {
@@ -83,6 +155,32 @@ describe("AutoResolveOutcome", () => {
     expect(w.find("h2").text()).toBe(i18n.global.t(label));
     expect(w.find('[data-test="autoresolve-outcome"]').attributes("data-tone")).toBe(tone);
     expect(w.find('[data-test="autoresolve-outcome-at"]').text()).toMatch(/^Ended at /);
+    w.unmount();
+  });
+
+  it("says why the plans were refused and the cause found, not that no MCP can fix it", () => {
+    const w = mount(AutoResolveOutcome, {
+      props: {
+        outcome: {
+          verdict: "no_change",
+          system_summary: "The agent's plans did not pass OpenObserve's checks.",
+          explanation:
+            "The agent could not make a plan. Its plans did not pass OpenObserve's checks.",
+        },
+        endedAtUs: null,
+        plansRefused: true,
+        cause: "checkout-api is OOMKilled: peak 310 MB vs a 256 MB limit.",
+        error: "Step 1 uses a tool this run does not have.",
+      },
+      global: { plugins: [i18n] },
+    });
+
+    expect(w.find("h2").text()).not.toBe(i18n.global.t("autoresolve.state.cantFix"));
+    expect(w.find('[data-test="autoresolve-outcome-cause"]').text()).toContain("OOMKilled");
+    expect(w.find('[data-test="autoresolve-outcome-error"]').text()).toContain(
+      "Step 1 uses a tool this run does not have.",
+    );
+    expect(w.find('[data-test="autoresolve-outcome-explanation"]').exists()).toBe(false);
     w.unmount();
   });
 

@@ -47,7 +47,7 @@ const TAB_HANDOFF_KEY = "o2.assistant.fullTabHandoff";
 const TAB_HANDOFF_MS = 60_000;
 
 /** Routes that draw a thread at Full density on their own page; `/assistant` redirects to the one mounted. */
-const THREAD_HOSTS: ReadonlySet<unknown> = new Set(["home", "autobotInvestigate"]);
+const THREAD_HOSTS: ReadonlySet<unknown> = new Set(["home", "autoInvestigate"]);
 
 /** The route a Full density thread opens on: Home, unless a page that hosts its own is mounted. */
 export const threadHost = /* @__PURE__ */ shallowRef<string>("home");
@@ -171,14 +171,15 @@ export function homeAskLocation(
   return { name: host, query: { ...withoutThread(query), focus: "ask" } };
 }
 
-/** Leaves a chat's draft for the Full page tab about to open; storage is shared across tabs. */
-export function leaveFullTabHandoff(handoff: FullTabHandoff): void {
+/** Leaves a chat's draft for the Full page tab about to open; false when storage could not hold it. */
+export function leaveFullTabHandoff(handoff: FullTabHandoff): boolean {
   try {
     localStorage.setItem(TAB_HANDOFF_KEY, JSON.stringify(handoff));
+    return true;
   } catch {
     // Photos can outgrow storage; the rest of the draft still goes.
-    if (!handoff.images?.length) return;
-    leaveFullTabHandoff({ ...handoff, images: undefined });
+    if (!handoff.images?.length) return false;
+    return leaveFullTabHandoff({ ...handoff, images: undefined });
   }
 }
 

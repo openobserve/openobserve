@@ -173,11 +173,21 @@ export function useMetricDrilldown(deps: UseMetricDrilldownDeps) {
     labelByGroupId = context.labelByGroupId;
     menu.value = { kind: "loading" };
     lastStep = () => correlate(++generation);
+    const { start_time, end_time } = deps.timeRange();
     try {
       const response = await serviceStreamsApi.correlate(deps.org(), {
         source_stream: metric.name,
         source_type: "metrics",
         available_dimensions: context.dimensions,
+        // Without `service`, the engine picks the location's first service; the source names it.
+        ...(identityConfig.service_optional
+          ? {
+              source_dimensions: context.sourceDimensions,
+              resolve_from_source: true,
+              start_time,
+              end_time,
+            }
+          : {}),
       });
       if (mine !== generation) return;
       const data = response?.data;

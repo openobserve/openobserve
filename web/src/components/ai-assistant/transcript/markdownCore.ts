@@ -142,7 +142,11 @@ const THEMATIC_BREAK = /^ {0,3}([*_-])(?:[ \t]*\1){2,}[ \t]*$/;
 const MAX_LINKS = 10;
 
 // The whitespace before a marker goes with it, so a chip sits against its word and never before punctuation.
-const CLAIM_MARKER = /[ \t]*\[\^([A-Za-z0-9_-]{1,64})\]/g;
+// The model may group several ids in one marker, `[^5,^7]`, which reads as one chip per id.
+const CLAIM_MARKER =
+  /[ \t]*\[\^([A-Za-z0-9_-]{1,64}(?:[ \t]*,[ \t]*\^?[A-Za-z0-9_-]{1,64}){0,15})\]/g;
+
+const CLAIM_ID_SEPARATOR = /[ \t]*,[ \t]*\^?/;
 
 const UNRESOLVED_CLAIM = /^\d+$/;
 
@@ -161,15 +165,16 @@ const CLAIM_SLOT = /\uE000(\d{1,3})\uE001/g;
 
 const SLOT_CHARS = /[\uE000\uE001]/g;
 
-const PARTIAL_CLAIM = /\[(\^[A-Za-z0-9_-]{0,64})?$/;
+const PARTIAL_CLAIM = /\[(\^[A-Za-z0-9_-]{0,64}(?:[ \t]*,[ \t]*\^?[A-Za-z0-9_-]{0,64}){0,15})?$/;
 
 export const SAFE_DATA_IMAGE = /^data:image\/(png|jpe?g|gif|webp);base64,[a-z0-9+/=\s]+$/i;
 
 export const EXTERNAL_REL = "noopener noreferrer nofollow";
 
 export const CLASSES = {
-  h2: "text-lg font-semibold text-text-heading leading-7 mt-4 mb-1.5 first:mt-0",
-  h3: "text-base font-semibold text-text-heading leading-6 mt-4 mb-1.5 first:mt-0",
+  // One step above the text-sm body at most, so a heading never outweighs the conclusion line.
+  h2: "text-base font-semibold text-text-heading leading-6 mt-4 mb-1.5 first:mt-0",
+  h3: "text-sm font-semibold text-text-heading leading-6 mt-3 mb-1 first:mt-0",
   code: "rounded-default bg-code-bg text-code-text px-1 py-px font-mono text-xs",
   strong: "font-semibold text-text-heading",
   link: "text-text-link font-medium no-underline underline-offset-2 hover:underline",
@@ -721,12 +726,17 @@ function stripClaims(tokens: Token[], claims: string[], open: boolean): void {
   for (const leaf of leaves) {
     if (leaf.type !== "text") continue;
     const textLeaf = leaf as Tokens.Text;
-    textLeaf.text = textLeaf.text.replace(CLAIM_MARKER, (_all, id: string) => {
-      // o2-ai turns a position into a call id, so a bare number left in stored text names no step.
-      if (UNRESOLVED_CLAIM.test(id)) return "";
-      if (!claims.includes(id)) claims.push(id);
-      return `\uE000${claims.indexOf(id)}\uE001`;
-    });
+    textLeaf.text = textLeaf.text.replace(CLAIM_MARKER, (_all, ids: string) =>
+      ids
+        .split(CLAIM_ID_SEPARATOR)
+        .map((id) => {
+          // o2-ai turns a position into a call id, so a bare number left in stored text names no step.
+          if (UNRESOLVED_CLAIM.test(id)) return "";
+          if (!claims.includes(id)) claims.push(id);
+          return `\uE000${claims.indexOf(id)}\uE001`;
+        })
+        .join(""),
+    );
     textLeaf.text = textLeaf.text.replace(SPACE_BEFORE_STOP, "");
   }
   const last = leaves[leaves.length - 1] as Tokens.Text | undefined;
@@ -1045,6 +1055,19 @@ export function entityKindOf(url: URL): EntityKind | null {
   return null;
 }
 
+function identifyingParams(url: URL, kind: EntityKind): URLSearchParams {
+  const params = new URLSearchParams();
+  for (const key of ENTITY_PARAMS[kind]) {
+    const value = url.searchParams.get(key);
+    if (value) params.set(key, value);
+  }
+  if (kind === "stream" && (!params.get("from") || !params.get("to"))) {
+    params.delete("from");
+    params.delete("to");
+  }
+  return params;
+}
+
 // An in-app link with its type's glyph, on the object's first mention only (K2).
 function entityLinkHtml(url: URL, kind: EntityKind, label: string): string {
   const href = url.origin + entityHref(url, kind);
@@ -1056,25 +1079,30 @@ function entityLinkHtml(url: URL, kind: EntityKind, label: string): string {
 
 /** An entity link's in-app path with only its identifying params. */
 export function entityHref(url: URL, kind: EntityKind, org = ""): string {
-  const search = entityQuery(url, kind, org).toString();
+  // The window a bare stream link opens on is the reader's turn, so it is set where the link is shown.
+  const params = identifyingParams(url, kind);
+  if (kind === "stream") params.set("type", STREAM_LINK_TYPE);
+  if (org) params.set("org_identifier", org);
+  const search = params.toString();
   return search ? `${url.pathname}?${search}` : url.pathname;
 }
 
 /** An entity link's query reduced to its identifying params; `org` pins the org, and a stream link only re-applies. */
-export function entityQuery(url: URL, kind: EntityKind, org = ""): URLSearchParams {
-  const params = new URLSearchParams();
-  for (const key of ENTITY_PARAMS[kind]) {
-    const value = url.searchParams.get(key);
-    if (value) params.set(key, value);
+export function entityQuery(
+  url: URL,
+  kind: EntityKind,
+  org = "",
+  range: { from: number; to: number } | null = null,
+): URLSearchParams {
+  const params = identifyingParams(url, kind);
+  if (kind === "stream" && !params.get("from") && !params.get("period")) {
+    // Logs reads a URL window in microseconds.
+    if (range) {
+      params.set("from", String(range.from * 1000));
+      params.set("to", String(range.to * 1000));
+    } else params.set("period", STREAM_LINK_PERIOD);
   }
-  if (kind === "stream") {
-    if (!params.get("from") || !params.get("to")) {
-      params.delete("from");
-      params.delete("to");
-      if (!params.get("period")) params.set("period", STREAM_LINK_PERIOD);
-    }
-    params.set("type", STREAM_LINK_TYPE);
-  }
+  if (kind === "stream") params.set("type", STREAM_LINK_TYPE);
   if (org) params.set("org_identifier", org);
   return params;
 }

@@ -107,6 +107,27 @@ pub struct PromoteRequest {
     pub note: Option<String>,
 }
 
+/// Where to escalate a security case.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct EscalateRequest {
+    /// An open observability incident to link; `null` opens a new one from the case.
+    #[serde(default)]
+    pub incident_id: Option<String>,
+    /// The new incident's title; defaults to the case's. Ignored when linking.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// The new incident's severity; defaults to the case's priority. Ignored when linking.
+    #[serde(default)]
+    pub severity: Option<IncidentSeverity>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+pub struct EscalateResponse {
+    pub incident_id: String,
+    /// Whether escalating opened the incident.
+    pub created: bool,
+}
+
 /// One entity an analyst confirms when opening a case from an event.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct CaseEntityRequest {
@@ -123,7 +144,7 @@ pub struct CaseEntityRequest {
     tag = "Security",
     operation_id = "GetCaseSettings",
     summary = "Security case lifecycle settings",
-    description = "When security cases close on their own and how long firings on the same host or user keep joining one case",
+    description = "When quiet low-priority security cases close on their own, how long firings on the same entity keep joining one case, when a case shows as quiet, and how many entity cases a detection opens per hour",
     security(("Authorization" = [])),
     params(("org_id" = String, Path, description = "Organization name")),
     responses(
@@ -149,7 +170,7 @@ pub async fn get_case_settings(Path(org_id): Path<String>) -> Response {
     tag = "Security",
     operation_id = "UpdateCaseSettings",
     summary = "Update security case lifecycle settings",
-    description = "Sets the days without a firing after which a case closes on its own (0 never closes one) and the entity grouping window in minutes (0 opens one case per detection). Needs the Security admin grant.",
+    description = "Sets the days without a firing after which a P3, P4 or unprioritized case nobody owns closes on its own (auto_close_low_priority_days, 0 never closes one), the entity grouping window in minutes (0 opens one case per detection), the hours after which a case shows as quiet, and the entity cases a detection opens per hour before the rest join its rolled-up case (0 is no limit). Needs the Security admin grant.",
     security(("Authorization" = [])),
     params(("org_id" = String, Path, description = "Organization name")),
     request_body(content = CaseSettings, content_type = "application/json"),
@@ -380,6 +401,85 @@ pub async fn promote_to_case(
     }
 }
 
+/// EscalateSecurityCase
+#[utoipa::path(
+    post,
+    path = "/{org_id}/security/cases/{case_id}/escalate",
+    context_path = "/api",
+    tag = "Security",
+    operation_id = "EscalateSecurityCase",
+    summary = "Escalate a security case to an observability incident",
+    description = "Links the case to an open observability incident, or with `incident_id` null opens a new incident that pages on-call, notifies and starts its analysis like any new incident. The new incident takes `title` and `severity`, defaulting to the case's title and priority. A case escalated before answers with that incident. Closing either one never closes the other.",
+    security(("Authorization" = [])),
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("case_id" = String, Path, description = "Security case ID"),
+    ),
+    request_body(content = EscalateRequest, content_type = "application/json"),
+    responses(
+        (status = 200, description = "The incident the case is escalated to", content_type = "application/json", body = EscalateResponse),
+        (status = 400, description = "Title too long", content_type = "application/json", body = ()),
+        (status = 403, description = "Needs the Security triage grant and the incidents write permission", content_type = "application/json", body = ()),
+        (status = 404, description = "Case or incident not found", content_type = "application/json", body = ()),
+        (status = 409, description = "The incident is a security case or resolved", content_type = "application/json", body = ()),
+        (status = 500, description = "The incident was created but a step of its announcement failed; a retry finishes it", content_type = "application/json", body = ()),
+    ),
+    extensions(
+        ("x-o2-ratelimit" = json!({"module": "Security", "operation": "update"})),
+        ("x-o2-mcp" = json!({"enabled": false}))
+    ),
+)]
+pub async fn escalate_case(
+    Path((org_id, case_id)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
+    Json(req): Json<EscalateRequest>,
+) -> Response {
+    use openobserve_core::alerts::incidents::{EscalateTo, EscalationError};
+
+    let user_id = user_email.user_id;
+    if let Err(resp) = guard_siem_case(&org_id, &user_id, "PUT", true).await {
+        return resp;
+    }
+    if req
+        .title
+        .as_deref()
+        .is_some_and(|t| t.trim().chars().count() > MAX_CASE_TITLE_CHARS)
+    {
+        return MetaHttpResponse::bad_request(format!(
+            "Title cannot exceed {MAX_CASE_TITLE_CHARS} characters"
+        ));
+    }
+    // Opening an incident is a create, linking one an update.
+    let method = if req.incident_id.is_some() {
+        "PUT"
+    } else {
+        "POST"
+    };
+    if !super::incidents_allowed(&org_id, &user_id, method).await {
+        return MetaHttpResponse::forbidden(
+            "Escalating a case needs the incidents write permission",
+        );
+    }
+    audit::mark();
+    let to = match req.incident_id.as_deref() {
+        Some(id) => EscalateTo::Incident(id),
+        None => EscalateTo::New {
+            title: req.title.as_deref(),
+            severity: req.severity,
+        },
+    };
+    match openobserve_core::alerts::incidents::escalate_case(&org_id, &case_id, to).await {
+        Ok(escalation) => MetaHttpResponse::json(EscalateResponse {
+            incident_id: escalation.incident_id,
+            created: escalation.created,
+        }),
+        Err(EscalationError::NotFound(message)) => MetaHttpResponse::not_found(message),
+        Err(EscalationError::Conflict(message)) => MetaHttpResponse::conflict(message),
+        Err(EscalationError::Unannounced(message)) => MetaHttpResponse::internal_error(message),
+        Err(EscalationError::Failed(e)) => MetaHttpResponse::internal_error(e),
+    }
+}
+
 /// Opens a case from one event, or adds the event to an open case.
 async fn promote_event(
     org_id: &str,
@@ -566,19 +666,306 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_out_of_range_case_settings_are_refused() {
-        let response = update_case_settings(
-            Path("org".to_string()),
+    async fn test_escalating_a_case_answers_by_grant_case_and_incident() {
+        use axum::{body::to_bytes, http::StatusCode};
+        use infra::table::alert_incidents as rows;
+
+        crate::request::security::tests::meta_store().await;
+        let org = format!("esc_{}", config::ider::ksuid());
+        let now = config::utils::time::now_micros();
+        let open_case = |title: &'static str| {
+            let org = org.clone();
+            async move {
+                let activity = rows::CaseActivity {
+                    first_event_at: now,
+                    last_event_at: now,
+                    historical: false,
+                };
+                rows::create_security_case(
+                    &org,
+                    "P2",
+                    serde_json::json!({}),
+                    "AlertId",
+                    activity,
+                    Some(title.into()),
+                    None,
+                )
+                .await
+                .unwrap()
+                .id
+            }
+        };
+        let (case, other, spare) = (
+            open_case("Brute force").await,
+            open_case("Port scan").await,
+            open_case("Beacon").await,
+        );
+        let incident = |title: &'static str| {
+            let org = org.clone();
+            async move {
+                rows::create(
+                    &org,
+                    "P3",
+                    serde_json::json!({}),
+                    "AlertId",
+                    now,
+                    Some(title.into()),
+                )
+                .await
+                .unwrap()
+                .id
+            }
+        };
+        let (ops, closed, quiet) = (
+            incident("Checkout errors").await,
+            incident("Disk full").await,
+            incident("Slow login").await,
+        );
+        rows::update_status(&org, &closed, "resolved")
+            .await
+            .unwrap();
+        let grant = |user: &str, methods: &[&'static str]| {
+            crate::request::security::tests::grant(user, methods);
+            user.to_string()
+        };
+        let reader = grant("reader@acme.io", &["GET"]);
+        let triager = grant("triager@acme.io", &["GET", "PUT"]);
+        let escalator = grant(
+            "escalator@acme.io",
+            &["GET", "PUT", "incidents:POST", "incidents:PUT"],
+        );
+        let to = |target: Option<&str>| EscalateRequest {
+            incident_id: target.map(str::to_string),
+            title: None,
+            severity: None,
+        };
+        let escalate = |user: &String, case: &str, req: EscalateRequest| {
+            let path = Path((org.clone(), case.to_string()));
+            let caller = Headers(UserEmail {
+                user_id: user.clone(),
+            });
+            async move {
+                let response = escalate_case(path, caller, Json(req)).await;
+                let status = response.status();
+                let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+                (
+                    status,
+                    serde_json::from_slice::<EscalateResponse>(&body).ok(),
+                )
+            }
+        };
+        for (row, user, at, req, status) in [
+            (
+                "no Security triage",
+                &reader,
+                case.as_str(),
+                to(None),
+                StatusCode::FORBIDDEN,
+            ),
+            (
+                "no incidents write",
+                &triager,
+                case.as_str(),
+                to(None),
+                StatusCode::FORBIDDEN,
+            ),
+            (
+                "title too long",
+                &escalator,
+                case.as_str(),
+                EscalateRequest {
+                    title: Some("x".repeat(256)),
+                    ..to(None)
+                },
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                "no such case",
+                &escalator,
+                "missing",
+                to(None),
+                StatusCode::NOT_FOUND,
+            ),
+            (
+                "not a case",
+                &escalator,
+                ops.as_str(),
+                to(None),
+                StatusCode::NOT_FOUND,
+            ),
+            (
+                "no such incident",
+                &escalator,
+                other.as_str(),
+                to(Some("missing")),
+                StatusCode::NOT_FOUND,
+            ),
+            (
+                "onto a case",
+                &escalator,
+                other.as_str(),
+                to(Some(spare.as_str())),
+                StatusCode::CONFLICT,
+            ),
+            (
+                "onto a resolved incident",
+                &escalator,
+                other.as_str(),
+                to(Some(closed.as_str())),
+                StatusCode::CONFLICT,
+            ),
+        ] {
+            assert_eq!(escalate(user, at, req).await, (status, None), "{row}");
+        }
+        let edited = EscalateRequest {
+            title: Some(" Credential theft on WS-01 ".into()),
+            severity: Some(IncidentSeverity::P1),
+            ..to(None)
+        };
+        let (status, Some(created)) = escalate(&escalator, &case, edited).await else {
+            panic!("no escalation body");
+        };
+        assert_eq!((status, created.created), (StatusCode::OK, true));
+        let same = EscalateResponse {
+            incident_id: created.incident_id.clone(),
+            created: false,
+        };
+        for target in [None, Some(ops.as_str())] {
+            assert_eq!(
+                escalate(&escalator, &case, to(target)).await,
+                (StatusCode::OK, Some(same.clone())),
+                "{target:?}"
+            );
+        }
+        let linked = EscalateResponse {
+            incident_id: ops.clone(),
+            created: false,
+        };
+        assert_eq!(
+            escalate(&escalator, &other, to(Some(ops.as_str()))).await,
+            (StatusCode::OK, Some(linked))
+        );
+
+        let caller = || {
             Headers(UserEmail {
-                user_id: "a@acme.io".to_string(),
-            }),
-            Json(CaseSettings {
+                user_id: escalator.clone(),
+            })
+        };
+        let body = |response: Response| async move {
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()
+        };
+        let want: HashMap<&str, Vec<&str>> = HashMap::from([
+            (case.as_str(), vec![created.incident_id.as_str()]),
+            (created.incident_id.as_str(), vec![case.as_str()]),
+            (other.as_str(), vec![ops.as_str()]),
+            (ops.as_str(), vec![other.as_str()]),
+            (spare.as_str(), vec![]),
+            (quiet.as_str(), vec![]),
+            (closed.as_str(), vec![]),
+        ]);
+        let no_cases = serde_json::json!([]);
+        let mut listed = 0;
+        for siem in [false, true] {
+            use crate::request::alerts::incidents::{ListIncidentsQuery, list_incidents};
+            let query = ListIncidentsQuery {
+                status: None,
+                limit: 50,
+                offset: 0,
+                siem,
+            };
+            let page = body(list_incidents(Path(org.clone()), Query(query), caller()).await).await;
+            for item in page["incidents"].as_array().unwrap() {
+                let id = item["id"].as_str().unwrap();
+                assert_eq!(
+                    item["linked_ids"],
+                    serde_json::json!(want[id]),
+                    "list siem={siem} {id}"
+                );
+                // Only a security case answers with its promotion links; an incident never does.
+                let cases = item.get("linked_case_ids");
+                assert_eq!(cases, siem.then_some(&no_cases), "list siem={siem} {id}");
+                listed += 1;
+            }
+        }
+        assert_eq!(listed, want.len(), "both lists cover every row");
+        let query = crate::request::security::triage::CaseSearchQuery::default();
+        let search = crate::request::security::triage::search_cases(
+            Path(org.clone()),
+            Query(query),
+            caller(),
+        );
+        let found = body(search.await).await;
+        let found = found["incidents"].as_array().unwrap();
+        assert_eq!(found.len(), 3, "the case search lists every case");
+        for item in found {
+            let id = item["id"].as_str().unwrap();
+            assert_eq!(
+                item["linked_ids"],
+                serde_json::json!(want[id]),
+                "search {id}"
+            );
+        }
+        for id in [&case, &created.incident_id] {
+            use crate::request::alerts::incidents::get_incident;
+            let detail = body(get_incident(Path((org.clone(), id.clone())), caller()).await).await;
+            assert_eq!(
+                detail["linked_ids"],
+                serde_json::json!(want[id.as_str()]),
+                "detail {id}"
+            );
+            let cases = detail.get("linked_case_ids");
+            assert_eq!(cases, (id == &case).then_some(&no_cases), "detail {id}");
+        }
+        let path = Path((org.clone(), created.incident_id.clone()));
+        let opened = crate::request::alerts::incidents::get_incident(path, caller());
+        let opened = body(opened.await).await;
+        assert_eq!(
+            (&opened["title"], &opened["severity"]),
+            (
+                &serde_json::json!("Credential theft on WS-01"),
+                &serde_json::json!("P1")
+            ),
+            "the analyst's title and severity, not the case's P2"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_out_of_range_case_settings_are_refused() {
+        let defaults = CaseSettings::default();
+        for settings in [
+            CaseSettings {
                 auto_close_days: 400,
                 group_window_minutes: 60,
-                ..Default::default()
-            }),
-        )
-        .await;
-        assert_eq!(response.status(), axum::http::StatusCode::BAD_REQUEST);
+                ..defaults
+            },
+            CaseSettings {
+                auto_close_low_priority_days: 400,
+                ..defaults
+            },
+            CaseSettings {
+                quiet_after_hours: 0,
+                ..defaults
+            },
+            CaseSettings {
+                overflow_cases_per_hour: 1001,
+                ..defaults
+            },
+        ] {
+            let response = update_case_settings(
+                Path("org".to_string()),
+                Headers(UserEmail {
+                    user_id: "a@acme.io".to_string(),
+                }),
+                Json(settings),
+            )
+            .await;
+            assert_eq!(
+                response.status(),
+                axum::http::StatusCode::BAD_REQUEST,
+                "{settings:?}"
+            );
+        }
     }
 }

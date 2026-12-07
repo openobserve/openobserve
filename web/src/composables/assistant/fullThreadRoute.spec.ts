@@ -117,17 +117,17 @@ describe("homeQueryFrom", () => {
 
 describe("a page that hosts its own thread", () => {
   it("keeps the chat, New chat and its own keys on that page while it is mounted", () => {
-    const route = { name: "autobotInvestigate", query: { org_identifier: "acme", thread: "x" } };
-    threadHost.value = "autobotInvestigate";
+    const route = { name: "autoInvestigate", query: { org_identifier: "acme", thread: "x" } };
+    threadHost.value = "autoInvestigate";
     try {
       expect(isFullThreadRoute(route)).toBe(true);
       expect(homeQueryFrom(route)).toEqual({ org_identifier: "acme" });
       expect(fullThreadLocation("y", { org_identifier: "acme" })).toEqual({
-        name: "autobotInvestigate",
+        name: "autoInvestigate",
         query: { org_identifier: "acme", thread: "y" },
       });
       expect(homeAskLocation(route.query)).toEqual({
-        name: "autobotInvestigate",
+        name: "autoInvestigate",
         query: { org_identifier: "acme", focus: "ask" },
       });
     } finally {
@@ -190,6 +190,15 @@ describe("full page tab hand-off", () => {
     expect(taken?.text).toBe("why 5xx?");
     expect(taken?.images).toBeUndefined();
     expect(taken?.agentId).toBe("sre");
+  });
+
+  it("reports a draft storage cannot hold instead of dropping it silently", () => {
+    const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    expect(leaveFullTabHandoff(handoff("s1"))).toBe(false);
+    set.mockRestore();
+    expect(leaveFullTabHandoff(handoff("s1"))).toBe(true);
   });
 
   it("says a chat is on its way from its opener, without taking the hand-off", () => {

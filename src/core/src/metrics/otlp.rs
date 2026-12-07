@@ -604,6 +604,7 @@ pub async fn handle_otlp_request(
         org_id,
         &stream_executable_pipelines,
         stream_pipeline_inputs,
+        |_| Ok(()),
         &user_defined_schema_map,
         &mut stream_partitioning_map,
     )
@@ -614,6 +615,9 @@ pub async fn handle_otlp_request(
                 partial_success.error_message = message;
             }
             PipelineFailure::Batch {
+                records, message, ..
+            }
+            | PipelineFailure::DroppedOutputs {
                 records, message, ..
             } => {
                 partial_success.rejected_data_points += records as i64;
@@ -2933,9 +2937,9 @@ mod tests {
                 .map(|r| r["le"].as_str().unwrap_or("").to_string())
                 .collect();
 
-            assert!(le_values.contains(&"1".to_string()));
-            assert!(le_values.contains(&"5".to_string()));
-            assert!(le_values.contains(&"10".to_string()));
+            assert!(le_values.iter().any(|i| i == "1"));
+            assert!(le_values.iter().any(|i| i == "5"));
+            assert!(le_values.iter().any(|i| i == "10"));
         }
 
         fn exp_hist_buckets(result: &[serde_json::Value]) -> Vec<(String, f64)> {
@@ -3437,9 +3441,9 @@ mod tests {
                 .map(|r| r["quantile"].as_str().unwrap().to_string())
                 .collect();
 
-            assert!(quantiles.contains(&"0.5".to_string()));
-            assert!(quantiles.contains(&"0.95".to_string()));
-            assert!(quantiles.contains(&"0.99".to_string()));
+            assert!(quantiles.iter().any(|i| i == "0.5"));
+            assert!(quantiles.iter().any(|i| i == "0.95"));
+            assert!(quantiles.iter().any(|i| i == "0.99"));
         }
 
         #[test]

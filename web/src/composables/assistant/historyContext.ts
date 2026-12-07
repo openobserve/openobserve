@@ -57,8 +57,8 @@ export interface HistoryDeps {
   db: HistoryDb;
   queryClient: QueryClient;
   engine: () => Pick<TurnEngine, "turnFrames">;
-  /** Holds a card a reload lost again, and lets it go when the server ended it; absent in specs that never restore one. */
-  approvals?: () => Pick<ApprovalsRuntime, "restore" | "release"> | null;
+  /** Restores, releases and reconciles approval cards against the server's record. */
+  approvals?: () => Pick<ApprovalsRuntime, "restore" | "release" | "reconcile"> | null;
   hints: Pick<HintChannel, "post" | "on">;
   now(): number;
   t: TranslateFn;
@@ -68,6 +68,9 @@ export interface HistoryDeps {
   locks: Pick<LockManager, "request" | "query"> | null;
   hidden(): boolean;
   onVisibility(cb: () => void): () => void;
+  /** Reactive: true while live sync is off for the org, so lists fall back to polling. */
+  polls?(org: string): boolean;
+  onFocus?(cb: () => void): () => void;
   /** The user channel's hash, the key of the sign-out preferences. */
   userHash?(): string | null;
   toast(options: {
@@ -208,14 +211,15 @@ export function createHistoryContext(deps: HistoryDeps) {
   };
 }
 
-/** A helper chat (`generate_query`, ephemeral, or a helper prefix) is never a history row. */
+/** A helper chat (`generate_query`, ephemeral, or a helper prefix) or an AutoResolve run is never a history row. */
 export function isHelperChat(row: {
   agentType?: string | null;
   ephemeral?: boolean;
   firstPrompt?: string;
   title?: string;
 }): boolean {
-  if (row.agentType === "generate_query" || row.ephemeral) return true;
+  if (row.agentType === "generate_query" || row.agentType === "autoresolve" || row.ephemeral)
+    return true;
   const texts = [row.firstPrompt, row.title].filter((text): text is string => !!text);
   return texts.some((text) => HELPER_REQUEST_STARTS.some((start) => text.startsWith(start)));
 }

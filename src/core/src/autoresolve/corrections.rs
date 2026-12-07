@@ -368,7 +368,16 @@ pub(crate) async fn add_connection_with(
         None => format!("{key} is now part of this run."),
     };
     let patch = replan_patch(from, now);
-    relaunch_planning(&seams.approve, txn, &current, from, patch, Some(&note)).await?;
+    relaunch_planning(
+        &seams.approve,
+        txn,
+        &current,
+        from,
+        patch,
+        None,
+        Some(&note),
+    )
+    .await?;
     Ok(connection)
 }
 

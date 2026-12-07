@@ -1638,17 +1638,17 @@ mod tests {
         let labels: Labels = generate_test_labels();
 
         let values = labels.values();
-        assert!(values.contains(&"1".to_string()));
-        assert!(values.contains(&"2".to_string()));
-        assert!(values.contains(&"3".to_string()));
-        assert!(values.contains(&"4".to_string()));
+        assert!(values.iter().any(|i| i == "1"));
+        assert!(values.iter().any(|i| i == "2"));
+        assert!(values.iter().any(|i| i == "3"));
+        assert!(values.iter().any(|i| i == "4"));
         assert_eq!(values.len(), 4);
 
         let keys = labels.keys();
-        assert!(keys.contains(&"a".to_string()));
-        assert!(keys.contains(&"b".to_string()));
-        assert!(keys.contains(&"c".to_string()));
-        assert!(keys.contains(&"d".to_string()));
+        assert!(keys.iter().any(|i| i == "a"));
+        assert!(keys.iter().any(|i| i == "b"));
+        assert!(keys.iter().any(|i| i == "c"));
+        assert!(keys.iter().any(|i| i == "d"));
         assert_eq!(keys.len(), 4);
     }
 

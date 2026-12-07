@@ -31,7 +31,9 @@ const {
   mockServiceGet,
   mockRouterPush,
   mockToast,
+  secretStore,
 } = vi.hoisted(() => ({
+  secretStore: { ready: false },
   mockServiceGetLocations: vi.fn().mockResolvedValue({
     data: { locations: [] },
   }),
@@ -80,6 +82,19 @@ vi.mock("@/services/alert_destination", async (importOriginal) => {
   });
 });
 
+vi.mock("@/views/Secrets/useSecretConsumer", async (importOriginal) => {
+  const { computed } = await import("vue");
+  return {
+    ...(await importOriginal<typeof import("@/views/Secrets/useSecretConsumer")>()),
+    useSecretPickerShown: () => computed(() => secretStore.ready),
+  };
+});
+
+vi.mock("@/services/secrets", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/services/secrets")>()),
+  default: { picker: vi.fn(), get: vi.fn() },
+}));
+
 vi.mock("@/utils/commons", () => ({
   getFoldersListByType: vi.fn().mockResolvedValue([]),
 }));
@@ -97,6 +112,8 @@ vi.mock("@/utils/synthetics/buildPayload", () => ({
 import CreateProtocolCheck from "./CreateProtocolCheck.vue";
 import destinationService from "@/services/alert_destination";
 import { getFoldersListByType } from "@/utils/commons";
+import { queryClient } from "@/composables/query/queryClient";
+import secrets from "@/services/secrets";
 
 // ── Stubs ────────────────────────────────────────────────────────────────
 const baseStubs = {
@@ -306,6 +323,48 @@ describe("CreateProtocolCheck", () => {
       expect(mockServiceCreate).toHaveBeenCalled();
     });
 
+    it("sends secret_binds pinning an unpinned secret ref to the check's host", async () => {
+      secretStore.ready = true;
+      vi.mocked(secrets.picker).mockResolvedValue({
+        data: {
+          items: [
+            {
+              id: "s1",
+              name: "PD_KEY",
+              kind: "secret",
+              pin_mode: "none",
+              private_locations: "off",
+              allowed_here: false,
+              rights: { see: true, use: true, manage: true, manage_access: true },
+            },
+          ],
+        },
+      } as never);
+      vi.mocked(secrets.get).mockResolvedValue({ data: { policy_rev: "rev-3" } } as never);
+      mockServiceGet.mockResolvedValue({
+        data: {
+          url: "https://api.acme.io/v1",
+          http: { headers: [{ name: "Authorization", value: "Bearer {{secrets.PD_KEY}}" }] },
+        },
+      });
+      try {
+        wrapper = mountPage("http", "edit-id-123");
+        await flushPromises();
+        await wrapper.find('[data-test="synthetics-create-save-btn"]').trigger("click");
+        await flushPromises();
+        expect(mockServiceUpdate.mock.calls[0][2].secret_binds).toEqual([
+          {
+            secret_id: "s1",
+            allow_this_consumer: true,
+            pin: ["api.acme.io"],
+            expected_policy_rev: "rev-3",
+          },
+        ]);
+      } finally {
+        secretStore.ready = false;
+      }
+    });
+
     it("should call syntheticsService.update on save when editing", async () => {
       // A direct grant reaches the check, so its unlisted folder stays its folder.
       mockServiceGet.mockResolvedValue({ data: { folder: "direct-grant-folder" } });
@@ -347,6 +406,50 @@ describe("CreateProtocolCheck", () => {
 
       expect(mockServiceCreate).toHaveBeenCalledTimes(1);
       expect(configure.props("check").template).toBeNull();
+    });
+
+    it("logs a failed save without the request body the user typed", async () => {
+      mockToast.mockReturnValue(() => {});
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      mockServiceCreate.mockRejectedValue({
+        config: { data: '{"password":"hunter2"}' },
+        response: { status: 500, data: { code: "boom" } },
+      });
+      wrapper = mountPage("http");
+      await flushPromises();
+      await wrapper.find('[data-test="synthetics-create-save-btn"]').trigger("click");
+      await flushPromises();
+      const saveLog = log.mock.calls.find((c) => c[0] === "[synthetics] save failed");
+      expect(saveLog?.[1]).toEqual({ status: 500, code: "boom" });
+      expect(JSON.stringify(log.mock.calls)).not.toContain("hunter2");
+      log.mockRestore();
+    });
+
+    it.each([
+      ["saved", () => Promise.resolve({ data: { id: "proto-check-1" } })],
+      ["refused", () => Promise.reject({ response: { status: 400, data: { code: "x" } } })],
+    ])("keeps no submitted credential in the mutation cache once %s", async (_label, reply) => {
+      mockToast.mockReturnValue(() => {});
+      const log = vi.spyOn(console, "error").mockImplementation(() => {});
+      mockServiceCreate.mockImplementation(reply as any);
+      wrapper = mountPage("http");
+      await flushPromises();
+      const configure = wrapper.findComponent({ name: "CheckConfigure" });
+      await configure.vm.$emit("update:check", {
+        ...configure.props("check"),
+        password: "pr0be-s3cret",
+      });
+      await flushPromises();
+      await wrapper.find('[data-test="synthetics-create-save-btn"]').trigger("click");
+      await flushPromises();
+      expect(JSON.stringify(mockServiceCreate.mock.calls)).toContain("pr0be-s3cret");
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const cached = queryClient
+        .getMutationCache()
+        .getAll()
+        .map((m) => m.state);
+      expect(JSON.stringify(cached)).not.toContain("pr0be-s3cret");
+      log.mockRestore();
     });
 
     // B1: the picker shows the server's template refusal through validationErrors.template.

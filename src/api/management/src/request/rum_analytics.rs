@@ -68,7 +68,7 @@ type Q = Result<Query<AppQuery>, QueryRejection>;
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RUM Product Analytics", "operation": "list"})),
-        ("x-o2-mcp" = json!({"description": "List RUM named events for an app", "category": "rum"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List RUM named events for an app", "category": "rum"}))
     )
 )]
 pub async fn list_named_events(Path(org_id): Path<String>, query: Q) -> Response {
@@ -104,7 +104,7 @@ pub async fn list_named_events(Path(org_id): Path<String>, query: Q) -> Response
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RUM Product Analytics", "operation": "create"})),
-        ("x-o2-mcp" = json!({"description": "Create a RUM named event", "category": "rum"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Create a RUM named event", "category": "rum"}))
     )
 )]
 pub async fn create_named_event(
@@ -145,7 +145,7 @@ pub async fn create_named_event(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RUM Product Analytics", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get a RUM named event", "category": "rum"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get a RUM named event", "category": "rum"}))
     )
 )]
 pub async fn get_named_event(Path((org_id, id)): Path<(String, String)>, query: Q) -> Response {
@@ -183,7 +183,7 @@ pub async fn get_named_event(Path((org_id, id)): Path<(String, String)>, query: 
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RUM Product Analytics", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Update a RUM named event", "category": "rum"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Update a RUM named event", "category": "rum"}))
     )
 )]
 pub async fn update_named_event(
@@ -226,7 +226,7 @@ pub async fn update_named_event(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RUM Product Analytics", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"description": "Delete a RUM named event", "category": "rum", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete a RUM named event", "category": "rum", "requires_confirmation": true}))
     )
 )]
 pub async fn delete_named_event(Path((org_id, id)): Path<(String, String)>, query: Q) -> Response {
@@ -272,7 +272,7 @@ type IdsQ = Result<Query<IdsQuery>, QueryRejection>;
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RUM Product Analytics", "operation": "list"})),
-        ("x-o2-mcp" = json!({"description": "Resolve the last known names of deleted RUM named events", "category": "rum"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Resolve the last known names of deleted RUM named events", "category": "rum"}))
     )
 )]
 pub async fn deleted_event_names(Path(org_id): Path<String>, query: IdsQ) -> Response {
@@ -304,7 +304,7 @@ pub async fn deleted_event_names(Path(org_id): Path<String>, query: IdsQ) -> Res
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RUM Product Analytics", "operation": "list"})),
-        ("x-o2-mcp" = json!({"description": "List saved funnels using a RUM named event", "category": "rum"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List saved funnels using a RUM named event", "category": "rum"}))
     )
 )]
 pub async fn named_event_funnels(Path((org_id, id)): Path<(String, String)>, query: Q) -> Response {
@@ -338,7 +338,7 @@ pub async fn named_event_funnels(Path((org_id, id)): Path<(String, String)>, que
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RUM Product Analytics", "operation": "list"})),
-        ("x-o2-mcp" = json!({"description": "List RUM saved funnels; each sql is a frozen snapshot from save time", "category": "rum"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List RUM saved funnels; each sql is a frozen snapshot from save time", "category": "rum"}))
     )
 )]
 pub async fn list_funnels(Path(org_id): Path<String>, query: Q) -> Response {
@@ -374,7 +374,7 @@ pub async fn list_funnels(Path(org_id): Path<String>, query: Q) -> Response {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RUM Product Analytics", "operation": "create"})),
-        ("x-o2-mcp" = json!({"description": "Save a RUM funnel with its compiled SQL snapshot", "category": "rum"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Save a RUM funnel with its compiled SQL snapshot", "category": "rum"}))
     )
 )]
 pub async fn create_funnel(
@@ -415,7 +415,7 @@ pub async fn create_funnel(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RUM Product Analytics", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get a RUM saved funnel; its sql is a frozen snapshot of the definition at save time, which the server cannot recompile", "category": "rum"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get a RUM saved funnel; its sql is a frozen snapshot of the definition at save time, which the server cannot recompile", "category": "rum"}))
     )
 )]
 pub async fn get_funnel(Path((org_id, id)): Path<(String, String)>, query: Q) -> Response {
@@ -453,7 +453,7 @@ pub async fn get_funnel(Path((org_id, id)): Path<(String, String)>, query: Q) ->
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RUM Product Analytics", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Update a RUM saved funnel", "category": "rum"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Update a RUM saved funnel", "category": "rum"}))
     )
 )]
 pub async fn update_funnel(
@@ -494,7 +494,7 @@ pub async fn update_funnel(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RUM Product Analytics", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"description": "Delete a RUM saved funnel", "category": "rum", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete a RUM saved funnel", "category": "rum", "requires_confirmation": true}))
     )
 )]
 pub async fn delete_funnel(Path((org_id, id)): Path<(String, String)>, query: Q) -> Response {
@@ -528,7 +528,7 @@ pub async fn delete_funnel(Path((org_id, id)): Path<(String, String)>, query: Q)
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RUM Product Analytics", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get a RUM app's exclusion settings", "category": "rum"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get a RUM app's exclusion settings", "category": "rum"}))
     )
 )]
 pub async fn get_app_settings(Path(org_id): Path<String>, query: Q) -> Response {

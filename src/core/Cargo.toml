@@ -39,7 +39,7 @@ cloud = [
     "stream/cloud",
 ]
 # Lets dependants' tests install a fake stream access checker; never enabled outside dev-dependencies.
-test-utils = []
+test-utils = ["o2_openfga?/test-utils"]
 cpu-profiling = ["dep:pprof"]
 profiling = [
     "cpu-profiling",
@@ -69,6 +69,7 @@ axum.workspace = true
 http.workspace = true
 http-body-util.workspace = true
 anyhow.workspace = true
+async-nats.workspace = true
 argon2.workspace = true
 async-trait.workspace = true
 aws-sdk-sns.workspace = true
@@ -106,6 +107,7 @@ prometheus.workspace = true
 promql-parser.workspace = true
 prost.workspace = true
 prost-wkt-types.workspace = true
+psl.workspace = true
 proto.workspace = true
 pulldown-cmark.workspace = true
 rand.workspace = true
@@ -129,7 +131,7 @@ tracing.workspace = true
 tracing-opentelemetry.workspace = true
 url.workspace = true
 utoipa.workspace = true
-unicode-normalization = "0.1"
+unicode-normalization.workspace = true
 version-compare = { workspace = true, optional = true }
 config.workspace = true
 infra.workspace = true
@@ -146,6 +148,7 @@ zstd.workspace = true
 infra = { workspace = true, features = ["test-utils"] }
 tokio = { workspace = true, features = ["test-util"] }
 o2_enterprise = { workspace = true, default-features = false, features = ["test-utils"] }
+o2_openfga = { workspace = true, features = ["test-utils"] }
 criterion = { version = "0.5", default-features = false, features = ["rayon"] }
 multer.workspace = true
 tower.workspace = true

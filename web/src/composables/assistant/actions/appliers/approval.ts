@@ -20,6 +20,8 @@ import { CONFIRM_TIMEOUT_MS, type ConfirmBody, type ConfirmResponse } from "@/se
 import type { ChatMessage } from "@/ts/interfaces/chat";
 
 import { approvalName, approvalToolEntity, approvalVerb } from "../../approvalAnatomy";
+import { refusalCodeOf } from "../../approvalRefusal";
+import { approvalResumeOf, type ApprovalResume } from "../../approvalResume";
 import { ERROR_LEDGER } from "../../assistantErrors";
 import type {
   ActionLedgerEntry,
@@ -67,6 +69,7 @@ const CONFIRM_MS_PER_ITEM = 1_000;
 const MAX_CONFIRM_MS = 110_000;
 
 const APPROVAL_DECIDING = "approval_deciding";
+const APPROVAL_RESOLVED = "approval_resolved";
 
 const DENIED_STATE: Record<
   Extract<ApprovalDecision, { approved: false }>["reason"],
@@ -107,6 +110,9 @@ const MAYBE_APPLIED: ReadonlySet<ApprovalOutcome["state"]> = new Set([
 export interface ApprovalDetail {
   outcome: ApprovalOutcome;
   result?: ApprovalResult;
+  /** The turn that lets the agent go on after an approved write, sent only by the tab that decided. */
+  resume?: ApprovalResume;
+  alreadySettled?: true;
 }
 
 /** Registers the `approval` applier; only the approvals runtime's dispatch reaches it. */
@@ -249,7 +255,8 @@ async function approvalApplier(
   if (decision.approved && decision.scope !== "once" && !canAlwaysAllow(card))
     return { ok: false, reason: "gated" };
   // Never green before the answer: the record reads "Sending your decision…" until `/confirm` returns.
-  store.annotate(sid, key, { approvalOutcome: { state: "sending", at: env.now(), decision } });
+  if (!action.recover)
+    store.annotate(sid, key, { approvalOutcome: { state: "sending", at: env.now(), decision } });
   try {
     const items = decision.approved
       ? (decision.items?.length ?? card.total ?? card.targets.length)
@@ -269,10 +276,20 @@ async function approvalApplier(
       ...(ledger.length && { ledger }),
     });
     refreshAlerts(session.org, card, decision, detail.outcome.state);
-    return { ok: true, detail };
+    const resume = decision.approved ? approvalResumeOf(response) : null;
+    return { ok: true, detail: resume ? { ...detail, resume } : detail };
   } catch (err) {
     const httpStatus = httpStatusOf(err);
-    const deciding = httpStatus === 409 && refusalReasonOf(err) === APPROVAL_DECIDING;
+    const reason = httpStatus === 409 ? refusalReasonOf(err) : null;
+    const resolved = reason === APPROVAL_RESOLVED;
+    const resume = decision.approved && resolved ? resolvedResumeOf(err) : null;
+    const recovered = resume
+      ? { detail: { resume } }
+      : resolved
+        ? { detail: { alreadySettled: true } }
+        : {};
+    if (action.recover) return { ok: false, reason: "failed", ...recovered };
+    const deciding = resolved || reason === APPROVAL_DECIDING;
     const error = deciding ? decidingError() : deliveryError(httpStatus);
     const state = deciding ? "deciding" : httpFailed(httpStatus, decision.approved);
     // A decline that may have landed changed nothing either way, so it reads as what it was.
@@ -290,7 +307,7 @@ async function approvalApplier(
       },
     });
     refreshAlerts(session.org, card, decision, state);
-    return { ok: false, reason: "failed", error };
+    return { ok: false, reason: "failed", error, ...recovered };
   }
 }
 
@@ -385,7 +402,7 @@ function itemOf(raw: unknown, card: Pick<ApprovalBlockData, "targets">): Approva
     name,
     status: done ? "done" : "failed",
     ...(id && { id }),
-    ...(!done && status !== undefined && { code: String(status) }),
+    ...(!done && { code: status !== undefined ? String(status) : refusalCodeOf(item) }),
     ...(!done &&
       (item.detail ?? item.message) !== undefined && {
         message: text(item.detail ?? item.message).slice(0, MAX_MESSAGE_CHARS),
@@ -479,6 +496,12 @@ function httpFailed(httpStatus: number | undefined, approved: boolean): Approval
 
 function refusalReasonOf(err: unknown): unknown {
   return (err as { response?: { data?: { reason?: unknown } } } | null)?.response?.data?.reason;
+}
+
+function resolvedResumeOf(err: unknown): ApprovalResume | null {
+  const data = (err as { response?: { data?: Record<string, unknown> } } | null)?.response?.data;
+  if (!data || data.reason !== APPROVAL_RESOLVED || data.approved !== true) return null;
+  return approvalResumeOf(data as ConfirmResponse);
 }
 
 function httpStatusOf(err: unknown): number | undefined {

@@ -23,7 +23,9 @@ use std::{
 };
 
 use config::{
-    meta::autoresolve::{RunState, StepState, TriggerKind, redact_secrets, result_text},
+    meta::autoresolve::{
+        RunState, StepState, TriggerKind, capitalized, named_mcps, redact_secrets, result_text,
+    },
     utils::redact::redact_internal_details,
 };
 use infra::table::{
@@ -34,7 +36,7 @@ use infra::table::{
         autoresolve_corrections::Model as CorrectionRow, autoresolve_runs::Model as RunRow,
         autoresolve_steps::Model as StepRow,
     },
-    org_ai_toolsets::{self, OrgToolset},
+    org_ai_toolsets::{self, OrgToolset, ToolsetHealth},
 };
 use o2_enterprise::enterprise::{
     ai::{
@@ -42,17 +44,19 @@ use o2_enterprise::enterprise::{
             OnCommit, PersistSettings, TurnCaps, TurnEnd, TurnIdentity, TurnResult, TurnSpec,
             batcher::DurableEvent, spawn_headless_turn,
         },
-        client::{AUTORESOLVE_AGENT_TYPE, QueryRequest, SESSION_ID_HEADER, get_agent_client},
+        client::{
+            AUTORESOLVE_AGENT_TYPE, AiCaller, QueryRequest, SESSION_ID_HEADER, get_agent_client,
+        },
         toolsets::{
             McpEntry,
-            push::{autoresolve_entries, normalize_tool_name},
+            push::{autoresolve_entries, autoresolve_toolsets, normalize_tool_name},
         },
     },
     autoresolve::token::mint,
     common::config::get_config as get_o2_config,
 };
 use regex::Regex;
-use sea_orm::{DatabaseConnection, TransactionTrait};
+use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use serde_json::{Value, json};
 use tokio::{sync::mpsc, time::Instant};
 
@@ -65,6 +69,7 @@ use crate::ai_chat::{
     StreamChatStore,
     admission::{self, AdmitError, AdmittedTurn},
     cancel::cancel_chat_turn,
+    toolset_calls::CALL_FAILED,
 };
 
 /// How often a running turn re-reads its run to notice that the run ended under it.
@@ -85,6 +90,8 @@ pub(super) const CHECK_TIMED_OUT: &str = "the AI model did not answer in time";
 pub(super) const TURN_TIMED_OUT: &str = "The AI model did not answer in time.";
 /// Our own and o2-ai's failure sentences open with it, so they need no lead-in.
 const MODEL_SUBJECT: &str = "The AI model";
+/// The end of [unreachable_note]'s sentence, which [is_unreachable_note] reads back.
+const UNREACHABLE_TAIL: &str = "did not answer when the investigation started.";
 const CHECK_NOT_STARTED: &str = "the AI service could not start the check";
 /// How many earlier corrections a planning turn reads.
 const CONTEXT_CORRECTIONS: usize = 5;
@@ -211,14 +218,12 @@ pub(crate) async fn spawn_check_turn(
     spawn_turn(run, Phase::Check, None, steps, false).await
 }
 
-/// The MCP tools of the run's chosen connections that still exist;
-/// [AutoResolveError::NoConnections] when none does. Only the chosen ones are read and decrypted.
-pub(crate) async fn load_tools(
-    org: &str,
-    ids: &[String],
-) -> Result<Vec<McpEntry>, AutoResolveError> {
+/// Run-start validation must not resolve credentials or audit a run that may never be stored.
+pub(crate) async fn check_tools(org: &str, ids: &[String]) -> Result<(), AutoResolveError> {
     let listed = org_ai_toolsets::list_described(org, MCP_KIND).await?;
-    load_listed(org, &listed, ids).await
+    let chosen = load_chosen(org, &listed, ids).await?;
+    let names: Vec<String> = listed.iter().map(|(_, name, _)| name.clone()).collect();
+    chosen_of(&names, chosen).map(|_| ())
 }
 
 /// The org's MCP connections the run does not have, each with its key, sorted by key, at most
@@ -253,7 +258,8 @@ pub(crate) async fn cancel_turn(run: &RunRow) {
             String::new()
         }
     };
-    match cancel_chat_turn(&run.org, &run.session_id, &auth).await {
+    let caller = AiCaller::system(&run.org, &run.turn_identity, auth);
+    match cancel_chat_turn(&run.org, &run.session_id, &caller).await {
         Ok(outcome) => log::info!(
             "[autoresolve] cancel of run {}: cancelled={}, active={}",
             run.id,
@@ -277,12 +283,17 @@ pub(super) fn end_message(
     running: Option<i32>,
     first_unrun: Option<i32>,
 ) -> String {
+    let timed_out = turn_error == Some(TURN_TIMED_OUT);
     match (state, refusal, running, first_unrun) {
         (RunState::Proceeding, _, Some(seq), _) => unknown_result(seq),
         (RunState::Proceeding, _, None, Some(seq)) => {
             format!("The run ended before step {seq} ran")
         }
         (RunState::Checking, ..) => check_unfinished(&check_reason(text, refusal, turn_error)),
+        // The turn limit ended it: an earlier refusal the agent went on past is not why.
+        (RunState::Investigating, ..) if timed_out => {
+            investigation_timed_out(get_o2_config().autoresolve.turn_timeout_secs)
+        }
         // Investigating takes plans and outcomes alike, so the prefix names neither.
         (RunState::Investigating, Some(refusal), ..) => {
             format!("The run's report was refused: {refusal}")
@@ -291,6 +302,16 @@ pub(super) fn end_message(
             .and_then(turn_failure)
             .unwrap_or_else(|| text.to_string()),
     }
+}
+
+/// Why an investigation ended at the turn limit, with the limit in words.
+fn investigation_timed_out(limit_secs: u64) -> String {
+    let limit = match limit_secs {
+        s if s % 60 == 0 && s >= 120 => format!("{} minutes", s / 60),
+        60 => "1 minute".to_string(),
+        s => format!("{s} seconds"),
+    };
+    format!("The investigation took longer than {limit} and was stopped.")
 }
 
 /// Why a run ended `outcome_unknown`, wherever that is decided.
@@ -302,6 +323,43 @@ pub(super) fn unknown_result(seq: i32) -> String {
 pub(super) fn check_unfinished(reason: &str) -> String {
     let stop = if reason.ends_with('…') { "" } else { "." };
     format!("The steps ran. The check could not finish: {reason}{stop}")
+}
+
+/// The run's MCPs that could not be connected since its turn launched, as one sentence; `None`
+/// when each answered. o2-ai reports them at turn start and the chat turn stores it as health.
+pub(super) async fn unreachable_note<C: ConnectionTrait>(conn: &C, run: &RunRow) -> Option<String> {
+    let since = run.turn_started_at_us?;
+    let ids = run_connection_ids(run).ok()?;
+    let mut rows = match org_ai_toolsets::health_with(conn, &run.org, &ids).await {
+        Ok(rows) => rows,
+        Err(e) => {
+            log::warn!("[autoresolve] run {}: health of its toolsets: {e}", run.id);
+            return None;
+        }
+    };
+    rows.sort_by_key(|r| ids.iter().position(|id| *id == r.id));
+    unreachable_text(&unreachable_names(&rows, since))
+}
+
+/// "The k8s MCP did not answer when the investigation started."; `None` for no names.
+pub(super) fn unreachable_text(names: &[String]) -> Option<String> {
+    (!names.is_empty()).then(|| format!("{} {UNREACHABLE_TAIL}", capitalized(&named_mcps(names))))
+}
+
+/// An investigation's end text with the note of the MCPs that did not answer; `generic` is the
+/// text it would carry with no reason of its own. Settlement and the deadline sweep share it.
+pub(super) async fn with_unreachable_note<C: ConnectionTrait>(
+    conn: &C,
+    run: &RunRow,
+    message: String,
+    generic: &str,
+) -> String {
+    with_unreachable(message, generic, unreachable_note(conn, run).await)
+}
+
+/// Whether a run's error is [unreachable_note]'s sentence.
+pub(crate) fn is_unreachable_note(error: &str) -> bool {
+    error.ends_with(UNREACHABLE_TAIL)
 }
 
 /// The state a run moves to when a turn of `phase` ended in `state`, with the failure text;
@@ -424,9 +482,20 @@ fn not_connected_context(
 
 async fn load_listed(
     org: &str,
+    run_id: &str,
     listed: &[Listed],
     ids: &[String],
 ) -> Result<Vec<McpEntry>, AutoResolveError> {
+    let chosen = load_chosen(org, listed, ids).await?;
+    let names: Vec<String> = listed.iter().map(|(_, name, _)| name.clone()).collect();
+    tools_of(org, run_id, &names, chosen).await
+}
+
+async fn load_chosen(
+    org: &str,
+    listed: &[Listed],
+    ids: &[String],
+) -> Result<Vec<OrgToolset>, AutoResolveError> {
     let mut chosen = Vec::with_capacity(ids.len());
     for id in ids
         .iter()
@@ -436,8 +505,7 @@ async fn load_listed(
             chosen.push(toolset);
         }
     }
-    let names: Vec<String> = listed.iter().map(|(_, name, _)| name.clone()).collect();
-    tools_of(org, &names, chosen)
+    Ok(chosen)
 }
 
 /// The run's tools and the context extras, read once per turn; a planning turn also records
@@ -448,7 +516,7 @@ async fn turn_inputs(
 ) -> Result<(Vec<McpEntry>, TurnExtras), AutoResolveError> {
     let run_ids = run_connection_ids(run)?;
     let listed = org_ai_toolsets::list_described(&run.org, MCP_KIND).await?;
-    let mcps = load_listed(&run.org, &listed, &run_ids).await?;
+    let mcps = load_listed(&run.org, &run.id, &listed, &run_ids).await?;
     let permitted = planner_listable(run).await;
     let this_run = autoresolve_corrections::for_run(&run.org, &run.id).await?;
     let active = match &run.autoresolve_id {
@@ -558,7 +626,8 @@ async fn spawn_turn(
     let spec = TurnSpec {
         identity,
         request,
-        auth_header: token.authorization(),
+        toolset_principal: None,
+        caller: AiCaller::system(&run.org, &run.turn_identity, token.authorization()),
         forward_headers: Some(forward_headers),
         client,
         store,
@@ -599,7 +668,7 @@ async fn admit(run: &RunRow, phase: Phase, trace_id: &str) -> Result<AdmittedTur
             AUTORESOLVE_AGENT_TYPE,
             &run.goal,
             trace_id,
-            TurnCaps::from_config(),
+            TurnCaps::for_autoresolve(),
         )
         .await;
         match admitted {
@@ -611,16 +680,29 @@ async fn admit(run: &RunRow, phase: Phase, trace_id: &str) -> Result<AdmittedTur
     }
 }
 
-fn tools_of(
+async fn tools_of(
     org: &str,
+    run_id: &str,
     mcp_names: &[String],
     chosen: Vec<OrgToolset>,
 ) -> Result<Vec<McpEntry>, AutoResolveError> {
-    let mcps = autoresolve_entries(org, mcp_names, chosen);
+    let chosen = chosen_of(mcp_names, chosen)?;
+    let mcps = autoresolve_entries(org, run_id, mcp_names, chosen).await;
     if mcps.is_empty() {
         return Err(AutoResolveError::NoConnections);
     }
     Ok(mcps)
+}
+
+fn chosen_of(
+    mcp_names: &[String],
+    chosen: Vec<OrgToolset>,
+) -> Result<Vec<OrgToolset>, AutoResolveError> {
+    let chosen = autoresolve_toolsets(mcp_names, chosen);
+    if chosen.is_empty() {
+        return Err(AutoResolveError::NoConnections);
+    }
+    Ok(chosen)
 }
 
 fn turn_context(
@@ -779,6 +861,8 @@ fn admission_error(run: &RunRow, e: AdmitError, failure: &str, retry: bool) -> A
         ),
         AdmitError::NotRegistered => "The run's identity has no user record.".to_string(),
         AdmitError::AlreadySubmitted => "This turn already ran.".to_string(),
+        // Only a person's turn is refused on a run's session; the run's own never is.
+        AdmitError::RunSession => failure.to_string(),
         AdmitError::Busy => failure.to_string(),
         AdmitError::Unavailable(detail) => {
             log::error!("[autoresolve] turn of run {run_id} not admitted: {detail}");
@@ -881,8 +965,7 @@ async fn on_end(
     }
 }
 
-/// Checks the claim and moves the run under its row lock, so a hold, approval or replan
-/// cannot land between the check and the move. Returns the state it moved to.
+/// [settle_with] on the primary.
 async fn settle(
     org: &str,
     run_id: &str,
@@ -890,7 +973,21 @@ async fn settle(
     claim: &TurnClaim,
     turn_error: Option<&str>,
 ) -> Result<Option<RunState>, AutoResolveError> {
-    let txn = infra::db::get_orm_client_rw().await.begin().await?;
+    let db = infra::db::get_orm_client_rw().await;
+    settle_with(db, org, run_id, phase, claim, turn_error).await
+}
+
+/// Checks the claim and moves the run under its row lock, so a hold, approval or replan
+/// cannot land between the check and the move. Returns the state it moved to.
+async fn settle_with(
+    db: &DatabaseConnection,
+    org: &str,
+    run_id: &str,
+    phase: Phase,
+    claim: &TurnClaim,
+    turn_error: Option<&str>,
+) -> Result<Option<RunState>, AutoResolveError> {
+    let txn = db.begin().await?;
     let Some(run) = runs_table::locked(&txn, org, run_id).await? else {
         return Ok(None);
     };
@@ -931,6 +1028,13 @@ async fn settle(
         first(&running),
         first(&unrun),
     );
+    // A plan turn that could not reach its MCPs says so rather than "ended without a plan".
+    let message = match (phase, state) {
+        (Phase::Plan, RunState::Investigating) => {
+            with_unreachable_note(&txn, &run, message, text).await
+        }
+        _ => message,
+    };
     let patch = RunPatch {
         error: Some(Some(message)),
         ..Default::default()
@@ -1072,6 +1176,33 @@ fn redact_word(word: &str) -> (String, bool) {
     }
 }
 
+/// Toolsets whose last use since `since_us` failed to connect; a failed call is not that.
+fn unreachable_names(rows: &[ToolsetHealth], since_us: i64) -> Vec<String> {
+    rows.iter()
+        .filter(|r| r.status_state.as_deref() == Some(org_ai_toolsets::STATE_FAILING))
+        .filter(|r| r.last_error.as_deref() != Some(CALL_FAILED))
+        .filter(|r| r.last_used_at.is_some_and(|at| at >= since_us))
+        .map(|r| r.name.clone())
+        .collect()
+}
+
+/// `note` stands in for the generic `text` and follows any other reason as the last sentence,
+/// where [is_unreachable_note] reads it back.
+fn with_unreachable(message: String, text: &str, note: Option<String>) -> String {
+    let Some(note) = note else {
+        return message;
+    };
+    if message == text {
+        return note;
+    }
+    let stop = if message.ends_with(['.', '!', '?', '…']) {
+        ""
+    } else {
+        "."
+    };
+    format!("{message}{stop} {note}")
+}
+
 #[cfg(test)]
 mod tests {
     use config::meta::autoresolve::RunState::*;
@@ -1079,6 +1210,13 @@ mod tests {
 
     use super::*;
     use crate::autoresolve::test_support::{ORG, memory_db, new_run};
+
+    #[test]
+    fn the_turn_limit_reads_in_minutes() {
+        assert!(investigation_timed_out(900).contains("15 minutes"));
+        assert!(investigation_timed_out(60).contains("1 minute "));
+        assert!(investigation_timed_out(90).contains("90 seconds"));
+    }
 
     #[test]
     fn turn_end_settles_the_run() {
@@ -1113,7 +1251,9 @@ mod tests {
             ("retry_failed", Checking, check, None, None, false, true, None, provider, Some(OutcomeUnknown), "The steps ran. The check could not finish: the AI model did not answer (Insufficient Balance).", ended),
             ("retry_provider_words_kept", Checking, check, None, None, false, true, None, Some("TLS handshake failed: peer closed"), Some(OutcomeUnknown), "could not finish: the AI model did not answer (TLS handshake failed, peer closed).", ended),
             ("retry_refused", Checking, check, None, None, false, true, Some("This run is not waiting for an outcome."), None, Some(OutcomeUnknown), "could not finish: its report was refused (this run is not waiting for an outcome).", ended),
-            ("plan_timed_out", Investigating, plan, None, None, false, false, None, backstop, Some(Failed), "The AI model did not answer in time.", timed_out),
+            ("plan_timed_out", Investigating, plan, None, None, false, false, None, backstop, Some(Failed), "The investigation took longer than 15 minutes and was stopped.", timed_out),
+            // B3: a plan refused early, then the agent read on until the turn limit.
+            ("refused_then_timed_out", Investigating, plan, None, None, false, false, Some("A plan needs at least one option or a missing capability."), backstop, Some(Failed), "The investigation took longer than 15 minutes", timed_out),
             ("plan_stalled", Investigating, plan, None, None, false, false, None, stalled, Some(Failed), "The AI model stopped responding and did not recover on a retry.", ended),
             ("retry_timed_out", Checking, check, None, None, false, true, None, backstop, Some(OutcomeUnknown), "The steps ran. The check could not finish: the AI model did not answer in time.", timed_out),
             ("retry_stalled", Checking, check, None, None, false, true, None, stalled, Some(OutcomeUnknown), "could not finish: the AI model stopped responding and did not recover on a retry.", ended),
@@ -1159,6 +1299,134 @@ mod tests {
     }
 
     #[test]
+    fn an_mcp_that_failed_to_connect_since_the_turn_launched_is_named() {
+        let since = 1_000;
+        let mcp =
+            |name: &str, state: Option<&str>, error: Option<&str>, at: Option<i64>| ToolsetHealth {
+                id: format!("id-{name}"),
+                name: name.into(),
+                status_state: state.map(str::to_string),
+                last_error: error.map(str::to_string),
+                last_used_at: at,
+            };
+        let failing = Some(org_ai_toolsets::STATE_FAILING);
+        let ok = Some(org_ai_toolsets::STATE_OK);
+        let refused = Some("could not be connected");
+        #[rustfmt::skip]
+        let cases: [(&str, Vec<ToolsetHealth>, Option<&str>); 7] = [
+            ("one_failed", vec![mcp("hang", failing, refused, Some(since))], Some("The hang MCP did not answer when the investigation started.")),
+            ("two_failed", vec![mcp("a", failing, refused, Some(since + 1)), mcp("b", failing, refused, Some(since + 2))], Some("The a and b MCPs did not answer")),
+            ("healthy", vec![mcp("k8s", ok, None, Some(since + 1))], None),
+            ("never_used", vec![mcp("k8s", None, None, None)], None),
+            ("failed_before_the_turn", vec![mcp("old", failing, refused, Some(since - 1))], None),
+            ("a_call_failed_not_the_connection", vec![mcp("k8s", failing, Some(CALL_FAILED), Some(since + 1))], None),
+            ("only_the_failed_one", vec![mcp("k8s", ok, None, Some(since + 1)), mcp("hang", failing, refused, Some(since + 1))], Some("The hang MCP did not answer")),
+        ];
+        for (case, rows, want) in cases {
+            let got = unreachable_text(&unreachable_names(&rows, since));
+            match want {
+                Some(want) => {
+                    let got = got.unwrap_or_default();
+                    assert!(got.starts_with(want), "{case}: {got}");
+                    assert!(is_unreachable_note(&got), "{case}: {got}");
+                }
+                None => assert_eq!(got, None, "{case}"),
+            }
+        }
+        assert!(!is_unreachable_note(TURN_TIMED_OUT));
+        assert!(!is_unreachable_note(
+            "The AI model did not answer: Insufficient Balance."
+        ));
+    }
+
+    #[test]
+    fn a_plan_turn_that_ends_keeps_its_reason_and_names_the_mcp_that_did_not_answer() {
+        let note = unreachable_text(&["hang".to_string()]).unwrap();
+        let limit = "The investigation took longer than 15 minutes and was stopped.";
+        let failed = "The AI model did not answer: Insufficient Balance.";
+        let provider = Some("Insufficient Balance (request_id: [redacted])");
+        let backstop = Some("Turn exceeded 930s and was abandoned");
+        let (ended, timed_out) = (TurnResult::Error, TurnResult::Timeout);
+        // (case, refusal, the turn's error, how the turn ended, an MCP did not answer, the text)
+        #[rustfmt::skip]
+        let cases = [
+            ("no_reason", None, None, ended, true, note.clone()),
+            ("json_error_is_no_reason", None, Some("{\"error\":\"x\"}"), ended, true, note.clone()),
+            ("timed_out", None, backstop, timed_out, true, format!("{limit} {note}")),
+            ("refused", Some("bad"), None, ended, true, format!("The run's report was refused: bad. {note}")),
+            ("refused_with_a_stop", Some("A plan needs an option."), None, ended, true, format!("The run's report was refused: A plan needs an option. {note}")),
+            ("provider_failed", None, provider, ended, true, format!("{failed} {note}")),
+            ("no_reason_each_answered", None, None, ended, false, "The run ended without a plan".to_string()),
+            ("timed_out_each_answered", None, backstop, timed_out, false, limit.to_string()),
+            ("refused_each_answered", Some("bad"), None, ended, false, "The run's report was refused: bad".to_string()),
+            ("provider_failed_each_answered", None, provider, ended, false, failed.to_string()),
+        ];
+        for (case, refusal, turn_error, ended_as, unreachable, want) in cases {
+            let turn_error = end_error(ended_as, turn_error.map(str::to_string));
+            let (to, text) =
+                settle_on_end(Investigating, Phase::Plan, false, false, false, false).unwrap();
+            let error = turn_error.as_deref();
+            let message = end_message(Investigating, text, refusal, error, None, None);
+            let got = with_unreachable(message, text, unreachable.then(|| note.clone()));
+            assert_eq!(to, Failed, "{case}");
+            assert_eq!(got, want, "{case}");
+            assert_eq!(is_unreachable_note(&got), unreachable, "{case}: {got}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_plan_turn_that_ends_names_the_mcp_without_waiting_for_a_second_connection() {
+        let db = memory_db().await;
+        org_ai_toolsets::create_table_for_tests(&db).await.unwrap();
+        let toolset = |id: &str, name: &str| OrgToolset {
+            id: id.into(),
+            org: ORG.into(),
+            name: name.into(),
+            kind: "mcp".into(),
+            description: None,
+            data: None,
+            created_by: "rita@example.com".into(),
+            created_at: 0,
+            updated_at: 0,
+            enabled: true,
+            status_state: None,
+            status_since: None,
+            last_error: None,
+            last_used_at: None,
+            region_only: false,
+            origin_region: None,
+        };
+        for (id, name) in [("c1", "hang"), ("c2", "k8s")] {
+            org_ai_toolsets::add_for_tests(&db, toolset(id, name))
+                .await
+                .unwrap();
+        }
+        let down = org_ai_toolsets::HealthOutcome::Failing("could not be connected");
+        org_ai_toolsets::record_health_with(&db, ORG, "c1", down, 5)
+            .await
+            .unwrap();
+        let started = NewRun {
+            turn_deadline_us: Some(100),
+            ..new_run("r1")
+        };
+        runs_table::insert_with(&db, started).await.unwrap();
+        let run = runs_table::get_with(&db, ORG, "r1").await.unwrap().unwrap();
+        assert_eq!(run.turn_started_at_us, Some(1));
+
+        let claim = TurnClaim::of(&run);
+        let settled = settle_with(&db, ORG, "r1", Phase::Plan, &claim, None);
+        let moved = tokio::time::timeout(std::time::Duration::from_secs(10), settled)
+            .await
+            .expect("settlement waited on a connection it already holds")
+            .unwrap();
+
+        assert_eq!(moved, Some(Failed));
+        let run = runs_table::get_with(&db, ORG, "r1").await.unwrap().unwrap();
+        let note = "The hang MCP did not answer when the investigation started.";
+        assert_eq!(run.error.as_deref(), Some(note));
+    }
+
+    #[test]
     fn a_turn_loads_only_the_run_connections_that_still_exist() {
         let mcp = |id: &str, name: &str| OrgToolset {
             id: id.into(),
@@ -1175,6 +1443,8 @@ mod tests {
             status_since: None,
             last_error: None,
             last_used_at: None,
+            region_only: false,
+            origin_region: None,
         };
         let org = [mcp("c1", "code-host"), mcp("c2", "k8s")];
         let names: Vec<String> = org.iter().map(|t| t.name.clone()).collect();
@@ -1194,7 +1464,7 @@ mod tests {
                 .filter(|t| ids.contains(&t.id))
                 .cloned()
                 .collect();
-            let got = tools_of(ORG, &names, chosen);
+            let got = chosen_of(&names, chosen);
             let names = got
                 .as_ref()
                 .ok()

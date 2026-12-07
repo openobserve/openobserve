@@ -397,6 +397,19 @@ SELECT * FROM pipeline WHERE org = $1 AND source_type = $2 ORDER BY id;
 
         Ok(pipeline)
     }
+
+    async fn list_refs(&self) -> Result<Vec<super::PipelineRef>> {
+        let client = CLIENT_RW.clone();
+        Ok(sqlx::query_as(super::LIST_REFS).fetch_all(&client).await?)
+    }
+
+    async fn get_ref(&self, pipeline_id: &str) -> Result<Option<super::PipelineRef>> {
+        let client = CLIENT_RW.clone();
+        Ok(sqlx::query_as(super::GET_REF)
+            .bind(pipeline_id)
+            .fetch_optional(&client)
+            .await?)
+    }
 }
 
 #[cfg(test)]

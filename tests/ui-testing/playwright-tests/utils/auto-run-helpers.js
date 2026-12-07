@@ -45,14 +45,18 @@ function trackSearches(page) {
     const type = classifySearch(request);
     if (!type) return;
     let sql = '';
+    let startTime;
+    let endTime;
     try {
       const body = JSON.parse(request.postData() || '{}');
       const query = body.query && typeof body.query === 'object' ? body.query : body;
       sql = typeof query.sql === 'string' ? query.sql : JSON.stringify(query.sql);
+      startTime = query.start_time;
+      endTime = query.end_time;
     } catch {
       sql = '';
     }
-    sent.push({ type, url: request.url(), sql });
+    sent.push({ type, url: request.url(), sql, startTime, endTime });
   });
   return {
     hits: () => sent.filter((r) => r.type === 'hits'),
@@ -155,6 +159,28 @@ async function deleteStreamOrFail(request, org, stream, type = "logs") {
   }
 }
 
+async function deleteSavedViewOrFail(request, org, viewId) {
+  const response = await request.delete(`${apiBase()}/api/${org}/savedviews/${viewId}`, {
+    headers: getAuthHeaders(),
+  });
+  if (response.status() !== 200) {
+    throw new Error(`deleting saved view ${viewId} failed: ${response.status()} ${await response.text()}`);
+  }
+}
+
+// Yesterday at hour:minute local time, so a range there is finished and within one day.
+function yesterdayAtUs(hour, minute = 0) {
+  const d = new Date();
+  d.setDate(d.getDate() - 1);
+  d.setHours(hour, minute, 0, 0);
+  return d.getTime() * 1000;
+}
+
+function localDateYmd(us) {
+  const d = new Date(us / 1000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 function rerunWindowRows({ recent, older, errors, infos }) {
   const nowUs = Date.now() * 1000;
   const rows = [];
@@ -208,6 +234,9 @@ function chartTotal(hits) {
 module.exports = {
   MINUTE_US,
   deleteStreamOrFail,
+  deleteSavedViewOrFail,
+  yesterdayAtUs,
+  localDateYmd,
   rerunWindowRows,
   serviceCountRows,
   serviceStatusRows,
