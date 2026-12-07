@@ -12374,7 +12374,7 @@
       "promqlRequired": "Uyarı - {index}: Tür 'promql' olduğunda PromQL sağlanmalıdır.",
       "vrlFunctionString": "Uyarı - {index}: VRL fonksiyonu bir dize veya null olmalıdır.",
       "multiTimeRangeEmpty": "Uyarı - {index}: Multi Time Range boş bir dizi veya null olmalıdır.",
-      "queryConditionRequired": "Uyarı - {index}: Sorgu Koşulu zorunludur.",
+      "queryConditionRequired": "Uyarı - {index}: Sorgu Koşulu gereklidir.",
       "triggerConditionRequired": "Uyarı - {index}: Tetikleme Koşulu zorunludur.",
       "periodPositiveNumber": "Uyarı - {index}: Periyot, 0'dan büyük bir sayı olmalıdır.",
       "triggerOperatorInvalid": "Uyarı - {index}: Operatör şunlardan biri olmalıdır: '=', '!=', '>=', '<=', '>', '<', 'Contains', 'NotContains'.",
@@ -12589,11 +12589,11 @@
       "conditionIncomplete": "Sorgu koşulu {index} sütun, operatör ve değer içermelidir",
       "invalidOperatorInCondition": "Koşul {index} içinde geçersiz operatör \"{operator}\"",
       "ignoreCaseBoolean": "ignore_case, {index} koşulunda bir boole değeri olmalıdır",
-      "invalidConditionsFormat": "Geçersiz koşul formatı. filterType \"group\", logicalOperator AND veya OR ve bir conditions dizisi içeren bir grup, bir items dizisi veya bir or/and dizisi kullanın",
-      "invalidConditionGroup": "Koşul {index}, filterType \"condition\" olan bir koşul veya filterType \"group\", logicalOperator AND veya OR ve bir conditions dizisi olan bir grup olmalıdır",
-      "conditionLogicalOperator": "Koşul {index} logicalOperator AND veya OR içermelidir",
+      "invalidConditionsFormat": "Geçersiz koşullar biçimi. filterType \"group\", logicalOperator AND veya OR ve bir conditions dizisi, bir items dizisi ya da bir or/and dizisi içeren bir grup kullanın",
+      "invalidConditionGroup": "Koşul {index}, filterType \"condition\" olan bir koşul ya da filterType \"group\", logicalOperator AND veya OR ve bir conditions dizisi içeren bir grup olmalıdır",
+      "conditionLogicalOperator": "Koşul {index} için logicalOperator AND veya OR olmalıdır",
       "caseInsensitiveBoolean": "case_insensitive, koşul {index} içinde boolean olmalıdır",
-      "invalidConditionValue": "Koşul {index}, \"{operator}\" işlecinin kullanamayacağı bir değere sahip",
+      "invalidConditionValue": "Koşul {index}, \"{operator}\" operatörünün kullanamayacağı bir değere sahip",
       "multiTimeRangeEmpty": "Çoklu Zaman Aralığı boş bir dizi veya null olmalıdır",
       "sqlQueryRequired": "SQL sorgusu gereklidir",
       "selectAllNotAllowed": "Tüm sütunları seçmeye izin verilmez. Lütfen sütunları açıkça belirtin",
@@ -17895,8 +17895,7 @@
       "sectionDesc": "SSO ile kimlerin ve nasıl oturum açtığını görün, ayrılan kullanıcıların yöntemlerini iptal edin ve başarısız oturum açma girişimlerini düzeltin.",
       "droppedAttempts": "{count} daha eski deneme gösterilmiyor (sınır {limit}) | {count} daha eski deneme gösterilmiyor (sınır {limit})",
       "verifiedByDns": "DNS kaydıyla doğrulandı"
-    },
-    "autobotDesc": "İzinler, sohbet paylaşımı ve modelin neleri görebileceği"
+    }
   },
   "reports": {
     "history": {
@@ -37919,46 +37918,9 @@
         "level": "Modelin neleri görebileceği",
         "levelAggregates": "Şema ve toplamlar",
         "levelRaw": "Şema, toplamlar ve ham satırlar",
-        "levelRawDefault": "Erişilebilen tüm veriler (varsayılan)",
-        "levelSchema": "Yalnızca şema",
-        "levelStructureOnly": "Yalnızca akış yapısı",
-        "levelStructureAndSummaries": "Yapı ve özetler",
-        "title": "Modele gönderilen veriler",
-        "description": "Her üyenin erişebildiği verilerden modelin neleri görebileceğini seçin.",
-        "aboutProvider": "Yanıtlar {provider} tarafından oluşturulur.",
-        "aboutRedaction": "Önce hassas veri maskeleme kuralları uygulanır.",
-        "levelSchemaLine": "Yalnızca akış ve alan adları.",
-        "levelAggregatesLine": "Sayımları ve yüzdelikleri içerir.",
-        "levelRawLine": "Günlük satırlarını ve span özniteliklerini içerir.",
-        "notice": "Ajan diğer seçenekleri destekleyecek şekilde güncellenene kadar model tek tek kayıtları görebilir.",
-        "aboutProviderRedaction": "Yanıtlar {provider} tarafından oluşturulur. Önce hassas veri maskeleme kuralları uygulanır."
+        "levelSchema": "Yalnızca şema"
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
-      "forbidden": "Bu ayarlara erişiminiz yok.",
-      "unsupported": "Per-organization @:{'brand.autobot'} settings need a newer server version.",
-      "saved": "@:{'brand.autobot'} settings saved",
-      "policy": {
-        "title": "İzinler ve sohbet paylaşımı",
-        "description": "Choose what @:{'brand.autobot'} can do and how members can share chats.",
-        "tier": "İzin modu",
-        "tierRead": "Salt okunur",
-        "tierReadLine": "@:{'brand.autobot'} can inspect data and run queries. Changes are blocked.",
-        "tierPropose": "Plan modu",
-        "tierProposeLine": "@:{'brand.autobot'} can suggest changes. You apply them yourself.",
-        "tierAct": "Onay iste (varsayılan)",
-        "tierActLine": "Bir aracı bir kez, bu sohbet için veya gelecekteki sohbetler için onaylayın. Silme işlemleri her zaman onay gerektirir.",
-        "tierNeedsAgent": "Ajan diğer seçenekleri destekleyecek şekilde güncellenene kadar varsayılan mod geçerlidir.",
-        "orgSharing": "Bu kuruluştaki sohbetleri paylaş",
-        "orgSharingLine": "Paylaşım erişimi olan üyeler sohbetleri bu kuruluştaki diğer kişilerle paylaşabilir.",
-        "publicSharing": "Herkese açık sohbet bağlantıları",
-        "publicSharingLine": "Paylaşım erişimi olan üyeler, oturum açmadan sohbeti açan bağlantılar oluşturabilir.",
-        "publicSharingDeploymentOff": "Bu kurulum için herkese açık bağlantılar kapalı.",
-        "publicOff": {
-          "title": "Herkese açık bağlantılar kapatılsın mı?",
-          "message": "{count} mevcut bağlantı artık çalışmayacak. | {count} mevcut bağlantı artık çalışmayacak.",
-          "confirm": "Herkese açık bağlantıları kapat"
-        }
-      }
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
     },
     "runs": {
       "agent": {

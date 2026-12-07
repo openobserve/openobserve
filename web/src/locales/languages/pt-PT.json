@@ -12380,7 +12380,7 @@
       "triggerOperatorInvalid": "Alerta - {index}: O operador deve ser um dos: '=', '!=', '>=', '<=', '>', '<', 'Contains', 'NotContains'.",
       "frequencyPositiveNumber": "Alerta - {index}: A frequência deve ser um número positivo maior que 0 e deve ser um número.",
       "cronExpressionString": "Alerta - {index}: A expressão Cron deve ser uma string.",
-      "thresholdWholeNumber": "Alerta - {index}: O limiar deve ser um número inteiro.",
+      "thresholdWholeNumber": "Alerta - {index}: O limite deve ser um número inteiro.",
       "silenceNonNegativeNumber": "Alerta - {index}: O período de cooldown deve ser um número maior ou igual a 0.",
       "frequencyTypeInvalid": "Alerta - {index}: O tipo de frequência deve ser 'minutes' ou 'cron' e deve ser uma string.",
       "cronExpressionInvalid": "Alerta - {index}: A expressão Cron deve ser uma expressão Cron válida."
@@ -12589,8 +12589,8 @@
       "conditionIncomplete": "Condição de consulta {index} deve ter coluna, operador e valor",
       "invalidOperatorInCondition": "Operador inválido \"{operator}\" na condição {index}",
       "ignoreCaseBoolean": "ignore_case deve ser booleano na condição {index}",
-      "invalidConditionsFormat": "Formato de condições inválido. Utilize um grupo com filterType \"group\", logicalOperator AND ou OR e um array de conditions, um array de items, ou um array or/and",
-      "invalidConditionGroup": "A condição {index} deve ser uma condição com filterType \"condition\", ou um grupo com filterType \"group\", logicalOperator AND ou OR e um array de conditions",
+      "invalidConditionsFormat": "Formato de condições inválido. Utilize um grupo com filterType \"group\", logicalOperator AND ou OR e um array conditions, um array items ou um array or/and",
+      "invalidConditionGroup": "A condição {index} deve ser uma condição com filterType \"condition\", ou um grupo com filterType \"group\", logicalOperator AND ou OR e um array conditions",
       "conditionLogicalOperator": "A condição {index} deve ter logicalOperator AND ou OR",
       "caseInsensitiveBoolean": "case_insensitive deve ser um booleano na condição {index}",
       "invalidConditionValue": "A condição {index} tem um valor que o operador \"{operator}\" não pode utilizar",
@@ -17895,8 +17895,7 @@
       "sectionDesc": "Veja quem inicia sessão com SSO e como, revogue os métodos dos utilizadores que saíram e corrija os inícios de sessão falhados.",
       "droppedAttempts": "{count} tentativa anterior não é mostrada (limite {limit}) | {count} tentativas anteriores não são mostradas (limite {limit})",
       "verifiedByDns": "Verificado por registo DNS"
-    },
-    "autobotDesc": "Permissões, partilha de conversas e o que o modelo consegue ver"
+    }
   },
   "reports": {
     "history": {
@@ -37919,46 +37918,9 @@
         "level": "O que o modelo consegue ver",
         "levelAggregates": "Esquema e agregados",
         "levelRaw": "Esquema, agregados e linhas em bruto",
-        "levelRawDefault": "Todos os dados acessíveis (predefinição)",
-        "levelSchema": "Apenas esquema",
-        "levelStructureOnly": "Apenas a estrutura do stream",
-        "levelStructureAndSummaries": "Estrutura e resumos",
-        "title": "Dados enviados para o modelo",
-        "description": "Escolha o que o modelo consegue ver dos dados a que cada membro tem acesso.",
-        "aboutProvider": "As respostas são geradas por {provider}.",
-        "aboutRedaction": "As regras de ocultação de dados sensíveis são aplicadas primeiro.",
-        "levelSchemaLine": "Apenas nomes de streams e de campos.",
-        "levelAggregatesLine": "Inclui contagens e percentis.",
-        "levelRawLine": "Inclui linhas de logs e atributos de spans.",
-        "notice": "O modelo consegue ver registos individuais até o agente ser atualizado para suportar outras opções.",
-        "aboutProviderRedaction": "As respostas são geradas por {provider}. As regras de ocultação de dados sensíveis são aplicadas primeiro."
+        "levelSchema": "Apenas esquema"
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
-      "forbidden": "Não tem acesso a estas definições.",
-      "unsupported": "Per-organization @:{'brand.autobot'} settings need a newer server version.",
-      "saved": "@:{'brand.autobot'} settings saved",
-      "policy": {
-        "title": "Permissões e partilha de conversas",
-        "description": "Choose what @:{'brand.autobot'} can do and how members can share chats.",
-        "tier": "Modo de permissões",
-        "tierRead": "Apenas leitura",
-        "tierReadLine": "@:{'brand.autobot'} can inspect data and run queries. Changes are blocked.",
-        "tierPropose": "Modo de planeamento",
-        "tierProposeLine": "@:{'brand.autobot'} can suggest changes. You apply them yourself.",
-        "tierAct": "Pedir aprovação (predefinição)",
-        "tierActLine": "Aprovar uma ferramenta uma vez, para esta conversa ou para conversas futuras. As eliminações exigem sempre aprovação.",
-        "tierNeedsAgent": "O modo predefinido aplica-se até o agente ser atualizado para suportar outras opções.",
-        "orgSharing": "Partilhar conversas nesta organização",
-        "orgSharingLine": "Os membros com acesso à partilha podem partilhar conversas com outras pessoas nesta organização.",
-        "publicSharing": "Links públicos de conversas",
-        "publicSharingLine": "Os membros com acesso à partilha podem criar links que abrem uma conversa sem iniciar sessão.",
-        "publicSharingDeploymentOff": "Os links públicos estão desativados nesta implementação.",
-        "publicOff": {
-          "title": "Desativar os links públicos?",
-          "message": "{count} link existente deixa de funcionar. | {count} links existentes deixam de funcionar.",
-          "confirm": "Desativar links públicos"
-        }
-      }
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
     },
     "runs": {
       "agent": {

@@ -12351,7 +12351,7 @@
       "streamNameInvalid": "Alert - {index}: Имя потока обязательно, должно существовать в списке потоков и должно быть допустимой строкой.",
       "destinationsArray": "Оповещение - {index}: Получатели должны быть массивом.",
       "enabledBoolean": "Alert - {index}: Enabled должен быть логическим значением.",
-      "tzOffsetNumber": "Оповещение - {index}: Смещение часового пояса должно быть целым числом минут от -1439 до 1439.",
+      "tzOffsetNumber": "Оповещение - {index}: смещение часового пояса должно быть целым числом минут от -1439 до 1439.",
       "timezoneRequiredForCron": "Alert - {index}: Часовой пояс обязателен, когда тип частоты — 'cron'.",
       "destinationNotExist": "Оповещение - {index}: получатель \"{destination}\" не существует",
       "createSuccess": "Alert - {index}: \"{name}\" успешно создан \nПримечание: удалите созданный объект оповещения {name} из json-файла",
@@ -12374,13 +12374,13 @@
       "promqlRequired": "Оповещение - {index}: PromQL должен быть указан, если тип 'promql'.",
       "vrlFunctionString": "Оповещение - {index}: Функция VRL должна быть строкой или null.",
       "multiTimeRangeEmpty": "Оповещение - {index}: Multi Time Range должен быть пустым массивом или null.",
-      "queryConditionRequired": "Оповещение - {index}: Условие запроса обязательно.",
+      "queryConditionRequired": "Оповещение - {index}: условие запроса обязательно.",
       "triggerConditionRequired": "Оповещение - {index}: Требуется условие срабатывания.",
       "periodPositiveNumber": "Оповещение - {index}: Период должен быть положительным числом больше 0 и должен быть числом.",
       "triggerOperatorInvalid": "Оповещение - {index}: Оператор должен быть одним из: '=', '!=', '>=', '<=', '>', '<', 'Contains', 'NotContains'.",
       "frequencyPositiveNumber": "Оповещение - {index}: Частота должна быть положительным числом больше 0 и должна быть числом.",
       "cronExpressionString": "Оповещение - {index}: Cron-выражение должно быть строкой.",
-      "thresholdWholeNumber": "Оповещение - {index}: Порог должен быть целым числом.",
+      "thresholdWholeNumber": "Оповещение - {index}: порог должен быть целым числом.",
       "silenceNonNegativeNumber": "Оповещение - {index}: период охлаждения должен быть неотрицательным числом.",
       "frequencyTypeInvalid": "Оповещение - {index}: Тип частоты должен быть 'minutes' или 'cron' и должен быть строкой.",
       "cronExpressionInvalid": "Оповещение - {index}: Cron-выражение должно быть допустимым cron-выражением."
@@ -12589,11 +12589,11 @@
       "conditionIncomplete": "Условие запроса {index} должно содержать column, operator и value",
       "invalidOperatorInCondition": "Недопустимый оператор \"{operator}\" в условии {index}",
       "ignoreCaseBoolean": "ignore_case должно быть логическим значением в условии {index}",
-      "invalidConditionsFormat": "Неверный формат условий. Используйте группу с filterType \"group\", logicalOperator AND или OR и массив conditions, массив items или массив or/and",
-      "invalidConditionGroup": "Условие {index} должно быть условием с filterType \"condition\" или группой с filterType \"group\", logicalOperator AND или OR и массивом conditions",
-      "conditionLogicalOperator": "Условие {index} должно иметь logicalOperator AND или OR",
-      "caseInsensitiveBoolean": "case_insensitive должно быть логическим значением в условии {index}",
-      "invalidConditionValue": "Условие {index} содержит значение, которое оператор \"{operator}\" не может использовать",
+      "invalidConditionsFormat": "Неверный формат условий. Используйте группу с filterType \"group\", logicalOperator AND или OR и массивом conditions, массивом items или массивом or/and.",
+      "invalidConditionGroup": "Условие {index} должно быть условием с filterType \"condition\" либо группой с filterType \"group\", logicalOperator AND или OR и массивом conditions.",
+      "conditionLogicalOperator": "Условие {index} должно содержать logicalOperator AND или OR.",
+      "caseInsensitiveBoolean": "case_insensitive должно быть логическим значением в условии {index}.",
+      "invalidConditionValue": "Условие {index} содержит значение, которое оператор \"{operator}\" не может использовать.",
       "multiTimeRangeEmpty": "Multi Time Range должен быть пустым массивом или null",
       "sqlQueryRequired": "SQL-запрос обязателен",
       "selectAllNotAllowed": "Выбор всех колонок не допускается. Укажите колонки явно",
@@ -17895,8 +17895,7 @@
       "sectionDesc": "Просматривайте, кто и как входит через SSO, отзывайте способы входа у ушедших пользователей и исправляйте неудачные входы.",
       "droppedAttempts": "Старая попытка не показана: {count} (лимит {limit}) | Старых попыток не показано: {count} (лимит {limit})",
       "verifiedByDns": "Подтверждено DNS-записью"
-    },
-    "autobotDesc": "Разрешения, общий доступ к чатам и то, что видит модель"
+    }
   },
   "reports": {
     "history": {
@@ -37919,46 +37918,9 @@
         "level": "Что видит модель",
         "levelAggregates": "Схема и агрегаты",
         "levelRaw": "Схема, агрегаты и сырые строки",
-        "levelRawDefault": "Все доступные данные (по умолчанию)",
-        "levelSchema": "Только схема",
-        "levelStructureOnly": "Только структура потока",
-        "levelStructureAndSummaries": "Структура и сводки",
-        "title": "Данные, передаваемые модели",
-        "description": "Выберите, какие данные из доступных каждому участнику может видеть модель.",
-        "aboutProvider": "Ответы генерируются {provider}.",
-        "aboutRedaction": "Сначала применяются правила маскирования конфиденциальных данных.",
-        "levelSchemaLine": "Только имена потоков и полей.",
-        "levelAggregatesLine": "Включает счётчики и перцентили.",
-        "levelRawLine": "Включает строки логов и атрибуты спанов.",
-        "notice": "Модель видит отдельные записи, пока агент не будет обновлён для поддержки других вариантов.",
-        "aboutProviderRedaction": "Ответы генерируются {provider}. Сначала применяются правила маскирования конфиденциальных данных."
+        "levelSchema": "Только схема"
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
-      "forbidden": "У вас нет доступа к этим настройкам.",
-      "unsupported": "Per-organization @:{'brand.autobot'} settings need a newer server version.",
-      "saved": "@:{'brand.autobot'} settings saved",
-      "policy": {
-        "title": "Разрешения и общий доступ к чатам",
-        "description": "Choose what @:{'brand.autobot'} can do and how members can share chats.",
-        "tier": "Режим разрешений",
-        "tierRead": "Только чтение",
-        "tierReadLine": "@:{'brand.autobot'} can inspect data and run queries. Changes are blocked.",
-        "tierPropose": "Режим плана",
-        "tierProposeLine": "@:{'brand.autobot'} can suggest changes. You apply them yourself.",
-        "tierAct": "Запрашивать подтверждение (по умолчанию)",
-        "tierActLine": "Подтвердить инструмент один раз, для этого чата или для будущих чатов. Удаление всегда требует подтверждения.",
-        "tierNeedsAgent": "Режим по умолчанию действует, пока агент не будет обновлён для поддержки других вариантов.",
-        "orgSharing": "Делиться чатами в этой организации",
-        "orgSharingLine": "Участники с правом общего доступа могут делиться чатами с другими в этой организации.",
-        "publicSharing": "Публичные ссылки на чаты",
-        "publicSharingLine": "Участники с правом общего доступа могут создавать ссылки, открывающие чат без входа в систему.",
-        "publicSharingDeploymentOff": "Публичные ссылки отключены для этого развёртывания.",
-        "publicOff": {
-          "title": "Отключить публичные ссылки?",
-          "message": "{count} существующая ссылка перестанет работать. | {count} существующих ссылок перестанут работать.",
-          "confirm": "Отключить публичные ссылки"
-        }
-      }
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
     },
     "runs": {
       "agent": {

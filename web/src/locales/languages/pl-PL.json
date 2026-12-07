@@ -12351,7 +12351,7 @@
       "streamNameInvalid": "Alert - {index}: Nazwa strumienia jest obowiązkowa, powinna istnieć na liście strumieni i być prawidłowym ciągiem znaków.",
       "destinationsArray": "Alert - {index}: Miejsca docelowe muszą być tablicą.",
       "enabledBoolean": "Alert - {index}: Enabled powinno być wartością logiczną.",
-      "tzOffsetNumber": "Alert - {index}: Przesunięcie strefy czasowej powinno być liczbą całkowitą minut w zakresie od -1439 do 1439.",
+      "tzOffsetNumber": "Alert - {index}: Przesunięcie strefy czasowej powinno być całkowitą liczbą minut z zakresu od -1439 do 1439.",
       "timezoneRequiredForCron": "Alert - {index}: Strefa czasowa jest wymagana, gdy typ częstotliwości to 'cron'.",
       "destinationNotExist": "Alert - {index}: Miejsce docelowe „{destination}” nie istnieje",
       "createSuccess": "Alert - {index}: \"{name}\" utworzono pomyślnie \nUwaga: usuń utworzony obiekt alertu {name} z pliku JSON",
@@ -12589,8 +12589,8 @@
       "conditionIncomplete": "Warunek zapytania {index} musi zawierać kolumnę, operator i wartość",
       "invalidOperatorInCondition": "Nieprawidłowy operator \"{operator}\" w warunku {index}",
       "ignoreCaseBoolean": "ignore_case musi być wartością logiczną w warunku {index}",
-      "invalidConditionsFormat": "Nieprawidłowy format warunków. Użyj grupy z filterType \"group\", logicalOperator AND lub OR oraz tablicy conditions, tablicy items albo tablicy or/and",
-      "invalidConditionGroup": "Warunek {index} musi być warunkiem z filterType \"condition\" albo grupą z filterType \"group\", logicalOperator AND lub OR oraz tablicą conditions",
+      "invalidConditionsFormat": "Nieprawidłowy format warunków. Użyj grupy z filterType \"group\", logicalOperator AND lub OR oraz tablicy conditions, tablicy items lub tablicy or/and",
+      "invalidConditionGroup": "Warunek {index} musi być warunkiem z filterType \"condition\" lub grupą z filterType \"group\", logicalOperator AND lub OR oraz tablicą conditions",
       "conditionLogicalOperator": "Warunek {index} musi mieć logicalOperator AND lub OR",
       "caseInsensitiveBoolean": "case_insensitive musi być wartością logiczną w warunku {index}",
       "invalidConditionValue": "Warunek {index} ma wartość, której operator \"{operator}\" nie może użyć",
@@ -17895,8 +17895,7 @@
       "sectionDesc": "Zobacz, kto loguje się przez SSO i w jaki sposób, unieważnij metody logowania użytkowników, którzy odeszli, i napraw nieudane logowania.",
       "droppedAttempts": "Nie pokazano {count} wcześniejszej próby (limit {limit}) | Nie pokazano {count} wcześniejszych prób (limit {limit})",
       "verifiedByDns": "Zweryfikowano przez rekord DNS"
-    },
-    "autobotDesc": "Uprawnienia, udostępnianie czatów i to, co model może zobaczyć"
+    }
   },
   "reports": {
     "history": {
@@ -37919,46 +37918,9 @@
         "level": "Co model może zobaczyć",
         "levelAggregates": "Schemat i agregaty",
         "levelRaw": "Schemat, agregaty i surowe wiersze",
-        "levelRawDefault": "Wszystkie dostępne dane (domyślnie)",
-        "levelSchema": "Tylko schemat",
-        "levelStructureOnly": "Tylko struktura strumienia",
-        "levelStructureAndSummaries": "Struktura i podsumowania",
-        "title": "Dane wysyłane do modelu",
-        "description": "Wybierz, co model może zobaczyć z danych, do których ma dostęp każdy członek.",
-        "aboutProvider": "Odpowiedzi są generowane przez {provider}.",
-        "aboutRedaction": "Najpierw stosowane są reguły redagowania danych wrażliwych.",
-        "levelSchemaLine": "Tylko nazwy strumieni i pól.",
-        "levelAggregatesLine": "Obejmuje zliczenia i percentyle.",
-        "levelRawLine": "Obejmuje wiersze logów i atrybuty spanów.",
-        "notice": "Model widzi pojedyncze rekordy, dopóki agent nie zostanie zaktualizowany o obsługę innych opcji.",
-        "aboutProviderRedaction": "Odpowiedzi są generowane przez {provider}. Najpierw stosowane są reguły redagowania danych wrażliwych."
+        "levelSchema": "Tylko schemat"
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
-      "forbidden": "Nie masz dostępu do tych ustawień.",
-      "unsupported": "Per-organization @:{'brand.autobot'} settings need a newer server version.",
-      "saved": "@:{'brand.autobot'} settings saved",
-      "policy": {
-        "title": "Uprawnienia i udostępnianie czatów",
-        "description": "Choose what @:{'brand.autobot'} can do and how members can share chats.",
-        "tier": "Tryb uprawnień",
-        "tierRead": "Tylko do odczytu",
-        "tierReadLine": "@:{'brand.autobot'} can inspect data and run queries. Changes are blocked.",
-        "tierPropose": "Tryb planowania",
-        "tierProposeLine": "@:{'brand.autobot'} can suggest changes. You apply them yourself.",
-        "tierAct": "Z pytaniem o zatwierdzenie (domyślnie)",
-        "tierActLine": "Zatwierdź narzędzie jednorazowo, dla tego czatu lub dla przyszłych czatów. Usunięcia zawsze wymagają zatwierdzenia.",
-        "tierNeedsAgent": "Tryb domyślny obowiązuje, dopóki agent nie zostanie zaktualizowany o obsługę innych opcji.",
-        "orgSharing": "Udostępniaj czaty w tej organizacji",
-        "orgSharingLine": "Członkowie z uprawnieniem do udostępniania mogą udostępniać czaty innym osobom w tej organizacji.",
-        "publicSharing": "Publiczne linki do czatów",
-        "publicSharingLine": "Członkowie z uprawnieniem do udostępniania mogą tworzyć linki, które otwierają czat bez logowania.",
-        "publicSharingDeploymentOff": "Publiczne linki są wyłączone w tej instalacji.",
-        "publicOff": {
-          "title": "Wyłączyć publiczne linki?",
-          "message": "{count} istniejący link przestanie działać. | {count} istniejących linków przestanie działać.",
-          "confirm": "Wyłącz publiczne linki"
-        }
-      }
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
     },
     "runs": {
       "agent": {

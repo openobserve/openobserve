@@ -12349,7 +12349,7 @@
       "streamNameInvalid": "Alert - {index}: Stream Name is mandatory, should exist in the stream list and should be a valid string.",
       "destinationsArray": "Alert - {index}: Destinations must be an array.",
       "enabledBoolean": "Alert - {index}: Enabled should be Boolean.",
-      "tzOffsetNumber": "การแจ้งเตือน - {index}: ออฟเซตเขตเวลาควรเป็นจำนวนเต็มหน่วยนาทีตั้งแต่ -1439 ถึง 1439",
+      "tzOffsetNumber": "การแจ้งเตือน - {index}: ค่าออฟเซตเขตเวลาต้องเป็นจำนวนนาทีที่เป็นจำนวนเต็มตั้งแต่ -1439 ถึง 1439",
       "timezoneRequiredForCron": "Alert - {index}: Timezone is required when frequency type is 'cron'.",
       "destinationNotExist": "Alert - {index}: \"{destination}\" destination does not exist",
       "createSuccess": "Alert - {index}: \"{name}\" created successfully \nNote: please remove the created alert object {name} from the json file",
@@ -12378,7 +12378,7 @@
       "triggerOperatorInvalid": "Alert - {index}: Operator should be one of: '=', '!=', '>=', '<=', '>', '<', 'Contains', 'NotContains'.",
       "frequencyPositiveNumber": "Alert - {index}: Frequency should be a positive number greater than 0 and should be a number.",
       "cronExpressionString": "Alert - {index}: Cron expression should be a string.",
-      "thresholdWholeNumber": "การแจ้งเตือน - {index}: ค่าเกณฑ์ควรเป็นจำนวนเต็ม",
+      "thresholdWholeNumber": "การแจ้งเตือน - {index}: ค่าเกณฑ์ต้องเป็นจำนวนเต็ม",
       "silenceNonNegativeNumber": "Alert - {index}: Cooldown period should be a positive number greater than or equal to 0 and should be a number.",
       "frequencyTypeInvalid": "Alert - {index}: Frequency Type must be 'minutes' or 'cron' and should be a string.",
       "cronExpressionInvalid": "Alert - {index}: Cron expression should be a valid cron expression."
@@ -12587,8 +12587,8 @@
       "conditionIncomplete": "Query condition {index} must have column, operator, and value",
       "invalidOperatorInCondition": "Invalid operator \"{operator}\" in condition {index}",
       "ignoreCaseBoolean": "ignore_case must be a boolean in condition {index}",
-      "invalidConditionsFormat": "รูปแบบเงื่อนไขไม่ถูกต้อง ใช้กลุ่มที่มี filterType \"group\", logicalOperator AND หรือ OR และอาร์เรย์ conditions, อาร์เรย์ items หรืออาร์เรย์ or/and",
-      "invalidConditionGroup": "เงื่อนไข {index} ต้องเป็นเงื่อนไขที่มี filterType \"condition\" หรือเป็นกลุ่มที่มี filterType \"group\", logicalOperator AND หรือ OR และอาร์เรย์ conditions",
+      "invalidConditionsFormat": "รูปแบบเงื่อนไขไม่ถูกต้อง ใช้กลุ่มที่มี filterType \"group\", logicalOperator เป็น AND หรือ OR และมีอาร์เรย์ conditions, อาร์เรย์ items หรืออาร์เรย์ or/and",
+      "invalidConditionGroup": "เงื่อนไข {index} ต้องเป็นเงื่อนไขที่มี filterType \"condition\" หรือเป็นกลุ่มที่มี filterType \"group\", logicalOperator เป็น AND หรือ OR และมีอาร์เรย์ conditions",
       "conditionLogicalOperator": "เงื่อนไข {index} ต้องมี logicalOperator เป็น AND หรือ OR",
       "caseInsensitiveBoolean": "case_insensitive ต้องเป็นค่าบูลีนในเงื่อนไข {index}",
       "invalidConditionValue": "เงื่อนไข {index} มีค่าที่ตัวดำเนินการ \"{operator}\" ไม่สามารถใช้ได้",
@@ -17893,8 +17893,7 @@
       "sectionDesc": "ดูว่าใครเข้าสู่ระบบด้วย SSO และใช้วิธีใด เพิกถอนวิธีการเข้าสู่ระบบของผู้ใช้ที่ออกไปแล้ว และแก้ไขการเข้าสู่ระบบที่ล้มเหลว.",
       "droppedAttempts": "ไม่ได้แสดงความพยายามก่อนหน้า {count} รายการ (จำกัด {limit}) | ไม่ได้แสดงความพยายามก่อนหน้า {count} รายการ (จำกัด {limit})",
       "verifiedByDns": "ยืนยันแล้วด้วยระเบียน DNS"
-    },
-    "autobotDesc": "สิทธิ์ การแชร์แชท และสิ่งที่โมเดลมองเห็นได้"
+    }
   },
   "reports": {
     "history": {
@@ -37917,46 +37916,9 @@
         "level": "สิ่งที่โมเดลมองเห็นได้",
         "levelAggregates": "สคีมาและข้อมูลรวม",
         "levelRaw": "สคีมา ข้อมูลรวม และแถวข้อมูลดิบ",
-        "levelRawDefault": "ข้อมูลทั้งหมดที่เข้าถึงได้ (ค่าเริ่มต้น)",
-        "levelSchema": "เฉพาะสคีมา",
-        "levelStructureOnly": "เฉพาะโครงสร้างสตรีม",
-        "levelStructureAndSummaries": "โครงสร้างและสรุป",
-        "title": "ข้อมูลที่ส่งให้โมเดล",
-        "description": "เลือกสิ่งที่โมเดลจะมองเห็นจากข้อมูลที่สมาชิกแต่ละคนเข้าถึงได้.",
-        "aboutProvider": "คำตอบสร้างขึ้นโดย {provider}.",
-        "aboutRedaction": "กฎการปกปิดข้อมูลที่ละเอียดอ่อนจะมีผลก่อน.",
-        "levelSchemaLine": "เฉพาะชื่อสตรีมและชื่อฟิลด์.",
-        "levelAggregatesLine": "รวมจำนวนและเปอร์เซ็นไทล์.",
-        "levelRawLine": "รวมแถวล็อกและแอตทริบิวต์ของสแปน.",
-        "notice": "โมเดลสามารถมองเห็นเรกคอร์ดแต่ละรายการจนกว่าเอเจนต์จะได้รับการอัปเดตเพื่อรองรับตัวเลือกอื่น.",
-        "aboutProviderRedaction": "คำตอบสร้างขึ้นโดย {provider}. กฎการปกปิดข้อมูลที่ละเอียดอ่อนจะมีผลก่อน."
+        "levelSchema": "เฉพาะสคีมา"
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
-      "forbidden": "คุณไม่มีสิทธิ์เข้าถึงการตั้งค่าเหล่านี้.",
-      "unsupported": "Per-organization @:{'brand.autobot'} settings need a newer server version.",
-      "saved": "@:{'brand.autobot'} settings saved",
-      "policy": {
-        "title": "สิทธิ์และการแชร์แชท",
-        "description": "Choose what @:{'brand.autobot'} can do and how members can share chats.",
-        "tier": "โหมดสิทธิ์",
-        "tierRead": "อ่านอย่างเดียว",
-        "tierReadLine": "@:{'brand.autobot'} can inspect data and run queries. Changes are blocked.",
-        "tierPropose": "โหมดวางแผน",
-        "tierProposeLine": "@:{'brand.autobot'} can suggest changes. You apply them yourself.",
-        "tierAct": "ขออนุมัติ (ค่าเริ่มต้น)",
-        "tierActLine": "อนุมัติการใช้เครื่องมือหนึ่งครั้ง สำหรับแชทนี้ หรือแชทในอนาคต การลบจำเป็นต้องได้รับการอนุมัติเสมอ.",
-        "tierNeedsAgent": "โหมดเริ่มต้นจะมีผลจนกว่าเอเจนต์จะได้รับการอัปเดตเพื่อรองรับตัวเลือกอื่น.",
-        "orgSharing": "แชร์แชทในองค์กรนี้",
-        "orgSharingLine": "สมาชิกที่มีสิทธิ์แชร์สามารถแชร์แชทกับผู้อื่นในองค์กรนี้ได้.",
-        "publicSharing": "ลิงก์แชทสาธารณะ",
-        "publicSharingLine": "สมาชิกที่มีสิทธิ์แชร์สามารถสร้างลิงก์ที่เปิดแชทได้โดยไม่ต้องลงชื่อเข้าใช้.",
-        "publicSharingDeploymentOff": "ลิงก์สาธารณะถูกปิดสำหรับการติดตั้งใช้งานนี้.",
-        "publicOff": {
-          "title": "ปิดลิงก์สาธารณะหรือไม่",
-          "message": "{count} ลิงก์ที่มีอยู่จะหยุดทำงาน. | {count} ลิงก์ที่มีอยู่จะหยุดทำงาน.",
-          "confirm": "ปิดลิงก์สาธารณะ"
-        }
-      }
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
     },
     "runs": {
       "agent": {

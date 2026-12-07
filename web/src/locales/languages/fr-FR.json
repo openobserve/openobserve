@@ -12374,7 +12374,7 @@
       "promqlRequired": "Alerte - {index} : PromQL doit être fourni lorsque le type est 'promql'.",
       "vrlFunctionString": "Alerte - {index} : la fonction VRL doit être une chaîne ou null.",
       "multiTimeRangeEmpty": "Alerte - {index} : Multi Time Range doit être un tableau vide ou null.",
-      "queryConditionRequired": "Alerte - {index} : La condition de requête est obligatoire.",
+      "queryConditionRequired": "Alerte - {index} : La condition de requête est requise.",
       "triggerConditionRequired": "Alerte - {index} : la condition de déclenchement est requise.",
       "periodPositiveNumber": "Alerte - {index} : la période doit être un nombre positif supérieur à 0 et doit être un nombre.",
       "triggerOperatorInvalid": "Alerte - {index} : l'opérateur doit être l'un des suivants : '=', '!=', '>=', '<=', '>', '<', 'Contains', 'NotContains'.",
@@ -12589,11 +12589,11 @@
       "conditionIncomplete": "La condition de requête {index} doit avoir une colonne, un opérateur et une valeur",
       "invalidOperatorInCondition": "Opérateur \"{operator}\" invalide dans la condition {index}",
       "ignoreCaseBoolean": "ignore_case doit être une valeur booléenne dans la condition {index}",
-      "invalidConditionsFormat": "Format de conditions non valide. Utilisez un groupe avec filterType \"group\", logicalOperator AND ou OR et un tableau conditions, un tableau items ou un tableau or/and",
+      "invalidConditionsFormat": "Format de conditions non valide. Utilisez un groupe avec filterType \"group\", logicalOperator AND ou OR et un tableau conditions, un tableau items, ou un tableau or/and",
       "invalidConditionGroup": "La condition {index} doit être une condition avec filterType \"condition\", ou un groupe avec filterType \"group\", logicalOperator AND ou OR et un tableau conditions",
       "conditionLogicalOperator": "La condition {index} doit avoir logicalOperator AND ou OR",
       "caseInsensitiveBoolean": "case_insensitive doit être un booléen dans la condition {index}",
-      "invalidConditionValue": "La condition {index} contient une valeur que l'opérateur \"{operator}\" ne peut pas utiliser",
+      "invalidConditionValue": "La condition {index} a une valeur que l'opérateur \"{operator}\" ne peut pas utiliser",
       "multiTimeRangeEmpty": "L'intervalle de temps multiple doit être un tableau vide ou null",
       "sqlQueryRequired": "La requête SQL est requise",
       "selectAllNotAllowed": "La sélection de toutes les colonnes n'est pas autorisée. Veuillez spécifier les colonnes explicitement",
@@ -17895,8 +17895,7 @@
       "sectionDesc": "Voyez qui se connecte avec SSO et comment, révoquez les méthodes des utilisateurs partis et corrigez les connexions échouées.",
       "droppedAttempts": "{count} tentative plus ancienne n'est pas affichée (limite {limit}) | {count} tentatives plus anciennes ne sont pas affichées (limite {limit})",
       "verifiedByDns": "Vérifié par enregistrement DNS"
-    },
-    "autobotDesc": "Permissions, partage des chats et ce que le modèle peut voir"
+    }
   },
   "reports": {
     "history": {
@@ -37919,46 +37918,9 @@
         "level": "Ce que le modèle peut voir",
         "levelAggregates": "Schéma et agrégats",
         "levelRaw": "Schéma, agrégats et lignes brutes",
-        "levelRawDefault": "Toutes les données accessibles (par défaut)",
-        "levelSchema": "Schéma uniquement",
-        "levelStructureOnly": "Structure des flux uniquement",
-        "levelStructureAndSummaries": "Structure et résumés",
-        "title": "Données envoyées au modèle",
-        "description": "Choisissez ce que le modèle peut voir parmi les données auxquelles chaque membre a accès.",
-        "aboutProvider": "Les réponses sont générées par {provider}.",
-        "aboutRedaction": "Les règles de masquage des données sensibles sont appliquées en premier.",
-        "levelSchemaLine": "Noms des flux et des champs uniquement.",
-        "levelAggregatesLine": "Inclut les comptages et les percentiles.",
-        "levelRawLine": "Inclut les lignes de logs et les attributs de Span.",
-        "notice": "Le modèle peut voir des enregistrements individuels jusqu'à ce que l'agent soit mis à jour pour prendre en charge d'autres options.",
-        "aboutProviderRedaction": "Les réponses sont générées par {provider}. Les règles de masquage des données sensibles sont appliquées en premier."
+        "levelSchema": "Schéma uniquement"
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
-      "forbidden": "Vous n'avez pas accès à ces paramètres.",
-      "unsupported": "Per-organization @:{'brand.autobot'} settings need a newer server version.",
-      "saved": "@:{'brand.autobot'} settings saved",
-      "policy": {
-        "title": "Permissions et partage des chats",
-        "description": "Choose what @:{'brand.autobot'} can do and how members can share chats.",
-        "tier": "Mode de permissions",
-        "tierRead": "Lecture seule",
-        "tierReadLine": "@:{'brand.autobot'} can inspect data and run queries. Changes are blocked.",
-        "tierPropose": "Mode plan",
-        "tierProposeLine": "@:{'brand.autobot'} can suggest changes. You apply them yourself.",
-        "tierAct": "Demander l'approbation (par défaut)",
-        "tierActLine": "Approuvez un outil une fois, pour ce chat ou pour les chats futurs. Les suppressions nécessitent toujours une approbation.",
-        "tierNeedsAgent": "Le mode par défaut s'applique jusqu'à ce que l'agent soit mis à jour pour prendre en charge d'autres options.",
-        "orgSharing": "Partager les chats dans cette organisation",
-        "orgSharingLine": "Les membres disposant de l'accès au partage peuvent partager des chats avec d'autres personnes de cette organisation.",
-        "publicSharing": "Liens de chat publics",
-        "publicSharingLine": "Les membres disposant de l'accès au partage peuvent créer des liens qui ouvrent un chat sans connexion.",
-        "publicSharingDeploymentOff": "Les liens publics sont désactivés pour ce déploiement.",
-        "publicOff": {
-          "title": "Désactiver les liens publics ?",
-          "message": "{count} lien existant cessera de fonctionner. | {count} liens existants cesseront de fonctionner.",
-          "confirm": "Désactiver les liens publics"
-        }
-      }
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
     },
     "runs": {
       "agent": {

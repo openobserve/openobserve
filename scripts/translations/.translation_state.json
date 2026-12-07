@@ -9416,49 +9416,12 @@
     },
     "settings": {
       "data": {
-        "aboutProvider": "4911659602fe54d4",
-        "aboutProviderRedaction": "84490c2f90e8f1f4",
-        "aboutRedaction": "fc7302fb6dfc60b3",
-        "description": "d1da28d42066e5aa",
         "level": "0ac3977655896fd4",
         "levelAggregates": "91ad9aa9efdd0964",
-        "levelAggregatesLine": "b0006ec0d8059390",
         "levelRaw": "8701fc9fa810ddb6",
-        "levelRawDefault": "9f0db033351d3e32",
-        "levelRawLine": "1be6671e863a71d6",
-        "levelSchema": "4a3e2144fec6df90",
-        "levelSchemaLine": "5e4a5559dbf5d3b4",
-        "levelStructureAndSummaries": "797c945c9f016711",
-        "levelStructureOnly": "617d6700d00ce435",
-        "notice": "073c90dc3f40ba8c",
-        "title": "4a9c3fda30c031f5"
+        "levelSchema": "4a3e2144fec6df90"
       },
-      "forbidden": "49d9573da778886f",
-      "offInDeployment": "35a5765da510e0fc",
-      "policy": {
-        "description": "1edbd3381af02ece",
-        "orgSharing": "dcb5722dd3899af9",
-        "orgSharingLine": "d0b57517a469e006",
-        "publicOff": {
-          "confirm": "7166198c4ebb9e82",
-          "message": "c40ccf782c2ce4d0",
-          "title": "b19c2106e03398c5"
-        },
-        "publicSharing": "26fa77cc4eb6eca6",
-        "publicSharingDeploymentOff": "981c680016a9f708",
-        "publicSharingLine": "37c970dc83146d8c",
-        "tier": "c7a8e6db5cbb4c71",
-        "tierAct": "f8f12a7734c3671a",
-        "tierActLine": "8eda0a61ec106548",
-        "tierNeedsAgent": "9d49c02db37c3f34",
-        "tierPropose": "3ca7d842d1209b4d",
-        "tierProposeLine": "2c0c407bf7139af6",
-        "tierRead": "72bb90897ab1eadc",
-        "tierReadLine": "52061e392176ee30",
-        "title": "f84c43a7487e8b29"
-      },
-      "saved": "1a7359de758ead29",
-      "unsupported": "4d1d428c390c3f3a"
+      "offInDeployment": "35a5765da510e0fc"
     },
     "share": {
       "allLinks": "f1051a64536ecdc4",
@@ -32845,7 +32808,6 @@
     "allUsersBlockedMessage": "8eed6e8fc3423ab1",
     "allowAllUsersFromDomain": "fe38f6a44fe6da62",
     "allowOnlySpecificUsers": "c3a1568d7d27e3ef",
-    "autobotDesc": "d3a83981d31da263",
     "blockAllUsersFromDomain": "5b4b84d5c264ded4",
     "blockSpecificUsers": "098c348f4715113c",
     "blockedEmailPlaceholder": "28a2e2ccf1fb122c",

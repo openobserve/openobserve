@@ -234,7 +234,8 @@
       "logs-16952-url-nav.spec.js",
       "logs-16987-saved-view-share.spec.js",
       "logs-16964-page-back-large-rows.spec.js",
-      "logs-17052-views-navigation.spec.js"
+      "logs-17052-views-navigation.spec.js",
+      "logs-cell-copy-value.spec.js"
     ],
     "disabled": []
   },
