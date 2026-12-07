@@ -83,6 +83,7 @@ export function fakeAssistant(
     canShare: "yes",
     canShareRead: "yes",
     persistence: true,
+    sharing: true,
     publicLinks: false,
     publicMaxExpiryDays: 0,
     isAdmin: true,

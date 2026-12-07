@@ -27,8 +27,8 @@ import {
   computed,
 } from "vue";
 import queryService from "../../services/search";
+import { hasQueryManager } from "@/utils/queryManager";
 import { useStore } from "vuex";
-import config from "@/aws-exports";
 
 import { usePanelCache } from "./usePanelCache";
 import {
@@ -427,8 +427,7 @@ export const usePanelDataLoader = (
       traceIds.forEach((traceId: string) => {
         cancelStreamQueryBasedOnRequestId({ trace_id: traceId, org_id: orgId });
       });
-      // The query manager cancel route exists only in enterprise and cloud builds; OSS answers 404.
-      if (config.isEnterprise == "true" || config.isCloud == "true") {
+      if (hasQueryManager()) {
         queryService.delete_running_queries(orgId, traceIds)?.catch?.(() => {});
       }
     } catch (error) {
@@ -874,22 +873,8 @@ export const usePanelDataLoader = (
     }
     // cancel http2 queries using http streaming api
     if (state.searchRequestTraceIds?.length > 0 && state.loading && !state.isOperationCancelled) {
-      try {
-        state.searchRequestTraceIds.forEach((traceId) => {
-          cancelStreamQueryBasedOnRequestId({
-            trace_id: traceId,
-            org_id: store?.state?.selectedOrganization?.identifier,
-          });
-        });
-        queryService.delete_running_queries(
-          store?.state?.selectedOrganization?.identifier,
-          state.searchRequestTraceIds,
-        );
-      } catch (error) {
-        console.error("Error during HTTP2 cleanup:", error);
-      } finally {
-        state.searchRequestTraceIds = [];
-      }
+      cancelSearches(state.searchRequestTraceIds);
+      state.searchRequestTraceIds = [];
     }
 
     // Only unmount stops an export: it has no cancel control, so the dashboard-wide Cancel leaves it running.

@@ -1,5 +1,5 @@
 {
-  "revision": 2,
+  "revision": 3,
   "presets": [
     {
       "id": "datadog",
@@ -85,6 +85,51 @@
       ]
     },
     {
+      "id": "github",
+      "kind": "mcp",
+      "label": "GitHub",
+      "revision": 1,
+      "description": "GitHub: commits, pull requests, releases, Actions runs and job logs, issues and code.",
+      "url_template": "https://api.githubcopilot.com/mcp/",
+      "headers": [
+        {"name": "Authorization", "placeholder": "Bearer <fine-grained token with read-only access>"}
+      ],
+      "help": "Use a fine-grained personal access token with read-only Contents, Pull requests, Issues, Actions and Metadata on the repositories the AI should see.",
+      "allowed_tools": [
+        "list_commits",
+        "get_commit",
+        "search_commits",
+        "list_pull_requests",
+        "search_pull_requests",
+        "pull_request_read",
+        "list_releases",
+        "get_latest_release",
+        "get_release_by_tag",
+        "list_tags",
+        "get_tag",
+        "actions_list",
+        "actions_get",
+        "get_job_logs",
+        "list_issues",
+        "search_issues",
+        "issue_read",
+        "search_code",
+        "get_file_contents"
+      ],
+      "write_tools": [],
+      "tool_classes": [
+        {"tool": "*_commit*", "class": "change"},
+        {"tool": "*pull_request*", "class": "change"},
+        {"tool": "*release*", "class": "change"},
+        {"tool": "*_tag*", "class": "change"},
+        {"tool": "actions_*", "class": "change"},
+        {"tool": "get_job_logs", "class": "change"},
+        {"tool": "*issue*", "class": "context"},
+        {"tool": "search_code", "class": "context"},
+        {"tool": "get_file_contents", "class": "context"}
+      ]
+    },
+    {
       "id": "grafana",
       "kind": "mcp",
       "label": "Grafana",
@@ -112,6 +157,50 @@
         {"tool": "*tempo*", "class": "traces"},
         {"tool": "list_alert_groups", "class": "context"},
         {"tool": "get_annotations", "class": "change"}
+      ]
+    },
+    {
+      "id": "kubernetes",
+      "kind": "mcp",
+      "label": "Kubernetes",
+      "revision": 1,
+      "description": "Kubernetes: pod and node logs, resource usage, events, workloads and Helm releases.",
+      "headers": [
+        {"name": "Authorization", "placeholder": "Bearer <ServiceAccount token bound to the view ClusterRole>"}
+      ],
+      "help": "Enter your kubernetes-mcp-server endpoint, e.g. http://kubernetes-mcp-server.<namespace>.svc:8080/mcp. Run it with read_only = true and require_oauth = true (plus skip_jwt_verification = true for ServiceAccount tokens), so a request without a token is refused instead of using the server's own credentials. Paste the token of a ServiceAccount bound to the built-in view ClusterRole; it is passed through, so its RBAC limits what the AI can read.",
+      "allowed_tools": [
+        "pods_log",
+        "nodes_log",
+        "pods_top",
+        "nodes_top",
+        "nodes_stats_summary",
+        "events_list",
+        "pods_list",
+        "pods_list_in_namespace",
+        "pods_get",
+        "namespaces_list",
+        "resources_list",
+        "resources_get",
+        "api_resources_list",
+        "helm_list"
+      ],
+      "write_tools": [],
+      "tool_classes": [
+        {"tool": "pods_log", "class": "logs"},
+        {"tool": "nodes_log", "class": "logs"},
+        {"tool": "pods_top", "class": "metrics"},
+        {"tool": "nodes_top", "class": "metrics"},
+        {"tool": "nodes_stats_summary", "class": "metrics"},
+        {"tool": "events_list", "class": "infra"},
+        {"tool": "pods_list", "class": "infra"},
+        {"tool": "pods_list_in_namespace", "class": "infra"},
+        {"tool": "pods_get", "class": "infra"},
+        {"tool": "resources_list", "class": "infra"},
+        {"tool": "resources_get", "class": "infra"},
+        {"tool": "helm_list", "class": "change"},
+        {"tool": "namespaces_list", "class": "context"},
+        {"tool": "api_resources_list", "class": "context"}
       ]
     }
   ]
