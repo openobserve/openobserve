@@ -171,14 +171,21 @@ describe("RunningQueries", () => {
 
     const filters = wrapper.findComponent(RunningQueriesFilters);
     expect(filters.props("view")).toBe("all");
-    expect(filters.props("user")).toBe("a@x.com");
-    expect(filters.props("search")).toBe("");
+    expect(filters.props("search")).toBe("a@x.com");
     expect((list().props("rows") as any[]).map((r) => r.trace_id)).toEqual(["t-new", "t-queued"]);
-
-    filters.vm.$emit("update:user", null);
-    await flushPromises();
-    expect(list().props("rows")).toHaveLength(3);
     expect(analytics.track).toHaveBeenCalledWith("query_management_user_drilled_down");
+  });
+
+  it("does not drill into the group of queries with no user", async () => {
+    wrapper.findComponent(RunningQueriesFilters).vm.$emit("update:view", "summary");
+    await flushPromises();
+
+    summary().vm.$emit("drill", { user_id: "" });
+    await flushPromises();
+
+    const filters = wrapper.findComponent(RunningQueriesFilters);
+    expect(filters.props("view")).toBe("summary");
+    expect(filters.props("search")).toBe("");
   });
 
   it("cancels only the chosen row's org-scoped pair", async () => {

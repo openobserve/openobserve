@@ -189,29 +189,20 @@ const rows = computed<RunningQueryRow[]>(() =>
 
 const view = ref<QueryView>("all");
 const search = ref("");
-const user = ref<string | null>(null);
 const sources = ref<QuerySource[]>([]);
 const states = ref<QueryStateKey[]>([]);
 
 const filtered = computed(
-  () =>
-    !!search.value.trim() ||
-    user.value !== null ||
-    sources.value.length > 0 ||
-    states.value.length > 0,
+  () => !!search.value.trim() || sources.value.length > 0 || states.value.length > 0,
 );
 
 const scopedRows = computed(() =>
-  scopeRows(rows.value, { search: search.value, user: user.value, sources: sources.value }),
+  scopeRows(rows.value, { search: search.value, sources: sources.value }),
 );
 
 const sourceCounts = computed(() => {
   const counts: Partial<Record<QuerySource, number>> = {};
-  for (const row of scopeRows(rows.value, {
-    search: search.value,
-    user: user.value,
-    sources: [],
-  })) {
+  for (const row of scopeRows(rows.value, { search: search.value, sources: [] })) {
     counts[row.source] = (counts[row.source] ?? 0) + 1;
   }
   return counts;
@@ -228,12 +219,7 @@ const counts = computed(() => {
 });
 
 const visibleRows = computed(() =>
-  filterRows(rows.value, {
-    search: search.value,
-    user: user.value,
-    sources: sources.value,
-    states: states.value,
-  }),
+  filterRows(rows.value, { search: search.value, sources: sources.value, states: states.value }),
 );
 
 const userGroups = computed(() =>
@@ -242,7 +228,6 @@ const userGroups = computed(() =>
 
 const clearFilters = () => {
   search.value = "";
-  user.value = null;
   sources.value = [];
   states.value = [];
 };
@@ -252,7 +237,6 @@ const filterBindings = computed(() => ({
   sourceCounts: sourceCounts.value,
   view: view.value,
   search: search.value,
-  user: user.value,
   sources: sources.value,
   states: states.value,
   "onUpdate:view": (value: QueryView) => {
@@ -260,7 +244,6 @@ const filterBindings = computed(() => ({
     analytics.track("query_management_tab_switched", { tab: value });
   },
   "onUpdate:search": (value: string) => (search.value = value),
-  "onUpdate:user": (value: string | null) => (user.value = value),
   "onUpdate:sources": (value: QuerySource[]) => (sources.value = value),
   "onUpdate:states": (value: QueryStateKey[]) => (states.value = value),
 }));
@@ -275,10 +258,13 @@ const refreshBindings = computed(() => ({
   onRefresh: refresh,
 }));
 
+// Queries with no user have nothing to search for, so their group has no drill-down.
 const drillIntoUser = (group: { user_id: string }) => {
+  if (!group.user_id) return;
+
   analytics.track("query_management_user_drilled_down");
   clearFilters();
-  user.value = group.user_id;
+  search.value = group.user_id;
   view.value = "all";
 };
 

@@ -183,6 +183,7 @@ const rowActions: OTableRowAction<UserQueryGroup>[] = [
     label: t("queries.viewUserQueries"),
     icon: "arrow-forward",
     onSelect: (row) => emit("drill", row),
+    visible: (row) => !!row.user_id,
     dataTest: () => "running-queries-view-user-btn",
   },
   {

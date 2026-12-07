@@ -89,8 +89,6 @@ export interface UserQueryGroup {
 
 export interface RowFilters {
   search: string;
-  /** Exact user id from a drill-down; null means every user. */
-  user: string | null;
   sources: QuerySource[];
   states: QueryStateKey[];
 }
@@ -187,7 +185,6 @@ export const matchesSearch = (row: RunningQueryRow, search: string) => {
 export const scopeRows = (rows: RunningQueryRow[], filters: Omit<RowFilters, "states">) =>
   rows.filter(
     (row) =>
-      (filters.user === null || row.user_id === filters.user) &&
       (!filters.sources.length || filters.sources.includes(row.source)) &&
       matchesSearch(row, filters.search),
   );
