@@ -10145,6 +10145,9 @@
       "skippedRowsBody": "{count} riga non ha un'origine o una destinazione, oppure un valore che non è un numero positivo, quindi non viene disegnata. | {count} righe non hanno un'origine o una destinazione, oppure un valore che non è un numero positivo, quindi non vengono disegnate.",
       "treemapSkippedRowsBody": "{count} riga ha una dimensione che non è un numero positivo, quindi non viene disegnata né conteggiata nei totali. | {count} righe hanno una dimensione che non è un numero positivo, quindi non vengono disegnate né conteggiate nei totali.",
       "funnelSkippedRowsBody": "{count} riga ha un valore mancante, non numerico o negativo, quindi non viene disegnata. | {count} righe hanno un valore mancante, non numerico o negativo, quindi non vengono disegnate.",
+      "boxplotCappedChip": "Statistiche campionate",
+      "boxplotCappedTitle": "Statistiche solo dalle prime righe",
+      "boxplotCappedBody": "Statistics use only the first {count} row the query returned. Builder mode gives exact statistics. | Statistics use only the first {count} rows the query returned. Builder mode gives exact statistics.",
       "ignoredQueriesChip": "{count} query non disegnata | {count} query non disegnate",
       "ignoredQueriesTitle": "Query non disegnate",
       "ignoredQueriesBody": "Questo grafico disegna solo la sua prima query visibile, quindi {count} altra query è esclusa. | Questo grafico disegna solo la sua prima query visibile, quindi {count} altre query sono escluse.",
@@ -18747,6 +18750,7 @@
       "compareEntryHint": "Confronta due versioni di questo agente fianco a fianco",
       "failedToLoad": "Caricamento Insights fallito",
       "retry": "Riprova",
+      "cancelledDescription": "Nessun risultato caricato. Aggiorna per caricare Insights.",
       "noAgentsInRange": "Nessun agente in questo intervallo",
       "noAgentsDescription": "Nessun agente GenAI rilevato per l'intervallo di tempo selezionato. Prova un intervallo più ampio, passa alla scheda Stream o configura Agent Mapping.",
       "viewByStream": "Visualizza per Stream",
@@ -20326,7 +20330,14 @@
       "quality": {
         "issue": "Problema",
         "multiple": "Multiplo",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (ottimale {operator} {threshold})",
+        "namedIssue": "{name}: {value} (ottimale: {rule})",
+        "failingScores": "Punteggi non superati",
+        "failingCount": "{count} non superati",
+        "failingScoresLabel": "{count} punteggio non superato: {names} | {count} punteggi non superati: {names}",
+        "openEvaluator": "Apri traccia del valutatore",
+        "openNamedEvaluator": "Apri traccia del valutatore per {name}"
       },
       "inQueue": {
         "none": "Non in coda",
@@ -20865,6 +20876,7 @@
     "datasets": {
       "searchPlaceholder": "Cerca dataset...",
       "newButton": "Nuovo dataset",
+      "importButton": "Importa dataset",
       "loadError": "Impossibile caricare i dataset",
       "columns": {
         "name": "Nome",
@@ -20888,10 +20900,19 @@
       "deleteMessage": "Eliminare il dataset {name} e tutti i suoi elementi? L'operazione non può essere annullata.",
       "deleteSuccess": "Dataset eliminato",
       "deleteError": "Impossibile eliminare il dataset",
+      "import": {
+        "title": "Importa dataset",
+        "submit": "Importa",
+        "itemsError": "Dataset creato, ma l'importazione CSV non è riuscita. Usa Importa elementi per riprovare.",
+        "errors": {
+          "file": "Scegli un file CSV da importare"
+        }
+      },
       "create": {
         "title": "Nuovo dataset",
         "errors": {
-          "name": "Il nome è obbligatorio"
+          "name": "Il nome è obbligatorio",
+          "nameInUse": "Un altro dataset usa già questo nome"
         },
         "nameLabel": "Nome",
         "namePlaceholder": "es. Qualità della risposta di supporto",

@@ -10145,6 +10145,9 @@
       "skippedRowsBody": "{count} wiersz: brak źródła lub celu albo wartość nie jest liczbą dodatnią, więc nie jest rysowany. | {count} wierszy: brak źródła lub celu albo wartość nie jest liczbą dodatnią, więc nie są rysowane.",
       "treemapSkippedRowsBody": "{count} wiersz ma rozmiar, który nie jest liczbą dodatnią, więc nie jest rysowany ani liczony w sumach. | {count} wierszy ma rozmiar, który nie jest liczbą dodatnią, więc nie są rysowane ani liczone w sumach.",
       "funnelSkippedRowsBody": "{count} wiersz zawiera wartość brakującą, niebędącą liczbą lub ujemną, dlatego nie jest rysowany. | {count} wierszy zawiera wartość brakującą, niebędącą liczbą lub ujemną, dlatego nie są rysowane.",
+      "boxplotCappedChip": "Statystyki próbkowane",
+      "boxplotCappedTitle": "Statystyki tylko z pierwszych wierszy",
+      "boxplotCappedBody": "Statystyki obejmują tylko pierwszy {count} wiersz zwrócony przez zapytanie. Tryb Builder zapewnia dokładne statystyki. | Statystyki obejmują tylko pierwsze {count} wiersze zwrócone przez zapytanie. Tryb Builder zapewnia dokładne statystyki.",
       "ignoredQueriesChip": "{count} zapytanie nienarysowane | {count} zapytań nienarysowanych",
       "ignoredQueriesTitle": "Zapytania nienarysowane",
       "ignoredQueriesBody": "Ten wykres rysuje tylko swoje pierwsze widoczne zapytanie, więc {count} inne zapytanie jest pomijane. | Ten wykres rysuje tylko swoje pierwsze widoczne zapytanie, więc {count} innych zapytań jest pomijanych.",
@@ -18747,6 +18750,7 @@
       "compareEntryHint": "Porównaj dwie wersje tego agenta obok siebie",
       "failedToLoad": "Nie udało się załadować Insights",
       "retry": "Ponów",
+      "cancelledDescription": "Nie wczytano żadnych wyników. Odśwież, aby wczytać Insights.",
       "noAgentsInRange": "Brak agentów w tym zakresie",
       "noAgentsDescription": "Nie wykryto agentów GenAI w wybranym przedziale czasu. Spróbuj szerszego zakresu, przełącz na zakładkę Strumień lub skonfiguruj mapowanie agentów w ustawieniach.",
       "viewByStream": "Widok według strumienia",
@@ -20326,7 +20330,14 @@
       "quality": {
         "issue": "Problem",
         "multiple": "Wiele",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (prawidłowo {operator} {threshold})",
+        "namedIssue": "{name}: {value} (prawidłowo: {rule})",
+        "failingScores": "Nieudane oceny",
+        "failingCount": "Nieudane: {count}",
+        "failingScoresLabel": "Nieudana ocena ({count}): {names} | Nieudane oceny ({count}): {names}",
+        "openEvaluator": "Otwórz trace ewaluatora",
+        "openNamedEvaluator": "Otwórz trace ewaluatora dla {name}"
       },
       "inQueue": {
         "none": "Niezakolejkowany",
@@ -20865,6 +20876,7 @@
     "datasets": {
       "searchPlaceholder": "Szukaj zbiorów danych...",
       "newButton": "Nowy zbiór danych",
+      "importButton": "Importuj zbiór danych",
       "loadError": "Nie udało się załadować zbiorów danych",
       "columns": {
         "name": "Nazwa",
@@ -20888,10 +20900,19 @@
       "deleteMessage": "Usunąć zbiór danych {name} i wszystkie jego elementy? Tej operacji nie można cofnąć.",
       "deleteSuccess": "Zbiór danych usunięty",
       "deleteError": "Nie udało się usunąć zbioru danych",
+      "import": {
+        "title": "Import zbioru danych",
+        "submit": "Importuj",
+        "itemsError": "Zbiór danych utworzono, ale import CSV nie powiódł się. Użyj opcji Importuj elementy, aby ponowić próbę.",
+        "errors": {
+          "file": "Wybierz plik CSV do zaimportowania"
+        }
+      },
       "create": {
         "title": "Nowy zbiór danych",
         "errors": {
-          "name": "Nazwa jest wymagana"
+          "name": "Nazwa jest wymagana",
+          "nameInUse": "Inny zbiór danych już używa tej nazwy"
         },
         "nameLabel": "Nazwa",
         "namePlaceholder": "np. Jakość odpowiedzi wsparcia",

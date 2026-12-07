@@ -10145,6 +10145,9 @@
       "skippedRowsBody": "{count} ligne n'a pas de source ni de cible, ou a une valeur qui n'est pas un nombre positif ; elle n'est donc pas dessinée. | {count} lignes n'ont pas de source ni de cible, ou ont une valeur qui n'est pas un nombre positif ; elles ne sont donc pas dessinées.",
       "treemapSkippedRowsBody": "{count} ligne a une taille qui n'est pas un nombre positif, elle n'est donc ni dessinée ni comptée dans les totaux. | {count} lignes ont une taille qui n'est pas un nombre positif, elles ne sont donc ni dessinées ni comptées dans les totaux.",
       "funnelSkippedRowsBody": "{count} ligne a une valeur manquante, non numérique ou négative, elle n'est donc pas représentée. | {count} lignes ont une valeur manquante, non numérique ou négative, elles ne sont donc pas représentées.",
+      "boxplotCappedChip": "Statistiques échantillonnées",
+      "boxplotCappedTitle": "Statistiques limitées aux premières lignes",
+      "boxplotCappedBody": "Les statistiques portent uniquement sur la première ligne ({count}) renvoyée par la requête. Le mode Builder fournit des statistiques exactes. | Les statistiques portent uniquement sur les {count} premières lignes renvoyées par la requête. Le mode Builder fournit des statistiques exactes.",
       "ignoredQueriesChip": "{count} requête non représentée | {count} requêtes non représentées",
       "ignoredQueriesTitle": "Requêtes non représentées",
       "ignoredQueriesBody": "Ce graphique ne représente que sa première requête visible, donc {count} autre requête est exclue. | Ce graphique ne représente que sa première requête visible, donc {count} autres requêtes sont exclues.",
@@ -18747,6 +18750,7 @@
       "compareEntryHint": "Comparer deux versions de cet agent côte à côte",
       "failedToLoad": "Échec du chargement des analyses",
       "retry": "Réessayer",
+      "cancelledDescription": "Aucun résultat n'a été chargé. Actualisez pour charger les Insights.",
       "noAgentsInRange": "Aucun agent dans cette plage",
       "noAgentsDescription": "Aucun agent GenAI n'a été détecté sur la plage temporelle sélectionnée. Essayez une plage plus large, passez à l'onglet Flux ou configurez le mappage des agents.",
       "viewByStream": "Afficher par flux",
@@ -20326,7 +20330,14 @@
       "quality": {
         "issue": "Problème",
         "multiple": "Plusieurs",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (sain si {operator} {threshold})",
+        "namedIssue": "{name} : {value} (sain : {rule})",
+        "failingScores": "Scores en échec",
+        "failingCount": "{count} en échec",
+        "failingScoresLabel": "{count} score en échec : {names} | {count} scores en échec : {names}",
+        "openEvaluator": "Ouvrir la trace de l'évaluateur",
+        "openNamedEvaluator": "Ouvrir la trace de l'évaluateur pour {name}"
       },
       "inQueue": {
         "none": "Hors file",
@@ -20865,6 +20876,7 @@
     "datasets": {
       "searchPlaceholder": "Rechercher des jeux de données...",
       "newButton": "Nouveau jeu de données",
+      "importButton": "Importer un jeu de données",
       "loadError": "Échec du chargement des jeux de données",
       "columns": {
         "name": "Nom",
@@ -20888,10 +20900,19 @@
       "deleteMessage": "Supprimer le jeu de données {name} et tous ses éléments ? Cette action est irréversible.",
       "deleteSuccess": "Jeu de données supprimé",
       "deleteError": "Échec de la suppression du jeu de données",
+      "import": {
+        "title": "Importer un jeu de données",
+        "submit": "Importer",
+        "itemsError": "Jeu de données créé, mais l'import CSV a échoué. Utilisez Importer des éléments pour réessayer.",
+        "errors": {
+          "file": "Choisissez un fichier CSV à importer"
+        }
+      },
       "create": {
         "title": "Nouveau jeu de données",
         "errors": {
-          "name": "Le nom est obligatoire"
+          "name": "Le nom est obligatoire",
+          "nameInUse": "Un autre jeu de données utilise déjà ce nom"
         },
         "nameLabel": "Nom",
         "namePlaceholder": "par ex. Qualité des réponses du support",

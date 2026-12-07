@@ -10145,6 +10145,9 @@
       "skippedRowsBody": "{count} 行にはソースまたはターゲットがないか、正の数ではない値が含まれているため、描画されません。 | {count} 行にはソースまたはターゲットがないか、正の数ではない値が含まれているため、描画されません。",
       "treemapSkippedRowsBody": "{count} 行のサイズが正の数ではないため、描画されず合計にも含まれません。 | {count} 行のサイズが正の数ではないため、描画されず合計にも含まれません。",
       "funnelSkippedRowsBody": "{count} 行は、値が欠落しているか、数値でないか、負の値のため描画されません。 | {count} 行は、値が欠落しているか、数値でないか、負の値のため描画されません。",
+      "boxplotCappedChip": "サンプリング統計",
+      "boxplotCappedTitle": "先頭の行のみに基づく統計",
+      "boxplotCappedBody": "統計ではクエリが返した最初の {count} 行のみを使用します。ビルダーモードでは正確な統計が得られます。 | 統計ではクエリが返した最初の {count} 行のみを使用します。ビルダーモードでは正確な統計が得られます。",
       "ignoredQueriesChip": "{count} 件のクエリが未描画 | {count} 件のクエリが未描画",
       "ignoredQueriesTitle": "描画されていないクエリ",
       "ignoredQueriesBody": "このチャートは最初の表示クエリのみを描画するため、他に {count} 件のクエリが除外されます。 | このチャートは最初の表示クエリのみを描画するため、他に {count} 件のクエリが除外されます。",
@@ -18747,6 +18750,7 @@
       "compareEntryHint": "このエージェントの2つのバージョンを並べて比較",
       "failedToLoad": "インサイトの読み込みに失敗しました",
       "retry": "再試行",
+      "cancelledDescription": "結果が読み込まれませんでした。更新してインサイトを読み込んでください。",
       "noAgentsInRange": "この範囲にエージェントはありません",
       "noAgentsDescription": "選択した時間範囲でGenAIエージェントは検出されませんでした。範囲を広げるか、ストリームタブに切り替えるか、設定でエージェントマッピングを構成してください。",
       "viewByStream": "ストリームで表示",
@@ -20326,7 +20330,14 @@
       "quality": {
         "issue": "問題",
         "multiple": "複数",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value}（正常: {operator} {threshold}）",
+        "namedIssue": "{name}: {value}（正常: {rule}）",
+        "failingScores": "不合格スコア",
+        "failingCount": "{count} 件不合格",
+        "failingScoresLabel": "{count} 件の不合格スコア: {names} | {count} 件の不合格スコア: {names}",
+        "openEvaluator": "評価者のトレースを開く",
+        "openNamedEvaluator": "評価者 {name} のトレースを開く"
       },
       "inQueue": {
         "none": "未エンキュー",
@@ -20865,6 +20876,7 @@
     "datasets": {
       "searchPlaceholder": "データセットを検索...",
       "newButton": "新しいデータセット",
+      "importButton": "データセットをインポート",
       "loadError": "データセットの読み込みに失敗しました",
       "columns": {
         "name": "名前",
@@ -20888,10 +20900,19 @@
       "deleteMessage": "{name} データセットとそのすべての項目を削除しますか？この操作は元に戻せません。",
       "deleteSuccess": "データセットを削除しました",
       "deleteError": "データセットの削除に失敗しました",
+      "import": {
+        "title": "データセットをインポート",
+        "submit": "インポート",
+        "itemsError": "データセットは作成されましたが、CSV のインポートに失敗しました。再試行するには「アイテムをインポート」を使用してください。",
+        "errors": {
+          "file": "インポートする CSV ファイルを選択してください"
+        }
+      },
       "create": {
         "title": "新しいデータセット",
         "errors": {
-          "name": "名前は必須です"
+          "name": "名前は必須です",
+          "nameInUse": "この名前は別のデータセットで既に使用されています"
         },
         "nameLabel": "名前",
         "namePlaceholder": "例: サポート返信の品質",

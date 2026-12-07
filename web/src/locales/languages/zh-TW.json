@@ -10140,6 +10140,9 @@
       "skippedRowsBody": "{count} 列沒有來源或目標，或其值不是正數，因此不會繪製。 | {count} 列沒有來源或目標，或其值不是正數，因此不會繪製。",
       "treemapSkippedRowsBody": "{count} 列的大小不是正數，因此不會繪製，也不計入總計。 | {count} 列的大小不是正數，因此不會繪製，也不計入總計。",
       "funnelSkippedRowsBody": "{count} 列的值為缺失、非數字或負數，因此未繪製。 | {count} 列的值為缺失、非數字或負數，因此未繪製。",
+      "boxplotCappedChip": "取樣統計",
+      "boxplotCappedTitle": "僅以首批資料列計算的統計",
+      "boxplotCappedBody": "統計僅使用查詢回傳的前 {count} 列。建構器模式可提供精確統計。 | 統計僅使用查詢回傳的前 {count} 列。建構器模式可提供精確統計。",
       "ignoredQueriesChip": "{count} 個查詢未繪製 | {count} 個查詢未繪製",
       "ignoredQueriesTitle": "未繪製的查詢",
       "ignoredQueriesBody": "此圖表僅繪製第一個可見的查詢，因此另有 {count} 個查詢未納入。 | 此圖表僅繪製第一個可見的查詢，因此另有 {count} 個查詢未納入。",
@@ -18742,6 +18745,7 @@
       "compareEntryHint": "並排比較此代理程式的兩個版本",
       "failedToLoad": "載入深入解析失敗",
       "retry": "重試",
+      "cancelledDescription": "未載入任何結果。請重新整理以載入洞察。",
       "noAgentsInRange": "此範圍內無代理",
       "noAgentsDescription": "在選取的時間視窗中未偵測到任何 GenAI 代理。請嘗試更寬的範圍、切換至串流標籤，或在設定中設定代理對應。",
       "viewByStream": "依串流檢視",
@@ -20321,7 +20325,14 @@
       "quality": {
         "issue": "問題",
         "multiple": "多個",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value}（健康 {operator} {threshold}）",
+        "namedIssue": "{name}：{value}（健康：{rule}）",
+        "failingScores": "未通過的分數",
+        "failingCount": "{count} 項未通過",
+        "failingScoresLabel": "{count} 項未通過分數：{names} | {count} 項未通過分數：{names}",
+        "openEvaluator": "開啟評估器追蹤",
+        "openNamedEvaluator": "開啟 {name} 的評估器追蹤"
       },
       "inQueue": {
         "none": "未加入佇列",
@@ -20860,6 +20871,7 @@
     "datasets": {
       "searchPlaceholder": "搜尋資料集...",
       "newButton": "新增資料集",
+      "importButton": "匯入資料集",
       "loadError": "載入資料集失敗",
       "columns": {
         "name": "名稱",
@@ -20883,10 +20895,19 @@
       "deleteMessage": "要刪除 {name} 資料集及其所有項目嗎？此操作無法復原。",
       "deleteSuccess": "資料集已刪除",
       "deleteError": "刪除資料集失敗",
+      "import": {
+        "title": "匯入資料集",
+        "submit": "匯入",
+        "itemsError": "資料集已建立，但 CSV 匯入失敗。請使用「匯入項目」重試。",
+        "errors": {
+          "file": "請選擇要匯入的 CSV 檔案"
+        }
+      },
       "create": {
         "title": "新增資料集",
         "errors": {
-          "name": "名稱為必填"
+          "name": "名稱為必填",
+          "nameInUse": "其他資料集已使用此名稱"
         },
         "nameLabel": "名稱",
         "namePlaceholder": "例如：支援回覆品質",

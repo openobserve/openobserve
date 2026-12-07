@@ -10145,6 +10145,9 @@
       "skippedRowsBody": "{count} fila no tiene origen ni destino, o tiene un valor que no es un número positivo, por lo que no se dibuja. | {count} filas no tienen origen ni destino, o tienen un valor que no es un número positivo, por lo que no se dibujan.",
       "treemapSkippedRowsBody": "{count} fila tiene un tamaño que no es un número positivo, por lo que no se dibuja ni se cuenta en los totales. | {count} filas tienen un tamaño que no es un número positivo, por lo que no se dibujan ni se cuentan en los totales.",
       "funnelSkippedRowsBody": "{count} fila tiene un valor ausente, no numérico o negativo, por lo que no se dibuja. | {count} filas tienen un valor ausente, no numérico o negativo, por lo que no se dibujan.",
+      "boxplotCappedChip": "Estadísticas muestreadas",
+      "boxplotCappedTitle": "Estadísticas solo de las primeras filas",
+      "boxplotCappedBody": "Statistics use only the first {count} row the query returned. Builder mode gives exact statistics. | Statistics use only the first {count} rows the query returned. Builder mode gives exact statistics.",
       "ignoredQueriesChip": "{count} consulta no dibujada | {count} consultas no dibujadas",
       "ignoredQueriesTitle": "Consultas no dibujadas",
       "ignoredQueriesBody": "Este gráfico solo dibuja su primera consulta visible, por lo que queda fuera {count} consulta más. | Este gráfico solo dibuja su primera consulta visible, por lo que quedan fuera {count} consultas más.",
@@ -18747,6 +18750,7 @@
       "compareEntryHint": "Comparar dos versiones de este agente lado a lado",
       "failedToLoad": "Error al cargar Insights",
       "retry": "Reintentar",
+      "cancelledDescription": "No se cargaron resultados. Actualiza para cargar Insights.",
       "noAgentsInRange": "No hay agentes en este rango",
       "noAgentsDescription": "No se detectaron agentes de GenAI para el intervalo de tiempo seleccionado. Prueba con un rango más amplio, cambia a la pestaña Stream o configura la asignación de agentes.",
       "viewByStream": "Ver por Stream",
@@ -20326,7 +20330,14 @@
       "quality": {
         "issue": "Problema",
         "multiple": "Múltiple",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (correcto {operator} {threshold})",
+        "namedIssue": "{name}: {value} (correcto: {rule})",
+        "failingScores": "Puntuaciones fallidas",
+        "failingCount": "{count} con fallo",
+        "failingScoresLabel": "{count} puntuación fallida: {names} | {count} puntuaciones fallidas: {names}",
+        "openEvaluator": "Abrir traza del evaluador",
+        "openNamedEvaluator": "Abrir traza del evaluador para {name}"
       },
       "inQueue": {
         "none": "No encolado",
@@ -20865,6 +20876,7 @@
     "datasets": {
       "searchPlaceholder": "Buscar conjuntos de datos...",
       "newButton": "Nuevo conjunto de datos",
+      "importButton": "Importar conjunto de datos",
       "loadError": "No se pudieron cargar los conjuntos de datos",
       "columns": {
         "name": "Nombre",
@@ -20888,10 +20900,19 @@
       "deleteMessage": "¿Eliminar el conjunto de datos {name} y todos sus elementos? Esta acción no se puede deshacer.",
       "deleteSuccess": "Conjunto de datos eliminado",
       "deleteError": "No se pudo eliminar el conjunto de datos",
+      "import": {
+        "title": "Importar conjunto de datos",
+        "submit": "Importar",
+        "itemsError": "Conjunto de datos creado, pero la importación del CSV falló. Usa Importar elementos para reintentar.",
+        "errors": {
+          "file": "Elige un archivo CSV para importar"
+        }
+      },
       "create": {
         "title": "Nuevo conjunto de datos",
         "errors": {
-          "name": "El nombre es obligatorio"
+          "name": "El nombre es obligatorio",
+          "nameInUse": "Otro conjunto de datos ya usa este nombre"
         },
         "nameLabel": "Nombre",
         "namePlaceholder": "p. ej. Calidad de respuestas de soporte",

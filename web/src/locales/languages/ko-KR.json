@@ -10145,6 +10145,9 @@
       "skippedRowsBody": "{count}개 행에 소스 또는 대상이 없거나 양수가 아닌 값이 있어 그려지지 않습니다. | {count}개 행에 소스 또는 대상이 없거나 양수가 아닌 값이 있어 그려지지 않습니다.",
       "treemapSkippedRowsBody": "{count}개 행의 크기가 양수가 아니므로 그려지지 않고 합계에도 포함되지 않습니다. | {count}개 행의 크기가 양수가 아니므로 그려지지 않고 합계에도 포함되지 않습니다.",
       "funnelSkippedRowsBody": "{count}개 행은 값이 누락되었거나 숫자가 아니거나 음수이므로 그려지지 않습니다. | {count}개 행은 값이 누락되었거나 숫자가 아니거나 음수이므로 그려지지 않습니다.",
+      "boxplotCappedChip": "샘플링된 통계",
+      "boxplotCappedTitle": "처음 몇 개 행만 사용한 통계",
+      "boxplotCappedBody": "통계는 쿼리가 반환한 처음 {count}개 행만 사용합니다. 빌더 모드에서는 정확한 통계를 제공합니다. | 통계는 쿼리가 반환한 처음 {count}개 행만 사용합니다. 빌더 모드에서는 정확한 통계를 제공합니다.",
       "ignoredQueriesChip": "{count}개 쿼리가 그려지지 않음 | {count}개 쿼리가 그려지지 않음",
       "ignoredQueriesTitle": "그려지지 않은 쿼리",
       "ignoredQueriesBody": "이 차트는 표시되는 첫 번째 쿼리만 그리므로 다른 쿼리 {count}개가 제외됩니다. | 이 차트는 표시되는 첫 번째 쿼리만 그리므로 다른 쿼리 {count}개가 제외됩니다.",
@@ -18747,6 +18750,7 @@
       "compareEntryHint": "이 에이전트의 두 버전을 나란히 비교",
       "failedToLoad": "인사이트 로드 실패",
       "retry": "재시도",
+      "cancelledDescription": "결과가 로드되지 않았습니다. 인사이트를 로드하려면 새로고침하세요.",
       "noAgentsInRange": "이 범위에 에이전트 없음",
       "noAgentsDescription": "선택한 시간 범위에서 GenAI 에이전트가 감지되지 않았습니다. 더 넓은 범위로 시도하거나, 스트림 탭으로 전환하거나, 설정에서 에이전트 매핑을 구성하세요.",
       "viewByStream": "스트림별 보기",
@@ -20326,7 +20330,14 @@
       "quality": {
         "issue": "이슈",
         "multiple": "여러 개",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (정상 {operator} {threshold})",
+        "namedIssue": "{name}: {value} (정상: {rule})",
+        "failingScores": "실패 점수",
+        "failingCount": "{count}개 실패",
+        "failingScoresLabel": "{count}개 실패 점수: {names} | {count}개 실패 점수: {names}",
+        "openEvaluator": "평가자 트레이스 열기",
+        "openNamedEvaluator": "{name}의 평가자 트레이스 열기"
       },
       "inQueue": {
         "none": "대기 안 됨",
@@ -20865,6 +20876,7 @@
     "datasets": {
       "searchPlaceholder": "데이터셋 검색...",
       "newButton": "새 데이터셋",
+      "importButton": "데이터셋 가져오기",
       "loadError": "데이터셋을 불러오지 못했습니다",
       "columns": {
         "name": "이름",
@@ -20888,10 +20900,19 @@
       "deleteMessage": "{name} 데이터셋과 모든 항목을 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.",
       "deleteSuccess": "데이터셋이 삭제되었습니다",
       "deleteError": "데이터셋을 삭제하지 못했습니다",
+      "import": {
+        "title": "데이터셋 가져오기",
+        "submit": "가져오기",
+        "itemsError": "데이터셋은 생성되었지만 CSV 가져오기에 실패했습니다. 다시 시도하려면 항목 가져오기를 사용하세요.",
+        "errors": {
+          "file": "가져올 CSV 파일을 선택하세요"
+        }
+      },
       "create": {
         "title": "새 데이터셋",
         "errors": {
-          "name": "이름은 필수입니다"
+          "name": "이름은 필수입니다",
+          "nameInUse": "다른 데이터셋에서 이미 이 이름을 사용 중입니다"
         },
         "nameLabel": "이름",
         "namePlaceholder": "예: 지원 응답 품질",

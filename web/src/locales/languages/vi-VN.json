@@ -10145,6 +10145,9 @@
       "skippedRowsBody": "{count} hàng không có nguồn hoặc đích, hoặc có giá trị không phải số dương, nên không được vẽ. | {count} hàng không có nguồn hoặc đích, hoặc có giá trị không phải số dương, nên không được vẽ.",
       "treemapSkippedRowsBody": "{count} hàng có kích thước không phải là số dương nên không được vẽ và không được tính vào tổng. | {count} hàng có kích thước không phải là số dương nên không được vẽ và không được tính vào tổng.",
       "funnelSkippedRowsBody": "{count} hàng có giá trị bị thiếu, không phải là số hoặc là số âm, nên không được vẽ. | {count} hàng có giá trị bị thiếu, không phải là số hoặc là số âm, nên không được vẽ.",
+      "boxplotCappedChip": "Thống kê mẫu",
+      "boxplotCappedTitle": "Chỉ thống kê từ các hàng đầu tiên",
+      "boxplotCappedBody": "Thống kê chỉ dùng {count} hàng đầu tiên mà truy vấn trả về. Chế độ Builder cho thống kê chính xác. | Thống kê chỉ dùng {count} hàng đầu tiên mà truy vấn trả về. Chế độ Builder cho thống kê chính xác.",
       "ignoredQueriesChip": "{count} truy vấn không được vẽ | {count} truy vấn không được vẽ",
       "ignoredQueriesTitle": "Truy vấn không được vẽ",
       "ignoredQueriesBody": "Biểu đồ này chỉ vẽ truy vấn hiển thị đầu tiên của nó, vì vậy {count} truy vấn khác bị bỏ qua. | Biểu đồ này chỉ vẽ truy vấn hiển thị đầu tiên của nó, vì vậy {count} truy vấn khác bị bỏ qua.",
@@ -18747,6 +18750,7 @@
       "compareEntryHint": "So sánh hai phiên bản của agent này cạnh nhau",
       "failedToLoad": "Không tải được Insights",
       "retry": "Thử lại",
+      "cancelledDescription": "Không có kết quả nào được tải. Làm mới để tải Insights.",
       "noAgentsInRange": "Không có tác nhân nào trong phạm vi này",
       "noAgentsDescription": "Không phát hiện tác nhân GenAI nào cho khung thời gian đã chọn. Hãy thử phạm vi rộng hơn, chuyển sang tab Stream hoặc cấu hình ánh xạ tác nhân trong cài đặt.",
       "viewByStream": "Xem theo stream",
@@ -20326,7 +20330,14 @@
       "quality": {
         "issue": "Vấn đề",
         "multiple": "Nhiều",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (đạt {operator} {threshold})",
+        "namedIssue": "{name}: {value} (đạt: {rule})",
+        "failingScores": "Điểm không đạt",
+        "failingCount": "{count} không đạt",
+        "failingScoresLabel": "{count} điểm không đạt: {names} | {count} điểm không đạt: {names}",
+        "openEvaluator": "Mở trace bộ đánh giá",
+        "openNamedEvaluator": "Mở trace bộ đánh giá cho {name}"
       },
       "inQueue": {
         "none": "Chưa xếp hàng",
@@ -20865,6 +20876,7 @@
     "datasets": {
       "searchPlaceholder": "Tìm kiếm tập dữ liệu...",
       "newButton": "Tập dữ liệu mới",
+      "importButton": "Nhập bộ dữ liệu",
       "loadError": "Không thể tải tập dữ liệu",
       "columns": {
         "name": "Tên",
@@ -20888,10 +20900,19 @@
       "deleteMessage": "Xóa tập dữ liệu {name} và toàn bộ mục của nó? Không thể hoàn tác.",
       "deleteSuccess": "Đã xóa tập dữ liệu",
       "deleteError": "Không thể xóa tập dữ liệu",
+      "import": {
+        "title": "Nhập bộ dữ liệu",
+        "submit": "Nhập",
+        "itemsError": "Đã tạo bộ dữ liệu, nhưng nhập CSV thất bại. Dùng Nhập mục để thử lại.",
+        "errors": {
+          "file": "Chọn tệp CSV để nhập"
+        }
+      },
       "create": {
         "title": "Tập dữ liệu mới",
         "errors": {
-          "name": "Tên là bắt buộc"
+          "name": "Tên là bắt buộc",
+          "nameInUse": "Một bộ dữ liệu khác đã dùng tên này"
         },
         "nameLabel": "Tên",
         "namePlaceholder": "ví dụ: Chất lượng phản hồi hỗ trợ",

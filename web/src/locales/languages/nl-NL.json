@@ -10145,6 +10145,9 @@
       "skippedRowsBody": "{count} rij heeft geen bron of doel, of een waarde die geen positief getal is, en wordt daarom niet getekend. | {count} rijen hebben geen bron of doel, of een waarde die geen positief getal is, en worden daarom niet getekend.",
       "treemapSkippedRowsBody": "{count} rij heeft een grootte die geen positief getal is, dus wordt niet getekend of meegeteld in de totalen. | {count} rijen hebben een grootte die geen positief getal is, dus worden niet getekend of meegeteld in de totalen.",
       "funnelSkippedRowsBody": "{count} rij heeft een waarde die ontbreekt, geen getal is of negatief is, dus wordt niet weergegeven. | {count} rijen hebben een waarde die ontbreekt, geen getal is of negatief is, dus worden niet weergegeven.",
+      "boxplotCappedChip": "Steekproefstatistieken",
+      "boxplotCappedTitle": "Statistieken alleen van de eerste rijen",
+      "boxplotCappedBody": "Statistieken gebruiken alleen de eerste {count} rij die de query heeft opgeleverd. De builder-modus geeft exacte statistieken. | Statistieken gebruiken alleen de eerste {count} rijen die de query heeft opgeleverd. De builder-modus geeft exacte statistieken.",
       "ignoredQueriesChip": "{count} query niet weergegeven | {count} query's niet weergegeven",
       "ignoredQueriesTitle": "Query's niet weergegeven",
       "ignoredQueriesBody": "Deze grafiek geeft alleen de eerste zichtbare query weer, dus {count} andere query wordt weggelaten. | Deze grafiek geeft alleen de eerste zichtbare query weer, dus {count} andere query's worden weggelaten.",
@@ -18747,6 +18750,7 @@
       "compareEntryHint": "Vergelijk twee versies van deze agent naast elkaar",
       "failedToLoad": "Inzichten laden mislukt",
       "retry": "Opnieuw proberen",
+      "cancelledDescription": "Er zijn geen resultaten geladen. Vernieuw om Insights te laden.",
       "noAgentsInRange": "Geen agenten in dit bereik",
       "noAgentsDescription": "Er zijn geen GenAI-agenten gedetecteerd voor het geselecteerde tijdvenster. Probeer een breder bereik, schakel over naar het Stream-tabblad of configureer agenttoewijzing in de instellingen.",
       "viewByStream": "Bekijk op stream",
@@ -20326,7 +20330,14 @@
       "quality": {
         "issue": "Probleem",
         "multiple": "Meerdere",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (gezond {operator} {threshold})",
+        "namedIssue": "{name}: {value} (gezond: {rule})",
+        "failingScores": "Mislukte scores",
+        "failingCount": "{count} mislukt",
+        "failingScoresLabel": "{count} mislukte score: {names} | {count} mislukte scores: {names}",
+        "openEvaluator": "Open evaluator-trace",
+        "openNamedEvaluator": "Open evaluator-trace voor {name}"
       },
       "inQueue": {
         "none": "Niet in de wachtrij",
@@ -20865,6 +20876,7 @@
     "datasets": {
       "searchPlaceholder": "Zoek datasets...",
       "newButton": "Nieuwe dataset",
+      "importButton": "Dataset importeren",
       "loadError": "Kan datasets niet laden",
       "columns": {
         "name": "Naam",
@@ -20888,10 +20900,19 @@
       "deleteMessage": "De dataset {name} en alle items ervan verwijderen? Dit kan niet ongedaan worden gemaakt.",
       "deleteSuccess": "Dataset verwijderd",
       "deleteError": "Dataset verwijderen mislukt",
+      "import": {
+        "title": "Dataset importeren",
+        "submit": "Importeren",
+        "itemsError": "Dataset aangemaakt, maar de CSV-import is mislukt. Gebruik Items importeren om het opnieuw te proberen.",
+        "errors": {
+          "file": "Kies een CSV-bestand om te importeren"
+        }
+      },
       "create": {
         "title": "Nieuwe dataset",
         "errors": {
-          "name": "Naam is verplicht"
+          "name": "Naam is verplicht",
+          "nameInUse": "Een andere dataset gebruikt deze naam al"
         },
         "nameLabel": "Naam",
         "namePlaceholder": "bijv. Kwaliteit van ondersteuningsantwoorden",
