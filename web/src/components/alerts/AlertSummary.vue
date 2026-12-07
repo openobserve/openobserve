@@ -188,6 +188,14 @@ onMounted(async () => {
   white-space: nowrap;
 }
 
+.summary-text :deep(.summary-clickable--query) {
+  display: inline-block;
+  max-width: calc(100% - 0.25rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+
 .summary-text :deep(.summary-clickable:hover) {
   background: linear-gradient(
     135deg,

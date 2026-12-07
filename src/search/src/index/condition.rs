@@ -552,6 +552,40 @@ impl Condition {
             Condition::Not(condition) => condition.can_remove_filter(),
         }
     }
+
+    /// Whether the index matches exactly the rows SQL keeps. NULL is indexed as `""`,
+    /// so `<>`, NOT IN, empty-string matches and NULL-able negations also match NULL rows.
+    pub fn is_exact(&self) -> bool {
+        match self {
+            Condition::NotEqual(..) | Condition::In(_, _, true) => false,
+            // SQL drops a negated NULL, while the index keeps every row the inner query misses
+            Condition::Not(condition) => condition.is_exact() && condition.is_never_null(),
+            Condition::Equal(_, value) | Condition::StrMatch(_, value, _) => !value.is_empty(),
+            Condition::In(_, values, false) => values.iter().all(|value| !value.is_empty()),
+            Condition::MatchAll(_)
+            | Condition::FuzzyMatchAll(..)
+            | Condition::Like { .. }
+            | Condition::All() => true,
+            Condition::Or(items) | Condition::And(items) => items.iter().all(Condition::is_exact),
+        }
+    }
+
+    /// Whether the SQL filter never yields NULL; match_all guards each field with IS NOT NULL.
+    fn is_never_null(&self) -> bool {
+        match self {
+            Condition::MatchAll(_) | Condition::All() => true,
+            Condition::Or(items) | Condition::And(items) => {
+                items.iter().all(Condition::is_never_null)
+            }
+            Condition::Not(condition) => condition.is_never_null(),
+            Condition::Equal(..)
+            | Condition::NotEqual(..)
+            | Condition::StrMatch(..)
+            | Condition::In(..)
+            | Condition::FuzzyMatchAll(..)
+            | Condition::Like { .. } => false,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1013,5 +1047,39 @@ mod tests {
         assert!(condition.to_physical_expr(&schema, &[]).is_err());
         let nested = Condition::Or(vec![condition]);
         assert!(nested.to_physical_expr(&schema, &[]).is_err());
+    }
+
+    #[test]
+    fn test_index_condition_keeps_filter_when_null_can_match() {
+        let eq = |value: &str| Condition::Equal("service".to_string(), value.to_string());
+        let match_all = || Condition::MatchAll("error".to_string());
+        let cases = [
+            (eq("auth"), true),
+            (eq(""), false),
+            (
+                Condition::NotEqual("service".to_string(), "auth".to_string()),
+                false,
+            ),
+            (
+                Condition::In("service".to_string(), vec!["auth".to_string()], true),
+                false,
+            ),
+            (Condition::Not(Box::new(match_all())), true),
+            (
+                Condition::Not(Box::new(Condition::Or(vec![match_all(), eq("auth")]))),
+                false,
+            ),
+        ];
+        for (condition, expected) in cases {
+            let index_condition = IndexCondition {
+                conditions: vec![condition],
+                ..Default::default()
+            };
+            assert_eq!(
+                index_condition.can_remove_filter(),
+                expected,
+                "{index_condition:?}"
+            );
+        }
     }
 }
