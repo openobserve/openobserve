@@ -1112,6 +1112,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
             {{ cronError || cronDescription }}
           </div>
+          <AlertMessageLine
+            v-if="frequencyMode === 'cron' && cronGap"
+            class="order-last w-0 min-w-full"
+            :note="cronGap"
+            data-test="alert-cron-gap-message"
+          />
         </Teleport>
       </div>
     </div>
@@ -1248,7 +1254,7 @@ import { missingByLabel, promqlMetricNames } from "@/utils/alerts/promqlLabels";
 import { promqlScaledToPercent, promqlWithMetric } from "@/utils/alerts/promqlMetrics";
 import { groupRanking } from "@/composables/alerts/groupRanking";
 import { ratioThresholdFix, type ValueRange } from "@/utils/alerts/ratioThreshold";
-import { checkGapNote } from "@/utils/alerts/scheduleOverlap";
+import { checkGapNote, cronRuns, cronTimelineWords } from "@/utils/alerts/scheduleOverlap";
 import { promqlByLabels, sqlGroupByLabels } from "@/utils/alerts/queryGroupLabels";
 import { normalizeDeclaredUnit } from "@/utils/metrics/metricDefaults";
 import { groupByChoices } from "@/utils/alerts/alertQueryBuilder";
@@ -3155,6 +3161,21 @@ export default defineComponent({
       };
     });
 
+    // A cron's runs can sit further apart than the look back; say so when minutes go unread.
+    const cronGap = computed<AlertLineNote | null>(() => {
+      if (frequencyMode.value !== "cron" || cronError.value || !cronExpression.value.trim())
+        return null;
+      const runs = cronRuns(cronExpression.value.trim(), cronTimezone.value || "UTC", Date.now());
+      if (!runs || !(periodMinutes.value > 0) || runs.longest <= periodMinutes.value) return null;
+      return {
+        text: cronTimelineWords(runs.shortest, runs.longest, periodMinutes.value, t),
+        action: null,
+        warning: true,
+        run: () => {},
+        dataTest: "alert-cron-gap",
+      };
+    });
+
     const restoreDefaultFrequency = () => {
       if (
         checkEveryFrequency.value === null ||
@@ -4012,6 +4033,7 @@ export default defineComponent({
       promqlValueError,
       checkEveryError,
       checkGap,
+      cronGap,
       havingValueError,
       periodError,
       havingColumn,

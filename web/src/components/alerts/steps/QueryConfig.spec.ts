@@ -391,6 +391,31 @@ describe("QueryConfig.vue", () => {
       expect(wrapper.vm.cronTimezone).toBe("America/Los_Angeles");
     });
 
+    it.each([
+      ["0 */30 * * * *", 10, true],
+      ["0 */10 * * * *", 10, false],
+    ])("cron %s with a %i min look back %s the unread-minutes note", async (cron, period, shown) => {
+      host.unmount();
+      const triggerCondition = {
+        ...hostDefaults().trigger_condition,
+        frequency_type: "cron",
+        cron,
+        timezone: "UTC",
+        period,
+      };
+      const { h } = mountHost(
+        { triggerCondition },
+        { trigger_condition: triggerCondition },
+        undefined,
+        () => {},
+      );
+      host = h;
+      await flushPromises();
+      const note = host.find('[data-test="alert-cron-gap-message"]');
+      expect(note.exists()).toBe(shown);
+      if (shown) expect(note.text()).toContain("gaps of 20 minutes");
+    });
+
     it("keeps a loaded Asia/Calcutta through mount and an unchanged save, shown as Asia/Kolkata", async () => {
       host.unmount();
       const submitted: any[] = [];

@@ -12423,7 +12423,17 @@
         "tagsHelp": "For filtering and grouping alerts.",
         "priorityHelp": "For sorting and routing. Does not change when it fires."
       },
-      "aboutStep": "About this section"
+      "aboutStep": "About this section",
+      "timeline": {
+        "range": "{from} to {to}",
+        "rangeHours": "{from} to {count} hour | {from} to {count} hours",
+        "rangeMinutes": "{from} to {count} minute | {from} to {count} minutes",
+        "rangeDays": "{from} to {count} day | {from} to {count} days",
+        "cronRuns": "Checks follow the cron schedule, {apart} apart. {reads}",
+        "cronOverlap": "Each check looks at the last {period}, so checks overlap by up to {minutes}.",
+        "cronGaps": "Each check looks at the last {period}, so up to {minutes} between checks is never read. | Each check looks at the last {period}, so up to {minutes} between checks are never read.",
+        "cronOverlapAndGaps": "Each check looks at the last {period}, so some checks overlap and up to {minutes} between checks is never read. | Each check looks at the last {period}, so some checks overlap and up to {minutes} between checks are never read."
+      }
     },
     "moreActions": "More actions",
     "promRulePreview": "{count} returned series match now. Each series must complete the pending period before firing.",
@@ -15870,7 +15880,10 @@
         "cronHint": "Second, minute, hour, day of month, month, day of week",
         "cron": "Each check looks at the {period} minutes before it runs.",
         "composite": "Checks whenever one of its alerts changes state.",
-        "gapNote": "{minutes} between checks is never read. | {minutes} between checks are never read."
+        "gapNote": "{minutes} between checks is never read. | {minutes} between checks are never read.",
+        "overlapWords": "Each check looks at the last {period}, so checks overlap by {minutes}.",
+        "equalWords": "Each check looks at the last {period}, the same as the time between checks: no gaps, no overlap.",
+        "gapsWords": "Each check looks at the last {period}, so there are gaps of {minutes} between checks."
       },
       "header": {
         "backToFolder": "Back to alerts in {folder}"
