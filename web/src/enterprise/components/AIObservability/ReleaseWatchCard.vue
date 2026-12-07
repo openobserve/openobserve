@@ -120,7 +120,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
 import { useStore } from "vuex";
 import { raw, useI18nTyped } from "@/types/i18n";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -155,7 +155,8 @@ const emit = defineEmits<{
 const { t } = useI18nTyped();
 const store = useStore();
 const { getStream } = useStreams(t);
-const { executeQuery } = useLLMStreamQuery();
+const { executeQuery, cancelAll } = useLLMStreamQuery();
+onUnmounted(cancelAll);
 const timezone = computed(() => store.state.timezone || "UTC");
 
 const pair = computed(() => watchPair(props.variants));
