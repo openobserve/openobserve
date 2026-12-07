@@ -14408,6 +14408,8 @@
       "sqlValidationRequestFailed": "Fout bij het valideren van de SQL-query. Controleer de query en probeer het opnieuw.",
       "alertUpdated": "Melding succesvol bijgewerkt.",
       "alertUpdatedNoDestination": "Alarm bijgewerkt zonder bestemming.",
+      "editConflict": "Dit alarm is gewijzigd sinds je het hebt geopend. Herlaad om de nieuwste versie te zien; je niet-opgeslagen wijzigingen hier gaan verloren.",
+      "reloadAlert": "Herladen",
       "alertSaved": "Melding succesvol opgeslagen.",
       "alertSavedNoDestination": "Alarm opgeslagen zonder bestemming.",
       "cloneAnomalyFailed": "Kan anomaliedetectie niet klonen",
