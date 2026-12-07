@@ -252,4 +252,68 @@ describe("Drill down Explain door input", () => {
       baselineShare: 0.1,
     });
   });
+
+  it("carries the scored baseline mode and a legend value pick into the Explain input", () => {
+    const rows = [categorical("status", 0.5, [value("503", 0.4, 0.1)])];
+    const range = { start: 1_000_000, end: 9_000_000 };
+    const window = { start: 2_000_000, end: 3_000_000 };
+    const brush: DrillDownSummary = {
+      sides: { mode: "brush", common: "", selection: "a", baseline: "b" },
+      rows,
+      together: null,
+      baselineMode: "before",
+    };
+    expect(drillDownExplainInput(base, brush, range, window, "")).toMatchObject({
+      comparison: "brush",
+      selection: { from: 2000, to: 3000 },
+      baselineMode: "before",
+      baselineWindow: { from: 1000, to: 2000 },
+    });
+    const atStart = drillDownExplainInput(
+      base,
+      brush,
+      range,
+      { start: 1_000_000, end: 2_000_000 },
+      "",
+    );
+    expect(atStart).toMatchObject({ baselineMode: "before" });
+    expect(atStart).not.toHaveProperty("baselineWindow");
+    expect(
+      drillDownExplainInput(base, { ...brush, baselineMode: "rest" }, range, window, ""),
+    ).not.toHaveProperty("baselineMode");
+    const pick: DrillDownSummary = {
+      sides: { mode: "custom", common: "", selection: "\"level\" = 'error'", baseline: "x" },
+      rows,
+      together: null,
+      baselineMode: "before",
+      customSelection: {
+        kind: "value",
+        field: "level",
+        value: "error",
+        sql: "\"level\" = 'error'",
+        label: "level = error",
+      } as DrillDownSummary["customSelection"],
+    };
+    const noWindow = drillDownExplainInput(base, pick, range, null, "");
+    expect(noWindow).toMatchObject({
+      comparison: "custom",
+      pick: { field: "level", value: "error" },
+    });
+    expect(noWindow).not.toHaveProperty("baselineMode");
+    expect(noWindow).not.toHaveProperty("condition");
+    const band = drillDownExplainInput(
+      base,
+      { ...pick, customSelection: { sql: '"took" > 100', label: "took > 100" } },
+      range,
+      window,
+      "",
+    );
+    expect(band).toMatchObject({
+      comparison: "custom",
+      condition: '"took" > 100',
+      selection: { from: 2000, to: 3000 },
+      baselineMode: "before",
+    });
+    expect(band).not.toHaveProperty("pick");
+  });
 });

@@ -485,14 +485,67 @@ describe("buildDrillDownExplainPrompt", () => {
     expect(buildDrillDownExplainPrompt(input({ comparison: "recent" })).text).toContain(
       "the baseline the first half",
     );
-    expect(buildDrillDownExplainPrompt(input({ comparison: "custom" })).text).toContain(
-      "The selection is the rows inside the chosen band",
+    expect(
+      buildDrillDownExplainPrompt(input({ comparison: "custom", selection: undefined })).text,
+    ).toContain(
+      `The selection is the rows matching the condition in the attached Drill down block, and the baseline every other row over ${RANGE_TEXT}.`,
     );
     const none = buildDrillDownExplainPrompt(input({ comparison: "none", together: null }));
     expect(none.text).toContain("There is no comparison");
     expect(none.text).toContain("`status` 42%,");
     expect(none.text).not.toContain(" vs ");
     expectPromptRules(none);
+  });
+
+  it("names the before-selection baseline instead of the rest of the range", () => {
+    const selection = input().selection!;
+    const baselineWindow = { from: selection.from - 300_000, to: selection.from };
+    const build = buildDrillDownExplainPrompt(input({ baselineMode: "before", baselineWindow }));
+    expect(build.text).toContain(
+      "The selection is 2026-10-14 13:47:00–13:52:00 UTC; the baseline is every row in 2026-10-14 13:42:00–13:47:00 UTC, just before it.",
+    );
+    expect(build.text).not.toContain("the rest of");
+    expect(build.chips[0].data).toMatchObject({ baseline: "before" });
+    expect(buildDrillDownExplainPrompt(input()).chips[0].data).not.toHaveProperty("baseline");
+    expectPromptRules(build);
+    const none = buildDrillDownExplainPrompt(input({ baselineMode: "before" }));
+    expect(none.text).toContain(
+      "there is no baseline, because nothing in the range comes before the selection",
+    );
+  });
+
+  it("describes a legend value pick as its value condition, keeping the value in the chip", () => {
+    const pick = { field: "level", value: "error" };
+    const rest = buildDrillDownExplainPrompt(
+      input({ comparison: "custom", selection: undefined, pick }),
+    );
+    expect(rest.text).toContain(
+      `The selection is the rows where \`level\` equals the picked value in the attached Drill down block, and the baseline every other row over ${RANGE_TEXT}.`,
+    );
+    expect(rest.text).not.toContain("band");
+    expect(rest.chips[0].data).toMatchObject({ pick: { field: "level", value: "error" } });
+    expectPromptRules(rest);
+    const before = buildDrillDownExplainPrompt(
+      input({ comparison: "custom", pick, baselineMode: "before" }),
+    );
+    expect(before.text).toContain(
+      "The selection is the rows where `level` equals the picked value in the attached Drill down block, within 2026-10-14 13:47:00–13:52:00 UTC; there is no baseline, because nothing in the range comes before the selection.",
+    );
+    const empty = buildDrillDownExplainPrompt(
+      input({ comparison: "custom", selection: undefined, pick: { field: "level", value: "" } }),
+    );
+    expect(empty.text).toContain("the rows where `level` is empty or missing");
+    const odd = buildDrillDownExplainPrompt(
+      input({ comparison: "custom", selection: undefined, pick: { field: "@lev el", value: "x" } }),
+    );
+    expect(odd.text).toContain(
+      "the rows where the picked field in the attached Drill down block equals the picked value",
+    );
+    expect(odd.chips[0].data).toMatchObject({ pick: { field: "@lev el" } });
+    const secret = buildDrillDownExplainPrompt(
+      input({ comparison: "custom", pick: { field: "password", value: "hunter22" } }),
+    );
+    expect(JSON.stringify(secret.chips[0].data)).not.toContain("hunter22");
   });
 
   it("redacts a secret-named field's value and keeps injected names out of the text", () => {

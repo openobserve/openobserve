@@ -30,6 +30,8 @@ import type {
   LogRowInput,
 } from "@/utils/assistant/prompts";
 import type {
+  DrillDownBaselineMode,
+  DrillDownCustomSelection,
   DrillDownRange,
   DrillDownRow,
   DrillDownSides,
@@ -37,6 +39,8 @@ import type {
 } from "@/plugins/logs/drilldown/types";
 import { OTableToolbarOwnerKey } from "@/lib/core/Table/OTable.types";
 import { PATTERNS_FIELD } from "@/plugins/logs/drilldown/drilldownScoring";
+import { beforeWindow, selectionInRange } from "@/plugins/logs/drilldown/drilldownSql";
+import { isValueSelection } from "@/plugins/logs/drilldown/drilldownFormat";
 
 /** What every Logs door prompt reads from the page; built at click time, never at render. */
 export type LogsDoorBase = Omit<LogRowInput, "row" | "source">;
@@ -204,6 +208,10 @@ export interface DrillDownSummary {
   /** The "slow" preset's duration field and the p90 it splits on. */
   slowField?: string | null;
   slowThreshold?: number | null;
+  /** The baseline the run scored against, for brush and custom selections. */
+  baselineMode?: DrillDownBaselineMode;
+  /** The custom selection the run scored; a legend value pick carries its field and value. */
+  customSelection?: DrillDownCustomSelection | null;
 }
 
 // The prompt names this many fields; more would crowd out the question.
@@ -239,6 +247,14 @@ export function drillDownFinding(row: DrillDownRow, comparing: boolean): DrillDo
   };
 }
 
+/** A value pick names its field and value; any other custom selection travels as its condition. */
+const customPick = (
+  custom: DrillDownCustomSelection,
+): Pick<DrillDownExplainInput, "pick" | "condition"> =>
+  isValueSelection(custom)
+    ? { pick: { field: custom.field, value: custom.value } }
+    : { condition: custom.sql };
+
 /** The Drill down Explain prompt input: top rows by score, the together group, the windows in ms. */
 export function drillDownExplainInput(
   base: LogsDoorBase,
@@ -248,6 +264,11 @@ export function drillDownExplainInput(
   baseFilter: string,
 ): DrillDownExplainInput {
   const comparing = summary.sides.mode !== "none";
+  const windowed = summary.sides.mode === "brush" || summary.sides.mode === "custom";
+  const custom = summary.customSelection ?? null;
+  // The before window is clipped to the range like the queries, and missing when nothing precedes the selection.
+  const scanned = selectionInRange(selection, range);
+  const prior = scanned ? beforeWindow(scanned, range) : null;
   const fields = summary.rows.filter((row) => row.field !== PATTERNS_FIELD);
   const ranked = comparing ? [...fields].sort((a, b) => (b.score ?? 0) - (a.score ?? 0)) : fields;
   const toMs = (r: DrillDownRange) => ({
@@ -266,7 +287,14 @@ export function drillDownExplainInput(
       typeof summary.slowThreshold === "number" && {
         slow: { field: summary.slowField, threshold: summary.slowThreshold },
       }),
-    ...(summary.sides.mode === "brush" && selection && { selection: toMs(selection) }),
+    ...(windowed && selection && { selection: toMs(selection) }),
+    ...(windowed &&
+      selection &&
+      summary.baselineMode === "before" && {
+        baselineMode: "before" as const,
+        ...(prior && { baselineWindow: toMs(prior) }),
+      }),
+    ...(summary.sides.mode === "custom" && custom && customPick(custom)),
     query: baseFilter,
     findings: ranked.slice(0, DRILLDOWN_FINDINGS).map((row) => drillDownFinding(row, comparing)),
     together: summary.together

@@ -483,8 +483,16 @@ export interface DrillDownExplainInput {
   range: PromptRange;
   timeZone: string;
   comparison: "brush" | "custom" | "errors" | "filter" | "slow" | "recent" | "none";
-  /** The brushed window, for "brush". */
+  /** The brushed window, for "brush", and for "custom" when a window also narrows it. */
   selection?: PromptRange;
+  /** "before": the baseline is the window just before the selection; else the rest of the range. */
+  baselineMode?: "rest" | "before";
+  /** The before window as compared, clipped to the range; absent with "before" when nothing precedes the selection. */
+  baselineWindow?: PromptRange;
+  /** The legend value picked, for "custom". */
+  pick?: { field: string; value: string };
+  /** The selection's condition, for a "custom" selection that is not a value pick. */
+  condition?: string;
   /** The duration field and its p90 threshold, for "slow". */
   slow?: { field: string; threshold: number };
   /** The search filter both sides share (or the compared filter, for "filter"). */
@@ -500,10 +508,36 @@ export interface DrillDownExplainInput {
 const pct = (share: number | null | undefined): string =>
   share === null || share === undefined ? "unknown" : `${num(share * 100)}%`;
 
+function customRows(input: DrillDownExplainInput): string {
+  if (!input.pick) return "the rows matching the condition in the attached Drill down block";
+  const field = ident(input.pick.field);
+  const named = field ? `\`${field}\`` : "the picked field in the attached Drill down block";
+  // The empty group is scored as missing or empty, never as an equality with "".
+  return input.pick.value === ""
+    ? `the rows where ${named} is empty or missing`
+    : `the rows where ${named} equals the picked value in the attached Drill down block`;
+}
+
+function beforeBaseline(input: DrillDownExplainInput, rows: string): string {
+  if (!input.baselineWindow)
+    return "there is no baseline, because nothing in the range comes before the selection";
+  return `the baseline is ${rows} in ${promptRange(input.baselineWindow, input.timeZone)}, just before it`;
+}
+
 function comparisonSentence(input: DrillDownExplainInput): string {
   const range = promptRange(input.range, input.timeZone);
-  if (input.comparison === "brush" && input.selection)
-    return `The selection is ${promptRange(input.selection, input.timeZone)}; the baseline is the rest of ${range}.`;
+  const window = input.selection ? promptRange(input.selection, input.timeZone) : null;
+  const before = input.baselineMode === "before" && window !== null;
+  if (input.comparison === "brush" && window)
+    return before
+      ? `The selection is ${window}; ${beforeBaseline(input, "every row")}.`
+      : `The selection is ${window}; the baseline is the rest of ${range}.`;
+  if (input.comparison === "custom") {
+    const rows = window ? `${customRows(input)}, within ${window}` : customRows(input);
+    return before
+      ? `The selection is ${rows}; ${beforeBaseline(input, "the matching rows")}.`
+      : `The selection is ${rows}, and the baseline every other row over ${range}.`;
+  }
   if (input.comparison === "errors")
     return `The selection is the error rows and the baseline every other row over ${range}.`;
   if (input.comparison === "slow") {
@@ -516,8 +550,6 @@ function comparisonSentence(input: DrillDownExplainInput): string {
     return `The selection is the rows matching the filter in the attached Query block and the baseline every other row over ${range}.`;
   if (input.comparison === "recent")
     return `The selection is the second half of ${range} and the baseline the first half.`;
-  if (input.comparison === "custom")
-    return `The selection is the rows inside the chosen band and the baseline every other row over ${range}.`;
   return `There is no comparison; these are the most common values over ${range}.`;
 }
 
@@ -547,7 +579,7 @@ export function buildDrillDownExplainPrompt(
   const label = t("drillDownPage.findingsChip", { name: raw(stream) });
   const chip = doorChip({
     kind: "field",
-    key: `${input.org}|${input.stream}|drilldown|${JSON.stringify([input.comparison, input.selection, input.findings, input.together])}`,
+    key: `${input.org}|${input.stream}|drilldown|${JSON.stringify([input.comparison, input.selection, input.baselineMode, input.pick, input.condition, input.findings, input.together])}`,
     label,
     short: raw(stream),
     ref: {
@@ -561,6 +593,12 @@ export function buildDrillDownExplainPrompt(
     data: {
       comparison: input.comparison,
       ...(input.selection && { selection: input.selection }),
+      ...(input.baselineMode === "before" && { baseline: "before" }),
+      ...(input.baselineWindow && { baselineWindow: input.baselineWindow }),
+      ...(input.pick && {
+        pick: { field: input.pick.field, value: fieldValueOf(input.pick.field, input.pick.value) },
+      }),
+      ...(input.condition && { condition: input.condition }),
       ...(input.slow && { slow: input.slow }),
       findings: input.findings.map((f) => ({ ...f, value: fieldValueOf(f.field, f.value) })),
       together: input.together && {
