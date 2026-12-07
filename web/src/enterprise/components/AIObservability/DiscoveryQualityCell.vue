@@ -14,19 +14,39 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!--
-  Quality rollup for a Discovery row. A target carries N scores across
-  dimensions and types, so there is no single scalar score — this is the
-  health-threshold rollup: `issue` (one unhealthy dimension) or `multiple`.
-  The per-dimension breakdown needs dimension detail on the row (TODO(BE)).
--->
 <template>
+  <OTooltip v-if="issues.length" side="bottom" hoverable max-width="24rem">
+    <span
+      class="rounded-default focus-visible:ring-focus-ring-accent inline-flex max-w-full items-center gap-1.5 outline-none focus-visible:ring-2"
+      role="img"
+      tabindex="0"
+      :aria-label="ariaLabel"
+      data-test="discovery-quality-cell"
+    >
+      <OBadge
+        size="sm"
+        :variant="isMultiple ? 'error-soft' : 'warning-soft'"
+        :icon="isMultiple ? 'report-problem' : 'warning-amber'"
+      >
+        {{ t("aiObservability.discovery.quality.failingCount", { count: failingCount }) }}
+      </OBadge>
+      <span class="text-text-secondary min-w-0 truncate text-xs">{{ names }}</span>
+    </span>
+    <template #content>
+      <ul class="max-h-[50vh] space-y-1 overflow-y-auto text-xs">
+        <li v-for="issue in issues" :key="issue.scoreConfigId">
+          {{ formatDiscoveryIssue(issue, t) }}
+        </li>
+      </ul>
+    </template>
+  </OTooltip>
   <span
-    class="inline-flex items-center gap-1 text-xs font-medium"
+    v-else
+    class="inline-flex max-w-full items-center gap-1 text-xs font-medium"
     :class="isMultiple ? 'text-status-error-text' : 'text-status-warning-text'"
     data-test="discovery-quality-cell"
   >
-    <OIcon :name="isMultiple ? 'report-problem' : 'warning-amber'" size="sm" />
+    <OIcon :name="isMultiple ? 'report-problem' : 'warning-amber'" size="sm" class="shrink-0" />
     {{
       isMultiple
         ? t("aiObservability.discovery.quality.multiple")
@@ -38,19 +58,66 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   </span>
 </template>
 
+<script lang="ts">
+import { raw, type TranslateFn } from "@/types/i18n";
+import {
+  formatExact,
+  formatFailingScore,
+} from "@/enterprise/components/onlineEvals/utils/qualityFormat";
+import type { LlmDiscoveryIssue } from "@/services/llm-discovery.service";
+
+export function formatDiscoveryIssue(issue: LlmDiscoveryIssue, t: TranslateFn) {
+  const { healthy } = issue;
+  const name = raw(issue.scoreConfigName);
+  if (healthy.kind === "numeric") {
+    return t("aiObservability.discovery.quality.numericIssue", {
+      name,
+      value: raw(
+        typeof issue.value === "number"
+          ? formatFailingScore(issue.value, healthy)
+          : String(issue.value),
+      ),
+      operator: raw(healthy.direction === "gte" ? "≥" : "≤"),
+      threshold: raw(formatExact(healthy.value)),
+    });
+  }
+  const value = raw(String(issue.value));
+  const rule =
+    healthy.kind === "boolean"
+      ? raw(String(healthy.value))
+      : healthy.categories.length
+        ? raw(healthy.categories.join(", "))
+        : t("onlineEvals.quality.noHealthyValue");
+  return t("aiObservability.discovery.quality.namedIssue", { name, value, rule });
+}
+</script>
+
 <script setup lang="ts">
 import { computed } from "vue";
 import { useI18nTyped } from "@/types/i18n";
+import OBadge from "@/lib/core/Badge/OBadge.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { DiscoveryQuality } from "@/services/llm-discovery.service";
 
 defineOptions({ name: "DiscoveryQualityCell" });
 
-const props = withDefaults(defineProps<{ quality: DiscoveryQuality; issueCount?: number }>(), {
-  issueCount: 1,
-});
+const props = withDefaults(
+  defineProps<{ quality: DiscoveryQuality; issueCount?: number; issues?: LlmDiscoveryIssue[] }>(),
+  { issueCount: 1, issues: () => [] },
+);
 
 const { t } = useI18nTyped();
 
 const isMultiple = computed(() => props.quality === "multiple");
+const names = computed(() => props.issues.map((i) => i.scoreConfigName).join(", "));
+// Malformed issues are dropped individually, so the list can be shorter than the target's count.
+const failingCount = computed(() => Math.max(props.issueCount, props.issues.length));
+const ariaLabel = computed(() =>
+  t(
+    "aiObservability.discovery.quality.failingScoresLabel",
+    { count: failingCount.value, names: raw(names.value) },
+    failingCount.value,
+  ),
+);
 </script>

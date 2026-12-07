@@ -29,9 +29,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     its own i18n keys / icon).
     - `dateState` — the shared useAiDateRange() state bound to the picker.
     - `lastRunAt` / `isLoading` — drive the refresh control.
+    - `cancellable` — the refresh control is a Cancel button while loading.
 
   The default slot is the page body; `#subnav` is the scope bar / tabs strip.
-  `date-change` / `refresh` are forwarded so each page wires its own effects.
+  `date-change` / `refresh` / `cancel` are forwarded so each page wires its own effects.
 -->
 <template>
   <OPageLayout
@@ -79,20 +80,32 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @on:date-change="$emit('date-change', $event)"
         />
       </OTooltip>
-      <!-- Labeled primary Refresh button, matching the Metrics explorer toolbar.
-           Disabled + spinning while a query is in flight (cancel isn't
-           supported). -->
+      <!-- Refresh, or the dashboards' Cancel while a `cancellable` page loads.
+           One element for both, so keyboard focus stays on it across the swap. -->
       <OButton
-        variant="primary"
+        :variant="showCancel ? 'cancel-query' : 'primary'"
         size="sm-toolbar"
-        icon-left="refresh"
-        :disabled="isLoading"
-        :loading="isLoading"
+        :icon-left="showCancel ? undefined : 'refresh'"
+        :disabled="isLoading && !showCancel"
+        :loading="isLoading && !showCancel"
         :data-test="`${dataTest}-refresh-btn`"
-        @click="$emit('refresh')"
+        @click="showCancel ? $emit('cancel') : $emit('refresh')"
       >
+        <template v-if="showCancel">
+          <OIcon name="cancel" size="sm" class="md:hidden" />
+          <!-- Both labels share one grid cell: Cancel keeps the Refresh width, so the picker beside it does not shift. -->
+          <span class="grid items-center justify-items-center max-md:sr-only">
+            <span
+              class="invisible col-start-1 row-start-1 flex items-center gap-1.5"
+              aria-hidden="true"
+            >
+              <OIcon name="refresh" size="sm" />{{ t("common.refresh") }}
+            </span>
+            <span class="col-start-1 row-start-1">{{ t("common.cancel") }}</span>
+          </span>
+        </template>
         <!-- Icon-only on phones so the actions share the title row; sr-only keeps the button named. -->
-        <span class="max-md:sr-only">{{ t("common.refresh") }}</span>
+        <span v-else class="max-md:sr-only">{{ t("common.refresh") }}</span>
       </OButton>
     </template>
 
@@ -103,7 +116,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import type { AiDateState } from "@/enterprise/composables/useAiDateRange";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import DateTime from "@/components/DateTime.vue";
@@ -112,12 +125,13 @@ import AiSectionTabs from "./AiSectionTabs.vue";
 import { useAiSectionTabs } from "./aiSectionTabs";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
+import OIcon from "@/lib/core/Icon/OIcon.vue";
 import AiLastRefreshed from "./AiLastRefreshed.vue";
 
 const { t } = useI18nTyped();
 const { hasTabs, header } = useAiSectionTabs();
 
-defineProps<{
+const props = defineProps<{
   /** Page prefix — the header derives `${dataTest}-page`,
       `${dataTest}-date-time`, `${dataTest}-refresh-btn` from it, reproducing
       each page's existing data-test values unchanged. */
@@ -132,8 +146,12 @@ defineProps<{
   dateState: AiDateState;
   /** Epoch-ms of the last refresh, shown on the refresh control (or null). */
   lastRunAt: number | null;
-  /** Whether a refresh is in flight — disables + spins the refresh control. */
+  /** Whether a refresh is in flight — disables + spins the refresh control,
+      or turns it into Cancel when `cancellable`. */
   isLoading: boolean;
+  /** The page handles `cancel`: while loading, the refresh control is an
+      enabled Cancel button. Defaults to false. */
+  cancellable?: boolean;
   /** Disables the page date-picker (version-compare modes with per-version
       windows: sinceRollout / manual). Defaults to false — every other page
       leaves the picker enabled. */
@@ -146,7 +164,10 @@ defineProps<{
 defineEmits<{
   (e: "date-change", payload: unknown): void;
   (e: "refresh"): void;
+  (e: "cancel"): void;
 }>();
+
+const showCancel = computed(() => props.cancellable && props.isLoading);
 
 // Exposed for parity with the per-page usage, which held a `dateTimeRef` to
 // the picker. Pages that need the imperative handle can access it via a
