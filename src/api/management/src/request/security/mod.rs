@@ -1390,7 +1390,12 @@ pub(crate) mod tests {
             let (plain, _) = stored_composite(&org, false).await;
             let update = |id: &str, marked: bool| {
                 let path = Path((org.clone(), id.to_string()));
-                update_alert(path, caller(&root), composite_body(marked))
+                update_alert(
+                    path,
+                    caller(&root),
+                    axum::http::HeaderMap::new(),
+                    composite_body(marked),
+                )
             };
 
             tests::grant(&root, &[]);
@@ -1581,7 +1586,8 @@ pub(crate) mod tests {
             };
             let update = || {
                 let body = Json(serde_json::from_value(body()).unwrap());
-                update_alert(Path((org.clone(), existing.clone())), caller(&root), body)
+                let path = Path((org.clone(), existing.clone()));
+                update_alert(path, caller(&root), axum::http::HeaderMap::new(), body)
             };
             let validate = || {
                 let body = Json(serde_json::from_value(body()).unwrap());

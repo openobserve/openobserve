@@ -695,7 +695,8 @@ pub fn scheduler_key(alert_id: Option<Ksuid>) -> String {
     alert_id.map_or_else(|| DEFAULT_FOLDER.to_string(), |id| id.to_string())
 }
 
-async fn announce_update(
+/// Tells the cluster and the scheduler about an alert already written to the table.
+pub async fn announce_update(
     org_id: &str,
     folder_id: Option<&str>,
     alert: Alert,

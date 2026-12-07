@@ -349,18 +349,30 @@ describe("WorkflowLinkAlertsDialog", () => {
         "default",
         expect.objectContaining({ id: "a1", workflows: ["wf1"] }),
         "f-ops",
+        null,
       );
       expect(mockUpdateAlert).toHaveBeenNthCalledWith(
         2,
         "default",
         expect.objectContaining({ id: "a2", workflows: ["wf1"] }),
         "f-ops",
+        null,
       );
       expect(mockToast).toHaveBeenCalledWith({
         message: i18n.global.t("workflow.linkAlerts.linkSuccess", { count: 2 }),
         variant: "success",
       });
       expect(wrapper.emitted("linked")).toHaveLength(1);
+    });
+
+    it("links only while the alert is still at the version it read", async () => {
+      mockGetAlert.mockResolvedValue({ data: { id: "a1", version: 5, workflows: [] } });
+      const wrapper = await mountDialog();
+      await selectOps(wrapper, ["a1"]);
+      await primary(wrapper).trigger("click");
+      await flushPromises();
+
+      expect(mockUpdateAlert.mock.calls[0][3]).toBe('"5"');
     });
 
     it("appends to the alert's existing workflows without dropping them", async () => {

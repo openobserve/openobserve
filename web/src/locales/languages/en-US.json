@@ -14411,6 +14411,8 @@
       "sqlValidationRequestFailed": "Error while validating sql query. Please check the query and try again.",
       "alertUpdated": "Alert updated successfully.",
       "alertUpdatedNoDestination": "Alert updated without a destination.",
+      "editConflict": "This alert was changed since you opened it. Reload to see the latest version; your unsaved edits here will be lost.",
+      "reloadAlert": "Reload",
       "alertSaved": "Alert saved successfully.",
       "alertSavedNoDestination": "Alert saved without a destination.",
       "cloneAnomalyFailed": "Failed to clone anomaly detection",

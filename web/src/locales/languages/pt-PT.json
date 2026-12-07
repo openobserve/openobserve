@@ -14408,6 +14408,8 @@
       "sqlValidationRequestFailed": "Erro ao validar consulta SQL. Verifique a consulta e tente novamente.",
       "alertUpdated": "Alerta atualizado com sucesso.",
       "alertUpdatedNoDestination": "Alerta atualizado sem um destino.",
+      "editConflict": "Este alerta foi alterado desde que o abriu. Recarregue para ver a versão mais recente; as suas edições não guardadas aqui serão perdidas.",
+      "reloadAlert": "Recarregar",
       "alertSaved": "Alerta guardado com sucesso.",
       "alertSavedNoDestination": "Alerta guardado sem um destino.",
       "cloneAnomalyFailed": "Falha ao clonar a deteção de anomalias",
