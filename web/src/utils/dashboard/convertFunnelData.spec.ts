@@ -14,13 +14,21 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it, vi } from "vitest";
+import * as echarts from "echarts";
 import { convertPanelData } from "./convertPanelData";
 import { buildSQLChartQuery } from "./dashboardAutoQueryBuilder";
-import { buildFunnelStages } from "./convertFunnelData";
+import { buildFunnelStages, ZRENDER_TRUNCATE_PX } from "./convertFunnelData";
+import { calculateWidthText } from "./chartDimensionUtils";
 
 vi.mock("./convertCustomChartData", () => ({
   prepareCustomChartRun: vi.fn(),
   validateUserCode: vi.fn(() => null),
+}));
+
+// The canvas mock measures 1 px per character, so labels are measured in a 7 px fixed-width stand-in.
+vi.mock("./chartDimensionUtils", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./chartDimensionUtils")>()),
+  calculateWidthText: vi.fn((text: unknown) => String(text).length * 7),
 }));
 
 const store = {
@@ -87,6 +95,229 @@ const rows = [
   { x_axis_1: "paid", y_axis_1: 10 },
   { x_axis_1: "visit", y_axis_1: "bad" },
 ];
+
+describe("crowded funnels", () => {
+  // Values that fall evenly, the shape where every stage is about as wide as its neighbours.
+  const stageRows = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      x_axis_1: `stage ${i}`,
+      y_axis_1: 10 * (count - i),
+    }));
+
+  // Reads a chart's drawing, one value per stage; ECharts internals, so an ECharts upgrade may break it.
+  const readChart = <T>(chart: any, read: (data: any, index: number) => T) => {
+    const data = chart.getModel().getSeriesByIndex(0).getData();
+    return Array.from({ length: data.count() }, (_, index) => read(data, index));
+  };
+
+  const drawn = <T>(
+    options: any,
+    size: { width: number; height: number },
+    read: (data: any, index: number) => T,
+  ) => {
+    const chart = echarts.init(null, null, { renderer: "svg", ssr: true, ...size });
+    chart.setOption(options);
+    const values = readChart(chart, read);
+    chart.dispose();
+    return values;
+  };
+
+  // A stage's label and leader line as drawn, or null where ECharts shows no label.
+  const readLabel = (data: any, index: number) => {
+    const piece = data.getItemGraphicEl(index);
+    const label = piece.getTextContent();
+    if (!label || label.ignore) return null;
+    const box = label.getBoundingRect().clone();
+    box.applyTransform(label.getComputedTransform());
+    const line = piece.getTextGuideLine();
+    return {
+      name: data.getName(index),
+      value: data.get("value", index),
+      rect: { x: box.x, y: box.y, width: box.width, height: box.height },
+      line: line && !line.ignore ? line.shape.points.map((point: number[]) => [...point]) : null,
+    };
+  };
+
+  const labelsDrawn = (options: any, size: { width: number; height: number }) =>
+    drawn(options, size, readLabel);
+
+  // The options as they would be with ECharts' plain overlap hiding and no label moved.
+  const withPlainLabelLayout = (options: any) => ({
+    ...options,
+    series: [{ ...options.series[0], labelLayout: { hideOverlap: true } }],
+  });
+
+  it.each(["vertical", "horizontal"])(
+    "keeps every %s stage visible when many stages crowd a short panel",
+    async (orient) => {
+      const size = { width: 400, height: 264 };
+      const out = await convert(panel({ funnel_orient: orient }), [stageRows(120)], size);
+      const series = out.options.series[0];
+      const separators = series.gap + series.itemStyle.borderWidth;
+      const axis = orient === "horizontal" ? 0 : 1;
+      const lengths = drawn(out.options, size, (data, index) => {
+        const points = data.getItemLayout(index).points;
+        return points[2][axis] - points[0][axis];
+      });
+      lengths.forEach((length) =>
+        expect(separators).toBeLessThanOrEqual((length + series.gap) / 2),
+      );
+    },
+  );
+
+  it.each([
+    { width: 800, height: 400 },
+    { width: 300, height: 200 },
+  ])(
+    "draws a funnel with room as before at $width×$height: across the whole plot, with a 2 px gap and 1 px border",
+    async (size) => {
+      const series = (await convert(panel(), [rows], size)).options.series[0];
+      expect(series).toMatchObject({ left: "4%", width: "92%", gap: 2 });
+      expect(series.itemStyle.borderWidth).toBe(1);
+    },
+  );
+
+  it("leaves the labels of a funnel with room where ECharts puts them", async () => {
+    const size = { width: 800, height: 400 };
+    const out = await convert(panel(), [rows], size);
+    expect(out.options.series[0].data.some((stage: any) => stage.labelInside === false)).toBe(true);
+    expect(labelsDrawn(out.options, size)).toEqual(
+      labelsDrawn(withPlainLabelLayout(out.options), size),
+    );
+  });
+
+  // One dominant stage and 40 smaller ones, in a query order that is not their value order.
+  const crowded = [
+    ...Array.from({ length: 40 }, (_, i) => ({
+      x_axis_1: `stage ${i}`,
+      y_axis_1: 500 + ((i * 17) % 40) * 90,
+    })),
+    { x_axis_1: "top", y_axis_1: 100000 },
+  ];
+
+  it.each(["descending", "none"])(
+    "keeps only as many outside labels as the panel has lines, the largest first, sorted %s",
+    async (sort) => {
+      const series = (
+        await convert(panel({ funnel_sort: sort }), [crowded], { width: 800, height: 264 })
+      ).options.series[0];
+      const outside = series.data.filter((stage: any) => stage.labelInside === false);
+      const shown = outside.filter((stage: any) => stage.label.show !== false);
+      const hidden = outside.filter((stage: any) => stage.label.show === false);
+      expect(shown.length).toBeLessThanOrEqual(Math.floor(264 / 16));
+      expect(hidden.length).toBeGreaterThan(0);
+      hidden.forEach((stage: any) => expect(stage.labelLine.show).toBe(false));
+      const value = (stage: any) => stage.value;
+      expect(Math.min(...shown.map(value))).toBeGreaterThan(Math.max(...hidden.map(value)));
+      const ranked = [...series.data].sort((a: any, b: any) => b.value - a.value);
+      // The issue's case: the 2nd to 4th largest stages had lost their labels.
+      ranked.slice(1, 4).forEach((stage: any) => expect(stage.label.show).not.toBe(false));
+    },
+  );
+
+  // The shape of the k8s_events reasons over a week: a few large stages and a long falling tail.
+  const k8sEvents = [
+    ...Object.entries({ Scheduled: 4000, Pulling: 1866, Pulled: 1194, Killing: 870 }),
+    ...Object.entries({ DisruptionBlocked: 681, Created: 557, Started: 470, NodeShutdown: 406 }),
+    ...Object.entries({ NetworkNotReady: 356, BackOff: 317 }),
+    ...Array.from({ length: 110 }, (_, i) => [
+      `Reason${String(i).padStart(3, "0")}`,
+      Math.round(300 / (1 + i * 0.12)),
+    ]),
+  ].map(([name, value]) => ({ x_axis_1: name, y_axis_1: value }));
+
+  // Equal values give every kept label exactly the column's room, so zrender's one-pixel cut decides.
+  const equal = stageRows(120).map((row) => ({ ...row, y_axis_1: 500 }));
+  const crowdedShapes = [
+    ["steeply falling", crowded, { width: 800, height: 264 }],
+    ["evenly falling", stageRows(120), { width: 800, height: 400 }],
+    ["equal", equal, { width: 800, height: 400 }],
+    ["k8s_events-shaped", k8sEvents, { width: 359, height: 263 }],
+  ] as const;
+
+  it.each(crowdedShapes)(
+    "gives every kept label of a crowded vertical funnel room for its whole text, with %s values",
+    async (_shape, data, size) => {
+      const series = (await convert(panel(), [data], size)).options.series[0];
+      const kept = series.data.filter((stage: any) => stage.label.show !== false);
+      expect(kept).toHaveLength(Math.floor(size.height / 16));
+      kept.forEach((stage: any) => {
+        const text = series.label.formatter({ name: stage.name, value: stage.value, data: stage });
+        expect(stage.label.width).toBeGreaterThanOrEqual(
+          calculateWidthText(text) + ZRENDER_TRUNCATE_PX,
+        );
+      });
+    },
+  );
+
+  it("keeps half the plot for a crowded funnel however long its kept labels are", async () => {
+    const longNames = stageRows(120).map((row) => ({
+      ...row,
+      x_axis_1: row.x_axis_1.padEnd(100, "x"),
+    }));
+    const series = (await convert(panel(), [longNames], { width: 800, height: 400 })).options
+      .series[0];
+    expect(parseFloat(series.width)).toBeCloseTo(46);
+  });
+
+  it.each(crowdedShapes)(
+    "stacks the largest stages' labels down a crowded vertical funnel, each joined to its stage, with %s values",
+    async (_shape, data, size) => {
+      const out = await convert(panel(), [data], size);
+      const largest = [...out.options.series[0].data]
+        .sort((a: any, b: any) => b.value - a.value)
+        .slice(0, Math.floor(size.height / 16))
+        .map((stage: any) => stage.name);
+      const labels = labelsDrawn(out.options, size).filter((label) => label !== null);
+      expect(labels.map((label) => label.name).sort()).toEqual([...largest].sort());
+      labels.forEach(({ rect, line }, i) => {
+        expect(line?.at(-1)?.[1]).toBeGreaterThanOrEqual(rect.y - 1);
+        expect(line?.at(-1)?.[1]).toBeLessThanOrEqual(rect.y + rect.height + 1);
+        labels.slice(i + 1).forEach((other) => {
+          const apart =
+            other.rect.y >= rect.y + rect.height - 0.5 ||
+            rect.y >= other.rect.y + other.rect.height - 0.5;
+          expect(apart).toBe(true);
+        });
+      });
+    },
+  );
+
+  it.each([
+    ["a resize", (chart: any, _options: any, size: any) => chart.resize(size)],
+    ["a refresh", (chart: any, options: any) => chart.setOption(options, { notMerge: true })],
+  ])(
+    "keeps the stacked labels where they were after %s redraws the funnel",
+    async (_event, redraw) => {
+      const size = { width: 800, height: 264 };
+      const { options } = await convert(panel(), [crowded], size);
+      const chart = echarts.init(null, null, { renderer: "svg", ssr: true, ...size });
+      chart.setOption(options);
+      const first = readChart(chart, readLabel);
+      redraw(chart, options, size);
+      expect(readChart(chart, readLabel)).toEqual(first);
+      chart.dispose();
+    },
+  );
+
+  it("leaves the labels of a crowded horizontal funnel where ECharts puts them", async () => {
+    // 41 stages across 400 px are about 9 px apart, closer than a label line; two-digit values fit
+    // even the narrowest outside label.
+    const short = [
+      ...Array.from({ length: 40 }, (_, i) => ({
+        x_axis_1: `s${i}`,
+        y_axis_1: 10 + ((i * 17) % 40) * 2,
+      })),
+      { x_axis_1: "top", y_axis_1: 99 },
+    ];
+    const size = { width: 400, height: 264 };
+    const out = await convert(panel({ funnel_orient: "horizontal" }), [short], size);
+    out.options.series[0].data.forEach((stage: any) => expect(stage.label.show).not.toBe(false));
+    expect(labelsDrawn(out.options, size)).toEqual(
+      labelsDrawn(withPlainLabelLayout(out.options), size),
+    );
+  });
+});
 
 describe("funnel", () => {
   it("builds the grouped builder SQL, one row per stage", () => {
@@ -305,7 +536,6 @@ describe("funnel", () => {
   });
 
   it("draws an all-zero funnel as slivers, the same as a zero stage beside real ones", async () => {
-    const echarts = await import("echarts");
     const topWidths = async (data: any[]) => {
       const chart = echarts.init(null, null, {
         renderer: "svg",

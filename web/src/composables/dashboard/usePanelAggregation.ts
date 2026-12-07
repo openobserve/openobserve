@@ -103,6 +103,9 @@ const applyHostmapColorScale = (dashboardPanelData: any) => {
   }
 };
 
+const dropTimeBuckets = (x: { functionName?: string | null }[]) =>
+  x.filter((itemX) => itemX.functionName !== "histogram");
+
 export const usePanelAggregation = ({
   dashboardPanelData,
   getDefaultQueries,
@@ -272,9 +275,7 @@ export const usePanelAggregation = ({
       case "hostmap":
         dashboardPanelData.data.queries?.forEach((query: any) => {
           // A time bucket cannot name a cell, so only a plain field stays as the entity.
-          query.fields.x = query.fields.x
-            .filter((itemX: any) => itemX.functionName !== "histogram")
-            .slice(0, 1);
+          query.fields.x = dropTimeBuckets(query.fields.x).slice(0, 1);
           query.fields.y = query.fields.y.slice(0, 1);
           query.fields.y.forEach((itemY: any) => {
             if (itemY.functionName === null && !itemY.isDerived) {
@@ -448,6 +449,8 @@ export const usePanelAggregation = ({
           query.fields.target = null;
           query.fields.value = null;
 
+          // A time bucket is not a useful stage label, so a funnel keeps only a plain stage field.
+          if (type === "funnel") query.fields.x = dropTimeBuckets(query.fields.x);
           // make sure that x axis should not have more than one field
           if (query.fields.x.length > 1) {
             query.fields.x = [query.fields.x[0]];
@@ -475,9 +478,7 @@ export const usePanelAggregation = ({
             }
           });
           // A time bucket is not a useful tile label, so only plain fields stay as levels.
-          query.fields.x = query.fields.x
-            .filter((itemX: { functionName?: string | null }) => itemX.functionName !== "histogram")
-            .slice(0, TREEMAP_MAX_LEVELS);
+          query.fields.x = dropTimeBuckets(query.fields.x).slice(0, TREEMAP_MAX_LEVELS);
           query.fields.y = query.fields.y.slice(0, 1);
           query.fields.z = [];
           query.fields.breakdown = query.fields.breakdown.slice(
@@ -507,9 +508,7 @@ export const usePanelAggregation = ({
             }
           });
           // Each plain x field is a ring, kept up to the cap with room for one breakdown ring; a time bucket makes no useful ring.
-          query.fields.x = query.fields.x
-            .filter((itemX: { functionName?: string | null }) => itemX.functionName !== "histogram")
-            .slice(0, SUNBURST_MAX_LEVELS);
+          query.fields.x = dropTimeBuckets(query.fields.x).slice(0, SUNBURST_MAX_LEVELS);
           query.fields.y = query.fields.y.slice(0, 1);
           query.fields.z = [];
           query.fields.breakdown = query.fields.breakdown.slice(

@@ -20,19 +20,28 @@ import { formatUnitValue, getUnitValue } from "./convertDataIntoUnitValue";
 import { groupName, isStandIn, paintByPalette } from "./categoryNodes";
 import { drawnQueryIndex, undrawnQueryCount } from "./chartTypeGroups";
 import { labelColorOn } from "./chartLabelContrast";
+import { calculateWidthText } from "./chartDimensionUtils";
 
 export const FUNNEL_SORTS = ["descending", "ascending", "none"] as const;
 export const FUNNEL_ORIENTS = ["vertical", "horizontal"] as const;
 export const DEFAULT_FUNNEL_SORT = "descending";
 export const DEFAULT_FUNNEL_ORIENT = "vertical";
+/** zrender cuts a label's text to one pixel less than the label's width. */
+export const ZRENDER_TRUNCATE_PX = 1;
 const FUNNEL_CONFIG_KEYS = ["funnel_sort", "funnel_orient", "funnel_show_percent"] as const;
 const LABEL_CHAR_WIDTH = 7;
 const LABEL_LINE_HEIGHT = 16;
 const LABEL_LINE_LENGTH = 20;
+const LABEL_PADDING = 8;
+const INSIDE_LABEL_PADDING = 12;
+const LABEL_EDGE_GAP = 4;
+// Below half the plot, stage widths are squeezed until the funnel stops reading as one.
+const LABEL_COLUMN_MAX_SHARE = 0.5;
 const PLOT_TOP = 16;
 const PLOT_BOTTOM = 16;
 const PLOT_SIDE_SHARE = 0.04;
 const STAGE_GAP = 2;
+const STAGE_BORDER = 1;
 const FALLBACK_PANEL = { width: 800, height: 400 };
 
 /** One funnel stage; `percent` is its share of the largest stage. */
@@ -114,7 +123,36 @@ const sortedForDisplay = (stages: FunnelStage[], sort: string) =>
     ? [...stages]
     : [...stages].sort((a, b) => (sort === "ascending" ? a.value - b.value : b.value - a.value));
 
-/** Puts each stage's label inside when it fits there, else beside the stage with a leader line, sized to the room left; returns the plot's top and bottom inset. */
+const hideLabel = (stage: FunnelStage) => {
+  stage.label = { show: false };
+  stage.labelLine = { show: false };
+};
+
+/** For a stacking funnel, whose stages are all too thin for an inside label: the largest stages, one per
+ * label line, keep a label, and the funnel leaves them a column on its right. */
+const stackedLabels = (
+  stages: FunnelStage[],
+  plot: { panelHeight: number; left: number; width: number },
+  text: (stage: FunnelStage) => string,
+) => {
+  // ECharts squeezes stacked labels back over each other once they pass the panel's height.
+  const kept = [...stages]
+    .sort((a, b) => b.value - a.value)
+    .slice(0, Math.floor(plot.panelHeight / LABEL_LINE_HEIGHT));
+  // The label beside the widest stage must fit the widest kept text; the funnel keeps its left edge.
+  const widest = Math.max(
+    0,
+    ...kept.map((stage) => calculateWidthText(text(stage)) + ZRENDER_TRUNCATE_PX),
+  );
+  const column = Math.min(
+    Math.max(widest + LABEL_LINE_LENGTH + LABEL_PADDING - plot.left, 0),
+    plot.width * LABEL_COLUMN_MAX_SHARE,
+  );
+  return { kept, column };
+};
+
+/** Labels each stage inside when its text fits, else beside it on a leader line sized to the room left.
+ * A crowded vertical funnel keeps its largest stages' labels, stacked in a column it narrows to leave. */
 export const placeFunnelLabels = (
   stages: FunnelStage[],
   options: {
@@ -123,23 +161,46 @@ export const placeFunnelLabels = (
     panel: { width: number; height: number };
     text: (stage: FunnelStage) => { inside: string; outside: string };
   },
-): { top: number; bottom: number } => {
+): {
+  top: number;
+  bottom: number;
+  widthShare: number;
+  gap: number;
+  borderWidth: number;
+  stack: boolean;
+} => {
   const { horizontal, panel } = options;
   const ordered = sortedForDisplay(stages, options.sort);
   const max = Math.max(...stages.map((stage) => stage.value), 0);
   const plotWidth = panel.width * (1 - 2 * PLOT_SIDE_SHARE);
+  const plotLeft = panel.width * PLOT_SIDE_SHARE;
   const textWidth = (text: string) =>
     Math.max(...text.split("\n").map((line) => line.length)) * LABEL_CHAR_WIDTH;
   // Distance from a stage edge to the far side of a label above or below it.
   const outsideReach = LABEL_LINE_LENGTH + 5 + LABEL_LINE_HEIGHT / 2 + 2;
   const inset = { top: PLOT_TOP, bottom: PLOT_BOTTOM };
+  // Gap and border repeat per stage, so a crowded funnel shrinks them to at most half a stage's pitch.
+  // Only a horizontal funnel re-insets, and across its flow, so this axis holds for both passes.
+  const along = horizontal ? plotWidth : Math.max(panel.height - inset.top - inset.bottom, 1);
+  const share = Math.min(1, along / ordered.length / (2 * (STAGE_GAP + STAGE_BORDER)));
+  const gap = STAGE_GAP * share;
+  const borderWidth = STAGE_BORDER * share;
+  // Beside stages thinner than a line, a vertical funnel's outside labels cover each other; a horizontal
+  // funnel's alternate above and below, where a vertical shift would push them together.
+  const stack = !horizontal && along / ordered.length < LABEL_LINE_HEIGHT;
+  const { kept, column } = stack
+    ? stackedLabels(
+        stages,
+        { panelHeight: panel.height, left: plotLeft, width: plotWidth },
+        (stage) => options.text(stage).outside,
+      )
+    : { kept: [], column: 0 };
 
   const place = () => {
     const plotHeight = Math.max(panel.height - inset.top - inset.bottom, 1);
     // The size axis runs across the flow; each stage gets an equal slot along it.
-    const across = horizontal ? plotHeight : plotWidth;
-    const along = horizontal ? plotWidth : plotHeight;
-    const slot = (along - STAGE_GAP * (ordered.length - 1)) / ordered.length;
+    const across = horizontal ? plotHeight : plotWidth - column;
+    const slot = (along - gap * (ordered.length - 1)) / ordered.length;
     const need = { top: 0, bottom: 0 };
     ordered.forEach((stage, index) => {
       // ECharts draws an ascending funnel from its far end, so each stage narrows to the next smaller one.
@@ -155,8 +216,9 @@ export const placeFunnelLabels = (
       const narrow = scale(Math.min(stage.value, next));
       const thinnest = narrow + (scale(Math.max(stage.value, next)) - narrow) * reach;
       const fits = horizontal
-        ? thinnest >= lines * LABEL_LINE_HEIGHT + 4 && slot >= textWidth(inside) + 8
-        : thinnest >= textWidth(inside) + 12 && slot >= LABEL_LINE_HEIGHT;
+        ? thinnest >= lines * LABEL_LINE_HEIGHT + LABEL_EDGE_GAP &&
+          slot >= textWidth(inside) + LABEL_PADDING
+        : thinnest >= textWidth(inside) + INSIDE_LABEL_PADDING && slot >= LABEL_LINE_HEIGHT;
       stage.labelInside = fits;
       if (fits) {
         stage.label = { position: "inside", color: labelColorOn(stage.itemStyle?.color) };
@@ -170,13 +232,15 @@ export const placeFunnelLabels = (
         need[side] = Math.max(need[side], outsideReach - (across - edge) / 2);
       }
       // A horizontal label is centred over its stage, which an ascending funnel lays out from the right.
-      const offset = index * (slot + STAGE_GAP) + slot / 2;
-      const plotLeft = panel.width * PLOT_SIDE_SHARE;
+      const offset = index * (slot + gap) + slot / 2;
       const centre =
         options.sort === "ascending" ? plotLeft + plotWidth - offset : plotLeft + offset;
       const room = horizontal
-        ? Math.min(2 * slot - 8, 2 * Math.min(centre, panel.width - centre) - 4)
-        : plotLeft + (across - thickness) / 2 - LABEL_LINE_LENGTH - 8;
+        ? Math.min(
+            2 * slot - LABEL_PADDING,
+            2 * Math.min(centre, panel.width - centre) - LABEL_EDGE_GAP,
+          )
+        : plotLeft + column + (across - thickness) / 2 - LABEL_LINE_LENGTH - LABEL_PADDING;
       stage.label = {
         position: horizontal ? side : "right",
         color: chartColor("--color-text-body"),
@@ -194,7 +258,13 @@ export const placeFunnelLabels = (
     inset.bottom = PLOT_BOTTOM + Math.ceil(Math.max(need.bottom, 0));
     place();
   }
-  return inset;
+  if (stack) {
+    stages
+      .filter((stage) => stage.labelInside === false && !kept.includes(stage))
+      .forEach(hideLabel);
+  }
+  const widthShare = 1 - 2 * PLOT_SIDE_SHARE - column / panel.width;
+  return { ...inset, widthShare, gap, borderWidth, stack };
 };
 
 const formatPercent = (percent: number) => `${Math.round(percent * 10) / 10}%`;
@@ -223,7 +293,7 @@ export const convertFunnelData = (panelSchema: any, data: any, store: any, chart
     inside: `${stage.name}${horizontal ? "\n" : "  "}${describe(stage, stage.value)}`,
     outside: `${stage.name}  ${describe(stage, stage.value)}`,
   });
-  const inset = placeFunnelLabels(stages, {
+  const { top, bottom, widthShare, gap, borderWidth, stack } = placeFunnelLabels(stages, {
     horizontal,
     sort,
     panel: {
@@ -251,15 +321,15 @@ export const convertFunnelData = (panelSchema: any, data: any, store: any, chart
         type: "funnel",
         sort,
         orient: horizontal ? "horizontal" : "vertical",
-        top: inset.top,
-        bottom: inset.bottom,
+        top,
+        bottom,
         left: `${PLOT_SIDE_SHARE * 100}%`,
-        width: `${(1 - 2 * PLOT_SIDE_SHARE) * 100}%`,
+        width: `${widthShare * 100}%`,
         minSize: "2%",
         // With every stage at 0 ECharts' value range collapses and it draws each stage half wide.
         max: Math.max(...stages.map((stage) => stage.value)) || 1,
-        gap: STAGE_GAP,
-        itemStyle: { borderColor: chartColor("--color-surface-base"), borderWidth: 1 },
+        gap,
+        itemStyle: { borderColor: chartColor("--color-surface-base"), borderWidth },
         label: {
           show: true,
           position: "inside",
@@ -275,7 +345,16 @@ export const convertFunnelData = (panelSchema: any, data: any, store: any, chart
           length: LABEL_LINE_LENGTH,
           lineStyle: { color: chartColor("--color-border-default") },
         },
-        labelLayout: { hideOverlap: true },
+        // Pinning y at the label's own place, its stage's middle, makes ECharts redraw its leader line after
+        // the shift; the label's rect would carry the previous pin into every redraw that reuses the label.
+        labelLayout: (params: { dataIndex: number; rect: { y: number; height: number } }) =>
+          stack && stages[params.dataIndex]?.labelInside === false
+            ? {
+                hideOverlap: true,
+                moveOverlap: "shiftY",
+                y: params.rect.y + params.rect.height / 2,
+              }
+            : { hideOverlap: true },
         emphasis: { label: { fontWeight: "bold" } },
         data: stages,
       },
