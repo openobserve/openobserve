@@ -1,6 +1,7 @@
 import { ref } from "vue";
 import useNotifications from "@/composables/useNotifications";
 import queryService from "../../services/search";
+import { hasQueryManager } from "@/utils/queryManager";
 import { useStore } from "vuex";
 import type { TranslateFn } from "@/types/i18n";
 
@@ -35,6 +36,11 @@ const useCancelQuery = (t: TranslateFn) => {
     const traceIdArray = Array.isArray(traceIdRef.value) ? traceIdRef.value : [];
 
     if (traceIdArray.length === 0) {
+      return;
+    }
+
+    if (!hasQueryManager()) {
+      traceIdRef.value = [];
       return;
     }
 

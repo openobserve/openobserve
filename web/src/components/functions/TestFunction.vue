@@ -56,6 +56,7 @@
           </div>
           <OSelect
             v-model="selectedStream.name"
+            data-test="test-function-stream-name-select"
             :options="filteredStreams"
             :loading="isFetchingStreams"
             :placeholder="t('pipeline.selectStream')"

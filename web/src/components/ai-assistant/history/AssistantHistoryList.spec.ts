@@ -95,12 +95,19 @@ async function setup(
     seed = SEED,
     canChat = "yes" as const,
     persistence = false,
+    sharing = true,
     historySearch = false,
     patchHistory = (history: any) => history,
     stubRows = false,
   } = {},
 ) {
-  fake.current = fakeAssistant("available", { persistence, canChat, historySearch }, {}, 80, true);
+  fake.current = fakeAssistant(
+    "available",
+    { persistence, sharing, canChat, historySearch },
+    {},
+    80,
+    true,
+  );
   for (const row of seed) fake.current.db.rows.set(row.id, structuredClone(row));
   fake.current.history = patchHistory(fake.current.history);
   const router = fakeRouter();
@@ -355,6 +362,16 @@ describe("AssistantHistoryList", () => {
     );
     expect(history.filter.value.kind).toBe("all");
     expect(rowButtons(wrapper)).toHaveLength(SEED.length);
+  });
+
+  it("hides Shared links and reads no links when the deployment turns sharing off", async () => {
+    vi.mocked(aiChatShare.listMine).mockClear();
+    const { wrapper } = await setup({}, { persistence: true, sharing: false });
+    await wrapper.get('[data-test="assistant-history-list-menu"]').trigger("click");
+    await flushPromises();
+    expect(document.body.querySelector('[data-test="assistant-history-shared-links"]')).toBeNull();
+    expect(aiChatShare.listMine).not.toHaveBeenCalled();
+    wrapper.unmount();
   });
 
   it("offers Auto-runs and Shared only where the server keeps them", async () => {
