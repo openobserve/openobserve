@@ -19346,7 +19346,8 @@
         "needsAdmin": "An administrator must set up the {vendor} app for this installation.",
         "sharedHelp": "This installation's {vendor} app is already set up; choose Connect and sign in as a dedicated account.",
         "ownRefused": "This installation does not allow its own {vendor} app at the default URL, so saving is refused. Use this installation's app.",
-        "customUrl": "A custom MCP URL needs your own {vendor} app. This installation's app serves the default URL only."
+        "customUrl": "A custom MCP URL needs your own {vendor} app. This installation's app serves the default URL only.",
+        "noShared": "This installation has no {vendor} app yet, so use your own. An administrator can set one up once for every organization."
       },
       "errors": {
         "not_set_up": "This installation has no app for this vendor yet. An administrator must set it up.",

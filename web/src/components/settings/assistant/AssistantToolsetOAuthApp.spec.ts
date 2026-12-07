@@ -139,11 +139,33 @@ describe("AssistantToolsetOAuthApp", () => {
   });
 
   describe("no shared app for the preset", () => {
-    it("shows the own app fields while overrides are allowed", () => {
+    it("shows the own app fields while overrides are allowed, and says an administrator can set one up", () => {
       const w = mountApp({ available: { allow_org_override: true, presets: [] } });
       expect(lastMode(w)).toBe("own");
       expect(w.emitted("update:auth")).toBeUndefined();
+      expect(w.find('[data-test="ai-toolset-oauth-app-no-shared"]').text()).toBe(
+        en.aiToolset.sharedApps.use.noShared.replace("{vendor}", "Slack"),
+      );
+      expect(w.find('[data-test="ai-toolset-oauth-app-use-shared"]').exists()).toBe(false);
+    });
+
+    it("says nothing about shared apps when the server has none to offer", () => {
+      const w = mountApp({ available: undefined });
+      expect(lastMode(w)).toBe("own");
       expect(w.find('[data-test="ai-toolset-oauth-app"]').exists()).toBe(false);
+    });
+
+    it("says nothing about shared apps on a custom URL, a preset that cannot share, or an edit", () => {
+      const none = { available: { allow_org_override: true, presets: [] } };
+      for (const props of [
+        { ...none, url: "https://mcp.example/slack" },
+        { ...none, preset: SERVICENOW, url: "https://dev1.service-now.com/mcp" },
+        { ...none, editing: true, auth: codeAuth({ client_id: "mine" }) },
+      ]) {
+        expect(mountApp(props).find('[data-test="ai-toolset-oauth-app-no-shared"]').exists()).toBe(
+          false,
+        );
+      }
     });
 
     it("asks for an administrator when overrides are off, and offers no own app", () => {

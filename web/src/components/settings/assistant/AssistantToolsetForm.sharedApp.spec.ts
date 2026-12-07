@@ -228,7 +228,8 @@ describe("AssistantToolsetForm with a shared OAuth app", () => {
   it("keeps today's own app form when no shared app exists and overrides are allowed", async () => {
     available(true, []);
     const w = (wrapper = await mountForm({}, ADD_SLACK));
-    expect(w.find('[data-test="ai-toolset-oauth-app"]').exists()).toBe(false);
+    expect(w.find('[data-test="ai-toolset-oauth-app-no-shared"]').exists()).toBe(true);
+    expect(w.find('[data-test="ai-toolset-oauth-app-use-shared"]').exists()).toBe(false);
     expect(w.find('[data-test="ai-toolset-client-id"]').exists()).toBe(true);
     expect(w.find('[data-test="ai-toolset-oauth-redirect-uri"]').exists()).toBe(true);
   });
