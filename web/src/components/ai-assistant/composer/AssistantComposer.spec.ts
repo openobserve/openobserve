@@ -228,6 +228,18 @@ describe("names and regions (CT-08)", () => {
     expect(reason.text()).toBe("12 characters too long. Shorten it to send.");
   });
 
+  it("keeps a draft past the limit on Enter, saying why, and sends nothing (#3955)", async () => {
+    const { textarea, store, sid, send, status } = setup();
+    const long = "x".repeat(MAX_PROMPT_CHARS + 12);
+    store.setDraft(sid, { text: long });
+    await flushPromises();
+    await textarea().trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(send).not.toHaveBeenCalled();
+    expect(store.state.sessions[sid].composer.text).toBe(long);
+    expect(status()).toContain("12 characters too long. Shorten it to send.");
+  });
+
   it("asks anything and teaches @ in an empty chat, with no count (K4)", () => {
     const { textarea } = setup();
     expect(textarea().attributes("placeholder")).toBe("Ask anything · @ to add context");
@@ -2884,6 +2896,21 @@ describe("dictation (WP-48)", () => {
     await ctx.textarea().trigger("keydown", { key: "Enter" });
     await flushPromises();
     expect(ctx.send).toHaveBeenCalledTimes(1);
+    expect(mic(ctx.wrapper).attributes("aria-pressed")).toBe("false");
+  });
+
+  it("keeps the draft when the words Send settles take it past the limit", async () => {
+    const ctx = voiceSetup();
+    ctx.store.setDraft(ctx.sid, { text: "x".repeat(MAX_PROMPT_CHARS - 4) });
+    await listen(ctx);
+    engine.handlers!.onResults([{ index: 0, text: "two words", final: false }]);
+    await flushPromises();
+    await ctx.wrapper.get('[data-test="assistant-send"]').trigger("click");
+    await flushPromises();
+    expect(ctx.send).not.toHaveBeenCalled();
+    expect(ctx.store.state.sessions[ctx.sid].composer.text.length).toBeGreaterThan(
+      MAX_PROMPT_CHARS,
+    );
     expect(mic(ctx.wrapper).attributes("aria-pressed")).toBe("false");
   });
 

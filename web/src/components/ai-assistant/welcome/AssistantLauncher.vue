@@ -742,6 +742,12 @@ function takeDraft(): {
   }
   if (props.fixedAgent && !fixedAvailable.value) return null;
   if (voice.mine.value) voice.stop("send");
+  // Enter reaches here past a held Ask, so a draft over the server's limit stays, with the reason said.
+  const tooLong = text.value.length > MAX_PROMPT_CHARS && lengthNotice.value;
+  if (tooLong) {
+    announceComposer(LAUNCHER_DRAFT, tooLong.sentence);
+    return null;
+  }
   const line = text.value.trim();
   // The line loses its leading blanks, so each token moves back by as many.
   const lead = text.value.length - text.value.trimStart().length;

@@ -234,6 +234,21 @@ describe("AssistantLauncher", () => {
     expect(reason.text()).toBe("3 characters too long. Shorten it to send.");
   });
 
+  it("keeps a draft past the limit on Enter, saying why, and asks nothing (#3955)", async () => {
+    const { wrapper } = setup();
+    const long = "x".repeat(MAX_PROMPT_CHARS + 3);
+    (wrapper.vm as unknown as { fill(prompt: string): void }).fill(long);
+    await flushPromises();
+    await input(wrapper).trigger("keydown", { key: "Enter" });
+    await input(wrapper).trigger("keydown", { key: "Enter", altKey: true });
+    await flushPromises();
+    expect(open).not.toHaveBeenCalled();
+    expect((input(wrapper).element as HTMLTextAreaElement).value).toBe(long);
+    expect(wrapper.get('[data-test="assistant-launcher-status"]').text()).toBe(
+      "3 characters too long. Shorten it to send.",
+    );
+  });
+
   it("fills the field with an example prompt and focuses it, sending nothing", async () => {
     const { wrapper } = setupOn({});
     await flushPromises();

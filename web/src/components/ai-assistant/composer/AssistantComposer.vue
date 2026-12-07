@@ -1364,6 +1364,9 @@ function trySend(): void {
     trackAssistant("ai_composer_enter_blocked", { reason: "inert" });
     return say(holdNotice.value?.sentence ?? t("assistant.composer.inert"));
   }
+  // Enter reaches here past a held Send, so a draft over the server's limit stays, with the reason said.
+  const tooLong = text.value.length > MAX_PROMPT_CHARS && lengthNotice.value;
+  if (tooLong) return say(tooLong.sentence);
   if (replying.value) {
     if (props.accessLost) return say(noAccessLine.value);
     if (hasContent.value) return void sendReply(id);
