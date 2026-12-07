@@ -17,6 +17,7 @@ import { describe, expect, it } from "vitest";
 
 import type { SecretBackend, SecretItem } from "@/services/secrets";
 import {
+  AWS_ROLE_ARN,
   backendCreateBody,
   backendDefaults,
   backendUpdateBody,
@@ -280,6 +281,16 @@ describe("mapped AWS backend", () => {
     expect(
       created.safeParse({ ...backendDefaults(), name: "n", auth_mode: "mapped" }).success,
     ).toBe(true);
+    const leftover = { ...backendDefaults(), name: "n", auth_mode: "mapped", region: "US EAST" };
+    expect(created.safeParse(leftover).success).toBe(true);
+  });
+
+  it("allows any printable path before the role name, but not in the name", () => {
+    const arn = (role: string) => `arn:aws:iam::123456789012:role/${role}`;
+    for (const role of ["o2-reader", "a!b/c#d/o2_reader+=,.@-", "p/q/r"])
+      expect(AWS_ROLE_ARN.test(arn(role)), role).toBe(true);
+    for (const role of ["", "/p/r", "p/", "a b/r", "p/r!", "p/r r", "p/\u00e9/r"])
+      expect(AWS_ROLE_ARN.test(arn(role)), role).toBe(false);
   });
 
   it("builds the trust policy from the principal and the external ID", () => {

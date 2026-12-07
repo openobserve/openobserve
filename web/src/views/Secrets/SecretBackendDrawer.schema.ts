@@ -28,7 +28,7 @@ import { raw, type TranslateFn } from "@/types/i18n";
 // The server's region check (design §9.3), so a typo is caught at the field.
 export const AWS_REGION = /^[a-z0-9-]{1,32}$/;
 // The server's role check, so a bad ARN is refused before any AWS call.
-export const AWS_ROLE_ARN = /^arn:aws:iam::\d{12}:role\/[A-Za-z0-9+=,.@_\-/]*[A-Za-z0-9+=,.@_-]$/;
+export const AWS_ROLE_ARN = /^arn:aws:iam::\d{12}:role\/(?!\/)(?:[\x21-\x7e]*\/)?[\w+=,.@-]+$/;
 export const ROLE_ARN_EXAMPLE = "arn:aws:iam::123456789012:role/openobserve-secrets";
 
 /** Config and credential keys per provider; the API wants exactly these (ENT `backends::PROVIDERS`). */
@@ -65,7 +65,8 @@ export const makeBackendSchema = (t: TranslateFn, ctx: BackendFormContext) =>
         issue.addIssue({ code: "custom", path: [path], message });
       if (!ctx.backend && !v.name.trim()) add("name", t("common.nameRequired"));
       if (isMapped(v)) {
-        refineMapped(t, v, add);
+        // Create sends no config, so a hidden leftover static region must not block it.
+        if (ctx.backend) refineMapped(t, v, add);
         return;
       }
       const keys = PROVIDER_KEYS[v.provider];

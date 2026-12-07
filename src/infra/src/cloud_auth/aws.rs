@@ -17,11 +17,21 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use aws_config::{BehaviorVersion, Region, SdkConfig, retry::RetryConfig, timeout::TimeoutConfig};
 use aws_credential_types::{Credentials, provider::SharedCredentialsProvider};
-use aws_sdk_sts::error::SdkError;
+use aws_sdk_sts::{
+    config::{
+        ConfigBag, Intercept, RuntimeComponents,
+        interceptors::{
+            BeforeDeserializationInterceptorContextMut, BeforeDeserializationInterceptorContextRef,
+        },
+    },
+    error::{BoxError, SdkError},
+};
+use aws_smithy_types::body::SdkBody;
+use http_body_util::Limited;
 use reqwest::StatusCode;
 use zeroize::Zeroizing;
 
-use super::{CONNECT_TIMEOUT, Error, TOTAL_TIMEOUT};
+use super::{CONNECT_TIMEOUT, Error, MAX_RESPONSE_BYTES, TOTAL_TIMEOUT};
 
 /// One hour, the AWS default a role's maximum session length always allows.
 const SESSION_SECONDS: i32 = 3600;
@@ -52,6 +62,52 @@ impl AssumedRole {
             "assumed-role",
         );
         Ok(explicit_config(region, credentials))
+    }
+}
+
+/// Drops a non-2xx body unread and caps a 2xx reply by declared length and while it is read.
+#[derive(Debug)]
+pub struct ResponseCap;
+
+impl Intercept for ResponseCap {
+    fn name(&self) -> &'static str {
+        "CloudAuthResponseCap"
+    }
+
+    fn read_before_deserialization(
+        &self,
+        context: &BeforeDeserializationInterceptorContextRef<'_>,
+        _: &RuntimeComponents,
+        _: &mut ConfigBag,
+    ) -> Result<(), BoxError> {
+        let declared = context
+            .response()
+            .headers()
+            .get("content-length")
+            .and_then(|length| length.parse::<usize>().ok());
+        match declared {
+            Some(length) if length > MAX_RESPONSE_BYTES => Err("response over the cap".into()),
+            _ => Ok(()),
+        }
+    }
+
+    // A chunked reply has no length to check, so the cap must stop the read itself.
+    fn modify_before_deserialization(
+        &self,
+        context: &mut BeforeDeserializationInterceptorContextMut<'_>,
+        _: &RuntimeComponents,
+        _: &mut ConfigBag,
+    ) -> Result<(), BoxError> {
+        let response = context.response_mut();
+        let success = response.status().is_success();
+        let body = response.body_mut();
+        let uncapped = std::mem::replace(body, SdkBody::taken());
+        *body = if success {
+            SdkBody::from_body_1_x(Limited::new(uncapped, MAX_RESPONSE_BYTES))
+        } else {
+            SdkBody::empty()
+        };
+        Ok(())
     }
 }
 
@@ -89,25 +145,36 @@ pub async fn assume_role_as(
     let config = aws_sdk_sts::config::Builder::from(signer)
         .region(Region::new(region.to_owned()))
         .build();
-    let output = aws_sdk_sts::Client::from_conf(config)
-        .assume_role()
-        .role_arn(role_arn)
-        .role_session_name(session_name)
-        .set_external_id(external_id.map(str::to_owned))
-        .duration_seconds(SESSION_SECONDS)
-        .send()
-        .await
-        .map_err(sdk_error)?;
-    let credentials = output.credentials.ok_or(Error::Invalid)?;
-    Ok(AssumedRole {
-        access_key_id: credentials.access_key_id,
-        secret_access_key: Zeroizing::new(credentials.secret_access_key),
-        session_token: Zeroizing::new(credentials.session_token),
-        expiry: credentials.expiration.secs(),
-    })
+    send_assume_role(config, role_arn, external_id, session_name).await
 }
 
-/// The ARN the node signs as: the principal a mapped role's trust policy names.
+/// [`assume_role`] for the secret store, under the store's transport limits; BYOB keeps the SDK's.
+pub async fn store_assume_role(
+    region: &str,
+    role_arn: &str,
+    external_id: Option<&str>,
+    session_name: &str,
+) -> Result<AssumedRole, Error> {
+    let node = aws_config::load_defaults(BehaviorVersion::latest()).await;
+    store_assume_role_as(&node, region, role_arn, external_id, session_name).await
+}
+
+/// [`store_assume_role`] signed by `signer`; tests pass a fake identity and endpoint.
+pub async fn store_assume_role_as(
+    signer: &SdkConfig,
+    region: &str,
+    role_arn: &str,
+    external_id: Option<&str>,
+    session_name: &str,
+) -> Result<AssumedRole, Error> {
+    let config = limited(aws_sdk_sts::config::Builder::from(signer))
+        .region(Region::new(region.to_owned()))
+        .build();
+    send_assume_role(config, role_arn, external_id, session_name).await
+}
+
+/// The ARN the node signs as, under the store's limits: the principal a mapped role's trust policy
+/// names.
 pub async fn node_arn() -> Result<String, Error> {
     let node = aws_config::load_defaults(BehaviorVersion::latest()).await;
     node_arn_as(&node).await
@@ -115,7 +182,7 @@ pub async fn node_arn() -> Result<String, Error> {
 
 /// [`node_arn`] signed by `signer`; tests pass a fake identity and endpoint.
 pub async fn node_arn_as(signer: &SdkConfig) -> Result<String, Error> {
-    let mut config = aws_sdk_sts::config::Builder::from(signer);
+    let mut config = limited(aws_sdk_sts::config::Builder::from(signer));
     if signer.region().is_none() {
         config = config.region(Region::from_static(FALLBACK_STS_REGION));
     }
@@ -149,6 +216,43 @@ fn explicit_config(region: &str, credentials: Credentials) -> SdkConfig {
         )
         .retry_config(RetryConfig::disabled())
         .build()
+}
+
+/// The secret store's transport limits on an STS client: 3 s connect, 10 s total, one attempt.
+fn limited(builder: aws_sdk_sts::config::Builder) -> aws_sdk_sts::config::Builder {
+    builder
+        .timeout_config(
+            TimeoutConfig::builder()
+                .connect_timeout(CONNECT_TIMEOUT)
+                .operation_timeout(TOTAL_TIMEOUT)
+                .build(),
+        )
+        .retry_config(RetryConfig::disabled())
+        .interceptor(ResponseCap)
+}
+
+async fn send_assume_role(
+    config: aws_sdk_sts::Config,
+    role_arn: &str,
+    external_id: Option<&str>,
+    session_name: &str,
+) -> Result<AssumedRole, Error> {
+    let output = aws_sdk_sts::Client::from_conf(config)
+        .assume_role()
+        .role_arn(role_arn)
+        .role_session_name(session_name)
+        .set_external_id(external_id.map(str::to_owned))
+        .duration_seconds(SESSION_SECONDS)
+        .send()
+        .await
+        .map_err(sdk_error)?;
+    let credentials = output.credentials.ok_or(Error::Invalid)?;
+    Ok(AssumedRole {
+        access_key_id: credentials.access_key_id,
+        secret_access_key: Zeroizing::new(credentials.secret_access_key),
+        session_token: Zeroizing::new(credentials.session_token),
+        expiry: credentials.expiration.secs(),
+    })
 }
 
 /// The class of a failed STS call from the HTTP status alone; the parsed error is ignored.
@@ -294,6 +398,37 @@ mod tests {
             .unwrap();
         assert_eq!(credentials.access_key_id(), fake_sts::SESSION_KEY_ID);
         assert_eq!(credentials.session_token(), Some(fake_sts::SESSION_TOKEN));
+    }
+
+    #[tokio::test]
+    async fn store_sts_calls_make_one_attempt_and_class_a_failure_by_its_status() {
+        let sts = FakeSts::start().await;
+        sts.fail_with("503 Service Unavailable");
+        let signer = node_signer(&sts);
+        let refused = store_assume_role_as(&signer, "us-east-1", ROLE, Some("id"), "s")
+            .await
+            .err();
+        assert_eq!(
+            refused,
+            Some(Error::Status(StatusCode::SERVICE_UNAVAILABLE))
+        );
+        assert_eq!(sts.requests().len(), 1);
+        assert_eq!(
+            node_arn_as(&signer).await.err(),
+            Some(Error::Status(StatusCode::SERVICE_UNAVAILABLE))
+        );
+        assert_eq!(sts.requests().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_store_sts_reply_over_the_cap_is_invalid() {
+        let sts = FakeSts::start().await;
+        sts.trust(ROLE, None);
+        sts.pad_replies();
+        let signer = node_signer(&sts);
+        let assumed = store_assume_role_as(&signer, "us-east-1", ROLE, None, "s").await;
+        assert_eq!(assumed.err(), Some(Error::Invalid));
+        assert_eq!(node_arn_as(&signer).await.err(), Some(Error::Invalid));
     }
 
     #[tokio::test]

@@ -71,6 +71,16 @@ impl FakeSts {
             .insert(role_arn.to_owned(), external_id.map(str::to_owned));
     }
 
+    /// Every later call gets this status line and a short error body.
+    pub fn fail_with(&self, status: &'static str) {
+        self.state.lock().failure = Some(status);
+    }
+
+    /// Every later 2xx reply is padded past the response cap.
+    pub fn pad_replies(&self) {
+        self.state.lock().padded = true;
+    }
+
     pub fn requests(&self) -> Vec<StsRequest> {
         self.state.lock().requests.clone()
     }
@@ -80,7 +90,10 @@ impl FakeSts {
             return;
         };
         let form: HashMap<String, String> = form_urlencoded::parse(&body).into_owned().collect();
-        let (status, reply) = self.answer(&form);
+        let (status, mut reply) = self.answer(&form);
+        if self.state.lock().padded && status.starts_with('2') {
+            reply.push_str(&" ".repeat(super::MAX_RESPONSE_BYTES));
+        }
         self.state.lock().requests.push(StsRequest {
             authorization: header(&head, "authorization"),
             form,
@@ -93,6 +106,9 @@ impl FakeSts {
     }
 
     fn answer(&self, form: &HashMap<String, String>) -> (&'static str, String) {
+        if let Some(status) = self.state.lock().failure {
+            return (status, access_denied());
+        }
         let field = |name: &str| form.get(name).map(String::as_str);
         match field("Action") {
             Some("GetCallerIdentity") => ("200 OK", caller_identity()),
@@ -120,6 +136,8 @@ impl FakeSts {
 struct State {
     roles: HashMap<String, Option<String>>,
     requests: Vec<StsRequest>,
+    failure: Option<&'static str>,
+    padded: bool,
 }
 
 async fn read_request(stream: &mut TcpStream) -> Option<(String, Vec<u8>)> {
