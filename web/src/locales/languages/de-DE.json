@@ -14408,6 +14408,8 @@
       "sqlValidationRequestFailed": "Fehler bei der Validierung der SQL-Abfrage. Bitte überprüfen Sie die Abfrage und versuchen Sie es erneut.",
       "alertUpdated": "Benachrichtigung erfolgreich aktualisiert.",
       "alertUpdatedNoDestination": "Alarm ohne Ziel aktualisiert.",
+      "editConflict": "Dieser Alarm wurde geändert, seit Sie ihn geöffnet haben. Laden Sie neu, um die neueste Version zu sehen; Ihre hier nicht gespeicherten Änderungen gehen verloren.",
+      "reloadAlert": "Neu laden",
       "alertSaved": "Benachrichtigung erfolgreich gespeichert.",
       "alertSavedNoDestination": "Alarm ohne Ziel gespeichert.",
       "cloneAnomalyFailed": "Fehler beim Klonen der Anomalieerkennung",
