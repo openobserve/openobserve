@@ -14,10 +14,7 @@ const {
 const { pinAutoQuery } = require("../../utils/dashboard-auto-run-fixtures.js");
 const { getOrgIdentifier } = require("../../utils/cloud-auth.js");
 const { uniqueSuffix } = require("../../utils/unique-suffix.js");
-const {
-  recordCanvasText,
-  canvasDateTimeTexts,
-} = require("../../utils/canvas-text-recorder.js");
+const { recordCanvasText } = require("../../utils/canvas-text-recorder.js");
 
 const ORG = getOrgIdentifier() || "default";
 const MINUTE_US = 60 * 1e6;
@@ -221,7 +218,7 @@ test.describe("Logs views, navigation and error messages (#17052)", () => {
   );
 
   test(
-    "#17052 P3: Drill down leaves a numeric measure (latency_ms) out of the default dimensions",
+    "#17052 P3: Drill down charts a numeric measure (latency_ms) as a range histogram, not a dimension",
     { tag: ["@bug-17052", "@P3", "@regression", "@logsRegression"] },
     async () => {
       await pm.logsPage.openLogsWithParams(STREAM, {
@@ -233,60 +230,65 @@ test.describe("Logs views, navigation and error messages (#17052)", () => {
       await pm.logsDrillDownPage.openDrillDown();
       await pm.logsDrillDownPage.waitForDrillDownDashboard();
 
+      // Drill down shows every field with values as a panel; a numeric measure is charted as a range histogram, never one bar per value.
       await expect
-        .poll(() => pm.logsDrillDownPage.selectedDimensionNames(), {
-          timeout: 30000,
-        })
+        .poll(() => pm.logsDrillDownPage.panelFields(), { timeout: 30000 })
         .toContain("service");
       await expect(
         pm.logsDrillDownPage.dimensionCheckbox("latency_ms"),
       ).toBeVisible();
-      expect(await pm.logsDrillDownPage.selectedDimensionNames()).not.toContain(
-        "latency_ms",
-      );
-    },
-  );
-
-  test(
-    "#17052 P3: Visualize Pie legend shows time buckets in the user's timezone",
-    { tag: ["@bug-17052", "@P3", "@regression", "@logsRegression"] },
-    async ({ page }) => {
-      await pm.logsPage.setUserTimezoneBeforeLoad("Asia/Kolkata");
-      await recordCanvasText(page);
-      await pm.logsPage.openLogsWithParams(STREAM, {
-        period: "6h",
-        sql_mode: "false",
-        quick_mode: "false",
-      });
-      await pm.logsPage.runQueryAndWaitForResults();
-      await pm.logsPage.clickBuildToggle();
-      await pm.logsPage.expectShownVisualizeChartRendered();
-      await pm.logsPage.selectBuildChartType("pie");
-
-      let labels = [];
+      expect(await pm.logsDrillDownPage.panelKind("service")).toBe("categorical");
       await expect
-        .poll(async () => (labels = await canvasDateTimeTexts(page)), {
-          timeout: 30000,
-        })
-        .not.toEqual([]);
-      testLogger.info("Pie legend time labels", { labels });
-      // Read as Kolkata wall-clock, every bucket must start within the seeded rows' last hour.
-      const bucketStartsUs = labels.map((label) => {
-        const [, y, mo, d, h, mi] = label
-          .match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/)
-          .map(Number);
-        return (Date.UTC(y, mo - 1, d, h, mi) - KOLKATA_OFFSET_MS) * 1000;
-      });
-      for (const startUs of bucketStartsUs) {
-        expect(startUs, `legend ${labels.join(", ")}`).toBeGreaterThanOrEqual(
-          OLDEST_US - 60 * MINUTE_US,
-        );
-        expect(startUs, `legend ${labels.join(", ")}`).toBeLessThanOrEqual(
-          NEWEST_US,
-        );
-      }
+        .poll(() => pm.logsDrillDownPage.panelKind("latency_ms"), { timeout: 30000 })
+        .toBe("numeric");
     },
   );
+
+  // The browser runs in UTC, not the user's zone, so a label formatted in the browser's zone is caught.
+  test.describe("in a UTC browser", () => {
+    test.use({ timezoneId: "UTC" });
+
+    test(
+      "#17052 P3: Visualize Pie legend shows time buckets in the user's timezone",
+      { tag: ["@bug-17052", "@P3", "@regression", "@logsRegression"] },
+      async ({ page }) => {
+        await pm.logsPage.setUserTimezoneBeforeLoad("Asia/Kolkata");
+        await recordCanvasText(page);
+        await pm.logsPage.openLogsWithParams(STREAM, {
+          period: "6h",
+          sql_mode: "false",
+          quick_mode: "false",
+        });
+        await pm.logsPage.runQueryAndWaitForResults();
+        await pm.logsPage.clickBuildToggle();
+        await pm.logsPage.expectShownVisualizeChartRendered();
+        await pm.logsPage.selectBuildChartType("pie");
+
+        let labels = [];
+        await expect
+          .poll(async () => (labels = await pm.logsPage.getBuildChartDateTimeTexts()), {
+            timeout: 30000,
+          })
+          .not.toEqual([]);
+        testLogger.info("Pie legend time labels", { labels });
+        // Read as Kolkata wall-clock, every bucket must start within the seeded rows' last hour.
+        const bucketStartsUs = labels.map((label) => {
+          const [, y, mo, d, h, mi] = label
+            .match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/)
+            .map(Number);
+          return (Date.UTC(y, mo - 1, d, h, mi) - KOLKATA_OFFSET_MS) * 1000;
+        });
+        for (const startUs of bucketStartsUs) {
+          expect(startUs, `legend ${labels.join(", ")}`).toBeGreaterThanOrEqual(
+            OLDEST_US - 60 * MINUTE_US,
+          );
+          expect(startUs, `legend ${labels.join(", ")}`).toBeLessThanOrEqual(
+            NEWEST_US,
+          );
+        }
+      },
+    );
+  });
 
   test(
     "#17052 P3: Timechart Add To Dashboard is enabled once the chart loads, with no manual Run",

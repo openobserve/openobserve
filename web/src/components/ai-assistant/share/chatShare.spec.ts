@@ -33,6 +33,7 @@ import {
   defaultShareForm,
   expiryPresetsFor,
   isChatPersistenceEnabled,
+  isChatSharingEnabled,
   isAdminInMembers,
   orgAdminFlag,
   isPublicChatEnabled,
@@ -191,12 +192,22 @@ describe("chatShare", () => {
       isPublicChatEnabled({
         ai_enabled: true,
         ai_chat_persistence_enabled: true,
+        ai_chat_sharing_enabled: true,
         public_ai_chat_enabled: true,
       }),
     ).toBe(true);
     expect(isPublicChatEnabled({ ai_enabled: true, ai_chat_persistence_enabled: true })).toBe(
       false,
     );
+  });
+
+  it("gates sharing on its own flag, while history keeps persisting", () => {
+    const persisted = { ai_enabled: true, ai_chat_persistence_enabled: true };
+    expect(isChatSharingEnabled({ ...persisted, ai_chat_sharing_enabled: true })).toBe(true);
+    expect(isChatSharingEnabled(persisted)).toBe(false);
+    expect(isChatPersistenceEnabled(persisted)).toBe(true);
+    expect(isChatSharingEnabled({ ai_enabled: true, ai_chat_sharing_enabled: true })).toBe(false);
+    expect(isPublicChatEnabled({ ...persisted, public_ai_chat_enabled: true })).toBe(false);
   });
 
   it("allows sharing only a persisted, settled chat with messages", () => {

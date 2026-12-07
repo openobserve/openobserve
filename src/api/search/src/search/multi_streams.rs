@@ -66,7 +66,7 @@ use crate::{
     common::{
         meta::{self, http::HttpResponse as MetaHttpResponse},
         utils::http::{
-            get_clear_cache_from_request, get_dashboard_info_from_request,
+            client_search_type, get_clear_cache_from_request, get_dashboard_info_from_request,
             get_fallback_order_by_col_from_request, get_or_create_trace_id,
             get_search_event_context_from_request, get_search_type_from_request,
             get_stream_type_from_request,
@@ -237,6 +237,9 @@ pub async fn search_multi(
             return MetaHttpResponse::bad_request(e);
         }
     };
+    if let Some(Err(e)) = multi_req.search_type.map(client_search_type) {
+        return MetaHttpResponse::bad_request(e);
+    }
     let search_event_context = search_type
         .as_ref()
         .and_then(|event_type| get_search_event_context_from_request(event_type, &query));

@@ -48,107 +48,137 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
          left after the shrink-0 subject section (toggles + dynamic badge). Its
          measured width drives the responsive overflow math. -->
     <div
-      v-if="(contextChips && contextChips.length > 0) || droppedCount > 0"
+      v-if="(contextChips && contextChips.length > 0) || droppedCount > 0 || placeScope"
       ref="containerRef"
-      class="flex min-w-0 flex-1 items-center gap-3 py-2"
+      class="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5 py-2"
     >
-      <span class="text-2! text-typography-meta m-0 shrink-0">{{
-        t("correlation.correlatedBy")
-      }}</span>
-      <div class="flex min-w-0 items-center gap-2 overflow-hidden">
-        <ODimensionChip
-          v-for="chip in displayedChips"
-          :key="chip.key"
-          :dim-key="chip.key"
-          :key-label="chip.label"
-          :value="chip.value"
-          :tooltip="false"
-          class="min-w-0"
-          :data-test="`correlation-event-header-chip-${chip.key}`"
-        />
+      <div class="flex min-w-0 items-center gap-3">
+        <span class="text-2! text-typography-meta m-0 shrink-0">{{
+          t("correlation.correlatedBy")
+        }}</span>
+        <div class="flex min-w-0 items-center gap-2 overflow-hidden">
+          <template v-if="placeScope">
+            <ODimensionChip
+              :dim-key="SERVICE_GROUP_ID"
+              :key-label="dimensionLabel(SERVICE_GROUP_ID)"
+              :value="placeScope.service"
+              data-test="correlation-event-header-service"
+            />
+            <ODimensionChip
+              v-for="id in chosenKeys"
+              :key="id"
+              :dim-key="id"
+              :key-label="dimensionLabel(id)"
+              :value="placeScope.chosen?.[id] ?? ''"
+              removable
+              :remove-label="
+                t('correlation.showAllPlaces', { kind: placeKind ?? t('correlation.place') })
+              "
+              remove-data-test="correlation-event-header-all-places"
+              @remove="placeScope.choose(null)"
+            />
+          </template>
+          <ODimensionChip
+            v-for="chip in displayedChips"
+            :key="chip.key"
+            :dim-key="chip.key"
+            :key-label="chip.label"
+            :value="chip.value"
+            :tooltip="false"
+            class="min-w-0"
+            :data-test="`correlation-event-header-chip-${chip.key}`"
+          />
 
-        <span v-if="hiddenChipCount > 0" class="contents">
-          <OTag
-            type="correlationChip"
-            value="overflow"
-            class="cursor-default"
-            :data-test="`correlation-event-header-overflow-${hiddenChipCount}`"
-          >
-            <template v-if="hiddenChipCount !== contextChips?.length">+</template
-            >{{ hiddenChipCount
-            }}<template v-if="hiddenChipCount === contextChips?.length">
-              {{ t("correlation.fieldsLabel") }}</template
+          <span v-if="hiddenChipCount > 0" class="contents">
+            <OTag
+              type="correlationChip"
+              value="overflow"
+              class="cursor-default"
+              :data-test="`correlation-event-header-overflow-${hiddenChipCount}`"
             >
-          </OTag>
-          <OTooltip side="top" :disabled="hiddenChipCount === 0">
-            <template #content>
-              <div class="flex flex-col items-start gap-1">
-                <ODimensionChip
-                  v-for="chip in hiddenChips"
-                  :key="chip.key"
-                  :dim-key="chip.key"
-                  :key-label="chip.label"
-                  :value="chip.value"
-                  :tooltip="false"
-                  :data-test="`correlation-event-header-hidden-chip-${chip.key}`"
-                />
-              </div>
-            </template>
-          </OTooltip>
-        </span>
-        <OButton
-          v-if="droppedCount > 0"
-          ref="droppedTriggerRef"
-          variant="ghost"
-          size="chip"
-          class="text-text-secondary shrink-0 text-xs underline decoration-dotted underline-offset-2"
-          aria-haspopup="dialog"
-          :aria-expanded="droppedOpen"
-          data-test="correlation-event-header-dropped"
-          @mouseenter="droppedOpen = true"
-          @mouseleave="droppedOpen = false"
-          @focus="droppedOpen = true"
-          @blur="droppedOpen = false"
-          @click="droppedOpen = true"
-          >{{ t("correlation.droppedCount", { count: droppedCount }, droppedCount) }}</OButton
-        >
-        <OPopover
-          v-if="droppedCount > 0"
-          v-model:open="droppedOpen"
-          :anchor="droppedTriggerEl"
-          side="bottom"
-          align="start"
-          :aria-label="t('correlation.droppedTitle')"
-          @open-auto-focus="(e: Event) => e.preventDefault()"
-          @pointer-down-outside="keepOpenOnTrigger"
-          @focus-outside="keepOpenOnTrigger"
-        >
-          <div
-            class="flex max-w-[min(26rem,calc(100vw-1.5rem))] flex-col gap-2 p-3"
-            data-test="correlation-event-header-dropped-popover"
-          >
-            <span class="text-text-heading text-sm font-medium">{{
-              t("correlation.droppedTitle")
-            }}</span>
-            <div
-              v-for="dim in droppedDimensions"
-              :key="dim.id"
-              class="flex items-center gap-3 text-xs"
-              :data-test="`correlation-event-header-dropped-${dim.field}`"
-            >
-              <code
-                class="bg-surface-subtle rounded-default text-text-body min-w-0 shrink px-1.5 py-0.5 font-mono"
-                >{{ dim.field }}</code
+              <template v-if="hiddenChipCount !== contextChips?.length">+</template
+              >{{ hiddenChipCount
+              }}<template v-if="hiddenChipCount === contextChips?.length">
+                {{ t("correlation.fieldsLabel") }}</template
               >
-              <span class="text-text-secondary">{{
-                dim.reason === "relaxed"
-                  ? t("correlation.droppedNoRows", { value: dim.value ?? "" })
-                  : t("correlation.droppedNoField")
+            </OTag>
+            <OTooltip side="top" :disabled="hiddenChipCount === 0">
+              <template #content>
+                <div class="flex flex-col items-start gap-1">
+                  <ODimensionChip
+                    v-for="chip in hiddenChips"
+                    :key="chip.key"
+                    :dim-key="chip.key"
+                    :key-label="chip.label"
+                    :value="chip.value"
+                    :tooltip="false"
+                    :data-test="`correlation-event-header-hidden-chip-${chip.key}`"
+                  />
+                </div>
+              </template>
+            </OTooltip>
+          </span>
+          <OButton
+            v-if="droppedCount > 0"
+            ref="droppedTriggerRef"
+            variant="ghost"
+            size="chip"
+            class="text-text-secondary shrink-0 text-xs underline decoration-dotted underline-offset-2"
+            aria-haspopup="dialog"
+            :aria-expanded="droppedOpen"
+            data-test="correlation-event-header-dropped"
+            @mouseenter="droppedOpen = true"
+            @mouseleave="droppedOpen = false"
+            @focus="droppedOpen = true"
+            @blur="droppedOpen = false"
+            @click="droppedOpen = true"
+            >{{ t("correlation.droppedCount", { count: droppedCount }, droppedCount) }}</OButton
+          >
+          <OPopover
+            v-if="droppedCount > 0"
+            v-model:open="droppedOpen"
+            :anchor="droppedTriggerEl"
+            side="bottom"
+            align="start"
+            :aria-label="t('correlation.droppedTitle')"
+            @open-auto-focus="(e: Event) => e.preventDefault()"
+            @pointer-down-outside="keepOpenOnTrigger"
+            @focus-outside="keepOpenOnTrigger"
+          >
+            <div
+              class="flex max-w-[min(26rem,calc(100vw-1.5rem))] flex-col gap-2 p-3"
+              data-test="correlation-event-header-dropped-popover"
+            >
+              <span class="text-text-heading text-sm font-medium">{{
+                t("correlation.droppedTitle")
               }}</span>
+              <div
+                v-for="dim in droppedDimensions"
+                :key="dim.id"
+                class="flex items-center gap-3 text-xs"
+                :data-test="`correlation-event-header-dropped-${dim.field}`"
+              >
+                <code
+                  class="bg-surface-subtle rounded-default text-text-body min-w-0 shrink px-1.5 py-0.5 font-mono"
+                  >{{ dim.field }}</code
+                >
+                <span class="text-text-secondary">{{
+                  dim.reason === "relaxed"
+                    ? t("correlation.droppedNoRows", { value: dim.value ?? "" })
+                    : t("correlation.droppedNoField")
+                }}</span>
+              </div>
             </div>
-          </div>
-        </OPopover>
+          </OPopover>
+        </div>
       </div>
+      <CorrelationPlaceNote
+        v-if="placeScope && showPlaceNote"
+        wrap
+        class="-my-0.5"
+        :scope="placeScope"
+        :semantic-groups="semanticGroups ?? []"
+      />
     </div>
 
     <div v-if="showSubjectSection" class="flex shrink-0 items-center gap-3">
@@ -221,7 +251,15 @@ import {
   timestampToTimezoneDate,
 } from "@/utils/zincutils";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
-import { repeatsChip, type DroppedDimension } from "./correlationHeader";
+import {
+  correlatedByLabel,
+  placeOptions,
+  repeatsChip,
+  type DroppedDimension,
+  type PlaceScope,
+} from "./correlationHeader";
+import { SERVICE_GROUP_ID } from "./correlationVersions";
+import CorrelationPlaceNote from "./CorrelationPlaceNote.vue";
 import type { FieldAlias } from "@/services/service_streams";
 
 const { t } = useI18nTyped();
@@ -252,6 +290,8 @@ const props = withDefaults(
     overflowThreshold?: number;
     getSubjectButtonLabel?: (id: string) => string;
     droppedDimensions?: DroppedDimension[];
+    /** Set when the streams cover more than the record's own place; it brings the note. */
+    placeScope?: PlaceScope | null;
   }>(),
   {
     overflowMode: "threshold",
@@ -322,6 +362,30 @@ const activeSubjectBadge = computed(
     ),
 );
 
+const showPlaceNote = computed(() => !!props.placeScope && !props.placeScope.chosen);
+const placeKind = computed(
+  () => placeOptions(props.placeScope?.places ?? [], props.semanticGroups ?? []).kind,
+);
+const chosenKeys = computed(() =>
+  props.placeScope?.chosen
+    ? placeOptions(props.placeScope.places, props.semanticGroups ?? []).keys
+    : [],
+);
+const dimensionLabel = (id: string) => correlatedByLabel(id, props.semanticGroups ?? []) ?? id;
+const shownContextChips = computed(() =>
+  (props.contextChips ?? []).filter(
+    ({ key, value }) =>
+      !chosenKeys.value.some((id) =>
+        repeatsChip(
+          [{ key, value }],
+          id,
+          props.placeScope?.chosen?.[id],
+          props.semanticGroups ?? [],
+        ),
+      ),
+  ),
+);
+
 const droppedCount = computed(() => props.droppedDimensions?.length ?? 0);
 const droppedOpen = ref(false);
 const droppedTriggerRef = ref<{ $el: Element } | null>(null);
@@ -334,20 +398,23 @@ const keepOpenOnTrigger = (event: Event) => {
 };
 
 const hasChips = computed(
-  () => (props.contextChips?.length ?? 0) > 0 || droppedCount.value > 0 || showSubjectSection.value,
+  () =>
+    (props.contextChips?.length ?? 0) > 0 ||
+    droppedCount.value > 0 ||
+    showSubjectSection.value ||
+    !!props.placeScope,
 );
 
 const displayedChips = computed<DimensionChip[]>(() => {
-  const chips = props.contextChips ?? [];
+  const chips = shownContextChips.value;
   if (chips.length === 0) return [];
 
   if (props.overflowMode === "responsive") {
     // containerRef is the flex-1 context wrapper, so its measured width already
     // excludes the (dynamic) subject section + badge — no need to reserve for them.
-    const fullWidth = containerWidth.value;
     const labelWidth = 90; // "Correlated by:" label
     const paddingAndGaps = 8;
-    const available = fullWidth - labelWidth - paddingAndGaps;
+    const available = containerWidth.value - labelWidth - paddingAndGaps;
 
     let usedWidth = 0;
     let visibleCount = 0;
@@ -367,8 +434,7 @@ const displayedChips = computed<DimensionChip[]>(() => {
 });
 
 const hiddenChips = computed<DimensionChip[]>(() => {
-  const chips = props.contextChips ?? [];
-  return chips.slice(displayedChips.value.length);
+  return shownContextChips.value.slice(displayedChips.value.length);
 });
 
 const hiddenChipCount = computed(() => hiddenChips.value.length);
