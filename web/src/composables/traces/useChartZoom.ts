@@ -45,6 +45,25 @@ export function panRange(range: ZoomRange, delta: number, bounds: ZoomRange): Zo
   return { min, max: min + span };
 }
 
+// A fixed screen center can fall between columns, leaving an empty chart after zooming.
+function visibleZoomAnchor(data: any, width: number, height: number) {
+  const cx = width / 2;
+  const cy = height / 2;
+  let originX = cx;
+  let originY = cy;
+  let nearest = Infinity;
+  data?.eachItemGraphicEl((el: any, i: number) => {
+    const [x, y] = el.transformCoordToGlobal(0, 0);
+    if (x < 0 || x > width || y < 0 || y > height) return;
+    const distance = (x - cx) ** 2 + (y - cy) ** 2;
+    if (distance >= nearest || data.getRawDataItem(i)?.isVirtualRoot) return;
+    nearest = distance;
+    originX = x;
+    originY = y;
+  });
+  return { originX, originY };
+}
+
 /** Button zoom for roam-enabled ECharts tree/graph series; `fitToScreen` recreates the chart through `chartKey`. */
 export default function useChartZoom(getChart: () => any, onBeforeFit?: () => void) {
   const chartKey = ref(0);
@@ -58,6 +77,18 @@ export default function useChartZoom(getChart: () => any, onBeforeFit?: () => vo
   const zoomBy = (factor: number) => {
     const chart = getChart();
     if (!chart) return;
+    // A bounded roam series clamps the wheel action itself. Reading the full
+    // option and merging it back would copy every node and rerun the layout.
+    const series = chart.getModel?.()?.getSeriesByIndex(0);
+    if (series?.option.scaleLimit && (series.subType === "tree" || series.subType === "graph")) {
+      chart.dispatchAction({
+        type: `${series.subType}Roam`,
+        seriesIndex: 0,
+        ...visibleZoomAnchor(series.getData?.(), chart.getWidth(), chart.getHeight()),
+        zoom: factor,
+      });
+      return;
+    }
     const next = Math.min(CHART_ZOOM_MAX, Math.max(CHART_ZOOM_MIN, currentZoom(chart) * factor));
     chart.setOption({ series: [{ zoom: next }] }, { lazyUpdate: true });
   };

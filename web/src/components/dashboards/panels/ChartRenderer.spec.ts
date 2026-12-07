@@ -255,6 +255,22 @@ describe("ChartRenderer", () => {
       expect(container.classes()).toContain("w-full");
     });
 
+    it("leaves drag gestures to roam charts when rectangle zoom is disabled", async () => {
+      const chart = wrapper.vm.chart;
+      const cursor = expect.objectContaining({
+        type: "takeGlobalCursor",
+        dataZoomSelectActive: true,
+      });
+      expect(chart.dispatchAction).toHaveBeenCalledWith(cursor);
+      chart.dispatchAction.mockClear();
+      await wrapper.setProps({
+        selectDataZoom: false,
+        data: { options: { series: [{ type: "tree", roam: true }] } },
+      });
+      await flushPromises();
+      expect(chart.dispatchAction).not.toHaveBeenCalledWith(cursor);
+    });
+
     it("should initialize ECharts instance", async () => {
       const echarts = await import("echarts/core");
       expect(echarts.init).toHaveBeenCalled();

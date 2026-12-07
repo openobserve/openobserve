@@ -18325,6 +18325,7 @@
       "noStreamsDetected": "No streams detected. Ensure service graph metrics include stream_name labels.",
       "borderColor": "Border Color",
       "borderColorMetric": "Errors",
+      "errorsOnly": "Errors only",
       "dashedRingInferred": "Dashed ring: inferred dependency",
       "nodeSize": "Node Size",
       "nodeSizeMetric": "Requests",

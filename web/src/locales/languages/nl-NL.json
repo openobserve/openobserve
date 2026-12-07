@@ -18327,6 +18327,7 @@
       "noStreamsDetected": "Er zijn geen streams gedetecteerd. Zorg ervoor dat de metrieken van servicegrafieken stream_name-labels bevatten.",
       "borderColor": "Kleur van de rand",
       "borderColorMetric": "Fouten",
+      "errorsOnly": "Alleen fouten",
       "dashedRingInferred": "Gestippelde ring: afgeleide afhankelijkheid",
       "nodeSize": "Knooppuntgrootte",
       "nodeSizeMetric": "Verzoeken",

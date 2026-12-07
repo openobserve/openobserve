@@ -305,6 +305,29 @@ describe("convertTraceData", () => {
   });
 
   describe("convertServiceGraphToTree", () => {
+    it("indexes a large fan-out without scanning every node for each child", () => {
+      let reads = 0;
+      const nodes = Array.from({ length: 501 }, (_, i) => ({
+        get id() {
+          reads++;
+          return String(i);
+        },
+        label: String(i),
+      }));
+      const edges = nodes.slice(1).map((node) => ({ from: "0", to: node.label }));
+      const tree = convertServiceGraphToTree({ nodes, edges });
+      expect(tree.options.series[0].data[0].children).toHaveLength(500);
+      expect(reads).toBeLessThan(nodes.length * 50);
+    });
+
+    it("uses the reported error rate for graph nodes even if counts were rounded", () => {
+      const graph = convertServiceGraphToNetwork({
+        nodes: [{ id: "api", requests: 100, errors: 0, error_rate: 0.25 }],
+        edges: [],
+      });
+      expect(graph.options.series[0].data[0].tooltip.formatter).toContain("0.25%");
+    });
+
     it("roots the tree at the entry-edge node so children attach to the right parent (agent-graph regression)", () => {
       // API shape: {from: null → orchestrator}, orchestrator → {Supervisor, Worker},
       // Worker → {gpt-4o, run_query}. Bug: the null-from entry edge made
@@ -508,6 +531,59 @@ describe("convertTraceData", () => {
       expect(tallFont).toBeLessThanOrEqual(12);
     });
 
+    it("reserves room for siblings sharing a single downstream database", () => {
+      const services = Array.from({ length: 200 }, (_, i) => ({ id: String(i) }));
+      const nodes = [{ id: "root" }, ...services, { id: "database" }];
+      const edges = services.flatMap(({ id }) => [
+        { from: "root", to: id },
+        { from: id, to: "database" },
+      ]);
+      const series = convertServiceGraphToTree({ nodes, edges }).options.series[0];
+      expect(series.scaleLimit.max).toBeGreaterThan(4);
+      expect(series.labelLayout?.hideOverlap).toBe(true);
+      expect(series.symbolSize).toBeLessThan(20);
+    });
+
+    it("counts displayed leaves across a chain of callers sharing one database", () => {
+      const nodes = [{ id: "db" }];
+      const edges: { from: string; to: string }[] = [];
+      for (let i = 0; i < 20; i++) {
+        const caller = "caller-" + i;
+        nodes.push({ id: caller });
+        if (i) edges.push({ from: "caller-" + (i - 1), to: caller });
+        for (let j = 0; j < 10; j++) {
+          const worker = caller + "-worker-" + j;
+          nodes.push({ id: worker });
+          edges.push({ from: caller, to: worker }, { from: worker, to: "db" });
+        }
+      }
+      const series = convertServiceGraphToTree({ nodes, edges }).options.series[0];
+      // The first worker owns the DB leaf. The other 199 workers are leaves themselves.
+      expect(series.scaleLimit.max).toBe(Math.ceil((32 * 200) / (700 * 0.92)));
+      expect(series.labelLayout?.hideOverlap).toBe(true);
+    });
+
+    it("allows zooming a dense tree far enough to separate adjacent symbols", () => {
+      const nodes = Array.from({ length: 501 }, (_, i) => ({ id: String(i), label: String(i) }));
+      const edges = nodes.slice(1).map(({ id }) => ({ from: "0", to: id }));
+      const series = convertServiceGraphToTree({ nodes, edges }, "horizontal", true, 700).options
+        .series[0];
+      const zoom = series.scaleLimit.max;
+      const rowPitch = (700 * 0.92 * zoom) / edges.length;
+      const symbolSize = series.symbolSize * (1 + (zoom - 1) * series.nodeScaleRatio);
+      expect(series.data[0].itemStyle.shadowBlur).toBe(0);
+      expect(series.data[0].label.rich.name.fontSize).toBeGreaterThanOrEqual(11);
+      expect(series.labelLayout?.hideOverlap).toBe(true);
+      expect(rowPitch).toBeGreaterThan(symbolSize);
+      expect(symbolSize).toBeGreaterThan(series.symbolSize);
+      const small = convertServiceGraphToTree({
+        nodes: nodes.slice(0, 3),
+        edges: edges.slice(0, 2),
+      }).options.series[0];
+      expect(small.nodeScaleRatio).toBe(1);
+      expect(small.scaleLimit.max).toBe(4);
+    });
+
     it("shows each node's own request count, as the graph view does, not its edge traffic", () => {
       const graphData = {
         nodes: [
@@ -609,6 +685,86 @@ describe("convertTraceData", () => {
   });
 
   describe("convertServiceGraphToNetwork", () => {
+    it("lays out dense force graphs deterministically without mutating links or crowding symbols", () => {
+      const nodes = Array.from({ length: 120 }, (_, i) =>
+        Object.freeze({ id: String(i), requests: i === 0 ? 100000 : 20 }),
+      );
+      const edges = nodes.slice(1).map(({ id }) => Object.freeze({ from: "0", to: id }));
+      edges.push(Object.freeze({ from: "0", to: "missing" }));
+      const layout = () =>
+        convertServiceGraphToNetwork(
+          { nodes, edges },
+          "force",
+          undefined,
+          false,
+          undefined,
+          480,
+          340,
+        ).options.series[0];
+      const series = layout();
+      const positions = (data: typeof series.data) => data.map(({ x, y }) => [x, y]);
+      expect(positions(series.data)).toEqual(positions(layout().data));
+      expect(series.data.every(({ x, y }) => Number.isFinite(x) && Number.isFinite(y))).toBe(true);
+      expect(new Set(series.data.map(({ x, y }) => `${x},${y}`)).size).toBe(nodes.length);
+      expect(series.links).toHaveLength(nodes.length - 1);
+      expect(series.links[0]).toMatchObject({ source: "0", target: "1" });
+      expect(series.data[0].symbolSize).toBeGreaterThan(series.data[1].symbolSize);
+      expect(series.data[0].symbolSize).toBeLessThan(30);
+      expect(series.nodeScaleRatio).toBeLessThan(1);
+      expect(series.labelLayout?.hideOverlap).toBe(true);
+    });
+
+    it.each([40, 500])(
+      "separates force nodes faster than their labels with %i matches",
+      (count) => {
+        const nodes = Array.from({ length: count }, (_, i) => ({ id: String(i), requests: 1000 }));
+        const series = convertServiceGraphToNetwork(
+          { nodes, edges: [] },
+          "force",
+          undefined,
+          false,
+          undefined,
+          1536,
+          910,
+        ).options.series[0];
+        expect(new Set(series.data.map(({ x, y }) => `${x},${y}`)).size).toBe(count);
+        expect(series.data[0].symbolSize).toBeLessThan(40);
+        expect(series.nodeScaleRatio).toBeLessThan(1);
+        expect(series.labelLayout?.hideOverlap).toBe(true);
+        expect(series.scaleLimit.max).toBeGreaterThan(3);
+      },
+    );
+
+    it("provides extra zoom for tightly clustered force nodes while bounding symbol growth", () => {
+      const nodes = Array.from({ length: 1000 }, (_, i) => ({ id: String(i), requests: 1000 }));
+      const edges = nodes.slice(1).map(({ id }) => ({ from: "0", to: id }));
+      const series = convertServiceGraphToNetwork({ nodes, edges }, "force").options.series[0];
+      expect(series.scaleLimit.max).toBeGreaterThanOrEqual(12);
+      expect((series.scaleLimit.max - 1) * series.nodeScaleRatio).toBeLessThanOrEqual(1);
+    });
+
+    it("fits dense layered symbols to their rank and puts labels beside them", () => {
+      const nodes = Array.from({ length: 41 }, (_, i) => ({ id: String(i), requests: 1000 }));
+      const edges = nodes.slice(1).map(({ id }) => ({ from: "0", to: id }));
+      const series = convertServiceGraphToNetwork(
+        { nodes, edges },
+        "layered",
+        undefined,
+        false,
+        undefined,
+        1200,
+        800,
+      ).options.series[0];
+      const [root, ...leaves] = series.data;
+      expect(root.symbolSize).toBe(leaves[0].symbolSize);
+      for (const leaf of leaves) {
+        expect(leaf.symbolSize).toBeLessThan((800 * 0.8) / 40);
+        expect(leaf.label.position).toBe("right");
+      }
+      expect(series.nodeScaleRatio).toBeLessThan(1);
+      expect(series.labelLayout?.hideOverlap).toBe(true);
+    });
+
     // Layered layout must preserve the agent hierarchy's DEPTH:
     // service(0) → agent(1) → model/tool(2). The old code pinned every node with
     // a service_type to the max rank, collapsing agent→model so a model (gpt-4o)
@@ -796,6 +952,14 @@ describe("convertTraceData", () => {
       expect(result.options.series[0].data).toHaveLength(1);
       expect(result.options.series[0].data[0].name).toBe("Services");
       expect(result.options.series[0].data[0].children).toHaveLength(2);
+    });
+
+    it("does not draw fictitious links between isolated services", () => {
+      const nodes = ["Services", "api"].map((id) => ({ id, label: id }));
+      const tree = convertServiceGraphToTree({ nodes, edges: [] });
+      const root = tree.options.series[0].data[0];
+      expect(root.children.map((child: any) => child.id)).toEqual(["Services", "api"]);
+      for (const child of root.children) expect(child.lineStyle.opacity).toBe(0);
     });
 
     it("should handle cycles by tracking visited nodes", () => {

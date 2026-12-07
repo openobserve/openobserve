@@ -54,12 +54,28 @@
             {{ t("traces.serviceGraph.borderColor") }}
             <span class="font-normal">| {{ t("traces.serviceGraph.borderColorMetric") }}</span>
           </div>
-          <div class="flex! flex-row flex-wrap gap-2 gap-y-1">
-            <div
+          <OButton
+            data-test="sg-legend-errors-only"
+            variant="outline"
+            size="xs"
+            :aria-pressed="errorsOnly"
+            :active="errorsOnly"
+            @click="errorsOnly = !errorsOnly"
+          >
+            {{ t("traces.serviceGraph.errorsOnly") }}
+          </OButton>
+          <OToggleGroup
+            v-model="selectedHealth"
+            type="multiple"
+            :aria-label="t('traces.serviceGraph.borderColorMetric')"
+            class="max-w-full overflow-x-auto"
+          >
+            <OToggleGroupItem
               v-for="level in healthLevels"
               :key="level.key"
-              class="flex flex-none flex-row items-center gap-1.5"
-              :title="isMobile ? `${level.label} ${level.range}` : undefined"
+              :value="level.key"
+              size="xs"
+              :tooltip="isMobile ? raw(`${level.label} ${level.range}`) : undefined"
               :data-test="`sg-legend-${level.key}`"
             >
               <span
@@ -71,16 +87,21 @@
                   'border-service-health-critical': level.key === 'critical',
                 }"
               />
-              <div class="flex flex-row items-baseline gap-1">
-                <div class="text-text-secondary! text-left text-xs font-semibold">
-                  {{ level.label }}
-                </div>
-                <div class="text-text-secondary text-3xs text-left max-md:hidden">
-                  {{ level.range }}
-                </div>
-              </div>
-            </div>
-          </div>
+              {{ level.label }}
+              <span class="text-3xs max-md:hidden">{{ level.range }}</span>
+            </OToggleGroupItem>
+          </OToggleGroup>
+          <OButton
+            v-if="hasErrorFilter"
+            variant="ghost"
+            size="icon-xs"
+            icon-left="close"
+            data-test="sg-legend-clear"
+            :aria-label="t('common.clearFilter')"
+            @click="clearErrorFilter"
+          >
+            <OTooltip :content="t('common.clearFilter')" />
+          </OButton>
         </div>
         <OSeparator vertical class="mx-1 self-stretch max-md:hidden" />
         <div
@@ -105,9 +126,13 @@
               size="xs"
               icon-right="expand-more"
             >
-              <span v-if="lastRunAt !== null" class="text-text-secondary font-bold">{{
-                totalEntities
-              }}</span>
+              <span v-if="lastRunAt !== null" class="text-text-secondary font-bold tabular-nums">
+                {{
+                  hasErrorFilter
+                    ? `${filteredGraphData.nodes.length} / ${totalEntities}`
+                    : totalEntities
+                }}
+              </span>
               <span class="text-text-body ms-1">{{ t("traces.serviceGraph.entities") }}</span>
             </OButton>
           </template>
@@ -161,7 +186,8 @@
               {{ t("traces.serviceGraph.layout") }}
             </div>
             <OToggleGroup
-              :model-value="collapseMode"
+              :model-value="effectiveCollapseMode"
+              :disabled="hasErrorFilter"
               class="w-full"
               @update:model-value="(v) => setCollapseMode(v as 'auto' | 'expanded' | 'collapsed')"
             >
@@ -291,13 +317,28 @@
                 ref="chartRendererRef"
                 data-test="service-graph-chart"
                 :data="chartData"
-                :key="chartKey"
-                render-type="svg"
+                :key="`${chartKey}-${renderType}`"
+                :render-type="renderType"
+                :select-data-zoom="false"
+                @finished="onChartFinished"
                 class="h-full"
                 @click="handleNodeClick"
               />
 
+              <div
+                v-if="!filteredGraphData.nodes.length"
+                data-test="service-graph-no-matches"
+                class="bg-surface-subtle absolute inset-0 flex items-center justify-center"
+              >
+                <OEmptyState
+                  preset="no-service-graph"
+                  filtered
+                  :hide-action="hideSearchInput && !!searchFilter"
+                  @action="clearFilters"
+                />
+              </div>
               <ChartZoomControls
+                v-else
                 data-test-prefix="service-graph"
                 @zoom-in="zoomIn"
                 @zoom-out="zoomOut"
@@ -355,6 +396,7 @@ import {
   nextTick,
   type PropType,
 } from "vue";
+import { debounce } from "lodash-es";
 import { useStore } from "vuex";
 import useTheme from "@/composables/useTheme";
 import { raw, useI18nTyped } from "@/types/i18n";
@@ -365,8 +407,19 @@ import ServiceGraphSidePanel from "./ServiceGraphNodeSidePanel.vue";
 import {
   convertServiceGraphToTree,
   convertServiceGraphToNetwork,
+  serviceGraphRenderer,
 } from "@/utils/traces/convertTraceData";
-import { applyGraphCollapse, GROUP_PREFIX } from "@/utils/traces/applyGraphCollapse";
+import {
+  serviceHealthFromErrorRate,
+  serviceNodeErrorRate,
+  type ServiceHealthStatus,
+} from "@/utils/traces/serviceHealth";
+import {
+  applyGraphCollapse,
+  GROUP_PREFIX,
+  type GEdge,
+  type GNode,
+} from "@/utils/traces/applyGraphCollapse";
 import {
   pointToBezierDistance,
   generateNodeTooltipContent,
@@ -384,6 +437,7 @@ import OSelect from "@/lib/forms/Select/OSelect.vue";
 import type { SelectModelValue } from "@/lib/forms/Select/OSelect.types";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OCard from "@/lib/core/Card/OCard.vue";
 import OCardSection from "@/lib/core/Card/OCardSection.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
@@ -414,6 +468,7 @@ export default defineComponent({
     OSearchInput,
     OIcon,
     OCard,
+    OEmptyState,
     OCardSection,
     ODropdown,
     ODropdownItem,
@@ -550,6 +605,9 @@ export default defineComponent({
     const graphContainerRef = ref<HTMLElement | null>(null);
 
     const searchFilter = ref("");
+    const selectedHealth = ref<ServiceHealthStatus[]>([]);
+    const errorsOnly = ref(false);
+    const hasErrorFilter = computed(() => errorsOnly.value || selectedHealth.value.length > 0);
 
     // Stream filter — an external `streamFilter` prop (Agent Graph page) wins;
     // otherwise sync from the traces page selected stream / localStorage.
@@ -617,6 +675,10 @@ export default defineComponent({
     // overview stays readable. Users can drill into a kind, hide a kind, or
     // override the mode. Services are never collapsed.
     const collapseMode = ref<"auto" | "expanded" | "collapsed">("auto");
+    // A group average can hide the individual errors the user selected.
+    const effectiveCollapseMode = computed(() =>
+      hasErrorFilter.value ? "expanded" : collapseMode.value,
+    );
     const collapseThreshold = ref(40);
     // Per-KIND expand (whole-kind drill-in, e.g. from a future "expand all
     // externals" control) and per-GROUP expand (one caller's boundary, by its
@@ -631,12 +693,10 @@ export default defineComponent({
       const s = new Set(expandedGroups.value);
       s.has(groupId) ? s.delete(groupId) : s.add(groupId);
       expandedGroups.value = s;
-      lastChartOptions = null;
       applyFilters();
     };
     const setCollapseMode = (m: "auto" | "expanded" | "collapsed") => {
       collapseMode.value = m;
-      lastChartOptions = null;
       applyFilters();
     };
 
@@ -644,7 +704,6 @@ export default defineComponent({
       const s = new Set(hiddenKinds.value);
       s.has(kind) ? s.delete(kind) : s.add(kind);
       hiddenKinds.value = s;
-      lastChartOptions = null;
       applyFilters();
     };
 
@@ -682,10 +741,9 @@ export default defineComponent({
     });
 
     // Total entity count for the header inventory chip. Sums every kind.
-    const totalEntities = computed(() => {
-      const c = kindCounts.value;
-      return c.service + c.database + c.queue + c.external + c.rpc;
-    });
+    const totalEntities = computed(() =>
+      Object.values(kindCounts.value).reduce((sum, count) => sum + count, 0),
+    );
 
     // The kind rows for the "Show types" control: label + count + whether the
     // user can hide it. Services are always shown, so only the dependency kinds
@@ -778,35 +836,13 @@ export default defineComponent({
       },
     );
 
-    // Restore drag-to-pan (map-style). The shared ChartRenderer arms the
-    // `dataZoomSelect` global cursor on every render, which turns a drag into a
-    // rectangle-select and HIJACKS it away from the graph's `roam` pan — the
-    // reason you couldn't move the graph left/right/up/down. This graph has no
-    // dataZoom, so we turn that cursor mode OFF: once the chart exists, and again
-    // after each `finished` render (ChartRenderer re-arms it on every setOption).
-    const disablePanBlockingCursor = (chart: any) => {
-      chart?.dispatchAction?.({
-        type: "takeGlobalCursor",
-        key: "dataZoomSelect",
-        dataZoomSelectActive: false,
-      });
-    };
-    const boundCursorClear = () => disablePanBlockingCursor(chartRendererRef.value?.chart);
-    watch(
-      [chartKey, () => chartRendererRef.value?.chart],
-      () => {
-        const chart = chartRendererRef.value?.chart;
-        if (!chart) return;
-        disablePanBlockingCursor(chart);
-        chart.off?.("finished", boundCursorClear);
-        chart.on?.("finished", boundCursorClear);
-      },
-      { immediate: true, flush: "post" },
-    );
-
     // Non-reactive memo to prevent unnecessary recreation for graph view.
     // Kept as a plain variable so writes are not reactive side effects.
     let lastChartOptions: { key: number; data: any } | null = null;
+
+    const renderType = computed(() =>
+      serviceGraphRenderer(filteredGraphData.value.nodes.length, props.agentHighlight),
+    );
 
     const chartData = computed(() => {
       if (!filteredGraphData.value.nodes.length) {
@@ -992,6 +1028,12 @@ export default defineComponent({
       if (resolvedVizType.value !== "graph") return;
 
       const rawEdges: any[] = filteredGraphData.value.edges || [];
+      // Native adjacency emphasis already highlights the neighborhood without rebuilding every link.
+      if (
+        rawEdges.length > collapseThreshold.value ||
+        filteredGraphData.value.nodes.length > collapseThreshold.value
+      )
+        return;
 
       // Deduplicate exactly as convertServiceGraphToNetwork does
       const edgeMap = new Map<string, any>();
@@ -1028,10 +1070,7 @@ export default defineComponent({
     };
 
     // --- Tree edge tooltip: show node tooltip when hovering edge lines ---
-    let edgeTooltipCleanup: (() => void) | null = null;
-    let pendingTooltipSetup: ReturnType<typeof setTimeout> | null = null;
-
-    const setupTreeEdgeTooltips = (chart: any) => {
+    const setupTreeEdgeTooltips = (chart: any, data: any) => {
       const zr = chart.getZr();
       let hideTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -1074,160 +1113,41 @@ export default defineComponent({
         }
       });
 
-      // Cached edge data: bezier shapes + parent/child names
       let edgesGroupEl: any = null;
-      let bezierEdges: Array<{
+      const bezierEdges: Array<{
         shape: any;
         childName: string;
         parentName: string;
       }> = [];
-      let nodePositions: Array<{
-        idx: number;
+      const nodePositions: Array<{
         x: number;
         y: number;
         name: string;
         value: number;
       }> = [];
 
-      // Robust child access — handles children(), _children, or childAt/childCount
-      const getChildren = (group: any): any[] => {
-        if (typeof group.children === "function") return group.children();
-        if (Array.isArray(group._children)) return group._children;
-        const count = typeof group.childCount === "function" ? group.childCount() : 0;
-        const result: any[] = [];
-        for (let i = 0; i < count; i++) {
-          const c = group.childAt?.(i);
-          if (c) result.push(c);
+      // TreeView draws each curve between the exact layout coordinates of its two symbols.
+      // Roam transforms their common parent, so these local coordinates survive pan and zoom.
+      if (data) {
+        const ids = new Map<string, string>();
+        for (let i = 0; i < data.count(); i++) {
+          const layout = data.getItemLayout(i);
+          if (!layout) continue;
+          const rawNode = data.getRawDataItem(i);
+          if (!rawNode?.id) continue;
+          const { x, y } = layout;
+          ids.set(`${x},${y}`, rawNode.id);
+          nodePositions.push({ x, y, name: data.getName(i), value: data.get("value", i) });
+          edgesGroupEl ??= data.getItemGraphicEl(i)?.parent;
         }
-        return result;
-      };
-
-      // Check if a group contains bezier-curve children
-      const hasBezierChildren = (group: any): boolean => {
-        const kids = getChildren(group);
-        return kids.some((c: any) => c.type === "bezier-curve");
-      };
-
-      // Recursively search for a group containing bezier-curve elements
-      const findBezierGroup = (el: any, depth = 0): any => {
-        if (!el || depth > 6) return null;
-        if (el.type === "group" && hasBezierChildren(el)) return el;
-        for (const child of getChildren(el)) {
-          const found = findBezierGroup(child, depth + 1);
-          if (found) return found;
+        for (const el of edgesGroupEl?.children() ?? []) {
+          if (el.type !== "bezier-curve") continue;
+          const { x1, y1, x2, y2 } = el.shape;
+          const parentName = ids.get(`${x1},${y1}`);
+          const childName = ids.get(`${x2},${y2}`);
+          if (parentName && childName) bezierEdges.push({ shape: el.shape, childName, parentName });
         }
-        return null;
-      };
-
-      // Build into local vars, then atomic-swap so onMouseMove never sees partial state
-      const buildEdgeData = () => {
-        const newBezierEdges: typeof bezierEdges = [];
-        const newNodePositions: typeof nodePositions = [];
-        let newEdgesGroupEl: any = null;
-
-        try {
-          const series = chart.getModel()?.getSeriesByIndex(0);
-          if (!series) return;
-          const data = series.getData();
-          const count = data.count();
-
-          // Collect node layout positions + names + direction-aware value
-          for (let i = 0; i < count; i++) {
-            const layout = data.getItemLayout(i);
-            if (layout) {
-              newNodePositions.push({
-                idx: i,
-                x: layout.x,
-                y: layout.y,
-                name: data.getName(i),
-                value: data.get("value", i) as number,
-              });
-            }
-          }
-
-          // Find first node with a graphic element (node 0 may be invisible virtual root)
-          let firstNodeEl = null;
-          for (let i = 0; i < count; i++) {
-            firstNodeEl = data.getItemGraphicEl(i);
-            if (firstNodeEl) break;
-          }
-          if (!firstNodeEl) return;
-
-          // Walk up from node, search siblings at each level for bezier-curve group
-          let current = firstNodeEl;
-          while (current?.parent && !newEdgesGroupEl) {
-            const parent = current.parent;
-            for (const sibling of getChildren(parent)) {
-              if (sibling === current) continue;
-              if (sibling.type === "group" && hasBezierChildren(sibling)) {
-                newEdgesGroupEl = sibling;
-                break;
-              }
-            }
-            current = parent;
-          }
-
-          // Fallback: recursive search from ZRender root
-          if (!newEdgesGroupEl) {
-            const zrStorage = zr.storage;
-            const roots = zrStorage?.getRoots?.() || zrStorage?._roots || [];
-            for (const root of roots) {
-              newEdgesGroupEl = findBezierGroup(root);
-              if (newEdgesGroupEl) break;
-            }
-          }
-
-          if (!newEdgesGroupEl) return;
-
-          // Collect bezier shapes + match endpoints to node names
-          for (const bezier of getChildren(newEdgesGroupEl)) {
-            if (bezier.type !== "bezier-curve" || !bezier.shape) continue;
-            const { x1, y1, x2, y2 } = bezier.shape;
-
-            let parentName = "";
-            let pDist = Infinity;
-            let childName = "";
-            let cDist = Infinity;
-            for (const np of newNodePositions) {
-              const dp = Math.hypot(np.x - x1, np.y - y1);
-              if (dp < pDist) {
-                pDist = dp;
-                parentName = np.name;
-              }
-              const dc = Math.hypot(np.x - x2, np.y - y2);
-              if (dc < cDist) {
-                cDist = dc;
-                childName = np.name;
-              }
-            }
-            newBezierEdges.push({
-              shape: { ...bezier.shape },
-              childName,
-              parentName,
-            });
-          }
-        } catch {
-          return; // Keep previous good data on error
-        }
-
-        // Only swap if we got valid data — never clear good data with empty
-        if (newEdgesGroupEl && newBezierEdges.length > 0) {
-          edgesGroupEl = newEdgesGroupEl;
-          bezierEdges = newBezierEdges;
-          nodePositions = newNodePositions;
-        }
-      };
-
-      // Debounce: only rebuild 200ms after the last `finished` event
-      // (avoids rebuilding during animation frames where shapes are intermediate)
-      let buildTimer: ReturnType<typeof setTimeout> | null = null;
-      const debouncedBuild = () => {
-        if (buildTimer) clearTimeout(buildTimer);
-        buildTimer = setTimeout(buildEdgeData, 200);
-      };
-      chart.on("finished", debouncedBuild);
-      // Also try immediately (works if chart already rendered)
-      buildEdgeData();
+      }
 
       // NOTE: the agent "radar ping" halo is NOT drawn here. It is baked into
       // each agent node's own symbol SVG (see getServiceIconDataUrl) as native
@@ -1338,8 +1258,11 @@ export default defineComponent({
       const HIT_PIXELS = 12; // edge hit area in screen pixels
 
       const onMouseMove = (e: any) => {
-        if (!edgesGroupEl || bezierEdges.length === 0) return;
-        if (!edgesGroupEl.transformCoordToLocal) return;
+        if (!edgesGroupEl?.transformCoordToLocal) return;
+        if (e.event?.buttons || e.event?.touches?.length) {
+          if (activeKey) onGlobalOut();
+          return;
+        }
 
         // Convert mouse pixel coords → edges group local coords
         const [mx, my] = edgesGroupEl.transformCoordToLocal(e.offsetX, e.offsetY);
@@ -1355,6 +1278,7 @@ export default defineComponent({
         let nearestNode: (typeof nodePositions)[0] | null = null;
         let nearestNodeDist = Infinity;
         for (const np of nodePositions) {
+          if (Math.abs(np.x - mx) > nodeRadius || Math.abs(np.y - my) > nodeRadius) continue;
           const d = Math.hypot(np.x - mx, np.y - my);
           if (d < nodeRadius && d < nearestNodeDist) {
             nearestNodeDist = d;
@@ -1369,6 +1293,10 @@ export default defineComponent({
             hideTimer = null;
           }
           const key = `node:${nearestNode.name}`;
+          if (key === activeKey) {
+            if (tooltipEl.style.display !== "none") positionTooltip(e.offsetX, e.offsetY);
+            return;
+          }
           activeKey = key;
           showNodeTooltip(e.offsetX, e.offsetY, nearestNode.name, nearestNode.value);
           return;
@@ -1378,7 +1306,16 @@ export default defineComponent({
         let bestDist = Infinity;
         let bestIdx = -1;
         for (let i = 0; i < bezierEdges.length; i++) {
-          const d = pointToBezierDistance(mx, my, bezierEdges[i].shape);
+          // Orthogonal tree control points stay inside the rectangle between the endpoints.
+          const { shape } = bezierEdges[i];
+          if (
+            mx < Math.min(shape.x1, shape.x2) - hitThreshold ||
+            mx > Math.max(shape.x1, shape.x2) + hitThreshold ||
+            my < Math.min(shape.y1, shape.y2) - hitThreshold ||
+            my > Math.max(shape.y1, shape.y2) + hitThreshold
+          )
+            continue;
+          const d = pointToBezierDistance(mx, my, shape);
           if (d < bestDist) {
             bestDist = d;
             bestIdx = i;
@@ -1392,6 +1329,10 @@ export default defineComponent({
           }
           const edge = bezierEdges[bestIdx];
           const key = `edge:${edge.parentName}->${edge.childName}`;
+          if (key === activeKey) {
+            if (tooltipEl.style.display !== "none") positionTooltip(e.offsetX, e.offsetY);
+            return;
+          }
           activeKey = key;
           showEdgeTooltip(e.offsetX, e.offsetY, edge.parentName, edge.childName);
         } else if (activeKey) {
@@ -1414,13 +1355,21 @@ export default defineComponent({
         hideTooltip();
       };
 
-      zr.on("mousemove", onMouseMove);
+      // ECharts updates overlapping labels automatically on graph zoom, but skips tree zoom.
+      const refreshLabels = debounce(() => chart.updateLabelLayout(), 100);
+      const onTreeRoam = (event: { zoom?: number }) => {
+        if (event.zoom) refreshLabels();
+      };
+      if (data?.hostModel.get("labelLayout")?.hideOverlap) chart.on("treeroam", onTreeRoam);
+      if (data) zr.on("mousemove", onMouseMove);
       zr.on("globalout", onGlobalOut);
+      zr.on("mousewheel", onGlobalOut);
+      zr.on("mousedown", onGlobalOut);
 
       // Graph mode: ECharts fires mouseover/mouseout for graph series edges.
       // These share the same showEdgeTooltip/hideTooltip as tree mode.
       const onEChartsEdgeMouseover = (params: any) => {
-        if (params.dataType !== "edge") return;
+        if (params.dataType !== "edge" || params.event?.event?.buttons) return;
         const parentName = params.data?.source ?? "";
         const childName = params.data?.target ?? "";
         if (!parentName || !childName) return;
@@ -1448,7 +1397,7 @@ export default defineComponent({
 
       // Node hover → animate adjacent edges
       const onNodeMouseover = (params: any) => {
-        if (params.dataType !== "node") return;
+        if (params.dataType !== "node" || params.event?.event?.buttons) return;
         updateEdgeStylesForHover(params.data?.id ?? params.name ?? null);
       };
       const onNodeMouseout = (params: any) => {
@@ -1462,114 +1411,61 @@ export default defineComponent({
       chart.on("mouseout", onNodeMouseout);
 
       return () => {
-        zr.off("mousemove", onMouseMove);
+        chart.off("treeroam", onTreeRoam);
+        refreshLabels.cancel();
+        if (data) zr.off("mousemove", onMouseMove);
         zr.off("globalout", onGlobalOut);
+        zr.off("mousewheel", onGlobalOut);
+        zr.off("mousedown", onGlobalOut);
         chart.off("mouseover", onEChartsEdgeMouseover);
         chart.off("mouseout", onEChartsEdgeMouseout);
         chart.off("mouseover", onNodeMouseover);
         chart.off("mouseout", onNodeMouseout);
-        chart.off("finished", debouncedBuild);
-        if (buildTimer) clearTimeout(buildTimer);
         if (hideTimer) clearTimeout(hideTimer);
         tooltipEl.remove();
       };
     };
 
-    // Set up edge tooltips whenever chart is (re)created for tree view
-    watch(
-      chartKey,
-      async () => {
-        // Clean up previous handlers
-        if (edgeTooltipCleanup) {
-          edgeTooltipCleanup();
-          edgeTooltipCleanup = null;
-        }
-        // Cancel any pending setup to avoid duplicates
-        if (pendingTooltipSetup) {
-          clearTimeout(pendingTooltipSetup);
-          pendingTooltipSetup = null;
-        }
-        await nextTick();
-        pendingTooltipSetup = setTimeout(() => {
-          pendingTooltipSetup = null;
-          const chart = chartRendererRef.value?.chart;
-          if (chart) {
-            edgeTooltipCleanup = setupTreeEdgeTooltips(chart);
-          }
-        }, 300);
-      },
-      { flush: "post" },
-    );
+    let tooltipChart: any;
+    let tooltipData: any;
+    let tooltipWidth: number | undefined;
+    let tooltipHeight: number | undefined;
+    let edgeTooltipCleanup: (() => void) | undefined;
 
-    // Watch for data loading completion to set up tooltips on initial load
-    // This handles the case where chartKey changes before the chart is rendered
-    watch(
-      () => loading.value,
-      async (isLoading, wasLoading) => {
-        // Only trigger when loading changes from true to false (data just loaded)
-        if (wasLoading && !isLoading) {
-          // Clean up previous handlers first
-          if (edgeTooltipCleanup) {
-            edgeTooltipCleanup();
-            edgeTooltipCleanup = null;
-          }
-          // Cancel any pending setup to avoid duplicates
-          if (pendingTooltipSetup) {
-            clearTimeout(pendingTooltipSetup);
-            pendingTooltipSetup = null;
-          }
+    const clearTooltips = () => {
+      edgeTooltipCleanup?.();
+      edgeTooltipCleanup = undefined;
+      tooltipChart = tooltipData = undefined;
+    };
 
-          await nextTick();
-          // Longer delay to ensure chart is fully rendered with new data
-          pendingTooltipSetup = setTimeout(() => {
-            pendingTooltipSetup = null;
-            const chart = chartRendererRef.value?.chart;
-            if (chart) {
-              edgeTooltipCleanup = setupTreeEdgeTooltips(chart);
-            }
-          }, 500);
-        }
-      },
-    );
+    const onChartFinished = () => {
+      const chart = chartRendererRef.value?.chart;
+      if (!chart || !filteredGraphData.value.nodes.length) return;
+      const data =
+        resolvedVizType.value === "tree" ? chart.getModel()?.getSeriesByIndex(0)?.getData() : null;
+      const width = chart.getWidth?.();
+      const height = chart.getHeight?.();
+      if (
+        chart === tooltipChart &&
+        data === tooltipData &&
+        width === tooltipWidth &&
+        height === tooltipHeight
+      )
+        return;
 
-    // When visualization type changes (tree↔graph), the chart component is reused
-    // but the series type swaps via setOption. Re-register tooltip handlers so both
-    // ZRender (tree) and ECharts edge events (graph) work correctly after the swap.
-    watch(
-      () => resolvedVizType.value,
-      async () => {
-        if (edgeTooltipCleanup) {
-          edgeTooltipCleanup();
-          edgeTooltipCleanup = null;
-        }
-        // Cancel any pending setup to avoid duplicates
-        if (pendingTooltipSetup) {
-          clearTimeout(pendingTooltipSetup);
-          pendingTooltipSetup = null;
-        }
-        await nextTick();
-        pendingTooltipSetup = setTimeout(() => {
-          pendingTooltipSetup = null;
-          const chart = chartRendererRef.value?.chart;
-          if (chart) {
-            edgeTooltipCleanup = setupTreeEdgeTooltips(chart);
-          }
-        }, 300);
-      },
-    );
+      clearTooltips();
+      edgeTooltipCleanup = setupTreeEdgeTooltips(chart, data);
+      tooltipChart = chart;
+      tooltipData = data;
+      tooltipWidth = width;
+      tooltipHeight = height;
+    };
 
+    watch([chartRendererRef, filteredGraphData], clearTooltips);
     let unmounted = false;
     onBeforeUnmount(() => {
       unmounted = true;
-      // Clear any pending tooltip setup
-      if (pendingTooltipSetup) {
-        clearTimeout(pendingTooltipSetup);
-        pendingTooltipSetup = null;
-      }
-      if (edgeTooltipCleanup) {
-        edgeTooltipCleanup();
-        edgeTooltipCleanup = null;
-      }
+      clearTooltips();
     });
 
     // A relative range keys on its period, so re-stamping "now" alone never forces a second load.
@@ -1629,7 +1525,7 @@ export default defineComponent({
           label: n.label ?? n.id,
           requests: n.requests ?? 0,
           errors: n.errors ?? 0,
-          error_rate: n.error_rate ?? 0,
+          error_rate: serviceNodeErrorRate(n),
           service_type: n.service_type ?? undefined,
         }));
         const edges = (raw.edges ?? [])
@@ -1723,8 +1619,22 @@ export default defineComponent({
     };
 
     const applyFilters = () => {
-      let nodes = [...graphData.value.nodes];
-      let edges = [...graphData.value.edges];
+      // ECharts can retain stale edges when a filtered tree loses branches, even with notMerge.
+      if (!loading.value && resolvedVizType.value === "tree") chartKey.value++;
+      lastChartOptions = null;
+      let nodes: GNode[] = graphData.value.nodes;
+      let edges: GEdge[] = graphData.value.edges;
+
+      if (hasErrorFilter.value) {
+        const levels = selectedHealth.value;
+        nodes = nodes.filter((node) => {
+          const rate = serviceNodeErrorRate(node);
+          if (errorsOnly.value && !(node.errors > 0 || rate > 0)) return false;
+          return !levels.length || levels.includes(serviceHealthFromErrorRate(rate));
+        });
+        const visible = new Set(nodes.map((node) => node.id));
+        edges = edges.filter((e) => visible.has(e.to) && (e.from == null || visible.has(e.from)));
+      }
 
       // Filter by search
       const trimmedSearch = searchFilter.value?.trim();
@@ -1734,9 +1644,15 @@ export default defineComponent({
           nodes.filter((n) => n.label.toLowerCase().includes(search)).map((n) => n.id),
         );
 
-        edges = edges.filter((e) => matchingNodeIds.has(e.from) || matchingNodeIds.has(e.to));
+        edges = edges.filter(
+          (e) => (e.from != null && matchingNodeIds.has(e.from)) || matchingNodeIds.has(e.to),
+        );
 
-        const usedNodeIds = new Set([...edges.map((e) => e.from), ...edges.map((e) => e.to)]);
+        const usedNodeIds = new Set([
+          ...matchingNodeIds,
+          ...edges.map((e) => e.from),
+          ...edges.map((e) => e.to),
+        ]);
         nodes = nodes.filter((n) => usedNodeIds.has(n.id));
       }
 
@@ -1745,13 +1661,26 @@ export default defineComponent({
       filteredGraphData.value = applyGraphCollapse(
         { nodes, edges },
         {
-          mode: collapseMode.value,
+          mode: effectiveCollapseMode.value,
           expandedKinds: expandedKinds.value,
           expandedGroups: expandedGroups.value,
           hiddenKinds: hiddenKinds.value,
           threshold: collapseThreshold.value,
         },
       );
+    };
+
+    watch([errorsOnly, selectedHealth], applyFilters);
+
+    const clearErrorFilter = () => {
+      errorsOnly.value = false;
+      selectedHealth.value = [];
+    };
+
+    const clearFilters = () => {
+      searchFilter.value = "";
+      hiddenKinds.value.clear();
+      clearErrorFilter();
     };
 
     // Watch resolved viz/layout state changes (SearchBar toolbar for the Traces
@@ -1838,6 +1767,7 @@ export default defineComponent({
       // A collapsed boundary node: clicking it expands/collapses that kind
       // instead of opening the side panel.
       const d = params?.data;
+      if (d?.isVirtualRoot) return;
       const clickedId: string | undefined = d?.id ?? d?.name;
       if (d?.is_group || clickedId?.startsWith?.(GROUP_PREFIX)) {
         // Boundary id is `__group_<kind>__<caller>`. Toggle THIS specific group
@@ -1936,6 +1866,11 @@ export default defineComponent({
       kindRows,
       activeFilterCount,
       healthLevels,
+      selectedHealth,
+      errorsOnly,
+      hasErrorFilter,
+      clearErrorFilter,
+      clearFilters,
       stats,
       showSettings,
       lastUpdated,
@@ -1943,9 +1878,11 @@ export default defineComponent({
       selectedStreamFilter,
       availableStreams,
       chartData,
+      renderType,
       chartKey,
       chartRendererRef,
       graphContainerRef,
+      onChartFinished,
       searchObj,
       resolvedVizType,
       loadServiceGraph,
@@ -1955,6 +1892,7 @@ export default defineComponent({
       resetSettings,
       // Adaptive collapse
       collapseMode,
+      effectiveCollapseMode,
       collapseThreshold,
       expandedKinds,
       expandedGroups,

@@ -1088,6 +1088,90 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
     });
   });
 
+  describe("Error filters", () => {
+    const legend = (key: string) => wrapper.get(`[data-test="sg-legend-${key}"]`);
+    const visibleIds = () => wrapper.vm.filteredGraphData.nodes.map((n: any) => n.id);
+
+    it.each(["tree", "graph"])(
+      "filters %s locally by error bands and restores the full chart",
+      async (vizType) => {
+        vi.mocked(serviceGraphService.getCurrentTopology).mockResolvedValueOnce({
+          data: {
+            nodes: [0, 0.5, 1, 5, 10, 11].map((rate, i) => ({
+              id: `n${i}`,
+              requests: 1000,
+              errors: rate * 10,
+              error_rate: i === 1 ? undefined : rate,
+            })),
+            edges: [
+              { from: "n0", to: "n5" },
+              { from: "n4", to: "n5" },
+            ],
+          },
+        } as any);
+        wrapper = createWrapper({}, { vizType });
+        await flushPromises();
+        const series = () => wrapper.vm.chartData.options.series[0];
+        await legend("critical").trigger("click");
+        expect(legend("critical").attributes("aria-pressed")).toBe("true");
+        expect(visibleIds()).toEqual(["n5"]);
+        expect(series().data.map((n: any) => n.id)).toEqual(["n5"]);
+        expect(wrapper.vm.filteredGraphData.edges).toHaveLength(0);
+        await legend("warning").trigger("click");
+        expect(visibleIds()).toEqual(["n4", "n5"]);
+        expect(wrapper.vm.filteredGraphData.edges).toMatchObject([{ from: "n4", to: "n5" }]);
+        await legend("degraded").trigger("click");
+        expect(visibleIds()).toEqual(["n2", "n3", "n4", "n5"]);
+        await legend("clear").trigger("click");
+        await legend("errors-only").trigger("click");
+        expect(visibleIds()).toEqual(["n1", "n2", "n3", "n4", "n5"]);
+        await legend("healthy").trigger("click");
+        expect(visibleIds()).toEqual(["n1"]);
+        await legend("clear").trigger("click");
+        expect(visibleIds()).toHaveLength(6);
+        if (vizType === "graph") expect(series().data).toHaveLength(6);
+        expect(serviceGraphService.getCurrentTopology).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it("replaces the old ECharts tree when filters remove or restore branches", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+      const chart = () => wrapper.get('[data-test="service-graph-chart"]').element;
+      const original = chart();
+      await legend("critical").trigger("click");
+      const filtered = chart();
+      expect(filtered).not.toBe(original);
+      await legend("clear").trigger("click");
+      expect(chart()).not.toBe(filtered);
+    });
+
+    it("keeps individual matches through search and collapse, and recovers from an empty filter", async () => {
+      vi.mocked(serviceGraphService.getCurrentTopology).mockResolvedValueOnce({
+        data: {
+          nodes: [{ id: "caller" }, { id: "db", service_type: "database", error_rate: 15 }],
+          edges: [{ from: "caller", to: "db" }],
+        },
+      } as any);
+      wrapper = createWrapper();
+      await flushPromises();
+      wrapper.vm.setCollapseMode("collapsed");
+      wrapper.vm.setSearchFilter("db");
+      await legend("critical").trigger("click");
+      expect(visibleIds()).toEqual(["db"]);
+      expect(wrapper.vm.kindCounts.database).toBe(1);
+      wrapper.vm.toggleKindVisibility("database");
+      await nextTick();
+      expect(wrapper.find('[data-test="service-graph-no-matches"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="service-graph-no-data-state"]').exists()).toBe(false);
+      await wrapper.get('[data-test="o2-empty-state-action-clear-filters"]').trigger("click");
+      expect(wrapper.vm.searchFilter).toBe("");
+      expect(wrapper.vm.hiddenKinds.size).toBe(0);
+      expect(visibleIds()).toEqual(["caller", "__group_database__caller"]);
+      expect(wrapper.find('[data-test="service-graph-no-matches"]').exists()).toBe(false);
+    });
+  });
+
   describe("Search Filtering", () => {
     it("should filter nodes by search term", async () => {
       wrapper = createWrapper();
@@ -1658,6 +1742,124 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       expect(wrapper.vm.searchObj.meta.serviceGraphVisualizationType).toBe("graph");
     });
 
+    it("skips tooltip hit testing while panning and reuses tree geometry across roam events", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+      const renderer = wrapper.getComponent({ name: "ChartRenderer" });
+      expect(renderer.props("selectDataZoom")).toBe(false);
+      const dom = document.createElement("div");
+      const zr = { on: vi.fn(), off: vi.fn() };
+      const group = {
+        transformCoordToLocal: vi.fn((x, y) => [x, y]),
+        children: () => [
+          {
+            type: "bezier-curve",
+            shape: { x1: 0, y1: 0, x2: 200, y2: 0, cpx1: 80, cpy1: 0, cpx2: 120, cpy2: 0 },
+          },
+        ],
+      };
+      const data = {
+        hostModel: { get: () => ({ hideOverlap: true }) },
+        count: () => 2,
+        getItemLayout: vi.fn((i) => ({ x: 200 * i, y: 0 })),
+        getName: (i: number) => (i ? "service-b" : "service-a"),
+        getRawDataItem: (i: number) => mockApiResponse.data.nodes[i],
+        get: () => 1000,
+        getItemGraphicEl: () => ({ parent: group }),
+      };
+      const chart = {
+        getDom: () => dom,
+        getModel: () => ({ getSeriesByIndex: () => ({ getData: () => data }) }),
+        updateLabelLayout: vi.fn(),
+        getZr: () => zr,
+        on: vi.fn(),
+        off: vi.fn(),
+        dispatchAction: vi.fn(),
+      };
+      wrapper.vm.chartRendererRef = { chart };
+      renderer.vm.$emit("finished");
+      renderer.vm.$emit("finished");
+      expect(chart.dispatchAction).not.toHaveBeenCalled();
+      expect(data.getItemLayout).toHaveBeenCalledTimes(2);
+      const move = zr.on.mock.calls.find(([event]) => event === "mousemove")![1];
+      move({ offsetX: 100, offsetY: 0, event: { buttons: 1 } });
+      expect(group.transformCoordToLocal).not.toHaveBeenCalled();
+      move({ offsetX: 100, offsetY: 0, event: { buttons: 0 } });
+      expect(dom.textContent).toContain("50.00ms");
+      move({ offsetX: 200, offsetY: 0, event: { buttons: 0 } });
+      expect(dom.textContent).toContain("service-b");
+      const roam = chart.on.mock.calls.find(([event]) => event === "treeroam")![1];
+      vi.useFakeTimers();
+      try {
+        roam({ dx: 5, dy: 10 });
+        vi.runOnlyPendingTimers();
+        expect(chart.updateLabelLayout).not.toHaveBeenCalled();
+        roam({ zoom: 1.1 });
+        roam({ zoom: 1.2 });
+        vi.runOnlyPendingTimers();
+        expect(chart.updateLabelLayout).toHaveBeenCalledTimes(1);
+        roam({ zoom: 1.3 });
+        wrapper.unmount();
+        vi.runOnlyPendingTimers();
+        expect(chart.updateLabelLayout).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(zr.off).toHaveBeenCalledWith("mousemove", move);
+      expect(dom.children).toHaveLength(0);
+    });
+
+    it("uses canvas for large graphs while preserving animated SVG agent highlights", async () => {
+      const nodes = Array.from({ length: 250 }, (_, i) => ({ id: String(i), label: String(i) }));
+      vi.mocked(serviceGraphService.getCurrentTopology).mockResolvedValue({
+        data: { nodes, edges: [] },
+      } as any);
+      wrapper = createWrapper();
+      await flushPromises();
+      const renderer = () => wrapper.getComponent({ name: "ChartRenderer" }).props("renderType");
+      expect(renderer()).toBe("canvas");
+      await wrapper.setProps({ agentHighlight: true });
+      expect(renderer()).toBe("svg");
+      await wrapper.setProps({ agentHighlight: false });
+      wrapper.vm.searchFilter = "249";
+      wrapper.vm.applyFilters();
+      await nextTick();
+      expect(renderer()).toBe("svg");
+    });
+
+    it("uses native adjacency emphasis without replacing links on large graph hover", async () => {
+      const nodes = Array.from({ length: 201 }, (_, i) => ({
+        id: String(i),
+        label: String(i),
+        requests: 1,
+        errors: 0,
+      }));
+      const edges = nodes
+        .slice(1)
+        .map((n) => ({ from: "0", to: n.id, total_requests: 1, failed_requests: 0 }));
+      vi.mocked(serviceGraphService.getCurrentTopology).mockResolvedValue({
+        data: { nodes, edges },
+      } as any);
+      wrapper = createWrapper({}, { vizType: "graph" });
+      await flushPromises();
+      const renderer = wrapper.getComponent({ name: "ChartRenderer" });
+      const zr = { on: vi.fn(), off: vi.fn() };
+      const chart = {
+        getDom: () => document.createElement("div"),
+        getZr: () => zr,
+        on: vi.fn(),
+        off: vi.fn(),
+        setOption: vi.fn(),
+      };
+      wrapper.vm.chartRendererRef = { chart };
+      renderer.vm.$emit("finished");
+      expect(wrapper.vm.chartData.options.series[0].emphasis.focus).toBe("adjacency");
+      const handlers = chart.on.mock.calls.filter(([event]) => event === "mouseover");
+      expect(handlers.length).toBeGreaterThan(0);
+      for (const [, handler] of handlers) handler({ dataType: "node", data: nodes[0] });
+      expect(chart.setOption).not.toHaveBeenCalled();
+    });
+
     it("should cleanup tooltip handlers when switching modes via searchObj.meta", async () => {
       wrapper = createWrapper();
       await flushPromises();
@@ -1950,6 +2152,27 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
         tool: 0,
         model: 0,
       });
+    });
+
+    it("shows health matches against the full inventory including agents, tools and models", async () => {
+      vi.mocked(serviceGraphService.getCurrentTopology).mockResolvedValueOnce({
+        data: {
+          nodes: [
+            { id: "api" },
+            { id: "agent", service_type: "agent" },
+            { id: "tool", service_type: "tool", error_rate: 20 },
+            { id: "model", service_type: "model" },
+          ],
+          edges: [],
+        },
+      } as any);
+      wrapper = createWrapper();
+      await flushPromises();
+      const count = wrapper.get('[data-test="service-graph-entity-count"]');
+      expect(count.text()).toMatch(/^4/);
+      await wrapper.get('[data-test="sg-legend-critical"]').trigger("click");
+      expect(count.text()).toMatch(/^1 \/ 4/);
+      expect(wrapper.vm.totalEntities).toBe(4);
     });
 
     it("sums every kind into totalEntities for the header inventory chip", async () => {

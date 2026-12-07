@@ -238,6 +238,11 @@ export default defineComponent({
       type: Object,
       default: () => ({ options: {} }),
     },
+    /** Roaming charts need drag gestures for panning instead of the toolbox rectangle. */
+    selectDataZoom: {
+      type: Boolean,
+      default: true,
+    },
     renderType: {
       type: String,
       default: "canvas",
@@ -437,6 +442,15 @@ export default defineComponent({
       }
     };
 
+    const armDataZoom = () => {
+      if (!props.selectDataZoom) return;
+      chart?.dispatchAction({
+        type: "takeGlobalCursor",
+        key: "dataZoomSelect",
+        dataZoomSelectActive: true,
+      });
+    };
+
     // restore chart and select datazoom button
     const restoreChart = () => {
       // Restore rebuilds from the last full option, which lacks the legend clicks merged in since.
@@ -447,11 +461,7 @@ export default defineComponent({
       if (selected) chart?.setOption({ legend: [{ selected }] }, { lazyUpdate: true });
       syncPieLegendSelection({ ...(chart?.getOption()?.legend?.[0]?.selected ?? {}) });
       // we need that toolbox datazoom button initially selected
-      chart?.dispatchAction({
-        type: "takeGlobalCursor",
-        key: "dataZoomSelect",
-        dataZoomSelectActive: true,
-      });
+      armDataZoom();
     };
 
     // Rows a panel scrolled to, kept across re-renders; only panels whose extras flag rowScroll set it.
@@ -950,11 +960,7 @@ export default defineComponent({
       window.addEventListener("resize", windowResizeEventCallback);
 
       // we need that toolbox datazoom button initially selected
-      chart?.dispatchAction({
-        type: "takeGlobalCursor",
-        key: "dataZoomSelect",
-        dataZoomSelectActive: true,
-      });
+      armDataZoom();
 
       applySvgPrintViewBox();
     };
@@ -1290,11 +1296,7 @@ export default defineComponent({
         windowResizeEventCallback();
 
         // we need that toolbox datazoom button initially selected
-        chart?.dispatchAction({
-          type: "takeGlobalCursor",
-          key: "dataZoomSelect",
-          dataZoomSelectActive: true,
-        });
+        armDataZoom();
       } catch (e: any) {
         emit("error", {
           message: e,
@@ -1355,11 +1357,7 @@ export default defineComponent({
           // for that we required to dispatch an event
           // while dispatching an event we need to pass a datazoomselectactive as true
           // this action is available in the echarts docs in list of brush actions
-          chart?.dispatchAction({
-            type: "takeGlobalCursor",
-            key: "dataZoomSelect",
-            dataZoomSelectActive: true,
-          });
+          armDataZoom();
           windowResizeEventCallback();
         } catch (e: any) {
           emit("error", {

@@ -1,9 +1,21 @@
+import {
+  forceCollide,
+  forceLink,
+  forceManyBody,
+  forceSimulation,
+  type SimulationLinkDatum,
+  type SimulationNodeDatum,
+} from "d3-force";
 import { toZonedTime } from "date-fns-tz";
 import { computeTreeLayout } from "./computeTreeLayout";
 import { resolveModelVendorLogo } from "./modelVendorLogo";
 import { classifyEntity } from "./serviceClassification";
 import { cssToken } from "@/utils/theme";
-import { serviceHealthFromErrorRate, type ServiceHealthStatus } from "./serviceHealth";
+import {
+  serviceHealthFromErrorRate,
+  serviceNodeErrorRate,
+  type ServiceHealthStatus,
+} from "./serviceHealth";
 import { gt } from "@/types/i18n";
 import { escapeHtml } from "@/utils/html";
 import { dataZoomBrushStyle } from "@/utils/chartTheme";
@@ -237,6 +249,21 @@ export const convertTraceServiceMapData = (
   return { options };
 };
 
+// The animated agent halo depends on SVG. Canvas avoids a DOM node for every shape on large graphs.
+export const serviceGraphRenderer = (nodeCount: number, agentHighlight: boolean) =>
+  !agentHighlight && nodeCount >= 200 ? "canvas" : "svg";
+
+// Dense rows need to spread faster than the symbols. At maximum zoom the rows
+// are at least 32 pixels apart while symbols and text grow to twice their size.
+const serviceGraphZoom = (pitch: number, defaultMax: number, crowdedBelow = 20) => {
+  const max = Math.max(defaultMax, Math.ceil(32 / pitch));
+  return {
+    nodeScaleRatio: pitch < crowdedBelow ? 1 / (max - 1) : 1,
+    ...(pitch < crowdedBelow ? { labelLayout: { hideOverlap: true } } : {}),
+    scaleLimit: { min: 0.4, max },
+  };
+};
+
 /**
  * Convert service graph data (nodes/edges) to ECharts tree format
  * @param graphData - Object containing nodes and edges arrays
@@ -254,6 +281,9 @@ export const convertServiceGraphToTree = (
   // regular Service Graph tab this is false and agents render like any node.
   agentHighlight: boolean = false,
 ) => {
+  const nodesById = new Map(graphData.nodes.map((node) => [node.id, node]));
+  const useCanvas = serviceGraphRenderer(graphData.nodes.length, agentHighlight) === "canvas";
+
   // Build adjacency map for edges
   const edgesMap = new Map<string, any[]>();
   graphData.edges.forEach((edge: any) => {
@@ -261,15 +291,6 @@ export const convertServiceGraphToTree = (
       edgesMap.set(edge.from, []);
     }
     edgesMap.get(edge.from)!.push(edge);
-  });
-
-  // Build reverse adjacency map (incoming edges)
-  const incomingEdgesMap = new Map<string, any[]>();
-  graphData.edges.forEach((edge: any) => {
-    if (!incomingEdgesMap.has(edge.to)) {
-      incomingEdgesMap.set(edge.to, []);
-    }
-    incomingEdgesMap.get(edge.to)!.push(edge);
   });
 
   // Find all root nodes (nodes with no *real* incoming edge). The synthetic
@@ -300,12 +321,26 @@ export const convertServiceGraphToTree = (
   // and a label needs a bit less than that pitch to clear its neighbour.
   // Number of leaf ROWS drives the height — count nodes with no children in the
   // spanning tree (parents stack between their kids, so they don't add rows).
-  const parentIds = new Set(graphData.edges.map((e: any) => e.from).filter((f: any) => f != null));
-  const leafRows = Math.max(1, graphData.nodes.filter((n: any) => !parentIds.has(n.id)).length);
+  // Shared dependencies belong to their first caller. Count and render the
+  // same spanning forest so every other caller gets a leaf row when needed.
+  const childrenById = new Map<string, any[]>();
+  let leafRows = 0;
+  const visit = (nodeId: string): boolean => {
+    if (childrenById.has(nodeId) || !nodesById.has(nodeId)) return false;
+    const children: any[] = [];
+    childrenById.set(nodeId, children);
+    for (const edge of edgesMap.get(nodeId) ?? []) {
+      if (visit(edge.to)) children.push(edge);
+    }
+    if (!children.length) leafRows++;
+    return true;
+  };
+  // Visit real roots first, then any disconnected cycles in input order.
+  const roots = [...rootNodes, ...graphData.nodes].filter((node) => visit(node.id));
   // Usable vertical pixels: panel minus the top/bottom series insets (~4% each).
   const usableH = Math.max(120, canvasHeight * 0.92);
   // Pixels each leaf row gets after ECharts compresses the tree to fit the panel.
-  const pitch = usableH / leafRows;
+  const pitch = usableH / Math.max(1, leafRows);
   // A row's visual height is the LARGER of its node symbol and its TWO-LINE label
   // (a bold name line + a smaller "N req" line). Both must fit inside the pitch
   // (with a breathing gap) or rows collide. The two-line label is the real
@@ -316,7 +351,7 @@ export const convertServiceGraphToTree = (
   // Two-line label total height ≈ nameFont*1.35 + reqFont*1.35, with req ≈ 0.83×
   // name. So total ≈ nameFont * 1.35 * 1.83 ≈ nameFont * 2.47. Invert to get the
   // name font that fits `avail`, capped at the comfortable 12px, floored at 7px.
-  const labelFontSize = Math.max(7, Math.min(12, Math.floor(avail / 2.47)));
+  const labelFontSize = avail < 18 ? 12 : Math.max(7, Math.min(12, Math.floor(avail / 2.47)));
   const reqFontSize = Math.max(6, Math.round(labelFontSize * 0.83));
   const nameLineHeight = Math.round(labelFontSize * 1.35);
   const reqLineHeight = Math.round(reqFontSize * 1.35);
@@ -331,32 +366,10 @@ export const convertServiceGraphToTree = (
   // Tighten the label offset from the node as things shrink.
   const labelDistance = Math.max(3, Math.round(labelFontSize / 2));
 
-  // Track all visited nodes across all trees to find orphaned components
-  const globalVisited = new Set<string>();
-
-  // Helper to build tree recursively
-  // incomingEdge: the edge that led to this node (for direction-aware metrics)
-  const buildTree = (
-    nodeId: string,
-    visited = new Set<string>(),
-    incomingEdge: any = null,
-  ): any => {
-    if (visited.has(nodeId)) return null; // Prevent cycles within this path
-    // The service graph is a DAG, not a tree: a node shared by multiple parents
-    // (e.g. `cart` called from many services) would otherwise be re-expanded
-    // under each parent, exploding the tree. Render each node exactly once at
-    // its first-encountered position (DAG → spanning tree).
-    if (globalVisited.has(nodeId)) return null;
-    visited.add(nodeId);
-    globalVisited.add(nodeId);
-
-    const node = graphData.nodes.find((n: any) => n.id === nodeId);
-    if (!node) return null;
-
+  const buildTree = (nodeId: string, incomingEdge: any = null): any => {
+    const node = nodesById.get(nodeId);
     const outgoingEdges = edgesMap.get(nodeId) || [];
-    const children = outgoingEdges
-      .map((edge: any) => buildTree(edge.to, new Set(visited), edge))
-      .filter((child: any) => child !== null);
+    const children = (childrenById.get(nodeId) ?? []).map((edge) => buildTree(edge.to, edge));
 
     // The node's own request count, as the graph view shows it; edge traffic stays on the edges.
     let totalRequests: number;
@@ -373,8 +386,7 @@ export const convertServiceGraphToTree = (
     }
 
     // Node border: colored by this node's error rate relative to baseline
-    const nodeErrorRate =
-      node.error_rate ?? (node.requests > 0 ? (node.errors / node.requests) * 100 : 0);
+    const nodeErrorRate = serviceNodeErrorRate(node);
     const borderColor = nodeBorderColor(serviceHealthFromErrorRate(nodeErrorRate), isDarkMode);
 
     // Tree edges are always neutral gray — color belongs on node borders only
@@ -412,7 +424,7 @@ export const convertServiceGraphToTree = (
         // Neutral drop shadow for every node. Agents no longer carry a static
         // indigo glow — their emphasis is the animated radar-ping halo baked
         // into the symbol (highlighted mode only).
-        shadowBlur: 10,
+        shadowBlur: useCanvas ? 0 : 10,
         shadowColor: isDarkMode ? "rgba(0, 0, 0, 0.3)" : "rgba(0, 0, 0, 0.1)",
         shadowOffsetX: 0,
         shadowOffsetY: 0,
@@ -490,19 +502,7 @@ export const convertServiceGraphToTree = (
     };
   };
 
-  // Start with root nodes
-  let treeData = rootNodes.map((node: any) => buildTree(node.id)).filter((n: any) => n !== null);
-
-  // Find unvisited nodes (disconnected components or cycles)
-  const unvisitedNodes = graphData.nodes.filter((n: any) => !globalVisited.has(n.id));
-
-  // Add unvisited nodes as separate root trees
-  if (unvisitedNodes.length > 0) {
-    const additionalTrees = unvisitedNodes
-      .map((node: any) => buildTree(node.id))
-      .filter((n: any) => n !== null);
-    treeData = [...treeData, ...additionalTrees];
-  }
+  const treeData = roots.map((node) => buildTree(node.id));
 
   // If still no tree data, create a flat structure
   if (treeData.length === 0 && graphData.nodes.length > 0) {
@@ -546,10 +546,15 @@ export const convertServiceGraphToTree = (
       ? [
           {
             name: "Services",
+            isVirtualRoot: true,
             symbolSize: 1,
             itemStyle: { opacity: 0 },
             label: { show: false },
-            children: treeData,
+            // Edges to the invisible root are not real service calls.
+            children: treeData.map((node) => ({
+              ...node,
+              lineStyle: { ...node.lineStyle, opacity: 0 },
+            })),
           },
         ]
       : treeData;
@@ -580,10 +585,7 @@ export const convertServiceGraphToTree = (
         // to extremes (the "erratic" feel), and wheel zoom centers on the cursor
         // so you can focus an area. The +/- buttons drive the same zoom.
         roam: true,
-        // Nodes + labels track zoom 1:1 (tree default 0.4 barely grew them);
-        // matches the graph view so both feel the same when focusing in.
-        nodeScaleRatio: 1,
-        scaleLimit: { min: 0.4, max: 4 },
+        ...serviceGraphZoom(pitch, 4),
         selectedMode: "single",
         label: {
           position: layoutType === "vertical" ? "bottom" : "right",
@@ -615,6 +617,28 @@ export const convertServiceGraphToTree = (
   };
 
   return { options, positions: null };
+};
+
+const computeLargeForceLayout = (
+  nodes: { id: string }[],
+  edges: { source: string; target: string }[],
+) => {
+  type Point = SimulationNodeDatum & { id: string };
+  // D3 mutates coordinates and replaces link IDs with node references.
+  const points: Point[] = nodes.map(({ id }) => ({ id }));
+  const links = edges.map(({ source, target }) => ({ source, target }));
+  const springs = forceLink<Point, SimulationLinkDatum<Point>>(links).id((node) => node.id);
+
+  // Barnes–Hut repulsion avoids all-pairs work. Fixed ticks keep refreshes deterministic.
+  const ticks = 36;
+  forceSimulation(points)
+    .stop()
+    .alphaDecay(1 - Math.pow(0.001, 1 / ticks))
+    .force("links", springs)
+    .force("charge", forceManyBody())
+    .force("collision", forceCollide(10).iterations(3))
+    .tick(ticks);
+  return new Map(points.map((point) => [point.id, point]));
 };
 
 /**
@@ -1314,6 +1338,7 @@ export const convertServiceGraphToNetwork = (
   // Layered ranks: rank 0 = no inbound edge; rank = 1 + max(pred ranks).
   // The `seen` guard breaks cycles.
   const rank = new Map<string, number>();
+  let maxRank = 0;
   if (normalizedLayoutType === "layered") {
     const preds = new Map<string, string[]>();
     validNodes.forEach((n: any) => preds.set(n.id, []));
@@ -1345,7 +1370,7 @@ export const convertServiceGraphToNetwork = (
     graphData.edges.forEach((e: any) => {
       if (e.from != null) hasOutgoing.add(e.from);
     });
-    const maxRank = Math.max(0, ...Array.from(rank.values()));
+    maxRank = Math.max(0, ...rank.values());
     validNodes.forEach((n: any) => {
       if (n.service_type && !hasOutgoing.has(n.id)) {
         rank.set(n.id, maxRank); // terminal (leaf) inferred dependency
@@ -1371,13 +1396,22 @@ export const convertServiceGraphToNetwork = (
     });
   }
 
+  // ECharts fits the outermost rows into 80% of the canvas in graph mode.
+  const rankPitch = (count: number) =>
+    count > 1 ? Math.max(1, canvasHeight * 0.8) / (count - 1) : Infinity;
+  const denseForce = normalizedLayoutType === "force" && validNodes.length > 12;
+  // The circular force layout needs space on both sides of each node for neighbouring labels.
+  const tightestPitch = denseForce
+    ? Math.max(1, Math.min(canvasWidth, canvasHeight) * 0.8) / (3 * Math.sqrt(validNodes.length))
+    : rankPitch(Math.max(0, ...rankSize.values()));
+
   const nodes = validNodes.map((node: any) => {
     const metrics = nodeMetrics.get(node.id) || {
       requests: 0,
       errors: 0,
       connections: 0,
     };
-    const errorRate = metrics.requests > 0 ? (metrics.errors / metrics.requests) * 100 : 0;
+    const errorRate = serviceNodeErrorRate(node);
 
     const borderColor = nodeBorderColor(serviceHealthFromErrorRate(errorRate), isDarkMode);
 
@@ -1413,6 +1447,7 @@ export const convertServiceGraphToNetwork = (
       service_type: node.service_type,
       value: metrics.requests,
       errors: metrics.errors,
+      error_rate: errorRate,
       symbol: iconDataUrl,
       symbolSize,
       // itemStyle opacity is needed for emphasis.focus adjacency dimming to work
@@ -1454,8 +1489,7 @@ export const convertServiceGraphToNetwork = (
       // Layered: x from rank column (left→right); dependencies pinned right.
       // y spreads same-rank nodes evenly down the column.
       const r = rank.get(node.id) ?? 0;
-      const maxRank = Math.max(1, ...Array.from(rank.values()));
-      const colGap = canvasWidth / (maxRank + 1);
+      const colGap = canvasWidth / (Math.max(1, maxRank) + 1);
       nodeData.x = colGap * (r + 0.5);
       const count = rankSize.get(r) ?? 1;
       const rowGap = canvasHeight / (count + 1);
@@ -1577,7 +1611,9 @@ export const convertServiceGraphToNetwork = (
   // Columns = call depth from root services; rows = nodes within each column.
   // Positions are mapped directly to canvas pixels so nodes fill the full space.
   if (normalizedLayoutType === "force" && !hasPositions) {
-    const positions = computeForceLayout(nodes, graphData.edges, canvasWidth, canvasHeight);
+    const positions = denseForce
+      ? computeLargeForceLayout(nodes, edges)
+      : computeForceLayout(nodes, graphData.edges, canvasWidth, canvasHeight);
     nodes.forEach((node: any) => {
       const pos = positions.get(node.id);
       if (pos) {
@@ -1587,6 +1623,10 @@ export const convertServiceGraphToNetwork = (
       }
     });
   }
+
+  // A single scale keeps request volumes comparable across sparse and crowded ranks.
+  const largestSymbol = Math.max(1, ...nodes.map((node) => node.symbolSize));
+  const symbolScale = Math.min(1, Math.max(10, tightestPitch - 5) / largestSymbol);
 
   // Set per-node label position based on x/y to avoid canvas edge clipping.
   // Must include all styling props since per-node label does not fully inherit series-level label.
@@ -1605,7 +1645,11 @@ export const convertServiceGraphToNetwork = (
     const x = node.x ?? 0;
     const y = node.y ?? 0;
     let position: string;
-    if (y >= bottomThreshold) {
+    node.symbolSize *= symbolScale;
+    const pitch = denseForce ? tightestPitch : rankPitch(rankSize.get(rank.get(node.id) ?? 0) ?? 0);
+    if (pitch < node.symbolSize + 30) {
+      position = "right";
+    } else if (y >= bottomThreshold) {
       // Bottom nodes: right side has leftover canvas space; bottom-right corner → right avoids bottom clip
       position = "bottom";
     } else if (x >= rightThreshold) {
@@ -1645,18 +1689,17 @@ export const convertServiceGraphToNetwork = (
         links: edges,
         // Pan + bounded wheel-zoom (scaleLimit below tames the extremes).
         roam: true,
-        // Nodes + labels scale 1:1 with zoom (default 0.6 makes them grow
-        // sub-linearly, so zooming in spread the layout but barely enlarged the
-        // nodes — they looked static). 1.0 = "focus in and everything gets
-        // bigger", the expected map-like behaviour; bounded by scaleLimit.
-        nodeScaleRatio: 1,
+        ...(denseForce
+          ? // Local gaps in force clusters can be much smaller than the average pitch.
+            serviceGraphZoom(
+              tightestPitch,
+              Math.max(5, Math.ceil(72 / tightestPitch)),
+              largestSymbol,
+            )
+          : serviceGraphZoom(tightestPitch, 3)),
         draggable: false,
         focusNodeAdjacency: true,
         selectedMode: "single", // Enable single node selection
-        scaleLimit: {
-          min: 0.4,
-          max: 3,
-        },
         animationDurationUpdate: 200,
         animationEasingUpdate: "cubicOut",
         label: {

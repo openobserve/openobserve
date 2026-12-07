@@ -18327,6 +18327,7 @@
       "noStreamsDetected": "No se detectaron streams. Asegúrese de que las métricas del gráfico de servicio incluyan etiquetas stream_name.",
       "borderColor": "Color del borde",
       "borderColorMetric": "Errores",
+      "errorsOnly": "Solo errores",
       "dashedRingInferred": "Anillo discontinuo: dependencia inferida",
       "nodeSize": "Tamaño del nodo",
       "nodeSizeMetric": "Solicitudes",

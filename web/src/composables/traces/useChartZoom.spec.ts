@@ -50,6 +50,63 @@ describe("useChartZoom", () => {
     expect(calls[1].opt.series[0].zoom).toBeCloseTo(2);
   });
 
+  it.each(["tree", "graph"])(
+    "uses the bounded %s wheel action without copying or replacing the series",
+    (type) => {
+      const chart = {
+        getModel: () => ({
+          getSeriesByIndex: () => ({
+            subType: type,
+            option: { scaleLimit: { min: 0.4, max: 24 }, zoom: 8 },
+          }),
+        }),
+        getWidth: () => 1200,
+        getHeight: () => 800,
+        getOption: vi.fn(),
+        setOption: vi.fn(),
+        dispatchAction: vi.fn(),
+      };
+      const { zoomIn, zoomOut } = useChartZoom(() => chart);
+      zoomIn();
+      zoomOut();
+      expect(chart.dispatchAction).toHaveBeenCalledWith({
+        type: `${type}Roam`,
+        seriesIndex: 0,
+        originX: 600,
+        originY: 400,
+        zoom: CHART_ZOOM_STEP,
+      });
+      expect(chart.dispatchAction).toHaveBeenLastCalledWith(
+        expect.objectContaining({ zoom: 1 / CHART_ZOOM_STEP }),
+      );
+      expect(chart.getOption).not.toHaveBeenCalled();
+      expect(chart.setOption).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps a real node under the zoom anchor when the center lies between columns", () => {
+    const data = {
+      eachItemGraphicEl: (visit: (el: unknown, index: number) => void) =>
+        [
+          [600, 400],
+          [350, 390],
+          [800, 410],
+        ].forEach((point, i) => visit({ transformCoordToGlobal: () => point }, i)),
+      getRawDataItem: (i: number) => (i === 0 ? { isVirtualRoot: true } : { id: String(i) }),
+    };
+    const series = { subType: "tree", option: { scaleLimit: { max: 20 } }, getData: () => data };
+    const chart = {
+      getModel: () => ({ getSeriesByIndex: () => series }),
+      getWidth: () => 1200,
+      getHeight: () => 800,
+      dispatchAction: vi.fn(),
+    };
+    useChartZoom(() => chart).zoomIn();
+    expect(chart.dispatchAction).toHaveBeenCalledWith(
+      expect.objectContaining({ originX: 800, originY: 410 }),
+    );
+  });
+
   it("treats a missing zoom as 1", () => {
     const { chart, calls } = fakeChart();
     useChartZoom(() => chart).zoomIn();

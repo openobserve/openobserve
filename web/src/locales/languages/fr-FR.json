@@ -18327,6 +18327,7 @@
       "noStreamsDetected": "Aucun flux n'a été détecté. Assurez-vous que les métriques du graphe des services incluent le label stream_name.",
       "borderColor": "Couleur de la bordure",
       "borderColorMetric": "Erreurs",
+      "errorsOnly": "Erreurs uniquement",
       "dashedRingInferred": "Anneau en pointillés : dépendance déduite",
       "nodeSize": "Taille du nœud",
       "nodeSizeMetric": "Requêtes",

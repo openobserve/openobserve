@@ -18325,6 +18325,7 @@
       "noStreamsDetected": "No streams detected. Ensure service graph metrics include stream_name labels.",
       "borderColor": "Border Color",
       "borderColorMetric": "Errors",
+      "errorsOnly": "เฉพาะข้อผิดพลาด",
       "dashedRingInferred": "วงแหวนเส้นประ: การพึ่งพาที่อนุมานได้",
       "nodeSize": "Node Size",
       "nodeSizeMetric": "Requests",
