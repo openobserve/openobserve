@@ -252,16 +252,6 @@ fn job_pause_reason() -> Option<String> {
     })
 }
 
-/// Only search-job result files under `result/` may be read back from object storage.
-pub fn is_search_job_result_path(path: &str) -> bool {
-    use std::path::{Component, Path};
-    path.starts_with("result/")
-        && path.ends_with(".result.json")
-        && Path::new(path)
-            .components()
-            .all(|c| matches!(c, Component::Normal(_)))
-}
-
 /// Tries every job of the org and returns the first storage error.
 pub async fn delete_org_result_files(org_id: &str) -> Result<(), anyhow::Error> {
     let jobs = list_status_by_org_id(org_id).await?;
@@ -388,22 +378,6 @@ pub async fn delete_result(paths: Vec<String>) -> Result<(), anyhow::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_is_search_job_result_path() {
-        assert!(is_search_job_result_path(
-            "result/2026/09/29/abc123/final.result.json"
-        ));
-        assert!(is_search_job_result_path(
-            "result/2026/09/29/abc123/0.result.json"
-        ));
-        assert!(!is_search_job_result_path("files/otherorg/logs/x.parquet"));
-        assert!(!is_search_job_result_path(
-            "result/../files/otherorg/secret.result.json"
-        ));
-        assert!(!is_search_job_result_path("/result/x.result.json"));
-        assert!(!is_search_job_result_path("result/x.parquet"));
-    }
 
     #[tokio::test]
     async fn job_pause_reason_follows_the_installation_gate() {

@@ -105,12 +105,12 @@ impl Search for Searcher {
         match ret {
             Ok(mut ret) => {
                 ret.set_took(start.elapsed().as_millis() as usize);
-                let result_path = match req.result_path.filter(|_| is_job) {
-                    Some(path) => store_job_result(path, &req.trace_id, &mut ret).await?,
-                    None => None,
-                };
-                let response = match result_path {
-                    Some(_) => Vec::new(),
+                let result_path = req.result_path.filter(|_| is_job);
+                let response = match &result_path {
+                    Some(path) => {
+                        store_job_result(path, &req.trace_id, &mut ret).await?;
+                        Vec::new()
+                    }
                     None => json::to_vec(&ret).map_err(|e| {
                         Status::internal(format!("failed to serialize search response: {e}"))
                     })?,
@@ -225,7 +225,7 @@ impl Search for Searcher {
         req: Request<GetResultRequest>,
     ) -> Result<Response<GetResultResponse>, Status> {
         let path = req.into_inner().path;
-        if !crate::search_jobs::is_search_job_result_path(&path) {
+        if !is_search_job_result_path(&path) {
             return Err(Status::invalid_argument("invalid result path"));
         }
         let res = infra::storage::get_bytes("", &path)
@@ -250,10 +250,7 @@ impl Search for Searcher {
         req: Request<DeleteResultRequest>,
     ) -> Result<Response<DeleteResultResponse>, Status> {
         let paths = req.into_inner().paths;
-        if paths
-            .iter()
-            .any(|path| !crate::search_jobs::is_search_job_result_path(path))
-        {
+        if paths.iter().any(|path| !is_search_job_result_path(path)) {
             return Err(Status::invalid_argument("invalid result path"));
         }
         let paths = paths
@@ -540,32 +537,32 @@ fn search_error_status(e: &infra::errors::Error, context: &str) -> Status {
 }
 
 /// Writes a job result to the worker's path, so a large one never meets the gRPC size cap.
-#[cfg(feature = "enterprise")]
 async fn store_job_result(
-    path: String,
+    path: &str,
     trace_id: &str,
     res: &mut search::Response,
-) -> Result<Option<String>, Status> {
-    if !crate::search_jobs::is_search_job_result_path(&path) {
+) -> Result<(), Status> {
+    if !is_search_job_result_path(path) {
         return Err(Status::invalid_argument("invalid result path"));
     }
 
     res.set_trace_id(trace_id.to_string());
     let body = json::to_vec(res)
         .map_err(|e| Status::internal(format!("failed to serialize search response: {e}")))?;
-    infra::storage::put("", &path, body.into())
+    infra::storage::put("", path, body.into())
         .await
         .map_err(|e| Status::internal(format!("failed to store result: {e}")))?;
-    Ok(Some(path))
+    Ok(())
 }
 
-#[cfg(not(feature = "enterprise"))]
-async fn store_job_result(
-    _path: String,
-    _trace_id: &str,
-    _res: &mut search::Response,
-) -> Result<Option<String>, Status> {
-    Ok(None)
+/// Only search-job result files under `result/` may be read back from object storage.
+fn is_search_job_result_path(path: &str) -> bool {
+    use std::path::{Component, Path};
+    path.starts_with("result/")
+        && path.ends_with(".result.json")
+        && Path::new(path)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
 }
 
 /// A job keeps the records the user picked; the cut is not a partial result.
@@ -825,25 +822,36 @@ mod tests {
         assert!(res.is_ok(), "result path was rejected: {res:?}");
     }
 
-    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_is_search_job_result_path() {
+        assert!(is_search_job_result_path(
+            "result/2026/09/29/abc123/final.result.json"
+        ));
+        assert!(is_search_job_result_path(
+            "result/2026/09/29/abc123/0.result.json"
+        ));
+        assert!(!is_search_job_result_path("files/otherorg/logs/x.parquet"));
+        assert!(!is_search_job_result_path(
+            "result/../files/otherorg/secret.result.json"
+        ));
+        assert!(!is_search_job_result_path("/result/x.result.json"));
+        assert!(!is_search_job_result_path("result/x.parquet"));
+    }
+
     #[tokio::test]
     async fn a_job_result_is_not_written_outside_the_result_dir() {
         let mut res = search::Response::default();
-        let err = store_job_result("files/acme/logs/x.result.json".into(), "t", &mut res)
+        let err = store_job_result("files/acme/logs/x.result.json", "t", &mut res)
             .await
             .expect_err("a path outside result/ was written");
         assert_eq!(err.code(), tonic::Code::InvalidArgument);
     }
 
-    #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn a_job_result_is_written_to_the_workers_path() {
         let path = "result/2026/12/07/store-job/final.result.json";
         let mut res = search::Response::default();
-        let stored = store_job_result(path.into(), "store-job", &mut res)
-            .await
-            .unwrap();
-        assert_eq!(stored.as_deref(), Some(path));
+        store_job_result(path, "store-job", &mut res).await.unwrap();
         let body = infra::storage::get_bytes("", path).await.unwrap();
         let body: search::Response = json::from_slice(&body).unwrap();
         assert_eq!(body.trace_id, "store-job");
