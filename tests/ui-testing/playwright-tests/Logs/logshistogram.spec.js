@@ -4,6 +4,8 @@ const PageManager = require('../../pages/page-manager.js');
 const logData = require('../../fixtures/log.json');
 const { ingestTestData } = require('../utils/data-ingestion.js');
 const { getOrgIdentifier } = require('../utils/cloud-auth.js');
+const { ingestRows, waitForSearchable, deleteStreamOrFail } = require('../utils/auto-run-helpers.js');
+const { uniqueSuffix } = require('../utils/unique-suffix.js');
 
 test.describe("Logs Histogram testcases", () => {
   test.describe.configure({ mode: 'parallel' });
@@ -257,3 +259,109 @@ test.describe("Logs Histogram testcases", () => {
     testLogger.info('Complex query histogram toggle verification completed');
   });
 }); 
+
+test.describe("Logs histogram in a non-UTC browser", () => {
+  test.describe.configure({ mode: 'serial' });
+  test.use({ timezoneId: 'Asia/Kolkata' });
+  const STREAM = `lpf3_hist_${uniqueSuffix()}`;
+  const STEP_MS = 10000;
+  const T0 = Math.floor((Date.now() - 40 * 60000) / 60000) * 60000;
+  const T_END = T0 + 15 * 60000;
+  const ROWS_MS = [T0 + 125000, T0 + 453000, T0 + 892000];
+  const floor10s = (ms) => Math.floor(ms / STEP_MS) * STEP_MS;
+  let pm;
+
+  test.beforeAll(async ({ request }) => {
+    const rows = ROWS_MS.map((ms, i) => ({ _timestamp: ms * 1000, message: `lpf3 hist ${i}` }));
+    await ingestRows(request, getOrgIdentifier(), STREAM, rows);
+    await waitForSearchable(request, getOrgIdentifier(), STREAM, rows.length);
+  });
+
+  test.afterAll(async ({ request }) => {
+    await deleteStreamOrFail(request, getOrgIdentifier(), STREAM);
+  });
+
+  test.beforeEach(async ({ page }, testInfo) => {
+    testLogger.testStart(testInfo.title, testInfo.file);
+    await navigateToBase(page);
+    pm = new PageManager(page);
+  });
+
+  test("In an Asia/Kolkata browser the 10-second histogram has one bucket per 10 s across the range, with rows in their UTC buckets and zeros elsewhere", {
+    tag: ['@histogram', '@logs', '@P2', '@timezone']
+  }, async () => {
+    await pm.logsPage.openLogsWithParams(STREAM, { from: String(T0 * 1000), to: String(T_END * 1000), sql_mode: 'false', quick_mode: 'false' });
+    const zones = await pm.logsActionsPage.timezones();
+    expect(['Asia/Kolkata', 'Asia/Calcutta'], 'Precondition: the browser runs in India time').toContain(zones.browser);
+    expect([zones.browser, ''], 'Precondition: the app displays the browser zone, not UTC').toContain(zones.stored);
+
+    await pm.logsPage.runQueryAndWaitForResults();
+    const buckets = await pm.logsActionsPage.histogramBuckets();
+    const xs = buckets.map(([x]) => x);
+
+    expect(xs.filter((x) => x < T0 || x >= T_END), 'every bucket lies inside the selected range').toEqual([]);
+    expect(xs.slice(1).map((x, i) => x - xs[i]).filter((d) => d !== STEP_MS), 'buckets are contiguous 10 s steps').toEqual([]);
+    expect(buckets.length).toBeGreaterThanOrEqual(89);
+    expect(buckets.length).toBeLessThanOrEqual(90);
+    expect(buckets.filter(([, y]) => y > 0), 'each row sits in its own UTC 10 s bucket').toEqual(ROWS_MS.map((ms) => [floor10s(ms), 1]));
+    expect(buckets.reduce((sum, [, y]) => sum + y, 0)).toBe(ROWS_MS.length);
+  });
+});
+
+test.describe("Logs histogram for a range under 10 seconds", () => {
+  test.describe.configure({ mode: 'serial' });
+  const STREAM = `lpf3_hist1s_${uniqueSuffix()}`;
+  const SPAN_MS = 9000;
+  const hourStart = Math.floor(Date.now() / 3600000) * 3600000;
+  let mid = Math.floor((Date.now() - 20 * 60000) / 60000) * 60000;
+  // Minute :59 takes the other defect's path, so the in-range case must start elsewhere.
+  if (new Date(mid).getUTCMinutes() === 59) mid -= 60000;
+  const WINDOWS = { mid, minute59: hourStart - 10000 };
+  const ROW_OFFSETS = { mid: [2000, 6000], minute59: [2000, 7000] };
+  let pm;
+
+  test.beforeAll(async ({ request }) => {
+    const rows = Object.entries(WINDOWS).flatMap(([key, start]) =>
+      ROW_OFFSETS[key].map((off) => ({ _timestamp: (start + off) * 1000, message: `lpf3 hist1s ${key}` })));
+    await ingestRows(request, getOrgIdentifier(), STREAM, rows);
+    await waitForSearchable(request, getOrgIdentifier(), STREAM, 2);
+  });
+
+  test.afterAll(async ({ request }) => {
+    await deleteStreamOrFail(request, getOrgIdentifier(), STREAM);
+  });
+
+  test.beforeEach(async ({ page }, testInfo) => {
+    testLogger.testStart(testInfo.title, testInfo.file);
+    pm = new PageManager(page);
+    await pm.logsPage.captureHistogramFrames();
+    await navigateToBase(page);
+  });
+
+  test("1-second buckets stay inside the selected range and include its start (#17656)", {
+    tag: ['@histogram', '@logs', '@P2']
+  }, async () => {
+    const start = WINDOWS.mid;
+    const buckets = await pm.logsActionsPage.openOneSecondWindow(pm.logsPage, STREAM, start, SPAN_MS, 2);
+    const xs = buckets.map(([x]) => x);
+    expect(xs.slice(1).map((x, i) => x - xs[i]).filter((d) => d !== 1000), 'Precondition: zero-fill drew contiguous 1 s buckets').toEqual([]);
+    expect(buckets.filter(([, y]) => y > 0), 'Precondition: each row sits in its own 1 s bucket').toEqual(ROW_OFFSETS.mid.map((off) => [start + off, 1]));
+
+    test.fail(true, 'openobserve#17656 (open): the zero-fill anchors on the next minute, so buckets run past the range end');
+    expect(xs.filter((x) => x < start || x >= start + SPAN_MS), 'every bucket lies inside the selected range').toEqual([]);
+    expect(xs, 'the range-start bucket is drawn').toContain(start);
+  });
+
+  test("1-second buckets are zero-filled when the newest row is in UTC minute :59 (#17656)", {
+    tag: ['@histogram', '@logs', '@P3']
+  }, async () => {
+    const start = WINDOWS.minute59;
+    const buckets = await pm.logsActionsPage.openOneSecondWindow(pm.logsPage, STREAM, start, SPAN_MS, 2);
+    expect(buckets.filter(([, y]) => y > 0), 'Precondition: each row sits in its own 1 s bucket').toEqual(ROW_OFFSETS.minute59.map((off) => [start + off, 1]));
+
+    test.fail(true, 'openobserve#17656 (open): minute :59 makes the zero-fill anchor invalid, so no empty bucket is drawn');
+    const xs = buckets.map(([x]) => x);
+    expect(xs.slice(1).map((x, i) => x - xs[i]).filter((d) => d !== 1000), 'empty buckets fill the gaps at 1 s steps').toEqual([]);
+    expect(buckets.length, 'one bucket per second of the range').toBeGreaterThanOrEqual(8);
+  });
+});

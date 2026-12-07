@@ -76,6 +76,45 @@ class FunctionsPage {
     this.testStreamNameTrigger = this.page.locator('[data-test="test-function-stream-name-select-trigger"]');
     this.testSqlEditor = this.page.locator('[data-test="vrl-function-test-sql-editor"]');
     this.runTestQueryButton = this.page.locator('[data-test="test-function-run-query-btn"]');
+    this.draftRestoreDialog = this.page.locator('[data-test="editor-draft-restore-dialog"]');
+    this.draftContinueBtn = this.page.locator('[data-test="editor-draft-continue"]');
+    this.draftStartFreshBtn = this.draftRestoreDialog.locator('[data-test="o-dialog-secondary-btn"]');
+    this.draftLeaveKeepBtn = this.draftLeaveDialog.locator('[data-test="o-dialog-secondary-btn"]');
+    this.addButtonDraftDot = this.page.locator('[data-test="function-list-add-function-draft-dot"]');
+  }
+
+  rowDraftDot(name) {
+    return this.page.locator(`[data-test="function-list-${name}-draft-dot"]`);
+  }
+
+  /** Waits until the editor's autosave has written a draft holding `text`. */
+  async waitForDraftSaved(text) {
+    await expect.poll(() => this.page.evaluate((needle) => Object.keys(localStorage)
+      .some((key) => key.startsWith('o2_draft:') && (localStorage.getItem(key) ?? '').includes(needle)), text),
+    { timeout: 15000 }).toBe(true);
+  }
+
+  async continueDraft() {
+    await expect(this.draftRestoreDialog).toBeVisible({ timeout: 15000 });
+    await this.draftContinueBtn.click();
+    await expect(this.draftRestoreDialog).toBeHidden({ timeout: 10000 });
+  }
+
+  async startFreshDraft() {
+    await expect(this.draftRestoreDialog).toBeVisible({ timeout: 15000 });
+    await this.draftStartFreshBtn.click();
+    await expect(this.draftRestoreDialog).toBeHidden({ timeout: 10000 });
+  }
+
+  async keepDraftOnCancel() {
+    await this.cancelButton.click();
+    await expect(this.draftLeaveDialog).toBeVisible({ timeout: 10000 });
+    await this.draftLeaveKeepBtn.click();
+    await expect(this.draftLeaveDialog).toBeHidden({ timeout: 10000 });
+  }
+
+  async openDeepLink(org, name) {
+    await this.page.goto(`${process.env.ZO_BASE_URL}/web/pipeline/functions?org_identifier=${org}&action=update&name=${encodeURIComponent(name)}`);
   }
 
   /** Error toast whose text contains `text`. */
