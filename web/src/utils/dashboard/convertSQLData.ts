@@ -295,6 +295,10 @@ interface QuerySeriesNames {
 
 const querySeriesKey = (panelQueryIndex: number, name: string) => `${panelQueryIndex}\u0000${name}`;
 
+// The label field fills in "{field_name}" on focus; a lone placeholder renders the name unchanged.
+const renamesSeries = (label: unknown): boolean =>
+  typeof label === "string" && label !== "" && !/^\{[^}]+\}$/.test(label);
+
 /** Series of a later, unlabelled query named like an earlier query's; the legend would merge them. */
 const collidingQuerySeries = (results: QuerySeriesNames[]): Set<string> => {
   const firstQueryOf = new Map<string, number>();
@@ -833,7 +837,7 @@ export const convertMultiSQLData = async (
     const colliding = collidingQuerySeries(
       options.map((_: unknown, i: number) => ({
         panelQueryIndex: resultQueryIndex(i),
-        labelled: !!panelSchema.queries[resultQueryIndex(i)]?.config?.query_label,
+        labelled: renamesSeries(panelSchema.queries[resultQueryIndex(i)]?.config?.query_label),
         names: resultSeries(i).map((it: any) => baseName(it, i)),
       })),
     );

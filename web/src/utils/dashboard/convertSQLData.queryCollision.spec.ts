@@ -142,6 +142,14 @@ describe("two queries whose series get the same name", () => {
     expect(series.map((s: any) => s.name)).toEqual(["count", "Errors"]);
   });
 
+  it("still separates a query whose label is the bare template the label field fills in on focus", async () => {
+    const series = await run(
+      [query("v1", "count"), query("v2", "count", "{field_name}")],
+      twoResults,
+    );
+    expect(series.map((s: any) => s.name)).toEqual(["count", "count (Query 2)"]);
+  });
+
   it("gives the later query's time-shifted series the same name suffix and its primary's colour", async () => {
     const series = await run(
       [query("v1", "count"), query("v2", "count")],
