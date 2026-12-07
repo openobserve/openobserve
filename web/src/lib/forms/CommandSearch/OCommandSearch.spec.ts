@@ -31,7 +31,7 @@ const mountSearch = (items: CommandSearchItem[] = ITEMS) => {
             label: raw("Find a setting"),
             countText: raw("2 settings match"),
             emptyText: raw("Nothing"),
-            shortcutId: "sectionedFormFind",
+            shortcutId: "dashboardsListFocusSearch",
             onSelect: (id: string) => selected.push(id),
           },
           { footer: () => "Esc closes" },

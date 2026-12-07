@@ -733,12 +733,6 @@ export const SHORTCUT_REGISTRY: ShortcutGroup[] = [
         descriptionKey: "shortcuts.actions.sectionedFormPrevSection",
         skipInOverlay: true,
       },
-      {
-        id: "sectionedFormFind",
-        key: "/",
-        descriptionKey: "shortcuts.actions.sectionedFormFind",
-        skipInOverlay: true,
-      },
     ],
   },
 
