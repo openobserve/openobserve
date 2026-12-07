@@ -11,43 +11,6 @@ import { LogsDrillDownPage } from "../logsPages/logsDrillDownPage.js";
 
 const b64 = (s) => Buffer.from(s).toString("base64");
 
-// Separating-axis test for two convex polygons given as [[x, y], ...].
-function polygonsIntersect(a, b) {
-  for (const poly of [a, b]) {
-    for (let i = 0; i < poly.length; i++) {
-      const [x1, y1] = poly[i];
-      const [x2, y2] = poly[(i + 1) % poly.length];
-      const nx = y2 - y1;
-      const ny = x1 - x2;
-      const project = (p) => p.map(([x, y]) => x * nx + y * ny);
-      const pa = project(a);
-      const pb = project(b);
-      if (
-        Math.max(...pa) <= Math.min(...pb) ||
-        Math.max(...pb) <= Math.min(...pa)
-      )
-        return false;
-    }
-  }
-  return true;
-}
-
-/** For canvasTextBoxes() charts, every "<label> over <legend entry>" where a slanted label overlaps the Baseline/Selected legend. */
-export function slantedLabelLegendOverlaps(charts) {
-  return charts.flatMap((texts) => {
-    const legend = texts.filter(
-      (t) => t.text === "Baseline" || t.text === "Selected",
-    );
-    return texts
-      .filter((t) => t.rotated)
-      .flatMap((label) =>
-        legend
-          .filter((l) => polygonsIntersect(label.corners, l.corners))
-          .map((l) => `${label.text} over ${l.text}`),
-      );
-  });
-}
-
 export class TracesRegressionPage {
   constructor(page) {
     this.page = page;
