@@ -196,11 +196,9 @@ test.describe('Logs filter builder: a backslash-quote value survives a reload', 
 
     test.beforeEach(async ({ page }, testInfo) => {
         testLogger.testStart(testInfo.title, testInfo.file);
-        await page.addInitScript(() => {
-            try { localStorage.setItem('o2.logs.queryInput', 'builder'); } catch (_) {}
-        });
-        await navigateToBase(page);
         pm = new PageManager(page);
+        await pm.logsPage.setQueryInputModeBeforeLoad('builder');
+        await navigateToBase(page);
         expect(await waitForStreamData(page, stream, rows.length, 60000), 'Precondition: rows searchable').toBe(true);
         await pm.logsPage.selectStream(stream);
         await pm.logsPage.disableSqlModeIfNeeded();
@@ -227,12 +225,11 @@ test.describe('Logs filter builder: a backslash-quote value survives a reload', 
         expect(await pm.logsPage.getResultHitsCount(), 'only the rows whose msg is not x\\\'y match').toBe(2);
         const queryBefore = await editorText(page, HOST);
 
-        await page.reload();
-        await page.waitForLoadState('domcontentloaded');
+        await pm.logsPage.reloadPage();
 
         await expect(builder.barInput).toBeVisible({ timeout: 15000 });
         await builder.expectChipCount(1);
-        await expect(page.locator(`[data-test="${PREFIX}-unparsable"]`)).toBeHidden();
+        await expect(pm.logsPage.getFilterBuilderUnparsableBanner()).toBeHidden();
         await builder.expectValue(0, TRICKY);
         await expect.poll(() => editorText(page, HOST)).toBe(queryBefore);
         await pm.logsPage.runQueryAndWaitForResults();

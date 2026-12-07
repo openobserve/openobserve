@@ -73,7 +73,7 @@ test.describe("Logs saved view of another stream type", () => {
   test(
     "applying a metrics view from a logs search switches the page to metrics and shows the metric's samples",
     { tag: ["@savedViews", "@P2", "@regression", "@logsRegression"] },
-    async ({ page }) => {
+    async () => {
       const viewName = `lpf2v_svx_view_${RUN}`;
       createdViews.push(
         await pm.logsPage.createSavedViewViaApi(viewName, {
@@ -92,16 +92,9 @@ test.describe("Logs saved view of another stream type", () => {
       await pm.logsPage.openLogsWithQueryText(LOG_STREAM, "", "15m");
       await pm.logsPage.runQueryAndWaitForResults();
       expect(await pm.logsPage.getResultHitsCount(), "setup: the logs run").toBe(LOG_ROWS);
-      await expect(page.locator(pm.logsActionsPage.backToLogsBtn)).toBeHidden();
+      await expect(pm.logsActionsPage.getBackToLogsBtn()).toBeHidden();
 
-      const metricSearch = page.waitForRequest(
-        (req) =>
-          req.method() === "POST" &&
-          /\/_search(_stream)?\?/.test(req.url()) &&
-          new URL(req.url()).searchParams.get("type") === "metrics" &&
-          !req.url().includes("is_ui_histogram=true"),
-        { timeout: 30000 },
-      );
+      const metricSearch = pm.logsActionsPage.waitForMetricsSearchRequest();
       await pm.logsPage.applySavedViewByName(viewName);
       await metricSearch;
       await expect(pm.logsPage.toastByVariant("success")).toHaveAttribute(
@@ -114,8 +107,8 @@ test.describe("Logs saved view of another stream type", () => {
         streamType: "metrics",
         stream: METRIC,
       });
-      await expect(page.locator(pm.logsActionsPage.backToLogsBtn)).toBeVisible();
-      await expect(page.locator(pm.logsActionsPage.streamSelectTrigger)).toContainText(METRIC);
+      await expect(pm.logsActionsPage.getBackToLogsBtn()).toBeVisible();
+      await expect(pm.logsPage.getStreamPickerTrigger()).toContainText(METRIC);
       await expect
         .poll(() => pm.logsPage.getResultHitsCount(), {
           timeout: 30000,

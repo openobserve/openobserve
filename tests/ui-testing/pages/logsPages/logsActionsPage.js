@@ -4,8 +4,27 @@ class LogsActionsPage {
   constructor(page) {
     this.page = page;
     this.backToLogsBtn = '[data-test="log-search-index-list-back-to-logs-btn"]';
-    this.streamSelectTrigger = '[data-test="log-search-index-list-select-stream-trigger"]';
     this.customRangeDownloadItem = '[data-test="logs-search-bar-download-custom-range-btn"]';
+  }
+
+  getBackToLogsBtn() {
+    return this.page.locator(this.backToLogsBtn);
+  }
+
+  getCustomRangeDownloadItem() {
+    return this.page.locator(this.customRangeDownloadItem);
+  }
+
+  /** Resolves with the next non-histogram metrics search POST. */
+  waitForMetricsSearchRequest(timeout = 30000) {
+    return this.page.waitForRequest(
+      (req) =>
+        req.method() === 'POST' &&
+        /\/_search(_stream)?\?/.test(req.url()) &&
+        new URL(req.url()).searchParams.get('type') === 'metrics' &&
+        !req.url().includes('is_ui_histogram=true'),
+      { timeout },
+    );
   }
 
   /** Right-clicks the first `column` cell reading exactly `value` and picks include or exclude. */
@@ -40,6 +59,18 @@ class LogsActionsPage {
       if (body?.query?.sql) bodies.push(body);
     });
     return bodies;
+  }
+
+  /** Live list of the `query_fn` (or null) of every non-histogram results search sent from now on. */
+  trackHitsSearchFunctions() {
+    const sent = [];
+    this.page.on('request', (req) => {
+      if (req.method() !== 'POST' || !/\/_search(_stream)?$/.test(new URL(req.url()).pathname)) return;
+      if (new URL(req.url()).searchParams.get('is_ui_histogram') === 'true') return;
+      const q = JSON.parse(req.postData() || '{}').query || {};
+      sent.push(q.query_fn ?? null);
+    });
+    return sent;
   }
 
   logsUrlParams() {

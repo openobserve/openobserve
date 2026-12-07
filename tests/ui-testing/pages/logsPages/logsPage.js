@@ -9,6 +9,8 @@ import { openOSelectDropdown, selectOSelectOption } from '../alertsPages/oselect
 import * as fs from 'fs';
 import * as path from 'path';
 import { ingestBase } from '../../playwright-tests/utils/ingest-url.js';
+import { canvasDateTimeTextsWithin } from '../../playwright-tests/utils/canvas-text-recorder.js';
+import { EDITOR_HOSTS, seedEditor, waitForMenu } from '../../playwright-tests/utils/suggest-menu-helpers.js';
 
 // The app's url-safe base64 (b64EncodeUnicode in web/src/utils/formatters.ts): '+/=' become '-_.'.
 export const encodeUrlSafeBase64 = (text) =>
@@ -594,6 +596,7 @@ export class LogsPage {
         this.noDataHistogram = '[data-test="logs-search-no-data-histogram"]';
         this.noQueryAppliedText = '[data-test="logs-search-apply-search-text"]';
         this.filterBuilderToggle = '[data-test="logs-search-bar-filter-builder-toggle"]';
+        this.filterBuilderUnparsableBanner = '[data-test="logs-search-bar-filter-builder-unparsable"]';
         this.recentSearchesButton = '[data-test="logs-search-bar-recent-searches-btn"]';
         this.recentSearchesDrawer = '[data-test="recent-searches-drawer"]';
         this.recentSearchesDrawerSearch = `${this.recentSearchesDrawer} [data-test="recent-searches-search"] input`;
@@ -3996,6 +3999,33 @@ export class LogsPage {
 
     async selectDrilldownStream(stream) {
         await selectOSelectOption(this.page, this.drilldownStreamSelect, stream, { search: true });
+    }
+
+    /** Waits until `sent` (from trackSearchRequests) holds an insights search on `stream` and every search has finished. */
+    async expectDrilldownInsightsSettled(sent, stream) {
+        await expect
+            .poll(() => sent.filter((r) => r.searchType === 'insights' && r.sql.includes(`"${stream}"`)).length, {
+                timeout: 60000,
+                message: `Drill down sends its insight searches for ${stream}`,
+            })
+            .toBeGreaterThan(0);
+        await expect
+            .poll(() => sent.filter((r) => !r.done).length, { timeout: 60000, message: 'every search finishes' })
+            .toBe(0);
+    }
+
+    /** Opens `stream` with an empty query editor, types `word` and returns the suggest rows it offers. */
+    async typeWordAndReadSuggestions(stream, word) {
+        await this.openLogsWithParams(stream, { period: '15m', sql_mode: 'false', quick_mode: 'false' });
+        await this.ensureQueryEditorMode();
+        await this.expectNoQueryInFlight(60000);
+        await seedEditor(this.page, EDITOR_HOSTS.logs, '');
+        await this.page.keyboard.type(word, { delay: 60 });
+        return (await waitForMenu(this.page, 10000)).rows;
+    }
+
+    getFilterBuilderUnparsableBanner() {
+        return this.page.locator(this.filterBuilderUnparsableBanner);
     }
 
     async getLogDetailDialogText() {
@@ -13634,6 +13664,28 @@ export class LogsPage {
         return sent;
     }
 
+    /** Resolves with the next POST logs search response. */
+    waitForLogsSearchResponse(timeout = 60000) {
+        return this.page.waitForResponse(
+            (res) => /\/_search(_stream)?\?type=logs/.test(res.url()) && res.request().method() === 'POST',
+            { timeout },
+        );
+    }
+
+    /** Resolves with the next `/streams/{stream}/patterns/extract` response. */
+    waitForPatternsExtractResponse(timeout = 60000) {
+        return this.page.waitForResponse((res) => /\/streams\/[^/]+\/patterns\/extract/.test(res.url()), { timeout });
+    }
+
+    /** The Logs view-mode toggle for `view` (`logs`, `patterns`, `visualize`). */
+    getViewModeToggle(view) {
+        return this.page.locator(`[data-test="logs-${view}-toggle"]`);
+    }
+
+    getSearchIndexList() {
+        return this.page.locator(this.logsSearchIndexList);
+    }
+
     // An extract call follows the toggle within a second when it is made, so `timeout` without one means none.
     /** Resolves to the next `/patterns/extract` URL, or null if none is sent within `timeout`. */
     waitForPatternsExtract(timeout = 10000) {
@@ -13876,6 +13928,38 @@ export class LogsPage {
     async getVisibleResultTitleText() {
         const title = this.page.locator(`${this.paginationRowCountTitle}:visible`).first();
         return ((await title.textContent().catch(() => '')) || '').replace(/\s+/g, ' ').trim();
+    }
+
+    // Include/Exclude only writes the filter; Run applies it.
+    /** Runs the query and polls until the visible title reports `expected` as its "out of" total. */
+    async expectResultTotalAfterRun(expected, message) {
+        await this.expectLogsTableVisible();
+        await this.runQueryAndWaitForResults();
+        await expect.poll(async () => {
+            const title = await this.getVisibleResultTitleText();
+            return Number((title.match(/out of\s+([\d,]+)/) || [])[1]?.replace(/,/g, ''));
+        }, { timeout: 60000, message }).toBe(expected);
+    }
+
+    /**
+     * Runs `query` on `stream`, opens Patterns, waits for `expectedCards` cards whose template matches `family`,
+     * and returns the index of the one matching `target`.
+     */
+    async openPatternsAndFindCard(stream, { query, range, family, expectedCards, target }) {
+        await this.openLogsWithQueryText(stream, query, range);
+        await this.runQueryAndWaitForResults();
+        await this.clickPatternsToggle();
+        expect(await this.waitForPatternsToLoad(60000), 'Precondition: the seeded stream yields patterns').toMatch(/patterns|statistics/);
+        let templates = [];
+        await expect.poll(async () => {
+            const count = await this.getPatternCardCount();
+            templates = [];
+            for (let i = 0; i < count; i++) templates.push(await this.getPatternCardTemplateText(i));
+            return templates.filter((t) => family.test(t)).length;
+        }, { timeout: 30000, message: 'Precondition: one card per seeded template' }).toBe(expectedCards);
+        const index = templates.findIndex((t) => target.test(t));
+        expect(index, `a ${target} card among ${JSON.stringify(templates)}`).toBeGreaterThanOrEqual(0);
+        return index;
     }
 
     // Scoped to the visible title: Visualize renders a second, stale copy of SearchResult.
@@ -14190,6 +14274,36 @@ export class LogsPage {
 
     getStreamPickerTrigger() {
         return this.page.locator(this.indexDropDownTrigger);
+    }
+
+    /** Every element on the page whose text contains `text`. */
+    getTextOnPage(text) {
+        return this.page.getByText(text);
+    }
+
+    /**
+     * Clicks Run with `org`'s results `_search_stream` parked; returns `outcome`, which resolves to "finished"
+     * or "failed: <reason>" for that request, and `release`, which lets it through.
+     */
+    async runQueryWithHeldSearchStream(org) {
+        let release;
+        const held = new Promise((resolve) => (release = resolve));
+        await this.page.route(new RegExp(`/api/${org}/_search_stream`), async (route) => {
+            await held;
+            // The request may already be aborted by then; the caller asserts its outcome.
+            await route.continue().catch(() => {});
+        });
+        const heldRequest = this.page.waitForRequest(
+            (r) => r.url().includes(`/api/${org}/_search_stream`) && !r.url().includes('is_ui_histogram'),
+            { timeout: 30000 },
+        );
+        await this.page.locator(this.runQueryButton).click();
+        const request = await heldRequest;
+        const outcome = new Promise((resolve) => {
+            this.page.on('requestfinished', (r) => r === request && resolve('finished'));
+            this.page.on('requestfailed', (r) => r === request && resolve(`failed: ${r.failure()?.errorText}`));
+        });
+        return { outcome, release };
     }
 
     getStreamPickerPopover() {
@@ -15005,6 +15119,19 @@ export class LogsPage {
         return this.page.locator(`[data-test="o-field-list-group-${name}"]`);
     }
 
+    // innerText, unlike textContent, carries CSS text-transform, so a capitalised header fails.
+    /** A field-list group header's rendered text, whitespace-collapsed; "" while it is absent. */
+    async getFieldListGroupHeaderRenderedText(name) {
+        return this.fieldListGroupHeader(name)
+            .evaluate((el) => el.innerText.replace(/\s+/g, ' ').trim())
+            .catch(() => '');
+    }
+
+    /** Date-time texts drawn on the shown Build chart's canvas only; needs recordCanvasText before load. */
+    async getBuildChartDateTimeTexts() {
+        return canvasDateTimeTextsWithin(this.page, this.page.locator('[data-test="logs-build-query-page"] canvas:visible').first());
+    }
+
     /** The open stream picker's listbox, found by role so a missing role fails. */
     streamPickerListbox() {
         return this.getStreamPickerPopover().getByRole('listbox');
@@ -15057,6 +15184,11 @@ export class LogsPage {
         }, mode);
     }
 
+    async reloadPage() {
+        await this.page.reload();
+        await this.page.waitForLoadState('domcontentloaded');
+    }
+
     /** Sets the browser's remembered Auto Run toggle for the next page load. */
     async setAutoRunBeforeLoad(enabled) {
         await this.page.addInitScript((value) => localStorage.setItem('oo_toggle_auto_run', value), String(enabled));
@@ -15086,6 +15218,15 @@ export class LogsPage {
         const response = await this.runSearchAndWaitForResults(60000);
         expect(response.status(), 'the results search must succeed').toBe(200);
         return this.getResultHitsCount();
+    }
+
+    /** Sets `sql` in the editor, runs it, fails on an error banner and returns the hit count of a 200 search. */
+    async runTypedQueryAndReadHits(sql, errorMessage) {
+        await this.setQueryEditorValue(sql);
+        await this.waitForQueryEditorValue(sql.split('\n')[0]);
+        const hits = await this.runQueryAndReadHitsCount();
+        await this.expectNoQueryError(errorMessage);
+        return hits;
     }
 
     /** Clicks the query editor's text, the way a user focuses it. */

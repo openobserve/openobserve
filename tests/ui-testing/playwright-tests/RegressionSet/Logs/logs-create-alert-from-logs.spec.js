@@ -5,12 +5,13 @@ const {
 } = require("../../utils/enhanced-baseFixtures.js");
 const testLogger = require("../../utils/test-logger.js");
 const PageManager = require("../../../pages/page-manager.js");
+const APICleanup = require("../../../pages/apiCleanup.js");
 const {
   ingestRows,
   waitForSearchable,
   deleteStreamOrFail,
 } = require("../../utils/auto-run-helpers.js");
-const { getAuthHeaders, getOrgIdentifier } = require("../../utils/cloud-auth.js");
+const { getOrgIdentifier } = require("../../utils/cloud-auth.js");
 const { uniqueSuffix } = require("../../utils/unique-suffix.js");
 
 const ORG = getOrgIdentifier() || "default";
@@ -38,11 +39,10 @@ test.describe("Logs to Alerts: Create alert from a Logs query", () => {
 
   test.afterAll(async ({ request }) => {
     const errors = [];
+    const api = new APICleanup();
     for (const id of createdAlertIds) {
-      const response = await request.delete(`${process.env.ZO_BASE_URL}/api/v2/${ORG}/alerts/${id}?folder=default`, {
-        headers: getAuthHeaders(),
-      });
-      if (!response.ok()) errors.push(`alert ${id}: ${response.status()}`);
+      const response = await api.deleteAlertById(id);
+      if (!response.ok) errors.push(`alert ${id}: ${response.status}`);
     }
     await deleteStreamOrFail(request, ORG, STREAM);
     expect(errors, "cleanup").toEqual([]);
@@ -57,7 +57,7 @@ test.describe("Logs to Alerts: Create alert from a Logs query", () => {
   test(
     "the alert form opens prefilled with the stream and query, saves, and the saved alert keeps them",
     { tag: ["@logsRegression", "@regression", "@P1", "@createAlertFromLogs"] },
-    async ({ page, request }) => {
+    async ({ page }) => {
       await pm.logsPage.openLogsWithSqlQuery(STREAM, SQL, "15m");
       await pm.logsPage.runQueryAndWaitForResults();
       await pm.logsPage.openCreateAlertFromLogs();
@@ -71,22 +71,15 @@ test.describe("Logs to Alerts: Create alert from a Logs query", () => {
         .poll(async () => (await pm.alertsFormValidation.getAlertQueryEditorLocator().first().innerText()).replace(/\s+/g, " "))
         .toContain(SQL);
 
-      const saved = page.waitForResponse(
-        (r) => /\/api\/v2\/[^/]+\/alerts(\?|$)/.test(r.url()) && r.request().method() === "POST",
-        { timeout: 30000 },
-      );
-      await pm.alertsFormValidation.clickAlertSubmit();
-      const response = await saved;
+      const response = await pm.alertsFormValidation.submitAlertAndWaitForSave();
       const body = await response.json();
       expect(response.status(), JSON.stringify(body)).toBe(200);
       createdAlertIds.push(body.id);
       await expect(page).toHaveURL(/\/web\/alerts\?/, { timeout: 30000 });
 
-      const stored = await request.get(`${process.env.ZO_BASE_URL}/api/v2/${ORG}/alerts/${body.id}`, {
-        headers: getAuthHeaders(),
-      });
-      expect(stored.status()).toBe(200);
-      const alert = await stored.json();
+      const stored = await pm.apiCleanup.getAlertById(body.id);
+      expect(stored.status).toBe(200);
+      const alert = stored.body;
       expect(alert.stream_type).toBe("logs");
       expect(alert.stream_name).toBe(STREAM);
       expect(alert.query_condition.type).toBe("sql");

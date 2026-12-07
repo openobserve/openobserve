@@ -5,8 +5,7 @@ const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
 const PipelineSeedApi = require('../../pages/pipelinesPages/pipelineSeedApi.js');
 const { getOrgIdentifier } = require('../utils/cloud-auth.js');
-
-const uniq = () => `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+const { uniqueSuffix } = require('../utils/unique-suffix.js');
 
 test.describe('Functions: test panel query, save errors and bulk delete', { tag: ['@functions', '@functionsTestPanel', '@P1'] }, () => {
   let pm;
@@ -27,25 +26,11 @@ test.describe('Functions: test panel query, save errors and bulk delete', { tag:
     if (seed) await seed.cleanup(made);
   });
 
-  const storedNames = async () => (await pm.apiCleanup.fetchFunctionsInOrg(org)).map((f) => f.name);
-
-  const seedStream = async () => {
-    const stream = `lpf2p_fnq_${uniq()}`;
-    made.streams.push(stream);
-    await seed.ingest(stream, [1, 2, 3].map((code) => ({ code, marker: stream })));
-    await pm.apiCleanup.waitForStreamSchema(stream);
-    return stream;
-  };
-
-  const openNewFunction = async () => {
-    await pm.functionsPage.navigate(org);
-    await pm.functionsPage.clickAddFunctionButton(org);
-    await pm.functionsPage.expandTestQuerySection();
-  };
-
   test('Run Query fills the test events with real rows, and the function runs over them', async () => {
-    const stream = await seedStream();
-    await openNewFunction();
+    const stream = `lpf2p_fnq_${uniqueSuffix()}`;
+    made.streams.push(stream);
+    await seed.seedStream(stream, [1, 2, 3].map((code) => ({ code, marker: stream })));
+    await pm.functionsPage.openNewFunctionWithTestQuery(org);
 
     await pm.functionsPage.selectTestStream(stream);
     await expect.poll(() => pm.functionsPage.getTestQuery()).toBe(`SELECT * FROM "${stream}"`);
@@ -67,8 +52,10 @@ test.describe('Functions: test panel query, save errors and bulk delete', { tag:
   });
 
   test('Run Query with invalid SQL shows the server error and keeps the default events', async () => {
-    const stream = await seedStream();
-    await openNewFunction();
+    const stream = `lpf2p_fnq_${uniqueSuffix()}`;
+    made.streams.push(stream);
+    await seed.seedStream(stream, [1, 2, 3].map((code) => ({ code, marker: stream })));
+    await pm.functionsPage.openNewFunctionWithTestQuery(org);
     await pm.functionsPage.selectTestStream(stream);
     // The events editor fills after it mounts, so an early read would compare against an empty baseline.
     await expect.poll(() => pm.functionsPage.getTestEvents(), { timeout: 15000 }).toBeTruthy();
@@ -85,9 +72,9 @@ test.describe('Functions: test panel query, save errors and bulk delete', { tag:
     expect(await pm.functionsPage.getTestEvents()).toBe(before);
   });
 
-  test('saving VRL that does not compile shows the server error, keeps the editor open and stores nothing', async ({ page }) => {
-    const name = `lpf2p_badvrl_${uniq()}`;
-    const anchor = `lpf2p_anchor_${uniq()}`;
+  test('saving VRL that does not compile shows the server error, keeps the editor open and stores nothing', async () => {
+    const name = `lpf2p_badvrl_${uniqueSuffix()}`;
+    const anchor = `lpf2p_anchor_${uniqueSuffix()}`;
     made.functions.push(name);
     await pm.apiCleanup.createFunction(anchor, '.lpf2p_anchor = true\n.', org);
     made.functions.push(anchor);
@@ -96,10 +83,7 @@ test.describe('Functions: test panel query, save errors and bulk delete', { tag:
     await pm.functionsPage.fillFunctionName(name);
     await pm.functionsPage.enterFunctionCode('.x = lpf2p_no_such_fn(.y)\n.');
 
-    const [response] = await Promise.all([
-      page.waitForResponse((r) => /\/api\/[^/]+\/functions$/.test(r.url()) && r.request().method() === 'POST'),
-      pm.functionsPage.saveButton.click(),
-    ]);
+    const response = await pm.functionsPage.saveAndGetCreateResponse();
     expect(response.status()).toBe(400);
     expect((await response.json()).message).toContain('lpf2p_no_such_fn');
 
@@ -108,12 +92,12 @@ test.describe('Functions: test panel query, save errors and bulk delete', { tag:
     await expect.poll(() => pm.functionsPage.getEditorContent()).toContain('lpf2p_no_such_fn');
     // A failed or empty listing would hide a stored function, so the snapshot must show the anchor first.
     let stored = [];
-    await expect.poll(async () => (stored = await storedNames()).includes(anchor), { timeout: 30000 }).toBe(true);
+    await expect.poll(async () => (stored = await pm.apiCleanup.fetchFunctionNames(org)).includes(anchor), { timeout: 30000 }).toBe(true);
     expect(stored).not.toContain(name);
   });
 
-  test('bulk delete with one function in use deletes the rest and warns about the failure', async ({ page }) => {
-    const token = `lpf2p_bulk_${uniq()}`;
+  test('bulk delete with one function in use deletes the rest and warns about the failure', async () => {
+    const token = `lpf2p_bulk_${uniqueSuffix()}`;
     const free = [`${token}_a`, `${token}_b`];
     const used = `${token}_used`;
     for (const fn of [...free, used]) {
@@ -130,10 +114,7 @@ test.describe('Functions: test panel query, save errors and bulk delete', { tag:
     for (const fn of [...free, used]) {
       await pm.functionsImportExport.selectFunctionRow(fn);
     }
-    const [response] = await Promise.all([
-      page.waitForResponse((r) => /\/functions\/bulk/.test(r.url()) && r.request().method() === 'DELETE'),
-      pm.functionsPage.bulkDeleteSelected(),
-    ]);
+    const response = await pm.functionsPage.bulkDeleteSelectedAndGetResponse();
     expect(response.status(), await response.text()).toBe(200);
     const body = await response.json();
     expect([...body.successful].sort()).toEqual([...free].sort());
@@ -143,7 +124,7 @@ test.describe('Functions: test panel query, save errors and bulk delete', { tag:
       .toContainText('2 functions deleted successfully, 1 failed', { timeout: 10000 });
     await expect(pm.functionsPage.getRowByName(used)).toBeVisible({ timeout: 15000 });
     for (const fn of free) await expect(pm.functionsPage.getRowByName(fn)).toHaveCount(0);
-    const stored = await storedNames();
+    const stored = await pm.apiCleanup.fetchFunctionNames(org);
     expect(stored).toContain(used);
     for (const fn of free) expect(stored).not.toContain(fn);
   });

@@ -16,8 +16,7 @@ const { uniqueSuffix } = require("../../utils/unique-suffix.js");
 
 const ORG = getOrgIdentifier() || "default";
 const ROWS = 30;
-const isWarn = (i) => i % 3 === 0;
-const WARN_ROWS = Array.from({ length: ROWS }, (_, i) => i).filter(isWarn).length;
+const WARN_ROWS = Array.from({ length: ROWS }, (_, i) => i).filter((i) => i % 3 === 0).length;
 
 test.describe("Logs download while showing records around a line", () => {
   test.describe.configure({ mode: "serial" });
@@ -32,7 +31,7 @@ test.describe("Logs download while showing records around a line", () => {
       STREAM,
       Array.from({ length: ROWS }, (_, i) => ({
         _timestamp: nowUs - 60e6 - i * 1e6,
-        level: isWarn(i) ? "warn" : "info",
+        level: i % 3 === 0 ? "warn" : "info",
         seq: i,
       })),
     );
@@ -52,7 +51,7 @@ test.describe("Logs download while showing records around a line", () => {
   test(
     "the current page downloads the records around the line, and custom-range download is refused",
     { tag: ["@logsDownload", "@P2", "@regression", "@logsRegression", "@logsRegressionSearchAround"] },
-    async ({ page }) => {
+    async () => {
       await pm.logsPage.openLogsWithQueryText(STREAM, "level = 'warn'", "15m");
       await pm.logsPage.runQueryAndWaitForResults();
       expect(await pm.logsPage.getResultHitsCount(), "setup: the filtered run").toBe(WARN_ROWS);
@@ -67,7 +66,7 @@ test.describe("Logs download while showing records around a line", () => {
       const shownRows = (await pm.logsPage.getResultRowTexts()).length;
 
       expect(await pm.logsPage.openMoreOptionsAndReadDownloadLabel()).toBe("Download current page");
-      const customRange = page.locator(pm.logsActionsPage.customRangeDownloadItem);
+      const customRange = pm.logsActionsPage.getCustomRangeDownloadItem();
       await expect(customRange).toHaveAttribute("aria-disabled", "true");
       await expect(customRange).toContainText("Showing records around a line");
 

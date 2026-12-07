@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from conftest import DEFAULT_ORG_ID
 from support.client import OpenObserveClient
 from support.factories import unique_name
 from support.pipeline_routing import ingest_until_routed
@@ -16,14 +17,12 @@ from support.wait import wait_until
 
 logger = logging.getLogger(__name__)
 
-ORG_ID = "default"
-
 
 def _stream_node(node_id: str, stream: str, io_type: str) -> dict[str, Any]:
     return {
         "id": node_id,
         "type": io_type,
-        "data": {"node_type": "stream", "stream_name": stream, "stream_type": "logs", "org_id": ORG_ID},
+        "data": {"node_type": "stream", "stream_name": stream, "stream_type": "logs", "org_id": DEFAULT_ORG_ID},
         "position": {"x": 100, "y": 100},
         "io_type": io_type,
     }
@@ -35,7 +34,7 @@ def _realtime_payload(name: str, source: str, destination: str) -> dict[str, Any
         "name": name,
         "description": "",
         "source": {"source_type": "realtime"},
-        "org": ORG_ID,
+        "org": DEFAULT_ORG_ID,
         "nodes": [_stream_node(input_id, source, "input"), _stream_node(output_id, destination, "output")],
         "edges": [{"id": f"e-{input_id}-{output_id}", "source": input_id, "target": output_id}],
     }
@@ -48,7 +47,7 @@ def _scheduled_payload(name: str, source: str, destination: str) -> dict[str, An
         "name": name,
         "description": "",
         "source": {"source_type": "scheduled"},
-        "org": ORG_ID,
+        "org": DEFAULT_ORG_ID,
         "nodes": [
             {
                 "id": query_id,
@@ -56,7 +55,7 @@ def _scheduled_payload(name: str, source: str, destination: str) -> dict[str, An
                 "data": {
                     "node_type": "query",
                     "stream_type": "logs",
-                    "org_id": ORG_ID,
+                    "org_id": DEFAULT_ORG_ID,
                     "query_condition": {
                         "type": "sql",
                         "conditions": None,

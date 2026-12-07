@@ -276,7 +276,6 @@ export class PipelinesPage {
         this.pipelineNodeOutputStreamNode = page.locator('[data-test="pipeline-node-output-stream-node"]');
         this.pipelineNodeOutputDeleteBtn = page.locator('[data-test="pipeline-node-output-delete-btn"]');
         this.pipelineNodeDefaultConditionNode = page.locator('[data-test="pipeline-node-default-condition-node"]');
-        this.anyConditionNode = page.locator('[data-test$="-condition-node"]');
         this.pipelineNodeInputOutputHandle = page.locator('[data-test="pipeline-node-input-output-handle"]');
         this.pipelineNodeDefaultInputHandle = page.locator('[data-test="pipeline-node-default-input-handle"]');
         this.pipelineNodeDefaultOutputHandle = page.locator('[data-test="pipeline-node-default-output-handle"]');
@@ -4387,6 +4386,10 @@ export class PipelinesPage {
         return row.locator('[data-test="pipeline-history-status-badge"]');
     }
 
+    async closeHistoryDetails() {
+        await this.page.keyboard.press('Escape');
+    }
+
     async filterHistoryToPipeline(pipelineName) {
         const select = this.page.locator('[data-test="pipeline-history-search-select"]');
         await select.click();
@@ -4431,6 +4434,15 @@ export class PipelinesPage {
 
     async saveFromJsonEditor() {
         await this.page.locator('[data-test="json-editor-save"]').click();
+    }
+
+    /** Runs `save` and returns the pipeline-update PUT it fires. */
+    async saveAndGetUpdateResponse(save) {
+        const [response] = await Promise.all([
+            this.page.waitForResponse((r) => /\/api\/[^/]+\/pipelines$/.test(r.url()) && r.request().method() === 'PUT'),
+            save(),
+        ]);
+        return response;
     }
 
     // ========== Scheduled query node: cron mode ==========

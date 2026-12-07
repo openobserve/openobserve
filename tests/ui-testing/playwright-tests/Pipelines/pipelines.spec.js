@@ -518,23 +518,21 @@ test.describe("Pipeline testcases", { tag: ['@all', '@pipelines'] }, () => {
     // Search for our pipeline
     await pipelinePage.searchPipeline(pipelineName);
 
-    const enabledOnServer = async () =>
-      (await pageManager.apiCleanup.listPipelinesStrict()).find((p) => p.name === pipelineName)?.enabled;
     const toggle = pipelinePage.getPipelineToggle(pipelineName);
     const state = pipelinePage.pipelineStateBadge(pipelineName);
     await expect(toggle).toHaveAttribute('data-row-action', 'pause', { timeout: 15000 });
-    await expect.poll(enabledOnServer, { timeout: 15000 }).toBe(true);
+    await expect.poll(() => pageManager.apiCleanup.pipelineEnabled(pipelineName), { timeout: 15000 }).toBe(true);
 
     await toggle.click();
     await expect(toggle).toHaveAttribute('data-row-action', 'resume', { timeout: 15000 });
     await expect(state).toContainText('Paused');
-    await expect.poll(enabledOnServer, { timeout: 15000 }).toBe(false);
+    await expect.poll(() => pageManager.apiCleanup.pipelineEnabled(pipelineName), { timeout: 15000 }).toBe(false);
 
     // Realtime pipelines resume straight away; the resume dialog is for scheduled ones.
     await toggle.click();
     await expect(toggle).toHaveAttribute('data-row-action', 'pause', { timeout: 15000 });
     await expect(state).toContainText('Active');
-    await expect.poll(enabledOnServer, { timeout: 15000 }).toBe(true);
+    await expect.poll(() => pageManager.apiCleanup.pipelineEnabled(pipelineName), { timeout: 15000 }).toBe(true);
 
     // Cleanup - delete the test pipeline
     // Navigate to pipeline list to ensure clean state (dismisses any open dialogs)

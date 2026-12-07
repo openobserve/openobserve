@@ -1,6 +1,7 @@
 // Copyright 2026 OpenObserve Inc.
 
 const { expect } = require('@playwright/test');
+const { uniqueSuffix } = require('../../playwright-tests/utils/unique-suffix.js');
 
 /**
  * API seeding for pipeline specs that need server state the UI then has to reflect
@@ -25,6 +26,20 @@ class PipelineSeedApi {
 
   async ingest(stream, rows) {
     return this._call('POST', `${stream}/_json`, rows);
+  }
+
+  /** Ingests `rows` into `stream` and waits until its schema is queryable. */
+  async seedStream(stream, rows) {
+    await this.ingest(stream, rows);
+    await this.api.waitForStreamSchema(stream);
+  }
+
+  /** A realtime pipeline on its own `<name>_src` stream whose middle node calls `functionName`. */
+  async seedFunctionPipeline(prefix, functionName, org) {
+    const name = `${prefix}_${uniqueSuffix()}`;
+    const id = await this.api.createPipelineUsingFunction(name, functionName, `${name}_src`, org);
+    expect(id, `pipeline ${name} must be created`).toBeTruthy();
+    return { id, name };
   }
 
   /**
@@ -58,39 +73,6 @@ class PipelineSeedApi {
       edges: [{ id: `e-${queryId}-${outputId}`, source: queryId, target: outputId }],
     };
     return (await this._call('POST', 'pipelines', payload)).id;
-  }
-
-  /**
-   * Realtime pipeline source -> condition (level = value) -> destination, with the condition
-   * node's io_type as given; returns the raw reply so a refusal can be asserted.
-   */
-  async postConditionPipeline(name, source, destination, conditionIoType) {
-    const node = (id, ioType, data, y) => ({ id, type: ioType, io_type: ioType, position: { x: 200, y }, data });
-    const stamp = Date.now();
-    const payload = {
-      name,
-      description: '',
-      source: { source_type: 'realtime' },
-      org: this.api.org,
-      nodes: [
-        node(`in-${stamp}`, 'input', { node_type: 'stream', stream_type: 'logs', stream_name: source, org_id: this.api.org }, 50),
-        node(`cond-${stamp}`, conditionIoType, {
-          node_type: 'condition', conditions: { column: 'level', operator: '=', value: 'lpf2p_match' },
-        }, 250),
-        node(`out-${stamp}`, 'output', { node_type: 'stream', stream_type: 'logs', stream_name: destination, org_id: this.api.org }, 450),
-      ],
-      edges: [
-        { id: `e1-${stamp}`, source: `in-${stamp}`, target: `cond-${stamp}` },
-        { id: `e2-${stamp}`, source: `cond-${stamp}`, target: `out-${stamp}` },
-      ],
-    };
-    const response = await this.api._fetch(`${this.api.baseUrl}/api/${this.api.org}/pipelines`, {
-      method: 'POST',
-      headers: { Authorization: this.api.authHeader, 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const text = await response.text();
-    return { status: response.status, body: text ? JSON.parse(text) : {} };
   }
 
   /**

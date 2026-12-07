@@ -201,6 +201,15 @@ async function deleteSavedViewOrFail(request, org, viewId) {
   }
 }
 
+// The link is minted on the UI host, since the short URL it returns must open there.
+/** POSTs `originalUrl` to the org's short-link API and returns the raw response. */
+async function createShortUrl(request, org, originalUrl) {
+  return request.post(`${process.env.ZO_BASE_URL}/api/${org}/short`, {
+    headers: getAuthHeaders(),
+    data: { original_url: originalUrl },
+  });
+}
+
 // Yesterday at hour:minute local time, so a range there is finished and within one day.
 function yesterdayAtUs(hour, minute = 0) {
   const d = new Date();
@@ -268,6 +277,7 @@ module.exports = {
   MINUTE_US,
   deleteStreamOrFail,
   deleteSavedViewOrFail,
+  createShortUrl,
   yesterdayAtUs,
   localDateYmd,
   rerunWindowRows,

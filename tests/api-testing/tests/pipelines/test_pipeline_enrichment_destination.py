@@ -9,13 +9,12 @@ from typing import Any
 
 import pytest
 
+from conftest import DEFAULT_ORG_ID
 from support.client import OpenObserveClient
 from support.factories import unique_name
 from support.wait import wait_until
 
 logger = logging.getLogger(__name__)
-
-ORG_ID = "default"
 
 
 def _node(node_id: str, io_type: str, data: dict[str, Any], meta: dict[str, str] | None = None) -> dict[str, Any]:
@@ -26,7 +25,7 @@ def _node(node_id: str, io_type: str, data: dict[str, Any], meta: dict[str, str]
 
 
 def _table_node(node_id: str, table: str, append: bool) -> dict[str, Any]:
-    data = {"node_type": "stream", "stream_name": table, "stream_type": "enrichment_tables", "org_id": ORG_ID}
+    data = {"node_type": "stream", "stream_name": table, "stream_type": "enrichment_tables", "org_id": DEFAULT_ORG_ID}
     return _node(node_id, "output", data, {"append_data": str(append).lower()})
 
 
@@ -35,7 +34,7 @@ def _scheduled_to_table(name: str, source: str, table: str, append: bool) -> dic
     query = {
         "node_type": "query",
         "stream_type": "logs",
-        "org_id": ORG_ID,
+        "org_id": DEFAULT_ORG_ID,
         "query_condition": {
             "type": "sql",
             "conditions": None,
@@ -60,7 +59,7 @@ def _scheduled_to_table(name: str, source: str, table: str, append: bool) -> dic
         "name": name,
         "description": "",
         "source": {"source_type": "scheduled"},
-        "org": ORG_ID,
+        "org": DEFAULT_ORG_ID,
         "nodes": [_node(query_id, "input", query), _table_node(output_id, table, append)],
         "edges": [{"id": f"e-{query_id}-{output_id}", "source": query_id, "target": output_id}],
     }
@@ -155,12 +154,12 @@ def test_realtime_pipeline_into_enrichment_table_is_refused_and_not_stored(
     source, table = f"{name}_src", f"{name}_tbl"
     created.streams.append((source, "logs"))
     input_id, output_id = str(uuid.uuid4()), str(uuid.uuid4())
-    source_node = {"node_type": "stream", "stream_name": source, "stream_type": "logs", "org_id": ORG_ID}
+    source_node = {"node_type": "stream", "stream_name": source, "stream_type": "logs", "org_id": DEFAULT_ORG_ID}
     payload = {
         "name": name,
         "description": "",
         "source": {"source_type": "realtime"},
-        "org": ORG_ID,
+        "org": DEFAULT_ORG_ID,
         "nodes": [_node(input_id, "input", source_node), _table_node(output_id, table, False)],
         "edges": [{"id": f"e-{input_id}-{output_id}", "source": input_id, "target": output_id}],
     }

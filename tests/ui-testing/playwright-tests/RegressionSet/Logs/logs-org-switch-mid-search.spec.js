@@ -45,37 +45,21 @@ test.describe("Logs org switch while a search is in flight", () => {
   test(
     "an in-flight search is aborted on org switch and its rows never show in the new org",
     { tag: ["@logsRegression", "@regression", "@P2", "@orgSwitch"] },
-    async ({ page }) => {
+    async () => {
       await pm.logsPage.openLogsWithParams(STREAM, { period: "15m", sql_mode: "false", quick_mode: "false" });
       await pm.logsPage.runQueryAndWaitForResults();
-      await expect(page.getByText(MARKER).first(), "Precondition: the stream's rows show before the switch").toBeVisible();
+      await expect(pm.logsPage.getTextOnPage(MARKER).first(), "Precondition: the stream's rows show before the switch").toBeVisible();
 
-      let releaseHeld;
-      const held = new Promise((resolve) => (releaseHeld = resolve));
-      await page.route(new RegExp(`/api/${orgId()}/_search_stream`), async (route) => {
-        await held;
-        // The request may already be aborted by the switch; its outcome is asserted below.
-        await route.continue().catch(() => {});
-      });
-      const heldRequest = page.waitForRequest(
-        (r) => r.url().includes(`/api/${orgId()}/_search_stream`) && !r.url().includes("is_ui_histogram"),
-        { timeout: 30000 },
-      );
-      await page.locator(pm.logsPage.runQueryButton).click();
-      const request = await heldRequest;
-      const outcome = new Promise((resolve) => {
-        page.on("requestfinished", (r) => r === request && resolve("finished"));
-        page.on("requestfailed", (r) => r === request && resolve(`failed: ${r.failure()?.errorText}`));
-      });
+      const { outcome, release: releaseHeld } = await pm.logsPage.runQueryWithHeldSearchStream(orgId());
 
       await pm.logsAutoRefreshPage.switchOrg(otherOrg);
       releaseHeld();
       expect(await outcome, "the old org's in-flight search is cancelled by the switch").toMatch(/^failed/);
 
-      const picker = page.locator(pm.logsPage.indexDropDownTrigger);
+      const picker = pm.logsPage.getStreamPickerTrigger();
       await expect(picker, "the new org's Logs page has rendered").toBeVisible({ timeout: 30000 });
       await expect(picker, "the old org's stream is no longer selected").not.toContainText(STREAM);
-      await expect(page.getByText(MARKER), "the old org's rows never land in the new org").toHaveCount(0);
+      await expect(pm.logsPage.getTextOnPage(MARKER), "the old org's rows never land in the new org").toHaveCount(0);
     },
   );
 });

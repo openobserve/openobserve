@@ -4,8 +4,7 @@ const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures
 const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
 const PipelineSeedApi = require('../../pages/pipelinesPages/pipelineSeedApi.js');
-
-const uniq = () => `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+const { uniqueSuffix } = require('../utils/unique-suffix.js');
 
 test.describe('Pipeline run outcomes', { tag: ['@pipelines', '@pipelineRunOutcomes', '@P1'] }, () => {
   let pm;
@@ -26,7 +25,7 @@ test.describe('Pipeline run outcomes', { tag: ['@pipelines', '@pipelineRunOutcom
 
   test('a function failing at runtime marks the pipeline Errored and View Error shows the node error', async () => {
     test.setTimeout(240000);
-    const name = `lpf2p_err_${uniq()}`;
+    const name = `lpf2p_err_${uniqueSuffix()}`;
     const fn = `${name}_fn`;
     const source = `${name}_src`;
     made.streams.push(source, `${name}_dest`);
@@ -50,16 +49,15 @@ test.describe('Pipeline run outcomes', { tag: ['@pipelines', '@pipelineRunOutcom
     await expect(dialog).toContainText('unable to parse json');
   });
 
-  test('a real scheduled run appears in History as Succeeded and opens Execution Details (#16006)', async ({ page }) => {
+  test('a real scheduled run appears in History as Succeeded and opens Execution Details (#16006)', async () => {
     test.setTimeout(360000);
-    const name = `lpf2p_hist_${uniq()}`;
+    const name = `lpf2p_hist_${uniqueSuffix()}`;
     const source = `${name}_src`;
     const destination = `${name}_dst`;
     made.streams.push(source, destination);
 
     // Saving a scheduled pipeline test-runs its query, which fails until the source stream exists.
-    await seed.ingest(source, [{ msg: 'history seed' }]);
-    await pm.apiCleanup.waitForStreamSchema(source);
+    await seed.seedStream(source, [{ msg: 'history seed' }]);
     const id = await seed.createScheduledPipeline(name, source, destination);
     made.pipelines.push(id);
 
@@ -81,6 +79,6 @@ test.describe('Pipeline run outcomes', { tag: ['@pipelines', '@pipelineRunOutcom
     await expect(details).toBeVisible({ timeout: 10000 });
     await expect(details).toContainText(name);
     await expect(details).toContainText('Succeeded');
-    await page.keyboard.press('Escape');
+    await pm.pipelinesPage.closeHistoryDetails();
   });
 });

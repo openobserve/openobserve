@@ -372,6 +372,16 @@ export class AlertsFormValidationPage {
 
   // ── Condition builder getters ─────────────────────────────────────────────
   async clickAlertSubmit()                     { await this.page.locator(this.alertSubmitBtn).click(); }
+
+  /** Clicks submit and resolves with the v2 alert-create response it fires. */
+  async submitAlertAndWaitForSave() {
+    const saved = this.page.waitForResponse(
+      (r) => /\/api\/v2\/[^/]+\/alerts(\?|$)/.test(r.url()) && r.request().method() === 'POST',
+      { timeout: 30000 },
+    );
+    await this.clickAlertSubmit();
+    return saved;
+  }
   getConditionsErrorLocator()                  { return this.page.locator(this.conditionsError); }
 
   /**

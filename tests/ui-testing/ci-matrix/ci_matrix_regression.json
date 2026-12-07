@@ -132,8 +132,7 @@
       "enrichment-lifecycle.spec.js",
       "pipeline-preview-bounds.spec.js",
       "pipeline-export.spec.js",
-      "pipeline-16318-stream-type-race.spec.js",
-      "pipeline-17217-intermediate-condition-node.spec.js"
+      "pipeline-16318-stream-type-race.spec.js"
     ],
     "disabled": []
   },

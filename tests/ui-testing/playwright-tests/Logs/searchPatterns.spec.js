@@ -809,46 +809,23 @@ test.describe("Search Patterns Include/Exclude select the pattern's rows", { tag
         pm = new PageManager(page);
     });
 
-    async function openInfoPattern() {
-        await pm.logsPage.openLogsWithQueryText(STREAM, 'status=500', '1h');
-        await pm.logsPage.runQueryAndWaitForResults();
-        await pm.logsPage.clickPatternsToggle();
-        expect(await pm.logsPage.waitForPatternsToLoad(60000), 'Precondition: the seeded stream yields patterns').toMatch(/patterns|statistics/);
-        let templates = [];
-        await expect.poll(async () => {
-            const count = await pm.logsPage.getPatternCardCount();
-            templates = [];
-            for (let i = 0; i < count; i++) templates.push(await pm.logsPage.getPatternCardTemplateText(i));
-            return templates.filter((t) => /core event/.test(t)).length;
-        }, { timeout: 30000, message: 'Precondition: one card per seeded template' }).toBe(Object.keys(COUNTS).length);
-        const index = templates.findIndex((t) => /\binfo from\b/.test(t));
-        expect(index, `an "info" card among ${JSON.stringify(templates)}`).toBeGreaterThanOrEqual(0);
-        return index;
-    }
-
-    // Include/Exclude only writes the filter; Run applies it.
-    async function expectResultTotal(expected, message) {
-        await pm.logsPage.expectLogsTableVisible();
-        await pm.logsPage.runQueryAndWaitForResults();
-        await expect.poll(async () => {
-            const title = await pm.logsPage.getVisibleResultTitleText();
-            return Number((title.match(/out of\s+([\d,]+)/) || [])[1]?.replace(/,/g, ''));
-        }, { timeout: 60000, message }).toBe(expected);
-    }
+    const INFO_PATTERN = {
+        query: 'status=500', range: '1h', family: /core event/, expectedCards: Object.keys(COUNTS).length, target: /\binfo from\b/,
+    };
 
     test("Include on the 80-row pattern returns exactly its 80 rows @P1 @functional @bug-16976", async () => {
-        const index = await openInfoPattern();
+        const index = await pm.logsPage.openPatternsAndFindCard(STREAM, INFO_PATTERN);
         await pm.logsPage.clickPatternIncludeBtn(index);
         await expect.poll(() => pm.logsPage.getQueryEditorTextCollapsed()).toMatch(/match_all\(/);
         testLogger.info(`Include query: ${await pm.logsPage.getQueryEditorTextCollapsed()}`);
-        await expectResultTotal(COUNTS.info, 'Include must select only the info pattern rows');
+        await pm.logsPage.expectResultTotalAfterRun(COUNTS.info, 'Include must select only the info pattern rows');
     });
 
     test("Exclude on the 80-row pattern returns the other 40 rows @P1 @functional @bug-16976", async () => {
-        const index = await openInfoPattern();
+        const index = await pm.logsPage.openPatternsAndFindCard(STREAM, INFO_PATTERN);
         await pm.logsPage.clickPatternExcludeBtn(index);
         await expect.poll(() => pm.logsPage.getQueryEditorTextCollapsed()).toMatch(/NOT .*match_all\(/);
         testLogger.info(`Exclude query: ${await pm.logsPage.getQueryEditorTextCollapsed()}`);
-        await expectResultTotal(TOTAL - COUNTS.info, 'Exclude must keep every row but the info pattern');
+        await pm.logsPage.expectResultTotalAfterRun(TOTAL - COUNTS.info, 'Exclude must keep every row but the info pattern');
     });
 });

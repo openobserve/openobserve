@@ -10,80 +10,34 @@ const {
   waitForSearchable,
   deleteStreamOrFail,
 } = require("../../utils/auto-run-helpers.js");
-const { getAuthHeaders, getOrgIdentifier } = require("../../utils/cloud-auth.js");
-const { ingestBase } = require("../../utils/ingest-url.js");
+const { getOrgIdentifier } = require("../../utils/cloud-auth.js");
+const { ingestOtlpTraces, oneSpanTracePayload, waitForStreamRows } = require("../../utils/traces-api.js");
+const { generateHexId } = require("../../utils/trace-ingestion.js");
 const { uniqueSuffix } = require("../../utils/unique-suffix.js");
 
 const ORG = getOrgIdentifier() || "default";
 const MINUTE_US = 60e6;
-const hex = (bytes) =>
-  Array.from({ length: bytes * 2 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
-
-async function ingestOneSpanTrace(request, stream, { traceId, spanId, name, endUs }) {
-  const endNs = BigInt(endUs) * 1000n;
-  const response = await request.post(`${ingestBase(process.env.INGESTION_URL || process.env.ZO_BASE_URL)}/api/${ORG}/v1/traces`, {
-    headers: { ...getAuthHeaders(), "Content-Type": "application/json", "stream-name": stream },
-    data: {
-      resourceSpans: [{
-        resource: { attributes: [{ key: "service.name", value: { stringValue: "e2e-logs-view-trace" } }] },
-        scopeSpans: [{
-          scope: { name: "e2e" },
-          spans: [{
-            traceId,
-            spanId,
-            name,
-            kind: 2,
-            startTimeUnixNano: String(endNs - 5_000_000n),
-            endTimeUnixNano: String(endNs),
-            attributes: [],
-            status: {},
-          }],
-        }],
-      }],
-    },
-  });
-  if (!response.ok()) throw new Error(`trace ingest failed: ${response.status()} ${await response.text()}`);
-}
-
-async function waitForTraceSearchable(request, stream, traceId, timeoutMs = 120000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const now = Date.now() * 1000;
-    const response = await request.post(`${process.env.ZO_BASE_URL}/api/${ORG}/_search?type=traces`, {
-      headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
-      data: {
-        query: {
-          sql: `SELECT trace_id FROM "${stream}" WHERE trace_id = '${traceId}'`,
-          start_time: now - 60 * MINUTE_US,
-          end_time: now,
-          size: 1,
-        },
-      },
-    });
-    if (response.ok() && ((await response.json()).hits ?? []).length) return;
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-  }
-  throw new Error(`trace ${traceId} not searchable in ${stream} within ${timeoutMs} ms`);
-}
 
 test.describe("Logs to Traces: View trace from a log row (SC-51)", () => {
   test.describe.configure({ mode: "serial" });
   const RUN = uniqueSuffix();
   const LOGS = `e2e_lgap_vt_logs_${RUN}`;
   const TRACES = `e2e_lgap_vt_traces_${RUN}`;
-  const TRACE_ID = hex(16);
-  const SPAN_ID = hex(8);
+  const TRACE_ID = generateHexId(16);
+  const SPAN_ID = generateHexId(8);
   const SPAN_NAME = `lgap-view-trace-${RUN}`;
   const LOG_TS_US = Date.now() * 1000 - 2 * MINUTE_US;
   let pm;
 
   test.beforeAll(async ({ request }) => {
-    await ingestOneSpanTrace(request, TRACES, { traceId: TRACE_ID, spanId: SPAN_ID, name: SPAN_NAME, endUs: LOG_TS_US });
+    await ingestOtlpTraces(request, TRACES, oneSpanTracePayload({
+      traceId: TRACE_ID, spanId: SPAN_ID, name: SPAN_NAME, endUs: LOG_TS_US, service: "e2e-logs-view-trace",
+    }));
     await ingestRows(request, ORG, LOGS, [
       { _timestamp: LOG_TS_US, message: `request handled ${RUN}`, trace_id: TRACE_ID, span_id: SPAN_ID },
     ]);
     await waitForSearchable(request, ORG, LOGS, 1);
-    await waitForTraceSearchable(request, TRACES, TRACE_ID);
+    await waitForStreamRows(request, TRACES, 1, { traceId: TRACE_ID, timeout: 120000 });
   });
 
   test.afterAll(async ({ request }) => {

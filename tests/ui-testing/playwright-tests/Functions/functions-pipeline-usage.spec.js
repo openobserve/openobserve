@@ -5,11 +5,11 @@ const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
 const PipelineSeedApi = require('../../pages/pipelinesPages/pipelineSeedApi.js');
 const { getOrgIdentifier } = require('../utils/cloud-auth.js');
-
-const uniq = () => `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+const { uniqueSuffix } = require('../utils/unique-suffix.js');
 
 test.describe('Functions used by pipelines', { tag: ['@functions', '@functionsPipelineUsage', '@P1'] }, () => {
   let pm;
+  let seed;
   let org;
   let functionName;
   let pipelineIds = [];
@@ -18,44 +18,25 @@ test.describe('Functions used by pipelines', { tag: ['@functions', '@functionsPi
     testLogger.testStart(testInfo.title, testInfo.file);
     await navigateToBase(page);
     pm = new PageManager(page);
+    seed = new PipelineSeedApi(pm.apiCleanup);
     org = getOrgIdentifier();
-    functionName = `lpf1_fn_${uniq()}`;
+    functionName = `lpf1_fn_${uniqueSuffix()}`;
     pipelineIds = [];
   });
 
   test.afterEach(async () => {
     if (!pm) return;
-    await new PipelineSeedApi(pm.apiCleanup).cleanup({ pipelines: pipelineIds, functions: [functionName] });
+    await seed.cleanup({ pipelines: pipelineIds, functions: [functionName] });
   });
-
-  /** A realtime pipeline on its own source stream whose middle node calls the function. */
-  const seedPipeline = async (suffix) => {
-    const name = `lpf1_fnpl_${suffix}_${uniq()}`;
-    const id = await pm.apiCleanup.createPipelineUsingFunction(name, functionName, `${name}_src`, org);
-    expect(id, `pipeline ${name} must be created`).toBeTruthy();
-    pipelineIds.push(id);
-    return { id, name };
-  };
-
-  // On a loaded env the list endpoint can stall and answer with an empty list, so both lookups retry.
-  const showInList = async () => {
-    await expect(async () => {
-      await pm.functionsPage.navigate(org);
-      await pm.functionsPage.searchFunction(functionName);
-      await expect(pm.functionsPage.getRowByName(functionName)).toBeVisible({ timeout: 30000 });
-    }).toPass({ timeout: 120000, intervals: [2000] });
-  };
-
-  const storedBody = () =>
-    expect.poll(async () => (await pm.apiCleanup.fetchFunctionsInOrg(org))
-      .find((fn) => fn.name === functionName)?.function ?? null, { timeout: 45000 });
 
   test('deleting a function a pipeline uses is refused and View lists those pipelines', async () => {
     await pm.apiCleanup.createFunction(functionName, '.lpf1_used = true', org);
-    const first = await seedPipeline('a');
-    const second = await seedPipeline('b');
+    const first = await seed.seedFunctionPipeline('lpf1_fnpl_a', functionName, org);
+    pipelineIds.push(first.id);
+    const second = await seed.seedFunctionPipeline('lpf1_fnpl_b', functionName, org);
+    pipelineIds.push(second.id);
 
-    await showInList();
+    await pm.functionsPage.showFunctionInList(org, functionName);
 
     const response = await pm.functionsPage.deleteFromRowAndGetResponse(functionName);
     expect(response.status(), 'a function in use must be refused with 409').toBe(409);
@@ -70,21 +51,23 @@ test.describe('Functions used by pipelines', { tag: ['@functions', '@functionsPi
     await expect(pm.functionsPage.associatedPipelineItem(first.id)).toContainText(first.name);
     await expect(pm.functionsPage.associatedPipelineItem(second.id)).toContainText(second.name);
 
-    await storedBody().toContain('.lpf1_used = true');
+    await expect.poll(() => pm.apiCleanup.fetchFunctionBody(functionName, org), { timeout: 45000 })
+      .toContain('.lpf1_used = true');
   });
 
-  test('associated pipelines action lists the pipeline and opens it in the editor', async ({ page }) => {
+  test('associated pipelines action lists the pipeline and opens it in the editor', async () => {
     await pm.apiCleanup.createFunction(functionName, '.lpf1_used = true', org);
-    const pipeline = await seedPipeline('nav');
+    const pipeline = await seed.seedFunctionPipeline('lpf1_fnpl_nav', functionName, org);
+    pipelineIds.push(pipeline.id);
 
-    await showInList();
+    await pm.functionsPage.showFunctionInList(org, functionName);
     await pm.functionsPage.openAssociatedPipelinesFor(functionName);
 
     const item = pm.functionsPage.associatedPipelineItem(pipeline.id);
     await expect(pm.functionsPage.associatedPipelineItems).toHaveCount(1);
     await expect(item).toContainText(pipeline.name);
 
-    const [editorTab] = await Promise.all([page.context().waitForEvent('page'), item.click()]);
+    const editorTab = await pm.functionsPage.openAssociatedPipelineInNewTab(pipeline.id);
     try {
       await expect(editorTab).toHaveURL(/\/pipelines\/edit\?/, { timeout: 15000 });
       expect(new URL(editorTab.url()).searchParams.get('id')).toBe(pipeline.id);
@@ -101,7 +84,7 @@ test.describe('Functions used by pipelines', { tag: ['@functions', '@functionsPi
     const newBody = '.lpf1_version = "two"\n.';
     await pm.apiCleanup.createFunction(functionName, '.lpf1_version = "one"\n.', org);
 
-    await showInList();
+    await pm.functionsPage.showFunctionInList(org, functionName);
     await pm.functionsPage.clickFunctionByName(functionName);
 
     await expect(pm.functionsPage.functionNameValue).toHaveText(functionName, { timeout: 15000 });
@@ -112,9 +95,9 @@ test.describe('Functions used by pipelines', { tag: ['@functions', '@functionsPi
     const response = await pm.functionsPage.saveAndGetUpdateResponse(functionName);
     expect(response.status(), `PUT failed: ${await response.text()}`).toBe(200);
 
-    await storedBody().toContain('"two"');
+    await expect.poll(() => pm.apiCleanup.fetchFunctionBody(functionName, org), { timeout: 45000 }).toContain('"two"');
 
-    await showInList();
+    await pm.functionsPage.showFunctionInList(org, functionName);
     await pm.functionsPage.clickFunctionByName(functionName);
     await expect.poll(() => pm.functionsPage.getEditorContent(), { timeout: 15000 }).toContain('.lpf1_version = "two"');
   });

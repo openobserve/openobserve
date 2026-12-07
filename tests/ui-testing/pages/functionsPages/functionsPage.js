@@ -695,6 +695,49 @@ class FunctionsPage {
     await expect(this.confirmDialog).toBeVisible({ timeout: 10000 });
     await this.confirmDialogPrimaryBtn.click();
   }
+
+  /** Bulk-deletes the selected rows and returns the server's reply to the bulk DELETE. */
+  async bulkDeleteSelectedAndGetResponse() {
+    const [response] = await Promise.all([
+      this.page.waitForResponse((r) => /\/functions\/bulk/.test(r.url()) && r.request().method() === 'DELETE'),
+      this.bulkDeleteSelected(),
+    ]);
+    return response;
+  }
+
+  /** Save a new function and return the server's reply to the create POST. */
+  async saveAndGetCreateResponse() {
+    const [response] = await Promise.all([
+      this.page.waitForResponse((r) => /\/api\/[^/]+\/functions$/.test(r.url()) && r.request().method() === 'POST'),
+      this.saveButton.click(),
+    ]);
+    return response;
+  }
+
+  /** Opens a new function with the test panel's Query section expanded. */
+  async openNewFunctionWithTestQuery(org) {
+    await this.navigate(org);
+    await this.clickAddFunctionButton(org);
+    await this.expandTestQuerySection();
+  }
+
+  // On a loaded env the list endpoint can stall and answer with an empty list, so the lookup retries.
+  async showFunctionInList(org, functionName) {
+    await expect(async () => {
+      await this.navigate(org);
+      await this.searchFunction(functionName);
+      await expect(this.getRowByName(functionName)).toBeVisible({ timeout: 30000 });
+    }).toPass({ timeout: 120000, intervals: [2000] });
+  }
+
+  /** Clicks a pipeline in the associated-pipelines dialog and returns the editor tab it opens. */
+  async openAssociatedPipelineInNewTab(pipelineId) {
+    const [editorTab] = await Promise.all([
+      this.page.context().waitForEvent('page'),
+      this.associatedPipelineItem(pipelineId).click(),
+    ]);
+    return editorTab;
+  }
 }
 
 module.exports = FunctionsPage;

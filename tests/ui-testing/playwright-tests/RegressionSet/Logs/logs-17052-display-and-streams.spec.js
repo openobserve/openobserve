@@ -146,17 +146,11 @@ test.describe("Logs display, field list, pickers and Streams formats (#17052)", 
         quick_mode: "false",
       });
       await pm.logsPage.runQueryAndWaitForResults();
-      // innerText, unlike textContent, carries CSS text-transform, so a capitalised header fails.
-      const rendered = (name) =>
-        pm.logsPage
-          .fieldListGroupHeader(name)
-          .evaluate((el) => el.innerText.replace(/\s+/g, " ").trim())
-          .catch(() => "");
       await expect
-        .poll(() => rendered(STREAM), { timeout: 15000 })
+        .poll(() => pm.logsPage.getFieldListGroupHeaderRenderedText(STREAM), { timeout: 15000 })
         .toBe(`${STREAM} (${STREAM_ONLY.length})`);
       await expect
-        .poll(() => rendered(OTHER))
+        .poll(() => pm.logsPage.getFieldListGroupHeaderRenderedText(OTHER))
         .toBe(`${OTHER} (${OTHER_ONLY.length})`);
     },
   );

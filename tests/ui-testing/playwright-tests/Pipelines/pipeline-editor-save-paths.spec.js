@@ -4,8 +4,7 @@ const { test, expect, navigateToBase } = require('../utils/enhanced-baseFixtures
 const testLogger = require('../utils/test-logger.js');
 const PageManager = require('../../pages/page-manager.js');
 const PipelineSeedApi = require('../../pages/pipelinesPages/pipelineSeedApi.js');
-
-const uniq = () => `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+const { uniqueSuffix } = require('../utils/unique-suffix.js');
 
 test.describe('Pipeline editor save paths', { tag: ['@pipelines', '@pipelineEditorSavePaths', '@P1'] }, () => {
   let pm;
@@ -24,13 +23,12 @@ test.describe('Pipeline editor save paths', { tag: ['@pipelines', '@pipelineEdit
     if (seed) await seed.cleanup(made);
   });
 
-  test('JSON editor: description and destination edits are saved, a name edit is not', async ({ page }) => {
-    const name = `lpf2p_json_${uniq()}`;
+  test('JSON editor: description and destination edits are saved, a name edit is not', async () => {
+    const name = `lpf2p_json_${uniqueSuffix()}`;
     const source = `${name}_src`;
     const newDestination = `${name}_dst2`;
     made.streams.push(source, `${name}_dest`, newDestination);
-    await seed.ingest(source, [{ msg: 'json editor seed' }]);
-    await pm.apiCleanup.waitForStreamSchema(source);
+    await seed.seedStream(source, [{ msg: 'json editor seed' }]);
     const id = await pm.apiCleanup.createPlainPipeline(name, source);
     made.pipelines.push(id);
 
@@ -44,10 +42,7 @@ test.describe('Pipeline editor save paths', { tag: ['@pipelines', '@pipelineEdit
     json.description = `edited in json ${name}`;
     json.nodes.find((n) => n.io_type === 'output').data.stream_name = newDestination;
     await pm.pipelinesPage.writePipelineJson(json);
-    const [update] = await Promise.all([
-      page.waitForResponse((r) => /\/api\/[^/]+\/pipelines$/.test(r.url()) && r.request().method() === 'PUT'),
-      pm.pipelinesPage.saveFromJsonEditor(),
-    ]);
+    const update = await pm.pipelinesPage.saveAndGetUpdateResponse(() => pm.pipelinesPage.saveFromJsonEditor());
     expect(update.status(), await update.text()).toBe(200);
     expect(update.request().postDataJSON().description, 'the JSON edit reached the save request').toBe(`edited in json ${name}`);
 
@@ -60,13 +55,12 @@ test.describe('Pipeline editor save paths', { tag: ['@pipelines', '@pipelineEdit
       };
     }, { timeout: 20000 }).toEqual({ name, description: `edited in json ${name}`, destination: newDestination });
   });
-  test('cron mode: switching a scheduled pipeline to a cron expression is saved and shown when reopened', async ({ page }) => {
-    const name = `lpf2p_cron_${uniq()}`;
+  test('cron mode: switching a scheduled pipeline to a cron expression is saved and shown when reopened', async () => {
+    const name = `lpf2p_cron_${uniqueSuffix()}`;
     const source = `${name}_src`;
     const cron = '0 */10 * * * *';
     made.streams.push(source, `${name}_dst`);
-    await seed.ingest(source, [{ msg: 'cron seed' }]);
-    await pm.apiCleanup.waitForStreamSchema(source);
+    await seed.seedStream(source, [{ msg: 'cron seed' }]);
     const id = await seed.createScheduledPipeline(name, source, `${name}_dst`);
     made.pipelines.push(id);
 
@@ -75,10 +69,7 @@ test.describe('Pipeline editor save paths', { tag: ['@pipelines', '@pipelineEdit
     await pm.pipelinesPage.openScheduledQueryNode();
     await pm.pipelinesPage.switchScheduleToCron(cron);
     await pm.pipelinesPage.clickValidateAndClose();
-    const [update] = await Promise.all([
-      page.waitForResponse((r) => /\/api\/[^/]+\/pipelines$/.test(r.url()) && r.request().method() === 'PUT'),
-      pm.pipelinesPage.savePipeline(),
-    ]);
+    const update = await pm.pipelinesPage.saveAndGetUpdateResponse(() => pm.pipelinesPage.savePipeline());
     expect(update.status(), await update.text()).toBe(200);
 
     await expect.poll(async () => {

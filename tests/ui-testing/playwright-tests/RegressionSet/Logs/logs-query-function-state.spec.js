@@ -19,7 +19,6 @@ const ROWS = 5;
 const MARK = "lpf2u_fn_applied";
 const VRL = `.fnmark = "${MARK}"`;
 const REWRITE_VRL = '.level = "rewritten"';
-const b64 = (text) => Buffer.from(text, "utf8").toString("base64");
 
 test.describe("Logs query function state", () => {
   test.describe.configure({ mode: "serial" });
@@ -46,20 +45,14 @@ test.describe("Logs query function state", () => {
   test(
     "a link with functionContent runs the search with that function and shows its output",
     { tag: ["@logsRegression", "@regression", "@P2", "@queryFunction"] },
-    async ({ page }) => {
-      const functionsSent = [];
-      page.on("request", (req) => {
-        if (req.method() !== "POST" || !/\/_search(_stream)?$/.test(new URL(req.url()).pathname)) return;
-        if (new URL(req.url()).searchParams.get("is_ui_histogram") === "true") return;
-        const q = JSON.parse(req.postData() || "{}").query || {};
-        functionsSent.push(q.query_fn ?? null);
-      });
+    async () => {
+      const functionsSent = pm.logsActionsPage.trackHitsSearchFunctions();
       await pm.logsPage.openLogsWithParams(STREAM, {
         period: "15m",
         sql_mode: "false",
         quick_mode: "false",
         fn_editor: "true",
-        functionContent: b64(VRL),
+        functionContent: Buffer.from(VRL, "utf8").toString("base64"),
       });
       await pm.logsPage.runQueryAndWaitForResults();
 
@@ -82,7 +75,7 @@ test.describe("Logs query function state", () => {
         sql_mode: "false",
         quick_mode: "false",
         fn_editor: "true",
-        functionContent: b64(REWRITE_VRL),
+        functionContent: Buffer.from(REWRITE_VRL, "utf8").toString("base64"),
       });
       await pm.logsPage.runQueryAndWaitForResults();
       const rewritten = await pm.logsPage.getResultRowTexts();

@@ -7,10 +7,9 @@ from typing import Any
 
 import pytest
 
+from conftest import DEFAULT_ORG_ID
 from support.client import OpenObserveClient
 from support.factories import unique_name
-
-ORG_ID = "default"
 
 
 def _node(io_type: str, data: dict[str, Any]) -> dict[str, Any]:
@@ -18,7 +17,7 @@ def _node(io_type: str, data: dict[str, Any]) -> dict[str, Any]:
 
 
 def _stream(io_type: str, stream: str) -> dict[str, Any]:
-    return _node(io_type, {"node_type": "stream", "stream_name": stream, "stream_type": "logs", "org_id": ORG_ID})
+    return _node(io_type, {"node_type": "stream", "stream_name": stream, "stream_type": "logs", "org_id": DEFAULT_ORG_ID})
 
 
 def _function(name: str) -> dict[str, Any]:
@@ -33,7 +32,7 @@ def _query(period: int) -> dict[str, Any]:
     return _node("input", {
         "node_type": "query",
         "stream_type": "logs",
-        "org_id": ORG_ID,
+        "org_id": DEFAULT_ORG_ID,
         "query_condition": {"type": "sql", "sql": 'SELECT * FROM "default"', "search_event_type": "DerivedStream"},
         "trigger_condition": {"period": period, "operator": "=", "threshold": 0, "frequency": 1, "cron": "",
                               "frequency_type": "minutes", "silence": 0},
@@ -104,7 +103,7 @@ def test_invalid_pipeline_is_refused_with_400_and_not_stored(
     name = unique_name("lpf2p_val")
     nodes, edges = build(name)
     source_type = "scheduled" if nodes and nodes[0]["data"]["node_type"] == "query" else "realtime"
-    payload = {"name": name, "description": "", "source": {"source_type": source_type}, "org": ORG_ID,
+    payload = {"name": name, "description": "", "source": {"source_type": source_type}, "org": DEFAULT_ORG_ID,
                "nodes": nodes, "edges": edges}
 
     resp = client.post("pipelines", json=payload)

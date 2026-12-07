@@ -5,8 +5,9 @@ const {
   ingestRows,
   waitForSearchable,
   deleteStreamOrFail,
+  createShortUrl,
 } = require("../../utils/auto-run-helpers.js");
-const { getAuthHeaders, getOrgIdentifier, isCloudEnvironment } = require("../../utils/cloud-auth.js");
+const { getOrgIdentifier, isCloudEnvironment } = require("../../utils/cloud-auth.js");
 const { uniqueSuffix } = require("../../utils/unique-suffix.js");
 
 const ORG = getOrgIdentifier() || "default";
@@ -37,10 +38,7 @@ test.describe("Logs short link opened while logged out", () => {
       quick_mode: "false",
       query: Buffer.from(FILTER, "utf8").toString("base64"),
     }).toString();
-    const response = await request.post(`${process.env.ZO_BASE_URL}/api/${ORG}/short`, {
-      headers: getAuthHeaders(),
-      data: { original_url: target.toString() },
-    });
+    const response = await createShortUrl(request, ORG, target.toString());
     expect(response.status()).toBe(200);
     shortUrl = (await response.json()).short_url;
     expect(shortUrl, "Setup: the server returned a short link").toMatch(/\/short\//);

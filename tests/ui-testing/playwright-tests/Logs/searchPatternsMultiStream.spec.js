@@ -16,12 +16,6 @@ const { readConfig } = require('../utils/auto-run-helpers.js');
 // POST /api/{org}/streams/{stream}/patterns/extract — the single-stream extraction API
 // the guard exists to keep multi-stream selections away from (web/src/services/patterns.ts).
 const PATTERNS_EXTRACT_URL = /\/streams\/[^/]+\/patterns\/extract/;
-const LOGS_SEARCH_URL = /\/_search(_stream)?\?type=logs/;
-
-// The Search tab's own query finishing is the positive sign the page settled before an absence check.
-function waitForLogsSearch(page) {
-    return page.waitForResponse((res) => LOGS_SEARCH_URL.test(res.url()) && res.request().method() === 'POST', { timeout: 60000 });
-}
 
 // Unique per-test stream names so parallel tests never collide. cleanup.spec.js reclaims
 // these via the /^e2e_multi_patterns/ prefix.
@@ -107,20 +101,16 @@ test.describe("Logs Patterns Multi-Stream Guard testcases", () => {
         try {
             await waitForStreamListed(page, streamA, 'logs');
 
-            const extractCalls = [];
-            page.on('request', (req) => {
-                if (PATTERNS_EXTRACT_URL.test(req.url())) extractCalls.push(req.url());
-            });
+            const extractCalls = pm.logsPage.trackPatternsExtractRequests();
             // The edition comes from /config, not from the toggle, so an OSS build that opens the locked tab fails here.
             const opened = buildType === 'opensource' ? 'logs' : 'patterns';
-            const extractDone = opened === 'patterns'
-                ? page.waitForResponse((res) => PATTERNS_EXTRACT_URL.test(res.url()), { timeout: 60000 })
-                : null;
-            const searchDone = opened === 'logs' ? waitForLogsSearch(page) : null;
+            const extractDone = opened === 'patterns' ? pm.logsPage.waitForPatternsExtractResponse() : null;
+            // The Search tab's own query finishing is the positive sign the page settled before an absence check.
+            const searchDone = opened === 'logs' ? pm.logsPage.waitForLogsSearchResponse() : null;
             const logsUrl = `${process.env.ZO_BASE_URL}/web/logs?org_identifier=${getOrgIdentifier()}`;
             await pm.logsPage.startToastRecorder();
             await page.goto(`${logsUrl}&stream_type=logs&stream=${streamA}&logs_visualize_toggle=patterns`, { waitUntil: 'domcontentloaded' });
-            await expect(page.locator(`[data-test="logs-${opened}-toggle"]`)).toHaveAttribute('data-state', 'on', { timeout: 30000 });
+            await expect(pm.logsPage.getViewModeToggle(opened)).toHaveAttribute('data-state', 'on', { timeout: 30000 });
 
             if (extractDone) {
                 await extractDone;
@@ -144,13 +134,13 @@ test.describe("Logs Patterns Multi-Stream Guard testcases", () => {
         try {
             await waitForStreamListed(page, streamA, 'logs');
 
-            const searchDone = waitForLogsSearch(page);
+            const searchDone = pm.logsPage.waitForLogsSearchResponse();
             const logsUrl = `${process.env.ZO_BASE_URL}/web/logs?org_identifier=${getOrgIdentifier()}`;
             await pm.logsPage.startToastRecorder();
             await page.goto(`${logsUrl}&stream_type=logs&stream=${streamA}&logs_visualize_toggle=bogus`, { waitUntil: 'domcontentloaded' });
 
-            await expect(page.locator('[data-test="logs-logs-toggle"]')).toHaveAttribute('data-state', 'on', { timeout: 30000 });
-            await expect(page.locator('[data-test="logs-search-index-list"]')).toBeVisible();
+            await expect(pm.logsPage.getViewModeToggle('logs')).toHaveAttribute('data-state', 'on', { timeout: 30000 });
+            await expect(pm.logsPage.getSearchIndexList()).toBeVisible();
             await searchDone;
             await pm.logsPage.expectNoQueryInFlight(30000);
             const errors = (await pm.logsPage.getRecordedToastMessages()).filter((m) => /error|fail|invalid|unsupported|not supported/i.test(m));

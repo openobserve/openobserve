@@ -18,7 +18,6 @@ const ROWS = Array.from({ length: 12 }, (_, i) => ({
   code: i < 5 ? 500 : 200,
   level: i % 2 === 0 ? "warn" : "info",
 }));
-const count = (pred) => ROWS.filter(pred).length;
 
 test.describe("Logs result cell right-click include and exclude", () => {
   test.describe.configure({ mode: "serial" });
@@ -64,7 +63,7 @@ test.describe("Logs result cell right-click include and exclude", () => {
         .poll(() => pm.logsPage.getQueryEditorTextCollapsed())
         .toMatch(/^code = 500$/);
       await pm.logsPage.runQueryAndWaitForResults();
-      expect(await pm.logsPage.getResultHitsCount()).toBe(count((r) => r.code === 500));
+      expect(await pm.logsPage.getResultHitsCount()).toBe(ROWS.filter((r) => r.code === 500).length);
 
       await pm.logsActionsPage.cellMenuAction("level", "warn", "exclude");
       await expect
@@ -72,7 +71,7 @@ test.describe("Logs result cell right-click include and exclude", () => {
         .toMatch(/^code = 500 and level != 'warn'$/i);
       await pm.logsPage.runQueryAndWaitForResults();
       expect(await pm.logsPage.getResultHitsCount()).toBe(
-        count((r) => r.code === 500 && r.level !== "warn"),
+        ROWS.filter((r) => r.code === 500 && r.level !== "warn").length,
       );
     },
   );

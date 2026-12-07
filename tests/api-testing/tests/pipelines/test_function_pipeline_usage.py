@@ -11,14 +11,13 @@ from typing import Any
 
 import pytest
 
+from conftest import DEFAULT_ORG_ID
 from support.client import OpenObserveClient
 from support.factories import unique_name
 from support.pipeline_routing import ingest_until_routed
 from support.wait import wait_until
 
 logger = logging.getLogger(__name__)
-
-ORG_ID = "default"
 
 
 def _pipeline_payload(name: str, function: str, source: str, destination: str) -> dict[str, Any]:
@@ -28,12 +27,12 @@ def _pipeline_payload(name: str, function: str, source: str, destination: str) -
         "name": name,
         "description": "",
         "source": {"source_type": "realtime"},
-        "org": ORG_ID,
+        "org": DEFAULT_ORG_ID,
         "nodes": [
             {
                 "id": input_id,
                 "type": "input",
-                "data": {"node_type": "stream", "stream_name": source, "stream_type": "logs", "org_id": ORG_ID},
+                "data": {"node_type": "stream", "stream_name": source, "stream_type": "logs", "org_id": DEFAULT_ORG_ID},
                 "position": {"x": 100, "y": 100},
                 "io_type": "input",
             },
@@ -47,7 +46,7 @@ def _pipeline_payload(name: str, function: str, source: str, destination: str) -
             {
                 "id": output_id,
                 "type": "output",
-                "data": {"node_type": "stream", "stream_name": destination, "stream_type": "logs", "org_id": ORG_ID},
+                "data": {"node_type": "stream", "stream_name": destination, "stream_type": "logs", "org_id": DEFAULT_ORG_ID},
                 "position": {"x": 500, "y": 100},
                 "io_type": "output",
             },

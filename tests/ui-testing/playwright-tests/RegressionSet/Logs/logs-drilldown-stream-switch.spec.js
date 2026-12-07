@@ -16,18 +16,6 @@ const { uniqueSuffix } = require("../../utils/unique-suffix.js");
 
 const ORG = getOrgIdentifier() || "default";
 
-const expectInsightsSettled = async (sent, stream) => {
-  await expect
-    .poll(() => sent.filter((r) => r.searchType === "insights" && r.sql.includes(`"${stream}"`)).length, {
-      timeout: 60000,
-      message: `Drill down sends its insight searches for ${stream}`,
-    })
-    .toBeGreaterThan(0);
-  await expect
-    .poll(() => sent.filter((r) => !r.done).length, { timeout: 60000, message: "every search finishes" })
-    .toBe(0);
-};
-
 test.describe("Drill down stream switch", () => {
   test.describe.configure({ mode: "serial" });
   const RUN = uniqueSuffix();
@@ -63,7 +51,7 @@ test.describe("Drill down stream switch", () => {
       await pm.logsPage.runQueryAndWaitForResults();
       const opening = pm.logsPage.trackSearchRequests();
       await selectLogsViewMode(page, "drilldown");
-      await expectInsightsSettled(opening, FIRST);
+      await pm.logsPage.expectDrilldownInsightsSettled(opening, FIRST);
 
       const sent = pm.logsPage.trackSearchRequests();
       await pm.logsPage.selectDrilldownStream(SECOND);
@@ -71,7 +59,7 @@ test.describe("Drill down stream switch", () => {
       await pm.logsPage.runQueryAndWaitForResults();
 
       await expect(page).toHaveURL(new RegExp(`[?&]stream=${SECOND}(&|$)`), { timeout: 30000 });
-      await expectInsightsSettled(sent, SECOND);
+      await pm.logsPage.expectDrilldownInsightsSettled(sent, SECOND);
       expect(
         sent.filter((r) => r.sql.includes(`"${FIRST}"`)).map((r) => r.sql),
         "no search after the switch reads the old stream",
