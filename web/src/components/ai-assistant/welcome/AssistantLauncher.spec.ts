@@ -363,6 +363,7 @@ describe("AssistantLauncher", () => {
     };
     await flushPromises();
     expect(wrapper.find('[data-agent="sre"]').exists()).toBe(false);
+    expect(wrapper.text()).toContain("Turned off for this organization");
     await input(wrapper).setValue("why?");
     await input(wrapper).trigger("keydown", { key: "Enter" });
     expect(open).not.toHaveBeenCalled();

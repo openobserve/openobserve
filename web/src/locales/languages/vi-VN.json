@@ -4181,7 +4181,7 @@
           "note": "Theo dõi và quản lý sự cố hiệu quả"
         },
         "sre_agent": {
-          "name": "Tác nhân SRE",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "Vận hành và phân tích SRE tự động"
         },
         "ai_assistant": {
@@ -36350,6 +36350,7 @@
   "autoInvestigate": {
     "greeting": "Chúng ta nên điều tra gì?",
     "greetingNamed": "Chúng ta nên điều tra gì, {name}?",
+    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
     "placeholder": "Mô tả điều gì đã xảy ra, hoặc dán liên kết cảnh báo hoặc sự cố",
     "cards": {
       "whyAlertFired": {
@@ -38511,6 +38512,7 @@
     "welcome": {
       "lastRange": "{period} qua",
       "launcher": {
+        "fixedOff": "{agent}: {reason}",
         "ask": "Hỏi",
         "inputName": "Hỏi {product}",
         "recentThreads": "Cuộc trò chuyện gần đây",

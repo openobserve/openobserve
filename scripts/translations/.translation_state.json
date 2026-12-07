@@ -169,7 +169,7 @@
           "note": "4695c80e8845a826"
         },
         "sre_agent": {
-          "name": "9bb2e874104adbe1",
+          "name": "32523b0fb5766b89",
           "note": "09578ed121a00fad"
         },
         "workload_management": {
@@ -10014,6 +10014,7 @@
         "ask": "b8c209cdead61a09",
         "askEmpty": "04581ce50b3a5aa6",
         "askInWindow": "0f5b4fa762cea481",
+        "fixedOff": "47a1a337b0a78129",
         "inputName": "eaa24d67abe7f8dc",
         "recentThreads": "2ccfecbca1011bad"
       },
@@ -10145,7 +10146,8 @@
     },
     "greeting": "51b0dd8d87027b8e",
     "greetingNamed": "8f2bf6498c0afa52",
-    "placeholder": "786d2c9bd6395091"
+    "placeholder": "786d2c9bd6395091",
+    "tagline": "c9d4d9fa252ea3b8"
   },
   "autoobserve": {
     "activity": {

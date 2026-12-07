@@ -4181,7 +4181,7 @@
           "note": "Verfolgen und verwalten Sie Vorfälle effizient"
         },
         "sre_agent": {
-          "name": "SRE-Agent",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "Automatisierte SRE-Operationen und Einblicke"
         },
         "ai_assistant": {
@@ -36350,6 +36350,7 @@
   "autoInvestigate": {
     "greeting": "Was sollen wir untersuchen?",
     "greetingNamed": "Was sollen wir untersuchen, {name}?",
+    "tagline": "@:{'brand.autoInvestigate'} verfolgt einen Alarm, einen Vorfall oder eine Fehlerspitze über Ihre Logs, Traces und Metriken bis zu ihrer Ursache zurück.",
     "placeholder": "Beschreiben Sie, was schiefgelaufen ist, oder fügen Sie einen Alarm- oder Vorfall-Link ein",
     "cards": {
       "whyAlertFired": {
@@ -38511,6 +38512,7 @@
     "welcome": {
       "lastRange": "letzte {period}",
       "launcher": {
+        "fixedOff": "{agent}: {reason}",
         "ask": "Fragen",
         "inputName": "{product} fragen",
         "recentThreads": "Letzte Chats",
