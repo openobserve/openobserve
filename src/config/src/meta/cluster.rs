@@ -271,7 +271,14 @@ impl From<SearchEventType> for RoleGroup {
             | SearchEventType::DerivedStream
             | SearchEventType::SearchJob
             | SearchEventType::TelemetryAdvisor => RoleGroup::Background,
-            _ => RoleGroup::Interactive,
+            SearchEventType::UI
+            | SearchEventType::Dashboards
+            | SearchEventType::Values
+            | SearchEventType::Other
+            | SearchEventType::RUM
+            | SearchEventType::Download
+            | SearchEventType::Insights
+            | SearchEventType::PublicDashboard => RoleGroup::Interactive,
         }
     }
 }
