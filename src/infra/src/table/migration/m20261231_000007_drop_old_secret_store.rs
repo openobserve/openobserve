@@ -274,6 +274,7 @@ async fn exists(txn: &DatabaseTransaction, sql: &str, values: &[&str]) -> Result
 
 #[cfg(test)]
 mod tests {
+    use config::utils::encryption::Algorithm;
     use sea_orm::{ConnectOptions, Database, DatabaseConnection};
 
     use super::*;
@@ -294,6 +295,7 @@ mod tests {
     };
 
     const PRE_STORE_KINDS: [&str; 4] = ["task", "scorer", "prompt_webhook", "workflow_trigger"];
+    const DEK: [u8; 64] = [3; 64];
 
     #[derive(Clone, Copy, PartialEq)]
     enum Before {
@@ -382,12 +384,16 @@ mod tests {
 
         let kinds = PRE_STORE_KINDS.iter().chain(STORE_OWNER_KINDS.iter());
         for (i, kind) in kinds.enumerate() {
+            let sealed = Algorithm::Aes256Siv
+                .encrypt(&DEK, &format!("value-{kind}"))
+                .unwrap();
             run(
                 db,
                 &format!(
                     "INSERT INTO {credentials} (id, secret_ref, org_id, owner_kind, owner_id, \
                      purpose, state, ciphertext, created_at, updated_at) VALUES \
-                     ('c{i}', 'ref{i}', 'acme', '{kind}', 'o{i}', 'auth', 'current', 'x', 1, 1)"
+                     ('c{i}', 'ref{i}', 'acme', '{kind}', 'o{i}', 'auth', 'current', '{sealed}', \
+                     1, 1)"
                 ),
             )
             .await;
@@ -500,7 +506,10 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(rows.len(), 1, "{kind}");
-            assert_eq!(rows[0].ciphertext, "x");
+            let opened = Algorithm::Aes256Siv
+                .decrypt(&DEK, &rows[0].ciphertext)
+                .unwrap();
+            assert_eq!(opened, format!("value-{kind}"));
         }
     }
 
