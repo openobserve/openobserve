@@ -4181,7 +4181,7 @@
           "note": "Track and manage incidents efficiently"
         },
         "sre_agent": {
-          "name": "SRE Agent",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "Automated SRE operations and insights"
         },
         "ai_assistant": {
@@ -36348,6 +36348,7 @@
   "autoInvestigate": {
     "greeting": "เราควรตรวจสอบอะไรดี",
     "greetingNamed": "เราควรตรวจสอบอะไรดี {name}?",
+    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
     "placeholder": "อธิบายสิ่งที่ผิดพลาด หรือวางลิงก์การแจ้งเตือนหรือเหตุการณ์ขัดข้อง",
     "cards": {
       "whyAlertFired": {
@@ -38509,6 +38510,7 @@
     "welcome": {
       "lastRange": "{period} ที่ผ่านมา",
       "launcher": {
+        "fixedOff": "{agent}: {reason}",
         "ask": "ถาม",
         "inputName": "ถาม {product}",
         "recentThreads": "แชตล่าสุด",

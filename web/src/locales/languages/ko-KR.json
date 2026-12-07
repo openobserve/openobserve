@@ -4181,7 +4181,7 @@
           "note": "인시던트를 효율적으로 추적하고 관리"
         },
         "sre_agent": {
-          "name": "SRE 에이전트",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "자동화된 SRE 운영 및 인사이트"
         },
         "ai_assistant": {
@@ -36350,6 +36350,7 @@
   "autoInvestigate": {
     "greeting": "무엇을 조사할까요?",
     "greetingNamed": "{name}님, 무엇을 조사할까요?",
+    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
     "placeholder": "무엇이 잘못되었는지 설명하거나 알림 또는 인시던트 링크를 붙여넣으세요",
     "cards": {
       "whyAlertFired": {
@@ -38511,6 +38512,7 @@
     "welcome": {
       "lastRange": "최근 {period}",
       "launcher": {
+        "fixedOff": "{agent}: {reason}",
         "ask": "질문하기",
         "inputName": "{product}에 질문하기",
         "recentThreads": "최근 채팅",
