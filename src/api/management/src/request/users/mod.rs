@@ -668,7 +668,7 @@ pub async fn authentication(
             .unwrap();
     }
 
-    // Until decoding the token or body, we can not know the the user_email
+    // Until decoding the token or body, we can not know the user_email
     #[cfg(feature = "enterprise")]
     let mut audit_message = AuditMessage {
         login_ip: real_ip.map(|Extension(ip)| ip.0.to_string()),

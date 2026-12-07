@@ -71,6 +71,18 @@ pub fn policy_changed(from: &str, to: &str) -> String {
     format!("mcp_policy_changed from {from} to {to}")
 }
 
+pub fn blocked_domains_changed(added: &[&str], removed: &[&str]) -> String {
+    let names = |domains: &[&str]| match domains {
+        [] => "none".to_string(),
+        domains => domains.join(","),
+    };
+    format!(
+        "mcp_policy_changed blocked_domains added={} removed={}",
+        names(added),
+        names(removed)
+    )
+}
+
 pub fn tool_call(tool: &str, grant_key: &str, client_id: &str) -> String {
     let grant = super::grant_parts(grant_key).map_or(grant_key, |(_, _, id)| id);
     format!("mcp_tool_call tool={tool} grant={grant} client={client_id}")

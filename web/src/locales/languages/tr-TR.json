@@ -4181,7 +4181,7 @@
           "note": "Vakaları verimli bir şekilde izleyin ve yönetin"
         },
         "sre_agent": {
-          "name": "SRE Temsilcisi",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "Otomatik SRE işlemleri ve içgörüleri"
         },
         "ai_assistant": {
@@ -36350,6 +36350,7 @@
   "autoInvestigate": {
     "greeting": "Neyi incelemeliyiz?",
     "greetingNamed": "Neyi incelemeliyiz, {name}?",
+    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
     "placeholder": "Neyin ters gittiğini açıklayın veya bir uyarı ya da vaka bağlantısı yapıştırın",
     "cards": {
       "whyAlertFired": {
@@ -38511,6 +38512,7 @@
     "welcome": {
       "lastRange": "son {period}",
       "launcher": {
+        "fixedOff": "{agent}: {reason}",
         "ask": "Sor",
         "inputName": "{product} ürününe sor",
         "recentThreads": "Son sohbetler",
@@ -39769,7 +39771,7 @@
       "redirect": "Bu uygulamanın dönüş adresine izin verilmiyor.",
       "request": "Bu istek geçerli değil. Uygulamanızdan yeniden başlayın.",
       "expired": "Bu isteğin süresi doldu. Uygulamanızdan yeniden başlayın.",
-      "session": "Farklı bir hesapla oturum açtınız. Uygulamanızdan yeniden başlayın.",
+      "session": "Bu sayfa açıldıktan sonra oturum açma bilgileriniz değişti. Lütfen tekrar oturum açın ve ardından uygulamanızdan yeniden başlayın.",
       "notAllowedLocal": "Kuruluşunuz kişilerin bilgisayarlarındaki uygulamaları kapattı.",
       "notAllowedWeb": "Kuruluşunuz web uygulamalarını kapattı.",
       "notAllowedBlocked": "Bu uygulama bu sunucuda engellenmiş.",

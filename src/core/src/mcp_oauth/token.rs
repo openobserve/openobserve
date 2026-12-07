@@ -33,7 +33,7 @@ use config::{
 use infra::{
     db::get_db,
     mcp_oauth::{
-        code::{self, CodeClaim, CodeRecord, RedeemInput},
+        code::{self, CodeClaim, CodeRecord, RedeemInput, RedeemRefusal},
         grant::{self, ABSOLUTE_CAP_MICROS, AppClass, Grant, IDLE_CAP_MICROS},
         net_prefix,
         refresh::{self, RefreshClaim, RefreshRecord, RotateInput},
@@ -173,25 +173,39 @@ pub async fn redeem(
     match code::claim(&req.code, input, ctx.now).await? {
         CodeClaim::Redeemed => {}
         CodeClaim::Replayed => {
-            audit::record(call(400), "mcp_code_replay", org, user_id, "").await;
+            let detail = format!("grant={grant_id} ip={}", ip_text(ip));
+            audit::record(call(400), "mcp_code_replay", org, user_id, &detail).await;
             let (key, grant_at) = (&record.grant_key, record.grant_at);
             revoke_detached(key, grant_at, None, ctx.now, "code_replay").await;
             return Ok(Err(TokenError::InvalidGrant));
         }
+        CodeClaim::Refused(RedeemRefusal::Network) => {
+            let detail = away_detail(grant_id, ip, &record.consent_net);
+            let event = "mcp_redeem_refused_network";
+            audit::record(call(400), event, org, user_id, &detail).await;
+            return Ok(Err(TokenError::InvalidGrant));
+        }
         CodeClaim::Refused(_) | CodeClaim::Missing => return Ok(Err(TokenError::InvalidGrant)),
     }
-    let Usable::Live { grant, email, .. } = checked else {
+    let Usable::Live {
+        grant,
+        email,
+        access: limit,
+        ..
+    } = checked
+    else {
         return Ok(Err(TokenError::InvalidGrant));
     };
     let remote =
         grant.app_class == AppClass::Local && !record.net_bound && record.consent_net != net;
     if remote {
-        audit::record(call(200), "mcp_remote_redeem", org, user_id, "").await;
+        let detail = away_detail(grant_id, ip, &record.consent_net);
+        audit::record(call(200), "mcp_remote_redeem", org, user_id, &detail).await;
     }
     let notice = remote.then(|| {
         Box::new(Notice {
             kind: NoticeKind::RemoteRedeem {
-                ip: ip.map_or_else(|| UNRESOLVED_NET.to_string(), |ip| ip.to_string()),
+                ip: ip_text(ip),
                 at: ctx.now,
             },
             to: email,
@@ -209,6 +223,7 @@ pub async fn redeem(
         grant_key: &record.grant_key,
         grant: &grant,
         access: grant.access,
+        limit,
         iat: ctx.now / MICROS,
         jti: random_hex(JTI_BYTES),
         refresh_token,
@@ -261,7 +276,12 @@ pub async fn refresh(
         RefreshClaim::Rotated(rotated) => (rotated, true),
         RefreshClaim::Retry(rotated) => (rotated, false),
         RefreshClaim::Reused(used) => {
-            audit::record(call(400), "mcp_refresh_reuse", org, user_id, "").await;
+            let detail = format!(
+                "grant={grant_id} ip={} used_net={}",
+                ip_text(ip),
+                used.used_net
+            );
+            audit::record(call(400), "mcp_refresh_reuse", org, user_id, &detail).await;
             let grant_at = used.grant_at;
             let key = &record.grant_key;
             revoke_detached(key, grant_at, Some(used), ctx.now, "refresh_reuse").await;
@@ -271,7 +291,12 @@ pub async fn refresh(
             return Ok(Err(TokenError::InvalidGrant));
         }
     };
-    let Usable::Live { grant, .. } = checked else {
+    let Usable::Live {
+        grant,
+        access: limit,
+        ..
+    } = checked
+    else {
         return Ok(Err(TokenError::InvalidGrant));
     };
     // A retry returns the successor its rotation stored, which the previous key may have derived.
@@ -292,6 +317,7 @@ pub async fn refresh(
             .access
             .min(family)
             .min(requested_access(req.scope.as_deref())),
+        limit,
         iat: rotated.used_at / MICROS,
         jti: refresh_retry_jti(key, &req.refresh_token),
         refresh_token: successor(key),
@@ -341,9 +367,11 @@ pub async fn revoke(
 struct Mint<'a> {
     grant_key: &'a str,
     grant: &'a Grant,
-    /// The lower of the grant's access, the family's and the scope asked for. An admin's limit
-    /// stays out: every grant check applies it, so lifting it needs no new token.
+    /// The lower of the grant's access, the family's and the scope asked for, which the refresh
+    /// record keeps, so lifting an admin's limit restores it on the next refresh.
     access: u8,
+    /// The grant check's access with an admin's limit applied; only the tokens' scope follows it.
+    limit: u8,
     iat: i64,
     jti: String,
     refresh_token: String,
@@ -377,6 +405,7 @@ async fn issue(ctx: Context<'_>, mint: Mint<'_>) -> anyhow::Result<TokenPair> {
     } else {
         anyhow::bail!("[MCP_OAUTH] refresh token collision");
     };
+    let scope = access_scope(access.min(mint.limit));
     let claims = McpClaims {
         v: TOKEN_VERSION,
         fam: MCP_FAM.to_string(),
@@ -387,7 +416,7 @@ async fn issue(ctx: Context<'_>, mint: Mint<'_>) -> anyhow::Result<TokenPair> {
         grant: grant_id.to_string(),
         grant_at: grant.created_at,
         client: grant.client_id.clone(),
-        scope: access_scope(access).to_string(),
+        scope: scope.to_string(),
         iat: mint.iat,
         exp: mint.iat + ACCESS_LIFETIME_SECS,
         jti: mint.jti,
@@ -397,7 +426,7 @@ async fn issue(ctx: Context<'_>, mint: Mint<'_>) -> anyhow::Result<TokenPair> {
         token_type: "Bearer",
         expires_in: ACCESS_LIFETIME_SECS,
         refresh_token: mint.refresh_token,
-        scope: access_scope(access),
+        scope,
     })
 }
 
@@ -454,6 +483,18 @@ fn net_of(ip: Option<IpAddr>) -> String {
     ip.map_or_else(|| UNRESOLVED_NET.to_string(), net_prefix)
 }
 
+fn ip_text(ip: Option<IpAddr>) -> String {
+    ip.map_or_else(|| UNRESOLVED_NET.to_string(), |ip| ip.to_string())
+}
+
+/// A redeem from outside the network the consent came from, refused or alerted.
+fn away_detail(grant_id: &str, ip: Option<IpAddr>, consent_net: &str) -> String {
+    format!(
+        "grant={grant_id} ip={} consent_net={consent_net}",
+        ip_text(ip)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
@@ -471,7 +512,7 @@ mod tests {
 
     use super::*;
     use crate::mcp_oauth::{
-        DETACHED,
+        DETACHED, admin,
         consent::{Allowed, GrantSeen, Mode, RequestClaims, allow},
         retry_detached,
         test_support::{ISSUER, claims, ctx, keys, member},
@@ -847,6 +888,23 @@ mod tests {
             .unwrap();
         let narrowed = next(role.refresh_token, None).await;
         assert_eq!(scope_of(&narrowed), SCOPE_MCP_READ, "made read-only");
+
+        // An admin's limit on the person narrows each token; the grant keeps what was approved.
+        let (code, claims, key) = consented(false, ACCESS_ROLE).await;
+        let (_, user_id, grant_id) = grant_parts(&key).unwrap();
+        let limit = async |on| {
+            let done = admin::limit_person("mcp_token", user_id, grant_id, on, now_micros()).await;
+            assert!(matches!(done.unwrap(), admin::Revoked::Done(_)));
+        };
+        limit(true).await;
+        let issued = redeem(ctx(&keys), ip(HOME), &request(&code, &claims)).await;
+        let limited = issued.unwrap().unwrap().pair;
+        assert_eq!(scope_of(&limited), SCOPE_MCP_READ, "redeemed while limited");
+        let still = next(limited.refresh_token, None).await;
+        assert_eq!(scope_of(&still), SCOPE_MCP_READ, "refreshed while limited");
+        limit(false).await;
+        let lifted = next(still.refresh_token, None).await;
+        assert_eq!(scope_of(&lifted), SCOPE_MCP, "refreshed after the lift");
     }
 
     #[tokio::test]
@@ -906,6 +964,62 @@ mod tests {
             stored(&key).await.revoked_at > 0,
             "more links than it follows"
         );
+    }
+
+    #[tokio::test]
+    async fn refusals_and_remote_redeems_name_the_grant_and_address() {
+        let keys = keys();
+        let redeem_from = async |remote: bool, net: &str, times: usize| {
+            let (code, claims, key) = consented(remote, ACCESS_ROLE).await;
+            let mut pair = None;
+            for _ in 0..times {
+                let issued = redeem(ctx(&keys), ip(net), &request(&code, &claims)).await;
+                pair = pair.or(issued.unwrap().ok().map(|issued| issued.pair));
+            }
+            (key, claims.client_id, pair)
+        };
+        let (replayed, ..) = redeem_from(false, HOME, 2).await;
+        let (refused, ..) = redeem_from(false, AWAY, 1).await;
+        let (remote, ..) = redeem_from(true, AWAY, 1).await;
+        let (reused, client_id, first) = redeem_from(false, HOME, 1).await;
+        let rotate = |net| {
+            let request = RefreshRequest {
+                refresh_token: first.clone().unwrap().refresh_token,
+                client_id: client_id.clone(),
+                scope: None,
+            };
+            let keys = &keys;
+            async move { refresh(ctx(keys), ip(net), &request).await.unwrap() }
+        };
+        assert!(rotate(HOME).await.is_ok());
+        assert_eq!(rotate(AWAY).await, Err(TokenError::InvalidGrant));
+        let home = net_of(ip(HOME));
+        for (event, key, detail) in [
+            ("mcp_code_replay", &replayed, format!("ip={HOME}")),
+            (
+                "mcp_redeem_refused_network",
+                &refused,
+                format!("ip={AWAY} consent_net={home}"),
+            ),
+            (
+                "mcp_remote_redeem",
+                &remote,
+                format!("ip={AWAY} consent_net={home}"),
+            ),
+            (
+                "mcp_refresh_reuse",
+                &reused,
+                format!("ip={AWAY} used_net={home}"),
+            ),
+        ] {
+            let (org, user_id, grant_id) = grant_parts(key).unwrap();
+            let want = format!("{event} org={org} user={user_id} grant={grant_id} {detail} ");
+            let recorded = audit::RECORDED.lock();
+            assert!(
+                recorded.iter().any(|line| line.starts_with(&want)),
+                "{want}"
+            );
+        }
     }
 
     fn code_lifetime() -> i64 {

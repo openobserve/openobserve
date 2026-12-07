@@ -126,6 +126,7 @@ pub struct Asker<'a> {
 /// Why a signed request does not belong to the browser and session that post it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unbound {
+    OtherUser,
     OtherSession,
     OtherBrowser,
 }
@@ -395,9 +396,10 @@ pub fn open_request(keys: &Keys, req: &str, now: i64) -> Option<RequestClaims> {
 /// The request was signed for this person's session, in this browser.
 pub fn bound_to(claims: &RequestClaims, asker: Asker<'_>) -> Result<(), Unbound> {
     let same = |signed: &str, sent: String| constant_time_eq(signed.as_bytes(), sent.as_bytes());
-    if claims.user_id != asker.user_id
-        || !same(&claims.session_hash, session_hash(asker.session_id))
-    {
+    if claims.user_id != asker.user_id {
+        return Err(Unbound::OtherUser);
+    }
+    if !same(&claims.session_hash, session_hash(asker.session_id)) {
         return Err(Unbound::OtherSession);
     }
     if asker.browser.is_empty() || !same(&claims.browser_hash, browser_hash(asker.browser)) {
