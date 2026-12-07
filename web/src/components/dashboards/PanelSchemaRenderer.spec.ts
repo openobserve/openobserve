@@ -1479,6 +1479,53 @@ describe("PanelSchemaRenderer", () => {
     });
   });
 
+  // A shared link carries the names into the logs drawer, whose SQL takes them as written.
+  describe("Cell drawer restored from the URL", () => {
+    const restoreFrom = async (names: { field: string; stream: string }) => {
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [{ path: "/", component: { template: "<div />" } }],
+      });
+      await router.push({
+        path: "/",
+        query: {
+          cell_panel: "panel-1",
+          cell_field: names.field,
+          cell_value: "7",
+          cell_vtype: "number",
+          cell_stream: names.stream,
+          cell_stype: "logs",
+          cell_t0: "1",
+          cell_t1: "2",
+        },
+      });
+      wrapper = createWrapper(
+        { panelSchema: { ...defaultProps.panelSchema, type: "table" } },
+        { plugins: [router], stubs: { DashboardLogDrawer: true } },
+      );
+      await flushPromises();
+      return wrapper.vm.cellDrawer;
+    };
+
+    it("reopens the drawer for a plain stream name and a dotted field name", async () => {
+      expect(await restoreFrom({ field: "k8s.pod_name", stream: "default_logs" })).toMatchObject({
+        open: true,
+        field: "k8s.pod_name",
+        stream: "default_logs",
+        value: 7,
+        startTime: 1,
+        endTime: 2,
+      });
+    });
+
+    it.each([
+      ["the field", { field: "level' OR '1'='1", stream: "default" }],
+      ["the stream", { field: "level", stream: "default-logs" }],
+    ])("leaves the drawer closed when %s is not a plain name", async (_case, names) => {
+      expect((await restoreFrom(names)).open).toBe(false);
+    });
+  });
+
   describe("Partial Data Functionality", () => {
     it("should emit is-partial-data-update when partial data state changes", async () => {
       const isPartialData = ref(false);
