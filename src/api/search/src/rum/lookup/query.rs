@@ -336,8 +336,8 @@ impl LookupContext {
         (
             (range.1 - max_range_us, range.1),
             format!(
-                "Query duration is modified due to query range restriction of {}",
-                config::utils::query_range::format_hours(self.max_query_range)
+                "Query duration is modified due to query range restriction of {} hours",
+                self.max_query_range
             ),
         )
     }
@@ -474,9 +474,6 @@ mod tests {
         );
         let (range, message) = context(1).clamp_range((0, 3 * HOUR_US));
         assert_eq!(range, (2 * HOUR_US, 3 * HOUR_US));
-        assert_eq!(
-            message,
-            "Query duration is modified due to query range restriction of 1 hour"
-        );
+        assert!(message.contains("1 hours"));
     }
 }

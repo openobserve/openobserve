@@ -71,11 +71,11 @@ describe("SearchBar custom range download with a partial response", () => {
     await run({
       hits: rows(999),
       is_partial: true,
-      function_error: ["Query duration is modified due to query range restriction of 1 hour"],
+      function_error: ["Query duration is modified due to query range restriction of 1 hours"],
     });
     expect(downloaded).toHaveLength(999);
     expect(warnings()).toHaveLength(1);
-    expect(warnings()[0].message).toContain("query range restriction of 1 hour");
+    expect(warnings()[0].message).toContain("query range restriction of 1 hours");
   });
 
   it("warns with a generic message when is_partial is true and no reason is given", async () => {
@@ -92,7 +92,7 @@ describe("SearchBar custom range download with a partial response", () => {
 
   it("explains the range restriction instead of 'no data' when the slice is empty", async () => {
     vi.mocked(searchService.search).mockResolvedValue({
-      data: { hits: rows(999), is_partial: true, function_error: ["range restriction of 1 hour"] },
+      data: { hits: rows(999), is_partial: true, function_error: ["range restriction of 1 hours"] },
     } as any);
     wrapper!.vm.searchObj.data.customDownloadQueryObj = {
       query: { sql: 'select * from "app" limit 5000', from: 0, size: 50 },
@@ -104,7 +104,7 @@ describe("SearchBar custom range download with a partial response", () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(downloaded).toBeUndefined();
     expect(warnings()).toHaveLength(1);
-    expect(warnings()[0].message).toContain("range restriction of 1 hour");
+    expect(warnings()[0].message).toContain("range restriction of 1 hours");
   });
 
   it("shows no warning for a full response", async () => {

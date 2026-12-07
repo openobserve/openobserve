@@ -517,8 +517,7 @@ impl Window {
                 start: end - max_micros,
                 end,
                 range_error: format!(
-                    "Query duration is modified due to query range restriction of {}",
-                    config::utils::query_range::format_hours(max_hours)
+                    "Query duration is modified due to query range restriction of {max_hours} hours"
                 ),
             }
         } else {

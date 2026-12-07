@@ -2434,8 +2434,7 @@ async fn clamp_start(
         if let Some(clamped) = clamped_start(stream_type, start, end, max_hours) {
             start = clamped;
             range_error = format!(
-                "Query duration is modified due to query range restriction of {}",
-                config::utils::query_range::format_hours(max_hours)
+                "Query duration is modified due to query range restriction of {max_hours} hours"
             );
         }
     }

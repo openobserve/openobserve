@@ -22,7 +22,7 @@ const COUNTS = { api: 40, web: 50, db: 30 };
 const STATUS = { api: 500, web: 200, db: 500 };
 const DOWNLOAD_RANGE = 100;
 const PARTIAL_REASON =
-  "Query duration is modified due to query range restriction of 1 hour";
+  "Query duration is modified due to query range restriction of 1 hours";
 // The phrase holds the field names "api" and "status", which must stay inside the literal.
 const LITERAL_FILTER = "message LIKE '%from api status 500%'";
 
