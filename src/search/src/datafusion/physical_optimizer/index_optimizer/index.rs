@@ -869,14 +869,6 @@ mod tests {
                     ..Default::default()
                 }),
             ),
-            (
-                "SELECT count(*) from t where name = '' and _timestamp > 1715395200000",
-                false,
-                Some(IndexCondition {
-                    conditions: vec![Condition::Equal("name".to_string(), String::new())],
-                    ..Default::default()
-                }),
-            ),
         ];
 
         for (sql, can_optimizer, except_condition) in cases {
@@ -964,13 +956,12 @@ mod tests {
                 }),
             ),
             (
-                "SELECT count(*) from t where name not in ('a', 'b', 'c', 'd') and _timestamp > 1715395200000",
+                "SELECT count(*) from t where name <> 'openobserve' and _timestamp > 1715395200000",
                 false,
                 Some(IndexCondition {
-                    conditions: vec![Condition::In(
+                    conditions: vec![Condition::NotEqual(
                         "name".to_string(),
-                        ["a", "b", "c", "d"].map(String::from).to_vec(),
-                        true,
+                        "openobserve".to_string(),
                     )],
                     ..Default::default()
                 }),

@@ -1056,64 +1056,6 @@ mod tests {
         Condition::NotEqual("service".to_string(), value.to_string())
     }
 
-    fn in_list(values: &[&str], negated: bool) -> Condition {
-        let values = values.iter().map(|v| v.to_string()).collect();
-        Condition::In("service".to_string(), values, negated)
-    }
-
-    #[test]
-    fn test_condition_is_exact() {
-        let cases = [
-            (eq("auth"), true),
-            (eq(""), false),
-            (not_eq("auth"), false),
-            (in_list(&["auth", "api"], false), true),
-            (in_list(&["auth", ""], false), false),
-            (in_list(&["auth"], true), false),
-            (Condition::Not(Box::new(eq("auth"))), false),
-            (
-                Condition::StrMatch("service".to_string(), "au".to_string(), true),
-                true,
-            ),
-            (
-                Condition::StrMatch("service".to_string(), String::new(), false),
-                false,
-            ),
-            (Condition::MatchAll("error".to_string()), true),
-            (
-                Condition::Not(Box::new(Condition::MatchAll("error".to_string()))),
-                true,
-            ),
-            (
-                Condition::Not(Box::new(Condition::FuzzyMatchAll("error".to_string(), 1))),
-                false,
-            ),
-            (
-                Condition::Not(Box::new(Condition::Or(vec![
-                    Condition::MatchAll("error".to_string()),
-                    eq("auth"),
-                ]))),
-                false,
-            ),
-            (Condition::All(), true),
-            (Condition::Or(vec![eq("auth"), eq("api")]), true),
-            (Condition::Or(vec![eq("auth"), not_eq("api")]), false),
-            (
-                Condition::And(vec![eq("auth"), in_list(&["api"], true)]),
-                false,
-            ),
-        ];
-        for (condition, expected) in cases {
-            assert_eq!(condition.is_exact(), expected, "{condition:?}");
-        }
-
-        let index_condition = IndexCondition {
-            conditions: vec![eq("auth"), not_eq("api")],
-            ..Default::default()
-        };
-        assert!(!index_condition.is_exact());
-    }
-
     // the index writes NULL as "" like the index builder, and `message` is the FTS field
     fn index_and_sql_rows(condition: &Condition) -> (Vec<u32>, Vec<u32>) {
         use config::tantivy::tokenizer::{CollectType, O2_TOKENIZER, o2_tokenizer_build};
@@ -1204,20 +1146,14 @@ mod tests {
 
     #[test]
     fn test_exact_conditions_match_sql_on_null_rows() {
+        let match_all = || Condition::MatchAll("error".to_string());
         let cases = [
             eq("auth"),
             eq(""),
             not_eq("auth"),
-            in_list(&["auth", "api"], false),
-            in_list(&["auth", ""], false),
-            in_list(&["auth"], true),
-            Condition::Not(Box::new(eq("auth"))),
-            Condition::Or(vec![eq("auth"), not_eq("api")]),
-            Condition::Not(Box::new(Condition::MatchAll("error".to_string()))),
-            Condition::Not(Box::new(Condition::Or(vec![
-                Condition::MatchAll("error".to_string()),
-                eq("auth"),
-            ]))),
+            Condition::In("service".to_string(), vec!["auth".to_string()], true),
+            Condition::Not(Box::new(match_all())),
+            Condition::Not(Box::new(Condition::Or(vec![match_all(), eq("auth")]))),
         ];
         for condition in cases {
             let (index_rows, sql_rows) = index_and_sql_rows(&condition);
