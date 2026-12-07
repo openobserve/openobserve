@@ -146,6 +146,16 @@ const existing = ref<Record<string, any> | null>(null);
 // A STABLE reactive object. `SloAlertCondition` writes through `defineModel` by
 // mutating what it is given, so handing it a fresh literal per render would
 // silently discard every preset click and keystroke.
+const freshCondition = (): Record<string, any> => ({
+  slo_id: props.slo.id,
+  kind: "burn_rate",
+  operator: ">",
+  critical: null as number | null,
+  warning: null as number | null,
+  long_window_secs: 3600,
+  short_window_secs: snapWindow(300),
+});
+
 const form = reactive({
   name: "",
   description: "",
@@ -154,15 +164,7 @@ const form = reactive({
   silenceMinutes: 30,
   destinations: [] as string[],
   workflows: [] as string[],
-  condition: {
-    slo_id: props.slo.id,
-    kind: "burn_rate",
-    operator: ">",
-    critical: null as number | null,
-    warning: null as number | null,
-    long_window_secs: 3600,
-    short_window_secs: snapWindow(300),
-  } as Record<string, any>,
+  condition: freshCondition(),
 });
 
 // `error` is a BOOLEAN prop on OInput and the text comes from `errorMessage`
@@ -321,7 +323,9 @@ const loadAlert = async () => {
     form.silenceMinutes = alert.trigger_condition?.silence ?? 30;
     form.destinations = [...(alert.destinations ?? [])];
     form.workflows = [...(alert.workflows ?? [])];
-    Object.assign(form.condition, alert.query_condition?.slo_condition ?? {});
+    // A reload replaces the condition: a field the server now omits must not survive from before.
+    for (const key of Object.keys(form.condition)) delete form.condition[key];
+    Object.assign(form.condition, freshCondition(), alert.query_condition?.slo_condition ?? {});
     nameIsUserEdited.value = true;
   } catch (e: any) {
     emit("load-error", e?.response?.data?.message || t("alerts.loadFailed"));

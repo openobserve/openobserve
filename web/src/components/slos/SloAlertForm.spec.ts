@@ -291,7 +291,15 @@ describe("SloAlertForm", () => {
     });
 
     it("saves only while the alert is at the version it loaded, and reloads on a conflict", async () => {
-      getSpy.mockResolvedValue({ data: { ...stored, version: 11 } });
+      const withWarning = {
+        ...stored,
+        version: 11,
+        query_condition: {
+          type: "slo",
+          slo_condition: { ...stored.query_condition.slo_condition, warning: 3 },
+        },
+      };
+      getSpy.mockResolvedValue({ data: withWarning });
       updateSpy.mockRejectedValueOnce({
         response: { status: 409, data: { error_detail: "alert_edit_conflict" } },
       });
@@ -304,7 +312,15 @@ describe("SloAlertForm", () => {
         ([o]: any[]) => o.message === i18n.global.t("alerts.messages.editConflict"),
       )?.[0];
       expect(shown?.action).toBeDefined();
-      getSpy.mockResolvedValue({ data: { ...stored, version: 12, name: "renamed-elsewhere" } });
+      const { warning: _removed, ...noWarning } = withWarning.query_condition.slo_condition;
+      getSpy.mockResolvedValue({
+        data: {
+          ...stored,
+          version: 12,
+          name: "renamed-elsewhere",
+          query_condition: { type: "slo", slo_condition: noWarning },
+        },
+      });
       shown.action.handler();
       await flushPromises();
       const name = wrapper.find('[data-test="slo-alert-form-name-field"]')
@@ -314,6 +330,8 @@ describe("SloAlertForm", () => {
       await wrapper.find('[data-test="slo-alert-form-submit"]').trigger("click");
       await flushPromises();
       expect(updateSpy.mock.calls[1][3]).toBe('"12"');
+      expect(updateSpy.mock.calls[0][1].query_condition.slo_condition.warning).toBe(3);
+      expect(updateSpy.mock.calls[1][1].query_condition.slo_condition.warning ?? null).toBeNull();
     });
 
     // A failed load must not silently present an empty create form — saving
