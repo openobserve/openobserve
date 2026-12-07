@@ -28,7 +28,11 @@
       "logs-16941-editor-field-list.spec.js",
       "logs-16976-include-visualize.spec.js",
       "logs-16952-drilldown.spec.js",
-      "logs-query-placeholder-typewriter.spec.js"
+      "logs-query-placeholder-typewriter.spec.js",
+      "logs-16941-no-fts-word-suggestions.spec.js",
+      "logs-cell-menu-include-exclude.spec.js",
+      "logs-drilldown-stream-switch.spec.js",
+      "logs-org-switch-mid-search.spec.js"
     ],
     "disabled": []
   },
@@ -49,7 +53,15 @@
       "logs-16987-search-rerun-after-tab-and-histogram.spec.js",
       "logs-17219-download-and-field-values.spec.js",
       "logs-17052-filter-bar.spec.js",
-      "logs-17052-display-and-streams.spec.js"
+      "logs-17052-display-and-streams.spec.js",
+      "logs-view-trace-from-row.spec.js",
+      "logs-create-alert-from-logs.spec.js",
+      "logs-multistream-base64-sql.spec.js",
+      "logs-sql-multistream-field-values.spec.js",
+      "logs-large-field-load-more.spec.js",
+      "logs-download-last-run.spec.js",
+      "logs-query-function-state.spec.js",
+      "logs-short-link-login-redirect.spec.js"
     ],
     "disabled": []
   },
@@ -235,7 +247,12 @@
       "logs-16987-saved-view-share.spec.js",
       "logs-16964-page-back-large-rows.spec.js",
       "logs-17052-views-navigation.spec.js",
-      "logs-cell-copy-value.spec.js"
+      "logs-cell-copy-value.spec.js",
+      "logs-saved-view-other-stream-type.spec.js",
+      "logs-search-around-download.spec.js",
+      "logs-return-restores-search.spec.js",
+      "logs-relative-range-pagination.spec.js",
+      "logs-histogram-brush-range.spec.js"
     ],
     "disabled": []
   },
