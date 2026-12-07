@@ -39695,7 +39695,7 @@
     "presetErrors": "오류",
     "presetFilter": "이 필터",
     "retryAnalysis": "분석 다시 실행",
-    "rowCount": "{count}개 행",
+    "rowCount": "{count}개 행 | {count}개 행",
     "rule": {
       "everythingElse": "나머지 전체",
       "notMatching": "일치하지 않음",
@@ -39704,7 +39704,7 @@
       "beforeSelection": "선택 이전: {range}",
       "beforeRange": "범위 이전"
     },
-    "sampleEstimate": "{count}개 행 샘플 기준 추정치",
+    "sampleEstimate": "{count}개 행 샘플 기준 추정치 | {count}개 행 샘플 기준 추정치",
     "selectedCount": "{count}개 선택됨",
     "selectedMedian": "선택 중앙값 {value}",
     "selection": "선택",

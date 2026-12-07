@@ -39690,7 +39690,7 @@
     "presetErrors": "錯誤",
     "presetFilter": "此篩選條件",
     "retryAnalysis": "重新執行分析",
-    "rowCount": "{count} 列",
+    "rowCount": "{count} 列 | {count} 列",
     "rule": {
       "everythingElse": "其餘全部",
       "notMatching": "不相符",
@@ -39699,7 +39699,7 @@
       "beforeSelection": "選取之前：{range}",
       "beforeRange": "範圍之前"
     },
-    "sampleEstimate": "根據 {count} 列樣本估算",
+    "sampleEstimate": "根據 {count} 列樣本估算 | 根據 {count} 列樣本估算",
     "selectedCount": "已選 {count} 個",
     "selectedMedian": "所選中位數 {value}",
     "selection": "選取範圍",

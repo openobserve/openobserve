@@ -39695,7 +39695,7 @@
     "presetErrors": "エラー",
     "presetFilter": "このフィルター",
     "retryAnalysis": "分析を再実行",
-    "rowCount": "{count} 行",
+    "rowCount": "{count} 行 | {count} 行",
     "rule": {
       "everythingElse": "それ以外すべて",
       "notMatching": "一致しない",
@@ -39704,7 +39704,7 @@
       "beforeSelection": "選択範囲の前: {range}",
       "beforeRange": "範囲より前"
     },
-    "sampleEstimate": "{count} 行のサンプルからの推定値",
+    "sampleEstimate": "{count} 行のサンプルからの推定値 | {count} 行のサンプルからの推定値",
     "selectedCount": "{count} 件選択",
     "selectedMedian": "選択の中央値 {value}",
     "selection": "選択",

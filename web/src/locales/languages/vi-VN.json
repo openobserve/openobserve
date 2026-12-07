@@ -39695,7 +39695,7 @@
     "presetErrors": "Lỗi",
     "presetFilter": "Bộ lọc này",
     "retryAnalysis": "Chạy lại phân tích",
-    "rowCount": "{count} hàng",
+    "rowCount": "{count} hàng | {count} hàng",
     "rule": {
       "everythingElse": "mọi thứ còn lại",
       "notMatching": "không khớp",
@@ -39704,7 +39704,7 @@
       "beforeSelection": "trước vùng chọn: {range}",
       "beforeRange": "trước khoảng thời gian"
     },
-    "sampleEstimate": "Ước tính từ mẫu {count} hàng",
+    "sampleEstimate": "Ước tính từ mẫu {count} hàng | Ước tính từ mẫu {count} hàng",
     "selectedCount": "Đã chọn {count}",
     "selectedMedian": "Trung vị đã chọn {value}",
     "selection": "Vùng chọn",

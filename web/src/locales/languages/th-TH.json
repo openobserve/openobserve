@@ -39693,7 +39693,7 @@
     "presetErrors": "ข้อผิดพลาด",
     "presetFilter": "ตัวกรองนี้",
     "retryAnalysis": "เรียกใช้การวิเคราะห์อีกครั้ง",
-    "rowCount": "{count} แถว",
+    "rowCount": "{count} แถว | {count} แถว",
     "rule": {
       "everythingElse": "ส่วนที่เหลือทั้งหมด",
       "notMatching": "ไม่ตรงกัน",
@@ -39702,7 +39702,7 @@
       "beforeSelection": "ก่อนช่วงที่เลือก: {range}",
       "beforeRange": "ก่อนช่วงเวลา"
     },
-    "sampleEstimate": "ประมาณจากตัวอย่าง {count} แถว",
+    "sampleEstimate": "ประมาณจากตัวอย่าง {count} แถว | ประมาณจากตัวอย่าง {count} แถว",
     "selectedCount": "เลือกแล้ว {count}",
     "selectedMedian": "มัธยฐานที่เลือก {value}",
     "selection": "ส่วนที่เลือก",

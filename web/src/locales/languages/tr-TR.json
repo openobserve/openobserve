@@ -39695,7 +39695,7 @@
     "presetErrors": "Hatalar",
     "presetFilter": "Bu filtre",
     "retryAnalysis": "Analizi yeniden çalıştır",
-    "rowCount": "{count} satır",
+    "rowCount": "{count} satır | {count} satır",
     "rule": {
       "everythingElse": "geri kalan her şey",
       "notMatching": "eşleşmeyen",
@@ -39704,7 +39704,7 @@
       "beforeSelection": "seçimden önce: {range}",
       "beforeRange": "aralıktan önce"
     },
-    "sampleEstimate": "{count} satırlık örneklemden tahmin edildi",
+    "sampleEstimate": "{count} satırlık örneklemden tahmin edildi | {count} satırlık örneklemden tahmin edildi",
     "selectedCount": "{count} seçili",
     "selectedMedian": "Seçili medyan {value}",
     "selection": "Seçim",

@@ -39695,7 +39695,7 @@
     "presetErrors": "错误",
     "presetFilter": "此筛选条件",
     "retryAnalysis": "重新运行分析",
-    "rowCount": "{count} 行",
+    "rowCount": "{count} 行 | {count} 行",
     "rule": {
       "everythingElse": "其余全部",
       "notMatching": "不匹配",
@@ -39704,7 +39704,7 @@
       "beforeSelection": "选择之前：{range}",
       "beforeRange": "范围之前"
     },
-    "sampleEstimate": "基于 {count} 行样本估算",
+    "sampleEstimate": "基于 {count} 行样本估算 | 基于 {count} 行样本估算",
     "selectedCount": "已选 {count} 个",
     "selectedMedian": "所选中位数 {value}",
     "selection": "选区",
