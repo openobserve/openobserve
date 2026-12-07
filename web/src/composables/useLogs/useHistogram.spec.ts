@@ -354,7 +354,7 @@ describe("useHistogram Composable", () => {
       expect(hist.chartParams.unparsed_x_data).toEqual([ts1, ts2, ts3]);
     });
 
-    it("orders categories by SEVERITY_ORDER (trace < info < warn < error)", () => {
+    it("orders categories by severity (trace < info < warn < error)", () => {
       setAggs([
         { zo_sql_key: ts1, zo_sql_breakdown: "error", zo_sql_num: 1 },
         { zo_sql_key: ts1, zo_sql_breakdown: "trace", zo_sql_num: 1 },

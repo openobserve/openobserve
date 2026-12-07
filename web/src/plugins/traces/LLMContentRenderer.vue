@@ -266,8 +266,7 @@ import {
   watch,
 } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
-import DOMPurify from "dompurify";
-import { marked } from "marked";
+import { renderMarkdown as renderMarkdownHtml } from "./markdown";
 import { extractGenAiPartText } from "./genAiParts";
 
 const { t } = useI18nTyped();
@@ -715,10 +714,7 @@ const shouldFillFormattedContent = computed(() => {
   );
 });
 
-const renderMarkdown = (content: string): string => {
-  const markdownContent = toMarkdown(content);
-  return DOMPurify.sanitize(marked.parse(markdownContent) as string);
-};
+const renderMarkdown = (content: string): string => renderMarkdownHtml(toMarkdown(content));
 
 // Computed once per message: a template call would redo the whole list on every editor swap.
 const fullMessages = computed(() =>

@@ -19,14 +19,14 @@ export const TRACE_SEARCH_MODES: readonly TraceSearchMode[] = [
 
 export const DEFAULT_TRACE_SEARCH_MODE: TraceSearchMode = "spans";
 
-/** A RED-chart selection, keyed by panel id in `searchObj.meta.metricsRangeFilters`. */
+/** A latency heatmap box applied to the page, keyed by panel id in `searchObj.meta.metricsRangeFilters`. */
 export type MetricsRangeFilter = {
-  panelTitle: string;
-  // Duration µs; null for Rate and Errors, whose selection is time only.
+  panelTitle: "Duration";
+  // Duration band µs; null leaves that edge open.
   start: number | null;
   end: number | null;
-  timeStart?: number | null;
-  timeEnd?: number | null;
+  timeStart: number;
+  timeEnd: number;
   // Every selection: what it applied, to tell when a later search no longer reflects it.
   appliedStart: number;
   appliedEnd: number;

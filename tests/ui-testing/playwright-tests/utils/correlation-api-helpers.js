@@ -44,7 +44,7 @@ const DISCOVERY_DEADLINE_MS = Number(
 );
 const POLL_INTERVAL_MS = 3_000;
 const MAX_STREAMS_PER_TYPE = Number(
-  process.env.O2_SERVICE_STREAMS_MAX_STREAMS_PER_SERVICE || 50,
+  process.env.O2_SERVICE_STREAMS_MAX_STREAMS_PER_SERVICE || 2000,
 );
 
 /** Unique, human-readable org prefix so parallel/repeat runs never collide. */
