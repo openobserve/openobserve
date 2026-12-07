@@ -999,6 +999,11 @@ function handleDropdownKeydown(e: KeyboardEvent) {
 const virtualizer = useVirtualizer(
   computed(() => ({
     count: filteredOptions.value.length,
+    // Key by identity so cached measurements follow the option, not its index.
+    getItemKey: (index: number) => {
+      const opt = filteredOptions.value[index];
+      return opt ? `${opt.header ? "h" : "o"}:${toRekaString(opt.value)}` : index;
+    },
     getScrollElement: () => listboxScrollEl.value,
     estimateSize: (index: number) => {
       const opt = filteredOptions.value[index];

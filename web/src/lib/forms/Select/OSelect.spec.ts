@@ -805,3 +805,29 @@ describe("OSelect", () => {
     });
   });
 });
+
+describe("OSelect virtualizer measurements", () => {
+  it("re-measures rows when same-length options change kind", async () => {
+    const hdr = (n: string) => ({ label: n, value: `h-${n}`, header: true });
+    const o = (n: string) => ({ label: n, value: `o-${n}` });
+    const wrapper = mount(OSelect, {
+      attachTo: document.body,
+      attrs: { "data-test": "vt" },
+      props: {
+        options: [hdr("a"), o("b"), hdr("c"), o("d")],
+        optionSize: (opt: any) => (opt.header ? 28 : 48),
+      },
+    });
+    await wrapper.find("button").trigger("click");
+    await flushPromises();
+    const total = () =>
+      Array.from(document.body.querySelectorAll<HTMLElement>("[style]"))
+        .map((el) => el.style.height)
+        .filter((v) => ["152px", "172px"].includes(v));
+    expect(total()).toContain("152px");
+    await wrapper.setProps({ options: [hdr("a"), o("b"), o("c"), o("d")] });
+    await flushPromises();
+    expect(total()).toContain("172px");
+    wrapper.unmount();
+  });
+});
