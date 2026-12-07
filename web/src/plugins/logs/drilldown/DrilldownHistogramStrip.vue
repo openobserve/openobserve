@@ -100,8 +100,11 @@ const interval = computed(() => {
   return Number.isFinite(step) ? step : span.value;
 });
 
-// The converter draws time in the app zone by shifting wall-clock values, so the brush reports shifted ms.
-const fromChart = (ms: number): number => fromZonedTime(ms, timezone.value).getTime() * 1000;
+// The converter shifts wall-clock values only outside UTC, so both directions skip the shift for UTC alike.
+const toChart = (us: number): number | Date =>
+  timezone.value === "UTC" ? us / 1000 : toZonedTime(us / 1000, timezone.value);
+const fromChart = (ms: number): number =>
+  timezone.value === "UTC" ? ms * 1000 : fromZonedTime(ms, timezone.value).getTime() * 1000;
 
 // A breakdown with one series (or only the empty group) says nothing a plain strip does not.
 const breakdownActive = computed(() => {
@@ -175,12 +178,10 @@ const chart = computed(() => {
   }
   const sel = props.selection ?? props.selectedSpan ?? null;
   if (sel && options.series?.[0]) {
-    const shift = (us: number) =>
-      timezone.value !== "UTC" ? toZonedTime(us / 1000, timezone.value) : us / 1000;
     options.series[0].markArea = {
       silent: true,
       itemStyle: { color: chartColor("--color-drilldown-selection"), opacity: 0.15 },
-      data: [[{ xAxis: shift(sel.start) }, { xAxis: shift(sel.end) }]],
+      data: [[{ xAxis: toChart(sel.start) }, { xAxis: toChart(sel.end) }]],
     };
   }
   return { options };
