@@ -1220,6 +1220,44 @@ describe("inline mention tokens", () => {
       expect(tray.element.closest(".hidden")).not.toBeNull();
     });
 
+    it("still opens a token's card while a notice holds the strip and only tokens are staged", async () => {
+      fake.current = fakeAssistant();
+      const store = fake.current.store;
+      const sid = store.createSession({
+        origin: { entryKind: "header_button", objectKind: "none", container: "sidebar" },
+      });
+      const wrapper = mount(AssistantComposer, {
+        props: { sid },
+        slots: { chips: () => h(AssistantContextTray, { sid }) },
+        global: { plugins: [fakeRouter(), fakeVuex()] },
+        attachTo: document.body,
+      });
+      mounted.push(wrapper);
+      store.state.sessions[sid].messages.push(
+        { role: "user", content: raw("why on @checkout?") },
+        { role: "assistant", content: raw("Because") },
+      );
+      const token: ContextChip = {
+        id: "mention-checkout",
+        kind: "stream",
+        label: raw("checkout"),
+        sizeBytes: 8,
+        provenance: "mention",
+        sent: "whitelist",
+        tokenAt: 7,
+      };
+      store.startEdit(sid, { text: "why on @checkout?", chips: [token], images: [], from: 1 });
+      await flushPromises();
+      expect(wrapper.get(NOTICE).attributes("data-notice")).toBe("edit");
+      expect(wrapper.findAllComponents(AssistantContextTray)).toHaveLength(1);
+      const anchor = wrapper.get(
+        '[data-test="assistant-composer-token-layer"] [data-mention-chip]',
+      );
+      composerUi(sid).tokenCard = { chipId: token.id, anchor: anchor.element };
+      await flushPromises();
+      expect(document.body.querySelector('[data-test="assistant-chip-popover"]')).not.toBeNull();
+    });
+
     it("opens while the pointer is on the token, and closes a moment after it leaves", async () => {
       const { wrapper, textarea, store, sid } = await picked();
       vi.useFakeTimers();
