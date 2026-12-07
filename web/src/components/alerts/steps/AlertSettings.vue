@@ -50,8 +50,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :label="t('alerts.form.holdFor.label')"
               :description="t('alerts.form.holdFor.help')"
               data-test="add-alert-hold-for-row"
-              removable
-              @remove="removeHoldFor"
             >
               <div class="flex flex-col gap-1">
                 <div class="flex flex-wrap items-center gap-2">
@@ -1164,10 +1162,6 @@ export default defineComponent({
       setFV("_ui.pendingPeriod", minutes);
       setFV("pending_period_sec", minutes);
     };
-    const removeHoldFor = () => {
-      setPendingPeriodMinutes(0);
-      tiers?.conceal("holdFor");
-    };
 
     const checkMinutes = () => {
       const minutes = frequencyMinutes();
@@ -1222,7 +1216,6 @@ export default defineComponent({
       incidentTitleRowRef,
       removeIncident,
       openIncidentTitle,
-      removeHoldFor,
       incidentTitlePreview,
       segmentClass,
       recoveryPlan,

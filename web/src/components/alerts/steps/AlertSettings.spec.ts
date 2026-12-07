@@ -1200,8 +1200,8 @@ describe("AlertSettings — notify and timing in their sections", () => {
     expect(values()[field]).toBe(expected);
   });
 
-  it("Must last shows as a sentence once set and Remove clears it", async () => {
-    const { tiers, values, inSlot } = mountSectioned(
+  it("Must last shows as a sentence once set, with no Remove", async () => {
+    const { inSlot } = mountSectioned(
       "false",
       {
         pending_period_sec: 10,
@@ -1210,12 +1210,7 @@ describe("AlertSettings — notify and timing in their sections", () => {
       { reveal: ["holdFor"] },
     );
     expect(inSlot("settingsHold", "add-alert-hold-for-row")).toBe(true);
-
-    (document.querySelector('[data-test="add-alert-hold-for-row-remove"]') as HTMLElement).click();
-    await flushPromises();
-    expect(values().pending_period_sec).toBe(0);
-    expect(inSlot("settingsHold", "add-alert-hold-for-row")).toBe(false);
-    expect(tiers.view("condition").more.map((d) => d.id)).toContain("holdFor");
+    expect(document.querySelector('[data-test="add-alert-hold-for-row-remove"]')).toBeNull();
   });
 
   it.each([
