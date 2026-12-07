@@ -4378,6 +4378,7 @@ mod tests {
                 synthetics_name: "checkout journey".to_string(),
                 org_id: "acme".to_string(),
                 location: "us-east-1".to_string(),
+                env: None,
                 pool: "aws-browser".to_string(),
                 scheduled_ts: NOW_US,
                 valid_until: NOW_US + 60_000_000,
