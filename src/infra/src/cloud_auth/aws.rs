@@ -21,7 +21,9 @@ use super::{CONNECT_TIMEOUT, Error, TOTAL_TIMEOUT};
 /// An SDK config holding only the given key: built, never loaded, so no env, profile, IMDS or
 /// web-identity credential and no endpoint override can reach it.
 pub fn static_config(region: &str, key: &str, secret: &str) -> Result<SdkConfig, Error> {
-    if !valid_region(region) || key.is_empty() || secret.is_empty() {
+    // The key id becomes a signed header value, which the signer unwraps.
+    let key_ok = !key.is_empty() && key.bytes().all(|b| b.is_ascii_graphic());
+    if !valid_region(region) || !key_ok || secret.is_empty() {
         return Err(Error::Invalid);
     }
     let credentials = Credentials::new(key, secret, None, None, "static");
@@ -85,5 +87,16 @@ mod tests {
             );
         }
         assert!(static_config("us-east-1", "", "s").is_err());
+    }
+
+    #[test]
+    fn a_key_id_that_is_not_a_header_value_is_refused() {
+        for key in ["AKIA KEY", "AKIA\nKEY", "AKIA\u{7f}", "AKIAÉ"] {
+            assert_eq!(
+                static_config("us-east-1", key, "s").err(),
+                Some(Error::Invalid),
+                "{key:?}"
+            );
+        }
     }
 }
