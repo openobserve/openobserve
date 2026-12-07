@@ -30,6 +30,9 @@ use super::{Alert, FrequencyType, QueryCondition, TriggerCondition};
 pub struct GetAlertResponseBody {
     #[serde(flatten)]
     pub alert: Alert,
+    /// Send back as `If-Match` on UpdateAlert so the save fails once someone else saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<i64>,
     /// Display names of the alert's locked workflows and on-call team, by id, for the edit form.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub locked_target_names: HashMap<String, String>,
@@ -479,6 +482,7 @@ impl From<(meta_alerts::Alert, Option<Trigger>)> for GetAlertResponseBody {
     fn from(value: (meta_alerts::Alert, Option<Trigger>)) -> Self {
         Self {
             alert: value.into(),
+            version: None,
             locked_target_names: HashMap::new(),
         }
     }
