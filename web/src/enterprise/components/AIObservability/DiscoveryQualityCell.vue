@@ -17,7 +17,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <OTooltip v-if="issues.length" side="bottom" hoverable max-width="24rem">
     <span
-      class="inline-flex max-w-full items-center gap-1.5"
+      class="rounded-default focus-visible:ring-focus-ring-accent inline-flex max-w-full items-center gap-1.5 outline-none focus-visible:ring-2"
+      role="img"
       tabindex="0"
       :aria-label="ariaLabel"
       data-test="discovery-quality-cell"
@@ -27,12 +28,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :variant="isMultiple ? 'error-soft' : 'warning-soft'"
         :icon="isMultiple ? 'report-problem' : 'warning-amber'"
       >
-        {{ t("aiObservability.discovery.quality.failingCount", { count: issues.length }) }}
+        {{ t("aiObservability.discovery.quality.failingCount", { count: failingCount }) }}
       </OBadge>
       <span class="text-text-secondary min-w-0 truncate text-xs">{{ names }}</span>
     </span>
     <template #content>
-      <ul class="space-y-1 text-xs">
+      <ul class="max-h-[50vh] space-y-1 overflow-y-auto text-xs">
         <li v-for="issue in issues" :key="issue.scoreConfigId">
           {{ formatDiscoveryIssue(issue, t) }}
         </li>
@@ -110,11 +111,13 @@ const { t } = useI18nTyped();
 
 const isMultiple = computed(() => props.quality === "multiple");
 const names = computed(() => props.issues.map((i) => i.scoreConfigName).join(", "));
+// Malformed issues are dropped individually, so the list can be shorter than the target's count.
+const failingCount = computed(() => Math.max(props.issueCount, props.issues.length));
 const ariaLabel = computed(() =>
   t(
     "aiObservability.discovery.quality.failingScoresLabel",
-    { count: props.issues.length, names: raw(names.value) },
-    props.issues.length,
+    { count: failingCount.value, names: raw(names.value) },
+    failingCount.value,
   ),
 );
 </script>

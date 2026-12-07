@@ -126,6 +126,13 @@ describe("DiscoveryQualityCell", () => {
     expect(cell.attributes("aria-label")).toBe("2 failing scores: Tone, Grounded");
   });
 
+  it("counts every failing score when some issues were dropped as malformed", () => {
+    const wrapper = mountCell({ quality: "multiple", issueCount: 3, issues: [tone, grounded] });
+    const cell = wrapper.get('[data-test="discovery-quality-cell"]');
+    expect(cell.text()).toContain("3 failing");
+    expect(cell.attributes("aria-label")).toBe("3 failing scores: Tone, Grounded");
+  });
+
   it("keeps the aggregate labels when no score details are present", async () => {
     const wrapper = mountCell({ quality: "issue" });
     const cell = wrapper.get('[data-test="discovery-quality-cell"]');
