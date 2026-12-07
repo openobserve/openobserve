@@ -1019,10 +1019,10 @@ mod tests {
     }
 
     #[test]
-    fn upgrade_repair_at_0_0_73_rewrites_ownership_and_report_parents() {
+    fn upgrade_repair_at_0_0_63_1_rewrites_ownership_and_report_parents() {
         // 0.0.31 is v0.80.3, 0.0.44 is v1.0.4, 0.0.53 is v1.1.2, 0.0.63 is v1.2.0.
-        for existing in ["0.0.31", "0.0.44", "0.0.53", "0.0.63", "0.0.72"] {
-            let pending = pending_migrations("0.0.73", existing);
+        for existing in ["0.0.31", "0.0.44", "0.0.53", "0.0.58", "0.0.63"] {
+            let pending = pending_migrations("0.0.63.1", existing);
             assert!(
                 pending.ownership_repair && pending.report_parent_repair,
                 "{existing}"
@@ -1038,11 +1038,11 @@ mod tests {
             }
             assert!(pending.writes_report_folder_tuples(), "{existing}");
         }
-        let current = pending_migrations("0.0.73", "0.0.73");
+        let current = pending_migrations("0.0.63.1", "0.0.63.1");
         assert!(!current.ownership_repair && !current.report_parent_repair);
         assert!(all_org_ownership_keys(&current).is_empty());
-        assert!(!pending_migrations("0.0.72", "0.0.44").report_parent_repair);
-        assert!(!pending_migrations("0.0.72", "0.0.44").ownership_repair);
+        assert!(!pending_migrations("0.0.63", "0.0.53").report_parent_repair);
+        assert!(!pending_migrations("0.0.63", "0.0.53").ownership_repair);
     }
 
     #[test]
