@@ -17,12 +17,12 @@ jobs:
       matrix:
         include:
           - arch: x86_64-unknown-linux-gnu
-            os: ubicloud-standard-16
+            os: ubicloud-standard-16-ubuntu-2204
             features: "--features mimalloc"
             file_name: openobserve-${{ github.ref_name }}-linux-amd64
             file_ext: .tar.gz
           - arch: x86_64-unknown-linux-gnu
-            os: ubicloud-standard-16
+            os: ubicloud-standard-16-ubuntu-2204
             features: "--features mimalloc"
             file_name: openobserve-${{ github.ref_name }}-linux-amd64-simd
             file_ext: .tar.gz
@@ -37,7 +37,7 @@ jobs:
             file_name: openobserve-${{ github.ref_name }}-linux-arm64-musl
             file_ext: .tar.gz
           - arch: aarch64-unknown-linux-gnu
-            os: ubicloud-standard-16-arm
+            os: ubicloud-standard-16-arm-ubuntu-2204
             features: "--features mimalloc"
             file_name: openobserve-${{ github.ref_name }}-linux-arm64
             file_ext: .tar.gz
@@ -151,6 +151,15 @@ jobs:
       - name: Run cargo build (SIMD)
         if: contains(matrix.file_name, '-simd')
         run: RUSTFLAGS='-C target-feature=+aes,+avx,+avx2,+sse2,+sse3,+ssse3,+sse4.1,+sse4.2,+avx512f,+avx512cd,+avx512bw,+avx512dq,+avx512vl' cargo build ${{ matrix.features }} --profile release-prod --target ${{ matrix.arch }}
+
+      # Customers run gnu binaries on Ubuntu 22.04, so any symbol above glibc 2.35 fails the release.
+      - name: Check glibc floor
+        if: contains(matrix.arch, 'linux-gnu')
+        run: |
+          max=$(objdump -T target/${{ matrix.arch }}/release-prod/openobserve | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
+          echo "highest glibc symbol: $max"
+          [ -n "$max" ]
+          [ "$(printf '%s\n' "$max" GLIBC_2.35 | sort -V | tail -1)" = "GLIBC_2.35" ]
 
       - name: Calculate checksum and rename binary
         if: contains(matrix.arch, 'windows') == false
