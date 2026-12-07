@@ -166,6 +166,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <div
       v-else
       class="min-h-48"
+      :class="pickOnly ? 'border-table-header-border border-t' : ''"
       role="list"
       :aria-label="t('alertStarter.library.listLabel')"
       :aria-busy="busy"
@@ -196,23 +197,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="alert-starter-library-empty"
         @action="onEmptyAction"
       />
-      <LibraryPaneRow
-        v-for="entry in rows"
-        v-else
-        :key="entry.id"
-        :ref="observeRow"
-        :entry="entry"
-        :selected="selectedSet.has(entry.id)"
-        :openable="alertType === 'scheduled'"
-        :summary="summaries[entry.id] ?? null"
-        :summary-pending="seen.has(entry.id) && !(entry.id in files)"
-        :verdict="verdictFor(entry)"
-        :own="ownById[entry.id] ?? []"
-        :pick-only="pickOnly"
-        @open="openEntry(entry)"
-        @update:selected="setSelected(entry.id, $event)"
-        @open-existing="openExisting"
-      />
+      <template v-else>
+        <LibraryPaneRow
+          v-for="entry in rows"
+          :key="entry.id"
+          :ref="observeRow"
+          :entry="entry"
+          :selected="selectedSet.has(entry.id)"
+          :openable="alertType === 'scheduled'"
+          :summary="summaries[entry.id] ?? null"
+          :summary-pending="seen.has(entry.id) && !(entry.id in files)"
+          :verdict="verdictFor(entry)"
+          :own="ownById[entry.id] ?? []"
+          :pick-only="pickOnly"
+          :compact="pickOnly"
+          @open="openEntry(entry)"
+          @update:selected="setSelected(entry.id, $event)"
+          @open-existing="openExisting"
+        />
+      </template>
     </div>
 
     <Teleport :to="noteTo" :disabled="!noteTo">

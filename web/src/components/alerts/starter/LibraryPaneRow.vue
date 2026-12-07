@@ -17,11 +17,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <div
     role="listitem"
-    class="rounded-default flex cursor-pointer items-start gap-2 border px-2.5 py-2"
+    class="flex cursor-pointer items-start gap-2"
     :class="
-      selected
-        ? 'border-accent ring-accent/40 ring-2'
-        : 'in-data-pointer-moved:hover:bg-surface-subtle border-transparent'
+      compact
+        ? 'border-table-row-divider hover:bg-table-row-hover-bg border-b px-2 py-1.5'
+        : [
+            'rounded-default border px-2.5 py-2',
+            selected
+              ? 'border-accent ring-accent/40 ring-2'
+              : 'in-data-pointer-moved:hover:bg-surface-subtle border-transparent',
+          ]
     "
     :data-entry-id="entry.id"
     :data-test="`alert-starter-library-row-${entry.id}`"
@@ -48,28 +53,52 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           {{ entry.title }}
         </button>
         <OTag
+          v-if="!compact"
           type="severity"
           :value="severityBadgeValue(entry.severity)"
           :label="severityLabel(t, entry.severity)"
           class="shrink-0"
         />
+        <span
+          v-else
+          class="text-text-secondary flex shrink-0 items-center gap-1 text-xs"
+          :data-test="`alert-starter-library-row-severity-${entry.id}`"
+        >
+          <span
+            class="size-1.5 shrink-0 rounded-full"
+            :class="SEVERITY_DOT[entry.severity] ?? 'bg-text-secondary'"
+            aria-hidden="true"
+          />
+          {{ severityLabel(t, entry.severity) }}
+        </span>
       </div>
       <div
-        class="text-text-secondary mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs"
+        class="text-text-secondary mt-0.5 flex min-w-0 items-center gap-x-2 text-xs"
+        :class="compact ? '' : 'flex-wrap gap-y-1'"
       >
-        <OTag variant="default-soft" size="xs" :label="queryLabel" />
-        <span class="text-text-body font-mono break-all">{{ entry.stream }}</span>
-        <span v-if="streamTypeText">{{ streamTypeText }}</span>
-        <template v-if="summary">
-          <span v-if="summary.per.length">{{ perText }}</span>
-          <span class="text-text-body">{{ summary.condition }}</span>
+        <span
+          v-if="compact"
+          class="min-w-0 flex-1 truncate"
+          :title="compactLine"
+          :data-test="`alert-starter-library-row-when-${entry.id}`"
+          ><span v-if="summary" class="text-text-body font-mono">{{ entry.stream }}</span
+          >{{ compactTail }}</span
+        >
+        <template v-else>
+          <OTag variant="default-soft" size="xs" :label="queryLabel" />
+          <span class="text-text-body font-mono break-all">{{ entry.stream }}</span>
+          <span v-if="streamTypeText">{{ streamTypeText }}</span>
+          <template v-if="summary">
+            <span v-if="summary.per.length">{{ perText }}</span>
+            <span class="text-text-body">{{ summary.condition }}</span>
+          </template>
+          <OSkeleton
+            v-else-if="summaryPending"
+            animation="none"
+            class="h-3 w-24"
+            :aria-label="t('alertStarter.library.loading')"
+          />
         </template>
-        <OSkeleton
-          v-else-if="summaryPending"
-          animation="none"
-          class="h-3 w-24"
-          :aria-label="t('alertStarter.library.loading')"
-        />
         <template v-if="own.length">
           <!-- Plain text and a link keep the line one text-height tall when this lands late. -->
           <span class="text-text-body" :data-test="`alert-starter-library-row-own-${entry.id}`">{{
@@ -97,13 +126,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </ODropdown>
         </template>
         <OSkeleton
-          v-else-if="verdict === 'pending'"
+          v-else-if="!compact && verdict === 'pending'"
           animation="none"
           class="h-3 w-32"
           :aria-label="t('alertStarter.library.loading')"
         />
         <span
-          v-else-if="verdictLine"
+          v-else-if="!compact && verdictLine"
           :class="DAY_VERDICT_TONE_CLASS[verdictLine.tone]"
           :data-test="`alert-starter-library-row-verdict-${entry.id}`"
           >{{ verdictLine.text }}</span
@@ -149,6 +178,8 @@ const props = defineProps<{
   own: AlreadySetUp[];
   /** No tick box: the host only takes one alert, by click. */
   pickOnly?: boolean;
+  /** Two-line row for the drawer: title, then "subject condition · verdict". */
+  compact?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -163,6 +194,12 @@ const STREAM_TYPE_LABEL: Record<string, I18nKey> = {
   logs: "common.logs",
   metrics: "common.metrics",
   traces: "common.traces",
+};
+
+const SEVERITY_DOT: Record<string, string> = {
+  critical: "bg-status-error-text",
+  warning: "bg-status-warning-text",
+  info: "bg-status-info-text",
 };
 
 const activate = () => {
@@ -184,6 +221,20 @@ const streamTypeText = computed(() =>
 
 const perText = computed(() =>
   t("alertStarter.library.per", { labels: joinList(props.summary?.per ?? []) }),
+);
+
+// "{subject} {condition} per {labels} · verdict"; the subject is its own span in the template.
+const compactTail = computed(() => {
+  const when = props.summary
+    ? [props.summary.condition, props.summary.per.length ? perText.value : ""]
+        .filter(Boolean)
+        .join(" ")
+    : "";
+  const parts = [when ? ` ${when}` : "", verdictLine.value?.text ?? ""].filter(Boolean);
+  return parts.join(" · ");
+});
+const compactLine = computed(() =>
+  props.summary ? `${props.entry.stream}${compactTail.value}` : compactTail.value,
 );
 
 // A row whose day had no data or couldn't run says nothing; the review before adding says why.

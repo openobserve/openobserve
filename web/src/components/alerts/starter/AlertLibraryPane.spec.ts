@@ -48,6 +48,7 @@ vi.mock("@/utils/alerts/prefill/fromLibrary", () => ({
 import OSelect from "@/lib/forms/Select/OSelect.vue";
 
 import AlertLibraryPane from "./AlertLibraryPane.vue";
+import LibraryPaneRow from "./LibraryPaneRow.vue";
 import StarterScopeSelect from "./StarterScopeSelect.vue";
 import { orderRows, selectAllNext, useLibraryDryRun, useLibraryReadiness } from "./libraryPaneData";
 
@@ -251,6 +252,57 @@ describe("AlertLibraryPane", () => {
       expect(w.emitted("update:scope")).toEqual([[picked]]);
       expect(w.find('[data-test="alert-starter-library-scope-fallback"]').exists()).toBe(false);
       expect(w.find('[data-test="alert-starter-library-empty"]').exists()).toBe(true);
+    });
+
+    it("compact rows are one flat list with per-row severity", async () => {
+      streams.list.mockResolvedValue({ list: [{ name: "app", stream_type: "logs" }] });
+      const w = mount(AlertLibraryPane, {
+        props: { alertType: "scheduled", selected: [], pickOnly: true },
+        global: {
+          plugins: [
+            libraryStore({
+              ...packManifest,
+              alerts: [entry("apm/w", "app", "warning"), entry("apm/c1", "app", "critical")],
+            }),
+          ],
+        },
+      });
+      await flushPromises();
+      expect(w.find('[data-test^="alert-starter-library-group-"]').exists()).toBe(false);
+      expect(w.findAll('[role="list"]')).toHaveLength(1);
+      expect(w.get('[data-test="alert-starter-library-row-severity-apm/w"]').text()).toBe(
+        "Warning",
+      );
+      expect(w.get('[data-test="alert-starter-library-row-severity-apm/c1"]').text()).toBe(
+        "Critical",
+      );
+      expect(w.find('[data-test="alert-starter-library-row-when-apm/w"]').exists()).toBe(true);
+    });
+
+    it("compact row line 2 is subject, condition, per and verdict", () => {
+      const row = (summary: { per: string[]; condition: string } | null) =>
+        mount(LibraryPaneRow, {
+          props: {
+            entry: entry("apm/a", "up"),
+            selected: false,
+            openable: true,
+            summary,
+            summaryPending: false,
+            verdict: null,
+            own: [],
+            pickOnly: true,
+            compact: true,
+          },
+        }).get('[data-test="alert-starter-library-row-when-apm/a"]');
+      expect(row({ per: [], condition: "= 0" }).text()).toBe("up = 0");
+      expect(row({ per: ["backend"], condition: "> 100" }).text()).toBe("up > 100 per backend");
+      expect(row(null).text()).toBe("");
+    });
+
+    it("keeps the full row when not pick-only", async () => {
+      const w = await mountPane();
+      expect(w.find('[data-test="alert-starter-library-row-when-apm/a"]').exists()).toBe(false);
+      expect(w.find('[data-test="alert-starter-library-row-severity-apm/a"]').exists()).toBe(false);
     });
 
     it("filters by severity and hides severities with no rows", async () => {
