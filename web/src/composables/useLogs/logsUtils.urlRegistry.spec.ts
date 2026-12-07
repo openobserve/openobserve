@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { parseDrillDownCustom } from "@/utils/logs/drillDownUrl";
 import { describe, expect, it, beforeEach, vi } from "vitest";
 import { reactive, ref } from "vue";
 import type { ExecutedRecordedEvent, LogsSignature } from "@/composables/useLogs/useAutoRun";
@@ -371,12 +372,86 @@ describe("logsUtils URL registry (4c C7, C7b)", () => {
       expect(utils.generateURLQuery().drilldown_dims).toBe("a%2Cb,level");
     });
 
-    it("writes an emptied Drill down pick list as an empty param so a refresh keeps it empty", () => {
+    it("drops drilldown_dims once the Drill down filters are cleared, since none means every field", () => {
       searchObj.meta.logsVisualizeToggle = "drilldown";
+      searchObj.meta.drillDownDimensions = ["level"];
+      expect(utils.generateURLQuery().drilldown_dims).toBe("level");
       searchObj.meta.drillDownDimensions = [];
-      expect(utils.generateURLQuery().drilldown_dims).toBe("");
+      expect(utils.generateURLQuery()).not.toHaveProperty("drilldown_dims");
       searchObj.meta.drillDownDimensions = null;
       expect(utils.generateURLQuery()).not.toHaveProperty("drilldown_dims");
+    });
+
+    it("writes the Drill down custom selection as drilldown_custom only in Drill down", () => {
+      searchObj.meta.drillDownCustomSelection = { field: "a", value: "1", stream: "app" };
+      searchObj.meta.logsVisualizeToggle = "drilldown";
+      const written = utils.generateURLQuery().drilldown_custom;
+      expect(parseDrillDownCustom(written)).toEqual({ field: "a", value: "1", stream: "app" });
+      searchObj.meta.logsVisualizeToggle = "logs";
+      expect(utils.generateURLQuery()).not.toHaveProperty("drilldown_custom");
+      searchObj.meta.logsVisualizeToggle = "drilldown";
+      searchObj.meta.drillDownCustomSelection = null;
+      expect(utils.generateURLQuery()).not.toHaveProperty("drilldown_custom");
+      searchObj.meta.logsVisualizeToggle = "logs";
+    });
+
+    it("writes drilldown_baseline only for the before baseline of a selected window in Drill down", () => {
+      searchObj.meta.logsVisualizeToggle = "drilldown";
+      searchObj.meta.drillDownBaselineMode = "before";
+      searchObj.meta.drillDownSelection = null;
+      searchObj.meta.drillDownPreset = "recent";
+      expect(utils.generateURLQuery()).not.toHaveProperty("drilldown_baseline");
+      searchObj.meta.drillDownPreset = null;
+      searchObj.meta.drillDownSelection = { start: 1000, end: 2000 };
+      expect(utils.generateURLQuery().drilldown_baseline).toBe("before");
+      searchObj.meta.drillDownBaselineMode = "rest";
+      expect(utils.generateURLQuery()).not.toHaveProperty("drilldown_baseline");
+      searchObj.meta.drillDownBaselineMode = "before";
+      searchObj.meta.logsVisualizeToggle = "logs";
+      expect(utils.generateURLQuery()).not.toHaveProperty("drilldown_baseline");
+      searchObj.meta.drillDownBaselineMode = "rest";
+      searchObj.meta.drillDownSelection = null;
+    });
+
+    it("writes the Drill down selection and preset only in Drill down", () => {
+      searchObj.meta.logsVisualizeToggle = "drilldown";
+      searchObj.meta.drillDownSelection = { start: 1000, end: 2000 };
+      searchObj.meta.drillDownPreset = "errors";
+      const query = utils.generateURLQuery();
+      expect(query.drilldown_sel).toBe("1000-2000");
+      // The window replaces the preset, so a link reopened after the window leaves the range is not the preset.
+      expect(query).not.toHaveProperty("drilldown_preset");
+      searchObj.meta.drillDownSelection = null;
+      expect(utils.generateURLQuery().drilldown_preset).toBe("errors");
+      searchObj.meta.drillDownPreset = "slow";
+      expect(utils.generateURLQuery().drilldown_preset).toBe("slow");
+      searchObj.meta.drillDownPreset = "recent";
+      expect(utils.generateURLQuery().drilldown_preset).toBe("recent");
+
+      searchObj.meta.drillDownSelection = null;
+      searchObj.meta.drillDownPreset = null;
+      const cleared = utils.generateURLQuery();
+      expect(cleared).not.toHaveProperty("drilldown_sel");
+      expect(cleared).not.toHaveProperty("drilldown_preset");
+
+      searchObj.meta.drillDownSelection = { start: 1000, end: 2000 };
+      searchObj.meta.logsVisualizeToggle = "logs";
+      expect(utils.generateURLQuery()).not.toHaveProperty("drilldown_sel");
+      searchObj.meta.drillDownSelection = null;
+    });
+
+    it("Clear filters removes drilldown_dims from the address bar with a replace", async () => {
+      route.value = {
+        name: "logs",
+        query: { stream: "app", logs_visualize_toggle: "drilldown", drilldown_dims: "level" },
+      };
+      searchObj.meta.logsVisualizeToggle = "drilldown";
+      searchObj.meta.drillDownDimensions = [];
+      await utils.patchUrlViewState();
+      expect(router.push).not.toHaveBeenCalled();
+      expect(route.value.query).not.toHaveProperty("drilldown_dims");
+      searchObj.meta.drillDownDimensions = null;
+      searchObj.meta.logsVisualizeToggle = "logs";
     });
 
     it("drops the RCA evidence handoff type so a later reload does not re-run the handoff", async () => {
