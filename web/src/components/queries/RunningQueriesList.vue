@@ -137,7 +137,6 @@ const sourceLabel = useQuerySourceLabel();
 
 const defaultColumnVisibility = {
   org_id: false,
-  query_range: false,
   stream_type: false,
   work_group: false,
   trace_id: false,
