@@ -53,6 +53,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="secret-backends-refresh-btn"
         @click="emit('refresh')"
       />
+      <slot name="toolbar-actions" />
     </template>
     <template #empty>
       <OEmptyState

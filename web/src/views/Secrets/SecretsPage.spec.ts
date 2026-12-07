@@ -91,6 +91,22 @@ describe("SecretsPage", () => {
       expect(q("secrets-add-btn")).not.toBeNull();
     });
 
+    it("puts each add button at the end of its table toolbar, not in the header", async () => {
+      const wrapper = await render();
+      const last = () =>
+        q("o2-table-toolbar")?.querySelector(":scope > div:last-child > :last-child");
+      expect(last()?.getAttribute("data-test")).toBe("secrets-add-btn");
+      q("secrets-add-btn")!.click();
+      await flushPromises();
+      expect(wrapper.findComponent(SecretDrawer).exists()).toBe(true);
+      (wrapper.vm as any).tab = "backends";
+      await flushPromises();
+      expect(last()?.getAttribute("data-test")).toBe("secret-backends-add-btn");
+      expect(
+        q("secrets-page-title")?.closest("header")?.querySelector('[data-test$="add-btn"]'),
+      ).toBeNull();
+    });
+
     it("replaces the whole page when the store is disabled", async () => {
       await render(failure(403, { code: "store_disabled", message: "" }));
       expect(q("secrets-store-disabled")).not.toBeNull();

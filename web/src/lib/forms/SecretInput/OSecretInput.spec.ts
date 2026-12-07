@@ -46,12 +46,40 @@ afterEach(() => {
 });
 
 describe("OSecretInput", () => {
-  it("shows the unchanged chip and Replace, with no input and no masked value", () => {
+  it("shows a disabled masked field with an inline Replace", () => {
     const w = mountSecret("unchanged");
-    expect(w.find('[data-test="secret-unchanged"]').text()).toContain("Unchanged");
-    expect(w.find('[data-test="secret-replace"]').exists()).toBe(true);
-    expect(w.find("input").exists()).toBe(false);
-    expect(w.text()).not.toContain("***");
+    const masked = w.find('[data-test="secret-unchanged"] input');
+    expect(masked.attributes("disabled")).toBeDefined();
+    expect((masked.element as HTMLInputElement).value).toBe("••••••••");
+    expect(w.findAll("input")).toHaveLength(1);
+    const replace = w.find('[data-test="secret-unchanged"] [data-test="secret-replace"]');
+    expect(replace.text()).toBe("Replace");
+    expect(replace.attributes("disabled")).toBeUndefined();
+  });
+
+  it("the masked field never carries the value or its length", async () => {
+    const w = mountSecret("unchanged", { modelValue: "topsecret-value-123" });
+    const masked = () => w.find('[data-test="secret-unchanged"] input').element as HTMLInputElement;
+    expect(masked().value).toBe("••••••••");
+    expect(document.body.innerHTML).not.toContain("topsecret");
+    await w.setProps({ modelValue: "x" });
+    expect(masked().value).toBe("••••••••");
+  });
+
+  it("Replace then Keep stored value returns to the masked field without the typed value", async () => {
+    const w = mountSecret("unchanged");
+    await w.find('[data-test="secret-replace"]').trigger("click");
+    await flushPromises();
+    expect(w.find('[data-test="secret-unchanged"]').exists()).toBe(false);
+    await w.find("input").setValue("typed-s3cret");
+    expect(w.find('[data-test="secret-will-replace"]').text()).toBe("Will be replaced on save");
+    await w.find('[data-test="secret-keep"]').trigger("click");
+    await flushPromises();
+    expect(w.attributes("data-state")).toBe("unchanged");
+    const masked = w.find('[data-test="secret-unchanged"] input');
+    expect((masked.element as HTMLInputElement).value).toBe("••••••••");
+    expect(masked.attributes("disabled")).toBeDefined();
+    expect(document.body.innerHTML).not.toContain("typed-s3cret");
   });
 
   it("revealable false never offers the eye toggle", () => {
@@ -62,10 +90,13 @@ describe("OSecretInput", () => {
     expect(mountSecret("new").find('[data-test="secret-visibility"]').exists()).toBe(true);
   });
 
-  it("describes Replace by the unchanged chip", () => {
+  it("describes Replace by the stored-value text", () => {
     const w = mountSecret("unchanged");
-    const chipId = w.find('[data-test="secret-unchanged"]').attributes("id");
-    expect(w.find('[data-test="secret-replace"]').attributes("aria-describedby")).toBe(chipId);
+    const describedBy = w.find('[data-test="secret-replace"]').attributes("aria-describedby");
+    expect(document.getElementById(describedBy!)?.textContent).toBe("Unchanged");
+    expect(w.find('[data-test="secret-unchanged"] input').attributes("aria-describedby")).toBe(
+      describedBy,
+    );
   });
 
   it("Replace opens an empty password field with focus and emits no empty secret", async () => {
@@ -83,7 +114,7 @@ describe("OSecretInput", () => {
     expect(w.emitted("update:modelValue")).toBeUndefined();
   });
 
-  it("a typed replacement shows the will-replace chip; clearing it keeps the stored secret", async () => {
+  it("a typed replacement shows the will-replace hint; clearing it keeps the stored secret", async () => {
     const w = mountSecret("replacing");
     await w.find("input").setValue("s3cret");
     const chip = w.find('[data-test="secret-will-replace"]');

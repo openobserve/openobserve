@@ -23,26 +23,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :tabs-below="!storeDisabled"
     bleed
   >
-    <template v-if="!storeDisabled" #actions>
-      <OButton
-        v-if="tab === 'secrets'"
-        variant="primary"
-        size="sm"
-        data-test="secrets-add-btn"
-        @click="openSecret(null)"
-      >
-        {{ t("secrets.addSecret") }}
-      </OButton>
-      <OButton
-        v-else-if="backendManage"
-        variant="primary"
-        size="sm"
-        data-test="secret-backends-add-btn"
-        @click="openBackend(null)"
-      >
-        {{ t("secrets.addBackend") }}
-      </OButton>
-    </template>
     <template v-if="!storeDisabled" #header-tabs>
       <OTabs v-model="tab" align="left" data-test="secrets-tabs">
         <OTab name="secrets" data-test="secrets-tab-secrets">{{ t("secrets.tabSecrets") }}</OTab>
@@ -73,7 +53,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @delete="(row: SecretItem) => (deletingSecret = row)"
         @retry="retrySecrets"
         @refresh="refreshAll"
-      />
+      >
+        <template #toolbar-actions>
+          <OButton
+            variant="primary"
+            size="sm"
+            data-test="secrets-add-btn"
+            @click="openSecret(null)"
+          >
+            {{ t("secrets.addSecret") }}
+          </OButton>
+        </template>
+      </SecretsTable>
       <SecretBackendsTable
         v-else
         :rows="backendRows"
@@ -89,7 +80,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @delete="(row: SecretBackend) => (deletingBackend = row)"
         @retry="retryBackends"
         @refresh="refreshAll"
-      />
+      >
+        <template v-if="backendManage" #toolbar-actions>
+          <OButton
+            variant="primary"
+            size="sm"
+            data-test="secret-backends-add-btn"
+            @click="openBackend(null)"
+          >
+            {{ t("secrets.addBackend") }}
+          </OButton>
+        </template>
+      </SecretBackendsTable>
     </div>
 
     <SecretDrawer

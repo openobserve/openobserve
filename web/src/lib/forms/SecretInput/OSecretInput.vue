@@ -4,8 +4,9 @@
 import { computed, nextTick, ref, useId, watch } from "vue";
 
 import OButton from "@/lib/core/Button/OButton.vue";
-import OTag from "@/lib/core/Badge/OTag.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
+
+import { raw } from "@/types/i18n";
 
 import type { SecretInputEmits, SecretInputProps } from "./OSecretInput.types";
 
@@ -29,6 +30,9 @@ const inputId = `${id}-input`;
 const unchangedId = `${id}-unchanged`;
 const willReplaceId = `${id}-will-replace`;
 const unchangedErrorId = `${id}-unchanged-error`;
+
+// A fixed mask, so neither the stored value nor its length reaches the DOM.
+const MASK = raw("••••••••");
 
 const input = ref<InstanceType<typeof OInput> | null>(null);
 const replaceButton = ref<InstanceType<typeof OButton> | null>(null);
@@ -94,24 +98,28 @@ function onKeydown(event: KeyboardEvent) {
         ]"
         >{{ label }}</span
       >
-      <div role="group" :aria-labelledby="labelId" class="flex flex-wrap items-center gap-2">
-        <OTag
-          :id="unchangedId"
-          variant="default-soft"
-          :label="unchangedLabel"
-          :data-test="`${dataTest}-unchanged`"
-        />
-        <OButton
-          ref="replaceButton"
-          variant="outline"
-          size="sm"
-          :disabled="disabled"
-          :aria-describedby="unchangedDescribedBy"
-          :data-test="`${dataTest}-replace`"
-          @click="replace"
-          >{{ replaceLabel }}</OButton
-        >
-      </div>
+      <span :id="unchangedId" class="sr-only">{{ unchangedLabel }}</span>
+      <OInput
+        :model-value="MASK"
+        disabled
+        :aria-labelledby="labelId"
+        :aria-describedby="unchangedDescribedBy"
+        :data-test="`${dataTest}-unchanged`"
+        :input-attrs="{ class: 'tracking-widest' }"
+      >
+        <template #icon-right>
+          <OButton
+            ref="replaceButton"
+            variant="ghost-primary"
+            size="xs"
+            :disabled="disabled"
+            :aria-describedby="unchangedDescribedBy"
+            :data-test="`${dataTest}-replace`"
+            @click="replace"
+            >{{ replaceLabel }}</OButton
+          >
+        </template>
+      </OInput>
       <!-- A kept value can be refused, e.g. when it would go to a changed URL. -->
       <p
         v-if="error && errorMessage"
@@ -161,15 +169,15 @@ function onKeydown(event: KeyboardEvent) {
       </OInput>
       <div
         v-if="state === 'replacing' && (willReplace || keepable)"
-        class="flex flex-wrap items-center gap-2"
+        class="flex flex-wrap items-center gap-3"
       >
-        <OTag
+        <span
           v-if="willReplace"
           :id="willReplaceId"
-          variant="default-soft"
-          :label="willReplaceLabel"
+          class="text-input-hint text-xs leading-snug"
           :data-test="`${dataTest}-will-replace`"
-        />
+          >{{ willReplaceLabel }}</span
+        >
         <OButton
           v-if="keepable"
           variant="ghost-primary"
