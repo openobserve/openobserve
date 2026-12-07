@@ -32,7 +32,7 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import AlertLinkNote from "./AlertLinkNote.vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { isCountLimit } from "@/utils/alerts/alertReadBack";
-import { formatNumber, thresholdSide } from "@/utils/alerts/alertCopy";
+import { durationWords, formatNumber, thresholdSide } from "@/utils/alerts/alertCopy";
 import { useAlertStreamQuery } from "@/composables/alerts/useAlertStreamQuery";
 import {
   ALERT_BACKTEST_SIGNAL_KEY,
@@ -307,6 +307,21 @@ const volume = computed(() => {
   }
   return dailyVolume({ ...counts.value, events: counts.value.events ?? 0 }, false);
 });
+const plural = (key: "matchingEvents" | "notifications", count: number) =>
+  t(`alerts.sections.backtest.${key}`, { count: formatNumber(count) }, count);
+// Real time notifies per event, so its day is events and the notifications the wait lets through.
+const volumeText = computed(() => {
+  const v = volume.value;
+  if (!props.realTime || !v || v.count === 0) return null;
+  const notifications = plural("notifications", v.notifications ?? v.count);
+  return silence.value > 0
+    ? t("alerts.sections.backtest.realtimeWait", {
+        events: plural("matchingEvents", v.count),
+        wait: durationWords(silence.value, t),
+        notifications,
+      })
+    : t("alerts.sections.backtest.realtimeEach", { notifications });
+});
 const formContext = inject(ALERT_FORM_CONTEXT_KEY, null);
 const waitAction = computed(() =>
   formContext && volume.value
@@ -516,7 +531,9 @@ const verdict = computed(() => {
       total: formatNumber(c.total),
     });
   // Real time notifies per event, held back only by the wait.
-  const alerts = props.realTime ? (volume.value?.notifications ?? volume.value?.count ?? 0) : c.alerts;
+  const alerts = props.realTime
+    ? (volume.value?.notifications ?? volume.value?.count ?? 0)
+    : c.alerts;
   const lastMs = day.value.lastMs;
   if (alerts > 0 && lastMs !== null)
     return t(
@@ -650,6 +667,12 @@ const hourTip = (index: number) => {
       </div>
     </template>
     <template v-if="status === 'ready'">
+      <AlertLinkNote
+        v-if="!inPanel && !emptyDay && volumeText"
+        class="mt-2"
+        :text="volumeText"
+        data-test="add-alert-backtest-volume"
+      />
       <AlertLinkNote
         v-if="hint && !hintInline"
         class="mt-2"

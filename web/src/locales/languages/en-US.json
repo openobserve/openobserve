@@ -12243,7 +12243,10 @@
         "hourAlerts": "no alerts | {count} alert | {count} alerts",
         "hourTip": "{from}–{to} · {alerts}",
         "hourTipPeak": "{from}–{to} · {alerts} · peak {value}",
-        "hourTipLowest": "{from}–{to} · {alerts} · lowest {value}"
+        "hourTipLowest": "{from}–{to} · {alerts} · lowest {value}",
+        "realtimeWait": "About {events} a day. The first notifies at once, then it waits {wait} before the next: at most {notifications} a day.",
+        "realtimeEach": "About {notifications} a day: each matching event notifies at once.",
+        "notifications": "{count} notification | {count} notifications"
       },
       "filtersMode": "Filters",
       "typeHelp": {

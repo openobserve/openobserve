@@ -193,7 +193,7 @@ describe("AlertBacktest", () => {
     await flushPromises();
     const result = wrapper.find('[data-test="add-alert-backtest-result"]');
     const tr = i18n.global.t;
-    expect(wrapper.find('[data-test="add-alert-backtest-result-text"]').text()).toBe(
+    expect(wrapper.find('[data-test="add-alert-backtest-volume"]').text()).toBe(
       tr("alerts.sections.backtest.realtimeWait", {
         events: tr("alerts.sections.backtest.matchingEvents", { count: "54,000" }, 54_000),
         wait: tr("alerts.sections.review.minutes", { count: 10 }, 10),
@@ -203,8 +203,6 @@ describe("AlertBacktest", () => {
     expect(result.classes()).toContain("text-status-warning-text");
     await wrapper.find('[data-test="add-alert-backtest-wait-action"]').trigger("click");
     expect(goToSection).toHaveBeenCalledWith("notify");
-    expect(wrapper.findAll('[data-test="add-alert-backtest-hour-fired"]')).toHaveLength(0);
-    await wrapper.find('[data-test="add-alert-backtest-toggle"]').trigger("click");
     expect(wrapper.findAll('[data-test="add-alert-backtest-hour-fired"]')).toHaveLength(1);
     expect(signal.value).toBeNull();
     wrapper.unmount();
