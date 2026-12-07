@@ -68,8 +68,12 @@ vi.mock("@/utils/telemetryCorrelation", () => ({
 // Imports
 // ---------------------------------------------------------------------------
 
+import { flushPromises } from "@vue/test-utils";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { useServiceCorrelation, clearSemanticGroupsCaches } from "./useServiceCorrelation";
+import { queryClient } from "@/composables/query/queryClient";
+import { serviceStreamKeys } from "@/services/service_streams.querykeys";
+import { clearCorrelationAnswers } from "@/utils/identityConfig";
 
 // ---------------------------------------------------------------------------
 // Shared test data
@@ -304,6 +308,7 @@ describe("useServiceCorrelation", () => {
           source_type: "logs",
           available_dimensions: { service_name: "api-service" },
         }),
+        expect.any(AbortSignal),
       );
       expect(result).not.toBeNull();
       expect(result!.service.service_name).toBe("api-service");
@@ -328,15 +333,19 @@ describe("useServiceCorrelation", () => {
         end: 200,
       });
 
-      expect(mockCorrelate).toHaveBeenCalledWith("test-org", {
-        source_stream: "default",
-        source_type: "logs",
-        available_dimensions: { service: "openobserve" },
-        source_dimensions: record,
-        resolve_from_source: true,
-        start_time: 100,
-        end_time: 200,
-      });
+      expect(mockCorrelate).toHaveBeenCalledWith(
+        "test-org",
+        {
+          source_stream: "default",
+          source_type: "logs",
+          available_dimensions: { service: "openobserve" },
+          source_dimensions: record,
+          resolve_from_source: true,
+          start_time: 100,
+          end_time: 200,
+        },
+        expect.any(AbortSignal),
+      );
     });
 
     it("makes no identity-config or correlate call when correlation is license-locked", async () => {
@@ -352,6 +361,67 @@ describe("useServiceCorrelation", () => {
       }
     });
 
+    it("shares one lookup per record and window until a config save or reset drops it", async () => {
+      mockGetSemanticGroups.mockResolvedValue({ data: MOCK_GROUPS });
+      mockExtractSemanticDimensions.mockReturnValue({ service: "api" });
+      mockCorrelate.mockResolvedValue({ data: MOCK_CORRELATION_RESPONSE });
+      const now = Date.now() * 1000;
+      const find = (end = now) =>
+        useServiceCorrelation().findRelatedTelemetry(mockContext as any, "traces", 5, "default", {
+          start: now - 600_000_000,
+          end,
+        });
+
+      await Promise.all([find(), find()]);
+      await find();
+      await find(now + 1000);
+      const ends = mockCorrelate.mock.calls.map(([, request]) => request.end_time);
+      expect(ends).toEqual([now, now + 1000]);
+
+      await queryClient.invalidateQueries({ queryKey: serviceStreamKeys.all("test-org") });
+      let answerOld: (v: unknown) => void = () => {};
+      mockCorrelate.mockReturnValueOnce(new Promise((resolve) => (answerOld = resolve)));
+      const running = find();
+      await vi.waitFor(() => expect(mockCorrelate).toHaveBeenCalledTimes(3));
+      clearCorrelationAnswers("test-org");
+      answerOld({ data: MOCK_CORRELATION_RESPONSE });
+      await running;
+      await find();
+      expect(mockCorrelate).toHaveBeenCalledTimes(4);
+    });
+
+    it("looks for the service by name alone when the record and place match nothing", async () => {
+      mockGetSemanticGroups.mockResolvedValue({ data: MOCK_GROUPS });
+      const record = { service: "api", "k8s-cluster": "prod" };
+      mockExtractSemanticDimensions.mockReturnValue(record);
+      mockFilterDimensionsForCorrelation.mockReturnValue({ "k8s-cluster": "prod" });
+      mockCorrelate
+        .mockResolvedValueOnce({ data: null })
+        .mockResolvedValueOnce({ data: MOCK_CORRELATION_RESPONSE });
+      mockGenerateCorrelationQueries.mockReturnValue({ logs: [], traces: [], metrics: [] });
+
+      const place = { "k8s-cluster": "prod-eu" };
+      const result = await useServiceCorrelation().findRelatedTelemetry(
+        mockContext as any,
+        "traces",
+        5,
+        "by-name",
+        undefined,
+        { place, orByName: true },
+      );
+
+      // Only the request names the chosen place, so the server matches it in any case.
+      const asked = mockCorrelate.mock.calls.map(([, request]) => [
+        request.available_dimensions,
+        request.source_dimensions,
+      ]);
+      expect(asked).toEqual([
+        [place, { service: "api" }],
+        [{ service: "api", ...place }, { service: "api" }],
+      ]);
+      expect(result!.byName).toBe(true);
+    });
+
     it("flags noMatch (not error) when correlate API returns null", async () => {
       mockGetSemanticGroups.mockResolvedValue({ data: MOCK_GROUPS });
       mockExtractSemanticDimensions.mockReturnValue({ service_name: "api-service" });
@@ -365,6 +435,45 @@ describe("useServiceCorrelation", () => {
       expect(result).toBeNull();
       expect(noMatch.value).toBe(true);
       expect(error.value).toBeNull();
+    });
+
+    it("cancels a data check only for the caller that aborts; another caller of the same check still gets its answer", async () => {
+      mockGetSemanticGroups.mockResolvedValue({ data: MOCK_GROUPS });
+      mockExtractSemanticDimensions.mockReturnValue({ service_name: "api-service" });
+      mockFilterDimensionsForCorrelation.mockReturnValue({ service_name: "api-service" });
+      const answers: (() => void)[] = [];
+      mockCorrelate.mockImplementation(
+        (_org: string, _request: unknown, signal: AbortSignal) =>
+          new Promise((resolve, reject) => {
+            answers.push(() => resolve({ data: MOCK_CORRELATION_RESPONSE }));
+            signal.addEventListener("abort", () => reject(new Error("canceled")));
+          }),
+      );
+      const check = (signal: AbortSignal) => {
+        const caller = useServiceCorrelation();
+        const checked = caller.findRelatedTelemetry(
+          mockContext as any,
+          "logs",
+          5,
+          "default",
+          { start: 300, end: 400 },
+          { checkData: true, checkStreams: ["shared_cpu"], signal },
+        );
+        return { checked, error: caller.error };
+      };
+      const leaving = new AbortController();
+      const staying = new AbortController();
+      const left = check(leaving.signal);
+      const stayed = check(staying.signal);
+      await flushPromises();
+
+      leaving.abort();
+      await expect(left.checked).rejects.toThrow();
+      answers.forEach((answer) => answer());
+      await expect(stayed.checked).resolves.not.toBeNull();
+      expect(left.error.value).toBeNull();
+      expect(stayed.error.value).toBeNull();
+      mockCorrelate.mockReset();
     });
 
     it("sets enterprise feature error message for 403 response", async () => {
