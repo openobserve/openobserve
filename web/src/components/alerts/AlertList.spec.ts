@@ -5134,14 +5134,14 @@ describe("AlertList - first run and the alert library", () => {
       },
     );
 
-    it("opens the editor from the New alert shortcut, with no toast, once a template exists", async () => {
+    it("opens the starter from the New alert shortcut, with no toast, once a template exists", async () => {
       const wrapper = await mountList();
-      const push = vi.spyOn(wrapper.vm.router, "push").mockResolvedValue(undefined);
+      const openStarter = vi.spyOn(wrapper.vm.alertStarterRef, "openStarter");
       vi.mocked(toast).mockClear();
 
       await pressNewAlertShortcut();
 
-      expect(addAlertPushes(push)).toHaveLength(1);
+      expect(openStarter).toHaveBeenCalledTimes(1);
       expect(toast).not.toHaveBeenCalled();
     });
   });

@@ -149,7 +149,7 @@ import { menuState } from "@/utils/featureGate";
 import { useFeatureNames } from "@/composables/useFeatureLock";
 import { markJustAdded, type JustAddedAlerts } from "@/utils/alerts/justAddedAlerts";
 import { formatEditorDraftTime } from "@/utils/drafts/editorDraftStore";
-import { useI18nTyped } from "@/types/i18n";
+import { useI18nTyped, type I18nText } from "@/types/i18n";
 import type { AlertLibraryEntry } from "@/types/alertLibrary";
 
 const props = withDefaults(
@@ -159,7 +159,7 @@ const props = withDefaults(
     trigger?: "new" | "another-way";
     disabled?: boolean;
     /** Why New alert is disabled; keeps the button focusable so the reason can be read. */
-    unavailableReason?: string;
+    unavailableReason?: I18nText;
     /** An unsaved new alert waits in this browser. */
     hasDraft?: boolean;
     draftSavedAt?: number | null;
