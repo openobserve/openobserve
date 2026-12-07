@@ -149,19 +149,83 @@ pub fn severity_rank(severity: &str) -> u8 {
     }
 }
 
-/// The query with whitespace and case collapsed and its own stream replaced, for equivalence.
-pub fn query_key(query: &str, stream: Option<&str>) -> String {
-    let collapsed = query.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut key = collapsed.to_lowercase();
-    if let Some(stream) = stream.filter(|s| !s.is_empty()) {
-        key = replace_relation(&key, &stream.to_lowercase(), STREAM_PLACEHOLDER)
-            .replace(&format!("\"{STREAM_PLACEHOLDER}\""), STREAM_PLACEHOLDER);
+/// Splits into (is_literal, text) chunks; literal chunks keep their quotes. SQL literals are
+/// single-quoted; PromQL label values are single- or double-quoted with backslash escapes.
+fn split_literals(s: &str, promql: bool) -> Vec<(bool, &str)> {
+    let mut out = Vec::new();
+    let (mut start, mut quote, mut escaped) = (0, None::<char>, false);
+    for (i, c) in s.char_indices() {
+        match quote {
+            None if c == '\'' || (promql && c == '"') => {
+                if start < i {
+                    out.push((false, &s[start..i]));
+                }
+                (start, quote) = (i, Some(c));
+            }
+            Some(_) if promql && c == '\\' && !escaped => escaped = true,
+            Some(q) if c == q && !escaped => {
+                out.push((true, &s[start..i + c.len_utf8()]));
+                (start, quote) = (i + c.len_utf8(), None);
+            }
+            _ => escaped = false,
+        }
     }
-    key
+    if start < s.len() {
+        out.push((quote.is_some(), &s[start..]));
+    }
+    out
 }
 
-/// Replaces the FROM/JOIN identifier equal to `from`, quoted or bare, and nothing else.
+/// The query with layout and case collapsed (string literals kept as written) and its own
+/// stream replaced, for equivalence.
+pub fn query_key(query: &str, stream: Option<&str>) -> String {
+    let stream = stream.filter(|s| !s.is_empty());
+    let swapped = match stream {
+        Some(stream) => replace_relation(query, stream, STREAM_PLACEHOLDER)
+            .replace(&format!("\"{STREAM_PLACEHOLDER}\""), STREAM_PLACEHOLDER),
+        None => query.to_string(),
+    };
+    let mut key = String::with_capacity(swapped.len());
+    for (literal, text) in split_literals(&swapped, stream.is_none()) {
+        if literal {
+            key.push_str(text);
+            continue;
+        }
+        let mut space = false;
+        for c in text.to_lowercase().chars() {
+            if c.is_whitespace() {
+                space = true;
+            } else {
+                if space && !key.is_empty() {
+                    key.push(' ');
+                }
+                space = false;
+                key.push(c);
+            }
+        }
+        if space && !key.is_empty() {
+            key.push(' ');
+        }
+    }
+    key.trim_end().to_string()
+}
+
+/// Replaces the FROM/JOIN identifier equal to `from`, quoted or bare, and nothing else. SQL
+/// string literals are left alone.
 pub fn replace_relation(sql: &str, from: &str, to: &str) -> String {
+    split_literals(sql, false)
+        .into_iter()
+        .map(|(literal, text)| {
+            if literal {
+                text.to_string()
+            } else {
+                replace_relation_in(text, from, to)
+            }
+        })
+        .collect()
+}
+
+fn replace_relation_in(sql: &str, from: &str, to: &str) -> String {
     let mut out = String::with_capacity(sql.len());
     let mut rest = sql;
     while let Some(pos) = find_relation_keyword(rest) {
@@ -170,12 +234,14 @@ pub fn replace_relation(sql: &str, from: &str, to: &str) -> String {
         let trimmed = tail.trim_start();
         out.push_str(&tail[..tail.len() - trimmed.len()]);
         let quoted = format!("\"{from}\"");
-        let (ident, after) = if trimmed.len() >= quoted.len()
-            && trimmed[..quoted.len()].eq_ignore_ascii_case(&quoted)
-        {
+        let prefix_is = |n: usize, want: &str| {
+            trimmed
+                .get(..n)
+                .is_some_and(|p| p.eq_ignore_ascii_case(want))
+        };
+        let (ident, after) = if prefix_is(quoted.len(), &quoted) {
             (Some(true), &trimmed[quoted.len()..])
-        } else if trimmed.len() >= from.len()
-            && trimmed[..from.len()].eq_ignore_ascii_case(from)
+        } else if prefix_is(from.len(), from)
             && trimmed[from.len()..]
                 .chars()
                 .next()
@@ -458,6 +524,37 @@ mod tests {
                 "z"
             ),
             "select a from z join x_y on 1=1 join \"z\" where from_x = 1"
+        );
+    }
+
+    #[test]
+    fn literals_survive_key_and_replacement() {
+        let q = "SELECT level FROM app WHERE message = 'from app'";
+        assert_eq!(
+            replace_relation(q, "app", "prod"),
+            "SELECT level FROM prod WHERE message = 'from app'"
+        );
+        let k = |v: &str| query_key(&format!("SELECT * FROM x WHERE status = '{v}'"), Some("x"));
+        assert_ne!(k("error"), k("ERROR"));
+        assert_ne!(k("a b"), k("a  b"));
+        assert_ne!(
+            query_key(r#"up{job="A"}"#, None),
+            query_key(r#"up{job="a"}"#, None)
+        );
+        assert_eq!(
+            query_key("SELECT  *\nFROM X", Some("x")),
+            query_key("select * from \"x\"", Some("x"))
+        );
+    }
+
+    #[test]
+    fn unicode_sql_does_not_panic() {
+        let q = "SELECT * FROM x WHERE message = 'from \u{e9}' AND c = \u{e9}";
+        let _ = query_key(q, Some("x"));
+        let _ = replace_relation("SELECT * FROM \u{e9}t", "x", "y");
+        assert_eq!(
+            replace_relation("SELECT * FROM x WHERE m = 'from \u{e9}'", "x", "y"),
+            "SELECT * FROM y WHERE m = 'from \u{e9}'"
         );
     }
 }

@@ -319,11 +319,14 @@ impl<'a> Simulation<'a> {
     fn step(&mut self, time: i64, result: Option<&TriggerEvalResults>) -> Decision {
         let decision = match result {
             // A failed search leaves every state axis as it was, as the scheduler does.
-            None => Decision {
-                state: Some(self.last_state),
-                level: self.last_level,
-                ..Default::default()
-            },
+            None => {
+                self.record_query_error(time);
+                Decision {
+                    state: Some(self.last_state),
+                    level: self.last_level,
+                    ..Default::default()
+                }
+            }
             Some(r) if self.alert.query_condition.multi_alert_enabled() => {
                 self.step_groups(time, r)
             }
@@ -332,6 +335,25 @@ impl<'a> Simulation<'a> {
         self.last_state = decision.state.unwrap_or(CheckState::Quiet);
         self.last_level = decision.level;
         decision
+    }
+
+    /// The scheduler marks the rollup Error on a failed rule query, so the next match resumes
+    /// pending time instead of restarting it.
+    fn record_query_error(&mut self, time: i64) {
+        if !self.alert.query_condition.promql_rule_mode {
+            return;
+        }
+        let update = apply_outcome(
+            DRY_RUN_ID,
+            ROLLUP_GROUP_KEY,
+            self.groups.get(ROLLUP_GROUP_KEY),
+            RunOutcome::Error,
+            None,
+            time,
+        );
+        if let Some(state) = update.state {
+            self.groups.insert(ROLLUP_GROUP_KEY.to_string(), state);
+        }
     }
 
     fn step_single(&mut self, time: i64, r: &TriggerEvalResults) -> Decision {
@@ -555,18 +577,35 @@ impl<'a> Simulation<'a> {
 
     /// Groups firing after this check: matched past Must last, or held by Keep firing for.
     fn fired_group_keys(&self, classification: &GroupClassification) -> Vec<String> {
-        classification
+        // Tracked states, not only the current series: an absent one can still be held.
+        let current: std::collections::HashSet<String> = classification
             .groups
             .iter()
             .map(|g| group_key(&g.labels))
-            .filter(|key| {
-                self.groups.get(key).is_some_and(|s| {
-                    let matched = s.level.is_some_and(|l| l.is_firing())
-                        && s.last_outcome != Some(RunOutcome::Pending);
-                    matched || s.recovering_since.is_some()
-                })
+            .collect();
+        let rule_mode = self.alert.query_condition.promql_rule_mode;
+        let mut keys: Vec<String> = self
+            .groups
+            .iter()
+            .filter(|(key, _)| {
+                key.as_str() != ROLLUP_GROUP_KEY && (rule_mode || current.contains(*key))
             })
-            .collect()
+            .filter(|(_, s)| {
+                let matched = s.level.is_some_and(|l| l.is_firing())
+                    && s.last_outcome != Some(RunOutcome::Pending);
+                matched || s.recovering_since.is_some()
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        let order = |key: &String| {
+            classification
+                .groups
+                .iter()
+                .position(|g| &group_key(&g.labels) == key)
+                .unwrap_or(usize::MAX)
+        };
+        keys.sort_by_key(|key| (order(key), key.clone()));
+        keys
     }
 }
 
@@ -1461,5 +1500,49 @@ mod tests {
         );
         let bad = check_times(&alert, &range(Some(T0), Some(T0 - 1), None), T0);
         assert!(matches!(bad, Err(DryRunError::InvalidSchedule(_))));
+    }
+
+    fn rule_alert(pending: i64, keep: i64) -> Alert {
+        let mut alert = Alert::default();
+        alert.stream_type = config::meta::stream::StreamType::Metrics;
+        alert.query_condition.query_type = QueryType::PromQL;
+        alert.query_condition.promql = Some("rate(http_requests_total[5m])".into());
+        alert.query_condition.promql_multi_alert = true;
+        alert.query_condition.promql_rule_mode = true;
+        alert.pending_period_sec = pending;
+        alert.keep_firing_for = keep;
+        alert
+    }
+
+    #[test]
+    fn rule_series_that_vanishes_stays_firing_during_keep_firing_for() {
+        let alert = rule_alert(0, 600);
+        let mut sim = Simulation::new(&alert);
+        assert_eq!(
+            sim.step(T0, Some(&series(&[("a", 5.0)], 3.0))).state,
+            Some(CheckState::Firing)
+        );
+        let gone = sim.step(T0 + 5 * MIN, Some(&series(&[], 3.0)));
+        assert_eq!(gone.state, Some(CheckState::Firing));
+        assert_eq!(gone.fired_groups.len(), 1);
+    }
+
+    #[test]
+    fn a_failed_check_interrupts_a_pending_rule_series() {
+        let alert = rule_alert(240, 0);
+        let mut sim = Simulation::new(&alert);
+        let on = series(&[("a", 5.0)], 3.0);
+        let sec = 1_000_000;
+        sim.step(0, Some(&on));
+        sim.step(120 * sec, Some(&on));
+        sim.step(240 * sec, None);
+        assert_eq!(
+            sim.step(600 * sec, Some(&on)).state,
+            Some(CheckState::Pending)
+        );
+        assert_eq!(
+            sim.step(720 * sec, Some(&on)).state,
+            Some(CheckState::Firing)
+        );
     }
 }

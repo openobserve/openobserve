@@ -121,6 +121,8 @@ struct Cache {
     checked_at: Option<Instant>,
     next_check: Duration,
     files: HashMap<String, Value>,
+    // Some entry's file failed to download; the next refresh refetches the manifest.
+    incomplete: bool,
 }
 
 enum Fetched {
@@ -161,13 +163,21 @@ async fn refresh(cache: &mut Cache) {
             return;
         }
     };
-    match fetch_manifest(&client, &base, cache.etag.as_deref()).await {
+    match fetch_manifest(
+        &client,
+        &base,
+        cache.etag.as_deref().filter(|_| !cache.incomplete),
+    )
+    .await
+    {
         Ok(Fetched::NotModified) => cache.next_check = interval,
         Ok(Fetched::Manifest { body, etag }) => {
             cache.unsupported = !is_supported(&body.format_version);
             if !cache.unsupported {
-                let index = build(&client, &base, body, etag.clone(), &mut cache.files).await;
+                let (index, complete) =
+                    build(&client, &base, body, etag.clone(), &mut cache.files).await;
                 cache.index = Some(Arc::new(index));
+                cache.incomplete = !complete;
             }
             cache.etag = Some(etag);
             cache.next_check = interval;
@@ -234,7 +244,7 @@ async fn build(
     manifest: Manifest,
     etag: String,
     files: &mut HashMap<String, Value>,
-) -> LibraryIndex {
+) -> (LibraryIndex, bool) {
     let entries: Vec<(ManifestEntry, bool)> = manifest
         .alerts
         .into_iter()
@@ -263,17 +273,20 @@ async fn build(
     let keys: std::collections::HashSet<String> =
         entries.iter().map(|(e, _)| file_key(e)).collect();
     files.retain(|k, _| keys.contains(k));
-    let entries = entries
+    let total = entries.len();
+    let entries: Vec<_> = entries
         .into_iter()
         .filter_map(|(entry, anomaly)| {
             let file = files.get(&file_key(&entry))?.clone();
             Some(IndexedEntry::new(entry, anomaly, file))
         })
         .collect();
-    LibraryIndex {
+    let complete = entries.len() == total;
+    let index = LibraryIndex {
         version: etag.trim_matches('"').to_string(),
         entries,
-    }
+    };
+    (index, complete)
 }
 
 fn file_key(entry: &ManifestEntry) -> String {
@@ -295,5 +308,31 @@ mod tests {
         for (version, supported) in cases {
             assert_eq!(is_supported(version), supported, "{version}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_build_with_a_failed_file_is_incomplete() {
+        let entry = ManifestEntry {
+            id: "a".into(),
+            path: "a.json".into(),
+            ..Default::default()
+        };
+        let manifest = Manifest {
+            format_version: "1.0.0".into(),
+            alerts: vec![entry],
+            anomaly_alerts: vec![],
+        };
+        let client = reqwest::Client::new();
+        let mut files = HashMap::new();
+        let (index, complete) = build(
+            &client,
+            "http://127.0.0.1:1/",
+            manifest,
+            "e".into(),
+            &mut files,
+        )
+        .await;
+        assert!(index.entries.is_empty());
+        assert!(!complete);
     }
 }
