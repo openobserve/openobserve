@@ -18745,6 +18745,7 @@
       "compareEntryHint": "Compare two versions of this agent side by side",
       "failedToLoad": "Failed to load Insights",
       "retry": "Retry",
+      "cancelledDescription": "No results were loaded. Refresh to load Insights.",
       "noAgentsInRange": "No Agents In This Range",
       "noAgentsDescription": "No GenAI agents were detected for the selected time window. Try a wider range, switch to the Stream tab, or configure Agent Mapping.",
       "viewByStream": "View by Stream",
@@ -20324,7 +20325,14 @@
       "quality": {
         "issue": "Issue",
         "multiple": "Multiple",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (healthy {operator} {threshold})",
+        "namedIssue": "{name}: {value} (healthy: {rule})",
+        "failingScores": "Failing scores",
+        "failingCount": "{count} failing",
+        "failingScoresLabel": "{count} failing score: {names} | {count} failing scores: {names}",
+        "openEvaluator": "Open evaluator trace",
+        "openNamedEvaluator": "Open evaluator trace for {name}"
       },
       "inQueue": {
         "none": "Not Enqueued",
@@ -20863,6 +20871,7 @@
     "datasets": {
       "searchPlaceholder": "Search Datasets...",
       "newButton": "New Dataset",
+      "importButton": "Import Dataset",
       "loadError": "Failed to load datasets",
       "columns": {
         "name": "Name",
@@ -20886,10 +20895,19 @@
       "deleteMessage": "Delete the {name} dataset and all its items? This cannot be undone.",
       "deleteSuccess": "Dataset deleted",
       "deleteError": "Failed to delete dataset",
+      "import": {
+        "title": "Import Dataset",
+        "submit": "Import",
+        "itemsError": "Dataset created, but the CSV import failed. Use Import Items to retry.",
+        "errors": {
+          "file": "Choose a CSV file to import"
+        }
+      },
       "create": {
         "title": "New Dataset",
         "errors": {
-          "name": "Name is required"
+          "name": "Name is required",
+          "nameInUse": "Another dataset already uses this name"
         },
         "nameLabel": "Name",
         "namePlaceholder": "e.g. Support Reply Quality",
