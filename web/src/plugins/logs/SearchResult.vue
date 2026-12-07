@@ -2668,7 +2668,8 @@ export default defineComponent({
     }
 
     const copyLogToClipboard = (log: any, copyAsJson: boolean = true) => {
-      const copyData = copyAsJson ? JSON.stringify(log) : log;
+      // Text is copied as shown; JSON.stringify would wrap it in quotes.
+      const copyData = copyAsJson && typeof log !== "string" ? JSON.stringify(log) : log;
       copyToClipboard(copyData, t, {
         successMessage: t("logs.searchResult.contentCopied"),
         timeout: 1000,
