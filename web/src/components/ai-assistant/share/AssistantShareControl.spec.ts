@@ -305,7 +305,9 @@ describe("AssistantShareControl quick popover", () => {
   it("shows the link with Copied and hands the rest to Change settings", async () => {
     const { wrapper } = await quick([share()]);
     expect(q("title")?.textContent?.trim()).toBe("Shared with your organization");
-    expect(q("link")?.textContent).toContain("/ai/shared/tok");
+    expect((q("link-field") as HTMLInputElement).value).toContain("/ai/shared/tok");
+    expect((q("link-field") as HTMLInputElement).readOnly).toBe(true);
+    expect(q("title")?.parentElement).toBe(q("settings")?.parentElement);
     q("copy")?.click();
     await flushPromises();
     expect(q("copy")?.textContent?.trim()).toBe("Copied");
@@ -336,6 +338,11 @@ describe("AssistantShareControl drawer", () => {
 });
 
 describe("AssistantShareControl", () => {
+  it("never reads the chat's links when the role cannot read shares", async () => {
+    await setup({ canShareRead: "no" }, { serverBacked: true });
+    expect(api.listForChat).not.toHaveBeenCalled();
+  });
+
   it("renders nothing without persistence (G5)", async () => {
     await setup({ persistence: false });
     expect(document.querySelector('[data-test="assistant-share-settings"]')).toBeNull();

@@ -416,7 +416,7 @@ fn parse_token(at: &str) -> Option<(&str, usize)> {
 }
 
 /// Whether `input` names a variable of some kind's group, such as `{anomaly_explore_url}`.
-fn uses_kind_variable(input: &str) -> bool {
+pub(crate) fn uses_kind_variable(input: &str) -> bool {
     scan_unmatched(input)
         .iter()
         .any(|name| super::examples::is_kind_variable(name))
@@ -489,7 +489,7 @@ pub(crate) fn empty_variables(input: &str, ctx: &NotificationContext) -> Vec<Str
 }
 
 /// True when `input` names variables and each is blank, so `{check_name} ({check_type})` hides.
-fn every_variable_blank(input: &str, ctx: &NotificationContext) -> bool {
+pub(crate) fn every_variable_blank(input: &str, ctx: &NotificationContext) -> bool {
     let names = scan_unmatched(input);
     !names.is_empty()
         && names
@@ -498,7 +498,7 @@ fn every_variable_blank(input: &str, ctx: &NotificationContext) -> bool {
 }
 
 /// The value a `{name}` token takes for `ctx`, in the substitution engine's tier order.
-fn var_value(name: &str, ctx: &NotificationContext) -> Option<String> {
+pub(crate) fn var_value(name: &str, ctx: &NotificationContext) -> Option<String> {
     if let Some((_, v)) = extra_scalar_vars(ctx).into_iter().find(|(n, _)| *n == name) {
         return Some(v);
     }
@@ -621,6 +621,7 @@ pub(crate) fn extra_scalar_vars(ctx: &NotificationContext) -> Vec<(&'static str,
             ctx.kind.event_label(ctx.event).to_string(),
         ),
         ("status_dot", status_dot(ctx).to_string()),
+        ("status_color", status_color(ctx).to_string()),
         ("alert_level_label", level_label(&ctx.alert_level)),
         ("alert_trigger_time_utc", utc_stamp(ctx.alert_trigger_time)),
         ("cluster_name", ctx.cluster_name.clone()),
@@ -698,12 +699,13 @@ pub(crate) fn utc_stamp(micros: i64) -> String {
         .unwrap_or_default()
 }
 
-pub(crate) const EXTRA_SCALAR_NAMES: [&str; 15] = [
+pub(crate) const EXTRA_SCALAR_NAMES: [&str; 16] = [
     "notification_kind",
     "notification_event",
     "notification_kind_label",
     "notification_event_label",
     "status_dot",
+    "status_color",
     "alert_level_label",
     "alert_trigger_time_utc",
     "cluster_name",
@@ -1311,6 +1313,11 @@ mod tests {
             };
             assert_eq!(status_dot(&ctx), expected, "{kind:?} {event:?} {level:?}");
             assert_eq!(status_color(&ctx), bar, "bar {kind:?} {event:?} {level:?}");
+            // A Slack title drops exactly this marker, so the shared list must hold every value.
+            assert!(
+                config::meta::slack::STATUS_DOTS.contains(&expected),
+                "{expected}"
+            );
         }
     }
 

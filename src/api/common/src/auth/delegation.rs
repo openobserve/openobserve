@@ -25,7 +25,10 @@ use std::{
 };
 
 use axum::http::Method;
-use config::utils::delegation::{SCOPE_AUTORESOLVE, SCOPE_SLACK_ACTION};
+use config::{
+    meta::user::UserRole,
+    utils::delegation::{SCOPE_AUTORESOLVE, SCOPE_SLACK_ACTION},
+};
 #[cfg(any(feature = "enterprise", test))]
 use config::{
     meta::{
@@ -37,7 +40,7 @@ use config::{
 use openobserve_core::auth::AuthExtractor;
 
 use self::Seg::{Id, Lit, Param, Stream};
-use super::validator::{AuthError, AuthValidationResult, check_permissions};
+use super::validator::{AuthError, AuthValidationResult, RequestData, check_permissions};
 use crate::common::meta::user::get_default_user_role;
 
 const V2_API_PREFIX: &str = "v2";
@@ -402,6 +405,7 @@ pub async fn validate_delegated(
         user_role: Some(user.role),
         is_internal_user: !user.is_external,
         token_name: None,
+        mcp: None,
         delegation: Some(DelegatedCaller {
             link_id: claims.lid,
             installation_id,
@@ -437,15 +441,89 @@ pub fn in_autoresolve_scope(method: &Method, path: &str) -> bool {
     in_scope(AUTORESOLVE_SCOPE, method, path)
 }
 
+/// Whether an `o2dt.` token claims the MCP family. Unverified: it only picks the check that
+/// verifies it, and a token it cannot read goes to the legacy check unchanged.
+pub fn is_mcp_family(token: &str) -> bool {
+    use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
+
+    token
+        .strip_prefix(config::utils::delegation::TOKEN_PREFIX)
+        .and_then(|rest| rest.split_once('.'))
+        .and_then(|(claims, _)| BASE64_URL_SAFE_NO_PAD.decode(claims).ok())
+        .and_then(|claims| serde_json::from_slice::<serde_json::Value>(&claims).ok())
+        .is_some_and(|claims| {
+            claims.get("fam").and_then(serde_json::Value::as_str)
+                == Some(config::utils::delegation::MCP_FAM)
+        })
+}
+
+/// An MCP OAuth access token: 401 while the flag is off, 503 when the region key cannot load.
+#[cfg(feature = "enterprise")]
+pub(crate) async fn validate_mcp(
+    req_data: &RequestData,
+    auth_info: &AuthExtractor,
+    token: &str,
+    path_prefix: &str,
+) -> Result<AuthValidationResult, AuthError> {
+    if !openobserve_core::mcp_oauth::o2_oauth_on() {
+        return Err(mcp_refused("MCP OAuth is off"));
+    }
+    let keys = openobserve_core::mcp_oauth::keys::keys()
+        .await
+        .map_err(mcp_unavailable)?;
+    validate_mcp_with(keys, req_data, auth_info, token, path_prefix, route_rbac).await
+}
+
+#[cfg(not(feature = "enterprise"))]
+pub(crate) async fn validate_mcp(
+    _req_data: &RequestData,
+    _auth_info: &AuthExtractor,
+    _token: &str,
+    _path_prefix: &str,
+) -> Result<AuthValidationResult, AuthError> {
+    Err(AuthError::Unauthorized("Unauthorized Access".to_string()))
+}
+
 /// Validation step 6 (as the validator's own permission check), then step 7's usage touch.
 pub(crate) async fn authorize(
     result: AuthValidationResult,
     auth_info: &AuthExtractor,
 ) -> Result<AuthValidationResult, AuthError> {
+    let result = permitted(result, auth_info).await?;
+    // A run token's link id is a run id, never a Slack link to keep fresh.
+    #[cfg(feature = "enterprise")]
+    if let Some(caller) = result
+        .delegation
+        .as_ref()
+        .filter(|c| c.scope != SCOPE_AUTORESOLVE)
+    {
+        touch_if_due(&caller.link_id, config::utils::time::now_micros()).await;
+    }
+    Ok(result)
+}
+
+/// The route's own RBAC for the caller's role in the org; an MCP token is never touched.
+async fn permitted(
+    result: AuthValidationResult,
+    auth_info: &AuthExtractor,
+) -> Result<AuthValidationResult, AuthError> {
+    permitted_with(result, auth_info, route_rbac).await
+}
+
+/// `permitted` with the RBAC call passed in, so a test can deny a route without OpenFGA.
+async fn permitted_with<C, F>(
+    result: AuthValidationResult,
+    auth_info: &AuthExtractor,
+    check_permissions: C,
+) -> Result<AuthValidationResult, AuthError>
+where
+    C: FnOnce(String, AuthExtractor, UserRole, bool) -> F,
+    F: std::future::Future<Output = bool>,
+{
     let role = result.user_role.clone().unwrap_or(get_default_user_role());
     let allowed = auth_info.bypass_check
         || check_permissions(
-            &result.user_email,
+            result.user_email.clone(),
             auth_info.clone(),
             role,
             !result.is_internal_user,
@@ -458,16 +536,114 @@ pub(crate) async fn authorize(
             message: "Unauthorized Access".to_string(),
         });
     }
-    // A run token's link id is a run id, never a Slack link to keep fresh.
-    #[cfg(feature = "enterprise")]
-    if let Some(caller) = result
-        .delegation
-        .as_ref()
-        .filter(|c| c.scope != SCOPE_AUTORESOLVE)
-    {
-        touch_if_due(&caller.link_id, config::utils::time::now_micros()).await;
-    }
     Ok(result)
+}
+
+/// The signature, then the route, then `grant::check`, then the route's RBAC. On a REST route
+/// the token needs MCP's own loopback marker for one of its tools, signed for this token.
+#[cfg(feature = "enterprise")]
+pub(crate) async fn validate_mcp_with<C, F>(
+    keys: &Keys,
+    req_data: &RequestData,
+    auth_info: &AuthExtractor,
+    token: &str,
+    path_prefix: &str,
+    rbac: C,
+) -> Result<AuthValidationResult, AuthError>
+where
+    C: FnOnce(String, AuthExtractor, UserRole, bool) -> F,
+    F: std::future::Future<Output = bool>,
+{
+    use config::utils::mcp_marker::read_only_tool_method;
+    use openobserve_core::{
+        auth::{is_mcp_endpoint, org_from_path, routed_path},
+        mcp_oauth::{ACCESS_READ, Refusal},
+    };
+
+    if path_prefix == PROXY_PREFIX {
+        return Err(mcp_refused("proxy routes refuse MCP tokens"));
+    }
+    let now = config::utils::time::now_micros();
+    let claims = config::utils::delegation::verify_mcp(keys, token, now / 1_000_000)
+        .map_err(|e| mcp_refused(&e.to_string()))?;
+    let path = routed_path(req_data.uri.path());
+    let columns: Vec<&str> = path.split('/').collect();
+    let org = org_from_path(&columns);
+    let tool = if is_mcp_endpoint(path) {
+        None
+    } else {
+        Some(loopback_tool(
+            req_data,
+            path,
+            org,
+            &claims.org,
+            now / 1_000_000,
+        )?)
+    };
+    // A loopback runs the whole check too: its grant can change after the `/mcp` call signed it.
+    let caller = match openobserve_core::mcp_oauth::check(&claims, org, now).await {
+        Ok(Ok(caller)) => caller,
+        Ok(Err(Refusal::McpDisabled)) => return Err(AuthError::McpDisabled),
+        Ok(Err(refusal)) => return Err(mcp_refused(refusal.code())),
+        Err(e) => return Err(mcp_unavailable(e)),
+    };
+    if caller.access == ACCESS_READ
+        && tool
+            .as_deref()
+            .is_some_and(|t| read_only_tool_method(t).is_none())
+    {
+        return Err(mcp_refused("write tool on a read-only connection"));
+    }
+    let result = AuthValidationResult {
+        user_email: caller.email.clone(),
+        user_role: Some(caller.role.clone()),
+        is_internal_user: !caller.is_external,
+        token_name: None,
+        delegation: None,
+        mcp: Some(caller),
+    };
+    // On `/mcp` the grant check already asked, and passed, this question for this member.
+    if tool.is_none() && openobserve_core::mcp_oauth::grant_check_asked(org, auth_info) {
+        return Ok(result);
+    }
+    permitted_with(result, auth_info, rbac).await
+}
+
+/// The tool MCP's loopback call names, signed for this org, method, path and credential;
+/// `/mcp` signs only the tools the caller's MCP permission and connection reach.
+#[cfg(feature = "enterprise")]
+fn loopback_tool(
+    req_data: &RequestData,
+    path: &str,
+    org: &str,
+    token_org: &str,
+    now_secs: i64,
+) -> Result<String, AuthError> {
+    use config::utils::mcp_marker;
+
+    let method = req_data.method.as_str();
+    let credential = req_data
+        .headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    let tool = req_data
+        .headers
+        .get(mcp_marker::HEADER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|marker| mcp_marker::verify(marker, org, method, path, credential, now_secs))
+        .ok_or_else(|| mcp_refused("no valid loopback marker"))?;
+    if org != token_org {
+        return Err(mcp_refused("token is for another org"));
+    }
+    match mcp_marker::tool_method(&tool) {
+        Some(tool_method) if tool_method == method => Ok(tool),
+        _ => Err(mcp_refused("not an MCP tool for this method")),
+    }
+}
+
+async fn route_rbac(email: String, auth: AuthExtractor, role: UserRole, external: bool) -> bool {
+    check_permissions(&email, auth, role, external).await
 }
 
 const fn v1(segments: &'static [Seg], methods: &'static [&'static str]) -> ScopeRoute {
@@ -745,6 +921,20 @@ fn unauthorized() -> AuthError {
     AuthError::Unauthorized("Unauthorized Access".to_string())
 }
 
+/// Every MCP token refusal is the same 401; only the debug log says why.
+#[cfg(feature = "enterprise")]
+fn mcp_refused(reason: &str) -> AuthError {
+    log::debug!("[MCP_OAUTH] token refused: {reason}");
+    unauthorized()
+}
+
+/// A store or key failure is a 503, never a pass.
+#[cfg(feature = "enterprise")]
+fn mcp_unavailable(e: impl std::fmt::Display) -> AuthError {
+    log::error!("[MCP_OAUTH] token check unavailable: {e}");
+    AuthError::Unavailable("Service Unavailable".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use base64::{Engine, prelude::BASE64_STANDARD};
@@ -783,7 +973,9 @@ mod tests {
         match result {
             Ok(_) => 200,
             Err(AuthError::Unauthorized(_)) => 401,
-            Err(AuthError::Forbidden(_) | AuthError::RoleRefused { .. }) => 403,
+            Err(
+                AuthError::Forbidden(_) | AuthError::RoleRefused { .. } | AuthError::McpDisabled,
+            ) => 403,
             Err(AuthError::NotFound(_)) => 404,
             Err(AuthError::Locked { .. }) => 429,
             Err(AuthError::Unavailable(_)) => 503,
@@ -1199,6 +1391,28 @@ mod tests {
             (Method::POST, "v2/acme/downtimes/d1/cancel"),
         ] {
             assert!(in_assistant_scope(&method, path), "{method} {path}");
+        }
+    }
+
+    #[test]
+    fn assistant_scope_refuses_secret_store_routes() {
+        for path in [
+            "o1/secrets",
+            "o1/secrets/S1",
+            "o1/secrets/S1/values/_org",
+            "o1/secrets/status",
+            "o1/secrets/_all/grants",
+        ] {
+            for method in [Method::GET, Method::POST, Method::PUT, Method::DELETE] {
+                assert!(!in_scope(ASSISTANT_SCOPE, &method, path), "{method} {path}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_stream_named_secrets_is_readable_like_any_other_stream() {
+        for path in ["o1/secrets/_values", "o1/secrets/_around"] {
+            assert!(in_scope(ASSISTANT_SCOPE, &Method::GET, path), "{path}");
         }
     }
 

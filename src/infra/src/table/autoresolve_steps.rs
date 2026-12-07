@@ -17,12 +17,15 @@
 
 use std::collections::{HashMap, HashSet};
 
+use aes_siv::{KeyInit, siv::Aes256Siv};
+use base64::{Engine, prelude::BASE64_STANDARD};
 use config::meta::autoresolve::StepState;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect, Set,
     sea_query::{Expr, Query},
 };
+use zeroize::Zeroizing;
 
 use super::entity::{
     autoresolve_runs,
@@ -37,6 +40,8 @@ use crate::{
 const ID_CHUNK: usize = 1000;
 /// Rows read before one per connection and run is kept; a busy connection repeats runs.
 const CHANGED_ROWS_READ: u64 = 200;
+const SENT_PREFIX: &str = "sv1:";
+const SENT_PURPOSE: &[u8] = b"autoresolve_steps.sent_values";
 
 /// The row a plan step is inserted as.
 #[derive(Debug, Clone)]
@@ -218,6 +223,7 @@ pub async fn insert_many<C: ConnectionTrait>(conn: &C, steps: Vec<NewStep>) -> R
             consumed_at_us: Set(step.consumed_at_us),
             finished_at_us: Set(step.finished_at_us),
             created_at_us: Set(step.created_at_us),
+            sent_values: Set(None),
         }
         .insert(conn)
         .await?;
@@ -307,9 +313,29 @@ pub async fn finish<C: ConnectionTrait>(
         .col_expr(Column::ResultRaw, Expr::value(result_raw))
         .col_expr(Column::Error, Expr::value(error))
         .col_expr(Column::FinishedAtUs, Expr::value(now_us))
+        .col_expr(Column::SentValues, Expr::value(Option::<String>::None))
         .filter(Column::Org.eq(org))
         .filter(Column::Id.eq(step_id))
         .filter(Column::State.eq(StepState::Running.as_str()))
+        .exec(conn)
+        .await?;
+    Ok(res.rows_affected == 1)
+}
+
+/// Keeps what a running step's call is sent, sealed by [seal_sent], until the step ends; false
+/// when the step is not running or already keeps a delivery.
+pub async fn keep_sent<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    step_id: &str,
+    sealed: &str,
+) -> Result<bool, Error> {
+    let res = Entity::update_many()
+        .col_expr(Column::SentValues, Expr::value(sealed))
+        .filter(Column::Org.eq(org))
+        .filter(Column::Id.eq(step_id))
+        .filter(Column::State.eq(StepState::Running.as_str()))
+        .filter(Column::SentValues.is_null())
         .exec(conn)
         .await?;
     Ok(res.rows_affected == 1)
@@ -348,6 +374,7 @@ pub async fn set_many<C: ConnectionTrait>(
     for chunk in ids.chunks(ID_CHUNK) {
         let res = Entity::update_many()
             .col_expr(Column::State, Expr::value(to.as_str()))
+            .col_expr(Column::SentValues, Expr::value(Option::<String>::None))
             .filter(Column::Org.eq(org))
             .filter(Column::Id.is_in(chunk.to_vec()))
             .filter(Column::State.is_in(from.clone()))
@@ -356,6 +383,63 @@ pub async fn set_many<C: ConnectionTrait>(
         moved += res.rows_affected;
     }
     Ok(moved)
+}
+
+/// Seals the values a step's call was sent under the org key; the AD binds them to this org, run
+/// and step, so a sealed copy moved to another row does not open.
+pub fn seal_sent(
+    dek: &[u8],
+    org: &str,
+    run_id: &str,
+    step_id: &str,
+    values: &[String],
+) -> Result<String, Error> {
+    let plaintext = Zeroizing::new(
+        serde_json::to_vec(values).map_err(|e| Error::Message(format!("sent values: {e}")))?,
+    );
+    let mut cipher = Aes256Siv::new_from_slice(dek)
+        .map_err(|_| Error::Message("invalid data encryption key".to_string()))?;
+    let sealed = cipher
+        .encrypt([sent_ad(org, run_id, step_id).as_slice()], &plaintext)
+        .map_err(|_| Error::Message("sealing the sent values failed".to_string()))?;
+    Ok(format!("{SENT_PREFIX}{}", BASE64_STANDARD.encode(sealed)))
+}
+
+/// The values [seal_sent] sealed for this org, run and step; an error for any other row or key.
+pub fn open_sent(
+    dek: &[u8],
+    org: &str,
+    run_id: &str,
+    step_id: &str,
+    sealed: &str,
+) -> Result<Zeroizing<Vec<String>>, Error> {
+    let refused = || Error::Message("sealed sent values refused".to_string());
+    let body = sealed.strip_prefix(SENT_PREFIX).ok_or_else(refused)?;
+    let bytes = BASE64_STANDARD.decode(body).map_err(|_| refused())?;
+    let mut cipher = Aes256Siv::new_from_slice(dek).map_err(|_| refused())?;
+    let plaintext = Zeroizing::new(
+        cipher
+            .decrypt([sent_ad(org, run_id, step_id).as_slice()], &bytes)
+            .map_err(|_| refused())?,
+    );
+    serde_json::from_slice(&plaintext)
+        .map(Zeroizing::new)
+        .map_err(|_| refused())
+}
+
+/// Length-prefixed parts, so no two (org, run, step) triples encode alike.
+fn sent_ad(org: &str, run_id: &str, step_id: &str) -> Vec<u8> {
+    let mut ad = Vec::new();
+    for part in [
+        SENT_PURPOSE,
+        org.as_bytes(),
+        run_id.as_bytes(),
+        step_id.as_bytes(),
+    ] {
+        ad.extend_from_slice(&(part.len() as u32).to_be_bytes());
+        ad.extend_from_slice(part);
+    }
+    ad
 }
 
 #[cfg(test)]
@@ -462,6 +546,73 @@ mod tests {
             let runs = ["r1".to_string(), "r5".to_string()];
             let sent = sent_revisions_with(&db, "acme", &runs).await.unwrap();
             assert_eq!(sent, HashSet::from([("r1".to_string(), 1)]), "{backend}");
+            drop_schema(schema).await;
+        }
+    }
+
+    #[test]
+    fn sent_values_open_only_for_their_own_org_run_step_and_key() {
+        let key = [7u8; 64];
+        let values = vec!["s3cr3t".to_string(), "Bearer s3cr3t".to_string()];
+        let sealed = seal_sent(&key, "acme", "r1", "s1", &values).unwrap();
+        assert!(!sealed.contains("s3cr3t"), "{sealed}");
+        assert_eq!(
+            *open_sent(&key, "acme", "r1", "s1", &sealed).unwrap(),
+            values
+        );
+        for (org, run, step) in [
+            ("other", "r1", "s1"),
+            ("acme", "r2", "s1"),
+            ("acme", "r1", "s2"),
+        ] {
+            assert!(
+                open_sent(&key, org, run, step, &sealed).is_err(),
+                "{org} {run} {step}"
+            );
+        }
+        assert!(open_sent(&[8u8; 64], "acme", "r1", "s1", &sealed).is_err());
+        assert!(open_sent(&key, "acme", "r1", "s1", "[\"s3cr3t\"]").is_err());
+    }
+
+    #[tokio::test]
+    async fn sent_values_are_kept_only_while_running_and_cleared_when_the_step_ends() {
+        for (backend, db, schema) in backends().await {
+            insert_many(&db, vec![approved_step("s1"), approved_step("s2")])
+                .await
+                .unwrap();
+            assert!(
+                !keep_sent(&db, "acme", "s1", "sv1:x").await.unwrap(),
+                "{backend}"
+            );
+            assert!(consume_with(&db, "acme", "s1", &pins(), NOW).await.unwrap());
+            assert!(
+                keep_sent(&db, "acme", "s1", "sv1:x").await.unwrap(),
+                "{backend}"
+            );
+            assert!(
+                !keep_sent(&db, "acme", "s1", "sv1:y").await.unwrap(),
+                "{backend}"
+            );
+            let kept = Entity::find_by_id("s1").one(&db).await.unwrap().unwrap();
+            assert_eq!(kept.sent_values.as_deref(), Some("sv1:x"), "{backend}");
+            assert!(
+                finish(&db, "acme", "s1", StepState::Done, None, None, None, NOW)
+                    .await
+                    .unwrap()
+            );
+            let done = Entity::find_by_id("s1").one(&db).await.unwrap().unwrap();
+            assert_eq!(done.sent_values, None, "{backend}");
+
+            assert!(consume_with(&db, "acme", "s2", &pins(), NOW).await.unwrap());
+            assert!(
+                keep_sent(&db, "acme", "s2", "sv1:z").await.unwrap(),
+                "{backend}"
+            );
+            let ids = ["s2".to_string()];
+            let (from, to) = ([StepState::Running], StepState::OutcomeUnknown);
+            assert_eq!(set_many(&db, "acme", &ids, &from, to).await.unwrap(), 1);
+            let swept = Entity::find_by_id("s2").one(&db).await.unwrap().unwrap();
+            assert_eq!(swept.sent_values, None, "{backend}");
             drop_schema(schema).await;
         }
     }

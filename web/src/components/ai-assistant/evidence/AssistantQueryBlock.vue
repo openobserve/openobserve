@@ -102,6 +102,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <OText
       v-if="otherOrg"
       variant="meta"
+      wrap
       as="p"
       class="break-words"
       data-test="assistant-query-other-org"
@@ -112,6 +113,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <OText
       v-if="insertNote"
       variant="meta"
+      wrap
       as="p"
       class="break-words"
       data-test="assistant-query-insert-note"
@@ -160,6 +162,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OText
         v-else-if="run.status === 'forbidden'"
         variant="meta"
+        wrap
         as="p"
         class="break-words"
         data-test="assistant-query-outcome"
@@ -170,7 +173,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </template>
         </i18n-t>
       </OText>
-      <OText v-else variant="meta" as="p" class="break-words" data-test="assistant-query-outcome">
+      <OText
+        v-else
+        variant="meta"
+        wrap
+        as="p"
+        class="break-words"
+        data-test="assistant-query-outcome"
+      >
         {{ outcomeLine }}
       </OText>
     </div>

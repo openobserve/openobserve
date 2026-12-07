@@ -35,7 +35,7 @@ use infra::table::{
 };
 use o2_enterprise::enterprise::ai::chat::registry;
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::auth::{UserEmail, extract_auth_str_from_headers};
+use openobserve_core::auth::{UserEmail, forwardable_auth_from_headers};
 use openobserve_mcp::{
     approval,
     ledger::{
@@ -245,8 +245,8 @@ impl Recorder for LedgerRecorder {
     context_path = "/api",
     tag = "AI",
     operation_id = "ListAiActivity",
-    summary = "What the assistant changed",
-    description = "Rows of the assistant's action ledger, newest first: every change it made \
+    summary = "What Autobot changed",
+    description = "Rows of Autobot's action ledger, newest first: every change it made \
                    through the MCP tools for a member, and what `/confirm` relayed. Org admins \
                    read the org's rows and may filter by `actor`; other members read their \
                    own. History starts when this server version was deployed; older changes \
@@ -293,7 +293,7 @@ pub async fn list_activity(
     context_path = "/api",
     tag = "AI",
     operation_id = "UndoAiAction",
-    summary = "Undo one change the assistant made",
+    summary = "Undo one change Autobot made",
     description = "The member it was made for, or an org admin, within 24 h. A delete is \
                    re-created from the stored copy, an update reverted to it, a create \
                    deleted, an alert's quick mute cancelled. The reverse call runs as the caller through the same permission \
@@ -339,7 +339,7 @@ pub async fn undo_action(
             return error::history_unavailable("The undo could not start; please retry");
         }
     }
-    let auth = extract_auth_str_from_headers(&headers).await;
+    let auth = forwardable_auth_from_headers(&headers).await;
     // Once claimed, the undo runs to its end even if the caller hangs up.
     detached(async move {
         let target = UndoTarget {
@@ -396,9 +396,11 @@ pub(crate) async fn record_confirm(
         return Vec::new();
     };
     let since = now_micros() - CONFIRM_MATCH_WINDOW_MICROS;
+    let deletes = is_delete_answer(response);
     let mut rows = Vec::with_capacity(items.len());
     let mut taken = Vec::new();
     for item in items {
+        let item = &with_delete_operation(item, deletes);
         let approval = (approval_id.as_str(), user_id);
         let row = confirmed_action(org_id, session_id, approval, item, (since, &taken)).await;
         taken.extend(row.as_ref().map(|row| row.id.clone()));
@@ -476,6 +478,23 @@ async fn confirmed_action(
 /// The ledger row an item names for Undo; only a change that happened can be undone.
 fn row_of_done(item: &Value, row: Option<ai_actions::Model>) -> Option<ai_actions::Model> {
     row.filter(|_| text(item, "status").as_deref() == Some(STATUS_DONE))
+}
+
+/// A delete batch's `/confirm` answer carries the legacy top-level `deleted` flag.
+fn is_delete_answer(response: &Value) -> bool {
+    response.get("deleted").is_some_and(Value::is_boolean)
+}
+
+/// Older o2-ai sends delete items without `operation`, which the ledger would read as a change.
+fn with_delete_operation(item: &Value, deletes: bool) -> std::borrow::Cow<'_, Value> {
+    if !deletes || text(item, "operation").is_some() {
+        return std::borrow::Cow::Borrowed(item);
+    }
+    let mut item = item.clone();
+    if let Some(fields) = item.as_object_mut() {
+        fields.insert("operation".to_string(), "delete".into());
+    }
+    std::borrow::Cow::Owned(item)
 }
 
 /// An item's `(type, id, name)`; o2-ai sends an empty id for a create, which has none yet.
@@ -678,7 +697,7 @@ fn text(item: &Value, key: &str) -> Option<String> {
 /// `stored` says whether Activity holds the row, so a missing one is explained in the audit.
 async fn audit_row(row: &ai_actions::Model, stored: bool) {
     let body = serde_json::json!({
-        "message": format!("changed by O2 Assistant on behalf of {}", row.user_email),
+        "message": format!("changed by Autobot on behalf of {}", row.user_email),
         "ledger": if stored { "stored" } else { "not_stored" },
         "tool": row.tool,
         "op": row.op,
@@ -889,7 +908,7 @@ async fn finish_undo(
         }
         UndoOutcome::ChangedSince { changed_by, at } => AiErrorEnvelope::new(
             AiErrorCode::ChangedSince,
-            "The object changed after the assistant's change, so it was not overwritten",
+            "The object changed after Autobot's change, so it was not overwritten",
         )
         .with("changed_by", changed_by)
         .with("at", at)
@@ -1303,6 +1322,25 @@ mod tests {
             Some("1000000000:r2")
         );
         assert!(page(rows, 3, NOW).next_cursor.is_none());
+    }
+
+    #[test]
+    fn a_delete_item_without_an_operation_is_recorded_as_a_delete() {
+        let item = json!({"type": "dashboard", "id": "d1", "name": "cpu", "status": "done"});
+        let answer = json!({"approved": true, "deleted": true, "items": [item.clone()]});
+        let row = confirmed_row(
+            "o",
+            "s",
+            "a@x",
+            "ap1",
+            &with_delete_operation(&item, is_delete_answer(&answer)),
+        );
+        assert_eq!(row.op, "delete");
+        assert_eq!(action_label(&row, false), "Deleted dashboard");
+        let write = json!({"approved": true, "kind": "mcp_write", "items": [item.clone()]});
+        assert!(!is_delete_answer(&write));
+        let update = json!({"type": "dashboard", "operation": "update"});
+        assert_eq!(with_delete_operation(&update, true)["operation"], "update");
     }
 
     #[test]

@@ -66,6 +66,7 @@ export const AI_EVENT_NAMES = [
   "ai_composer_cap_hit",
   "ai_composer_enter_blocked",
   "ai_composer_cleared",
+  "ai_composer_steer",
   "ai_turn_sent",
   "ai_turn_first_byte",
   "ai_turn_state",
@@ -297,6 +298,7 @@ export interface AiEventProps {
   ai_composer_cap_hit: { cap: "images" | "rows" | "bytes" | "type" | "size" };
   ai_composer_enter_blocked: { reason: "running" | "inert" | "empty" | "elsewhere" };
   ai_composer_cleared: { reason: "new_chat" | "org_switch"; undone: boolean };
+  ai_composer_steer: { outcome: "sent" | "limit" | "queued" };
   ai_turn_sent: {
     input: TurnInput;
     chip_count: number;
@@ -422,12 +424,13 @@ export interface AiEventProps {
       | "copy_answer"
       | "copy_markdown"
       | "copy_thread"
+      | "copy_for_agent"
       | "continue"
       | "version_switch";
     had_running?: boolean;
     had_draft?: boolean;
     scope?: "server" | "browser";
-    format?: "markdown" | "json";
+    format?: "markdown" | "json" | "summary" | "full";
     to?: PlacementMode;
     count?: number;
   };

@@ -31,6 +31,8 @@ export const WHITELIST_FIELDS = [
   "currentSQLQuery",
   "currentVRLQuery",
   "dashboardId",
+  "dashboardFolderId",
+  "activeFolder",
   "panelId",
   "alertId",
   "alertName",
@@ -217,6 +219,18 @@ export const CONTEXT_FIELDS: readonly ContextFieldRow[] = [
     chip: "panel",
     sent: "whitelist",
     labelKey: "assistant.context.field.dashboard",
+  },
+  {
+    fields: ["dashboardFolderId"],
+    chip: null,
+    sent: "whitelist",
+    labelKey: "dashboard.folder",
+  },
+  {
+    fields: ["activeFolder"],
+    chip: null,
+    sent: "whitelist",
+    labelKey: "dashboard.folder",
   },
   {
     fields: ["alertId", "alertName", "alertState", "alertCondition"],
@@ -694,6 +708,7 @@ function rowValue(row: ContextFieldRow, page: PageContext, t: TranslateFn): I18n
   const field = row.fields[0];
   const value = page[field];
   if (!isPresent(value)) return null;
+  if (field === "activeFolder" && page.activeFolder) return raw(page.activeFolder.id);
   if (field === "alertId") return raw(String(page.alertName || value));
   if (field === "selectedStreams") {
     const names = (value as string[]).join(", ");

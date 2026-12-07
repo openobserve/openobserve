@@ -216,6 +216,10 @@ pub struct ScheduledTriggerData {
     /// field while a retry is in flight.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notified_destinations: Vec<String>,
+    /// Level (`AlertLevel::to_i32`) whose route filled `notified_destinations`; a retry at a
+    /// level routed elsewhere owes every destination its own content.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notified_destinations_level: Option<i32>,
     /// Scheduled pipelines only: destination streams written for a window not yet advanced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub written_destinations: Option<WindowLedger>,
@@ -541,6 +545,7 @@ mod tests {
             delivery_silenced_until: None,
             last_notified_level: None,
             notified_destinations: vec![],
+            notified_destinations_level: None,
             written_destinations: None,
             chart_id: None,
             #[cfg(feature = "enterprise")]
@@ -611,6 +616,7 @@ mod tests {
             delivery_silenced_until: None,
             last_notified_level: None,
             notified_destinations: vec![],
+            notified_destinations_level: None,
             written_destinations: None,
             chart_id: None,
             #[cfg(feature = "enterprise")]
@@ -810,6 +816,7 @@ mod tests {
             delivery_silenced_until: None,
             last_notified_level: None,
             notified_destinations: vec![],
+            notified_destinations_level: None,
             written_destinations: None,
             chart_id: None,
             #[cfg(feature = "enterprise")]

@@ -69,7 +69,7 @@ config::any_of_schema!(UpdateFunctionAnswer, UpdateFunctionVariants);
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Functions", "operation": "create"})),
-        ("x-o2-mcp" = json!({"description": "Create a VRL (Vector Remap Language) function", "category": "functions"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Create a VRL (Vector Remap Language) function", "category": "functions"}))
     )
 )]
 pub async fn save_function(
@@ -122,6 +122,8 @@ pub async fn save_function(
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Functions", "operation": "list"})),
         ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": true,
             "description": "List all functions",
             "category": "functions",
             "summary_fields": ["name", "transType", "streams"]
@@ -187,7 +189,7 @@ pub async fn list_functions(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Functions", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"description": "Delete a function", "category": "functions", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete a function", "category": "functions", "requires_confirmation": true}))
     )
 )]
 pub async fn delete_function(Path((org_id, name)): Path<(String, String)>) -> Response {
@@ -328,7 +330,7 @@ pub async fn delete_function_bulk(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Functions", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Update a VRL function", "category": "functions"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Update a VRL function", "category": "functions"}))
     )
 )]
 pub async fn update_function(
@@ -388,7 +390,7 @@ pub async fn update_function(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Functions", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Check function dependencies", "category": "functions"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Check function dependencies", "category": "functions"}))
     )
 )]
 pub async fn list_pipeline_dependencies(
@@ -424,7 +426,7 @@ pub async fn list_pipeline_dependencies(
         (status = 400, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"category": "functions"})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "category": "functions"})),
         ("x-o2-ratelimit" = json!({"module": "Functions", "operation": "create"}))
     )
 )]
@@ -505,7 +507,7 @@ mod tests {
         }
 
         fn user() -> String {
-            format!("{}@example.com", config::ider::uuid())
+            format!("{}@example.com", config::ider::ksuid())
         }
 
         fn add_table(org: &str, name: &str) -> String {

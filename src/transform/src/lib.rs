@@ -551,7 +551,7 @@ mod tests {
 
         let config = get_vrl_compiler_config("vrl_crate_test");
         let registry = config.config.get_custom::<TableRegistry>().unwrap();
-        assert!(registry.table_ids().contains(&"users".to_string()));
+        assert!(registry.table_ids().iter().any(|i| i == "users"));
 
         ENRICHMENT_TABLES.remove(key);
     }
@@ -570,7 +570,7 @@ mod tests {
 
         let config = get_vrl_compiler_config("vrl_crate_test");
         let registry = config.config.get_custom::<TableRegistry>().unwrap();
-        assert!(registry.table_ids().contains(&name.to_string()));
+        assert!(registry.table_ids().iter().any(|i| i == name));
 
         remove_global_enrichment_table(name);
     }

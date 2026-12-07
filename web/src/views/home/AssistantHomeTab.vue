@@ -15,33 +15,61 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="relative isolate flex h-full min-h-0 min-w-0">
+  <div
+    :class="['relative isolate flex h-full min-h-0 min-w-0', $slots.default && 'overflow-hidden']"
+  >
     <aside
       v-if="railShown"
-      :aria-label="t('assistant.history.title')"
+      :aria-label="
+        investigate ? t('assistant.history.filter.investigations') : t('assistant.history.title')
+      "
       :class="HOME_RAIL_CLASS"
-      data-test="assistant-home-chats"
+      :data-test="investigate ? 'auto-investigate-chats' : 'assistant-home-chats'"
     >
-      <HomeChatsRail />
+      <HomeChatsRail
+        :investigations="investigate"
+        :thread="!!$slots.default"
+        @close="emit('close-rail')"
+      />
     </aside>
+    <!-- overflow-hidden on the root clips a hosted thread's entrance slide, which would flash MainLayout's page scrollbar -->
+    <slot v-if="$slots.default" />
     <div
+      v-else
       class="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-4 py-4"
-      data-test="assistant-home-tab"
+      :data-test="investigate ? 'auto-investigate' : 'assistant-home-tab'"
       :data-state="state"
     >
       <div
-        class="relative mx-auto flex min-h-0 w-full max-w-5xl min-w-0 flex-1 flex-col justify-center-safe gap-4 max-md:justify-start md:pb-[8vh]"
-        data-test="assistant-home-main"
+        class="relative isolate mx-auto flex min-h-0 w-full max-w-5xl min-w-0 flex-1 flex-col justify-center-safe gap-4 max-md:justify-start md:pb-[8vh]"
+        :data-test="investigate ? 'auto-investigate-main' : 'assistant-home-main'"
       >
-        <AgentHomeGreeting :class="entering && RISE.greeting" />
+        <AssistantHomeHero
+          :keypath="investigate ? 'autoInvestigate.tagline' : undefined"
+          :class="['mx-auto w-full', entering && RISE.greeting]"
+        >
+          <AgentHomeGreeting :investigate="investigate" />
+        </AssistantHomeHero>
         <AgentHomeAskNote
           v-if="offReason"
           :reason="offReason"
           :org="org"
           :class="HOME_COLUMN_CLASS"
         />
-        <AssistantLauncher v-else ref="launcher" :class="HOME_COLUMN_CLASS" />
-        <StarterPackCatalogGate v-if="packsShown" :org="org">
+        <AssistantLauncher
+          v-else
+          ref="launcher"
+          :fixed-agent="investigate ? 'sre' : undefined"
+          :ask-placeholder="investigate ? t('autoInvestigate.placeholder') : undefined"
+          :class="HOME_COLUMN_CLASS"
+        />
+        <AssistantCapabilityCards
+          v-if="state === 'ai' && !offReason"
+          :cards="investigate || launcher?.agent === 'sre' ? INVESTIGATE_CARDS : CAPABILITY_CARDS"
+          :class="HOME_COLUMN_CLASS"
+          @select="(prompt, agent) => launcher?.fill(prompt, agent)"
+        />
+        <StarterPackCatalogGate v-if="packsShown && !investigate" :org="org">
           <StarterPackOffer
             :key="org"
             :org="org"
@@ -51,15 +79,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           />
         </StarterPackCatalogGate>
         <AssistantNewChatBelow
-          v-if="state === 'ai'"
+          v-if="state === 'ai' && !investigate"
           :class="[HOME_COLUMN_CLASS, 'pt-2']"
           @ask="(prompt) => launcher?.send(prompt)"
           @open-chat="openChat"
-          @view-all="viewAllOpen = true"
         />
       </div>
     </div>
-    <AssistantChatSearch v-model:open="viewAllOpen" mode="rail" />
   </div>
 </template>
 
@@ -76,9 +102,14 @@ import {
 import { useRoute, useRouter } from "vue-router";
 import { useStore } from "vuex";
 
-import AssistantChatSearch from "@/components/ai-assistant/history/AssistantChatSearch.vue";
+import AssistantCapabilityCards from "@/components/ai-assistant/welcome/AssistantCapabilityCards.vue";
+import AssistantHomeHero from "@/components/ai-assistant/welcome/AssistantHomeHero.vue";
 import AssistantLauncher from "@/components/ai-assistant/welcome/AssistantLauncher.vue";
 import AssistantNewChatBelow from "@/components/ai-assistant/welcome/AssistantNewChatBelow.vue";
+import {
+  CAPABILITY_CARDS,
+  INVESTIGATE_CARDS,
+} from "@/components/ai-assistant/welcome/welcomeContent";
 import { STARTER_PACKS_ENABLED } from "@/constants/starterPacks";
 import type { Sid } from "@/composables/assistant";
 import { homeQueryFrom } from "@/composables/assistant/pure";
@@ -89,6 +120,13 @@ import AgentHomeAskNote from "./AgentHomeAskNote.vue";
 import AgentHomeGreeting from "./AgentHomeGreeting.vue";
 import { HOME_RAIL_CLASS } from "./homeState";
 import { useAgentHomeState } from "./useAgentHomeState";
+
+const props = defineProps<{
+  /** The Investigate page: SRE-only Ask box, investigations rail, no packs or recent chats. */
+  investigate?: boolean;
+}>();
+// A default slot replaces the main column (a hosted thread); the rail's Close then goes to the host.
+const emit = defineEmits<{ "close-rail": [] }>();
 
 const HomeChatsRail = defineAsyncComponent(() => import("./HomeChatsRail.vue"));
 
@@ -103,7 +141,7 @@ const HOME_COLUMN_CLASS = "mx-auto w-full max-w-174";
 const { t } = useI18nTyped();
 const store = useStore();
 const { lgUp } = useBreakpoint();
-const { state, offReason } = useAgentHomeState();
+const { state, offReason, historyOnly } = useAgentHomeState();
 
 const org = computed<string>(() => store.state.selectedOrganization?.identifier ?? "");
 
@@ -116,8 +154,12 @@ const StarterPackOffer = defineAsyncComponent(
 );
 const packsShown = computed(() => STARTER_PACKS_ENABLED && !!org.value && !offReason.value);
 
-// Past chats stay readable with the credits used up; no agent, Open Source or a loading gate draws no rail.
-const railShown = computed(() => lgUp.value && (state.value === "ai" || state.value === "budget"));
+// Past chats stay readable without credits or chat access; no agent, Open Source or a loading gate draws no rail.
+const railShown = computed(
+  () =>
+    lgUp.value &&
+    (state.value === "ai" || state.value === "budget" || (!props.investigate && historyOnly.value)),
+);
 onMounted(() => focusAsk());
 // A kept-alive return to Home is an arrival too; the first activation follows the mount, which already asked.
 let activatedOnce = false;
@@ -144,6 +186,4 @@ function openChat(sid: Sid): void {
     .push({ name: "assistant", params: { chatId: sid }, query: homeQueryFrom(route) })
     .catch(() => undefined);
 }
-
-const viewAllOpen = ref(false);
 </script>

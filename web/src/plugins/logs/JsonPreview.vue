@@ -178,7 +178,6 @@
           <AiEntryButton
             v-bind="fieldDoor(String(key), value[key])"
             appearance="menu-item"
-            reveal
             @opened="closeOnAdd"
           />
           <AiEntryButton

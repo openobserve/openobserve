@@ -24,6 +24,7 @@ import {
   licenseKeyLosses,
   licenseRequestUrl,
   menuState,
+  routeLockedFeature,
   splitLicenseFeatures,
   streamTypeFeature,
   withLicenseFeature,
@@ -75,6 +76,23 @@ describe("streamTypeFeature", () => {
   it("gives other stream types no license key", () => {
     expect(streamTypeFeature("enrichment_tables")).toBeNull();
     expect(streamTypeFeature("metadata")).toBeNull();
+  });
+});
+
+describe("routeLockedFeature", () => {
+  const route = { meta: { licenseFeature: "ai_toolsets", alsoLicenseFeature: "ai_assistant" } };
+  const locked = (...keys: string[]) => routeLockedFeature(route, (key) => keys.includes(key));
+
+  it("names whichever of the page's license keys is locked, its own one first", () => {
+    expect(locked("ai_toolsets")).toBe("ai_toolsets");
+    expect(locked("ai_assistant")).toBe("ai_assistant");
+    expect(locked("ai_assistant", "ai_toolsets")).toBe("ai_toolsets");
+  });
+
+  it("locks nothing while neither key is locked, or on a route without a key", () => {
+    expect(locked()).toBeNull();
+    expect(locked("alerts")).toBeNull();
+    expect(routeLockedFeature({ meta: {} }, () => true)).toBeNull();
   });
 });
 

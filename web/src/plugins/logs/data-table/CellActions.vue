@@ -128,7 +128,8 @@ const emit = defineEmits(["copy", "addSearchTerm", "addFieldToTable"]);
 
 const copyLogToClipboard = (value: any) => {
   if (props.copyInPlace) {
-    copyToClipboard(JSON.stringify(value), t);
+    // Text is copied as shown; JSON.stringify would wrap it in quotes.
+    copyToClipboard(typeof value === "string" ? value : JSON.stringify(value), t);
     return;
   }
   emit("copy", value);

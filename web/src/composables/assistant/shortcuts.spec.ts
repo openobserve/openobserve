@@ -34,8 +34,8 @@ import {
   resetAssistantShortcutsForTests,
   runEscapeLadder,
   useAssistantOpenChord,
+  registerHistoryTarget,
   useAssistantShortcuts,
-  HOLD_MS,
 } from "./shortcuts";
 import { isLauncherDismissed, setLauncherDismissed } from "./prefs";
 
@@ -69,6 +69,7 @@ const CAPS: ShortcutCapabilities = {
   rbacEnabled: true,
   aiEnabled: true,
   downtimesEnabled: false,
+  cipherKeysEnabled: false,
   assistantCanChat: true,
 };
 
@@ -218,6 +219,41 @@ describe("assistantHistory beside page scopes", () => {
     expect(focusQuery).toHaveBeenCalledTimes(1);
     host.wrapper.unmount();
     page.unmount();
+  });
+});
+
+describe("assistantNewChat", () => {
+  const target = (priority: number, newChat?: () => void) => {
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    return registerHistoryTarget({ el: () => el, priority, run: vi.fn(), newChat });
+  };
+
+  it("starts a new chat from the chord, skipping a higher target that cannot", async () => {
+    const newChat = vi.fn();
+    const offs = [target(1, newChat), target(2)];
+    const host = mountShortcuts("available");
+    await flushPromises();
+    const event = press("O", { ctrlKey: true, shiftKey: true });
+    expect(newChat).toHaveBeenCalledTimes(1);
+    expect(event.defaultPrevented).toBe(true);
+    offs.forEach((off) => off());
+    host.wrapper.unmount();
+  });
+
+  it("opens chats on Ctrl+Shift+K, not on the old H", async () => {
+    const run = vi.fn();
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const off = registerHistoryTarget({ el: () => el, priority: 1, run });
+    const host = mountShortcuts("available");
+    await flushPromises();
+    press("H", { ctrlKey: true, shiftKey: true });
+    expect(run).not.toHaveBeenCalled();
+    press("K", { ctrlKey: true, shiftKey: true });
+    expect(run).toHaveBeenCalledTimes(1);
+    off();
+    host.wrapper.unmount();
   });
 });
 
@@ -430,12 +466,8 @@ describe("assistantOpen beside dictation (`40` §1.8.6)", () => {
       document.body.appendChild(root);
       return field;
     };
-    const chord = () => new KeyboardEvent("keydown", { key: "i", ctrlKey: true });
-    const releaseAfter = (down: KeyboardEvent, ms: number) => {
-      const up = new KeyboardEvent("keyup", { key: "i" });
-      Object.defineProperty(up, "timeStamp", { value: down.timeStamp + ms });
-      document.dispatchEvent(up);
-    };
+    const chord = (repeat = false) =>
+      new KeyboardEvent("keydown", { key: "i", ctrlKey: true, repeat });
     let sidebar: HTMLTextAreaElement;
     let floating: HTMLTextAreaElement;
 
@@ -454,18 +486,13 @@ describe("assistantOpen beside dictation (`40` §1.8.6)", () => {
       floating.parentElement?.remove();
     });
 
-    it("steps to the next composer on a tap's release, not on the press", () => {
-      const down = chord();
-      onAssistantOpen(down);
-      expect(document.activeElement).toBe(sidebar);
-      releaseAfter(down, HOLD_MS - 1);
+    it("steps to the next composer on the press", () => {
+      onAssistantOpen(chord());
       expect(document.activeElement).toBe(floating);
     });
 
-    it("stays put on a hold, so dictation keeps its caret", () => {
-      const down = chord();
-      onAssistantOpen(down);
-      releaseAfter(down, HOLD_MS);
+    it("ignores the key's auto-repeat, so a held chord steps once", () => {
+      onAssistantOpen(chord(true));
       expect(document.activeElement).toBe(sidebar);
     });
   });
@@ -480,5 +507,16 @@ describe("assistantOpen beside dictation (`40` §1.8.6)", () => {
 
   it("orders rung a2 straight after rung a", () => {
     expect(ESCAPE_RUNGS.slice(0, 3)).toEqual(["a", "a2", "b"]);
+  });
+
+  it("asks the running-answer rung c2 after the reply banner and the diff bar, before the containers", () => {
+    expect(ESCAPE_RUNGS.slice(3, 7)).toEqual(["c", "d", "c2", "e"]);
+    const running = vi.fn(() => true);
+    const diff = vi.fn(() => true);
+    const offs = [registerEscapeRung("c2", running), registerEscapeRung("d", diff)];
+    expect(runEscapeLadder(new KeyboardEvent("keydown", { key: "Escape" }))).toBe(true);
+    expect(diff).toHaveBeenCalledTimes(1);
+    expect(running).not.toHaveBeenCalled();
+    offs.forEach((off) => off());
   });
 });

@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import type { StoredTurn } from "@/composables/assistant/pure";
-import { messagesFromTurns } from "@/composables/assistant/pure";
+import { isApprovalResumePrompt, messagesFromTurns } from "@/composables/assistant/pure";
 import type { ChatMessage, ContentBlock } from "@/ts/interfaces/chat";
 import { gt, raw, type TranslateFn } from "@/types/i18n";
 
@@ -82,6 +82,7 @@ export function sharedMarkdown(
 ): string {
   const parts = [`# ${title}`];
   for (const message of messages) {
+    if (isApprovalResumePrompt(message)) continue;
     const who =
       message.role === "user"
         ? (message.author ?? t("assistant.shared.markdownYou"))

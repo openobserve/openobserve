@@ -52,7 +52,7 @@ use crate::common::meta::http::HttpResponse as MetaHttpResponse;
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
     )
 )]
 pub async fn list_auto_investigate_decisions(

@@ -235,7 +235,7 @@ async fn configured_signing_task(
         (status = 404, description = "Not Found", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "update"}))
     )
 )]
@@ -281,7 +281,7 @@ pub async fn replace_remote_task_auth_secret(
         (status = 404, description = "Not Found", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "requires_confirmation": true})),
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "delete"}))
     )
 )]
@@ -320,7 +320,7 @@ pub async fn revoke_remote_task_auth_secret(
         (status = 404, description = "Not Found", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "update"}))
     )
 )]
@@ -366,7 +366,7 @@ pub async fn replace_remote_task_header_secret(
         (status = 404, description = "Not Found", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "requires_confirmation": true})),
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "delete"}))
     )
 )]
@@ -403,7 +403,7 @@ pub async fn revoke_remote_task_header_secret(
         (status = 404, description = "Not Found", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "list"}))
     )
 )]
@@ -451,7 +451,7 @@ pub async fn get_remote_task_signing_status(
         (status = 409, description = "Conflict", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "create"}))
     )
 )]
@@ -503,7 +503,7 @@ pub async fn rotate_remote_task_signing_secret(
         (status = 404, description = "Not Found", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "create"}))
     )
 )]
@@ -566,7 +566,7 @@ pub async fn test_remote_task_signing_candidate(
         (status = 409, description = "Conflict", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "create"}))
     )
 )]
@@ -610,7 +610,7 @@ pub async fn activate_remote_task_signing_candidate(
         (status = 404, description = "Not Found", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "create"}))
     )
 )]
@@ -647,7 +647,7 @@ pub async fn end_remote_task_signing_grace(
         (status = 404, description = "Not Found", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "requires_confirmation": true})),
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "delete"}))
     )
 )]
@@ -680,7 +680,7 @@ pub async fn revoke_remote_task_signing_secret(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
     ),
 )]
 pub async fn list_remote_tasks(
@@ -754,7 +754,7 @@ pub async fn list_remote_tasks(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     ),
 )]
 pub async fn create_remote_task(
@@ -793,7 +793,7 @@ pub async fn create_remote_task(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     ),
 )]
 pub async fn test_remote_task(
@@ -849,7 +849,7 @@ pub async fn test_remote_task(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
     ),
 )]
 pub async fn get_remote_task(Path((org_id, entity_id)): Path<(String, String)>) -> Response {
@@ -881,7 +881,7 @@ pub async fn get_remote_task(Path((org_id, entity_id)): Path<(String, String)>) 
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "list"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
     ),
 )]
 pub async fn list_remote_task_versions(
@@ -919,7 +919,7 @@ pub async fn list_remote_task_versions(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
     ),
 )]
 pub async fn get_remote_task_stats(
@@ -955,7 +955,7 @@ pub async fn get_remote_task_stats(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     ),
 )]
 pub async fn save_remote_task_draft(
@@ -1001,7 +1001,7 @@ pub async fn save_remote_task_draft(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
     ),
 )]
 pub async fn get_remote_task_draft(Path((org_id, entity_id)): Path<(String, String)>) -> Response {
@@ -1034,7 +1034,7 @@ pub async fn get_remote_task_draft(Path((org_id, entity_id)): Path<(String, Stri
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "requires_confirmation": true}))
     ),
 )]
 pub async fn discard_remote_task_draft(
@@ -1073,7 +1073,7 @@ pub async fn discard_remote_task_draft(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     ),
 )]
 pub async fn publish_remote_task(
@@ -1127,7 +1127,7 @@ pub async fn publish_remote_task(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "requires_confirmation": true}))
     ),
 )]
 pub async fn delete_remote_task(Path((org_id, entity_id)): Path<(String, String)>) -> Response {
@@ -1165,7 +1165,7 @@ pub async fn delete_remote_task(Path((org_id, entity_id)): Path<(String, String)
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "RemoteTasks", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     ),
 )]
 pub async fn test_run_remote_task(

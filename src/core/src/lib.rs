@@ -19,6 +19,8 @@
 
 #[cfg(feature = "enterprise")]
 pub mod ai_chat;
+#[cfg(feature = "enterprise")]
+pub mod ai_factory;
 pub mod alerts;
 #[cfg(feature = "enterprise")]
 pub mod anomaly_detection;
@@ -54,6 +56,7 @@ pub mod kv;
 #[cfg(feature = "enterprise")]
 pub mod llm_evaluations;
 pub mod logs;
+pub mod mcp_oauth;
 pub mod metrics;
 #[cfg(feature = "enterprise")]
 pub mod ofga;
@@ -84,7 +87,9 @@ pub mod service;
 pub mod service_identity;
 pub mod session;
 pub mod short_url;
+pub mod sign_in_methods;
 pub mod slo;
+pub mod sso_mail;
 #[cfg(test)]
 mod ssrf_test_support;
 pub mod status_pages;

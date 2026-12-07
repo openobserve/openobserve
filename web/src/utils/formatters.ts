@@ -620,6 +620,25 @@ export function formatOrgTime(
   return `${date} ${time}${zone}`;
 }
 
+/** A list row's stamp in the org zone: "13:57" today, "Wed" within a week, "Nov 28", then "Nov 28, 2025". */
+export function formatOrgListTime(
+  ts: number,
+  opts: { timeZone?: string; now?: number } = {},
+): string {
+  const locale = uiIntlLocale();
+  const tz = opts.timeZone ?? orgTimeZone();
+  const now = opts.now ?? Date.now();
+  const day = dayDistance(ts, now, tz);
+  if (day <= 0) return orgParts(ts, tz, locale, { hour: "2-digit", minute: "2-digit" });
+  if (day < 7) return orgParts(ts, tz, locale, { weekday: "short" });
+  const sameYear = orgYear(ts, tz) === orgYear(now, tz);
+  return orgParts(ts, tz, locale, {
+    day: "numeric",
+    month: "short",
+    ...(sameYear ? {} : { year: "numeric" }),
+  });
+}
+
 /** A calendar day in the org zone and UI locale ("1 Nov"), for renewal dates. */
 export function formatOrgDay(ts: number): string {
   return orgParts(ts, orgTimeZone(), uiIntlLocale(), { day: "numeric", month: "short" });

@@ -183,7 +183,7 @@ impl MarkerColumns {
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Alert Calibration", "operation": "list"}))
     )
 )]
@@ -242,7 +242,7 @@ pub async fn list_runs(
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Alert Calibration", "operation": "list"}))
     )
 )]
@@ -274,7 +274,7 @@ pub async fn list_runs_for_alert(
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Alert Calibration", "operation": "list"}))
     )
 )]
@@ -355,7 +355,7 @@ pub async fn get_run_records(
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Alert Calibration", "operation": "list"}))
     )
 )]
@@ -392,7 +392,7 @@ pub async fn count_findings_by_rule(
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Alert Calibration", "operation": "list"}))
     )
 )]
@@ -434,7 +434,7 @@ pub async fn get_status(Path(org_id): Path<String>) -> Response {
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Alert Calibration", "operation": "create"}))
     )
 )]
@@ -1898,7 +1898,7 @@ mod tests {
         };
         use svix_ksuid::KsuidLike;
 
-        let org = format!("cal_det_{}", config::ider::uuid());
+        let org = format!("cal_det_{}", config::ider::ksuid());
         let (detection, plain) = (
             svix_ksuid::Ksuid::new(None, None).to_string(),
             svix_ksuid::Ksuid::new(None, None).to_string(),
@@ -1936,7 +1936,7 @@ mod tests {
         use svix_ksuid::KsuidLike;
 
         crate::request::security::tests::meta_store().await;
-        let org = format!("cal_fixed_{}", config::ider::uuid());
+        let org = format!("cal_fixed_{}", config::ider::ksuid());
         let id = || svix_ksuid::Ksuid::new(None, None).to_string();
         let (silent, wired, incident) = (id(), id(), id());
         for (alert_id, destinations, creates_incident) in [
@@ -2005,7 +2005,7 @@ mod tests {
         };
         use svix_ksuid::KsuidLike;
 
-        let org = format!("cal_count_{}", config::ider::uuid());
+        let org = format!("cal_count_{}", config::ider::ksuid());
         let id = || svix_ksuid::Ksuid::new(None, None).to_string();
         let (detection, wired, mine, theirs) = (id(), id(), id(), id());
         for (alert_id, siem, destinations) in [
@@ -2063,7 +2063,7 @@ mod tests {
         };
         use svix_ksuid::KsuidLike;
 
-        let org = format!("cal_tile_{}", config::ider::uuid());
+        let org = format!("cal_tile_{}", config::ider::ksuid());
         let id = || svix_ksuid::Ksuid::new(None, None).to_string();
         let (detection, wired, plain) = (id(), id(), id());
         for (alert_id, siem, destinations) in [

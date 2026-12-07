@@ -254,6 +254,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
       </OFormSection>
 
+      <OFormSection
+        variant="plain"
+        :title="t('settings.signInMethods.tab')"
+        :description="t('settings.signInMethods.sectionDesc')"
+        data-test="domain-management-sign-in-methods-title"
+      >
+        <div class="h-144 overflow-hidden">
+          <SignInMethods :org-id="store.state.zoConfig.meta_org" every-domain />
+        </div>
+      </OFormSection>
+
       <Teleport defer :to="SAVE_BAR_SLOT">
         <OSaveBar
           class="px-page-edge"
@@ -452,6 +463,7 @@ import OSettingRow from "@/lib/core/SettingRow/OSettingRow.vue";
 import OSaveBar from "@/lib/forms/SaveBar/OSaveBar.vue";
 import { useLeaveGuard } from "@/lib/forms/SaveBar/useLeaveGuard";
 import { SAVE_BAR_SLOT } from "./saveBarSlot";
+import SignInMethods from "./SignInMethods.vue";
 import {
   isValidEmail,
   makeAddDomainSchema,

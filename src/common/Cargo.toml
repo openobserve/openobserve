@@ -19,6 +19,7 @@ enterprise = [
     "transform/enterprise",
 ]
 cloud = ["infra/cloud", "enterprise", "o2_enterprise/cloud"]
+test-utils = []
 
 [dependencies]
 transform.workspace = true
@@ -26,6 +27,7 @@ axum.workspace = true
 http.workspace = true
 http-body-util.workspace = true
 anyhow.workspace = true
+base64.workspace = true
 bytes.workspace = true
 chrono.workspace = true
 dashmap.workspace = true

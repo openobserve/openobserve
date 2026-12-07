@@ -121,9 +121,9 @@ struct Requested {
     context_path = "/api",
     tag = "AI",
     operation_id = "ListAiGrants",
-    summary = "Standing approvals of the assistant",
+    summary = "Standing approvals of Autobot",
     description = "Org admins list every member's grants; any other member lists their own. \
-                   A grant lets the assistant run one tool operation for its member without \
+                   A grant lets Autobot run one tool operation for its member without \
                    asking, always or in one chat. Deletes are never granted `always`.",
     security(("Authorization" = [])),
     params(("org_id" = String, Path, description = "Organization name")),
@@ -162,7 +162,7 @@ pub async fn list_grants(
     operation_id = "DeleteAiGrant",
     summary = "Revoke a standing approval",
     description = "The member the grant is for, or an org admin. The next turn no longer \
-                   carries it to the assistant.",
+                   carries it to Autobot.",
     security(("Authorization" = [])),
     params(
         ("org_id" = String, Path, description = "Organization name"),
@@ -622,7 +622,7 @@ mod tests {
     #[tokio::test]
     async fn only_one_confirm_holds_a_cards_decision_at_a_time() {
         crate::request::security::tests::meta_store().await;
-        let id = format!("apr_{}", config::ider::uuid());
+        let id = format!("apr_{}", config::ider::ksuid());
         assert!(claim_decision("o", &id).await);
         assert!(
             !claim_decision("o", &id).await,
