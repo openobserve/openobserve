@@ -21,10 +21,7 @@
 //! probes/agents lease from.
 
 use std::{
-    sync::{
-        LazyLock,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::LazyLock,
     time::{Duration, Instant},
 };
 
@@ -69,18 +66,12 @@ type CachedLocations = Option<(Vec<SyntheticsLocationRecord>, Instant)>;
 
 static LOCATIONS_CACHE: LazyLock<RwLock<CachedLocations>> = LazyLock::new(|| RwLock::new(None));
 
-/// Bumped under the cache write lock by every invalidation, so a load that
-/// started before a write can tell its rows are stale and must not cache them.
-static LOCATIONS_GENERATION: AtomicU64 = AtomicU64::new(0);
-
 const LOCATIONS_CACHE_TTL: Duration = Duration::from_secs(30);
 
 /// Drops the cached table. Called by every write path in this module so a
 /// change made on *this* node is visible immediately rather than after the TTL.
 pub async fn invalidate_cache() {
-    let mut cache = LOCATIONS_CACHE.write().await;
-    LOCATIONS_GENERATION.fetch_add(1, Ordering::AcqRel);
-    *cache = None;
+    *LOCATIONS_CACHE.write().await = None;
 }
 
 /// Invalidates locally **and** tells every other node. Write paths call this;
@@ -92,7 +83,7 @@ async fn invalidate_and_publish() {
     }
 }
 
-/// Runs `f` over the cached rows, reloading first if missing or past the TTL.
+/// Runs `f` over the cached rows, refreshing first if missing or past the TTL.
 ///
 /// Callers project what they need under the read lock instead of cloning the
 /// whole table — `get`/`find_by_pool` run on every scheduler tick and every
@@ -101,39 +92,29 @@ async fn invalidate_and_publish() {
 async fn with_cached<T>(
     f: impl FnOnce(&[SyntheticsLocationRecord]) -> T,
 ) -> Result<T, errors::Error> {
-    {
-        let guard = LOCATIONS_CACHE.read().await;
-        if let Some((rows, loaded_at)) = guard.as_ref()
-            && loaded_at.elapsed() < LOCATIONS_CACHE_TTL
-        {
-            return Ok(f(rows));
-        }
+    let guard = LOCATIONS_CACHE.read().await;
+    if let Some(rows) = fresh_rows(&guard) {
+        return Ok(f(rows));
+    }
+    drop(guard);
+
+    // Held across the load so `invalidate_cache` waits for it; a load that read
+    // the table before a write must not store over that write's invalidation.
+    let mut cache = LOCATIONS_CACHE.write().await;
+    if fresh_rows(&cache).is_none() {
+        *cache = Some((load_all().await?, Instant::now()));
     }
 
-    let generation = LOCATIONS_GENERATION.load(Ordering::Acquire);
-    let rows = load_all().await?;
-
-    let mut guard = LOCATIONS_CACHE.write().await;
-    if let Err(stale) = store_if_current(&mut guard, generation, rows) {
-        return Ok(f(&stale));
-    }
+    let guard = cache.downgrade();
     let rows = guard.as_ref().map(|(r, _)| r.as_slice()).unwrap_or(&[]);
     Ok(f(rows))
 }
 
-/// Caches `rows` unless an invalidation ran since `generation` was read, else
-/// hands them back. The caller holds the write lock, so no invalidation slips in.
-fn store_if_current(
-    cache: &mut CachedLocations,
-    generation: u64,
-    rows: Vec<SyntheticsLocationRecord>,
-) -> Result<(), Vec<SyntheticsLocationRecord>> {
-    if LOCATIONS_GENERATION.load(Ordering::Acquire) != generation {
-        return Err(rows);
-    }
-
-    *cache = Some((rows, Instant::now()));
-    Ok(())
+fn fresh_rows(cache: &CachedLocations) -> Option<&[SyntheticsLocationRecord]> {
+    cache
+        .as_ref()
+        .filter(|(_, loaded_at)| loaded_at.elapsed() < LOCATIONS_CACHE_TTL)
+        .map(|(rows, _)| rows.as_slice())
 }
 
 async fn load_all() -> Result<Vec<SyntheticsLocationRecord>, errors::Error> {
@@ -427,23 +408,5 @@ mod tests {
         // would be handed to every org.
         assert_eq!(model.org_id, Set(Some("org1".to_string())));
         assert_eq!(model.kind, Set(KIND_PRIVATE.to_string()));
-    }
-
-    /// A load that read the table before a write must not cache over the
-    /// invalidation that write made, or `get` misses the new row for a full TTL.
-    #[tokio::test]
-    async fn a_load_that_straddles_an_invalidation_is_not_cached() {
-        let generation = LOCATIONS_GENERATION.load(Ordering::Acquire);
-        invalidate_cache().await;
-
-        let mut cache = LOCATIONS_CACHE.write().await;
-        let rejected = store_if_current(&mut cache, generation, Vec::new());
-        assert!(rejected.is_err());
-        assert!(cache.is_none());
-
-        let current = LOCATIONS_GENERATION.load(Ordering::Acquire);
-        assert!(store_if_current(&mut cache, current, Vec::new()).is_ok());
-        assert!(cache.is_some());
-        *cache = None;
     }
 }
