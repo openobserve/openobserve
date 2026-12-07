@@ -81,6 +81,17 @@ pub fn is_advisor_stream(stream_name: &str) -> bool {
     STREAMS.contains(&stream_name)
 }
 
+/// Whether a retention setting would drop Advisor rows a 90-day window still reads; 0 is the
+/// default.
+pub fn retention_too_short(stream_name: &str, data_retention: i64, default_days: i64) -> bool {
+    let effective = if data_retention > 0 {
+        data_retention
+    } else {
+        default_days
+    };
+    is_advisor_stream(stream_name) && effective < RETENTION_DAYS
+}
+
 /// Streams product features read without a saved object; the Advisor never lists or judges them.
 pub fn is_product_owned_stream(org_id: &str, stream_name: &str) -> bool {
     is_system_stream(org_id, stream_name) || is_read_protected_stream(stream_name)
@@ -105,6 +116,20 @@ mod tests {
             assert!(is_product_owned_stream("acme", s));
         }
         assert!(!is_advisor_stream("_o2_advisor_facts_x"));
+    }
+
+    #[test]
+    fn advisor_streams_keep_at_least_the_seeded_retention() {
+        for stream in STREAMS {
+            assert!(retention_too_short(stream, 99, 365), "{stream}");
+            assert!(retention_too_short(stream, 1, 365), "{stream}");
+            assert!(!retention_too_short(stream, 100, 7), "{stream}");
+            assert!(!retention_too_short(stream, 3650, 7), "{stream}");
+            assert!(retention_too_short(stream, 0, 30), "{stream}");
+            assert!(!retention_too_short(stream, 0, 100), "{stream}");
+        }
+        assert!(!retention_too_short("default", 1, 1));
+        assert!(!retention_too_short("_o2_alert_calibration_digests", 1, 1));
     }
 
     #[test]
