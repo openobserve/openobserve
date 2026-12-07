@@ -422,14 +422,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </div>
 
                 <div
-                  v-if="localTab === 'promql' && promqlEditorError"
+                  v-if="localTab === 'promql' && queryRequiredError"
                   role="alert"
                   tabindex="-1"
                   class="text-status-error-text flex items-center gap-2 text-xs outline-none"
                   data-test="add-alert-query-required-error"
                 >
                   <OIcon class="shrink-0" name="error-outline" size="xs" />
-                  <span class="min-w-0 break-words">{{ promqlEditorError }}</span>
+                  <span class="min-w-0 break-words">{{ queryRequiredError }}</span>
                 </div>
 
                 <OBanner
@@ -441,13 +441,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 />
               </div>
               <div class="text-text-secondary flex flex-col items-start gap-0.5 text-xs">
+                <!-- A hint, not a save block: the server does not check labels, and main saved such queries. -->
                 <span
                   v-if="promqlLabelIssue"
-                  role="alert"
-                  class="text-status-error-text flex items-start gap-1"
+                  role="status"
+                  class="text-status-warning-text flex items-start gap-1"
                   data-test="add-alert-query-label-guard"
                 >
-                  <OIcon name="error-outline" size="xs" class="mt-0.5 shrink-0" />
+                  <OIcon name="warning" size="xs" class="mt-0.5 shrink-0" />
                   <span class="min-w-0 wrap-anywhere">{{ promqlLabelIssue }}</span>
                 </span>
                 <span
@@ -1222,13 +1223,13 @@ import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import { FORM_CONTEXT_KEY } from "@/lib/forms/Form/OForm.types";
 import { revealFieldErrors } from "@/lib/forms/Form/useOForm";
 import { shownFieldError } from "@/composables/alerts/shownFieldError";
-import { type QueryConfigMeta } from "./QueryConfig.schema";
+import { MAX_FREQUENCY_MINUTES, type QueryConfigMeta } from "./QueryConfig.schema";
 import {
   ALERT_SETTING_TIERS_KEY,
   useTierVisibility,
 } from "@/composables/alerts/useAlertSettingTiers";
 import { ALERT_SUGGESTIONS_KEY } from "@/composables/alerts/useAlertSuggestions";
-import { localeFileMap } from "@/locales";
+import { getIntlLocale, localeFileMap } from "@/locales";
 import { applyColumnFix, unknownColumnFix } from "@/utils/alerts/sqlErrorFix";
 import { countComparisonOptions } from "@/utils/alerts/countComparison";
 import { dataNoun, formatNumber, joinListMore, valueRangeText } from "@/utils/alerts/alertCopy";
@@ -2306,12 +2307,6 @@ export default defineComponent({
         ? t("alerts.guard.labelMissing", { ...names, labels: joinListMore(issue.labels, t) })
         : t("alerts.guard.labelMissingNone", names);
     });
-    // The section's help line already says the label guard, so the editor does not repeat it.
-    const promqlEditorError = computed(() =>
-      props.sectionTargets && queryRequiredError.value === promqlLabelIssue.value
-        ? ""
-        : queryRequiredError.value,
-    );
     // A UCUM annotation such as {cpu} names what is counted, so it reads as that word.
     const annotationUnit = (metric: string | undefined) =>
       /^\{([^{}]+)\}$/.exec((metric && metricInfo.value[metric]?.unit) || "")?.[1].trim() ?? "";
@@ -3144,6 +3139,20 @@ export default defineComponent({
     const checkGap = computed<AlertLineNote | null>(() => {
       const floor = Math.ceil(Number(store.state?.zoConfig?.min_auto_refresh_interval) / 60) || 1;
       const frequency = Number(fv("trigger_condition.frequency"));
+      if (frequency > MAX_FREQUENCY_MINUTES) {
+        const hours = frequencyMode.value === "hours";
+        return {
+          text: t("dashboard.utils.configValueOutOfRange", {
+            setting: t("alerts.queryConfig.checkEvery"),
+            min: 1,
+            max: new Intl.NumberFormat(getIntlLocale()).format(
+              hours ? MAX_FREQUENCY_MINUTES / 60 : MAX_FREQUENCY_MINUTES,
+            ),
+          }),
+          warning: true,
+          dataTest: "alert-check-every-cap",
+        };
+      }
       const note = checkGapNote(periodMinutes.value, frequency, floor, t);
       if (!note) return null;
       return {
@@ -3855,7 +3864,6 @@ export default defineComponent({
         frequencyMode: frequencyMode.value,
         hasConditions: !!props.inputData.conditions?.conditions?.length,
         conditionsValid: conditionsValid.value,
-        promqlLabelIssue: promqlLabelIssue.value || undefined,
         hasGroupBy: isEventBased.value ? hasLogGroupByFields.value : hasMetricGroupByFields.value,
         aggregationEnabled: localIsAggregationEnabled.value,
         // SECONDS, raw from zoConfig — the schema derives ceil(secs/60) itself.
@@ -3872,7 +3880,6 @@ export default defineComponent({
         frequencyMode,
         () => props.inputData.conditions,
         conditionsValid,
-        promqlLabelIssue,
         localIsAggregationEnabled,
         hasLogGroupByFields,
         hasMetricGroupByFields,
@@ -4013,7 +4020,6 @@ export default defineComponent({
       cronTimezone,
       cronError,
       queryRequiredError,
-      promqlEditorError,
       cronDescription,
       thresholdError,
       warningThresholdError,

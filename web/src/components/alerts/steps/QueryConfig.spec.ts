@@ -2860,7 +2860,7 @@ describe("QueryConfig.vue", () => {
       promqlCondition: { column: "value", operator: ">", value: 0.85 },
     });
 
-    it("a PromQL by-label the metric lacks reads red, listing the metric's labels", async () => {
+    it("a PromQL by-label the metric lacks shows an amber hint, listing the metric's labels, and does not block save", async () => {
       streamFixtures.node_cpu_seconds_total = {
         schema: ["_timestamp", "k8s_node_name", "cpu", "mode", "value"].map((name) => ({ name })),
         metrics_meta: { unit: "s" },
@@ -2869,15 +2869,14 @@ describe("QueryConfig.vue", () => {
       remount(promqlProps(query), metricPromqlForm(query));
       await flushPromises();
       const guard = host.find('[data-test="add-alert-query-label-guard"]');
-      expect(guard.attributes("role")).toBe("alert");
+      expect(guard.attributes("role")).toBe("status");
       expect(guard.text()).toBe(
         "instance isn't a label of node_cpu_seconds_total. Its labels: k8s_node_name, cpu, and mode.",
       );
       await hostForm().handleSubmit();
       await flushPromises();
-      expect(hostForm().state.isValid).toBe(false);
       const errors = hostForm().state.fieldMeta["query_condition.promql"]?.errors ?? [];
-      expect(errors.map((e: any) => e?.message ?? e)).toContain(guard.text());
+      expect(errors).toEqual([]);
       expect(host.find('[data-test="add-alert-query-required-error"]').exists()).toBe(false);
     });
 

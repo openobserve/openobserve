@@ -23,8 +23,8 @@ import {
   isForecastHorizonValid,
 } from "@/utils/alerts/forecastAlert";
 
-// Past a year a schedule is no longer useful, and a huge value cannot be stored as the backend's integer minutes.
-const MAX_FREQUENCY_MINUTES = 365 * 24 * 60;
+// The server refuses a changed schedule past a year; an older alert saved above it keeps saving, so the form only warns.
+export const MAX_FREQUENCY_MINUTES = 365 * 24 * 60;
 
 /** i18n translator injected by the component: `(key, namedParams?) => string`.
  *  Every user-facing validation message resolves through this against the
@@ -186,7 +186,6 @@ export type ConditionsTree = z.infer<typeof conditionGroupNodeSchema>;
 //      "value is"      → alerts.guard.thresholdRequired
 //      promql operator → alerts.validation.fieldRequired
 //      promql value    → alerts.guard.thresholdRequired
-//      promql by-label → the label guard's own message (_meta.promqlLabelIssue)
 //      blank group-by  → alerts.validation.fieldRequired (per offending row;
 //                        an EMPTY group_by is VALID)
 
@@ -203,8 +202,6 @@ export interface QueryConfigMeta {
   hasConditions: boolean;
   /** The condition builder's own verdict, which also covers rules the tree walker cannot see (list sizes). */
   conditionsValid?: boolean;
-  /** Why the PromQL query groups by a label its metric lacks; the label list loads async, so the component judges it. */
-  promqlLabelIssue?: string;
   hasGroupBy: boolean;
   aggregationEnabled: boolean;
   /** Org floor for the evaluation frequency, in SECONDS — raw
@@ -405,18 +402,6 @@ export const makeQueryConfigSchema = (t: Translator) =>
             path: ["_ui", "checkEvery"],
             message: t("alerts.validation.frequencyPositive"),
           });
-        } else if (displayMinutes > MAX_FREQUENCY_MINUTES) {
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
-            path: ["_ui", "checkEvery"],
-            message: t("dashboard.utils.configValueOutOfRange", {
-              setting: t("alerts.queryConfig.checkEvery"),
-              min: 1,
-              max: new Intl.NumberFormat(getIntlLocale()).format(
-                meta.frequencyMode === "hours" ? MAX_FREQUENCY_MINUTES / 60 : MAX_FREQUENCY_MINUTES,
-              ),
-            }),
-          });
         } else {
           // ── Org min-frequency floor ─────────────────────────────────────────
           // Compare the frequency in MINUTES against ceil(min_auto_refresh_interval
@@ -461,12 +446,6 @@ export const makeQueryConfigSchema = (t: Translator) =>
           code: z.ZodIssueCode.custom,
           path: ["query_condition", meta.tab],
           message: t(isSql ? "alerts.messages.sqlQueryEmpty" : "alerts.messages.promqlQueryEmpty"),
-        });
-      } else if (isPromql && meta.promqlLabelIssue) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ["query_condition", "promql"],
-          message: meta.promqlLabelIssue,
         });
       }
 
