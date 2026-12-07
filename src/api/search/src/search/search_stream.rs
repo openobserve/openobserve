@@ -289,10 +289,6 @@ fn stream_error_event(err: &infra::errors::Error) -> StreamResponses {
 /// Reshapes a `_values` page's GROUP BY rows past `from` into the `[{field, values}]` hit clients
 /// read; every streaming aggs page holds all rows so far, so each one skips `from` again.
 fn reshape_values_page(res: &mut SearchResponse, field: &str, from: usize) {
-    // The range-clamp notice follows the data and has no rows; reshaped, it would clear the values.
-    if res.is_partial && res.hits.is_empty() {
-        return;
-    }
     let hit = super::values_hit(field, &res.hits, from);
     res.total = hit["values"].as_array().map_or(0, Vec::len);
     res.hits = vec![hit];
@@ -444,12 +440,15 @@ mod tests {
         assert_eq!(empty.hits, vec![json!({"field": "level", "values": []})]);
         assert_eq!(empty.total, 0);
 
-        let mut notice = Response {
+        let mut range_cut = Response {
             is_partial: true,
             ..Default::default()
         };
-        super::reshape_values_page(&mut notice, "level", 0);
-        assert!(notice.hits.is_empty());
+        super::reshape_values_page(&mut range_cut, "level", 0);
+        assert_eq!(
+            range_cut.hits,
+            vec![json!({"field": "level", "values": []})]
+        );
     }
 
     #[test]

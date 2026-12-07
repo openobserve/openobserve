@@ -44,8 +44,7 @@ pub fn apply_result_array_vrl(
     stream_name: &str,
     trace_id: &str,
 ) {
-    // A partial chunk is cut short, so a VRL over all its rows would see only some of them.
-    if res.hits.is_empty() || res.is_partial {
+    if res.hits.is_empty() {
         return;
     }
 
@@ -145,22 +144,5 @@ mod tests {
             res.function_error,
             vec!["the function must return an array".to_string()]
         );
-    }
-
-    #[test]
-    fn a_partial_chunk_is_left_alone() {
-        let mut res = Response {
-            hits: vec![json::json!({"a": 1})],
-            is_partial: true,
-            ..Default::default()
-        };
-        apply_result_array_vrl(
-            &mut res,
-            "#ResultArray#SkipVRL#\n. = []",
-            "default",
-            "s",
-            "t",
-        );
-        assert_eq!(res.hits.len(), 1);
     }
 }

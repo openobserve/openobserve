@@ -104,11 +104,16 @@ pub(crate) struct ChunkFinish {
 impl ChunkFinish {
     pub(crate) fn apply(&self, res: &mut Response, trace_id: &str) {
         res.is_histogram_eligible = self.is_histogram_eligible;
+
+        // A chunk the search cut short holds only some rows; the range cut leaves a whole window.
+        if let Some(vrl) = &self.result_array_vrl
+            && !res.is_partial
+        {
+            apply_result_array_vrl(res, vrl, &self.org_id, &self.all_streams, trace_id);
+        }
+
         if let Some((warning, window)) = &self.clamp {
             apply_range_warning(res, warning, *window);
-        }
-        if let Some(vrl) = &self.result_array_vrl {
-            apply_result_array_vrl(res, vrl, &self.org_id, &self.all_streams, trace_id);
         }
     }
 }
@@ -135,6 +140,7 @@ async fn parse_sql(
 
     let default_limit = get_config().limit.query_default_limit;
     let folded = input.mode == SearchMode::FoldedPartitions;
+    let whole_window = input.mode == SearchMode::WholeWindow;
     // A folded search with no SQL LIMIT keeps the default limit, unless the caller asked for no
     // cap.
     let row_cap =
@@ -147,7 +153,8 @@ async fn parse_sql(
                 req.query.size = cap as i64 + 1;
             }
         }
-        0 => req.query.size = default_limit,
+        // A whole window keeps 0, so the engine still marks rows past the default limit capped.
+        0 if !whole_window => req.query.size = default_limit,
         _ => {}
     }
 
@@ -157,7 +164,7 @@ async fn parse_sql(
 
 #[cfg(test)]
 mod tests {
-    use config::meta::search::Response;
+    use config::{meta::search::Response, utils::json};
 
     use super::ChunkFinish;
 
@@ -175,5 +182,31 @@ mod tests {
         assert_eq!(res.is_histogram_eligible, Some(true));
         assert!(res.is_partial);
         assert_eq!(res.new_start_time, Some(5));
+    }
+
+    #[test]
+    fn the_range_cut_still_runs_the_result_array_vrl() {
+        let finish = ChunkFinish {
+            org_id: "default".to_string(),
+            all_streams: "s".to_string(),
+            result_array_vrl: Some("#ResultArray#SkipVRL#\n. = []".to_string()),
+            is_histogram_eligible: None,
+            clamp: Some(("clamped".to_string(), (5, 9))),
+        };
+        let mut res = Response {
+            hits: vec![json::json!({"a": 1})],
+            ..Default::default()
+        };
+        finish.apply(&mut res, "t");
+        assert!(res.hits.is_empty());
+        assert!(res.is_partial);
+
+        let mut cut_short = Response {
+            hits: vec![json::json!({"a": 1})],
+            is_partial: true,
+            ..Default::default()
+        };
+        finish.apply(&mut cut_short, "t");
+        assert_eq!(cut_short.hits.len(), 1);
     }
 }

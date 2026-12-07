@@ -335,7 +335,9 @@ fn run_post_vrl(
         Ok(resolver) => resolver,
         Err(err) => {
             log::error!("[trace_id {trace_id}] search_multi_stream->vrl: compile err: {err:?}");
+            // Partial, so an alert does not judge its threshold on the untransformed rows.
             for res in &mut responses {
+                res.is_partial = true;
                 res.function_error.push(err.clone());
             }
             return responses;
@@ -509,6 +511,7 @@ mod tests {
         first.as_mut().unwrap().function_error = vec!["clamped".to_string()];
 
         let responses = run_post_vrl("t", "", "#ResultArray#\n. = [", vec![first]);
+        assert!(responses[0].is_partial);
         assert_eq!(responses[0].function_error.len(), 2);
         assert_eq!(responses[0].function_error[0], "clamped");
     }
