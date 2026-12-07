@@ -396,13 +396,21 @@ describe("QueryPlanDialog", () => {
       expect(find(wrapper, "query-plan-analyze-start").exists()).toBe(true);
     });
 
-    it("cancels only in the browser on OSS, which has no query manager route", async () => {
+    it("disables Cancel on OSS, which has no query manager route", async () => {
       Object.assign(config, { isEnterprise: "false", isCloud: "false" });
       wrapper = await openAndRun(deferred().promise);
-      const signal = mockStreamingSearch.mock.calls[1][0].signal as AbortSignal;
+      expect(find(wrapper, "query-plan-analyze-cancel").attributes("disabled")).toBeDefined();
+      expect(find(wrapper, "query-plan-analyze-running").text()).not.toContain(
+        "Closing this dialog cancels it.",
+      );
+    });
+
+    it("cancels on the server on a cloud-only build", async () => {
+      Object.assign(config, { isEnterprise: "false", isCloud: "true" });
+      wrapper = await openAndRun(deferred().promise);
+      const traceId = mockStreamingSearch.mock.calls[1][0].traceId;
       await click(wrapper, "query-plan-analyze-cancel");
-      expect(signal.aborted).toBe(true);
-      expect(mockCancelStream).not.toHaveBeenCalled();
+      expect(mockCancelStream).toHaveBeenCalledWith(expect.objectContaining({ traceId }));
     });
 
     it("leaves the elapsed time out of a cancel under a second", async () => {
@@ -501,6 +509,14 @@ describe("QueryPlanDialog", () => {
       expect(find(wrapper, "query-profile-view").exists()).toBe(false);
     });
 
+    it("disables the re-run Cancel on OSS", async () => {
+      Object.assign(config, { isEnterprise: "false", isCloud: "false" });
+      wrapper = await openAndRun(PROFILE_SSE);
+      mockStreamingSearch.mockReturnValue(deferred().promise);
+      await click(wrapper, "query-plan-analyze-rerun");
+      expect(find(wrapper, "query-plan-analyze-cancel").attributes("disabled")).toBeDefined();
+    });
+
     it("dims the previous results while re-running and keeps them when cancelled", async () => {
       wrapper = await openAndRun(PROFILE_SSE);
       const pending = deferred();
@@ -549,6 +565,15 @@ describe("QueryPlanDialog", () => {
       expect(find(wrapper, "query-plan-mode").attributes("data-value")).toBe("plan");
       await selectMode(wrapper, "analyze");
       expect(find(wrapper, "query-plan-analyze-start").exists()).toBe(true);
+    });
+
+    it("only aborts in the browser when closed on OSS", async () => {
+      Object.assign(config, { isEnterprise: "false", isCloud: "false" });
+      wrapper = await openAndRun(deferred().promise);
+      const signal = mockStreamingSearch.mock.calls[1][0].signal as AbortSignal;
+      await wrapper.setProps({ modelValue: false });
+      expect(signal.aborted).toBe(true);
+      expect(mockCancelStream).not.toHaveBeenCalled();
     });
 
     it("does not call cancel when nothing is running", async () => {

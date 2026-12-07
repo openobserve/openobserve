@@ -463,6 +463,13 @@ describe("usePanelDataLoader: fresh on open", () => {
       expect(fakes.deleteRunningQueries).toHaveBeenCalled();
     });
 
+    it("sends the server-side cancel at unmount on a cloud-only build", async () => {
+      await seedCache(10);
+      await unmountMidRefresh({ isEnterprise: "false", isCloud: "true" });
+
+      expect(fakes.deleteRunningQueries).toHaveBeenCalled();
+    });
+
     it("skips the server-side cancel at unmount on OSS, which has no query manager route", async () => {
       await seedCache(10);
       await unmountMidRefresh({ isEnterprise: "false", isCloud: "false" });

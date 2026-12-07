@@ -16,6 +16,7 @@
 import { generateTraceContext } from "@/utils/zincutils";
 import { patchLargeNumbersInJson } from "@/utils/nsFieldsPatch";
 import http from "./http";
+import { hasQueryManager } from "@/utils/queryManager";
 import analytics from "./product_analytics";
 import type {
   OrgTraceTimeRangeResponse,
@@ -476,6 +477,7 @@ const search = {
     org_identifier: string,
     queries: { trace_id: string; org_id: string }[],
   ) => {
+    if (!hasQueryManager()) return Promise.reject(new Error("Query manager is not available"));
     const url = `/api/${org_identifier}/query_manager/cancel`;
     return http().put(url, queries);
   },

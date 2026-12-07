@@ -27,8 +27,8 @@ import {
   computed,
 } from "vue";
 import queryService from "../../services/search";
+import { hasQueryManager } from "@/utils/queryManager";
 import { useStore } from "vuex";
-import config from "@/aws-exports";
 
 import { usePanelCache } from "./usePanelCache";
 import {
@@ -427,9 +427,7 @@ export const usePanelDataLoader = (
       traceIds.forEach((traceId: string) => {
         cancelStreamQueryBasedOnRequestId({ trace_id: traceId, org_id: orgId });
       });
-      // The query manager cancel route exists only in enterprise and cloud builds.
-      // On OSS the request answers 401, which ends the session.
-      if (config.isEnterprise == "true" || config.isCloud == "true") {
+      if (hasQueryManager()) {
         queryService.delete_running_queries(orgId, traceIds)?.catch?.(() => {});
       }
     } catch (error) {

@@ -142,6 +142,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :elapsed="elapsedLabel"
                   rerun
                   :reference="lastRun ? formatTime(lastRun.tookMs) : null"
+                  :cancellable="canCancelAnalyze"
                   @cancel="cancelAnalyze"
                 />
               </div>
@@ -156,6 +157,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :elapsed="elapsedLabel"
               :rerun="false"
               :reference="lastSearchTook"
+              :cancellable="canCancelAnalyze"
               @cancel="cancelAnalyze"
             />
             <AnalyzeStartCard
@@ -221,7 +223,7 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import ODialog from "@/lib/overlay/Dialog/ODialog.vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import streamingSearch from "@/services/streaming_search";
-import config from "@/aws-exports";
+import { hasQueryManager } from "@/utils/queryManager";
 import { useSearchStream } from "@/composables/useLogs/useSearchStream";
 import { searchState } from "@/composables/useLogs/searchState";
 import { generateTraceContext } from "@/utils/zincutils";
@@ -289,6 +291,7 @@ const planError = ref("");
 const logicalPlan = ref("");
 const physicalPlan = ref("");
 const analyzeState = ref<AnalyzeState>("idle");
+const canCancelAnalyze = hasQueryManager();
 const analyzeError = ref("");
 const stoppedAfterMs = ref(0);
 const runStartedAt = ref(0);
@@ -562,9 +565,7 @@ function stopServerQuery() {
   const traceId = analyzeTraceId;
   analyzeTraceId = "";
   if (!traceId) return;
-  // The query manager cancel route exists only in enterprise and cloud builds.
-  // On OSS the request answers 401, which ends the session.
-  if (config.isEnterprise !== "true" && config.isCloud !== "true") return;
+  if (!hasQueryManager()) return;
   Promise.resolve()
     .then(() =>
       streamingSearch.cancelStream({

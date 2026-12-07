@@ -200,6 +200,20 @@ describe("useCancelQuery", () => {
       ]);
     });
 
+    it("sends the server-side cancel on a cloud-only build", () => {
+      Object.assign(config, { isEnterprise: "false", isCloud: "true" });
+      mockQueryService.delete_running_queries.mockResolvedValue({ data: [] });
+
+      const composable = useCancelQuery(t);
+      composable.searchRequestTraceIds(["trace1"]);
+
+      composable.cancelQuery();
+
+      expect(mockQueryService.delete_running_queries).toHaveBeenCalledWith(expect.anything(), [
+        "trace1",
+      ]);
+    });
+
     it("skips the server-side cancel on OSS, which has no query manager route", () => {
       Object.assign(config, { isEnterprise: "false", isCloud: "false" });
       mockQueryService.delete_running_queries.mockResolvedValue({ data: [] });

@@ -1,9 +1,9 @@
 import { ref } from "vue";
 import useNotifications from "@/composables/useNotifications";
 import queryService from "../../services/search";
+import { hasQueryManager } from "@/utils/queryManager";
 import { useStore } from "vuex";
 import type { TranslateFn } from "@/types/i18n";
-import config from "@/aws-exports";
 
 /**
  * Provides a composable to cancel running queries.
@@ -39,9 +39,7 @@ const useCancelQuery = (t: TranslateFn) => {
       return;
     }
 
-    // The query manager cancel route exists only in enterprise and cloud builds.
-    // On OSS the request answers 401, which ends the session.
-    if (config.isEnterprise !== "true" && config.isCloud !== "true") {
+    if (!hasQueryManager()) {
       traceIdRef.value = [];
       return;
     }
