@@ -32,6 +32,7 @@ import {
   backendConfiguration,
   fetchFailureClass,
   hostLooksValid,
+  normalizeHost,
   isForbidden,
   isStoreDisabled,
   providerRefusal,
@@ -79,11 +80,27 @@ describe("secretStore helpers", () => {
     expect(backendConfiguration(t, azure)).toContain("T1");
   });
 
-  it("accepts host patterns and rejects URLs", () => {
+  it("accepts host patterns and saved pins, and rejects other URLs", () => {
     expect(hostLooksValid("*.example.com")).toBe(true);
     expect(hostLooksValid("api.example.com:8443")).toBe(true);
-    for (const bad of ["https://x.com", "x.com/path", "a b", "u@x.com", ""])
+    for (const saved of ["https://hooks.slack.com:443", "https://x.com:8443/", "HTTPS://x.com"])
+      expect(hostLooksValid(saved)).toBe(true);
+    for (const bad of [
+      "https://x.com:443/path",
+      "http://x.com:443",
+      "x.com/path",
+      "a b",
+      "u@x.com",
+      "",
+    ])
       expect(hostLooksValid(bad)).toBe(false);
+  });
+
+  it("normalises hosts to the saved form", () => {
+    for (const h of ["X.com", " x.com ", "https://x.com:443", "https://X.com:443/", "x.com:443"])
+      expect(normalizeHost(h)).toBe("x.com");
+    expect(normalizeHost("x.com:8443")).toBe("x.com:8443");
+    expect(normalizeHost("*.Example.com")).toBe("*.example.com");
   });
 
   it("maps fetch failure classes to copy without provider bodies", () => {
@@ -120,6 +137,9 @@ describe("secret form", () => {
     const r = parse({ allowed_hosts: [...s.allowed_hosts, "new.example.com"] }, s, "replacing");
     expect(messages(r).value).toBe(t("secrets.errors.valueRequired"));
     expect(addedHosts(["A.com"], ["a.com", "b.com"])).toEqual(["b.com"]);
+    expect(addedHosts(["https://a.com:443"], ["a.com", "A.com/", "a.com:8443"])).toEqual([
+      "a.com:8443",
+    ]);
   });
 
   it("does not check pointer fields the caller may not change", () => {

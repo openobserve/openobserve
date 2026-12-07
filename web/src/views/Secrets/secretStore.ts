@@ -74,9 +74,21 @@ export const sourceLabel = (
 export const usedByCount = (s: SecretItem): number =>
   (s.used_by?.names?.length ?? 0) + (s.used_by?.others ?? 0);
 
-// A host pattern never carries a scheme, path, query or whitespace; the server owns the rest.
-export const hostLooksValid = (host: string): boolean =>
-  host.length > 0 && !/[\s/?#@]/.test(host) && !host.includes("://");
+/** Lowercase, no `https://`, no `:443`, no trailing `/`: the form the server now saves. [pure] */
+export const normalizeHost = (host: string): string =>
+  host
+    .trim()
+    .toLowerCase()
+    .replace(/^https:\/\//, "")
+    .replace(/\/$/, "")
+    .replace(/:443$/, "");
+
+// As the server pin parser: older rows carry `https://` and a trailing `/`; any other scheme,
+// path, query or whitespace is refused, and the server owns the rest.
+export const hostLooksValid = (host: string): boolean => {
+  const h = host.replace(/^https:\/\//i, "").replace(/\/$/, "");
+  return h.length > 0 && !/[\s/?#@]/.test(h) && !h.includes("://");
+};
 
 export interface StoreFailure {
   status: number;

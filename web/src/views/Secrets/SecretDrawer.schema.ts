@@ -18,7 +18,7 @@ import { z } from "zod";
 import type { SecretInputState } from "@/lib/forms/SecretInput/OSecretInput.types";
 import type { SecretItem, SecretSource, UpdateSecretRequest } from "@/services/secrets";
 import type { TranslateFn } from "@/types/i18n";
-import { SECRET_NAME, hostLooksValid } from "./secretStore";
+import { SECRET_NAME, hostLooksValid, normalizeHost } from "./secretStore";
 
 export const MIN_VALUE_LENGTH = 4;
 
@@ -33,8 +33,8 @@ export interface SecretFormContext {
 
 /** Hosts in `next` that `before` did not allow; adding one to a local secret needs the value again. [pure] */
 export const addedHosts = (before: readonly string[], next: readonly string[]): string[] => {
-  const known = new Set(before.map((h) => h.trim().toLowerCase()));
-  return next.filter((h) => !known.has(h.trim().toLowerCase()));
+  const known = new Set(before.map(normalizeHost));
+  return next.filter((h) => !known.has(normalizeHost(h)));
 };
 
 export const makeSecretSchema = (t: TranslateFn, ctx: SecretFormContext) =>

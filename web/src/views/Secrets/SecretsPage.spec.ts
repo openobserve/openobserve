@@ -170,6 +170,37 @@ describe("SecretsPage", () => {
       expect(api.update).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ["bare", ["hooks.slack.com", "api.example.com:8443", "*.pagerduty.com"]],
+      ["legacy", ["https://hooks.slack.com:443", "https://api.example.com:8443"]],
+    ])("saves a description-only edit of a secret with %s saved hosts", async (_, hosts) => {
+      const s = secretItem({ allowed_hosts: hosts });
+      const wrapper = await render(ok({ secrets: [s] }));
+      const drawer = await openDrawer(wrapper, s);
+      api.update.mockResolvedValue(ok({}));
+      drawer.form.setFieldValue("description", "Rotated");
+      await drawer.form.handleSubmit();
+      await flushPromises();
+      expect(api.update).toHaveBeenCalledWith(expect.any(String), "s1", {
+        description: "Rotated",
+      });
+    });
+
+    it("does not ask for the value when a legacy host is retyped bare", async () => {
+      const s = secretItem({ allowed_hosts: ["https://hooks.slack.com:443"] });
+      const wrapper = await render(ok({ secrets: [s] }));
+      const drawer = await openDrawer(wrapper, s);
+      api.update.mockResolvedValue(ok({}));
+      drawer.form.setFieldValue("allowed_hosts", ["Hooks.Slack.com"]);
+      await flushPromises();
+      expect(drawer.valueState).toBe("unchanged");
+      await drawer.form.handleSubmit();
+      await flushPromises();
+      expect(api.update).toHaveBeenCalledWith(expect.any(String), "s1", {
+        allowed_hosts: ["Hooks.Slack.com"],
+      });
+    });
+
     it("shows a 403 on save as a banner, not a field error", async () => {
       const wrapper = await render();
       const drawer = await openDrawer(wrapper, null);
