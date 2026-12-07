@@ -2688,7 +2688,7 @@ export function useAlertForm(
     if (tab === "sql") {
       if (!qc.sql || String(qc.sql).trim() === "") {
         activeTab.value = "condition";
-        hooks.showSection?.("condition");
+        hooks.showSection?.("watch");
         toast({
           variant: "error",
           message: t("alerts.messages.sqlQueryEmpty"),
@@ -2698,7 +2698,7 @@ export function useAlertForm(
       const flagIsStale = freshSqlCheckFollows && formData.value.is_real_time === "false";
       if (sqlQueryErrorMsg.value?.trim() && !flagIsStale) {
         activeTab.value = "condition";
-        hooks.showSection?.("condition");
+        hooks.showSection?.("watch");
         focusSqlError();
         toast({
           variant: "error",
@@ -2709,7 +2709,7 @@ export function useAlertForm(
     } else if (tab === "promql") {
       if (!qc.promql || String(qc.promql).trim() === "") {
         activeTab.value = "condition";
-        hooks.showSection?.("condition");
+        hooks.showSection?.("watch");
         toast({
           variant: "error",
           message: t("alerts.messages.promqlQueryEmpty"),
@@ -2738,7 +2738,7 @@ export function useAlertForm(
     if (!String(qc.sql ?? "").trim()) return "passed";
     const blockOnQuery = (message?: I18nText) => {
       activeTab.value = "condition";
-      hooks.showSection?.("condition");
+      hooks.showSection?.("watch");
       if (message) toast({ variant: "error", message });
       return "blocked" as const;
     };
@@ -2854,7 +2854,7 @@ export function useAlertForm(
       });
 
       activeTab.value = "condition";
-      hooks.showSection?.("condition");
+      hooks.showSection?.("watch");
       return false;
     }
 

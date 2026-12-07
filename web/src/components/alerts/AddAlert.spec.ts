@@ -424,7 +424,7 @@ describe("AddAlert (OForm owner)", () => {
 
     // Save is clicked straight from the editor: the blur check has not run yet,
     // so save itself must validate the SQL it is about to send.
-    it("blocks a SQL save when the SQL check reports an error", async () => {
+    it("blocks a SQL save and jumps to the watch section when the SQL check reports an error", async () => {
       vi.mocked(searchService.search).mockRejectedValueOnce({
         response: { status: 400, data: { message: "Invalid syntax" } },
       });
@@ -440,7 +440,7 @@ describe("AddAlert (OForm owner)", () => {
       await form.handleSubmit();
       await flushPromises();
 
-      expect(scrollToSection).toHaveBeenCalledWith("condition");
+      expect(scrollToSection).toHaveBeenCalledWith("watch");
       expect(vi.mocked(searchService.search).mock.calls[0][0]).toMatchObject({
         validate: true,
         query: { query: { sql: "SELECT * FROM logs" } },
@@ -483,7 +483,7 @@ describe("AddAlert (OForm owner)", () => {
         wrapper.vm.$refs.snapScrollRef.scrollToSection = scrollToSection;
 
         await wrapper.vm.form.handleSubmit();
-        await vi.waitFor(() => expect(scrollToSection).toHaveBeenCalledWith("condition"), {
+        await vi.waitFor(() => expect(scrollToSection).toHaveBeenCalledWith("watch"), {
           timeout: 2000,
         });
         await flushPromises();
@@ -556,7 +556,7 @@ describe("AddAlert (OForm owner)", () => {
 
         await saveSettled();
 
-        expect(scrollToSection).toHaveBeenCalledWith("condition");
+        expect(scrollToSection).toHaveBeenCalledWith("watch");
         expect(wrapper.vm.vrlFunctionError).toBe("vrl failed");
         expect(wrapper.vm.sqlQueryErrorMsg).toBe("");
         expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
@@ -806,7 +806,7 @@ describe("AddAlert (OForm owner)", () => {
       await form.handleSubmit();
       await flushPromises();
 
-      expect(scrollToSection).toHaveBeenCalledWith("condition");
+      expect(scrollToSection).toHaveBeenCalledWith("watch");
 
       expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
       expect(toast).toHaveBeenCalledWith(
