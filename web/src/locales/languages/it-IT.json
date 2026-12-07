@@ -12632,6 +12632,7 @@
     "edit": "Modifica",
     "clone": "Clona avviso",
     "search": "Cerca avviso",
+    "tagFilter": "Filtra per tag",
     "name": "Nome",
     "addConditions": "Aggiungi condizioni",
     "addCondition": "Aggiungi condizione",
@@ -20336,13 +20337,13 @@
         "issue": "Problema",
         "multiple": "Multiplo",
         "issueCount": "({count})",
-        "numericIssue": "{name} {value} (sano {operator} {threshold})",
-        "namedIssue": "{name}: {value} (sano: {rule})",
+        "numericIssue": "{name} {value} (ottimale {operator} {threshold})",
+        "namedIssue": "{name}: {value} (ottimale: {rule})",
         "failingScores": "Punteggi non superati",
         "failingCount": "{count} non superati",
         "failingScoresLabel": "{count} punteggio non superato: {names} | {count} punteggi non superati: {names}",
-        "openEvaluator": "Apri traccia del valutatore",
-        "openNamedEvaluator": "Apri traccia del valutatore per {name}"
+        "openEvaluator": "Apri la traccia del valutatore",
+        "openNamedEvaluator": "Apri la traccia del valutatore per {name}"
       },
       "inQueue": {
         "none": "Non in coda",
@@ -20908,7 +20909,7 @@
       "import": {
         "title": "Importa dataset",
         "submit": "Importa",
-        "itemsError": "Dataset creato, ma l'importazione CSV non è riuscita. Usa Importa elementi per riprovare.",
+        "itemsError": "Dataset creato, ma l'importazione del CSV non è riuscita. Usa Importa elementi per riprovare.",
         "errors": {
           "file": "Scegli un file CSV da importare"
         }

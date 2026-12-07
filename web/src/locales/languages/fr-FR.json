@@ -12632,6 +12632,7 @@
     "edit": "Modifier",
     "clone": "Cloner l'alerte",
     "search": "Rechercher une alerte",
+    "tagFilter": "Filtrer par étiquette",
     "name": "Nom",
     "addConditions": "Ajouter des conditions",
     "addCondition": "Ajouter une condition",
@@ -20908,7 +20909,7 @@
       "import": {
         "title": "Importer un jeu de données",
         "submit": "Importer",
-        "itemsError": "Le jeu de données a été créé, mais l'import CSV a échoué. Utilisez « Importer des éléments » pour réessayer.",
+        "itemsError": "Jeu de données créé, mais l'import CSV a échoué. Utilisez Importer des éléments pour réessayer.",
         "errors": {
           "file": "Choisissez un fichier CSV à importer"
         }

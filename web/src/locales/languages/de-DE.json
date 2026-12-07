@@ -12632,6 +12632,7 @@
     "edit": "Bearbeiten",
     "clone": "Alarm klonen",
     "search": "Alarm suchen",
+    "tagFilter": "Nach Tag filtern",
     "name": "Name",
     "addConditions": "Bedingungen hinzufügen",
     "addCondition": "Bedingung hinzufügen",
@@ -20338,9 +20339,9 @@
         "issueCount": "({count})",
         "numericIssue": "{name} {value} (gesund {operator} {threshold})",
         "namedIssue": "{name}: {value} (gesund: {rule})",
-        "failingScores": "Fehlschlagende Scores",
-        "failingCount": "{count} fehlschlagend",
-        "failingScoresLabel": "{count} fehlschlagender Score: {names} | {count} fehlschlagende Scores: {names}",
+        "failingScores": "Fehlgeschlagene Bewertungen",
+        "failingCount": "{count} fehlgeschlagen",
+        "failingScoresLabel": "{count} fehlgeschlagene Bewertung: {names} | {count} fehlgeschlagene Bewertungen: {names}",
         "openEvaluator": "Evaluator-Trace öffnen",
         "openNamedEvaluator": "Evaluator-Trace für {name} öffnen"
       },
@@ -20908,7 +20909,7 @@
       "import": {
         "title": "Dataset importieren",
         "submit": "Importieren",
-        "itemsError": "Dataset erstellt, aber der CSV-Import ist fehlgeschlagen. Versuchen Sie es über „Elemente importieren“ erneut.",
+        "itemsError": "Dataset erstellt, aber der CSV-Import ist fehlgeschlagen. Verwenden Sie Elemente importieren, um es erneut zu versuchen.",
         "errors": {
           "file": "Wählen Sie eine CSV-Datei zum Importieren"
         }

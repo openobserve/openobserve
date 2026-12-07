@@ -12632,6 +12632,7 @@
     "edit": "Bewerken",
     "clone": "Alarm klonen",
     "search": "Alarm zoeken",
+    "tagFilter": "Filteren op label",
     "name": "Naam",
     "addConditions": "Voorwaarden toevoegen",
     "addCondition": "Conditie toevoegen",
@@ -20342,7 +20343,7 @@
         "failingCount": "{count} mislukt",
         "failingScoresLabel": "{count} mislukte score: {names} | {count} mislukte scores: {names}",
         "openEvaluator": "Evaluatortrace openen",
-        "openNamedEvaluator": "Evaluatortrace voor {name} openen"
+        "openNamedEvaluator": "Evaluatortrace openen voor {name}"
       },
       "inQueue": {
         "none": "Niet in de wachtrij",

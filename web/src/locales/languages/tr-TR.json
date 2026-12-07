@@ -12632,6 +12632,7 @@
     "edit": "Düzenle",
     "clone": "Uyarıyı klonla",
     "search": "Uyarı ara",
+    "tagFilter": "Etikete göre filtrele",
     "name": "İsim",
     "addConditions": "Koşulları Ekle",
     "addCondition": "Koşul Ekle",
@@ -18755,7 +18756,7 @@
       "compareEntryHint": "Bu aracının iki sürümünü yan yana karşılaştırın",
       "failedToLoad": "İçgörüler yüklenemedi",
       "retry": "Yeniden Dene",
-      "cancelledDescription": "Hiçbir sonuç yüklenmedi. Insights'ı yüklemek için yenileyin.",
+      "cancelledDescription": "Sonuç yüklenmedi. Insights verilerini yüklemek için yenileyin.",
       "noAgentsInRange": "Bu Aralıkta Aracı Yok",
       "noAgentsDescription": "Seçili zaman aralığında hiçbir GenAI ajanı algılanmadı. Daha geniş bir aralık deneyin, Akış sekmesine geçin veya Ajan Eşlemesi'ni yapılandırın.",
       "viewByStream": "Akışa Göre Görüntüle",
@@ -20906,7 +20907,7 @@
       "deleteSuccess": "Veri seti silindi",
       "deleteError": "Veri seti silinemedi",
       "import": {
-        "title": "Veri Kümesi İçe Aktarma",
+        "title": "Veri Kümesi İçe Aktar",
         "submit": "İçe Aktar",
         "itemsError": "Veri kümesi oluşturuldu ancak CSV içe aktarımı başarısız oldu. Yeniden denemek için Öğeleri İçe Aktar'ı kullanın.",
         "errors": {

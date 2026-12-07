@@ -12632,6 +12632,7 @@
     "edit": "Editar",
     "clone": "Clonar alerta",
     "search": "Pesquisar alertas",
+    "tagFilter": "Filtrar por etiqueta",
     "name": "Nome",
     "addConditions": "Adicionar condições",
     "addCondition": "Adicionar condição",

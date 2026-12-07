@@ -12627,6 +12627,7 @@
     "edit": "編輯",
     "clone": "複製警示",
     "search": "搜尋警示",
+    "tagFilter": "依標籤篩選",
     "name": "名稱",
     "addConditions": "新增條件",
     "addCondition": "新增條件",
@@ -20331,11 +20332,11 @@
         "issue": "問題",
         "multiple": "多個",
         "issueCount": "({count})",
-        "numericIssue": "{name} {value}（健康值 {operator} {threshold}）",
-        "namedIssue": "{name}：{value}（健康值：{rule}）",
+        "numericIssue": "{name} {value}（健康 {operator} {threshold}）",
+        "namedIssue": "{name}：{value}（健康：{rule}）",
         "failingScores": "未通過的評分",
         "failingCount": "{count} 項未通過",
-        "failingScoresLabel": "{count} 項未通過的評分：{names} | {count} 項未通過的評分：{names}",
+        "failingScoresLabel": "{count} 個未通過評分：{names} | {count} 個未通過評分：{names}",
         "openEvaluator": "開啟評估器追蹤",
         "openNamedEvaluator": "開啟 {name} 的評估器追蹤"
       },
@@ -20912,7 +20913,7 @@
         "title": "新增資料集",
         "errors": {
           "name": "名稱為必填",
-          "nameInUse": "其他資料集已使用此名稱"
+          "nameInUse": "已有其他資料集使用此名稱"
         },
         "nameLabel": "名稱",
         "namePlaceholder": "例如：支援回覆品質",

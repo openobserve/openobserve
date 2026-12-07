@@ -12632,6 +12632,7 @@
     "edit": "Editar",
     "clone": "Clonar alerta",
     "search": "Buscar alerta",
+    "tagFilter": "Filtrar por etiqueta",
     "name": "Nombre",
     "addConditions": "Agregar condiciones",
     "addCondition": "Agregar condición",
@@ -20336,13 +20337,13 @@
         "issue": "Problema",
         "multiple": "Múltiple",
         "issueCount": "({count})",
-        "numericIssue": "{name} {value} (saludable {operator} {threshold})",
-        "namedIssue": "{name}: {value} (saludable: {rule})",
-        "failingScores": "Puntuaciones con fallo",
+        "numericIssue": "{name} {value} (correcto {operator} {threshold})",
+        "namedIssue": "{name}: {value} (correcto: {rule})",
+        "failingScores": "Puntuaciones fallidas",
         "failingCount": "{count} con fallo",
-        "failingScoresLabel": "{count} puntuación con fallo: {names} | {count} puntuaciones con fallo: {names}",
+        "failingScoresLabel": "{count} puntuación fallida: {names} | {count} puntuaciones fallidas: {names}",
         "openEvaluator": "Abrir traza del evaluador",
-        "openNamedEvaluator": "Abrir traza del evaluador de {name}"
+        "openNamedEvaluator": "Abrir traza del evaluador para {name}"
       },
       "inQueue": {
         "none": "No encolado",
@@ -20881,7 +20882,7 @@
     "datasets": {
       "searchPlaceholder": "Buscar conjuntos de datos...",
       "newButton": "Nuevo conjunto de datos",
-      "importButton": "Importar dataset",
+      "importButton": "Importar conjunto de datos",
       "loadError": "No se pudieron cargar los conjuntos de datos",
       "columns": {
         "name": "Nombre",
@@ -20906,18 +20907,18 @@
       "deleteSuccess": "Conjunto de datos eliminado",
       "deleteError": "No se pudo eliminar el conjunto de datos",
       "import": {
-        "title": "Importar dataset",
+        "title": "Importar conjunto de datos",
         "submit": "Importar",
-        "itemsError": "Se creó el dataset, pero la importación del CSV falló. Usa Importar elementos para reintentar.",
+        "itemsError": "Se creó el conjunto de datos, pero la importación del CSV falló. Usa Importar elementos para reintentar.",
         "errors": {
-          "file": "Elige un archivo CSV para importar"
+          "file": "Selecciona un archivo CSV para importar"
         }
       },
       "create": {
         "title": "Nuevo conjunto de datos",
         "errors": {
           "name": "El nombre es obligatorio",
-          "nameInUse": "Otro dataset ya usa este nombre"
+          "nameInUse": "Otro conjunto de datos ya usa este nombre"
         },
         "nameLabel": "Nombre",
         "namePlaceholder": "p. ej. Calidad de respuestas de soporte",
