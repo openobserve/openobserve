@@ -1372,14 +1372,9 @@ const PANEL_TYPE_RANGE_KEYS: ReadonlyArray<[string, I18nKey, string[], number, n
   ["alert_list_max", "dashboard.alertListMax", ["alert-list"], 1, ALERT_LIST_MAX_LIMIT, false],
 ];
 
-const unknownPanelTypeChoices = (panel: any): UnknownChoice[] => {
+const unknownPanelTypeListEntries = (panel: any): UnknownChoice[] => {
   const config = panel?.config ?? {};
   const found: UnknownChoice[] = [];
-  for (const [key, label, types, allowed] of PANEL_TYPE_CHOICE_KEYS) {
-    if (types.includes(panel?.type) && isSetValue(config[key]) && !allowed.includes(config[key])) {
-      found.push({ key, label, value: config[key] });
-    }
-  }
   for (const [key, label, types, allowed] of PANEL_TYPE_LIST_KEYS) {
     if (!types.includes(panel?.type) || !isSetValue(config[key])) continue;
     const values = Array.isArray(config[key]) ? config[key] : [config[key]];
@@ -1388,6 +1383,17 @@ const unknownPanelTypeChoices = (panel: any): UnknownChoice[] => {
     }
   }
   return found;
+};
+
+const unknownPanelTypeChoices = (panel: any): UnknownChoice[] => {
+  const config = panel?.config ?? {};
+  const found: UnknownChoice[] = [];
+  for (const [key, label, types, allowed] of PANEL_TYPE_CHOICE_KEYS) {
+    if (types.includes(panel?.type) && isSetValue(config[key]) && !allowed.includes(config[key])) {
+      found.push({ key, label, value: config[key] });
+    }
+  }
+  return [...found, ...unknownPanelTypeListEntries(panel)];
 };
 
 const unknownPanelChoices = (panel: any): UnknownChoice[] => [
@@ -1793,4 +1799,19 @@ export const unsupportedChoiceEdits = (t: TranslateFn, dashboard: any, opened: a
       unknownPanelChoices(openedPanels.get(panel?.id)),
     ).map((error) => t("dashboard.utils.panelErrorPrefix", { id: panel?.id || "unknown", error })),
   );
+};
+
+/** Import's gate: the dashboard checks plus the panel-type list and range checks the panel editor applies. */
+export const validateImportedDashboardJson = (t: TranslateFn, dashboardJson: any): string[] => {
+  const errors = validateDashboardJson(t, dashboardJson);
+  for (const panel of dashboardPanels(dashboardJson)) {
+    if (!panel?.config) continue;
+    // Unknown single choices still import, as a newer version may add one; list entries do not.
+    const panelErrors: string[] = unknownChoiceErrors(t, unknownPanelTypeListEntries(panel), []);
+    validatePanelTypeRanges(t, panel, panelErrors);
+    for (const error of panelErrors) {
+      errors.push(t("dashboard.utils.panelErrorPrefix", { id: panel?.id || "unknown", error }));
+    }
+  }
+  return errors;
 };

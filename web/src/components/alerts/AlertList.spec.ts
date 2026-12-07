@@ -3799,6 +3799,29 @@ describe("AlertList - ODialog/ODrawer migration", () => {
       );
     });
 
+    it("dates the outcome tooltip in browser time when the chosen zone is unusable", async () => {
+      const { wrapper, row } = await anomalyRow();
+      const previous = store.state.timezone;
+      // The store takes `?timezone=` unchecked; vitest pins TZ=UTC, so browser time is UTC here.
+      store.state.timezone = "Bogus/Zone";
+      try {
+        expect(String(wrapper.vm.runOutcomeTooltip(row))).toContain("2023-11-14 22:13:20");
+      } finally {
+        store.state.timezone = previous;
+      }
+    });
+
+    it("dates the outcome tooltip in the chosen timezone, like the time columns", async () => {
+      const { wrapper, row } = await anomalyRow();
+      const previous = store.state.timezone;
+      store.state.timezone = "America/New_York";
+      try {
+        expect(String(wrapper.vm.runOutcomeTooltip(row))).toContain("2023-11-14 17:13:20");
+      } finally {
+        store.state.timezone = previous;
+      }
+    });
+
     it("marks a firing row under an active downtime as a muted firing", async () => {
       const downtime = { id: "dt-1", name: "Kafka upgrade", ends_at: 1_900_000_000_000_000 };
       const { wrapper, row } = await anomalyRow({ active_downtime: downtime });
