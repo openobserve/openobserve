@@ -15,11 +15,14 @@
 
 //! Per-row downtime decisions for real-time alerts, so a muted service never hides an unmuted one.
 
-use std::collections::{HashMap, HashSet};
 #[cfg(feature = "enterprise")]
 use std::sync::{
-    Arc, LazyLock,
+    LazyLock,
     atomic::{AtomicI64, Ordering},
+};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
 };
 
 use config::{
@@ -68,16 +71,20 @@ pub struct RealtimeMuteSplit {
 impl RealtimeMuteSplit {
     /// `None` unless the org has an alert downtime; `row_cap` is the most rows one alert delivers.
     pub fn for_org(org: &str, row_cap: usize) -> Option<Self> {
-        crate::alerts::downtimes::any_for(org, config::meta::downtimes::TargetModule::Alerts).then(
-            || Self {
-                org: org.to_string(),
-                now: config::utils::time::now_micros(),
-                row_cap,
-                alerts: HashMap::new(),
-                order: Vec::new(),
-                full: 0,
-            },
-        )
+        crate::alerts::downtimes::any_for(org, config::meta::downtimes::TargetModule::Alerts)
+            .then(|| Self::new(org, row_cap))
+    }
+
+    /// A split for an org already known to have an alert downtime.
+    pub(crate) fn new(org: &str, row_cap: usize) -> Self {
+        Self {
+            org: org.to_string(),
+            now: config::utils::time::now_micros(),
+            row_cap,
+            alerts: HashMap::new(),
+            order: Vec::new(),
+            full: 0,
+        }
     }
 
     pub fn seen(&self, key: &str, signature: u64) -> bool {
@@ -100,18 +107,40 @@ impl RealtimeMuteSplit {
     }
 
     /// Files the matching rows of `alert`, keyed as the caller keys its alerts.
-    pub async fn push(&mut self, key: &str, alert: &Alert, rows: Vec<Row>, signature: Option<u64>) {
-        if !self.alerts.contains_key(key) {
-            let entry = AlertEntry {
-                alert: alert.clone(),
-                #[cfg(feature = "enterprise")]
-                scope: scope(&self.org, self.now, alert).await,
-                rows: RowSplit::with_cap(self.row_cap),
-            };
-            self.alerts.insert(key.to_string(), entry);
-            self.order.push(key.to_string());
+    pub async fn push(
+        &mut self,
+        key: &str,
+        alert: &Arc<Alert>,
+        rows: Vec<Row>,
+        signature: Option<u64>,
+    ) {
+        self.prepare(key, alert).await;
+        self.push_prepared(key, rows, signature);
+    }
+
+    /// Reads what classifying `alert`'s rows needs, so they can be filed without awaiting.
+    pub async fn prepare(&mut self, key: &str, alert: &Arc<Alert>) {
+        if self.alerts.contains_key(key) {
+            return;
         }
-        let entry = self.alerts.get_mut(key).expect("inserted above");
+        let entry = AlertEntry {
+            alert: alert.clone(),
+            #[cfg(feature = "enterprise")]
+            scope: scope(&self.org, self.now, alert).await,
+            rows: RowSplit::with_cap(self.row_cap),
+            matched: false,
+        };
+        self.alerts.insert(key.to_string(), entry);
+        self.order.push(key.to_string());
+    }
+
+    /// Files the matching rows of an alert [Self::prepare] has read.
+    pub fn push_prepared(&mut self, key: &str, rows: Vec<Row>, signature: Option<u64>) {
+        let entry = self
+            .alerts
+            .get_mut(key)
+            .expect("the caller prepares each alert it pushes");
+        entry.matched |= !rows.is_empty();
         let was_full = entry.rows.is_full();
         for row in rows {
             push_row(&self.org, self.now, entry, row, signature);
@@ -121,12 +150,27 @@ impl RealtimeMuteSplit {
         }
     }
 
-    /// Spawned by the ingest path after the write, since the verdicts may read service discovery.
-    pub async fn evaluate(self) {
-        let triggers = self.finish().await;
-        if !triggers.is_empty() {
-            super::evaluate_trigger(triggers).await;
+    /// Takes each alert's floor in the request, then classifies and fires off it. [no-fail]
+    pub fn spawn(mut self) {
+        let mut tokens = self.admit(config::utils::time::now_micros());
+        if self.order.is_empty() {
+            return;
         }
+        tokio::spawn(async move {
+            let triggers = self.finish().await;
+            let admitted: Vec<_> = triggers
+                .into_iter()
+                .filter_map(|(alert, rows, mute)| {
+                    let token = tokens.remove(&super::realtime_floor_key(&alert))?;
+                    Some((alert, rows, mute, token))
+                })
+                .collect();
+            // An alert whose rows came to no verdict fired nothing, so its floor ends here.
+            for (floor_key, token) in tokens {
+                super::release_realtime_floor(&floor_key, token);
+            }
+            super::evaluate_trigger(admitted).await;
+        });
     }
 
     /// The alerts with a verdict, ready for `evaluate_trigger`.
@@ -140,14 +184,42 @@ impl RealtimeMuteSplit {
         }
         out
     }
+
+    /// Keeps only the matched alerts whose floor this node grants, returning each floor's token.
+    fn admit(&mut self, now: i64) -> HashMap<String, u64> {
+        let mut tokens = HashMap::new();
+        let alerts = &mut self.alerts;
+        self.order.retain(|key| {
+            let admitted = alerts
+                .get(key)
+                .filter(|entry| entry.matched)
+                .and_then(|entry| {
+                    let token = super::claim_alert_floor(&entry.alert, now)?;
+                    Some((super::realtime_floor_key(&entry.alert), token))
+                });
+            match admitted {
+                Some((floor_key, token)) => {
+                    tokens.insert(floor_key, token);
+                    true
+                }
+                None => {
+                    alerts.remove(key);
+                    false
+                }
+            }
+        });
+        tokens
+    }
 }
 
 struct AlertEntry {
-    alert: Alert,
+    alert: Arc<Alert>,
     /// `None` leaves the rows unmuted, as `realtime_downtime` does without an id or folder.
     #[cfg(feature = "enterprise")]
     scope: Option<Scope>,
     rows: RowSplit,
+    /// A prepared alert no row matched takes no floor, so it stays live for other requests.
+    matched: bool,
 }
 
 /// What a row needs to be classified: the alert's id, folder and identity rules.
@@ -461,7 +533,9 @@ fn push_row(_org: &str, _now: i64, entry: &mut AlertEntry, row: Row, signature: 
 
 #[cfg(feature = "enterprise")]
 async fn finish_entry(org: &str, now: i64, key: &str, entry: AlertEntry) -> TriggerAlertData {
-    let AlertEntry { alert, scope, rows } = entry;
+    let AlertEntry {
+        alert, scope, rows, ..
+    } = entry;
     let Some(scope) = scope else {
         return into_trigger(alert, rows.finish(Dims::new(), |_, _| None));
     };
@@ -490,7 +564,7 @@ async fn finish_entry(_org: &str, _now: i64, _key: &str, entry: AlertEntry) -> T
     into_trigger(entry.alert, entry.rows.finish(Dims::new(), |_, _| None))
 }
 
-fn into_trigger(alert: Alert, verdict: Verdict) -> TriggerAlertData {
+fn into_trigger(alert: Arc<Alert>, verdict: Verdict) -> TriggerAlertData {
     match verdict {
         Verdict::Deliver(rows) => vec![(alert, rows, RealtimeMute::Unmuted)],
         // A suppressed run reads only the downtime, never the rows.
@@ -676,6 +750,30 @@ mod tests {
         let all_muted = split(&["", ""], Some(&["g1", "g2"]), mutes_a)
             .finish(Dims::new(), |_, group| group.map(downtime));
         assert!(matches!(all_muted, Verdict::Suppress(_)));
+    }
+
+    /// A prepared alert that matched nothing takes no floor, so other requests still evaluate it.
+    #[tokio::test]
+    async fn only_a_matched_alert_takes_its_floor() {
+        let alert = || {
+            let mut alert = Alert::default();
+            alert.id = Some(<svix_ksuid::Ksuid as svix_ksuid::KsuidLike>::new(
+                None, None,
+            ));
+            alert.org_id = "org1".to_string();
+            Arc::new(alert)
+        };
+        let (matched, unmatched) = (alert(), alert());
+        let mut split = RealtimeMuteSplit::new("org1", 1);
+        split.prepare("matched", &matched).await;
+        split.prepare("unmatched", &unmatched).await;
+        split.push_prepared("matched", vec![row("a")], None);
+        let tokens = split.admit(config::utils::time::now_micros());
+        assert_eq!(
+            tokens.keys().collect::<Vec<_>>(),
+            vec![&super::super::realtime_floor_key(&matched)]
+        );
+        assert_eq!(split.order, vec!["matched".to_string()]);
     }
 
     #[cfg(feature = "enterprise")]

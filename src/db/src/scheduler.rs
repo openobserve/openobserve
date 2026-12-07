@@ -76,6 +76,30 @@ pub async fn update_trigger(
     Ok(())
 }
 
+/// Wins or loses a realtime firing for this region, replicating a win to the super cluster.
+/// [weak: replication may fail after a local change; the remote region may fire once, or stay
+/// silenced until the window ends]
+pub async fn claim_realtime_trigger(claim: &Trigger, now: i64) -> Result<bool> {
+    let won = infra_scheduler::claim_realtime(claim, now).await?;
+    #[cfg(feature = "enterprise")]
+    replicate_realtime(won, claim.clone()).await;
+    Ok(won)
+}
+
+/// Ends this firing's claim only, replicating the live row to the super cluster.
+/// [weak: replication may fail after a local change; the remote region may fire once, or stay
+/// silenced until the window ends]
+pub async fn release_realtime_trigger(claim: &Trigger, now: i64) -> Result<bool> {
+    let released = infra_scheduler::release_realtime(claim, now).await?;
+    #[cfg(feature = "enterprise")]
+    {
+        let mut live = claim.clone();
+        live.next_run_at = now;
+        replicate_realtime(released, live).await;
+    }
+    Ok(released)
+}
+
 #[allow(clippy::too_many_arguments)]
 #[inline]
 pub async fn update_status(
@@ -189,6 +213,33 @@ pub async fn clear() -> Result<()> {
     infra_scheduler::clear().await
 }
 
+/// The local change is committed, so a failed replication is logged and never undoes it.
+#[cfg(feature = "enterprise")]
+async fn replicate_realtime(changed: bool, row: Trigger) {
+    if get_o2_config().super_cluster.enabled {
+        replicate_change(changed, row, super_cluster::queue::scheduler_update).await;
+    }
+}
+
+/// Sends a committed change to `replicate`, logging a failure instead of returning it.
+#[cfg(any(feature = "enterprise", test))]
+async fn replicate_change<F, Fut, E>(changed: bool, row: Trigger, replicate: F)
+where
+    F: FnOnce(Trigger) -> Fut,
+    Fut: std::future::Future<Output = std::result::Result<(), E>>,
+    E: std::fmt::Display,
+{
+    if !changed {
+        return;
+    }
+    let (org, module_key) = (row.org.clone(), row.module_key.clone());
+    if let Err(e) = replicate(row).await {
+        log::error!(
+            "[SCHEDULER] realtime alert {org}/{module_key} changed here but did not replicate: {e}"
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
@@ -237,5 +288,21 @@ mod tests {
 
         // The result might be an error due to missing database/trigger, but it shouldn't panic
         assert!(result.is_ok() || result.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_only_a_changed_realtime_row_replicates_and_a_failure_is_not_returned() {
+        let calls = std::sync::Mutex::new(Vec::new());
+        let failing = |row: Trigger| {
+            calls.lock().unwrap().push(row.module_key);
+            async { Err::<(), _>("queue down") }
+        };
+        let row = |key: &str| Trigger {
+            module_key: key.to_string(),
+            ..Default::default()
+        };
+        replicate_change(false, row("unchanged"), &failing).await;
+        replicate_change(true, row("changed"), &failing).await;
+        assert_eq!(*calls.lock().unwrap(), vec!["changed".to_string()]);
     }
 }

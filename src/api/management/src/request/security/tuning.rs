@@ -925,7 +925,7 @@ async fn exception_targets(org_id: &str, alert_id: &str) -> Vec<ExceptionTarget>
                 && (alert_id == ALL_DETECTIONS
                     || alert.id.is_some_and(|id| id.to_string() == alert_id))
         })
-        .map(|(_, (_, alert))| alert.clone())
+        .map(|(_, (_, alert))| config::meta::alerts::alert::Alert::clone(alert))
         .collect();
     let mut schemas: std::collections::HashMap<(String, String), Vec<String>> =
         std::collections::HashMap::new();

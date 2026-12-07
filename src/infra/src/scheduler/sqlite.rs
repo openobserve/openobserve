@@ -33,7 +33,7 @@ SET status = $1, start_time = $2, claim_epoch = claim_epoch + 1,
 WHERE id IN (
     SELECT id FROM scheduled_jobs
     WHERE status = $6 AND next_run_at <= $7
-      AND NOT (is_realtime = $8 AND is_silenced = $9)
+      AND NOT (is_realtime = $8 AND is_silenced = $9) AND NOT (is_realtime AND module = $11)
     ORDER BY next_run_at, id LIMIT $10
 )
 RETURNING *;"#;
@@ -45,6 +45,7 @@ WHERE id IN (
     SELECT id FROM scheduled_jobs
     WHERE status = $6 AND next_run_at <= $7
       AND NOT (is_realtime = $8 AND is_silenced = $9) AND module = $10
+      AND NOT (is_realtime AND module = $12)
     ORDER BY next_run_at, id LIMIT $11
 )
 RETURNING *;"#;
@@ -569,7 +570,7 @@ INSERT INTO scheduled_jobs (org, module, module_key, is_realtime, is_silenced, s
         // Sqlite holds the single global CLIENT_RW write lock here, so there is no per-module
         // advisory lock — all writes are already serialized (single-node/dev backend). The
         // `module` filter still scopes which rows a per-module puller claims; see postgres.rs for
-        // the C3 lock rationale. Legacy `None` string is byte-identical (LIMIT $10).
+        // the C3 lock rationale.
         let query = if module.is_some() {
             PULL_QUERY_BY_MODULE
         } else {
@@ -591,6 +592,8 @@ INSERT INTO scheduled_jobs (org, module, module_key, is_realtime, is_silenced, s
             q = q.bind(m);
         }
         q = q.bind(concurrency);
+        // Realtime alerts end their silence by time, so the scheduler never wakes them.
+        q = q.bind(TriggerModule::Alert);
         let jobs: Vec<Trigger> = q.fetch_all(&client).await?;
         Ok(jobs)
     }
@@ -876,6 +879,7 @@ mod tests {
                 .bind(false)
                 .bind(TriggerModule::OncallSlackSync)
                 .bind(10_i64)
+                .bind(TriggerModule::Alert)
                 .fetch_all(&self.0)
                 .await
                 .unwrap()
@@ -1053,6 +1057,50 @@ mod tests {
         let shared = scheduler::pull(1000, 60, 60, None).await.unwrap();
         assert!(claimed(shared, &org).is_none());
         scheduler::delete(&org, module, "engine").await.unwrap();
+    }
+
+    /// R5: a realtime alert's silence ends by time, so no pull ever wakes its row.
+    #[tokio::test]
+    async fn a_due_silenced_realtime_alert_row_is_never_pulled() {
+        let cfg = config::get_config();
+        if !(cfg.common.meta_store.is_empty() || cfg.common.meta_store == "sqlite") {
+            return;
+        }
+        std::fs::create_dir_all(&cfg.common.data_db_dir).unwrap();
+        scheduler::init().await.unwrap();
+        let _serial = WATCH_LOCK.lock().await;
+        let org = format!("realtime_pull_{}", now_micros());
+        for (key, is_realtime) in [("realtime", true), ("scheduled", false)] {
+            sqlx::query(
+                "INSERT INTO scheduled_jobs (org, module, module_key, is_realtime, is_silenced, \
+                 status, retries, next_run_at, data) VALUES ($1, $2, $3, $4, true, $5, 0, 1, '')",
+            )
+            .bind(&org)
+            .bind(TriggerModule::Alert)
+            .bind(key)
+            .bind(is_realtime)
+            .bind(TriggerStatus::Waiting)
+            .execute(&*super::CLIENT_RW)
+            .await
+            .unwrap();
+        }
+        let mut pulled = scheduler::pull(1000, 60, 60, None).await.unwrap();
+        pulled.extend(
+            scheduler::pull(1000, 60, 60, Some(TriggerModule::Alert))
+                .await
+                .unwrap(),
+        );
+        let keys: Vec<_> = pulled
+            .into_iter()
+            .filter(|t| t.org == org)
+            .map(|t| t.module_key)
+            .collect();
+        assert_eq!(keys, vec!["scheduled".to_string()]);
+        sqlx::query("DELETE FROM scheduled_jobs WHERE org = $1")
+            .bind(&org)
+            .execute(&*super::CLIENT_RW)
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

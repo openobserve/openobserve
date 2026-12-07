@@ -36,6 +36,7 @@ WITH jobs_to_pull AS (
     SELECT id
     FROM scheduled_jobs
     WHERE status = $6 AND next_run_at <= $7 AND NOT (is_realtime = $8 AND is_silenced = $9)
+      AND NOT (is_realtime AND module = $11)
     ORDER BY next_run_at, id
     LIMIT $10
     FOR UPDATE SKIP LOCKED
@@ -57,7 +58,7 @@ WITH jobs_to_pull AS (
     SELECT id
     FROM scheduled_jobs
     WHERE status = $6 AND next_run_at <= $7 AND NOT (is_realtime = $8 AND is_silenced = $9)
-      AND module = $10
+      AND module = $10 AND NOT (is_realtime AND module = $12)
     ORDER BY next_run_at, id
     LIMIT $11
     FOR UPDATE SKIP LOCKED
@@ -909,6 +910,8 @@ INSERT INTO scheduled_jobs (org, module, module_key, is_realtime, is_silenced, s
             q = q.bind(m);
         }
         q = q.bind(concurrency);
+        // Realtime alerts end their silence by time, so the scheduler never wakes them.
+        q = q.bind(TriggerModule::Alert);
         let jobs: Vec<Trigger> = match q.fetch_all(&mut *tx).await {
             Ok(jobs) => jobs,
             Err(e) => {
@@ -1240,6 +1243,7 @@ mod tests {
                 .bind(false)
                 .bind(TriggerModule::OncallSlackSync)
                 .bind(10_i64)
+                .bind(TriggerModule::Alert)
                 .fetch_all(&self.0)
                 .await
                 .unwrap()
@@ -1321,6 +1325,57 @@ mod tests {
     #[tokio::test]
     async fn another_modules_row_is_untouched() {
         cases::another_modules_row_is_untouched::<PostgresDb>().await;
+    }
+
+    /// R5: a realtime alert's silence ends by time, so neither pull ever wakes its row.
+    #[tokio::test]
+    async fn a_due_silenced_realtime_alert_row_is_never_pulled() {
+        let Some(db) = PostgresDb::fresh().await else {
+            return;
+        };
+        for (key, is_realtime) in [("realtime", true), ("scheduled", false)] {
+            sqlx::query(
+                "INSERT INTO scheduled_jobs (org, module, module_key, is_realtime, is_silenced, \
+                 status, retries, next_run_at, data) VALUES ($1, $2, $3, $4, true, $5, 0, 1, '')",
+            )
+            .bind(ORG)
+            .bind(TriggerModule::Alert)
+            .bind(key)
+            .bind(is_realtime)
+            .bind(TriggerStatus::Waiting)
+            .execute(&db.0)
+            .await
+            .unwrap();
+        }
+        let pull = |query: &'static str, module: Option<TriggerModule>| {
+            let mut q = sqlx::query_as::<_, Trigger>(query)
+                .bind(TriggerStatus::Processing)
+                .bind(2_i64)
+                .bind(TriggerModule::Report)
+                .bind(2_i64)
+                .bind(2_i64)
+                .bind(TriggerStatus::Waiting)
+                .bind(2_i64)
+                .bind(true)
+                .bind(false);
+            if let Some(module) = module {
+                q = q.bind(module);
+            }
+            q.bind(10_i64).bind(TriggerModule::Alert).fetch_all(&db.0)
+        };
+        let by_module = pull(PULL_QUERY_BY_MODULE, Some(TriggerModule::Alert))
+            .await
+            .unwrap();
+        sqlx::query("UPDATE scheduled_jobs SET status = $1")
+            .bind(TriggerStatus::Waiting)
+            .execute(&db.0)
+            .await
+            .unwrap();
+        let legacy = pull(PULL_QUERY, None).await.unwrap();
+        for pulled in [by_module, legacy] {
+            let keys: Vec<_> = pulled.into_iter().map(|t| t.module_key).collect();
+            assert_eq!(keys, vec!["scheduled".to_string()]);
+        }
     }
 
     /// SY-2: no JSON operator in the sync statements (openobserve AGENTS.md).
