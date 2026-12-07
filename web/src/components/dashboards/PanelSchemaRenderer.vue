@@ -2557,7 +2557,7 @@ export default defineComponent({
       return [...new Set(aliases.filter(Boolean))];
     });
 
-    const { findRelatedTelemetry } = useServiceCorrelation();
+    const { findRelatedTelemetry, semanticGroups } = useServiceCorrelation();
     const {
       drilldownArray,
       pointExplore,
@@ -2600,6 +2600,7 @@ export default defineComponent({
       onExemplarClick: exemplarInteraction.onExemplarClick,
       hideChartTooltip: () => chartRendererRef.value?.chart?.dispatchAction?.({ type: "hideTip" }),
       findRelatedTelemetry,
+      semanticGroups,
       allowPointExplore,
       sqlResultIndex: (position: number) => sqlResultIndex(position),
     });

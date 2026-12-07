@@ -582,11 +582,14 @@ describe("usePanelDrilldown point menu", () => {
       });
       await flushPromises();
 
+      // The point's own slice, and the service by name when nothing else matches, as the other views ask.
       expect(deps.findRelatedTelemetry).toHaveBeenCalledWith(
         { timestamp: BUCKET * 1000, fields: { service: "cart" } },
         "logs",
         5,
         "app",
+        { start: BUCKET * 1000, end: expect.any(Number) },
+        { orByName: true },
       );
       expect(api.pointExplore.value?.traces).toEqual({
         state: "enabled",
@@ -608,6 +611,42 @@ describe("usePanelDrilldown point menu", () => {
         stream: "k8s_pod_cpu",
         filters: [{ field: "service_name", value: "cart-svc" }],
       });
+    });
+
+    it.each([
+      {
+        name: "names no service, it shows the slice and opens only filtered streams",
+        answer: { service_name: "" },
+        traces: "00:05–00:10",
+        metrics: "hidden",
+      },
+      {
+        name: "fits the service in several places, it says so",
+        answer: {
+          service_name: "cart",
+          ambiguous_locations: [{ "k8s-cluster": "c1" }, { "k8s-cluster": "c2" }],
+        },
+        traces: "Traces for service cart · 00:05–00:10 · Showing cart in 2 places: c1 and c2.",
+        metrics: "enabled",
+      },
+    ])("enterprise: when the answer $name", async ({ answer, traces, metrics }) => {
+      appConfig.isEnterprise = "true";
+      const deps = makeDeps();
+      deps.findRelatedTelemetry.mockResolvedValue({
+        correlationData: {
+          ...answer,
+          related_streams: {
+            traces: [{ stream_name: "otel_traces", filters: { k8s_cluster: "c1" } }],
+            metrics: [{ stream_name: "k8s_pod_cpu" }],
+          },
+        },
+      });
+      const api = (lastApi = usePanelDrilldown(deps as any));
+      await api.explorePoint(lineClick);
+      await flushPromises();
+
+      expect(api.pointExplore.value?.traces.detail).toBe(traces);
+      expect(api.pointExplore.value?.metrics.state).toBe(metrics);
     });
 
     it("enterprise: a service with no metric streams hides View metrics and keeps View traces", async () => {
@@ -636,7 +675,14 @@ describe("usePanelDrilldown point menu", () => {
       await api.explorePoint(lineClick);
       await flushPromises();
 
-      expect(deps.findRelatedTelemetry).toHaveBeenCalledWith(expect.anything(), "traces", 5, "app");
+      expect(deps.findRelatedTelemetry).toHaveBeenCalledWith(
+        expect.anything(),
+        "traces",
+        5,
+        "app",
+        expect.anything(),
+        { orByName: true },
+      );
       expect(api.pointExplore.value?.traces.state).toBe("enabled");
       expect(api.pointExplore.value?.metrics.state).toBe("hidden");
     });

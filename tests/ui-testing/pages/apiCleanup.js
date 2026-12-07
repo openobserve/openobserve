@@ -190,6 +190,24 @@ class APICleanup {
         }
     }
 
+    /** Deletes a v2 alert and reports the raw outcome, so a caller can fail on a non-2xx. */
+    async deleteAlertById(alertId, folderId = 'default') {
+        const response = await this._fetch(`${this.baseUrl}/api/v2/${this.org}/alerts/${alertId}?folder=${folderId}`, {
+            method: 'DELETE',
+            headers: { Authorization: this.authHeader },
+        });
+        return { ok: response.ok, status: response.status };
+    }
+
+    /** Reads a v2 alert by id; `body` is null unless the reply was 200. */
+    async getAlertById(alertId) {
+        const response = await this._fetch(`${this.baseUrl}/api/v2/${this.org}/alerts/${alertId}`, {
+            method: 'GET',
+            headers: { Authorization: this.authHeader },
+        });
+        return { status: response.status, body: response.status === 200 ? await response.json() : null };
+    }
+
     /**
      * Delete a folder
      * @param {string} folderId - The folder ID
@@ -1025,6 +1043,17 @@ class APICleanup {
         return groups;
     }
 
+    /** The `enabled` flag of the pipeline named `name`, or undefined when it is not listed. */
+    async pipelineEnabled(name) {
+        return (await this.listPipelinesStrict()).find((p) => p.name === name)?.enabled;
+    }
+
+    /** `{ name: enabled }` for every pipeline whose name starts with `prefix`. */
+    async pipelinesEnabledByPrefix(prefix) {
+        const mine = (await this.listPipelinesStrict()).filter((p) => p.name.startsWith(prefix));
+        return Object.fromEntries(mine.map((p) => [p.name, p.enabled]));
+    }
+
     /**
      * Publish a public link on a dashboard.
      * @param {{expiresAt?: number}} [options] - Expiry in microseconds since epoch
@@ -1112,6 +1141,16 @@ class APICleanup {
             testLogger.error('Failed to fetch functions', { org, error: error.message });
             return [];
         }
+    }
+
+    /** Names of every function in `org`; empty when the listing fails. */
+    async fetchFunctionNames(org = 'default') {
+        return (await this.fetchFunctionsInOrg(org)).map((f) => f.name);
+    }
+
+    /** The stored VRL body of `functionName`, or null when it is not listed. */
+    async fetchFunctionBody(functionName, org = 'default') {
+        return (await this.fetchFunctionsInOrg(org)).find((fn) => fn.name === functionName)?.function ?? null;
     }
 
     /**
