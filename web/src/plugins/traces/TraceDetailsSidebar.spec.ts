@@ -91,6 +91,7 @@ vi.mock("@/composables/useServiceCorrelation", () => ({
     findRelatedTelemetry: mockFindRelatedTelemetry,
     loadSemanticGroups: mockLoadSemanticGroups,
     semanticGroups: { value: [] },
+    error: { value: null },
   }),
 }));
 
@@ -807,7 +808,7 @@ describe("TraceDetailsSidebar", async () => {
         });
       });
 
-      it("asks check_data over the same window the metrics panels query", async () => {
+      it("leaves check_data to the metrics tab, over the window its panels query", async () => {
         mockFindRelatedTelemetry.mockResolvedValueOnce({
           correlationData: {
             service_name: "svc",
@@ -824,10 +825,86 @@ describe("TraceDetailsSidebar", async () => {
         await viewLogsWrapper.vm.viewSpanLogs();
         await flushPromises();
 
-        const [, , , , window, checkData] = mockFindRelatedTelemetry.mock.calls[0];
-        const { timeRange } = mockNavigateToCorrelatedLogs.mock.calls[0][0];
-        expect(checkData).toBe(true);
-        expect(window).toEqual({ start: timeRange.startTime, end: timeRange.endTime });
+        expect(mockFindRelatedTelemetry.mock.lastCall![5].checkData).toBeFalsy();
+        const { timeRange, checkMetricData } = mockNavigateToCorrelatedLogs.mock.calls[0][0];
+        // The streams were found over the window the charts and the check use.
+        expect(mockFindRelatedTelemetry.mock.lastCall![4]).toEqual({
+          start: timeRange.startTime,
+          end: timeRange.endTime,
+        });
+        const { signal } = new AbortController();
+        await checkMetricData(timeRange, ["cpu_usage"], signal);
+        expect(mockFindRelatedTelemetry.mock.lastCall!.slice(4)).toEqual([
+          { start: timeRange.startTime, end: timeRange.endTime },
+          expect.objectContaining({ checkData: true, checkStreams: ["cpu_usage"], signal }),
+        ]);
+      });
+
+      describe("picking one of the places", () => {
+        const places = [{ "k8s-cluster": "c1" }, { "k8s-cluster": "c2" }];
+        const answer = (stream: string, ambiguous = places) => ({
+          correlationData: {
+            service_name: "svc",
+            matched_dimensions: {},
+            ambiguous_locations: ambiguous,
+            related_streams: {
+              logs: [{ stream_name: stream, filters: {} }],
+              metrics: [],
+              traces: [],
+              profiles: [],
+            },
+          },
+        });
+        const everyPlace = async () => {
+          mockFindRelatedTelemetry.mockResolvedValueOnce(answer("all_logs"));
+          await viewLogsWrapper.vm.viewSpanLogs();
+          await flushPromises();
+          return viewLogsWrapper.vm.correlationProps.placeScope;
+        };
+        afterEach(() => {
+          mockFindRelatedTelemetry.mockReset();
+          mockFindRelatedTelemetry.mockResolvedValue(null);
+        });
+
+        it("shows the loading state, and the latest pick wins", async () => {
+          const scope = await everyPlace();
+          const pending: Record<string, (v: any) => void> = {};
+          mockFindRelatedTelemetry.mockImplementation(
+            (...args: any[]) =>
+              new Promise((resolve) => (pending[args[5].place["k8s-cluster"]] = resolve)),
+          );
+          scope.choose(places[0]);
+          await flushPromises();
+          expect(viewLogsWrapper.vm.correlationProps).toBeNull();
+          expect(viewLogsWrapper.vm.correlationLoading).toBe(true);
+          // A tab opened meanwhile waits for the pick instead of asking for every place again.
+          await viewLogsWrapper.setProps({ activeTab: "correlated-metrics" });
+          scope.choose(places[1]);
+          await flushPromises();
+          expect(mockFindRelatedTelemetry).toHaveBeenCalledTimes(3);
+
+          pending.c2(answer("c2_logs", []));
+          pending.c1(answer("c1_logs", []));
+          await flushPromises();
+          expect(viewLogsWrapper.vm.correlationProps.logStreams[0].stream_name).toBe("c2_logs");
+          expect(viewLogsWrapper.vm.correlationProps.placeScope.chosen).toEqual(places[1]);
+          expect(viewLogsWrapper.vm.correlationLoading).toBe(false);
+        });
+
+        it("goes back to every place with a warning when the picked one has nothing", async () => {
+          const scope = await everyPlace();
+          mockFindRelatedTelemetry.mockResolvedValueOnce(null);
+          scope.choose(places[0]);
+          await flushPromises();
+
+          expect(viewLogsWrapper.vm.correlationProps.logStreams[0].stream_name).toBe("all_logs");
+          expect(viewLogsWrapper.vm.correlationProps.placeScope.chosen).toBeNull();
+          const [notice] = mockToast.mock.lastCall!;
+          expect({ ...notice, message: String(notice.message) }).toEqual({
+            variant: "warning",
+            message: "Nothing related found in c1.",
+          });
+        });
       });
 
       it("never reuses, applies or navigates with another span's lookup", async () => {

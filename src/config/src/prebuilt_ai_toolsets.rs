@@ -176,7 +176,10 @@ mod tests {
         let loaded = prebuilt_ai_toolsets();
         assert_eq!(loaded.presets.len(), file.presets.len());
         let ids: Vec<&str> = loaded.presets.iter().map(|p| p.id.as_str()).collect();
-        assert_eq!(ids, ["datadog", "dynatrace", "grafana"]);
+        assert_eq!(
+            ids,
+            ["datadog", "dynatrace", "github", "grafana", "kubernetes"]
+        );
         let dynatrace = &loaded.presets[1];
         assert_eq!(dynatrace.revision, 2);
         assert_eq!(
