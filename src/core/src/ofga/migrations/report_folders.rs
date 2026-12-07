@@ -13,12 +13,18 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#[cfg(not(feature = "cloud"))]
+use std::collections::HashMap;
 use std::collections::HashSet;
 
 #[cfg(not(feature = "cloud"))]
 use o2_openfga::meta::mapping::OFGA_MODELS;
 use o2_openfga::{authorizer, config::get_config as get_ofga_config};
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder};
+
+/// `(user, relation, object)`, the shape `write_object_tuples` takes.
+#[cfg(not(feature = "cloud"))]
+type ObjectTuple = (String, String, String);
 
 /// Migrate report-folder permissions in OpenFGA.
 ///
@@ -208,6 +214,80 @@ pub async fn migrate_report_folders<C: ConnectionTrait>(db: &C) -> Result<(), an
     Ok(())
 }
 
+/// Parents every report to `rfolder:<folder key>`; v0.80 to v0.90 wrote the folder row id.
+pub async fn repair_report_parents<C: ConnectionTrait>(db: &C) -> Result<(), anyhow::Error> {
+    if !get_ofga_config().enabled {
+        return Ok(());
+    }
+    #[cfg(feature = "cloud")]
+    let _ = db;
+    #[cfg(not(feature = "cloud"))]
+    {
+        let folder_type = OFGA_MODELS.get("report_folders").unwrap().key;
+        let report_type = OFGA_MODELS.get("reports").unwrap().key;
+        let folder_keys: HashMap<String, String> = folders::Entity::find()
+            .filter(folders::Column::Type.eq(2))
+            .all(db)
+            .await?
+            .into_iter()
+            .map(|folder| (folder.id, folder.folder_id))
+            .collect();
+
+        let mut repaired = 0;
+        let mut report_pages = reports::Entity::find()
+            .order_by_asc(reports::Column::Id)
+            .paginate(db, 100);
+        while let Some(page) = report_pages.fetch_and_next().await? {
+            let mut add = vec![];
+            let mut remove = vec![];
+            for report in page {
+                let Some(folder_key) = folder_keys.get(&report.folder_id) else {
+                    continue;
+                };
+                let (write, stale) = report_parent_fix(
+                    report_type,
+                    folder_type,
+                    &report.id,
+                    &report.folder_id,
+                    folder_key,
+                );
+                add.push(write);
+                remove.extend(stale);
+            }
+            if add.is_empty() {
+                continue;
+            }
+            repaired += add.len();
+            if let Err(e) = authorizer::authz::write_object_tuples(add, remove).await {
+                log::error!("Error repairing report parent folders in openfga: {e}");
+            }
+        }
+        log::info!("Repaired the parent folder of {repaired} reports in ofga");
+    }
+    Ok(())
+}
+
+/// The correct parent tuple of a report, and the row-id parent to delete when it differs.
+#[cfg(not(feature = "cloud"))]
+fn report_parent_fix(
+    report_type: &str,
+    folder_type: &str,
+    report_id: &str,
+    folder_row_id: &str,
+    folder_key: &str,
+) -> (ObjectTuple, Option<ObjectTuple>) {
+    let object = format!("{report_type}:{report_id}");
+    let parent = |folder: &str| {
+        (
+            format!("{folder_type}:{folder}"),
+            "parent".to_string(),
+            object.clone(),
+        )
+    };
+    let stale = (folder_row_id != folder_key).then(|| parent(folder_row_id));
+    (parent(folder_key), stale)
+}
+
 // ---------------------------------------------------------------------------
 // Local entity definitions — snapshots of the relevant DB tables at the time
 // this migration executes.
@@ -251,4 +331,28 @@ mod folders {
     pub enum Relation {}
 
     impl ActiveModelBehavior for ActiveModel {}
+}
+
+#[cfg(all(test, not(feature = "cloud")))]
+mod tests {
+    use super::*;
+
+    fn tuple(user: &str, object: &str) -> ObjectTuple {
+        (user.to_string(), "parent".to_string(), object.to_string())
+    }
+
+    #[test]
+    fn a_report_parented_by_folder_row_id_moves_to_the_folder_key() {
+        let (write, stale) =
+            report_parent_fix("report", "rfolder", "r1", "2qXyKsuidRowId", "default");
+        assert_eq!(write, tuple("rfolder:default", "report:r1"));
+        assert_eq!(stale, Some(tuple("rfolder:2qXyKsuidRowId", "report:r1")));
+    }
+
+    #[test]
+    fn a_folder_whose_row_id_is_its_key_deletes_nothing() {
+        let (write, stale) = report_parent_fix("report", "rfolder", "r1", "default", "default");
+        assert_eq!(write, tuple("rfolder:default", "report:r1"));
+        assert_eq!(stale, None);
+    }
 }

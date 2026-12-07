@@ -19,7 +19,6 @@ import i18n from "@/locales";
 import DOMPurify from "dompurify";
 
 config.global.plugins = [...(config.global.plugins ?? []), i18n];
-import { marked } from "marked";
 import LLMContentRenderer from "@/plugins/traces/LLMContentRenderer.vue";
 import { installFakeIntersectionObserver } from "@/test/unit/helpers/intersectionObserverFake";
 
@@ -30,10 +29,13 @@ vi.mock("dompurify", () => ({
   },
 }));
 
-// Mock marked
+const { parseMarkdown } = vi.hoisted(() => ({
+  parseMarkdown: vi.fn((md: string) => `<p>${md}</p>`),
+}));
+
 vi.mock("marked", () => ({
-  marked: {
-    parse: vi.fn((md) => `<p>${md}</p>`),
+  Marked: class {
+    parse = parseMarkdown;
   },
 }));
 
@@ -1325,7 +1327,7 @@ describe("LLMContentRenderer", () => {
 
         wrapper.vm.renderMarkdown("Hello world");
         expect(DOMPurify.sanitize).toHaveBeenCalled();
-        expect(marked.parse).toHaveBeenCalled();
+        expect(parseMarkdown).toHaveBeenCalledWith("Hello world");
       });
     });
   });
@@ -1627,13 +1629,13 @@ describe("LLMContentRenderer", () => {
           : { role: "user", content: `text ${i}` },
       );
       await mountExpanded(messages);
-      const parsedOnce = vi.mocked(marked.parse).mock.calls.length;
+      const parsedOnce = parseMarkdown.mock.calls.length;
       expect(parsedOnce).toBeGreaterThan(0);
 
       wrapper.vm.$forceUpdate();
       await flushPromises();
 
-      expect(vi.mocked(marked.parse).mock.calls.length).toBe(parsedOnce);
+      expect(parseMarkdown.mock.calls.length).toBe(parsedOnce);
     });
 
     it("should keep a JSON box at the editor's height before its editor has loaded", async () => {
@@ -1665,7 +1667,7 @@ describe("LLMContentRenderer", () => {
         props: { content: JSON.stringify(messages), viewMode: "formatted" },
       });
 
-      expect(vi.mocked(marked.parse).mock.calls.length).toBeLessThan(messages.length);
+      expect(parseMarkdown.mock.calls.length).toBeLessThan(messages.length);
     });
 
     it("should mount every editor when IntersectionObserver is unavailable", async () => {

@@ -267,6 +267,15 @@ function serviceInfoRows(count, service) {
   return Array.from({ length: count }, (_, i) => ({ _timestamp: nowUs - 60e6 - i * 1e6, service, level: 'info' }));
 }
 
+/** `withField` rows carrying `field: value`, then `withoutField` rows that lack the field, all a minute or more old. */
+function fieldPresenceRows(field, value, withField, withoutField) {
+  const nowUs = Date.now() * 1000;
+  const rows = [];
+  for (let i = 0; i < withField; i++) rows.push({ _timestamp: nowUs - 60e6 - i * 1000, level: 'info', [field]: value });
+  for (let i = 0; i < withoutField; i++) rows.push({ _timestamp: nowUs - 90e6 - i * 1000, level: 'info' });
+  return rows;
+}
+
 function chartTotal(hits) {
   return hits.reduce(
     (sum, hit) =>
@@ -289,6 +298,7 @@ module.exports = {
   serviceCountRows,
   serviceStatusRows,
   serviceInfoRows,
+  fieldPresenceRows,
   chartTotal,
   classifySearch,
   trackSearches,

@@ -114,6 +114,7 @@ test.describe("Pre-Test Cleanup", () => {
         /^e2e_16987_viz_/,
         /^e2e_16987_rerun_/,
         /^e2e_16987dd_/,
+        /^e2e_17061_/,
         /^e2e_17219_/,
         /^e2e_offset_/,
       ],

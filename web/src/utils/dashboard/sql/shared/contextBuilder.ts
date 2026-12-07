@@ -689,8 +689,12 @@ export function buildSQLContext(
       // Use 0 for rotation and width if time-based field or horizontal chart
       const labelRotation =
         hasTimestampField || isHorizontalChart ? 0 : panelSchema.config?.axis_label_rotate || 0;
+      // A panel that measured its own labels passes the width; the longest string is not always the widest.
       const labelWidth = isHorizontalChart
-        ? Math.min(calculateWidthText(largestLabel(data)) + 2, 120)
+        ? Math.min(
+            panelSchema.config?.category_label_width ?? calculateWidthText(largestLabel(data)) + 2,
+            120,
+          )
         : hasTimestampField
           ? 120
           : panelSchema.config?.axis_label_truncate_width || 120;

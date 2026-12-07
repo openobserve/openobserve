@@ -725,6 +725,7 @@ import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import serviceStreamsService from "@/services/service_streams";
 import { servicesListQuery } from "@/services/service_streams.queries";
 import { serviceStreamKeys } from "@/services/service_streams.querykeys";
+import { clearCorrelationAnswers } from "@/utils/identityConfig";
 import { queryClient } from "@/composables/query/queryClient";
 import { useQuery } from "@tanstack/vue-query";
 import config from "@/aws-exports";
@@ -1366,6 +1367,7 @@ const doResetServices = async () => {
 
     const response = await serviceStreamsService.resetServices(orgId);
     // The reset deletes the rows the cached services list and analytics are built from.
+    clearCorrelationAnswers(orgId);
     void queryClient.invalidateQueries({ queryKey: serviceStreamKeys.all(orgId) });
     const { deleted_count } = response.data;
 
