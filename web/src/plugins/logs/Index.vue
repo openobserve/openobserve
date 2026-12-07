@@ -620,10 +620,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 @update:pinned="onDrillDownDimensionsChange"
                 @action="onDrillDownAction"
                 @summary="onDrillDownSummary"
+                @sides="onDrillDownSides"
                 @update:analyzing="drillDownAnalyzing = $event"
               >
                 <template #sidebar-top>
-                  <!-- The Logs field list opens with this top inset; matching it keeps the picker still across tabs. -->
                   <div class="pt-2.5">
                     <LogsDrillDownStreamSelect
                       ref="drillDownStreamSelectRef"
@@ -2622,11 +2622,13 @@ export default defineComponent({
     };
 
     const drillDownSummary = ref<DrillDownSummary | null>(null);
-    // Kept apart from the summary so Show logs can still name the compared slice while a re-run scores.
-    const drillDownLastSides = ref<DrillDownSides | null>(null);
     const onDrillDownSummary = (summary: DrillDownSummary) => {
       drillDownSummary.value = summary;
-      drillDownLastSides.value = summary.sides;
+    };
+    // Kept apart from the summary so Show logs names the compared slice before the run ends and while a re-run scores.
+    const drillDownLastSides = ref<DrillDownSides | null>(null);
+    const onDrillDownSides = (sides: DrillDownSides) => {
+      drillDownLastSides.value = sides;
     };
     // Explain must never pair findings with a context they were not scored for.
     watch(
@@ -5019,6 +5021,7 @@ export default defineComponent({
       drillDownPageHistogramPending,
       drillDownMultiStream,
       onDrillDownSummary,
+      onDrillDownSides,
       onDrillDownAction,
       handleActivation,
       runQueryFn,

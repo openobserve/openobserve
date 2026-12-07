@@ -102,7 +102,7 @@ vi.mock("./TracesDrillDown.vue", () => ({
       "state",
       "sidebarWidth",
     ],
-    emits: ["close", "update:state", "update:analyzing", "summary", "action", "stream-change"],
+    emits: ["close", "update:state", "update:analyzing", "sides", "action", "stream-change"],
     methods: { cancel: drillDownCancel },
   },
 }));
@@ -257,14 +257,7 @@ function mountComponent(props: Record<string, unknown> = {}): VueWrapper<any> {
             "state",
             "sidebarWidth",
           ],
-          emits: [
-            "close",
-            "update:state",
-            "update:analyzing",
-            "summary",
-            "action",
-            "stream-change",
-          ],
+          emits: ["close", "update:state", "update:analyzing", "sides", "action", "stream-change"],
           methods: { cancel: drillDownCancel },
         },
       },
@@ -1485,7 +1478,7 @@ describe("TracesMetricsDashboard", () => {
     it("shows an errors preset's spans with the predicate it compared", async () => {
       await open();
       stub().vm.$emit("update:state", { ...stub().props("state"), preset: "errors" });
-      stub().vm.$emit("summary", {
+      stub().vm.$emit("sides", {
         mode: "errors",
         common: "",
         selection: "span_status = 'ERROR'",
@@ -1494,6 +1487,38 @@ describe("TracesMetricsDashboard", () => {
       await flushPromises();
       await act({ type: "showLogs" });
       expect(wrapper.emitted("show-spans")).toEqual([[`(${raw}) and (span_status = 'ERROR')`]]);
+    });
+
+    it("keeps a slow preset's slice for Show spans while a refresh re-analyses", async () => {
+      await open();
+      stub().vm.$emit("update:state", { ...stub().props("state"), preset: "slow" });
+      stub().vm.$emit("sides", {
+        mode: "slow",
+        common: "",
+        selection: "duration > 900",
+        baseline: "",
+      });
+      await flushPromises();
+      await wrapper.vm.loadDashboard();
+      await flushPromises();
+      await act({ type: "showLogs" });
+      expect(wrapper.emitted("show-spans")!.at(-1)![0]).toContain("(duration > 900)");
+    });
+
+    it("drops a preset's slice once another preset is picked", async () => {
+      await open();
+      stub().vm.$emit("update:state", { ...stub().props("state"), preset: "slow" });
+      stub().vm.$emit("sides", {
+        mode: "slow",
+        common: "",
+        selection: "duration > 900",
+        baseline: "",
+      });
+      stub().vm.$emit("update:state", { ...stub().props("state"), preset: "recent" });
+      stub().vm.$emit("update:state", { ...stub().props("state"), preset: "slow" });
+      await flushPromises();
+      await act({ type: "showLogs" });
+      expect(wrapper.emitted("show-spans")!.at(-1)![0]).not.toContain("duration > 900");
     });
 
     it("hands Group by to the page and closes", async () => {

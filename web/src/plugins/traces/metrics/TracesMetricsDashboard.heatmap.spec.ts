@@ -40,7 +40,7 @@ vi.mock("./TracesDrillDown.vue", () => ({
     name: "TracesDrillDown",
     template: '<div data-test="traces-drill-down-stub"></div>',
     props: ["streamName", "streams", "range", "baseFilter", "runKey", "samples", "state"],
-    emits: ["close", "update:state", "update:analyzing", "summary", "action", "stream-change"],
+    emits: ["close", "update:state", "update:analyzing", "sides", "action", "stream-change"],
   },
 }));
 

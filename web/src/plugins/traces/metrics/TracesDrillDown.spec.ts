@@ -267,6 +267,18 @@ describe("TracesDrillDown", () => {
     });
   });
 
+  it("passes the compared sides up as soon as the shared component knows them", async () => {
+    mountPage({ preset: "slow" });
+    await flushPromises();
+    await flushPromises();
+    const slow = { mode: "slow" as const, common: "", selection: "duration > 900", baseline: "x" };
+
+    mocks.state!.value.sides = slow;
+    await flushPromises();
+
+    expect(wrapper!.emitted("sides")?.at(-1)).toEqual([slow]);
+  });
+
   it("cancels the analysis through the shared component", async () => {
     mountPage();
     await flushPromises();

@@ -166,7 +166,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <OTruncatedText as="div" :tooltip="false">{{ selectedRule }}</OTruncatedText>
               </span>
               <template v-if="selectionCount">
-                <!-- Below xl both chips and the rule do not fit with the count; the rule matters more. -->
                 <span class="text-text-secondary shrink-0 max-xl:hidden">{{ raw("·") }}</span>
                 <span class="shrink-0 tabular-nums max-xl:hidden">{{ selectionCount }}</span>
               </template>
@@ -206,7 +205,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 baselineRule
               }}</OTruncatedText>
               <template v-if="baselineCount">
-                <!-- Below xl both chips and the rule do not fit with the count; the rule matters more. -->
                 <span class="text-text-secondary shrink-0 max-xl:hidden">{{ raw("·") }}</span>
                 <span class="shrink-0 tabular-nums max-xl:hidden">{{ baselineCount }}</span>
               </template>
@@ -215,7 +213,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <slot v-if="!awaitingWindow" name="header-end" />
           </div>
 
-          <!-- The strip scrolls away with the panels, as the Logs histogram does with its results. -->
           <div
             class="flex min-h-0 flex-1 flex-col overflow-y-auto"
             data-test="logs-drilldown-scroll"
@@ -540,6 +537,8 @@ const emit = defineEmits<{
   /** True while any query of the analysis is in flight, so the page's run button can offer Cancel. */
   "update:analyzing": [value: boolean];
   action: [action: DrillDownAction];
+  /** The compared slice as soon as the run knows it, so a host's actions never wait for the run to end. */
+  sides: [sides: DrillDownSides];
   summary: [
     summary: {
       sides: DrillDownSides;
@@ -547,6 +546,8 @@ const emit = defineEmits<{
       together: DrillDownTogether | null;
       slowField: string | null;
       slowThreshold: number | null;
+      baselineMode: DrillDownBaselineMode;
+      customSelection: DrillDownCustomSelection | null;
     },
   ];
 }>();
@@ -885,7 +886,6 @@ const loadingShells = computed<{ key: string; title: I18nText }[]>(() => {
 });
 
 const SPLITTER_LIMITS: [number, number] = [15, 40];
-// Same wide, centred grab area as the Logs page field list splitter.
 const SEPARATOR_STYLE = {
   width: "0.625rem",
   marginLeft: "-0.3125rem",
@@ -1552,6 +1552,15 @@ onBeforeUnmount(() => {
   if (analyzing.value) emit("update:analyzing", false);
 });
 
+// A pending slow threshold reads as "none"; the host keeps the last slice until the new one lands.
+watch(
+  () => state.value.sides,
+  (sides) => {
+    if (sides.mode !== "none") emit("sides", sides);
+  },
+  { immediate: true },
+);
+
 // The composable bumps runId when a run completes, cache restores included.
 watch(
   () => state.value.runId,
@@ -1565,6 +1574,8 @@ watch(
       together: state.value.together,
       slowField: state.value.slowPresetField ?? null,
       slowThreshold: state.value.slowThreshold ?? null,
+      baselineMode: baselineModeValue.value,
+      customSelection: props.customSelection ?? null,
     });
   },
 );

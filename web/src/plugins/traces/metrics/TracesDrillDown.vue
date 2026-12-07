@@ -67,7 +67,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       @update:sidebar-width="emit('update:sidebarWidth', $event)"
       @update:pinned="patch({ pinned: $event })"
       @update:analyzing="emit('update:analyzing', $event)"
-      @summary="emit('summary', $event.sides)"
+      @sides="emit('sides', $event)"
       @action="emit('action', $event, fields)"
     >
       <template #sidebar-top>
@@ -126,7 +126,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   "update:state": [value: TracesDrillDownState];
   "update:analyzing": [value: boolean];
-  summary: [sides: DrillDownSides];
+  sides: [sides: DrillDownSides];
   action: [action: DrillDownAction, fields: DrillDownStreamField[]];
   "stream-change": [stream: string];
   "update:sidebarWidth": [value: number];

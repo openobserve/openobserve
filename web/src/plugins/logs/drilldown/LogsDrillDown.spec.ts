@@ -2145,6 +2145,45 @@ describe("LogsDrillDown", () => {
     expect(wrapper!.emitted("update:selection")).toBeUndefined();
   });
 
+  it("tells the summary which baseline and custom selection the run scored", async () => {
+    const custom = { sql: "duration > 1000", label: "Heatmap box" };
+    mountDrillDown(
+      { start: RANGE_START + STEP, end: RANGE_START + 2 * STEP },
+      { baselineMode: "before", customSelection: custom },
+    );
+
+    mocks.state!.value.runId = 1;
+    await flushPromises();
+
+    expect(wrapper!.emitted("summary")?.at(-1)?.[0]).toMatchObject({
+      baselineMode: "before",
+      customSelection: custom,
+    });
+  });
+
+  it("reports the compared sides as soon as the run sets them, before it completes", async () => {
+    mountDrillDown();
+    await flushPromises();
+    const slow = { mode: "slow" as const, common: "", selection: '"took" > 900', baseline: "x" };
+
+    mocks.state!.value.sides = slow;
+    await flushPromises();
+
+    expect(wrapper!.emitted("sides")?.at(-1)).toEqual([slow]);
+    expect(wrapper!.emitted("summary")).toBeUndefined();
+  });
+
+  it("keeps the last compared sides while a slow threshold is still pending", async () => {
+    mountDrillDown();
+    await flushPromises();
+    const count = wrapper!.emitted("sides")?.length ?? 0;
+
+    mocks.state!.value.sides = { mode: "none", common: "", selection: "", baseline: "" };
+    await flushPromises();
+
+    expect(wrapper!.emitted("sides")?.length ?? 0).toBe(count);
+  });
+
   it("emits a summary every time a run completes", async () => {
     mountDrillDown();
 
@@ -2157,6 +2196,8 @@ describe("LogsDrillDown", () => {
     expect(wrapper!.emitted("summary")?.[0]?.[0]).toMatchObject({
       rows: mocks.state!.value.rows,
       together: null,
+      baselineMode: "rest",
+      customSelection: null,
     });
   });
 });

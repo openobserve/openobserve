@@ -316,6 +316,7 @@ vi.mock("@/plugins/logs/drilldown/LogsDrillDown.vue", () => ({
       "update:pinned",
       "action",
       "summary",
+      "sides",
       "update:analyzing",
       "update:customSelection",
       "update:baselineMode",
@@ -2783,12 +2784,11 @@ describe("Logs Index", async () => {
         searchObj.data.query = "";
         searchObj.meta.drillDownPreset = "slow";
         await flushPromises();
-        dashboard().vm.$emit("summary", {
-          sides: { mode: "slow", common: "", selection: '"took" > 900', baseline: "x" },
-          rows: [],
-          together: null,
-          slowField: "took",
-          slowThreshold: 900,
+        dashboard().vm.$emit("sides", {
+          mode: "slow",
+          common: "",
+          selection: '"took" > 900',
+          baseline: "x",
         });
         await flushPromises();
 
@@ -2796,6 +2796,28 @@ describe("Logs Index", async () => {
 
         expect(searchObj.data.query).toContain('"took" > 900');
         expect(searchObj.data.query).toContain("level = 'error'");
+        searchObj.meta.drillDownPreset = null;
+      });
+
+      it("keeps the compared slice for Show logs across a re-run of the same preset", async () => {
+        await enterDrillDown();
+        fakeSearchBar();
+        const { searchObj } = wrapper.vm;
+        searchObj.data.query = "";
+        searchObj.meta.drillDownPreset = "slow";
+        await flushPromises();
+        dashboard().vm.$emit("sides", {
+          mode: "slow",
+          common: "",
+          selection: '"took" > 900',
+          baseline: "x",
+        });
+        wrapper.vm.drillDownRunKey++;
+        await flushPromises();
+
+        await act({ type: "showLogs", field: "level", raw: "error" });
+
+        expect(searchObj.data.query).toContain('"took" > 900');
         searchObj.meta.drillDownPreset = null;
       });
 

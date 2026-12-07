@@ -129,7 +129,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         @update:state="onDrillDownState"
         @update:sidebar-width="searchObj.config.splitterModel = $event"
         @update:analyzing="emit('drill-down-analyzing', $event)"
-        @summary="drillDownSides = $event"
+        @sides="drillDownSides = $event"
         @action="onDrillDownAction"
         @stream-change="emit('request:stream-change', $event)"
       />
@@ -1030,6 +1030,8 @@ const cancelDrillDown = () => {
 };
 
 const onDrillDownState = (state: TracesDrillDownState) => {
+  // Another preset compares another slice; its sides arrive with the run it starts.
+  if (state.preset !== drillDownState.value.preset) drillDownSides.value = null;
   drillDownState.value = state;
 };
 
@@ -1072,11 +1074,11 @@ const applyDrillDownRefresh = () => {
   const otherStream = chartsStreamName.value !== drillDownStream;
   if (otherStream) {
     drillDownState.value = { ...state, selection: null, duration: null, pinned: [] };
+    drillDownSides.value = null;
   } else {
     drillDownState.value = windowInRange(state, context.range);
   }
   drillDownStream = chartsStreamName.value;
-  drillDownSides.value = null;
   drillDownSamples.value = spanSamples();
   drillDownContext.value = context;
   drillDownRunKey.value++;
