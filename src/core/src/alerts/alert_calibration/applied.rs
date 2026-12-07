@@ -173,7 +173,7 @@ async fn write(
         writes_us: Some(stamp),
         pending_lease: None,
     };
-    match alert::update_where(conn, org, None, alert, Some(guard)).await? {
+    match alert::update_where(conn, org, None, alert, Some(guard), None).await? {
         Some(_) => Ok((
             Patched::Written {
                 updated_at: Some(stamp),

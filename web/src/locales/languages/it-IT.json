@@ -14380,6 +14380,8 @@
       "sqlValidationRequestFailed": "Errore durante la validazione della query SQL. Controlla la query e riprova.",
       "alertUpdated": "Avviso aggiornato con successo.",
       "alertUpdatedNoDestination": "Avviso aggiornato senza una destinazione.",
+      "editConflict": "Questo avviso è stato modificato dopo la sua apertura. Ricarica per vedere la versione più recente; le modifiche non salvate andranno perse.",
+      "reloadAlert": "Ricarica",
       "alertSaved": "Avviso salvato con successo.",
       "alertSavedNoDestination": "Avviso salvato senza una destinazione.",
       "cloneAnomalyFailed": "Impossibile clonare il rilevamento anomalie",

@@ -14380,6 +14380,8 @@
       "sqlValidationRequestFailed": "Erreur lors de la validation de la requête SQL. Veuillez vérifier la requête et réessayer.",
       "alertUpdated": "Alerte mise à jour avec succès.",
       "alertUpdatedNoDestination": "Alerte mise à jour sans destination.",
+      "editConflict": "Cette alerte a été modifiée depuis que vous l'avez ouverte. Rechargez pour voir la dernière version ; vos modifications non enregistrées ici seront perdues.",
+      "reloadAlert": "Recharger",
       "alertSaved": "Alerte enregistrée avec succès.",
       "alertSavedNoDestination": "Alerte enregistrée sans destination.",
       "cloneAnomalyFailed": "Échec du clonage de la détection d'anomalies",

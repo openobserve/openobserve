@@ -14380,6 +14380,8 @@
       "sqlValidationRequestFailed": "Błąd podczas walidacji zapytania SQL. Sprawdź zapytanie i spróbuj ponownie.",
       "alertUpdated": "Alert zaktualizowany pomyślnie.",
       "alertUpdatedNoDestination": "Alert zaktualizowany bez miejsca docelowego.",
+      "editConflict": "Ten alert został zmieniony od chwili jego otwarcia. Przeładuj, aby zobaczyć najnowszą wersję; Twoje niezapisane zmiany zostaną utracone.",
+      "reloadAlert": "Przeładuj",
       "alertSaved": "Alert zapisany pomyślnie.",
       "alertSavedNoDestination": "Alert zapisany bez miejsca docelowego.",
       "cloneAnomalyFailed": "Nie udało się sklonować wykrywania anomalii",
