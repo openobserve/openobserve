@@ -4181,7 +4181,7 @@
           "note": "Suivez et gérez efficacement les incidents"
         },
         "sre_agent": {
-          "name": "Agent SRE",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "Opérations et informations SRE automatisées"
         },
         "ai_assistant": {
@@ -36350,6 +36350,7 @@
   "autoInvestigate": {
     "greeting": "Que devons-nous investiguer ?",
     "greetingNamed": "Que devons-nous investiguer, {name} ?",
+    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
     "placeholder": "Décrivez ce qui a mal tourné, ou collez un lien d'alerte ou d'incident",
     "cards": {
       "whyAlertFired": {
@@ -38511,6 +38512,7 @@
     "welcome": {
       "lastRange": "derniers {period}",
       "launcher": {
+        "fixedOff": "{agent} : {reason}",
         "ask": "Demander",
         "inputName": "Demander à {product}",
         "recentThreads": "Conversations récentes",
@@ -39769,7 +39771,7 @@
       "redirect": "L'adresse de retour de cette application n'est pas autorisée.",
       "request": "Cette demande n'est pas valide. Recommencez depuis votre application.",
       "expired": "Cette demande a expiré. Recommencez depuis votre application.",
-      "session": "Vous vous êtes connecté avec un autre compte. Recommencez depuis votre application.",
+      "session": "Votre authentification a changé après l'ouverture de cette page. Reconnectez-vous, puis recommencez depuis votre application.",
       "notAllowedLocal": "Votre organisation a désactivé les applications sur les ordinateurs des utilisateurs.",
       "notAllowedWeb": "Votre organisation a désactivé les applications web.",
       "notAllowedBlocked": "Cette application est bloquée sur ce serveur.",

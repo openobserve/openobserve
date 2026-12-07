@@ -4181,7 +4181,7 @@
           "note": "Track and manage incidents efficiently"
         },
         "sre_agent": {
-          "name": "SRE Agent",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "Automated SRE operations and insights"
         },
         "ai_assistant": {
@@ -36348,6 +36348,7 @@
   "autoInvestigate": {
     "greeting": "เราควรตรวจสอบอะไรดี",
     "greetingNamed": "เราควรตรวจสอบอะไรดี {name}?",
+    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
     "placeholder": "อธิบายสิ่งที่ผิดพลาด หรือวางลิงก์การแจ้งเตือนหรือเหตุการณ์ขัดข้อง",
     "cards": {
       "whyAlertFired": {
@@ -38509,6 +38510,7 @@
     "welcome": {
       "lastRange": "{period} ที่ผ่านมา",
       "launcher": {
+        "fixedOff": "{agent}: {reason}",
         "ask": "ถาม",
         "inputName": "ถาม {product}",
         "recentThreads": "แชตล่าสุด",
@@ -39767,7 +39769,7 @@
       "redirect": "ที่อยู่ส่งกลับของแอปนี้ไม่ได้รับอนุญาต",
       "request": "คำขอนี้ไม่ถูกต้อง เริ่มต้นใหม่จากแอปของคุณ",
       "expired": "คำขอนี้หมดอายุแล้ว เริ่มต้นใหม่จากแอปของคุณ",
-      "session": "คุณลงชื่อเข้าใช้ด้วยบัญชีอื่น เริ่มต้นใหม่จากแอปของคุณ",
+      "session": "การลงชื่อเข้าใช้ของคุณเปลี่ยนไปหลังจากเปิดหน้านี้แล้ว โปรดลงชื่อเข้าใช้อีกครั้ง แล้วเริ่มต้นใหม่จากแอปของคุณ",
       "notAllowedLocal": "องค์กรของคุณได้ปิดใช้งานแอปบนคอมพิวเตอร์ของผู้ใช้แล้ว",
       "notAllowedWeb": "องค์กรของคุณได้ปิดใช้งานเว็บแอปแล้ว",
       "notAllowedBlocked": "แอปนี้ถูกบล็อกบนเซิร์ฟเวอร์นี้",
