@@ -279,6 +279,10 @@ describe("carryMentions", () => {
     expect(carry(after, caret)).toEqual({ at, lost });
   });
 
+  it("keeps every token in place when the text did not change, even with the caret inside one", () => {
+    expect(carry(text, 8)).toEqual({ at: { m1: 3, m2: 17 }, lost: [] });
+  });
+
   it("never loses a chip no pick placed, even when the text spells its label", () => {
     const starter = chip("starter-stream-default", "default");
     expect(carryMentions("@default", "@default_", [starter], 9)).toEqual({

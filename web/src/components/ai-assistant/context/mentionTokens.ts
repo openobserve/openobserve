@@ -242,6 +242,8 @@ function rangeOf(text: string, chip: ContextChip): MentionRange | null {
 
 // The changed span of `before`; the caret caps both ends so repeated text is cut where the edit was.
 function editSpan(before: string, after: string, caret?: number): { from: number; to: number } {
+  // An unchanged text, as a cancelled IME composition leaves, has no edit even with the caret inside a token.
+  if (before === after) return { from: before.length, to: before.length };
   const most = Math.min(before.length, after.length);
   let from = 0;
   while (from < Math.min(most, caret ?? most) && before[from] === after[from]) from += 1;

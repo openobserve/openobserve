@@ -1516,6 +1516,18 @@ describe("inline mention tokens", () => {
     expect(store.state.sessions[sid].composer.chips).toEqual([]);
   });
 
+  it("keeps the chip when an IME composition started inside its token is cancelled", async () => {
+    const { textarea, store, sid } = await picked();
+    field(textarea()).setSelectionRange(15, 15);
+    await textarea().trigger("compositionstart");
+    await type(textarea(), "what is on @che結ckout ");
+    await type(textarea(), "what is on @checkout ");
+    field(textarea()).setSelectionRange(15, 15);
+    await textarea().trigger("compositionend");
+    const chips = store.state.sessions[sid].composer.chips;
+    expect(chips.map((c: ContextChip) => [c.label, c.tokenAt])).toEqual([["checkout", 11]]);
+  });
+
   it("sends the text with its token as typed, and the chip as context", async () => {
     const { textarea, store, sid, send } = await picked();
     await type(textarea(), "what is on @checkout now?");
