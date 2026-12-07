@@ -1153,6 +1153,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :selected="[]"
       pick-only
       fill-here
+      :note-to="libraryDetail ? null : libraryNote"
       v-model:scope="libraryScope"
       @pick="pickFromLibrary"
     />

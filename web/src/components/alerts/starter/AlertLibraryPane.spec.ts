@@ -292,6 +292,24 @@ describe("AlertLibraryPane", () => {
       expect(w.find('[data-test="alert-starter-library-empty"]').exists()).toBe(true);
     });
 
+    it("pick-only scope wording reads count of total for name", async () => {
+      const scope = { kind: "stream", streamType: "logs", streamName: "app" };
+      const w = await mountPane({ pickOnly: true, scope });
+      expect(w.get('[data-test="alert-starter-library-total"]').text()).toMatch(
+        /^\d+ of \d+ for app$/,
+      );
+    });
+
+    it("teleports the more-note into noteTo when given", async () => {
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      const w = await mountPane({ pickOnly: true, noteTo: host });
+      const note = host.querySelector('[data-test="alert-starter-library-more"]');
+      expect(note).not.toBeNull();
+      expect(w.find('[data-test="alert-starter-library-more"]').exists()).toBe(false);
+      host.remove();
+    });
+
     it("compact rows are one flat list with per-row severity", async () => {
       streams.list.mockResolvedValue({ list: [{ name: "app", stream_type: "logs" }] });
       const w = mount(AlertLibraryPane, {

@@ -126,7 +126,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <span
           v-else
           role="status"
-          class="text-text-heading font-medium"
+          :class="pickOnly ? 'text-text-secondary' : 'text-text-heading font-medium'"
           data-test="alert-starter-library-total"
           >{{ totalText }}</span
         >
@@ -239,9 +239,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <Teleport :to="noteTo" :disabled="!noteTo">
       <div
-        v-if="!busy && !failed && notReadyCount > 0 && ready.length > 0"
+        v-if="hasNote"
         class="text-text-secondary flex shrink-0 items-center gap-3 text-xs"
-        :class="noteTo ? 'me-auto min-w-0' : 'border-border-subtle justify-between border-t pt-2'"
+        :class="
+          !noteTo
+            ? 'border-border-subtle justify-between border-t pt-2'
+            : pickOnly
+              ? 'min-w-0 flex-1 justify-between'
+              : 'me-auto min-w-0'
+        "
         data-test="alert-starter-library-more"
       >
         <span>{{
@@ -408,6 +414,14 @@ watch([search, pack, severity], () => {
 });
 
 const notReadyCount = computed(() => entries.value.length - ready.value.length);
+const hasNote = computed(
+  () =>
+    !detailEntry.value &&
+    !busy.value &&
+    !failed.value &&
+    notReadyCount.value > 0 &&
+    ready.value.length > 0,
+);
 
 // ── filters ──
 const scopeOption = computed(() =>
@@ -515,10 +529,12 @@ const totalText = computed<I18nText>(() => {
     });
   }
   if (scope.value.kind !== "all") {
-    return t("alertStarter.library.matchOfScope", { count, total, name: raw(scopeName.value) });
+    const key = props.pickOnly ? "pickOfScope" : "matchOfScope";
+    return t(`alertStarter.library.${key}`, { count, total, name: raw(scopeName.value) });
   }
   if (pack.value !== "all") {
-    return t("alertStarter.library.matchOfPack", { count, total, pack: packLabel(pack.value) });
+    const key = props.pickOnly ? "pickOfPack" : "matchOfPack";
+    return t(`alertStarter.library.${key}`, { count, total, pack: packLabel(pack.value) });
   }
   return t("createStarter.matchCount", { count: total }, total);
 });
@@ -813,7 +829,7 @@ const entriesById = (ids: string[]): AlertLibraryEntry[] => {
   return entries.value.filter((entry) => wanted.has(entry.id));
 };
 
-defineExpose({ entriesById, apply: applyDetail });
+defineExpose({ entriesById, apply: applyDetail, hasNote });
 
 onMounted(() => load());
 </script>
