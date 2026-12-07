@@ -37,6 +37,14 @@ pub struct GetAlertResponseBody {
     /// Display names of the alert's locked workflows and on-call team, by id, for the edit form.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub locked_target_names: HashMap<String, String>,
+    /// Public id of the folder that holds the alert. Set by `GetAlert` only; export omits it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(read_only, example = "default")]
+    pub folder_id: Option<String>,
+    /// Name of the folder that holds the alert. Set by `GetAlert` only; export omits it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(read_only, example = "default")]
+    pub folder_name: Option<String>,
 }
 
 /// HTTP response body for `ListAlerts` endpoint.
@@ -485,6 +493,8 @@ impl From<(meta_alerts::Alert, Option<Trigger>)> for GetAlertResponseBody {
             alert: value.into(),
             version: None,
             locked_target_names: HashMap::new(),
+            folder_id: None,
+            folder_name: None,
         }
     }
 }

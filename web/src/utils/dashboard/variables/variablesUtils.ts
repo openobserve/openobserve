@@ -4,6 +4,9 @@ import { SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
 /** List formats, for multi-value variables. */
 export const LIST_VARIABLE_FORMATS = ["csv", "pipe", "doublequote", "singlequote"] as const;
 
+/** The characters a variable name may use; the settings form and placeholder lookups share it. */
+export const VARIABLE_NAME_CHARS = "a-zA-Z0-9_\\-";
+
 /** Date formats, for `date` variables. Longer epoch names first so the placeholder regex tries them before `epoch`. */
 export const DATE_VARIABLE_FORMATS = ["iso", "dmy", "mdy", "epochms", "epochus", "epoch"] as const;
 
@@ -346,6 +349,23 @@ const buildPlaceholderRegex = (
       `|\\$(${alternation})`,
     "g",
   );
+};
+
+/**
+ * Names of every `{{name}}`, `${name}` and `$name` placeholder in text whose variable list is not
+ * known, with the name characters and formats the substitution above accepts.
+ */
+export const placeholderNamesIn = (text: string): string[] => {
+  // Braces end the name, so it takes every permitted character; a bare name stops before a
+  // trailing `-`, which there is more likely an operator.
+  const braced = `([${VARIABLE_NAME_CHARS}]+)`;
+  const bare = `([${VARIABLE_NAME_CHARS}]*[a-zA-Z0-9_])`;
+  const format = `(?::\\s*(?:${VARIABLE_FORMATS.join("|")})\\s*)?`;
+  const regex = new RegExp(
+    `\\{\\{\\s*${braced}\\s*${format}\\}\\}|\\$\\{\\s*${braced}\\s*${format}\\}|\\$${bare}`,
+    "g",
+  );
+  return [...new Set([...text.matchAll(regex)].map((match) => match[1] ?? match[2] ?? match[3]))];
 };
 
 /**
