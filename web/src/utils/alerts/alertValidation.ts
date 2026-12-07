@@ -8,7 +8,7 @@ import { rangesFromServerError } from "@/utils/query/sqlDiagnostics";
 import CronExpressionParser from "cron-parser";
 import { b64EncodeUnicode } from "@/utils/zincutils";
 import { toast } from "@/lib/feedback/Toast/useToast";
-import { isUnaryOperator } from "@/utils/alerts/conditionsFormatter";
+import { conditionListValues, isUnaryOperator } from "@/utils/alerts/conditionsFormatter";
 import type { I18nText } from "@/types/i18n";
 
 /**
@@ -26,6 +26,51 @@ export type Translator = (key: string, named?: Record<string, unknown>) => I18nT
  *  stays callable (it is exercised by validateAlerts.spec.ts, which asserts
  *  validity rather than message text on that path). */
 const echoKeyTranslator: Translator = (key) => key as unknown as I18nText;
+
+// Every spelling the backend `Operator` enum deserializes (names and serde aliases).
+const V2_CONDITION_OPERATORS = new Set([
+  "=",
+  "!=",
+  "<>",
+  ">",
+  ">=",
+  "<",
+  "<=",
+  "contains",
+  "Contains",
+  "str_match",
+  "not_contains",
+  "NotContains",
+  "Not Contains",
+  "is_null",
+  "IsNull",
+  "Is Null",
+  "is_not_null",
+  "IsNotNull",
+  "Is Not Null",
+  "is_empty",
+  "IsEmpty",
+  "is_not_empty",
+  "IsNotEmpty",
+  "in",
+  "IN",
+  "not_in",
+  "NOT IN",
+  "starts_with",
+  "Starts With",
+  "ends_with",
+  "Ends With",
+  "re_match",
+  "regex",
+  "re_not_match",
+  "not_regex",
+]);
+
+const V2_LOGICAL_OPERATORS = ["AND", "OR"];
+
+// Backend limits in src/config/src/meta/alerts/condition_ops.rs.
+const MAX_IN_LIST_VALUES = 1000;
+const MAX_REGEX_PATTERN_LEN = 1024;
 
 interface QueryCondition {
   conditions?: {
@@ -50,6 +95,10 @@ interface QueryCondition {
       value: string;
       ignore_case?: boolean;
     }>;
+    filterType?: string;
+    logicalOperator?: string;
+    version?: number;
+    conditions?: any;
   };
   sql?: string | null;
   promql?: string | null;
@@ -161,8 +210,15 @@ export function validateAlert(alert: Alert, context?: AlertValidationContext): V
       case "custom":
         // Handle both condition formats
         if (alert.query_condition.conditions) {
+          const v2Group =
+            alert.query_condition.conditions.version === 2
+              ? alert.query_condition.conditions.conditions
+              : alert.query_condition.conditions;
+          if (alert.query_condition.conditions.version === 2 || v2Group.filterType === "group") {
+            validateV2Group(v2Group, "", result.errors, t);
+          }
           // Format 1: Using groupId and items
-          if (alert.query_condition.conditions.items) {
+          else if (alert.query_condition.conditions.items) {
             if (!Array.isArray(alert.query_condition.conditions.items)) {
               result.errors.push(t("alerts.validation.conditionItemsArray"));
             } else {
@@ -403,6 +459,78 @@ export function validateAlert(alert: Alert, context?: AlertValidationContext): V
 
   result.isValid = result.errors.length === 0;
   return result;
+}
+
+const isV2Group = (node: any): boolean =>
+  !!node &&
+  node.filterType === "group" &&
+  V2_LOGICAL_OPERATORS.includes(node.logicalOperator) &&
+  Array.isArray(node.conditions);
+
+/** Mirrors the backend `ConditionGroup` / `ConditionItem` deserializer; `path` is the 1-based position. */
+function validateV2Group(group: any, path: string, errors: string[], t: Translator): void {
+  if (!isV2Group(group)) {
+    errors.push(
+      path
+        ? t("alerts.validation.invalidConditionGroup", { index: path })
+        : t("alerts.validation.invalidConditionsFormat"),
+    );
+    return;
+  }
+  group.conditions.forEach((item: any, i: number) => {
+    const index = path ? `${path}.${i + 1}` : `${i + 1}`;
+    if (item?.filterType === "group") {
+      validateV2Group(item, index, errors, t);
+      return;
+    }
+    if (item?.filterType !== "condition") {
+      errors.push(t("alerts.validation.invalidConditionGroup", { index }));
+      return;
+    }
+    if (
+      typeof item.column !== "string" ||
+      !item.column.trim() ||
+      !item.operator ||
+      (item.value === undefined && !isUnaryOperator(item.operator))
+    ) {
+      errors.push(t("alerts.validation.conditionIncomplete", { index }));
+    }
+    if (item.operator && !V2_CONDITION_OPERATORS.has(item.operator)) {
+      errors.push(
+        t("alerts.validation.invalidOperatorInCondition", { operator: item.operator, index }),
+      );
+    }
+    if (!V2_LOGICAL_OPERATORS.includes(item.logicalOperator)) {
+      errors.push(t("alerts.validation.conditionLogicalOperator", { index }));
+    }
+    if (item.ignore_case != null && typeof item.ignore_case !== "boolean") {
+      errors.push(t("alerts.validation.ignoreCaseBoolean", { index }));
+    }
+    if (item.case_insensitive != null && typeof item.case_insensitive !== "boolean") {
+      errors.push(t("alerts.validation.caseInsensitiveBoolean", { index }));
+    }
+    if (!extendedValueAccepted(item.operator, item.value)) {
+      errors.push(t("alerts.validation.invalidConditionValue", { operator: item.operator, index }));
+    }
+  });
+}
+
+const isScalar = (v: unknown): boolean =>
+  typeof v === "string" || typeof v === "number" || typeof v === "boolean";
+
+/** The backend's save-time value shape checks (condition_ops.rs validate_condition_value); regex syntax is left to the server. */
+function extendedValueAccepted(operator: unknown, value: unknown): boolean {
+  if (operator === "in" || operator === "IN" || operator === "not_in" || operator === "NOT IN") {
+    const items = conditionListValues(value);
+    return items.length >= 1 && items.length <= MAX_IN_LIST_VALUES && items.every(isScalar);
+  }
+  if (["starts_with", "Starts With", "ends_with", "Ends With"].includes(operator as string)) {
+    return isScalar(value);
+  }
+  if (["re_match", "regex", "re_not_match", "not_regex"].includes(operator as string)) {
+    return typeof value === "string" && [...value].length <= MAX_REGEX_PATTERN_LEN;
+  }
+  return true;
 }
 
 export interface ValidationContext {

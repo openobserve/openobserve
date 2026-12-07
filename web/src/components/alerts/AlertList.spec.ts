@@ -623,7 +623,8 @@ describe("AlertList - data fetching and columns", () => {
     const texts = wrapper
       .findAll('[data-test="o2-table-cell-frequency"]')
       .map((c: any) => c.text());
-    expect(texts).toEqual(["15 Mins", "*/10 * * * *", "--"]);
+    // Rows are listed by name: Cron, Interval, RealTime.
+    expect(texts).toEqual(["*/10 * * * *", "15 Mins", "--"]);
   });
 
   it("states a zero firing count in the groups cell when no group fires", async () => {
@@ -2909,6 +2910,47 @@ describe("AlertList - micro validations", () => {
     await flushPromises();
     // Should not throw; filteredResults remains as is
     expect(wrapper.vm.filteredResults.length).toBeGreaterThan(0);
+  });
+
+  it("deleteAlertByAlertId shows the server's reason when a delete fails", async () => {
+    alertsSvc.delete_by_alert_id.mockRejectedValueOnce({
+      response: { status: 400, data: { code: 400, message: "Alert is in use by a pipeline" } },
+    } as any);
+
+    const wrapper: any = await mountAlertList();
+    await waitData(wrapper);
+
+    await wrapper.vm.showDeleteDialogFn({ row: wrapper.vm.filteredResults[0] });
+    await wrapper.vm.deleteAlertByAlertId();
+    await flushPromises();
+
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ variant: "error", message: "Alert is in use by a pipeline" }),
+    );
+  });
+
+  it("lists alerts in the Name column's ascending order before any sort is picked", async () => {
+    (store.state as any).organizationData.allAlertsListByFolderId = {};
+    alertsDB = ["alert_100", "alert_10", "Alert_2", "alert_1"].map((name, i) =>
+      makeAlert(i + 1, { name }),
+    );
+    const wrapper: any = await mountAlertList();
+    await waitData(wrapper);
+    const tableNames = () =>
+      wrapper.vm.oTableRef.table.getRowModel().rows.map((r: any) => r.original.name);
+    const natural = ["alert_1", "Alert_2", "alert_10", "alert_100"];
+
+    expect(wrapper.vm.sortBy).toBe("");
+    expect(tableNames()).toEqual(natural);
+
+    wrapper.vm.sortBy = "name";
+    wrapper.vm.sortOrder = "asc";
+    await flushPromises();
+    expect(tableNames()).toEqual(natural);
+
+    wrapper.vm.sortOrder = "desc";
+    await flushPromises();
+    expect(tableNames()).toEqual([...natural].reverse());
   });
 
   it("toggleAlertState sets loading map during request", async () => {
