@@ -84,9 +84,10 @@ pub fn global_environment_id(org_id: &str) -> String {
     format!("{GLOBAL_ENVIRONMENT_NAME}_{org_id}")
 }
 
-/// Deterministic per `(org, name)`; `/` fits neither an org id (a URL segment) nor a name.
-pub fn environment_id(org_id: &str, name: &str) -> String {
-    format!("{org_id}/{name}")
+/// A fresh id per environment life, so a recreate under an old name never reuses the dead id.
+/// Rows made before this change keep their `{org_id}/{name}` ids; both forms are opaque.
+pub fn new_environment_id() -> String {
+    config::ider::ksuid()
 }
 
 pub async fn add<C: TransactionTrait>(
@@ -227,22 +228,50 @@ pub async fn update<C: ConnectionTrait>(
 }
 
 /// Writes a row as another region has it, unless the stored copy is newer or that life was deleted.
-pub async fn apply_upsert<C: ConnectionTrait>(
+pub async fn apply_upsert<C: TransactionTrait>(
     conn: &C,
     record: &SyntheticsEnvironmentRecord,
 ) -> Result<bool, errors::Error> {
-    if synthetics_env_retired::get_in(conn, &record.org_id, &record.id)
+    let txn = conn.begin().await?;
+    let applied = apply_upsert_in(&txn, record).await?;
+    txn.commit().await?;
+    Ok(applied)
+}
+
+async fn apply_upsert_in<C: ConnectionTrait>(
+    txn: &C,
+    record: &SyntheticsEnvironmentRecord,
+) -> Result<bool, errors::Error> {
+    if synthetics_env_retired::get_in(txn, &record.org_id, &record.id)
         .await?
         .is_some_and(|retired| record.created_at <= retired.retired_created_at)
     {
         return Ok(false);
+    }
+    // Two regions can create one name at once, each with its own random id. The same rule runs
+    // in every region, so all of them keep the same life and retire the other.
+    let rival = Entity::find()
+        .filter(Column::OrgId.eq(&record.org_id))
+        .filter(Column::Name.eq(&record.name))
+        .filter(Column::Id.ne(&record.id))
+        .one(txn)
+        .await?
+        .map(SyntheticsEnvironmentRecord::from);
+    if let Some(rival) = rival {
+        if !incoming_wins(record, &rival) {
+            // A replay of the losing life must not come back later either.
+            synthetics_env_retired::retire_in(txn, &record.org_id, &record.id, record.created_at)
+                .await?;
+            return Ok(false);
+        }
+        retire_environment(txn, &rival.org_id, &rival.id).await?;
     }
     let updated = Entity::update_many()
         .set(record.to_active_model())
         .filter(Column::OrgId.eq(&record.org_id))
         .filter(Column::Id.eq(&record.id))
         .filter(Column::UpdatedAt.lte(record.updated_at))
-        .exec(conn)
+        .exec(txn)
         .await?;
     if updated.rows_affected > 0 {
         return Ok(true);
@@ -253,9 +282,19 @@ pub async fn apply_upsert<C: ConnectionTrait>(
                 .do_nothing()
                 .to_owned(),
         )
-        .exec_without_returning(conn)
+        .exec_without_returning(txn)
         .await?;
     Ok(inserted > 0)
+}
+
+/// Two ids for one `(org, name)`: the later `created_at` wins, then the lower id, in every
+/// region. Later wins so a create that arrives before an older life's delete still survives.
+fn incoming_wins(
+    incoming: &SyntheticsEnvironmentRecord,
+    stored: &SyntheticsEnvironmentRecord,
+) -> bool {
+    (incoming.created_at, std::cmp::Reverse(&incoming.id))
+        > (stored.created_at, std::cmp::Reverse(&stored.id))
 }
 
 pub async fn delete<C: TransactionTrait>(
@@ -654,19 +693,13 @@ mod tests {
         }
         let db = crate::db::get_orm_client_rw().await;
         let org = unique("retire_env");
-        let mut record = env(&environment_id(&org, "staging"), "", 10);
+        let mut record = env(&format!("{org}/staging"), "", 10);
         record.org_id = org.clone();
         record.created_at = 10;
         add(db, &mut record).await.unwrap();
         let current = seed_value(db, &org, &record.id, &record.incarnation()).await;
         let older = seed_value(db, &org, &record.id, &env_incarnation(&org, &record.id, 9)).await;
-        let other = seed_value(
-            db,
-            &org,
-            &environment_id(&org, "other"),
-            &record.incarnation(),
-        )
-        .await;
+        let other = seed_value(db, &org, &format!("{org}/other"), &record.incarnation()).await;
         let credential = credentials::Model {
             id: config::ider::ksuid(),
             secret_ref: current.value_ref.clone().unwrap(),
@@ -808,7 +841,7 @@ mod tests {
         }
         let db = crate::db::get_orm_client_rw().await;
         let org = unique("recreate_env");
-        let mut record = env(&environment_id(&org, "staging"), "", 10);
+        let mut record = env(&format!("{org}/staging"), "", 10);
         record.org_id = org.clone();
         record.created_at = 10;
         add(db, &mut record).await.unwrap();
@@ -834,17 +867,88 @@ mod tests {
     }
 
     #[test]
-    fn environment_ids_are_deterministic_and_never_collide() {
-        assert_eq!(
-            environment_id("acme", "prod"),
-            environment_id("acme", "prod")
-        );
-        assert_ne!(environment_id("a_b", "c"), environment_id("a", "b_c"));
-        assert_ne!(
-            environment_id("acme", "prod"),
-            environment_id("acme2", "prod")
-        );
-        assert_ne!(environment_id("acme", "x"), global_environment_id("acme"));
+    fn every_new_environment_gets_its_own_id() {
+        let first = new_environment_id();
+        assert_ne!(first, new_environment_id());
+        assert_ne!(first, global_environment_id("acme"));
         assert!(!global_environment_id("acme").contains('/'));
+    }
+
+    #[test]
+    fn the_later_life_wins_a_name_then_the_lower_id() {
+        let mut older = env("b", "", 1);
+        older.created_at = 10;
+        let mut newer = env("c", "", 1);
+        newer.created_at = 20;
+        assert!(incoming_wins(&newer, &older));
+        assert!(!incoming_wins(&older, &newer));
+        let mut tie = env("a", "", 1);
+        tie.created_at = 10;
+        assert!(incoming_wins(&tie, &older));
+        assert!(!incoming_wins(&older, &tie));
+    }
+
+    #[tokio::test]
+    async fn two_regions_that_create_one_name_keep_the_same_life() {
+        if !meta_store().await {
+            return;
+        }
+        let db = crate::db::get_orm_client_rw().await;
+        let org = unique("rival_env");
+        let mut local = env(&new_environment_id(), "local", 1);
+        local.org_id = org.clone();
+        local.name = "staging".into();
+        local.created_at = 10;
+        add(db, &mut local).await.unwrap();
+        let mut remote = env(&new_environment_id(), "remote", 1);
+        remote.org_id = org.clone();
+        remote.name = "staging".into();
+        remote.created_at = 20;
+
+        // The later remote life replaces the local one.
+        assert!(apply_upsert(db, &remote).await.unwrap());
+        let kept = get_by_name(db, &org, "staging").await.unwrap().unwrap();
+        assert_eq!(kept.id, remote.id);
+        assert!(get_by_id(db, &org, &local.id).await.unwrap().is_none());
+        // The losing life, replayed from its own region, never comes back.
+        assert!(!apply_upsert(db, &local).await.unwrap());
+        assert_eq!(
+            get_by_name(db, &org, "staging").await.unwrap().unwrap().id,
+            remote.id
+        );
+
+        delete_by_org(db, &org).await.unwrap();
+        synthetics_env_retired::delete_by_org(&org).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_older_rival_from_another_region_is_dropped_for_good() {
+        if !meta_store().await {
+            return;
+        }
+        let db = crate::db::get_orm_client_rw().await;
+        let org = unique("rival_old_env");
+        let mut local = env(&new_environment_id(), "local", 1);
+        local.org_id = org.clone();
+        local.name = "staging".into();
+        local.created_at = 20;
+        add(db, &mut local).await.unwrap();
+        let mut remote = env(&new_environment_id(), "remote", 1);
+        remote.org_id = org.clone();
+        remote.name = "staging".into();
+        remote.created_at = 10;
+
+        assert!(!apply_upsert(db, &remote).await.unwrap());
+        assert_eq!(
+            get_by_name(db, &org, "staging").await.unwrap().unwrap().id,
+            local.id
+        );
+        // Even after the local life is deleted, the dropped rival stays retired.
+        assert!(delete(db, &org, &local.id).await.unwrap());
+        assert!(!apply_upsert(db, &remote).await.unwrap());
+        assert!(get_by_name(db, &org, "staging").await.unwrap().is_none());
+
+        delete_by_org(db, &org).await.unwrap();
+        synthetics_env_retired::delete_by_org(&org).await.unwrap();
     }
 }
