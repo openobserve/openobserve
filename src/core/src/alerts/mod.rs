@@ -47,6 +47,8 @@ pub mod alert;
 pub mod alert_calibration;
 pub mod auto_investigate_decisions;
 pub mod backfill;
+#[cfg(feature = "enterprise")]
+mod case_reasons;
 pub mod composite;
 pub mod composite_graph_lock;
 pub mod derived_streams;
@@ -548,14 +550,11 @@ impl QueryConditionExt for QueryCondition {
                 size,
                 start_time: 0, // ignored
                 end_time: 0,   // ignored
-                sort_by: None,
                 quick_mode: false,
                 track_total_hits: false,
                 uses_zo_fn: false,
                 query_fn: self.vrl_function.clone(),
-                skip_wal: false,
                 use_index: true,
-                index_type: "".to_string(),
                 per_query_response: false, // Will return results in single array
             };
             log::debug!(

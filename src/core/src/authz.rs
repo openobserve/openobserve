@@ -1627,9 +1627,9 @@ pub fn resolve_query_sources(sources: &[QuerySource]) -> ResolvedSources {
     resolved
 }
 
-/// Every table `sql` reads, after the custom-pattern rewrite the search engine applies first.
+/// Every table `sql` reads.
 pub fn resolve_sql_tables(sql: &str) -> Result<Vec<TableReference>, anyhow::Error> {
-    config::meta::sql::resolve_stream_names_with_type(&search_rewritten_sql(sql))
+    config::meta::sql::resolve_stream_names_with_type(sql)
 }
 
 #[cfg(any(feature = "enterprise", test))]
@@ -2207,7 +2207,7 @@ fn resolve_sql(resolved: &mut ResolvedSources, org_id: &str, sql: &str, default_
         });
     }
     #[cfg(feature = "enterprise")]
-    match search::sql::visitor::cipher_key::get_cipher_key_names(&search_rewritten_sql(sql)) {
+    match search::sql::visitor::cipher_key::get_cipher_key_names(sql) {
         Ok(keys) => {
             for key in keys {
                 resolved.resource_texts.push(key.clone());
@@ -2265,11 +2265,6 @@ fn resolve_vrl(resolved: &mut ResolvedSources, org_id: &str, source: &str) {
         }
         Err(e) => resolved.push_unparseable(org_id, source, e, true),
     }
-}
-
-fn search_rewritten_sql(sql: &str) -> String {
-    config::utils::query_select_utils::replace_o2_custom_patterns(sql)
-        .unwrap_or_else(|_| sql.to_string())
 }
 
 #[cfg(any(test, all(feature = "enterprise", feature = "test-utils")))]

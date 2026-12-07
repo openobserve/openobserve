@@ -29,13 +29,15 @@ import {
   mergeChatDetail,
 } from "@/services/assistant.queries";
 import type { ChatMessage, ContentBlock } from "@/ts/interfaces/chat";
-import { raw } from "@/types/i18n";
+import { gt, raw } from "@/types/i18n";
 
 import { approvalAnnotationKey, MAX_LEDGER } from "./actions/appliers/approval";
 import { approvalVerb } from "./approvalAnatomy";
+import { approvalFailureText } from "./approvalRefusal";
 import { toAssistantError } from "./assistantErrors";
 import { periodMs } from "./context/contextChips";
 import { turnAnnotationKey } from "./evidence";
+import { parseFrame, type ConfirmationResolvedFrame } from "./frames";
 import type { AdoptInit } from "./assistantStore";
 import type {
   ActionLedgerEntry,
@@ -59,7 +61,7 @@ import {
 import { wireOrigin, type HistoryList } from "./historyList";
 import { saveSession, writeCache } from "./historyLocalStore";
 import { readAnnotations } from "./prefs";
-import { projectRecord, type StoredTurn } from "./record";
+import { approvalRowOf, projectRecord, type StoredTurn } from "./record";
 import type { ApprovalBlockData } from "./reducer";
 import { isTerminal } from "./turnStates";
 
@@ -100,10 +102,22 @@ const WRITE_STEP =
 
 const GRANT_SCOPES: ReadonlySet<string> = new Set(["chat", "always"]);
 
+// A card's row lands within a moment of its turn ending; a row still missing after this never will.
+const CARD_ROW_GRACE_MS = 30_000;
+
 export type HistoryRecords = ReturnType<typeof createHistoryRecords>;
 
 /** How a card ended; `unknown` is answered with no evidence of the decision, so it keeps no outcome. */
 export type CardEnding = ApprovalOutcome["state"] | "unknown";
+
+/** A card this tab holds: its own expiry (epoch ms) and when it arrived here. */
+export interface CardHold {
+  expiresAt?: number;
+  arrivedAt: number;
+}
+
+/** A card by its server id, with its tool call when known; a bare id is a card with no call. */
+export type CardRef = string | Pick<ApprovalBlockData, "id" | "callId">;
 
 /** A turn another tab, device or a reloaded page runs; `card` is the approval it still waits on here. */
 export interface ElsewhereMark {
@@ -519,14 +533,20 @@ export function runningTurnOf(
 
 /** How the server ended a card, or `null` while it still waits; `unknown` when it was answered but nothing says how. */
 export function cardEnding(
-  detail: Pick<ChatDetail, "active_turn" | "pending_approval" | "approvals" | "turns">,
+  detail: Pick<
+    ChatDetail,
+    "active_turn" | "pending_approval" | "approvals" | "turns" | "last_turn_ended_at"
+  >,
   turnId: string,
-  cardId: string,
+  card: CardRef,
   kind?: ApprovalBlockData["kind"],
   now = Date.now(),
+  hold?: CardHold,
 ): CardEnding | null {
-  const known = decisionOf(detail, turnId, cardId, now);
+  const known = decisionOf(detail, turnId, card, now);
   if (known !== undefined) return known;
+  // A card asked after its turn ended is stored a moment later, so a missing row is not yet an end.
+  if (kind !== "question" && hold && rowGraceEnd(detail, hold) > now) return null;
   if (!detail.active_turn) return "withdrawn";
   // A question is never stored or marked pending, so only its turn's end can say it is over.
   if (kind !== "question" && detail.pending_approval === false) return "withdrawn";
@@ -535,14 +555,29 @@ export function cardEnding(
 
 /** What a chat read says of one pending card, with the stored row's microseconds as the milliseconds `/confirm` answers in. */
 export function serverCardOf(
-  detail: Pick<ChatDetail, "active_turn" | "pending_approval" | "approvals" | "turns">,
+  detail: Pick<
+    ChatDetail,
+    "active_turn" | "pending_approval" | "approvals" | "turns" | "last_turn_ended_at"
+  >,
   turnId: string,
-  id: string,
+  card: CardRef,
   kind?: ApprovalBlockData["kind"],
-): Pick<ConfirmResponse, "expires_at" | "user_extends_left"> & { ending: CardEnding | null } {
-  const row = detail.approvals?.find((approval) => approval.id === id);
+  hold?: CardHold,
+  now = Date.now(),
+): Pick<ConfirmResponse, "expires_at" | "user_extends_left"> & {
+  ending: CardEnding | null;
+  resolution?: ConfirmationResolvedFrame;
+} {
+  const id = refOf(card).id;
+  const row = approvalRowOf(detail.approvals, id);
+  const saved = detail.turns
+    ?.find((turn) => turn.turn_id === turnId)
+    ?.frames?.findLast((frame) => frame?.type === "confirmation_resolved" && frame.id === id);
+  const resolved = row && row.status !== "pending" ? { ...saved, ...resolutionOf(row) } : saved;
+  const frame = resolved ? parseFrame(JSON.stringify(resolved)) : undefined;
   return {
-    ending: cardEnding(detail, turnId, id, kind),
+    ending: cardEnding(detail, turnId, card, kind, now, hold),
+    ...(frame?.type === "confirmation_resolved" && { resolution: frame }),
     expires_at: row?.expires_at === undefined ? undefined : Math.floor(row.expires_at / 1000),
     user_extends_left: row?.user_extends_left,
   };
@@ -573,7 +608,7 @@ export function waitingCardsOf(
   const cards = recorded.length ? recorded : openCardsOf(answerOfTurn(cached ?? [], turnId));
   return cards.flatMap((card) => {
     if (typeof card.expiresAt !== "number" || card.expiresAt <= now) return [];
-    if (cardEnding(detail, turnId, card.id, card.kind, now) !== null) return [];
+    if (cardEnding(detail, turnId, card, card.kind, now) !== null) return [];
     if (annotations[approvalAnnotationKey(card.id)]?.approvalOutcome) return [];
     const open: ApprovalBlockData = { ...card };
     delete open.noDecision;
@@ -952,7 +987,10 @@ function ledgerEntryOf(
     status,
     undoable: status === "done" && row.undo.available,
     at: Math.floor(row.at / 1000),
-    ...(status === "failed" && row.result.message && { reason: row.result.message }),
+    ...(status === "failed" &&
+      row.result.message && {
+        reason: approvalFailureText({ message: row.result.message }, gt),
+      }),
   };
 }
 
@@ -1067,10 +1105,11 @@ function withRecordedApprovals(
 function decisionOf(
   detail: Pick<ChatDetail, "active_turn" | "pending_approval" | "approvals" | "turns">,
   turnId: string,
-  cardId: string,
+  card: CardRef,
   now = Date.now(),
 ): CardEnding | null | undefined {
-  const row = detail.approvals?.find((approval) => approval.id === cardId);
+  const { id: cardId, callId } = refOf(card);
+  const row = approvalRowOf(detail.approvals, cardId);
   if (row?.status === "pending" && !detail.active_turn)
     return pendingAfterTurn(detail, turnId, row, now);
   if (row) return row.status === "pending" ? null : ROW_ENDINGS[row.status];
@@ -1085,7 +1124,10 @@ function decisionOf(
           ? "approved_elsewhere"
           : "declined_elsewhere";
   // A result proves the card was answered; only a successful one proves it was approved, since an approved call can still fail.
-  const result = frames.find((f) => f?.type === "tool_result" && f.call_id === cardId);
+  const result = frames.find(
+    (f) =>
+      f?.type === "tool_result" && (f.call_id === cardId || (!!callId && f.call_id === callId)),
+  );
   if (result) return result.success === false ? "unknown" : "approved_elsewhere";
   return undefined;
 }
@@ -1097,11 +1139,24 @@ function pendingAfterTurn(
   row: ChatApproval,
   now: number,
 ): CardEnding | null {
-  if (row.expires_at !== undefined && row.expires_at <= now * 1000) return "expired";
+  // An expiry of 0 or less is unknown, not past: an untimed row must not end a live card.
+  if (row.expires_at !== undefined && row.expires_at > 0 && row.expires_at <= now * 1000)
+    return "expired";
   const newest = detail.turns?.at(-1)?.turn_id;
   if (detail.pending_approval !== true || (newest !== undefined && newest !== turnId))
     return "withdrawn";
   return null;
+}
+
+// The later of the card's arrival and its turn's end, plus the grace, never past the card's own expiry.
+function rowGraceEnd(detail: Pick<ChatDetail, "last_turn_ended_at">, hold: CardHold): number {
+  const endedMs = Math.floor((detail.last_turn_ended_at ?? 0) / 1000);
+  const graceEnd = Math.max(hold.arrivedAt, endedMs) + CARD_ROW_GRACE_MS;
+  return Math.min(hold.expiresAt ?? graceEnd, graceEnd);
+}
+
+function refOf(card: CardRef): { id: string; callId?: string } {
+  return typeof card === "string" ? { id: card } : card;
 }
 
 // When the server's row or resolution says the card was decided; a tool result carries no decision time.
@@ -1110,7 +1165,7 @@ function decisionAt(
   turnId: string,
   cardId: string,
 ): number | undefined {
-  const row = detail.approvals?.find((approval) => approval.id === cardId);
+  const row = approvalRowOf(detail.approvals, cardId);
   if (row) return row.at;
   const frames = detail.turns?.find((turn) => turn.turn_id === turnId)?.frames ?? [];
   const at = frames.find((f) => f?.type === "confirmation_resolved" && f.id === cardId)?.at;
@@ -1123,7 +1178,7 @@ function serverRecordedCard(
   detail: Pick<ChatDetail, "active_turn" | "pending_approval" | "approvals" | "turns">,
   turnId: string,
 ): ApprovalBlockData {
-  const ending = decisionOf(detail, turnId, card.id);
+  const ending = decisionOf(detail, turnId, card);
   const status = ending ? RECORDED_STATUS[ending] : undefined;
   const at = decisionAt(detail, turnId, card.id);
   const base: ApprovalBlockData = { ...card };

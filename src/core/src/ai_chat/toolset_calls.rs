@@ -40,7 +40,7 @@ const ABORTED_TEXT: &str = "Tool execution aborted";
 /// opencode 2.x's message for that call, under its error type `aborted`.
 const INTERRUPTED_TEXT: &str = "Tool execution interrupted";
 /// What a failed call leaves as the toolset's `last_error`, the same as the live stream's.
-const CALL_FAILED: &str = "The last call through this toolset failed";
+pub(crate) const CALL_FAILED: &str = "The last call through this toolset failed";
 /// o2-ai's `toolset_policy.refusal`, whole: each names the toolset, which no vendor is told.
 const REFUSALS: [&str; 4] = [
     "{tool} in {toolset} isn't allowed",

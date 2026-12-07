@@ -82,6 +82,16 @@ pub enum HealthOutcome<'a> {
     Failing(&'a str),
 }
 
+/// A toolset's name and health; its config is never read, so nothing is decrypted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolsetHealth {
+    pub id: String,
+    pub name: String,
+    pub status_state: Option<String>,
+    pub last_error: Option<String>,
+    pub last_used_at: Option<i64>,
+}
+
 /// How long a tombstone is kept; each write and re-sync drops older ones.
 pub const TOMBSTONE_KEEP_MICROS: i64 = 30 * 24 * 3600 * 1_000_000;
 
@@ -376,6 +386,35 @@ pub async fn list_names_with<C: ConnectionTrait>(
     Ok(names)
 }
 
+/// Name and health of the org's toolsets among `ids`, unordered. Unlike [`get_with`] it fetches
+/// no org key, so it is safe on a transaction that holds SQLite's only connection.
+pub async fn health_with<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+    ids: &[String],
+) -> Result<Vec<ToolsetHealth>, errors::Error> {
+    let rows = Entity::find()
+        .select_only()
+        .column(Column::Id)
+        .column(Column::Name)
+        .column(Column::StatusState)
+        .column(Column::LastError)
+        .column(Column::LastUsedAt)
+        .filter(Column::Org.eq(org))
+        .filter(Column::Id.is_in(ids.iter().map(String::as_str)))
+        .into_tuple::<(String, String, Option<String>, Option<String>, Option<i64>)>()
+        .all(conn)
+        .await?;
+    let health = |(id, name, status_state, last_error, last_used_at)| ToolsetHealth {
+        id,
+        name,
+        status_state,
+        last_error,
+        last_used_at,
+    };
+    Ok(rows.into_iter().map(health).collect())
+}
+
 /// Update an existing toolset. The caller supplies plaintext `data`; this
 /// function re-encrypts it with the org's DEK before persisting.
 pub async fn update(entry: OrgToolset) -> Result<(), errors::Error> {
@@ -460,6 +499,24 @@ pub async fn record_health_with<C: ConnectionTrait>(
         .exec(client)
         .await?;
     Ok(())
+}
+
+#[cfg(any(test, feature = "test-utils"))]
+pub async fn create_table_for_tests(
+    db: &sea_orm::DatabaseConnection,
+) -> Result<(), sea_orm::DbErr> {
+    let backend = db.get_database_backend();
+    let stmt = sea_orm::Schema::new(backend).create_table_from_entity(Entity);
+    db.execute(backend.build(&stmt)).await.map(|_| ())
+}
+
+/// Inserts a toolset with no config and no health, on any connection.
+#[cfg(any(test, feature = "test-utils"))]
+pub async fn add_for_tests<C: ConnectionTrait>(
+    conn: &C,
+    entry: OrgToolset,
+) -> Result<(), errors::Error> {
+    insert_with(conn, entry, None).await
 }
 
 /// Delete a toolset by its KSUID `id`.
@@ -1049,5 +1106,41 @@ mod tests {
         let row = read().await;
         assert_eq!((row.enabled, row.updated_at), (false, 70));
         assert_eq!(row.status_state.as_deref(), Some(STATE_OK));
+    }
+
+    #[tokio::test]
+    async fn health_is_read_for_the_asked_ids_of_the_org_without_any_org_key() {
+        let db = db().await;
+        insert(&db, "t1", "GitHub", "o").await;
+        insert(&db, "t2", "Kube", "o").await;
+        insert(&db, "t3", "Other", "o").await;
+        insert(&db, "t4", "GitHub", "x").await;
+        let down = HealthOutcome::Failing("could not be connected");
+        record_health_with(&db, "o", "t1", down, 30).await.unwrap();
+        record_health_with(&db, "o", "t2", HealthOutcome::Ok, 40)
+            .await
+            .unwrap();
+        record_health_with(&db, "x", "t4", down, 50).await.unwrap();
+
+        let asked = ["t1", "t2", "t4"].map(String::from);
+        let mut got = health_with(&db, "o", &asked).await.unwrap();
+        got.sort_by(|a, b| a.id.cmp(&b.id));
+
+        let row = |id: &str, name: &str, state: &str, error: Option<&str>, at| ToolsetHealth {
+            id: id.into(),
+            name: name.into(),
+            status_state: Some(state.into()),
+            last_error: error.map(String::from),
+            last_used_at: Some(at),
+        };
+        let failing = row(
+            "t1",
+            "GitHub",
+            STATE_FAILING,
+            Some("could not be connected"),
+            30,
+        );
+        assert_eq!(got, [failing, row("t2", "Kube", STATE_OK, None, 40)]);
+        assert!(health_with(&db, "o", &[]).await.unwrap().is_empty());
     }
 }

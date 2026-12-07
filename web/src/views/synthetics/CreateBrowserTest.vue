@@ -24,6 +24,7 @@ import { queryClient } from "@/composables/query/queryClient";
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from "vue";
 import { cloneDeep } from "lodash-es";
 import { useRouter, useRoute, onBeforeRouteLeave, onBeforeRouteUpdate } from "vue-router";
+import { useActiveFolderContext } from "@/composables/contextProviders/activeFolder";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { useStore } from "vuex";
 import type {
@@ -652,6 +653,7 @@ const check = ref<BrowserCheck>({
   capture: { screenshot: "on-fail" as const, trace: "on-fail" as const },
   variables: [],
 });
+useActiveFolderContext("synthetics", () => check.value.folder);
 
 // A template refusal is about the stored pick; a new pick clears it.
 watch(

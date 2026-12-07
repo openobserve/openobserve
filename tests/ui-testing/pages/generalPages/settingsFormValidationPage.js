@@ -76,9 +76,9 @@ export class SettingsFormValidationPage {
 
         // ── Storage tab / add-storage button (OrgStorageEditor setup) ─────────
         this.storageTab               = '[data-test="storage-settings-tab"]';
-        // The empty-state branch renders a "configure" button; an already-configured
-        // org renders an "update" button. Either opens the OrgStorageEditor.
-        this.addStorageBtnBase        = '[data-test="storage-settings-configure-btn"], [data-test="storage-settings-update-btn"]';
+        // Cloud's empty state renders "configure", the enterprise one an OEmptyState action,
+        // and a configured org "update". Each opens the OrgStorageEditor.
+        this.addStorageBtnBase        = '[data-test="storage-settings-configure-btn"], [data-test="org-storage-settings-empty-state"] [data-test="o2-empty-state-action-configure"], [data-test="storage-settings-update-btn"]';
 
         // ── Domain Management tab ─────────────────────────────────────────────
         this.domainTab                = '[data-test="domain-management-tab"]';

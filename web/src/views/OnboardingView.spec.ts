@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { markFullConfigLoaded } from "@/composables/useFullConfigLoad";
 import { flushPromises, mount } from "@vue/test-utils";
 import { http, HttpResponse } from "msw";
 import { defineComponent, h, inject } from "vue";
@@ -113,6 +114,8 @@ async function mountAt(path: string, { inRouterView = false } = {}) {
   await flushPromises();
   return { wrapper, router };
 }
+
+beforeEach(() => markFullConfigLoaded("default"));
 
 describe("OnboardingView", () => {
   // A first login sets the marker; only then does leaving onboarding record the start.

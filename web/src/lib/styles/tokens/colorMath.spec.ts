@@ -389,8 +389,8 @@ describe("the real token sheets", () => {
   });
 
   describe.each([
-    ["light", 1152, 1136],
-    ["dark", 1152, 1136],
+    ["light", 1153, 1137],
+    ["dark", 1153, 1137],
   ] as const)("%s theme", (theme, total, resolved) => {
     const scope = THEMES[theme];
     const names = colorTokens(scope);

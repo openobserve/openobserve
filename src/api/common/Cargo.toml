@@ -11,6 +11,8 @@ path = "src/lib.rs"
 [features]
 default = []
 enterprise = [
+    "audit/enterprise",
+    "dep:audit",
     "dep:jsonwebtoken",
     "dep:o2_dex",
     "dep:o2_enterprise",
@@ -29,6 +31,7 @@ cloud = [
 
 [dependencies]
 anyhow.workspace = true
+audit = { workspace = true, optional = true }
 axum.workspace = true
 base64.workspace = true
 chrono.workspace = true
@@ -54,4 +57,5 @@ utoipa.workspace = true
 vrl = { workspace = true, optional = true }
 
 [dev-dependencies]
+common = { workspace = true, features = ["test-utils"] }
 http.workspace = true

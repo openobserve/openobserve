@@ -1123,6 +1123,46 @@ describe("gates and isolation", () => {
     expect(engine.send).not.toHaveBeenCalled();
     expect(engine.retry).not.toHaveBeenCalled();
   });
+
+  it("stamps a new chat with the identity's org, not the live org the key is still catching up to", () => {
+    const { store } = makeStore({ getOrg: () => ({ identifier: "default", name: "default" }) });
+    store.setIdentity({ userOrgKey: "k-acme", org: "acme" });
+    const sid = newSession(store);
+    expect(store.state.sessions[sid]).toMatchObject({ userOrgKey: "k-acme", org: "acme" });
+  });
+
+  it("refreshes the org of a reused empty chat", () => {
+    const { store } = makeStore();
+    const sid = newSession(store);
+    store.state.sessions[sid].org = "default";
+    expect(newSession(store)).toBe(sid);
+    expect(store.state.sessions[sid].org).toBe("org1");
+  });
+
+  it("refuses to send from a chat stamped with another org under the same key", async () => {
+    const deps = inertAssistantDeps();
+    const engine = { ...deps.engine, send: vi.fn().mockResolvedValue(DONE) };
+    const { store } = makeStore({ engine });
+    const sid = newSession(store);
+    store.setDraft(sid, { text: "count errors" });
+    store.state.sessions[sid].org = "default";
+    await expect(store.send(sid)).resolves.not.toEqual(DONE);
+    expect(engine.send).not.toHaveBeenCalled();
+    store.state.sessions[sid].org = "org1";
+    await expect(store.send(sid)).resolves.toEqual(DONE);
+    expect(engine.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("puts away the active chat when the org changes without the navbar switch", () => {
+    const { store } = makeStore();
+    const sid = newSession(store);
+    store.open({ kind: "sidebar" }, { focus: "none" });
+    store.setIdentity({ userOrgKey: "k2", org: "org2" });
+    expect(store.state.shell.activeSid).toBeNull();
+    expect(store.state.sessions[sid]).toBeDefined();
+    const next = newSession(store);
+    expect(store.state.sessions[next]).toMatchObject({ userOrgKey: "k2", org: "org2" });
+  });
 });
 
 describe("lifecycle seams", () => {

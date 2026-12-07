@@ -489,25 +489,25 @@ mod tests {
             .collect();
 
         assert!(
-            acme.contains(&"acme_only_fn".to_string()),
+            acme.iter().any(|i| i == "acme_only_fn"),
             "own transform missing"
         );
         assert!(
-            !acme.contains(&"prod_only_fn".to_string()),
+            !acme.iter().any(|i| i == "prod_only_fn"),
             "LEAKED acme-prod's VRL transform into acme — substring org matching"
         );
         assert!(
-            prod.contains(&"prod_only_fn".to_string()),
+            prod.iter().any(|i| i == "prod_only_fn"),
             "own transform missing"
         );
         assert!(
-            !prod.contains(&"acme_only_fn".to_string()),
+            !prod.iter().any(|i| i == "acme_only_fn"),
             "LEAKED acme's VRL transform into acme-prod"
         );
 
         // Built-ins are org-independent and must appear for both.
-        assert!(acme.contains(&"match_all".to_string()));
-        assert!(prod.contains(&"match_all".to_string()));
+        assert!(acme.iter().any(|i| i == "match_all"));
+        assert!(prod.iter().any(|i| i == "match_all"));
 
         transform::QUERY_FUNCTIONS.remove("acme/acme_only_fn");
         transform::QUERY_FUNCTIONS.remove("acme-prod/prod_only_fn");

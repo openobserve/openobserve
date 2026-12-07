@@ -71,6 +71,7 @@ message StreamingAggsExecNode {
   repeated string               cached_files = 6;
   datafusion.PhysicalPlanNode aggregate_plan = 7;
   bool                        overwrite_cache = 8;
+  bool                             slice_only = 9;
 }
 
 // Search request

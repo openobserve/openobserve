@@ -16,10 +16,11 @@ import { describe, it, expect } from "vitest";
 import { createDashboardsContextProvider } from "./dashboardsContextProvider";
 
 describe("createDashboardsContextProvider", () => {
-  it("should create context for viewing dashboard", () => {
+  it("should create context for viewing dashboard", async () => {
     const route = {
       query: {
         dashboard: "dash-123",
+        folder: "folder-123",
         tab: "tab-1",
       },
     };
@@ -49,10 +50,11 @@ describe("createDashboardsContextProvider", () => {
       undefined,
       currentDashboardData,
     );
-    const context = provider.getContext();
+    const context = await provider.getContext();
 
     expect(context.currentPage).toBe("Dashboards");
     expect(context.dashboardId).toBe("dash-123");
+    expect(context.dashboardFolderId).toBe("folder-123");
     expect(context.organization_identifier).toBe("org-456");
     expect(context.user_intent).toBe("view dashboard");
     expect(context.dashboardName).toBe("Test Dashboard");

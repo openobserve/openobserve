@@ -43,9 +43,9 @@ const NEW_NAMES = new RegExp(
 
 // Old names in locale values. "the assistant" and the bare label "Assistant" count (D2, D5).
 const OLD_IN_LOCALES =
-  /O2 Assistant|\bO2 AI\b|\bAI [Aa]ssistant\b|\bAsk AI\b|\bAI[ -]SRE\b|\bRCA\b|\b[Tt]he assistant\b|^Assistant$|› Assistant\b|\bInvestigator\b/;
+  /O2 Assistant|\bO2 AI\b|\bAI [Aa]ssistant\b|\bAsk AI\b|\bAI[ -]SRE\b|\bRCA\b|\b[Tt]he assistant\b|^Assistant$|› Assistant\b|\bInvestigator\b|\bAutobot Investigate\b/;
 // Old product names in any file, comments included, so the next rename finds nothing.
-const OLD_IN_FILES = /O2 Assistant|\bO2 AI\b|\bAI[ -]SRE\b/;
+const OLD_IN_FILES = /O2 Assistant|\bO2 AI\b|\bAI[ -]SRE\b|\bAutobot Investigate\b/;
 
 // The model's message role, not this product. Example: a trace row "Assistant: Hello".
 const LOCALE_ALLOWLIST = new Set([
@@ -61,7 +61,6 @@ const LOCALE_ALLOWLIST = new Set([
 // Files that may keep an old name, with why.
 const FILE_ALLOWLIST = [
   "web/src/lib/", // shared library comments; that folder is edited only with owner approval
-  "tests/ui-testing/playwright-tests/assistant/harness/mocks.mjs", // backend error text (D10)
   "tests/ui-testing/pages/iamPages/iamPage.js", // backend service-account label (D10)
 ];
 

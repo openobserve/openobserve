@@ -91,7 +91,9 @@ const vars = (wrapper: VueWrapper) => {
   return ["x", "y", "w", "h"].map((k) => Number(style.getPropertyValue(`--o-window-${k}`)));
 };
 
-const pointer = async (wrapper: VueWrapper, type: string, at: [number, number], target?: Element) =>
+const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+const firePointer = (wrapper: VueWrapper, type: string, at: [number, number], target?: Element) =>
   (target ?? dialog(wrapper).element).dispatchEvent(
     new PointerEvent(type, {
       bubbles: true,
@@ -101,6 +103,17 @@ const pointer = async (wrapper: VueWrapper, type: string, at: [number, number], 
       clientY: at[1],
     }),
   );
+
+// Moves are laid out once per frame, so a move settles on the next one.
+const pointer = async (
+  wrapper: VueWrapper,
+  type: string,
+  at: [number, number],
+  target?: Element,
+) => {
+  firePointer(wrapper, type, at, target);
+  if (type === "pointermove") await frame();
+};
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -198,6 +211,53 @@ describe("AssistantWindow", () => {
     await pointer(wrapper, "pointerup", [436, 400]);
     expect(store.windowOf(sid).geometry.wRem).toBe(32);
     expect(track).toHaveBeenCalledWith("ai_window_resized", {});
+  });
+
+  it("lays out only the latest move of a frame and commits the last one on release", async () => {
+    const { wrapper, store, sid } = setup();
+    const [, , w] = vars(wrapper);
+    const raf = vi.spyOn(window, "requestAnimationFrame");
+    const edge = wrapper.get('[data-resize-edge="w"]').element;
+    firePointer(wrapper, "pointerdown", [500, 400], edge);
+    firePointer(wrapper, "pointermove", [484, 400]);
+    firePointer(wrapper, "pointermove", [468, 400]);
+    firePointer(wrapper, "pointermove", [452, 400]);
+    expect(raf).toHaveBeenCalledTimes(1);
+    await frame();
+    await nextTick();
+    expect(vars(wrapper)[2]).toBe(w + 3);
+    firePointer(wrapper, "pointermove", [436, 400]);
+    firePointer(wrapper, "pointerup", [436, 400]);
+    expect(store.windowOf(sid).geometry.wRem).toBe(w + 4);
+    raf.mockRestore();
+  });
+
+  it("holds the edge's cursor over the whole page while resizing, and drops it on release", async () => {
+    const { wrapper } = setup();
+    const cover = () => wrapper.find('[data-test="assistant-window-gesture-cover"]');
+    expect(cover().exists()).toBe(false);
+    const edge = wrapper.get('[data-resize-edge="nw"]').element;
+    await pointer(wrapper, "pointerdown", [500, 400], edge);
+    await nextTick();
+    expect(cover().classes()).toEqual(expect.arrayContaining(["fixed", "inset-0", "select-none"]));
+    expect(cover().classes()).toContain("cursor-nwse-resize");
+    await pointer(wrapper, "pointerup", [500, 400]);
+    await nextTick();
+    expect(cover().exists()).toBe(false);
+  });
+
+  it("drops an unfinished resize when the pointer capture is lost", async () => {
+    const { wrapper, store, sid } = setup();
+    const before = { ...store.windowOf(sid).geometry };
+    const start = vars(wrapper);
+    const edge = wrapper.get('[data-resize-edge="s"]').element;
+    await pointer(wrapper, "pointerdown", [500, 400], edge);
+    await pointer(wrapper, "pointermove", [500, 300]);
+    dialog(wrapper).element.dispatchEvent(new PointerEvent("lostpointercapture", { pointerId: 1 }));
+    await nextTick();
+    expect(vars(wrapper)).toEqual(start);
+    expect(store.windowOf(sid).geometry).toEqual(before);
+    expect(wrapper.find('[data-test="assistant-window-gesture-cover"]').exists()).toBe(false);
   });
 
   it("raises on pointer down inside the transcript, not only on focus", async () => {

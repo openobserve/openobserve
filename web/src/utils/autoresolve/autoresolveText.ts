@@ -26,6 +26,7 @@ import {
   type AutoResolveConnectionRef,
   type AutoResolveCorrectionKind,
   type AutoResolveMissingConnection,
+  type AutoResolveOption,
   type AutoResolvePlanCorrectionKind,
   type AutoResolveRun,
   type AutoResolveRunRow,
@@ -77,6 +78,15 @@ export const WRITING_ROWS_MAX = 20;
 
 /** How long a live turn may send nothing before the page says the AI model has gone quiet. */
 export const SILENT_AFTER_US = 60_000_000;
+
+/** Checked to answer 200; the MCP picker and an unreachable-MCP outcome point here. */
+export const AI_TOOLSETS_DOCS_URL = "https://openobserve.ai/docs/integration/ai/custom-toolsets/";
+
+/** The AI Toolsets page, where an org adds or checks an MCP; the route applies the feature gate. */
+export const toolsetsRoute = (org: string) => ({
+  name: "aiToolsets",
+  query: { org_identifier: org },
+});
 
 const NEEDS_CAPABILITY = /^\s*needs\s+([^:\n]+?)\s*:\s*(\S[\s\S]*?)\s*$/i;
 
@@ -234,12 +244,18 @@ export function theMcps(
   return t("autoresolve.mcp.the", { names: raw(list) }, given.length);
 }
 
-/** "Approving changes the postgres MCP (shop primary)."; "" for an option that changes none. */
+/** "Approving runs 1 change through the postgres MCP (shop primary)."; "" when approval sends nothing. */
 export function approvingChangesText(
-  mcps: readonly AutoResolveChangedMcp[],
+  option: Pick<AutoResolveOption, "changes" | "steps">,
   t: TranslateFn,
   locale = getIntlLocale(),
 ): I18nText {
+  // Approval sends only proposed steps; a change already done is not counted or named.
+  const proposed = option.steps.filter((s) => s.state === "proposed" && !s.connection.removed);
+  const pending = proposed.filter((s) => s.kind === "change");
+  // An option of dry runs only still names the MCPs it will call, with a count of zero.
+  const through = new Set((pending.length ? pending : proposed).map((s) => s.connection.name));
+  const mcps: readonly AutoResolveChangedMcp[] = option.changes.filter((m) => through.has(m.name));
   if (!mcps.length) return raw("");
   const described = (m: AutoResolveChangedMcp) =>
     m.short_description
@@ -256,7 +272,25 @@ export function approvingChangesText(
           description: raw(only.short_description),
         })
       : theMcps(mcps.map(described), t, NAMES_SHOWN, locale);
-  return t("autoresolve.approval.changes", { mcps: named });
+  const count = pending.length;
+  return t("autoresolve.approval.changes", { count, mcps: named }, count);
+}
+
+/** "Changes production: set_limit through the k8s MCP"; null for an option that does not. */
+export function productionChangeText(
+  option: Pick<AutoResolveOption, "changes_production_directly" | "steps">,
+  t: TranslateFn,
+  locale = getIntlLocale(),
+): I18nText | null {
+  if (!option.changes_production_directly) return null;
+  const changes = option.steps.filter((s) => s.kind === "change");
+  const steps = changes.length ? changes : option.steps;
+  const tools = [...new Set(steps.map((s) => s.tool))];
+  const mcps = [...new Set(steps.map((s) => s.connection.name))];
+  return t("autoresolve.approval.changesProduction", {
+    tools: namesSentence(tools, t, NAMES_SHOWN, locale),
+    mcps: theMcps(mcps, t, NAMES_SHOWN, locale),
+  });
 }
 
 /** `theMcps` opening a sentence: "The postgres MCP". */

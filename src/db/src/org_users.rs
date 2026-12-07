@@ -42,21 +42,30 @@ pub async fn add(
         .map_err(|e| anyhow::anyhow!("Failed to add user to org: {e}"))?;
 
     log::debug!("Put into db_coordinator: {user_email}");
-    let _ = put_into_db_coordinator(&key, Bytes::new(), true, None).await;
-
-    #[cfg(feature = "enterprise")]
-    super_cluster::org_user_add(
-        &key,
-        &OrgUserPut {
-            org_id: org_id.to_string(),
-            email: user_email.to_owned(),
-            role,
-            token: token.to_string(),
-            rum_token,
-        },
+    let replicated = async {
+        #[cfg(feature = "enterprise")]
+        super_cluster::org_user_add(
+            &key,
+            &OrgUserPut {
+                org_id: org_id.to_string(),
+                email: user_email.to_owned(),
+                role,
+                token: token.to_string(),
+                rum_token,
+            },
+        )
+        .await?;
+        Ok::<_, anyhow::Error>(())
+    };
+    let lost_notice_fails = infra::table::sso_write_guard::is_held(user_email);
+    after_commit(
+        org_id,
+        user_email,
+        lost_notice_fails,
+        notify_put(&key),
+        replicated,
     )
-    .await?;
-    Ok(())
+    .await
 }
 
 pub async fn add_with_flag(
@@ -73,21 +82,30 @@ pub async fn add_with_flag(
         .map_err(|e| anyhow::anyhow!("Failed to add user to org: {e}"))?;
 
     log::debug!("Put into db_coordinator: {user_email}");
-    let _ = put_into_db_coordinator(&key, Bytes::new(), true, None).await;
-
-    #[cfg(feature = "enterprise")]
-    super_cluster::org_user_add(
-        &key,
-        &OrgUserPut {
-            org_id: org_id.to_string(),
-            email: user_email.to_string(),
-            role,
-            token: token.to_string(),
-            rum_token,
-        },
+    let replicated = async {
+        #[cfg(feature = "enterprise")]
+        super_cluster::org_user_add(
+            &key,
+            &OrgUserPut {
+                org_id: org_id.to_string(),
+                email: user_email.to_string(),
+                role,
+                token: token.to_string(),
+                rum_token,
+            },
+        )
+        .await?;
+        Ok::<_, anyhow::Error>(())
+    };
+    let lost_notice_fails = infra::table::sso_write_guard::is_held(&user_email);
+    after_commit(
+        org_id,
+        &user_email,
+        lost_notice_fails,
+        notify_put(&key),
+        replicated,
     )
-    .await?;
-    Ok(())
+    .await
 }
 
 pub async fn add_with_flags(
@@ -113,21 +131,30 @@ pub async fn add_with_flags(
     .map_err(|e| anyhow::anyhow!("Failed to add user to org: {e}"))?;
 
     log::debug!("Put into db_coordinator: {user_email}");
-    let _ = put_into_db_coordinator(&key, Bytes::new(), true, None).await;
-
-    #[cfg(feature = "enterprise")]
-    super_cluster::org_user_add(
-        &key,
-        &OrgUserPut {
-            org_id: org_id.to_string(),
-            email: user_email.to_string(),
-            role,
-            token: token.to_string(),
-            rum_token,
-        },
+    let replicated = async {
+        #[cfg(feature = "enterprise")]
+        super_cluster::org_user_add(
+            &key,
+            &OrgUserPut {
+                org_id: org_id.to_string(),
+                email: user_email.to_string(),
+                role,
+                token: token.to_string(),
+                rum_token,
+            },
+        )
+        .await?;
+        Ok::<_, anyhow::Error>(())
+    };
+    let lost_notice_fails = infra::table::sso_write_guard::is_held(&user_email);
+    after_commit(
+        org_id,
+        &user_email,
+        lost_notice_fails,
+        notify_put(&key),
+        replicated,
     )
-    .await?;
-    Ok(())
+    .await
 }
 
 pub async fn update(
@@ -142,26 +169,44 @@ pub async fn update(
         .await
         .map_err(|e| anyhow::anyhow!("Failed to update user role: {e}"))?;
 
-    let _ = put_into_db_coordinator(&key, Bytes::new(), true, None).await;
-
-    #[cfg(feature = "enterprise")]
-    super_cluster::org_user_update(
-        &key,
-        &OrgUserPut {
-            org_id: org_id.to_string(),
-            email: user_email.to_owned(),
-            role,
-            token: token.to_string(),
-            rum_token,
-        },
+    let replicated = async {
+        #[cfg(feature = "enterprise")]
+        super_cluster::org_user_update(
+            &key,
+            &OrgUserPut {
+                org_id: org_id.to_string(),
+                email: user_email.to_owned(),
+                role,
+                token: token.to_string(),
+                rum_token,
+            },
+        )
+        .await?;
+        Ok::<_, anyhow::Error>(())
+    };
+    let lost_notice_fails = infra::table::sso_write_guard::is_held(user_email);
+    after_commit(
+        org_id,
+        user_email,
+        lost_notice_fails,
+        notify_put(&key),
+        replicated,
     )
-    .await?;
-    Ok(())
+    .await
 }
 
 pub async fn remove(org_id: &str, user_email: &str) -> Result<(), anyhow::Error> {
+    remove_bounding(org_id, user_email, false).await
+}
+
+/// [`remove`]; with `bounded`, a stalled delete times out and fails for retry (see infra's).
+pub async fn remove_bounding(
+    org_id: &str,
+    user_email: &str,
+    bounded: bool,
+) -> Result<(), anyhow::Error> {
     let key = format!("{ORG_USERS_KEY_PREFIX}single/{org_id}/{user_email}");
-    org_users::remove(org_id, user_email)
+    org_users::remove_bounding(org_id, user_email, bounded)
         .await
         .map_err(|e| anyhow::anyhow!("Failed to remove user from org: {e}"))?;
     forget_grants(Some(org_id), user_email).await;
@@ -504,6 +549,37 @@ async fn forget_grants(org_id: Option<&str>, user_email: &str) {
     }
 }
 
+/// Runs a committed write's notification, then its replication even when the notification
+/// failed, logging each failure; a lost notification fails the write only if `lost_notice_fails`.
+async fn after_commit(
+    org_id: &str,
+    user_email: &str,
+    lost_notice_fails: bool,
+    notified: impl std::future::Future<Output = Result<(), anyhow::Error>>,
+    replicated: impl std::future::Future<Output = Result<(), anyhow::Error>>,
+) -> Result<(), anyhow::Error> {
+    let notified = notified.await.inspect_err(|e| {
+        log::error!("[org_users] notifying the nodes of {user_email} in {org_id} failed: {e}")
+    });
+    let replicated = replicated.await.inspect_err(|e| {
+        log::error!(
+            "[org_users] replicating {user_email} in {org_id} to the other regions failed: {e}"
+        )
+    });
+    // An SSO sign-in is refused on a lost notification; every other caller keeps its answer.
+    let notified = notified.or_else(|e| if lost_notice_fails { Err(e) } else { Ok(()) });
+    match (notified, replicated) {
+        (Err(n), Err(r)) => Err(anyhow::anyhow!("{n}; replication also failed: {r}")),
+        (notified, replicated) => notified.and(replicated),
+    }
+}
+
+async fn notify_put(key: &str) -> Result<(), anyhow::Error> {
+    put_into_db_coordinator(key, Bytes::new(), true, None)
+        .await
+        .map_err(|e| anyhow::anyhow!("Failed to notify the membership change: {e}"))
+}
+
 #[cfg(feature = "enterprise")]
 mod super_cluster {
     use core::convert::Into;
@@ -596,6 +672,48 @@ mod super_cluster {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A committed write is replicated even when its notification failed; both failures are
+    // reported, and a lost notification fails only a write that asks for it (an SSO sign-in).
+    #[tokio::test]
+    async fn after_commit_replicates_even_when_the_notification_fails() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let step = |fails: bool, name: &'static str| async move {
+            if fails {
+                anyhow::bail!(name);
+            }
+            Ok(())
+        };
+        for (lost_notice_fails, notify_fails, replicate_fails, want) in [
+            (true, false, false, None),
+            (true, true, false, Some("notify")),
+            (true, false, true, Some("replicate")),
+            (
+                true,
+                true,
+                true,
+                Some("notify; replication also failed: replicate"),
+            ),
+            (false, true, false, None),
+            (false, true, true, Some("replicate")),
+        ] {
+            let replicated = AtomicBool::new(false);
+            let out = after_commit(
+                "o",
+                "u@x.io",
+                lost_notice_fails,
+                step(notify_fails, "notify"),
+                async {
+                    replicated.store(true, Ordering::SeqCst);
+                    step(replicate_fails, "replicate").await
+                },
+            )
+            .await;
+            assert!(replicated.load(Ordering::SeqCst), "{want:?}");
+            assert_eq!(out.err().map(|e| e.to_string()).as_deref(), want);
+        }
+    }
 
     #[test]
     fn test_org_users_key_prefix() {
