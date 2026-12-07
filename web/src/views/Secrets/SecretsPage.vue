@@ -66,10 +66,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :forbidden="isForbidden(secrets.error.value)"
         :failed="failed(secrets.error.value)"
         :backends="readableBackends"
+        :fetching="secrets.isFetching.value"
+        :last-run-at="secrets.dataUpdatedAt.value"
         @add="openSecret(null)"
         @edit="openSecret"
         @delete="(row: SecretItem) => (deletingSecret = row)"
         @retry="retrySecrets"
+        @refresh="refreshAll"
       />
       <SecretBackendsTable
         v-else
@@ -78,11 +81,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :forbidden="!backendManage"
         :failed="failed(backends.error.value)"
         :testing="testingIds"
+        :fetching="backends.isFetching.value"
+        :last-run-at="backends.dataUpdatedAt.value"
         @add="openBackend(null)"
         @test="testFromRow"
         @edit="openBackend"
         @delete="(row: SecretBackend) => (deletingBackend = row)"
         @retry="retryBackends"
+        @refresh="refreshAll"
       />
     </div>
 
@@ -176,6 +182,11 @@ const readableBackends = computed<SecretBackend[] | null>(() =>
 const failed = (err: unknown) => !!err && storeFailure(err).status !== 403;
 const retrySecrets = () => secrets.refetch();
 const retryBackends = () => backends.refetch();
+// Secret rows label their source from the backends list, so a refresh reads both.
+const refreshAll = () => {
+  void secrets.refetch();
+  void backends.refetch();
+};
 
 const secretDrawer = reactive({ mounted: false, open: false, item: null as SecretItem | null });
 const backendDrawer = reactive({

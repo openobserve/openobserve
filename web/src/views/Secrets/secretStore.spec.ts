@@ -34,6 +34,7 @@ import {
   hostLooksValid,
   isForbidden,
   isStoreDisabled,
+  matchesSearch,
   providerRefusal,
   sourceLabel,
   storeFailure,
@@ -70,6 +71,12 @@ describe("secretStore helpers", () => {
 
   it("counts named and other users", () => {
     expect(usedByCount(secretItem({ used_by: { names: ["a", "b"], others: 3 } }))).toBe(5);
+  });
+
+  it("matches a search in any shown field, ignoring case and padding", () => {
+    expect(matchesSearch("", ["a"])).toBe(true);
+    expect(matchesSearch("  SLACK ", ["x", "hooks.slack.com"])).toBe(true);
+    expect(matchesSearch("pager", ["slack_token", ""])).toBe(false);
   });
 
   it("describes each provider's configuration", () => {

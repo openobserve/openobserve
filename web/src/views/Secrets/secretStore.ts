@@ -74,6 +74,12 @@ export const sourceLabel = (
 export const usedByCount = (s: SecretItem): number =>
   (s.used_by?.names?.length ?? 0) + (s.used_by?.others ?? 0);
 
+/** Case-insensitive substring match over the shown text; a blank query matches every row. [pure] */
+export const matchesSearch = (query: string, fields: readonly string[]): boolean => {
+  const q = query.trim().toLowerCase();
+  return !q || fields.some((f) => f.toLowerCase().includes(q));
+};
+
 // As the server pin parser: older rows carry `https://` and a trailing `/`; any other scheme,
 // path, query or whitespace is refused, and the server owns the rest.
 export const hostLooksValid = (host: string): boolean => {

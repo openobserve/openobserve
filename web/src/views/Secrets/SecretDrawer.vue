@@ -91,23 +91,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OFormToggleGroup>
         <span class="text-input-hint text-xs leading-snug">{{ sourceHelp }}</span>
       </div>
-      <div v-else class="flex flex-col gap-1" data-test="secret-drawer-source">
-        <span class="text-compact text-input-label-text leading-tight font-medium">{{
-          t("secrets.drawer.source")
-        }}</span>
-        <div>
-          <OTag
-            size="sm"
-            variant="default-soft"
-            :icon="secret.source === 'local' ? 'lock' : 'cloud'"
-            :label="
-              secret.source === 'local'
-                ? t('secrets.drawer.sourceLocal')
-                : t('secrets.drawer.sourceCloud')
-            "
-          />
-        </div>
-      </div>
+      <OInput
+        v-else
+        :model-value="
+          secret.source === 'local'
+            ? t('secrets.drawer.sourceLocal')
+            : t('secrets.drawer.sourceCloud')
+        "
+        disabled
+        :label="t('secrets.drawer.source')"
+        :help-text="t('secrets.drawer.readOnlyHelp')"
+        data-test="secret-drawer-source"
+      />
 
       <OFormSecretInput
         v-if="source === 'local'"
@@ -120,7 +115,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :will-replace-label="t('secrets.drawer.willReplace')"
         :placeholder="t('secrets.drawer.valuePlaceholder')"
         :help-text="valueState === 'new' ? t('secrets.drawer.valueHelp') : undefined"
-        :revealable="false"
+        :show-label="t('secrets.drawer.showValue')"
+        :hide-label="t('secrets.drawer.hideValue')"
         :required="valueState !== 'unchanged'"
         :keepable="!hostAdded"
         data-test="secret-drawer-value-input"
@@ -134,6 +130,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           required
           :label="t('secrets.drawer.backend')"
           :options="backendOptions"
+          :placeholder="t('secrets.drawer.backendPlaceholder')"
           :help-text="t('secrets.drawer.backendHelp')"
           data-test="secret-drawer-backend-select"
         />
@@ -191,7 +188,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed, ref, watch } from "vue";
 import { useMutation } from "@tanstack/vue-query";
 
-import OTag from "@/lib/core/Badge/OTag.vue";
 import OFormToggleGroup from "@/lib/core/ToggleGroup/OFormToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";

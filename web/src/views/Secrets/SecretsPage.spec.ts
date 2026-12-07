@@ -21,7 +21,9 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import secrets from "@/services/secrets";
 import { createTestQueryClient, withQueryClient } from "@/test/unit/helpers/queryClient";
 import store from "@/test/unit/helpers/store";
+import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OTable from "@/lib/core/Table/OTable.vue";
+import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import SecretBackendDrawer from "./SecretBackendDrawer.vue";
 import SecretDeleteDialog from "./SecretDeleteDialog.vue";
 import SecretDrawer from "./SecretDrawer.vue";
@@ -136,7 +138,125 @@ describe("SecretsPage", () => {
     });
   });
 
+  describe("list frame", () => {
+    const two = () =>
+      ok({
+        secrets: [
+          secretItem(),
+          secretItem({
+            id: "s2",
+            name: "slack_token",
+            description: "",
+            allowed_hosts: ["hooks.slack.com", "a.example.com", "b.example.com"],
+          }),
+        ],
+      });
+    const search = async (wrapper: VueWrapper, value: string) => {
+      wrapper.findComponent(OSearchInput).vm.$emit("update:modelValue", value);
+      await flushPromises();
+    };
+
+    it("filters rows by search and clears back to the full list", async () => {
+      const wrapper = await render(two());
+      await search(wrapper, "SLACK");
+      expect(q("secrets-row-pagerduty_routing_key")).toBeNull();
+      expect(q("secrets-row-slack_token")).not.toBeNull();
+      await search(wrapper, "a.example.com");
+      expect(q("secrets-row-slack_token")).not.toBeNull();
+      await search(wrapper, "nothing-matches");
+      expect(q("secrets-empty-add")).toBeNull();
+      expect(text("secrets-empty-state")).toContain(i18n.global.t("emptyState.filtered.action"));
+      wrapper.findComponent(OEmptyState).vm.$emit("action", "clear-filters");
+      await flushPromises();
+      expect(q("secrets-row-pagerduty_routing_key")).not.toBeNull();
+      expect(q("secrets-row-slack_token")).not.toBeNull();
+    });
+
+    it("hides Used by, names the actions column and pages on the client", async () => {
+      const wrapper = await render(two());
+      const table = wrapper.findComponent(OTable);
+      expect(table.props("pagination")).toBe("client");
+      expect(table.props("sorting")).toBe("client");
+      expect(table.props("persistColumns")).toBe(true);
+      expect(table.props("tableId")).toBe("settings-secrets");
+      expect(table.props("columnVisibility")).toEqual({ used_by: false });
+      const headers = text("secrets-table");
+      expect(headers).toContain(i18n.global.t("common.actions"));
+      expect(headers).not.toContain(i18n.global.t("secrets.colUsedBy"));
+    });
+
+    it("shows the first host and the rest behind +N", async () => {
+      await render(two());
+      expect(text("secrets-row-slack_token-more-hosts")).toBe("+2");
+      expect(q("secrets-row-pagerduty_routing_key-more-hosts")).toBeNull();
+    });
+
+    it("opens Edit from the name link", async () => {
+      const wrapper = await render();
+      q("secrets-row-pagerduty_routing_key")!.click();
+      await flushPromises();
+      expect(wrapper.findComponent(SecretDrawer).props("secret")).toMatchObject({ id: "s1" });
+    });
+
+    it("refreshes secrets and backends together", async () => {
+      await render();
+      expect(api.list).toHaveBeenCalledTimes(1);
+      q("secrets-refresh-btn")!.click();
+      await flushPromises();
+      expect(api.list).toHaveBeenCalledTimes(2);
+      expect(api.listBackends).toHaveBeenCalledTimes(2);
+    });
+
+    it("gives the external vaults tab the same frame", async () => {
+      const wrapper = await render(
+        undefined,
+        ok({
+          backends: [
+            backendItem(),
+            backendItem({ id: "b2", name: "gcp_main", provider: "gcp", config: {} }),
+          ],
+        }),
+      );
+      (wrapper.vm as any).tab = "backends";
+      await flushPromises();
+      expect(text("secret-backends-add-btn")).toBe(i18n.global.t("secrets.addBackend"));
+      expect(wrapper.findComponent(OTable).props("tableId")).toBe("settings-secret-backends");
+      await search(wrapper, "gcp secret");
+      expect(q("secret-backends-row-prod_aws")).toBeNull();
+      q("secret-backends-row-gcp_main")!.click();
+      await flushPromises();
+      expect(wrapper.findComponent(SecretBackendDrawer).props("backend")).toMatchObject({
+        id: "b2",
+      });
+    });
+  });
+
   describe("secret drawer", () => {
+    it("offers show and hide only on a typed value", async () => {
+      const s = secretItem();
+      const wrapper = await render(ok({ secrets: [s] }));
+      await openDrawer(wrapper, null);
+      expect(q("secret-drawer-value-input-visibility")).not.toBeNull();
+      (wrapper.vm as any).$.setupState.secretDrawer.mounted = false;
+      await flushPromises();
+      const drawer = await openDrawer(wrapper, s);
+      expect(q("secret-drawer-value-input-visibility")).toBeNull();
+      drawer.valueState = "replacing";
+      await flushPromises();
+      expect(q("secret-drawer-value-input-visibility")).not.toBeNull();
+    });
+
+    it("shows the saved source as a disabled input on edit", async () => {
+      const s = secretItem();
+      const wrapper = await render(ok({ secrets: [s] }));
+      await openDrawer(wrapper, s);
+      const input = document.querySelector<HTMLInputElement>(
+        '[data-test="secret-drawer-source"] input, input[data-test="secret-drawer-source"]',
+      );
+      expect(input?.disabled).toBe(true);
+      expect(input?.value).toBe(i18n.global.t("secrets.drawer.sourceLocal"));
+    });
+
     it("creates a local secret with the value only in the request", async () => {
       const wrapper = await render();
       const drawer = await openDrawer(wrapper, null);
@@ -297,6 +417,13 @@ describe("SecretsPage", () => {
   });
 
   describe("backend drawer", () => {
+    it("offers show and hide on a new credential", async () => {
+      const wrapper = await render();
+      (wrapper.vm as any).openBackend(null);
+      await flushPromises();
+      expect(q("backend-drawer-secret-access-key-input-visibility")).not.toBeNull();
+    });
+
     it("replaces the whole AWS credential together", async () => {
       const b = backendItem();
       const wrapper = await render();
