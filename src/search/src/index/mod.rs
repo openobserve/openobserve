@@ -161,6 +161,10 @@ impl IndexCondition {
             .all(|condition| condition.can_remove_filter())
     }
 
+    pub fn is_exact(&self) -> bool {
+        self.conditions.iter().all(Condition::is_exact)
+    }
+
     // use for simple distinct optimization
     pub fn get_str_match_condition(&self) -> Option<(String, bool)> {
         match &self.conditions[0] {

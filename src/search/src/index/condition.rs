@@ -552,6 +552,20 @@ impl Condition {
             Condition::Not(condition) => condition.can_remove_filter(),
         }
     }
+
+    /// Whether the index matches exactly the rows SQL keeps. NULL is indexed as
+    /// `""`, so negations and empty-string matches also return the NULL rows.
+    pub fn is_exact(&self) -> bool {
+        match self {
+            Condition::NotEqual(..) | Condition::Not(_) | Condition::In(_, _, true) => false,
+            Condition::Equal(_, value) | Condition::StrMatch(_, value, _) => !value.is_empty(),
+            Condition::In(_, values, false) => values.iter().all(|value| !value.is_empty()),
+            // the plan keeps its own LIKE filter, so the index adds nothing back for it
+            Condition::Like { .. } => true,
+            Condition::MatchAll(_) | Condition::FuzzyMatchAll(..) | Condition::All() => true,
+            Condition::Or(items) | Condition::And(items) => items.iter().all(Condition::is_exact),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1013,5 +1027,135 @@ mod tests {
         assert!(condition.to_physical_expr(&schema, &[]).is_err());
         let nested = Condition::Or(vec![condition]);
         assert!(nested.to_physical_expr(&schema, &[]).is_err());
+    }
+
+    fn eq(value: &str) -> Condition {
+        Condition::Equal("service".to_string(), value.to_string())
+    }
+
+    fn not_eq(value: &str) -> Condition {
+        Condition::NotEqual("service".to_string(), value.to_string())
+    }
+
+    fn in_list(values: &[&str], negated: bool) -> Condition {
+        let values = values.iter().map(|v| v.to_string()).collect();
+        Condition::In("service".to_string(), values, negated)
+    }
+
+    #[test]
+    fn test_condition_is_exact() {
+        let cases = [
+            (eq("auth"), true),
+            (eq(""), false),
+            (not_eq("auth"), false),
+            (in_list(&["auth", "api"], false), true),
+            (in_list(&["auth", ""], false), false),
+            (in_list(&["auth"], true), false),
+            (Condition::Not(Box::new(eq("auth"))), false),
+            (
+                Condition::StrMatch("service".to_string(), "au".to_string(), true),
+                true,
+            ),
+            (
+                Condition::StrMatch("service".to_string(), String::new(), false),
+                false,
+            ),
+            (Condition::MatchAll("error".to_string()), true),
+            (Condition::All(), true),
+            (Condition::Or(vec![eq("auth"), eq("api")]), true),
+            (Condition::Or(vec![eq("auth"), not_eq("api")]), false),
+            (
+                Condition::And(vec![eq("auth"), in_list(&["api"], true)]),
+                false,
+            ),
+        ];
+        for (condition, expected) in cases {
+            assert_eq!(condition.is_exact(), expected, "{condition:?}");
+        }
+
+        let index_condition = IndexCondition {
+            conditions: vec![eq("auth"), not_eq("api")],
+            ..Default::default()
+        };
+        assert!(!index_condition.is_exact());
+    }
+
+    // rows: "auth", "api", NULL, ""; the index writes NULL as "" like the index builder
+    fn index_and_sql_rows(condition: &Condition) -> (Vec<u32>, Vec<u32>) {
+        use datafusion::arrow::{
+            array::{AsArray, RecordBatch, StringArray},
+            datatypes::Field as ArrowField,
+        };
+
+        let values = [Some("auth"), Some("api"), None, Some("")];
+        let mut builder = tantivy::schema::SchemaBuilder::new();
+        let service = builder.add_text_field("service", tantivy::schema::STRING);
+        let index = tantivy::Index::create_in_ram(builder.build());
+        let mut writer: tantivy::IndexWriter =
+            index.writer_with_num_threads(1, 15_000_000).unwrap();
+        for value in values {
+            writer
+                .add_document(tantivy::doc!(service => value.unwrap_or("")))
+                .unwrap();
+        }
+        writer.commit().unwrap();
+
+        let query = condition.to_tantivy_query(&index.schema(), None).unwrap();
+        let searcher = index.reader().unwrap().searcher();
+        let docs = searcher
+            .search(&query, &tantivy::collector::DocSetCollector)
+            .unwrap();
+        let mut index_rows = docs.into_iter().map(|doc| doc.doc_id).collect::<Vec<_>>();
+        index_rows.sort_unstable();
+
+        let schema = Arc::new(arrow_schema::Schema::new(vec![ArrowField::new(
+            "service",
+            DataType::Utf8,
+            true,
+        )]));
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![Arc::new(StringArray::from(values.to_vec()))],
+        )
+        .unwrap();
+        let expr = condition.to_physical_expr(&schema, &[]).unwrap();
+        let result = expr
+            .evaluate(&batch)
+            .unwrap()
+            .into_array(batch.num_rows())
+            .unwrap();
+        let sql_rows = result
+            .as_boolean()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, keep)| (keep == Some(true)).then_some(i as u32))
+            .collect();
+        (index_rows, sql_rows)
+    }
+
+    #[test]
+    fn test_exact_conditions_match_sql_on_null_rows() {
+        let cases = [
+            eq("auth"),
+            eq(""),
+            not_eq("auth"),
+            in_list(&["auth", "api"], false),
+            in_list(&["auth", ""], false),
+            in_list(&["auth"], true),
+            Condition::Not(Box::new(eq("auth"))),
+            Condition::Or(vec![eq("auth"), not_eq("api")]),
+        ];
+        for condition in cases {
+            let (index_rows, sql_rows) = index_and_sql_rows(&condition);
+            assert!(
+                sql_rows.iter().all(|row| index_rows.contains(row)),
+                "{condition:?}: index {index_rows:?} misses SQL rows {sql_rows:?}"
+            );
+            assert_eq!(
+                index_rows == sql_rows,
+                condition.is_exact(),
+                "{condition:?}: index {index_rows:?}, SQL {sql_rows:?}"
+            );
+        }
     }
 }

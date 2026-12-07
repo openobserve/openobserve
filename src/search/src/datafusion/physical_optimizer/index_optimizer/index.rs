@@ -230,6 +230,8 @@ impl TreeNodeRewriter for IndexOptimizer {
 
             // check if we can remove the filter
             let is_remove_filter = self.is_remove_filter || index_conditions.can_remove_filter();
+            // an inexact index would count the NULL rows the filter drops
+            let is_exact = index_conditions.is_exact();
 
             // set the index condition
             if !index_conditions.is_empty() {
@@ -240,6 +242,7 @@ impl TreeNodeRewriter for IndexOptimizer {
                 // if all filter can be used in index, we can
                 // use index optimizer rule to optimize the query
                 if self.optimizer_enabled
+                    && is_exact
                     && is_only_timestamp_filter(&other_conditions.iter().collect::<Vec<_>>())
                 {
                     self.can_optimize = true;
@@ -855,6 +858,25 @@ mod tests {
                 false,
                 None,
             ),
+            (
+                "SELECT count(*) from t where name <> 'openobserve' and _timestamp > 1715395200000",
+                false,
+                Some(IndexCondition {
+                    conditions: vec![Condition::NotEqual(
+                        "name".to_string(),
+                        "openobserve".to_string(),
+                    )],
+                    ..Default::default()
+                }),
+            ),
+            (
+                "SELECT count(*) from t where name = '' and _timestamp > 1715395200000",
+                false,
+                Some(IndexCondition {
+                    conditions: vec![Condition::Equal("name".to_string(), String::new())],
+                    ..Default::default()
+                }),
+            ),
         ];
 
         for (sql, can_optimizer, except_condition) in cases {
@@ -938,6 +960,18 @@ mod tests {
                 false,
                 Some(IndexCondition {
                     conditions: vec![Condition::MatchAll("response node".to_string())],
+                    ..Default::default()
+                }),
+            ),
+            (
+                "SELECT count(*) from t where name not in ('a', 'b', 'c', 'd') and _timestamp > 1715395200000",
+                false,
+                Some(IndexCondition {
+                    conditions: vec![Condition::In(
+                        "name".to_string(),
+                        ["a", "b", "c", "d"].map(String::from).to_vec(),
+                        true,
+                    )],
                     ..Default::default()
                 }),
             ),
