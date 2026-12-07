@@ -889,6 +889,51 @@ describe("panel records for Visualize and Build (J7)", () => {
     expect(run().persistReason("visualize", "add-to-dashboard")).toBeNull();
   });
 
+  it.each(["visualize", "build"])(
+    "%s: a chart-type redraw of the run's scope keeps Add To Dashboard enabled",
+    (mode) => {
+      run().setPanelConfigReader(() => ({ type: "bar" }));
+      fakeSearchObj.value.meta.logsVisualizeToggle = mode;
+      fakeSearchObj.value.data.datetime = { type: "relative", relativeTimePeriod: "15m" };
+      run().markPanelDispatched(run().openPanelRun());
+      run().endPanelRun(true);
+      run().setPanelConfigReader(() => ({ type: "pie" }));
+      expect(run().persistReason(mode, "add-to-dashboard")).toBeTruthy();
+      run().panelLoadingChanged(true, false);
+      run().panelLoadingChanged(false, false);
+      expect(run().persistReason(mode, "add-to-dashboard")).toBeNull();
+    },
+  );
+
+  it("a chart-type redraw after a time change still needs a run", () => {
+    run().setPanelConfigReader(() => ({ type: "bar" }));
+    fakeSearchObj.value.meta.logsVisualizeToggle = "visualize";
+    fakeSearchObj.value.data.datetime = { type: "relative", relativeTimePeriod: "15m" };
+    run().markPanelDispatched(run().openPanelRun());
+    run().endPanelRun(true);
+    fakeSearchObj.value.data.datetime = { type: "relative", relativeTimePeriod: "1h" };
+    run().setPanelConfigReader(() => ({ type: "pie" }));
+    run().panelLoadingChanged(true, false);
+    run().panelLoadingChanged(false, false);
+    expect(run().persistReason("visualize", "add-to-dashboard")).toBeTruthy();
+  });
+
+  it("a redraw that fails, or one with no completed run, records nothing", () => {
+    run().setPanelConfigReader(() => ({ type: "bar" }));
+    fakeSearchObj.value.meta.logsVisualizeToggle = "visualize";
+    fakeSearchObj.value.data.datetime = { type: "relative", relativeTimePeriod: "15m" };
+    run().notePanelScopeApplied();
+    run().panelLoadingChanged(true, false);
+    run().panelLoadingChanged(false, false);
+    expect(fakeSearchObj.value.meta.executedPanel ?? null).toBeNull();
+    run().markPanelDispatched(run().openPanelRun());
+    run().endPanelRun(true);
+    run().setPanelConfigReader(() => ({ type: "pie" }));
+    run().panelLoadingChanged(true, false);
+    run().panelLoadingChanged(false, true);
+    expect(run().persistReason("visualize", "add-to-dashboard")).toBeTruthy();
+  });
+
   it("never publishes a failed or cancelled panel run", () => {
     run().setPanelConfigReader(() => ({ type: "bar" }));
     fakeSearchObj.value.meta.logsVisualizeToggle = "build";

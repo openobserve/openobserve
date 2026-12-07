@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <div class="w-64 shrink-0" data-recent-searches-avoid>
+  <div class="w-64 shrink-0">
     <span aria-live="polite" class="sr-only">{{ announcement }}</span>
     <OSelect
       ref="selectRef"

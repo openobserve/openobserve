@@ -1433,6 +1433,14 @@ export function createAutoRun(deps: AutoRunDeps) {
     return true;
   }
 
+  // A chart redrawn outside a run, such as a chart-type switch, keeps the completed run it redrew.
+  function recordPanelRedraw(surface: "visualize" | "build", configSignature: string): boolean {
+    const panel = meta.executedPanel;
+    if (!panel || panel.surface !== surface || !panel.complete) return false;
+    meta.executedPanel = { ...panel, configSignature };
+    return true;
+  }
+
   function recordPanelFailure(generationId: number, cancelled = false): boolean {
     const gen = panelGeneration(generationId);
     if (!gen) return false;
@@ -1561,6 +1569,7 @@ export function createAutoRun(deps: AutoRunDeps) {
     recordPanelDispatch,
     recordPanelComplete,
     recordReusedPanel,
+    recordPanelRedraw,
     recordPanelFailure,
     invalidateExecuted,
     clearSearchAroundInvalidation,

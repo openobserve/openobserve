@@ -686,10 +686,21 @@ function createLogsAutoRun() {
     engine.settleGeneration(run.generationId);
   }
 
+  // Only a redraw of the scope the search bar shows now may stand in for a run of the new config.
+  function recordPanelRedraw(scope: PanelScope | null): void {
+    if (!scope || scope.surface !== panelSurface()) return;
+    if (!sameSignature(scope.signature, readLogsSignature(searchObj()))) return;
+    const signature = currentPanelSignature();
+    if (signature !== null) engine.recordPanelRedraw(scope.surface, signature);
+  }
+
   function panelLoadingChanged(loading: boolean, hasErrors: boolean): void {
     if (!panelRun) {
       if (loading) outsideRunLoad = appliedPanelScope();
-      else if (!hasErrors) commitPanelScope(outsideRunLoad);
+      else if (!hasErrors) {
+        commitPanelScope(outsideRunLoad);
+        recordPanelRedraw(outsideRunLoad);
+      }
       if (!loading) outsideRunLoad = null;
       return;
     }
