@@ -68,7 +68,7 @@ describe("IncidentAiAnalysisCell (RR-33)", () => {
     };
   });
 
-  describe(`${en.brand.autobotInvestigate} off`, () => {
+  describe(`${en.brand.autoInvestigate} off`, () => {
     const original = store.state.zoConfig;
     const mountOff = (aiAssistant: string) => {
       store.state.zoConfig = {
@@ -100,7 +100,7 @@ describe("IncidentAiAnalysisCell (RR-33)", () => {
       const wrapper = mountOff("hidden");
 
       expect(wrapper.get('[data-test="incident-ai-analysis-label"]').text()).toBe(
-        `${en.brand.autobotInvestigate} disabled`,
+        `${en.brand.autoInvestigate} disabled`,
       );
       expect(wrapper.find('[data-test="incident-ai-analysis-lock"]').exists()).toBe(false);
     });

@@ -415,6 +415,8 @@ export const AssistantMarkdownPart = defineComponent({
     org: { type: String, default: "" },
     /** False when the chat's entities cannot open here (another org, or a page with no app behind it): entity links are text. */
     openable: { type: Boolean, default: true },
+    /** The turn's window, epoch ms, which a stream link that names none opens on. */
+    range: { type: Object as PropType<{ from: number; to: number } | null>, default: null },
   },
   setup(props) {
     const el = ref<HTMLElement | null>(null);
@@ -442,7 +444,9 @@ export const AssistantMarkdownPart = defineComponent({
           delete node.dataset.test;
           const html = sanitize(
             part.html,
-            router && props.org && props.openable ? { router, org: props.org } : null,
+            router && props.org && props.openable
+              ? { router, org: props.org, range: props.range }
+              : null,
           );
           const first = [...html.childNodes].find((child) => !blankText(child));
           if (props.lead && first instanceof HTMLParagraphElement) markLead(first);
@@ -458,7 +462,7 @@ export const AssistantMarkdownPart = defineComponent({
       const href = (event.target as Element | null)
         ?.closest?.("a[data-entity]")
         ?.getAttribute("href");
-      const target = href && router ? entityRoute(router, href, props.org) : null;
+      const target = href && router ? entityRoute(router, href, props.org, props.range) : null;
       if (!target) return;
       event.preventDefault();
       void pushFromThread(router, target.route).catch(() => undefined);
@@ -910,6 +914,7 @@ function entityRoute(
   router: Router,
   href: string,
   org = "",
+  range: { from: number; to: number } | null = null,
 ): { kind: EntityKind; route: RouteLocationRaw; href: string } | null {
   const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost";
   const url = parseUrl(href, origin);
@@ -921,7 +926,7 @@ function entityRoute(
   try {
     const found = router.resolve(url.pathname.slice(base.length));
     if (found.name !== ENTITY_ROUTES[kind]) return null;
-    const query = Object.fromEntries(entityQuery(url, kind, org));
+    const query = Object.fromEntries(entityQuery(url, kind, org, range));
     const route = { name: ENTITY_ROUTES[kind], params: found.params, query };
     return { kind, route, href: router.resolve(route).href };
   } catch {
@@ -932,7 +937,7 @@ function entityRoute(
 // The renderer's own rules again, on whatever came back: http(s) to other origins only, and only the renderer's classes (X8).
 function sanitize(
   html: string,
-  entities: { router: Router; org: string } | null,
+  entities: { router: Router; org: string; range: { from: number; to: number } | null } | null,
 ): DocumentFragment {
   const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost";
   const fragment = DOMPurify.sanitize(html, { ...PURIFY, RETURN_DOM_FRAGMENT: true });
@@ -941,7 +946,12 @@ function sanitize(
     // Only the renderer's entity link stays in app; it opens in place, so it takes no target.
     if (link.getAttribute("class") === CLASSES.entityLink) {
       const target = entities
-        ? entityRoute(entities.router, link.getAttribute("href") ?? "", entities.org)
+        ? entityRoute(
+            entities.router,
+            link.getAttribute("href") ?? "",
+            entities.org,
+            entities.range,
+          )
         : null;
       if (!target) {
         link.querySelector(":scope > span:empty")?.remove();

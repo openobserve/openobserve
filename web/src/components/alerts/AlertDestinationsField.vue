@@ -50,6 +50,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :locked-workflow-names="lockedTargetNames"
         :placeholder="placeholder"
         :error="!!error"
+        :data-test-prefix="dataTestPrefix"
         @update:destinations="emit('update:destinations', $event)"
         @update:workflows="emit('update:workflows', $event)"
         @refresh="refreshTargets"
@@ -135,6 +136,8 @@ const props = withDefaults(
      *  checks): the Workflows group and its fetch are skipped even on
      *  enterprise, so the picker cannot offer options that would not save. */
     supportsWorkflows?: boolean;
+    /** Prepended to the picker's data-test ids, for a second picker on the same form. */
+    dataTestPrefix?: string;
   }>(),
   { supportsWorkflows: true, notifiesNobody: false, showStatus: false, targetRequired: false },
 );

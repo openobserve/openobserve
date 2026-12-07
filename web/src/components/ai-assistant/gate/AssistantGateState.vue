@@ -179,14 +179,7 @@ import { shallowRef, type ComponentPublicInstance } from "vue";
 import type { GateReason } from "@/composables/assistant";
 
 export type GateCta =
-  | "see_plans"
-  | "setup"
-  | "open_settings"
-  | "try_again"
-  | "ask_admin"
-  | "learn_more"
-  | "reload"
-  | "close";
+  "see_plans" | "setup" | "try_again" | "ask_admin" | "learn_more" | "reload" | "close";
 
 export interface AssistantGateStateProps {
   reason: GateReason;
@@ -223,7 +216,6 @@ type ButtonInstance = ComponentPublicInstance & { $el: HTMLElement };
 <script setup lang="ts">
 import { useQuery } from "@tanstack/vue-query";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { useRouter } from "vue-router";
 
 import { provideAssistantSurface } from "@/components/ai-assistant/common/assistantUi";
 import AssistantMark from "@/components/ai-assistant/common/AssistantMark.vue";
@@ -269,7 +261,6 @@ const { t } = useI18nTyped();
 const { product } = useAssistantName();
 const capability = useAssistantCapability();
 const upgrade = useEnterpriseUpgradeDialog();
-const router = useRouter();
 const root = ref<HTMLElement | null>(null);
 const primaryButton = ref<HTMLElement | null>(null);
 
@@ -340,21 +331,16 @@ function contentFor(reason: GateReason): GateContent | null {
         ...none,
         title: t("assistant.gate.offForOrg.title", name),
         body: t("assistant.gate.offForOrg.body"),
-        actions: [
-          props.isAdmin
-            ? action(
-                "open_settings",
-                t("assistant.gate.openAccessSettings"),
-                "assistant-gate-open-settings",
-                true,
-              )
-            : action(
+        actions: props.isAdmin
+          ? []
+          : [
+              action(
                 "ask_admin",
                 t("assistant.gate.noPermission.askAdmin"),
                 "assistant-gate-ask-admin",
                 true,
               ),
-        ],
+            ],
       };
     case "unhealthy":
       return {
@@ -421,12 +407,6 @@ function onAction(cta: GateCta): void {
   if (cta === "reload") reprobe();
   if (cta === "try_again") void capabilities.refetch();
   if (cta === "learn_more" && props.size === "popover") gateLearnOpen.value = true;
-  if (cta === "open_settings")
-    void router?.push({
-      name: "assistantSettings",
-      params: { tab: "access" },
-      query: { org_identifier: props.context?.org },
-    });
   emit("action", cta);
 }
 

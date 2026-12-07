@@ -24,20 +24,26 @@ use config::{
 };
 use sea_orm::{
     ColumnTrait, EntityTrait, FromQueryResult, Order, PaginatorTrait, QueryFilter, QueryOrder,
-    QuerySelect, Schema, Set, TransactionTrait,
+    QuerySelect, QueryTrait, Schema, Set, TransactionTrait,
     entity::prelude::*,
-    sea_query::{Func, LockType, Query},
+    sea_query::{Func, LockType, Query, SimpleExpr},
 };
 use serde::{Deserialize, Serialize};
 
-use super::entity::{
-    org_users::{ActiveModel, Column, Entity, Model},
-    organizations, users,
+use super::{
+    entity::{
+        org_users::{ActiveModel, Column, Entity, Model},
+        organizations, users,
+    },
+    sso_write_guard,
 };
 use crate::{
     db::{get_orm_client_ro, get_orm_client_rw},
     errors::{self, DbError, Error},
 };
+
+/// The most members one `remove_listed_members` call reads back.
+pub const LEFT_PAGE: u64 = 100;
 
 #[derive(Debug, Clone)]
 pub struct OrgUserRecord {
@@ -93,12 +99,42 @@ impl From<Model> for OrgUserRecord {
     }
 }
 
-/// A membership `remove_all_members` deleted, and whether its user went with it.
+/// A membership `remove_listed_members` deleted, and whether its user went with it.
 #[derive(Debug, PartialEq)]
 pub struct RemovedMember {
     pub email: String,
     pub role: UserRole,
     pub user_removed: bool,
+}
+
+/// A membership `remove_listed_members` removes, and the users row id its user must still have.
+#[derive(Clone, Copy, Debug)]
+pub struct ListedMember<'a> {
+    pub email: &'a str,
+    /// `None` removes it whatever row the user has now.
+    pub account_id: Option<&'a str>,
+}
+
+/// A membership the org still holds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OrgMember {
+    pub email: String,
+    pub role: UserRole,
+}
+
+/// Which of the org's members `remove_listed_members` reads back after its delete.
+#[derive(Clone, Copy, Debug)]
+pub enum LeftMembers<'a> {
+    Skip,
+    /// Up to `LEFT_PAGE` members by email, each after the given one.
+    After(Option<&'a str>),
+}
+
+/// What `remove_listed_members` did, and the page of members it read back.
+#[derive(Debug)]
+pub struct ListedRemoval {
+    pub removed: Vec<RemovedMember>,
+    pub left: Vec<OrgMember>,
 }
 
 #[derive(Debug)]
@@ -241,9 +277,10 @@ pub async fn add_with_flags(
 ) -> Result<(), errors::Error> {
     let now = chrono::Utc::now().timestamp_micros();
     let role: i16 = role.into();
+    let held = sso_write_guard::held_row(user_email);
     let record = ActiveModel {
         org_id: Set(org_id.to_string()),
-        email: Set(user_email.to_string()),
+        email: Set(held.clone().unwrap_or_else(|| user_email.to_string())),
         role: Set(role),
         token: Set(token.to_string()),
         rum_token: Set(rum_token),
@@ -254,8 +291,25 @@ pub async fn add_with_flags(
         allow_static_token: Set(allow_static_token),
     };
 
+    let insert = Entity::insert(record);
+    let added = sso_write_guard::AfterWrite::Added(org_id, user_email);
     let client = get_orm_client_rw().await;
-    match Entity::insert(record).exec(client).await {
+    let inserted = match held {
+        Some(row) => {
+            sso_write_guard::exec_locked_with(client, &row, insert.as_query(), added, false).await
+        }
+        None => {
+            sso_write_guard::exec_any_spelling_locked_with(
+                client,
+                user_email,
+                insert.as_query(),
+                added,
+                false,
+            )
+            .await
+        }
+    };
+    match inserted {
         Ok(_) => Ok(()),
         Err(e) => match e.sql_err() {
             Some(SqlErr::UniqueConstraintViolation(_)) => Ok(()),
@@ -266,20 +320,41 @@ pub async fn add_with_flags(
 
 /// Removes the membership and the user's AI memory in that org in one transaction. [strong]
 pub async fn remove(org_id: &str, email: &str) -> Result<(), errors::Error> {
-    remove_on(get_orm_client_rw().await, org_id, email)
-        .await
-        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
+    remove_bounding(org_id, email, false).await
+}
+
+/// [`remove`]; with `bounded`, under a user delete's lock and statement timeouts.
+pub async fn remove_bounding(
+    org_id: &str,
+    email: &str,
+    bounded: bool,
+) -> Result<(), errors::Error> {
+    let held = sso_write_guard::held_row(email);
+    remove_on(
+        get_orm_client_rw().await,
+        org_id,
+        email,
+        held.as_deref(),
+        bounded,
+    )
+    .await
+    .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
 }
 
 pub async fn remove_by_user(email: &str) -> Result<(), errors::Error> {
-    let client = get_orm_client_rw().await;
-    Entity::delete_many()
-        .filter(Expr::expr(Func::lower(Expr::col(Column::Email))).eq(email.to_lowercase()))
-        .exec(client)
-        .await
-        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
-
-    Ok(())
+    let delete = |email_is: SimpleExpr| Entity::delete_many().filter(email_is);
+    match sso_write_guard::held_row(email) {
+        Some(row) => {
+            let delete = delete(Column::Email.eq(&row));
+            sso_write_guard::exec_locked(&row, delete.as_query()).await
+        }
+        None => {
+            let delete = delete(email_eq_ignoring_case(email));
+            sso_write_guard::exec_any_spelling_locked(email, delete.as_query()).await
+        }
+    }
+    .map(|_| ())
+    .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
 }
 
 pub async fn update(
@@ -289,24 +364,32 @@ pub async fn update(
     token: &str,
     rum_token: Option<String>,
 ) -> Result<(), errors::Error> {
-    let client = get_orm_client_rw().await;
     // There can be only one record with one org_id and email.
     // Hence the below updates only one record.
-    Entity::update_many()
-        .col_expr(Column::Role, Expr::value(role as i16))
-        .col_expr(Column::Token, Expr::value(token.to_string()))
-        .col_expr(Column::RumToken, Expr::value(rum_token))
-        .col_expr(
-            Column::UpdatedAt,
-            Expr::value(chrono::Utc::now().timestamp_micros()),
-        )
-        .filter(Column::OrgId.eq(org_id))
-        .filter(Expr::expr(Func::lower(Expr::col(Column::Email))).eq(email.to_lowercase()))
-        .exec(client)
-        .await
-        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
-
-    Ok(())
+    let update = |email_is: SimpleExpr| {
+        Entity::update_many()
+            .col_expr(Column::Role, Expr::value(role as i16))
+            .col_expr(Column::Token, Expr::value(token.to_string()))
+            .col_expr(Column::RumToken, Expr::value(rum_token.clone()))
+            .col_expr(
+                Column::UpdatedAt,
+                Expr::value(chrono::Utc::now().timestamp_micros()),
+            )
+            .filter(Column::OrgId.eq(org_id))
+            .filter(email_is)
+    };
+    match sso_write_guard::held_row(email) {
+        Some(row) => {
+            let update = update(Column::Email.eq(&row));
+            sso_write_guard::exec_locked(&row, update.as_query()).await
+        }
+        None => {
+            let update = update(email_eq_ignoring_case(email));
+            sso_write_guard::exec_any_spelling_locked(email, update.as_query()).await
+        }
+    }
+    .map(|_| ())
+    .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
 }
 
 pub async fn update_rum_token(
@@ -377,6 +460,35 @@ pub async fn get_optional_primary(
     email: &str,
 ) -> Result<Option<OrgUserRecord>, errors::Error> {
     get_optional_on(get_orm_client_rw().await, org_id, email).await
+}
+
+fn email_eq_ignoring_case(email: &str) -> SimpleExpr {
+    Expr::expr(Func::lower(Expr::col(Column::Email))).eq(email.to_lowercase())
+}
+
+async fn list_orgs_where(filter: SimpleExpr) -> Result<Vec<UserOrgExpandedRecord>, errors::Error> {
+    let client = get_orm_client_ro().await;
+    let records = Entity::find()
+        .filter(filter)
+        .order_by(Column::CreatedAt, Order::Desc)
+        .inner_join(super::entity::organizations::Entity)
+        .select_only()
+        .column(Column::Email)
+        .column(Column::OrgId)
+        .column(Column::Role)
+        .column(Column::Token)
+        .column(Column::RumToken)
+        .column(Column::CreatedAt)
+        .column(organizations::Column::OrgName)
+        .column(organizations::Column::OrgType)
+        .column(Column::AllowStaticToken)
+        .column_as(organizations::Column::CreatedAt, "org_created_at")
+        .into_model::<UserOrgExpandedRecord>()
+        .all(client)
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+
+    Ok(records)
 }
 
 async fn get_optional_on(
@@ -542,30 +654,18 @@ pub async fn list_users_by_org(org_id: &str) -> Result<Vec<OrgUserRecord>, error
 }
 
 pub async fn list_orgs_by_user(email: &str) -> Result<Vec<UserOrgExpandedRecord>, errors::Error> {
-    let client = get_orm_client_ro().await;
-    let records = Entity::find()
-        .filter(
-            Expr::expr(Func::lower(Expr::col((Entity, Column::Email)))).eq(email.to_lowercase()),
-        )
-        .order_by(Column::CreatedAt, Order::Desc)
-        .inner_join(super::entity::organizations::Entity)
-        .select_only()
-        .column(Column::Email)
-        .column(Column::OrgId)
-        .column(Column::Role)
-        .column(Column::Token)
-        .column(Column::RumToken)
-        .column(Column::CreatedAt)
-        .column(organizations::Column::OrgName)
-        .column(organizations::Column::OrgType)
-        .column(Column::AllowStaticToken)
-        .column_as(organizations::Column::CreatedAt, "org_created_at")
-        .into_model::<UserOrgExpandedRecord>()
-        .all(client)
-        .await
-        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+    list_orgs_where(
+        Expr::expr(Func::lower(Expr::col((Entity, Column::Email)))).eq(email.to_lowercase()),
+    )
+    .await
+}
 
-    Ok(records)
+/// Every membership of the users row spelled `stored_email`, through the `(email, org_id)` index:
+/// `org_users_user_email_fk` makes a membership's email that row's exact spelling.
+pub async fn list_orgs_of_row(
+    stored_email: &str,
+) -> Result<Vec<UserOrgExpandedRecord>, errors::Error> {
+    list_orgs_where(Expr::col((Entity, Column::Email)).eq(stored_email)).await
 }
 
 /// Reads on the writer, so a membership committed moments ago is never missed by replica lag.
@@ -581,6 +681,26 @@ pub async fn list_org_ids_by_user_on_writer(email: &str) -> Result<Vec<String>, 
         .all(client)
         .await
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
+}
+
+/// The (org, role) memberships stored under exactly `stored_email`, by org, read through `conn`.
+pub async fn list_roles_of_row_on<C: ConnectionTrait>(
+    conn: &C,
+    stored_email: &str,
+) -> Result<Vec<(String, UserRole)>, sea_orm::DbErr> {
+    let rows: Vec<(String, i16)> = Entity::find()
+        .filter(Column::Email.eq(stored_email))
+        .select_only()
+        .column(Column::OrgId)
+        .column(Column::Role)
+        .order_by(Column::OrgId, Order::Asc)
+        .into_tuple()
+        .all(conn)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(org_id, role)| (org_id, UserRole::from(role)))
+        .collect())
 }
 
 pub async fn list(limit: Option<i64>) -> Result<Vec<OrgUserRecord>, errors::Error> {
@@ -627,39 +747,107 @@ pub async fn is_empty() -> bool {
     len().await == 0
 }
 
-/// Removes the membership and, if that leaves the user in no org, the user; returns whether it did.
-pub async fn remove_member(org_id: &str, email: &str) -> Result<bool, errors::Error> {
+/// Removes the org's listed memberships whose user still has the listed row, and each user it
+/// leaves in no org, in one transaction, which also reads the `left` page of its members.
+pub async fn remove_listed_members(
+    org_id: &str,
+    listed: &[ListedMember<'_>],
+    left: LeftMembers<'_>,
+) -> Result<ListedRemoval, errors::Error> {
     let db_err = |e: DbErr| Error::DbError(DbError::SeaORMError(e.to_string()));
     let txn = get_orm_client_rw().await.begin().await.map_err(db_err)?;
-    Entity::delete_many()
-        .filter(Column::OrgId.eq(org_id))
-        .filter(Expr::expr(Func::lower(Expr::col(Column::Email))).eq(email.to_lowercase()))
-        .exec(&txn)
-        .await
-        .map_err(db_err)?;
-    let removed = remove_orphaned_users(&txn, &[email.to_string()])
-        .await
-        .map_err(db_err)?;
-    txn.commit().await.map_err(db_err)?;
-    Ok(!removed.is_empty())
-}
-
-/// Removes every membership of the org, and each user it leaves in no org, in one transaction.
-pub async fn remove_all_members(org_id: &str) -> Result<Vec<RemovedMember>, errors::Error> {
-    let db_err = |e: DbErr| Error::DbError(DbError::SeaORMError(e.to_string()));
-    let txn = get_orm_client_rw().await.begin().await.map_err(db_err)?;
-    let delete = Entity::delete_many().filter(Column::OrgId.eq(org_id));
-    let members: Vec<(String, i16)> =
+    let emails = still_recorded(&txn, listed).await.map_err(db_err)?;
+    let members: Vec<(String, i16)> = if emails.is_empty() {
+        vec![]
+    } else {
+        let delete = Entity::delete_many()
+            .filter(Column::OrgId.eq(org_id))
+            .filter(Column::Email.is_in(emails));
         super::delete_returning(&txn, delete, &[Column::Email, Column::Role])
             .await
-            .map_err(db_err)?;
+            .map_err(db_err)?
+    };
     let emails: Vec<String> = members.iter().map(|(email, _)| email.clone()).collect();
     let removed = remove_orphaned_users(&txn, &emails).await.map_err(db_err)?;
+    let left = match left {
+        LeftMembers::Skip => vec![],
+        LeftMembers::After(after) => left_page(&txn, org_id, after).await.map_err(db_err)?,
+    };
     txn.commit().await.map_err(db_err)?;
-    Ok(members
+    let removed = members
         .into_iter()
         .map(|(email, role)| RemovedMember {
             user_removed: removed.contains(&email.to_lowercase()),
+            email,
+            role: role.into(),
+        })
+        .collect();
+    Ok(ListedRemoval { removed, left })
+}
+
+/// The listed emails whose users row is still the listed one, its row locked on Postgres until the
+/// delete commits; a row replaced since its listing keeps its membership.
+async fn still_recorded<C: ConnectionTrait>(
+    txn: &C,
+    listed: &[ListedMember<'_>],
+) -> Result<Vec<String>, DbErr> {
+    let user_email = || {
+        Expr::expr(Func::lower(Expr::col((
+            users::Entity,
+            users::Column::Email,
+        ))))
+    };
+    let checked: Vec<String> = listed
+        .iter()
+        .filter(|member| member.account_id.is_some())
+        .map(|member| member.email.to_lowercase())
+        .collect();
+    let mut rows: Vec<(String, String)> = Vec::new();
+    if !checked.is_empty() {
+        let mut query = users::Entity::find()
+            .select_only()
+            .column(users::Column::Email)
+            .column(users::Column::Id)
+            .filter(user_email().is_in(checked))
+            .order_by(user_email(), Order::Asc);
+        if txn.get_database_backend() != sea_orm::DatabaseBackend::Sqlite {
+            query = query.lock(LockType::Update);
+        }
+        rows = query.into_tuple().all(txn).await?;
+    }
+    let kept = |member: &&ListedMember<'_>| {
+        member.account_id.is_none_or(|id| {
+            rows.iter()
+                .any(|(email, row)| row == id && email.eq_ignore_ascii_case(member.email))
+        })
+    };
+    Ok(listed
+        .iter()
+        .filter(kept)
+        .map(|member| member.email.to_string())
+        .collect())
+}
+
+/// Up to `LEFT_PAGE` of the org's members by email, after `after`.
+async fn left_page<C: ConnectionTrait>(
+    txn: &C,
+    org_id: &str,
+    after: Option<&str>,
+) -> Result<Vec<OrgMember>, DbErr> {
+    let mut query = Entity::find()
+        .filter(Column::OrgId.eq(org_id))
+        .select_only()
+        .column(Column::Email)
+        .column(Column::Role)
+        .order_by(Column::Email, Order::Asc)
+        .limit(LEFT_PAGE);
+    if let Some(after) = after {
+        query = query.filter(Column::Email.gt(after));
+    }
+    let rows: Vec<(String, i16)> = query.into_tuple().all(txn).await?;
+    Ok(rows
+        .into_iter()
+        .map(|(email, role)| OrgMember {
             email,
             role: role.into(),
         })
@@ -710,8 +898,8 @@ async fn remove_orphaned_users<C: ConnectionTrait>(
     if removed.is_empty() {
         return Ok(vec![]);
     }
-    super::user_password_history::delete_all_for_users_on(txn, &removed).await?;
-    super::user_auth_state::delete_for_users_on(txn, &removed).await?;
+    super::user_password_history::delete_all_for_users_on(txn, &removed, false).await?;
+    super::user_auth_state::delete_for_users_on(txn, &removed, false).await?;
     Ok(removed.into_iter().map(|e| e.to_lowercase()).collect())
 }
 
@@ -720,23 +908,58 @@ async fn remove_on<C: TransactionTrait>(
     client: &C,
     org_id: &str,
     email: &str,
+    held: Option<&str>,
+    bounded: bool,
 ) -> Result<(), sea_orm::DbErr> {
-    let txn = client.begin().await?;
-    let user_id = users::Entity::find()
-        .select_only()
-        .column(users::Column::Id)
-        .filter(Expr::expr(Func::lower(Expr::col(users::Column::Email))).eq(email.to_lowercase()))
-        .into_tuple::<String>()
-        .one(&txn)
-        .await?;
-    Entity::delete_many()
-        .filter(Column::OrgId.eq(org_id))
-        .filter(Expr::expr(Func::lower(Expr::col(Column::Email))).eq(email.to_lowercase()))
-        .exec(&txn)
-        .await?;
-    let ids: Vec<String> = user_id.into_iter().collect();
-    super::ai_memory::delete_users_memory_on(&txn, Some(org_id), &ids).await?;
-    txn.commit().await
+    let removed = async {
+        let txn = client.begin().await?;
+        sso_write_guard::bound(&txn, bounded).await?;
+        match held {
+            Some(row) if !sso_write_guard::lock_external(&txn, row).await? => {
+                txn.rollback().await?;
+                return Err(sso_write_guard::lost(row));
+            }
+            Some(_) => {}
+            None => sso_write_guard::lock_any_spelling(&txn, &[email.to_string()]).await?,
+        }
+        let member_is = || match held {
+            Some(row) => Column::Email.eq(row),
+            None => email_eq_ignoring_case(email),
+        };
+        let ids: Vec<String> = users::Entity::find()
+            .select_only()
+            .column(users::Column::Id)
+            .filter(
+                users::Column::Email.in_subquery(
+                    Query::select()
+                        .column(Column::Email)
+                        .from(Entity)
+                        .and_where(Column::OrgId.eq(org_id))
+                        .and_where(member_is())
+                        .to_owned(),
+                ),
+            )
+            .into_tuple()
+            .all(&txn)
+            .await?;
+        Entity::delete_many()
+            .filter(Column::OrgId.eq(org_id))
+            .filter(member_is())
+            .exec(&txn)
+            .await?;
+        super::ai_memory::delete_users_memory_on(&txn, Some(org_id), &ids).await?;
+        if held.is_some() {
+            sso_write_guard::run_revocation().await?;
+        }
+        txn.commit().await
+    }
+    .await;
+    if held.is_some()
+        && let Err(e) = &removed
+    {
+        sso_write_guard::note_failure(e);
+    }
+    removed
 }
 
 #[cfg(test)]
@@ -787,15 +1010,56 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(remove_on(&db, "org1", "U1@Example.com").await.is_err());
+        assert!(
+            remove_on(&db, "org1", "U1@Example.com", None, false)
+                .await
+                .is_err()
+        );
         assert_eq!(left(&db, "org1").await, [1, 1, 1]);
 
         db.execute_unprepared("DROP TRIGGER memory_delete_fails")
             .await
             .unwrap();
-        remove_on(&db, "org1", "U1@Example.com").await.unwrap();
+        remove_on(&db, "org1", "U1@Example.com", None, false)
+            .await
+            .unwrap();
         assert_eq!(left(&db, "org1").await, [0, 0, 0]);
         assert_eq!(left(&db, "org2").await, [1, 1, 1]);
+    }
+
+    #[tokio::test]
+    async fn leaving_an_org_takes_the_memory_of_every_case_variant_account_it_removes() {
+        use crate::table::ai_memory::{add_member_for_test, insert_user_memory_for_test};
+        // (held row, org1 left after, org1 memory of each account u1 / U1 left after)
+        let rows = [
+            (None, [0, 0, 0], [0, 0]),
+            (Some("U1@example.com"), [1, 1, 1], [1, 0]),
+        ];
+        for (held, org1_left, memory_left) in rows {
+            let db = members_db().await;
+            add_member_for_test(&db, "org1", "U1").await;
+            insert_user_memory_for_test(&db, "org1", "U1").await;
+            users::Entity::update_many()
+                .col_expr(users::Column::UserType, Expr::value(1i16))
+                .exec(&db)
+                .await
+                .unwrap();
+            remove_on(&db, "org1", "u1@example.com", held, false)
+                .await
+                .unwrap();
+            assert_eq!(left(&db, "org1").await, org1_left, "{held:?}");
+            let mut memory = [0; 2];
+            for (slot, id) in memory.iter_mut().zip(["u1", "U1"]) {
+                *slot = crate::table::entity::ai_memory::Entity::find()
+                    .filter(crate::table::entity::ai_memory::Column::Org.eq("org1"))
+                    .filter(crate::table::entity::ai_memory::Column::ScopeKey.eq(id))
+                    .count(&db)
+                    .await
+                    .unwrap();
+            }
+            assert_eq!(memory, memory_left, "{held:?}");
+            assert_eq!(left(&db, "org2").await, [1, 1, 1], "{held:?}");
+        }
     }
 
     #[test]
@@ -902,53 +1166,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_removing_a_member_keeps_a_user_another_org_still_holds() {
+    async fn an_add_cuts_off_older_grants_and_a_repeated_add_keeps_them() {
         if !crate::table::testing::meta_store().await {
             return;
         }
-        let org = crate::table::testing::unique("t_rm_member");
-        let other = format!("{org}_other");
-        for org in [&org, &other] {
-            crate::table::organizations::add(org, org, OrganizationType::Custom)
-                .await
-                .unwrap();
+        let org = crate::table::testing::unique("t_add_cut");
+        crate::table::organizations::add(&org, &org, OrganizationType::Custom)
+            .await
+            .unwrap();
+        let email = format!("{org}_m@example.com");
+        async fn cut_off(org: &str, email: &str) -> i64 {
+            let policy = crate::mcp_oauth::policy::org_policy(org).await.unwrap();
+            policy.cut_off(email)
         }
-        let (shared, sole) = (
-            format!("{org}_shared@example.com"),
-            format!("{org}_sole@example.com"),
-        );
-        member_of(&shared, &[&org, &other]).await;
-        member_of(&sole, &[&org]).await;
-
-        let shared_removed = remove_member(&org, &shared.to_uppercase()).await.unwrap();
-        let sole_removed = remove_member(&org, &sole).await.unwrap();
-        let shared_rows = user_rows(&shared).await;
-        let sole_rows = user_rows(&sole).await;
-        let kept_membership = get(&other, &shared).await.is_ok();
-        let last_removed = remove_member(&other, &shared).await.unwrap();
-        let shared_gone = user_rows(&shared).await;
-        for org in [&org, &other] {
-            crate::table::organizations::remove(org).await.unwrap();
-        }
-
-        assert!(
-            !shared_removed,
-            "a user with a membership in another org was deleted"
-        );
-        assert_eq!(shared_rows, (true, true));
-        assert!(kept_membership);
-        assert!(sole_removed);
-        assert_eq!(
-            sole_rows,
-            (false, false),
-            "a sole-org user or its auth row survived"
-        );
-        assert!(last_removed);
-        assert_eq!(shared_gone, (false, false));
+        let adding_at = config::utils::time::now_micros();
+        member_of(&email, &[&org]).await;
+        let added = cut_off(&org, &email).await;
+        assert!(added >= adding_at, "{added} < {adding_at}");
+        // the membership exists, so the insert fails before the cut-off and nothing moves
+        add(&org, &email, UserRole::Admin, "", None).await.unwrap();
+        assert_eq!(cut_off(&org, &email).await, added);
     }
 
     #[tokio::test]
-    async fn test_removing_all_members_deletes_only_users_left_in_no_org() {
+    async fn test_removing_listed_members_keeps_a_later_member_and_users_in_another_org() {
         if !crate::table::testing::meta_store().await {
             return;
         }
@@ -963,26 +1204,79 @@ mod tests {
             format!("{org}_shared@example.com"),
             format!("{org}_sole@example.com"),
         );
+        let (late, replaced) = (
+            format!("{org}_late@example.com"),
+            format!("{org}_replaced@example.com"),
+        );
         member_of(&shared, &[&org, &other]).await;
         member_of(&sole, &[&org]).await;
-
-        let mut removed: Vec<(String, bool)> = remove_all_members(&org)
+        member_of(&replaced, &[&org]).await;
+        let listed = remove_listed_members(&org, &[], LeftMembers::Skip)
             .await
-            .unwrap()
+            .unwrap();
+        assert!(listed.removed.is_empty());
+        member_of(&late, &[&org]).await;
+        fn any(email: &str) -> ListedMember<'_> {
+            ListedMember {
+                email,
+                account_id: None,
+            }
+        }
+        let row = crate::table::users::find_row_primary(&sole).await.unwrap();
+        let sole_id = row.unwrap().id;
+        let mut members: Vec<ListedMember> = vec![any(&shared)];
+        members.push(ListedMember {
+            email: &sole,
+            account_id: Some(&sole_id),
+        });
+        members.push(ListedMember {
+            email: &replaced,
+            account_id: Some("an-earlier-row"),
+        });
+
+        let removal = remove_listed_members(&org, &members, LeftMembers::After(None))
+            .await
+            .unwrap();
+        let mut removed: Vec<(String, bool)> = removal
+            .removed
             .into_iter()
             .map(|member| (member.email, member.user_removed))
             .collect();
         removed.sort();
-        let left = list_users_by_org(&org).await.unwrap();
         let shared_rows = user_rows(&shared).await;
         let sole_rows = user_rows(&sole).await;
-        remove_all_members(&other).await.unwrap();
+        let replaced_rows = user_rows(&replaced).await;
+        let mut left: Vec<String> = removal.left.iter().map(|m| m.email.clone()).collect();
+        left.sort();
+        let next =
+            remove_listed_members(&org, &[], LeftMembers::After(Some(&removal.left[0].email)))
+                .await
+                .unwrap();
+        let rest: Vec<ListedMember> = left.iter().map(|email| any(email)).collect();
+        let after = remove_listed_members(&org, &rest, LeftMembers::After(None))
+            .await
+            .unwrap();
+        remove_listed_members(&other, &[any(&shared)], LeftMembers::Skip)
+            .await
+            .unwrap();
         for org in [&org, &other] {
             crate::table::organizations::remove(org).await.unwrap();
         }
 
         assert_eq!(removed, [(shared.clone(), false), (sole.clone(), true)]);
-        assert!(left.is_empty());
+        let mut expected = vec![late, replaced];
+        expected.sort();
+        assert_eq!(
+            left, expected,
+            "a member that joined after the listing stays, and one whose row is not the listed one"
+        );
+        assert_eq!(replaced_rows, (true, true), "a replaced row keeps its user");
+        assert_eq!(
+            next.left,
+            removal.left[1..],
+            "a page starts after its cursor"
+        );
+        assert!(after.left.is_empty());
         assert_eq!(shared_rows, (true, true));
         assert_eq!(sole_rows, (false, false));
     }

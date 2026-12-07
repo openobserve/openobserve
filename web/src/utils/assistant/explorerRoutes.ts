@@ -25,7 +25,7 @@ export const EXPLORER_ROUTE_NAMES: Record<Explorer, string> = {
   traces: "traces",
 };
 
-/** Tells an explorer page to apply the params without running them. */
+/** Marks an assistant link: Metrics runs it once on arrival; Logs and Traces apply it and wait for Run. */
 export const AI_CHAT_QUERY = "ai_chat_query";
 
 // An unknown range still opens on a window, never on the page's auto-run default.

@@ -234,6 +234,8 @@ test.describe("Query Values variables - dashboard runtime", { tag: ["@dashboards
     const original = await fx.getDashboard(id);
 
     await qv.openDashboard(fx.dashboardUrl(id, "&var-cl=prod-eu"));
+    // Export reads the loaded dashboard's id; pressing it before the data arrives downloads an empty file.
+    await pm.dashboardShareExport.verifyDashboardNameVisible(body.title, null, 30000);
     const downloadPromise = page.waitForEvent("download", { timeout: 30000 });
     await pm.dashboardShareExport.pressExportShortcut();
     const download = await downloadPromise;

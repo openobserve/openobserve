@@ -79,6 +79,8 @@ enum SaTarget {
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Service Accounts", "operation": "list"})),
         ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": true,
             "description": "List service accounts",
             "category": "users",
             "summary_fields": ["email", "role", "first_name", "last_name"]

@@ -432,31 +432,46 @@ function buildLiveSync(deps: LiveSyncDeps, dispose: () => void): LiveSync {
 function createReader(deps: LiveSyncDeps, visible: { value: boolean }) {
   const targets = new Map<string, number>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  const reading = new Set<string>();
   const dirty = new Set<string>();
   const historyDirty = new Set<string>();
 
-  const read = async (org: string, attempt: number): Promise<void> => {
+  const read = async (org: string): Promise<void> => {
     timers.delete(org);
     dirty.delete(org);
-    await deps.read(org).catch(() => undefined);
-    const target = targets.get(org) ?? 0;
-    if (deps.versions.appliedListVersion(org) >= target) targets.delete(org);
-    else if (!deps.versions.noteListTarget(org, target)) targets.delete(org);
-    else if (attempt < MAX_REREADS) await read(org, attempt + 1);
+    reading.add(org);
+    try {
+      for (let attempt = 0; attempt <= MAX_REREADS; attempt++) {
+        await deps.read(org).catch(() => undefined);
+        const target = targets.get(org);
+        if (target === undefined) return;
+        if (
+          deps.versions.appliedListVersion(org) >= target ||
+          !deps.versions.noteListTarget(org, target)
+        ) {
+          targets.delete(org);
+          return;
+        }
+        if (!visible.value) break;
+      }
+    } finally {
+      reading.delete(org);
+    }
     // A healthy stream stops the poll, so nothing else would read the announced version.
-    else if (visible.value)
+    if (visible.value)
       timers.set(
         org,
-        setTimeout(() => void read(org, 0), STATE_EVERY_MS),
+        setTimeout(() => void read(org), STATE_EVERY_MS),
       );
     else dirty.add(org);
   };
 
   const schedule = (org: string) => {
+    if (reading.has(org)) return;
     clearTimeout(timers.get(org));
     timers.set(
       org,
-      setTimeout(() => void read(org, 0), COALESCE_MS),
+      setTimeout(() => void read(org), COALESCE_MS),
     );
   };
 
@@ -484,6 +499,7 @@ function createReader(deps: LiveSyncDeps, visible: { value: boolean }) {
     stop() {
       for (const timer of timers.values()) clearTimeout(timer);
       timers.clear();
+      targets.clear();
     },
   };
 }

@@ -90,6 +90,33 @@ describe("streamSearch (WT-02)", () => {
     });
   });
 
+  it("replaces the rows and the total under streaming_aggs", async () => {
+    const { stream, emit, end } = fakeStream();
+    const pending = streamSearch(stream, request(), "t1");
+    const meta = (total: number) => ({ total, took: 10, scan_size: 1, hits: [] });
+    emit("search_response_metadata", { results: meta(1), streaming_aggs: true });
+    emit("search_response_hits", { results: { hits: [{ k: 1, n: 1 }] } });
+    emit("search_response_metadata", { results: meta(5), streaming_aggs: true });
+    emit("search_response_hits", {
+      results: {
+        hits: [
+          { k: 1, n: 2 },
+          { k: 2, n: 3 },
+        ],
+      },
+    });
+    end();
+    await expect(pending).resolves.toEqual({
+      hits: [
+        { k: 1, n: 2 },
+        { k: 2, n: 3 },
+      ],
+      total: 5,
+      took: 20,
+      scan_size: 2,
+    });
+  });
+
   it("rejects an HTTP 403 so the Run says no access", async () => {
     const { stream, fail } = fakeStream();
     const { env, sid } = makeEnv();

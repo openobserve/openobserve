@@ -95,7 +95,7 @@ const LEDGER: [AssistantErrorCode, "failed" | "refused", string, string | null, 
     "not_enabled",
     "refused",
     `${brandNames.autobot} is turned off for acme. Your message wasn't sent.`,
-    "Open access settings",
+    null,
     "Ask an admin",
   ],
   [
@@ -213,9 +213,7 @@ describe("AssistantTurnOutcome", () => {
         limit: 5,
       } as never,
     });
-    expect(title(wrapper)).toBe(
-      "5 chats are running or waiting for you. Your message wasn't sent.",
-    );
+    expect(title(wrapper)).toBe("5 chats are running. Your message wasn't sent.");
     expect(wrapper.text()).toContain("Show running chats");
   });
 
@@ -431,6 +429,13 @@ describe("AssistantTurnOutcome", () => {
     const saved = mountOutcome({ kind: "doneNotSaved", persistence: true });
     expect(title(saved)).toBe("Answered, but not saved to history.");
     expect(label(saved)).toBe("Retry save");
+    const server = mountOutcome({
+      kind: "doneNotSaved",
+      persistence: true,
+      error: error("persistence_failed", { action: "none", turnId: "t-9", sessionId: "c-4" }),
+    });
+    expect(buttons(server)).toHaveLength(0);
+    expect(server.find('[data-test="assistant-error-details-trigger"]').exists()).toBe(true);
     expect(buttons(mountOutcome({ kind: "restored" }))).toHaveLength(0);
     expect(
       buttons(mountOutcome({ kind: "cancelledElsewhere", error: error("cancelled_elsewhere") })),
@@ -512,38 +517,10 @@ describe("AssistantTurnOutcome", () => {
     expect(row.find('[data-test="assistant-turn-outcome-hint"]').exists()).toBe(false);
   });
 
-  it("opens the settings tab a settings action names in a new tab (D7 §3.2)", () => {
-    const settings = [
-      { path: "/settings/assistant/:tab?", name: "assistantSettings", component: {} },
-    ];
-    const cases = [
-      ["not_enabled", "/settings/assistant/access?org_identifier=acme", "Open access settings"],
-      ["data_level_blocked", "/settings/assistant/data?org_identifier=acme", "Change level"],
-      [
-        "permission_denied_tool",
-        "/settings/assistant/permissions?org_identifier=acme",
-        `Open ${brandLocale.brand.autobot} permissions`,
-      ],
-    ] as const;
-    for (const [code, href, text] of cases) {
-      const wrapper = mount(AssistantTurnOutcome, {
-        props: {
-          kind: "refused",
-          role: "admin",
-          retrySnapshotAvailable: true,
-          org: "acme",
-          error: error(code),
-        },
-        global: { plugins: [fakeRouter(settings)] },
-      });
-      const link = buttons(wrapper)[0];
-      expect(link.element.tagName).toBe("A");
-      expect(link.attributes()).toMatchObject({
-        href,
-        target: "_blank",
-        rel: "noopener noreferrer",
-      });
-      expect(link.text()).toBe(`${text} (opens in a new tab)`);
+  it("offers an admin no settings action, since no settings page holds these controls", () => {
+    for (const code of ["not_enabled", "data_level_blocked", "permission_denied_tool"] as const) {
+      const wrapper = mountOutcome({ kind: "refused", error: error(code) });
+      expect(buttons(wrapper)).toHaveLength(0);
     }
   });
 
@@ -667,7 +644,7 @@ describe("AssistantTurnOutcome: agent refusals (MULTI-AGENT-12)", () => {
     });
     await flushPromises();
     expect(title(w)).toBe(
-      `Your role can't use ${brandNames.autobotInvestigate}. Your message wasn't sent.`,
+      `Your role can't use ${brandNames.autoInvestigate}. Your message wasn't sent.`,
     );
     expect(w.get('[data-test="ask-admin-stub"]').exists()).toBe(true);
     expect(w.get(fallback).text()).toMatch(/^Use .* instead$/);
@@ -685,7 +662,7 @@ describe("AssistantTurnOutcome: agent refusals (MULTI-AGENT-12)", () => {
     const member = refused("member");
     await flushPromises();
     expect(admin.find('[data-test="ask-admin-stub"]').exists()).toBe(false);
-    expect(label(admin)).toBe("Open agent settings");
+    expect(buttons(admin)).toHaveLength(0);
     expect(member.find('[data-test="ask-admin-stub"]').exists()).toBe(true);
   });
 
@@ -752,7 +729,7 @@ describe("AssistantTurnOutcome: agent refusals (MULTI-AGENT-12)", () => {
       error: error("handoff_failed", { agent: "sre", handoffFrom: "generate-query" }),
     });
     expect(title(w)).toBe(
-      `Couldn't hand this chat to ${brandNames.autobotInvestigate}. Query builder kept it.`,
+      `Couldn't hand this chat to ${brandNames.autoInvestigate}. Query builder kept it.`,
     );
     expect(label(w)).toBe("Try again");
     expect(w.get(fallback).text()).toBe("Keep going with Query builder");

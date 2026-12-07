@@ -2316,6 +2316,53 @@ describe("reduce: approval cards", () => {
     expect(blocksOf(state).some((block) => block.type === "policy")).toBe(false);
   });
 
+  it("keys a single delete card on the server's id and keeps its tool call apart (3873-1)", () => {
+    const card = approvalOf({
+      type: "confirmation_required",
+      id: "apr_x",
+      call_id: "c1",
+      tool: "o2_delete",
+      kind: "delete",
+      targets: [{ type: "dashboard", id: "d1", name: "del-me" }],
+    });
+    expect(card).toMatchObject({ id: "apr_x", callId: "c1" });
+    expect(approvalOf({ tool: "o2_delete", kind: "delete", call_id: "c2" }).id).toBe("c2");
+  });
+
+  it("links a card keyed on the server's id to its step by its call, and ends it on that id (3873-1)", () => {
+    const state = makeState();
+    const frames = [
+      { type: "tool_call", tool: "o2_UpdateAlert", call_id: "c1" },
+      {
+        type: "confirmation_required",
+        id: "apr_x",
+        call_id: "c1",
+        tool: "o2_UpdateAlert",
+        kind: "update",
+        targets: [{ type: "alert", id: "2Yx9alert", name: "checkout-latency" }],
+      },
+      { type: "tool_result", tool: "o2_UpdateAlert", success: true, call_id: "c1" },
+      { type: "confirmation_resolved", id: "apr_x", approved: true, at: 1 },
+      { type: "confirmation_resolved", id: "apr_x", approved: true, at: 2 },
+    ];
+    for (const frame of frames) reduce(state, frame, live());
+    expect(blocksOf(state).some((block) => block.type === "policy")).toBe(false);
+    expect(blocksOf(state).filter((block) => block.type === "approval_result")).toHaveLength(1);
+  });
+
+  it("never calls a write unreviewed when an earlier answer's card holds its call (3873-1)", () => {
+    const held = approvalOf({ id: "apr_x", call_id: "c1", tool: "o2_UpdateAlert", kind: "update" });
+    const state = makeState({
+      messages: [assistant({ contentBlocks: [{ type: "approval", approval: held }] }), assistant()],
+    });
+    reduce(
+      state,
+      { type: "tool_result", tool: "o2_UpdateAlert", success: true, call_id: "c1" },
+      live(),
+    );
+    expect(state.messages[1].contentBlocks?.some((block) => block.type === "policy")).toBe(false);
+  });
+
   it("keeps a write that ran unasked in the notice when a later card asks about another", () => {
     const state = makeState();
     const frames = [

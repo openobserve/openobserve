@@ -144,11 +144,14 @@ vi.mock("@/services/assistantAnalytics", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/assistantAnalytics")>()),
   trackAssistant: vi.fn(),
 }));
+const toolsets = vi.hoisted(() => ({ state: "enabled" as "enabled" | "locked" | "hidden" }));
+
 // The memory panel ships with toolsets, an enterprise feature.
 vi.mock("@/utils/enterpriseFeatures", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/utils/enterpriseFeatures")>();
   return {
     ...actual,
+    aiToolsetsState: () => toolsets.state,
     checkFeatureAccess: (key: Parameters<typeof actual.checkFeatureAccess>[0], ctx: any) =>
       key === "aiToolsets"
         ? { ...actual.checkFeatureAccess(key, ctx), allowed: true }
@@ -396,7 +399,7 @@ describe("AssistantShell states", () => {
     const { wrapper, store } = setup({ placement: "docked" });
     expect(root(wrapper).attributes("data-state")).toBe("empty");
     expect(wrapper.find('[data-test="ai-memory-panel-btn"]').exists()).toBe(false);
-    await wrapper.get('[data-test="assistant-thread-title-button"]').trigger("click");
+    await wrapper.get('[data-test="assistant-thread-more"]').trigger("click");
     await flushPromises();
     const item = document.body.querySelector<HTMLElement>('[data-test="assistant-shell-memory"]');
     expect(item?.textContent).toContain("AI Memory");
@@ -412,6 +415,21 @@ describe("AssistantShell states", () => {
     await flushPromises();
     expect(wrapper.find('[data-test="ai-memory-panel-btn"]').exists()).toBe(false);
   });
+
+  it.each(["locked", "hidden"] as const)(
+    "leaves memory out while the toolsets license is %s, so an empty chat has no More menu",
+    async (state) => {
+      toolsets.state = state;
+      try {
+        const { wrapper } = setup({ placement: "docked" });
+        await flushPromises();
+        expect(wrapper.find('[data-test="assistant-thread-more"]').exists()).toBe(false);
+        expect(document.body.querySelector('[data-test="assistant-shell-memory"]')).toBeNull();
+      } finally {
+        toolsets.state = "enabled";
+      }
+    },
+  );
 
   it("renders the transcript slot once messages exist", async () => {
     const { wrapper, store } = setup();
@@ -1698,19 +1716,19 @@ describe("AssistantShell history states", () => {
     return { wrapper, store, sid };
   }
 
-  it("opens quick share once the title menu has handed focus back, and Esc returns it to the title", async () => {
+  it("opens quick share once the More menu has handed focus back, and Esc returns it to More", async () => {
     const { wrapper } = mountMenus();
     await flushPromises();
-    const title = wrapper.get('[data-test="assistant-thread-title-button"]').element as HTMLElement;
+    const more = wrapper.get('[data-test="assistant-thread-more"]').element as HTMLElement;
     const outside = document.body.appendChild(document.createElement("button"));
     outside.focus();
+    await wrapper.get('[data-test="assistant-thread-more"]').trigger("click");
     await wrapper.get('[data-test="assistant-thread-menu-share"]').trigger("click");
     await flushPromises();
     expect(wrapper.find('[data-test="assistant-share-quick"]').exists()).toBe(false);
-    title.focus();
+    more.focus();
     await flushPromises();
     const quick = wrapper.get('[data-test="assistant-share-quick"]');
-    outside.focus();
     await quick.trigger("keydown", { key: "Escape" });
     wrapper
       .findAllComponents(AssistantShareControl)
@@ -1718,7 +1736,7 @@ describe("AssistantShell history states", () => {
       ?.vm.$emit("update:open", false);
     await flushPromises();
     expect(wrapper.find('[data-test="assistant-share-quick"]').exists()).toBe(false);
-    expect(document.activeElement).toBe(title);
+    expect(document.activeElement).toBe(more);
   });
 
   it("draws no logo in the panel's or the sheet's bar and keeps what it sees out of the bar and the title menu", async () => {

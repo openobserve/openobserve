@@ -429,6 +429,14 @@ watchEffect((cleanup) => {
   });
 });
 
+// A new step is a new screen: the top pinned for the last one would cap this one's height.
+watch(
+  () => props.step,
+  () => {
+    pinnedTop.value = null;
+  },
+);
+
 // A fullscreen panel fills the viewport, so a top pinned at its earlier size would be stale when it shrinks back.
 watch(isFullSize, (full) => {
   if (full) pinnedTop.value = null;

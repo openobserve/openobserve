@@ -142,7 +142,9 @@ pub fn is_querier_route(path: &str) -> bool {
 /// Uses `ends_with`, hence path must end with the QUERIER_ROUTES_BY_BODY routes
 pub fn is_querier_route_by_body(path: &str) -> bool {
     let path = extract_path_without_query(remove_base_uri(path));
-    QUERIER_ROUTES_BY_BODY.iter().any(|x| path.ends_with(x))
+    // Resource search is a GET without a body, so it has no SQL to route by.
+    !path.ends_with("/resources/_search")
+        && QUERIER_ROUTES_BY_BODY.iter().any(|x| path.ends_with(x))
 }
 
 /// Extracts the path without query string.
@@ -342,6 +344,10 @@ mod tests {
 
         assert!(!is_querier_route_by_body("/other_route"));
         assert!(!is_querier_route_by_body("/_search_other"));
+        assert!(!is_querier_route_by_body(
+            "/api/acme/resources/_search?q=payment"
+        ));
+        assert!(is_querier_route_by_body("/api/acme/resources_x/_search"));
     }
 
     #[test]

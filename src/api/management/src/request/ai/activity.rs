@@ -35,7 +35,7 @@ use infra::table::{
 };
 use o2_enterprise::enterprise::ai::chat::registry;
 use openobserve_api_common::extractors::Headers;
-use openobserve_core::auth::{UserEmail, extract_auth_str_from_headers};
+use openobserve_core::auth::{UserEmail, forwardable_auth_from_headers};
 use openobserve_mcp::{
     approval,
     ledger::{
@@ -339,7 +339,7 @@ pub async fn undo_action(
             return error::history_unavailable("The undo could not start; please retry");
         }
     }
-    let auth = extract_auth_str_from_headers(&headers).await;
+    let auth = forwardable_auth_from_headers(&headers).await;
     // Once claimed, the undo runs to its end even if the caller hangs up.
     detached(async move {
         let target = UndoTarget {
@@ -396,9 +396,11 @@ pub(crate) async fn record_confirm(
         return Vec::new();
     };
     let since = now_micros() - CONFIRM_MATCH_WINDOW_MICROS;
+    let deletes = is_delete_answer(response);
     let mut rows = Vec::with_capacity(items.len());
     let mut taken = Vec::new();
     for item in items {
+        let item = &with_delete_operation(item, deletes);
         let approval = (approval_id.as_str(), user_id);
         let row = confirmed_action(org_id, session_id, approval, item, (since, &taken)).await;
         taken.extend(row.as_ref().map(|row| row.id.clone()));
@@ -476,6 +478,23 @@ async fn confirmed_action(
 /// The ledger row an item names for Undo; only a change that happened can be undone.
 fn row_of_done(item: &Value, row: Option<ai_actions::Model>) -> Option<ai_actions::Model> {
     row.filter(|_| text(item, "status").as_deref() == Some(STATUS_DONE))
+}
+
+/// A delete batch's `/confirm` answer carries the legacy top-level `deleted` flag.
+fn is_delete_answer(response: &Value) -> bool {
+    response.get("deleted").is_some_and(Value::is_boolean)
+}
+
+/// Older o2-ai sends delete items without `operation`, which the ledger would read as a change.
+fn with_delete_operation(item: &Value, deletes: bool) -> std::borrow::Cow<'_, Value> {
+    if !deletes || text(item, "operation").is_some() {
+        return std::borrow::Cow::Borrowed(item);
+    }
+    let mut item = item.clone();
+    if let Some(fields) = item.as_object_mut() {
+        fields.insert("operation".to_string(), "delete".into());
+    }
+    std::borrow::Cow::Owned(item)
 }
 
 /// An item's `(type, id, name)`; o2-ai sends an empty id for a create, which has none yet.
@@ -1303,6 +1322,25 @@ mod tests {
             Some("1000000000:r2")
         );
         assert!(page(rows, 3, NOW).next_cursor.is_none());
+    }
+
+    #[test]
+    fn a_delete_item_without_an_operation_is_recorded_as_a_delete() {
+        let item = json!({"type": "dashboard", "id": "d1", "name": "cpu", "status": "done"});
+        let answer = json!({"approved": true, "deleted": true, "items": [item.clone()]});
+        let row = confirmed_row(
+            "o",
+            "s",
+            "a@x",
+            "ap1",
+            &with_delete_operation(&item, is_delete_answer(&answer)),
+        );
+        assert_eq!(row.op, "delete");
+        assert_eq!(action_label(&row, false), "Deleted dashboard");
+        let write = json!({"approved": true, "kind": "mcp_write", "items": [item.clone()]});
+        assert!(!is_delete_answer(&write));
+        let update = json!({"type": "dashboard", "operation": "update"});
+        assert_eq!(with_delete_operation(&update, true)["operation"], "update");
     }
 
     #[test]

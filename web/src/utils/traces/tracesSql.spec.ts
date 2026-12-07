@@ -41,6 +41,7 @@ import {
   parseTracesSql,
   resultKeys,
   resultShape,
+  openEndedPageCount,
   sqlPaging,
 } from "./tracesSql";
 
@@ -567,6 +568,23 @@ describe("histogramLosesSpans", () => {
     expect(histogramLosesSpans(`SELECT 'histogram(' FROM "default" WHERE a IN (SELECT 1)`)).toBe(
       false,
     );
+  });
+});
+
+describe("openEndedPageCount", () => {
+  it("offers the next page while the page came back full", () => {
+    expect(openEndedPageCount(1, 25, 25)).toBe(2);
+    expect(openEndedPageCount(2, 25, 25)).toBe(3);
+  });
+
+  it("stops at the current page once a page comes back short or empty", () => {
+    expect(openEndedPageCount(3, 7, 25)).toBe(3);
+    expect(openEndedPageCount(1, 0, 25)).toBe(1);
+  });
+
+  it("never offers less than one page", () => {
+    expect(openEndedPageCount(0, 0, 25)).toBe(1);
+    expect(openEndedPageCount(1, 10, 0)).toBe(1);
   });
 });
 

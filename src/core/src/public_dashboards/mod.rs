@@ -52,7 +52,6 @@ use config::{
         stream::StreamType,
     },
     utils::{
-        query_select_utils::replace_o2_custom_patterns,
         rand::generate_random_string,
         time::{now_micros, parse_milliseconds},
     },
@@ -1783,9 +1782,7 @@ fn dedup(sources: Vec<crate::authz::QuerySource>) -> Vec<crate::authz::QuerySour
 
 /// The outermost explicit LIMIT of a SQL query; None without one or when it does not parse.
 fn explicit_limit(sql: &str) -> Option<i64> {
-    let sql = replace_o2_custom_patterns(sql).unwrap_or_else(|_| sql.to_string());
-    let Statement::Query(query) = Parser::parse_sql(&PostgreSqlDialect {}, &sql).ok()?.pop()?
-    else {
+    let Statement::Query(query) = Parser::parse_sql(&PostgreSqlDialect {}, sql).ok()?.pop()? else {
         return None;
     };
     let LimitClause::LimitOffset {
@@ -2765,8 +2762,7 @@ fn query_streams(
         out.extend(names.into_iter().map(|n| (n, StreamType::Metrics)));
         return Ok(out);
     }
-    let sql = replace_o2_custom_patterns(text).unwrap_or_else(|_| text.to_string());
-    for table in resolve_stream_names_with_type(&sql).map_err(|e| e.to_string())? {
+    for table in resolve_stream_names_with_type(text).map_err(|e| e.to_string())? {
         let pair = (table.stream_name(), table.get_stream_type(default_type));
         if !out.contains(&pair) {
             out.push(pair);

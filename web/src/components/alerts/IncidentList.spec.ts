@@ -1326,4 +1326,47 @@ describe("IncidentList.vue", () => {
       );
     });
   });
+
+  describe("Linked cases tag", () => {
+    it("reaches every linked case from the tag, by keyboard, through a named menu", async () => {
+      if (!router.hasRoute("securityCases"))
+        router.addRoute({
+          name: "securityCases",
+          path: "/security/cases",
+          component: { template: "<div />" },
+        });
+      (incidentsService.list as any).mockResolvedValue({
+        data: {
+          incidents: [createIncident({ id: "1", linked_ids: ["case-a", "case-b", "case-c"] })],
+          total: 1,
+        },
+      });
+      const titles: Record<string, string> = {
+        "case-a": "Password spray on vpn-01",
+        "case-b": "MFA reset for carol",
+      };
+      (incidentsService.get as any).mockImplementation(async (_org: string, id: string) =>
+        titles[id] ? { data: { id, title: titles[id] } } : Promise.reject(new Error("gone")),
+      );
+      wrapper = createWrapper();
+      await flushPromises();
+      const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
+      const trigger = wrapper.find('[data-test="linked-case-menu"]');
+      expect(trigger.exists()).toBe(true);
+      await trigger.trigger("keydown", { key: "Enter" });
+      await flushPromises();
+      const menu = document.body.querySelector('[role="menu"]');
+      expect(menu?.getAttribute("aria-labelledby")).toBe(trigger.attributes("id"));
+      expect(trigger.attributes("aria-label")).toBeTruthy();
+      const items = wrapper.findAllComponents({ name: "ODropdownItem" });
+      expect(items.slice(0, 2).map((item) => item.text())).toEqual(Object.values(titles));
+      for (const item of items) item.vm.$emit("select", new Event("select"));
+      expect(push.mock.calls.map(([to]) => (to as any).query.case)).toEqual([
+        "case-a",
+        "case-b",
+        "case-c",
+      ]);
+      push.mockRestore();
+    });
+  });
 });

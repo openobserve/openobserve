@@ -76,9 +76,9 @@
     },
     {
       "label": "ingest_window_wide",
-      "_comment": "openobserve#16422 seeds rows either side of the latest 30-day grid edges, up to 30 days + 4 h old; the workflow envs allow 48 h (OSS) and 5 h (ENT).",
+      "_comment": "openobserve#16422 seeds rows either side of the latest 30-day grid edges, up to 30 days + 4 h old; the workflow envs allow 48 h (OSS) and 5 h (ENT). Histograms are cached only by the streaming-aggregation cache, which a small query under two days skips unless ZO_AGGS_MIN_NUM_PARTITIONS_SECS=0 and its rows reach the file list (ZO_MAX_FILE_RETENTION_TIME=10).",
       "target": "tests/regression/test_result_cache_histogram_reuse.py tests/regression/test_histogram_origin_grid_partitions.py",
-      "server_env": "ZO_INGEST_ALLOWED_UPTO=768",
+      "server_env": "ZO_INGEST_ALLOWED_UPTO=768 ZO_AGGS_MIN_NUM_PARTITIONS_SECS=0 ZO_MAX_FILE_RETENTION_TIME=10",
       "category": "api_integration_tests"
     },
     {

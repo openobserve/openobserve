@@ -507,6 +507,7 @@ import { useQuery } from "@tanstack/vue-query";
 import { syntheticsMonitorsQuery } from "@/services/synthetics.queries";
 import { ref, computed, onMounted, watch, nextTick } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import { useActiveFolderContext } from "@/composables/contextProviders/activeFolder";
 import { useStore } from "vuex";
 import config from "@/aws-exports";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
@@ -1002,6 +1003,9 @@ const showTypePicker = ref(false);
 
 // ── Folder state ───────────────────────────────────────────────────────
 const activeFolderId = ref<string>("");
+useActiveFolderContext("synthetics", () =>
+  activeSection.value === "checks" ? activeFolderId.value : undefined,
+);
 const searchAcrossFolders = ref(false);
 
 const updateActiveFolderId = (folderId: string) => {

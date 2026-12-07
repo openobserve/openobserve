@@ -466,6 +466,9 @@ export default defineComponent({
         const parsedJson = JSON.parse(jsonString);
         // Convert single object to array if needed
         jsonArrayOfObj.value = Array.isArray(parsedJson) ? parsedJson : [parsedJson];
+        if (jsonArrayOfObj.value.length === 0) {
+          throw new Error(t("alerts.import.jsonStringEmpty"));
+        }
       } catch (e: any) {
         toast({
           variant: "error",
@@ -603,6 +606,10 @@ export default defineComponent({
       return false;
     };
 
+    // Mirrors the server's TZ_OFFSET_RANGE_MINUTES.
+    const isValidTzOffset = (offset: unknown) =>
+      Number.isInteger(offset) && Math.abs(offset as number) <= 1439;
+
     const validateAlertInputs = async (input: any, index: number) => {
       let alertErrors: (string | ErrorMessage)[] = [];
 
@@ -652,7 +659,9 @@ export default defineComponent({
       }
 
       // 6. Validate 'query_condition' field
-      if (input.query_condition && input.query_condition.conditions) {
+      if (!input.query_condition || typeof input.query_condition !== "object") {
+        alertErrors.push(t("alerts.import.queryConditionRequired", { index }));
+      } else if (input.query_condition.conditions) {
         const validateV2Condition = (item: any): boolean => {
           if (item.filterType === "group") {
             // V2 group - validate it has conditions array
@@ -773,95 +782,89 @@ export default defineComponent({
           alertErrors.push(t("alerts.import.unrecognizedQueryConditionFormat", { index }));
         }
       }
+      const queryCondition = input.query_condition ?? {};
       // 7. Validate 'sql' and 'promql'
-      if (input.query_condition.type === "sql" && typeof input.query_condition.sql !== "string") {
+      if (queryCondition.type === "sql" && typeof queryCondition.sql !== "string") {
         alertErrors.push(t("alerts.import.sqlRequired", { index }));
       }
 
-      if (
-        input.query_condition.type === "promql" &&
-        typeof input.query_condition.promql !== "string"
-      ) {
+      if (queryCondition.type === "promql" && typeof queryCondition.promql !== "string") {
         alertErrors.push(t("alerts.import.promqlRequired", { index }));
       }
 
       // 8. Validate 'vrl_function'
-      if (
-        input.query_condition.vrl_function &&
-        typeof input.query_condition.vrl_function !== "string"
-      ) {
+      if (queryCondition.vrl_function && typeof queryCondition.vrl_function !== "string") {
         alertErrors.push(t("alerts.import.vrlFunctionString", { index }));
       }
 
       // 9. Validate 'multi_time_range'
       if (
-        input.query_condition.type === "custom" &&
-        input.query_condition.multi_time_range !== null &&
-        (!Array.isArray(input.query_condition.multi_time_range) ||
-          input.query_condition.multi_time_range.length > 0)
+        queryCondition.type === "custom" &&
+        queryCondition.multi_time_range !== null &&
+        (!Array.isArray(queryCondition.multi_time_range) ||
+          queryCondition.multi_time_range.length > 0)
       ) {
         alertErrors.push(t("alerts.import.multiTimeRangeEmpty", { index }));
       }
 
       // 10. Validate 'trigger_condition'
       const triggerCondition = input.trigger_condition;
-      if (!triggerCondition) {
+      if (!triggerCondition || typeof triggerCondition !== "object") {
         alertErrors.push(t("alerts.import.triggerConditionRequired", { index }));
-      }
-      if (
-        isNaN(Number(triggerCondition.period)) ||
-        triggerCondition.period < 1 ||
-        typeof triggerCondition.period !== "number"
-      ) {
-        alertErrors.push(t("alerts.import.periodPositiveNumber", { index }));
-      }
+      } else {
+        if (
+          isNaN(Number(triggerCondition.period)) ||
+          triggerCondition.period < 1 ||
+          typeof triggerCondition.period !== "number"
+        ) {
+          alertErrors.push(t("alerts.import.periodPositiveNumber", { index }));
+        }
 
-      const validOperators = ["=", "!=", ">=", "<=", ">", "<", "Contains", "NotContains"];
-      if (!validOperators.includes(triggerCondition.operator)) {
-        alertErrors.push(t("alerts.import.triggerOperatorInvalid", { index }));
-      }
+        const validOperators = ["=", "!=", ">=", "<=", ">", "<", "Contains", "NotContains"];
+        if (!validOperators.includes(triggerCondition.operator)) {
+          alertErrors.push(t("alerts.import.triggerOperatorInvalid", { index }));
+        }
 
-      if (
-        isNaN(Number(triggerCondition.frequency)) ||
-        triggerCondition.frequency < 1 ||
-        typeof triggerCondition.frequency !== "number"
-      ) {
-        alertErrors.push(t("alerts.import.frequencyPositiveNumber", { index }));
-      }
+        // The server checks frequency only for interval alerts; a cron schedule ignores it.
+        if (
+          triggerCondition.frequency_type !== "cron" &&
+          (isNaN(Number(triggerCondition.frequency)) ||
+            triggerCondition.frequency < 1 ||
+            typeof triggerCondition.frequency !== "number")
+        ) {
+          alertErrors.push(t("alerts.import.frequencyPositiveNumber", { index }));
+        }
 
-      if (triggerCondition.cron && typeof triggerCondition.cron !== "string") {
-        alertErrors.push(t("alerts.import.cronExpressionString", { index }));
-      }
+        if (triggerCondition.cron && typeof triggerCondition.cron !== "string") {
+          alertErrors.push(t("alerts.import.cronExpressionString", { index }));
+        }
 
-      if (
-        isNaN(Number(triggerCondition.threshold)) ||
-        triggerCondition.threshold < 1 ||
-        typeof triggerCondition.threshold !== "number"
-      ) {
-        alertErrors.push(t("alerts.import.thresholdPositiveNumber", { index }));
-      }
+        if (!Number.isInteger(triggerCondition.threshold)) {
+          alertErrors.push(t("alerts.import.thresholdWholeNumber", { index }));
+        }
 
-      if (
-        isNaN(Number(triggerCondition.silence)) ||
-        triggerCondition.silence < 0 ||
-        typeof triggerCondition.silence !== "number"
-      ) {
-        alertErrors.push(t("alerts.import.silenceNonNegativeNumber", { index }));
-      }
+        if (
+          isNaN(Number(triggerCondition.silence)) ||
+          triggerCondition.silence < 0 ||
+          typeof triggerCondition.silence !== "number"
+        ) {
+          alertErrors.push(t("alerts.import.silenceNonNegativeNumber", { index }));
+        }
 
-      if (
-        (triggerCondition.frequency_type !== "minutes" &&
-          triggerCondition.frequency_type !== "cron") ||
-        typeof triggerCondition.frequency_type !== "string"
-      ) {
-        alertErrors.push(t("alerts.import.frequencyTypeInvalid", { index }));
-      }
+        if (
+          (triggerCondition.frequency_type !== "minutes" &&
+            triggerCondition.frequency_type !== "cron") ||
+          typeof triggerCondition.frequency_type !== "string"
+        ) {
+          alertErrors.push(t("alerts.import.frequencyTypeInvalid", { index }));
+        }
 
-      if (
-        triggerCondition.frequency_type === "cron" &&
-        (triggerCondition.cron.trim() === "" || typeof triggerCondition.cron !== "string")
-      ) {
-        alertErrors.push(t("alerts.import.cronExpressionInvalid", { index }));
+        if (
+          triggerCondition.frequency_type === "cron" &&
+          (typeof triggerCondition.cron !== "string" || triggerCondition.cron.trim() === "")
+        ) {
+          alertErrors.push(t("alerts.import.cronExpressionInvalid", { index }));
+        }
       }
 
       // Absent, empty or null is valid; createAlert sends null as an empty list.
@@ -876,14 +879,15 @@ export default defineComponent({
         alertErrors.push(t("alerts.import.enabledBoolean", { index }));
       }
 
-      if (input.tz_offset && (typeof input.tz_offset !== "number" || input.tz_offset < 0)) {
+      if (input.tz_offset != null && !isValidTzOffset(input.tz_offset)) {
         alertErrors.push(t("alerts.import.tzOffsetNumber", { index }));
       }
 
       if (
-        (input.trigger_condition.frequency_type == "cron" &&
-          !Object.prototype.hasOwnProperty.call(input.trigger_condition, "timezone")) ||
-        input.trigger_condition.timezone === ""
+        triggerCondition &&
+        ((triggerCondition.frequency_type == "cron" &&
+          !Object.prototype.hasOwnProperty.call(triggerCondition, "timezone")) ||
+          triggerCondition.timezone === "")
       ) {
         alertErrors.push({
           message: t("alerts.import.timezoneRequiredForCron", { index }),
@@ -904,6 +908,14 @@ export default defineComponent({
 
       if (Array.isArray(input.recovery_destinations)) {
         input.recovery_destinations.forEach((destination: any) => {
+          if (!checkDestinationInList(props.destinations, destination)) {
+            alertErrors.push(t("alerts.import.destinationNotExist", { index, destination }));
+          }
+        });
+      }
+
+      if (Array.isArray(input.warning_destinations)) {
+        input.warning_destinations.forEach((destination: any) => {
           if (!checkDestinationInList(props.destinations, destination)) {
             alertErrors.push(t("alerts.import.destinationNotExist", { index, destination }));
           }
@@ -955,6 +967,7 @@ export default defineComponent({
       // The server reads null as a wrong type.
       if (input.destinations === null) input.destinations = [];
       if (input.recovery_destinations === null) input.recovery_destinations = [];
+      if (input.warning_destinations === null) input.warning_destinations = [];
       if (Object.prototype.hasOwnProperty.call(input, "id")) delete input.id;
 
       // VERSION DETECTION AND CONVERSION

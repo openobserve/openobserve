@@ -21,12 +21,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 
+import { approvalOf } from "@/composables/assistant/reducer";
 import { shownTurns } from "@/composables/assistant/historyRecords";
 import { projectRecord, type StoredTurn } from "@/composables/assistant/record";
 import { parseChatDetail } from "@/services/assistant";
 import type { ChatMessage } from "@/ts/interfaces/chat";
 import { raw } from "@/types/i18n";
 
+import { assistantApprovalsHostKey } from "../approvals/approvals.types";
 import { fakeEvidence } from "../__tests__/fakeEvidence";
 import { fakeRouter } from "../__tests__/fakeAssistant";
 import AssistantMessage, {
@@ -165,7 +167,7 @@ describe("AssistantMessage", () => {
       props: { message: { ...prompt, agentId: "sre", handoffFrom: "o2-ai" }, turnId: "t1" },
     });
     expect(handed.get('[data-test="assistant-message-meta"]').text()).toBe(
-      `To ${brandNames.autobotInvestigate}`,
+      `To ${brandNames.autoInvestigate}`,
     );
     const later = mount(AssistantMessage, {
       props: { message: { ...prompt, agentId: "sre" }, turnId: "t1" },
@@ -277,7 +279,7 @@ describe("AssistantMessage", () => {
     expect(wrapper.get('[data-test="assistant-message-chips"]').classes()).toContain("justify-end");
   });
 
-  it("shows the user's text as plain text, never Markdown, and no time on the answer line", () => {
+  it("shows the user's text as plain text, never Markdown, and the answer's end time on its line", () => {
     const wrapper = mountMessage(user());
     const body = wrapper.get('[data-test="assistant-message-text"]');
     expect(body.text()).toBe("**not bold** <img src=x onerror=alert(1)>");
@@ -285,11 +287,20 @@ describe("AssistantMessage", () => {
     expect(body.classes()).toContain("whitespace-pre-wrap");
     expect(wrapper.find('[data-test="assistant-message-meta"]').exists()).toBe(false);
     expect(wrapper.attributes("data-test")).toBe("assistant-message-user");
-    const reply = mountMessage(answer([{ type: "text", text: "a" }]), {
-      turn: { prompt: user() } as never,
+    const sentAt = Date.UTC(2026, 0, 2, 3, 4);
+    const blocks: NonNullable<ChatMessage["contentBlocks"]> = [
+      { type: "text", text: "a" },
+      { type: "footer", footer: { durationMs: 90_000 } },
+    ];
+    const reply = mountMessage(answer(blocks), { turn: { prompt: user({ sentAt }) } as never });
+    const time = reply.get('[data-test="assistant-answer-time"]');
+    expect(time.attributes("datetime")).toBe(new Date(sentAt + 90_000).toISOString());
+    expect(time.text()).toMatch(/\d{2}:\d{2}/);
+    const streaming = mountMessage(answer(blocks), {
+      live: true,
+      turn: { prompt: user({ sentAt }) } as never,
     });
-    expect(reply.find('[data-test="assistant-answer-time"]').exists()).toBe(false);
-    expect(reply.text()).not.toMatch(/\d{2}:\d{2}/);
+    expect(streaming.find('[data-test="assistant-answer-time"]').exists()).toBe(false);
   });
 
   it("names the author of a Slack-era record and lists sent chips read-only (CT-02 AC 10)", () => {
@@ -399,7 +410,48 @@ describe("AssistantMessage", () => {
       ]),
     );
     expect(wrapper.find('[data-test="assistant-lead"]').exists()).toBe(false);
-    expect(wrapper.text()).toContain("I'll list your streams.");
+    expect(wrapper.text()).toContain("You have 47 streams.");
+  });
+
+  it("folds narration into the steps trail and shows only the final answer in the body", async () => {
+    const wrapper = mountMessage(
+      answer([
+        { type: "text", text: "I'll list your streams." },
+        { type: "tool_call", tool: "StreamList", call_id: "c1", stepState: "done" },
+        { type: "text", text: "Let me count **errors**." },
+        { type: "tool_call", tool: "SearchSQL", call_id: "c2", stepState: "done" },
+        { type: "text", text: "You have 47 streams." },
+      ]),
+    );
+    const body = wrapper.findAll('[data-test="assistant-block-text"]').map((item) => item.text());
+    expect(body).toEqual(["You have 47 streams."]);
+    expect(wrapper.find('[data-test="assistant-queries-narration"]').exists()).toBe(false);
+    await wrapper.get('[data-test="assistant-queries-line"]').trigger("click");
+    const folded = wrapper.findAll('[data-test="assistant-queries-narration"]');
+    expect(folded.map((item) => item.text())).toEqual([
+      "I'll list your streams.",
+      "Let me count errors.",
+    ]);
+  });
+
+  it("shows only the newest narration as one status line while the turn works", () => {
+    const wrapper = mountMessage(
+      answer([
+        { type: "text", text: "I'll list your streams." },
+        { type: "tool_call", tool: "StreamList", call_id: "c1", stepState: "done" },
+        { type: "text", text: "Let me count errors." },
+        { type: "tool_call", tool: "SearchSQL", call_id: "c2", stepState: "running" },
+      ]),
+      { live: true },
+    );
+    expect(wrapper.findAll('[data-test="assistant-block-text"]')).toHaveLength(0);
+    const lines = wrapper.findAll('[data-test="assistant-message-narration"]');
+    expect(lines.map((line) => line.text())).toEqual(["Let me count errors."]);
+    expect(
+      mountMessage(answer([{ type: "text", text: "Let me count errors." }]), { live: true })
+        .find('[data-test="assistant-message-narration"]')
+        .exists(),
+    ).toBe(false);
   });
 
   it("B-conversation-17: sets only the lead sentence in medium weight, never a callout's paragraph or the rest of the lead paragraph", () => {
@@ -598,9 +650,7 @@ describe("AssistantMessage", () => {
     expect(notice.text()).toContain(
       "Blocked by policy: o2_UpdateAlert. Writes are off for this organization.",
     );
-    expect(notice.text()).toContain(
-      `An admin can allow it in Settings › ${brandNames.autobot} › Permissions.`,
-    );
+    expect(notice.text()).toContain("An admin can allow it.");
   });
 
   it("renders a registered kind through its renderer, and counts an unregistered kind once", () => {
@@ -701,7 +751,30 @@ describe("AssistantMessage", () => {
       }
     });
 
-    it("runs no trail: the steps are rows of the queries line, opened above the text", () => {
+    it("runs a fence the turn never ran on the window the turn evaluated, not a default", () => {
+      const from = Date.UTC(2026, 11, 1, 14, 10);
+      const to = from + 24 * 3_600_000;
+      const wrapper = mountLive([
+        {
+          type: "tool_call",
+          tool: "SearchSQL",
+          call_id: "call_9",
+          stepState: "done",
+          query: {
+            language: "sql",
+            text: 'SELECT * FROM "app_logs"',
+            stream: "app_logs",
+            from,
+            to,
+          },
+        } as never,
+        { type: "text", text: '```sql\nSELECT count(*) FROM "other"\n```' },
+      ]);
+      const block = wrapper.findComponent({ name: "AssistantQueryBlock" }).props("block");
+      expect(block.query).toMatchObject({ from, to });
+    });
+
+    it("runs no trail: the steps are rows of the queries line, below the text", () => {
       const wrapper = mountLive([
         { type: "text", text: "before" },
         ...steps,
@@ -710,8 +783,9 @@ describe("AssistantMessage", () => {
       expect(wrapper.find('[data-test="assistant-steps"]').exists()).toBe(false);
       const group = wrapper.get('[data-test="assistant-queries-group"]').element;
       const texts = wrapper.findAll('[data-test="assistant-block-text"]');
+      expect(texts.map((text) => text.text())).toEqual(["after"]);
       expect(
-        group.compareDocumentPosition(texts[0].element) & Node.DOCUMENT_POSITION_FOLLOWING,
+        texts[0].element.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
     });
 
@@ -737,23 +811,24 @@ describe("AssistantMessage", () => {
       );
     });
 
-    it("never counts a cited write behind its card as a citation an admin must unlock", async () => {
+    it("reports a missing citation without blaming permissions or counting a cited write", async () => {
       const wrapper = mountLive([
         ...steps,
         { type: "tool_call", tool: "o2_alert_mute", call_id: "call_9", pendingConfirmation: true },
         { type: "text", text: "Paused it [^call_9], checked [^call_1], lost [^call_7]." },
       ]);
       await flushPromises();
-      expect(wrapper.get('[data-test="assistant-queries-no-access"]').text()).toMatch(
-        /^1 citation unavailable/,
+      expect(wrapper.get('[data-test="assistant-citations-unavailable"]').text()).toBe(
+        "1 citation unavailable",
       );
+      expect(wrapper.find('[data-test="assistant-queries-ask-admin"]').exists()).toBe(false);
       const plain = mountLive([
         ...steps,
         { type: "tool_call", tool: "o2_alert_mute", call_id: "call_9", pendingConfirmation: true },
         { type: "text", text: "Paused it [^call_9], checked [^call_1]." },
       ]);
       await flushPromises();
-      expect(plain.find('[data-test="assistant-queries-no-access"]').exists()).toBe(false);
+      expect(plain.find('[data-test="assistant-citations-unavailable"]').exists()).toBe(false);
     });
 
     it("turns a navigation frame into one link card, deduped against the same Markdown link", () => {
@@ -774,6 +849,105 @@ describe("AssistantMessage", () => {
       const cards = wrapper.findAll('[data-test="assistant-link-card"]');
       expect(cards).toHaveLength(1);
       expect(cards[0].attributes("data-source")).toBe("navigation");
+    });
+
+    describe("a dashboard the turn's approval created", () => {
+      const created = (id: string) =>
+        [
+          {
+            type: "approval",
+            approval: approvalOf({
+              type: "confirmation_required",
+              id: "c1",
+              tool: "CreateDashboard",
+              kind: "create",
+              targets: [{ type: "dashboard", name: "CreateDashboard" }],
+              args: { request_body: { title: "Home overview" } },
+            }),
+          },
+          {
+            type: "approval_result",
+            resolved: {
+              id: "c1",
+              approved: true,
+              recorded: true,
+              at: 1,
+              outcome: "approved",
+              items: [{ id, type: "dashboard", name: "Home overview", status: "done" }],
+            },
+          },
+        ] as NonNullable<ChatMessage["contentBlocks"]>;
+      const linkTo = (id: string) =>
+        ({
+          type: "link",
+          link: {
+            resourceType: "dashboard",
+            action: "navigate_direct",
+            target: { dashboard_id: id, folder: "default" },
+          },
+        }) as never;
+      const mountWith = (blocks: NonNullable<ChatMessage["contentBlocks"]>) => {
+        const evidence = fakeEvidence();
+        const host = { pendingId: () => null, currentUser: () => "ada" } as never;
+        return mount(AssistantMessage, {
+          props: { message: answer(blocks), turnId: "t1", turn: evidence.turn() },
+          attachTo: document.body,
+          global: {
+            plugins: [fakeRouter(routes)],
+            provide: { ...evidence.provide, [assistantApprovalsHostKey as symbol]: host },
+          },
+        });
+      };
+
+      it("renders one Open when the link names the object the approval created", async () => {
+        const wrapper = mountWith([...created("d1"), linkTo("d1")]);
+        await flushPromises();
+        expect(wrapper.findAll('[data-test="assistant-approval-result-open"]')).toHaveLength(1);
+        expect(wrapper.find('[data-test="assistant-link-card"]').exists()).toBe(false);
+      });
+
+      it("keeps the links of a batch write, whose result opens only the list", async () => {
+        const batch = [
+          {
+            type: "approval",
+            approval: approvalOf({
+              type: "confirmation_required",
+              id: "c2",
+              tool: "UpdateDashboard",
+              kind: "update",
+              targets: [
+                { type: "dashboard", name: "One", id: "d1" },
+                { type: "dashboard", name: "Two", id: "d2" },
+              ],
+              args: {},
+            }),
+          },
+          {
+            type: "approval_result",
+            resolved: {
+              id: "c2",
+              approved: true,
+              recorded: true,
+              at: 1,
+              outcome: "approved",
+              items: [
+                { id: "d1", type: "dashboard", name: "One", status: "done" },
+                { id: "d2", type: "dashboard", name: "Two", status: "done" },
+              ],
+            },
+          },
+        ] as NonNullable<ChatMessage["contentBlocks"]>;
+        const wrapper = mountWith([...batch, linkTo("d1"), linkTo("d2")]);
+        await flushPromises();
+        expect(wrapper.findAll('[data-test="assistant-link-card"]')).toHaveLength(2);
+      });
+
+      it("keeps a link to another dashboard, which no approval result opens", async () => {
+        const wrapper = mountWith([...created("d1"), linkTo("d2")]);
+        await flushPromises();
+        expect(wrapper.findAll('[data-test="assistant-approval-result-open"]')).toHaveLength(1);
+        expect(wrapper.findAll('[data-test="assistant-link-card"]')).toHaveLength(1);
+      });
     });
 
     it("renders a redacted link with the fixed label and no query, stream, window or Open", () => {
@@ -861,20 +1035,6 @@ describe("AssistantMessage", () => {
       expect(texts([{ type: "text", text: kept }, card])).toEqual([kept]);
       expect(texts([{ type: "text", text: "Our findings" }, card])).toEqual(["Our findings"]);
       expect(texts([{ type: "text", text: "Done.\n\nFindings" }])[0]).toContain("Findings");
-    });
-
-    it("puts the live line above the text, under the question", () => {
-      const wrapper = mount(AssistantMessage, {
-        props: {
-          message: answer([{ type: "text", text: "partial" }]),
-          turnId: "t1",
-          live: true,
-        },
-        slots: { status: '<p data-test="status">live</p>' },
-      });
-      const status = wrapper.get('[data-test="status"]').element;
-      const text = wrapper.get('[data-test="assistant-block-text"]').element;
-      expect(status.compareDocumentPosition(text) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     });
 
     it("adds the answer line only once the turn is done, never with feedback", () => {

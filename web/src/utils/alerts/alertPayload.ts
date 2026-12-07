@@ -5,8 +5,13 @@
 import { cloneDeep } from "lodash-es";
 import { b64EncodeUnicode } from "@/utils/zincutils";
 import alertsService from "@/services/alerts";
-import { transformFEToBE } from "./alertDataTransforms";
+import {
+  detectConditionsVersion,
+  ensureUnaryConditionValues,
+  transformFEToBE,
+} from "./alertDataTransforms";
 import { hasDeliveryTarget } from "./deliveryTarget";
+import { isUnaryOperator } from "./conditionsFormatter";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { raw, type TranslateFn, type I18nText } from "@/types/i18n";
 
@@ -63,6 +68,7 @@ export interface PayloadFormData {
   incident_title_template?: string;
   notify_on_recovery?: boolean;
   recovery_destinations?: string[];
+  warning_destinations?: string[];
   keep_firing_for?: number;
   suppress_repeats?: boolean;
   /** Feature 2: integer storage id 1..5, or null/undefined when unset. */
@@ -94,7 +100,22 @@ export interface SaveAlertContext {
   isAggregationEnabled: { value: boolean };
   activeFolderId: { value: string };
   handleAlertError: (err: any) => void;
+  /** The `If-Match` of the alert being edited; a save moves it to the version it wrote. */
+  editVersion?: { value: string | null };
 }
+
+/** The `error_detail` the server marks a save with when someone else saved first. */
+export const EDIT_CONFLICT_DETAIL = "alert_edit_conflict";
+
+export const isEditConflict = (err: any): boolean =>
+  err?.response?.status === 409 && err?.response?.data?.error_detail === EDIT_CONFLICT_DETAIL;
+
+/** The `If-Match` for an alert GET body; null for one the server gave no version. */
+export const editVersionOf = (alert: any): string | null =>
+  alert?.version === undefined || alert?.version === null ? null : `"${alert.version}"`;
+
+/** The next `If-Match` after a save: the version it wrote, or null for an unconditional save. */
+export const versionAfterSave = (res: any): string | null => res?.headers?.etag ?? null;
 
 /**
  * Drop the FORM-ONLY keys that are seeded into the form (by `withFormExtras`) but
@@ -194,6 +215,8 @@ export const getAlertPayload = (formData: PayloadFormData, context: PayloadConte
   payload.recovery_destinations = payload.notify_on_recovery
     ? (formData.recovery_destinations ?? [])
     : [];
+  // Realtime alerts have no warning level, so the list could never act.
+  payload.warning_destinations = payload.is_real_time ? [] : (formData.warning_destinations ?? []);
 
   // Minutes on the form, seconds on the wire. Forced to 0 for realtime even
   // though the field is unreachable in that template — same belt-and-suspenders
@@ -391,6 +414,27 @@ export const getAlertPayload = (formData: PayloadFormData, context: PayloadConte
   return payload;
 };
 
+/** Builder conditions from the JSON editor in a shape the backend reads: V2 gets its version envelope, V1 `and`/`or` is already backend shape. */
+const jsonEditorConditions = (conditions: any): any => {
+  if (conditions?.version === 2) {
+    ensureUnaryConditionValues(conditions.conditions);
+    return conditions;
+  }
+  if (detectConditionsVersion(conditions) === 2) {
+    return { version: 2, conditions: ensureUnaryConditionValues(conditions) };
+  }
+  if (conditions && (conditions.and || conditions.or)) return fillLegacyUnaryValues(conditions);
+  return transformFEToBE(conditions);
+};
+
+/** The backend's V1 `Condition.value` is required, so unary `and`/`or` leaves get "". Mutates. */
+const fillLegacyUnaryValues = (node: any): any => {
+  const children = node?.and ?? node?.or;
+  if (Array.isArray(children)) children.forEach(fillLegacyUnaryValues);
+  else if (node && node.value === undefined && isUnaryOperator(node.operator)) node.value = "";
+  return node;
+};
+
 /** Saves the JSON editor's alert; true once the server accepted it. */
 export const prepareAndSaveAlert = async (
   data: any,
@@ -413,8 +457,10 @@ export const prepareAndSaveAlert = async (
     payload.context_attributes = {};
   }
 
-  // Transform conditions to backend format
-  payload.query_condition.conditions = transformFEToBE(payload.query_condition.conditions);
+  payload.query_condition.conditions =
+    payload.query_condition.type === "custom"
+      ? jsonEditorConditions(payload.query_condition.conditions)
+      : transformFEToBE(payload.query_condition.conditions);
 
   // Convert string boolean to actual boolean
   payload.is_real_time = payload.is_real_time === "true" || payload.is_real_time === true;
@@ -447,11 +493,13 @@ export const prepareAndSaveAlert = async (
     });
 
     if (props.isUpdated) {
-      await alertsService.update_by_alert_id(
+      const res = await alertsService.update_by_alert_id(
         store.state.selectedOrganization.identifier,
         payload,
         activeFolderId.value,
+        context.editVersion?.value,
       );
+      if (context.editVersion) context.editVersion.value = versionAfterSave(res);
       emit("update:list", activeFolderId.value);
       toast({
         variant: "success",

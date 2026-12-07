@@ -476,10 +476,6 @@ export function errorTitle(
   if (copy.t && error.handoffFrom)
     params.fromAgent = agentName(agentIdOf(error.handoffFrom) ?? DEFAULT_AGENT, copy.t);
   if (error.limit !== undefined) params.n = error.limit;
-  if (error.code === "run_limit_member" && error.waitingApprovals) {
-    params.n = error.waitingApprovals;
-    return { key: "assistant.error.run_limit_member.titleWaiting", params };
-  }
   // A `retry_after` countdown is on the button, so the title gives no estimate of its own.
   if (error.code === "rate_limited" && error.retryAfterMs)
     return { key: "assistant.error.rate_limited.titleTimed", params };
@@ -882,8 +878,10 @@ export function elapsedText(ms: number, t: TranslateFn): I18nText {
   return t("assistant.turn.elapsedMinutes", { m: Math.floor(total / 60), s: total % 60 });
 }
 
-function mutationVerb(tool: string): "create" | "update" | "delete" | null {
+function mutationVerb(tool: string): "create" | "update" | "delete" | "deleteRequest" | null {
   const name = tool.replace(/^o2_/, "");
+  // `o2_delete` only queues the target for approval at turn end; named deletes run it.
+  if (/^delete$/i.test(name)) return "deleteRequest";
   if (/^delete/i.test(name)) return "delete";
   if (/^update/i.test(name)) return "update";
   if (/^create/i.test(name)) return "create";
