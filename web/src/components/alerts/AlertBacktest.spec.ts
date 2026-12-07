@@ -160,16 +160,18 @@ describe("AlertBacktest", () => {
     wrapper.unmount();
   });
 
-  it("says the filters matched nothing instead of advising a threshold", async () => {
+  it("says the filters matched nothing, alone, instead of an empty day and a threshold", async () => {
     const wrapper = mountBacktest(
       SQL("default").replace("GROUP BY", "WHERE k8s_reason = 'OOMKilled' GROUP BY"),
     );
     await vi.advanceTimersByTimeAsync(700);
     respond(calls[0], []);
     await flushPromises();
-    expect(wrapper.find('[data-test="add-alert-backtest-hint"]').text()).toBe(
-      i18n.global.t("alerts.guard.matchedNothing"),
+    expect(wrapper.find('[data-test="add-alert-backtest-result-text"]').text()).toBe(
+      i18n.global.t("alerts.sections.backtest.emptyFiltered"),
     );
+    expect(wrapper.find('[data-test="add-alert-backtest-hint"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="add-alert-backtest-hour"]').exists()).toBe(false);
     wrapper.unmount();
   });
 

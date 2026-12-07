@@ -341,9 +341,17 @@ const hintKey = computed(() => {
     sustained: !!props.sustainedFn,
   });
 });
+// A day with no events has nothing to test, so the form says that alone, without the empty strip.
+const emptyDay = computed(
+  () =>
+    !inPanel.value &&
+    status.value === "ready" &&
+    !!hintKey.value &&
+    [emptyDayHintKey(true), emptyDayHintKey(false)].includes(hintKey.value),
+);
 const hint = computed<DayHint | null>(() => {
   const key = hintKey.value;
-  if (!key) return null;
+  if (!key || emptyDay.value) return null;
   // Test it's own lines already say the day matched nothing or Must last held it; its action stays.
   if (inPanel.value && SAID_BY_TEST_IT.includes(key)) {
     return key === "alerts.sections.backtest.heldByMustLast"
@@ -494,7 +502,9 @@ const valueClause = computed(() => {
   const { peak, threshold } = day.value;
   if (peak === null || threshold === null) return null;
   return t(
-    below.value ? "alerts.sections.backtest.verdictLowest" : "alerts.sections.backtest.verdictHighest",
+    below.value
+      ? "alerts.sections.backtest.verdictLowest"
+      : "alerts.sections.backtest.verdictHighest",
     { peak: formatNumber(peak), threshold: formatNumber(threshold) },
   );
 });
@@ -582,7 +592,16 @@ const hourTip = (index: number) => {
       :class="noisyDay ? 'text-status-warning-text' : 'text-text-body'"
       data-test="add-alert-backtest-result"
     >
-      <span data-test="add-alert-backtest-result-text">
+      <span v-if="emptyDay" class="text-text-secondary" data-test="add-alert-backtest-result-text">
+        {{
+          t(
+            filtered
+              ? "alerts.sections.backtest.emptyFiltered"
+              : "alerts.sections.backtest.emptyStream",
+          )
+        }}
+      </span>
+      <span v-else data-test="add-alert-backtest-result-text">
         {{ verdict }} {{ valueClause }}
       </span>
       <OButton
@@ -605,7 +624,7 @@ const hourTip = (index: number) => {
       </OButton>
     </p>
     <!-- The strip shows blank while loading, so the row keeps its height when the answer lands. -->
-    <template v-if="status !== 'fixLimit'">
+    <template v-if="status !== 'fixLimit' && !emptyDay">
       <div class="grid grid-cols-24 gap-0.5" :class="inPanel ? '' : 'mt-2'" aria-hidden="true">
         <span
           v-for="(hour, index) in day.hours"

@@ -12235,6 +12235,8 @@
         "hourUntested": "{from}–{to}: not tested",
         "verdictSome": "Would have alerted once in the last 24 h, last at {time}. | Would have alerted {count} times in the last 24 h, last at {time}.",
         "verdictNone": "Would not have alerted in the last 24 h.",
+        "emptyStream": "Nothing to test yet: the stream had no events in the last 24 hours.",
+        "emptyFiltered": "Nothing to test yet: no events matched the filters in the last 24 hours. Check the filter values.",
         "verdictNoisy": "Would alert on {count} of {total} checks. Likely too noisy.",
         "verdictHighest": "Highest value {peak}, threshold {threshold}.",
         "verdictLowest": "Lowest value {peak}, threshold {threshold}.",
