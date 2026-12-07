@@ -902,11 +902,7 @@ import {
 import { useLogsUrlSync } from "@/composables/useLogs/useLogsUrlSync";
 import { useSearchAround } from "@/composables/useLogs/searchAround";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
-import {
-  saveLogsSelectedStreams,
-  saveLogsStreamType,
-  restoreLogsStreamType,
-} from "@/utils/streamPersist";
+import { saveLogsSelectedStreams, restoreLogsStreamType } from "@/utils/streamPersist";
 import { useLogsAutoRun } from "@/composables/useLogs/logsAutoRun";
 import { fieldSearchPredicate, type NoFtsFieldSubmission } from "./LogsNoFtsFieldSearch.schema";
 import {
@@ -3214,15 +3210,6 @@ export default defineComponent({
         }
       },
       { deep: true },
-    );
-
-    watch(
-      () => searchObj.data.stream.streamType,
-      (streamType: string) => {
-        if (store.state.zoConfig?.auto_query_enabled && streamType) {
-          saveLogsStreamType(store.state.selectedOrganization.identifier, streamType);
-        }
-      },
     );
 
     // Watch for histogram query in search results and store it immediately
