@@ -1700,6 +1700,7 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
     alert_calibration::delete_by_org(get_orm_client_rw().await, org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/alert_calibration: {e}"))?;
+    delete_org_advisor(org_id).await?;
     delete_org_search_jobs(org_id).await?;
 
     // Cloud-only resources: pending org invites, billing-group invites, and
@@ -1722,6 +1723,22 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/org_setting: {e}"))?;
 
+    Ok(())
+}
+
+/// Org ids are reused, so the next org must not inherit the Advisor's settings or records.
+async fn delete_org_advisor(org_id: &str) -> Result<(), anyhow::Error> {
+    use infra::table::{advisor_configs, advisor_ignores, advisor_rules};
+    let conn = get_orm_client_rw().await;
+    advisor_configs::delete_by_org(conn, org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/advisor_configs: {e}"))?;
+    advisor_ignores::delete_by_org(conn, org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/advisor_ignores: {e}"))?;
+    advisor_rules::delete_by_org(conn, org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/advisor_rules: {e}"))?;
     Ok(())
 }
 

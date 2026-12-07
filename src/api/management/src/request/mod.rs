@@ -106,6 +106,7 @@ pub mod status;
 pub mod status_pages;
 pub mod stream;
 pub mod synthetics;
+pub mod telemetry_advisor;
 pub mod users;
 #[cfg(feature = "enterprise")]
 pub mod workflows;

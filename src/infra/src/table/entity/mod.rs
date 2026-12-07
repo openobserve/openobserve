@@ -2,6 +2,9 @@
 
 pub mod prelude;
 
+pub mod advisor_configs;
+pub mod advisor_ignores;
+pub mod advisor_rules;
 pub mod ai_actions;
 pub mod ai_approvals;
 pub mod ai_chat_feedback;
