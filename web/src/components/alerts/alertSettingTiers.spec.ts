@@ -3,7 +3,9 @@
 import { describe, it, expect } from "vitest";
 import {
   ALERT_SETTING_TIERS,
+  advancedGroupOf,
   alertTierContext,
+  isAdvancedHome,
   isTierVisible,
   OPTIONAL_NOTIFY_ITEMS,
   sectionTierView,
@@ -63,11 +65,23 @@ describe("sectionTierView: the More options line per mockup screen", () => {
       "E2 composite",
       "condition",
       { kind: "composite", shape: "composite" },
-      ["cooldown", "holdFor"],
+      ["cooldown", "compositeWarningCounts", "compositeStalePolicy", "holdFor"],
     ],
     ["real-time condition", "condition", { kind: "realtime" }, ["cooldown"]],
   ])("%s", (_name, section, over, expected) => {
     expect(sectionTierView(section, state(ctx(over))).more.map((d) => d.id)).toEqual(expected);
+  });
+
+  it("composite warning and stale rows live in the condition section, not on the Advanced tab", () => {
+    for (const id of ["compositeWarningCounts", "compositeStalePolicy"] as const) {
+      const def = ALERT_SETTING_TIERS.find((d) => d.id === id)!;
+      expect(def.section).toBe("condition");
+      expect(isAdvancedHome(def)).toBe(false);
+      expect(advancedGroupOf(id)).toBeUndefined();
+      const c = ctx({ kind: "composite", shape: "composite" });
+      expect(isTierVisible(id, state(c))).toBe(false);
+      expect(isTierVisible(id, state(c, { isSet: (x) => x === id }))).toBe(true);
+    }
   });
 
   it("lists every unset setting on the line, never cutting it (Review Focus 4)", () => {

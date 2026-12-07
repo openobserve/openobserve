@@ -154,8 +154,11 @@ export const ALERT_SETTING_TIERS: readonly AlertSettingTierDef[] = [
     "condition",
     "more",
     "alerts.tiers.names.compositeWarningCounts",
+    { rules: true },
   ),
-  tierDef("compositeStalePolicy", "condition", "more", "alerts.tiers.names.compositeStalePolicy"),
+  tierDef("compositeStalePolicy", "condition", "more", "alerts.tiers.names.compositeStalePolicy", {
+    rules: true,
+  }),
   tierDef("warning", "condition", "add", "alerts.tiers.add.warning", { inline: true }),
   tierDef("forecast", "condition", "add", "alerts.tiers.add.forecast", { inline: true }),
   tierDef("anomalySql", "condition", "add", "alerts.tiers.add.anomalySql", { inline: true }),
@@ -190,6 +193,8 @@ export const ALERT_SETTING_TIERS: readonly AlertSettingTierDef[] = [
 
 /** The settings each section's Optional Settings group holds, in row order. */
 export type OptionalItemId =
+  | "compositeWarningCounts"
+  | "compositeStalePolicy"
   | "holdFor"
   | "warning"
   | "forecast"
@@ -200,6 +205,8 @@ export type OptionalItemId =
   | "recovery"
   | "warningDestinations";
 export const OPTIONAL_CONDITION_ITEMS: readonly OptionalItemId[] = [
+  "compositeWarningCounts",
+  "compositeStalePolicy",
   "holdFor",
   "warning",
   "forecast",
@@ -213,6 +220,8 @@ export const OPTIONAL_NOTIFY_ITEMS: readonly OptionalItemId[] = [
   "warningDestinations",
 ];
 export const OPTIONAL_ITEM_NAMES: Record<OptionalItemId, I18nKey> = {
+  compositeWarningCounts: "alerts.tiers.names.compositeWarningCounts",
+  compositeStalePolicy: "alerts.tiers.names.compositeStalePolicy",
   holdFor: "alerts.tiers.names.holdFor",
   warning: "alerts.form.warning.label",
   forecast: "alerts.forecast.modeForecast",
@@ -452,14 +461,7 @@ export type AdvancedGroupId = "message" | "condition" | "organize";
 /** The Advanced tab's cards and their rows, in row order; every Advanced-home setting is in one. */
 export const ADVANCED_GROUPS: Record<AdvancedGroupId, readonly AlertSettingId[]> = {
   message: ["template", "anomalyTemplate", "rowTemplate", "variables", "description"],
-  condition: [
-    "compareWithPast",
-    "ruleExpression",
-    "compositeWarningCounts",
-    "compositeStalePolicy",
-    "anomalyDirection",
-    "anomalyWindow",
-  ],
+  condition: ["compareWithPast", "ruleExpression", "anomalyDirection", "anomalyWindow"],
   organize: ["tags", "anomalyTags", "priority", "anomalyPriority", "oncall"],
 };
 export const ADVANCED_GROUP_NAMES: Record<AdvancedGroupId, I18nKey> = {

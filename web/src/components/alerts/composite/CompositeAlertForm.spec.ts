@@ -313,8 +313,27 @@ describe("CompositeAlertForm in the sectioned editor", () => {
   it.each<[AlertSettingId, string]>([
     ["compositeWarningCounts", "alerts-composite-warning-row"],
     ["compositeStalePolicy", "alerts-composite-stale-policy-row"],
-  ])("%s always shows: its home is the Advanced tab", async (id, row) => {
-    const { wrapper } = mountSectioned(draft());
-    expect(wrapper.find(`[data-test="${row}"]`).exists()).toBe(true);
+  ])("%s is folded under Optional Settings with default values", async (id, row) => {
+    const { wrapper, tiers } = mountSectioned(draft());
+    expect(tiers.inAdvanced(id)).toBe(false);
+    expect(wrapper.find(`[data-test="${row}"]`).exists()).toBe(false);
+  });
+
+  it("a non-default stale policy shows its row in the condition section, not in Advanced", async () => {
+    const { wrapper, tiers } = mountSectioned(
+      draft({
+        composite_condition: {
+          expression: "{id-a} && {id-b}",
+          warning_counts_as_firing: false,
+          stale_child_policy: "treat_as_false",
+        },
+      }),
+    );
+    await flushPromises();
+    for (const id of ["compositeWarningCounts", "compositeStalePolicy"] as const) {
+      expect(tiers.inAdvanced(id)).toBe(false);
+    }
+    expect(wrapper.find('[data-test="alerts-composite-stale-policy-row"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="alerts-composite-warning-row"]').exists()).toBe(true);
   });
 });
