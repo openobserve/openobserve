@@ -36,7 +36,7 @@ const {
 // Created by ensureMetricsIngested(), the same stream alerts-metrics-notification uses.
 const METRICS_STREAM = 'cpu_usage';
 
-const STORED_SQL = `SELECT histogram(_timestamp) as ts, count(*) as cnt FROM "${STREAM}" WHERE status='CRITICAL' GROUP BY ts`;
+const STORED_SQL = `SELECT histogram(_timestamp) as ts, count(*) as cnt FROM "${STREAM}" WHERE level='info' GROUP BY ts`;
 const METRICS_SQL = `SELECT histogram(_timestamp) as ts, count(*) as cnt FROM "${METRICS_STREAM}" GROUP BY ts`;
 
 /**

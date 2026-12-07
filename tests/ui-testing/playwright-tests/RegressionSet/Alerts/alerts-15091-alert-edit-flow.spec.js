@@ -37,7 +37,7 @@ const {
 const OTHER_STREAM = 'e2e_automate';
 const MISSING_STREAM = 'auto_qm_stream_that_does_not_exist';
 
-const STORED_SQL = `SELECT histogram(_timestamp) as ts, count(*) as cnt FROM "${STREAM}" WHERE status='CRITICAL' GROUP BY ts`;
+const STORED_SQL = `SELECT histogram(_timestamp) as ts, count(*) as cnt FROM "${STREAM}" WHERE level='info' GROUP BY ts`;
 
 /** SQL mode with a Builder condition also present, so a mode-preserving save never prompts. */
 function sqlAlert(name) {

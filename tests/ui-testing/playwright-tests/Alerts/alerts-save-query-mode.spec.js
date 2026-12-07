@@ -34,7 +34,7 @@ const {
 } = require('../utils/alerts-api-helpers.js');
 
 // A real query, not the `SELECT * FROM "<stream>"` starter, so it counts as content.
-const STORED_SQL = `SELECT histogram(_timestamp) as ts, count(*) as cnt FROM "${STREAM}" WHERE status='CRITICAL' GROUP BY ts`;
+const STORED_SQL = `SELECT histogram(_timestamp) as ts, count(*) as cnt FROM "${STREAM}" WHERE level='info' GROUP BY ts`;
 
 const builderCondition = () => ({
   version: 2,
