@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { markFullConfigLoaded } from "@/composables/useFullConfigLoad";
 import { flushPromises, mount } from "@vue/test-utils";
 import { ref } from "vue";
 import { createStore } from "vuex";
@@ -82,8 +83,8 @@ const mountCard = (zoConfig: Record<string, unknown> = {}) =>
           routes: [
             { path: "/", component: { template: "<div />" } },
             {
-              path: "/settings/assistant/:tab?",
-              name: "assistantSettings",
+              path: "/settings/ai_toolsets",
+              name: "aiToolsets",
               component: { template: "<div />" },
             },
           ],
@@ -92,6 +93,8 @@ const mountCard = (zoConfig: Record<string, unknown> = {}) =>
       stubs: { OCodeBlock: CODE_BLOCK_STUB },
     },
   });
+
+beforeEach(() => markFullConfigLoaded("default"));
 
 describe("McpServerCard", () => {
   beforeEach(() => {
@@ -146,12 +149,15 @@ describe("McpServerCard", () => {
   });
 
   describe("auth mode", () => {
-    it("offers OAuth and defaults to it when SSO is enabled", () => {
-      const wrapper = mountCard({ sso_enabled: true });
+    it.each([{ sso_enabled: true }, { mcp_oauth_enabled: true }])(
+      "offers OAuth and defaults to it with %o",
+      (zoConfig) => {
+        const wrapper = mountCard(zoConfig);
 
-      expect(wrapper.find('[data-test="ai-integrations-mcp-auth-oauth"]').exists()).toBe(true);
-      expect(wrapper.find('[data-test="ai-integrations-mcp-credential"]').exists()).toBe(false);
-    });
+        expect(wrapper.find('[data-test="ai-integrations-mcp-auth-oauth"]').exists()).toBe(true);
+        expect(wrapper.find('[data-test="ai-integrations-mcp-credential"]').exists()).toBe(false);
+      },
+    );
 
     // OAuth mode carries the same banner weight as token mode, so the pane is not one bare line.
     it("explains OAuth in a banner rather than a lone caption", () => {
@@ -162,7 +168,7 @@ describe("McpServerCard", () => {
       expect(note.text()).toContain("Sign in with your browser");
     });
 
-    // OAuth discovery 404s with Dex off, so offering the tab would strand the user in SSO login.
+    // With neither OAuth server on, discovery 404s, so offering the tab would strand the user.
     it("hides OAuth and forces token mode when SSO is disabled", () => {
       const wrapper = mountCard({ sso_enabled: false });
 
@@ -334,12 +340,12 @@ describe("McpServerCard", () => {
 describe("McpServerCard with the assistant", () => {
   const blank = { template: "<div />" };
 
-  async function mountOnClientTab(ssoEnabled: boolean) {
+  async function mountOnClientTab(ssoEnabled: boolean, isOrgAdmin = true) {
     const router = createRouter({
       history: createWebHistory(),
       routes: [
         { path: "/", component: blank },
-        { path: "/settings/assistant/:tab?", name: "assistantSettings", component: blank },
+        { path: "/settings/ai_toolsets", name: "aiToolsets", component: blank },
       ],
     });
     const w = mount(McpServerCard, {
@@ -350,7 +356,7 @@ describe("McpServerCard with the assistant", () => {
           router,
           createStore({
             state: {
-              zoConfig: { sso_enabled: ssoEnabled },
+              zoConfig: { sso_enabled: ssoEnabled, is_org_admin: isOrgAdmin },
               selectedOrganization: { identifier: "default" },
             },
           }),
@@ -374,10 +380,18 @@ describe("McpServerCard with the assistant", () => {
   it("names the assistant and links to its toolsets", async () => {
     const w = await mountOnClientTab(false);
     expect(w.find('[data-test="mcp-server-assistant-parity"]').text()).toBe(
-      `Your agent gets the same tools and permissions as ${en.brand.autobot}. Tools ${en.brand.autobot} itself can use are set up in Settings › ${en.brand.autobot} › Toolsets.`,
+      `Your agent gets the same tools and permissions as ${en.brand.autobot}. Tools ${en.brand.autobot} itself can use are set up in Settings › AI Toolsets.`,
     );
     expect(w.find('[data-test="mcp-server-assistant-toolsets-link"]').attributes("href")).toBe(
-      "/settings/assistant/toolsets?org_identifier=default",
+      "/settings/ai_toolsets?org_identifier=default",
+    );
+  });
+
+  it("names the toolsets path without a link for a member, since the page is admin only", async () => {
+    const w = await mountOnClientTab(false, false);
+    expect(w.find('[data-test="mcp-server-assistant-toolsets-link"]').exists()).toBe(false);
+    expect(w.find('[data-test="mcp-server-assistant-parity"]').text()).toContain(
+      "Settings › AI Toolsets",
     );
   });
 

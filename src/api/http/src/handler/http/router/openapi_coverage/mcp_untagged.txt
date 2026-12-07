@@ -1,0 +1,2 @@
+# Published MCP tools whose x-o2-mcp still leaves `enabled` or `readOnlyHint` to the default.
+# Format: edition operationId, as in mcp_enabled.txt; tag the tool, then delete its line.

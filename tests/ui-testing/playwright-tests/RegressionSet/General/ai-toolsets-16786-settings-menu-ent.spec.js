@@ -1,4 +1,4 @@
-// Settings › Assistant › Toolsets opens AI Toolsets and keeps the menu entry highlighted (#16786).
+// Settings › AI Toolsets opens the AI Toolsets page and keeps its menu entry highlighted (#16786).
 
 const { test, navigateToBase } = require('../../utils/enhanced-baseFixtures.js');
 const testLogger = require('../../utils/test-logger.js');
@@ -6,7 +6,7 @@ const PageManager = require('../../../pages/page-manager.js');
 const { ORG } = require('../../utils/dashboard-auto-run-fixtures.js');
 
 test.describe('AI Toolsets entry in the Settings menu (#16786)', { tag: '@enterprise' }, () => {
-  test('Settings › Assistant › Toolsets opens AI Toolsets and marks its entries active', {
+  test('Settings › AI Toolsets opens AI Toolsets and marks its entry active', {
     tag: ['@bug-16786', '@P3', '@regression', '@landingRegression'],
   }, async ({ page }, testInfo) => {
     testLogger.testStart(testInfo.title, testInfo.file);

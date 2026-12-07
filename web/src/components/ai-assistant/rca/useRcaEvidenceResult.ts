@@ -17,6 +17,7 @@ import { onScopeDispose, ref, shallowRef, toValue, type MaybeRefOrGetter } from 
 import useHttpStreaming from "@/composables/useStreamingSearch";
 import type { RcaEvidenceTarget } from "@/services/incidents";
 import { b64EncodeUnicode, generateTraceContext } from "@/utils/zincutils";
+import { createStreamingHits } from "@/utils/traces/streamingHits";
 
 /** Rows an evidence card shows; the rest open in Logs. */
 export const RCA_RESULT_ROWS = 5;
@@ -72,14 +73,19 @@ export function rcaSeriesName(metric: Record<string, string> = {}): string {
   return `${name}{${parts.join(", ")}}`;
 }
 
-/** Folds one `search_response_*` frame into the rows read so far. */
-export function foldSearchFrame(acc: RcaEvidenceRows, frame: StreamFrame): RcaEvidenceRows {
+/** Folds one `search_response_*` frame into the rows read so far; `replace` drops them first. */
+export function foldSearchFrame(
+  acc: RcaEvidenceRows,
+  frame: StreamFrame,
+  replace = false,
+): RcaEvidenceRows {
   const results = frame.content?.results;
   if (!isRecord(results)) return acc;
   const total = typeof results.total === "number" ? results.total : acc.total;
   const hits = Array.isArray(results.hits) ? results.hits.filter(isRecord) : [];
-  const rows = [...acc.rows, ...hits].slice(0, RCA_RESULT_ROWS);
-  const columns = [...new Set([...acc.columns, ...hits.flatMap((hit) => Object.keys(hit))])];
+  const held = replace ? { rows: [], columns: [] } : acc;
+  const rows = [...held.rows, ...hits].slice(0, RCA_RESULT_ROWS);
+  const columns = [...new Set([...held.columns, ...hits.flatMap((hit) => Object.keys(hit))])];
   return { kind: "rows", columns, rows, total };
 }
 
@@ -133,11 +139,12 @@ export function useRcaEvidenceResult(org: MaybeRefOrGetter<string>) {
       runnable === "sql"
         ? { kind: "rows", columns: [], rows: [], total: null }
         : { kind: "series", series: [] };
+    const hitsStep = createStreamingHits();
     const handlers = {
       data: (_request: unknown, frame: StreamFrame) => {
         if (traceId !== current || !result.value) return;
         if (result.value.kind === "rows" && frame.type?.startsWith("search_response")) {
-          result.value = foldSearchFrame(result.value, frame);
+          result.value = foldSearchFrame(result.value, frame, hitsStep(frame) === "replace");
         } else if (result.value.kind === "series" && frame.type === "promql_response") {
           result.value = foldPromqlFrame(result.value, frame);
         }

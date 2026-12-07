@@ -37,6 +37,7 @@ export interface AssistantCapabilitiesResponse {
   redaction_applied?: boolean;
   can_chat?: boolean;
   can_write?: boolean;
+  can_use_tools?: boolean;
   can_share?: boolean;
   can_read_shares?: boolean;
   persistence?: boolean;
@@ -123,6 +124,8 @@ export interface ConfirmResponse {
   resolved?: { outcome?: string; detail?: string; code?: string } | null;
   /** Whether the grant a chat or always approve asked for was stored; absent for any other decision. */
   grant?: { stored?: boolean; reason?: unknown } | null;
+  /** An approved write's follow-up turn: `query` goes as the chat's next message, done or failed alike. */
+  resume?: { approval_id: string; query: string };
 }
 
 /** The restored object, when the server's action ledger can undo an entry. */

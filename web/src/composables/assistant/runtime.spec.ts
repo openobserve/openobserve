@@ -137,6 +137,26 @@ describe("assistant runtime", () => {
     await vi.waitFor(() => expect(assistantStore.state.capability.gate).toBe("available"));
   });
 
+  it("keeps a chat on the identity's org while the store flips through default", async () => {
+    const org = ref("acme");
+    assistantStore.init(context("admin", org));
+    await vi.waitFor(() => expect(assistantStore.state.ready).toBe(true));
+    const acmeKey = assistantStore.state.userOrgKey;
+    org.value = "default";
+    const sid = assistantStore.createSession({
+      origin: { entryKind: "header_button", objectKind: "none", container: "sidebar" },
+      thread: "new",
+    });
+    expect(assistantStore.state.sessions[sid]).toMatchObject({ userOrgKey: acmeKey, org: "acme" });
+    await vi.waitFor(() => expect(assistantStore.state.userOrgKey).not.toBe(acmeKey));
+    expect(assistantStore.state.shell.activeSid).toBeNull();
+    const next = assistantStore.createSession({
+      origin: { entryKind: "header_button", objectKind: "none", container: "sidebar" },
+      thread: "new",
+    });
+    expect(assistantStore.state.sessions[next].org).toBe("default");
+  });
+
   it("stamps the telemetry envelope from the runtime", async () => {
     assistantStore.init(context("sre-oncall"));
     await vi.waitFor(() => expect(assistantStore.state.capability.gate).toBe("no_permission"));
@@ -240,7 +260,6 @@ describe("assistant runtime", () => {
     const frames = ["status", "title", "tool_call", "tool_result", "message_delta", "complete"].map(
       frame,
     );
-    // The harness stream-shim's wire format: one `data:` line per frame, replayed from the fixtures.
     const body = frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join("");
     const fetchMock = vi
       .fn()

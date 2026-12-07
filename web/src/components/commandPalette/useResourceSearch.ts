@@ -32,11 +32,10 @@ export function useResourceSearch(input: {
   const debouncing = ref(true);
   const params = ref<ResourceSearchParams>({ q: "", limit: 20 });
   const patches = ref<ResourceSearchResponse[]>([]);
-  const retrying = ref<false | "manual" | "poll">(false);
+  const retrying = ref(false);
   const retryError = ref<unknown>(null);
   let sequence = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let pollTimer: ReturnType<typeof setTimeout> | undefined;
   let previousScope = resourceKeys.scope(input.org.value, input.subject.value, scope);
   const eligible = computed(
     () =>
@@ -59,7 +58,6 @@ export function useResourceSearch(input: {
   }));
   const cancel = () => {
     clearTimeout(timer);
-    clearTimeout(pollTimer);
     void client.cancelQueries({ queryKey: previousScope });
     client.removeQueries({ queryKey: previousScope });
   };
@@ -92,11 +90,11 @@ export function useResourceSearch(input: {
       };
     }, query.data.value);
   });
-  const retryFailed = async (poll = false) => {
+  const retryFailed = async () => {
     const failed = data.value?.sources.filter(retryable).map((s) => s.type) ?? [];
     if (!failed.length || retrying.value) return;
     const token = sequence;
-    retrying.value = poll ? "poll" : "manual";
+    retrying.value = true;
     retryError.value = null;
     try {
       const patch = await client.fetchQuery(
@@ -114,42 +112,23 @@ export function useResourceSearch(input: {
       if (token === sequence) retrying.value = false;
     }
   };
-  const schedulePoll = (result: ResourceSearchResponse | undefined) => {
-    clearTimeout(pollTimer);
-    if (result?.sources.some((source) => source.reason === "loading")) {
-      const token = sequence;
-      pollTimer = setTimeout(() => {
-        if (token === sequence && eligible.value) void retryFailed(true);
-      }, 1000);
-    }
-  };
-  watch(data, schedulePoll);
   onScopeDispose(cancel);
   return {
     data,
     pending: computed(
-      // A background poll flipping this each second resizes the centred dialog under the pointer.
-      () =>
-        (eligible.value && debouncing.value) ||
-        query.isFetching.value ||
-        retrying.value === "manual",
+      () => (eligible.value && debouncing.value) || query.isFetching.value || retrying.value,
     ),
     error: computed(() =>
       eligible.value && !debouncing.value ? (retryError.value ?? query.error.value) : null,
     ),
     retryFailed,
     refetch: async () => {
-      // Supersedes in-flight polls and retries, whose older answers would cover the fresh one.
+      // Supersedes in-flight retries, whose older answers would cover the fresh one.
       sequence += 1;
-      const token = sequence;
-      clearTimeout(pollTimer);
       retrying.value = false;
       retryError.value = null;
       patches.value = [];
-      const result = await query.refetch();
-      // An answer equal to the last one keeps its reference, so the data watcher would not re-arm.
-      if (token === sequence) schedulePoll(data.value);
-      return result;
+      return query.refetch();
     },
   };
 }

@@ -17,7 +17,7 @@
 
 import { SEVERITY_TO_PRIORITY } from "@/constants/alertLibrary";
 import { traceUsageSum } from "@/plugins/traces/llmAttribution";
-import { agentParentsJoin, llmCallUsageSum } from "@/plugins/traces/config/llmInsightsPanels";
+import { llmCallUsageSum } from "@/plugins/traces/config/llmInsightsPanels";
 import { sqlLiteral } from "@/utils/query/sqlFilterBuilder";
 
 export const BUDGET_PACK = "ai-budgets";
@@ -59,11 +59,11 @@ export const PERIOD_MINUTES: Record<BudgetPeriod, number> = {
 export const WARN_RATIO = 0.8;
 
 /** GROUP BY columns stay unaliased: a SQL multi-alert requires each projected under its own name. */
-export function budgetSql(b: BudgetDef, hasParentSpan: boolean): string {
+export function budgetSql(b: BudgetDef): string {
   const col = BUDGET_COLUMNS[b.scope];
   const tail = `GROUP BY ${col} ORDER BY spent DESC`;
   const cost = `${traceUsageSum("gen_ai_usage_cost")} AS cost`;
-  const spans = `"${b.stream}"${agentParentsJoin(b.stream, hasParentSpan)}`;
+  const spans = `"${b.stream}"`;
   if (isEach(b.scope)) {
     return (
       `SELECT ${col}, SUM(cost) AS spent FROM (` +
@@ -111,14 +111,7 @@ export function budgetMissingField(
 /** The budget's alert, tagged so the Budgets page finds it. */
 export function budgetAlertPayload(
   b: BudgetDef,
-  opts: {
-    folderId: string;
-    destination: string;
-    owner: string;
-    timezone: string;
-    /** The stream stores span parents (`budgetSql`). */
-    hasParentSpan: boolean;
-  },
+  opts: { folderId: string; destination: string; owner: string; timezone: string },
 ) {
   return {
     name: budgetAlertName(b.name),
@@ -129,7 +122,7 @@ export function budgetAlertPayload(
     destinations: opts.destination ? [opts.destination] : [],
     query_condition: {
       type: "sql",
-      sql: budgetSql(b, opts.hasParentSpan),
+      sql: budgetSql(b),
       conditions: null,
       // SQL multi-alert: the backend derives group_by from the SQL; function is fixed.
       aggregation: {
@@ -173,14 +166,13 @@ export function budgetAlertPayload(
 export function budgetAlertUpdate(
   stored: Record<string, any>,
   b: BudgetDef,
-  opts: { destination: string; editor: string; hasParentSpan: boolean },
+  opts: { destination: string; editor: string },
 ) {
   const next = budgetAlertPayload(b, {
     folderId: stored.folder_id,
     destination: opts.destination,
     owner: stored.owner,
     timezone: stored.trigger_condition?.timezone ?? "UTC",
-    hasParentSpan: opts.hasParentSpan,
   });
   const trigger = stored.trigger_condition ?? {};
   return {
@@ -297,11 +289,11 @@ export function formatBudgetUsd(value: number): string {
   return `$${value.toFixed(2)}`;
 }
 
-export function budgetSummarySql(b: BudgetDef, hasParentSpan: boolean): string {
+export function budgetSummarySql(b: BudgetDef): string {
   return (
     `SELECT COUNT(*) AS key_count, ` +
     `SUM(CASE WHEN spent >= ${b.limitUsd} THEN 1 ELSE 0 END) AS over_count, ` +
-    `SUM(spent) AS spent, MAX(spent) AS largest FROM (${budgetSql(b, hasParentSpan)})`
+    `SUM(spent) AS spent, MAX(spent) AS largest FROM (${budgetSql(b)})`
   );
 }
 

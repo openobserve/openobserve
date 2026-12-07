@@ -164,6 +164,20 @@ describe("MainLayout — boot gate", () => {
     expect(store.state.organizationData.organizationSettings.scrape_interval).toBe(30);
   });
 
+  it("binds a full config already in the store to the selected org on mount", async () => {
+    store.dispatch("setSelectedOrganization", { identifier: "default", label: "Default" });
+    getOrgSettings.mockResolvedValue(settings({}));
+    getConfigFull.mockResolvedValueOnce({
+      data: { version: "v1", is_org_admin: true, rum: { enabled: false } },
+    });
+    ({ wrapper } = await mountLayout());
+    await flushPromises();
+
+    expect(getConfigFull).toHaveBeenCalledWith("default");
+    expect(fullConfigLoad.loadedOrg).toBe("default");
+    expect(store.state.zoConfig.is_org_admin).toBe(true);
+  });
+
   describe("before the full config has landed", () => {
     let savedConfig: Record<string, unknown>;
     beforeEach(() => {

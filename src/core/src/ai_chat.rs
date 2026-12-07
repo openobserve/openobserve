@@ -56,7 +56,7 @@ use o2_enterprise::enterprise::ai::{
         record::{assemble_event, to_records},
         registry,
     },
-    client::{AiAgentClient, get_agent_client},
+    client::{AiAgentClient, AiCaller, get_agent_client},
 };
 use tokio::sync::OnceCell;
 
@@ -648,20 +648,23 @@ pub fn forget_org(org_id: &str) {
     INITIALIZED_ORGS.remove(org_id);
 }
 
-/// Header a replica purge sends: the SRE agent's, else only the internal secret.
-pub async fn replica_purge_auth(org_id: &str) -> String {
+/// The system caller a replica purge sends: the SRE agent, else only the internal secret.
+pub async fn replica_purge_auth(org_id: &str) -> AiCaller {
     match crate::organization::get_sre_agent_credentials(org_id).await {
-        Ok((email, token)) => crate::auth::build_basic_auth_header(&email, &token),
+        Ok((email, token)) => {
+            let auth = crate::auth::build_basic_auth_header(&email, &token);
+            AiCaller::system(org_id, email, auth)
+        }
         // o2-ai still accepts the internal secret the client attaches.
-        Err(_) => String::new(),
+        Err(_) => AiCaller::system(org_id, "", ""),
     }
 }
 
 /// `replica_purge_auth` for the retention sweep, which keeps re-purging a deleted org's chats.
-pub async fn sweep_purge_auth(org_id: &str) -> String {
+pub async fn sweep_purge_auth(org_id: &str) -> AiCaller {
     // Minting the SRE account would re-create users and tuples the org's teardown removed.
     if crate::db::org_status::is_gone(org_id) {
-        return String::new();
+        return AiCaller::system(org_id, "", "");
     }
     replica_purge_auth(org_id).await
 }
@@ -670,11 +673,11 @@ pub async fn sweep_purge_auth(org_id: &str) -> String {
 pub async fn purge_replica_copy(
     client: &AiAgentClient,
     org_id: &str,
-    auth: &str,
+    caller: &AiCaller,
     session_id: &str,
 ) -> Result<()> {
     let result = client
-        .delete_session_everywhere(session_id, org_id, auth)
+        .delete_session_everywhere(session_id, org_id, caller)
         .await;
     let label = if result.is_ok() { "ok" } else { "failed" };
     metrics::AI_CHAT_REPLICA_PURGES_TOTAL
@@ -1282,7 +1285,7 @@ mod tests {
             ("sweep-auth-deleted", OrgStatus::Deleted),
         ] {
             ORG_STATUS_CACHE.insert(org.to_string(), status);
-            assert_eq!(sweep_purge_auth(org).await, "");
+            assert_eq!(sweep_purge_auth(org).await, AiCaller::system(org, "", ""));
             ORG_STATUS_CACHE.remove(org);
         }
     }

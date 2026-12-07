@@ -81,7 +81,7 @@ pub struct SloListResponse {
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "SLOs", "operation": "list"}))
     )
 )]
@@ -116,7 +116,7 @@ pub async fn list_slos(Path(org_id): Path<String>, Query(q): Query<ListQuery>) -
         (status = 404, description = "Not Found", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "SLOs", "operation": "get"}))
     )
 )]
@@ -146,7 +146,7 @@ pub async fn get_slo(Path((org_id, slo_id)): Path<(String, String)>) -> Response
         (status = 403, description = "Forbidden", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "SLOs", "operation": "create"}))
     )
 )]
@@ -231,7 +231,7 @@ pub async fn create_slo(
         (status = 403, description = "Forbidden", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "SLOs", "operation": "update"}))
     )
 )]
@@ -322,7 +322,7 @@ pub async fn update_slo(
         (status = 404, description = "Not Found", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "requires_confirmation": true})),
         ("x-o2-ratelimit" = json!({"module": "SLOs", "operation": "delete"}))
     )
 )]
@@ -366,7 +366,7 @@ pub struct MoveSlosRequestBody {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "SLOs", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 #[tracing::instrument(skip_all, fields(org_id = %org_id))]
@@ -471,7 +471,7 @@ pub struct EnableQuery {
         (status = 404, description = "Not Found", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "SLOs", "operation": "update"}))
     )
 )]
@@ -519,7 +519,7 @@ pub async fn enable_slo(
         (status = 200, description = "Success", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "SLOs", "operation": "list"}))
     )
 )]
@@ -552,7 +552,7 @@ pub async fn get_slo_groups(Path((org_id, slo_id)): Path<(String, String)>) -> R
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "SLOs", "operation": "list"}))
     )
 )]
@@ -606,7 +606,7 @@ pub struct AlertSliPreviewQuery {
         (status = 404, description = "Not Found", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "SLOs", "operation": "list"}))
     )
 )]

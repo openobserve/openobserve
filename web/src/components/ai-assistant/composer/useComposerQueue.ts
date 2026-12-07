@@ -70,9 +70,13 @@ export interface QueuedMessage {
   snapshot: ComposerSnapshot;
   /** Never sent on its own: the answer stopped, a send was refused, or it came back from a reload. */
   held?: true;
+  /** Why it is held when the user did not stop it: the server refused the send, or the answer failed. */
+  heldBy?: QueueHoldReason;
   /** The steers it carries that a running answer did not read. */
   steerIds?: string[];
 }
+
+export type QueueHoldReason = "refused" | "failed";
 
 export type EnqueueResult = "queued" | "empty" | "full" | "too_long";
 
@@ -166,7 +170,7 @@ export function takeQueued(sid: Sid): QueuedMessage[] {
 export function queueFirst(
   sid: Sid,
   snapshot: ComposerSnapshot,
-  held: boolean,
+  held: boolean | QueueHoldReason,
   steerId?: string,
 ): void {
   // Stop and a late refusal of the same post can both hand it back; it waits once, and not after Remove.
@@ -177,6 +181,7 @@ export function queueFirst(
     at: Date.now(),
     snapshot,
     ...(held && { held: true as const }),
+    ...(typeof held === "string" && { heldBy: held }),
     ...(steerId && { steerIds: [steerId] }),
   };
   const items = queuedOf(sid);
@@ -191,6 +196,7 @@ export function queueFirst(
       at: first!.at,
       snapshot: merged,
       ...((held || first!.held) && { held: true as const }),
+      ...((item.heldBy ?? first!.heldBy) && { heldBy: item.heldBy ?? first!.heldBy }),
       ...(steerIds.length && { steerIds }),
     },
     ...rest,
@@ -205,6 +211,8 @@ export async function postSteer(
   snapshot: ComposerSnapshot,
   post: () => Promise<unknown>,
 ): Promise<void> {
+  // A re-posted queued steer reuses its settled id; it must be able to come back once more.
+  settledSteers.get(sid)?.delete(steerId);
   steersPosting.set(sid, (steersPosting.get(sid) ?? 0) + 1);
   steersInFlight.set(steerId, { sid, snapshot });
   writeLedger(sid);
@@ -365,10 +373,21 @@ function drainOne(store: QueueStore, sid: Sid): void {
   const sendable =
     session.turn.state === "done" && !items.some((item) => item.held) && !guards.get(sid)?.();
   if (sendable) return sendQueued(store, sid, takeQueued(sid));
+  const reason = holdReasonOf(session.turn.state, !!guards.get(sid)?.());
   putQueued(
     sid,
-    items.map((item) => ({ ...item, held: true as const })),
+    items.map((item) => (item.held ? item : held(item, reason))),
   );
+}
+
+function held(item: QueuedMessage, reason: QueueHoldReason | null): QueuedMessage {
+  return { ...item, held: true, ...(reason && { heldBy: reason }) };
+}
+
+// A stop is the user's own; any other end that holds the queue says so instead of blaming them.
+function holdReasonOf(turn: string, blocked: boolean): QueueHoldReason | null {
+  if (turn === "refused" || (turn === "done" && blocked)) return "refused";
+  return turn === "failed" ? "failed" : null;
 }
 
 // One message: the texts joined by a blank line, every item's chips and the first item's time window (D1).
@@ -428,7 +447,7 @@ function handBack(
   letGo(sid, items);
   const composer = store.state.sessions[sid]?.composer;
   if (composer && composer.text === snapshot.text && holdsDraft(composer)) return;
-  putQueued(sid, [...items.map((item) => ({ ...item, held: true as const })), ...queuedOf(sid)]);
+  putQueued(sid, [...items.map((item) => held(item, "refused")), ...queuedOf(sid)]);
 }
 
 // Past `queued` and `connecting` the server holds the turn, so its taken messages leave storage.
@@ -614,6 +633,7 @@ function withParts(
     at: item.at,
     snapshot: { ...item.snapshot, text, queuedParts: steerIds.length ? parts : undefined },
     ...(item.held && { held: true as const }),
+    ...(item.heldBy && { heldBy: item.heldBy }),
     ...(steerIds.length && { steerIds }),
   };
 }

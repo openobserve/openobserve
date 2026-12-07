@@ -192,7 +192,7 @@ describe("AssistantAgentPicker", () => {
     expect(send).not.toHaveBeenCalled();
     expect(option(wrapper, "sre").attributes("aria-checked")).toBe("true");
     expect(trigger(wrapper).attributes("data-pending")).toBeUndefined();
-    expect(composerUi(sid).status?.text).toBe(`${brandNames.autobotInvestigate} will answer.`);
+    expect(composerUi(sid).status?.text).toBe(`${brandNames.autoInvestigate} will answer.`);
   });
 
   it("marks a pending switch on a chat with turns, and the current agent takes it away", async () => {

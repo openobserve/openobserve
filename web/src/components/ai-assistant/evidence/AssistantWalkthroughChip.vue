@@ -15,7 +15,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
   <OButton
-    variant="ghost-primary"
+    variant="ghost-muted"
     size="chip"
     :aria-expanded="open ? 'true' : 'false'"
     :aria-label="
@@ -27,8 +27,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     "
     :aria-controls="WALKTHROUGH_PANE_ID"
     :class="[
-      'max-w-full self-start px-2.5! font-medium',
-      open ? 'bg-surface-accent-active! text-text-heading!' : 'bg-surface-accent-hover!',
+      '-ms-2 max-w-full self-start font-normal!',
+      open && 'text-text-body!',
       TOUCH_TARGET_CLASS,
     ]"
     data-test="assistant-walkthrough-chip"

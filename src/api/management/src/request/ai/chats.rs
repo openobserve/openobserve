@@ -50,16 +50,16 @@ use o2_enterprise::enterprise::{
     ai::{
         chat::{
             batcher::DurableEvent,
-            registry::{self, CancelReason, FeedItem, FeedRecv, TurnFeed},
+            registry::{self, CancelReason, FeedItem, FeedRecv, TurnFeed, TurnRefusal},
         },
-        client::{AUTORESOLVE_AGENT_TYPE, GENERATE_QUERY_AGENT_TYPE, get_agent_client},
+        client::{AUTORESOLVE_AGENT_TYPE, AiCaller, GENERATE_QUERY_AGENT_TYPE, get_agent_client},
     },
     common::config::get_config as get_o2_config,
 };
 use openobserve_core::ai_chat::{
     admission::{
-        AdmitError, RUN_SESSION, SYSTEM_SESSION_AGENT_TYPES, TURN_LIMIT, TurnLimited,
-        is_system_session, is_uuid, normalize_uuid, prompt_title, resolve_owner,
+        AdmitError, RUN_SESSION, SYSTEM_SESSION_AGENT_TYPES, TURN_LIMIT, is_system_session,
+        is_uuid, normalize_uuid, prompt_title, resolve_owner,
     },
     projection::{DeleteRequest, delete_confirmation_requests},
 };
@@ -1045,11 +1045,7 @@ pub(super) fn user_email(req: &axum::extract::Request) -> Option<String> {
 }
 
 /// A 429 typed by its cap, whose reason stays `turn_limit` in the legacy `error_code` (E2E #5).
-pub(super) fn turn_limit_response(limited: TurnLimited) -> Response {
-    let TurnLimited {
-        refusal,
-        waiting_approvals,
-    } = limited;
+pub(super) fn turn_limit_response(refusal: TurnRefusal) -> Response {
     let code = match refusal.scope {
         "user" => AiErrorCode::RunLimitMember,
         "org" => AiErrorCode::RunLimitOrg,
@@ -1063,14 +1059,11 @@ pub(super) fn turn_limit_response(limited: TurnLimited) -> Response {
     } else {
         "Too many AI responses are running at once; please wait for one to finish"
     };
-    let mut body = AiErrorEnvelope::new(code, message)
+    let body = AiErrorEnvelope::new(code, message)
         .legacy_code(TURN_LIMIT)
         .with("scope", refusal.scope)
         .with("limit", refusal.limit)
         .with("active", refusal.active);
-    if waiting_approvals > 0 {
-        body = body.with("waiting_approvals", waiting_approvals);
-    }
     match refusal.retry_after_ms {
         Some(wait) if admission => body
             .with("retry_after_ms", wait)
@@ -1555,8 +1548,10 @@ pub async fn delete(
     super::shares::revoke_for_deleted(&org_id, std::slice::from_ref(&session_id), now).await;
     forget_content(&org_id, std::slice::from_ref(&session_id)).await;
     let (parts, _) = in_req.into_parts();
-    let auth = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
-    tokio::spawn(purge_replicas(org_id, vec![session_id], auth));
+    let auth = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
+    // The chat's owner was checked above, so the assistant service drops its copy unchecked.
+    let caller = AiCaller::system(&org_id, &user_email, auth);
+    tokio::spawn(purge_replicas(org_id, vec![session_id], caller));
     MetaHttpResponse::json(serde_json::json!({"deleted": true}))
 }
 
@@ -1597,8 +1592,9 @@ pub async fn delete_all(Path(org_id): Path<String>, in_req: axum::extract::Reque
     forget_content(&org_id, &session_ids).await;
     if !session_ids.is_empty() {
         let (parts, _) = in_req.into_parts();
-        let auth = openobserve_core::auth::extract_auth_str_from_headers(&parts.headers).await;
-        tokio::spawn(purge_replicas(org_id, session_ids, auth));
+        let auth = openobserve_core::auth::forwardable_auth_from_headers(&parts.headers).await;
+        let caller = AiCaller::system(&org_id, &user_email, auth);
+        tokio::spawn(purge_replicas(org_id, session_ids, caller));
     }
     MetaHttpResponse::json(serde_json::json!({ "deleted": deleted }))
 }
@@ -2190,7 +2186,7 @@ fn decode_cursor(cursor: &str) -> Option<ListCursor> {
 }
 
 /// Best effort; copies not confirmed gone are retried by the retention sweep until they are.
-async fn purge_replicas(org_id: String, session_ids: Vec<String>, auth: String) {
+async fn purge_replicas(org_id: String, session_ids: Vec<String>, caller: AiCaller) {
     use futures::StreamExt;
 
     let Some(client) = get_agent_client() else {
@@ -2198,10 +2194,10 @@ async fn purge_replicas(org_id: String, session_ids: Vec<String>, auth: String) 
     };
     futures::stream::iter(session_ids)
         .for_each_concurrent(4, |session_id| {
-            let (client, org_id, auth) = (client.clone(), org_id.clone(), auth.clone());
+            let (client, org_id, caller) = (client.clone(), org_id.clone(), caller.clone());
             async move {
                 match client
-                    .delete_session_everywhere(&session_id, &org_id, &auth)
+                    .delete_session_everywhere(&session_id, &org_id, &caller)
                     .await
                 {
                     Ok(()) => {
@@ -3611,7 +3607,7 @@ mod tests {
             ("org", "run_limit_org"),
             ("node", "turn_limit"),
         ] {
-            let resp = admit_error_response(AdmitError::TurnLimit(refusal(scope, None).into()));
+            let resp = admit_error_response(AdmitError::TurnLimit(refusal(scope, None)));
             assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
             let body = body_of(resp).await;
             assert_eq!(body["code"], code);
@@ -3665,16 +3661,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_run_limit_says_how_full_it_is_and_only_a_shared_cap_says_when_to_retry() {
-        let body = body_of(turn_limit_response(refusal("user", None).into())).await;
-        assert!(body.get("waiting_approvals").is_none());
-        let waiting = TurnLimited {
-            refusal: refusal("user", None),
-            waiting_approvals: 2,
-        };
-        assert_eq!(
-            body_of(turn_limit_response(waiting)).await["waiting_approvals"],
-            2
-        );
+        let body = body_of(turn_limit_response(refusal("user", None))).await;
         assert_eq!(body["code"], "run_limit_member");
         assert_eq!(
             (body["limit"].as_u64(), body["active"].as_u64()),
@@ -3683,15 +3670,15 @@ mod tests {
         assert!(body.get("retry_after_ms").is_none());
         assert_eq!(body["retryable"], true);
 
-        let body = body_of(turn_limit_response(refusal("org", Some(15_000)).into())).await;
+        let body = body_of(turn_limit_response(refusal("org", Some(15_000)))).await;
         assert_eq!(body["code"], "run_limit_org");
         assert_eq!(body["retry_after_ms"], 15_000);
 
-        let body = body_of(turn_limit_response(refusal("node", Some(15_000)).into())).await;
+        let body = body_of(turn_limit_response(refusal("node", Some(15_000)))).await;
         assert_eq!(body["code"], "turn_limit");
         assert_eq!(body["scope"], "node");
 
-        let busy = turn_limit_response(refusal("admission", Some(1_000)).into());
+        let busy = turn_limit_response(refusal("admission", Some(1_000)));
         assert_eq!(busy.status(), StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(busy.headers()["retry-after"], "1");
         let body = body_of(busy).await;
@@ -5921,7 +5908,7 @@ mod tests {
         };
         let caps = registry::TurnCaps::default();
         let (sid, turn) = (config::ider::uuid(), config::ider::uuid());
-        let started = registry::register_in_cluster(&org, &sid, &turn, &bob, tab, caps, &[]).await;
+        let started = registry::register_in_cluster(&org, &sid, &turn, &bob, tab, caps).await;
         assert!(started.is_ok());
         let (headers, _) = ok_body(list_req(&org, &email, active, None).await).await;
         assert_eq!(headers[header::ETAG], mine.as_str(), "bob's turn started");

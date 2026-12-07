@@ -168,20 +168,7 @@ export const isChatPersistenceEnabled = (zoConfig: any): boolean =>
 export const isPublicChatEnabled = (zoConfig: any): boolean =>
   isChatPersistenceEnabled(zoConfig) && !!zoConfig?.public_ai_chat_enabled;
 
-/** Whether the user is an admin of the selected org, from the server's explicit flag or a root login; undefined when unknown. */
-export const orgAdminFlag = (state: any): boolean | undefined => {
-  const selected = state?.selectedOrganization?.identifier;
-  const org = (state?.organizations ?? []).find((o: any) => o?.identifier === selected);
-  const explicit = [
-    state?.zoConfig?.is_org_admin,
-    state?.selectedOrganization?.is_org_admin,
-    org?.is_org_admin,
-    state?.userInfo?.is_org_admin,
-  ].find((flag) => typeof flag === "boolean");
-  if (explicit !== undefined) return explicit;
-  const loginRole = String(state?.userInfo?.role ?? state?.currentuser?.role ?? "").toLowerCase();
-  return loginRole === "root" ? true : undefined;
-};
+export { orgAdminFlag } from "@/utils/orgAdmin";
 
 /** Whether a member list (the IAM users page's source) gives `email` an admin role. */
 export const isAdminInMembers = (

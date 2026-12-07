@@ -97,7 +97,7 @@ async fn validate_meta_admin(org_id: &str, user_id: &str) -> Result<(), String> 
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Settings", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get the instance password policy", "category": "system"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get the instance password policy", "category": "system"}))
     )
 )]
 pub async fn get_policy(
@@ -136,7 +136,7 @@ pub async fn get_policy(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Settings", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get password complexity requirements", "category": "system"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get password complexity requirements", "category": "system"}))
     )
 )]
 pub async fn get_password_complexity(Path(_org_id): Path<String>) -> Response {

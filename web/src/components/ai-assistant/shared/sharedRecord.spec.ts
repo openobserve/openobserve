@@ -17,6 +17,8 @@ import { describe, expect, it } from "vitest";
 
 import type { StoredTurn } from "@/composables/assistant/pure";
 
+import { groupTurns } from "../transcript/transcriptTurns";
+
 import { projectSharedRecord, scrubModelNames, sharedMarkdown } from "./sharedRecord";
 
 const turns = (): StoredTurn[] => [
@@ -159,5 +161,40 @@ describe("scrubModelNames", () => {
     expect(scrubModelNames("Claude from billing asked about o1 latency")).toBe(
       "Claude from billing asked about o1 latency",
     );
+  });
+});
+
+describe("a resumed turn in a shared chat", () => {
+  const MARKER = "[o2-approval-result apr_8322fe27c073007f4499]";
+  const resumed = (): StoredTurn[] => [
+    {
+      turn_id: "t1",
+      user: { text: "Build a checkout dashboard" },
+      frames: [{ type: "message_delta", content: "I will create it." }, { type: "complete" }],
+    },
+    {
+      turn_id: "t2",
+      user: { text: MARKER },
+      frames: [{ type: "message_delta", content: "Added the panels." }, { type: "complete" }],
+    },
+  ];
+
+  it("shows no prompt bubble for the marker and keeps its answer as its own turn", () => {
+    const messages = projectSharedRecord(resumed(), "viewer", { timezone: "" });
+    const turns = groupTurns(messages);
+    expect(turns.map((turn) => turn.user && String(turn.user.content))).toEqual([
+      "Build a checkout dashboard",
+      null,
+    ]);
+    expect(String(turns[1].answers[0]?.content)).toContain("Added the panels.");
+  });
+
+  it("leaves the marker out of the shared Markdown", () => {
+    const md = sharedMarkdown(
+      "Checkout",
+      projectSharedRecord(resumed(), "viewer", { timezone: "" }),
+    );
+    expect(md).not.toContain("o2-approval-result");
+    expect(md).toContain("Added the panels.");
   });
 });

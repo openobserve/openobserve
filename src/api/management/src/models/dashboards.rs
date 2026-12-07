@@ -114,7 +114,7 @@ pub struct ListDashboardsQuery {
     /// The optional number of dashboards to retrieve. If not set then all
     /// dashboards that match the query parameters will be returned.
     ///
-    /// Currently this parameter is only untilized by the API when the `title`
+    /// Currently this parameter is only utilized by the API when the `title`
     /// parameter is also set.
     page_size: Option<u64>,
 }
