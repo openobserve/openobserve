@@ -105,7 +105,7 @@ const props = withDefaults(
     closeSignal?: number;
     locked?: boolean;
     optionTooltip?: boolean;
-    /** Single mode shows the stream as the same tinted chip multi mode uses. */
+    /** Single mode shows the stream as a chip, so it reads like a multi mode selection. */
     chip?: boolean;
     streamTestId?: string;
     typeTestId?: string;

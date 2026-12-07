@@ -14,7 +14,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- The selected-value chip inside a select trigger: one definition, bordered like every badge. -->
+<!-- OSelect and StreamPicker share it so a selected value looks the same in either picker. -->
 <template>
   <OTruncatedText
     class="rounded-default border-select-item-selected-text/30 bg-select-item-selected-bg text-select-item-selected-text inline-block max-w-40 shrink-0 border px-2 py-0.5 text-xs leading-none"
