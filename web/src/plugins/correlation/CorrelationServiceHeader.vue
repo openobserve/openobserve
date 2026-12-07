@@ -17,7 +17,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <div class="flex w-full min-w-0 items-center gap-3" data-test="svcver-correlation-header">
     <OIcon name="link" size="md" class="shrink-0" />
+    <div v-if="!serviceName && !displayServiceName" class="flex shrink-0 flex-col">
+      <span class="text-dialog-header-text text-base font-semibold">{{
+        t("correlation.correlatedStreams")
+      }}</span>
+      <span v-if="timeRange" class="text-dialog-content-text mt-0.5 text-xs opacity-70">{{
+        t("correlation.timeRangeWithDuration", timeRangeParams(timeRange, timezone))
+      }}</span>
+    </div>
     <ServiceNameLabel
+      v-else
       class="shrink-0"
       :service-key="serviceName"
       :display-name="displayServiceName"

@@ -17,8 +17,9 @@ import { enableAutoUnmount, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h } from "vue";
 
-const { queries, chatError, chatData } = vi.hoisted(() => ({
+const { queries, chatError, chatData, zoConfig } = vi.hoisted(() => ({
   queries: [] as Array<() => Record<string, any>>,
+  zoConfig: {} as Record<string, unknown>,
   chatError: { value: null as unknown },
   chatData: { value: undefined as unknown },
 }));
@@ -41,7 +42,7 @@ vi.mock("@tanstack/vue-query", async (importOriginal) => {
 });
 vi.mock("@/aws-exports", () => ({ default: { isEnterprise: "true", isCloud: "false" } }));
 vi.mock("vuex", () => ({
-  useStore: () => ({ state: { selectedOrganization: null, userInfo: {}, zoConfig: {} } }),
+  useStore: () => ({ state: { selectedOrganization: null, userInfo: {}, zoConfig } }),
 }));
 vi.mock("vue-router", () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("@/services/assistant", () => ({ default: { sessionAlive: async () => false } }));
@@ -63,12 +64,12 @@ import SharedChatPage from "./SharedChatPage.vue";
 
 const stub = defineComponent({ setup: () => () => h("div") });
 
-function page(status: number | null, data?: unknown) {
+function page(status: number | null, data?: unknown, isPublic = true) {
   queries.length = 0;
   chatError.value = status === null ? null : { response: { status } };
   chatData.value = data;
   return mount(SharedChatPage, {
-    props: { token: "tok", isPublic: true },
+    props: { token: "tok", isPublic },
     global: {
       stubs: {
         AssistantTranscript: defineComponent({
@@ -84,11 +85,21 @@ function page(status: number | null, data?: unknown) {
 }
 
 enableAutoUnmount(afterEach);
+afterEach(() => {
+  delete zoConfig.ai_chat_sharing_enabled;
+});
 
 describe("SharedChatPage", () => {
   it("shows a public link answered with 401 as not available", () => {
     const wrapper = page(401);
     expect(wrapper.find('[data-test="shared-state"]').attributes("data-state")).toBe("not_found");
+  });
+
+  it("shows an org link as not available, without reading it, while sharing is off", () => {
+    zoConfig.ai_chat_sharing_enabled = false;
+    const wrapper = page(null, undefined, false);
+    expect(wrapper.find('[data-test="shared-state"]').attributes("data-state")).toBe("not_found");
+    expect(queries[0]().enabled).toBe(false);
   });
 
   it("never retries a public 401", () => {

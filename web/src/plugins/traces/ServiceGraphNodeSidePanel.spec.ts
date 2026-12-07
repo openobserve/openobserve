@@ -67,26 +67,11 @@ vi.mock("@/plugins/correlation/correlationStream", () => ({
   streamTraceRows: vi.fn().mockResolvedValue([]),
 }));
 
-// Specs run as a service_optional org with a stored frontend row; other cases opt out per test.
-const { getServicesListMock, getIdentityConfigMock, optionalServiceConfig, defaultServices } =
-  vi.hoisted(() => {
-    const optionalServiceConfig = {
-      data: { sets: [], tracked_alias_ids: [], service_optional: true },
-    };
-    const defaultServices = {
-      data: [{ service_name: "frontend", disambiguation: { "k8s-namespace": "default" } }],
-    };
-    return {
-      getServicesListMock: vi.fn().mockResolvedValue(defaultServices),
-      defaultServices,
-      getIdentityConfigMock: vi.fn().mockResolvedValue(optionalServiceConfig),
-      optionalServiceConfig,
-    };
-  });
-
 vi.mock("@/services/service_streams", () => ({
-  default: { getServicesList: getServicesListMock, getIdentityConfig: getIdentityConfigMock },
-  getServicesList: getServicesListMock,
+  default: {
+    getServicesList: vi.fn().mockResolvedValue({ data: [] }),
+    getIdentityConfig: vi.fn().mockResolvedValue({ data: { sets: [], tracked_alias_ids: [] } }),
+  },
   correlate: vi.fn().mockResolvedValue({
     data: {
       service_name: "frontend",
@@ -98,6 +83,7 @@ vi.mock("@/services/service_streams", () => ({
   getSemanticGroups: vi.fn().mockResolvedValue({ data: [] }),
   getDimensionAnalytics: vi.fn().mockResolvedValue({ data: { available_groups: [] } }),
   buildChipDimensionsFromFilters: vi.fn().mockReturnValue({}),
+  chipDimensionGroups: vi.fn().mockReturnValue({}),
 }));
 
 // resolveStreamSchema calls useStreams(t).getStream() to fetch and cache the
@@ -172,7 +158,10 @@ vi.mock("@/lib/feedback/Toast/useToast", () => ({
 }));
 
 import ServiceGraphNodeSidePanel from "./ServiceGraphNodeSidePanel.vue";
+import { b64DecodeUnicode } from "@/utils/zincutils";
+import { relatedLogsNote } from "@/plugins/correlation/correlationHeader";
 import { queryClient } from "@/composables/query/queryClient";
+import { streamNameListQuery } from "@/services/stream.queries";
 import { streamTraceRows } from "@/plugins/correlation/correlationStream";
 import {
   correlate as correlateStreams,
@@ -270,6 +259,13 @@ function mountPanel(props: Partial<InstanceType<typeof ServiceGraphNodeSidePanel
         RenderDashboardCharts: { template: '<div data-test="stub-charts" />' },
         OTable: { template: '<div data-test="stub-table" />' },
         TelemetryCorrelationDashboard: {
+          name: "TelemetryCorrelationDashboard",
+          props: {
+            mode: String,
+            placeScope: Object,
+            ownFiltersOnly: Boolean,
+            checkMetricData: Function,
+          },
           template: '<div data-test="stub-telemetry" />',
         },
         ODrawer: ODrawerStub,
@@ -607,15 +603,107 @@ describe("ServiceGraphNodeSidePanel", () => {
       );
     });
 
-    it("asks correlate for has_data over the panel window on the metrics tab", async () => {
+    it("lists the metrics tab over the panel window and checks only the streams the dashboard names", async () => {
       await wrapper.find('[data-test="service-graph-node-panel-tab-metrics"]').trigger("click");
       await flushPromises();
 
-      const request = vi.mocked(correlateStreams).mock.calls.at(-1)?.[1];
-      expect(request).toMatchObject({
-        check_data: true,
-        start_time: baseTimeRange.startTime,
-        end_time: baseTimeRange.endTime,
+      const window = { start_time: baseTimeRange.startTime, end_time: baseTimeRange.endTime };
+      const listing = vi.mocked(correlateStreams).mock.calls.at(-1)?.[1];
+      expect(listing).toMatchObject(window);
+      expect(listing).not.toHaveProperty("check_data");
+
+      const { signal } = new AbortController();
+      await wrapper.vm.metricsCorrelationData.checkMetricData(baseTimeRange, ["cpu_usage"], signal);
+      const [, checking, cancel] = vi.mocked(correlateStreams).mock.calls.at(-1) as any[];
+      expect(checking).toMatchObject({ ...window, check_data: true, check_streams: ["cpu_usage"] });
+      expect(cancel).toBe(signal);
+    });
+
+    describe("picking one of the places", () => {
+      const places = [{ "k8s-cluster": "prod-eu" }, { "k8s-cluster": "prod-us" }];
+      const answer = (metrics: string[], ambiguous: object[] = []) =>
+        ({
+          data: {
+            service_name: "frontend",
+            matched_dimensions: {},
+            additional_dimensions: {},
+            ambiguous_locations: ambiguous,
+            related_streams: { logs: [], metrics, traces: [], profiles: [] },
+          },
+        }) as any;
+      const everyPlace = async () => {
+        vi.mocked(correlateStreams).mockResolvedValueOnce(answer(["all"], places));
+        await wrapper.find('[data-test="service-graph-node-panel-tab-metrics"]').trigger("click");
+        await flushPromises();
+        return (wrapper.vm as any).metricsCorrelationData.placeScope;
+      };
+      const loading = () => wrapper.find('[data-test="service-graph-side-panel-metrics-loading"]');
+
+      it("shows the loading state, and the latest pick wins", async () => {
+        const scope = await everyPlace();
+        const pending: Record<string, (v: any) => void> = {};
+        const held = (_org: string, request: any) =>
+          new Promise<any>(
+            (resolve) => (pending[request.available_dimensions["k8s-cluster"]] = resolve),
+          );
+        vi.mocked(correlateStreams).mockImplementationOnce(held).mockImplementationOnce(held);
+        scope.choose(places[0]);
+        await flushPromises();
+        expect(loading().exists()).toBe(true);
+        scope.choose(places[1]);
+        await flushPromises();
+
+        pending["prod-us"](answer(["us"]));
+        pending["prod-eu"](answer(["eu"]));
+        await flushPromises();
+        const shown = (wrapper.vm as any).metricsCorrelationData;
+        expect(shown.metricStreams).toEqual(["us"]);
+        expect(shown.placeScope.chosen).toEqual(places[1]);
+        expect(loading().exists()).toBe(false);
+      });
+
+      it("keeps every place, with a warning, when the picked one has nothing", async () => {
+        const scope = await everyPlace();
+        vi.mocked(correlateStreams).mockResolvedValueOnce({ data: null } as any);
+        scope.choose(places[0]);
+        await flushPromises();
+
+        const shown = (wrapper.vm as any).metricsCorrelationData;
+        expect(shown.metricStreams).toEqual(["all"]);
+        expect(shown.placeScope.chosen).toBeNull();
+        const [notice] = toastMock.mock.lastCall!;
+        expect(notice).toMatchObject({ variant: "warning" });
+        expect(String(notice.message)).toBe("Nothing related found in prod-eu.");
+      });
+    });
+
+    it("drops a Show Telemetry fetch that a window change replaced, without a toast", async () => {
+      let answerOld = (_: unknown) => {};
+      vi.mocked(correlateStreams).mockImplementationOnce(
+        () => new Promise((resolve) => (answerOld = resolve)),
+      );
+      const shown = (wrapper.vm as any).handleShowTelemetry();
+      await flushPromises();
+      await wrapper.setProps({ timeRange: { startTime: NOW, endTime: NOW + 3_600_000_000 } });
+      answerOld({ data: null });
+      await shown;
+      await flushPromises();
+
+      expect(toastMock).not.toHaveBeenCalled();
+      expect((wrapper.vm as any).metricsCorrelationLoading).toBe(false);
+    });
+
+    it("opens Show Telemetry on the Metrics tab's own answer, scoped and checked the same way", async () => {
+      await (wrapper.vm as any).handleShowTelemetry();
+      await flushPromises();
+      const dialog = wrapper
+        .findAllComponents({ name: "TelemetryCorrelationDashboard" })
+        .find((c) => c.props("mode") === "dialog");
+      const answer = (wrapper.vm as any).metricsCorrelationData;
+      expect(dialog?.props()).toMatchObject({
+        ownFiltersOnly: true,
+        placeScope: answer.placeScope,
+        checkMetricData: answer.checkMetricData,
       });
     });
 
@@ -945,233 +1033,6 @@ describe("ServiceGraphNodeSidePanel", () => {
   // "View Related Logs" navigation
   // -------------------------------------------------------------------------
 
-  describe("viewRelatedLogs — no logs stream found", () => {
-    beforeEach(() => {
-      wrapper = mountPanel({ streamFilter: "default" });
-    });
-
-    it("should show a warning notification when correlate returns an empty logs array", async () => {
-      // Default mock already returns logs: [] — no override needed
-      const viewRelatedLogsBtn = wrapper.find(
-        '[data-test="service-graph-node-panel-view-related-logs-btn"]',
-      );
-      expect(viewRelatedLogsBtn.exists()).toBe(true);
-      await viewRelatedLogsBtn.trigger("click");
-      await flushPromises();
-
-      expect(toastMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          variant: "warning",
-          message: "traces.noLogsAvailableForService",
-        }),
-      );
-    });
-
-    it("should NOT navigate to /logs when no logs stream is found", async () => {
-      const viewRelatedLogsBtn = wrapper.find(
-        '[data-test="service-graph-node-panel-view-related-logs-btn"]',
-      );
-      expect(viewRelatedLogsBtn.exists()).toBe(true);
-      await viewRelatedLogsBtn.trigger("click");
-      await flushPromises();
-
-      expect(routerPushMock).not.toHaveBeenCalled();
-    });
-
-    it("should show a warning notification when correlate throws an error", async () => {
-      vi.mocked(correlateStreams).mockRejectedValueOnce(new Error("Network failure"));
-
-      const viewRelatedLogsBtn = wrapper.find(
-        '[data-test="service-graph-node-panel-view-related-logs-btn"]',
-      );
-      expect(viewRelatedLogsBtn.exists()).toBe(true);
-      await viewRelatedLogsBtn.trigger("click");
-      await flushPromises();
-
-      expect(toastMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          variant: "warning",
-          message: "traces.noLogsAvailableForService",
-        }),
-      );
-    });
-
-    it("should NOT navigate to /logs when correlate throws an error", async () => {
-      vi.mocked(correlateStreams).mockRejectedValueOnce(new Error("Network failure"));
-
-      const viewRelatedLogsBtn = wrapper.find(
-        '[data-test="service-graph-node-panel-view-related-logs-btn"]',
-      );
-      expect(viewRelatedLogsBtn.exists()).toBe(true);
-      await viewRelatedLogsBtn.trigger("click");
-      await flushPromises();
-
-      expect(routerPushMock).not.toHaveBeenCalled();
-    });
-  });
-
-  describe("no latest span", () => {
-    const frontendRow = {
-      service_name: "frontend",
-      disambiguation: { "k8s-namespace": "shop" },
-      last_seen: 1,
-    };
-    const requiredServiceConfig = {
-      data: { sets: [], tracked_alias_ids: [], service_optional: false },
-    };
-    const traceRowsDefault = vi.mocked(streamTraceRows).getMockImplementation();
-    const latestSpanReturns = (result: () => Promise<any[]>) =>
-      vi
-        .mocked(streamTraceRows)
-        .mockImplementation(async (request) =>
-          request.sql.startsWith("SELECT * FROM") ? result() : [],
-        );
-    const spanFails = () => Promise.reject(new Error("search failed"));
-
-    beforeEach(() => queryClient.clear());
-    afterEach(() => {
-      queryClient.clear();
-      vi.mocked(streamTraceRows).mockImplementation(traceRowsDefault!);
-      getServicesListMock.mockResolvedValue(defaultServices);
-      getIdentityConfigMock.mockResolvedValue(optionalServiceConfig);
-    });
-
-    const viewRelatedLogs = async () => {
-      await flushPromises();
-      await wrapper
-        .find('[data-test="service-graph-node-panel-view-related-logs-btn"]')
-        .trigger("click");
-      await flushPromises();
-    };
-    const openMetricsTab = async () => {
-      await flushPromises();
-      await wrapper.find('[data-test="service-graph-node-panel-tab-metrics"]').trigger("click");
-      await flushPromises();
-    };
-
-    it("falls back to the service's stored location", async () => {
-      latestSpanReturns(async () => []);
-      getServicesListMock.mockResolvedValue({ data: [frontendRow] });
-      wrapper = mountPanel();
-      await viewRelatedLogs();
-
-      expect(vi.mocked(correlateStreams).mock.calls.at(-1)?.[1]).toMatchObject({
-        available_dimensions: { service: "frontend", "k8s-namespace": "shop" },
-        source_dimensions: { service: "frontend", "k8s-namespace": "shop" },
-        resolve_from_source: true,
-      });
-    });
-
-    it("says the identity is missing when there is no span and no stored row", async () => {
-      latestSpanReturns(async () => []);
-      getServicesListMock.mockResolvedValue({ data: [] });
-      wrapper = mountPanel();
-      await viewRelatedLogs();
-
-      expect(correlateStreams).not.toHaveBeenCalled();
-      expect(toastMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          message:
-            "No span in the selected time range and no discovered location for this service, so its related data can't be found.",
-        }),
-      );
-    });
-
-    it("shows the missing identity on the metrics tab", async () => {
-      latestSpanReturns(async () => []);
-      getServicesListMock.mockResolvedValue({ data: [] });
-      wrapper = mountPanel();
-      await openMetricsTab();
-
-      expect(wrapper.find('[data-test="service-graph-side-panel-metrics-empty"]').text()).toContain(
-        "No span in the selected time range and no discovered location",
-      );
-    });
-
-    it("shows a failed span read as an error on the metrics tab", async () => {
-      latestSpanReturns(spanFails);
-      getServicesListMock.mockResolvedValue({ data: [frontendRow] });
-      wrapper = mountPanel();
-      await openMetricsTab();
-
-      expect(correlateStreams).not.toHaveBeenCalled();
-      expect(
-        wrapper.find('[data-test="service-graph-side-panel-metrics-error"]').attributes("role"),
-      ).toBe("alert");
-    });
-
-    it("shows a failed span read as an error on View Related Logs", async () => {
-      latestSpanReturns(spanFails);
-      wrapper = mountPanel();
-      await viewRelatedLogs();
-
-      expect(toastMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          variant: "error",
-          message: "Couldn't read this service's latest span.",
-        }),
-      );
-    });
-
-    it("keeps the bare name for an agent node and is not blocked by a span failure", async () => {
-      latestSpanReturns(spanFails);
-      wrapper = mountPanel({
-        selectedNode: {
-          ...baseNode,
-          id: "planner",
-          name: "planner",
-          service_type: "agent",
-        },
-      });
-      await viewRelatedLogs();
-
-      expect(vi.mocked(correlateStreams).mock.calls.at(-1)?.[1]).toEqual({
-        source_stream: "default",
-        source_type: "traces",
-        available_dimensions: { service: "planner" },
-      });
-    });
-
-    it("still reads the span for an agent node when the org requires a service", async () => {
-      getIdentityConfigMock.mockResolvedValue(requiredServiceConfig);
-      latestSpanReturns(async () => []);
-      wrapper = mountPanel({
-        selectedNode: {
-          ...baseNode,
-          id: "planner",
-          name: "planner",
-          service_type: "agent",
-        },
-      });
-      vi.mocked(streamTraceRows).mockClear();
-      await viewRelatedLogs();
-
-      const sqls = vi.mocked(streamTraceRows).mock.calls.map(([request]) => request.sql);
-      expect(sqls.some((sql) => sql.startsWith("SELECT * FROM"))).toBe(true);
-    });
-
-    it.each([
-      ["no span", async () => []],
-      ["a failed span read", spanFails],
-    ])("keeps the bare service name with %s when the org requires a service", async (_, span) => {
-      getIdentityConfigMock.mockResolvedValue(requiredServiceConfig);
-      latestSpanReturns(span as () => Promise<any[]>);
-      getServicesListMock.mockResolvedValue({ data: [frontendRow] });
-      wrapper = mountPanel();
-      await viewRelatedLogs();
-
-      expect(vi.mocked(correlateStreams).mock.calls.at(-1)?.[1]).toEqual({
-        source_stream: "default",
-        source_type: "traces",
-        available_dimensions: { service: "frontend" },
-        source_dimensions: { service: "frontend" },
-        resolve_from_source: true,
-        start_time: baseTimeRange.startTime,
-        end_time: baseTimeRange.endTime,
-      });
-    });
-  });
-
   // -------------------------------------------------------------------------
   // metricGroupResources ref
   // -------------------------------------------------------------------------
@@ -1210,41 +1071,127 @@ describe("ServiceGraphNodeSidePanel", () => {
       semanticGroups: vi.mocked(getSemanticGroups).getMockImplementation(),
       traceRows: vi.mocked(streamTraceRows).getMockImplementation(),
     };
+    beforeEach(() => {
+      queryClient.setQueryData(streamNameListQuery("default", "logs").queryKey, [
+        { name: "otel_demo" },
+      ]);
+    });
     afterEach(() => {
       vi.mocked(correlateStreams).mockImplementation(defaults.correlate!);
       vi.mocked(getSemanticGroups).mockImplementation(defaults.semanticGroups!);
       vi.mocked(streamTraceRows).mockImplementation(defaults.traceRows!);
+      queryClient.removeQueries({ queryKey: streamNameListQuery("default", "logs").queryKey });
     });
     const clickViewRelatedLogs = async (w: VueWrapper<any>) => {
       await w.find('[data-test="service-graph-node-panel-view-related-logs-btn"]').trigger("click");
       await flushPromises();
     };
 
-    it("sends the latest span's dimensions so service_optional orgs still resolve the service", async () => {
-      vi.mocked(getSemanticGroups).mockResolvedValue({
-        data: [
-          { id: "service", fields: ["service_name"] },
-          { id: "k8s-namespace", fields: ["service_k8s_namespace_name"] },
-        ],
-      } as any);
-      vi.mocked(streamTraceRows).mockResolvedValue([
-        { service_name: "frontend", service_k8s_namespace_name: "default" },
-      ]);
+    const ASKED = {
+      source_stream: "otel_demo",
+      source_type: "traces",
+      available_dimensions: { service: "frontend" },
+      source_dimensions: { service: "frontend" },
+      resolve_from_source: true,
+      start_time: baseTimeRange.startTime,
+      end_time: baseTimeRange.endTime,
+    };
+    const answer = (logs: unknown[], more = {}) =>
+      ({
+        data: {
+          service_name: "frontend",
+          matched_dimensions: {},
+          additional_dimensions: {},
+          related_streams: { logs, metrics: [], traces: [], profiles: [] },
+          ...more,
+        },
+      }) as any;
+
+    it.each([
+      ["an answer without log streams", async () => answer([])],
+      ["no answer", async () => ({ data: null }) as any],
+    ])("opens the logs by the service's name, with the note, after %s", async (_, lookup) => {
+      vi.mocked(correlateStreams).mockImplementation(lookup);
       wrapper = mountPanel({ streamFilter: "otel_demo" });
-      await flushPromises();
-      vi.mocked(correlateStreams).mockClear();
 
       await clickViewRelatedLogs(wrapper);
 
-      expect(correlateStreams).toHaveBeenCalledWith("default", {
-        source_stream: "otel_demo",
-        source_type: "traces",
-        available_dimensions: { service: "frontend", "k8s-namespace": "default" },
-        source_dimensions: { service: "frontend", "k8s-namespace": "default" },
-        resolve_from_source: true,
-        start_time: baseTimeRange.startTime,
-        end_time: baseTimeRange.endTime,
+      const { query } = routerPushMock.mock.lastCall![0];
+      expect(b64DecodeUnicode(query.query)).toBe("service_name='frontend'");
+      expect(relatedLogsNote.value?.scope).toMatchObject({ service: "frontend", places: [] });
+    });
+
+    it("stays on the node with a red error that says what failed when the lookup fails", async () => {
+      relatedLogsNote.value = null;
+      vi.mocked(correlateStreams).mockRejectedValue(new Error("Network failure"));
+      wrapper = mountPanel({ streamFilter: "otel_demo" });
+
+      await clickViewRelatedLogs(wrapper);
+
+      expect(routerPushMock).not.toHaveBeenCalled();
+      expect(relatedLogsNote.value).toBeNull();
+      const [notice] = toastMock.mock.lastCall!;
+      expect(notice).toMatchObject({ variant: "error" });
+      expect(String(notice.message)).toBe(
+        "Couldn't find this service's related logs. Network failure",
+      );
+    });
+
+    it("asks for the whole service, then again for the place the user chooses", async () => {
+      const places = [{ "k8s-cluster": "prod-eu" }, { "k8s-cluster": "prod-us" }];
+      const logs = (filters = {}) => [
+        { stream_name: "otel_demo", filters: { service_name: "frontend", ...filters } },
+      ];
+      vi.mocked(correlateStreams)
+        .mockResolvedValueOnce(answer(logs(), { ambiguous_locations: places }))
+        .mockResolvedValueOnce(answer(logs({ k8s_cluster: "prod-us" })));
+      wrapper = mountPanel({ streamFilter: "otel_demo" });
+      vi.mocked(correlateStreams).mockClear();
+
+      await clickViewRelatedLogs(wrapper);
+      expect(vi.mocked(correlateStreams).mock.lastCall![1]).toEqual(ASKED);
+      expect(relatedLogsNote.value?.scope.places).toEqual(places);
+      // The note belongs to the time range Logs opens with.
+      expect(relatedLogsNote.value).toMatchObject({
+        from: baseTimeRange.startTime,
+        to: baseTimeRange.endTime,
       });
+
+      relatedLogsNote.value!.scope.choose(places[1]);
+      await flushPromises();
+      expect(vi.mocked(correlateStreams).mock.lastCall![1]).toEqual({
+        ...ASKED,
+        available_dimensions: { service: "frontend", "k8s-cluster": "prod-us" },
+      });
+      expect(b64DecodeUnicode(routerPushMock.mock.lastCall![0].query.query)).toContain("prod-us");
+      expect(relatedLogsNote.value).toBeNull();
+    });
+
+    it("opens Logs only for the latest place pick, whatever order the answers land in", async () => {
+      const places = [{ "k8s-cluster": "prod-eu" }, { "k8s-cluster": "prod-us" }];
+      const logs = (filters = {}) => [
+        { stream_name: "otel_demo", filters: { service_name: "frontend", ...filters } },
+      ];
+      vi.mocked(correlateStreams).mockResolvedValueOnce(
+        answer(logs(), { ambiguous_locations: places }),
+      );
+      wrapper = mountPanel({ streamFilter: "otel_demo" });
+      await clickViewRelatedLogs(wrapper);
+      const { scope } = relatedLogsNote.value!;
+      routerPushMock.mockClear();
+
+      let answerEu = (_: unknown) => {};
+      vi.mocked(correlateStreams)
+        .mockImplementationOnce(() => new Promise((resolve) => (answerEu = resolve)))
+        .mockResolvedValueOnce(answer(logs({ k8s_cluster: "prod-us" })));
+      scope.choose(places[0]);
+      scope.choose(places[1]);
+      await flushPromises();
+      answerEu(answer(logs({ k8s_cluster: "prod-eu" })));
+      await flushPromises();
+
+      expect(routerPushMock).toHaveBeenCalledTimes(1);
+      expect(b64DecodeUnicode(routerPushMock.mock.lastCall![0].query.query)).toContain("prod-us");
     });
 
     it("keeps the bare service name for an agent node, whose span is its caller's", async () => {
@@ -1261,13 +1208,32 @@ describe("ServiceGraphNodeSidePanel", () => {
       await flushPromises();
       vi.mocked(correlateStreams).mockClear();
 
+      const places = [{ "k8s-cluster": "prod-eu" }, { "k8s-cluster": "prod-us" }];
+      vi.mocked(correlateStreams).mockResolvedValueOnce(
+        answer([{ stream_name: "otel_demo", filters: {} }], { ambiguous_locations: places }),
+      );
+
       await clickViewRelatedLogs(wrapper);
 
-      expect(correlateStreams).toHaveBeenCalledWith("default", {
-        source_stream: "otel_demo",
-        source_type: "traces",
-        available_dimensions: { service: "planner" },
-      });
+      const asked = { source_stream: "otel_demo", source_type: "traces" };
+      const service = { service: "planner" };
+      expect(correlateStreams).toHaveBeenCalledWith(
+        "default",
+        { ...asked, available_dimensions: service },
+        undefined,
+      );
+      relatedLogsNote.value!.scope.choose(places[1]);
+      await flushPromises();
+      expect(correlateStreams).toHaveBeenLastCalledWith(
+        "default",
+        {
+          ...asked,
+          available_dimensions: { ...service, ...places[1] },
+          source_dimensions: service,
+          resolve_from_source: true,
+        },
+        undefined,
+      );
     });
 
     it("asks again for the Metrics tab when the time range changes", async () => {
@@ -1284,6 +1250,7 @@ describe("ServiceGraphNodeSidePanel", () => {
       expect(correlateStreams).toHaveBeenCalledWith(
         "default",
         expect.objectContaining({ start_time: later.startTime, end_time: later.endTime }),
+        undefined,
       );
     });
 

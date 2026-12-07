@@ -79,6 +79,85 @@ test.describe("Visualize keeps the SQL clauses and the time it charts (#16987)",
   );
 
   test(
+    "a GROUP BY ... ORDER BY ... LIMIT query charts only the LIMIT's groups",
+    { tag: ["@bug-16987", "@P2", "@regression", "@logsRegression"] },
+    async () => {
+      await pm.logsPage.openLogsWithSqlQuery(
+        STREAM,
+        `SELECT service, count(*) AS c FROM "${STREAM}" GROUP BY service ORDER BY c DESC LIMIT 2`,
+        "1h",
+      );
+      await pm.logsPage.runQueryAndWaitForResults();
+      expect(
+        await pm.logsPage.getResultHitsCount(),
+        "Setup: the search itself keeps 2 of the 4 services",
+      ).toBe(2);
+
+      const sent = pm.logsPage.trackSearchRequests({ stream: STREAM });
+      await pm.logsPage.clickBuildToggle();
+      await expect
+        .poll(() => sent.filter((r) => !r.histogram).length, {
+          timeout: 30000,
+          message: "the Build tab must send its chart query",
+        })
+        .toBeGreaterThan(0);
+      await pm.logsPage.expectTrackedSearchesSettled(sent);
+
+      const charts = sent.filter((r) => !r.histogram);
+      expect(
+        charts.map((r) => r.sql).filter((sql) => !/\bLIMIT\s+2\b/i.test(sql)),
+        "no chart query may drop the LIMIT clause",
+      ).toEqual([]);
+      const bars = pm.logsPage.parseStreamedHits(
+        await (await charts.at(-1).req.response()).text(),
+      );
+      expect(bars.length, "the chart holds one bar per kept service").toBe(2);
+      expect(
+        chartTotal(bars),
+        "the bars are the two largest services (api 200 + web 150)",
+      ).toBe(COUNTS.api + COUNTS.web);
+    },
+  );
+
+  test(
+    "a count(DISTINCT ...) query charts the distinct count, not the row count",
+    { tag: ["@bug-16987", "@P2", "@regression", "@logsRegression"] },
+    async () => {
+      await pm.logsPage.openLogsWithSqlQuery(
+        STREAM,
+        `SELECT count(DISTINCT service) AS n FROM "${STREAM}"`,
+        "1h",
+      );
+      await pm.logsPage.runQueryAndWaitForResults();
+
+      const sent = pm.logsPage.trackSearchRequests({ stream: STREAM });
+      await pm.logsPage.clickBuildToggle();
+      await expect
+        .poll(() => sent.filter((r) => !r.histogram).length, {
+          timeout: 30000,
+          message: "the Build tab must send its chart query",
+        })
+        .toBeGreaterThan(0);
+      await pm.logsPage.expectTrackedSearchesSettled(sent);
+
+      const charts = sent.filter((r) => !r.histogram);
+      expect(
+        charts
+          .map((r) => r.sql)
+          .filter((sql) => !/count\s*\(\s*distinct\b/i.test(sql)),
+        "no chart query may drop DISTINCT from the count",
+      ).toEqual([]);
+      const bars = pm.logsPage.parseStreamedHits(
+        await (await charts.at(-1).req.response()).text(),
+      );
+      expect(
+        chartTotal(bars),
+        "the chart value is the 4 distinct services, not the row count",
+      ).toBe(Object.keys(COUNTS).length);
+    },
+  );
+
+  test(
     "a time change on Visualize marks Run pending, and Run charts the new window",
     { tag: ["@bug-16987", "@P2", "@regression", "@logsRegression"] },
     async () => {

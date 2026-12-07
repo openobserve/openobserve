@@ -31,6 +31,11 @@ export interface InlineNoticeProps {
   actionDataTest?: string;
 }
 
+export interface InlineNoticeSlots {
+  /** Replaces the text action, e.g. with a menu whose trigger takes `buttonClass`. */
+  action?: (props: { buttonClass: string }) => unknown;
+}
+
 export interface InlineNoticeEmits {
   (e: "action", event: MouseEvent): void;
 }

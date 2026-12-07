@@ -18,7 +18,7 @@
 //! Types used for service discovery and telemetry correlation.
 //! These are shared between openobserve core and enterprise modules.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -59,6 +59,11 @@ pub struct StreamInfo {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dropped_dimensions: Vec<String>,
 
+    /// Semantic ids the record carries that the filter rule leaves out, so they never narrow
+    /// this stream; unlike `dropped_dimensions`, the stream may well hold them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_applied: Vec<String>,
+
     /// Metric streams only: whether a row matches the Metrics tab's filters in the window.
     /// Set only when the caller asked for it and the check finished; absent means unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -73,6 +78,7 @@ impl StreamInfo {
             stream_type: StreamType::default(),
             filters: HashMap::new(),
             dropped_dimensions: Vec::new(),
+            not_applied: Vec::new(),
             filter_spellings: HashMap::new(),
             filter_aliases: HashMap::new(),
             has_data: None,
@@ -86,6 +92,7 @@ impl StreamInfo {
             stream_type,
             filters: HashMap::new(),
             dropped_dimensions: Vec::new(),
+            not_applied: Vec::new(),
             filter_spellings: HashMap::new(),
             filter_aliases: HashMap::new(),
             has_data: None,
@@ -99,6 +106,7 @@ impl StreamInfo {
             stream_type: StreamType::default(),
             filters,
             dropped_dimensions: Vec::new(),
+            not_applied: Vec::new(),
             filter_spellings: HashMap::new(),
             filter_aliases: HashMap::new(),
             has_data: None,
@@ -116,6 +124,7 @@ impl StreamInfo {
             stream_type,
             filters,
             dropped_dimensions: Vec::new(),
+            not_applied: Vec::new(),
             filter_spellings: HashMap::new(),
             filter_aliases: HashMap::new(),
             has_data: None,
@@ -132,6 +141,7 @@ impl PartialEq for StreamInfo {
             && self.filter_spellings == other.filter_spellings
             && self.filter_aliases == other.filter_aliases
             && self.dropped_dimensions == other.dropped_dimensions
+            && self.not_applied == other.not_applied
     }
 }
 
@@ -152,7 +162,7 @@ impl std::hash::Hash for StreamInfo {
 /// Response from the correlate API
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CorrelationResponse {
-    /// Matched service name
+    /// Matched service name; empty when no single service can be named
     pub service_name: String,
     /// Dimensions that were used for matching (minimal set)
     pub matched_dimensions: HashMap<String, String>,
@@ -202,6 +212,16 @@ pub struct CorrelationResponse {
     /// Env, else namespace, that tells two keys with the same display name apart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_qualifier: Option<String>,
+    /// The places the service runs at when the record names none of them, set only with
+    /// `service_optional`; `related_streams` then covers them all, not narrowed to any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ambiguous_locations: Vec<BTreeMap<String, String>>,
+    /// Log streams at the location left out because they belong to another named service.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_streams: Vec<SkippedStream>,
+    /// Whether `skipped_streams` was cut to the per-type stream cap.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub skipped_streams_truncated: bool,
 }
 
 impl CorrelationResponse {
@@ -264,10 +284,20 @@ impl CorrelationResponse {
             display_source: None,
             display_candidates: None,
             display_qualifier: None,
+            ambiguous_locations: Vec::new(),
+            skipped_streams: Vec::new(),
+            skipped_streams_truncated: false,
         };
         response.build_all_streams();
         response
     }
+}
+
+/// A log stream a correlation left out, and the service it belongs to
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct SkippedStream {
+    pub stream_name: String,
+    pub service_name: String,
 }
 
 /// Related streams grouped by type
@@ -868,6 +898,9 @@ mod tests {
             display_source: None,
             display_candidates: None,
             display_qualifier: None,
+            ambiguous_locations: Vec::new(),
+            skipped_streams: Vec::new(),
+            skipped_streams_truncated: false,
         };
         let json = serde_json::to_value(&r).unwrap();
         let obj = json.as_object().unwrap();
@@ -896,6 +929,9 @@ mod tests {
             display_source: None,
             display_candidates: None,
             display_qualifier: None,
+            ambiguous_locations: Vec::new(),
+            skipped_streams: Vec::new(),
+            skipped_streams_truncated: false,
         };
         let json = serde_json::to_value(&r).unwrap();
         let obj = json.as_object().unwrap();

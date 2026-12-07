@@ -78,6 +78,9 @@ import type {
   TelemetryContext,
   TelemetryType,
 } from "@/utils/telemetryCorrelation";
+import type { RelatedTelemetryOptions } from "@/composables/useServiceCorrelation";
+import type { CorrelationResponse, FieldAlias } from "@/services/service_streams";
+import { placeNoteText, placeScope } from "@/plugins/correlation/correlationHeader";
 import config from "@/aws-exports";
 
 // A click on these lands on a named item (slice, bar, tile), not on a named series.
@@ -141,6 +144,7 @@ export function usePanelDrilldown({
   onExemplarClick,
   hideChartTooltip,
   findRelatedTelemetry,
+  semanticGroups,
   allowPointExplore,
   sqlResultIndex,
 }: {
@@ -174,7 +178,11 @@ export function usePanelDrilldown({
     sourceType: TelemetryType,
     timeWindowMinutes: number,
     currentStream: string,
+    window?: { start: number; end: number },
+    options?: RelatedTelemetryOptions,
   ) => Promise<CorrelationResult | null>;
+  /** Names the kind of place in the note of an answer that fits several. */
+  semanticGroups?: { value: FieldAlias[] };
   allowPointExplore?: { value: boolean };
   /** Maps a SQL series' drawn position to its executed result, which hidden queries still occupy. */
   sqlResultIndex?: (position: number) => number | undefined;
@@ -1081,6 +1089,7 @@ export function usePanelDrilldown({
   const metricsItem = (target: PointTarget): PointExploreItem =>
     correlationItem(metricsAvailability(availabilityInput(target)), target);
 
+  // Empty when neither the stream nor a single service scopes it, so nothing opens unfiltered.
   const streamFilters = (
     stream: { filters?: Record<string, string> },
     serviceName: string,
@@ -1089,7 +1098,24 @@ export function usePanelDrilldown({
       field,
       value,
     }));
-    return filters.length ? filters : [{ field: "service_name", value: serviceName }];
+    if (filters.length || !serviceName) return filters;
+    return [{ field: "service_name", value: serviceName }];
+  };
+
+  // An answer that names no service, or fits it in several places, reads as it does elsewhere.
+  const correlatedDetail = (
+    key: "panel.pointExplore.tracesForService" | "panel.pointExplore.metricsForService",
+    data: CorrelationResponse,
+    target: PointTarget,
+    byName = false,
+  ): I18nText => {
+    const slice = sliceText(target);
+    const service = data.service_name;
+    const detail = service ? t(key, { service, slice }) : slice;
+    const scope = placeScope(data, { byName }, () => undefined);
+    if (!scope) return detail;
+    const note = placeNoteText(t, scope, semanticGroups?.value ?? []);
+    return t("panel.pointExplore.withNote", { detail, note });
   };
 
   const correlationSource = (streamType: string): TelemetryType =>
@@ -1105,6 +1131,8 @@ export function usePanelDrilldown({
         correlationSource(target.streamType),
         5,
         target.stream,
+        { start: target.startTime, end: target.endTime },
+        { orByName: true },
       );
     } catch {
       result = null;
@@ -1115,9 +1143,9 @@ export function usePanelDrilldown({
     const next: PointExplore = { ...explore };
     if (explore.traces.state === "pending") {
       const traceStream = data?.related_streams?.traces?.[0];
+      const filters = traceStream ? streamFilters(traceStream, data?.service_name ?? "") : [];
       next.traces = hiddenItem;
-      if (data && traceStream?.stream_name) {
-        const filters = streamFilters(traceStream, data.service_name);
+      if (data && traceStream?.stream_name && filters.length) {
         next.tracesTarget = {
           stream: traceStream.stream_name,
           filter: filtersWhere("", filters),
@@ -1125,28 +1153,32 @@ export function usePanelDrilldown({
         };
         next.traces = {
           state: "enabled",
-          detail: t("panel.pointExplore.tracesForService", {
-            service: data.service_name,
-            slice: sliceText(target),
-          }),
+          detail: correlatedDetail(
+            "panel.pointExplore.tracesForService",
+            data,
+            target,
+            result?.byName,
+          ),
         };
       }
     }
     if (explore.metrics.state === "pending") {
       const metricStreams = (data?.related_streams?.metrics ?? []).filter((s) => s.stream_name);
+      const filters = metricStreams[0]
+        ? streamFilters(metricStreams[0], data?.service_name ?? "")
+        : [];
       next.metrics = hiddenItem;
-      if (data && metricStreams.length) {
-        next.metricsTarget = {
-          // The drawer reads the first related metric; Open in Metrics reaches the others.
-          stream: metricStreams[0].stream_name,
-          filters: streamFilters(metricStreams[0], data.service_name),
-        };
+      if (data && metricStreams.length && filters.length) {
+        // The drawer reads the first related metric; Open in Metrics reaches the others.
+        next.metricsTarget = { stream: metricStreams[0].stream_name, filters };
         next.metrics = {
           state: "enabled",
-          detail: t("panel.pointExplore.metricsForService", {
-            service: data.service_name,
-            slice: sliceText(target),
-          }),
+          detail: correlatedDetail(
+            "panel.pointExplore.metricsForService",
+            data,
+            target,
+            result?.byName,
+          ),
         };
       }
     }

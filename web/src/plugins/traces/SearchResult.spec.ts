@@ -605,18 +605,33 @@ describe("SearchResult", () => {
     });
   });
 
-  describe("comparison relays", () => {
-    it("should relay the comparison's editor-filter-run as metrics:editor-filter-run", async () => {
+  describe("Drill down relays", () => {
+    it("should relay Drill down's editor-filter-run as metrics:editor-filter-run", async () => {
       const dashboard = wrapper.findComponent('[data-test="traces-metrics-dashboard"]');
       await dashboard.vm.$emit("editor-filter-run", "(a = '1') and b = '2'");
       expect(wrapper.emitted("metrics:editor-filter-run")).toEqual([["(a = '1') and b = '2'"]]);
     });
 
-    it("should open the comparison through the metrics dashboard", () => {
-      const openComparison = vi.fn();
-      wrapper.vm.metricsDashboardRef = { openComparison };
-      wrapper.vm.openComparison();
-      expect(openComparison).toHaveBeenCalledTimes(1);
+    it("should relay Show spans, Group by, the stream pick and the analysis state", async () => {
+      const dashboard = wrapper.findComponent('[data-test="traces-metrics-dashboard"]');
+      await dashboard.vm.$emit("show-spans", "a = '1'");
+      await dashboard.vm.$emit("group-by", "service_name");
+      await dashboard.vm.$emit("request:stream-change", "other");
+      await dashboard.vm.$emit("drill-down-analyzing", true);
+      expect(wrapper.emitted("metrics:show-spans")).toEqual([["a = '1'"]]);
+      expect(wrapper.emitted("metrics:group-by")).toEqual([["service_name"]]);
+      expect(wrapper.emitted("request:stream-change")).toEqual([["other"]]);
+      expect(wrapper.emitted("drill-down-analyzing")).toEqual([[true]]);
+    });
+
+    it("should open and cancel Drill down through the metrics dashboard", () => {
+      const openDrillDown = vi.fn();
+      const cancelDrillDown = vi.fn();
+      wrapper.vm.metricsDashboardRef = { openDrillDown, cancelDrillDown };
+      wrapper.vm.openDrillDown();
+      wrapper.vm.cancelDrillDown();
+      expect(openDrillDown).toHaveBeenCalledTimes(1);
+      expect(cancelDrillDown).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -822,6 +837,11 @@ describe("SearchResult", () => {
         "open-group",
         "update:scope",
         "update:groupBy",
+        "drill-down-analyzing",
+        "drill-down-active",
+        "metrics:show-spans",
+        "metrics:group-by",
+        "request:stream-change",
       ];
 
       expect(wrapper.vm.$options.emits).toEqual(expectedEmits);

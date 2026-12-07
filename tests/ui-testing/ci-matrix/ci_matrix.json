@@ -326,7 +326,9 @@
       "row-expansion.spec.js",
       "enrichment-table-url.spec.js",
       "functions-form-validation.spec.js",
-      "functions-import-export.spec.js"
+      "functions-import-export.spec.js",
+      "functions-pipeline-usage.spec.js",
+      "functions-test-panel-and-errors.spec.js"
     ],
     "disabled": [],
     "paths": [
@@ -496,6 +498,7 @@
       "logsNoFtsRecovery.spec.js",
       "logsqueries.cte.spec.js",
       "logsqueries.matchall.spec.js",
+      "logsqueries.sql-comments.spec.js",
       "logsqueries.spec.js",
       "region.spec.js",
       "searchpartition.spec.js",
@@ -505,10 +508,6 @@
       "unflattened.spec.js"
     ],
     "disabled": [
-      {
-        "file": "logsqueries.sql-comments.spec.js",
-        "reason": "silently dead: manifest listed it under the wrong folder, so it never ran; revalidate before enabling"
-      },
       {
         "file": "searchJobInspector.spec.js",
         "reason": "TODO: update for new correlation feature"
@@ -588,7 +587,10 @@
       "pipeline-traces.spec.js",
       "pipelines-form-validation.spec.js",
       "pipelines.spec.js",
-      "scheduled-pipeline-query-builder.spec.js"
+      "scheduled-pipeline-query-builder.spec.js",
+      "pipeline-run-outcomes.spec.js",
+      "pipeline-editor-save-paths.spec.js",
+      "pipeline-list-tabs-and-bulk.spec.js"
     ],
     "disabled": [
       {
