@@ -2083,13 +2083,9 @@ pub async fn get_alert(
         }
     };
     let client = get_orm_client_rw().await;
-    // Read before the body: a save landing between makes the version older, never newer.
-    let version = match alert::edit_version(client, &org_id, alert_id).await {
-        Ok(version) => version,
-        Err(e) => return e.into(),
-    };
-    match alert::get_by_id(client, &org_id, alert_id).await {
-        Ok((_, alert)) => {
+    // The cache can lag a save, so the body and its version come from the same row.
+    match alert::get_for_edit(client, &org_id, alert_id).await {
+        Ok((_, alert, version)) => {
             #[cfg(feature = "enterprise")]
             if let Err(resp) = security::guard_siem(
                 &org_id,

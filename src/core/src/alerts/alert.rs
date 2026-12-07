@@ -1708,60 +1708,13 @@ pub async fn update_where<C: ConnectionTrait + TransactionTrait>(
 
     // A guarded patch never edits workflows, and its snapshot can miss one attached since.
     #[cfg(feature = "enterprise")]
-    if let Some(ref id) = alert.id
+    let old_workflows = if let Some(id) = alert.id
         && guard.is_none()
     {
-        let (_, old_alert) = get_by_id(conn, org_id, id.to_owned()).await?;
-        let old_workflows = old_alert.workflows;
-
-        if old_workflows != alert.workflows {
-            let mut removed = Vec::new();
-            let mut added = Vec::new();
-            for w in &old_workflows {
-                if !alert.workflows.contains(w) {
-                    removed.push(w.clone());
-                }
-            }
-            for w in &alert.workflows {
-                if !old_workflows.contains(w) {
-                    added.push(w.clone());
-                }
-            }
-
-            for r in removed {
-                if let Err(e) =
-                    db::workflows::delete_workflow_association(AssociationDeleteEvent::Specific {
-                        org_id: org_id.to_string(),
-                        entity_id: id.to_string(),
-                        workflow_id: r.clone(),
-                    })
-                    .await
-                {
-                    log::error!(
-                        "error updating workflow association for alert update : error removing old workflow association of {org_id}/{r} for alert {} : {e}",
-                        id
-                    );
-                }
-            }
-
-            for a in added {
-                if let Err(e) = db::workflows::associate_workflow(
-                    org_id,
-                    &a,
-                    &id.to_string(),
-                    WorkflowTriggerEntity::Alert.to_string(),
-                    WorkflowTriggerType::AlertFired.to_string(),
-                )
-                .await
-                {
-                    log::error!(
-                        "error updating workflow association for alert update : error adding new workflow association of {org_id}/{a} for alert {} : {e}",
-                        id
-                    );
-                }
-            }
-        }
-    }
+        Some(get_by_id(conn, org_id, id).await?.1.workflows)
+    } else {
+        None
+    };
 
     // Before the write: once enabled, the scheduler may evaluate against the old state.
     if let Some(id) = alert.id
@@ -1774,6 +1727,57 @@ pub async fn update_where<C: ConnectionTrait + TransactionTrait>(
     let Some(alert) = saved.await? else {
         return Ok(None);
     };
+    // After the write, so a save its version check refused leaves the associations alone.
+    #[cfg(feature = "enterprise")]
+    if let (Some(id), Some(old_workflows)) = (alert.id, old_workflows)
+        && old_workflows != alert.workflows
+    {
+        let mut removed = Vec::new();
+        let mut added = Vec::new();
+        for w in &old_workflows {
+            if !alert.workflows.contains(w) {
+                removed.push(w.clone());
+            }
+        }
+        for w in &alert.workflows {
+            if !old_workflows.contains(w) {
+                added.push(w.clone());
+            }
+        }
+
+        for r in removed {
+            if let Err(e) =
+                db::workflows::delete_workflow_association(AssociationDeleteEvent::Specific {
+                    org_id: org_id.to_string(),
+                    entity_id: id.to_string(),
+                    workflow_id: r.clone(),
+                })
+                .await
+            {
+                log::error!(
+                    "error updating workflow association for alert update : error removing old workflow association of {org_id}/{r} for alert {} : {e}",
+                    id
+                );
+            }
+        }
+
+        for a in added {
+            if let Err(e) = db::workflows::associate_workflow(
+                org_id,
+                &a,
+                &id.to_string(),
+                WorkflowTriggerEntity::Alert.to_string(),
+                WorkflowTriggerType::AlertFired.to_string(),
+            )
+            .await
+            {
+                log::error!(
+                    "error updating workflow association for alert update : error adding new workflow association of {org_id}/{a} for alert {} : {e}",
+                    id
+                );
+            }
+        }
+    }
     slo_effect.apply().await;
     clean_up_opted_out_groups(&alert).await;
     if let Some(id) = alert.id
@@ -1821,6 +1825,17 @@ pub async fn get_by_id<C: ConnectionTrait>(
         Some(f_a) => Ok(f_a),
         None => Err(AlertError::AlertNotFound),
     }
+}
+
+/// The alert an editor opens and its version, both from one database row and never the cache.
+pub async fn get_for_edit<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    alert_id: Ksuid,
+) -> Result<(Folder, Alert, Option<i64>), AlertError> {
+    table::alerts::get_versioned_by_id(conn, org_id, alert_id)
+        .await?
+        .ok_or(AlertError::AlertNotFound)
 }
 
 pub async fn get_by_id_db(org_id: &str, alert_id: Ksuid) -> Result<Alert, AlertError> {
@@ -2642,7 +2657,8 @@ mod slo_source_guard_tests {
         assert!(gate < sync, "the gate must come before the sync");
     }
 
-    /// A user save checks its version but, unlike a guarded patch, still syncs workflows.
+    /// A user save checks its version but, unlike a guarded patch, still syncs workflows, and only
+    /// once its write landed, so a save refused for a stale version leaves the associations alone.
     #[test]
     fn a_version_checked_save_still_syncs_workflows() {
         let body = body_of(
@@ -2652,9 +2668,12 @@ mod slo_source_guard_tests {
         let precheck = body
             .find("edit_version(conn, org_id, id).await? != expected.written_us")
             .expect("a stale version is refused before any side effect");
-        let sync = body.find("delete_workflow_association(").unwrap();
         let merged = body.find("let guard = guard.or(unchanged);").unwrap();
-        assert!(precheck < sync && sync < merged);
+        let written = body
+            .find("db::alerts::alert::update_where(conn, org_id, dst_folder_id_info, alert, guard)")
+            .unwrap();
+        let sync = body.find("delete_workflow_association(").unwrap();
+        assert!(precheck < merged && merged < written && written < sync);
     }
 
     #[test]
@@ -6473,6 +6492,11 @@ mod tests {
         infra::table::migrate().await.expect("migrations");
         let org = format!("edit_conflict_{}", config::utils::time::now_micros());
         create_default_alerts_folder(&org).await.unwrap();
+        let field = arrow_schema::Field::new("level", DataType::Utf8, true);
+        infra::schema::STREAM_SCHEMAS_LATEST.write().await.insert(
+            format!("{org}/logs/checkout"),
+            infra::schema::SchemaCache::new(arrow_schema::Schema::new(vec![field])),
+        );
         let mut alert = Alert::default();
         alert.name = "two_tabs".to_string();
         alert.stream_type = StreamType::Logs;
