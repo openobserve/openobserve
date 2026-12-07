@@ -423,6 +423,37 @@ describe("AssistantMessageActions", () => {
       expect(feedbackTracked()).toHaveLength(2);
     });
 
+    it("saves one vote at a time and falls back to the last one the server took", async () => {
+      const pending: Array<(ok: boolean) => void> = [];
+      sent.mockImplementation(
+        () =>
+          new Promise((resolve, reject) =>
+            pending.push((ok) => (ok ? resolve({ stored: true }) : reject(new Error("down")))),
+          ),
+      );
+      const wrapper = mountRated({ turnId: "t-overlap" });
+      const up = wrapper.get('[data-test="assistant-msg-helpful"]');
+      const down = wrapper.get('[data-test="assistant-msg-not-helpful"]');
+      await up.trigger("click");
+      await wrapper.get('[data-test="assistant-msg-not-helpful-too_slow"]').trigger("click");
+      await wrapper.get('[data-test="assistant-msg-not-helpful-other"]').trigger("click");
+      await flushPromises();
+      expect(sent).toHaveBeenCalledTimes(1);
+      pending[0](true);
+      await flushPromises();
+      expect(sent).toHaveBeenCalledTimes(2);
+      pending[1](false);
+      await flushPromises();
+      expect(toast).not.toHaveBeenCalled();
+      expect(down.attributes("aria-label")).toBe("Not helpful: Other");
+      expect(sent).toHaveBeenCalledTimes(3);
+      pending[2](false);
+      await flushPromises();
+      expect(up.attributes("aria-pressed")).toBe("true");
+      expect(down.attributes("aria-label")).toBe("Not helpful");
+      expect(toast).toHaveBeenCalledTimes(1);
+    });
+
     it("shows the vote a reopened chat carries, with the reason picked", () => {
       const stored = (turnId: string, feedback: ChatMessage["feedback"]) =>
         mountRated({ turnId, message: { ...answer, feedback } });

@@ -173,6 +173,9 @@ const REASON_KEYS = {
 
 // Votes cast on this page; a reopened chat reads its stored votes from the answer instead.
 const votes = reactive(new Map<string, AnswerVote>());
+// One save per answer at a time, so the server keeps the last vote cast and a lost one falls back to the last it took.
+const saving = new Map<string, Promise<void>>();
+const confirmed = new Map<string, AnswerVote>();
 
 // A narrow window with a mouse keeps the bubble's buttons small; only touch needs the larger target.
 const PROMPT_BUTTON =
@@ -209,6 +212,7 @@ import ODropdownGroup from "@/lib/overlay/Dropdown/ODropdownGroup.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import type { ShareView } from "@/services/ai_chat_share";
 import { chatSharesQuery } from "@/services/ai_chat_share.queries";
+import type { AnswerFeedbackBody } from "@/services/assistant";
 import { answerFeedbackMutation } from "@/services/assistant.queries";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import { raw, useI18nTyped } from "@/types/i18n";
@@ -352,31 +356,38 @@ async function record(next: AnswerVote): Promise<void> {
   const reasonOf = (entry: ShownVote | null) => (entry?.vote === "down" ? entry.reason : null);
   if (vote.value?.vote === next.vote && reasonOf(vote.value) === reasonOf(next)) return;
   const key = voteKey.value;
-  const before = toRaw(votes.get(key));
   votes.set(key, next);
   const footer = footerOf(props.message);
   const traceId = footer?.traceId;
-  const reply = await feedback
-    .mutateAsync({
-      rating: next.vote,
-      feedback_type: next.vote === "up" ? "thumbs_up" : "thumbs_down",
-      ...(next.vote === "down" && { comment: next.reason }),
-      // The answer's own server id names the version shown, as Share link and Branch do.
-      turn_id: footer?.serverTurnId ?? props.turnId,
-      session_id: props.sid,
-      ...(traceId && { trace_id: traceId }),
-    })
-    .catch(() => null);
-  // Only a storage error loses the vote; with history off or a turn the chat lacks, nothing could keep it.
-  if (reply && reply.stored_reason !== "unavailable") {
-    trackAssistant("ai_answer_feedback", next, { sid: props.sid, turnId: props.turnId, traceId });
-    return;
-  }
-  // A later vote that replaced this one keeps its own state.
-  if (toRaw(votes.get(key)) !== next) return;
-  if (before) votes.set(key, before);
-  else votes.delete(key);
-  toast({ variant: "error", message: t("assistant.message.feedbackFailed") });
+  const body: AnswerFeedbackBody = {
+    rating: next.vote,
+    feedback_type: next.vote === "up" ? "thumbs_up" : "thumbs_down",
+    ...(next.vote === "down" && { comment: next.reason }),
+    // The answer's own server id names the version shown, as Share link and Branch do.
+    turn_id: footer?.serverTurnId ?? props.turnId,
+    session_id: props.sid,
+    ...(traceId && { trace_id: traceId }),
+  };
+  const ids = { sid: props.sid, turnId: props.turnId, traceId };
+  const send = async () => {
+    const reply = await feedback.mutateAsync(body).catch(() => null);
+    // Only a storage error loses the vote; with history off or a turn the chat lacks, nothing could keep it.
+    if (reply && reply.stored_reason !== "unavailable") {
+      confirmed.set(key, next);
+      trackAssistant("ai_answer_feedback", next, ids);
+      return;
+    }
+    // A later vote that replaced this one keeps its own state.
+    if (toRaw(votes.get(key)) !== next) return;
+    const kept = confirmed.get(key);
+    if (kept) votes.set(key, kept);
+    else votes.delete(key);
+    toast({ variant: "error", message: t("assistant.message.feedbackFailed") });
+  };
+  const save = (saving.get(key) ?? Promise.resolve()).then(send);
+  saving.set(key, save);
+  await save;
+  if (saving.get(key) === save) saving.delete(key);
 }
 
 // The edit is captioned with its message's 1-based place among this chat's prompts.
