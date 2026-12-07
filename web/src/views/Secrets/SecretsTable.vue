@@ -27,6 +27,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     pagination="none"
     sorting="none"
     :show-global-filter="false"
+    horizontal-scroll
     :show-header="loading || rows.length > 0"
     data-test="secrets-table"
   >

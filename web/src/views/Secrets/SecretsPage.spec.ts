@@ -19,8 +19,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/locales";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import secrets from "@/services/secrets";
-import { withQueryClient } from "@/test/unit/helpers/queryClient";
+import { createTestQueryClient, withQueryClient } from "@/test/unit/helpers/queryClient";
 import store from "@/test/unit/helpers/store";
+import OTable from "@/lib/core/Table/OTable.vue";
 import SecretBackendDrawer from "./SecretBackendDrawer.vue";
 import SecretDeleteDialog from "./SecretDeleteDialog.vue";
 import SecretDrawer from "./SecretDrawer.vue";
@@ -46,6 +47,8 @@ const api = vi.mocked(secrets);
 const failure = (status: number, data: unknown = {}) => ({ response: { status, data } });
 const ok = <T>(data: T) => ({ data }) as never;
 
+let client = createTestQueryClient();
+
 const q = (id: string) => document.querySelector<HTMLElement>(`[data-test="${id}"]`);
 const text = (id: string) => q(id)?.textContent?.replace(/\s+/g, " ").trim() ?? "";
 
@@ -57,8 +60,9 @@ async function render(
   else api.list.mockResolvedValue(list as never);
   if ((backends as { response?: unknown }).response) api.listBackends.mockRejectedValue(backends);
   else api.listBackends.mockResolvedValue(backends as never);
+  client = createTestQueryClient();
   const wrapper = mount(SecretsPage, {
-    global: { plugins: [i18n, store, withQueryClient()] },
+    global: { plugins: [i18n, store, withQueryClient(client)] },
     attachTo: document.body,
   });
   await flushPromises();
@@ -103,6 +107,24 @@ describe("SecretsPage", () => {
       await flushPromises();
       expect(q("secret-backends-add-btn")).toBeNull();
       expect(q("secret-backends-forbidden")).not.toBeNull();
+    });
+
+    it("drops cached rows once a refetch is refused", async () => {
+      const wrapper = await render();
+      api.list.mockRejectedValue(failure(403, ""));
+      await (wrapper.vm as any).$.setupState.retrySecrets();
+      await flushPromises();
+      expect(q("secrets-row-pagerduty_routing_key")).toBeNull();
+      expect(q("secrets-forbidden")).not.toBeNull();
+    });
+
+    it("lets both tables scroll sideways instead of clipping columns", async () => {
+      const wrapper = await render();
+      expect(wrapper.findComponent(OTable).props("horizontalScroll")).toBe(true);
+      (wrapper.vm as any).tab = "backends";
+      await flushPromises();
+      expect(wrapper.findComponent(OTable).attributes("data-test")).toBe("secret-backends-table");
+      expect(wrapper.findComponent(OTable).props("horizontalScroll")).toBe(true);
     });
 
     it("tests a backend from its row and reports the result", async () => {
@@ -201,6 +223,54 @@ describe("SecretsPage", () => {
       });
     });
 
+    it("refuses an empty value after Replace instead of reporting it saved", async () => {
+      const s = secretItem();
+      const wrapper = await render(ok({ secrets: [s] }));
+      const drawer = await openDrawer(wrapper, s);
+      drawer.valueState = "replacing";
+      await flushPromises();
+      await drawer.form.handleSubmit();
+      await flushPromises();
+      expect(api.update).not.toHaveBeenCalled();
+      expect(toast).not.toHaveBeenCalled();
+      expect(q("secret-drawer")).not.toBeNull();
+    });
+
+    it("adds every host of a comma-separated paste", async () => {
+      const wrapper = await render();
+      const drawer = await openDrawer(wrapper, null);
+      const input = document.querySelector<HTMLInputElement>(
+        '[data-test="secret-drawer-hosts-input"] [data-test="tag-input-field"]',
+      )!;
+      input.value = "a.example.com, b.example.com, c.example.com,";
+      input.dispatchEvent(new Event("input"));
+      await flushPromises();
+      expect(drawer.form.state.values.allowed_hosts).toEqual([
+        "a.example.com",
+        "b.example.com",
+        "c.example.com",
+      ]);
+    });
+
+    it("keeps no value in the mutation cache after a failed save", async () => {
+      const wrapper = await render();
+      const drawer = await openDrawer(wrapper, null);
+      api.create.mockRejectedValue(failure(500, ""));
+      drawer.form.setFieldValue("name", "slack_token");
+      drawer.form.setFieldValue("value", "xoxb-1234");
+      drawer.form.setFieldValue("allowed_hosts", ["hooks.slack.com"]);
+      await drawer.form.handleSubmit();
+      await flushPromises();
+      expect(q("secret-drawer-error")).not.toBeNull();
+      const held = client
+        .getMutationCache()
+        .getAll()
+        .map((m) => m.state.variables);
+      expect(JSON.stringify(held)).not.toContain("xoxb-1234");
+      const observed = drawer.$.setupState.create.variables;
+      expect(JSON.stringify(observed)).not.toContain("xoxb-1234");
+    });
+
     it("shows a 403 on save as a banner, not a field error", async () => {
       const wrapper = await render();
       const drawer = await openDrawer(wrapper, null);
@@ -260,6 +330,24 @@ describe("SecretsPage", () => {
       await flushPromises();
       expect(q("backend-drawer-error")).not.toBeNull();
       expect(text("backend-drawer-error")).not.toContain("raw body");
+    });
+
+    it("clears the save error when the provider changes", async () => {
+      const wrapper = await render();
+      (wrapper.vm as any).openBackend(null);
+      await flushPromises();
+      const drawer = wrapper.findComponent(SecretBackendDrawer).vm as any;
+      api.createBackend.mockRejectedValue(failure(502, { code: "fetch_failed:denied" }));
+      drawer.form.setFieldValue("name", "prod");
+      drawer.form.setFieldValue("region", "us-east-1");
+      drawer.form.setFieldValue("access_key_id", "AK");
+      drawer.form.setFieldValue("secret_access_key", "SK");
+      await drawer.form.handleSubmit();
+      await flushPromises();
+      expect(q("backend-drawer-error")).not.toBeNull();
+      drawer.form.setFieldValue("provider", "azure");
+      await flushPromises();
+      expect(q("backend-drawer-error")).toBeNull();
     });
   });
 

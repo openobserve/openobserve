@@ -160,7 +160,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useMutation } from "@tanstack/vue-query";
 
 import OFormToggleGroup from "@/lib/core/ToggleGroup/OFormToggleGroup.vue";
@@ -237,6 +237,7 @@ const form = useOForm<BackendForm>({
   onSubmit: submit,
 });
 const provider = form.useStore((s) => s.values.provider);
+watch(provider, () => (refusal.value = null));
 
 const cloudOptions = computed(() =>
   AZURE_CLOUDS.map((c) => ({ label: cloudLabel(t, c), value: c })),
@@ -340,6 +341,9 @@ async function submit(v: BackendForm) {
     emit("update:open", false);
   } catch (err) {
     showFailure(err, props.backend?.provider ?? v.provider);
+  } finally {
+    create.reset();
+    update.reset();
   }
 }
 

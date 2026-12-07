@@ -43,7 +43,8 @@ export const secretBackendsQuery = (org: string) =>
     staleTime: NORMAL_STALE_TIME,
   });
 
-// gcTime 0 drops the request, and the value or credential in it, as soon as the call settles.
+// gcTime 0 drops the value or credential once no observer holds it; the drawers also reset the
+// mutation after each settle, since a failed save keeps the drawer, and its observer, open.
 export const createSecretMutation = (org: string) =>
   mutationOptions({
     mutationFn: (body: CreateSecretRequest) => secrets.create(org, body),

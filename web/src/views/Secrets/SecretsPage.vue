@@ -164,8 +164,11 @@ const storeDisabled = computed(
   () => isStoreDisabled(secrets.error.value) || isStoreDisabled(backends.error.value),
 );
 const backendManage = computed(() => !isForbidden(backends.error.value));
-const secretRows = computed(() => secrets.data.value ?? []);
-const backendRows = computed(() => backends.data.value ?? []);
+// A refetch that turns 403 keeps the old data; the tables show no-access only with no rows.
+const secretRows = computed(() =>
+  isForbidden(secrets.error.value) ? [] : (secrets.data.value ?? []),
+);
+const backendRows = computed(() => (backendManage.value ? (backends.data.value ?? []) : []));
 const readableBackends = computed<SecretBackend[] | null>(() =>
   backendManage.value ? backendRows.value : null,
 );

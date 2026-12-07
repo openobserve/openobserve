@@ -74,20 +74,54 @@ export const sourceLabel = (
 export const usedByCount = (s: SecretItem): number =>
   (s.used_by?.names?.length ?? 0) + (s.used_by?.others ?? 0);
 
-/** Lowercase, no `https://`, no `:443`, no trailing `/`: the form the server now saves. [pure] */
-export const normalizeHost = (host: string): string =>
-  host
-    .trim()
-    .toLowerCase()
-    .replace(/^https:\/\//, "")
-    .replace(/\/$/, "")
-    .replace(/:443$/, "");
-
 // As the server pin parser: older rows carry `https://` and a trailing `/`; any other scheme,
 // path, query or whitespace is refused, and the server owns the rest.
 export const hostLooksValid = (host: string): boolean => {
-  const h = host.replace(/^https:\/\//i, "").replace(/\/$/, "");
+  const h = /^https:\/\//i.test(host) ? host.slice(8).replace(/\/$/, "") : host;
   return h.length > 0 && !/[\s/?#@]/.test(h) && !h.includes("://");
+};
+
+interface Pin {
+  name: string;
+  wildcard: boolean;
+  port: number;
+}
+
+// Mirrors the server's `PinPattern::parse`; null where the server refuses the entry.
+const parsePin = (entry: string): Pin | null => {
+  let authority = entry.trim();
+  const scheme = authority.indexOf("://");
+  if (scheme >= 0) {
+    if (authority.slice(0, scheme).toLowerCase() !== "https") return null;
+    authority = authority.slice(scheme + 3).replace(/\/$/, "");
+  }
+  let host = authority;
+  let port = 443;
+  const colon = authority.lastIndexOf(":");
+  if (colon >= 0 && !authority.endsWith("]")) {
+    const digits = authority.slice(colon + 1);
+    port = Number(digits);
+    if (!/^\d+$/.test(digits) || port < 1 || port > 65535) return null;
+    host = authority.slice(0, colon);
+  }
+  const wildcard = host.startsWith("*.");
+  const name = (wildcard ? host.slice(2) : host).toLowerCase().replace(/\.$/, "");
+  if (!name || name.includes("*") || name.split(".").some((label) => !label)) return null;
+  return { name, wildcard, port };
+};
+
+const pinCovers = (pin: Pin, other: Pin): boolean =>
+  pin.port === other.port &&
+  ((pin.name === other.name && pin.wildcard === other.wildcard) ||
+    (pin.wildcard && other.name.endsWith(`.${pin.name}`)));
+
+/** Entries of `next` that no entry of `before` covers, as the server's `adds_host` decides. [pure] */
+export const uncoveredHosts = (before: readonly string[], next: readonly string[]): string[] => {
+  const known = before.map(parsePin).filter((p): p is Pin => p !== null);
+  return next.filter((entry) => {
+    const pin = parsePin(entry);
+    return pin !== null && !known.some((k) => pinCovers(k, pin));
+  });
 };
 
 export interface StoreFailure {

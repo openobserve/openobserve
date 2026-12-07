@@ -32,7 +32,6 @@ import {
   backendConfiguration,
   fetchFailureClass,
   hostLooksValid,
-  normalizeHost,
   isForbidden,
   isStoreDisabled,
   providerRefusal,
@@ -89,18 +88,12 @@ describe("secretStore helpers", () => {
       "https://x.com:443/path",
       "http://x.com:443",
       "x.com/path",
+      "x.com/",
       "a b",
       "u@x.com",
       "",
     ])
       expect(hostLooksValid(bad)).toBe(false);
-  });
-
-  it("normalises hosts to the saved form", () => {
-    for (const h of ["X.com", " x.com ", "https://x.com:443", "https://X.com:443/", "x.com:443"])
-      expect(normalizeHost(h)).toBe("x.com");
-    expect(normalizeHost("x.com:8443")).toBe("x.com:8443");
-    expect(normalizeHost("*.Example.com")).toBe("*.example.com");
   });
 
   it("maps fetch failure classes to copy without provider bodies", () => {
@@ -137,9 +130,26 @@ describe("secret form", () => {
     const r = parse({ allowed_hosts: [...s.allowed_hosts, "new.example.com"] }, s, "replacing");
     expect(messages(r).value).toBe(t("secrets.errors.valueRequired"));
     expect(addedHosts(["A.com"], ["a.com", "b.com"])).toEqual(["b.com"]);
-    expect(addedHosts(["https://a.com:443"], ["a.com", "A.com/", "a.com:8443"])).toEqual([
+    expect(addedHosts(["https://a.com:443"], ["a.com", "https://A.com/", "a.com:8443"])).toEqual([
       "a.com:8443",
     ]);
+  });
+
+  it("treats a host the old list already covers as not added, as the server does", () => {
+    const before = ["*.example.com", "api.test.io:8443", "dot.com."];
+    expect(
+      addedHosts(before, ["x.example.com", "*.eu.example.com", "api.test.io:8443", "dot.com"]),
+    ).toEqual([]);
+    expect(
+      addedHosts(before, ["example.com", "x.example.com:8443", "api.test.io", "*.test.io"]),
+    ).toEqual(["example.com", "x.example.com:8443", "api.test.io", "*.test.io"]);
+    expect(addedHosts(["a.com"], ["*.a.com", "http://b.com"])).toEqual(["*.a.com"]);
+  });
+
+  it("refuses an empty value once Replace is chosen", () => {
+    const s = secretItem();
+    expect(messages(parse({ value: "" }, s, "replacing")).value).toBe(t("common.required"));
+    expect(parse({}, s, "unchanged").success).toBe(true);
   });
 
   it("does not check pointer fields the caller may not change", () => {
@@ -158,6 +168,18 @@ describe("secret form", () => {
     const edited = { ...secretDefaults(p), version: "v2", allowed_hosts: ["h.com"] };
     expect(secretUpdateBody(p, edited, true)).toEqual({ version: "v2", allowed_hosts: ["h.com"] });
     expect(secretUpdateBody(p, edited, false)).toEqual({});
+  });
+
+  it("keeps a padded json_key as stored when only the description changes", () => {
+    const p = secretItem({
+      source: "pointer",
+      backend_id: "b1",
+      locator: "arn:x",
+      json_key: " k ",
+    });
+    expect(secretUpdateBody(p, { ...secretDefaults(p), description: "New" }, true)).toEqual({
+      description: "New",
+    });
   });
 });
 

@@ -18,7 +18,7 @@ import { z } from "zod";
 import type { SecretInputState } from "@/lib/forms/SecretInput/OSecretInput.types";
 import type { SecretItem, SecretSource, UpdateSecretRequest } from "@/services/secrets";
 import type { TranslateFn } from "@/types/i18n";
-import { SECRET_NAME, hostLooksValid, normalizeHost } from "./secretStore";
+import { SECRET_NAME, hostLooksValid, uncoveredHosts } from "./secretStore";
 
 export const MIN_VALUE_LENGTH = 4;
 
@@ -32,10 +32,8 @@ export interface SecretFormContext {
 }
 
 /** Hosts in `next` that `before` did not allow; adding one to a local secret needs the value again. [pure] */
-export const addedHosts = (before: readonly string[], next: readonly string[]): string[] => {
-  const known = new Set(before.map(normalizeHost));
-  return next.filter((h) => !known.has(normalizeHost(h)));
-};
+export const addedHosts = (before: readonly string[], next: readonly string[]): string[] =>
+  uncoveredHosts(before, next);
 
 export const makeSecretSchema = (t: TranslateFn, ctx: SecretFormContext) =>
   z
@@ -67,7 +65,7 @@ export const makeSecretSchema = (t: TranslateFn, ctx: SecretFormContext) =>
         const hostAdded =
           !creating && addedHosts(ctx.secret!.allowed_hosts, v.allowed_hosts).length;
         if (hostAdded && !value) add("value", t("secrets.errors.valueRequired"));
-        else if (creating && !value) add("value", t("common.required"));
+        else if (asked && !value) add("value", t("common.required"));
         else if (asked && value && value.length < MIN_VALUE_LENGTH)
           add("value", t("secrets.errors.valueTooShort"));
       } else if (!pointerLocked) {
@@ -120,6 +118,7 @@ export const secretUpdateBody = (
   }
   if (v.locator.trim() !== secret.locator) body.locator = v.locator.trim();
   if (v.version.trim() !== secret.version) body.version = v.version.trim();
-  if (v.json_key.trim() !== secret.json_key) body.json_key = v.json_key.trim();
+  // The server keeps the key verbatim, so padding is part of it.
+  if (v.json_key !== secret.json_key) body.json_key = v.json_key;
   return body;
 };

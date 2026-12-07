@@ -321,7 +321,7 @@ function createBody(v: SecretForm): CreateSecretRequest {
       backend_id: v.backend_id,
       locator: v.locator.trim(),
       version: v.version.trim(),
-      json_key: v.json_key.trim(),
+      json_key: v.json_key,
     };
   return body;
 }
@@ -379,6 +379,9 @@ async function submit(v: SecretForm) {
     emit("update:open", false);
   } catch (err) {
     showFailure(err);
+  } finally {
+    create.reset();
+    update.reset();
   }
 }
 
