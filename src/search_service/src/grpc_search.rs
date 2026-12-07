@@ -33,6 +33,15 @@ use tracing::{Instrument, info_span};
 
 use crate::server_internal_error;
 
+/// What a querier hands back for a search job.
+#[derive(Debug)]
+pub enum JobOutput {
+    /// The querier wrote the result to this path.
+    Stored(String),
+    /// An older querier returns the result inline.
+    Inline(Box<search::Response>),
+}
+
 #[tracing::instrument(name = "service:search:grpc_search", skip_all)]
 pub async fn grpc_search(
     trace_id: &str,
@@ -67,7 +76,7 @@ pub async fn grpc_search_job(
     stream_type: StreamType,
     user_id: Option<String>,
     in_req: &search::Request,
-) -> Result<search::Response, Error> {
+) -> Result<JobOutput, Error> {
     let group = Some(RoleGroup::Background);
     let nodes = online_queriers(trace_id, group).await?;
     // the aggregation cache is per org, so the org spreads shared SQL across queriers
@@ -76,7 +85,7 @@ pub async fn grpc_search_job(
     let node = job_node(&nodes, hashed.as_deref());
     // `timeout` bounds each partition; the whole job only ends with its retention
     let timeout = config::get_config().limit.search_job_retention.max(1) as u64 * 24 * 3600;
-    search_on_node(
+    let response = send_search(
         trace_id,
         org_id,
         stream_type,
@@ -85,7 +94,8 @@ pub async fn grpc_search_job(
         node,
         timeout,
     )
-    .await
+    .await?;
+    job_output(response)
 }
 
 #[tracing::instrument(name = "service:search:grpc_search_multi", skip_all)]
@@ -205,6 +215,37 @@ async fn search_on_node(
     node: Node,
     timeout: u64,
 ) -> Result<search::Response, Error> {
+    let response = send_search(
+        trace_id,
+        org_id,
+        stream_type,
+        user_id,
+        in_req,
+        node,
+        timeout,
+    )
+    .await?;
+    Ok(json::from_slice::<search::Response>(&response.response)?)
+}
+
+fn job_output(response: proto::cluster_rpc::SearchResponse) -> Result<JobOutput, Error> {
+    match response.result_path {
+        Some(path) => Ok(JobOutput::Stored(path)),
+        None => Ok(JobOutput::Inline(Box::new(json::from_slice(
+            &response.response,
+        )?))),
+    }
+}
+
+async fn send_search(
+    trace_id: &str,
+    org_id: &str,
+    stream_type: StreamType,
+    user_id: Option<String>,
+    in_req: &search::Request,
+    node: Node,
+    timeout: u64,
+) -> Result<proto::cluster_rpc::SearchResponse, Error> {
     // make cluster request
     let node_addr = node.grpc_addr.clone();
     let grpc_span = info_span!(
@@ -218,7 +259,7 @@ async fn search_on_node(
     let stream_type = stream_type.as_str();
     let in_req = in_req.clone();
     // The caller owns the RPC so cancelling a usage check also cancels its search.
-    let response = async move {
+    async move {
         let req = bytes::Bytes::from(json::to_string(&in_req)?).to_vec();
         let mut request = tonic::Request::new(proto::cluster_rpc::SearchRequest {
             trace_id: trace_id.to_string(),
@@ -245,10 +286,7 @@ async fn search_on_node(
         Ok(response)
     }
     .instrument(grpc_span)
-    .await?;
-    let response = json::from_slice::<search::Response>(&response.response)?;
-
-    Ok(response)
+    .await
 }
 
 #[cfg(test)]
@@ -260,6 +298,23 @@ mod tests {
             name: name.to_string(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_job_reads_its_result_path_or_the_inline_result() {
+        let stored = proto::cluster_rpc::SearchResponse {
+            result_path: Some("result/x/final.result.json".into()),
+            ..Default::default()
+        };
+        assert!(
+            matches!(job_output(stored), Ok(JobOutput::Stored(p)) if p == "result/x/final.result.json")
+        );
+
+        let inline = proto::cluster_rpc::SearchResponse {
+            response: json::to_vec(&search::Response::default()).unwrap(),
+            ..Default::default()
+        };
+        assert!(matches!(job_output(inline), Ok(JobOutput::Inline(_))));
     }
 
     #[test]

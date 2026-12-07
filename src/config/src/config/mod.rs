@@ -3456,7 +3456,11 @@ pub struct Limit {
     pub scheduler_alert_calibration_interval: i64,
     #[env_config(name = "ZO_SEARCH_JOB_WORKS", default = 1)]
     pub search_job_workers: i64,
-    #[env_config(name = "ZO_SEARCH_JOB_SCHEDULE_INTERVAL", default = 10)] // seconds
+    #[env_config(
+        name = "ZO_SEARCH_JOB_SCHEDULE_INTERVAL",
+        default = 10, // seconds
+        help = "How often workers claim pending jobs and a running job checks whether it was cancelled"
+    )]
     pub search_job_scheduler_interval: i64,
     #[env_config(
         name = "ZO_SEARCH_JOB_RUN_TIMEOUT",
@@ -3469,13 +3473,13 @@ pub struct Limit {
     #[env_config(
         name = "ZO_SEARCH_JOB_TIMEOUT",
         default = 36000, // seconds
-        help = "Timeout for query"
+        help = "Query timeout for each partition of a search job"
     )]
     pub search_job_timeout: i64,
     #[env_config(
         name = "ZO_SEARCH_JOB_RETENTION",
         default = 30, // days
-        help = "Retention for search job"
+        help = "Days a search job and its result are kept; also the longest a job may run"
     )]
     pub search_job_retention: i64,
     #[env_config(name = "ZO_STARTING_EXPECT_QUERIER_NUM", default = 0)]
