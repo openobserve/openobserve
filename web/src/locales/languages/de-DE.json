@@ -36350,7 +36350,7 @@
   "autoInvestigate": {
     "greeting": "Was sollen wir untersuchen?",
     "greetingNamed": "Was sollen wir untersuchen, {name}?",
-    "tagline": "AutoInvestigate verfolgt einen Alarm, einen Vorfall oder eine Fehlerspitze über Ihre Logs, Traces und Metriken bis zu ihrer Ursache zurück.",
+    "tagline": "@:{'brand.autoInvestigate'} verfolgt einen Alarm, einen Vorfall oder eine Fehlerspitze über Ihre Logs, Traces und Metriken bis zu ihrer Ursache zurück.",
     "placeholder": "Beschreiben Sie, was schiefgelaufen ist, oder fügen Sie einen Alarm- oder Vorfall-Link ein",
     "cards": {
       "whyAlertFired": {
