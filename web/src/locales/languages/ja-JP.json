@@ -12624,6 +12624,7 @@
     "edit": "編集",
     "clone": "アラートを複製",
     "search": "アラートを検索",
+    "tagFilter": "タグで絞り込み",
     "name": "名前",
     "addConditions": "条件を追加",
     "addCondition": "条件を追加",
@@ -18747,6 +18748,7 @@
       "compareEntryHint": "このエージェントの2つのバージョンを並べて比較",
       "failedToLoad": "インサイトの読み込みに失敗しました",
       "retry": "再試行",
+      "cancelledDescription": "結果が読み込まれていません。更新してインサイトを読み込んでください。",
       "noAgentsInRange": "この範囲にエージェントはありません",
       "noAgentsDescription": "選択した時間範囲でGenAIエージェントは検出されませんでした。範囲を広げるか、ストリームタブに切り替えるか、設定でエージェントマッピングを構成してください。",
       "viewByStream": "ストリームで表示",
@@ -20326,7 +20328,14 @@
       "quality": {
         "issue": "問題",
         "multiple": "複数",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (正常 {operator} {threshold})",
+        "namedIssue": "{name}: {value} (正常: {rule})",
+        "failingScores": "失敗スコア",
+        "failingCount": "{count} 件が失敗",
+        "failingScoresLabel": "{count} 件の失敗スコア: {names} | {count} 件の失敗スコア: {names}",
+        "openEvaluator": "評価器のトレースを開く",
+        "openNamedEvaluator": "{name} の評価器トレースを開く"
       },
       "inQueue": {
         "none": "未エンキュー",
@@ -20865,6 +20874,7 @@
     "datasets": {
       "searchPlaceholder": "データセットを検索...",
       "newButton": "新しいデータセット",
+      "importButton": "データセットをインポート",
       "loadError": "データセットの読み込みに失敗しました",
       "columns": {
         "name": "名前",
@@ -20888,10 +20898,19 @@
       "deleteMessage": "{name} データセットとそのすべての項目を削除しますか？この操作は元に戻せません。",
       "deleteSuccess": "データセットを削除しました",
       "deleteError": "データセットの削除に失敗しました",
+      "import": {
+        "title": "データセットをインポート",
+        "submit": "インポート",
+        "itemsError": "データセットは作成されましたが、CSV のインポートに失敗しました。再試行するには「アイテムをインポート」を使用してください。",
+        "errors": {
+          "file": "インポートする CSV ファイルを選択してください"
+        }
+      },
       "create": {
         "title": "新しいデータセット",
         "errors": {
-          "name": "名前は必須です"
+          "name": "名前は必須です",
+          "nameInUse": "この名前は別のデータセットで既に使用されています"
         },
         "nameLabel": "名前",
         "namePlaceholder": "例: サポート返信の品質",
