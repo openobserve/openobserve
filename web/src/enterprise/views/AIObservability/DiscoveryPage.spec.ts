@@ -698,12 +698,9 @@ describe("DiscoveryPage row drill-down", () => {
       issues: [judgeIssue, codeIssue],
     });
     const wrapper = await mountPage();
-    await wrapper.get('button[data-test="discovery-quality-details-trigger"]').trigger("click");
-    await flushPromises();
-
-    expect(
-      document.querySelector('[role="dialog"][aria-label="Failing scores"]')?.textContent,
-    ).toContain("Grounded: false (healthy: true)");
+    expect(wrapper.get('[data-test="discovery-quality-cell"]').attributes("aria-label")).toContain(
+      "2 failing scores",
+    );
     expect(mockPush).not.toHaveBeenCalled();
 
     await wrapper.get(".o-row").trigger("click");

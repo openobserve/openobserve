@@ -15,57 +15,45 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
+  <OTooltip v-if="issues.length" side="bottom" hoverable max-width="24rem">
+    <span
+      class="inline-flex max-w-full items-center gap-1.5"
+      tabindex="0"
+      :aria-label="ariaLabel"
+      data-test="discovery-quality-cell"
+    >
+      <OBadge
+        size="sm"
+        :variant="isMultiple ? 'error-soft' : 'warning-soft'"
+        :icon="isMultiple ? 'report-problem' : 'warning-amber'"
+      >
+        {{ t("aiObservability.discovery.quality.failingCount", { count: issues.length }) }}
+      </OBadge>
+      <span class="text-text-secondary min-w-0 truncate text-xs">{{ names }}</span>
+    </span>
+    <template #content>
+      <ul class="space-y-1 text-xs">
+        <li v-for="issue in issues" :key="issue.scoreConfigId">
+          {{ formatDiscoveryIssue(issue, t) }}
+        </li>
+      </ul>
+    </template>
+  </OTooltip>
   <span
+    v-else
     class="inline-flex max-w-full items-center gap-1 text-xs font-medium"
     :class="isMultiple ? 'text-status-error-text' : 'text-status-warning-text'"
     data-test="discovery-quality-cell"
   >
     <OIcon :name="isMultiple ? 'report-problem' : 'warning-amber'" size="sm" class="shrink-0" />
-    <OPopover
-      v-if="issues.length"
-      :aria-label="t('aiObservability.discovery.quality.failingScores')"
-    >
-      <template #trigger>
-        <OButton
-          variant="ghost-neutral"
-          size="xs"
-          icon-right="expand-more"
-          class="min-w-0"
-          :aria-label="
-            t('aiObservability.discovery.quality.showIssueDetails', {
-              summary: raw(issueSummary.label + issueSummary.remainder),
-            })
-          "
-          data-test="discovery-quality-details-trigger"
-          @click.stop
-        >
-          <span class="flex min-w-0 items-baseline">
-            <OTruncatedText :tooltip="false">{{ issueSummary.label }}</OTruncatedText>
-            <span v-if="issueSummary.remainder" class="shrink-0 whitespace-pre">
-              {{ issueSummary.remainder }}
-            </span>
-          </span>
-        </OButton>
-      </template>
-      <ul
-        class="text-text-body max-h-[min(50vh,var(--reka-popper-available-height,50vh))] w-96 max-w-[calc(100vw-1.5rem)] space-y-1 overflow-y-auto p-3 text-sm wrap-anywhere"
-        tabindex="0"
-      >
-        <li v-for="issue in issues" :key="issue.scoreConfigId">
-          {{ formatDiscoveryIssue(issue, t) }}
-        </li>
-      </ul>
-    </OPopover>
-    <template v-else>
-      {{
-        isMultiple
-          ? t("aiObservability.discovery.quality.multiple")
-          : t("aiObservability.discovery.quality.issue")
-      }}
-      <span v-if="issueCount > 1" class="text-text-secondary text-2xs tabular-nums">
-        {{ t("aiObservability.discovery.quality.issueCount", { count: issueCount }) }}
-      </span>
-    </template>
+    {{
+      isMultiple
+        ? t("aiObservability.discovery.quality.multiple")
+        : t("aiObservability.discovery.quality.issue")
+    }}
+    <span v-if="issueCount > 1" class="text-text-secondary text-2xs tabular-nums">
+      {{ t("aiObservability.discovery.quality.issueCount", { count: issueCount }) }}
+    </span>
   </span>
 </template>
 
@@ -106,10 +94,9 @@ export function formatDiscoveryIssue(issue: LlmDiscoveryIssue, t: TranslateFn) {
 <script setup lang="ts">
 import { computed } from "vue";
 import { useI18nTyped } from "@/types/i18n";
-import OButton from "@/lib/core/Button/OButton.vue";
+import OBadge from "@/lib/core/Badge/OBadge.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
-import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
-import OPopover from "@/lib/overlay/Popover/OPopover.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { DiscoveryQuality } from "@/services/llm-discovery.service";
 
 defineOptions({ name: "DiscoveryQualityCell" });
@@ -119,26 +106,15 @@ const props = withDefaults(
   { issueCount: 1, issues: () => [] },
 );
 
-const { t, locale } = useI18nTyped();
+const { t } = useI18nTyped();
 
 const isMultiple = computed(() => props.quality === "multiple");
-const listFormatter = computed(() => new Intl.ListFormat(locale.value, { type: "conjunction" }));
-const issueSummary = computed(() => {
-  const [first, second] = props.issues;
-  if (!second) return { label: formatDiscoveryIssue(first, t), remainder: "" };
-  const names = [first.scoreConfigName, second.scoreConfigName];
-  const count = props.issues.length - 2;
-  if (!count) return { label: raw(listFormatter.value.format(names)), remainder: "" };
-
-  names.push(t("aiObservability.discovery.quality.moreIssues", { count }, count));
-  let label = "";
-  let remainder = "";
-  let namesSeen = 0;
-  for (const part of listFormatter.value.formatToParts(names)) {
-    if (namesSeen < 2) label += part.value;
-    else remainder += part.value;
-    if (part.type === "element") namesSeen++;
-  }
-  return { label: raw(label), remainder: raw(remainder) };
-});
+const names = computed(() => props.issues.map((i) => i.scoreConfigName).join(", "));
+const ariaLabel = computed(() =>
+  t(
+    "aiObservability.discovery.quality.failingScoresLabel",
+    { count: props.issues.length, names: raw(names.value) },
+    props.issues.length,
+  ),
+);
 </script>

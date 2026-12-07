@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
+import { enableAutoUnmount, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it } from "vitest";
 import type { LlmDiscoveryIssue } from "@/services/llm-discovery.service";
 import DiscoveryQualityCell from "./DiscoveryQualityCell.vue";
@@ -84,58 +84,54 @@ const cases = [
   ],
 ] as const;
 
+const OTooltipStub = {
+  template: '<div><slot /><div data-test="tip"><slot name="content" /></div></div>',
+};
+
+function mountCell(props: Record<string, unknown>) {
+  return mount(DiscoveryQualityCell, {
+    props: props as never,
+    global: { stubs: { OTooltip: OTooltipStub } },
+  });
+}
+
 describe("DiscoveryQualityCell", () => {
-  it.each(cases)("shows one %s failure in amber", (_, failure, label) => {
-    const wrapper = mount(DiscoveryQualityCell, { props: { quality: "issue", issues: [failure] } });
+  it.each(cases)("lists one %s failure in the tooltip with a warning chip", (_, failure, label) => {
+    const wrapper = mountCell({ quality: "issue", issues: [failure] });
 
     const cell = wrapper.get('[data-test="discovery-quality-cell"]');
-    expect(cell.text()).toBe(label);
-    expect(cell.classes()).toContain("text-status-warning-text");
+    expect(cell.text()).toContain("1 failing");
+    expect(cell.text()).toContain(failure.scoreConfigName);
+    expect(cell.html()).toContain("bg-badge-warning-soft-bg");
+    expect(wrapper.get('[data-test="tip"]').text()).toBe(label);
   });
 
-  it("summarizes long score names in red and discloses all failures from a focusable button", async () => {
-    const failures = [cases[0], cases[1], cases[4], cases[5]];
-    const longName = "Relevance to the original customer request and all preceding messages";
-    const wrapper = mount(DiscoveryQualityCell, {
-      props: {
-        quality: "multiple",
-        issueCount: 4,
-        issues: [
-          { ...relevance, scoreConfigName: longName },
-          ...failures.slice(1).map(([, failure]) => failure),
-        ],
-      },
-      attachTo: document.body,
-    });
+  it("shows an error chip, joined names and every issue for multiple failures", () => {
+    const failures = [relevance, hallucinations, tone, grounded];
+    const wrapper = mountCell({ quality: "multiple", issueCount: 4, issues: failures });
 
     const cell = wrapper.get('[data-test="discovery-quality-cell"]');
-    expect(cell.text()).toBe(`${longName}, Hallucinations, and 2 more`);
-    expect(cell.classes()).toContain("text-status-error-text");
-
-    const trigger = cell.get<HTMLButtonElement>("button");
-    expect(trigger.element.tabIndex).toBe(0);
-    trigger.element.focus();
-    await trigger.trigger("click");
-    await flushPromises();
-
-    const popover = document.querySelector('[role="dialog"][aria-label="Failing scores"]');
-    expect(popover?.textContent).toContain(`${longName} 0.20 (healthy ≥ 0.7)`);
-    for (const [, , label] of failures.slice(1)) expect(popover?.textContent).toContain(label);
+    expect(cell.text()).toContain("4 failing");
+    expect(cell.text()).toContain("Relevance, Hallucinations, Tone, Grounded");
+    expect(cell.html()).toContain("bg-badge-error-soft-bg");
+    expect(cell.classes()).toContain("max-w-full");
+    const tips = wrapper.findAll('[data-test="tip"] li').map((li) => li.text());
+    expect(tips).toEqual(cases.filter((c) => failures.includes(c[1] as never)).map((c) => c[2]));
   });
 
-  it("lists both score names without a remainder when two failed", () => {
-    const wrapper = mount(DiscoveryQualityCell, {
-      props: { quality: "multiple", issueCount: 2, issues: [tone, grounded] },
-    });
-    expect(wrapper.get('[data-test="discovery-quality-cell"]').text()).toBe("Tone and Grounded");
+  it("is focusable and names the failing scores for screen readers", () => {
+    const wrapper = mountCell({ quality: "multiple", issueCount: 2, issues: [tone, grounded] });
+    const cell = wrapper.get('[data-test="discovery-quality-cell"]');
+    expect(cell.attributes("tabindex")).toBe("0");
+    expect(cell.attributes("aria-label")).toBe("2 failing scores: Tone, Grounded");
   });
 
   it("keeps the aggregate labels when no score details are present", async () => {
-    const wrapper = mount(DiscoveryQualityCell, { props: { quality: "issue" } });
+    const wrapper = mountCell({ quality: "issue" });
     const cell = wrapper.get('[data-test="discovery-quality-cell"]');
     expect(cell.text()).toBe("Issue");
 
     await wrapper.setProps({ quality: "multiple", issueCount: 3, issues: [] });
-    expect(cell.text()).toBe("Multiple (3)");
+    expect(wrapper.get('[data-test="discovery-quality-cell"]').text()).toBe("Multiple (3)");
   });
 });

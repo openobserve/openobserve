@@ -20416,9 +20416,9 @@
         "issueCount": "({count})",
         "numericIssue": "{name} {value} (healthy {operator} {threshold})",
         "namedIssue": "{name}: {value} (healthy: {rule})",
-        "moreIssues": "{count} more | {count} more",
         "failingScores": "Failing scores",
-        "showIssueDetails": "{summary}. Show failing scores",
+        "failingCount": "{count} failing",
+        "failingScoresLabel": "{count} failing score: {names} | {count} failing scores: {names}",
         "openEvaluator": "Open evaluator trace",
         "openNamedEvaluator": "Open evaluator trace for {name}"
       },
