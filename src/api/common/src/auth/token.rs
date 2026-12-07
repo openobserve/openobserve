@@ -135,16 +135,6 @@ async fn authorize_dex_identity(
 
     let path = routed_path(req_data.uri.path());
     let path_columns = path.split('/').collect::<Vec<&str>>();
-    // A Dex session token is an external SSO identity, so a blocked email is denied on every
-    // request, ahead of user resolution so the special-allow arms (invites, org list, MCP) too.
-    if matches!(
-        o2_enterprise::enterprise::domain_management::evaluate_cached(user_id).await,
-        o2_enterprise::enterprise::domain_management::meta::AccessDecision::Deny
-    ) {
-        log::warn!("Blocked external identity denied at session token validation: {user_id}");
-        return Err(AuthError::Unauthorized("Unauthorized Access".to_string()));
-    }
-
     // member_subscription runs before the user joins the org, so the user is checked in the users
     // table rather than by org membership.
     let is_member_subscription = path_columns
@@ -226,7 +216,8 @@ async fn authorize_dex_identity(
         is_member_subscription,
         is_top_level_org_list(&path_columns, &auth_info.method),
     );
-    if sso_identity::check_sso_request(user_id, sub, iat, token, user.as_ref(), path)
+    let read = super::sso_binding::AuthorityRead::Cached;
+    if sso_identity::check_sso_request(user_id, sub, iat, token, user.as_ref(), path, read)
         .await
         .is_err()
     {

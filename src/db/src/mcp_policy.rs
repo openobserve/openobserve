@@ -31,6 +31,14 @@ pub async fn put_switch(org: &str, switch: Switch, on: bool, now: i64) -> anyhow
     .await
 }
 
+pub async fn put_read_only(org: &str, email: &str, on: bool, now: i64) -> anyhow::Result<i64> {
+    let key = policy::read_only_key(org, email)?;
+    write_then_send(&key, || async {
+        Ok(policy::put_read_only(org, email, on, now).await?)
+    })
+    .await
+}
+
 /// `subject` is a user's email, or `_all` for every user in `org`.
 pub async fn bump_not_before(org: &str, subject: &str, now: i64) -> anyhow::Result<i64> {
     let key = policy::not_before_key(org, subject)?;
@@ -45,6 +53,16 @@ pub async fn revoke_user_everywhere(email: &str, now: i64) -> anyhow::Result<()>
     let key = policy::user_cut_off_key(email)?;
     write_then_send(&key, || async {
         Ok(policy::bump_user_cut_off(email, now).await?)
+    })
+    .await?;
+    Ok(())
+}
+
+/// Like `revoke_user_everywhere` for a person who stays: a new sign-in may connect apps at once.
+pub async fn revoke_sign_ins(email: &str, now: i64) -> anyhow::Result<()> {
+    let key = policy::user_cut_off_key(email)?;
+    write_then_send(&key, || async {
+        Ok(policy::cut_off_user(email, now).await?)
     })
     .await?;
     Ok(())

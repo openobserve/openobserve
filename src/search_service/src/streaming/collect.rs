@@ -137,7 +137,6 @@ async fn search_stream_collect(
         fallback_order_by_col,
         None, // audit_ctx: the collecting caller audits at its own layer
         is_multi_stream_search,
-        false, // extract_patterns
         // A background job keeps its whole window; the _search handler already clamped its own.
         true, // skip_max_query_range
     ));

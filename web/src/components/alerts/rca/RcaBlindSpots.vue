@@ -117,6 +117,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed, ref, useId } from "vue";
 import { useRouter, type RouteLocationRaw } from "vue-router";
+import { useStore } from "vuex";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
@@ -124,6 +125,7 @@ import { useI18nTyped, type I18nText } from "@/types/i18n";
 import type { RcaBlindSpot, RcaBlindSpotFix } from "@/services/incidents";
 import { rcaBlindSpotFeature, rcaBlindSpotRoute } from "@/utils/incidents/rcaEvidenceLinks";
 import { useLicenseLock } from "@/composables/useFeatureLock";
+import { isOrgAdmin } from "@/utils/orgAdmin";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import RcaFoldRow from "./RcaFoldRow.vue";
 
@@ -150,6 +152,8 @@ defineEmits<{
 const { t } = useI18nTyped();
 const router = useRouter();
 const headingId = useId();
+const store = useStore();
+const isAdmin = computed(() => isOrgAdmin(store?.state));
 const featureLocks = {
   ai_toolsets: useLicenseLock("ai_toolsets"),
   pipelines: useLicenseLock("pipelines"),
@@ -184,7 +188,7 @@ const actions = computed(() => {
     { label: I18nText; icon: IconName; route: RouteLocationRaw; lockedReason: I18nText | null }
   > = {};
   for (const spot of props.blindSpots) {
-    const route = rcaBlindSpotRoute(spot.fix, props.org);
+    const route = rcaBlindSpotRoute(spot.fix, props.org, isAdmin.value);
     const action = actionLabel(spot.fix);
     const feature = rcaBlindSpotFeature(spot.fix);
     const lock = feature ? featureLocks[feature] : null;

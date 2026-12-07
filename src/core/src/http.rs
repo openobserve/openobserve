@@ -124,6 +124,11 @@ impl From<AlertError> for Response {
             | AlertError::AlertSourceOfSlos { .. }
             | AlertError::AlertReferencedByComposites { .. }
             | AlertError::AlertSourceEditBreaksSlos { .. } => MetaHttpResponse::conflict(value),
+            AlertError::EditConflict => {
+                let mut body = MetaHttpResponse::error(StatusCode::CONFLICT, &value);
+                body.error_detail = Some(crate::alerts::alert::EDIT_CONFLICT_DETAIL.to_string());
+                (StatusCode::CONFLICT, Json(body)).into_response()
+            }
             AlertError::CompositeGraphLockUnavailable(_) => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 Json(MetaHttpResponse::error(StatusCode::SERVICE_UNAVAILABLE, value)),
@@ -215,6 +220,9 @@ impl From<DashboardError> for Response {
             DashboardError::MoveMissingFolderParam => MetaHttpResponse::bad_request(
                 "Please specify from & to folder from dashboard movement",
             ),
+            DashboardError::MoveSourceFolderChanged => {
+                MetaHttpResponse::conflict(DashboardError::MoveSourceFolderChanged)
+            }
             DashboardError::MoveDestinationFolderNotFound
             | DashboardError::CreateFolderNotFound => {
                 MetaHttpResponse::not_found("Folder not found")

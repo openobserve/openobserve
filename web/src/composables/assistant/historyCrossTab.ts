@@ -336,7 +336,19 @@ export function createHistoryCrossTab(ctx: HistoryCtx, records: HistoryRecords) 
 
   return {
     elsewhere: (sid: Sid | null) => (sid ? (elsewhere.views[sid] ?? null) : null),
-    refreshElsewhere: (sid: Sid) => elsewhere.refresh(sid),
+    refreshElsewhere(sid: Sid) {
+      if (elsewhere.views[sid]) return elsewhere.refresh(sid);
+      const session = ctx.session(sid);
+      // A queued approval can outlive its turn and have no follow watcher.
+      if (
+        ctx.serverMode() &&
+        session?.record.serverBacked &&
+        session.pendingApproval &&
+        session.userOrgKey === ctx.key() &&
+        session.org === deps.org()
+      )
+        void deps.approvals?.()?.reconcile(sid);
+    },
     takeHandedCard,
     dispose() {
       stopLocks();

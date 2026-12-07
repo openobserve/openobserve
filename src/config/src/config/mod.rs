@@ -1210,6 +1210,7 @@ pub struct Config {
     pub db_monitoring: DatabaseMonitoring,
     pub service_versions: ServiceVersions,
     pub self_profiles: SelfProfiles,
+    pub ai_chat_sharing: AiChatSharing,
     pub public_ai_chat: PublicAiChat,
     pub status_page_domain: StatusPageDomain,
 }
@@ -1361,13 +1362,24 @@ impl std::fmt::Debug for StatusPageDomain {
     }
 }
 
+/// Sharing of AI chats, in the org and through public links.
+#[derive(Debug, Serialize, EnvConfig, Default)]
+pub struct AiChatSharing {
+    #[env_config(
+        name = "ZO_AI_CHAT_SHARING_ENABLED",
+        default = false,
+        help = "Allow AI chats to be shared, both with members of the org and through public links. Off by default. Chat history must also be on; public links also need ZO_PUBLIC_AI_CHAT_ENABLED."
+    )]
+    pub enabled: bool,
+}
+
 /// Unauthenticated read-only links to shared AI chats.
 #[derive(Debug, Serialize, EnvConfig, Default)]
 pub struct PublicAiChat {
     #[env_config(
         name = "ZO_PUBLIC_AI_CHAT_ENABLED",
         default = false,
-        help = "Allow AI chats to be shared through public links. Off by default; the public route only exists when this is true."
+        help = "Allow AI chats to be shared through public links. Off by default; needs ZO_AI_CHAT_SHARING_ENABLED too, and the public route only exists when both are true."
     )]
     pub enabled: bool,
     #[env_config(
@@ -2084,9 +2096,21 @@ pub struct Http {
                 CloudFrontViewerAddress (AWS CloudFront), ConnectInfo (TCP peer). Default \
                 covers the common k8s ingresses. Only list sources whose proxy is actually \
                 in front of this server; clients can spoof any header the server trusts \
-                without an upstream to terminate it."
+                without an upstream to terminate it. Headers count only on connections from \
+                ZO_HTTP_TRUSTED_PROXIES."
     )]
     pub real_ip_source: String,
+    #[env_config(
+        name = "ZO_HTTP_TRUSTED_PROXIES",
+        default = "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,fc00::/7",
+        help = "Comma-separated addresses or CIDRs of the proxies in front of this server. The \
+                ZO_HTTP_REAL_IP_SOURCE headers count only on connections from these peers, and \
+                RightmostXForwardedFor skips their hops; any other peer is itself the client. \
+                Default: loopback, private and CGNAT ranges. Add the ranges of proxies or CDNs \
+                on public addresses, and keep the cluster ranges, since nodes forward requests \
+                to each other. 0.0.0.0/0,::/0 trusts every peer."
+    )]
+    pub trusted_proxies: String,
 }
 
 #[derive(Serialize, EnvConfig, Default)]
@@ -2844,7 +2868,7 @@ pub struct Common {
     #[env_config(
         name = "ZO_REGEX_PATTERNS_SOURCE_URL",
         default = "https://raw.githubusercontent.com/openobserve/sdr_patterns/main/regex.json",
-        help = "URL for built-in regex patterns JSON source. Can be customized to use different pattern libraries."
+        help = "URL for built-in regex patterns JSON source. Can be customized to use different pattern libraries. Empty, or a failed fetch, serves the copy compiled into the binary."
     )]
     pub regex_patterns_source_url: String,
     #[env_config(
@@ -3444,7 +3468,11 @@ pub struct Limit {
     pub scheduler_alert_calibration_interval: i64,
     #[env_config(name = "ZO_SEARCH_JOB_WORKS", default = 1)]
     pub search_job_workers: i64,
-    #[env_config(name = "ZO_SEARCH_JOB_SCHEDULE_INTERVAL", default = 10)] // seconds
+    #[env_config(
+        name = "ZO_SEARCH_JOB_SCHEDULE_INTERVAL",
+        default = 10, // seconds
+        help = "How often workers claim pending jobs and a running job checks whether it was cancelled"
+    )]
     pub search_job_scheduler_interval: i64,
     #[env_config(
         name = "ZO_SEARCH_JOB_RUN_TIMEOUT",
@@ -3457,13 +3485,13 @@ pub struct Limit {
     #[env_config(
         name = "ZO_SEARCH_JOB_TIMEOUT",
         default = 36000, // seconds
-        help = "Timeout for query"
+        help = "Query timeout for each partition of a search job"
     )]
     pub search_job_timeout: i64,
     #[env_config(
         name = "ZO_SEARCH_JOB_RETENTION",
         default = 30, // days
-        help = "Retention for search job"
+        help = "Days a search job and its result are kept; also the longest a job may run"
     )]
     pub search_job_retention: i64,
     #[env_config(name = "ZO_STARTING_EXPECT_QUERIER_NUM", default = 0)]

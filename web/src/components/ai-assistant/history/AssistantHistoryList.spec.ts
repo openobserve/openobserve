@@ -32,6 +32,7 @@ import AssistantHistoryList, {
   INVESTIGATION_AUTO_PAGES,
   VIRTUAL_FROM,
 } from "./AssistantHistoryList.vue";
+import AssistantHistoryRow from "./AssistantHistoryRow.vue";
 import { SEARCH_DEBOUNCE_MS } from "./useChatSearch";
 
 const { fake, exporter, listOrgRcaRuns } = vi.hoisted(() => ({
@@ -94,17 +95,28 @@ async function setup(
     seed = SEED,
     canChat = "yes" as const,
     persistence = false,
+    sharing = true,
     historySearch = false,
     patchHistory = (history: any) => history,
+    stubRows = false,
   } = {},
 ) {
-  fake.current = fakeAssistant("available", { persistence, canChat, historySearch }, {}, 80, true);
+  fake.current = fakeAssistant(
+    "available",
+    { persistence, sharing, canChat, historySearch },
+    {},
+    80,
+    true,
+  );
   for (const row of seed) fake.current.db.rows.set(row.id, structuredClone(row));
   fake.current.history = patchHistory(fake.current.history);
   const router = fakeRouter();
   const wrapper = mount(AssistantHistoryList, {
     props: { mode: "panel", currentSid: null, container: "sidebar", ...props },
-    global: { plugins: [router, fakeVuex()], stubs: historyStubs },
+    global: {
+      plugins: [router, fakeVuex()],
+      stubs: { ...historyStubs, AssistantHistoryRow: stubRows },
+    },
     attachTo: document.body,
   });
   await flushPromises();
@@ -352,6 +364,16 @@ describe("AssistantHistoryList", () => {
     expect(rowButtons(wrapper)).toHaveLength(SEED.length);
   });
 
+  it("hides Shared links and reads no links when the deployment turns sharing off", async () => {
+    vi.mocked(aiChatShare.listMine).mockClear();
+    const { wrapper } = await setup({}, { persistence: true, sharing: false });
+    await wrapper.get('[data-test="assistant-history-list-menu"]').trigger("click");
+    await flushPromises();
+    expect(document.body.querySelector('[data-test="assistant-history-shared-links"]')).toBeNull();
+    expect(aiChatShare.listMine).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
   it("offers Auto-runs and Shared only where the server keeps them", async () => {
     const ids = (wrapper: Awaited<ReturnType<typeof setup>>["wrapper"]) =>
       wrapper.findAll('[data-test^="assistant-history-view-"]').map((el) => el.text());
@@ -463,19 +485,19 @@ describe("AssistantHistoryList", () => {
     const many = Array.from({ length: VIRTUAL_FROM + 10 }, (_, i) =>
       record(i + 1, NOW - i * 60_000),
     );
-    const { wrapper } = await setup({}, { seed: many });
+    const { wrapper } = await setup({}, { seed: many, stubRows: true });
     const list = wrapper.get('[data-test="assistant-history-list"]');
     expect(list.attributes("data-virtual")).toBe("");
     expect(list.attributes("role")).toBe("list");
-    expect(wrapper.findAll('[data-test="assistant-history-row"]').length).toBeLessThan(many.length);
+    expect(wrapper.findAllComponents(AssistantHistoryRow).length).toBeLessThan(many.length);
   });
 
   it("keeps the rows a plain list at the threshold", async () => {
     const many = Array.from({ length: VIRTUAL_FROM }, (_, i) => record(i + 1, NOW - i * 60_000));
-    const { wrapper } = await setup({}, { seed: many });
+    const { wrapper } = await setup({}, { seed: many, stubRows: true });
     const list = wrapper.get('[data-test="assistant-history-list"]');
     expect(list.attributes("data-virtual")).toBeUndefined();
-    expect(wrapper.findAll('[data-test="assistant-history-row"]')).toHaveLength(VIRTUAL_FROM);
+    expect(wrapper.findAllComponents(AssistantHistoryRow)).toHaveLength(VIRTUAL_FROM);
   });
 
   it("renders read-only for a role that can list but not chat", async () => {

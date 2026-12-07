@@ -225,7 +225,7 @@ impl LoginFailure {
         message
     }
 
-    /// The `sso_error` page that names this refused SSO sign-in; `None` keeps the generic page.
+    /// The `sso_error` page a refused SSO sign-in lands on; `None` keeps the code page.
     fn named_page(self) -> Option<&'static str> {
         match self {
             // The allowlist is a rule about the domain, so naming it reveals no account.

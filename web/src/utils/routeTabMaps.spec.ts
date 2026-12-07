@@ -123,6 +123,18 @@ describe("resolveTab", () => {
       expect(resolveTab("networking", "netflow", "netflow")).toBe("netflow");
     });
 
+    it("networking – snmp", () => {
+      expect(resolveTab("networking", "snmp", "netflow")).toBe("snmp");
+    });
+
+    it("networking – gnmi", () => {
+      expect(resolveTab("networking", "gnmi", "netflow")).toBe("gnmi");
+    });
+
+    it("networking – redfish", () => {
+      expect(resolveTab("networking", "redfish", "netflow")).toBe("redfish");
+    });
+
     it("others – airflow", () => {
       expect(resolveTab("others", "airflow", "airflow")).toBe("airflow");
     });
@@ -453,8 +465,8 @@ describe("ROUTE_TAB_MAPS", () => {
       expect(Object.keys(ROUTE_TAB_MAPS["message-queues"])).toHaveLength(3);
     });
 
-    it("networking has 1 entry", () => {
-      expect(Object.keys(ROUTE_TAB_MAPS.networking)).toHaveLength(1);
+    it("networking has 4 entries", () => {
+      expect(Object.keys(ROUTE_TAB_MAPS.networking)).toHaveLength(4);
     });
 
     it("others has 4 entries", () => {

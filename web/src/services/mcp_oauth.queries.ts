@@ -18,7 +18,7 @@ import mcpOAuth from "./mcp_oauth";
 import { mcpOAuthKeys } from "./mcp_oauth.querykeys";
 import { LIVE_STALE_TIME } from "@/composables/query/cachePolicy";
 import { queryClient } from "@/composables/query/queryClient";
-import type { McpPolicySwitch } from "@/types/mcpOAuth";
+import type { McpAccess, McpPolicySwitch } from "@/types/mcpOAuth";
 
 const nextCursor = (last: { next_cursor: string | null }) => last.next_cursor || undefined;
 
@@ -74,10 +74,10 @@ export const narrowMyGrantMutation = () =>
     meta: { silentError: true },
   });
 
-export const narrowGrantMutation = (org: string) =>
+export const setGrantAccessMutation = (org: string) =>
   mutationOptions({
-    mutationFn: async (vars: { userId: string; grantId: string }) => {
-      await mcpOAuth.narrowGrant(org, vars.userId, vars.grantId);
+    mutationFn: async (vars: { userId: string; grantId: string; access: McpAccess }) => {
+      await mcpOAuth.setGrantAccess(org, vars.userId, vars.grantId, vars.access);
     },
     meta: { invalidates: [mcpOAuthKeys.all(org)], silentError: true },
   });

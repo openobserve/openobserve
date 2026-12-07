@@ -28,7 +28,7 @@ import {
 import { logsErrorMessage } from "@/utils/common";
 import { getFunctionErrorMessage } from "@/utils/zincutils";
 import { useI18nTyped, raw, type I18nText } from "@/types/i18n";
-import { convertDateToTimestamp } from "@/utils/date";
+import { DateTime } from "luxon";
 import { useLogsHighlighter } from "@/composables/useLogsHighlighter";
 import { rangesFromServerError } from "@/utils/query/sqlDiagnostics";
 import { useLogsAutoRun } from "@/composables/useLogs/logsAutoRun";
@@ -367,50 +367,20 @@ export const useSearchResponseHandler = () => {
       response.content.results.hits.length > 0 &&
       payload.traceId !== zeroFilledTraceId
     ) {
-      let date = new Date();
-      const startDateTime = range.start_time / 1000;
-      const endDateTime = range.end_time / 1000;
-      const nowString = response.content.results.hits[0].zo_sql_key;
-      const now = new Date(nowString);
-      const day = String(now.getDate()).padStart(2, "0");
-      const month = String(now.getMonth() + 1).padStart(2, "0");
-      const year = now.getFullYear();
-      const dateToBePassed = `${day}-${month}-${year}`;
-      const hours = String(now.getHours()).padStart(2, "0");
-      let minutes = String(now.getMinutes()).padStart(2, "0");
-      if ((searchObj.data.histogramInterval ?? 0) / 1000 <= 9999) {
-        minutes = String(now.getMinutes() + 1).padStart(2, "0");
-      }
-      const time = `${hours}:${minutes}`;
-      const currentTimeToBePassed = convertDateToTimestamp(dateToBePassed, time, "UTC");
       if (!searchObj.data.histogramInterval) {
         console.error("Error processing histogram data:", "histogramInterval is not set");
         searchObj.loadingHistogram = false;
         return;
       }
 
-      for (
-        let currentTime: any = currentTimeToBePassed.timestamp / 1000;
-        currentTime < endDateTime;
-        currentTime += searchObj.data.histogramInterval / 1000
-      ) {
-        date = new Date(currentTime);
-        histogramResults.value.push({
-          zo_sql_key: date.toISOString().slice(0, 19),
-          zo_sql_num: 0,
-        });
-      }
-      for (
-        let currentTime: any = currentTimeToBePassed.timestamp / 1000;
-        currentTime > startDateTime;
-        currentTime -= searchObj.data.histogramInterval / 1000
-      ) {
-        date = new Date(currentTime);
-        histogramResults.value.push({
-          zo_sql_key: date.toISOString().slice(0, 19),
-          zo_sql_num: 0,
-        });
-      }
+      histogramResults.value.push(
+        ...buildHistogramZeroFill(
+          response.content.results.hits[0].zo_sql_key,
+          range.start_time / 1000,
+          range.end_time / 1000,
+          searchObj.data.histogramInterval / 1000,
+        ),
+      );
       zeroFilledTraceId = payload.traceId;
     }
 
@@ -720,5 +690,25 @@ export const useSearchResponseHandler = () => {
     trimPageCountExtraHit,
   };
 };
+
+// Steps from a real bucket key so the fill keeps the backend's bucket alignment;
+// the first bucket is the one containing startMs, the last one starts before endMs.
+function buildHistogramZeroFill(
+  bucketKey: string,
+  startMs: number,
+  endMs: number,
+  intervalMs: number,
+): { zo_sql_key: string; zo_sql_num: number }[] {
+  const anchorMs = DateTime.fromISO(bucketKey, { zone: "UTC" }).toMillis();
+  if (!Number.isFinite(anchorMs) || !(intervalMs > 0)) return [];
+
+  const buckets: { zo_sql_key: string; zo_sql_num: number }[] = [];
+  const firstMs = anchorMs - Math.ceil((anchorMs - startMs) / intervalMs) * intervalMs;
+  for (let t = firstMs; t < endMs; t += intervalMs) {
+    buckets.push({ zo_sql_key: new Date(t).toISOString().slice(0, 19), zo_sql_num: 0 });
+  }
+
+  return buckets;
+}
 
 export default useSearchResponseHandler;

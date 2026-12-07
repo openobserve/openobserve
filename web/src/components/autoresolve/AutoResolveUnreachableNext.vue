@@ -21,6 +21,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <span class="text-text-secondary">{{ t("autoresolve.run.outcome.unreachableNext") }}</span>
     <router-link
+      v-if="isAdmin"
       :to="toolsetsRoute(orgId)"
       class="text-text-link font-semibold hover:underline"
       data-test="autoresolve-unreachable-check-toolsets"
@@ -38,12 +39,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
+import { computed } from "vue";
+import { useStore } from "vuex";
 import { useOrgId } from "@/composables/query/useOrgId";
 import { useI18nTyped } from "@/types/i18n";
 import { toolsetsRoute } from "@/utils/autoresolve/autoresolveText";
+import { isOrgAdmin } from "@/utils/orgAdmin";
 
 defineProps<{ goal: string }>();
 
 const { t } = useI18nTyped();
 const orgId = useOrgId();
+const store = useStore();
+// The AI Toolsets page is admin only.
+const isAdmin = computed(() => isOrgAdmin(store?.state));
 </script>

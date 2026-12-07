@@ -113,7 +113,7 @@ pub enum ToolAccess {
     /// A person without `PUT` on the org's MCP permission: only tools whose `x-o2-mcp` states
     /// `enabled` and `readOnlyHint` true.
     RoleReadOnly,
-    /// An OAuth connection the person made read-only: the tools `RoleReadOnly` reaches.
+    /// An OAuth connection the person or an admin made read-only: the tools `RoleReadOnly` reaches.
     GrantReadOnly,
 }
 

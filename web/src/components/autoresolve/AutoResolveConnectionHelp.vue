@@ -23,6 +23,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <span class="flex flex-wrap gap-x-3 gap-y-1">
       <!-- A new tab keeps the goal and the chosen MCPs on this page. -->
       <a
+        v-if="isAdmin"
         :href="toolsetsHref"
         target="_blank"
         rel="noopener noreferrer"
@@ -47,8 +48,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed } from "vue";
 import { useRouter } from "vue-router";
+import { useStore } from "vuex";
 import { useOrgId } from "@/composables/query/useOrgId";
 import { useI18nTyped } from "@/types/i18n";
+import { isOrgAdmin } from "@/utils/orgAdmin";
 import { AI_TOOLSETS_DOCS_URL, toolsetsRoute } from "@/utils/autoresolve/autoresolveText";
 
 defineProps<{ testPrefix: string }>();
@@ -56,5 +59,8 @@ defineProps<{ testPrefix: string }>();
 const { t } = useI18nTyped();
 const router = useRouter();
 const orgId = useOrgId();
+const store = useStore();
+// The AI Toolsets page is admin only.
+const isAdmin = computed(() => isOrgAdmin(store?.state));
 const toolsetsHref = computed(() => router.resolve(toolsetsRoute(orgId.value)).href);
 </script>

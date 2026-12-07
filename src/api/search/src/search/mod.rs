@@ -212,9 +212,6 @@ pub async fn search(
         return MetaHttpResponse::bad_request(e);
     }
 
-    if let Ok(sql) = config::utils::query_select_utils::replace_o2_custom_patterns(&req.query.sql) {
-        req.query.sql = sql;
-    };
     req.clear_cache = get_clear_cache_from_request(&url_query);
     req.use_cache = get_use_cache_from_request(&url_query) && !req.clear_cache;
 
@@ -1021,9 +1018,6 @@ async fn values_inner(
             Err(e) => return MetaHttpResponse::bad_request(e),
         },
     };
-    if let Ok(sql) = config::utils::query_select_utils::replace_o2_custom_patterns(&query_sql) {
-        query_sql = sql;
-    }
 
     let keyword = query.get("keyword").map_or("", |v| v.trim());
     let no_count = match query.get("no_count") {
@@ -1175,11 +1169,6 @@ async fn values_inner(
         };
         let mut req = req.clone();
         req.query.sql = sql;
-        if let Ok(sql) =
-            config::utils::query_select_utils::replace_o2_custom_patterns(&req.query.sql)
-        {
-            req.query.sql = sql;
-        }
 
         let search_res = SearchService::cache::search(
             &trace_id,
@@ -1625,10 +1614,6 @@ pub async fn search_partition(
         }
     }
 
-    if let Ok(sql) = config::utils::query_select_utils::replace_o2_custom_patterns(&req.sql) {
-        req.sql = sql;
-    }
-
     if let Err(e) = req.decode() {
         return MetaHttpResponse::bad_request(e);
     }
@@ -1984,10 +1969,6 @@ pub async fn result_schema(
         .and_then(|v| v.to_lowercase().parse::<bool>().ok())
         .unwrap_or_default();
 
-    if let Ok(sql) = config::utils::query_select_utils::replace_o2_custom_patterns(&req.query.sql) {
-        req.query.sql = sql;
-    };
-
     // set search event type
     req.search_type = match get_client_search_type(req.search_type, &url_query) {
         Ok(v) => v,
@@ -2074,6 +2055,8 @@ pub async fn result_schema(
                 .into_response();
         }
     };
+    // From the resolved SQL like the schema below, so the drilldown WHERE is the one that runs.
+    let where_info = extract_where(&sql.sql);
 
     let res_schema = match get_result_schema(sql, is_streaming, use_cache).await {
         Ok(v) => v,
@@ -2176,8 +2159,6 @@ pub async fn result_schema(
         None
     };
 
-    // Single parse → both the full WHERE and the per-stream (join) WHERE.
-    let where_info = extract_where(&req.query.sql);
     Json(ResultSchemaResponse {
         projections: res_schema.projections,
         group_by: res_schema.group_by.into_iter().collect(),

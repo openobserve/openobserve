@@ -33,12 +33,9 @@ use config::{
     TIMESTAMP_COL_NAME,
     datafusion::request::Request,
     ider,
-    meta::{
-        search::{
-            CardinalityLevel, Interval, RawStreams, SearchPartitionRequest,
-            generate_aggregation_search_interval,
-        },
-        sql::resolve_stream_names,
+    meta::search::{
+        CardinalityLevel, Interval, RawStreams, SearchPartitionRequest,
+        generate_aggregation_search_interval,
     },
     utils::sql::is_explain_query,
 };
@@ -47,7 +44,10 @@ use infra::errors::Error;
 
 #[cfg(feature = "enterprise")]
 use crate::datafusion::physical_optimizer::sdr_redact::redaction_digest;
-use crate::{partition::sql_context::PartitionSqlContext, sql::Sql};
+use crate::{
+    partition::sql_context::PartitionSqlContext,
+    sql::{Sql, histogram::mentions_histogram},
+};
 
 /// GROUP BY fields of the query's cache point when the aggregation cache serves this request.
 pub async fn agg_cache_group_by_fields(
@@ -55,12 +55,12 @@ pub async fn agg_cache_group_by_fields(
     req: &SearchPartitionRequest,
     sql: &Sql,
 ) -> Option<Vec<String>> {
-    // Only UTC: an unpinned named zone shifts its buckets across DST under one key (#17576).
     // A query that is not complex has no aggregate, so planning it finds no cache point.
     if !req.streaming_output
         || !config::get_config().search.feature_query_streaming_aggs
         || !sql.is_complex
-        || sql.histogram_offset != Some(0)
+        || sql.histogram_offset.is_none()
+        || !histogram_zone_is_pinned(req)
         || is_explain_query(&req.sql)
     {
         return None;
@@ -138,164 +138,144 @@ pub fn run_agg_without_cache(
         && end_time - start_time <= Interval::TwoDays.get_interval_microseconds()
 }
 
-/// Prepare streaming aggregate execution: discover cache, generate partition strategy,
-/// and initialize cache for the streaming aggregation pipeline.
-///
-/// Returns `(streaming_aggs, streaming_id, partition_strategy)`.
+/// Registers a streaming id with its cache-aware partition strategy, or returns `None` when the
+/// cardinality leaves no cache interval.
 pub async fn prepare_streaming_aggregate(
     trace_id: &str,
     req: &SearchPartitionRequest,
     ctx: &PartitionSqlContext,
+    agg_cache_fields: &[String],
     #[cfg_attr(not(feature = "enterprise"), allow(unused_variables))] raw_streams: &RawStreams,
     use_cache: bool,
-) -> Result<(bool, Option<String>, Option<StreamingAggsPartitionStrategy>), Error> {
+) -> Result<Option<(String, StreamingAggsPartitionStrategy)>, Error> {
     let org_id = &ctx.sql.org_id;
     let stream_type = ctx.sql.stream_type;
-    let streaming_id = if ctx.agg_cache_fields.is_some() {
-        let (stream_name, _all_streams) = match resolve_stream_names(&req.sql) {
-            // TODO: cache don't not support multiple stream names
-            Ok(v) => (v[0].clone(), v.join(",")),
-            Err(e) => {
-                return Err(Error::Message(e.to_string()));
-            }
-        };
+    // Admission plans only single-stream queries (`plan_cache_point`).
+    let Some(stream_name) = ctx.sql.stream_names.first().map(|stream| stream.table()) else {
+        return Ok(None);
+    };
+    // Admission requires one shared offset, which the cache key must carry.
+    let Some(histogram_offset) = ctx.sql.histogram_offset else {
+        return Ok(None);
+    };
 
-        let group_by_fields = cardinality_fields(ctx);
-        let cardinality_map = crate::cardinality::check_cardinality(
-            org_id,
-            stream_type,
-            &stream_name,
-            &group_by_fields,
+    let group_by_fields = cardinality_fields(agg_cache_fields, ctx.sql.histogram_interval);
+    let cardinality_map = crate::cardinality::check_cardinality(
+        org_id,
+        stream_type,
+        stream_name,
+        &group_by_fields,
+        req.end_time,
+    )
+    .await?;
+
+    let cardinality_value = cardinality_map.values().product::<f64>();
+    let cardinality_level = CardinalityLevel::from(cardinality_value);
+    let cache_interval =
+        generate_aggregation_search_interval(req.start_time, req.end_time, cardinality_level);
+
+    log::info!(
+        "[trace_id {trace_id}] search_partition: using streaming_output, group by fields: {cardinality_map:?}, cardinality level: {cardinality_level:?}, interval: {cache_interval:?}"
+    );
+
+    let cache_interval_mins = cache_interval.get_duration_minutes();
+    if cache_interval_mins <= 0 {
+        return Ok(None);
+    }
+
+    let streaming_id = ider::ksuid();
+    #[cfg(feature = "enterprise")]
+    let digest = redaction_digest(
+        org_id,
+        stream_type,
+        &ctx.sql.stream_names,
+        Some(raw_streams),
+    );
+    #[cfg(not(feature = "enterprise"))]
+    let digest: Option<String> = None;
+    let hashed_query = get_aggregation_cache_key_from_request(
+        req,
+        ctx.sql.histogram_interval,
+        histogram_offset,
+        digest.as_deref(),
+    );
+    let cache_file_path = create_aggregation_cache_file_path(
+        org_id,
+        &stream_type.to_string(),
+        stream_name,
+        hashed_query,
+    );
+
+    let cache_discovery_result = if !use_cache {
+        CacheDiscoveryResult::empty(req.start_time, req.end_time)
+    } else {
+        match discover_cache_for_query(
+            &cache_file_path,
+            req.start_time,
             req.end_time,
+            cache_interval,
         )
-        .await?;
-
-        let cardinality_value = cardinality_map.values().product::<f64>();
-        let cardinality_level = CardinalityLevel::from(cardinality_value);
-        let cache_interval =
-            generate_aggregation_search_interval(req.start_time, req.end_time, cardinality_level);
-
-        log::info!(
-            "[trace_id {trace_id}] search_partition: using streaming_output, group by fields: {cardinality_map:?}, cardinality level: {cardinality_level:?}, interval: {cache_interval:?}"
-        );
-
-        let cache_interval_mins = cache_interval.get_duration_minutes();
-        if cache_interval_mins > 0 {
-            let streaming_id = ider::ksuid();
-            #[cfg(feature = "enterprise")]
-            let digest = redaction_digest(
-                org_id,
-                stream_type,
-                &ctx.sql.stream_names,
-                Some(raw_streams),
-            );
-            #[cfg(not(feature = "enterprise"))]
-            let digest: Option<String> = None;
-            let hashed_query = get_aggregation_cache_key_from_request(
-                req,
-                ctx.sql.histogram_interval,
-                digest.as_deref(),
-            );
-            let cache_file_path = create_aggregation_cache_file_path(
-                org_id,
-                &stream_type.to_string(),
-                &stream_name,
-                hashed_query,
-            );
-
-            // Discover existing cache files for this query
-            let cache_discovery_result = if !use_cache {
-                CacheDiscoveryResult::empty(req.start_time, req.end_time)
-            } else {
-                match discover_cache_for_query(
-                    &cache_file_path,
-                    req.start_time,
-                    req.end_time,
-                    cache_interval,
-                )
-                .await
-                {
-                    Ok(result) => result,
-                    Err(e) => {
-                        log::warn!(
-                            "[trace_id {trace_id}] [streaming_id: {streaming_id}] Failed to discover cache: {e}, proceeding without cache optimization"
-                        );
-                        // Create empty discovery result to proceed without cache
-                        CacheDiscoveryResult::empty(req.start_time, req.end_time)
-                    }
-                }
-            };
-
-            log::info!(
-                "[trace_id {trace_id}] [streaming_id: {streaming_id}] Cache discovery: coverage={:.2}%, cached_ranges={}, uncached_ranges={}",
-                cache_discovery_result.cache_coverage_ratio * 100.0,
-                cache_discovery_result.cached_ranges.len(),
-                cache_discovery_result.uncached_ranges.len()
-            );
-
-            // Generate optimal partitions based on cache discovery
-            let partition_strategy = generate_optimal_partitions(
-                cache_discovery_result,
-                req.start_time,
-                req.end_time,
-                cardinality_level,
-            );
-
-            log::info!(
-                "[trace_id {trace_id}] [streaming_id: {streaming_id}] Partition strategy: {}, requires_execution={}, execution_partitions={}",
-                partition_strategy.strategy_name(),
-                partition_strategy.requires_execution(),
-                partition_strategy.execution_partition_count()
-            );
-
-            registry::init_cache(
-                &streaming_id,
-                req.start_time,
-                req.end_time,
-                &cache_file_path,
-                cache_interval_mins,
-            );
-
-            // Store partition strategy for use in do_partitioned_search
-            registry::set_partition_strategy(&streaming_id, partition_strategy);
-            registry::set_redaction_digest(&streaming_id, digest);
-
-            log::info!(
-                "[trace_id {trace_id}] [streaming_id: {streaming_id}] init streaming_agg cache: cache_file_path: {cache_file_path}"
-            );
-            Some(streaming_id)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-
-    // Get cache strategy for streaming aggregates
-    let streaming_aggs_cache_strategy = if let Some(streaming_id_ref) = streaming_id.as_deref() {
-        match registry::get_partition_strategy(streaming_id_ref) {
-            Some(strategy) => {
-                log::info!(
-                    "[trace_id {trace_id}] [streaming_id: {streaming_id_ref}] Using cache-aware partition strategy"
-                );
-                Some(strategy)
-            }
-            None => {
+        .await
+        {
+            Ok(result) => result,
+            Err(e) => {
                 log::warn!(
-                    "[trace_id {trace_id}] [streaming_id: {streaming_id_ref}] No partition strategy found, using default generation"
+                    "[trace_id {trace_id}] [streaming_id: {streaming_id}] Failed to discover cache: {e}, proceeding without cache optimization"
                 );
-                None
+                CacheDiscoveryResult::empty(req.start_time, req.end_time)
             }
         }
-    } else {
-        None
     };
 
-    Ok((
-        streaming_id.is_some(),
-        streaming_id,
-        streaming_aggs_cache_strategy,
-    ))
+    log::info!(
+        "[trace_id {trace_id}] [streaming_id: {streaming_id}] Cache discovery: coverage={:.2}%, cached_ranges={}, uncached_ranges={}",
+        cache_discovery_result.cache_coverage_ratio * 100.0,
+        cache_discovery_result.cached_ranges.len(),
+        cache_discovery_result.uncached_ranges.len()
+    );
+
+    let partition_strategy = generate_optimal_partitions(
+        cache_discovery_result,
+        req.start_time,
+        req.end_time,
+        cardinality_level,
+    );
+
+    log::info!(
+        "[trace_id {trace_id}] [streaming_id: {streaming_id}] Partition strategy: {}, requires_execution={}, execution_partitions={}",
+        partition_strategy.strategy_name(),
+        partition_strategy.requires_execution(),
+        partition_strategy.execution_partition_count()
+    );
+
+    registry::init_cache(
+        &streaming_id,
+        req.start_time,
+        req.end_time,
+        &cache_file_path,
+        cache_interval_mins,
+    );
+    // The stream_aggregate optimizer reads the strategy back by streaming id.
+    registry::set_partition_strategy(&streaming_id, partition_strategy.clone());
+    registry::set_redaction_digest(&streaming_id, digest);
+
+    log::info!(
+        "[trace_id {trace_id}] [streaming_id: {streaming_id}] init streaming_agg cache: cache_file_path: {cache_file_path}"
+    );
+    Ok(Some((streaming_id, partition_strategy)))
+}
+
+/// GROUP BY fields whose distinct counts size the aggregation cache chunks.
+pub(crate) fn cardinality_fields(
+    agg_cache_fields: &[String],
+    histogram_interval: Option<i64>,
+) -> Vec<String> {
+    // A chunk holds a bounded number of histogram buckets, not one per distinct _timestamp.
+    agg_cache_fields
+        .iter()
+        .filter(|field| histogram_interval.is_none() || *field != TIMESTAMP_COL_NAME)
+        .cloned()
+        .collect()
 }
 
 /// Plans `sql` as a search would, to find where the aggregation cache can store slice state.
@@ -316,14 +296,21 @@ async fn plan_cache_point(sql: &Sql) -> Result<Option<CachePoint>, Error> {
     Ok(find_cache_point(&physical_plan))
 }
 
-/// GROUP BY fields whose distinct counts size the aggregation cache chunks.
-pub(crate) fn cardinality_fields(ctx: &PartitionSqlContext) -> Vec<String> {
-    let mut fields = ctx.agg_cache_fields.clone().unwrap_or_default();
-    // A chunk holds a bounded number of histogram buckets, not one per distinct _timestamp.
-    if ctx.sql.histogram_interval.is_some() {
-        fields.retain(|field| field != TIMESTAMP_COL_NAME);
+/// Each partition pins a named zone at its own end, so across DST its buckets would land under
+/// the key of the offset at the request end.
+fn histogram_zone_is_pinned(req: &SearchPartitionRequest) -> bool {
+    if !mentions_histogram(&req.sql) {
+        return true;
     }
-    fields
+    let mut query = config::meta::search::Query {
+        sql: req.sql.clone(),
+        timezone: req.timezone.clone(),
+        end_time: req.end_time,
+        ..Default::default()
+    };
+    Sql::normalize_query(&mut query).is_ok()
+        && query.sql == req.sql
+        && query.timezone == req.timezone
 }
 
 #[cfg(test)]

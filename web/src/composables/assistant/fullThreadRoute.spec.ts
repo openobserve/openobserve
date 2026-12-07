@@ -117,17 +117,17 @@ describe("homeQueryFrom", () => {
 
 describe("a page that hosts its own thread", () => {
   it("keeps the chat, New chat and its own keys on that page while it is mounted", () => {
-    const route = { name: "autobotInvestigate", query: { org_identifier: "acme", thread: "x" } };
-    threadHost.value = "autobotInvestigate";
+    const route = { name: "autoInvestigate", query: { org_identifier: "acme", thread: "x" } };
+    threadHost.value = "autoInvestigate";
     try {
       expect(isFullThreadRoute(route)).toBe(true);
       expect(homeQueryFrom(route)).toEqual({ org_identifier: "acme" });
       expect(fullThreadLocation("y", { org_identifier: "acme" })).toEqual({
-        name: "autobotInvestigate",
+        name: "autoInvestigate",
         query: { org_identifier: "acme", thread: "y" },
       });
       expect(homeAskLocation(route.query)).toEqual({
-        name: "autobotInvestigate",
+        name: "autoInvestigate",
         query: { org_identifier: "acme", focus: "ask" },
       });
     } finally {

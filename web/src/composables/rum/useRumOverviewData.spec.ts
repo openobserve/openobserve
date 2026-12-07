@@ -425,11 +425,11 @@ describe("useRumOverviewData", () => {
     await setup();
     const series = mockSearch.mock.calls.filter((c) => isSeries(c[0].query.query.sql));
     expect(series).toHaveLength(1);
-    expect(series[0][3]).toBe(false);
+    expect(series[0][2]).toBe(false);
     expect(
       mockSearch.mock.calls
         .filter((c) => !isSeries(c[0].query.query.sql))
-        .every((c) => c[3] === undefined),
+        .every((c) => c[2] === undefined),
     ).toBe(true);
   });
 

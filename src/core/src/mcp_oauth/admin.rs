@@ -16,7 +16,7 @@
 //! Connected apps and the MCP OAuth admin APIs: who may list, revoke and set policy, and the
 //! audit target each action names. Lists and single revokes act on this region only.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use ::db::sso_lock::LockKey;
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD};
@@ -29,7 +29,8 @@ use infra::mcp_oauth::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    access_name, audit, end_generation, grant_parts, narrow_generation, registrable_domain,
+    ACCESS_READ, access_name, audit, end_generation, grant_parts, narrow_generation,
+    registrable_domain,
 };
 
 pub const PAGE_SIZE: usize = 50;
@@ -46,8 +47,10 @@ pub struct GrantRow {
     pub label: String,
     /// `local` or `web`.
     pub app_class: String,
-    /// `read` or `role`.
+    /// `read` or `role`; `read` while an admin's limit holds, whatever its owner approved.
     pub access: String,
+    /// An admin limited every app of this person to read only.
+    pub admin_read_only: bool,
     pub consented_at: i64,
     pub last_used_at: i64,
 }
@@ -73,6 +76,7 @@ impl GrantRow {
             label: label.to_string(),
             app_class: app_class.to_string(),
             access: access_name(grant.access).to_string(),
+            admin_read_only: false,
             consented_at: grant.consented_at,
             last_used_at: grant.last_used_at,
         }
@@ -175,6 +179,14 @@ pub enum Revoked {
     Refused,
 }
 
+/// What a page needs of one user row; `cut_off` is the user-wide one.
+struct Person {
+    email: String,
+    name: String,
+    cut_off: i64,
+    signed_in_after: i64,
+}
+
 /// The org's Admin role, or root, as `ai/settings` checks; editors hold PUT on `mcp`.
 pub async fn is_admin(org: &str, email: &str) -> bool {
     crate::users::is_org_admin(org, email).await
@@ -261,6 +273,30 @@ pub async fn narrow_one(
     )))
 }
 
+/// An admin's read-only limit on every app, now or later, of the person `grant_id` belongs to. No
+/// grant changes, so lifting it gives each app back the access its owner approved.
+pub async fn limit_person(
+    org: &str,
+    user_id: &str,
+    grant_id: &str,
+    on: bool,
+    now: i64,
+) -> anyhow::Result<Revoked> {
+    if !valid_user_id(user_id) {
+        return Ok(Revoked::Refused);
+    }
+    let Ok(key) = grant::grant_key(org, user_id, grant_id) else {
+        return Ok(Revoked::NotFound);
+    };
+    let user = infra::table::users::find_by_id(user_id).await?;
+    let (Some(user), Some(_)) = (user, grant::get(&key).await?) else {
+        return Ok(Revoked::NotFound);
+    };
+    ::db::mcp_policy::put_read_only(org, &user.email, on, now).await?;
+    audit::log_only("mcp_person_read_only", org, user_id, &format!("on={on}"));
+    Ok(Revoked::Done(audit::person_limited(user_id, on)))
+}
+
 /// Writes the user's cut-off, which every region reads, then deletes their grants here.
 pub async fn revoke_user(org: &str, user_id: &str, now: i64) -> anyhow::Result<Revoked> {
     if !valid_user_id(user_id) {
@@ -321,12 +357,18 @@ pub async fn put_blocked_domains(domains: &[String], now: i64) -> anyhow::Result
     if !valid_blocked_list(domains) {
         return Ok(None);
     }
-    let before = policy::blocked_domains().await?.len();
+    let before = policy::blocked_domains().await?;
     ::db::mcp_policy::put_blocked_domains(domains, now).await?;
-    Ok(Some(audit::policy_changed(
-        &format!("blocked_domains={before}"),
-        &format!("blocked_domains={}", domains.len()),
-    )))
+    Ok(Some(blocked_change(&before, domains)))
+}
+
+/// The audit target of a blocked-list PUT: the domains it added and the ones it removed.
+fn blocked_change(before: &[String], after: &[String]) -> String {
+    let before: BTreeSet<&str> = before.iter().map(String::as_str).collect();
+    let after: BTreeSet<&str> = after.iter().map(String::as_str).collect();
+    let added: Vec<&str> = after.difference(&before).copied().collect();
+    let removed: Vec<&str> = before.difference(&after).copied().collect();
+    audit::blocked_domains_changed(&added, &removed)
 }
 
 /// The next page of `grants` after `after` that are live, by the org's cut-offs and each person's
@@ -345,26 +387,35 @@ async fn page(
         .map(str::to_lowercase);
     grants.retain(|(key, _)| after.is_none_or(|after| key.as_str() > after));
     grants.sort_by(|a, b| a.0.cmp(&b.0));
-    let mut people: HashMap<String, Option<(String, String, i64)>> = HashMap::new();
+    let mut people: HashMap<String, Person> = HashMap::new();
     let mut page = GrantPage {
         region: region_note().await,
         ..GrantPage::default()
     };
     let mut last_key = None;
-    for (key, grant) in grants {
-        let Some((_, user_id, id)) = grant_parts(&key) else {
+    for (at, (key, grant)) in grants.iter().enumerate() {
+        // One more than a page, so a page without dead or filtered grants reads people once.
+        if at % (PAGE_SIZE + 1) == 0 {
+            load_people(&mut people, &grants[at..], PAGE_SIZE + 1).await?;
+        }
+        let Some((_, user_id, id)) = grant_parts(key) else {
             continue;
         };
-        if !people.contains_key(user_id) {
-            people.insert(user_id.to_string(), person(user_id).await?);
-        }
-        let Some((email, name, wide)) = people[user_id].clone() else {
+        let Some(person) = people.get(user_id) else {
             continue;
         };
-        if grant::dead_since(&grant, policy.cut_off(&email).max(wide), now).is_some() {
+        let cut_off = policy.cut_off(&person.email).max(person.cut_off);
+        if grant.signed_in_at <= person.signed_in_after
+            || grant::dead_since(grant, cut_off, now).is_some()
+        {
             continue;
         }
-        let row = GrantRow::new(id, user_id, (email, name), grant);
+        let account = (person.email.clone(), person.name.clone());
+        let mut row = GrantRow::new(id, user_id, account, grant.clone());
+        if policy.is_read_only(&person.email) {
+            row.admin_read_only = true;
+            row.access = access_name(ACCESS_READ).to_string();
+        }
         if q.as_deref().is_some_and(|q| !row.matches(q)) {
             continue;
         }
@@ -373,21 +424,44 @@ async fn page(
             break;
         }
         page.grants.push(row);
-        last_key = Some(key);
+        last_key = Some(key.clone());
     }
     Ok(page)
 }
 
-/// The email, display name and user-wide cut-off of a user row, `None` once it is gone.
-async fn person(user_id: &str) -> anyhow::Result<Option<(String, String, i64)>> {
-    let Some(user) = infra::table::users::find_by_id(user_id).await? else {
-        return Ok(None);
-    };
-    let name = format!("{} {}", user.first_name, user.last_name)
-        .trim()
-        .to_string();
-    let wide = policy::user_cut_off(&user.email).await?;
-    Ok(Some((user.email, name, wide)))
+/// Adds the people of the next `count` grants in one read of users and one of their cut-offs; a
+/// user row that is gone adds nobody.
+async fn load_people(
+    people: &mut HashMap<String, Person>,
+    grants: &[(String, Grant)],
+    count: usize,
+) -> anyhow::Result<()> {
+    let ids: HashSet<String> = grants
+        .iter()
+        .take(count)
+        .filter_map(|(key, _)| Some(grant_parts(key)?.1.to_string()))
+        .filter(|id| !people.contains_key(id))
+        .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<String> = ids.into_iter().collect();
+    let users = infra::table::users::find_by_ids(&ids).await?;
+    let emails: Vec<String> = users.values().map(|user| user.email.clone()).collect();
+    let cut_offs = policy::user_cut_offs(&emails).await?;
+    people.extend(users.into_iter().map(|(id, user)| {
+        let cut_off = cut_offs.get(&user.email).copied().unwrap_or_default();
+        let person = Person {
+            cut_off,
+            signed_in_after: cut_off.max(user.password_updated_at.unwrap_or_default()),
+            name: format!("{} {}", user.first_name, user.last_name)
+                .trim()
+                .to_string(),
+            email: user.email,
+        };
+        (id, person)
+    }));
+    Ok(())
 }
 
 /// An unreadable cluster list still names this region, which stays true, and is logged. A region
@@ -422,13 +496,11 @@ async fn region_note() -> Option<RegionNote> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
-
     use config::{ider::uuid, meta::user::UserRole, utils::time::now_micros};
 
     use super::*;
     use crate::mcp_oauth::{
-        ACCESS_READ, ACCESS_ROLE, check_in,
+        ACCESS_ROLE, check_in,
         test_support::{ISSUER, member, token},
     };
 
@@ -449,6 +521,7 @@ mod tests {
             consented_at: at,
             last_used_at: at,
             revoked_at: 0,
+            signed_in_at: at,
         }
     }
 
@@ -478,6 +551,58 @@ mod tests {
 
     fn ids(page: &GrantPage) -> Vec<&str> {
         page.grants.iter().map(|row| row.id.as_str()).collect()
+    }
+
+    #[test]
+    fn a_blocked_list_change_names_the_domains_added_and_removed() {
+        let list = |raw: &str| {
+            raw.split_whitespace()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
+        for (before, after, want) in [
+            ("", "b.org a.org", "added=a.org,b.org removed=none"),
+            ("a.org b.org", "b.org", "added=none removed=a.org"),
+            ("a.org", "c.org", "added=c.org removed=a.org"),
+            ("a.org", "a.org", "added=none removed=none"),
+        ] {
+            let got = blocked_change(&list(before), &list(after));
+            let want = format!("mcp_policy_changed blocked_domains {want}");
+            assert_eq!(got, want, "{before} -> {after}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_admins_limit_holds_for_every_app_until_it_is_lifted() {
+        let org = format!("mcp_limit_{}", uuid().to_lowercase());
+        let (user_id, _) = member(&org, UserRole::Editor).await;
+        let own = seeded(&org, &user_id, "own.example", "Own").await;
+        narrow_one(&org, &user_id, &own, "user").await.unwrap();
+        let gone = seeded(&org, &user_id, "gone.example", "Gone").await;
+        let revoked = revoke_one(&org, &user_id, &gone, "admin", now_micros()).await;
+        assert!(matches!(revoked.unwrap(), Revoked::Done(_)));
+        let mut full: Vec<String> = Vec::new();
+        for (step, limited) in [("revoked", false), ("limited", true), ("lifted", false)] {
+            if let Some(id) = full.first() {
+                let changed = limit_person(&org, &user_id, id, limited, now_micros()).await;
+                let target = audit::person_limited(&user_id, limited);
+                assert_eq!(changed.unwrap(), Revoked::Done(target), "{step}");
+            }
+            // As a consent that raced the limit does, it stores full access after it.
+            full.push(seeded(&org, &user_id, &format!("{step}.example"), step).await);
+            let want = if limited { ACCESS_READ } else { ACCESS_ROLE };
+            for id in &full {
+                assert_eq!(access(&org, &user_id, id).await, Some(want), "{step}");
+            }
+            assert_eq!(access(&org, &user_id, &own).await, Some(ACCESS_READ));
+            let listed = list_org(&org, None, None, now_micros()).await.unwrap();
+            assert_eq!(listed.grants.len(), full.len() + 1, "{step}");
+            for row in listed.grants {
+                let want = if row.id == own { ACCESS_READ } else { want };
+                let shown = (row.access.as_str(), row.admin_read_only);
+                assert_eq!(shown, (access_name(want), limited), "{step}");
+            }
+        }
     }
 
     #[tokio::test]
