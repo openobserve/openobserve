@@ -23,7 +23,7 @@ export const ENTERPRISE_FEATURES = [
   // sre_agent: o2.ws redirect resolves to /docs/administration/deployment/sre-agent-setup-guide/
   // but that page issues a client-side redirect to /docs/enterprise-setup/sre-agent/ — assert
   // the final user-visible URL.
-  { name: BRAND.autoInvestigate, slug: 'sre_agent', beta: false, ha: true, expectedPath: '/docs/enterprise-setup/sre-agent/' },
+  { name: BRAND.autoInvestigate, slug: 'sre_agent', beta: true, ha: true, expectedPath: '/docs/enterprise-setup/sre-agent/' },
   { name: BRAND.autobot, slug: 'ai_assistant', beta: true, ha: true, expectedPath: '/docs/' },
   { name: 'Anomaly Detection', slug: 'anomaly_detect', beta: true, ha: false, expectedPath: '/docs/user-guide/analytics/alerts/anomaly-detection/' },
   { name: 'Metrics Auto Downsampling', slug: 'metrics_downsample', beta: false, ha: false, expectedPath: '/docs/user-guide/data-exploration/metrics/downsampling-metrics/' },
