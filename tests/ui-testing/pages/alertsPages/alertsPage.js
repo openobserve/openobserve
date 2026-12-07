@@ -16,7 +16,7 @@
 
 import { expect } from '@playwright/test';
 import fs from 'fs';
-import { CommonActions, showAllAlertStates } from '../commonActions';
+import { CommonActions, showAllAlertStates, openNavFlyoutChild, revealNavFlyoutChild } from '../commonActions';
 import { AlertCreationWizard } from './alertCreationWizard.js';
 import { openOSelectDropdown } from './oselectHelpers.js';
 import { discardEditorDraftIfAsked } from './editorDraftHelpers.js';
@@ -221,7 +221,6 @@ export class AlertsPage {
 
             // Sidebar menu items for navigation (Alerts and Incidents are now separate pages)
             alertMenuItem: '[data-test="menu-link-\\/alerts-item"]',
-            incidentsMenuItem: '[data-test="menu-link-\\/incidents-item"]',
 
             // Incidents view locators
             incidentListTable: '[data-test="incident-list-table"]',
@@ -2036,49 +2035,21 @@ export class AlertsPage {
         testLogger.info('Navigated to Alerts page');
     }
 
-    /**
-     * Navigate to Incidents page via sidebar menu
-     * Note: Incidents menu item depends on service_graph_enabled config from the server.
-     * The menu item may take time to render while the config API response is processed.
-     */
-
-    /**
-     * Returns true if the incidents sidebar menu item becomes visible within the given timeout.
-     * Use this in beforeEach to skip enterprise tests on OSS environments.
-     * @param {number} timeout - ms to wait (default 5000)
-     */
-    async isIncidentsFeatureEnabled(timeout = 5000) {
-        try {
-            await this.page.locator(this.locators.incidentsMenuItem).waitFor({ state: 'visible', timeout });
-            return true;
-        } catch {
-            return false;
-        }
-    }
-
+    /** Navigate to Incidents through the Reliability rail flyout. */
     async navigateToIncidentsPage() {
         testLogger.info('Navigating to Incidents page');
-        // Wait for the incidents menu item to be available (may take time for config to load)
-        await this.page.locator(this.locators.incidentsMenuItem).waitFor({ state: 'visible', timeout: 30000 });
-        await this.page.locator(this.locators.incidentsMenuItem).click();
+        await openNavFlyoutChild(this.page, 'incidents');
         await this.page.waitForLoadState('domcontentloaded', { timeout: 10000 }).catch(() => {});
         await this.page.locator(this.locators.incidentList).waitFor({ state: 'visible', timeout: 30000 });
         testLogger.info('Navigated to Incidents page');
     }
 
-    /**
-     * Verify sidebar menu items are visible for navigation.
-     * Note: The incidents menu item is an enterprise feature that depends on service_graph_enabled.
-     * It may take time to render while waiting for the config API response.
-     */
+    /** Verify the Alerts rail tile and the Incidents item of its Reliability flyout are visible. */
     async expectSidebarMenuItemsVisible() {
         testLogger.info('Verifying sidebar menu items are visible');
         // Alerts menu should be visible quickly
         await expect(this.page.locator(this.locators.alertMenuItem)).toBeVisible({ timeout: 10000 });
-        // Incidents menu depends on config API - use longer timeout and waitFor pattern
-        // The menu item is dynamically added after config loads with service_graph_enabled=true
-        await this.page.locator(this.locators.incidentsMenuItem).waitFor({ state: 'visible', timeout: 30000 });
-        await expect(this.page.locator(this.locators.incidentsMenuItem)).toBeVisible({ timeout: 5000 });
+        await revealNavFlyoutChild(this.page, 'incidents');
         testLogger.info('Sidebar menu items verified');
     }
 
@@ -3021,10 +2992,8 @@ export class AlertsPage {
         await this.page.waitForTimeout(2000);
 
         await this.page.locator(this.locators.alertImportJsonBtn).click();
-        // ImportAlert throws internally for structurally invalid JSON — the only signal is an
-        // error-variant toast. It auto-dismisses so use waitFor({ state: 'visible' }) which
-        // resolves the moment the element appears.
-        await this.page.locator(this.locators.oToastError).waitFor({ state: 'visible', timeout: 15000 });
+        // A parsable file that is not an alert fails validation, which lists errors inline, not as a toast.
+        await expect(this.page.locator('[data-test="alert-import-error-0"]')).toBeVisible({ timeout: 15000 });
         testLogger.info('Invalid file import error shown as expected');
     }
 

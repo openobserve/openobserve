@@ -13,11 +13,12 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import http, { attemptTokenRefresh } from "./http";
+import http, { attemptTokenRefresh, endSession } from "./http";
 import store from "@/stores";
 import analytics from "./product_analytics";
 import type { AckAlertResponse, UnackAlertResponse } from "@/ts/interfaces/alert";
 import type { TranslateFn } from "@/types/i18n";
+import type { CaseEntityKind } from "@/utils/security/cases";
 import serviceStreamsApi, {
   type CorrelationRequest,
   type CorrelationResponse,
@@ -66,6 +67,12 @@ export interface Incident {
   alert_groups?: { alert_id: string; alert_name: string; count: number }[];
   /** A security case only backfills over past data fired into. */
   historical?: boolean;
+  /** Linked records on the other side: the incidents a case escalated to, or the cases an incident came from. */
+  linked_ids?: string[];
+  /** Security case only: why it is not its detection's one case; absent for a normal case. */
+  origin?: CaseOrigin;
+  /** Security case only: its detection no longer exists. */
+  detection_gone?: DetectionGone;
 }
 
 export type RcaRunState = "running" | "waiting_input" | "completed" | "failed" | "cancelled";
@@ -733,6 +740,53 @@ export interface IncidentWithAlerts extends Incident {
   /** Each firing correlated into the incident. */
   triggers: IncidentAlert[];
   composite_alerts?: CompositeAlertSummary[];
+  /** Security case only: other unresolved cases sharing an entity, most severe then newest first. */
+  related_cases?: RelatedCase[];
+  /** Security case only: related cases past the listed ones. */
+  related_more?: number;
+  /** Security case only: the case its detection's earlier namesake filed into. */
+  older_case?: OlderCase;
+}
+
+/** Another unresolved security case naming an entity this case names. */
+export interface RelatedCase {
+  id: string;
+  title: string | null;
+  status: Incident["status"];
+  severity: Incident["severity"];
+  last_alert_at: number;
+  /** The first few shared entities; `shared_count` counts them all. */
+  shared: { kind: CaseEntityKind; value: string }[];
+  shared_count: number;
+}
+
+/** Why a security case stands apart from its detection's one case. */
+export interface CaseOrigin {
+  kind: "moved_out" | "came_back" | "own_case_by_setting";
+  from_case?: { id: string; title: string | null };
+  entity?: { kind: CaseEntityKind; value: string };
+  /** Only on a newer `moved_out` case: the alerts that moved it out, and over how long. */
+  alert_count?: number;
+  span_secs?: number;
+}
+
+/** A security case whose detection no longer exists, and the case that took over, if any. */
+export interface DetectionGone {
+  replaced: boolean;
+  newer_case?: {
+    id: string;
+    title: string | null;
+    status: Incident["status"];
+    alert_count: number;
+  };
+}
+
+export interface OlderCase {
+  id: string;
+  title: string | null;
+  first_alert_at: number;
+  last_alert_at: number;
+  alert_count: number;
 }
 
 export interface ExternalAlertPayload {
@@ -1001,8 +1055,9 @@ const incidents = {
     // The axios interceptor never sees a fetch: refresh the token here, once.
     let response = await fetch(url, init);
     if (response.status === 401) {
-      await attemptTokenRefresh(url);
+      const outcome = await attemptTokenRefresh(url);
       response = await fetch(url, init);
+      if (outcome === "refused" && response.status === 401) await endSession();
     }
     const reader = response.ok ? response.body?.getReader() : undefined;
     if (!reader) throw new RcaLiveStreamRefused(response.status);

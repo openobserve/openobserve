@@ -33,178 +33,159 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     @forbidden="writeForbidden = true"
   />
   <section v-else class="flex flex-col" data-test="settings-assistant-toolsets-tab">
-    <h2 class="sr-only">{{ t("assistant.settings.tabs.toolsets") }}</h2>
-    <p
-      v-if="writeForbidden"
-      class="text-text-body px-page-edge pt-3 text-sm"
-      data-test="ai-toolsets-view-only"
-    >
-      {{ t("assistant.toolsets.viewOnly") }}
-    </p>
-    <p
-      v-else-if="!page.aiEnabled.value"
-      class="text-text-secondary px-page-edge pt-3 text-sm"
-      data-test="ai-toolsets-not-set-up"
-    >
-      {{ t("assistant.toolsets.notSetUp") }}
-    </p>
-    <OTable
-      class="min-h-0 flex-1"
-      :data="visibleRows"
-      :columns="columns"
-      row-key="id"
-      :row-actions="rowActions"
-      row-actions-more-data-test="ai-toolsets-row-more-actions"
-      :loading="loading"
-      :forbidden="state === 'forbidden'"
-      :error="state === 'error' ? t('assistant.toolsets.loadFailed') : null"
-      :row-class="(row: ToolsetRow) => (row.enabled === false ? 'text-text-secondary' : '')"
-      pagination="client"
-      :page-size="view.pageSize"
-      :page-size-options="[20, 50, 100]"
-      sorting="client"
-      :default-columns="false"
-      :persist-columns="true"
-      :table-id="health ? 'settings-assistant-toolsets-health' : 'settings-assistant-toolsets'"
-      :show-global-filter="false"
-      data-test="settings-assistant-toolsets-table"
-      @update:page-size="view.pageSize = $event"
-    >
-      <template #toolbar>
-        <OSearchInput
-          v-model="view.filterQuery"
-          class="min-w-0 flex-1 max-md:min-w-40 md:min-w-48"
-          :placeholder="t('assistant.toolsets.search')"
-          data-test="ai-toolsets-search"
-        />
-      </template>
-      <template #toolbar-trailing>
-        <ORefreshButton
-          layout="inline"
-          variant="outline"
-          :last-run-at="list.dataUpdatedAt.value"
-          :loading="list.isFetching.value"
-          v-bind="mdUp ? {} : { 'aria-label': t('shortcuts.actions.aiToolsetsRefresh') }"
-          shortcut-id="aiToolsetsRefresh"
-          data-test="ai-toolsets-list-refresh-btn"
-          @click="refresh"
-        />
-        <OButton
-          v-if="canCreate && superCluster"
-          variant="outline"
-          size="sm-action"
-          class="max-md:min-h-11"
-          data-test="ai-toolsets-resync-btn"
-          @click="resync"
-          >{{ t("aiToolset.resync") }}</OButton
-        >
-        <OButton
-          v-if="canCreate"
-          variant="primary"
-          size="sm-action"
-          class="max-md:min-h-11"
-          data-test="ai-toolsets-add-btn"
-          :aria-label="
-            toolsetDrafts.hasNew
-              ? t('common.editorDraft.newDot', { label: t('assistant.toolsets.add') })
-              : undefined
-          "
-          @click="openForm('add')"
-          >{{ t("assistant.toolsets.add") }}
-          <EditorDraftDot
-            v-if="toolsetDrafts.hasNew"
-            :saved-at="toolsetDrafts.savedAt(null)"
-            corner
-            data-test="ai-toolsets-add-draft-dot"
-        /></OButton>
-      </template>
-      <template #error>
-        <div class="flex flex-col items-center gap-3 p-6" data-test="ai-toolsets-load-error">
-          <p class="text-text-body text-sm">{{ t("assistant.toolsets.loadFailed") }}</p>
-          <OButton
+    <div v-if="writeForbidden" class="px-page-edge pt-3">
+      <OInlineNotice
+        variant="warning"
+        :text="t('assistant.toolsets.viewOnly')"
+        data-test="ai-toolsets-view-only"
+      />
+    </div>
+    <Teleport v-if="canCreate" defer :to="PAGE_ACTIONS_SLOT" :disabled="!pageSlots.actions.value">
+      <OButton
+        v-if="superCluster"
+        variant="outline"
+        size="sm"
+        data-test="ai-toolsets-resync-btn"
+        @click="resync"
+        >{{ t("aiToolset.resync") }}</OButton
+      >
+      <OButton
+        variant="primary"
+        size="sm"
+        data-test="ai-toolsets-add-btn"
+        :aria-label="
+          toolsetDrafts.hasNew
+            ? t('common.editorDraft.newDot', { label: t('assistant.toolsets.add') })
+            : undefined
+        "
+        @click="openForm('add')"
+        >{{ t("assistant.toolsets.add") }}
+        <EditorDraftDot
+          v-if="toolsetDrafts.hasNew"
+          :saved-at="toolsetDrafts.savedAt(null)"
+          corner
+          data-test="ai-toolsets-add-draft-dot"
+      /></OButton>
+    </Teleport>
+    <div class="bg-card-glass-bg min-h-0 flex-1 overflow-hidden">
+      <OTable
+        :frame="false"
+        :data="visibleRows"
+        :columns="columns"
+        row-key="id"
+        :row-actions="rowActions"
+        row-actions-more-data-test="ai-toolsets-row-more-actions"
+        :loading="loading"
+        :forbidden="state === 'forbidden'"
+        :error="state === 'error' ? t('assistant.toolsets.loadFailed') : null"
+        :row-class="(row: ToolsetRow) => (row.enabled === false ? 'text-text-secondary' : '')"
+        pagination="client"
+        :page-size="view.pageSize"
+        :page-size-options="[20, 50, 100]"
+        sorting="client"
+        :default-columns="false"
+        :persist-columns="true"
+        :table-id="health ? 'settings-assistant-toolsets-health' : 'settings-assistant-toolsets'"
+        :show-global-filter="false"
+        data-test="settings-assistant-toolsets-table"
+        @update:page-size="view.pageSize = $event"
+        @retry="refresh"
+      >
+        <template #toolbar>
+          <OSearchInput
+            v-model="view.filterQuery"
+            class="min-w-0 flex-1 max-md:min-w-40 md:min-w-48"
+            :placeholder="t('assistant.toolsets.search')"
+            data-test="ai-toolsets-search"
+          />
+        </template>
+        <template #toolbar-trailing>
+          <ORefreshButton
+            layout="inline"
             variant="outline"
-            size="sm-action"
-            data-test="ai-toolsets-retry"
+            :last-run-at="list.dataUpdatedAt.value"
+            :loading="list.isFetching.value"
+            v-bind="mdUp ? {} : { 'aria-label': t('shortcuts.actions.aiToolsetsRefresh') }"
+            shortcut-id="aiToolsetsRefresh"
+            data-test="ai-toolsets-list-refresh-btn"
             @click="refresh"
-          >
-            {{ t("common.retry") }}
-          </OButton>
-        </div>
-      </template>
-      <template #empty>
-        <OEmptyState
-          size="hero"
-          preset="no-ai-toolsets"
-          :title="view.filterQuery ? undefined : t('assistant.toolsets.emptyTitle')"
-          :description="view.filterQuery ? undefined : t('assistant.toolsets.empty')"
-          :filtered="!!view.filterQuery"
-          :hide-action="!canCreate && !view.filterQuery"
-          @action="(id) => (id === 'clear-filters' ? (view.filterQuery = '') : openForm('add'))"
-        />
-      </template>
-      <template #cell-name="{ row }">
-        <span class="flex min-w-0 items-center gap-1">
-          <ONameLinkCell
-            class="min-w-0 truncate"
-            :to="canEditRow(row.id) ? () => openForm('edit', row.id) : undefined"
-            :data-test="`ai-toolset-${row.name}-name`"
-            >{{ raw(row.name) }}</ONameLinkCell
-          >
-          <EditorDraftDot
-            v-if="toolsetDrafts.ids.has(row.id)"
-            :saved-at="toolsetDrafts.savedAt(row.id)"
-            :data-test="`ai-toolsets-${row.name}-draft-dot`"
           />
-          <AssistantToolsetStatus
-            v-if="!health"
-            :row="row"
-            :clash="clashes.has(row.agentName)"
-            tags-only
+        </template>
+        <template #empty>
+          <OEmptyState
+            size="hero"
+            preset="no-ai-toolsets"
+            :title="view.filterQuery ? undefined : t('assistant.toolsets.emptyTitle')"
+            :description="view.filterQuery ? undefined : t('assistant.toolsets.empty')"
+            :filtered="!!view.filterQuery"
+            :hide-action="!canCreate && !view.filterQuery"
+            @action="(id) => (id === 'clear-filters' ? (view.filterQuery = '') : openForm('add'))"
           />
-          <template v-for="note in notesOf(row)" :key="note.kind">
-            <span
-              class="inline-flex shrink-0"
-              role="img"
-              :aria-label="note.lines.join(' ')"
-              :data-test="`ai-toolsets-${row.name}-${note.kind}-icon`"
+        </template>
+        <template #cell-name="{ row }">
+          <span class="flex min-w-0 items-center gap-1">
+            <ONameLinkCell
+              class="min-w-0 truncate"
+              :to="canEditRow(row.id) ? () => openForm('edit', row.id) : undefined"
+              :data-test="`ai-toolset-${row.name}-name`"
+              >{{ raw(row.name) }}</ONameLinkCell
             >
-              <OIcon :name="note.icon" size="sm" :class="note.tone" />
-              <OTooltip max-width="25rem">
-                <template #content>
-                  <div v-for="line in note.lines" :key="line">{{ line }}</div>
-                </template>
-              </OTooltip>
-            </span>
-          </template>
-        </span>
-      </template>
-      <template #cell-kind="{ row }">
-        <OTag
-          type="aiToolsetKind"
-          :value="row.kind"
-          variant="default-soft"
-          :label="t(KIND_LABEL_KEYS[row.kind as ToolsetKindId])"
-        />
-      </template>
-      <template #cell-status="{ row }">
-        <AssistantToolsetStatus
-          :row="row"
-          :testing="tests[row.id] === 'running'"
-          :result="
-            typeof tests[row.id] === 'object' ? (tests[row.id] as ToolsetTestOutcome) : undefined
-          "
-          :clash="clashes.has(row.agentName)"
-        />
-      </template>
-      <template #cell-last_used="{ row }">
-        <OTimeCell :value="row.lastUsedAt" mode="relative" />
-      </template>
-      <template v-if="!health && rows.length" #footer-note>
-        <span class="text-xs" data-test="ai-toolsets-health-unsupported">{{
-          t("assistant.toolsets.healthUnsupported")
-        }}</span>
-      </template>
-    </OTable>
+            <EditorDraftDot
+              v-if="toolsetDrafts.ids.has(row.id)"
+              :saved-at="toolsetDrafts.savedAt(row.id)"
+              :data-test="`ai-toolsets-${row.name}-draft-dot`"
+            />
+            <AssistantToolsetStatus
+              v-if="!health"
+              :row="row"
+              :clash="clashes.has(row.agentName)"
+              tags-only
+            />
+            <template v-for="note in notesOf(row)" :key="note.kind">
+              <span
+                class="inline-flex shrink-0"
+                role="img"
+                :aria-label="note.lines.join(' ')"
+                :data-test="`ai-toolsets-${row.name}-${note.kind}-icon`"
+              >
+                <OIcon :name="note.icon" size="sm" :class="note.tone" />
+                <OTooltip max-width="25rem">
+                  <template #content>
+                    <div v-for="line in note.lines" :key="line">{{ line }}</div>
+                  </template>
+                </OTooltip>
+              </span>
+            </template>
+          </span>
+        </template>
+        <template #cell-kind="{ row }">
+          <OTag
+            type="aiToolsetKind"
+            :value="row.kind"
+            variant="default-soft"
+            :label="t(KIND_LABEL_KEYS[row.kind as ToolsetKindId])"
+          />
+        </template>
+        <template #cell-status="{ row }">
+          <AssistantToolsetStatus
+            :row="row"
+            :testing="tests[row.id] === 'running'"
+            :result="
+              typeof tests[row.id] === 'object' ? (tests[row.id] as ToolsetTestOutcome) : undefined
+            "
+            :clash="clashes.has(row.agentName)"
+          />
+        </template>
+        <template #cell-last_used="{ row }">
+          <OTimeCell :value="row.lastUsedAt" mode="relative" />
+        </template>
+        <template v-if="!health && rows.length" #footer-note>
+          <span class="text-xs" data-test="ai-toolsets-health-unsupported">{{
+            t("assistant.toolsets.healthUnsupported")
+          }}</span>
+        </template>
+      </OTable>
+    </div>
     <p role="status" class="sr-only" data-test="ai-toolsets-announce">{{ announcement }}</p>
     <AiToolsetPresetReview
       v-model:open="review.open"
@@ -240,9 +221,11 @@ import { COL, type OTableColumnDef, type OTableRowAction } from "@/lib/core/Tabl
 import ONameLinkCell from "@/lib/core/Table/cells/ONameLinkCell.vue";
 import OTimeCell from "@/lib/core/Table/cells/OTimeCell.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
+import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import { popToolsetForm, pushToolsetForm } from "./toolsetFormHistory";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import aiToolsetsService from "@/services/ai_toolsets";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
@@ -259,6 +242,7 @@ import { raw, useI18nTyped } from "@/types/i18n";
 import { deleteEditorDraftsFor } from "@/utils/drafts/editorDraftStore";
 import { isInputFocused } from "@/utils/keyboardShortcuts";
 
+import { PAGE_ACTIONS_SLOT } from "../pageActionsSlot";
 import AssistantToolsetForm from "./AssistantToolsetForm.vue";
 import AssistantToolsetStatus, { type ToolsetTestOutcome } from "./AssistantToolsetStatus.vue";
 import {
@@ -270,12 +254,17 @@ import {
   type ToolsetKindId,
   type ToolsetRow,
 } from "./assistantToolsets";
-import { readStateOf, useAssistantSettingsPage } from "./useAssistantSettingsPage";
+import {
+  readStateOf,
+  useAssistantSettingsPage,
+  useSettingsSlots,
+} from "./useAssistantSettingsPage";
 
 const { t } = useI18nTyped();
 const name = useAssistantName();
 const router = useRouter();
 const page = useAssistantSettingsPage();
+const pageSlots = useSettingsSlots();
 const { confirm } = useConfirmDialog();
 const toolsetDrafts = useEditorDraftIds("ai_toolset");
 // Below md the button shows only its icon; above it the visible age is its name, so a label there would contradict it.
@@ -383,7 +372,7 @@ const rowActions = computed<OTableRowAction<ToolsetRow>[]>(() => [
     id: "toggle",
     label: (row) => (row.enabled === false ? t("common.enable") : t("common.disable")),
     icon: (row) => (row.enabled === false ? "play-arrow" : "pause"),
-    tone: (row) => (row.enabled === false ? "success" : "destructive"),
+    tone: (row) => (row.enabled === false ? "success" : undefined),
     shortcut: (row) => (row.enabled === false ? "resume" : "pause"),
     inline: true,
     visible: (row) => health.value && canEditRow(row.id),
@@ -499,8 +488,10 @@ function refresh() {
 }
 
 function openForm(action: "add" | "edit", id?: string) {
-  void router.push({
-    query: { ...router.currentRoute.value.query, action, ...(id ? { id } : {}) },
+  void pushToolsetForm(router, {
+    ...router.currentRoute.value.query,
+    action,
+    ...(id ? { id } : {}),
   });
 }
 
@@ -557,8 +548,11 @@ function openReview(row: ToolsetRow) {
 
 /** Opens the edit form on its tool picker. */
 function chooseTools(row: ToolsetRow) {
-  void router.push({
-    query: { ...router.currentRoute.value.query, action: "edit", id: row.id, section: "tools" },
+  void pushToolsetForm(router, {
+    ...router.currentRoute.value.query,
+    action: "edit",
+    id: row.id,
+    section: "tools",
   });
 }
 
@@ -583,16 +577,18 @@ async function resync() {
   }
 }
 
-function closeForm(replace = false) {
+// Popping the form's entries means browser Back never reopens a closed form.
+async function closeForm() {
+  await popToolsetForm(router);
   const {
-    action: _action,
+    action,
     id: _id,
     section: _section,
     preset: _preset,
     kind: _kind,
     ...query
   } = router.currentRoute.value.query;
-  void (replace ? router.replace({ query }) : router.push({ query }));
+  if (FORM_ACTIONS.has(String(action))) await router.replace({ query });
 }
 
 // The page header names the form from the URL, so a form this caller can't open leaves the URL too.
@@ -602,7 +598,7 @@ watch(
     !formMode.value &&
     !editableUnknown.value,
   (stale) => {
-    if (stale) closeForm(true);
+    if (stale) void closeForm();
   },
   { immediate: true, flush: "post" },
 );

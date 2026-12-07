@@ -102,6 +102,7 @@ pub const COVERAGE: &[Coverage] = &[
     table("alert_incident_alerts", DB),
     table("alert_incidents", DB),
     table("alert_pair_verdicts", DB),
+    table("security_entity_evaluations", DB),
     table("alert_state_transitions", DB),
     table("alert_states", DB),
     table("alerts", DB),
@@ -321,6 +322,8 @@ pub const COVERAGE: &[Coverage] = &[
         "/ingest_rejection/{org}",
         "delete_org_record",
     ),
+    covered(Kind::KvPrefix, "/mcp_grant/{org}/", DB),
+    covered(Kind::KvPrefix, "/mcp_policy/{org}/", DB),
     covered(Kind::KvPrefix, "/metrics_leader/{org}/", DB),
     covered(Kind::KvPrefix, "/metrics_members/{org}/", DB),
     covered(

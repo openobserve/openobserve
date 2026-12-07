@@ -17,6 +17,7 @@ import { describe, expect, it } from "vitest";
 import {
   allNullColumns,
   closestField,
+  isOutOfMemoryError,
   offsetRange,
   ONE_HOUR_US,
   sqlErrorCode,
@@ -120,12 +121,21 @@ describe("tracesSqlErrorFix", () => {
 
   it("offers the last hour for an out-of-memory error over a longer range", () => {
     expect(
-      tracesSqlErrorFix({ ...base, code: 500, text: OOM_ERROR, rangeUs: 24 * ONE_HOUR_US }),
-    ).toEqual({ kind: "lastHour" });
+      tracesSqlErrorFix({ ...base, code: 500, text: OOM_ERROR, rangeUs: 6 * 24 * ONE_HOUR_US }),
+    ).toEqual({ kind: "outOfMemory", lastHour: true });
   });
 
-  it("offers no range card when the range is already one hour or less", () => {
-    expect(tracesSqlErrorFix({ ...base, code: 500, text: OOM_ERROR })).toBeNull();
+  it("keeps the memory card with no range action on one hour or less", () => {
+    expect(tracesSqlErrorFix({ ...base, code: 500, text: OOM_ERROR })).toEqual({
+      kind: "outOfMemory",
+      lastHour: false,
+    });
+  });
+
+  it("reads a 200 function_error with no code as out of memory", () => {
+    expect(
+      tracesSqlErrorFix({ ...base, code: 0, text: "Resources exhausted: Failed to allocate" }),
+    ).toEqual({ kind: "outOfMemory", lastHour: false });
   });
 
   it("offers no range card for an execute error that is not about memory", () => {
@@ -188,6 +198,21 @@ describe("tracesSqlErrorFix", () => {
 
   it("leaves other errors as the server sent them", () => {
     expect(tracesSqlErrorFix({ ...base, code: 20001, text: "Search SQL not valid" })).toBeNull();
+  });
+});
+
+describe("isOutOfMemoryError", () => {
+  it("matches the memory texts under the execute code or no code", () => {
+    expect(isOutOfMemoryError(20008, "Resources exhausted: x")).toBe(true);
+    expect(isOutOfMemoryError(0, "query ran out of memory")).toBe(true);
+    expect(isOutOfMemoryError(undefined, "Failed to allocate additional 1 MB")).toBe(true);
+    expect(isOutOfMemoryError(500, OOM_ERROR)).toBe(true);
+  });
+
+  it("leaves other codes and other texts alone", () => {
+    expect(isOutOfMemoryError(20004, "Resources exhausted")).toBe(false);
+    expect(isOutOfMemoryError(20008, "Search SQL execute error: divide by zero")).toBe(false);
+    expect(isOutOfMemoryError(0, "Divide by zero error")).toBe(false);
   });
 });
 

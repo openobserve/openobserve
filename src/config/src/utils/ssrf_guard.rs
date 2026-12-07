@@ -688,6 +688,52 @@ pub fn is_always_blocked_host(host: &str) -> bool {
 
 /// The subset of [`SsrfGuard::is_private_ip_inner`] that no policy relaxes: link-local and
 /// metadata (via [`needs_explicit_cidr`]) plus loopback, unspecified, multicast and `0.0.0.0/8`.
+/// A publicly routable unicast address; unlike `SsrfGuard` it ignores `ZO_SKIP_SSRF_CHECKS` and the
+/// allowlists, and refuses translation prefixes (NAT64, 6to4) that can reach a private IPv4 host.
+pub fn is_global_unicast(ip: &IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => {
+            let bits = u32::from(v4);
+            let refused: [(u32, u8); 16] = [
+                (0x0000_0000, 8),
+                (0x0a00_0000, 8),
+                (0x6440_0000, 10),
+                (0x7f00_0000, 8),
+                (0xa9fe_0000, 16),
+                (0xac10_0000, 12),
+                (0xc000_0000, 24),
+                (0xc000_0200, 24),
+                (0xc058_6300, 24),
+                (0xc0a8_0000, 16),
+                (0xc612_0000, 15),
+                (0xc633_6400, 24),
+                (0xcb00_7100, 24),
+                (0xe000_0000, 4),
+                (0xf000_0000, 4),
+                (0xffff_ffff, 32),
+            ];
+            !refused
+                .iter()
+                .any(|&(net, prefix)| prefix_eq(u128::from(bits), u128::from(net), prefix, 32))
+        }
+        IpAddr::V6(v6) => {
+            let bits = u128::from(v6);
+            let refused: [(u128, u8); 4] = [
+                (0x2001_0000 << 96, 23),
+                (0x2001_0db8 << 96, 32),
+                (0x2002 << 112, 16),
+                (0x3fff << 112, 20),
+            ];
+            // Global unicast is 2000::/3; that range alone excludes NAT64 (64:ff9b::/96) and
+            // multicast.
+            prefix_eq(bits, 0x2 << 124, 3, 128)
+                && !refused
+                    .iter()
+                    .any(|&(net, prefix)| prefix_eq(bits, net, prefix, 128))
+        }
+    }
+}
+
 fn is_always_blocked_ip(ip: &IpAddr) -> bool {
     if needs_explicit_cidr(ip) {
         return true;

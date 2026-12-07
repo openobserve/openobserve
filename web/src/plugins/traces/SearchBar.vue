@@ -856,6 +856,7 @@ import {
 import { useQueryPlaceholder } from "@/components/logs/useQueryPlaceholder";
 import { useTracesAlertAction } from "@/plugins/traces/composables/useTracesAlertAction";
 import { getAlertSource } from "@/utils/alerts/alertSourceRegistry";
+import { timestampToTimezoneDate } from "@/utils/timezone";
 import { resolveTracesFilter } from "@/utils/traces/resolveTracesFilter";
 import { activeScopePredicate, isTracesScope, withScope } from "@/utils/traces/tracesScope";
 import {
@@ -1523,7 +1524,7 @@ export default defineComponent({
       if (value.userChangedValue === true) clearAssistantSet("time");
       if (
         value.valueType == "absolute" &&
-        searchObj.data.stream.selectedStream.length > 0 &&
+        !!searchObj.data.stream.selectedStream?.value &&
         searchObj.data.datetime.queryRangeRestrictionInHour > 0 &&
         Object.prototype.hasOwnProperty.call(value, "selectedDate") &&
         Object.prototype.hasOwnProperty.call(value, "selectedTime") &&
@@ -1536,12 +1537,18 @@ export default defineComponent({
           searchObj.data.datetime.queryRangeRestrictionInHour * 60 * 60 * 1000000;
 
         if (parseInt(newStartTime) > parseInt(value.startTime)) {
+          toast({
+            variant: "warning",
+            message: t("logs.searchBar.rangeExceedsLimit", {
+              hours: searchObj.data.datetime.queryRangeRestrictionInHour,
+            }),
+          });
           value.startTime = newStartTime;
 
           value.selectedDate.from = timestampToTimezoneDate(
             value.startTime / 1000,
             store.state.timezone,
-            "yyyy/MM/DD",
+            "yyyy/MM/dd",
           );
           value.selectedTime.startTime = timestampToTimezoneDate(
             value.startTime / 1000,

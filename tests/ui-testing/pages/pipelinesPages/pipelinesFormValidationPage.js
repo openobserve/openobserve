@@ -84,7 +84,7 @@ export class PipelinesFormValidationPage {
         this.addDestinationNameError     = '[data-test="add-destination-name-input-error"]';
         this.addDestinationUrlField      = '[data-test="add-destination-url-input-field"]';
         this.addDestinationUrlError      = '[data-test="add-destination-url-input-error"]';
-        this.destinationTypeCardHttp     = '[data-test="destination-type-card-http"]';
+        this.destinationTypeCardCustom   = '[data-test="destination-type-card-custom"]';
         this.step1ContinueBtn            = '[data-test="step1-continue-btn"]';
         this.addDestinationSubmitBtn     = '[data-test="add-destination-submit-btn"]';
         this.addDestinationCancelBtn     = '[data-test="add-destination-cancel-btn"]';
@@ -341,8 +341,8 @@ export class PipelinesFormValidationPage {
         return this.page.locator(this.addDestinationUrlError);
     }
 
-    getDestinationTypeCardHttpLocator() {
-        return this.page.locator(this.destinationTypeCardHttp);
+    getDestinationTypeCardCustomLocator() {
+        return this.page.locator(this.destinationTypeCardCustom);
     }
 
     getStep1ContinueBtnLocator() {

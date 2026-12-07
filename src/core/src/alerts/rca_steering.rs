@@ -40,7 +40,7 @@ use infra::table::{
     rca_steering::{self as steering_table, RateCounts, SteerPatch},
 };
 use o2_enterprise::enterprise::{
-    ai::client::{SteerRelay, SteerRelayResult, get_agent_client},
+    ai::client::{AiCaller, SteerRelay, SteerRelayResult, get_agent_client},
     alerts::rca_service,
 };
 use serde::Serialize;
@@ -303,7 +303,7 @@ pub(crate) trait SteerDeps: Sync {
         &self,
         session_id: &str,
         org_id: &str,
-        auth: &str,
+        caller: &AiCaller,
         body: &SteerRelay,
     ) -> impl Future<Output = SteerRelayResult> + Send;
 
@@ -342,11 +342,11 @@ impl SteerDeps for LiveDeps {
         &self,
         session_id: &str,
         org_id: &str,
-        auth: &str,
+        caller: &AiCaller,
         body: &SteerRelay,
     ) -> SteerRelayResult {
         match get_agent_client() {
-            Some(client) => client.steer_session(session_id, org_id, auth, body).await,
+            Some(client) => client.steer_session(session_id, org_id, caller, body).await,
             None => SteerRelayResult::Unreachable,
         }
     }
@@ -694,12 +694,15 @@ async fn on_delivered(row: &SteerRecord) {
     }
 }
 
-async fn sys_rca_auth(org_id: &str) -> String {
+async fn sys_rca_auth(org_id: &str) -> AiCaller {
     match crate::organization::get_sre_agent_credentials(org_id).await {
-        Ok((email, token)) => crate::auth::build_basic_auth_header(&email, &token),
+        Ok((email, token)) => {
+            let auth = crate::auth::build_basic_auth_header(&email, &token);
+            AiCaller::system(org_id, email, auth)
+        }
         Err(e) => {
             log::warn!("[RCA_STEERING] no SysRcaAgent credentials for {org_id}: {e}");
-            String::new()
+            AiCaller::system(org_id, "", "")
         }
     }
 }
@@ -1584,7 +1587,7 @@ mod tests {
             &self,
             session_id: &str,
             _org_id: &str,
-            _auth: &str,
+            _caller: &AiCaller,
             body: &SteerRelay,
         ) -> SteerRelayResult {
             assert_eq!(session_id, SESSION);

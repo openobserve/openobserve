@@ -16,12 +16,7 @@
 // Filters are trace-level: a trace matches when any of its spans matches.
 
 import { TRACE_ERROR_SPANS_SQL, TRACE_ERRORED_SQL } from "./llmTraceOutcome";
-import {
-  agentFallbackUsage,
-  agentParentsJoin,
-  MODEL_SERIES_SQL,
-  type LLMPanelDef,
-} from "./config/llmInsightsPanels";
+import { agentFallbackUsage, MODEL_SERIES_SQL, type LLMPanelDef } from "./config/llmInsightsPanels";
 import { ATTRIBUTION_COLUMNS, traceUsageSum } from "./llmAttribution";
 import { sqlLiteral } from "@/utils/query/sqlFilterBuilder";
 import { quoteStream } from "@/composables/firstEvent/confirmQuery";
@@ -78,12 +73,7 @@ export function traceRowTimeFormat(sel: TraceListSelection | null, timezone: str
 }
 
 /** An errored series needs one span that is both: a failed LLM call is not a failed tool. */
-export function traceListSql(
-  stream: string,
-  sel: TraceListSelection,
-  scope: string,
-  hasParentSpan: boolean,
-): string {
+export function traceListSql(stream: string, sel: TraceListSelection, scope: string): string {
   const having: string[] = [];
   const series =
     sel.seriesSql && sel.seriesValue !== undefined
@@ -103,7 +93,7 @@ export function traceListSql(
     "FILTER (WHERE gen_ai_input_messages IS NOT NULL AND gen_ai_input_messages != '') AS input,",
     `MAX(gen_ai_response_model) AS model, ${traceUsageSum("gen_ai_usage_cost")} AS cost,`,
     `${TRACE_ERROR_SPANS_SQL} AS error_spans`,
-    `FROM ${quoteStream(stream)}${agentParentsJoin(stream, hasParentSpan)}`,
+    `FROM ${quoteStream(stream)}`,
     scope ? `WHERE ${scope}` : "",
     "GROUP BY trace_id",
     having.length ? `HAVING ${having.join(" AND ")}` : "",

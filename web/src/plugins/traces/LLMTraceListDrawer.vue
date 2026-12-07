@@ -95,7 +95,6 @@ import {
   traceRowTimeFormat,
   type TraceListSelection,
 } from "./llmInsightsDrill";
-import { streamHasParentSpan } from "./llmStreamColumns";
 
 const props = defineProps<{
   open: boolean;
@@ -157,11 +156,8 @@ async function load() {
   loading.value = true;
   failed.value = false;
   try {
-    const org = store.state.selectedOrganization.identifier;
-    const hasParentSpan = await streamHasParentSpan(org, props.stream);
-    if (mine !== seq) return;
     const hits = (await executeQuery(
-      traceListSql(props.stream, sel, props.scope, hasParentSpan),
+      traceListSql(props.stream, sel, props.scope),
       sel.startTime,
       sel.endTime,
     )) as any[];

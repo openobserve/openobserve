@@ -87,7 +87,7 @@ pub async fn save(
 
     match cd.get_key().await {
         // here we are just checking that the key can encrypt a string, i.e.
-        // it is set up correctly. We don't care what the actual entrypted string is.
+        // it is set up correctly. We don't care what the actual encrypted string is.
         Ok(mut k) => match k.encrypt("hello world") {
             Ok(_) => {}
             Err(e) => return MetaHttpResponse::bad_request(e),
@@ -528,7 +528,7 @@ pub async fn update(
 
     match cd.get_key().await {
         // here we are just checking that the key can encrypt a string, i.e.
-        // it is set up correctly. We don't care what the actual entrypted string is.
+        // it is set up correctly. We don't care what the actual encrypted string is.
         Ok(mut k) => match k.encrypt("hello world") {
             Ok(_) => {}
             Err(e) => return MetaHttpResponse::bad_request(e),

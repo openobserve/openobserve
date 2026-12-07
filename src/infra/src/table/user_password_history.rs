@@ -99,7 +99,7 @@ pub async fn prune(email: &str, retain: u64) -> Result<u64, errors::Error> {
 }
 
 pub async fn delete_all_for_user(email: &str) -> Result<u64, errors::Error> {
-    delete_all_for_users_on(get_orm_client_rw().await, &[email.to_string()])
+    delete_all_for_users_on(get_orm_client_rw().await, &[email.to_string()], false)
         .await
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
 }
@@ -108,10 +108,10 @@ pub async fn delete_all_for_user(email: &str) -> Result<u64, errors::Error> {
 pub(crate) async fn delete_all_for_users_on<C: ConnectionTrait>(
     client: &C,
     emails: &[String],
+    exact: bool,
 ) -> Result<u64, DbErr> {
-    let lowered: Vec<String> = emails.iter().map(|e| e.to_lowercase()).collect();
     let result = Entity::delete_many()
-        .filter(Expr::expr(Func::lower(Expr::col(Column::Email))).is_in(lowered))
+        .filter(super::users::email_in(Column::Email, emails, exact))
         .exec(client)
         .await?;
 

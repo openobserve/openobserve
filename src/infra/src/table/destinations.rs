@@ -15,7 +15,7 @@
 
 use std::str::FromStr;
 
-use config::{ider, meta::destinations, utils::json};
+use config::{META_ORG_ID, ider, meta::destinations, utils::json};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::NotSet, ColumnTrait, ConnectionTrait, DatabaseBackend,
     DatabaseConnection, DatabaseTransaction, EntityTrait, ModelTrait, QueryFilter, QueryOrder,
@@ -74,10 +74,9 @@ pub async fn put_in<C: ConnectionTrait>(
         template: Some(template_name),
         ..
     } = &destination.module
+        && !template_name.is_empty()
     {
-        super::templates::get_with(conn, &destination.org_id, template_name)
-            .await?
-            .and_then(|temp| temp.id.map(|id| id.to_string()))
+        Some(template_id_in(conn, &destination.org_id, template_name).await?)
     } else {
         None
     };
@@ -291,6 +290,22 @@ fn decode_models(rows: Vec<(Model, Option<String>)>) -> Vec<destinations::Destin
             decoded
         })
         .collect()
+}
+
+/// The id of the template the destination binds; a name with no row the org may read is an error.
+async fn template_id_in<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    name: &str,
+) -> Result<String, Error> {
+    let mut template = super::templates::get_with(conn, org_id, name).await?;
+    if template.is_none() && super::templates::reads_meta_row(org_id, name) {
+        template = super::templates::get_with(conn, META_ORG_ID, name).await?;
+    }
+    template
+        .and_then(|t| t.id)
+        .map(|id| id.to_string())
+        .ok_or_else(|| DestinationError::AlertDestTemplateNotFound.into())
 }
 
 async fn get_model_and_template<C: ConnectionTrait>(
@@ -624,5 +639,49 @@ mod tests {
         let model = make_model("not-a-ksuid", "alert", type_json);
         let result = model.try_into(None);
         assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn template_id_reads_the_meta_org_only_for_a_system_template() {
+        let db = db_with_rows().await;
+        let id = |t: destinations::Template| t.id.unwrap().to_string();
+        let put = |org: &str, name: &str| {
+            crate::table::templates::put_with(
+                &db,
+                destinations::Template {
+                    org_id: org.to_string(),
+                    name: name.to_string(),
+                    template_type: destinations::TemplateType::Http,
+                    ..Default::default()
+                },
+            )
+        };
+        let system = id(put(META_ORG_ID, "prebuilt_slack").await.unwrap());
+        put(META_ORG_ID, "shared").await.unwrap();
+        let own = id(put("myorg", "mine").await.unwrap());
+
+        let read = |org: &'static str, name: &'static str| template_id_in(&db, org, name);
+        assert_eq!(read("myorg", "prebuilt_slack").await.unwrap(), system);
+        assert_eq!(read("myorg", "mine").await.unwrap(), own);
+        assert!(read("myorg", "shared").await.is_err());
+        assert!(read("other", "mine").await.is_err());
+
+        let dest = |template: &str| destinations::Destination {
+            name: "my-dest".into(),
+            org_id: "myorg".into(),
+            module: destinations::Module::Alert {
+                template: Some(template.to_string()),
+                destination_type: Default::default(),
+            },
+            id: None,
+        };
+        assert!(put_in(&db, dest("no_such_template")).await.is_err());
+        put_in(&db, dest("prebuilt_slack")).await.unwrap();
+        let row = get_model_and_template(&db, "myorg", "my-dest")
+            .await
+            .unwrap()
+            .unwrap()
+            .0;
+        assert_eq!(row.template_id, Some(system));
     }
 }

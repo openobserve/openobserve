@@ -51,7 +51,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           aria-live="off"
           :aria-label="timerText"
           :class="[
-            'text-assistant-signal-attention inline-flex shrink-0 items-center gap-0.5 text-xs whitespace-nowrap tabular-nums',
+            'inline-flex shrink-0 items-center gap-0.5 text-xs whitespace-nowrap tabular-nums',
+            question && !expiringSoon ? 'text-text-secondary' : 'text-assistant-signal-attention',
             expiringSoon && 'font-medium',
           ]"
           :data-expiring="expiringSoon ? '' : undefined"
@@ -94,6 +95,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         {{ metaLine }}
       </OText>
+      <OText
+        v-if="dashboardFolderLine"
+        variant="meta"
+        as="p"
+        wrap
+        data-test="assistant-approval-dashboard-folders"
+      >
+        {{ dashboardFolderLine }}
+      </OText>
       <p
         v-if="card.question && !question && !isApprovalChange(card)"
         class="text-text-body text-sm break-words whitespace-pre-wrap"
@@ -133,61 +143,55 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="assistant-approval-scope"
       />
       <template v-if="question && !replying">
-        <div
-          class="border-border-subtle flex min-w-0 flex-col border-y"
-          data-test="assistant-question-options"
-        >
-          <div
+        <div class="flex min-w-0 flex-col gap-1.5" data-test="assistant-question-options">
+          <OButton
             v-for="option in card.options ?? []"
             :key="option.id"
-            class="border-border-subtle min-w-0 not-last:border-b"
-          >
-            <OButton
-              variant="row"
-              size="sm"
-              block
-              :disabled="sending"
-              focusable-unavailable
-              :class="TOUCH_TARGET_CLASS"
-              :data-test="`assistant-question-option-${option.id}`"
-              @click="(event: MouseEvent) => act(event, () => choose(option))"
-            >
-              <span class="min-w-0 text-start break-words"
-                ><template v-for="(part, i) in codeParts(option.label)" :key="i"
-                  ><code
-                    v-if="part.code"
-                    class="rounded-default bg-code-bg text-code-text px-1 py-px font-mono text-xs"
-                    >{{ raw(part.text) }}</code
-                  ><template v-else>{{ raw(part.text) }}</template></template
-                ></span
-              >
-            </OButton>
-          </div>
-        </div>
-        <div class="flex min-w-0 flex-wrap items-center gap-2">
-          <OButton
-            v-if="moreTime"
-            variant="ghost"
-            size="xs"
+            variant="outline"
+            size="sm"
+            block
+            :icon-right="assistantGlyph.next"
             :disabled="sending"
             focusable-unavailable
-            :class="['-ms-2.5', TOUCH_TARGET_CLASS]"
-            data-test="assistant-approval-extend"
-            @click="(event: MouseEvent) => act(event, () => emit('extend'))"
+            :class="['h-auto! justify-between! px-3! py-2!', TOUCH_TARGET_CLASS]"
+            :data-test="`assistant-question-option-${option.id}`"
+            @click="(event: MouseEvent) => act(event, () => choose(option))"
           >
-            {{ t("assistant.approval.moreTime") }}
+            <span class="min-w-0 flex-1 text-start break-words"
+              ><template v-for="(part, i) in codeParts(option.label)" :key="i"
+                ><code
+                  v-if="part.code"
+                  class="rounded-default bg-code-bg text-code-text px-1 py-px font-mono text-xs"
+                  >{{ raw(part.text) }}</code
+                ><template v-else>{{ raw(part.text) }}</template></template
+              ></span
+            >
           </OButton>
+        </div>
+        <div class="flex min-w-0 flex-wrap items-center justify-between gap-2">
           <OButton
             v-if="card.allowOther || !card.options?.length"
-            variant="dashed"
+            variant="ghost-muted"
             size="xs"
             :disabled="sending"
             focusable-unavailable
-            :class="TOUCH_TARGET_CLASS"
+            :class="['-ms-2', TOUCH_TARGET_CLASS]"
             data-test="assistant-question-other"
             @click="(event: MouseEvent) => act(event, () => emit('reply'))"
           >
             {{ t("assistant.question.otherAnswer") }}
+          </OButton>
+          <OButton
+            v-if="moreTime"
+            variant="ghost-muted"
+            size="xs"
+            :disabled="sending"
+            focusable-unavailable
+            :class="['ms-auto -me-2', TOUCH_TARGET_CLASS]"
+            data-test="assistant-approval-extend"
+            @click="(event: MouseEvent) => act(event, () => emit('extend'))"
+          >
+            {{ t("assistant.approval.moreTime") }}
           </OButton>
         </div>
       </template>
@@ -197,6 +201,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         class="text-text-heading flex min-w-0 flex-wrap items-center gap-2"
         data-test="assistant-approval-footer"
       >
+        <OButton
+          v-if="hasDetails && !replying"
+          variant="ghost-muted"
+          size="xs"
+          :icon-right="detailsOpen ? assistantGlyph.collapse : assistantGlyph.expand"
+          :class="['-ms-2', TOUCH_TARGET_CLASS]"
+          :aria-expanded="detailsOpen"
+          :aria-controls="detailsId"
+          data-test="assistant-approval-details"
+          @click="detailsOpen = !detailsOpen"
+        >
+          {{ t("assistant.approval.details") }}
+        </OButton>
         <span class="flex-1" />
         <!-- The menu opens upward so it never covers Deny or Approve -->
         <ODropdown v-if="menuItems.length" side="top" align="end">
@@ -274,57 +291,45 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OText v-if="narrowedNote" variant="meta" as="p" data-test="assistant-approval-narrowed">
         {{ narrowedNote }}
       </OText>
-      <OCollapsible
-        v-if="hasDetails && !replying"
-        :default-open="gated"
-        :trigger-class="DETAILS_TRIGGER"
-        data-test="assistant-approval-details"
+      <div
+        v-if="hasDetails && !replying && detailsOpen"
+        :id="detailsId"
+        class="flex min-w-0 flex-col items-start gap-1.5"
+        data-test="assistant-approval-details-content"
       >
-        <template #trigger="{ open }">
-          <span class="text-text-secondary flex items-center gap-1 text-xs">
-            <OIcon
-              :name="open ? assistantGlyph.collapse : assistantGlyph.expand"
-              size="xs"
-              aria-hidden="true"
-            />
-            {{ t("assistant.approval.details") }}
-          </span>
-        </template>
-        <div class="flex min-w-0 flex-col items-start gap-1.5 pt-1">
-          <ul
-            v-if="targets.length && !planned && targets.length + moreTargets > 1"
-            class="flex min-w-0 flex-col gap-0.5"
-            data-test="assistant-approval-targets"
-          >
-            <li v-for="target in targets" :key="target.key" class="min-w-0 break-all">
-              <OText as="span" class="text-xs">{{ target.label }}</OText>
-            </li>
-            <li v-if="moreTargets > 0">
-              <OText variant="meta" as="span">
-                {{ t("assistant.approval.moreTargets", { count: moreTargets }) }}
-              </OText>
-            </li>
-          </ul>
-          <ul
-            v-if="impact.length"
-            class="text-text-body flex min-w-0 list-disc flex-col gap-0.5 ps-4 text-xs"
-            data-test="assistant-approval-impact"
-          >
-            <li v-for="(line, index) in impact" :key="index" class="break-words">{{ line }}</li>
-          </ul>
-          <OCodeBlock
-            v-if="argsShown"
-            :code="argsText"
-            lang="json"
-            contrast="aa"
-            :scroll-label="t('assistant.approval.arguments')"
-            :copy-message="t('assistant.evidence.copied')"
-            :copy-button-class="TOUCH_TARGET_CLASS"
-            class="w-full"
-            data-test="assistant-approval-args"
-          />
-        </div>
-      </OCollapsible>
+        <ul
+          v-if="targets.length && !planned && targets.length + moreTargets > 1"
+          class="flex min-w-0 flex-col gap-0.5"
+          data-test="assistant-approval-targets"
+        >
+          <li v-for="target in targets" :key="target.key" class="min-w-0 break-all">
+            <OText as="span" class="text-xs">{{ target.label }}</OText>
+          </li>
+          <li v-if="moreTargets > 0">
+            <OText variant="meta" as="span">
+              {{ t("assistant.approval.moreTargets", { count: moreTargets }) }}
+            </OText>
+          </li>
+        </ul>
+        <ul
+          v-if="impact.length"
+          class="text-text-body flex min-w-0 list-disc flex-col gap-0.5 ps-4 text-xs"
+          data-test="assistant-approval-impact"
+        >
+          <li v-for="(line, index) in impact" :key="index" class="break-words">{{ line }}</li>
+        </ul>
+        <OCodeBlock
+          v-if="argsShown"
+          :code="argsText"
+          lang="json"
+          contrast="aa"
+          :scroll-label="t('assistant.approval.arguments')"
+          :copy-message="t('assistant.evidence.copied')"
+          :copy-button-class="TOUCH_TARGET_CLASS"
+          class="w-full"
+          data-test="assistant-approval-args"
+        />
+      </div>
     </section>
   </div>
 </template>
@@ -367,7 +372,6 @@ import {
 } from "@/composables/assistant/pure";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
-import OCollapsible from "@/lib/core/Collapsible/OCollapsible.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OText from "@/lib/core/Typography/OText.vue";
 import type { IconName } from "@/lib/core/Icon/OIcon.types";
@@ -410,8 +414,6 @@ const CARRIED_KEY_MS = 1_000;
 
 /** The two warnings of every window, longest first (`30` §7.3). */
 const WARN_ATS_MS = [60_000, 20_000];
-
-const DETAILS_TRIGGER = "min-h-6 w-fit px-0 py-0 max-md:min-h-11 pointer-coarse:min-h-11";
 
 const props = withDefaults(
   defineProps<{
@@ -464,6 +466,8 @@ let warned = new Set(WARN_ATS_MS.filter((at) => initialLeft() <= at));
 let unmounted = false;
 // Decided when the card mounts, so a server upgrade never changes a card under the reader (`30` §7.3).
 const gated = props.gated;
+const detailsId = `assistant-approval-details-${useId()}`;
+const detailsOpen = ref(gated);
 let timer: ReturnType<typeof setInterval> | null = null;
 const offs: (() => void)[] = [];
 
@@ -549,9 +553,15 @@ const impact = computed(() => {
 
 const diff = computed(() => approvalDiffRows(t, props.card));
 
+// A change heading that says more than its verb names the object, also from a `title` argument.
+const headingNamed = computed(
+  () =>
+    approvalVerb(shown.value) !== "delete" && heading.value !== approvalVerbText(t, shown.value),
+);
+
 // The name could not be resolved, so the id is said once here and never in the heading (D3-n).
 const nameUnknown = computed<I18nText | null>(() => {
-  if (!isApprovalChange(props.card) || approvalName(shown.value)) return null;
+  if (!isApprovalChange(props.card) || approvalName(shown.value) || headingNamed.value) return null;
   const id = approvalObjectId(shown.value);
   if (!id) return null;
   const shortId = id.length > SHORT_ID_CHARS ? `${id.slice(0, SHORT_ID_CHARS)}…` : id;
@@ -563,12 +573,26 @@ const nameUnknown = computed<I18nText | null>(() => {
 
 const endAndScope = computed<I18nText | null>(() => {
   const until = pauseUntil(props.card);
-  const folder = approvalFolderId(props.card);
+  const folder = dashboardFolderLine.value ? null : approvalFolderId(props.card);
   const name = folder ? (approvalsHost?.folderName?.(folder) ?? null) : null;
   const time = until === null ? null : raw(formatOrgTime(until));
   if (time && name) return t("assistant.approval.meta", { time, scope: raw(name) });
   if (time) return t("assistant.approval.metaUntil", { time });
   return name ? raw(name) : null;
+});
+
+const dashboardFolderLine = computed<I18nText | null>(() => {
+  const target = props.card.targets[0];
+  const folder = target?.destinationFolder;
+  if (!folder) return null;
+  const to = raw(folder.name ?? approvalsHost?.folderName?.(folder.id) ?? folder.id);
+  if (props.card.tool === "CreateDashboard") {
+    return t("assistant.approval.dashboardDestination", { to });
+  }
+  const source = target.sourceFolder;
+  if (props.card.tool !== "MoveDashboard" || !source) return null;
+  const from = raw(source.name ?? approvalsHost?.folderName?.(source.id) ?? source.id);
+  return t("assistant.approval.dashboardMoveFolders", { from, to });
 });
 
 const dashboardLine = computed<I18nText | null>(() => {
@@ -580,7 +604,9 @@ const dashboardLine = computed<I18nText | null>(() => {
 const metaLine = computed<I18nText | null>(() => {
   const inOrg =
     props.multiOrg && props.orgName
-      ? t("assistant.approval.inOrg", { org: raw(props.orgName) })
+      ? t(question.value ? "assistant.question.inOrg" : "assistant.approval.inOrg", {
+          org: raw(props.orgName),
+        })
       : null;
   const parts = [endAndScope.value, dashboardLine.value, nameUnknown.value, inOrg].filter(Boolean);
   return parts.length ? raw(parts.join(" · ")) : null;

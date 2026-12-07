@@ -31,46 +31,61 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
        → generic message (no action card; Ask AI available)
 -->
 <template>
-  <OEmptyState illustration="trace" size="hero" :hide-action="true">
-    <template #title>{{ t("traces.noEvents.title") }}</template>
+  <div class="flex h-full flex-col">
+    <OBanner
+      v-if="functionError"
+      variant="warning"
+      icon="warning"
+      dense
+      preserve-whitespace
+      class="mx-page-edge mt-3 shrink-0"
+      data-test="traces-no-events-query-error"
+    >
+      <div class="font-semibold">{{ t("logs.noEvents.queryWarning") }}</div>
+      <div class="font-mono text-xs">{{ functionError }}</div>
+    </OBanner>
+    <OEmptyState illustration="trace" size="hero" :hide-action="true" class="min-h-0 flex-1">
+      <template #title>{{ t("traces.noEvents.title") }}</template>
 
-    <template #description>
-      <!-- Filter applied within an overlapping window: relax the query. -->
-      <span
-        v-if="windowHasStreamData && hasFilters"
-        v-html="DOMPurify.sanitize(t('traces.noEvents.descWithFilters'))"
-      />
-      <!-- We know where the stream's last data is: offer to jump to it. -->
-      <span v-else-if="jumpTarget">{{ t("traces.noEvents.descOutOfRange") }}</span>
-      <!-- No stream stats: generic fallback. -->
-      <span v-else>{{ t("traces.noEvents.descNoFilters", { range: currentPeriodLabel }) }}</span>
-    </template>
-
-    <template #actions>
-      <!-- The selected range has no data but the stream does (out of range, or a
-           no-filter window in a gap): offer a precise jump to the latest data. -->
-      <EmptyStateActionCard
-        v-if="jumpTarget"
-        icon="schedule"
-        :label="t('traces.noEvents.jumpToData')"
-        :sublabel="raw(jumpTargetSublabel)"
-        data-test="traces-no-events-jump-to-data-card"
-        @click="emit('jump-to-stream-data', jumpTarget.from, jumpTarget.to)"
-      />
-      <!-- Filter excluded everything within an overlapping window: no action
-           card — the user is guided to relax the query themselves (and Ask AI). -->
-    </template>
-
-    <template #extra>
-      <div class="flex flex-wrap items-center justify-center gap-2">
-        <AiEntryButton
-          v-if="windowHasStreamData && !jumpTarget"
-          v-bind="emptyResultDoor"
-          appearance="chip"
+      <template #description>
+        <!-- Filter applied within an overlapping window: relax the query. -->
+        <span
+          v-if="windowHasStreamData && hasFilters"
+          v-html="DOMPurify.sanitize(t('traces.noEvents.descWithFilters'))"
         />
-      </div>
-    </template>
-  </OEmptyState>
+        <!-- We know where the stream's last data is: offer to jump to it. -->
+        <span v-else-if="jumpTarget">{{ t("traces.noEvents.descOutOfRange") }}</span>
+        <!-- No stream stats: generic fallback. -->
+        <span v-else>{{ t("traces.noEvents.descNoFilters", { range: currentPeriodLabel }) }}</span>
+      </template>
+
+      <template #actions>
+        <!-- The selected range has no data but the stream does (out of range, or a
+           no-filter window in a gap): offer a precise jump to the latest data. -->
+        <EmptyStateActionCard
+          v-if="jumpTarget"
+          icon="schedule"
+          :label="t('traces.noEvents.jumpToData')"
+          :sublabel="raw(jumpTargetSublabel)"
+          data-test="traces-no-events-jump-to-data-card"
+          @click="emit('jump-to-stream-data', jumpTarget.from, jumpTarget.to)"
+        />
+        <!-- Filter excluded everything within an overlapping window: no action
+           card — the user is guided to relax the query themselves (and Ask AI). -->
+      </template>
+
+      <template #extra>
+        <div class="flex flex-wrap items-center justify-center gap-2">
+          <AiEntryButton v-if="functionError" v-bind="queryErrorDoor" appearance="chip" />
+          <AiEntryButton
+            v-else-if="windowHasStreamData && !jumpTarget"
+            v-bind="emptyResultDoor"
+            appearance="chip"
+          />
+        </div>
+      </template>
+    </OEmptyState>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -80,6 +95,7 @@ import { tracesDoorBase, tracingQueryBuild } from "@/plugins/traces/tracesDoors"
 import { useStore } from "vuex";
 import { DateTime } from "luxon";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import EmptyStateActionCard from "@/lib/core/EmptyState/EmptyStateActionCard.vue";
 import useTraces from "@/composables/useTraces";
 import useWidenRange from "@/composables/useWidenRange";
@@ -98,6 +114,8 @@ const props = defineProps<{
   streamDocTimeRange?: { min: number; max: number };
   /** Resolved query window (µs), provided by the parent. */
   queryWindowUs?: { start: number; end: number };
+  /** The run's function_error text; set, it shows above the empty state as Logs does. */
+  functionError?: string;
 }>();
 
 const { t } = useI18nTyped();
@@ -121,6 +139,20 @@ const emptyResultDoor = computed(() => ({
   build: tracingQueryBuild(
     () => tracesDoorBase(searchObj, store.state),
     () => "",
+  ),
+}));
+
+// A banner means the query failed, so its door troubleshoots the failure, not an empty result.
+const queryErrorDoor = computed(() => ({
+  verb: "troubleshoot" as const,
+  entryKind: "empty_state" as const,
+  objectKind: "query_error" as const,
+  label: t("assistant.entry.troubleshootQuery"),
+  tooltip: t("assistant.entry.tooltip.troubleshootQuery"),
+  dataTest: "ai-entry-query-error-troubleshoot" as const,
+  build: tracingQueryBuild(
+    () => tracesDoorBase(searchObj, store.state),
+    () => props.functionError ?? "",
   ),
 }));
 

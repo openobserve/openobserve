@@ -301,6 +301,8 @@ export interface OTableColumnDef<TData = any> {
   sortable?: boolean;
   /** Where client sorting puts rows whose value is undefined; "first"/"last" hold in both directions. */
   sortUndefined?: "first" | "last" | false | -1 | 1;
+  /** Ascending row comparator for client sorting; descending reverses it. */
+  sortingFn?: (a: TData, b: TData) => number;
   /** Can the user filter by this column? */
   filterable?: boolean;
   /** Can the user resize this column? */

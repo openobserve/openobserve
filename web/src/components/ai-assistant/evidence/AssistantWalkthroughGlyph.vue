@@ -45,6 +45,7 @@ const GLYPHS = {
   done: assistantGlyph.done,
   failed: assistantGlyph.failed,
   interrupted: assistantGlyph.interrupted,
+  waiting: assistantGlyph.waiting,
 } as const;
 
 defineProps<{ state: StepStateName }>();

@@ -3244,8 +3244,16 @@ describe("PanelContainer", () => {
         template:
           '<div class="o-dropdown-item-stub" v-bind="$attrs" @click="$emit(\'select\')"><slot /></div>',
       },
+      ODropdownSeparator: { template: '<hr data-test="menu-separator" />' },
+      AiEntryButton: { props: ["dataTest"], template: '<div :data-test="dataTest" />' },
     };
     const trigger = '[data-test="panel-explore-actions-btn"]';
+    const moreVertTriggers = () =>
+      wrapper
+        .findAllComponents({ name: "OButton" })
+        .filter((b: any) =>
+          b.findAllComponents({ name: "OIcon" }).some((i: any) => i.props("name") === "more-vert"),
+        );
 
     it("shows the explore menu only with viewOnly and exploreActions", () => {
       wrapper = createWrapper({ viewOnly: true, exploreActions: true }, menuStubs);
@@ -3278,6 +3286,48 @@ describe("PanelContainer", () => {
       wrapper = createWrapper({ viewOnly: true, exploreActions: true }, menuStubs);
       await wrapper.find('[data-test="panel-explore-add-to-dashboard"]').trigger("click");
       expect(wrapper.emitted("exploreAddToDashboard")).toEqual([[mockPanelData]]);
+    });
+
+    describe("single view-only menu", () => {
+      const items = [
+        "ai-entry-panel-explain",
+        "ai-entry-panel-add",
+        "panel-explore-create-alert",
+        "panel-explore-add-to-dashboard",
+      ];
+      const shownItems = () => items.filter((dt) => wrapper.find(`[data-test="${dt}"]`).exists());
+
+      afterEach(() => {
+        assistantGate.value = "available";
+      });
+
+      it("holds assistant and explore items behind one trigger", () => {
+        wrapper = createWrapper({ viewOnly: true, exploreActions: true }, menuStubs);
+        expect(moreVertTriggers()).toHaveLength(1);
+        expect(moreVertTriggers()[0].attributes("data-test")).toBe("panel-explore-actions-btn");
+        expect(wrapper.find('[data-test$="-ai-menu"]').exists()).toBe(false);
+        expect(shownItems()).toEqual(items);
+        expect(wrapper.find('[data-test="menu-separator"]').exists()).toBe(true);
+      });
+
+      it("holds only explore items when the assistant is not configured", () => {
+        assistantGate.value = "not_configured";
+        wrapper = createWrapper({ viewOnly: true, exploreActions: true }, menuStubs);
+        expect(moreVertTriggers()).toHaveLength(1);
+        expect(moreVertTriggers()[0].attributes("data-test")).toBe("panel-explore-actions-btn");
+        expect(shownItems()).toEqual(items.slice(2));
+        expect(wrapper.find('[data-test="menu-separator"]').exists()).toBe(false);
+      });
+
+      it("holds only assistant items without explore actions", () => {
+        wrapper = createWrapper({ viewOnly: true }, menuStubs);
+        expect(moreVertTriggers()).toHaveLength(1);
+        expect(moreVertTriggers()[0].attributes("data-test")).toBe(
+          `dashboard-panel-${mockPanelData.title}-ai-menu`,
+        );
+        expect(shownItems()).toEqual(items.slice(0, 2));
+        expect(wrapper.find('[data-test="menu-separator"]').exists()).toBe(false);
+      });
     });
   });
 });

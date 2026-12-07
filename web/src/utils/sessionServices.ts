@@ -83,10 +83,13 @@ export const expireSession = (
   {
     clearLocalStorage = false,
     toLogin = false,
+    signInFailed = false,
   }: {
     clearLocalStorage?: boolean;
     /** Goes to the login page instead of reloading, for a page whose reload would sign in again (the login callback). */
     toLogin?: boolean;
+    /** Like `toLogin`, showing the generic sign-in failure notice. */
+    signInFailed?: boolean;
   } = {},
 ): void => {
   stopSessionServices(store);
@@ -98,6 +101,7 @@ export const expireSession = (
   clearSessionStorageKeepingDrafts();
   // The session is gone, so an editor's "leave site?" prompt could only keep the user on a dead page.
   silenceUnloadPrompts();
-  if (toLogin) window.location.assign(`${getPath()}login`);
+  if (signInFailed) window.location.assign(`${getPath()}login?sso_error=sign_in_failed`);
+  else if (toLogin) window.location.assign(`${getPath()}login`);
   else window.location.reload();
 };
