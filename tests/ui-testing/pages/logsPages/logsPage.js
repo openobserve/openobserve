@@ -7958,7 +7958,37 @@ export class LogsPage {
      * @returns {Promise<boolean>}
      */
     async isAnalysisDashboardLoading() {
-        return await this.page.locator(this.drillDownLoading).first().isVisible({ timeout: 2000 }).catch(() => false);
+        return (await this.countOnScreenDrillDownLoading()) > 0;
+    }
+
+    /** Loading Drill down panels the user can see: inside the window and every scrolling ancestor, as the lazy loader sees them. */
+    async countOnScreenDrillDownLoading() {
+        return await this.page.evaluate((selector) =>
+            [...document.querySelectorAll(selector)].filter((el) => {
+                let { top, bottom, left, right } = el.getBoundingClientRect();
+                if (right <= left) return false;
+                top = Math.max(top, 0);
+                bottom = Math.min(bottom, window.innerHeight);
+                for (let node = el.parentElement; node; node = node.parentElement) {
+                    if (getComputedStyle(node).overflowY === 'visible') continue;
+                    const clip = node.getBoundingClientRect();
+                    top = Math.max(top, clip.top);
+                    bottom = Math.min(bottom, clip.bottom);
+                }
+                return bottom > top;
+            }).length,
+        this.drillDownLoading);
+    }
+
+    /** The first shown panel whose menu offers the values/histogram switch; null when none does. */
+    async findDrillDownFieldWithChartKindToggle() {
+        for (const field of await this.getDrillDownCardFields()) {
+            await this.page.locator(this.drillDownCardFor(field)).locator(this.drillDownCardMenu).click();
+            const offered = await this.page.locator(this.drillDownCardChartKindToggle).isVisible({ timeout: 2000 }).catch(() => false);
+            await this.page.keyboard.press('Escape');
+            if (offered) return field;
+        }
+        return null;
     }
 
     /**
@@ -7968,29 +7998,7 @@ export class LogsPage {
         await this.page.locator(this.analysisDashboardCard).waitFor({ state: 'visible', timeout: 15000 });
         await this.page.locator(this.drillDownCard).first().waitFor({ state: 'visible', timeout: 30000 });
         // Panels load only once on screen, like dashboard panels, so only the ones in view must finish.
-        await expect
-            .poll(
-                () =>
-                    this.page.evaluate((selector) =>
-                        [...document.querySelectorAll(selector)].filter((el) => {
-                            // Visible means inside the window and every scrolling ancestor that clips it, as the lazy loader sees it.
-                            let { top, bottom, left, right } = el.getBoundingClientRect();
-                            if (right <= left) return false;
-                            top = Math.max(top, 0);
-                            bottom = Math.min(bottom, window.innerHeight);
-                            for (let node = el.parentElement; node; node = node.parentElement) {
-                                const overflow = getComputedStyle(node).overflowY;
-                                if (overflow === 'visible') continue;
-                                const clip = node.getBoundingClientRect();
-                                top = Math.max(top, clip.top);
-                                bottom = Math.min(bottom, clip.bottom);
-                            }
-                            return bottom > top;
-                        }).length,
-                    this.drillDownLoading),
-                { timeout: 60000 },
-            )
-            .toBe(0);
+        await expect.poll(() => this.countOnScreenDrillDownLoading(), { timeout: 60000 }).toBe(0);
         testLogger.info('Drill down loaded');
     }
 

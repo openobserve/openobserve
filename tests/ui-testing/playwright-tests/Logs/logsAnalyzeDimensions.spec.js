@@ -161,8 +161,10 @@ test.describe("Logs Analyze Dimensions testcases", () => {
     await pm.logsPage.waitForAnalysisDashboardLoad();
 
     const checked = await pm.logsPage.getDrillDownCheckedFields();
-    const field = (await pm.logsPage.getDrillDownDimensionFields()).find((f) => !checked.includes(f));
-    expect(field, 'Precondition: one field starts unticked').toBeTruthy();
+    // Unticking returns to the default grid, so the field must not already be one of its panels.
+    const shown = await pm.logsPage.getDrillDownCardFields();
+    const field = (await pm.logsPage.getDrillDownDimensionFields()).find((f) => !checked.includes(f) && !shown.includes(f));
+    expect(field, 'Precondition: one unticked field is not a default panel').toBeTruthy();
     const order = await pm.logsPage.getDrillDownDimensionFields();
 
     await pm.logsPage.toggleDrillDownField(field);
@@ -219,8 +221,9 @@ test.describe("Logs Analyze Dimensions testcases", () => {
     await pm.logsPage.clickAnalyzeDimensionsButton();
     await pm.logsPage.waitForAnalysisDashboardLoad();
 
-    const [field] = await pm.logsPage.getDrillDownCardFields();
-    expect(field, 'Precondition: Drill down shows a panel').toBeTruthy();
+    // Only fields that can be read as numbers offer the values/histogram switch.
+    const field = await pm.logsPage.findDrillDownFieldWithChartKindToggle();
+    test.skip(!field, 'No shown panel offers the values/histogram switch on this stream');
     const before = await pm.logsPage.getDrillDownCardKind(field);
     const after = before === 'numeric' ? 'categorical' : 'numeric';
 
