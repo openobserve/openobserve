@@ -79,6 +79,15 @@ export const routeLicenseFeature = (route: {
   return typeof key === "string" ? key : null;
 };
 
+/** The first of a route's license keys that `isLocked` reports: its own, then `meta.alsoLicenseFeature`. */
+export const routeLockedFeature = (
+  route: Parameters<typeof routeLicenseFeature>[0],
+  isLocked: (key: string) => boolean,
+): string | null =>
+  [routeLicenseFeature(route), route.meta?.alsoLicenseFeature].find(
+    (key): key is string => typeof key === "string" && isLocked(key),
+  ) ?? null;
+
 /** Path of the shared upsell page, for a locked feature that has no page of its own. */
 export const featureLockedPath = (key: string): string => `/feature-locked/${key}`;
 

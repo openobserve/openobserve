@@ -13,7 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { markFullConfigLoaded } from "@/composables/useFullConfigLoad";
 import { mount, type VueWrapper } from "@vue/test-utils";
 
 const { push } = vi.hoisted(() => ({ push: vi.fn() }));
@@ -36,7 +37,7 @@ const mountSpots = (
 ) =>
   mount(RcaBlindSpots, {
     props: { blindSpots, org: "default", live, ...extra },
-    global: { plugins: [i18n] },
+    global: { plugins: [i18n, store] },
   });
 
 /** [title, button text or null] of each blind spot. */
@@ -49,8 +50,24 @@ const spots = (wrapper: VueWrapper) =>
     ];
   });
 
+beforeEach(() => markFullConfigLoaded("default"));
+
 describe("RcaBlindSpots (03 VE8, VE34, VE37)", () => {
-  beforeEach(() => push.mockReset());
+  beforeEach(() => {
+    push.mockReset();
+    store.state.zoConfig.is_org_admin = true;
+  });
+  afterEach(() => {
+    delete store.state.zoConfig.is_org_admin;
+  });
+
+  it("gives a member no button into the admin-only AI Toolsets page", () => {
+    store.state.zoConfig.is_org_admin = false;
+    expect(spots(mountSpots(rcaRunSummary().blind_spots))).toEqual([
+      ["Feature-flag history", null],
+      ["payments-worker logs are sampled", "Open pipeline"],
+    ]);
+  });
 
   it("two blind spots, each a title row with its button; the reason opens below", async () => {
     const wrapper = mountSpots(rcaRunSummary().blind_spots);

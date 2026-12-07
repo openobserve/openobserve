@@ -73,6 +73,7 @@ pub async fn run() -> Result<(), anyhow::Error> {
                         log::error!("[INCIDENTS::JOB] Auto-resolve failed: {e}");
                     }
                     purge_expired_alert_pairs().await;
+                    purge_old_entity_evaluations().await;
                 }
             },
             sleep_after
@@ -87,9 +88,11 @@ pub async fn run() -> Result<(), anyhow::Error> {
     Ok(())
 }
 
+/// Each scope's resolves commit with their events, so a failing scope leaves the others to run.
 #[cfg(feature = "enterprise")]
 async fn auto_resolve_stale_incidents() -> Result<(), anyhow::Error> {
     use infra::table::alert_incidents::{StaleScope, auto_resolve_stale};
+    use openobserve_core::alerts::incidents::{announce_auto_resolved, flush_entity_digests};
 
     let config = get_o2_config();
     let threshold_minutes = config.incidents.auto_resolve_after_minutes;
@@ -98,36 +101,71 @@ async fn auto_resolve_stale_incidents() -> Result<(), anyhow::Error> {
     let skipped = o2_enterprise::enterprise::license::orgs_denied(&[
         config::meta::feature::Feature::Incidents,
     ]);
-    let (mut resolved_count, mut resolved_ids) = if threshold_minutes > 0 {
-        auto_resolve_stale(
+    let mut resolved_count = 0;
+    if threshold_minutes > 0 {
+        let ops = match auto_resolve_stale(
             threshold_minutes.saturating_mul(60 * 1_000_000),
             StaleScope::Ops,
             &skipped,
         )
-        .await?
-    } else {
-        (0, Vec::new())
-    };
+        .await
+        {
+            Ok((_, ops)) => ops,
+            Err(e) => {
+                log::error!(
+                    "[INCIDENTS::JOB] Auto-resolve of stale incidents failed: {}",
+                    e.error
+                );
+                e.resolved
+            }
+        };
+        resolved_count += ops.len();
+        for resolved in &ops {
+            announce_auto_resolved(resolved, false).await;
+        }
+    }
 
     // Security cases never close on the global threshold, only on their org's own setting.
     for org_id in &infra::table::alert_incidents::orgs_with_open_cases().await? {
         if skipped.contains(org_id) {
             continue;
         }
-        let days = db::organization::read_org_setting(org_id, |s| s.security_cases.auto_close_days)
-            .await
-            .unwrap_or_default();
+        flush_entity_digests(org_id).await;
+        let settings = match db::organization::read_org_setting(org_id, |s| s.security_cases).await
+        {
+            Ok(settings) => settings,
+            Err(e) => {
+                log::warn!(
+                    "[INCIDENTS::JOB] case settings of {org_id} unreadable, none closed: {e}"
+                );
+                continue;
+            }
+        };
+        let days = settings.auto_close_low_priority_days;
         if days == 0 {
             continue;
         }
-        let (count, cases) = auto_resolve_stale(
+        let closes = move |priority| settings.auto_closes(priority);
+        let cases = match auto_resolve_stale(
             i64::from(days).saturating_mul(MICROS_PER_DAY),
-            StaleScope::OrgCases(org_id),
+            StaleScope::OrgCases(org_id, &closes),
             &skipped,
         )
-        .await?;
-        resolved_count += count;
-        resolved_ids.extend(cases);
+        .await
+        {
+            Ok((_, cases)) => cases,
+            Err(e) => {
+                log::error!(
+                    "[INCIDENTS::JOB] Auto-close of {org_id}'s cases failed: {}",
+                    e.error
+                );
+                e.resolved
+            }
+        };
+        resolved_count += cases.len();
+        for resolved in &cases {
+            announce_auto_resolved(resolved, true).await;
+        }
     }
 
     if resolved_count > 0 {
@@ -136,22 +174,6 @@ async fn auto_resolve_stale_incidents() -> Result<(), anyhow::Error> {
             resolved_count,
             threshold_minutes
         );
-
-        // Emit Resolved events for each auto-resolved incident
-        for resolved in &resolved_ids {
-            if let Err(e) = openobserve_core::alerts::incidents::record_auto_resolved(
-                &resolved.org_id,
-                &resolved.incident_id,
-                resolved.muted_by_downtime_id.as_deref(),
-            )
-            .await
-            {
-                log::warn!(
-                    "[INCIDENTS::JOB] Failed to record auto-resolve event for {}: {e}",
-                    resolved.incident_id
-                );
-            }
-        }
     } else {
         log::debug!("[INCIDENTS::JOB] No stale incidents to auto-resolve");
     }
@@ -168,6 +190,21 @@ async fn purge_expired_alert_pairs() {
         Ok(0) => {}
         Ok(removed) => log::info!("[INCIDENTS::JOB] Removed {removed} expired alert pair verdicts"),
         Err(e) => log::error!("[INCIDENTS::JOB] Expired alert pair purge failed: {e}"),
+    }
+}
+
+/// Promotion reads a week of evaluations, so older ones go; each region prunes its own table.
+#[cfg(feature = "enterprise")]
+async fn purge_old_entity_evaluations() {
+    use o2_enterprise::enterprise::security::cases::PROMOTION_WINDOW_DAYS;
+
+    let db = infra::db::get_orm_client_rw().await;
+    let before = config::utils::time::now_micros()
+        .saturating_sub(PROMOTION_WINDOW_DAYS * 24 * 3_600_000_000);
+    match infra::table::security_entity_evaluations::prune(db, before).await {
+        Ok(0) => {}
+        Ok(removed) => log::info!("[INCIDENTS::JOB] Removed {removed} week-old entity evaluations"),
+        Err(e) => log::error!("[INCIDENTS::JOB] Entity evaluation prune failed: {e}"),
     }
 }
 

@@ -83,6 +83,7 @@ const VOICE_UNCONTRACTED: &str = "<Response><Say>On-Call is not included in this
      organization's contract. The page was not acknowledged and stays open. No further calls \
      will be made.</Say><Hangup/></Response>";
 
+#[cfg(feature = "enterprise")]
 const VOICE_USAGE_BLOCKED: &str = "<Response><Say>This organization is over a usage limit on \
      its contract, so On-Call is paused. The page was not acknowledged and stays open. No \
      further calls will be made.</Say><Hangup/></Response>";
@@ -95,6 +96,7 @@ const ACK_UNLICENSED: &str =
 const ACK_UNCONTRACTED: &str =
     "On-Call is not included in this organization's contract. This page was not acknowledged.";
 
+#[cfg(feature = "enterprise")]
 const ACK_USAGE_BLOCKED: &str = "This organization is over a usage limit on its contract, so \
      On-Call is paused. This page was not acknowledged.";
 

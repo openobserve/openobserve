@@ -869,6 +869,26 @@ describe("OTable", () => {
       await wrapper.setProps({ sortOrder: "desc" });
       expect(columnText(wrapper, "id")).toEqual(["5", "3", "1", "2", "4"]);
     });
+
+    it("sorts with a column's sortingFn and reverses it for desc", async () => {
+      const byIdModThree = (a: TestRow, b: TestRow) => (a.id % 3) - (b.id % 3) || a.id - b.id;
+      const columns: OTableColumnDef<TestRow>[] = makeColumns().map((c) =>
+        c.id === "name" ? { ...c, sortingFn: byIdModThree } : c,
+      );
+      wrapper = mount(OTable, {
+        props: {
+          data: makeRows(5),
+          columns,
+          sorting: "client",
+          sortBy: "name",
+          sortOrder: "asc",
+        },
+      });
+      expect(columnText(wrapper, "id")).toEqual(["3", "1", "4", "2", "5"]);
+
+      await wrapper.setProps({ sortOrder: "desc" });
+      expect(columnText(wrapper, "id")).toEqual(["5", "2", "4", "1", "3"]);
+    });
   });
 
   // ── Server-Side Sorting ────────────────────────────────────

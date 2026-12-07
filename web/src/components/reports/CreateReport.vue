@@ -637,6 +637,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { ref, computed, watch, nextTick, onBeforeMount } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { useRouter } from "vue-router";
+import { useActiveFolderContext } from "@/composables/contextProviders/activeFolder";
 import { useLocalTimezone } from "@/utils/zincutils";
 import { useTimezoneOptions } from "@/composables/useTimezoneOptions";
 import VariablesInput from "@/components/alerts/VariablesInput.vue";
@@ -822,6 +823,7 @@ const isEditingReport = ref(false);
 const selectedReportFolderId = ref<string>(
   (router.currentRoute.value.query.folder as string) || "default",
 );
+useActiveFolderContext("reports", () => selectedReportFolderId.value);
 
 const isFetchingReport = ref(false);
 const isFetchingFolders = ref(false);

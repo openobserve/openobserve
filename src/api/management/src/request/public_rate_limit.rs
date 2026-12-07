@@ -24,8 +24,9 @@ use std::{
 };
 
 use axum::{
-    http::{HeaderValue, header},
-    response::Response,
+    Json,
+    http::{HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
 };
 use config::axum::middlewares::RealIp;
 
@@ -34,6 +35,7 @@ use crate::common::meta::http::HttpResponse as MetaHttpResponse;
 /// How a client whose `RealIp` was not resolved shows up in logs.
 pub const UNKNOWN_IP: &str = "unknown";
 pub const MAX_KEYS: usize = 65_536;
+const TOO_MANY_REQUESTS: &str = "Too many requests; please retry later";
 const SHARDS: usize = 16;
 
 /// Hit counts per key in fixed windows, holding at most a fixed number of keys; a full map evicts
@@ -200,7 +202,21 @@ pub fn ip_key(ip: IpAddr) -> String {
 
 /// A JSON 429 telling the client when to come back.
 pub fn too_many_requests(retry_after: Duration) -> Response {
-    let mut resp = MetaHttpResponse::too_many_requests("Too many requests; please retry later");
+    let resp = MetaHttpResponse::too_many_requests(TOO_MANY_REQUESTS);
+    with_retry_after(resp, retry_after)
+}
+
+/// The same 429 with an RFC 6749 error body, which OAuth clients parse.
+pub fn oauth_too_many_requests(retry_after: Duration) -> Response {
+    let body = serde_json::json!({
+        "error": "temporarily_unavailable",
+        "error_description": TOO_MANY_REQUESTS,
+    });
+    let resp = (StatusCode::TOO_MANY_REQUESTS, Json(body)).into_response();
+    with_retry_after(resp, retry_after)
+}
+
+fn with_retry_after(mut resp: Response, retry_after: Duration) -> Response {
     resp.headers_mut().insert(
         header::RETRY_AFTER,
         HeaderValue::from(retry_after.as_secs().max(1)),
@@ -275,16 +291,26 @@ mod tests {
 
     #[tokio::test]
     async fn too_many_requests_is_json_with_retry_after() {
-        let resp = too_many_requests(Duration::from_secs(60));
-        assert_eq!(resp.status(), axum::http::StatusCode::TOO_MANY_REQUESTS);
-        assert_eq!(resp.headers()[header::RETRY_AFTER], "60");
-        let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
-        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(json["code"], 429);
-        assert_eq!(
-            too_many_requests(Duration::ZERO).headers()[header::RETRY_AFTER],
-            "1"
-        );
+        for (reply, key, want) in [
+            (
+                too_many_requests as fn(Duration) -> Response,
+                "code",
+                serde_json::json!(429),
+            ),
+            (
+                oauth_too_many_requests,
+                "error",
+                serde_json::json!("temporarily_unavailable"),
+            ),
+        ] {
+            let resp = reply(Duration::from_secs(60));
+            assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+            assert_eq!(resp.headers()[header::RETRY_AFTER], "60");
+            let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
+            let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(json[key], want);
+            assert_eq!(reply(Duration::ZERO).headers()[header::RETRY_AFTER], "1");
+        }
     }
 
     #[test]

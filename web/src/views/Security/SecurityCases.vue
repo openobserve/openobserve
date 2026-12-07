@@ -4,10 +4,10 @@ SPDX-License-Identifier: AGPL-3.0-or-later -->
 <script setup lang="ts">
 import { securityTime } from "@/utils/security/time";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import analytics from "@/services/product_analytics";
 import { useStore } from "vuex";
-import { useRoute, useRouter } from "vue-router";
+import { RouterLink, useRoute, useRouter, type LocationQuery } from "vue-router";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
@@ -32,6 +32,7 @@ import { failedRequests, viewDenial, type AccessDenial } from "@/composables/use
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import OTimeline from "@/lib/data/Timeline/OTimeline.vue";
 import OTimelineItem from "@/lib/data/Timeline/OTimelineItem.vue";
+import type { TimelineItemVariant } from "@/lib/data/Timeline/OTimelineItem.types";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import type { StatItem } from "@/lib/data/StatStrip/OStatStrip.types";
@@ -50,6 +51,8 @@ import {
 } from "@/components/security/SecurityCaseCloseDialog.schema";
 import SecurityCaseFiringEvidence from "@/components/security/SecurityCaseFiringEvidence.vue";
 import SecurityCaseSettingsDialog from "@/components/security/SecurityCaseSettingsDialog.vue";
+import SecurityCaseEscalateDialog from "@/components/security/SecurityCaseEscalateDialog.vue";
+import LinkedRecordTag from "@/components/shared/LinkedRecordTag.vue";
 import SecuritySuppressions from "@/components/security/SecuritySuppressions.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OContent from "@/lib/core/Content/OContent.vue";
@@ -75,6 +78,7 @@ import {
   bulkUpdateCasesMutation,
   caseMatchIdsQuery,
   caseSearchQuery,
+  caseSettingsQuery,
   mergeCasesMutation,
   suppressFromCaseMutation,
 } from "@/services/securityCases.queries";
@@ -99,10 +103,12 @@ import {
   caseFirings,
   firingRange,
   groupValueRows,
+  splitCaseTriggers,
   timeToClose,
   toTimeline,
   toneOfPriority,
   type CaseStatus,
+  type IncidentEventRaw,
   type TimelineEntry,
 } from "@/utils/security/cases";
 import {
@@ -111,7 +117,26 @@ import {
   toneLabelKey,
   toneOfSigmaLevel,
 } from "@/utils/security/severity";
-import { formatEventCount } from "@/utils/formatters";
+import { formatEventCount, formatRelativeCompact } from "@/utils/formatters";
+import { shortList } from "@/utils/shortList";
+import { useNow } from "@/composables/useNow";
+import {
+  DEFAULT_QUIET_AFTER_HOURS,
+  MAX_LISTED_ENTITIES,
+  MAX_RELATED_CASES,
+  MAX_SPLIT_LINKS,
+  caseLinksOf,
+  collapseRuns,
+  entitySummary,
+  isQuiet,
+  linkText,
+  linkedName,
+  sharedEntitiesText,
+  type CaseLinks,
+  type EntitySummary,
+  type LinkKey,
+} from "@/utils/security/caseGrouping";
+import { caseReason, caseWhy } from "@/utils/security/caseWhy";
 import {
   isCaseUnread,
   markCaseSeen,
@@ -120,68 +145,153 @@ import {
   type CaseSeenMap,
 } from "@/utils/security/caseSeen";
 
-const { t } = useI18nTyped();
+const { t, locale } = useI18nTyped();
 const store = useStore();
 const { canTriage, canAuthor, canAdmin } = useSecurityAccess();
 const route = useRoute();
 const router = useRouter();
 const orgId = computed(() => store.state.selectedOrganization?.identifier ?? "");
 
-const { byName, byId, load: loadDetections } = useSiemDetections();
+const { byName, byId, listedIds, load: loadDetections } = useSiemDetections();
 
-const q = route.query as Record<string, string | undefined>;
 const PRIORITIES: CasePriority[] = ["P1", "P2", "P3", "P4"];
 /** `null` is the working queue (New and Investigating); `all` adds Closed. */
 type StatusFilter = CaseStatus | "all" | null;
 const ALL_STATUSES = "all";
 const WORKING_STATUSES: CaseStatus[] = ["open", "acknowledged"];
-const statusFilter = ref<StatusFilter>(
-  CASE_STATUSES.includes(q.status as CaseStatus)
-    ? (q.status as CaseStatus)
-    : q.status === ALL_STATUSES
-      ? ALL_STATUSES
-      : null,
-);
-const priorityFilter = ref<CasePriority[]>(
-  (q.priority ?? "")
-    .split(",")
-    .filter((p): p is CasePriority => PRIORITIES.includes(p as CasePriority)),
-);
-const detectionFilter = ref<string[]>((q.detection ?? "").split(",").filter(Boolean));
-const assigneeFilter = ref<string | null>(q.assignee || null);
-const entityFilter = ref(q.entity ?? "");
-const search = ref(q.q ?? "");
-const selectedId = ref<string | null>(q.case ?? null);
+const one = (v: unknown) => (typeof v === "string" ? v : "");
+/** The page state a URL names; the URL is its source of truth. */
+function urlState(query: LocationQuery) {
+  const status = one(query.status);
+  return {
+    status: (CASE_STATUSES.includes(status as CaseStatus) || status === ALL_STATUSES
+      ? status
+      : null) as StatusFilter,
+    priority: one(query.priority)
+      .split(",")
+      .filter((p): p is CasePriority => PRIORITIES.includes(p as CasePriority)),
+    detection: one(query.detection).split(",").filter(Boolean),
+    assignee: one(query.assignee) || null,
+    entity: one(query.entity).trim(),
+    q: one(query.q).trim(),
+    case: one(query.case) || null,
+  };
+}
+const initial = urlState(route.query);
+const statusFilter = ref<StatusFilter>(initial.status);
+const priorityFilter = ref<CasePriority[]>(initial.priority);
+const detectionFilter = ref<string[]>(initial.detection);
+const assigneeFilter = ref<string | null>(initial.assignee);
+const entityFilter = ref(initial.entity);
+const search = ref(initial.q);
+const selectedId = ref<string | null>(initial.case);
 const currentPage = ref(1);
 const pageSize = ref(50);
 
-// Typing must not fire a server search per keystroke.
+// Typing must not fire a server search per keystroke, nor write the URL per keystroke.
 const SEARCH_DEBOUNCE_MS = 300;
 const debouncedSearch = ref(search.value.trim());
 const debouncedEntity = ref(entityFilter.value.trim());
 let debounceTimer: ReturnType<typeof setTimeout> | undefined;
-watch([search, entityFilter], () => {
-  clearTimeout(debounceTimer);
-  debounceTimer = setTimeout(() => {
-    debouncedSearch.value = search.value.trim();
-    debouncedEntity.value = entityFilter.value.trim();
-  }, SEARCH_DEBOUNCE_MS);
-});
 
+const pageRoute = route.name;
+let holdWrites = false;
+/** Tag of the page's latest URL write not yet landed; a landing without it came from outside. */
+let ownWrite: string | null = null;
+let writeSeq = 0;
+// History entries outlive this instance, so tags carry an instance id an older page can't have written.
+const instanceId = Math.random().toString(36).slice(2);
 function syncUrl() {
+  if (holdWrites) return;
   const query: Record<string, string> = { org_identifier: orgId.value };
   if (statusFilter.value) query.status = statusFilter.value;
   if (priorityFilter.value.length) query.priority = priorityFilter.value.join(",");
   if (detectionFilter.value.length) query.detection = detectionFilter.value.join(",");
   if (assigneeFilter.value) query.assignee = assigneeFilter.value;
-  if (entityFilter.value.trim()) query.entity = entityFilter.value.trim();
-  if (search.value.trim()) query.q = search.value.trim();
+  if (debouncedEntity.value) query.entity = debouncedEntity.value;
+  if (debouncedSearch.value) query.q = debouncedSearch.value;
   if (selectedId.value) query.case = selectedId.value;
-  router.replace({ query });
+  // The router skips a replace equal to the current URL, and any replace cancels an older pending one.
+  ownWrite = `${instanceId}:${++writeSeq}`;
+  void router.replace({ query, state: { casesWrite: ownWrite } });
 }
+/** Applies several state changes as one: a single URL write after them, or none. */
+function batched(change: () => void, write: boolean) {
+  holdWrites = true;
+  try {
+    change();
+  } finally {
+    holdWrites = false;
+  }
+  if (write) syncUrl();
+}
+// Sync, so a page write starts (and cancels any older one) before a stale write can land.
 watch(
-  [statusFilter, priorityFilter, detectionFilter, assigneeFilter, entityFilter, search, selectedId],
+  [
+    statusFilter,
+    priorityFilter,
+    detectionFilter,
+    assigneeFilter,
+    debouncedEntity,
+    debouncedSearch,
+    selectedId,
+  ],
   syncUrl,
+  { flush: "sync" },
+);
+/** Applies the boxes' text once typing stops: one list fetch and one URL write. */
+function armDebounce() {
+  clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(() => {
+    debounceTimer = undefined;
+    const [q, entity] = [search.value.trim(), entityFilter.value.trim()];
+    if (q === debouncedSearch.value && entity === debouncedEntity.value) return;
+    batched(() => {
+      debouncedSearch.value = q;
+      debouncedEntity.value = entity;
+    }, true);
+  }, SEARCH_DEBOUNCE_MS);
+}
+watch([search, entityFilter], armDebounce);
+/** Takes every landed URL's filters and case as the page state, writing nothing back. */
+function adoptUrl(resetTyping: boolean) {
+  const next = urlState(route.query);
+  batched(() => {
+    if (next.status !== statusFilter.value) statusFilter.value = next.status;
+    if (next.priority.join() !== priorityFilter.value.join()) priorityFilter.value = next.priority;
+    if (next.detection.join() !== detectionFilter.value.join())
+      detectionFilter.value = next.detection;
+    if (next.assignee !== assigneeFilter.value) assigneeFilter.value = next.assignee;
+    if (resetTyping) {
+      clearTimeout(debounceTimer);
+      debounceTimer = undefined;
+      if (next.q !== search.value.trim()) search.value = next.q;
+      if (next.entity !== entityFilter.value.trim()) entityFilter.value = next.entity;
+    }
+    if (next.q !== debouncedSearch.value) debouncedSearch.value = next.q;
+    if (next.entity !== debouncedEntity.value) debouncedEntity.value = next.entity;
+    // Kept text whose write this URL cancelled goes out again after the debounce, as typing does.
+    const kept = search.value.trim() !== next.q || entityFilter.value.trim() !== next.entity;
+    if (!resetTyping && kept && !debounceTimer) armDebounce();
+    if (next.case !== selectedId.value) selectedId.value = next.case;
+  }, false);
+}
+/** The last URL that landed on this page, as page state. */
+let landed = initial;
+// Every landed URL of this page, including one that cancelled a pending page write, sets the state.
+watch(
+  () => route.fullPath,
+  () => {
+    if (route.name !== pageRoute) return;
+    // Paths can't tell a held page write from an outside URL to the same query; each write's tag can.
+    const own = !!ownWrite && router.options.history.state?.casesWrite === ownWrite;
+    if (own) ownWrite = null;
+    const [prev, next] = [landed, urlState(route.query)];
+    landed = next;
+    // Only an outside change to the search text drops what is being typed; a case link keeps it.
+    adoptUrl(!own && (next.q !== prev.q || next.entity !== prev.entity));
+  },
+  { flush: "sync" },
 );
 
 const statusesOf = (f: StatusFilter): CaseStatus[] | undefined =>
@@ -204,6 +314,34 @@ const list = useQuery(() => ({
   }),
   enabled: !!orgId.value,
 }));
+const caseSettings = useQuery(() => ({
+  ...caseSettingsQuery(orgId.value),
+  enabled: !!orgId.value,
+}));
+const settingsFailed = computed(() => caseSettings.isError.value);
+// Unknown until the settings load, so no case reads quiet on a guessed period.
+const quietAfterHours = computed(() =>
+  caseSettings.data.value
+    ? (caseSettings.data.value.quiet_after_hours ?? DEFAULT_QUIET_AFTER_HOURS)
+    : null,
+);
+const now = useNow();
+/** "No new alerts · 2 d" once an open case went quiet, else null. */
+function quietLabel(c: { status?: string; last_alert_at?: number }) {
+  const hours = quietAfterHours.value;
+  if (hours === null || !isQuiet(c, now.value, hours)) return null;
+  return t("siem.cases.noNewAlerts", {
+    age: raw(formatRelativeCompact(Number(c.last_alert_at) / 1000, now.value)),
+  });
+}
+const entitiesOf = (c: CaseRow) => entitySummary(caseEntities(c), debouncedEntity.value);
+/** "3 users", or "25+ source IPs" once the list is at the server's cap. */
+function entityCountText(summary: EntitySummary) {
+  const n = summary.capped
+    ? t("siem.cases.entityCountAtLeast", { n: summary.count })
+    : summary.count;
+  return t(`siem.cases.entityCount.${summary.kind ?? "mixed"}`, { n }, summary.count);
+}
 const userEmail = computed(() => String(store.state.userInfo?.email ?? ""));
 /** When this analyst last opened each case; per browser, so "updated" means since I looked. */
 const seen = ref<CaseSeenMap>({});
@@ -235,6 +373,8 @@ const cases = computed<CaseRow[]>(() => {
   return [...rows].sort((a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0));
 });
 const total = computed(() => Number(list.data.value?.total ?? cases.value.length));
+/** Each row's reason line; a normal case has none. */
+const reasons = computed(() => new Map(cases.value.map((c) => [c.id, caseReason(t, c)])));
 const loading = computed(() => list.isFetching.value);
 // The tiles count under every active filter except status, which the tiles themselves pick.
 const tileFilters = computed<CaseSearchFilters>(() => {
@@ -293,10 +433,13 @@ function refetchCases() {
 function refresh() {
   refetchCases();
   fetchTotals();
+  if (caseSettings.isError.value) void caseSettings.refetch();
 }
 
-watch(filtersKey, () => {
+watch([filtersKey, orgId], () => {
   currentPage.value = 1;
+  selectAllGeneration++;
+  selectingAll.value = false;
   clearSelection();
 });
 
@@ -331,13 +474,13 @@ const columns = computed<OTableColumnDef<CaseRow>[]>(() => [
     id: "title",
     header: t("siem.cases.column.title"),
     accessorFn: (c) => c.title || c.id,
-    meta: { isName: true },
+    meta: { isName: true, autoWidth: true, fillRemaining: true },
   },
   {
     id: "entity",
-    header: t("siem.cases.column.entity"),
+    header: t("siem.cases.column.entities"),
     accessorFn: (c) => caseEntities(c)[0]?.value ?? "",
-    size: 200,
+    size: 220,
     hideable: true,
   },
   { id: "status", header: t("siem.cases.column.status"), accessorKey: "status", size: 130 },
@@ -366,7 +509,7 @@ const columns = computed<OTableColumnDef<CaseRow>[]>(() => [
     id: "last_alert_at",
     header: t("siem.cases.column.lastSeen"),
     accessorKey: "last_alert_at",
-    size: 120,
+    size: 160,
   },
 ]);
 const rowRail = (c: CaseRow) => severityRailColor(toneOfPriority(c.severity));
@@ -457,6 +600,8 @@ const matching = ref<{
   includeHigh: boolean;
 } | null>(null);
 const selectingAll = ref(false);
+/** Bumped by each select-all and each filter or org change; a reply from an older one is dropped. */
+let selectAllGeneration = 0;
 const queryClient = useQueryClient();
 
 function clearSelection() {
@@ -481,6 +626,7 @@ const MAX_HIGH_LISTED = 500;
 
 /** A sweeping selection leaves P1/P2 cases out unless the analyst asks for them. */
 async function selectAllMatching(includeHigh = false) {
+  const generation = ++selectAllGeneration;
   selectingAll.value = true;
   const highPriorities = (
     filters.value.priority?.length ? filters.value.priority : PRIORITIES
@@ -499,6 +645,7 @@ async function selectAllMatching(includeHigh = false) {
             .then((r) => r.data)
         : null,
     ]);
+    if (generation !== selectAllGeneration) return;
     for (const c of high?.incidents ?? []) seenCases.set(c.id, c);
     const highIds = new Set(high?.ids ?? high?.incidents.map((c) => c.id) ?? []);
     const highInMatch = res.ids.filter((id) => highIds.has(id)).length;
@@ -511,12 +658,13 @@ async function selectAllMatching(includeHigh = false) {
       includeHigh,
     };
   } catch (e: any) {
+    if (generation !== selectAllGeneration) return;
     toast({
       variant: "error",
       message: raw(e?.response?.data?.message) || t("siem.cases.selection.selectError"),
     });
   } finally {
-    selectingAll.value = false;
+    if (generation === selectAllGeneration) selectingAll.value = false;
   }
 }
 
@@ -765,8 +913,23 @@ const events = ref<TimelineEntry[]>([]);
 /** The server rebuilt this timeline from incident rows; notes and status changes may be missing. */
 const eventsPartial = ref(false);
 const eventsLoading = ref(false);
+const eventsError = ref(false);
+const NO_LINKS: CaseLinks = {
+  continues: null,
+  continuedIn: null,
+  recurrenceOf: null,
+  recurredAs: null,
+  promotedFrom: null,
+  promotedTo: [],
+};
+const links = ref<CaseLinks>(NO_LINKS);
+/** The timeline's moved-out cases failed to load; held through a retry so the Why block keeps its place. */
+const whyIncomplete = ref(false);
+const escalateOpen = ref(false);
 const tab = ref("overview");
 let detailSeq = 0;
+/** Bumped by every timeline request, so only the newest one's result or error applies. */
+let timelineSeq = 0;
 
 const summary = computed<CaseRow | IncidentWithAlerts | null>(
   () => detail.value ?? cases.value.find((c) => c.id === selectedId.value) ?? null,
@@ -778,6 +941,7 @@ const selectedIndex = computed(() => {
 
 async function loadDetail(id: string) {
   const mine = ++detailSeq;
+  const mineTimeline = ++timelineSeq;
   stopRcaPoll();
   if (rcaLoaded?.incidentId !== id) {
     rca.value = "";
@@ -785,7 +949,10 @@ async function loadDetail(id: string) {
   }
   detail.value = null;
   events.value = [];
+  links.value = NO_LINKS;
   eventsPartial.value = false;
+  eventsError.value = false;
+  whyIncomplete.value = false;
   detailError.value = "";
   detailLoading.value = true;
   eventsLoading.value = true;
@@ -796,12 +963,41 @@ async function loadDetail(id: string) {
   if (mine !== detailSeq) return;
   if (one.status === "fulfilled") detail.value = one.value.data;
   else detailError.value = one.reason?.response?.data?.message ?? t("siem.cases.openError");
-  events.value = timeline.status === "fulfilled" ? toTimeline(timeline.value.data?.events) : [];
-  eventsPartial.value =
-    timeline.status === "fulfilled" && !!timeline.value.data?.partial_reconstruction;
+  if (mineTimeline === timelineSeq) {
+    if (timeline.status === "fulfilled") applyTimeline(timeline.value.data);
+    else eventsError.value = whyIncomplete.value = true;
+    eventsLoading.value = false;
+  }
   detailLoading.value = false;
-  eventsLoading.value = false;
   syncRca(id);
+}
+
+function applyTimeline(data?: { events?: IncidentEventRaw[]; partial_reconstruction?: boolean }) {
+  events.value = collapseRuns(toTimeline(data?.events));
+  links.value = caseLinksOf(data?.events);
+  eventsPartial.value = !!data?.partial_reconstruction;
+  eventsError.value = false;
+  whyIncomplete.value = false;
+}
+
+/** Refetches the open case's timeline; `quiet` keeps the current entries on screen while it loads. */
+async function reloadTimeline(opts: { quiet?: boolean } = {}) {
+  const id = selectedId.value;
+  if (!id) return;
+  const mine = ++timelineSeq;
+  if (!opts.quiet) eventsLoading.value = true;
+  eventsError.value = false;
+  try {
+    const res = await incidentsService.getEvents(orgId.value, id);
+    if (mine === timelineSeq) applyTimeline(res.data);
+  } catch {
+    if (mine !== timelineSeq) return;
+    events.value = [];
+    links.value = NO_LINKS;
+    eventsError.value = whyIncomplete.value = true;
+  } finally {
+    if (mine === timelineSeq) eventsLoading.value = false;
+  }
 }
 
 /** True while `id` is still the open case — every await re-checks before writing. */
@@ -906,7 +1102,7 @@ const facts = computed<RecordFact[]>(() => {
     },
     {
       label: t("siem.cases.column.lastSeen"),
-      value: securityTime(c.last_alert_at / 1000),
+      value: quietLabel(c) ?? securityTime(c.last_alert_at / 1000),
     },
     {
       label: t("siem.cases.fact.duration"),
@@ -919,26 +1115,57 @@ const facts = computed<RecordFact[]>(() => {
 });
 
 // A case can group security firings with operational alerts on the same host; only the former belong here.
-const siemTriggers = computed(() =>
-  (detail.value?.triggers ?? []).filter((trigger) =>
-    byId.value.has(String(trigger.alert_id ?? "")),
-  ),
+const triggerSources = computed(() =>
+  splitCaseTriggers(detail.value?.triggers, byId.value, listedIds.value),
 );
-const hiddenTriggers = computed(
-  () => (detail.value?.triggers?.length ?? 0) - siemTriggers.value.length,
+// Until the alert list is known, a trigger outside the SIEM list is shown, claiming nothing about it.
+const siemTriggers = computed(() => [
+  ...triggerSources.value.siem,
+  ...triggerSources.value.unavailable,
+  ...triggerSources.value.unknown,
+]);
+const hiddenTriggers = computed(() => triggerSources.value.other.length);
+const unavailableIds = computed(
+  () => new Set(triggerSources.value.unavailable.map((t) => String(t.alert_id ?? ""))),
 );
+const isUnavailable = (alertId: unknown) => unavailableIds.value.has(String(alertId ?? ""));
+/** Names of this case's unlisted firings, which a listed detection may have taken since. */
+const unlistedNames = computed(
+  () =>
+    new Set(
+      [...triggerSources.value.unavailable, ...triggerSources.value.unknown].map(
+        (t) => t.alert_name,
+      ),
+    ),
+);
+
+/** A detection's title as the whole drawer shows it: by alert id, and by name only for an id-less line. */
+const detectionTitle = (alertName: string, alertId?: string) => {
+  const byNameRow = unlistedNames.value.has(alertName) ? undefined : byName.value.get(alertName);
+  const row = alertId ? byId.value.get(alertId) : byNameRow;
+  return row?.meta.title ?? readableAlertName(alertName);
+};
+
+/** The case's own detection once the server says it no longer exists, which the alert list alone can't. */
+const goneDetectionId = computed(() => {
+  if (!summary.value?.detection_gone) return null;
+  // A case keyed by alert id carries no detection in its key; its one detection is its own.
+  const ids = new Set(siemTriggers.value.map((t) => String(t.alert_id ?? "")));
+  return caseDetectionId(summary.value.group_values) ?? (ids.size === 1 ? [...ids][0] : null);
+});
 
 const detections = computed(() =>
   caseDetections(siemTriggers.value).map((d) => ({
     ...d,
-    name: byName.value.get(d.alertName)?.meta.title ?? readableAlertName(d.alertName),
-    detection: byName.value.get(d.alertName) ?? null,
+    name: detectionTitle(d.alertName, d.alertId),
+    detection: byId.value.get(d.alertId) ?? null,
+    unavailable: isUnavailable(d.alertId),
+    gone: !!goneDetectionId.value && d.alertId === goneDetectionId.value,
   })),
 );
 
 const alertRows = computed(() => caseFirings(siemTriggers.value));
 
-const ENTITY_GROUP_KEYS = new Set(["security_host", "security_user", "security_ip"]);
 /** The search row carries the server's entity list; the case read alone has only its key. */
 const shownEntities = computed(() => {
   const row = selectedId.value ? seenCases.get(selectedId.value) : undefined;
@@ -970,11 +1197,29 @@ const entityRows = computed(() => {
       value: e.value,
       mono: true,
     })),
-    ...groupValueRows(summary.value?.group_values)
-      .filter((g) => !ENTITY_GROUP_KEYS.has(g.key))
-      .map((g) => ({ key: g.key, value: g.value, mono: true })),
+    ...groupValueRows(summary.value?.group_values).map((g) => ({
+      key: g.key,
+      value: g.value,
+      mono: true,
+    })),
   ];
 });
+
+/** The overview names a few entities and counts the rest; a case can hold hundreds. */
+const ENTITY_PREVIEW = 5;
+const showAllEntities = ref(false);
+watch(selectedId, () => (showAllEntities.value = false));
+const hiddenEntities = computed(() =>
+  shownEntities.value.length > ENTITY_PREVIEW + 1 ? shownEntities.value.length - ENTITY_PREVIEW : 0,
+);
+const visibleEntityRows = computed(() => {
+  if (showAllEntities.value || !hiddenEntities.value) return entityRows.value;
+  const hidden = new Set(
+    shownEntities.value.slice(ENTITY_PREVIEW).map((_, i) => `entity-${i + ENTITY_PREVIEW}`),
+  );
+  return entityRows.value.filter((r) => !hidden.has(r.key));
+});
+const allEntities = computed(() => entitySummary(shownEntities.value));
 
 const tabs = computed<RecordTab[]>(() => [
   { name: "overview", label: t("siem.cases.tab.overview"), icon: "dashboard" },
@@ -993,10 +1238,7 @@ const tabs = computed<RecordTab[]>(() => [
   { name: "analysis", label: t("siem.cases.tab.analysis"), icon: "psychology" },
 ]);
 
-const TIMELINE_VARIANT: Record<
-  TimelineEntry["kind"],
-  "primary" | "success" | "destructive" | "info" | "muted"
-> = {
+const TIMELINE_VARIANT: Record<TimelineEntry["kind"], TimelineItemVariant> = {
   created: "info",
   alert: "destructive",
   severity: "destructive",
@@ -1006,8 +1248,154 @@ const TIMELINE_VARIANT: Record<
   assignment: "muted",
   evidence: "primary",
   analysis: "info",
+  link: "primary",
+  warning: "warning",
   other: "muted",
 };
+
+/** A linked case's title when this page has loaded it; incidents aren't loaded here. */
+const linkedTitle = (key: LinkKey, id: string) =>
+  key.startsWith("escalated") ? null : (seenCases.get(id)?.title ?? null);
+
+/** The open case's own detection, by the same title its detections block shows. */
+const ownDetectionTitle = computed(() => {
+  const id = caseDetectionId(summary.value?.group_values);
+  if (!id) return null;
+  return (
+    detections.value.find((d) => d.alertId === id)?.name ?? byId.value.get(id)?.meta.title ?? null
+  );
+});
+
+interface LinkChip {
+  key: LinkKey;
+  id: string;
+  title: string | null;
+  tip: I18nText | null;
+}
+
+/** Split links name the entity or this case's detection, so neither side needs the other case loaded. */
+function linkChip(key: LinkKey, id: string, carried?: string | null): LinkChip {
+  const loaded = linkedTitle(key, id);
+  if (key === "promotedFrom")
+    return { key, id, title: ownDetectionTitle.value ?? loaded, tip: null };
+  if (key !== "promotedTo") return { key, id, title: loaded, tip: null };
+  // An older server's event carries no entity, so it is read from the case once this page has it.
+  const entity = carried || caseEntities(seenCases.get(id) ?? {})[0]?.value || null;
+  const detection = ownDetectionTitle.value;
+  const full = loaded
+    ? raw(loaded)
+    : detection && entity
+      ? t("siem.cases.links.splitTitle", { detection, entity })
+      : null;
+  return { key, id, title: entity, tip: full };
+}
+
+const SPLIT_KEYS = new Set(["promotedFrom", "promotedTo"]);
+/** The entity a moved-out case is about, for an older server's event that names none. */
+const ownEntity = computed(
+  () => summary.value?.origin?.entity?.value ?? caseEntities(summary.value ?? {})[0]?.value ?? "",
+);
+/** The case a split line links to, as its header chip would name it. */
+const timelineLink = (e: TimelineEntry) =>
+  linkChip(e.key as LinkKey, String(e.params.id), e.params.entity ? String(e.params.entity) : null);
+
+/** A split line names the entity that moved out, or the detection it moved out of. */
+function linkEventTitle(e: TimelineEntry) {
+  const key = e.key as LinkKey;
+  if (!SPLIT_KEYS.has(key)) return linkText(t, key, linkedTitle(key, String(e.params.id)));
+  const { title } = timelineLink(e);
+  if (key === "promotedFrom") {
+    const name = linkedName(t, key, title);
+    const entity = e.params.entity || ownEntity.value;
+    return entity
+      ? t("siem.cases.event.movedFrom", { name, entity })
+      : t("siem.cases.event.movedFromUnnamed", { name });
+  }
+  return title
+    ? t("siem.cases.event.movedOut", { entity: title })
+    : t("siem.cases.event.movedOutUnnamed");
+}
+
+/** A run line also counts the digests it folded, in its own plural. */
+function eventTitle(e: TimelineEntry) {
+  if (e.kind === "link") return linkEventTitle(e);
+  const n = Number(e.params.n ?? 1);
+  const digests = Number(e.params.digests ?? 0);
+  const params = {
+    ...e.params,
+    ...(e.params.name ? { name: detectionTitle(String(e.params.name), e.alertId) } : {}),
+    ...(e.alertNames
+      ? {
+          names: shortList(
+            e.alertNames.map((name) => detectionTitle(name)),
+            3,
+            String(locale.value),
+            (more) => t("siem.cases.event.moreAlerts", { n: more }),
+          ),
+        }
+      : {}),
+    ...(digests ? { digestsText: t("siem.cases.event.digestsSent", { n: digests }, digests) } : {}),
+  };
+  return t(`siem.cases.event.${e.key}`, params, n);
+}
+
+/** Split-out cases past the header's few, counted rather than listed; a lone extra is listed. */
+const splitShown = computed(() => {
+  const all = links.value.promotedTo;
+  return all.length <= MAX_SPLIT_LINKS + 1 ? all : all.slice(0, MAX_SPLIT_LINKS);
+});
+const splitMore = computed(() => links.value.promotedTo.length - splitShown.value.length);
+/** The case's continuation, recurrence and split links, newest relation first. */
+const linkChips = computed<LinkChip[]>(() => [
+  ...(["continuedIn", "continues", "recurredAs", "recurrenceOf", "promotedFrom"] as const).flatMap(
+    (key) => {
+      const id = links.value[key];
+      return id ? [linkChip(key, id)] : [];
+    },
+  ),
+  // Split-out titles differ only in their trailing entity, so the chip names the entity.
+  ...splitShown.value.map((s) => linkChip("promotedTo", s.id, s.entity)),
+]);
+const linkedIncidents = computed(() => detail.value?.linked_ids ?? []);
+/** Opens another case in this drawer, keeping the list's filters, as the link chips do. */
+const caseRoute = (id: string) => ({ name: "securityCases", query: { ...route.query, case: id } });
+/** Arrives with the detail and timeline together, so the blocks under it never move. */
+const why = computed(() => {
+  if (detailLoading.value || !summary.value) return null;
+  const moved = links.value.promotedTo.map((p) => {
+    const chip = linkChip("promotedTo", p.id, p.entity);
+    return { id: p.id, name: chip.title, title: chip.tip ?? chip.title };
+  });
+  const box =
+    caseWhy(t, String(locale.value), summary.value, moved) ??
+    (whyIncomplete.value ? { sections: [], links: [] } : null);
+  return (
+    box && {
+      ...box,
+      links: box.links.map((l) => ({
+        ...l,
+        name: l.title.trim() || t("siem.overview.untitledCase"),
+        to: caseRoute(l.id),
+      })),
+    }
+  );
+});
+const relatedCases = computed(() =>
+  (detail.value?.related_cases ?? []).slice(0, MAX_RELATED_CASES).map((c) => ({
+    ...c,
+    name: c.title?.trim() || t("siem.overview.untitledCase"),
+    shares: sharedEntitiesText(t, String(locale.value), c.shared ?? [], c.shared_count),
+    to: caseRoute(c.id),
+  })),
+);
+const relatedMore = computed(() => {
+  const listed = detail.value?.related_cases?.length ?? 0;
+  return (detail.value?.related_more ?? 0) + Math.max(0, listed - MAX_RELATED_CASES);
+});
+function onEscalated() {
+  if (selectedId.value) void loadDetail(selectedId.value);
+  refresh();
+}
 
 // Server-confirmed: the row only changes after the server agrees.
 const updating = ref(false);
@@ -1173,17 +1561,17 @@ async function postComment() {
     await incidentsService.postComment(orgId.value, id, text);
     const { [id]: _posted, ...rest } = drafts.value;
     drafts.value = rest;
-    const res = await incidentsService.getEvents(orgId.value, id);
-    // Another case opened meanwhile owns the timeline now.
-    if (stillOpen(id) && mine === detailSeq) events.value = toTimeline(res.data?.events);
   } catch (e: any) {
     toast({
       variant: "error",
       message: e?.response?.data?.message ?? t("siem.cases.commentError"),
     });
+    return;
   } finally {
     postingId.value = null;
   }
+  // Another case opened meanwhile owns the timeline now.
+  if (stillOpen(id) && mine === detailSeq) await reloadTimeline({ quiet: true });
 }
 
 // Analysis runs in the background, so the incident is polled until the run ends.
@@ -1274,8 +1662,8 @@ onBeforeUnmount(() => {
   stopRcaPoll();
 });
 
-function openDetection(name: string) {
-  const id = byName.value.get(name)?.alert.id;
+function openDetection(alertId: string) {
+  const id = byId.value.get(alertId)?.alert.id;
   router.push({
     path: "/security/detections",
     query: { org_identifier: orgId.value, ...(id ? { detection: String(id) } : {}) },
@@ -1349,7 +1737,6 @@ onMounted(() => {
         >{{ t("siem.cases.activeSuppressions") }}</OButton
       >
       <OButton
-        v-if="canAdmin"
         variant="outline"
         size="icon-sm"
         icon-left="settings"
@@ -1491,14 +1878,22 @@ onMounted(() => {
         </template>
         <template #toolbar-trailing>
           <OButton
-            variant="outline"
+            :variant="settingsFailed ? 'outline-destructive' : 'outline'"
             size="icon-sm"
-            icon-left="refresh"
-            :loading="loading"
-            data-test="security-cases-refresh"
+            :icon-left="settingsFailed ? 'error-outline' : 'refresh'"
+            :loading="loading || caseSettings.isFetching.value"
+            :aria-label="
+              settingsFailed ? t('siem.cases.quietUnavailable') : t('siem.cases.refresh')
+            "
+            :data-test="
+              settingsFailed ? 'security-cases-quiet-unavailable' : 'security-cases-refresh'
+            "
             @click="refresh"
           >
-            <OTooltip side="bottom" :content="t('siem.cases.refresh')" />
+            <OTooltip
+              side="bottom"
+              :content="settingsFailed ? t('siem.cases.quietUnavailable') : t('siem.cases.refresh')"
+            />
           </OButton>
         </template>
 
@@ -1508,11 +1903,16 @@ onMounted(() => {
         <template #cell-title="{ row }">
           <div class="flex min-w-0 flex-col">
             <span class="flex min-w-0 items-center gap-1.5">
-              <OTruncatedText
-                class="text-text-heading min-w-0 font-medium"
+              <span
+                class="text-text-heading line-clamp-2 min-w-0 font-medium break-words whitespace-normal"
                 :data-test="`security-cases-title-${row.id}`"
-                >{{ row.title || t("siem.overview.untitledCase") }}</OTruncatedText
+                >{{ row.title || t("siem.overview.untitledCase") }}</span
               >
+              <LinkedRecordTag
+                v-if="row.linked_ids?.length"
+                kind="incident"
+                :ids="row.linked_ids"
+              />
               <OTag
                 v-if="unread(row)"
                 variant="primary-soft"
@@ -1539,44 +1939,63 @@ onMounted(() => {
                 }}<OTooltip :content="t('siem.cases.historicalHint')"
               /></OTag>
             </span>
-            <OTruncatedText class="text-text-secondary text-2xs font-mono">{{
-              (row.detections ?? 0) > 1
-                ? t("siem.cases.idWithDetections", { id: row.id, n: row.detections })
-                : row.id
-            }}</OTruncatedText>
+            <span
+              class="flex h-5 min-w-0 items-center gap-1.5 text-xs"
+              :title="reasons.get(row.id)?.full"
+              :data-test="reasons.get(row.id) ? `security-cases-reason-${row.id}` : undefined"
+            >
+              <template v-if="reasons.get(row.id)">
+                <OTag
+                  v-if="reasons.get(row.id)!.tag"
+                  variant="default-soft"
+                  size="xs"
+                  class="shrink-0"
+                  :data-test="`security-cases-reason-tag-${row.id}`"
+                  >{{ reasons.get(row.id)!.tag }}</OTag
+                >
+                <!-- Only its 12rem width counts toward the column: a long reason keeps a readable start but cannot push the link off-screen. -->
+                <span class="text-text-secondary w-48 min-w-0 basis-[max-content] truncate">{{
+                  reasons.get(row.id)!.text
+                }}</span>
+                <RouterLink
+                  v-if="reasons.get(row.id)!.link"
+                  :to="caseRoute(reasons.get(row.id)!.link!.id)"
+                  class="text-text-link focus-visible:ring-accent rounded-default shrink-0 font-medium whitespace-nowrap outline-none hover:underline focus-visible:ring-2"
+                  :data-test="`security-cases-reason-link-${row.id}`"
+                  @click.stop
+                  @keydown.space.prevent.stop="
+                    router.push(caseRoute(reasons.get(row.id)!.link!.id))
+                  "
+                  >{{ reasons.get(row.id)!.link!.label }}</RouterLink
+                >
+              </template>
+            </span>
           </div>
         </template>
         <template #cell-entity="{ row }">
           <span
-            v-if="caseEntities(row).length"
-            class="flex min-w-0 items-center gap-1.5"
+            v-if="entitiesOf(row).count"
+            class="flex min-w-0 flex-col"
             :data-test="`security-cases-entity-${row.id}`"
           >
-            <OIcon
-              :name="ENTITY_ICON[caseEntities(row)[0].kind]"
-              size="sm"
-              class="text-text-secondary shrink-0"
-              :aria-label="t(`siem.entities.kind.${caseEntities(row)[0].kind}`)"
-            />
-            <OTruncatedText class="text-text-heading min-w-0 font-mono text-xs">{{
-              caseEntities(row)[0].value
-            }}</OTruncatedText>
-            <OTag
-              v-if="caseEntities(row).length > 1"
-              variant="default-soft"
-              size="xs"
-              class="shrink-0"
-              >{{ t("siem.cases.moreEntities", { n: caseEntities(row).length - 1 })
-              }}<OTooltip
-                :content="
-                  raw(
-                    caseEntities(row)
-                      .slice(1)
-                      .map((e) => e.value)
-                      .join(', '),
-                  )
-                "
-            /></OTag>
+            <span v-if="entitiesOf(row).count > 1" class="text-text-secondary text-xs">{{
+              entityCountText(entitiesOf(row))
+            }}</span>
+            <span class="flex min-w-0 items-center gap-1.5">
+              <OIcon
+                v-if="entitiesOf(row).count === 1"
+                :name="ENTITY_ICON[entitiesOf(row).shown[0].kind]"
+                size="sm"
+                class="text-text-secondary shrink-0"
+                :aria-label="t(`siem.entities.kind.${entitiesOf(row).shown[0].kind}`)"
+              />
+              <OTruncatedText class="text-text-heading min-w-0 font-mono text-xs"
+                ><template v-for="(e, i) in entitiesOf(row).shown" :key="e.value"
+                  >{{ i ? ", " : ""
+                  }}<span :class="{ 'font-bold': e.match }">{{ e.value }}</span></template
+                ></OTruncatedText
+              >
+            </span>
           </span>
           <span v-else class="text-text-secondary">—</span>
         </template>
@@ -1596,7 +2015,17 @@ onMounted(() => {
           <OTimeCell :value="row.first_alert_at" unit="us" />
         </template>
         <template #cell-last_alert_at="{ row }">
-          <OTimeCell :value="row.last_alert_at" unit="us" />
+          <span
+            v-if="quietLabel(row)"
+            class="text-text-secondary text-xs"
+            :data-test="`security-cases-quiet-${row.id}`"
+            >{{ quietLabel(row)
+            }}<OTooltip
+              :content="
+                t('siem.cases.lastAlertAt', { at: securityTime(row.last_alert_at / 1000) })
+              "
+          /></span>
+          <OTimeCell v-else :value="row.last_alert_at" unit="us" :now="now" />
         </template>
 
         <template #empty>
@@ -1644,6 +2073,20 @@ onMounted(() => {
       @prev="step(-1)"
       @next="step(1)"
     >
+      <template
+        v-if="canTriage && summary && summary.status !== 'resolved' && !linkedIncidents.length"
+        #actions
+      >
+        <OButton
+          variant="outline"
+          size="sm"
+          icon-left="campaign"
+          :disabled="!detail"
+          data-test="security-cases-drawer-escalate"
+          @click="escalateOpen = true"
+          >{{ t("siem.cases.escalate.action") }}</OButton
+        >
+      </template>
       <template v-if="summary" #chips>
         <OTag type="severity" :value="summary.severity.toLowerCase()" size="sm" />
         <OTag :variant="STATUS_VARIANT[summary.status as CaseStatus]" size="sm">{{
@@ -1673,6 +2116,42 @@ onMounted(() => {
         <OTag v-else variant="default-soft" icon="person" size="sm">{{
           t("siem.cases.unassigned")
         }}</OTag>
+        <LinkedRecordTag
+          v-if="linkedIncidents.length"
+          kind="incident"
+          size="sm"
+          :ids="linkedIncidents"
+        />
+        <LinkedRecordTag
+          v-for="link in linkChips"
+          :key="`${link.key}-${link.id}`"
+          kind="case"
+          size="sm"
+          :ids="[link.id]"
+          :relation="link.key"
+          :title="link.title"
+          :tip="link.tip"
+        />
+        <OButton
+          v-if="splitMore"
+          variant="ghost-primary"
+          size="xs"
+          data-test="security-cases-drawer-split-more"
+          @click="tab = 'timeline'"
+          >{{ t("siem.cases.links.movedOutMore", { n: splitMore }, splitMore) }}</OButton
+        >
+        <span
+          v-if="eventsError && !eventsLoading"
+          class="text-status-error-text flex items-center gap-1 text-xs"
+          role="alert"
+          data-test="security-cases-drawer-links-error"
+        >
+          <OIcon name="error-outline" size="xs" />
+          {{ t("siem.cases.linksUnavailable") }}
+          <OButton variant="ghost-primary" size="xs" @click="reloadTimeline()">{{
+            t("common.retry")
+          }}</OButton>
+        </span>
       </template>
 
       <template #tab-overview>
@@ -1691,6 +2170,53 @@ onMounted(() => {
               : t("siem.cases.noSecurityAlerts")
           }}</OBanner
         >
+        <section v-if="why" class="flex flex-col gap-2" data-test="security-cases-drawer-why">
+          <h3 class="text-text-secondary text-xs font-semibold tracking-wide uppercase">
+            {{ t("siem.cases.why.title") }}
+          </h3>
+          <div class="border-border-default rounded-surface overflow-hidden border">
+            <div v-if="why.sections.length" class="flex flex-col gap-2 px-3 py-2">
+              <p v-for="(part, i) in why.sections" :key="i" class="flex flex-col gap-0.5">
+                <span class="text-text-heading text-sm">{{ part.lead }}</span>
+                <span v-if="part.rest.length" class="text-text-secondary text-xs">{{
+                  part.rest.join(" ")
+                }}</span>
+              </p>
+            </div>
+            <span
+              v-if="whyIncomplete"
+              class="text-status-error-text border-border-subtle flex items-center gap-1 px-3 py-2 text-xs"
+              :class="{ 'border-t': why.sections.length }"
+              role="alert"
+              data-test="security-cases-drawer-why-error"
+            >
+              <OIcon name="error-outline" size="xs" />
+              {{ t("siem.cases.why.movedOutUnavailable") }}
+              <OButton
+                variant="ghost-primary"
+                size="xs"
+                :loading="eventsLoading"
+                @click="reloadTimeline()"
+                >{{ t("common.retry") }}</OButton
+              >
+            </span>
+            <RouterLink
+              v-for="(l, i) in why.links"
+              :key="`${i}-${l.id}`"
+              :to="l.to"
+              class="border-border-subtle hover:bg-surface-subtle focus-visible:ring-accent flex items-center gap-2 border-t px-3 py-2 outline-none focus-visible:ring-2 focus-visible:ring-inset"
+              data-test="security-cases-drawer-why-link"
+            >
+              <OIcon name="link" size="sm" class="text-text-secondary shrink-0" />
+              <span
+                class="text-text-link min-w-0 flex-1 truncate text-sm font-medium"
+                :title="l.name"
+                >{{ l.name }}</span
+              >
+              <span v-if="l.meta" class="text-text-secondary shrink-0 text-xs">{{ l.meta }}</span>
+            </RouterLink>
+          </div>
+        </section>
         <section class="flex flex-col gap-2">
           <h3 class="text-text-secondary text-xs font-semibold tracking-wide uppercase">
             {{ t("siem.cases.detections") }}
@@ -1705,14 +2231,15 @@ onMounted(() => {
           <div v-else class="border-border-default rounded-surface overflow-hidden border">
             <div
               v-for="d in detections"
-              :key="d.alertName"
-              class="border-border-subtle hover:bg-surface-subtle focus-visible:ring-accent flex cursor-pointer items-center gap-2 border-b px-3 py-2 outline-none last:border-b-0 focus-visible:ring-2 focus-visible:ring-inset"
-              role="button"
-              tabindex="0"
+              :key="d.alertId || d.alertName"
+              class="border-border-subtle focus-visible:ring-accent flex items-center gap-2 border-b px-3 py-2 outline-none last:border-b-0 focus-visible:ring-2 focus-visible:ring-inset"
+              :class="{ 'hover:bg-surface-subtle cursor-pointer': d.detection }"
+              :role="d.detection ? 'button' : undefined"
+              :tabindex="d.detection ? 0 : undefined"
               :data-test="`security-cases-drawer-detection-${d.alertName}`"
-              @click="openDetection(d.alertName)"
-              @keydown.enter="openDetection(d.alertName)"
-              @keydown.space.prevent="openDetection(d.alertName)"
+              @click="d.detection && openDetection(d.alertId)"
+              @keydown.enter="d.detection && openDetection(d.alertId)"
+              @keydown.space.prevent="d.detection && openDetection(d.alertId)"
             >
               <OTag
                 v-if="d.detection"
@@ -1721,7 +2248,17 @@ onMounted(() => {
                 :label="t(toneLabelKey(toneOfSigmaLevel(d.detection.meta.level)))"
                 size="xs"
               />
-              <OTag v-else variant="default-soft" size="xs">{{ t("siem.alerts.notSiem") }}</OTag>
+              <OTag
+                v-else-if="d.gone"
+                variant="default-soft"
+                size="xs"
+                data-test="security-cases-drawer-detection-gone"
+                >{{ t("siem.cases.detectionGone") }}</OTag
+              >
+              <OTag v-else-if="d.unavailable" variant="default-soft" size="xs"
+                >{{ t("siem.cases.detectionUnavailable")
+                }}<OTooltip :content="t('siem.cases.detectionUnavailableHint')"
+              /></OTag>
               <span class="text-text-heading min-w-0 flex-1 truncate text-sm font-medium">{{
                 d.name
               }}</span>
@@ -1745,10 +2282,83 @@ onMounted(() => {
           </h3>
           <SecurityKeyValues
             v-if="entityRows.length"
-            :rows="entityRows"
+            :rows="visibleEntityRows"
             data-test="security-cases-drawer-entities"
           />
-          <span v-else class="text-text-secondary text-xs">{{ t("siem.cases.noEntities") }}</span>
+          <div
+            v-if="hiddenEntities || allEntities.capped"
+            class="text-text-secondary mt-2 flex items-center justify-between gap-2 text-xs"
+          >
+            <span
+              v-if="allEntities.capped"
+              class="flex flex-wrap items-center gap-1"
+              data-test="security-cases-drawer-entities-capped"
+            >
+              {{ t("siem.cases.entitiesCapped", { n: MAX_LISTED_ENTITIES }) }}
+              <OButton variant="ghost-primary" size="xs" @click="tab = 'alerts'">{{
+                t("siem.cases.entitiesCappedAlerts")
+              }}</OButton>
+            </span>
+            <span v-else>{{
+              showAllEntities ? "" : t("siem.cases.moreEntitiesHidden", { n: hiddenEntities })
+            }}</span>
+            <OButton
+              v-if="hiddenEntities"
+              variant="ghost-primary"
+              size="xs"
+              data-test="security-cases-drawer-all-entities"
+              @click="showAllEntities = !showAllEntities"
+              >{{
+                showAllEntities
+                  ? t("siem.cases.showFewerEntities")
+                  : allEntities.capped
+                    ? t("siem.cases.showListedEntities", { n: allEntities.count })
+                    : t("siem.cases.showAllEntities", { label: entityCountText(allEntities) })
+              }}</OButton
+            >
+          </div>
+          <span
+            v-else-if="!entityRows.length"
+            class="text-text-secondary text-xs"
+            data-test="security-cases-drawer-no-entities"
+            >{{ t("siem.cases.noEntitiesNamed") }}</span
+          >
+        </section>
+        <section
+          v-if="relatedCases.length"
+          class="flex flex-col gap-2"
+          data-test="security-cases-drawer-related"
+        >
+          <h3 class="text-text-secondary text-xs font-semibold tracking-wide uppercase">
+            {{ t("siem.cases.related.title") }}
+          </h3>
+          <div class="border-border-default rounded-surface overflow-hidden border">
+            <RouterLink
+              v-for="r in relatedCases"
+              :key="r.id"
+              :to="r.to"
+              class="border-border-subtle hover:bg-surface-subtle focus-visible:ring-accent flex items-center gap-2 border-b px-3 py-2 outline-none last:border-b-0 focus-visible:ring-2 focus-visible:ring-inset"
+              data-test="security-cases-drawer-related-case"
+            >
+              <OTag type="severity" :value="r.severity.toLowerCase()" size="xs" />
+              <span class="flex min-w-0 flex-1 flex-col">
+                <span class="text-text-heading truncate text-sm font-medium" :title="r.name">{{
+                  r.name
+                }}</span>
+                <span class="text-text-secondary text-xs break-words">{{ r.shares }}</span>
+              </span>
+              <span class="text-text-secondary shrink-0 text-xs">
+                <template v-if="quietLabel(r)">{{ quietLabel(r) }}</template>
+                <OTimeCell v-else :value="r.last_alert_at" unit="us" :now="now" />
+              </span>
+            </RouterLink>
+          </div>
+          <span
+            v-if="relatedMore > 0"
+            class="text-text-secondary text-xs"
+            data-test="security-cases-drawer-related-more"
+            >{{ t("siem.cases.related.moreCases", { n: relatedMore }, relatedMore) }}</span
+          >
         </section>
       </template>
 
@@ -1777,12 +2387,16 @@ onMounted(() => {
               <div class="flex min-w-0 flex-1 items-center gap-3 text-start">
                 <div class="flex min-w-0 flex-1 flex-col">
                   <OTruncatedText class="text-text-heading text-sm font-medium">{{
-                    byName.get(a.alert_name)?.meta.title ?? readableAlertName(a.alert_name)
+                    detectionTitle(a.alert_name, a.alert_id)
                   }}</OTruncatedText>
                   <span class="text-text-secondary text-2xs">{{
                     t(`siem.cases.reason.${a.correlation_reason}`)
                   }}</span>
                 </div>
+                <OTag v-if="isUnavailable(a.alert_id)" variant="default-soft" size="xs"
+                  >{{ t("siem.cases.detectionUnavailable")
+                  }}<OTooltip :content="t('siem.cases.detectionUnavailableHint')"
+                /></OTag>
                 <OTag v-if="a.alert_kind === 'external'" variant="cyan-soft" size="xs">{{
                   a.detected_source || t("siem.cases.external")
                 }}</OTag>
@@ -1836,6 +2450,21 @@ onMounted(() => {
           {{ t("siem.cases.timelinePartial") }}
         </OBanner>
         <div v-if="eventsLoading" class="flex justify-center py-6"><OSpinner size="sm" /></div>
+        <OBanner
+          v-else-if="eventsError"
+          variant="error-soft"
+          icon="error-outline"
+          dense
+          inline-actions
+          data-test="security-cases-drawer-timeline-error"
+        >
+          {{ t("siem.cases.timelineError") }}
+          <template #actions>
+            <OButton variant="outline" size="xs" @click="reloadTimeline()">{{
+              t("common.retry")
+            }}</OButton>
+          </template>
+        </OBanner>
         <OEmptyState
           v-else-if="!events.length"
           size="inline"
@@ -1846,11 +2475,20 @@ onMounted(() => {
           <OTimelineItem
             v-for="(e, i) in events"
             :key="`${e.timestamp}-${i}`"
-            :title="t(`siem.cases.event.${e.key}`, e.params)"
+            :title="eventTitle(e)"
             :subtitle="raw([e.actor, securityTime(e.timestamp / 1000)].filter(Boolean).join(' · '))"
             :icon="e.icon"
             :variant="TIMELINE_VARIANT[e.kind]"
           >
+            <LinkedRecordTag
+              v-if="SPLIT_KEYS.has(e.key)"
+              class="mt-1"
+              kind="case"
+              :ids="[timelineLink(e).id]"
+              :relation="timelineLink(e).key"
+              :title="timelineLink(e).title"
+              :tip="timelineLink(e).tip"
+            />
             <p
               v-if="e.body"
               class="text-text-heading bg-surface-subtle rounded-surface mt-1 px-3 py-2 text-sm whitespace-pre-wrap"
@@ -2003,7 +2641,19 @@ onMounted(() => {
       :allow-long="canAuthor"
       :suppress="suppressSimilar"
     />
-    <SecurityCaseSettingsDialog v-if="canAdmin" v-model:open="settingsOpen" />
+    <SecurityCaseSettingsDialog
+      v-if="canTriage || canAdmin"
+      v-model:open="settingsOpen"
+      :read-only="!canAdmin"
+    />
+    <SecurityCaseEscalateDialog
+      v-if="canTriage && escalateOpen && summary"
+      v-model:open="escalateOpen"
+      :case-id="summary.id"
+      :title="summary.title || t('siem.overview.untitledCase')"
+      :priority="summary.severity"
+      @escalated="onEscalated"
+    />
     <ODrawer
       v-if="canTriage && suppressionsOpen"
       v-model:open="suppressionsOpen"

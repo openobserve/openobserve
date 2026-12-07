@@ -246,7 +246,7 @@ pub async fn traces_write(
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "List recent traces with summaries (trace_id, span count, service names, duration). Supports filter and sort by start_time/duration.", "category": "traces", "pinned": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List recent traces with summaries (trace_id, span count, service names, duration). Supports filter and sort by start_time/duration.", "category": "traces", "pinned": true})),
         ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "list"}))
     )
 )]

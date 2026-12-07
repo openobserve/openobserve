@@ -200,7 +200,10 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // 186: create ai_factory_jobs.
 // 187: drop secret_backends.ttl_secs and stale_max_secs.
 // 188: add alerts.warning_destinations.
-pub const DB_SCHEMA_VERSION: u64 = 188;
+// 189: add autoresolve_runs.declined_by.
+// 190: create security_entity_evaluations, the week of SIEM detection evaluations per entity.
+// 191: move the system templates from the default org to _meta.
+pub const DB_SCHEMA_VERSION: u64 = 191;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables
@@ -2056,8 +2059,6 @@ pub struct Http {
     pub tls_cert_path: String,
     #[env_config(name = "ZO_HTTP_TLS_KEY_PATH", default = "")]
     pub tls_key_path: String,
-    #[env_config(name = "ZO_HTTP_TLS_MIN_VERSION", default = "", help = "Supported values: "1.2" or "1.3", default is all_version")]
-    pub tls_min_version: String,
     #[env_config(
         name = "ZO_HTTP_TLS_ROOT_CERTIFICATES",
         parse,
@@ -2083,9 +2084,21 @@ pub struct Http {
                 CloudFrontViewerAddress (AWS CloudFront), ConnectInfo (TCP peer). Default \
                 covers the common k8s ingresses. Only list sources whose proxy is actually \
                 in front of this server; clients can spoof any header the server trusts \
-                without an upstream to terminate it."
+                without an upstream to terminate it. Headers count only on connections from \
+                ZO_HTTP_TRUSTED_PROXIES."
     )]
     pub real_ip_source: String,
+    #[env_config(
+        name = "ZO_HTTP_TRUSTED_PROXIES",
+        default = "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,fc00::/7",
+        help = "Comma-separated addresses or CIDRs of the proxies in front of this server. The \
+                ZO_HTTP_REAL_IP_SOURCE headers count only on connections from these peers, and \
+                RightmostXForwardedFor skips their hops; any other peer is itself the client. \
+                Default: loopback, private and CGNAT ranges. Add the ranges of proxies or CDNs \
+                on public addresses, and keep the cluster ranges, since nodes forward requests \
+                to each other. 0.0.0.0/0,::/0 trusts every peer."
+    )]
+    pub trusted_proxies: String,
 }
 
 #[derive(Serialize, EnvConfig, Default)]
@@ -2832,18 +2845,6 @@ pub struct Common {
         help = "Enable result cache for query results"
     )]
     pub result_cache_enabled: bool,
-    #[env_config(
-        name = "ZO_USE_MULTIPLE_RESULT_CACHE",
-        default = false,
-        help = "Enable to use mulple result caches for query results"
-    )]
-    pub use_multi_result_cache: bool,
-    #[env_config(
-        name = "ZO_RESULT_CACHE_SELECTION_STRATEGY",
-        default = "overlap",
-        help = "Strategy to use for result cache, default is both, possible value - both, overlap, duration"
-    )]
-    pub result_cache_selection_strategy: String,
     #[env_config(name = "ZO_SWAGGER_ENABLED", default = true)]
     pub swagger_enabled: bool,
     #[env_config(
@@ -3012,13 +3013,6 @@ impl Common {
 
 #[derive(Serialize, EnvConfig, Default)]
 pub struct Limit {
-    // MB, converted to bytes in check_common_config
-    #[env_config(
-        name = "ZO_RESOURCE_CATALOG_MAX_SIZE",
-        default = 100,
-        help = "Maximum size in MB of the Command K resource catalogs one process keeps in memory; 0 means 100"
-    )]
-    pub resource_catalog_max_size: usize,
     // no need set by environment
     pub cpu_num: usize,
     pub real_cpu_num: usize,
@@ -3207,8 +3201,6 @@ pub struct Limit {
     pub ai_session_owner_ttl: i64,
     #[env_config(name = "ZO_HTTP_WORKER_NUM", default = 0)]
     pub http_worker_num: usize, // equals to cpu_num if 0
-    #[env_config(name = "ZO_HTTP_WORKER_MAX_BLOCKING", default = 0)]
-    pub http_worker_max_blocking: usize, // equals to 256 if 0
     #[env_config(name = "ZO_GRPC_RUNTIME_WORKER_NUM", default = 0)]
     pub grpc_runtime_worker_num: usize, // equals to cpu_num if 0
     #[env_config(name = "ZO_GRPC_RUNTIME_BLOCKING_WORKER_NUM", default = 0)]
@@ -3339,12 +3331,6 @@ pub struct Limit {
     pub scheduler_max_retries: i32,
     #[env_config(name = "ZO_SCHEDULER_PAUSE_ALERT_AFTER_RETRIES", default = false)]
     pub pause_alerts_on_retries: bool,
-    #[env_config(
-        name = "ZO_ALERT_CONSIDERABLE_DELAY",
-        default = 20,
-        help = "Integer value representing the delay in percentage of the alert frequency that will be included in alert evaluation timerange. Default is 20. This can be changed in runtime."
-    )]
-    pub alert_considerable_delay: i32,
     #[env_config(name = "ZO_SCHEDULER_WATCH_INTERVAL", default = 30)] // seconds
     pub scheduler_watch_interval: i64,
     // Per-module scheduler pullers (Part A / A3+A4). When enabled, each TriggerModule gets its
@@ -4497,9 +4483,6 @@ fn check_limit_config(cfg: &mut Config) -> Result<(), anyhow::Error> {
     if cfg.limit.http_worker_num == 0 {
         cfg.limit.http_worker_num = cpu_num;
     }
-    if cfg.limit.http_worker_max_blocking == 0 {
-        cfg.limit.http_worker_max_blocking = 256;
-    }
     // A Firehose HTTP request is at most 64 MiB and CloudWatch gzip inflates about 10x
     if cfg.limit.firehose_decompressed_limit == 0 {
         cfg.limit.firehose_decompressed_limit = 640 * 1024 * 1024;
@@ -4780,11 +4763,6 @@ fn check_common_config(cfg: &mut Config) -> Result<(), anyhow::Error> {
         cfg.limit.req_cols_per_record_limit = 1000;
     }
 
-    cfg.limit.resource_catalog_max_size = match cfg.limit.resource_catalog_max_size {
-        0 => 100,
-        v => v,
-    }
-    .saturating_mul(SIZE_IN_MB as usize);
     cfg.limit.sourcemap_file_max_size = match cfg.limit.sourcemap_file_max_size {
         0 => 50,
         v => v,
@@ -6565,19 +6543,6 @@ mod tests {
             FileFormat::from_extension("/some/path/file.parquet"),
             Some(FileFormat::Parquet)
         );
-    }
-
-    #[test]
-    fn test_resource_catalog_max_size_is_mb_with_zero_as_default() {
-        let mut cfg = Config::init().unwrap();
-        check_common_config(&mut cfg).unwrap();
-        assert_eq!(cfg.limit.resource_catalog_max_size, 100 * 1024 * 1024);
-        for (mb, bytes) in [(0, 100 * 1024 * 1024), (7, 7 * 1024 * 1024)] {
-            let mut cfg = Config::init().unwrap();
-            cfg.limit.resource_catalog_max_size = mb;
-            check_common_config(&mut cfg).unwrap();
-            assert_eq!(cfg.limit.resource_catalog_max_size, bytes);
-        }
     }
 
     #[test]

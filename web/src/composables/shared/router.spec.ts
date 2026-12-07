@@ -1135,6 +1135,23 @@ describe("useRoutes (router.ts)", () => {
     });
   });
 
+  describe("homeChildRoutes — Connected apps build gate", () => {
+    it.each([
+      ["false", "false", false],
+      ["true", "false", true],
+      ["false", "true", true],
+      ["true", "true", true],
+    ])(
+      "isEnterprise=%s isCloud=%s registers connectedApps: %s",
+      (enterprise, cloud, registered) => {
+        config.isEnterprise = enterprise;
+        config.isCloud = cloud;
+        const { homeChildRoutes } = useRoutes();
+        expect(findRoute(homeChildRoutes, "connectedApps") !== undefined).toBe(registered);
+      },
+    );
+  });
+
   // =========================================================================
   // 9. homeChildRoutes — dashboards routes
   // =========================================================================
@@ -2076,10 +2093,10 @@ describe("useRoutes (router.ts)", () => {
         params: {},
         query: { org_identifier: "default", tab: "ai", thread: "s1" },
       });
-      threadHost.value = "autobotInvestigate";
+      threadHost.value = "autoInvestigate";
       try {
         expect(route.redirect(to)).toEqual({
-          name: "autobotInvestigate",
+          name: "autoInvestigate",
           params: {},
           query: { org_identifier: "default", thread: "s1" },
         });
@@ -2706,7 +2723,7 @@ describe("useRoutes (router.ts)", () => {
   // 23. Edge cases
   // =========================================================================
   describe("Edge Cases", () => {
-    it("should have exactly these 11 parentRoutes, the anonymous public pages included", () => {
+    it("should have exactly these 13 parentRoutes, the anonymous public pages included", () => {
       const { parentRoutes } = useRoutes();
       expect(parentRoutes.map((r: any) => r.path)).toEqual([
         "/login",
@@ -2719,6 +2736,8 @@ describe("useRoutes (router.ts)", () => {
         "/slack/link",
         "/slack/link/callback",
         "/slack/connect/callback",
+        "/oauth/consent",
+        "/oauth/error",
         "/public/dashboards/:slug",
       ]);
     });
@@ -2740,14 +2759,21 @@ describe("useRoutes (router.ts)", () => {
       });
     });
 
-    it("should return more homeChildRoutes when isCloud is 'false' (reports injected)", () => {
+    it("should add only the report routes when isCloud is 'false'", () => {
+      // Enterprise on both sides, so routes gated on enterprise-or-cloud do not count.
+      config.isEnterprise = "true";
       config.isCloud = "false";
-      const { homeChildRoutes: nonCloudRoutes } = useRoutes();
+      const nonCloud = useRoutes().homeChildRoutes.map((r: any) => r.name);
 
       config.isCloud = "true";
-      const { homeChildRoutes: cloudRoutes } = useRoutes();
+      const cloud = useRoutes().homeChildRoutes.map((r: any) => r.name);
 
-      expect(nonCloudRoutes.length).toBe(cloudRoutes.length + 3);
+      expect(nonCloud.filter((name: string) => !cloud.includes(name))).toEqual([
+        "reports",
+        "reportDetail",
+        "createReport",
+      ]);
+      expect(cloud.filter((name: string) => !nonCloud.includes(name))).toEqual([]);
     });
 
     /**

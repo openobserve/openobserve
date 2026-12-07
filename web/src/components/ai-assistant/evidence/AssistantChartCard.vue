@@ -250,7 +250,7 @@ function dispatch(action: AssistantAction) {
   return evidence.dispatch(props.sid, action);
 }
 
-// Opens the explorer with the query loaded; the explorer runs it only when the reader does.
+// Metrics runs a linked query on arrival; Logs and Traces load it and wait for the reader.
 function openInExplorer(): void {
   if (!props.query) return;
   void dispatch({ kind: "open_in_explorer", query: props.query, explorer: explorer.value });

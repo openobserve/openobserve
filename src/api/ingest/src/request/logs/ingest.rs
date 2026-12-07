@@ -313,7 +313,7 @@ pub async fn multi(
         (status = 500, description = "Failure", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "Ingest logs via JSON array", "category": "logs"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Ingest logs via JSON array", "category": "logs"}))
     )
 )]
 pub async fn json(

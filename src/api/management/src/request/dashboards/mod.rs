@@ -78,6 +78,8 @@ async fn ensure_dashboard_in_org(org_id: &str, dashboard_id: &str) -> bool {
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Dashboards", "operation": "create"})),
         ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": false,
             "description": "Create a dashboard with visualization panels. LAYOUT: 192-column grid with {x, y, w, h, i} where x=column(0-191), y=row, w=width, h=height, i=panel_id. Common widths: full=192, half=96, third=64. PANEL QUERIES: Each panel query needs 'fields' with x/y/z arrays populated EVEN when customQuery=true. AXIS RULES: x=dimension/time field, y=metric field(s), z=only for heatmaps(color intensity)/stacked-charts(breakdown field)/geo-maps(value). For most charts (line/area/bar/pie), leave z=[]. Use SELECT aliases as column values. Example: 'SELECT histogram(_timestamp) as ts, COUNT(*) as cnt' needs x=[{label:'ts',alias:'ts',column:'ts',aggregationFunction:null}], y=[{label:'cnt',alias:'cnt',column:'cnt',aggregationFunction:null}], z=[]. FILTER: The 'filter' field in 'fields' MUST be an object (NOT an array). Use: {type:'list',values:[],logicalOperator:'AND',filterType:'list'} for no filters.",
             "category": "dashboards"
         }))
@@ -132,7 +134,7 @@ pub async fn create_dashboard(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Dashboards", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Update an existing dashboard", "category": "dashboards"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Update an existing dashboard", "category": "dashboards"}))
     )
 )]
 pub async fn update_dashboard(
@@ -196,9 +198,11 @@ pub async fn update_dashboard(
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Dashboards", "operation": "list"})),
         ("x-o2-mcp" = json!({
-            "description": "List all dashboards in organization",
+            "enabled": true,
+            "readOnlyHint": true,
+            "description": "List dashboards in a folder, or search by title across folders. Without a folder or title, lists the Default folder. Use each result's dashboard_id and folder_id for follow-up operations.",
             "category": "dashboards",
-            "summary_fields": ["dashboard_id", "title", "description", "owner", "folder_name"]
+            "summary_fields": ["dashboard_id", "title", "description", "owner", "folder_id", "folder_name"]
         }))
     )
 )]
@@ -243,7 +247,7 @@ pub async fn list_dashboards(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Dashboards", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get dashboard details by ID", "category": "dashboards"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get dashboard details by ID", "category": "dashboards"}))
     )
 )]
 pub async fn get_dashboard(Path((org_id, dashboard_id)): Path<(String, String)>) -> Response {
@@ -283,7 +287,7 @@ pub async fn get_dashboard(Path((org_id, dashboard_id)): Path<(String, String)>)
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Dashboards", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"description": "Delete a dashboard by ID", "category": "dashboards", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete a dashboard by ID", "category": "dashboards", "requires_confirmation": true}))
     )
 )]
 pub async fn delete_dashboard(Path((org_id, dashboard_id)): Path<(String, String)>) -> Response {
@@ -409,10 +413,11 @@ pub async fn delete_dashboard_bulk(
         (status = StatusCode::OK, description = "Dashboard Moved", body = MetaHttpResponse),
         (status = StatusCode::FORBIDDEN, description = "Forbidden", body = ()),
         (status = StatusCode::NOT_FOUND, description = "Dashboard not found", body = ()),
+        (status = StatusCode::CONFLICT, description = "Dashboard source folder has changed", body = MetaHttpResponse),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Dashboards", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Move dashboard to another folder", "category": "dashboards"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Move dashboard to another folder", "category": "dashboards"}))
     )
 )]
 pub async fn move_dashboard(
@@ -428,6 +433,7 @@ pub async fn move_dashboard(
     match dashboards::move_dashboard(
         &org_id,
         &dashboard_id,
+        Some(&req_body.from),
         &req_body.to,
         &user_email.user_id,
         false,
@@ -463,7 +469,7 @@ pub async fn move_dashboard(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Dashboards", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Move multiple dashboards to folder", "category": "dashboards"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Move multiple dashboards to folder", "category": "dashboards"}))
     )
 )]
 pub async fn move_dashboards(
@@ -524,7 +530,7 @@ pub async fn move_dashboards(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Dashboards", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Add a panel to an existing dashboard. Layout auto-computed. Returns new hash for chaining.", "category": "dashboards"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Add a panel to an existing dashboard. Layout auto-computed. Returns new hash for chaining.", "category": "dashboards"}))
     )
 )]
 pub async fn add_panel(
@@ -605,7 +611,7 @@ pub async fn add_panel(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Dashboards", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Update a single panel in a dashboard by panel ID. Preserves layout if not explicitly set.", "category": "dashboards"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Update a single panel in a dashboard by panel ID. Preserves layout if not explicitly set.", "category": "dashboards"}))
     )
 )]
 pub async fn update_panel(
@@ -688,7 +694,7 @@ pub async fn update_panel(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Dashboards", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Delete a single panel from a dashboard by panel ID.", "category": "dashboards", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete a single panel from a dashboard by panel ID.", "category": "dashboards", "requires_confirmation": true}))
     )
 )]
 pub async fn delete_panel(
@@ -892,6 +898,14 @@ mod tests {
     fn test_update_conflicting_hash_is_conflict() {
         assert_eq!(
             status(DashboardError::UpdateConflictingHash),
+            StatusCode::CONFLICT
+        );
+    }
+
+    #[test]
+    fn test_move_from_stale_source_is_conflict() {
+        assert_eq!(
+            status(DashboardError::MoveSourceFolderChanged),
             StatusCode::CONFLICT
         );
     }

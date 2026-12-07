@@ -2369,12 +2369,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cityhasher"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ceab37c9e94f42414cccae77e930232c517f1bb190947018cffb0ab41fc40992"
-
-[[package]]
 name = "clang-sys"
 version = "1.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2660,7 +2654,6 @@ dependencies = [
  "chromiumoxide",
  "chrono",
  "chrono-tz",
- "cityhasher",
  "cron",
  "dashmap",
  "datafusion",
@@ -2684,7 +2677,6 @@ dependencies = [
  "log",
  "md5",
  "memchr",
- "murmur3",
  "opentelemetry",
  "ordered-float 5.3.0",
  "parking_lot 0.12.5",
@@ -7160,12 +7152,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "murmur3"
-version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9252111cf132ba0929b6f8e030cac2a24b507f3a4d6db6fb2896f27b354c714b"
-
-[[package]]
 name = "murmurhash32"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8436,6 +8422,7 @@ dependencies = [
  "prost 0.14.4",
  "prost-wkt-types",
  "proto",
+ "psl",
  "pulldown-cmark",
  "rand 0.10.4",
  "regex",

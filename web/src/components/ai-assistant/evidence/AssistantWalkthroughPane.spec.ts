@@ -134,6 +134,20 @@ describe("AssistantWalkthroughPane", () => {
     await flushPromises();
   };
 
+  it("lists the text that led into a step just above that step", () => {
+    const [first, ...rest] = blocks;
+    const { wrapper } = mountPane([
+      { type: "text", text: "Let me list **streams**." },
+      first,
+      ...rest,
+    ]);
+    const lead = wrapper.get(`[data-test="assistant-walkthrough-step-${first.call_id}"]`);
+    expect(lead.get('[data-test="assistant-walkthrough-narration"]').text()).toBe(
+      "Let me list streams.",
+    );
+    expect(wrapper.findAll('[data-test="assistant-walkthrough-narration"]')).toHaveLength(1);
+  });
+
   it("numbers every step in the order the trail has, with the running one last", () => {
     const { wrapper } = mountPane(blocks);
     const rows = wrapper.findAll('[data-test^="assistant-walkthrough-step-"]');

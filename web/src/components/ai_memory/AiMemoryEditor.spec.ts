@@ -253,7 +253,7 @@ describe("AiMemoryEditor", () => {
   describe("compact (chat popover)", () => {
     const user = { target: { scope: "user" }, title: "My notes", compact: true };
 
-    it("hides the revision and counter while empty, keeps Save as an enabled outline button", async () => {
+    it("hides the revision and counter while empty, enables Save only once the note changes", async () => {
       vi.mocked(aiMemory.get).mockResolvedValue({
         data: memory({ scope: "user", content: "", rev: 0 }),
       } as any);
@@ -269,6 +269,7 @@ describe("AiMemoryEditor", () => {
       expect(footer.classList.contains("justify-between")).toBe(true);
       expect(footer.querySelector('[data-test="ai-memory-user-switch"]')).not.toBeNull();
       expect(w.text()).toContain("AI can edit");
+      expect(w.find('[data-test="ai-memory-save"]').attributes("disabled")).toBeDefined();
       await text(w).setValue("hello");
       await flushPromises();
       const save = w.find('[data-test="ai-memory-save"]');

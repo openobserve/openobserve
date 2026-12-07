@@ -874,8 +874,6 @@ fn json_ok(body: &str, noindex: bool) -> Response {
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::CACHE_CONTROL, "public, max-age=30")
         .header("X-Content-Type-Options", "nosniff");
-    // The platform-wide `access-control-allow-credentials: true` from `cors_layer()` is inert: ACAO
-    // only goes to allowlisted origins.
     if noindex {
         resp = resp.header("X-Robots-Tag", "noindex");
     }

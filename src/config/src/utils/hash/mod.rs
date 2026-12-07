@@ -15,10 +15,8 @@
 
 use argon2::{Algorithm, Argon2, Params, PasswordHasher, Version, password_hash::SaltString};
 
-pub mod cityhash;
 pub mod fnv;
 pub mod gxhash;
-pub mod murmur3;
 
 pub trait Sum64 {
     fn sum64(&mut self, key: &str) -> u64;

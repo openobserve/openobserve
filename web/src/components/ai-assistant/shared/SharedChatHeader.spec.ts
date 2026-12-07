@@ -76,6 +76,13 @@ describe("SharedChatHeader", () => {
     expect(wrapper.text()).not.toMatch(/refresh/i);
   });
 
+  it("truncates a long title on one line and keeps the full title on hover", () => {
+    const long = "build me most useful dashboard from default stream data and much more";
+    const title = at(header({ chat: chat({ title: long }) }), "assistant-shared-title");
+    expect(title.classes()).toEqual(expect.arrayContaining(["min-w-0", "truncate"]));
+    expect(title.attributes("title")).toBe(long);
+  });
+
   it("reads a live share's last change from the newest committed turn", () => {
     const wrapper = header({
       chat: chat({ mode: "live" }),

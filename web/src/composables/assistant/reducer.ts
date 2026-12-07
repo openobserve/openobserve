@@ -37,6 +37,7 @@ import {
 } from "./evidence";
 import { contextUsedKeys } from "./frames";
 import { approvalToolEntity } from "./approvalAnatomy";
+import { refusalCodeOf } from "./approvalRefusal";
 import { vendorToolLabel } from "./vendorTools";
 import type {
   ApprovalKind,
@@ -1254,6 +1255,7 @@ function resolvedItemsOf(raw: unknown): { items?: ApprovalResultItem[] } {
         status,
         ...(typeof item.id === "string" && item.id && { id: item.id.slice(0, 200) }),
         ...(typeof item.message === "string" && { message: item.message.slice(0, MAX_LINE_CHARS) }),
+        ...(status === "failed" && refusalCodeOf(item) && { code: refusalCodeOf(item) }),
         ...(typeof item.ledger_id === "string" && { ledgerId: item.ledger_id.slice(0, 200) }),
         ...(item.undoable === true && { undoable: true }),
         ...skipped,
@@ -1403,12 +1405,16 @@ function targetsOf(data: any, args: Record<string, unknown>): ApprovalTarget[] {
     const id = boundedId(typeof target?.id === "string" ? target.id : undefined);
     const type = typeof target?.type === "string" ? target.type.slice(0, 40).toLowerCase() : "";
     const key = typeof target?.key === "string" && target.key ? target.key.slice(0, 200) : "";
+    const sourceFolder = approvalTargetFolder(target?.source_folder);
+    const destinationFolder = approvalTargetFolder(target?.destination_folder);
     return [
       {
         ...(key && { key }),
         type: type || "object",
         name,
         ...(id && { id }),
+        ...(sourceFolder && { sourceFolder }),
+        ...(destinationFolder && { destinationFolder }),
         ...(target?.after !== undefined && { after: boundedJson(target.after) }),
         ...(target?.before !== undefined && { before: boundedJson(target.before) }),
         ...(typeof target?.before_digest === "string" &&
@@ -1416,6 +1422,14 @@ function targetsOf(data: any, args: Record<string, unknown>): ApprovalTarget[] {
       },
     ];
   });
+}
+
+function approvalTargetFolder(value: unknown): ApprovalTarget["sourceFolder"] {
+  if (!isRecord(value) || typeof value.id !== "string") return undefined;
+  const id = boundedId(value.id);
+  if (!id) return undefined;
+  const name = typeof value.name === "string" ? value.name.slice(0, 200) : "";
+  return { id, ...(name && { name }) };
 }
 
 // One notice per type and answer, none after a card; a tool result and its `resource_changed` are one change, so the larger count wins.

@@ -42,6 +42,7 @@ pub struct StreamingAggregationContext {
     pub end_time: i64,
     pub is_complete_cache_hit: Arc<Mutex<bool>>,
     pub overwrite_cache: bool,
+    pub slice_only: bool,
 }
 
 impl StreamingAggregationContext {
@@ -66,6 +67,7 @@ impl StreamingAggregationContext {
             end_time: request.time_range.unwrap_or_default().1,
             is_complete_cache_hit,
             overwrite_cache: request.overwrite_cache,
+            slice_only: request.streaming_slice_only,
         }))
     }
 }
@@ -79,6 +81,7 @@ pub fn generate_streaming_agg_rules(
         context.end_time,
         context.is_complete_cache_hit,
         context.overwrite_cache,
+        context.slice_only,
     )) as _
 }
 

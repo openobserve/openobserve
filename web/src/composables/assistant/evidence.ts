@@ -24,8 +24,10 @@ import {
 
 import { redactText } from "@/utils/assistant/prompts/redact";
 import { maskSignedParams } from "@/utils/assistant/resultPreview";
+import { gt } from "@/types/i18n";
 
 import type { QueryRef } from "./actions/types";
+import { approvalFailureText } from "./approvalRefusal";
 import type { ContextChip } from "./context/types";
 import { isFirstPartyTool } from "./navigationRoutes";
 import { isVendorLabel } from "./vendorTools";
@@ -454,14 +456,18 @@ export function answerStepCount(blocks: ContentBlock[] | null | undefined): numb
   return trailRowCount(stepsOfBlocks(blocks ?? [], ""));
 }
 
-function stepsOfBlocks(all: ContentBlock[], org: string, chat?: StepChat): StepFacts[] {
-  const blocks = all.filter(
-    (block) =>
-      block.type === "tool_call" &&
-      !!block.tool &&
-      !block.pendingConfirmation &&
-      !POLICY_CODES.has(block.errorType ?? ""),
+/** A block that is one row of the steps trail; a held or policy-refused call is not. */
+export function isStepBlock(block: ContentBlock): boolean {
+  return (
+    block.type === "tool_call" &&
+    !!block.tool &&
+    !block.pendingConfirmation &&
+    !POLICY_CODES.has(block.errorType ?? "")
   );
+}
+
+function stepsOfBlocks(all: ContentBlock[], org: string, chat?: StepChat): StepFacts[] {
+  const blocks = all.filter(isStepBlock);
   const decisions = chat ? chat.messages.flatMap((message) => message.contentBlocks ?? []) : all;
   return blocks.map((block, index) =>
     withDeleteDecision(stepFacts(block, index + 1, org), all, decisions, chat?.live ?? false),
@@ -749,8 +755,12 @@ function withDeleteDecision(
       ? "skipped"
       : (item?.status ?? (resolved.outcome === "failed" ? "failed" : "done"));
   if (status === "done") return { ...step, state: "done" };
-  if (status === "failed")
-    return { ...step, state: "failed", error: redactedText(item?.message ?? resolved.detail) };
+  if (status === "failed") {
+    const message = item?.message ?? resolved.detail;
+    const why =
+      message || item?.code ? approvalFailureText({ code: item?.code, message }, gt) : null;
+    return { ...step, state: "failed", error: redactedText(why) };
+  }
   return { ...step, state: "interrupted" };
 }
 

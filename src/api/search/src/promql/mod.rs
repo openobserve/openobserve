@@ -218,7 +218,7 @@ fn remote_write_response(outcome: metrics::prom::RemoteWriteOutcome) -> Response
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Metrics", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Execute PromQL instant query", "category": "metrics"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Execute PromQL instant query", "category": "metrics"}))
     )
 )]
 pub async fn query_get(
@@ -414,7 +414,7 @@ async fn query(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Metrics", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Execute PromQL range query", "category": "metrics", "pinned": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Execute PromQL range query", "category": "metrics", "pinned": true}))
     )
 )]
 pub async fn query_range_get(
@@ -537,7 +537,7 @@ pub async fn query_range_post(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Metrics", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
     )
 )]
 pub async fn query_exemplars_get(
@@ -787,7 +787,7 @@ async fn query_range(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Metrics", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get Prometheus metadata", "category": "metrics"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get Prometheus metadata", "category": "metrics"}))
     )
 )]
 pub async fn metadata(
@@ -891,7 +891,7 @@ pub async fn metadata(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Metrics", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get Prometheus series, start and end time are optional (default: last 24 hours)", "category": "metrics"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get Prometheus series, start and end time are optional (default: last 24 hours)", "category": "metrics"}))
     )
 )]
 pub async fn series_get(
@@ -1046,7 +1046,7 @@ async fn series(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Metrics", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get Prometheus label names, must have start and end time", "category": "metrics"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get Prometheus label names, must have start and end time", "category": "metrics"}))
     )
 )]
 pub async fn labels_get(
@@ -1186,7 +1186,7 @@ async fn labels(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Metrics", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get Prometheus label values", "category": "metrics"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get Prometheus label values", "category": "metrics"}))
     )
 )]
 pub async fn label_values(
@@ -1406,7 +1406,7 @@ fn validate_range_window(start: i64, end: i64) -> Result<(), String> {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Metrics", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Format PromQL query", "category": "metrics"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Format PromQL query", "category": "metrics"}))
     )
 )]
 pub async fn format_query_get(
@@ -1475,7 +1475,7 @@ pub async fn format_query_post(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Metrics", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
     )
 )]
 pub async fn parse_tree(

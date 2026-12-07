@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { markFullConfigLoaded } from "@/composables/useFullConfigLoad";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 
 const { toastMock } = vi.hoisted(() => ({ toastMock: vi.fn() }));
@@ -166,6 +167,8 @@ const pickedProps = () => ({
   threadRunId: "run-1",
 });
 
+beforeEach(() => markFullConfigLoaded("default"));
+
 describe("IncidentRCAAnalysis", () => {
   let wrapper: VueWrapper;
   // The test setup installs a writable navigator.clipboard with a vi.fn writeText.
@@ -255,7 +258,7 @@ describe("IncidentRCAAnalysis", () => {
       wrapper = mountPanel({ rca: null });
 
       expect(byTest(wrapper, "trigger-rca-btn").attributes("disabled")).toBeDefined();
-      expect(reasonOf("trigger-rca-btn")).toBe(`${en.brand.autobotInvestigate} disabled`);
+      expect(reasonOf("trigger-rca-btn")).toBe(`${en.brand.autoInvestigate} disabled`);
     });
 
     it("a past run stays readable while Re-analyze locks", async () => {
@@ -1329,11 +1332,16 @@ describe("IncidentRCAAnalysis", () => {
 
     it("D blocked: 'Needs: Change history' and the blind spot's button", async () => {
       answers.runSummary = rcaRunSummaryBlocked();
-      await showPanel(completedProps());
+      store.state.zoConfig.is_org_admin = true;
+      try {
+        await showPanel(completedProps());
 
-      expect(byTest(wrapper, "rca-verdict-state").text()).toBe("Blocked");
-      expect(byTest(wrapper, "rca-verdict-below").text()).toBe("Needs: Change history");
-      expect(byTest(wrapper, "rca-blind-spot-action").text()).toBe("Connect AI Toolset");
+        expect(byTest(wrapper, "rca-verdict-state").text()).toBe("Blocked");
+        expect(byTest(wrapper, "rca-verdict-below").text()).toBe("Needs: Change history");
+        expect(byTest(wrapper, "rca-blind-spot-action").text()).toBe("Connect AI Toolset");
+      } finally {
+        delete store.state.zoConfig.is_org_admin;
+      }
     });
 
     it("E cancelled with a partial record: no timeline, hypotheses, the run_end blind spot with no button", async () => {

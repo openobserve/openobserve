@@ -127,6 +127,13 @@ export const makeToolsetFormSchema = (t: Translate, options: ToolsetSchemaOption
         issue(["name"], t("assistant.toolsets.form.nameClash", { agent: agentNameOf(val.name) }));
       if (val.kind === "mcp" && !val.mcp.url.trim())
         issue(["mcp", "url"], t("aiToolset.mcpUrlRequired"));
+      // A preset's URL holds placeholders until its fields are filled, and those fields say so.
+      else if (
+        val.kind === "mcp" &&
+        Object.values(val.mcp.preset_params).every((v) => v.trim()) &&
+        !isHttpUrl(val.mcp.url)
+      )
+        issue(["mcp", "url"], t("aiToolset.mcpUrlInvalid"));
       if (val.kind === "skill" && !val.skill.content.trim())
         issue(["skill", "content"], t("aiToolset.skillContentRequired"));
       if (val.kind !== "mcp") return;
@@ -148,6 +155,15 @@ export const makeToolsetFormSchema = (t: Translate, options: ToolsetSchemaOption
 };
 
 type Issue = (path: (string | number)[], message: string) => void;
+
+function isHttpUrl(url: string): boolean {
+  try {
+    const { protocol, host } = new URL(url.trim());
+    return (protocol === "http:" || protocol === "https:") && !!host;
+  } catch {
+    return false;
+  }
+}
 
 function refineAuth(
   mcp: { auth: ToolsetFormAuth; headers: SecretRow[] },

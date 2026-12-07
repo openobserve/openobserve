@@ -20,6 +20,14 @@ export const hexId = (bytes) => crypto.randomBytes(bytes).toString("hex");
 export const uniqueTraceStream = (tag) =>
   `e2e_${tag}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
+// In CI the UI and API share one origin; locally the dev server calls the API cross-origin.
+export function corsHeaders(request) {
+  const origin = request.headers()["origin"];
+  return origin
+    ? { "access-control-allow-origin": origin, "access-control-allow-credentials": "true" }
+    : {};
+}
+
 export const otlpAttr = (key, value) =>
   Number.isInteger(value)
     ? intAttr(key, value)

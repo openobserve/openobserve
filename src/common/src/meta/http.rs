@@ -26,6 +26,10 @@ pub const CONTENT_TYPE_JSON: &str = "application/json";
 pub const CONTENT_TYPE_PROTO: &str = "application/x-protobuf";
 pub const ERROR_HEADER: &str = "X-Error-Message";
 
+/// The search trace a response ran under; the audit middleware writes it into the record.
+#[derive(Clone, Debug)]
+pub struct AuditTraceId(pub String);
+
 /// HTTP response
 /// code 200 is success
 /// code 400 is error

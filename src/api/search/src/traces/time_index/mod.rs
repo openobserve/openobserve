@@ -1508,7 +1508,7 @@ async fn resolve_org_streams(org_id: &str, filter: &[String]) -> Result<(Vec<Str
         (status = 500, description = "Failure")
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "list"}))
     )
 )]
