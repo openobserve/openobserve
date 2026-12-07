@@ -145,7 +145,9 @@ describe("AlertBacktest", () => {
 
     respond(calls[0], [{ zo_sql_key: (NOW - 7 * 60_000) * 1000, zo_sql_val: 9 }]);
     await flushPromises();
-    expect(wrapper.find('[data-test="add-alert-backtest-result"]').text()).toContain("2 of 288");
+    expect(wrapper.find('[data-test="add-alert-backtest-result"]').text()).toContain(
+      "Would have alerted 2 times in the last 24 h",
+    );
     expect(signal.value).toEqual({
       checks: 288,
       alerts: 2,
@@ -172,9 +174,8 @@ describe("AlertBacktest", () => {
     expect(wrapper.find('[data-test="add-alert-backtest-hint"]').exists()).toBe(false);
     await wrapper.find('[data-test="add-alert-backtest-hint-action"]').trigger("click");
     expect(formContext.openSetting).toHaveBeenCalledWith("holdFor");
-    await wrapper.find('[data-test="add-alert-backtest-toggle"]').trigger("click");
-    expect(wrapper.find('[data-test="add-alert-backtest-hint"]').text()).toBe(
-      i18n.global.t("alerts.sections.backtest.noisyMustLast"),
+    expect(wrapper.find('[data-test="add-alert-backtest-result"]').text()).toContain(
+      i18n.global.t("alerts.sections.backtest.changeMustLast"),
     );
     wrapper.unmount();
   });
@@ -315,10 +316,11 @@ describe("AlertBacktest", () => {
     await vi.advanceTimersByTimeAsync(700);
 
     expect(calls).toHaveLength(0);
-    expect(wrapper.find('[data-test="add-alert-backtest-result"]').text()).toContain("2 of 6");
+    expect(wrapper.find('[data-test="add-alert-backtest-result"]').text()).toContain(
+      "Would have alerted 2 times in the last 24 h",
+    );
     // Suggestions read the same day, so a flapping note can't outlive an answer that says otherwise.
     expect(signal.value).toMatchObject({ checks: 6, alerts: 2, refires: 1, singleCheckSpikes: 1 });
-    await wrapper.find('[data-test="add-alert-backtest-toggle"]').trigger("click");
     expect(wrapper.findAll('[data-test="add-alert-backtest-hour-fired"]')).toHaveLength(1);
 
     testRun.currentKey.value = "edited";

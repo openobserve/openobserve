@@ -322,7 +322,7 @@ describe("AddAlert (OForm owner)", () => {
       await wrapper.vm.saveAlert();
       await flushPromises();
       expect(JSON.stringify(vi.mocked(alertsService.create_by_alert_id).mock.calls)).toContain(
-        '"name":"_rundata_alert"',
+        '"name":"log_count"',
       );
     });
 
@@ -418,10 +418,8 @@ describe("AddAlert (OForm owner)", () => {
       expect(form.state.isValid).toBe(false);
       expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
       expect(toast).not.toHaveBeenCalled();
-      const condition = wrapper.vm.sectionItems.find(
-        (item: { id: string }) => item.id === "condition",
-      );
-      expect(condition.state).toBe("error");
+      const watch = wrapper.vm.sectionItems.find((item: { id: string }) => item.id === "watch");
+      expect(watch.state).toBe("error");
     });
 
     // Save is clicked straight from the editor: the blur check has not run yet,
@@ -455,10 +453,8 @@ describe("AddAlert (OForm owner)", () => {
           message: "Please fix the SQL error before saving.",
         }),
       );
-      const condition = wrapper.vm.sectionItems.find(
-        (item: { id: string }) => item.id === "condition",
-      );
-      expect(condition.state).toBe("error");
+      const watch = wrapper.vm.sectionItems.find((item: { id: string }) => item.id === "watch");
+      expect(watch.state).toBe("error");
     });
 
     // The blur-triggered check has not run yet when Save is clicked straight from the editor.
@@ -961,8 +957,10 @@ describe("AddAlert (OForm owner)", () => {
 
         expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
         expect(toast).not.toHaveBeenCalled();
-        expect(wrapper.get('[data-test="o-section-nav-item-condition"]').text()).toContain(
-          i18n.global.t("alerts.sections.needsFix", { count: 1 }, 1),
+        const condition = wrapper.vm.sectionItems.find((item: any) => item.id === "condition");
+        expect(condition.state).toBe("error");
+        expect(wrapper.get('[data-test="add-alert-save-reason"]').text()).toContain(
+          i18n.global.t("alerts.sections.condition.nav"),
         );
       } finally {
         restore();
@@ -1814,7 +1812,8 @@ describe("AddAlert (OForm owner)", () => {
       wrapper.vm.form.setFieldValue("query_condition.sql", 'SELECT nosuchcol FROM "app_logs"');
       await flushPromises();
       const verdict = () => wrapper.find('[data-test="add-alert-rail-verdict"]');
-      const navItem = () => wrapper.find('[data-test="o-section-nav-item-condition"]');
+      const conditionSummary = () =>
+        String(wrapper.vm.sectionItems.find((item: any) => item.id === "condition").summary);
       expect(verdict().exists()).toBe(true);
 
       if (check) wrapper.vm.sqlQueryErrorMsg = "Search field not found";
@@ -1822,7 +1821,7 @@ describe("AddAlert (OForm owner)", () => {
       await flushPromises();
 
       expect(verdict().exists()).toBe(false);
-      expect(navItem().text()).toContain(i18n.global.t("alerts.sections.condition.fixQuery"));
+      expect(conditionSummary()).toContain(i18n.global.t("alerts.sections.condition.fixQuery"));
     });
   });
 
@@ -2010,27 +2009,13 @@ describe("AddAlert (OForm owner)", () => {
       breakpoint.lgUp!.value = lg;
       wrapper = mountAlert();
       await flushPromises();
-      expect(wrapper.find('[data-test="add-alert-section-condition-more"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="add-alert-section-condition-optional"]').exists()).toBe(
+        true,
+      );
       for (const section of ["condition", "notify"] as const) {
         expect(wrapper.vm.tiers.view(section).expanded).toBe(false);
       }
       expect(wrapper.vm.tiers.isVisible("holdFor")).toBe(false);
-    });
-
-    it("Show all on hides every More options line and opens every + link", async () => {
-      wrapper = mountAlert();
-      await flushPromises();
-      await wrapper.get('[data-test="add-alert-show-all"] button').trigger("click");
-      await flushPromises();
-      // Show all is remembered per user, so later tests must not inherit it.
-      const { setShowAll } = wrapper.vm;
-      onTestFinished(() => setShowAll(false));
-      expect(wrapper.find('[data-test$="-more"][data-test^="add-alert-section-"]').exists()).toBe(
-        false,
-      );
-      expect(wrapper.find('[data-test^="add-alert-add-"]').exists()).toBe(false);
-      expect(wrapper.vm.tiers.isVisible("holdFor")).toBe(true);
-      expect(wrapper.vm.tiers.isVisible("description")).toBe(true);
     });
 
     it("section 4's Check every row holds only the interval; the look back sits on the condition", async () => {
@@ -2088,7 +2073,7 @@ describe("AddAlert (OForm owner)", () => {
       ).toBe(true);
     });
 
-    it("keeps Find a setting and fits the condition subtitle for anomaly and composite", async () => {
+    it("fits the condition subtitle to scheduled, anomaly and composite, and finds anomaly settings by name", async () => {
       wrapper = mountAlert();
       await flushPromises();
       const help = () =>
@@ -2096,14 +2081,11 @@ describe("AddAlert (OForm owner)", () => {
           .findAllComponents(AlertFormSection)
           .find((section) => section.props("id") === "condition")!
           .props("help");
-      expect(help()).toContain("how many is a problem");
+      expect(help()).toBe(i18n.global.t("alerts.sections.condition.help"));
 
       wrapper.vm.form.setFieldValue("is_real_time", "anomaly");
       await flushPromises();
-      expect(wrapper.find('[data-test="add-alert-find-setting"]').exists()).toBe(true);
-      expect(help()).toBe(
-        "Choose what to measure and how unusual a value must be before it alerts you.",
-      );
+      expect(help()).toBe(i18n.global.t("alerts.sections.condition.helpAnomaly"));
       wrapper.vm.settingFind.query.value = "sensitivity";
       await flushPromises();
       expect(wrapper.vm.settingFind.items.value.map((i: { id: string }) => i.id)).toEqual([
@@ -2112,7 +2094,7 @@ describe("AddAlert (OForm owner)", () => {
 
       wrapper.vm.form.setFieldValue("is_real_time", "composite");
       await flushPromises();
-      expect(help()).toBe("Pick the alerts to combine and how they must fire together.");
+      expect(help()).toBe(i18n.global.t("alerts.sections.condition.helpComposite"));
     });
 
     it("keeps Save the filled primary on every section", async () => {
@@ -2143,21 +2125,24 @@ describe("AddAlert (OForm owner)", () => {
       expect(state("condition")).toBe("done");
     });
 
-    it("renders the three sections in order beside the section list", async () => {
+    it("renders the three sections in order under the Alert Rules and Advanced tabs", async () => {
       wrapper = mountAlert();
       await flushPromises();
       const ids = wrapper
         .findAll("[data-snap-section]")
         .map((el) => el.attributes("data-snap-section"));
       expect(ids).toEqual(["watch", "condition", "notify"]);
-      expect(wrapper.findAll('[data-test^="o-section-nav-item-"]')).toHaveLength(3);
-      expect(wrapper.find('[data-test="add-alert-tab-condition"]').exists()).toBe(false);
-      expect(wrapper.find('[data-test="add-alert-tab-advanced"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test^="o-section-nav-item-"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="add-alert-tab-condition"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="add-alert-tab-advanced"]').exists()).toBe(true);
     });
 
-    it.each(["true", "composite"])(
-      "a %s alert keeps the three steps, its schedule one sentence in step 2",
-      async (type) => {
+    it.each([
+      ["true", ["watch", "notify"]],
+      ["composite", ["watch", "condition", "notify"]],
+    ])(
+      "a %s alert's sections: real time skips step 2, composite says its schedule in one sentence",
+      async (type, expected) => {
         wrapper = mountAlert();
         await flushPromises();
         wrapper.vm.onAlertTypeChange(type);
@@ -2165,19 +2150,11 @@ describe("AddAlert (OForm owner)", () => {
         const ids = wrapper
           .findAll("[data-snap-section]")
           .map((el) => el.attributes("data-snap-section"));
-        expect(ids).toEqual(["watch", "condition", "notify"]);
-        expect(wrapper.findAll('[data-test^="o-section-nav-item-"]')).toHaveLength(3);
+        expect(ids).toEqual(expected);
         const condition = wrapper.get('[data-test="add-alert-section-condition"]');
-        expect(condition.find('[data-test="add-alert-schedule-note"]').exists()).toBe(true);
-        const scrollToSection = vi.fn();
-        wrapper.vm.$refs.snapScrollRef.scrollToSection = scrollToSection;
-        await wrapper.get('[data-test="add-alert-section-condition-next"]').trigger("click");
-        // A real-time alert says nothing about a schedule; a combined one says when it checks.
-        const line = type === "true" ? "condition" : "schedule";
-        await wrapper.get('[data-test="add-alert-review"] button').trigger("click");
-        await flushPromises();
-        await wrapper.get(`[data-test="add-alert-review-${line}"]`).trigger("click");
-        expect(scrollToSection.mock.calls).toEqual([["notify"], ["condition"]]);
+        expect(condition.find('[data-test="add-alert-schedule-note"]').exists()).toBe(
+          type === "composite",
+        );
       },
     );
 
@@ -2189,79 +2166,6 @@ describe("AddAlert (OForm owner)", () => {
       expect(wrapper.find(`[data-test="add-alert-section-condition"] ${tabs}`).exists()).toBe(
         false,
       );
-    });
-
-    it("steps from each section header: Next names the following step, the ends stay in place disabled", async () => {
-      wrapper = mountAlert();
-      await flushPromises();
-      const btn = (id: string, dir: string) => `[data-test="add-alert-section-${id}-${dir}"]`;
-      const firstBack = wrapper.find(btn("watch", "prev"));
-      expect(firstBack.attributes("disabled")).toBeDefined();
-      expect(firstBack.attributes("aria-label")).toBe("Previous step");
-      expect(wrapper.find(btn("watch", "next")).attributes("aria-label")).toBe(
-        "Next: When to alert",
-      );
-      expect(wrapper.find(btn("condition", "next")).attributes("aria-label")).toBe(
-        "Next: Who to tell",
-      );
-      const lastNext = wrapper.find(btn("notify", "next"));
-      expect(lastNext.attributes("disabled")).toBeDefined();
-      expect(lastNext.attributes("aria-label")).toBe("Next step");
-
-      const scrollToSection = vi.fn();
-      wrapper.vm.$refs.snapScrollRef.scrollToSection = scrollToSection;
-      await wrapper.find(btn("condition", "next")).trigger("click");
-      expect(scrollToSection).toHaveBeenCalledWith("notify");
-      await wrapper.find(btn("notify", "prev")).trigger("click");
-      expect(scrollToSection).toHaveBeenCalledWith("condition");
-    });
-
-    it("a step's Next scrolls to the next section and focuses its first control", async () => {
-      const rects = vi
-        .spyOn(Element.prototype, "getClientRects")
-        .mockReturnValue([new DOMRect(0, 0, 10, 10)] as unknown as DOMRectList);
-      wrapper = mountAlert({}, { attachTo: document.body });
-      await flushPromises();
-      const scrollToSection = vi.fn();
-      wrapper.vm.$refs.snapScrollRef.scrollToSection = scrollToSection;
-      wrapper.vm.activeSection = "condition";
-      await flushPromises();
-      await wrapper
-        .find('[data-test="add-alert-section-condition"] [data-test="add-alert-step-next"]')
-        .trigger("click");
-      await flushPromises();
-      expect(scrollToSection).toHaveBeenCalledWith("notify");
-      const notify = wrapper.get('[data-test="add-alert-section-notify-card"]').element;
-      // Focus waits for the glide to land, so a control scrolling itself into view cannot stop it.
-      expect(notify.contains(document.activeElement)).toBe(false);
-      await vi.waitFor(() => expect(notify.contains(document.activeElement)).toBe(true));
-      // Back to a section whose step 1 is folded skips the summary line's Change link.
-      wrapper.vm.form.setFieldValue("stream_name", "app_logs");
-      wrapper.vm.activeSection = "watch";
-      await flushPromises();
-      wrapper.vm.activeSection = "condition";
-      await vi.waitFor(() =>
-        expect(wrapper.find('[data-test="add-alert-watch-summary"]').exists()).toBe(true),
-      );
-      wrapper.vm.activeSection = "notify";
-      await flushPromises();
-      await wrapper
-        .find('[data-test="add-alert-section-notify"] [data-test="add-alert-step-back"]')
-        .trigger("click");
-      await vi.waitFor(() =>
-        expect(
-          (document.activeElement?.closest("[data-snap-section]") as HTMLElement)?.dataset
-            .snapSection,
-        ).toBe("condition"),
-      );
-      expect(
-        wrapper
-          .get('[data-test="add-alert-section-condition-card"]')
-          .element.contains(document.activeElement),
-      ).toBe(true);
-      // The picked stream plus the focus moves count as edits, so a draft would greet the next test.
-      wrapper.vm.alertDraft.discard();
-      rects.mockRestore();
     });
 
     it.each([
@@ -2301,77 +2205,76 @@ describe("AddAlert (OForm owner)", () => {
       expect(wrapper.find('[data-test="alerts-alert-summary"]').exists()).toBe(false);
     });
 
-    it("names the rare condition settings on one line that expands in place", async () => {
+    it("folds the rare condition settings into one Optional Settings group that expands in place", async () => {
       wrapper = mountAlert();
       await flushPromises();
-      const more = () => wrapper.find('[data-test="add-alert-section-condition-more"]');
-      // No stream yet, so no generated SQL to list.
-      expect(wrapper.vm.tiers.view("condition").more.map((d: { id: string }) => d.id)).toEqual([
+      const group = () => wrapper.find('[data-test="add-alert-section-condition-optional"]');
+      const toggle = () => wrapper.get('[data-test="add-alert-section-condition-optional-toggle"]');
+      expect(wrapper.vm.optionalItems.condition).toEqual([
         "holdFor",
+        "warning",
+        "cooldown",
+        "keepFiring",
       ]);
-      expect(wrapper.find('[data-test="add-alert-section-condition-more-names"]').exists()).toBe(
-        true,
-      );
+      expect(group().exists()).toBe(true);
+      expect(
+        wrapper.find('[data-test="add-alert-section-condition-optional-summary"]').exists(),
+      ).toBe(true);
       expect(wrapper.vm.tiers.isVisible("holdFor")).toBe(false);
 
-      await more().trigger("click");
-      expect(more().attributes("aria-expanded")).toBe("true");
+      await toggle().trigger("click");
+      expect(toggle().attributes("aria-expanded")).toBe("true");
       expect(wrapper.vm.tiers.isVisible("holdFor")).toBe(true);
       expect(wrapper.vm.tiers.isVisible("warning")).toBe(false);
 
-      await more().trigger("click");
+      await toggle().trigger("click");
       expect(wrapper.vm.tiers.isVisible("holdFor")).toBe(false);
     });
 
-    it("shows a rare setting that holds a value and drops it from the line", async () => {
+    it("shows a rare setting that holds a value and drops it from the folded settings", async () => {
       wrapper = mountAlert();
       await flushPromises();
       wrapper.vm.form.setFieldValue("pending_period_sec", 5);
       await flushPromises();
       expect(wrapper.vm.tiers.isVisible("holdFor")).toBe(true);
-      expect(wrapper.vm.tiers.view("condition").more).toEqual([]);
+      expect(wrapper.vm.tiers.view("condition").more.map((d: { id: string }) => d.id)).toEqual([
+        "cooldown",
+        "keepFiring",
+      ]);
     });
 
-    it("keeps the message settings one click away and names tags and priority on the line", async () => {
+    it("keeps the message settings, tags and priority on the Advanced tab", async () => {
       wrapper = mountAlert();
       await flushPromises();
-      expect(wrapper.vm.tiers.isVisible("template")).toBe(false);
-      await wrapper.find('[data-test="add-alert-add-template"]').trigger("click");
-      expect(wrapper.vm.tiers.isVisible("template")).toBe(true);
-      expect(wrapper.find('[data-test="add-alert-add-template"]').exists()).toBe(false);
-      await wrapper.find('[data-test="add-alert-add-variables"]').trigger("click");
-      expect(wrapper.vm.form.getFieldValue("context_attributes")).toHaveLength(1);
-      expect(wrapper.vm.tiers.isVisible("tags")).toBe(false);
-      expect(wrapper.vm.tiers.view("notify").more.map((d: { id: string }) => d.id)).toEqual(
-        expect.arrayContaining(["tags", "priority"]),
+      expect(wrapper.vm.tiers.advancedRows("message")).toEqual(
+        expect.arrayContaining(["template", "variables", "description"]),
       );
+      expect(wrapper.vm.tiers.advancedRows("organize")).toEqual(["tags", "priority"]);
+      expect(wrapper.vm.optionalItems.notify).toEqual(["recovery", "warningDestinations"]);
+      await wrapper.get('[data-test="add-alert-tab-advanced"]').trigger("click");
+      await flushPromises();
+      expect(wrapper.vm.formTab).toBe("advanced");
+      expect(wrapper.find('[data-test="add-alert-advanced-slot-template"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="add-alert-advanced-slot-tags"]').exists()).toBe(true);
     });
 
     it("finds a setting by its old name and reveals just that setting when picked", async () => {
       wrapper = mountAlert();
       await flushPromises();
-      expect(wrapper.find('[data-test="add-alert-find-setting"]').exists()).toBe(true);
       wrapper.vm.settingFind.query.value = "flapping";
       await flushPromises();
       expect(wrapper.vm.settingFind.items.value[0]).toMatchObject({
         id: "keepFiring",
-        label: "Keep firing for",
+        label: "Keep Firing For",
       });
       expect(wrapper.vm.tiers.isVisible("keepFiring")).toBe(false);
-      // jsdom has no layout: the stubbed step renders no control, so the jump falls back to the section.
-      const scrollTo = vi.fn();
-      Object.defineProperty(HTMLElement.prototype, "scrollTo", {
-        configurable: true,
-        value: scrollTo,
-      });
       await wrapper.vm.settingFind.select("keepFiring");
       await flushPromises();
-      delete (HTMLElement.prototype as { scrollTo?: unknown }).scrollTo;
       expect(wrapper.vm.tiers.isVisible("keepFiring")).toBe(true);
-      expect(scrollTo).toHaveBeenCalled();
-      expect(wrapper.vm.tiers.view("notify").more.map((d: { id: string }) => d.id)).not.toContain(
-        "keepFiring",
-      );
+      expect(wrapper.vm.tiers.view("condition").expanded).toBe(true);
+      expect(
+        wrapper.vm.tiers.view("condition").more.map((d: { id: string }) => d.id),
+      ).not.toContain("keepFiring");
     });
 
     it("lists only the settings the alert type has", async () => {
@@ -2389,82 +2292,6 @@ describe("AddAlert (OForm owner)", () => {
       expect(found("suppress")).not.toContain("suppressRepeats");
       expect(found("cooldown")).toContain("cooldown");
     });
-
-    it("names the alert in a text field in step 3, offering the suggestion back once renamed", async () => {
-      wrapper = mountAlert();
-      await flushPromises();
-      expect(wrapper.find('[data-test="add-alert-details-name-input"]').exists()).toBe(true);
-      expect(wrapper.find('[data-test="add-alert-details-rename-btn"]').exists()).toBe(false);
-
-      wrapper.vm.form.setFieldValue("stream_name", "k8s_logs");
-      wrapper.vm.activeSection = "notify";
-      await flushPromises();
-      expect(wrapper.find('[data-test="add-alert-details-name-auto"]').exists()).toBe(true);
-
-      const input = wrapper.get('[data-test="add-alert-details-name-input"] input');
-      const savedAs = () => wrapper.find('[data-test="add-alert-details-name-saved-as"]');
-      await input.setValue("checkout errors > 5%");
-      await flushPromises();
-      expect(wrapper.vm.formData.name).toBe("checkout errors > 5%");
-      expect(savedAs().text()).toBe(
-        i18n.global.t("alerts.form.names.savesAs", { name: "checkout_errors_>_5" }),
-      );
-      await input.trigger("blur");
-      await flushPromises();
-      expect(wrapper.vm.formData.name).toBe("checkout_errors_>_5");
-      expect(savedAs().exists()).toBe(false);
-      expect(wrapper.find('[data-test="add-alert-details-name-rewritten"]').exists()).toBe(true);
-      await input.trigger("input");
-      await flushPromises();
-      const suggest = wrapper.get('[data-test="add-alert-details-name-suggest"]');
-      await suggest.trigger("click");
-      await flushPromises();
-      expect(wrapper.vm.formData.name).toBe(wrapper.vm.alertNameSuggestion);
-
-      // Enter saves; a save the form blocks says what stopped it.
-      await input.setValue("");
-      await input.trigger("keydown.enter");
-      await flushPromises();
-      expect(toast).toHaveBeenCalledWith(
-        expect.objectContaining({
-          variant: "error",
-          message: expect.stringContaining(i18n.global.t("alerts.sections.notify.nav")),
-        }),
-      );
-    });
-
-    it("suggests a name no alert in the folder already has", async () => {
-      vi.mocked(alertsService.listByFolderId).mockResolvedValue({
-        data: { list: [{ name: "k8s_logs_alert" }] },
-      } as any);
-      wrapper = mountAlert();
-      await flushPromises();
-      wrapper.vm.form.setFieldValue("stream_name", "k8s_logs");
-      wrapper.vm.activeSection = "notify";
-      await flushPromises();
-      expect(wrapper.vm.alertNameSuggestion).toBe("k8s_logs_alert_2");
-    });
-
-    it.each([
-      ["on Save", (w: any) => w.vm.saveAlert()],
-      [
-        "when the name field is left",
-        (w: any) => w.get('[data-test="add-alert-details-name-input"] input').trigger("focusout"),
-      ],
-    ])(
-      "re-reads the folder %s, so a name saved since the form opened is flagged",
-      async (_, act) => {
-        wrapper = mountAlert();
-        await flushPromises();
-        await wrapper.get('[data-test="add-alert-details-name-input"] input').setValue("cpu_high");
-        vi.mocked(alertsService.listByFolderId).mockResolvedValue({
-          data: { list: [{ name: "cpu_high", folder_name: "default" }] },
-        } as any);
-        await act(wrapper);
-        await flushPromises();
-        expect(wrapper.vm.nameFieldError).toBe(i18n.global.t("alerts.validation.nameTakenHere"));
-      },
-    );
   });
 
   describe("edit header and tucked settings", () => {
@@ -2630,8 +2457,10 @@ describe("AddAlert (OForm owner)", () => {
 
       expect(row().exists()).toBe(true);
       expect(wrapper.find('[data-test="alert-settings-pending-period-error"]').text()).not.toBe("");
-      expect(wrapper.find('[data-test="o-section-nav-item-condition"]').text()).toContain(
-        i18n.global.t("alerts.sections.needsFix", { count: 1 }, 1),
+      const condition = wrapper.vm.sectionItems.find((item: any) => item.id === "condition");
+      expect(condition.state).toBe("error");
+      expect(wrapper.get('[data-test="add-alert-save-reason"]').text()).toContain(
+        i18n.global.t("alerts.sections.condition.nav"),
       );
       expect(alertsService.update_by_alert_id).not.toHaveBeenCalled();
     });
@@ -2667,7 +2496,8 @@ describe("AddAlert (OForm owner)", () => {
     it("moves focus to the picked section's heading", async () => {
       wrapper = mountAlert({}, { attachTo: document.body });
       await flushPromises();
-      await wrapper.find('[data-test="o-section-nav-item-notify"]').trigger("click");
+      wrapper.vm.$refs.snapScrollRef.scrollToSection("notify");
+      await flushPromises();
       expect(focusedTestId()).toBe("add-alert-section-notify-title");
     });
 
@@ -2707,19 +2537,16 @@ describe("AddAlert (OForm owner)", () => {
       ["create", {}, "", true],
       ["edit", { isUpdated: true, modelValue: savedAlert() }, "", false],
       ["create with the library hidden", {}, "alertLibrary", false],
-    ])("the Alert Library link on %s", async (_, props, hidden, shown) => {
+    ])("the Alert Library link on %s opens the library drawer", async (_, props, hidden, shown) => {
       store.state.zoConfig.custom_hide_menus = hidden;
-      const push = vi.spyOn(router, "push");
       wrapper = mountAlert(props);
       await flushPromises();
       const link = wrapper.find('[data-test="add-alert-library-link"]');
       expect(link.exists()).toBe(shown);
       if (!shown) return;
+      expect(wrapper.vm.libraryOpen).toBe(false);
       await link.trigger("click");
-      expect(push).toHaveBeenCalledWith({
-        name: "alertLibrary",
-        query: { org_identifier: store.state.selectedOrganization.identifier },
-      });
+      expect(wrapper.vm.libraryOpen).toBe(true);
     });
 
     it("the library drawer is scoped to the picked stream", async () => {
@@ -2733,36 +2560,6 @@ describe("AddAlert (OForm owner)", () => {
         streamType: "logs",
         streamName: "app",
       });
-    });
-
-    it("a ready-made alert saves with its pack tag, and starting from scratch takes it back off", async () => {
-      wrapper = mountAlert();
-      await flushPromises();
-      wrapper.vm.form.setFieldValue("stream_name", "k8s_events");
-      await flushPromises();
-      await wrapper.vm.applySuggestion({
-        kind: "library",
-        id: "k8s/oom-killed",
-        title: "OOM",
-        sentence: null,
-        severity: "high",
-        alert_type: "scheduled",
-        query_type: "sql",
-        fit: "fits",
-        matched_fields: [],
-        missing: [],
-        stream_swap: null,
-        already_set_up: [],
-        enterprise: false,
-        library: { pack: "k8s", path: "k8s/oom.json", content_hash: "h1", docs_url: null },
-        starter: null,
-        prefill: { stream_type: "logs", stream_name: "k8s_events" },
-      });
-      await flushPromises();
-      expect(wrapper.vm.form.getFieldValue("tags")).toEqual(["pack:k8s"]);
-      wrapper.vm.startFromScratch();
-      await flushPromises();
-      expect(wrapper.vm.form.getFieldValue("tags")).toEqual([]);
     });
 
     it("re-applying a starter keeps it applied throughout, so step 1's sentence never drops the field being typed in", async () => {
@@ -2797,8 +2594,8 @@ describe("AddAlert (OForm owner)", () => {
     });
   });
 
-  describe("section 1 folds to a summary line", () => {
-    it("edit opens on section 2, and the list, Back and leaving keep section 1 reachable and locked", async () => {
+  describe("section 1 stays on screen", () => {
+    it("edit opens on section 2 and keeps section 1 on screen and locked, however the view moves", async () => {
       const rects = vi
         .spyOn(Element.prototype, "getClientRects")
         .mockReturnValue([new DOMRect(0, 0, 10, 10)] as unknown as DOMRectList);
@@ -2819,108 +2616,11 @@ describe("AddAlert (OForm owner)", () => {
       expect(trigger.attributes()).toHaveProperty("disabled");
       expect(wrapper.find('[data-test="add-alert-watch-summary"]').exists()).toBe(false);
 
-      await wrapper.get('[data-test="o-section-nav-item-watch"]').trigger("click");
-      expect(scrollToSection).toHaveBeenLastCalledWith("watch");
-      await wrapper
-        .get('[data-test="add-alert-section-condition"] [data-test="add-alert-step-back"]')
-        .trigger("click");
-      expect(scrollToSection).toHaveBeenLastCalledWith("watch");
-      await vi.waitFor(() => expect(watch().element.contains(document.activeElement)).toBe(true));
-
       wrapper.vm.activeSection = "watch";
       await flushPromises();
       wrapper.vm.activeSection = "condition";
       await flushPromises();
       expect(watch().exists()).toBe(true);
-    });
-
-    it("create collapses section 1 after moving on, never on a scroll past it, and Change reopens it", async () => {
-      wrapper = mountAlert({}, { attachTo: document.body });
-      await flushPromises();
-      const next = wrapper.get('[data-test="add-alert-section-condition-next"]')
-        .element as HTMLElement;
-      const leaveWatch = async (focusOn: boolean) => {
-        wrapper.vm.activeSection = "watch";
-        await flushPromises();
-        if (focusOn) next.focus();
-        else next.blur();
-        wrapper.vm.activeSection = "condition";
-        await flushPromises();
-      };
-      const watchOpen = () => wrapper.find('[data-test="add-alert-section-watch"]').exists();
-      await leaveWatch(true);
-      expect(watchOpen()).toBe(true);
-      wrapper.vm.form.setFieldValue("stream_name", "app_logs");
-      await leaveWatch(false);
-      expect(watchOpen()).toBe(true);
-      await leaveWatch(true);
-      expect(watchOpen()).toBe(false);
-      await wrapper.get('[data-test="add-alert-watch-summary-change"]').trigger("click");
-      await flushPromises();
-      expect(wrapper.find('[data-test="add-alert-section-watch"]').exists()).toBe(true);
-      expect(wrapper.find('[data-test="add-alert-watch-summary"]').exists()).toBe(false);
-    });
-
-    it.each([
-      ["a jump from the section list", true],
-      ["a Tab into section 2", false],
-    ])("%s folds section 1 without moving the view or focus", async (_, jump) => {
-      wrapper = mountAlert({}, { attachTo: document.body });
-      await flushPromises();
-      wrapper.vm.form.setFieldValue("stream_name", "app_logs");
-      wrapper.vm.activeSection = "watch";
-      await flushPromises();
-      const scrollToSection = vi.fn();
-      wrapper.vm.$refs.snapScrollRef.scrollToSection = scrollToSection;
-      const control = wrapper.get('[data-test="add-alert-section-condition-next"]')
-        .element as HTMLElement;
-      if (jump) wrapper.vm.goToSection("notify");
-      else control.focus();
-      wrapper.vm.activeSection = "condition";
-      await flushPromises();
-      const watchOpen = () => wrapper.find('[data-test="add-alert-section-watch"]').exists();
-      expect(watchOpen()).toBe(jump);
-      if (jump) {
-        wrapper.vm.activeSection = "notify";
-        await vi.waitFor(() => expect(watchOpen()).toBe(false));
-      }
-      expect(scrollToSection.mock.calls).toEqual(jump ? [["notify"]] : []);
-      if (!jump) expect(document.activeElement).toBe(control);
-    });
-
-    it("a fold while the view rests on section 2 lands on its start, above its new summary line", async () => {
-      wrapper = mountAlert({}, { attachTo: document.body });
-      await flushPromises();
-      wrapper.vm.form.setFieldValue("stream_name", "app_logs");
-      wrapper.vm.activeSection = "watch";
-      await flushPromises();
-      const scroller = wrapper.get('[data-test="add-alert-sections"]').element as HTMLElement;
-      scroller.style.overflowY = "auto";
-      let top = 638;
-      Object.defineProperty(scroller, "scrollTop", {
-        configurable: true,
-        get: () => top,
-        set: (value: number) => {
-          top = value;
-        },
-      });
-      const control = wrapper.get('[data-test="add-alert-section-condition-next"]').element;
-      const section = wrapper.get('[data-snap-section="condition"]').element;
-      // Folding removes 638 px above the view and adds a 36 px summary line atop section 2.
-      const rects = vi
-        .spyOn(Element.prototype, "getBoundingClientRect")
-        .mockImplementation(function (this: Element) {
-          const open = !!document.querySelector('[data-snap-section="watch"]');
-          const y =
-            this === section ? (open ? 0 : -638) : this === control ? (open ? 100 : -502) : 0;
-          return new DOMRect(0, y, 10, 10);
-        });
-      (control as HTMLElement).focus();
-      wrapper.vm.activeSection = "condition";
-      await flushPromises();
-      expect(wrapper.find('[data-test="add-alert-section-watch"]').exists()).toBe(false);
-      expect(top).toBe(0);
-      rects.mockRestore();
     });
 
     it("saving an untouched edit sends the loaded trigger values", async () => {
@@ -2948,30 +2648,10 @@ describe("AddAlert (OForm owner)", () => {
     });
   });
 
-  describe("condition presets", () => {
-    it.each([
-      ["a new alert", null, null, "any"],
-      ["a limit of 5", ">=", 5, "few"],
-      ["a limit no card fits", ">=", 3, "custom"],
-      ["a strict comparison", ">", 3, undefined],
-    ])("%s selects its card", async (_, operator, threshold, preset) => {
-      wrapper = mountAlert();
-      await flushPromises();
-      if (operator) wrapper.vm.form.setFieldValue("trigger_condition.operator", operator);
-      if (threshold) wrapper.vm.form.setFieldValue("trigger_condition.threshold", threshold);
-      await flushPromises();
-      expect(wrapper.vm.activeConditionPreset).toBe(preset);
-      if (!operator) expect(wrapper.vm.form.state.values.trigger_condition.threshold).toBe(1);
-      const custom = wrapper.vm.conditionPresetOptions.find((o: any) => o.value === "custom");
-      expect(custom?.description).toBe(
-        preset === "custom"
-          ? i18n.global.t("alerts.sections.presets.orMore", { count: threshold })
-          : undefined,
-      );
-    });
-  });
+  describe("name and folder live in the header", () => {
+    // Renaming counts as an edit, so a saved draft would greet the next test.
+    afterEach(() => localStorage.clear());
 
-  describe("name and folder live in step 3", () => {
     const withHeader = (props: Record<string, any> = {}) =>
       mountAlert(props, {
         attachTo: document.body,
@@ -2982,11 +2662,21 @@ describe("AddAlert (OForm owner)", () => {
         },
       });
 
-    it("the name has one input and its error shows once", async () => {
+    const renameInHeader = async (name: string, key: "Enter" | "blur" = "Enter") => {
+      await wrapper.get('[data-test="add-alert-header-title-trigger"]').trigger("click");
+      await flushPromises();
+      const input = wrapper.get('[data-test="add-alert-header-title-input"]');
+      await input.setValue(name);
+      if (key === "Enter") await input.trigger("keydown", { key: "Enter" });
+      else await input.trigger("blur");
+      await flushPromises();
+    };
+
+    it("the name is set in the header only, and its error shows once", async () => {
       wrapper = withHeader();
       await flushPromises();
-      expect(wrapper.findComponent(OFormInlineEdit).exists()).toBe(false);
-      expect(wrapper.findAll('[data-test="add-alert-details-name-input"] input')).toHaveLength(1);
+      expect(wrapper.find('[data-test="add-alert-details-name-input"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="add-alert-header-title-trigger"]').exists()).toBe(true);
       wrapper.vm.form.setFieldValue("stream_name", "app_logs");
       wrapper.vm.form.setFieldValue("name", "bad#name");
       await wrapper.vm.handleSave();
@@ -2997,6 +2687,50 @@ describe("AddAlert (OForm owner)", () => {
       expect(messages).toHaveLength(1);
     });
 
+    it("names a new alert from what it watches until the user renames it, and cleans the typed name", async () => {
+      wrapper = withHeader();
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("stream_name", "k8s_logs");
+      await flushPromises();
+      expect(wrapper.vm.formData.name).toBe("log_count");
+      await renameInHeader("checkout errors > 5%");
+      expect(wrapper.vm.formData.name).toBe("checkout_errors_>_5");
+      wrapper.vm.form.setFieldValue("stream_name", "other_logs");
+      await flushPromises();
+      expect(wrapper.vm.formData.name).toBe("checkout_errors_>_5");
+    });
+
+    it("suggests a name no alert in the folder already has", async () => {
+      vi.mocked(alertsService.listByFolderId).mockResolvedValue({
+        data: { list: [{ name: "log_count" }] },
+      } as any);
+      wrapper = withHeader();
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("stream_name", "k8s_logs");
+      await flushPromises();
+      expect(wrapper.vm.formData.name).toBe("log_count_2");
+    });
+
+    it.each([
+      ["on Save", (w: any) => w.vm.saveAlert()],
+      ["when the name field is left", (w: any) => renameInHeader("cpu_high", "blur")],
+    ])(
+      "re-reads the folder %s, so a name saved since the form opened is flagged",
+      async (_, act) => {
+        wrapper = withHeader();
+        await flushPromises();
+        seedValidScheduled(wrapper.vm.form);
+        wrapper.vm.form.setFieldValue("name", "cpu_high");
+        await flushPromises();
+        vi.mocked(alertsService.listByFolderId).mockResolvedValue({
+          data: { list: [{ name: "cpu_high", folder_name: "default" }] },
+        } as any);
+        await act(wrapper);
+        await flushPromises();
+        expect(wrapper.vm.nameFieldError).toBe(i18n.global.t("alerts.validation.nameTakenHere"));
+      },
+    );
+
     it("the header renames in place: Enter keeps the step and saves nothing", async () => {
       onTestFinished(() => localStorage.clear());
       wrapper = withHeader();
@@ -3005,65 +2739,29 @@ describe("AddAlert (OForm owner)", () => {
       wrapper.get("form").element.addEventListener("submit", submit);
       const scrollToSection = vi.fn();
       wrapper.vm.$refs.snapScrollRef.scrollToSection = scrollToSection;
-      await wrapper.get('[data-test="add-alert-header-title-trigger"]').trigger("click");
-      const input = wrapper.get('[data-test="add-alert-header-title-input"]');
-      await input.setValue("checkout errors");
-      await input.trigger("keydown", { key: "Enter" });
-      await flushPromises();
+      await renameInHeader("checkout errors");
       expect(submit).not.toHaveBeenCalled();
       expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
       expect(scrollToSection).not.toHaveBeenCalled();
       expect(wrapper.find('[data-test="add-alert-header-title-input"]').exists()).toBe(false);
       expect(wrapper.vm.formData.name).toBe("checkout_errors");
-      const field = wrapper.get('[data-test="add-alert-details-name-input"] input');
-      expect((field.element as HTMLInputElement).value).toBe("checkout_errors");
     });
 
     it.each([
       ["create", {}, true],
       ["edit", { isUpdated: true, modelValue: savedAlert() }, false],
     ])(
-      "folder is chosen in step 3 on %s, on the name's row, and read-only in the header; Start another way is for create only",
+      "folder is chosen in the header on %s, and read-only on edit; Start another way is for create only",
       async (_, props, pick) => {
         wrapper = withHeader(props);
         await flushPromises();
-        const details = wrapper.get(
-          '[data-test="add-alert-section-notify"] [data-test="add-alert-details-name-row"]',
-        );
-        expect(details.find('[data-test="add-alert-details-folder-row"]').exists()).toBe(true);
-        expect(details.find('[data-test="add-alert-details-name-input"]').exists()).toBe(pick);
-        expect(details.find('[data-test="add-alert-details-name-text"]').exists()).toBe(!pick);
-        expect(details.find('[data-test="add-alert-details-folder-select"]').exists()).toBe(pick);
-        if (pick) {
-          const picker = details.findComponent({ name: "InlineSelectFolderDropdown" });
-          expect(picker.props("variant")).toBe("inline");
-        }
-        expect(details.find('[data-test="add-alert-details-folder-name"]').exists()).toBe(!pick);
-        expect(wrapper.get('[data-test="add-alert-header-folder"]').text()).toBe("default");
-        expect(wrapper.findAllComponents({ name: "InlineSelectFolderDropdown" })).toHaveLength(
-          pick ? 1 : 0,
-        );
+        expect(wrapper.find('[data-test="add-alert-details-name-row"]').exists()).toBe(false);
+        expect(wrapper.find('[data-test="add-alert-header-folder-select"]').exists()).toBe(pick);
+        expect(wrapper.find('[data-test="add-alert-header-folder"]').exists()).toBe(!pick);
         expect(wrapper.find('[data-test="add-alert-header-title-trigger"]').exists()).toBe(pick);
         expect(wrapper.find('[data-test="alert-starter-another-way"]').exists()).toBe(pick);
       },
     );
-  });
-
-  it("reads the alert back in sentences, each with a Change link to its section", async () => {
-    wrapper = mountAlert({ isUpdated: true, modelValue: savedAlert() });
-    await flushPromises();
-    const scrollToSection = vi.fn();
-    wrapper.vm.$refs.snapScrollRef.scrollToSection = scrollToSection;
-    expect(wrapper.find('[data-test="add-alert-review-watch-text"]').exists()).toBe(false);
-    await wrapper.get('[data-test="add-alert-review"] button').trigger("click");
-    await flushPromises();
-    const watchLine = wrapper.get('[data-test="add-alert-review-watch-text"]');
-    expect(watchLine.text()).toBe("Watches Logs in app_logs, on a schedule.");
-    expect(watchLine.findAll("strong").map((b) => b.text())).toEqual(["Logs", "app_logs"]);
-    await wrapper.get('[data-test="add-alert-review-notify"]').trigger("click");
-    expect(scrollToSection).toHaveBeenCalledWith("notify");
-    await wrapper.get('[data-test="add-alert-review-schedule"]').trigger("click");
-    expect(scrollToSection).toHaveBeenLastCalledWith("condition");
   });
 
   describe("Save names the issues to fix", () => {
@@ -3189,18 +2887,16 @@ describe("AddAlert (OForm owner)", () => {
     };
 
     it("a field left invalid counts at once, and the line beside Save names its section and goes to it", async () => {
-      // Typing keeps an editor draft, which would greet the next mount with a restore dialog.
-      onTestFinished(() => localStorage.clear());
       wrapper = mountAlert({}, { attachTo: document.body });
       await flushPromises();
       expect(wrapper.find('[data-test="add-alert-save-reason"]').exists()).toBe(false);
-      const input = wrapper.get('[data-test="add-alert-details-name-input"] input');
-      await input.setValue("///");
-      await flushPromises();
-      expect(wrapper.get('[data-test="add-alert-submit-btn"]').text()).toBe(
-        i18n.global.t("alerts.save"),
-      );
-      await input.trigger("blur");
+      const input = seedFieldError("notify");
+      wrapper.vm.form.setFieldMeta("destinations", (meta: object) => ({
+        ...meta,
+        isDirty: true,
+        isBlurred: true,
+        errorMap: { onSubmit: "invalid" },
+      }));
       await vi.waitFor(() =>
         expect(wrapper.get('[data-test="add-alert-submit-btn"]').text()).toBe(
           i18n.global.t("alerts.form.save.fixIssues", { count: 1 }, 1),
@@ -3211,7 +2907,7 @@ describe("AddAlert (OForm owner)", () => {
       (document.activeElement as HTMLElement | null)?.blur();
       await reason.get('[data-test="add-alert-save-reason-link"]').trigger("click");
       await flushPromises();
-      expect(document.activeElement).toBe(input.element);
+      expect(document.activeElement).toBe(input);
     });
 
     it("focuses an error in any section, since every section is always shown", async () => {
