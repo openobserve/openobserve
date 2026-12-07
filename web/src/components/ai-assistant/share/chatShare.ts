@@ -165,8 +165,11 @@ export const presetOf = (share: Pick<ShareView, "expires_at" | "created_at">): n
 export const isChatPersistenceEnabled = (zoConfig: any): boolean =>
   !!zoConfig?.ai_enabled && !!zoConfig?.ai_chat_persistence_enabled;
 
+export const isChatSharingEnabled = (zoConfig: any): boolean =>
+  isChatPersistenceEnabled(zoConfig) && !!zoConfig?.ai_chat_sharing_enabled;
+
 export const isPublicChatEnabled = (zoConfig: any): boolean =>
-  isChatPersistenceEnabled(zoConfig) && !!zoConfig?.public_ai_chat_enabled;
+  isChatSharingEnabled(zoConfig) && !!zoConfig?.public_ai_chat_enabled;
 
 export { orgAdminFlag } from "@/utils/orgAdmin";
 
