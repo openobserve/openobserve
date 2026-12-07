@@ -1,5 +1,5 @@
 {
-  "revision": 3,
+  "revision": 5,
   "presets": [
     {
       "id": "datadog",
@@ -16,9 +16,14 @@
           "default": "datadoghq.com"
         }
       ],
-      "headers": [
-        {"name": "DD_API_KEY", "placeholder": "API key"},
-        {"name": "DD_APPLICATION_KEY", "placeholder": "Application key"}
+      "auth_options": [
+        {
+          "type": "headers",
+          "headers": [
+            {"name": "DD_API_KEY", "placeholder": "API key"},
+            {"name": "DD_APPLICATION_KEY", "placeholder": "Application key"}
+          ]
+        }
       ],
       "help": "Leave Datadog's \"MCP Write Access\" off; the AI only needs read access.",
       "allowed_tools": [
@@ -57,13 +62,18 @@
       "params": [
         {"name": "environment", "label": "Environment ID", "placeholder": "abc12345"}
       ],
-      "headers": [
-        {"name": "Authorization", "placeholder": "Bearer <platform token with read scopes only>"}
+      "auth_options": [
+        {
+          "type": "headers",
+          "headers": [
+            {"name": "Authorization", "placeholder": "Bearer <platform token with read scopes only>"}
+          ]
+        },
+        {
+          "type": "oauth_client_credentials",
+          "token_url": "https://sso.dynatrace.com/sso/oauth2/token"
+        }
       ],
-      "auth": {
-        "type": "oauth_client_credentials",
-        "token_url": "https://sso.dynatrace.com/sso/oauth2/token"
-      },
       "help": "A platform token needs mcp-gateway:servers:invoke and mcp-gateway:servers:read plus the storage read scopes; without invoke the server answers 403. With an OAuth client, give the client the same scopes and leave the scope field empty to get all of them: a token with only the two mcp-gateway scopes lists tools but its queries fail.",
       "allowed_tools": [
         "execute-dql",
@@ -85,51 +95,6 @@
       ]
     },
     {
-      "id": "github",
-      "kind": "mcp",
-      "label": "GitHub",
-      "revision": 1,
-      "description": "GitHub: commits, pull requests, releases, Actions runs and job logs, issues and code.",
-      "url_template": "https://api.githubcopilot.com/mcp/",
-      "headers": [
-        {"name": "Authorization", "placeholder": "Bearer <fine-grained token with read-only access>"}
-      ],
-      "help": "Use a fine-grained personal access token with read-only Contents, Pull requests, Issues, Actions and Metadata on the repositories the AI should see.",
-      "allowed_tools": [
-        "list_commits",
-        "get_commit",
-        "search_commits",
-        "list_pull_requests",
-        "search_pull_requests",
-        "pull_request_read",
-        "list_releases",
-        "get_latest_release",
-        "get_release_by_tag",
-        "list_tags",
-        "get_tag",
-        "actions_list",
-        "actions_get",
-        "get_job_logs",
-        "list_issues",
-        "search_issues",
-        "issue_read",
-        "search_code",
-        "get_file_contents"
-      ],
-      "write_tools": [],
-      "tool_classes": [
-        {"tool": "*_commit*", "class": "change"},
-        {"tool": "*pull_request*", "class": "change"},
-        {"tool": "*release*", "class": "change"},
-        {"tool": "*_tag*", "class": "change"},
-        {"tool": "actions_*", "class": "change"},
-        {"tool": "get_job_logs", "class": "change"},
-        {"tool": "*issue*", "class": "context"},
-        {"tool": "search_code", "class": "context"},
-        {"tool": "get_file_contents", "class": "context"}
-      ]
-    },
-    {
       "id": "grafana",
       "kind": "mcp",
       "label": "Grafana",
@@ -139,8 +104,13 @@
       "params": [
         {"name": "url", "label": "mcp-grafana URL", "placeholder": "https://mcp-grafana.example.com/mcp"}
       ],
-      "headers": [
-        {"name": "X-Grafana-Service-Account-Token", "placeholder": "Service account token"}
+      "auth_options": [
+        {
+          "type": "headers",
+          "headers": [
+            {"name": "X-Grafana-Service-Account-Token", "placeholder": "Service account token"}
+          ]
+        }
       ],
       "help": "Start mcp-grafana with --disable-write.",
       "allowed_tools": [
@@ -160,13 +130,499 @@
       ]
     },
     {
+      "id": "github",
+      "kind": "mcp",
+      "label": "GitHub",
+      "revision": 1,
+      "description": "GitHub: commits, pull requests, releases and issues, with approved comments and issue and pull request edits.",
+      "docs_url": "https://openobserve.ai/docs/integration/ai/toolsets/github/",
+      "url_template": "https://{host}/mcp/",
+      "params": [
+        {"name": "host", "label": "MCP host", "default": "api.githubcopilot.com", "placeholder": "api.githubcopilot.com"}
+      ],
+      "auth_options": [
+        {
+          "type": "headers",
+          "headers": [
+            {"name": "Authorization", "placeholder": "Bearer <fine-grained personal access token>"}
+          ]
+        },
+        {
+          "type": "oauth_authorization_code",
+          "authorize_url": "https://github.com/login/oauth/authorize",
+          "token_url": "https://github.com/login/oauth/access_token",
+          "scope": "repo"
+        }
+      ],
+      "help": "Enter the Authorization value as Bearer <token>. Use a fine-grained personal access token from a dedicated bot account, limited to the repositories Autobot should see: Contents, Metadata, Commit statuses, Checks, Actions and Pull requests read, Issues and Pull requests write. For GitHub Enterprise Cloud with data residency, set the host to copilot-api.<subdomain>.ghe.com. GitHub Enterprise Server has no hosted MCP endpoint. Copilot Business and Enterprise organizations must enable the \"MCP servers in Copilot\" policy. To connect with OAuth instead, register an OAuth App in GitHub (Settings, Developer settings) with the callback URL https://<your OpenObserve host>/web/ai/toolsets/oauth/callback (add your base path if OpenObserve is served under one), paste its client ID and secret, then Connect as a dedicated bot account. The URLs are for github.com; GHE.com customers should use the token method. The scope is repo, because OAuth Apps have no narrower scope for private repositories, so use the fine-grained token above to limit the repositories. Turn on expiring user tokens for the app: an access token then lasts 8 hours and OpenObserve renews it, and the refresh token lasts 6 months. If GitHub rejects the refresh token, the toolset shows \"Reconnect required\". Organizations that restrict OAuth Apps must approve it first.",
+      "allowed_tools": [
+        "get_file_contents",
+        "get_commit",
+        "list_commits",
+        "search_commits",
+        "list_branches",
+        "list_tags",
+        "get_tag",
+        "list_releases",
+        "get_latest_release",
+        "get_release_by_tag",
+        "actions_list",
+        "actions_get",
+        "get_job_logs",
+        "issue_read",
+        "list_issues",
+        "search_issues",
+        "pull_request_read",
+        "list_pull_requests",
+        "search_pull_requests",
+        "search_code",
+        "search_repositories",
+        "get_label",
+        "add_issue_comment",
+        "issue_write",
+        "create_pull_request",
+        "update_pull_request",
+        "add_reply_to_pull_request_comment"
+      ],
+      "write_tools": [
+        "add_issue_comment",
+        "issue_write",
+        "create_pull_request",
+        "update_pull_request",
+        "add_reply_to_pull_request_comment"
+      ],
+      "tool_classes": [
+        {"tool": "get_commit", "class": "change"},
+        {"tool": "list_commits", "class": "change"},
+        {"tool": "search_commits", "class": "change"},
+        {"tool": "list_branches", "class": "change"},
+        {"tool": "list_tags", "class": "change"},
+        {"tool": "get_tag", "class": "change"},
+        {"tool": "list_releases", "class": "change"},
+        {"tool": "get_latest_release", "class": "change"},
+        {"tool": "get_release_by_tag", "class": "change"},
+        {"tool": "actions_*", "class": "change"},
+        {"tool": "get_job_logs", "class": "change"},
+        {"tool": "pull_request_read", "class": "change"},
+        {"tool": "list_pull_requests", "class": "change"},
+        {"tool": "search_pull_requests", "class": "change"},
+        {"tool": "issue_read", "class": "context"},
+        {"tool": "list_issues", "class": "context"},
+        {"tool": "search_issues", "class": "context"},
+        {"tool": "get_file_contents", "class": "context"},
+        {"tool": "search_code", "class": "context"}
+      ]
+    },
+    {
+      "id": "gitlab",
+      "kind": "mcp",
+      "label": "GitLab",
+      "revision": 1,
+      "description": "GitLab: commits, merge requests, pipelines, releases and issues, with approved notes and issue and merge request edits.",
+      "docs_url": "https://openobserve.ai/docs/integration/ai/toolsets/gitlab/",
+      "url_template": "https://{host}/api/v4/mcp",
+      "params": [
+        {"name": "host", "label": "GitLab host", "default": "gitlab.com", "placeholder": "gitlab.com"}
+      ],
+      "auth_options": [
+        {
+          "type": "headers",
+          "headers": [
+            {"name": "Authorization", "placeholder": "Bearer <fine-grained personal access token>"}
+          ]
+        },
+        {
+          "type": "oauth_authorization_code",
+          "authorize_url": "https://gitlab.com/oauth/authorize",
+          "token_url": "https://gitlab.com/oauth/token",
+          "scope": "mcp"
+        }
+      ],
+      "help": "Needs GitLab 19.6 or later. Enter the Authorization value as Bearer <token>. Use a fine-grained personal access token created by a machine user, with the MCP tool resource and Execute permission plus the read permissions the tools use (projects, merge requests, issues, pipelines), and write for the notes, issues and merge requests Autobot may change. Legacy personal, project and group tokens get 403. Each tool still checks the machine user's project and group access, so give it only the access Autobot needs. A self-managed host on a private network needs the operator to set ZO_SSRF_ALLOWED_HOSTS or ZO_SSRF_ALLOWED_CIDRS. To connect with OAuth instead, register a confidential application in GitLab with the redirect URL https://<your OpenObserve host>/web/ai/toolsets/oauth/callback (add your base path if OpenObserve is served under one) and the mcp scope, paste its client ID and secret, then Connect as a machine user. The authorize and token URLs are gitlab.com's; for a self-managed host replace them with https://<host>/oauth/authorize and https://<host>/oauth/token. An access token lasts 2 hours and OpenObserve renews it with the refresh token, for which GitLab documents no expiry. If GitLab rejects the refresh token, the toolset shows \"Reconnect required\".",
+      "allowed_tools": [
+        "get_project",
+        "list_projects",
+        "search",
+        "search_labels",
+        "list_milestones",
+        "get_merge_request",
+        "list_merge_requests",
+        "get_work_item",
+        "list_work_items",
+        "get_work_item_types",
+        "get_commit",
+        "list_commits",
+        "list_branches",
+        "list_releases",
+        "list_tags",
+        "get_repository_file",
+        "list_repository_tree",
+        "get_pipeline",
+        "list_pipelines",
+        "get_job",
+        "save_note",
+        "save_work_item",
+        "save_merge_request"
+      ],
+      "write_tools": [
+        "save_note",
+        "save_work_item",
+        "save_merge_request"
+      ],
+      "tool_classes": [
+        {"tool": "get_commit", "class": "change"},
+        {"tool": "list_commits", "class": "change"},
+        {"tool": "list_branches", "class": "change"},
+        {"tool": "list_releases", "class": "change"},
+        {"tool": "list_tags", "class": "change"},
+        {"tool": "get_merge_request", "class": "change"},
+        {"tool": "list_merge_requests", "class": "change"},
+        {"tool": "get_pipeline", "class": "change"},
+        {"tool": "list_pipelines", "class": "change"},
+        {"tool": "get_job", "class": "change"},
+        {"tool": "get_work_item", "class": "context"},
+        {"tool": "list_work_items", "class": "context"},
+        {"tool": "get_work_item_types", "class": "context"},
+        {"tool": "search", "class": "context"},
+        {"tool": "get_repository_file", "class": "context"},
+        {"tool": "list_repository_tree", "class": "context"}
+      ]
+    },
+    {
+      "id": "linear",
+      "kind": "mcp",
+      "label": "Linear",
+      "revision": 1,
+      "description": "Linear: issues, projects and comments, with approved issue, project and comment edits.",
+      "docs_url": "https://openobserve.ai/docs/integration/ai/toolsets/linear/",
+      "url_template": "https://mcp.linear.app/mcp",
+      "auth_options": [
+        {
+          "type": "headers",
+          "headers": [
+            {"name": "Authorization", "placeholder": "Bearer <API key with Read and Write>"}
+          ]
+        },
+        {
+          "type": "oauth_authorization_code",
+          "authorize_url": "https://linear.app/oauth/authorize",
+          "token_url": "https://api.linear.app/oauth/token",
+          "scope": "read,write"
+        }
+      ],
+      "help": "Enter the Authorization value as Bearer <key>. Create the API key from a dedicated Linear user, restricted to the teams Autobot should touch. It needs the Read and Write permissions, because in plain chat approved writes use the headers key. With AutoResolve on, you can instead put a Read-only key in the headers and the write-capable key in the write headers, so only approved steps can write. To connect with OAuth instead, create an OAuth application in Linear (Settings, API) with the callback URL https://<your OpenObserve host>/web/ai/toolsets/oauth/callback (add your base path if OpenObserve is served under one), paste its client ID and secret, then Connect as a dedicated Linear user. An access token lasts 24 hours and OpenObserve renews it; each renewal starts a new 30-day refresh window, so a toolset idle for 30 days shows \"Reconnect required\" and must be connected again.",
+      "allowed_tools": [
+        "list_issues",
+        "get_issue",
+        "list_comments",
+        "list_projects",
+        "get_project",
+        "list_teams",
+        "list_issue_statuses",
+        "list_issue_labels",
+        "list_users",
+        "list_cycles",
+        "list_milestones",
+        "list_documents",
+        "get_document",
+        "save_issue",
+        "save_comment",
+        "save_project"
+      ],
+      "write_tools": [
+        "save_issue",
+        "save_comment",
+        "save_project"
+      ],
+      "tool_classes": [
+        {"tool": "list_issues", "class": "context"},
+        {"tool": "get_issue", "class": "context"},
+        {"tool": "list_comments", "class": "context"},
+        {"tool": "list_projects", "class": "context"},
+        {"tool": "get_project", "class": "context"},
+        {"tool": "list_cycles", "class": "context"},
+        {"tool": "list_milestones", "class": "context"},
+        {"tool": "save_issue", "class": "change"},
+        {"tool": "save_comment", "class": "change"},
+        {"tool": "save_project", "class": "change"}
+      ]
+    },
+    {
+      "id": "jira",
+      "kind": "mcp",
+      "label": "Jira",
+      "revision": 1,
+      "description": "Jira: issue search and history, with approved issue creation, edits, transitions and comments.",
+      "docs_url": "https://openobserve.ai/docs/integration/ai/toolsets/atlassian/",
+      "url_template": "https://mcp.atlassian.com/v2/mcp?tools=all",
+      "auth_options": [
+        {
+          "type": "headers",
+          "headers": [
+            {"name": "Authorization", "placeholder": "Bearer <service account API key>"}
+          ]
+        },
+        {
+          "type": "oauth_client_credentials",
+          "token_url": "https://auth.atlassian.com/oauth/token"
+        }
+      ],
+      "help": "Enter the Authorization value as Bearer <API key>. Use an Atlassian service account. With an API key, an organization admin must enable API-token authentication for the MCP server; an OAuth client does not need it. The Jira read, write and search permission groups must be enabled for the organization, and the credential's scopes are the per-account limit. Give the API key, or the OAuth client, only these scopes: read:jira:agent-interface, write:jira:agent-interface, search:jira:agent-interface, read:me and read:account. Classic product scopes expose only a few tools. With an OAuth client, choose that method and fill in the client id and secret.",
+      "allowed_tools": [
+        "getAccessibleAtlassianResources",
+        "searchJiraIssuesUsingJql",
+        "getJiraIssue",
+        "listJiraIssueComments",
+        "listJiraIssueChangelogs",
+        "listJiraIssueTransitions",
+        "listJiraProjects",
+        "listJiraProjectIssueTypesMetadata",
+        "getJiraIssueTypeMetaWithFields",
+        "getJiraProjectVersions",
+        "lookupJiraAccountId",
+        "createJiraIssue",
+        "editJiraIssue",
+        "transitionJiraIssue",
+        "addOrEditJiraIssueComment"
+      ],
+      "write_tools": [
+        "createJiraIssue",
+        "editJiraIssue",
+        "transitionJiraIssue",
+        "addOrEditJiraIssueComment"
+      ],
+      "tool_classes": [
+        {"tool": "searchJiraIssuesUsingJql", "class": "context"},
+        {"tool": "getJiraIssue", "class": "context"},
+        {"tool": "listJiraIssueComments", "class": "context"},
+        {"tool": "listJiraIssueChangelogs", "class": "context"},
+        {"tool": "getJiraProjectVersions", "class": "change"}
+      ]
+    },
+    {
+      "id": "confluence",
+      "kind": "mcp",
+      "label": "Confluence",
+      "revision": 1,
+      "description": "Confluence: pages and runbooks, with approved page and comment creation and edits.",
+      "docs_url": "https://openobserve.ai/docs/integration/ai/toolsets/atlassian/",
+      "url_template": "https://mcp.atlassian.com/v2/mcp?tools=all",
+      "auth_options": [
+        {
+          "type": "headers",
+          "headers": [
+            {"name": "Authorization", "placeholder": "Bearer <service account API key>"}
+          ]
+        },
+        {
+          "type": "oauth_client_credentials",
+          "token_url": "https://auth.atlassian.com/oauth/token"
+        }
+      ],
+      "help": "Enter the Authorization value as Bearer <API key>. Use an Atlassian service account. With an API key, an organization admin must enable API-token authentication for the MCP server; an OAuth client does not need it. The Confluence read, write and search permission groups must be enabled for the organization, and the credential's scopes are the per-account limit. Give the API key, or the OAuth client, only these scopes: read:confluence:agent-interface, write:confluence:agent-interface, search:confluence:agent-interface, read:me and read:account. Classic product scopes expose only a few tools. With an OAuth client, choose that method and fill in the client id and secret.",
+      "allowed_tools": [
+        "getAccessibleAtlassianResources",
+        "searchConfluence",
+        "getConfluenceContent",
+        "listConfluenceContent",
+        "listConfluenceSpaces",
+        "listConfluenceComments",
+        "getConfluenceComment",
+        "listConfluenceContentVersions",
+        "createConfluenceContent",
+        "updateConfluenceContent",
+        "createConfluenceComment",
+        "updateConfluenceComment"
+      ],
+      "write_tools": [
+        "createConfluenceContent",
+        "updateConfluenceContent",
+        "createConfluenceComment",
+        "updateConfluenceComment"
+      ],
+      "tool_classes": [
+        {"tool": "searchConfluence", "class": "context"},
+        {"tool": "getConfluenceContent", "class": "context"},
+        {"tool": "listConfluenceContent", "class": "context"},
+        {"tool": "listConfluenceSpaces", "class": "context"},
+        {"tool": "listConfluenceComments", "class": "context"},
+        {"tool": "getConfluenceComment", "class": "context"}
+      ]
+    },
+    {
+      "id": "argocd",
+      "kind": "mcp",
+      "label": "Argo CD",
+      "revision": 1,
+      "description": "Argo CD: applications, sync history, resource trees and logs, with approved restarts and syncs.",
+      "docs_url": "https://openobserve.ai/docs/integration/ai/toolsets/argocd/",
+      "url_template": "{url}",
+      "params": [
+        {"name": "url", "label": "mcp-for-argocd URL", "placeholder": "https://mcp-argocd.example.com/mcp"}
+      ],
+      "auth_options": [
+        {
+          "type": "headers",
+          "headers": [
+            {"name": "Authorization", "placeholder": "Bearer <MCP_AUTH_TOKEN>"},
+            {"name": "x-argocd-api-token", "placeholder": "Argo CD token"}
+          ]
+        }
+      ],
+      "help": "Enter the Authorization value as Bearer <MCP_AUTH_TOKEN>. Use the https URL of a TLS-terminated endpoint: both tokens are sent with every call. Run mcp-for-argocd with ARGOCD_BASE_URL set to your Argo CD server and MCP_READ_ONLY unset so the restart and sync tools exist. Give the Argo CD token an Argo project role with get, the restart actions and logs only. Add sync per application, and only where Autobot may sync: a sync with prune deletes resources under the sync permission alone. A server on a private network needs the operator to set ZO_SSRF_ALLOWED_HOSTS or ZO_SSRF_ALLOWED_CIDRS.",
+      "allowed_tools": [
+        "list_applications",
+        "get_application",
+        "get_application_resource_tree",
+        "get_application_managed_resources",
+        "get_application_workload_logs",
+        "get_application_events",
+        "get_resource_events",
+        "get_resources",
+        "get_resource_actions",
+        "run_resource_action",
+        "sync_application"
+      ],
+      "write_tools": [
+        "run_resource_action",
+        "sync_application"
+      ],
+      "tool_classes": [
+        {"tool": "list_applications", "class": "change"},
+        {"tool": "get_application", "class": "change"},
+        {"tool": "get_application_events", "class": "change"},
+        {"tool": "get_application_managed_resources", "class": "change"},
+        {"tool": "get_application_resource_tree", "class": "infra"},
+        {"tool": "get_resources", "class": "infra"},
+        {"tool": "get_resource_events", "class": "infra"},
+        {"tool": "get_resource_actions", "class": "infra"},
+        {"tool": "get_application_workload_logs", "class": "logs"}
+      ]
+    },
+    {
+      "id": "slack",
+      "kind": "mcp",
+      "label": "Slack",
+      "revision": 1,
+      "description": "Slack: search messages, read channels and threads, post messages and replies.",
+      "url_template": "https://mcp.slack.com/mcp",
+      "auth_options": [
+        {
+          "type": "oauth_authorization_code",
+          "authorize_url": "https://slack.com/oauth/v2_user/authorize",
+          "token_url": "https://slack.com/api/oauth.v2.user.access",
+          "scope": "search:read.public,search:read.users,channels:history,channels:read,users:read,chat:write"
+        }
+      ],
+      "help": "Slack's MCP server accepts only apps internal to your workspace or listed on the Slack Marketplace, so register an internal app in your own workspace. Give it the redirect URL https://<your OpenObserve host>/web/ai/toolsets/oauth/callback (add your base path if OpenObserve is served under one) and these user scopes: search:read.public, search:read.users, channels:history, channels:read, users:read, chat:write. Search and history cover public channels only; an approved message can still go to any conversation the connected user may post in. Turn on the Slack MCP server for the app, paste its client ID and secret, then Connect as a dedicated Slack user: the agent acts as that user for the whole organization.",
+      "docs_url": "https://openobserve.ai/docs/integration/ai/toolsets/slack/",
+      "allowed_tools": [
+        "slack_search_public",
+        "slack_search_channels",
+        "slack_search_users",
+        "slack_read_channel",
+        "slack_read_thread",
+        "slack_read_user_profile",
+        "slack_send_message"
+      ],
+      "write_tools": ["slack_send_message"],
+      "tool_classes": [
+        {"tool": "slack_search_public", "class": "context"}
+      ]
+    },
+    {
+      "id": "pagerduty",
+      "kind": "mcp",
+      "label": "PagerDuty",
+      "revision": 1,
+      "description": "PagerDuty: incidents, alerts, on-call schedules, services and change events; acknowledge, resolve and add notes.",
+      "url_template": "https://{region}/mcp?tool_groups=full-tools",
+      "params": [
+        {
+          "name": "region",
+          "label": "Region (MCP host)",
+          "options": ["mcp.pagerduty.com", "mcp.eu.pagerduty.com"],
+          "default": "mcp.pagerduty.com"
+        }
+      ],
+      "auth_options": [
+        {
+          "type": "oauth_authorization_code",
+          "authorize_url": "https://app.pagerduty.com/global/oauth/authorize",
+          "token_url": "https://app.pagerduty.com/global/oauth/token",
+          "scope": "incidents.read incidents.write services.read schedules.read oncalls.read users.read teams.read escalation_policies.read change_events.read"
+        }
+      ],
+      "help": "Register an OAuth app in PagerDuty (Integrations, Developer Tools, App Registration) as a confidential client with the redirect URL https://<your OpenObserve host>/web/ai/toolsets/oauth/callback (add your base path if OpenObserve is served under one). Choose Scoped OAuth with these scopes: incidents.read, incidents.write, services.read, schedules.read, oncalls.read, users.read, teams.read, escalation_policies.read, change_events.read. Paste its client ID and secret, then Connect as a dedicated PagerDuty user whose role allows acknowledging and resolving incidents. PagerDuty's manage_incidents tool also creates incidents, adds responders and starts incident workflows, so every call to it waits for approval.",
+      "docs_url": "https://openobserve.ai/docs/integration/ai/toolsets/pagerduty/",
+      "allowed_tools": [
+        "browse_incidents",
+        "browse_services",
+        "browse_schedules",
+        "browse_teams",
+        "browse_escalation_policies",
+        "browse_change_events",
+        "browse_activity",
+        "manage_incidents"
+      ],
+      "write_tools": ["manage_incidents"],
+      "tool_classes": [
+        {"tool": "browse_incidents", "class": "change", "args": {"action": "^list_change_events$"}},
+        {"tool": "browse_incidents", "class": "context"},
+        {"tool": "browse_services", "class": "context"},
+        {"tool": "browse_schedules", "class": "context"},
+        {"tool": "browse_teams", "class": "context"},
+        {"tool": "browse_escalation_policies", "class": "context"},
+        {"tool": "browse_change_events", "class": "change"},
+        {"tool": "browse_activity", "class": "change"}
+      ]
+    },
+    {
+      "id": "servicenow",
+      "kind": "mcp",
+      "label": "ServiceNow",
+      "revision": 1,
+      "description": "ServiceNow: look up and summarize incidents and cases from your instance's MCP server.",
+      "url_template": "https://{instance}.service-now.com/sncapps/mcp-server/mcp/{server}",
+      "params": [
+        {"name": "instance", "label": "Instance name", "placeholder": "acme"},
+        {"name": "server", "label": "MCP server name", "default": "sn_mcp_server_default"}
+      ],
+      "auth_options": [
+        {
+          "type": "oauth_authorization_code",
+          "scope": "mcp_server"
+        }
+      ],
+      "help": "Needs the Zurich release or later. In Machine Identity Console, create an inbound OAuth authorization code integration with the redirect URL https://<your OpenObserve host>/web/ai/toolsets/oauth/callback (add your base path if OpenObserve is served under one), JWT token format, and \"Allow access only to APIs in selected scope\" cleared. Enter the instance's authorize URL https://<instance>.service-now.com/oauth_auth.do and token URL https://<instance>.service-now.com/oauth_token.do, paste the client ID and secret, then Connect as a dedicated user. That user's roles are the real limit, because the token reaches any REST API they may use: give them only the roles the tools need. The tools are those you curate in MCP Server Console. The lists here cover the default server's lookup tools; add the exact names of any create or update tool you expose to both Allowed tools and Write tools so each call waits for approval, and leave delete tools out.",
+      "docs_url": "https://openobserve.ai/docs/integration/ai/toolsets/servicenow/",
+      "allowed_tools": [
+        "lookup_incident_records",
+        "incident_summarization",
+        "lookup_case_records",
+        "case_summarization"
+      ],
+      "write_tools": [],
+      "tool_classes": [
+        {"tool": "lookup_incident_records", "class": "context"},
+        {"tool": "incident_summarization", "class": "context"},
+        {"tool": "lookup_case_records", "class": "context"},
+        {"tool": "case_summarization", "class": "context"}
+      ]
+    },
+    {
       "id": "kubernetes",
       "kind": "mcp",
       "label": "Kubernetes",
       "revision": 1,
       "description": "Kubernetes: pod and node logs, resource usage, events, workloads and Helm releases.",
-      "headers": [
-        {"name": "Authorization", "placeholder": "Bearer <ServiceAccount token bound to the view ClusterRole>"}
+      "auth_options": [
+        {
+          "type": "headers",
+          "headers": [
+            {"name": "Authorization", "placeholder": "Bearer <ServiceAccount token bound to the view ClusterRole>"}
+          ]
+        }
       ],
       "help": "Enter your kubernetes-mcp-server endpoint, e.g. http://kubernetes-mcp-server.<namespace>.svc:8080/mcp. Run it with read_only = true and require_oauth = true (plus skip_jwt_verification = true for ServiceAccount tokens), so a request without a token is refused instead of using the server's own credentials. Paste the token of a ServiceAccount bound to the built-in view ClusterRole; it is passed through, so its RBAC limits what the AI can read.",
       "allowed_tools": [

@@ -58,8 +58,13 @@ use o2_enterprise::enterprise::{
             ToolsetListResponse, ToolsetResponse, ToolsetState, ToolsetStatus,
             ToolsetUpdateRequest, drop_write_header_names, keep_stored_write_headers,
             merge_update_data, needs_credentials,
-            oauth::{TokenError, tokens},
+            oauth::{TokenError, admit_oauth_url, tokens},
+            oauth_code::{self, CodeError},
             push::{colliding_names, normalize_tool_name},
+            shared_app::{
+                self, AvailableSharedApps, SharedAppError, SharedAppInput, SharedAppView,
+                SharedAppsSettings, SharedAppsView, ToolsetRefusal,
+            },
             validate_data, validate_name, validate_update, without_dropped_keys,
         },
     },
@@ -103,6 +108,9 @@ const STORE_REFS_UNCHECKED: &str = "Headers that use {{secrets.*}} or {{vars.*}}
 const URL_REFUSED: &str = "The toolset URL must not reach a loopback, private, link-local or \
                            metadata address unless the operator allows it";
 const URL_UNRESOLVED: &str = "The toolset URL's host can't be resolved";
+const TOKEN_URL_REFUSED: &str = "`auth.token_url` must not reach a loopback, link-local or \
+                                 metadata address, or a private one the operator has not allowed";
+const TOKEN_URL_UNRESOLVED: &str = "`auth.token_url`'s host can't be resolved";
 
 static LAST_TEST: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Mutex::default);
 static LAST_HEALTH: LazyLock<Mutex<HealthWrites>> = LazyLock::new(Mutex::default);
@@ -293,6 +301,16 @@ impl DiscoverFailure {
     }
 }
 
+impl From<CodeError> for DiscoverFailure {
+    fn from(e: CodeError) -> Self {
+        match e {
+            CodeError::Token(e) => e.into(),
+            CodeError::NotFound => Self::not_found("the toolset is not connected"),
+            other => Self::refused(other.to_string()),
+        }
+    }
+}
+
 impl From<TokenError> for DiscoverFailure {
     fn from(e: TokenError) -> Self {
         Self {
@@ -458,6 +476,7 @@ pub struct AgentToolsetPreset {
 pub enum ToolsetCredentialType {
     Headers,
     OauthClientCredentials,
+    OauthAuthorizationCode,
 }
 
 impl From<&McpAuth> for ToolsetCredentialType {
@@ -465,6 +484,7 @@ impl From<&McpAuth> for ToolsetCredentialType {
         match auth {
             McpAuth::Headers => Self::Headers,
             McpAuth::OauthClientCredentials(_) => Self::OauthClientCredentials,
+            McpAuth::OauthAuthorizationCode(_) => Self::OauthAuthorizationCode,
         }
     }
 }
@@ -564,6 +584,36 @@ pub struct ResyncResponse {
     /// Messages sent: one per replicated toolset, plus one per delete of the last 30 days.
     pub published: usize,
 }
+
+/// `POST .../oauth/start`: where to send the admin's browser to authorize the vendor app.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OAuthStartResponse {
+    pub authorize_url: String,
+}
+
+/// `POST .../oauth/exchange`: the vendor's callback `code` and the `state` `start` issued.
+#[derive(Deserialize, ToSchema)]
+pub struct OAuthExchangeRequest {
+    pub code: String,
+    pub state: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OAuthExchangeResponse {
+    /// The vendor account the agent now acts as, when the vendor names one.
+    pub connected_as: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OAuthDisconnectResponse {}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OAuthRedirectUri {
+    pub redirect_uri: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SharedAppDeleteResponse {}
 
 /// Why a `PUT` stores nothing; `fields` names what changed under a kept secret, when that is why.
 #[derive(Debug)]
@@ -737,6 +787,9 @@ pub async fn create(
         return MetaHttpResponse::bad_request(e);
     }
     if let Err(refusal) = admit_url(kind, data.as_ref()).await {
+        return refusal;
+    }
+    if let Err(refusal) = admit_app(kind, data.as_ref()).await {
         return refusal;
     }
     if kind == ToolsetKind::Mcp
@@ -1147,8 +1200,11 @@ pub async fn test(
         None => HealthOutcome::Ok,
         Some(error) => HealthOutcome::Failing(&error.message),
     };
-    if let Err(e) =
-        infra::table::org_ai_toolsets::record_health(&org_id, &id, outcome, now_micros()).await
+    // A toolset nobody connected yet is not failing, as on a turn.
+    let unconnected = error.as_ref().is_some_and(|e| e.code == "not_connected");
+    if !unconnected
+        && let Err(e) =
+            infra::table::org_ai_toolsets::record_health(&org_id, &id, outcome, now_micros()).await
     {
         log::warn!("[org_id:{org_id}] toolset {id} test result not stored: {e}");
     }
@@ -1172,7 +1228,7 @@ pub async fn test(
     operation_id = "ListPrebuiltAiToolsets",
     summary = "List AI toolset presets",
     description = "Returns the presets shipped with this server (Datadog, Dynatrace, Grafana): \
-                   URL template, header names, tool lists and tool classes. A toolset saved from a \
+                   URL template, `auth_options` (the ways to authenticate: header names and OAuth defaults), tool lists and tool classes. A toolset saved from a \
                    preset stores `preset: {id, revision}` in its `data`. \
                    Only available in enterprise deployments.",
     params(
@@ -1344,12 +1400,411 @@ pub async fn resync(Path(org_id): Path<String>) -> Response {
     }
 }
 
+// ---------------------------------------------------------------------------
+// OAuth authorization code
+// ---------------------------------------------------------------------------
+
+#[utoipa::path(
+    post,
+    path = "/{org_id}/ai/toolsets/{id}/oauth/start",
+    context_path = "/api",
+    tag = "AI",
+    operation_id = "StartAiToolsetOAuth",
+    summary = "Start connecting an AI toolset's OAuth app",
+    description = "Org admins and root only. For a toolset whose `auth` is \
+                   `oauth_authorization_code`: returns the vendor URL to open in a popup. Its \
+                   `state` is signed, valid for 10 minutes and bound to this org, user and \
+                   toolset. The vendor redirects to `/web/ai/toolsets/oauth/callback`. \
+                   Only available in enterprise deployments.",
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("id" = String, Path, description = "Toolset id (KSUID)"),
+    ),
+    security(("Authorization" = [])),
+    responses(
+        (status = 200, description = "The vendor's authorize URL", content_type = "application/json", body = OAuthStartResponse),
+        (status = 400, description = "The toolset does not use OAuth authorization code", content_type = "application/json"),
+        (status = 403, description = "Not an organization admin", content_type = "application/json"),
+        (status = 404, description = "Toolset not found", content_type = "application/json"),
+    ),
+    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
+)]
+pub async fn oauth_start(
+    Path((org_id, id)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    if !capabilities::is_org_admin(&org_id, &user_email.user_id).await {
+        return error::permission_denied("Only organization administrators can connect a toolset");
+    }
+    match oauth_code::start(&org_id, &user_email.user_id, &id).await {
+        Ok(authorize_url) => Json(OAuthStartResponse { authorize_url }).into_response(),
+        Err(e) => oauth_failure(&org_id, &id, e),
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/{org_id}/ai/toolsets/{id}/oauth/exchange",
+    context_path = "/api",
+    tag = "AI",
+    operation_id = "ExchangeAiToolsetOAuthCode",
+    summary = "Finish connecting an AI toolset's OAuth app",
+    description = "Org admins and root only. Checks the `state` against this org, user and \
+                   toolset, redeems the `code` with the PKCE verifier derived from it, and stores \
+                   the tokens in this region only. Only available in enterprise deployments.",
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("id" = String, Path, description = "Toolset id (KSUID)"),
+    ),
+    request_body(content = OAuthExchangeRequest, content_type = "application/json"),
+    security(("Authorization" = [])),
+    responses(
+        (status = 200, description = "Connected", content_type = "application/json", body = OAuthExchangeResponse),
+        (status = 400, description = "`{code, message}`: `invalid_state`, `token_request_failed` or `not_oauth`", content_type = "application/json"),
+        (status = 403, description = "Not an organization admin", content_type = "application/json"),
+        (status = 404, description = "Toolset not found", content_type = "application/json"),
+        (status = 409, description = "The toolset's connection settings changed meanwhile", content_type = "application/json"),
+    ),
+    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
+)]
+pub async fn oauth_exchange(
+    Path((org_id, id)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
+    Json(body): Json<OAuthExchangeRequest>,
+) -> Response {
+    if !capabilities::is_org_admin(&org_id, &user_email.user_id).await {
+        return error::permission_denied("Only organization administrators can connect a toolset");
+    }
+    let done =
+        oauth_code::exchange(&org_id, &user_email.user_id, &id, &body.code, &body.state).await;
+    match done {
+        Ok(connected_as) => Json(OAuthExchangeResponse { connected_as }).into_response(),
+        Err(e) => oauth_failure(&org_id, &id, e),
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/{org_id}/ai/toolsets/{id}/oauth/disconnect",
+    context_path = "/api",
+    tag = "AI",
+    operation_id = "DisconnectAiToolsetOAuth",
+    summary = "Disconnect an AI toolset's OAuth app",
+    description = "Org admins and root only. Clears the toolset's tokens in this region only; \
+                   a renewal in flight drops its result. Only available in enterprise \
+                   deployments.",
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+        ("id" = String, Path, description = "Toolset id (KSUID)"),
+    ),
+    security(("Authorization" = [])),
+    responses(
+        (status = 200, description = "Disconnected", content_type = "application/json", body = OAuthDisconnectResponse),
+        (status = 400, description = "The toolset does not use OAuth authorization code", content_type = "application/json"),
+        (status = 403, description = "Not an organization admin", content_type = "application/json"),
+        (status = 404, description = "Toolset not found", content_type = "application/json"),
+    ),
+    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
+)]
+pub async fn oauth_disconnect(
+    Path((org_id, id)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    if !capabilities::is_org_admin(&org_id, &user_email.user_id).await {
+        return error::permission_denied("Only organization administrators can connect a toolset");
+    }
+    match oauth_code::disconnect(&org_id, &id).await {
+        Ok(()) => Json(OAuthDisconnectResponse {}).into_response(),
+        Err(e) => oauth_failure(&org_id, &id, e),
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/{org_id}/ai/toolsets/oauth/redirect_uri",
+    context_path = "/api",
+    tag = "AI",
+    operation_id = "GetAiToolsetOAuthRedirectUri",
+    summary = "The redirect URI to register with an OAuth app",
+    description = "This region's web address for the vendor to redirect to after authorizing, \
+                   which the admin registers with the vendor app. Only available in enterprise \
+                   deployments.",
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+    ),
+    security(("Authorization" = [])),
+    responses(
+        (status = 200, description = "The redirect URI", content_type = "application/json", body = OAuthRedirectUri),
+    ),
+    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "list"})), ("x-o2-mcp" = json!({"enabled": false})))
+)]
+pub async fn oauth_redirect_uri(Path(_org_id): Path<String>) -> Response {
+    Json(OAuthRedirectUri {
+        redirect_uri: oauth_code::redirect_uri(),
+    })
+    .into_response()
+}
+
+fn oauth_failure(org_id: &str, id: &str, error: CodeError) -> Response {
+    let (status, code) = match &error {
+        CodeError::NotFound => (StatusCode::NOT_FOUND, "not_found"),
+        CodeError::NotAuthorizationCode => (StatusCode::BAD_REQUEST, "not_oauth"),
+        CodeError::InvalidState => (StatusCode::BAD_REQUEST, "invalid_state"),
+        CodeError::Changed => (StatusCode::CONFLICT, "connection_changed"),
+        CodeError::ReconnectRequired => (StatusCode::BAD_REQUEST, "reconnect_required"),
+        CodeError::NotConnected => (StatusCode::BAD_REQUEST, "not_connected"),
+        CodeError::NotSetUp => (StatusCode::BAD_REQUEST, "not_set_up"),
+        CodeError::Renewing | CodeError::BackingOff => {
+            (StatusCode::SERVICE_UNAVAILABLE, "renewing")
+        }
+        CodeError::Token(_) => (StatusCode::BAD_REQUEST, "token_request_failed"),
+        CodeError::Store(detail) => {
+            log::error!("[org_id:{org_id}] toolset {id} OAuth failed: {detail}");
+            (StatusCode::INTERNAL_SERVER_ERROR, "internal_error")
+        }
+    };
+    DiscoverFailure {
+        status,
+        code,
+        message: error.to_string(),
+    }
+    .into_response()
+}
+
+#[utoipa::path(
+    get,
+    path = "/{org_id}/ai/toolsets/shared_apps",
+    context_path = "/api",
+    tag = "AI",
+    operation_id = "ListAiToolsetSharedApps",
+    summary = "List the installation's OAuth apps for AI toolsets",
+    description = "Meta organization admins and root only; any other org is a 404. One entry per \
+                   preset that can use an installation-level app, configured or not, with the \
+                   preset's URLs and scope as defaults. The client secret is only ever `***`. \
+                   Only available in enterprise deployments.",
+    params(
+        ("org_id" = String, Path, description = "Organization name; must be `_meta`"),
+    ),
+    security(("Authorization" = [])),
+    responses(
+        (status = 200, description = "The shared apps", content_type = "application/json", body = SharedAppsView),
+        (status = 403, description = "Not an organization admin", content_type = "application/json"),
+        (status = 404, description = "Not the meta organization", content_type = "application/json"),
+    ),
+    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "list"})), ("x-o2-mcp" = json!({"enabled": false})))
+)]
+pub async fn shared_apps(
+    Path(org_id): Path<String>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    if let Err(refused) = meta_admin(&org_id, &user_email).await {
+        return refused;
+    }
+    match shared_app::list().await {
+        Ok(apps) => Json(apps).into_response(),
+        Err(e) => shared_app_failure(e),
+    }
+}
+
+#[utoipa::path(
+    put,
+    path = "/{org_id}/ai/toolsets/shared_apps/{preset_id}",
+    context_path = "/api",
+    tag = "AI",
+    operation_id = "SaveAiToolsetSharedApp",
+    summary = "Save the installation's OAuth app for a preset",
+    description = "Meta organization admins and root only; any other org is a 404. The client \
+                   secret is encrypted and kept in this region only; `***` keeps the stored one. \
+                   Omitted URLs and scope take the preset's. Register this region's redirect URI \
+                   with the vendor app. Only available in enterprise deployments.",
+    params(
+        ("org_id" = String, Path, description = "Organization name; must be `_meta`"),
+        ("preset_id" = String, Path, description = "A preset that can use an installation-level app"),
+    ),
+    request_body(content = SharedAppInput, content_type = "application/json"),
+    security(("Authorization" = [])),
+    responses(
+        (status = 200, description = "The saved app", content_type = "application/json", body = SharedAppView),
+        (status = 400, description = "Invalid app", content_type = "application/json"),
+        (status = 403, description = "Not an organization admin", content_type = "application/json"),
+        (status = 404, description = "Not the meta organization, or the preset has no shared app", content_type = "application/json"),
+    ),
+    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
+)]
+pub async fn save_shared_app(
+    Path((org_id, preset_id)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
+    Json(body): Json<SharedAppInput>,
+) -> Response {
+    if let Err(refused) = meta_admin(&org_id, &user_email).await {
+        return refused;
+    }
+    match shared_app::save(&preset_id, body).await {
+        Ok(app) => Json(app).into_response(),
+        Err(e) => shared_app_failure(e),
+    }
+}
+
+#[utoipa::path(
+    delete,
+    path = "/{org_id}/ai/toolsets/shared_apps/{preset_id}",
+    context_path = "/api",
+    tag = "AI",
+    operation_id = "DeleteAiToolsetSharedApp",
+    summary = "Remove the installation's OAuth app for a preset",
+    description = "Meta organization admins and root only; any other org is a 404. Connections \
+                   the app issued then need a reconnect. Only available in enterprise \
+                   deployments.",
+    params(
+        ("org_id" = String, Path, description = "Organization name; must be `_meta`"),
+        ("preset_id" = String, Path, description = "A preset that can use an installation-level app"),
+    ),
+    security(("Authorization" = [])),
+    responses(
+        (status = 200, description = "Removed", content_type = "application/json", body = SharedAppDeleteResponse),
+        (status = 403, description = "Not an organization admin", content_type = "application/json"),
+        (status = 404, description = "Not the meta organization, or the preset has no shared app", content_type = "application/json"),
+    ),
+    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "delete"})), ("x-o2-mcp" = json!({"enabled": false})))
+)]
+pub async fn delete_shared_app(
+    Path((org_id, preset_id)): Path<(String, String)>,
+    Headers(user_email): Headers<UserEmail>,
+) -> Response {
+    if let Err(refused) = meta_admin(&org_id, &user_email).await {
+        return refused;
+    }
+    match shared_app::remove(&preset_id).await {
+        Ok(()) => Json(SharedAppDeleteResponse {}).into_response(),
+        Err(e) => shared_app_failure(e),
+    }
+}
+
+#[utoipa::path(
+    put,
+    path = "/{org_id}/ai/toolsets/shared_apps_settings",
+    context_path = "/api",
+    tag = "AI",
+    operation_id = "SetAiToolsetSharedAppsSettings",
+    summary = "Allow or refuse an org's own OAuth app",
+    description = "Meta organization admins and root only; any other org is a 404. With \
+                   `allow_org_override` off, saving a toolset on its own app for a preset that \
+                   can share an app, at its default MCP URL, is refused whether or not the \
+                   shared app is configured yet, and so is any later save of such a toolset; a \
+                   custom MCP URL, and Test, Discover, Connect and refresh of toolsets already \
+                   saved, are not refused. Only available in enterprise deployments.",
+    params(
+        ("org_id" = String, Path, description = "Organization name; must be `_meta`"),
+    ),
+    request_body(content = SharedAppsSettings, content_type = "application/json"),
+    security(("Authorization" = [])),
+    responses(
+        (status = 200, description = "The saved setting", content_type = "application/json", body = SharedAppsSettings),
+        (status = 403, description = "Not an organization admin", content_type = "application/json"),
+        (status = 404, description = "Not the meta organization", content_type = "application/json"),
+    ),
+    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "update"})), ("x-o2-mcp" = json!({"enabled": false})))
+)]
+pub async fn shared_apps_settings(
+    Path(org_id): Path<String>,
+    Headers(user_email): Headers<UserEmail>,
+    Json(body): Json<SharedAppsSettings>,
+) -> Response {
+    if let Err(refused) = meta_admin(&org_id, &user_email).await {
+        return refused;
+    }
+    match shared_app::set_allow_override(body.allow_org_override).await {
+        Ok(settings) => Json(settings).into_response(),
+        Err(e) => shared_app_failure(e),
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/{org_id}/ai/toolsets/shared_apps/available",
+    context_path = "/api",
+    tag = "AI",
+    operation_id = "ListAiToolsetAvailableSharedApps",
+    summary = "The presets this installation has a shared OAuth app for",
+    description = "Any org. Only the ids of the presets with a configured app, and whether an \
+                   org may still use its own; never an app's client id or secret. Only \
+                   available in enterprise deployments.",
+    params(
+        ("org_id" = String, Path, description = "Organization name"),
+    ),
+    security(("Authorization" = [])),
+    responses(
+        (status = 200, description = "The presets", content_type = "application/json", body = AvailableSharedApps),
+    ),
+    extensions(("x-o2-ratelimit" = json!({"module": "AI", "operation": "list"})), ("x-o2-mcp" = json!({"enabled": false})))
+)]
+pub async fn available_shared_apps(Path(_org_id): Path<String>) -> Response {
+    match shared_app::available().await {
+        Ok(available) => Json(available).into_response(),
+        Err(e) => shared_app_failure(e),
+    }
+}
+
+/// The shared-app admin routes are `_meta`'s alone, for org admins and root.
+async fn meta_admin(org_id: &str, user: &UserEmail) -> Result<(), Response> {
+    if org_id != config::META_ORG_ID {
+        return Err(MetaHttpResponse::not_found("not found"));
+    }
+    if !capabilities::is_org_admin(org_id, &user.user_id).await {
+        return Err(error::permission_denied(
+            "Only organization administrators can manage the installation's OAuth apps",
+        ));
+    }
+    Ok(())
+}
+
+fn shared_app_failure(error: SharedAppError) -> Response {
+    let (status, code) = match &error {
+        SharedAppError::NotShareable => (StatusCode::NOT_FOUND, "not_found"),
+        SharedAppError::Invalid(_) => (StatusCode::BAD_REQUEST, "invalid_request"),
+        SharedAppError::Store(detail) => {
+            log::error!("[AI_TOOLSETS] shared app store failed: {detail}");
+            (StatusCode::INTERNAL_SERVER_ERROR, "internal_error")
+        }
+    };
+    DiscoverFailure {
+        status,
+        code,
+        message: error.to_string(),
+    }
+    .into_response()
+}
+
+/// A toolset on the installation's app must use a shareable preset's own URL; an own app may be
+/// turned off by the operator.
+async fn admit_app(kind: ToolsetKind, data: Option<&serde_json::Value>) -> Result<(), Response> {
+    let (ToolsetKind::Mcp, Some(data)) = (kind, data) else {
+        return Ok(());
+    };
+    shared_app::check_toolset(data)
+        .await
+        .map_err(|refusal| match refusal {
+            ToolsetRefusal::Invalid(why) => MetaHttpResponse::bad_request(why),
+            ToolsetRefusal::OverrideDisabled => DiscoverFailure {
+                status: StatusCode::BAD_REQUEST,
+                code: "override_disabled",
+                message: "this installation's operator requires the shared app for this preset"
+                    .to_string(),
+            }
+            .into_response(),
+            ToolsetRefusal::Store(detail) => {
+                log::error!("[AI_TOOLSETS] shared app check failed: {detail}");
+                MetaHttpResponse::internal_error("the shared apps could not be read")
+            }
+        })
+}
+
 // Preset metadata from older forms may hold the template's values, which can be the URL itself.
 fn hide_mcp_url(toolset: &mut ToolsetResponse) {
     let Some(data) = toolset.data.as_mut() else {
         return;
     };
-    for pointer in ["/url", "/auth/token_url"] {
+    for pointer in ["/url", "/auth/token_url", "/auth/authorize_url"] {
         if let Some(url) = data.pointer_mut(pointer)
             && let Some(raw) = url.as_str()
         {
@@ -1419,6 +1874,7 @@ async fn write_update(
                 .as_deref()
                 .and_then(|d| serde_json::from_str(d).ok());
             admit_url(kind, parsed.as_ref()).await?;
+            admit_app(kind, parsed.as_ref()).await?;
         }
         if !(update.kept.is_empty() && update.replaced.is_empty()) {
             log::info!(
@@ -1446,7 +1902,8 @@ async fn write_update(
         )
         .await
         {
-            Ok(()) => return Ok(updated),
+            // The row as stored: a save keeps the server's own connection fields.
+            Ok(()) => return Ok(saved_row(primary, org_id, id, updated).await),
             Err(SaveError::Stale) => continue,
             Err(error) => return Err(save_error(&updated, error)),
         }
@@ -1454,6 +1911,22 @@ async fn write_update(
     Err(MetaHttpResponse::conflict(format!(
         "toolset '{id}' kept changing while it was being updated; reload it and retry"
     )))
+}
+
+async fn saved_row(
+    primary: &sea_orm::DatabaseConnection,
+    org_id: &str,
+    id: &str,
+    written: OrgToolset,
+) -> OrgToolset {
+    match infra::table::org_ai_toolsets::get_with(primary, org_id, id).await {
+        Ok(Some(stored)) => stored,
+        Ok(None) => written,
+        Err(e) => {
+            log::warn!("[org_id:{org_id}] toolset {id} not re-read after its save: {e}");
+            written
+        }
+    }
 }
 
 /// Flags toolsets whose normalized name another row of the org shares; the agent is sent neither.
@@ -1584,10 +2057,7 @@ async fn run_discovery(
         None => None,
     };
     let (mut entry, auth) = discover_entry_at(stored.as_ref(), body, toolset::refs_live().await)?;
-    if let McpAuth::OauthClientCredentials(oauth_client) = &auth {
-        // Past the cache: this is the form's connection test.
-        entry.authorize(&tokens().fresh(oauth_client).await?);
-    }
+    authorize_discovery(&mut entry, &auth, stored.as_ref()).await?;
     let client = get_agent_client().ok_or_else(|| {
         DiscoverFailure::from(DiscoverError::Unavailable(
             "the agent client is not initialized".to_string(),
@@ -1597,6 +2067,31 @@ async fn run_discovery(
         .discover_toolset(org_id, &entry)
         .await
         .map_err(DiscoverFailure::from)
+}
+
+/// Gives the discovery request the credential the saved toolset would use.
+async fn authorize_discovery(
+    entry: &mut McpEntry,
+    auth: &McpAuth,
+    stored: Option<&OrgToolset>,
+) -> Result<(), DiscoverFailure> {
+    match (auth, stored) {
+        (McpAuth::OauthClientCredentials(oauth_client), _) => {
+            // Past the cache: this is the form's connection test.
+            entry.authorize(&tokens().fresh(oauth_client).await?);
+        }
+        (McpAuth::OauthAuthorizationCode(code), Some(row)) => {
+            let token = oauth_code::discover_token(row, code, &entry.url, TEST_TIMEOUT).await?;
+            entry.authorize(&token);
+        }
+        (McpAuth::OauthAuthorizationCode(_), None) => {
+            return Err(DiscoverFailure::refused(
+                "Save the toolset and connect it before listing its tools",
+            ));
+        }
+        (McpAuth::Headers, _) => {}
+    }
+    Ok(())
 }
 
 /// The config to list: the body's own, or the saved row with `overrides` merged as a `PUT` would.
@@ -1749,7 +2244,18 @@ async fn admit_url(kind: ToolsetKind, data: Option<&serde_json::Value>) -> Resul
         .map_err(|e| {
             log::info!("[toolset] URL refused: {e}");
             error::invalid_request(refusal_sentence(&e))
+        })?;
+    let Some(token_url) = data.and_then(|d| d.pointer("/auth/token_url")?.as_str()) else {
+        return Ok(());
+    };
+    admit_oauth_url(token_url).await.map_err(|e| {
+        log::info!("[toolset] token URL refused: {e}");
+        error::invalid_request(if refusal_sentence(&e) == URL_UNRESOLVED {
+            TOKEN_URL_UNRESOLVED
+        } else {
+            TOKEN_URL_REFUSED
         })
+    })
 }
 
 /// The fixed sentence for a guard refusal: a host that does not resolve is not a private address.
@@ -1833,8 +2339,30 @@ async fn check_toolset_at(toolset: &OrgToolset, refs_live: bool) -> Option<Tools
 
 /// An OAuth toolset is tested with the token a turn would send; a refused token fails the test.
 async fn authorize_test(toolset: &OrgToolset, mcp: &mut McpData) -> Result<(), ToolsetTestError> {
-    let McpAuth::OauthClientCredentials(client) = &mcp.auth else {
-        return Ok(());
+    let client = match &mcp.auth {
+        McpAuth::Headers => return Ok(()),
+        McpAuth::OauthClientCredentials(client) => client,
+        McpAuth::OauthAuthorizationCode(_) => {
+            let token = oauth_code::row_token(toolset, TEST_TIMEOUT)
+                .await
+                .map_err(|e| {
+                    log::info!("[toolset test] token not available: {}", e.reason());
+                    match e {
+                        CodeError::ReconnectRequired => {
+                            ToolsetTestError::new("reconnect_required", e.reason())
+                        }
+                        CodeError::NotConnected => {
+                            ToolsetTestError::new("not_connected", e.reason())
+                        }
+                        _ => ToolsetTestError::new("failed", TEST_FAILED),
+                    }
+                })?;
+            mcp.headers
+                .retain(|name, _| !name.trim().eq_ignore_ascii_case("authorization"));
+            mcp.headers
+                .insert("Authorization".to_string(), token.bearer());
+            return Ok(());
+        }
     };
     let token = tokens()
         .token(&toolset.org, &toolset.id, client, TEST_TIMEOUT)
@@ -2057,6 +2585,7 @@ async fn persist(
         toolset: toolset.clone(),
         previous,
         clash,
+        keep_locked: Some(Box::new(oauth_code::keep_locked_auth)),
         binds: binds
             .into_iter()
             .map(|b| SecretBindOption {
@@ -2344,6 +2873,47 @@ mod tests {
         }
     }
 
+    fn a_member() -> Headers<UserEmail> {
+        Headers(UserEmail {
+            user_id: "member@acme.test".to_string(),
+        })
+    }
+
+    fn shared_input() -> SharedAppInput {
+        serde_json::from_value(json!({"client_id": "c", "client_secret": "s"})).unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_shared_app_admin_routes_are_not_found_outside_meta_and_refuse_a_member() {
+        let org = || Path("acme".to_string());
+        let slack = || Path(("acme".to_string(), "slack".to_string()));
+        let settings = || {
+            Json(SharedAppsSettings {
+                allow_org_override: false,
+            })
+        };
+        let outside = [
+            shared_apps(org(), a_member()).await,
+            save_shared_app(slack(), a_member(), Json(shared_input())).await,
+            delete_shared_app(slack(), a_member()).await,
+            shared_apps_settings(org(), a_member(), settings()).await,
+        ];
+        for resp in outside {
+            assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        }
+        let meta = || Path(config::META_ORG_ID.to_string());
+        let in_meta = || Path((config::META_ORG_ID.to_string(), "slack".to_string()));
+        let inside = [
+            shared_apps(meta(), a_member()).await,
+            save_shared_app(in_meta(), a_member(), Json(shared_input())).await,
+            delete_shared_app(in_meta(), a_member()).await,
+            shared_apps_settings(meta(), a_member(), settings()).await,
+        ];
+        for resp in inside {
+            assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        }
+    }
+
     #[tokio::test]
     async fn create_rejects_a_name_that_is_not_already_normalized() {
         for name in [
@@ -2610,9 +3180,28 @@ mod tests {
             .collect();
         assert_eq!(
             ids,
-            ["datadog", "dynatrace", "github", "grafana", "kubernetes"]
+            [
+                "datadog",
+                "dynatrace",
+                "grafana",
+                "github",
+                "gitlab",
+                "linear",
+                "jira",
+                "confluence",
+                "argocd",
+                "slack",
+                "pagerduty",
+                "servicenow",
+                "kubernetes"
+            ]
         );
         assert_eq!(body["presets"][1]["tool_classes"][0]["tool"], "execute-dql");
+        for preset in body["presets"].as_array().unwrap() {
+            assert!(!preset["auth_options"].as_array().unwrap().is_empty());
+            assert!(preset.get("auth").is_none() && preset.get("headers").is_none());
+        }
+        assert_eq!(body["presets"][3]["auth_options"][1]["scope"], "repo");
     }
 
     #[test]
@@ -3167,7 +3756,7 @@ mod tests {
     fn client_of(auth: McpAuth) -> o2_enterprise::enterprise::ai::toolsets::oauth::OAuthClient {
         match auth {
             McpAuth::OauthClientCredentials(client) => client,
-            McpAuth::Headers => panic!("an OAuth toolset"),
+            McpAuth::Headers | McpAuth::OauthAuthorizationCode(_) => panic!("an OAuth client"),
         }
     }
 
@@ -3495,6 +4084,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_toolset_is_never_saved_with_a_private_token_url() {
+        let with = |url| {
+            json!({
+                "url": "https://8.8.8.8/mcp",
+                "auth": {"type": "oauth_client_credentials", "token_url": url}
+            })
+        };
+        for url in ["https://10.0.0.5/token", "https://169.254.169.254/token"] {
+            let refusal = admit_url(ToolsetKind::Mcp, Some(&with(url)))
+                .await
+                .unwrap_err();
+            assert_eq!(refusal.status(), StatusCode::BAD_REQUEST, "{url}");
+            let bytes = axum::body::to_bytes(refusal.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            assert!(
+                String::from_utf8_lossy(&bytes).contains("auth.token_url"),
+                "{url}"
+            );
+        }
+        let public = with("https://8.8.8.8/token");
+        assert!(admit_url(ToolsetKind::Mcp, Some(&public)).await.is_ok());
+    }
+
+    #[tokio::test]
     async fn an_unresolvable_host_is_refused_with_its_own_sentence() {
         let message = |response: Response| async move {
             let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
@@ -3685,5 +4299,138 @@ mod tests {
             let got: Vec<&str> = got.iter().map(|t| t.id.as_str()).collect();
             assert_eq!(got, want, "{case}");
         }
+    }
+
+    #[test]
+    fn a_viewer_sees_only_the_authorize_url_s_origin() {
+        let mut toolset = ToolsetResponse::from_toolset(stored_oauth());
+        toolset.data.as_mut().unwrap()["auth"]["authorize_url"] =
+            json!("https://vendor.example.com/authorize?client_key=q-secret");
+        hide_mcp_url(&mut toolset);
+        let auth = &toolset.data.unwrap()["auth"];
+        assert_eq!(auth["authorize_url"], "https://vendor.example.com");
+    }
+
+    #[tokio::test]
+    async fn an_oauth_failure_is_the_toolset_error_shape_with_a_fixed_status() {
+        for (error, status, code, message) in [
+            (
+                CodeError::NotFound,
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "the toolset's connection is not available",
+            ),
+            (
+                CodeError::NotAuthorizationCode,
+                StatusCode::BAD_REQUEST,
+                "not_oauth",
+                "the toolset's connection is not available",
+            ),
+            (
+                CodeError::InvalidState,
+                StatusCode::BAD_REQUEST,
+                "invalid_state",
+                "the authorization session is invalid or expired",
+            ),
+            (
+                CodeError::Changed,
+                StatusCode::CONFLICT,
+                "connection_changed",
+                "the connection settings changed; save them and connect again",
+            ),
+            (
+                CodeError::Token(TokenError::TimedOut),
+                StatusCode::BAD_REQUEST,
+                "token_request_failed",
+                "the token request timed out",
+            ),
+            (
+                CodeError::Store("secret detail".into()),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal_error",
+                "the connection could not be read",
+            ),
+        ] {
+            let response = oauth_failure("acme", "t1", error);
+            assert_eq!(response.status(), status, "{code}");
+            assert_eq!(
+                body_of(response).await,
+                json!({"code": code, "message": message})
+            );
+        }
+    }
+
+    #[test]
+    fn the_credential_type_names_the_authorization_code_variant() {
+        let auth: McpAuth = serde_json::from_value(json!({
+            "type": "oauth_authorization_code",
+            "authorize_url": "https://v.example.com/a", "token_url": "https://v.example.com/t",
+            "client_id": "c", "client_secret": "s"
+        }))
+        .unwrap();
+        let shown = serde_json::to_value(ToolsetCredentialType::from(&auth)).unwrap();
+        assert_eq!(shown, "oauth_authorization_code");
+    }
+
+    #[tokio::test]
+    async fn discovery_refuses_an_unsaved_authorization_code_config() {
+        let body = DiscoverRequest {
+            url: Some("https://mcp.example.com/mcp".into()),
+            auth: Some(json!({
+                "type": "oauth_authorization_code",
+                "authorize_url": "https://v.example.com/a", "token_url": "https://v.example.com/t",
+                "client_id": "c", "client_secret": "s"
+            })),
+            ..Default::default()
+        };
+        let (mut entry, auth) = discover_entry(None, body).unwrap();
+        assert!(matches!(auth, McpAuth::OauthAuthorizationCode(_)));
+        let refused = authorize_discovery(&mut entry, &auth, None)
+            .await
+            .unwrap_err();
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+        assert_eq!(refused.code, "discovery_failed");
+        assert!(refused.message.contains("connect it"));
+        assert!(
+            !entry
+                .headers
+                .keys()
+                .any(|h| h.eq_ignore_ascii_case("authorization"))
+        );
+    }
+
+    #[tokio::test]
+    async fn discovery_never_sends_a_stored_token_to_an_overridden_url() {
+        let auth = json!({
+            "type": "oauth_authorization_code",
+            "authorize_url": "https://v.example.com/a", "token_url": "https://v.example.com/t",
+            "client_id": "c", "client_secret": "s", "access_token": "tok-stored"
+        });
+        let mut row = stored_oauth();
+        row.data =
+            Some(json!({"url": "https://mcp.example.com/mcp", "auth": auth.clone()}).to_string());
+        let mut overridden = auth;
+        overridden["access_token"] = "***".into();
+        overridden["client_secret"] = "s".into();
+        let body = DiscoverRequest {
+            id: Some(row.id.clone()),
+            overrides: Some(
+                json!({"url": "https://elsewhere.example.com/mcp", "auth": overridden}),
+            ),
+            ..Default::default()
+        };
+        let (mut entry, auth) = discover_entry(Some(&row), body).unwrap();
+        assert_eq!(entry.url, "https://elsewhere.example.com/mcp");
+        let refused = authorize_discovery(&mut entry, &auth, Some(&row))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, "discovery_failed");
+        assert!(refused.message.contains("connection settings changed"));
+        assert!(
+            !entry
+                .headers
+                .keys()
+                .any(|h| h.eq_ignore_ascii_case("authorization"))
+        );
     }
 }

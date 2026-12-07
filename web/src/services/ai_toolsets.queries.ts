@@ -13,8 +13,13 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { queryOptions } from "@tanstack/vue-query";
-import aiToolsets, { type ToolsetPermission } from "./ai_toolsets";
+import { mutationOptions, queryOptions } from "@tanstack/vue-query";
+import aiToolsets, {
+  type SharedOAuthAppRequest,
+  type SharedOAuthApps,
+  type SharedOAuthAvailable,
+  type ToolsetPermission,
+} from "./ai_toolsets";
 import { aiToolsetKeys } from "./ai_toolsets.querykeys";
 import { NORMAL_STALE_TIME } from "@/composables/query/cachePolicy";
 import type { Preset } from "@/components/ai_toolsets/presets";
@@ -58,4 +63,61 @@ export const aiToolsetPresetsQuery = (org: string) =>
     queryKey: aiToolsetKeys.prebuilt(org),
     queryFn: async (): Promise<Preset[]> => (await aiToolsets.prebuilt(org)).data?.presets ?? [],
     staleTime: NORMAL_STALE_TIME,
+  });
+
+/** This region's OAuth callback URL, which the admin registers with the vendor. */
+export const oauthRedirectUriQuery = (org: string) =>
+  queryOptions({
+    queryKey: aiToolsetKeys.oauthRedirectUri(org),
+    queryFn: async (): Promise<{ redirect_uri: string }> =>
+      (await aiToolsets.oauthRedirectUri(org)).data,
+    staleTime: NORMAL_STALE_TIME,
+    retry: false,
+  });
+
+/** The installation's shared OAuth apps; `_meta` operators only. */
+export const sharedAppsQuery = (org: string) =>
+  queryOptions({
+    queryKey: aiToolsetKeys.sharedApps(org),
+    queryFn: async (): Promise<SharedOAuthApps> => (await aiToolsets.sharedApps(org)).data,
+    staleTime: NORMAL_STALE_TIME,
+    retry: false,
+  });
+
+/** Which presets any org may use a shared app for, and whether it may use its own instead. */
+export const sharedAppsAvailableQuery = (org: string) =>
+  queryOptions({
+    queryKey: aiToolsetKeys.sharedAppsAvailable(org),
+    queryFn: async (): Promise<SharedOAuthAvailable> =>
+      (await aiToolsets.sharedAppsAvailable(org)).data,
+    // An operator change in `_meta` must reach every org's form on its next open.
+    staleTime: 0,
+    retry: false,
+  });
+
+const sharedAppsInvalidates = (org: string) => [
+  aiToolsetKeys.sharedApps(org),
+  aiToolsetKeys.sharedAppsAvailable(org),
+];
+
+export const saveSharedAppMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: (vars: { presetId: string; body: SharedOAuthAppRequest }) =>
+      aiToolsets.saveSharedApp(org, vars.presetId, vars.body),
+    // The variables hold the plaintext client secret, so a finished mutation is dropped at once.
+    gcTime: 0,
+    meta: { invalidates: sharedAppsInvalidates(org), silentError: true },
+  });
+
+export const deleteSharedAppMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: (presetId: string) => aiToolsets.deleteSharedApp(org, presetId),
+    meta: { invalidates: sharedAppsInvalidates(org), silentError: true },
+  });
+
+export const setSharedAppsSettingsMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: (allow_org_override: boolean) =>
+      aiToolsets.setSharedAppsSettings(org, { allow_org_override }),
+    meta: { invalidates: sharedAppsInvalidates(org), silentError: true },
   });

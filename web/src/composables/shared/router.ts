@@ -347,6 +347,14 @@ const useRoutes = () => {
         titleKey: "routeTitles.slackOAuthCallback",
       },
     },
+    {
+      path: "/ai/toolsets/oauth/callback",
+      name: "aiToolsetOAuthCallback",
+      component: () => import("@/views/AiToolsetOAuthCallback.vue"),
+      meta: {
+        titleKey: "routeTitles.aiToolsetOAuthCallback",
+      },
+    },
     // The three Slack pages below need a session: signed out, the guard saves the URL and returns after login.
     {
       path: "/slack/link",

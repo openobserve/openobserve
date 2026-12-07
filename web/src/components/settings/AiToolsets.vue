@@ -23,8 +23,30 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :title-data-test="toolsetForm ? 'ai-toolset-form-title' : 'ai-toolsets-page-title'"
     data-assistant-surface
     bleed
+    :tabs-below="sharedAppsTab"
     data-test="ai-toolsets-page"
   >
+    <template v-if="sharedAppsTab" #header-tabs>
+      <OTabs
+        :model-value="view"
+        align="left"
+        data-test="ai-toolsets-view-tabs"
+        @change="onViewChange"
+      >
+        <OTab
+          name="toolsets"
+          :label="t('aiToolset.sharedApps.tabToolsets')"
+          icon="build"
+          data-test="ai-toolsets-view-toolsets"
+        />
+        <OTab
+          name="shared_apps"
+          :label="t('aiToolset.sharedApps.tab')"
+          icon="key"
+          data-test="ai-toolsets-view-shared-apps"
+        />
+      </OTabs>
+    </template>
     <template v-if="!toolsetForm" #actions>
       <div :id="PAGE_ACTIONS_SLOT_ID" class="flex items-center gap-2"></div>
     </template>
@@ -36,7 +58,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="ai-toolsets-off-in-deployment"
         />
       </div>
-      <ToolsetsTab ref="panel" :key="page.org.value" class="min-h-0 flex-1" />
+      <SharedOAuthAppsTab
+        v-if="view === 'shared_apps'"
+        :key="page.org.value"
+        class="min-h-0 flex-1 overflow-auto"
+      />
+      <ToolsetsTab v-else ref="panel" :key="page.org.value" class="min-h-0 flex-1" />
     </div>
   </OPageLayout>
 </template>
@@ -49,8 +76,11 @@ import { provideAssistantSurface } from "@/components/ai-assistant/common/assist
 import { useFeatureLock } from "@/composables/useFeatureLock";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
+import OTab from "@/lib/navigation/Tabs/OTab.vue";
+import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import { useI18nTyped } from "@/types/i18n";
 
+import SharedOAuthAppsTab from "./assistant/SharedOAuthAppsTab.vue";
 import ToolsetsTab from "./assistant/ToolsetsTab.vue";
 import { SETTINGS_SLOTS_KEY, useAssistantSettingsPage } from "./assistant/useAssistantSettingsPage";
 import { PAGE_ACTIONS_SLOT_ID } from "./pageActionsSlot";
@@ -72,6 +102,21 @@ const toolsetForm = computed(() => {
   const action = router.currentRoute.value.query.action;
   return action === "add" || action === "edit" ? action : null;
 });
+// The installation's apps live in `_meta`, so no other org has the view; the server refuses it there too.
+const sharedAppsTab = computed(
+  () => !locked.value && !toolsetForm.value && page.isMetaOrg.value && page.isAdmin.value,
+);
+const view = computed(() =>
+  sharedAppsTab.value && router.currentRoute.value.query.view === "shared_apps"
+    ? "shared_apps"
+    : "toolsets",
+);
+
+function onViewChange(name: string | number) {
+  const { view: _view, ...rest } = router.currentRoute.value.query;
+  void router.push({ query: name === "shared_apps" ? { ...rest, view: "shared_apps" } : rest });
+}
+
 const pageTitle = computed(() => {
   if (toolsetForm.value === "edit") return t("assistant.toolsets.form.editTitle");
   if (toolsetForm.value === "add") return t("assistant.toolsets.form.newTitle");

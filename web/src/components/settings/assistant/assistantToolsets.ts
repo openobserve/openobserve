@@ -14,6 +14,13 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { toolsetBadges, type ToolsetBadge } from "@/components/ai_toolsets/toolPicker";
+import {
+  defaultParams,
+  renderUrl,
+  type AuthMethod,
+  type Preset,
+  type PresetAuthOption,
+} from "@/components/ai_toolsets/presets";
 import type { ToolsetKind } from "@/services/ai_toolsets";
 import type { I18nKey } from "@/types/i18n";
 
@@ -69,6 +76,19 @@ const text = (value: unknown): string | undefined =>
 
 const time = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+
+/** The MCP URL a shared app serves, or `null` when the preset can't share one (the server's rule). */
+export function sharedAppUrl(preset: Preset | null | undefined): string | null {
+  const code = presetOAuthCode(preset);
+  if (!preset?.url_template || !code?.authorize_url || !code.token_url) return null;
+  if (presetAuthOption(preset, "headers")) return null;
+  const params = defaultParams(preset);
+  const url = renderUrl(preset.url_template, params);
+  const complete = (preset.url_template.match(/\{(\w+)\}/g) ?? []).every(
+    (name) => !!params[name.slice(1, -1)],
+  );
+  return complete ? url : null;
+}
 
 /** The name the agent sees, computed exactly as the server does so previews and clashes match. */
 export function agentNameOf(name: string): string {
@@ -154,4 +174,41 @@ export function matchesToolset(row: ToolsetRow, query: string, kindLabel: string
   const q = query.trim().toLowerCase();
   if (!q) return true;
   return [row.name, row.description, kindLabel].some((field) => field.toLowerCase().includes(q));
+}
+
+/** A preset's methods in its own order; the first is the default. */
+export const presetAuthOptions = (preset: Preset | null | undefined): PresetAuthOption[] =>
+  preset?.auth_options ?? [];
+
+const presetAuthOption = <T extends AuthMethod>(
+  preset: Preset | null | undefined,
+  type: T,
+): Extract<PresetAuthOption, { type: T }> | undefined =>
+  presetAuthOptions(preset).find(
+    (option): option is Extract<PresetAuthOption, { type: T }> => option.type === type,
+  );
+
+/** The authorization-code defaults of a preset; the one place they are read from the preset. */
+export function presetOAuthCode(
+  preset: Preset | null | undefined,
+): { authorize_url?: string; token_url?: string; scope?: string } | undefined {
+  const option = presetAuthOption(preset, "oauth_authorization_code");
+  if (!option) return undefined;
+  const { authorize_url, token_url, scope } = option;
+  return { authorize_url, token_url, scope };
+}
+
+export function presetOAuthClientCredentials(
+  preset: Preset | null | undefined,
+): { token_url?: string; scope?: string } | undefined {
+  const option = presetAuthOption(preset, "oauth_client_credentials");
+  return option && { token_url: option.token_url, scope: option.scope };
+}
+
+/** The method a stored `auth` was saved with; no `auth` means a static token. */
+export function storedAuthMethod(auth: unknown): AuthMethod {
+  const type = (auth as { type?: unknown } | null | undefined)?.type;
+  return type === "oauth_authorization_code" || type === "oauth_client_credentials"
+    ? type
+    : "headers";
 }

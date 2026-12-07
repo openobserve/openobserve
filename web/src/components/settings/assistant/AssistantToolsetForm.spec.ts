@@ -70,6 +70,11 @@ vi.mock("@/services/ai_toolsets", () => ({
     delete: vi.fn(),
     prebuilt: vi.fn(),
     discover: vi.fn(),
+    oauthRedirectUri: vi.fn(),
+    sharedAppsAvailable: vi.fn(),
+    oauthStart: vi.fn(),
+    oauthExchange: vi.fn(),
+    oauthDisconnect: vi.fn(),
   },
 }));
 
@@ -88,10 +93,24 @@ const DATADOG = {
   revision: 3,
   url_template: "https://mcp.{site}/api/mcp",
   params: [{ name: "site", label: "Site", options: ["datadoghq.com"], default: "datadoghq.com" }],
-  headers: [{ name: "DD-API-KEY" }],
+  auth_options: [{ type: "headers", headers: [{ name: "DD-API-KEY" }] }],
   allowed_tools: ["search_logs"],
   write_tools: [],
   tool_classes: [{ tool: "search_logs", class: "logs" }],
+};
+
+const LINEAR = {
+  id: "linear",
+  kind: "mcp",
+  label: "Linear",
+  revision: 1,
+  url_template: "https://mcp.linear.app/mcp",
+  auth_options: [{ type: "headers", headers: [{ name: "Authorization" }] }],
+  help: "Use a key from a dedicated user.",
+  docs_url: "https://openobserve.ai/docs/integration/ai/toolsets/linear/",
+  allowed_tools: ["list_issues", "save_issue", "save_comment"],
+  write_tools: ["save_issue", "save_comment"],
+  tool_classes: [{ tool: "list_issues", class: "context" }],
 };
 
 const OAUTH = {
@@ -178,6 +197,12 @@ beforeEach(() => {
   vi.mocked(aiToolsets.create).mockResolvedValue({ data: {} } as never);
   vi.mocked(aiToolsets.prebuilt).mockResolvedValue({ data: { presets: [DATADOG] } } as never);
   vi.mocked(aiToolsets.discover).mockRejectedValue({ response: { status: 503 } });
+  vi.mocked(aiToolsets.oauthRedirectUri).mockResolvedValue({
+    data: { redirect_uri: "https://o2.example/web/ai/toolsets/oauth/callback" },
+  } as never);
+  vi.mocked(aiToolsets.sharedAppsAvailable).mockResolvedValue({
+    data: { allow_org_override: true, presets: [] },
+  } as never);
 });
 
 afterEach(() => {
@@ -804,6 +829,46 @@ describe("AssistantToolsetForm", () => {
     });
   });
 
+  it("saves a preset's write tools so the agent asks before running them", async () => {
+    vi.mocked(aiToolsets.prebuilt).mockResolvedValue({ data: { presets: [LINEAR] } } as never);
+    const w = (wrapper = await mountForm({}));
+    await w.find('[data-test="ai-toolsets-add-linear"]').trigger("click");
+    await w.find('[data-test="ai-toolset-continue-btn"]').trigger("click");
+    await settle();
+    await w.find('[data-test="ai-toolset-header-0-input"] input').setValue("Bearer k");
+    await save(w);
+    const body = vi.mocked(aiToolsets.create).mock.calls[0][1];
+    expect(body.data).toMatchObject({
+      allowed_tools: ["list_issues", "save_issue", "save_comment"],
+      write_tools: ["save_issue", "save_comment"],
+      preset: { id: "linear", revision: 1 },
+    });
+  });
+
+  it("links a preset's setup guide in a new tab, and shows no link without one", async () => {
+    const plain = { ...LINEAR, id: "plain", label: "Plain", docs_url: undefined };
+    vi.mocked(aiToolsets.prebuilt).mockResolvedValue({
+      data: { presets: [LINEAR, plain] },
+    } as never);
+    const w = (wrapper = await mountForm({}));
+    await w.find('[data-test="ai-toolsets-add-linear"]').trigger("click");
+    await w.find('[data-test="ai-toolset-continue-btn"]').trigger("click");
+    await settle();
+    const link = w.find('[data-test="ai-toolset-setup-guide-link"]');
+    expect(link.text()).toBe("Setup guide");
+    expect(link.attributes()).toMatchObject({
+      href: LINEAR.docs_url,
+      target: "_blank",
+      rel: "noopener noreferrer",
+    });
+    w.unmount();
+    const other = (wrapper = await mountForm({}));
+    await other.find('[data-test="ai-toolsets-add-plain"]').trigger("click");
+    await other.find('[data-test="ai-toolset-continue-btn"]').trigger("click");
+    await settle();
+    expect(other.find('[data-test="ai-toolset-setup-guide-link"]').exists()).toBe(false);
+  });
+
   it("keeps a stored OAuth client secret and lists the tools on open", async () => {
     vi.mocked(aiToolsets.get).mockResolvedValue({ data: OAUTH } as never);
     vi.mocked(aiToolsets.discover).mockResolvedValue({
@@ -1017,5 +1082,221 @@ describe("AssistantToolsetForm OAuth extra parameters", () => {
     await w.find(P(0, "-input") + " input").setValue("aud-2");
     await save(w);
     expect(aiToolsets.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("AssistantToolsetForm OAuth authorization code", () => {
+  const AUTHORIZE = "https://idp.example/oauth/authorize";
+  const PAGERDUTY = {
+    id: "pagerduty",
+    kind: "mcp",
+    label: "PagerDuty",
+    revision: 1,
+    url_template: "https://mcp.pagerduty.example/mcp",
+    auth_options: [
+      { type: "oauth_authorization_code", authorize_url: AUTHORIZE, scope: "incidents.read" },
+    ],
+    allowed_tools: ["list_incidents"],
+    write_tools: [],
+  };
+  const CODE = {
+    ...STORED,
+    needs_credentials: false,
+    data: {
+      url: "https://mcp.pagerduty.example/mcp",
+      timeout_seconds: 30,
+      headers: {},
+      auth: {
+        type: "oauth_authorization_code",
+        authorize_url: AUTHORIZE,
+        token_url: "https://idp.example/oauth/token",
+        client_id: "app-1",
+        client_secret: "***",
+        connected_as: "bot@example.com",
+        expires_at: 1_900_000_000_000_000,
+        access_token: "***",
+        refresh_token: "***",
+      },
+      allowed_tools: ["list_incidents"],
+    },
+  };
+  const NOT_CONNECTED = {
+    ...CODE,
+    data: {
+      ...CODE.data,
+      auth: {
+        type: "oauth_authorization_code",
+        authorize_url: AUTHORIZE,
+        token_url: "https://idp.example/oauth/token",
+        client_id: "app-1",
+        client_secret: "***",
+      },
+    },
+  };
+  const connectedAs = (w: ReturnType<typeof mount>) =>
+    w.find('[data-test="ai-toolset-oauth-connected-as"]');
+
+  it("shows the code fields and the redirect URI for a preset, and Save-first for Connect", async () => {
+    vi.mocked(aiToolsets.prebuilt).mockResolvedValue({ data: { presets: [PAGERDUTY] } } as never);
+    const w = (wrapper = await mountForm({}, {}, { action: "add", preset: "pagerduty" }));
+    expect(w.find('[data-test="ai-toolset-oauth-connection"]').exists()).toBe(true);
+    expect(
+      (w.find('[data-test="ai-toolset-authorize-url"] input').element as HTMLInputElement).value,
+    ).toBe(AUTHORIZE);
+    expect((w.find('[data-test="ai-toolset-scope"] input').element as HTMLInputElement).value).toBe(
+      "incidents.read",
+    );
+    expect(
+      (w.find('[data-test="ai-toolset-oauth-redirect-uri"] input').element as HTMLInputElement)
+        .value,
+    ).toBe("https://o2.example/web/ai/toolsets/oauth/callback");
+    expect(w.find('[data-test="ai-toolset-oauth-connect"]').attributes("disabled")).toBeDefined();
+    expect(w.find('[data-test="ai-toolset-oauth-connect-blocked"]').text()).toBe(
+      en.aiToolset.oauth.saveFirst,
+    );
+    expect(w.find('[data-test="ai-toolset-oauth-region-note"]').text()).toBe(
+      en.aiToolset.oauth.regionNote,
+    );
+  });
+
+  it("never offers the authorization-code fields on a custom MCP", async () => {
+    const w = (wrapper = await mountForm({}, {}, MCP_CREATE));
+    expect(w.find('[data-test="ai-toolset-oauth-connection"]').exists()).toBe(false);
+    expect(w.find('[data-test="ai-toolset-authorize-url"]').exists()).toBe(false);
+    expect(w.find('[data-test="ai-toolset-oauth"]').exists()).toBe(true);
+    expect(aiToolsets.oauthRedirectUri).not.toHaveBeenCalled();
+  });
+
+  it("shows who a connected toolset acts as, with Reconnect and Disconnect", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: CODE } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    expect(connectedAs(w).text()).toBe("Connected as bot@example.com");
+    expect(w.find('[data-test="ai-toolset-oauth-reconnect"]').exists()).toBe(true);
+    expect(w.find('[data-test="ai-toolset-oauth-disconnect"]').exists()).toBe(true);
+    expect(w.find('[data-test="ai-toolset-oauth-connect"]').exists()).toBe(false);
+    expect(w.html()).not.toContain("***");
+  });
+
+  it("keeps the connection through an edit: the save carries no server-owned field", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: CODE } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await editDescription(w);
+    await save(w);
+    expect(aiToolsets.update).toHaveBeenCalledTimes(1);
+    const { data } = vi.mocked(aiToolsets.update).mock.calls[0][2] as { data: any };
+    expect(data.auth).toEqual({
+      type: "oauth_authorization_code",
+      authorize_url: AUTHORIZE,
+      token_url: "https://idp.example/oauth/token",
+      client_id: "app-1",
+      client_secret: "***",
+    });
+  });
+
+  it("asks to reconnect when the vendor rejected the saved connection", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({
+      data: { ...CODE, status: { state: "failing", since: 1, last_error: "reconnect required" } },
+    } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    expect(w.find('[data-test="ai-toolset-oauth-reconnect-required"]').text()).toBe(
+      en.aiToolset.oauth.reconnectRequired,
+    );
+  });
+
+  it("blocks Connect while changes are unsaved", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: NOT_CONNECTED } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    expect(w.find('[data-test="ai-toolset-oauth-connect"]').attributes("disabled")).toBeUndefined();
+    await editDescription(w);
+    expect(w.find('[data-test="ai-toolset-oauth-connect"]').attributes("disabled")).toBeDefined();
+    expect(w.find('[data-test="ai-toolset-oauth-connect-blocked"]').text()).toBe(
+      en.aiToolset.oauth.saveChangesFirst,
+    );
+  });
+
+  it("connects through the popup and reloads the toolset", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValueOnce({ data: NOT_CONNECTED } as never);
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: CODE } as never);
+    const popup = { closed: false, close: vi.fn(), focus: vi.fn(), location: { href: "" } };
+    vi.spyOn(window, "open").mockReturnValue(popup as never);
+    vi.mocked(aiToolsets.oauthStart).mockResolvedValue({
+      data: { authorize_url: `${AUTHORIZE}?state=signed` },
+    } as never);
+    vi.mocked(aiToolsets.oauthExchange).mockResolvedValue({
+      data: { connected_as: "bot@example.com" },
+    } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await w.find('[data-test="ai-toolset-oauth-connect"]').trigger("click");
+    await settle();
+    expect(aiToolsets.oauthStart).toHaveBeenCalledWith("acme", "ts_1");
+    expect(popup.location.href).toBe(`${AUTHORIZE}?state=signed`);
+
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        origin: window.location.origin,
+        source: popup as never,
+        data: { type: "o2-toolset-oauth", code: "temporary-code", state: "signed" },
+      }),
+    );
+    await settle();
+    expect(aiToolsets.oauthExchange).toHaveBeenCalledWith("acme", "ts_1", {
+      code: "temporary-code",
+      state: "signed",
+    });
+    expect(connectedAs(w).text()).toBe("Connected as bot@example.com");
+  });
+
+  it("disconnects in this region and reloads the toolset", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValueOnce({ data: CODE } as never);
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: NOT_CONNECTED } as never);
+    vi.mocked(aiToolsets.oauthDisconnect).mockResolvedValue({ data: {} } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await w.find('[data-test="ai-toolset-oauth-disconnect"]').trigger("click");
+    await settle();
+    expect(aiToolsets.oauthDisconnect).toHaveBeenCalledWith("acme", "ts_1");
+    expect(w.find('[data-test="ai-toolset-oauth-not-connected"]').exists()).toBe(true);
+  });
+
+  it("lists tools with the stored connection, never sending its auth", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: CODE } as never);
+    vi.mocked(aiToolsets.discover).mockResolvedValue({ data: { tools: [] } } as never);
+    wrapper = await mountForm({ editId: "ts_1" });
+    const body = vi.mocked(aiToolsets.discover).mock.calls[0][1] as any;
+    expect(body.id).toBe("ts_1");
+    expect(body.overrides.auth).toBeUndefined();
+  });
+
+  it("keeps unsaved edits through a Connect reload, and blocks Disconnect while they exist", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: CODE } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await editDescription(w, "Typed while connected");
+    expect(
+      w.find('[data-test="ai-toolset-oauth-disconnect"]').attributes("disabled"),
+    ).toBeDefined();
+    expect(w.find('[data-test="ai-toolset-oauth-reconnect"]').attributes("disabled")).toBeDefined();
+  });
+
+  it("keeps text typed while the reload after Disconnect is still pending", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValueOnce({ data: CODE } as never);
+    let release!: (value: unknown) => void;
+    vi.mocked(aiToolsets.get).mockReturnValueOnce(
+      new Promise((resolve) => (release = resolve)) as never,
+    );
+    vi.mocked(aiToolsets.oauthDisconnect).mockResolvedValue({ data: {} } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await w.find('[data-test="ai-toolset-oauth-disconnect"]').trigger("click");
+    await settle();
+    // The old state stays on screen until the reload lands, so its buttons stay off.
+    expect(
+      w.find('[data-test="ai-toolset-oauth-disconnect"]').attributes("disabled"),
+    ).toBeDefined();
+    await editDescription(w, "Typed during reload");
+    release({ data: NOT_CONNECTED });
+    await settle();
+    expect(w.find('[data-test="ai-toolset-oauth-not-connected"]').exists()).toBe(true);
+    expect(
+      (w.find('[data-test="ai-toolset-description-input"] textarea').element as HTMLTextAreaElement)
+        .value,
+    ).toBe("Typed during reload");
   });
 });

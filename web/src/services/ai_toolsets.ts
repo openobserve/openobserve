@@ -42,13 +42,49 @@ export interface ToolsetMcpConfig {
   url: string;
   headers: Record<string, string>;
   timeout_seconds: number;
-  /** OAuth client credentials; left out for headers only. */
+  /** OAuth client credentials or authorization code; left out for headers only. */
   auth?: Record<string, any>;
 }
 
 /** An unsaved MCP config, or a saved toolset with unsaved changes (its `***` values are kept). */
 export type ToolsetDiscoverRequest =
   ToolsetMcpConfig | { id: string; overrides?: Partial<ToolsetMcpConfig> };
+
+export interface ToolsetOAuthExchangeRequest {
+  code: string;
+  state: string;
+}
+
+export interface SharedOAuthApp {
+  preset_id: string;
+  label: string;
+  configured: boolean;
+  client_id?: string;
+  /** Always `***` when set. */
+  client_secret?: string;
+  authorize_url: string;
+  token_url: string;
+  scope: string;
+}
+
+export interface SharedOAuthApps {
+  allow_org_override: boolean;
+  apps: SharedOAuthApp[];
+}
+
+/** `client_secret` of `***` keeps the stored one; omitted URLs and scope take the preset's. */
+export interface SharedOAuthAppRequest {
+  client_id: string;
+  client_secret: string;
+  authorize_url?: string;
+  token_url?: string;
+  scope?: string;
+}
+
+export interface SharedOAuthAvailable {
+  allow_org_override: boolean;
+  presets: string[];
+}
 
 const aiToolsets = {
   list: (
@@ -81,8 +117,56 @@ const aiToolsets = {
   resync: (org_identifier: string) => {
     return http().post<{ published: number }>(`/api/${org_identifier}/ai/toolsets/_resync`);
   },
+  /** The callback URL to register with the vendor; it is the region's, and needs no saved toolset. */
+  oauthRedirectUri: (org_identifier: string) => {
+    return http().get<{ redirect_uri: string }>(
+      `/api/${org_identifier}/ai/toolsets/oauth/redirect_uri`,
+    );
+  },
+  oauthStart: (org_identifier: string, id: string) => {
+    return http().post<{ authorize_url: string }>(
+      `/api/${org_identifier}/ai/toolsets/${id}/oauth/start`,
+    );
+  },
+  oauthExchange: (org_identifier: string, id: string, body: ToolsetOAuthExchangeRequest) => {
+    return http().post<{ connected_as: string | null }>(
+      `/api/${org_identifier}/ai/toolsets/${id}/oauth/exchange`,
+      body,
+    );
+  },
+  /** Clears the connection in the current region only. */
+  oauthDisconnect: (org_identifier: string, id: string) => {
+    return http().post(`/api/${org_identifier}/ai/toolsets/${id}/oauth/disconnect`);
+  },
   delete: (org_identifier: string, id: string) => {
     return http().delete(`/api/${org_identifier}/ai/toolsets/${id}`);
+  },
+  /** `_meta` only: the installation's shared OAuth apps, one per shareable preset. */
+  sharedApps: (org_identifier: string) => {
+    return http().get<SharedOAuthApps>(`/api/${org_identifier}/ai/toolsets/shared_apps`);
+  },
+  saveSharedApp: (org_identifier: string, presetId: string, body: SharedOAuthAppRequest) => {
+    return http().put<SharedOAuthApp>(
+      `/api/${org_identifier}/ai/toolsets/shared_apps/${encodeURIComponent(presetId)}`,
+      body,
+    );
+  },
+  deleteSharedApp: (org_identifier: string, presetId: string) => {
+    return http().delete(
+      `/api/${org_identifier}/ai/toolsets/shared_apps/${encodeURIComponent(presetId)}`,
+    );
+  },
+  setSharedAppsSettings: (org_identifier: string, body: { allow_org_override: boolean }) => {
+    return http().put<{ allow_org_override: boolean }>(
+      `/api/${org_identifier}/ai/toolsets/shared_apps_settings`,
+      body,
+    );
+  },
+  /** Any org: which presets have a configured shared app, and whether an org may use its own. */
+  sharedAppsAvailable: (org_identifier: string) => {
+    return http().get<SharedOAuthAvailable>(
+      `/api/${org_identifier}/ai/toolsets/shared_apps/available`,
+    );
   },
 };
 

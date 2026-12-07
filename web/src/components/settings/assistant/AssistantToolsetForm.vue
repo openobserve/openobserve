@@ -140,9 +140,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <h3 class="text-text-heading text-sm font-semibold">
                     {{ t("assistant.toolsets.form.mcpSection") }}
                   </h3>
-                  <p v-if="preset?.help" class="text-text-secondary text-xs">
+                  <p
+                    v-if="authCode && appMode === 'shared'"
+                    id="ai-toolset-oauth-hint"
+                    class="text-text-secondary text-xs"
+                  >
+                    {{
+                      t("aiToolset.sharedApps.use.sharedHelp", { vendor: raw(preset?.label ?? "") })
+                    }}
+                  </p>
+                  <p v-else-if="preset?.help" class="text-text-secondary text-xs">
                     {{ raw(preset.help) }}
                   </p>
+                  <a
+                    v-if="preset?.docs_url"
+                    :href="preset.docs_url"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="text-text-link text-xs hover:underline"
+                    data-test="ai-toolset-setup-guide-link"
+                  >
+                    {{ t("aiToolset.setupGuide") }}
+                  </a>
                   <template v-for="param in preset?.params ?? []" :key="param.name">
                     <OFormSelect
                       v-if="param.options?.length"
@@ -177,7 +196,31 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :label="t('aiToolset.timeoutSeconds')"
                     data-test="ai-toolset-mcp-timeout"
                   />
+                  <OFormRadioGroup
+                    v-if="methodChoices.length > 1"
+                    name="mcp.method"
+                    :label="t('aiToolset.authMethod.label')"
+                    orientation="horizontal"
+                    data-test="ai-toolset-auth-method"
+                    @update:model-value="(v: AuthMethod) => switchMethod(v)"
+                  >
+                    <ORadio
+                      v-for="choice in methodChoices"
+                      :key="choice.type"
+                      :value="choice.type"
+                      :label="choice.label"
+                      :data-test="`ai-toolset-auth-method-${choice.type}`"
+                    />
+                  </OFormRadioGroup>
+                  <p
+                    v-if="authCode"
+                    class="text-text-secondary text-xs"
+                    data-test="ai-toolset-auth-method-help"
+                  >
+                    {{ t("aiToolset.authMethod.reconnectHint") }}
+                  </p>
                   <AssistantToolsetSecretRows
+                    v-if="showHeaders"
                     :form="form"
                     :rows="headers"
                     :keepable="!keepRefused.headers"
@@ -185,30 +228,81 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :consumer-id="editId ?? ''"
                   />
                   <fieldset
+                    v-if="showOauth"
                     ref="connectionAnchor"
                     class="flex flex-col gap-3"
                     aria-describedby="ai-toolset-oauth-hint"
                     data-test="ai-toolset-oauth"
                   >
                     <legend class="text-text-heading mb-1 text-sm font-medium">
-                      {{ t("aiToolset.oauthClientCredentials") }}
+                      {{
+                        authCode
+                          ? t("aiToolset.oauth.title")
+                          : chosenClientCredentials
+                            ? t("aiToolset.authMethod.oauthClientCredentials")
+                            : t("aiToolset.oauthClientCredentials")
+                      }}
                     </legend>
-                    <p id="ai-toolset-oauth-hint" class="text-text-secondary text-xs">
-                      {{ t("aiToolset.oauthHint") }}
+                    <p
+                      v-if="!(authCode && appMode === 'shared')"
+                      id="ai-toolset-oauth-hint"
+                      class="text-text-secondary text-xs"
+                    >
+                      {{
+                        authCode
+                          ? t("aiToolset.oauth.hint")
+                          : chosenClientCredentials
+                            ? t("aiToolset.authMethod.clientCredentialsHint")
+                            : t("aiToolset.oauthHint")
+                      }}
                     </p>
+                    <AssistantToolsetOAuthApp
+                      v-if="authCode"
+                      :available="sharedAvailable.data.value"
+                      :loading="sharedAvailable.isPending.value"
+                      :preset="preset"
+                      :url="mcpValues.url"
+                      :editing="isEdit && loaded?.mcp.method === AUTHORIZATION_CODE"
+                      :auth="mcpValues.auth"
+                      @update:auth="(auth) => form.setFieldValue('mcp.auth', auth)"
+                      @update:mode="appMode = $event"
+                    />
+                    <AssistantToolsetOAuthConnection
+                      v-if="authCode"
+                      :redirect-uri="redirectUri.data.value?.redirect_uri"
+                      :redirect-uri-failed="redirectUri.isError.value"
+                      :hide-redirect-uri="appMode === 'shared'"
+                      :connection="connection"
+                      :reconnect-required="reconnectRequired"
+                      :connecting="oauthConnect.connecting.value"
+                      :can-connect="canConnect"
+                      :blocked-reason="connectBlockedReason"
+                      @connect="oauthConnect.open"
+                      @disconnect="disconnect"
+                    />
                     <OFormInput
+                      v-if="authCode && ownApp"
+                      name="mcp.auth.authorize_url"
+                      :label="t('aiToolset.oauth.authorizeUrl')"
+                      data-o2-privacy="mask"
+                      data-test="ai-toolset-authorize-url"
+                    />
+                    <OFormInput
+                      v-if="ownApp"
                       name="mcp.auth.token_url"
                       :label="t('aiToolset.tokenUrl')"
                       data-o2-privacy="mask"
                       data-test="ai-toolset-token-url"
                     />
                     <OFormInput
+                      v-if="ownApp"
                       name="mcp.auth.client_id"
                       :label="t('aiToolset.clientId')"
                       autocomplete="off"
                       data-test="ai-toolset-client-id"
                     />
                     <OFormSecretInput
+                      v-if="ownApp"
                       name="mcp.auth.secret.value"
                       :state="clientSecret.state"
                       :label="t('aiToolset.clientSecret')"
@@ -223,11 +317,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       @update:state="(state) => form.setFieldValue('mcp.auth.secret.state', state)"
                     />
                     <OFormInput
+                      v-if="ownApp"
                       name="mcp.auth.scope"
                       :label="t('aiToolset.scope')"
                       data-test="ai-toolset-scope"
                     />
                     <AssistantToolsetSecretRows
+                      v-if="ownApp"
                       :form="form"
                       :rows="extraParams"
                       field="auth.params"
@@ -254,6 +350,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :can-refresh="!!mcpValues.url.trim()"
                       :preset-tools="preset ? (tools.lists.value.allowed ?? []).length : undefined"
                       :preset-name="preset?.label"
+                      :shared-app="authCode && appMode === 'shared'"
                       :toolset-name="agentName"
                       @update:lists="setToolLists"
                       @remove="tools.remove"
@@ -379,7 +476,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-else
         mode="create"
         class="px-page-edge shrink-0"
-        :save-disabled="unchanged"
+        :save-disabled="unchanged || appBlocked"
         save-data-test="ai-toolset-save-btn"
         cancel-data-test="ai-toolset-cancel-btn"
         @cancel="close"
@@ -401,7 +498,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { useMutation, useQuery } from "@tanstack/vue-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/vue-query";
 import { computed, defineAsyncComponent, nextTick, ref, toRaw, watch } from "vue";
 import { useRouter, type LocationQuery } from "vue-router";
 import { useStore } from "vuex";
@@ -419,10 +516,18 @@ import {
   presetData,
   renderUrl,
   stripPresetName,
+  type AuthMethod,
   type Preset,
 } from "@/components/ai_toolsets/presets";
 import { aiToolsetNameRegex } from "@/components/ai_toolsets/AddAiToolset.schema";
-import { CLIENT_CREDENTIALS, sameUrl } from "@/components/ai_toolsets/toolsetAuth";
+import { presetLogoOf } from "@/components/ai_toolsets/presetLogos";
+import {
+  AUTHORIZATION_CODE,
+  CLIENT_CREDENTIALS,
+  connectionOf,
+  sameUrl,
+  usesSharedApp,
+} from "@/components/ai_toolsets/toolsetAuth";
 import type { ToolsetUpdateRequest } from "@/services/ai_toolsets";
 import type { ToolLists } from "@/components/ai_toolsets/toolPicker";
 
@@ -439,12 +544,19 @@ import { setServerFieldErrors, useOForm } from "@/lib/forms/Form/useOForm";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
 import OFormTextarea from "@/lib/forms/Input/OFormTextarea.vue";
 import OFormSecretInput from "@/lib/forms/SecretInput/OFormSecretInput.vue";
+import OFormRadioGroup from "@/lib/forms/Radio/OFormRadioGroup.vue";
+import ORadio from "@/lib/forms/Radio/ORadio.vue";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import OSaveBar from "@/lib/forms/SaveBar/OSaveBar.vue";
 import OFormSwitch from "@/lib/forms/Switch/OFormSwitch.vue";
 import OStep from "@/lib/navigation/Stepper/OStep.vue";
 import OStepper from "@/lib/navigation/Stepper/OStepper.vue";
-import { aiToolsetPresetsQuery } from "@/services/ai_toolsets.queries";
+import aiToolsetsService from "@/services/ai_toolsets";
+import {
+  aiToolsetPresetsQuery,
+  oauthRedirectUriQuery,
+  sharedAppsAvailableQuery,
+} from "@/services/ai_toolsets.queries";
 import {
   createToolsetMutation,
   toolsetQuery,
@@ -460,9 +572,9 @@ import {
   useSecretPickerShown,
 } from "@/views/Secrets/useSecretConsumer";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
-import { getImageURL } from "@/utils/queryUtils";
 
 import {
+  activeMcp,
   emptyFormAuth,
   keptSecretPaths,
   makeToolsetFormSchema,
@@ -476,6 +588,8 @@ import {
   type SecretRow,
   type ToolsetFormValues,
 } from "./AssistantToolsetForm.schema";
+import AssistantToolsetOAuthApp, { type OAuthAppMode } from "./AssistantToolsetOAuthApp.vue";
+import AssistantToolsetOAuthConnection from "./AssistantToolsetOAuthConnection.vue";
 import AssistantToolsetSecretRows from "./AssistantToolsetSecretRows.vue";
 import {
   draftFieldName,
@@ -485,11 +599,23 @@ import {
   toolsetFormOfDraft,
   type ToolsetDraft,
 } from "./assistantToolsetDraft";
-import { agentNameOf, type ToolsetRow } from "./assistantToolsets";
+import {
+  agentNameOf,
+  presetAuthOptions,
+  presetOAuthClientCredentials,
+  presetOAuthCode,
+  type ToolsetRow,
+} from "./assistantToolsets";
 import { missingManage } from "./assistantToolsetSecrets";
 import { pushToolsetForm, replaceToolsetForm } from "./toolsetFormHistory";
 import { useAssistantSettingsPage } from "./useAssistantSettingsPage";
+import { useToolsetOAuthConnect } from "./useToolsetOAuthConnect";
 import { discoveryKey, readyToDiscover, useToolsetTools } from "./useToolsetTools";
+
+const SHARED_APP_ERRORS: Record<string, I18nKey> = {
+  not_set_up: "aiToolset.sharedApps.errors.not_set_up",
+  override_disabled: "aiToolset.sharedApps.errors.override_disabled",
+};
 
 const REENTER_COPY: Record<ReenterReason | "refused", I18nKey> = {
   destination: "assistant.toolsets.form.reenterDestination",
@@ -501,20 +627,15 @@ const QueryEditor = defineAsyncComponent(() => import("@/components/CodeQueryEdi
 // About 10k tokens, as much again as a normal chat turn.
 const SKILL_LONG_CHARS = 40_000;
 const CUSTOM_MCP = "custom-mcp";
+// What the server records as the last error once a vendor rejects the refresh token.
+const RECONNECT_REQUIRED = "reconnect required";
 const SKILL = "skill";
 const DRAFT_FIELD_LABELS = {
   url: "aiToolset.mcpUrl",
+  authorize_url: "aiToolset.oauth.authorizeUrl",
   token_url: "aiToolset.tokenUrl",
   client_secret: "aiToolset.clientSecret",
 } as const satisfies Record<string, I18nKey>;
-// The server's preset has no logo field, so known ones are mapped by id.
-const PRESET_LOGOS: Record<string, string> = {
-  datadog: "datadog",
-  dynatrace: "dynatrace",
-  github: "github",
-  grafana: "grafana",
-  kubernetes: "kubernetes",
-};
 
 const props = withDefaults(
   defineProps<{
@@ -548,6 +669,7 @@ const usableSecrets = useQuery(
     enabled: pickerShown.value && !!org,
   })),
 );
+const queryClient = useQueryClient();
 const create = useMutation(() => createToolsetMutation(org));
 const update = useMutation(() => updateToolsetMutation(org));
 
@@ -566,6 +688,8 @@ let serverDraft: ToolsetDraft | null = null;
 // Set while the leave dialog's Save runs, so a successful save does not close the form itself.
 let leaveSave: { saved: boolean } | null = null;
 let draftStarted = false;
+// Set while a Connect or Disconnect reload runs; its response must not reset unsaved edits.
+let reloading = false;
 // A row replicated without this region's secrets; it saves without them while its URLs stay.
 const needsCredentials = ref(false);
 const formError = ref<I18nText | string>("");
@@ -657,6 +781,69 @@ const loadedText = computed(() => (loaded.value ? comparable(loaded.value) : nul
 // An unchanged save would still list the tools again and restamp the toolset as verified.
 const unchanged = computed(() => isEdit && loadedText.value === comparable(values.value));
 const clientSecret = computed(() => values.value.mcp.auth.secret);
+// A preset's toolset shows only the chosen method's fields, and under OAuth the headers it already has; Custom MCP shows both.
+const showHeaders = computed(
+  () =>
+    !values.value.mcp.method ||
+    values.value.mcp.method === "headers" ||
+    values.value.mcp.headers.length > 0,
+);
+const showOauth = computed(() => values.value.mcp.method !== "headers");
+const chosenClientCredentials = computed(() => values.value.mcp.method === CLIENT_CREDENTIALS);
+// Only a preset or a stored toolset can be of this type; Custom MCP never offers it.
+const authCode = computed(
+  () => showOauth.value && activeMcp(values.value.mcp).auth.type === AUTHORIZATION_CODE,
+);
+// Only the org's own app has client fields. Starting at loading keeps them from being mounted and
+// unmounted in one flush, which the form library's field cleanup cannot survive.
+const appMode = ref<OAuthAppMode>("loading");
+watch(authCode, (on) => {
+  if (!on) appMode.value = "loading";
+});
+const ownApp = computed(() => !authCode.value || appMode.value === "own");
+// A saved toolset whose shared app is gone can still save its other fields.
+const appBlocked = computed(() => !isEdit && authCode.value && appMode.value === "blocked");
+const redirectUri = useQuery(
+  computed(() => ({
+    ...oauthRedirectUriQuery(org),
+    enabled: kind.value === "mcp" && authCode.value,
+  })),
+);
+const sharedAvailable = useQuery(
+  computed(() => ({
+    ...sharedAppsAvailableQuery(org),
+    enabled: kind.value === "mcp" && authCode.value,
+  })),
+);
+const storedData = computed(
+  () => (record.data.value as { data?: { auth?: Record<string, any> } } | undefined)?.data,
+);
+const connection = computed(() => connectionOf(storedData.value?.auth));
+// A rejected refresh is reported through the toolset's status, the same field the list shows.
+const reconnectRequired = computed(() => {
+  const status = (record.data.value as { status?: { state?: unknown; last_error?: unknown } })
+    ?.status;
+  return status?.state === "failing" && status.last_error === RECONNECT_REQUIRED;
+});
+const connectBlockedReason = computed<I18nKey | undefined>(() => {
+  if (!props.editId) return "aiToolset.oauth.saveFirst";
+  return unchanged.value ? undefined : "aiToolset.oauth.saveChangesFirst";
+});
+const oauthConnect = useToolsetOAuthConnect({
+  org,
+  toolsetId: () => props.editId,
+  storedAuthorizeUrl: () => loaded.value?.mcp.auth.authorize_url,
+  sharedApp: () => !!loaded.value && usesSharedApp(loaded.value.mcp.auth),
+  onConnected: reloadToolset,
+});
+const disconnecting = ref(false);
+const canConnect = computed(
+  () =>
+    !connectBlockedReason.value &&
+    (appMode.value === "own" || appMode.value === "shared") &&
+    !oauthConnect.connecting.value &&
+    !disconnecting.value,
+);
 
 const presetList = useQuery(computed(() => aiToolsetPresetsQuery(org)));
 const mcpPresets = computed<Preset[]>(() =>
@@ -665,19 +852,36 @@ const mcpPresets = computed<Preset[]>(() =>
 const presetById = (id: unknown) => mcpPresets.value.find((p) => p.id === id) ?? null;
 const preset = ref<Preset | null>(null);
 
+const authOptions = computed(() => presetAuthOptions(preset.value));
+const tokenNames = computed(() =>
+  authOptions.value.flatMap((o) => (o.type === "headers" ? o.headers.map((h) => h.name) : [])),
+);
+const methodChoices = computed(() => {
+  if (authOptions.value.length < 2) return [];
+  return authOptions.value.map((option) => ({
+    type: option.type,
+    label:
+      option.type === "oauth_authorization_code"
+        ? t("aiToolset.authMethod.oauthCode", { vendor: raw(preset.value?.label ?? "") })
+        : option.type === "oauth_client_credentials"
+          ? t("aiToolset.authMethod.oauthClientCredentials")
+          : option.headers.some((h) => h.name.toLowerCase() === "authorization")
+            ? t("aiToolset.authMethod.token")
+            : t("aiToolset.authMethod.apiKey"),
+  }));
+});
+
 const typeTiles = computed<ToolsetTypeTile[]>(() => [
   ...mcpPresets.value.map((p) => {
     const full = p.description ? stripPresetName(p.description, p.label) : "";
     const fallback = t("aiToolset.addMcpDesc", { name: p.label });
-    const logo = PRESET_LOGOS[p.id];
+    const logo = presetLogoOf(p.id);
     return {
       id: p.id,
       name: raw(p.label),
       tip: full ? raw(full) : fallback,
       // Without a logo the theme-coloured MCP icon stands in, so it reads in dark mode too.
-      ...(logo
-        ? { image: getImageURL(`images/ai_toolsets/${logo}.svg`) }
-        : { icon: "mcp" as const }),
+      ...(logo ?? { icon: "mcp" as const }),
     };
   }),
   {
@@ -721,6 +925,7 @@ const tools = useToolsetTools({
   org,
   editId: () => props.editId,
   mcp: mcpValues,
+  connected: () => (connection.value ? loaded.value?.mcp : null),
   setLists: setToolLists,
 });
 const needsRetype = computed(() => isEdit && !props.mergeSecrets && headers.value.length > 0);
@@ -737,13 +942,14 @@ const keepRefused = computed(() =>
 watch(
   () => record.data.value,
   async (data) => {
-    if (!data) return;
+    if (!data || (reloading && !unchanged.value)) return;
     // The cached record is reactive, and structuredClone throws on a proxied array (tool_classes).
     const next = toolsetFormOf(structuredClone(toRaw(data)), props.mergeSecrets);
     needsCredentials.value = (data as { needs_credentials?: unknown }).needs_credentials === true;
     preset.value = presetById((next.mcp.extra.preset as { id?: unknown } | undefined)?.id);
     loaded.value = structuredClone(next);
     form.reset(next);
+    settleMethod();
     syncPresetParams();
     serverDraft = toolsetDraftOf(values.value);
     // After setup, which declares the draft below; the restore offer waits for no one.
@@ -770,6 +976,7 @@ watch(
     if (!isEdit && tile && knownTile(tile) && filledTile.value !== tile) applyTile(tile);
     if (isEdit && !preset.value)
       preset.value = presetById((values.value.mcp.extra.preset as { id?: unknown })?.id);
+    if (isEdit) settleMethod();
   },
   { immediate: true },
 );
@@ -885,14 +1092,88 @@ function applyPreset(chosen: Preset) {
   form.setFieldValue("description", stripPresetName(chosen.description ?? "", chosen.label));
   form.setFieldValue("mcp.preset_params", params);
   form.setFieldValue("mcp.url", data.url);
+  const first = authOptions.value[0]?.type ?? null;
+  form.setFieldValue("mcp.method", first);
+  form.setFieldValue("mcp.headers", first === "headers" ? withTokenRows([]) : []);
   form.setFieldValue(
-    "mcp.headers",
-    (chosen.headers ?? []).map((h) => ({ key: h.name, value: "", state: "new" as const })),
+    "mcp.auth",
+    first === CLIENT_CREDENTIALS || first === AUTHORIZATION_CODE
+      ? oauthDefaults(first)
+      : emptyFormAuth(),
   );
-  const tokenUrl = chosen.auth?.type === CLIENT_CREDENTIALS ? (chosen.auth.token_url ?? "") : "";
-  form.setFieldValue("mcp.auth", { ...emptyFormAuth(), token_url: tokenUrl });
   setToolLists({ allowed: data.allowed_tools, blocked: null, write: data.write_tools ?? null });
   form.setFieldValue("mcp.extra", { tool_classes: data.tool_classes, preset: data.preset });
+}
+
+/** The auth form of an OAuth method, filled from the preset's defaults for it. */
+function oauthDefaults(type: typeof CLIENT_CREDENTIALS | typeof AUTHORIZATION_CODE) {
+  const code = type === AUTHORIZATION_CODE ? presetOAuthCode(preset.value) : undefined;
+  const defaults = code ?? presetOAuthClientCredentials(preset.value);
+  return {
+    ...emptyFormAuth(),
+    type,
+    authorize_url: code?.authorize_url ?? "",
+    token_url: defaults?.token_url ?? "",
+    scope: defaults?.scope ?? "",
+  };
+}
+
+/** `rows` plus the saved token when that is the loaded method, and a blank row per token header still missing. */
+function withTokenRows(rows: SecretRow[]): SecretRow[] {
+  const stored = loaded.value?.mcp;
+  const saved = stored?.method === "headers" ? structuredClone(toRaw(stored.headers)) : [];
+  const out = [...rows];
+  const has = (key: string) =>
+    out.some((row) => row.key.trim().toLowerCase() === key.trim().toLowerCase());
+  for (const row of saved) if (!has(row.key)) out.push(row);
+  for (const key of tokenNames.value) if (!has(key)) out.push({ key, value: "", state: "new" });
+  return out;
+}
+
+/** Once the presets are in, a toolset's method is one its preset offers; none offered is Custom MCP's side by side. */
+function settleMethod() {
+  if (presetList.isPending.value || kind.value !== "mcp") return;
+  const current = values.value.mcp.method;
+  if (current === null && !preset.value) return;
+  const options = authOptions.value;
+  const settled = !options.length
+    ? null
+    : options.some((option) => option.type === current)
+      ? current
+      : options[0].type;
+  if (settled === current) return;
+  form.setFieldValue("mcp.method", settled);
+  if (settled === null) {
+    if (loaded.value) loaded.value.mcp.method = null;
+  } else if (settled === "headers") {
+    form.setFieldValue("mcp.headers", withTokenRows(values.value.mcp.headers));
+  } else {
+    form.setFieldValue("mcp.auth", oauthDefaults(settled));
+  }
+}
+
+/** The old method's secrets leave the form; a stored OAuth app comes back when its method does. */
+function switchMethod(next: AuthMethod) {
+  form.setFieldValue("mcp.method", next);
+  if (next === "headers") {
+    form.setFieldValue("mcp.headers", withTokenRows(values.value.mcp.headers));
+    const saved = loaded.value?.mcp;
+    form.setFieldValue(
+      "mcp.auth",
+      saved?.method === "headers" ? structuredClone(toRaw(saved.auth)) : emptyFormAuth(),
+    );
+    return;
+  }
+  // Every token row goes with the method; only headers saved next to OAuth stay.
+  const stored = loaded.value?.mcp;
+  form.setFieldValue(
+    "mcp.headers",
+    stored && stored.method !== "headers" ? structuredClone(toRaw(stored.headers)) : [],
+  );
+  form.setFieldValue(
+    "mcp.auth",
+    stored?.method === next ? structuredClone(toRaw(stored.auth)) : oauthDefaults(next),
+  );
 }
 
 /** A template field rewrites the URL only; the values are never stored apart from it. */
@@ -953,6 +1234,7 @@ async function applyDraft(
     if (tileFromQuery(router.currentRoute.value.query) !== tile)
       void replaceToolsetForm(router, queryWithTile(tile));
   }
+  settleMethod();
   syncPresetParams();
   // After the form's own error sweep, which runs on the reset values.
   await nextTick();
@@ -969,14 +1251,60 @@ const connectionAnchor = ref<HTMLElement | null>(null);
 const toolPickerAnchor = ref<HTMLElement | null>(null);
 
 function focusConnection() {
-  connectionAnchor.value?.scrollIntoView?.({ block: "start", behavior: "smooth" });
-  connectionAnchor.value?.querySelector<HTMLElement>("input, button, textarea")?.focus();
+  if (!connectionAnchor.value) {
+    // A token method has no connection block; its first header input is what is missing.
+    document.querySelector<HTMLElement>('[data-test^="ai-toolset-header-"] input')?.focus();
+    return;
+  }
+  connectionAnchor.value.scrollIntoView?.({ block: "start", behavior: "smooth" });
+  // The redirect URI input is read-only, so an unconnected authorization-code toolset focuses Connect.
+  const first =
+    authCode.value && !connection.value
+      ? '[data-test="ai-toolset-oauth-connect"]'
+      : "input, button, textarea";
+  connectionAnchor.value?.querySelector<HTMLElement>(first)?.focus();
 }
 
 /** Half-typed credentials can't be listed with, so Connect leads back to them. */
 function connect() {
-  if (readyToDiscover(values.value.mcp)) void tools.discover();
+  if (readyToDiscover(values.value.mcp, connection.value ? loaded.value?.mcp : null))
+    void tools.discover();
   else focusConnection();
+}
+
+/** Refetches the one record, so the connection state updates; unsaved edits stay in the form. */
+async function reloadToolset() {
+  if (!props.editId) return;
+  reloading = true;
+  try {
+    await queryClient.refetchQueries(
+      { queryKey: toolsetQuery(org, props.editId).queryKey, exact: true },
+      { throwOnError: true },
+    );
+    await nextTick();
+  } finally {
+    reloading = false;
+  }
+}
+
+async function disconnect() {
+  if (!props.editId || disconnecting.value) return;
+  disconnecting.value = true;
+  try {
+    await aiToolsetsService.oauthDisconnect(org, props.editId);
+    toast({ variant: "success", message: t("aiToolset.oauth.disconnectedToast") });
+  } catch {
+    toast({ variant: "error", message: t("aiToolset.oauth.disconnectFailed") });
+    disconnecting.value = false;
+    return;
+  }
+  try {
+    await reloadToolset();
+  } catch {
+    toast({ variant: "error", message: t("aiToolset.oauth.reloadFailed") });
+  } finally {
+    disconnecting.value = false;
+  }
 }
 
 function setSkill(value: string) {
@@ -1091,6 +1419,8 @@ function keptVerifiedAt(mcp: ToolsetFormValues["mcp"]): number | undefined {
   const at = (record.data.value as { data?: { tools_verified_at?: unknown } } | undefined)?.data
     ?.tools_verified_at;
   if (!stored || typeof at !== "number") return undefined;
+  // The mark was earned by a connection that is gone.
+  if (authCode.value && !connection.value) return undefined;
   return discoveryKey(mcp) === discoveryKey(stored) ? at : undefined;
 }
 
@@ -1126,6 +1456,9 @@ async function showSaveError(err: unknown, values: ToolsetFormValues) {
     setServerFieldErrors(form, { [field]: raw(message) });
     return;
   }
-  formError.value = message ? raw(message) : t("assistant.toolsets.form.saveFailed");
+  const code = typeof res?.data?.code === "string" ? res.data.code : "";
+  const known = SHARED_APP_ERRORS[code];
+  if (known) formError.value = t(known);
+  else formError.value = message ? raw(message) : t("assistant.toolsets.form.saveFailed");
 }
 </script>

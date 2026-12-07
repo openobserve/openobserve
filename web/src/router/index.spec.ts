@@ -54,6 +54,12 @@ vi.mock("@/composables/shared/router", () => ({
         component: { template: "<div>Slack OAuth callback</div>" },
         meta: { titleKey: "routeTitles.slackOAuthCallback" },
       },
+      {
+        path: "/ai/toolsets/oauth/callback",
+        name: "aiToolsetOAuthCallback",
+        component: { template: "<div>Toolset OAuth callback</div>" },
+        meta: { titleKey: "routeTitles.aiToolsetOAuthCallback" },
+      },
     ],
     homeChildRoutes: [
       {
@@ -263,6 +269,11 @@ describe("router/index (factory)", () => {
     it("lets the Slack OAuth popup callback through without a session", async () => {
       await router.push("/slack/oauth/callback?code=c&state=s").catch(() => {});
       expect(router.currentRoute.value.name).toBe("slackOAuthCallback");
+    });
+
+    it("lets the AI toolset OAuth popup callback through without a session", async () => {
+      await router.push("/ai/toolsets/oauth/callback?code=c&state=s").catch(() => {});
+      expect(router.currentRoute.value.name).toBe("aiToolsetOAuthCallback");
     });
 
     it("should redirect to /login when navigating to a protected route without a session", async () => {

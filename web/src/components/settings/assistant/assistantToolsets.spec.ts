@@ -13,6 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -22,7 +24,12 @@ import {
   healthOf,
   matchesToolset,
   parseToolsetRows,
+  presetOAuthClientCredentials,
+  presetOAuthCode,
+  sharedAppUrl,
+  storedAuthMethod,
 } from "./assistantToolsets";
+import type { Preset } from "@/components/ai_toolsets/presets";
 
 const RAW = [
   { id: "1", name: "My_Tool", kind: "mcp", description: "Pages people", data: { url: "x" } },
@@ -99,5 +106,119 @@ describe("assistantToolsets", () => {
     expect(matchesToolset(mcp, "pages", "MCP server")).toBe(true);
     expect(matchesToolset(mcp, "skill", "MCP server")).toBe(false);
     expect(matchesToolset(mcp, "  ", "MCP server")).toBe(true);
+  });
+
+  describe("preset auth options", () => {
+    const preset = {
+      id: "github",
+      auth_options: [
+        { type: "headers", headers: [{ name: "Authorization" }] },
+        {
+          type: "oauth_authorization_code",
+          authorize_url: "https://a.example/authorize",
+          token_url: "https://a.example/token",
+          scope: "repo",
+        },
+        { type: "oauth_client_credentials", token_url: "https://c.example/token" },
+      ],
+    } as unknown as Preset;
+
+    it("reads each method's defaults from its own entry", () => {
+      expect(presetOAuthCode(preset)).toEqual({
+        authorize_url: "https://a.example/authorize",
+        token_url: "https://a.example/token",
+        scope: "repo",
+      });
+      expect(presetOAuthClientCredentials(preset)).toEqual({
+        token_url: "https://c.example/token",
+        scope: undefined,
+      });
+    });
+
+    it("has no OAuth defaults for a preset without that method", () => {
+      const tokenOnly = { id: "argo", auth_options: [preset.auth_options![0]] } as Preset;
+      expect(presetOAuthCode(tokenOnly)).toBeUndefined();
+      expect(presetOAuthClientCredentials(tokenOnly)).toBeUndefined();
+      expect(presetOAuthCode(null)).toBeUndefined();
+    });
+
+    it("reads the method a stored auth was saved with; none is a token", () => {
+      expect(storedAuthMethod({ type: "oauth_authorization_code" })).toBe(
+        "oauth_authorization_code",
+      );
+      expect(storedAuthMethod({ type: "oauth_client_credentials" })).toBe(
+        "oauth_client_credentials",
+      );
+      expect(storedAuthMethod(undefined)).toBe("headers");
+      expect(storedAuthMethod({ type: "other" })).toBe("headers");
+    });
+  });
+});
+
+describe("preset OAuth defaults", () => {
+  const SLACK: Preset = {
+    id: "slack",
+    kind: "mcp",
+    label: "Slack",
+    revision: 1,
+    url_template: "https://mcp.slack.com/mcp",
+    auth_options: [
+      {
+        type: "oauth_authorization_code",
+        authorize_url: "https://slack.com/authorize",
+        token_url: "https://slack.com/token",
+        scope: "read",
+      },
+    ],
+  };
+
+  it("reads authorization-code defaults, and none from another type or no preset", () => {
+    expect(presetOAuthCode(SLACK)).toEqual({
+      authorize_url: "https://slack.com/authorize",
+      token_url: "https://slack.com/token",
+      scope: "read",
+    });
+    expect(
+      presetOAuthCode({ ...SLACK, auth_options: [{ type: "oauth_client_credentials" }] }),
+    ).toBeUndefined();
+    expect(presetOAuthCode({ ...SLACK, auth_options: undefined })).toBeUndefined();
+    expect(presetOAuthCode(null)).toBeUndefined();
+  });
+
+  it("shares an app only for a preset with both URLs and a complete default MCP URL", () => {
+    expect(sharedAppUrl(SLACK)).toBe("https://mcp.slack.com/mcp");
+    const regional = {
+      ...SLACK,
+      url_template: "https://{region}/mcp",
+      params: [{ name: "region", label: "Region", default: "mcp.example.com" }],
+    };
+    expect(sharedAppUrl(regional)).toBe("https://mcp.example.com/mcp");
+    expect(sharedAppUrl({ ...regional, params: [{ name: "region", label: "Region" }] })).toBeNull();
+    expect(
+      sharedAppUrl({
+        ...SLACK,
+        auth_options: [{ type: "oauth_authorization_code", scope: "mcp_server" }],
+      }),
+    ).toBeNull();
+    expect(sharedAppUrl({ ...SLACK, url_template: undefined })).toBeNull();
+    // A preset that also offers a token connects without an administrator, so it never shares.
+    expect(
+      sharedAppUrl({
+        ...SLACK,
+        auth_options: [
+          { type: "headers", headers: [{ name: "Authorization" }] },
+          ...SLACK.auth_options,
+        ],
+      }),
+    ).toBeNull();
+  });
+});
+
+describe("shipped presets", () => {
+  it("share an app for exactly PagerDuty and Slack, the OAuth-only presets", () => {
+    const file = resolve(__dirname, "../../../../../config/prebuilt-ai-toolsets.json");
+    const { presets } = JSON.parse(readFileSync(file, "utf8")) as { presets: Preset[] };
+    const shareable = presets.filter((p) => sharedAppUrl(p) !== null).map((p) => p.id);
+    expect(shareable.sort()).toEqual(["pagerduty", "slack"]);
   });
 });

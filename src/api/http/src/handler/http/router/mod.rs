@@ -3196,6 +3196,14 @@ fn ai_routes() -> Router {
         .route("/{org_id}/ai/toolsets/_list", get(ai::toolsets::list_for_agent))
         .route("/{org_id}/ai/toolsets/{id}", get(ai::toolsets::get).put(ai::toolsets::update).patch(ai::toolsets::patch).delete(ai::toolsets::delete))
         .route("/{org_id}/ai/toolsets/{id}/test", post(ai::toolsets::test))
+        .route("/{org_id}/ai/toolsets/oauth/redirect_uri", get(ai::toolsets::oauth_redirect_uri))
+        .route("/{org_id}/ai/toolsets/shared_apps", get(ai::toolsets::shared_apps))
+        .route("/{org_id}/ai/toolsets/shared_apps/available", get(ai::toolsets::available_shared_apps))
+        .route("/{org_id}/ai/toolsets/shared_apps/{preset_id}", put(ai::toolsets::save_shared_app).delete(ai::toolsets::delete_shared_app))
+        .route("/{org_id}/ai/toolsets/shared_apps_settings", put(ai::toolsets::shared_apps_settings))
+        .route("/{org_id}/ai/toolsets/{id}/oauth/start", post(ai::toolsets::oauth_start))
+        .route("/{org_id}/ai/toolsets/{id}/oauth/exchange", post(ai::toolsets::oauth_exchange))
+        .route("/{org_id}/ai/toolsets/{id}/oauth/disconnect", post(ai::toolsets::oauth_disconnect))
         .route("/{org_id}/ai/toolsets/{id}/memory", get(ai::memory::get_toolset_memory).put(ai::memory::update_toolset_memory))
         .route("/{org_id}/ai/toolsets/{id}/memory/revisions", get(ai::memory::list_toolset_memory_revisions))
         .route("/{org_id}/ai/toolsets/{id}/memory/revisions/{rev_id}", get(ai::memory::get_toolset_memory_revision))
@@ -6780,6 +6788,60 @@ mod tests {
                 allowed.split(',').any(|h| h.trim() == name),
                 "{name} missing from access-control-allow-headers: {allowed}"
             );
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn toolset_oauth_routes_are_registered_and_the_redirect_uri_is_not_a_toolset_id() {
+        for path in ["start", "exchange", "disconnect"] {
+            let req = Request::builder()
+                .method("POST")
+                .uri(format!("/acme/ai/toolsets/t1/oauth/{path}"))
+                .body(Body::empty())
+                .unwrap();
+            let status = ai_routes().oneshot(req).await.unwrap().status();
+            assert!(
+                status != StatusCode::NOT_FOUND && status != StatusCode::METHOD_NOT_ALLOWED,
+                "{path}: {status}"
+            );
+        }
+        let req = Request::builder()
+            .uri("/acme/ai/toolsets/oauth/redirect_uri")
+            .body(Body::empty())
+            .unwrap();
+        let response = ai_routes().oneshot(req).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(
+            body["redirect_uri"]
+                .as_str()
+                .is_some_and(|uri| uri.ends_with("/web/ai/toolsets/oauth/callback")),
+            "{body}"
+        );
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn the_shared_app_routes_are_registered_ahead_of_the_toolset_id() {
+        // A method the route lacks answers 405 only when its own path is registered: `{id}` takes
+        // PATCH.
+        for path in [
+            "/_meta/ai/toolsets/shared_apps",
+            "/_meta/ai/toolsets/shared_apps/available",
+            "/_meta/ai/toolsets/shared_apps/slack",
+            "/_meta/ai/toolsets/shared_apps_settings",
+        ] {
+            let req = Request::builder()
+                .method("PATCH")
+                .uri(path)
+                .body(Body::empty())
+                .unwrap();
+            let status = ai_routes().oneshot(req).await.unwrap().status();
+            assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{path}");
         }
     }
 

@@ -18,6 +18,7 @@
 
 use infra::{
     errors::Result,
+    secret_store::toolset::{Edit, edit_locked},
     table::org_ai_toolsets::{
         self as table, ListFilter, OrgToolset, TOMBSTONE_KEEP_MICROS, Tombstone,
     },
@@ -209,23 +210,34 @@ async fn apply_put(msg: AiToolsetMessage) -> Result<Applied> {
         if row.region_only || !wins(version, row_version(&row)) {
             return Ok(Applied::Ignored);
         }
-        let stored = row
-            .data
-            .as_deref()
-            .and_then(|d| serde_json::from_str(d).ok());
-        let merged = with_local_secrets(parsed_kind, data.clone(), stored.as_ref());
-        let read_updated_at = row.updated_at;
-        let replaced = OrgToolset {
-            name: name.clone(),
-            kind: kind.clone(),
-            description: description.clone(),
-            data: merged.map(|d| d.to_string()),
-            updated_at,
-            origin_region: Some(region.clone()),
-            ..row
-        };
-        if table::update_if_unchanged(replaced, read_updated_at).await? {
-            return Ok(Applied::Replaced { name, region });
+        // Judged again under the row lock, as a token refresh changes the row without `updated_at`.
+        let applied = edit_locked(&org, &row.id, |locked| {
+            if locked.region_only || !wins(version, row_version(locked)) {
+                return Edit::Keep(false);
+            }
+            let stored = locked
+                .data
+                .as_deref()
+                .and_then(|d| serde_json::from_str(d).ok());
+            let merged = with_local_secrets(parsed_kind, data.clone(), stored.as_ref());
+            Edit::Write(
+                Box::new(OrgToolset {
+                    name: name.clone(),
+                    kind: kind.clone(),
+                    description: description.clone(),
+                    data: merged.map(|d| d.to_string()),
+                    updated_at,
+                    origin_region: Some(region.clone()),
+                    ..locked.clone()
+                }),
+                true,
+            )
+        })
+        .await?;
+        match applied {
+            Some(true) => return Ok(Applied::Replaced { name, region }),
+            Some(false) => return Ok(Applied::Ignored),
+            None => {}
         }
     }
     Err(infra::errors::Error::Message(format!(
@@ -411,6 +423,114 @@ mod tests {
             let data: serde_json::Value =
                 serde_json::from_str(&stored(&org).await.unwrap().data.unwrap()).unwrap();
             assert_eq!(data["auth"]["client_secret"], want, "{token_url}");
+        }
+    }
+
+    fn code_auth(token_url: &str, tokens: bool) -> serde_json::Value {
+        let mut auth = json!({
+            "type": "oauth_authorization_code",
+            "authorize_url": "https://vendor.example.com/authorize",
+            "token_url": token_url,
+            "client_id": "id-1",
+            "client_secret": "c-s3cret",
+        });
+        if tokens {
+            auth["access_token"] = "tok-a".into();
+            auth["refresh_token"] = "tok-r".into();
+            auth["connected_as"] = "bot".into();
+            auth["expires_at"] = 99.into();
+            auth["refresh_lease_id"] = "lease".into();
+        }
+        json!({"url": "https://m.example/mcp", "auth": auth})
+    }
+
+    #[test]
+    fn a_connected_row_is_sent_without_either_token_and_without_its_connection() {
+        let data = code_auth("https://vendor.example.com/token", true);
+        let msg = put_message(&row("slack", &data.to_string())).unwrap();
+        let text = serde_json::to_string(&msg).unwrap();
+        for secret in ["c-s3cret", "tok-a", "tok-r", "bot", "lease"] {
+            assert!(!text.contains(secret), "{secret} in {text}");
+        }
+        let AiToolsetMessage::Put { data: sent, .. } = msg else {
+            panic!("a put")
+        };
+        let auth = &sent.unwrap()["auth"];
+        assert_eq!(
+            (&auth["access_token"], &auth["refresh_token"]),
+            (&json!(""), &json!(""))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_replicated_edit_keeps_local_tokens_for_the_same_connection_and_clears_them_otherwise()
+     {
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("r1_code_{}", config::utils::time::now_micros());
+        let home = "https://vendor.example.com/token";
+        apply_replicated(put(&org, 10, code_auth(home, false)))
+            .await
+            .unwrap();
+        edit_here(&org, 11, |r| {
+            r.data = Some(code_auth(home, true).to_string())
+        })
+        .await;
+        for (at, token_url, tokens) in [
+            (20, home, true),
+            (30, "https://vendor.example.com/v2/token", false),
+        ] {
+            apply_replicated(put(&org, at, code_auth(token_url, false)))
+                .await
+                .unwrap();
+            let data: serde_json::Value =
+                serde_json::from_str(&stored(&org).await.unwrap().data.unwrap()).unwrap();
+            assert_eq!(
+                data["auth"].get("access_token").is_some(),
+                tokens,
+                "{token_url}"
+            );
+            assert_eq!(data["auth"]["connected_as"] == "bot", tokens, "{token_url}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_token_refresh_racing_a_replicated_edit_is_never_lost() {
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("r1_refresh_{}", config::utils::time::now_micros());
+        let home = "https://vendor.example.com/token";
+        apply_replicated(put(&org, 10, code_auth(home, false)))
+            .await
+            .unwrap();
+        edit_here(&org, 11, |r| {
+            r.data = Some(code_auth(home, true).to_string())
+        })
+        .await;
+        let id = stored(&org).await.unwrap().id;
+        for round in 0..12 {
+            let token = format!("tok-round-{round}");
+            let refresh = infra::secret_store::toolset::edit_locked(&org, &id, |locked| {
+                let mut data: serde_json::Value =
+                    serde_json::from_str(locked.data.as_deref().unwrap()).unwrap();
+                data["auth"]["access_token"] = token.clone().into();
+                Edit::Write(
+                    Box::new(OrgToolset {
+                        data: Some(data.to_string()),
+                        ..locked.clone()
+                    }),
+                    (),
+                )
+            });
+            let replicated = apply_replicated(put(&org, 20 + round, code_auth(home, false)));
+            let (refreshed, applied) = tokio::join!(refresh, replicated);
+            refreshed.unwrap();
+            applied.unwrap();
+            let data: serde_json::Value =
+                serde_json::from_str(&stored(&org).await.unwrap().data.unwrap()).unwrap();
+            assert_eq!(data["auth"]["access_token"], token, "round {round}");
         }
     }
 
