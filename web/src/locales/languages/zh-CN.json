@@ -12624,6 +12624,7 @@
     "edit": "编辑",
     "clone": "克隆告警",
     "search": "搜索",
+    "tagFilter": "按标签筛选",
     "name": "名称",
     "addConditions": "添加条件",
     "addCondition": "添加条件",

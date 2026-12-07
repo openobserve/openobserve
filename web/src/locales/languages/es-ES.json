@@ -12624,6 +12624,7 @@
     "edit": "Editar",
     "clone": "Clonar alerta",
     "search": "Buscar alerta",
+    "tagFilter": "Filtrar por etiqueta",
     "name": "Nombre",
     "addConditions": "Agregar condiciones",
     "addCondition": "Agregar condición",

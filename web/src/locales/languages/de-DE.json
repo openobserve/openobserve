@@ -12624,6 +12624,7 @@
     "edit": "Bearbeiten",
     "clone": "Alarm klonen",
     "search": "Alarm suchen",
+    "tagFilter": "Nach Tag filtern",
     "name": "Name",
     "addConditions": "Bedingungen hinzufügen",
     "addCondition": "Bedingung hinzufügen",

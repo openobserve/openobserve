@@ -12622,6 +12622,7 @@
     "edit": "แก้ไข",
     "clone": "Clone alert",
     "search": "Search Alert",
+    "tagFilter": "กรองตามแท็ก",
     "name": "ชื่อ",
     "addConditions": "Add Conditions",
     "addCondition": "Add Condition",

@@ -12624,6 +12624,7 @@
     "edit": "Bewerken",
     "clone": "Alarm klonen",
     "search": "Alarm zoeken",
+    "tagFilter": "Filteren op label",
     "name": "Naam",
     "addConditions": "Voorwaarden toevoegen",
     "addCondition": "Conditie toevoegen",

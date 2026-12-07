@@ -2221,8 +2221,7 @@ export default defineComponent({
     const levelFilter = ref<AlertLevelFilter | null>(
       parseQueryChoice(urlQuery.level, ALERT_LEVEL_FILTERS),
     );
-    // Client-side tag narrowing of the loaded scope (PT-6). Selecting several
-    // tags ANDs them, matching the server's `?tags=` semantics.
+    // Several selected tags AND, matching the server's `?tags=` filter.
     const tagFilter = ref<string[]>([]);
     const matchesStateFilter = (r: any, f: AlertStateKey): boolean => {
       if (f === "firing") return isFiringListRow(r);
@@ -2268,9 +2267,9 @@ export default defineComponent({
       // The server lists names in byte order; unsorted rows follow the Name column's order instead.
       return [...byTags].sort(compareAlertNames);
     });
-    // Tag options offered by the filter: every tag present in the loaded scope.
+    // Selected tags stay offered so a search or tab that hides them never hides an active filter.
     const availableTags = computed<string[]>(() => {
-      const set = new Set<string>();
+      const set = new Set<string>(tagFilter.value);
       (filteredResults.value || []).forEach((r: any) =>
         (r.tags || []).forEach((tag: string) => set.add(tag)),
       );
@@ -4485,6 +4484,7 @@ export default defineComponent({
       if (searchQuery.value) searchQuery.value = "";
       if (filterQuery.value) filterQuery.value = "";
       if (searchAcrossFolders.value) searchAcrossFolders.value = false;
+      if (tagFilter.value.length) tagFilter.value = [];
       if (allSelectedAlerts.value) allSelectedAlerts.value = false;
       if (selectedAlerts.value) selectedAlerts.value = [];
       activeFolderId.value = newVal;
@@ -4679,7 +4679,16 @@ export default defineComponent({
     );
     // The table keeps its page across data changes (a refresh, a toggle), so a new filter, search, tab or sort starts at page 1 here.
     watch(
-      [stateFilters, activeTab, searchQuery, filterQuery, searchAcrossFolders, sortBy, sortOrder],
+      [
+        stateFilters,
+        activeTab,
+        searchQuery,
+        filterQuery,
+        searchAcrossFolders,
+        tagFilter,
+        sortBy,
+        sortOrder,
+      ],
       () => {
         leftFilterIds.value.clear();
         currentPage.value = 1;
@@ -4699,7 +4708,13 @@ export default defineComponent({
       },
       { flush: "post" },
     );
+    // Bulk actions read the selection from the unfiltered scope, so rows a tag hides must not stay selected.
+    watch(tagFilter, () => {
+      selectedAlerts.value = [];
+      allSelectedAlerts.value = false;
+    });
     watch(activeTab, async (newVal) => {
+      if (tagFilter.value.length) tagFilter.value = [];
       //here we are resetting the filterQuery when the activeTab is changed
       //this is done because we need to trigger again the filterQuery watch
       if (filterQuery.value) {

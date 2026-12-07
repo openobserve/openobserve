@@ -12624,6 +12624,7 @@
     "edit": "編集",
     "clone": "アラートを複製",
     "search": "アラートを検索",
+    "tagFilter": "タグで絞り込み",
     "name": "名前",
     "addConditions": "条件を追加",
     "addCondition": "条件を追加",
