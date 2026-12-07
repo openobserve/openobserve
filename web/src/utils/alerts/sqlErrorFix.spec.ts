@@ -62,3 +62,15 @@ describe("applyColumnFix", () => {
     ).toBe("SELECT service, servce_count FROM t WHERE \"service\" = 'a'");
   });
 });
+
+describe("applyColumnFix literals", () => {
+  it("leaves string literals alone", () => {
+    expect(
+      applyColumnFix(
+        "SELECT service_nam FROM logs WHERE message = 'service_nam'",
+        "service_nam",
+        "service_name",
+      ),
+    ).toBe("SELECT service_name FROM logs WHERE message = 'service_nam'");
+  });
+});

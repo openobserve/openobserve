@@ -54,5 +54,9 @@ export function unknownColumnFix(error: string, sql: string, fields: string[]): 
 
 /** The query with every whole-word use of `column` spelled `match`. */
 export function applyColumnFix(sql: string, column: string, match: string): string {
-  return sql.replace(wholeWord(column, "g"), match);
+  const word = wholeWord(column, "g");
+  // Quoted values and comments are data, not column references.
+  return sql.replace(/('(?:[^']|'')*'|--[^\n]*|\/\*[\s\S]*?\*\/)|[^'-/]+|[-/]/g, (part, skip) =>
+    skip ? part : part.replace(word, match),
+  );
 }

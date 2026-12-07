@@ -351,7 +351,12 @@ const splitTop = (text: string, separator: RegExp): string[] => {
   return parts.map((part) => part.trim()).filter(Boolean);
 };
 
-const squash = (text: string) => text.replace(/["`\s]/g, "").toLowerCase();
+// Single-quoted literals keep their case: 'ERROR' and 'error' are different values.
+const squash = (text: string) =>
+  text
+    .split(/('(?:[^']|'')*')/)
+    .map((part, i) => (i % 2 ? part : part.replace(/["`\s]/g, "").toLowerCase()))
+    .join("");
 const CLAUSE_END = /\b(?:group\s+by|having|order\s+by|limit|qualify|union|window)\b|;/i;
 const COMPARISON = /^([\s\S]+?)\s*(>=|<=|!=|<>|>|<|=)\s*(-?\d+(?:\.\d+)?(?:e[-+]?\d+)?)$/i;
 

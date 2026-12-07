@@ -72,13 +72,22 @@ export function promqlWithMetric(query: string, from: string, to: string): strin
   const names = promqlMetricNames(query);
   if (names.length !== 1 || names[0] !== from) return undefined;
   const name = from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const bare = new RegExp(`(?<![\\w:.])${name}(?![\\w:])`, "g");
+  // A label name (matcher key, or in a by/without/on/ignoring/group list) is not the metric.
+  const bare = new RegExp(
+    `(?<![\\w:.])${name}(?![\\w:])(?!\\s*(?:=~|!~|!=|=)\\s*(?:["'\`]|$))`,
+    "g",
+  );
+  const labelList = /\b(?:by|without|on|ignoring|group_left|group_right)\s*\([^)]*\)/;
+  const swap = (text: string) =>
+    text.replace(new RegExp(`${labelList.source}|${bare.source}`, "g"), (m) =>
+      labelList.test(m) ? m : to,
+    );
   const nameMatcher = new RegExp(`(__name__\\s*=\\s*)"${name}"`, "g");
   let moved = "";
   let at = 0;
   for (const literal of query.matchAll(STRINGS)) {
-    moved += query.slice(at, literal.index).replace(bare, to) + literal[0];
+    moved += swap(query.slice(at, literal.index)) + literal[0];
     at = (literal.index ?? 0) + literal[0].length;
   }
-  return (moved + query.slice(at).replace(bare, to)).replace(nameMatcher, `$1"${to}"`);
+  return (moved + swap(query.slice(at))).replace(nameMatcher, `$1"${to}"`);
 }

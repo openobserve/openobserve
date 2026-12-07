@@ -395,6 +395,10 @@ describe("alertSqlUtils", () => {
     ['SELECT count(*) AS n FROM "k8s_events" HAVING n > 0', null],
     [`${P95} HAVING COUNT(*) > 5 ORDER BY requests`, null],
     [`${P95} HAVING COUNT(*) <> 3`, null],
+    [
+      "SELECT k, SUM(CASE WHEN level='ERROR' THEN 1 ELSE 0 END) AS errors FROM t GROUP BY k HAVING SUM(CASE WHEN level='error' THEN 1 ELSE 0 END) > 5",
+      null,
+    ],
   ])("sqlHavingToCondition(%s)", (sql, expected) => {
     expect(sqlHavingToCondition(sql)).toEqual(expected);
   });

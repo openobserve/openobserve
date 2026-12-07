@@ -69,3 +69,15 @@ describe("promqlWithMetric", () => {
     expect(promqlWithMetric(query, "a_count", "b_count")).toBe(moved);
   });
 });
+
+describe("promqlWithMetric label names", () => {
+  it("renames only the metric selector, not same-named labels", () => {
+    expect(
+      promqlWithMetric(
+        'sum by (temperature) (temperature{temperature="hot"})',
+        "temperature",
+        "temperature_celsius",
+      ),
+    ).toBe('sum by (temperature) (temperature_celsius{temperature="hot"})');
+  });
+});

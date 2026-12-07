@@ -190,7 +190,11 @@ const loadPreview = () => {
       unit: "short",
       unit_custom: "",
       // A count is a whole number; "210000.00" reads as a measurement.
-      decimals: (props.config.detection_function || "count") === "count" ? 0 : undefined,
+      decimals:
+        props.config.query_mode !== "custom_sql" &&
+        (props.config.detection_function || "count") === "count"
+          ? 0
+          : undefined,
       promql_legend: "",
       axis_border_show: false,
       connect_nulls: true,

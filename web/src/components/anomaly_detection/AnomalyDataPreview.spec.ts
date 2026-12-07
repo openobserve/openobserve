@@ -164,6 +164,17 @@ describe("AnomalyDataPreview", () => {
     });
   });
 
+  it("keeps fractional values for custom SQL even when detection_function is the default count", async () => {
+    wrapper = mountPreview({
+      query_mode: "custom_sql",
+      detection_function: "count",
+      custom_sql:
+        "SELECT histogram(_timestamp) AS time_bucket, avg(latency) AS value FROM s GROUP BY time_bucket",
+    });
+    await getSqlFromPreview(wrapper);
+    expect((wrapper.vm as any).previewPanelSchema.config.decimals).toBeUndefined();
+  });
+
   it.each([
     ["count", 0],
     ["avg", undefined],
