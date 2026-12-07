@@ -20,6 +20,8 @@ import http from "./http";
 export type SecretSource = "local" | "pointer";
 export type BackendProvider = "aws" | "gcp" | "azure";
 export type AzureCloud = "public" | "usgov" | "china";
+/** `mapped` is an AWS role the node assumes with the backend's server-generated ExternalId. */
+export type BackendAuthMode = "static" | "mapped";
 
 export interface SecretUsedBy {
   names: string[];
@@ -66,9 +68,13 @@ export interface SecretBackend {
   id: string;
   name: string;
   provider: BackendProvider;
-  auth_mode: string;
+  auth_mode: BackendAuthMode;
   config: Record<string, string>;
   has_credential: boolean;
+  /** The `sts:ExternalId` a mapped role must require; `""` for other backends. */
+  external_id: string;
+  /** OpenObserve's AWS principal for the trust policy; `""` unless mapped and known. */
+  principal_arn: string;
   created_by: string;
   updated_by: string;
   created_at: number;
@@ -78,7 +84,7 @@ export interface SecretBackend {
 export interface CreateBackendRequest {
   name: string;
   provider: BackendProvider;
-  auth_mode: "static";
+  auth_mode: BackendAuthMode;
   config: Record<string, string>;
   credential: Record<string, string>;
 }
@@ -116,7 +122,7 @@ const secrets = {
   remove: (org: string, id: string) => http().delete(one(org, id), quiet),
   listBackends: (org: string) => http().get<{ backends: SecretBackend[] }>(backends(org), quiet),
   createBackend: (org: string, body: CreateBackendRequest) =>
-    http().post(backends(org), body, quiet),
+    http().post<SecretBackend>(backends(org), body, quiet),
   updateBackend: (org: string, id: string, body: UpdateBackendRequest) =>
     http().put(backend(org, id), body, quiet),
   removeBackend: (org: string, id: string) => http().delete(backend(org, id), quiet),

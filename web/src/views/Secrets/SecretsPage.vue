@@ -103,9 +103,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     />
     <SecretBackendDrawer
       v-if="backendDrawer.mounted"
+      :key="backendDrawer.item?.id ?? 'new'"
       v-model:open="backendDrawer.open"
       :backend="backendDrawer.item"
-      @closed="backendDrawer.mounted = false"
+      @closed="backendClosed"
+      @created="openBackend"
     />
     <SecretDeleteDialog
       v-if="deletingSecret"
@@ -207,6 +209,11 @@ function openBackend(row: SecretBackend | null) {
   Object.assign(backendDrawer, { mounted: true, open: true, item: row });
 }
 
+// Reopening on a new backend remounts the drawer, and the old one reports closed as it goes.
+function backendClosed() {
+  if (!backendDrawer.open) backendDrawer.mounted = false;
+}
+
 const test = useMutation(() => testBackendMutation(orgId.value));
 const testingIds = ref<string[]>([]);
 
@@ -222,7 +229,7 @@ async function testFromRow(row: SecretBackend) {
       });
       return;
     }
-    const why = providerRefusal(t, row.provider, result?.error_class ?? "");
+    const why = providerRefusal(t, row.provider, result?.error_class ?? "", row.auth_mode);
     const headline = t("secrets.backends.test.failedTitle", {
       name: raw(row.name),
       reason: why.lead,

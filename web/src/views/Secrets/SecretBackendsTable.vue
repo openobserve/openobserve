@@ -142,7 +142,7 @@ import { provideTableForbiddenState } from "@/lib/core/Table/tableForbiddenState
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import type { SecretBackend } from "@/services/secrets";
 import { raw, useI18nTyped } from "@/types/i18n";
-import { backendConfiguration, matchesSearch, providerProduct } from "./secretStore";
+import { backendConfiguration, matchesSearch, providerProduct, roleAttached } from "./secretStore";
 
 const props = defineProps<{
   rows: SecretBackend[];
@@ -232,6 +232,7 @@ const rowActions = computed<OTableRowAction<SecretBackend>[]>(() => [
     label: t("common.test"),
     icon: "network-check",
     onSelect: (row) => emit("test", row),
+    disabled: (row) => !roleAttached(row) && t("secrets.backends.testNeedsRole"),
     loading: (row) => props.testing.includes(row.id),
     dataTest: (row) => `secret-backends-row-${row.name}-test`,
   },

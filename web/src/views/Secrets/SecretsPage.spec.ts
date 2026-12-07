@@ -494,6 +494,64 @@ describe("SecretsPage", () => {
     });
   });
 
+  describe("mapped AWS backend", () => {
+    const ROLE = "arn:aws:iam::123456789012:role/o2-reader";
+    const mapped = backendItem({
+      id: "b9",
+      name: "roles",
+      auth_mode: "mapped",
+      config: {},
+      has_credential: false,
+      external_id: "Ab12Cd34Ef56Gh78Ij90Kl12Mn34Op56",
+      principal_arn: "arn:aws:iam::210987654321:role/openobserve-node",
+    });
+
+    it("reopens a new mapped backend on its external ID and trust policy", async () => {
+      const wrapper = await render();
+      (wrapper.vm as any).openBackend(null);
+      await flushPromises();
+      const drawer = wrapper.findComponent(SecretBackendDrawer).vm as any;
+      api.createBackend.mockResolvedValue(ok(mapped));
+      drawer.form.setFieldValue("name", "roles");
+      drawer.form.setFieldValue("auth_mode", "mapped");
+      await flushPromises();
+      expect(q("backend-drawer-credential")).toBeNull();
+      await drawer.form.handleSubmit();
+      await flushPromises();
+      expect(api.createBackend).toHaveBeenCalledWith(expect.any(String), {
+        name: "roles",
+        provider: "aws",
+        auth_mode: "mapped",
+        config: {},
+        credential: {},
+      });
+      await flushPromises();
+      expect(text("backend-drawer-external-id-value")).toContain(mapped.external_id);
+      expect(text("backend-drawer-trust-policy")).toContain(mapped.principal_arn);
+      expect(q("backend-drawer-test")).toBeNull();
+    });
+
+    it("attaches a role and shows a trust policy that ignores the external ID", async () => {
+      const wrapper = await render();
+      (wrapper.vm as any).openBackend(mapped);
+      await flushPromises();
+      const drawer = wrapper.findComponent(SecretBackendDrawer).vm as any;
+      api.updateBackend.mockRejectedValue(
+        failure(400, { code: "trust_policy_missing_external_id", message: "" }),
+      );
+      drawer.form.setFieldValue("region", "us-east-1");
+      drawer.form.setFieldValue("role_arn", ROLE);
+      await drawer.form.handleSubmit();
+      await flushPromises();
+      expect(api.updateBackend).toHaveBeenCalledWith(expect.any(String), "b9", {
+        config: { region: "us-east-1", role_arn: ROLE },
+      });
+      expect(text("backend-drawer-error")).toContain(
+        i18n.global.t("secrets.backends.fetch.trustPolicyMissingExternalId"),
+      );
+    });
+  });
+
   describe("delete", () => {
     it("lists who still uses a secret after a 409", async () => {
       const s = secretItem();

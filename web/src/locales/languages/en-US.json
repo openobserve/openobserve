@@ -39530,6 +39530,9 @@
       "cloudPublic": "Public",
       "cloudUsgov": "US Government",
       "cloudChina": "China",
+      "roleNotAttached": "Role not attached",
+      "mappedConfig": "{region} · {role}",
+      "testNeedsRole": "Attach a role first.",
       "drawer": {
         "addTitle": "New external vault",
         "editTitle": "Edit external vault",
@@ -39538,6 +39541,10 @@
         "readOnlyHelp": "Can't be changed.",
         "provider": "Provider",
         "providerHelp": "{provider}. Can't be changed later.",
+        "signIn": "Sign-in",
+        "signInKey": "Access key",
+        "signInRole": "Assume role",
+        "mappedCreateHelp": "OpenObserve creates an external ID when you save. Add it to the role's trust policy, then attach the role here.",
         "region": "Region",
         "cloud": "Cloud",
         "tenantId": "Tenant ID",
@@ -39550,12 +39557,22 @@
         "serviceAccountKeyHelp": "Paste the whole key file. Write-only.",
         "clientSecret": "Client secret",
         "writeOnly": "Write-only.",
-        "regionInvalid": "Use a region such as us-east-1."
+        "regionInvalid": "Use a region such as us-east-1.",
+        "externalId": "External ID",
+        "externalIdHelp": "Created by OpenObserve for this backend. Can't be changed.",
+        "trustPolicy": "Trust policy",
+        "trustPolicyHelp": "Add this to the role in AWS before you attach it. OpenObserve can then assume the role only with this external ID.",
+        "principalUnknown": "OpenObserve couldn't read its own AWS identity. Replace the placeholder with the ARN it runs as.",
+        "roleArn": "Role ARN",
+        "roleArnHelp": "Saved only after AWS lets OpenObserve assume the role with the external ID, and refuses it without.",
+        "roleArnInvalid": "Use a role ARN such as {example}.",
+        "roleNeedsRegion": "A role needs a region."
       },
       "credentialNoun": {
         "aws": "access key",
         "gcp": "service account key",
-        "azure": "client secret"
+        "azure": "client secret",
+        "awsRole": "role"
       },
       "fetch": {
         "denied": "{provider} refused the credential.",
@@ -39565,7 +39582,9 @@
         "throttledDetail": "Try again shortly.",
         "unavailable": "{provider} couldn't be reached.",
         "unavailableDetail": "Try again in a few minutes.",
-        "failed": "{provider} couldn't check the credential."
+        "failed": "{provider} couldn't check the credential.",
+        "trustPolicyMissingExternalId": "The role's trust policy doesn't require the external ID.",
+        "trustPolicyMissingExternalIdDetail": "Add the {condition} condition shown in the trust policy, then try again."
       },
       "test": {
         "okTitle": "{name}: credential works",

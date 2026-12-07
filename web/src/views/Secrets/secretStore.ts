@@ -48,8 +48,40 @@ export const cloudLabel = (t: TranslateFn, cloud: string): I18nText =>
       ? t("secrets.backends.cloudChina")
       : t("secrets.backends.cloudPublic");
 
+/** Whether a mapped backend has the role and region it needs before it can read. */
+export const roleAttached = (b: SecretBackend): boolean =>
+  b.auth_mode !== "mapped" || (!!b.config.role_arn && !!b.config.region);
+
+// Shown in the trust policy when the server could not read its own AWS identity.
+const PRINCIPAL_PLACEHOLDER = "<openobserve-aws-principal-arn>";
+
+/** The trust policy a mapped backend's role needs, as JSON the admin pastes into AWS. [pure] */
+export const trustPolicy = (b: Pick<SecretBackend, "external_id" | "principal_arn">): string =>
+  JSON.stringify(
+    {
+      Version: "2012-10-17",
+      Statement: [
+        {
+          Effect: "Allow",
+          Principal: { AWS: b.principal_arn || PRINCIPAL_PLACEHOLDER },
+          Action: "sts:AssumeRole",
+          Condition: { StringEquals: { "sts:ExternalId": b.external_id } },
+        },
+      ],
+    },
+    null,
+    2,
+  );
+
 /** One line of a backend's non-secret settings, or `—` when it has none (GCP). */
 export const backendConfiguration = (t: TranslateFn, b: SecretBackend): I18nText => {
+  if (b.auth_mode === "mapped") {
+    if (!roleAttached(b)) return t("secrets.backends.roleNotAttached");
+    return t("secrets.backends.mappedConfig", {
+      region: raw(b.config.region),
+      role: raw(b.config.role_arn),
+    });
+  }
   if (b.provider === "aws") return raw(b.config.region || "—");
   if (b.provider === "azure")
     return t("secrets.backends.azureConfig", {
@@ -164,11 +196,15 @@ export interface ProviderRefusal {
   detail?: I18nText;
 }
 
+/** The store code for a role that admits a wrong ExternalId or none. */
+export const TRUST_POLICY_MISSING_EXTERNAL_ID = "trust_policy_missing_external_id";
+
 /** Copy for a provider failure class (`denied`, `missing`, …); provider bodies are never shown. */
 export const providerRefusal = (
   t: TranslateFn,
   provider: BackendProvider,
   failureClass: string,
+  authMode: SecretBackend["auth_mode"] = "static",
 ): ProviderRefusal => {
   const vendor = providerVendor(provider);
   switch (failureClass) {
@@ -176,7 +212,17 @@ export const providerRefusal = (
       return {
         lead: t("secrets.backends.fetch.denied", { provider: vendor }),
         detail: t("secrets.backends.fetch.deniedDetail", {
-          credential: t(`secrets.backends.credentialNoun.${provider}`),
+          credential:
+            authMode === "mapped"
+              ? t("secrets.backends.credentialNoun.awsRole")
+              : t(`secrets.backends.credentialNoun.${provider}`),
+        }),
+      };
+    case TRUST_POLICY_MISSING_EXTERNAL_ID:
+      return {
+        lead: t("secrets.backends.fetch.trustPolicyMissingExternalId"),
+        detail: t("secrets.backends.fetch.trustPolicyMissingExternalIdDetail", {
+          condition: raw("sts:ExternalId"),
         }),
       };
     case "missing":
