@@ -2682,6 +2682,7 @@ export function useAlertForm(
       }
     }
 
+    // The query editor sits in the watch section, which is also where its errors are counted.
     const qc = formData.value.query_condition || {};
     const tab = qc.type || "custom";
     if (tab === "sql") {
@@ -2695,7 +2696,7 @@ export function useAlertForm(
         return false;
       }
       const flagIsStale = freshSqlCheckFollows && formData.value.is_real_time === "false";
-      if (sqlQueryErrorMsg.value?.trim() && !flagIsStale && !sqlUnchangedSinceLoad()) {
+      if (sqlQueryErrorMsg.value?.trim() && !flagIsStale) {
         activeTab.value = "condition";
         hooks.showSection?.("condition");
         focusSqlError();
@@ -2727,24 +2728,10 @@ export function useAlertForm(
     return true;
   };
 
-  // Everything the SQL check sends, as the edited alert was loaded; null when creating.
-  let loadedSqlCheckInput: string | null = null;
-  const sqlCheckInput = () => {
-    const values = form.state.values;
-    return JSON.stringify([
-      String(values.query_condition?.sql ?? "").trim(),
-      values.query_condition?.vrl_function ?? "",
-      values.stream_type ?? "",
-      values.stream_name ?? "",
-    ]);
-  };
-  const sqlUnchangedSinceLoad = () =>
-    loadedSqlCheckInput !== null && sqlCheckInput() === loadedSqlCheckInput;
-
   const formSql = () => (form.state.values as unknown as AlertFormData).query_condition?.sql;
 
   // Save must judge the SQL being saved, not the verdict of the last blur-triggered check.
-  const checkSqlBeforeSave = async (): Promise<"passed" | "blocked" | "unchecked"> => {
+  const checkSqlBeforeSave = async (): Promise<"passed" | "blocked"> => {
     const values = form.state.values as unknown as AlertFormData;
     const qc = values.query_condition;
     if (values.is_real_time !== "false" || qc?.type !== "sql") return "passed";
@@ -2756,8 +2743,6 @@ export function useAlertForm(
       return "blocked" as const;
     };
     if (!getParser(qc.sql)) return blockOnQuery(t("alerts.messages.selectAllColumnsNotAllowed"));
-    // An edit that kept the stored query must not be blocked by a check that cannot change it.
-    if (sqlUnchangedSinceLoad()) return "passed";
     const verdict = await validateSqlQuery("save");
     if (verdict === "sql_error") {
       focusSqlError();
@@ -2765,11 +2750,15 @@ export function useAlertForm(
     }
     // The validator already toasted the VRL error.
     if (verdict === "function_error") return blockOnQuery();
-    return verdict === "request_failed" ? "unchecked" : "passed";
+    // Like main, a check that could not run blocks the save rather than letting unchecked SQL through.
+    if (verdict === "request_failed") {
+      return blockOnQuery(t("alerts.messages.sqlValidationRequestFailed"));
+    }
+    return "passed";
   };
 
   // The SQL can change while its check is in flight, so check until the checked text is the text saved.
-  const validateSqlBeforeSave = async (): Promise<"passed" | "blocked" | "unchecked"> => {
+  const validateSqlBeforeSave = async (): Promise<"passed" | "blocked"> => {
     let checked: unknown;
     let verdict: Awaited<ReturnType<typeof checkSqlBeforeSave>>;
     do {
@@ -2777,12 +2766,6 @@ export function useAlertForm(
       verdict = await checkSqlBeforeSave();
     } while (verdict !== "blocked" && formSql() !== checked);
     return verdict;
-  };
-
-  const warnIfSqlUnchecked = (sqlCheck: string) => {
-    if (sqlCheck === "unchecked") {
-      toast({ variant: "warning", message: t("alerts.messages.sqlCheckUnavailable") });
-    }
   };
 
   let callAlert: Promise<{ data: any }>;
@@ -2875,8 +2858,7 @@ export function useAlertForm(
       return false;
     }
 
-    const sqlCheck = await validateSqlBeforeSave();
-    if (sqlCheck === "blocked") return false;
+    if ((await validateSqlBeforeSave()) === "blocked") return false;
 
     const payload = getAlertPayload();
     const sendsNowhere = !hasDeliveryTarget(payload);
@@ -2918,7 +2900,6 @@ export function useAlertForm(
               ? t("alerts.messages.alertUpdatedNoDestination")
               : t("alerts.messages.alertUpdated"),
           });
-          warnIfSqlUnchecked(sqlCheck);
           showSaveWarnings(res);
         })
         .catch((err: any) => {
@@ -2960,7 +2941,6 @@ export function useAlertForm(
               : t("alerts.messages.alertSaved"),
           });
           noteSavedDraft(target.org, savedDraft);
-          warnIfSqlUnchecked(sqlCheck);
           showSaveWarnings(res);
         })
         .catch((err: any) => {
@@ -3152,7 +3132,6 @@ export function useAlertForm(
 
     // Seed the ONE form (single source of truth) with the fully-transformed obj.
     resetForm(data);
-    loadedSqlCheckInput = props.isUpdated ? sqlCheckInput() : null;
 
     // Resolve the timezone from the stored offset (edit prefill) after the reset.
     if (pendingTimezoneOffset != null) {

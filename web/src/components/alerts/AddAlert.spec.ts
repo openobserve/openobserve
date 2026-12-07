@@ -565,42 +565,36 @@ describe("AddAlert (OForm owner)", () => {
       it.each([
         ["a 500", { response: { status: 500, data: { message: "upstream down" } } }],
         ["a network error", new Error("Network Error")],
-      ])("saves with a warning, not a SQL error, when the check hits %s", async (_, failure) => {
+      ])("blocks the save, not a SQL error, when the check hits %s", async (_, failure) => {
         vi.mocked(searchService.search).mockRejectedValueOnce(failure);
         wrapper = mountAlert();
         await flushPromises();
         seedSql(wrapper.vm.form, 'SELECT count(*) AS total FROM "_rundata"');
 
-        await saveSettled();
+        await wrapper.vm.form.handleSubmit();
+        await flushPromises();
 
         expect(wrapper.vm.sqlQueryErrorMsg).toBe("");
         expect(toast).toHaveBeenCalledWith(
           expect.objectContaining({
-            variant: "warning",
-            message: i18n.global.t("alerts.messages.sqlCheckUnavailable"),
+            variant: "error",
+            message: i18n.global.t("alerts.messages.sqlValidationRequestFailed"),
           }),
         );
-        expect(alertsService.create_by_alert_id).toHaveBeenCalledTimes(1);
-        const variants = vi.mocked(toast).mock.calls.map(([options]) => options.variant);
-        expect(variants).toContain("success");
-        expect(variants.indexOf("warning")).toBeGreaterThan(variants.indexOf("success"));
+        expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
       });
 
-      it("does not claim an unchecked save when the save itself fails", async () => {
+      it("sends no save request when the SQL check cannot run", async () => {
         vi.mocked(searchService.search).mockRejectedValueOnce(new Error("Network Error"));
-        vi.mocked(alertsService.create_by_alert_id).mockRejectedValueOnce(new Error("save failed"));
         wrapper = mountAlert();
         await flushPromises();
         seedSql(wrapper.vm.form, 'SELECT count(*) AS total FROM "_rundata"');
 
-        await saveSettled();
+        await wrapper.vm.form.handleSubmit();
+        await flushPromises();
 
-        expect(alertsService.create_by_alert_id).toHaveBeenCalledTimes(1);
-        expect(toast).not.toHaveBeenCalledWith(
-          expect.objectContaining({
-            message: i18n.global.t("alerts.messages.sqlCheckUnavailable"),
-          }),
-        );
+        expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
+        expect(alertsService.update_by_alert_id).not.toHaveBeenCalled();
       });
 
       it("shows the select-all message for a SELECT * query", async () => {
@@ -620,7 +614,7 @@ describe("AddAlert (OForm owner)", () => {
         expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
       });
 
-      it("skips the check when an edit keeps the stored SQL", async () => {
+      it("checks the stored SQL again when an edit keeps it", async () => {
         const sql = 'SELECT count(*) AS total FROM "app_logs"';
         wrapper = mountAlert({
           isUpdated: true,
@@ -631,11 +625,12 @@ describe("AddAlert (OForm owner)", () => {
         });
         await flushPromises();
         wrapper.vm.form.setFieldValue("query_condition.sql", `  ${sql}\n`);
-        wrapper.vm.sqlQueryErrorMsg = "Search stream not found: app_logs";
 
         await saveSettled();
 
-        expect(searchService.search).not.toHaveBeenCalled();
+        expect(searchService.search).toHaveBeenCalledWith(
+          expect.objectContaining({ validate: true }),
+        );
         expect(alertsService.update_by_alert_id).toHaveBeenCalledTimes(1);
       });
 

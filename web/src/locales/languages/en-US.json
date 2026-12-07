@@ -14649,7 +14649,7 @@
       "fixSqlErrorBeforeSaving": "Please fix the SQL error before saving.",
       "fixPromqlErrorBeforeSaving": "Fix the PromQL error shown in the preview before saving.",
       "finishChoiceBeforeSaving": "Fill in the empty field in section 1 before saving.",
-      "sqlCheckUnavailable": "Couldn't check the SQL query right now, so it is saved without that check.",
+      "sqlValidationRequestFailed": "Error while validating sql query. Please check the query and try again.",
       "promqlQueryEmpty": "PromQL query cannot be empty.",
       "selectAllColumnsNotAllowed": "Selecting all Columns in SQL query is not allowed.",
       "udsFieldNotAvailable": "Field \"{field}\" is not available. Please use only the available fields in your conditions.",
