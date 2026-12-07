@@ -262,6 +262,22 @@ const dedupeWarnings = (warnings: AlertPrefillWarning[]): AlertPrefillWarning[] 
   return [...byId.values()];
 };
 
+/** The prefill for the stream the user confirmed, with that stream's own query when it has one. */
+export const withStream = (prefill: AlertPrefill, streamName: string): AlertPrefill => {
+  const query = prefill.streamCandidates?.find((candidate) => candidate.name === streamName)?.query;
+  if (!query) return { ...prefill, streamName };
+  // Every key is set, so a custom query clears the other stream's SQL and the reverse.
+  return {
+    ...prefill,
+    streamName,
+    queryType: query.queryType,
+    sql: query.sql,
+    conditions: query.conditions,
+    triggerThreshold: query.triggerThreshold,
+    triggerOperator: query.triggerOperator,
+  };
+};
+
 /**
  * The single enforcement point for the contract's invariants. Every launcher
  * call and every conformance test goes through this, so an adapter cannot ship
@@ -312,9 +328,8 @@ export const normalizePrefill = (input: AlertPrefill): AlertPrefill => {
       input.frequencyMinutes === undefined
         ? undefined
         : Math.max(1, Math.round(input.frequencyMinutes)),
-    // Same floors the alert form's own schema enforces (threshold >= 1,
-    // silence >= 0) — a prefill must not hand the form a value it would then
-    // refuse to save. `silence: 0` is legitimate ("notify every time"), so
+    // Every prefill gate counts rows or groups, so it starts at 1 (threshold
+    // >= 1, silence >= 0). `silence: 0` is legitimate ("notify every time"), so
     // this floors rather than truthy-checks.
     triggerThreshold:
       input.triggerThreshold === undefined

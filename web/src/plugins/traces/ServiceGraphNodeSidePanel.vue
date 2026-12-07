@@ -943,17 +943,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <!-- Metrics dashboard -->
             <TelemetryCorrelationDashboard
               v-else-if="metricsCorrelationData"
+              :key="metricsCorrelationData.placeScope?.key"
               mode="embedded-tabs"
+              own-filters-only
               external-active-tab="metrics"
               :service-name="metricsCorrelationData.serviceName"
               :matched-dimensions="metricsCorrelationData.matchedDimensions"
               :additional-dimensions="metricsCorrelationData.additionalDimensions"
               :matched-set-id="metricsCorrelationData.matchedSetId"
               :chip-dimensions="metricsCorrelationData.chipDimensions"
-              :source-event="metricsCorrelationData.sourceEvent"
+              :chip-groups="metricsCorrelationData.chipGroups"
+              :place-scope="metricsCorrelationData.placeScope"
               :metric-streams="metricsCorrelationData.metricStreams"
               :log-streams="metricsCorrelationData.logStreams"
               :trace-streams="metricsCorrelationData.traceStreams"
+              :check-metric-data="metricsCorrelationData.checkMetricData"
               :source-stream="streamFilter"
               source-type="traces"
               :time-range="telemetryTimeRange"
@@ -969,9 +973,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               v-else-if="metricsCorrelationLoaded"
               size="inline"
               icon="insights"
-              :title="
-                metricsCorrelationNotice ?? t('traces.serviceGraphNodeSidePanel.noMetricsAvailable')
-              "
+              :title="t('traces.serviceGraphNodeSidePanel.noMetricsAvailable')"
               hide-action
               class="py-16"
               data-test="service-graph-side-panel-metrics-empty"
@@ -984,16 +986,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
   <!-- Telemetry Correlation Dialog (reuses the same component as "show related" on logs page) -->
   <TelemetryCorrelationDashboard
-    v-if="showTelemetryDialog && correlationData"
+    v-if="showTelemetryDialog && metricsCorrelationData"
+    :key="metricsCorrelationData.placeScope?.key"
     mode="dialog"
-    :service-name="correlationData.serviceName"
-    :matched-dimensions="correlationData.matchedDimensions"
-    :additional-dimensions="correlationData.additionalDimensions"
-    :matched-set-id="correlationData.matchedSetId"
-    :chip-dimensions="correlationData.chipDimensions"
-    :log-streams="correlationData.logStreams"
-    :metric-streams="correlationData.metricStreams"
-    :trace-streams="correlationData.traceStreams"
+    own-filters-only
+    :service-name="metricsCorrelationData.serviceName"
+    :matched-dimensions="metricsCorrelationData.matchedDimensions"
+    :additional-dimensions="metricsCorrelationData.additionalDimensions"
+    :matched-set-id="metricsCorrelationData.matchedSetId"
+    :chip-dimensions="metricsCorrelationData.chipDimensions"
+    :chip-groups="metricsCorrelationData.chipGroups"
+    :place-scope="metricsCorrelationData.placeScope"
+    :log-streams="metricsCorrelationData.logStreams"
+    :metric-streams="metricsCorrelationData.metricStreams"
+    :trace-streams="metricsCorrelationData.traceStreams"
+    :check-metric-data="metricsCorrelationData.checkMetricData"
     :time-range="telemetryTimeRange"
     :metric-group-definitions="metricGroupResources"
     @close="showTelemetryDialog = false"
@@ -1047,15 +1054,16 @@ import {
   correlate as correlateStreams,
   getSemanticGroups,
   getDimensionAnalytics,
+  type CorrelationResponse,
   type FieldAlias,
   type FoundGroup,
+  type StreamInfo,
   buildChipDimensionsFromFilters,
+  chipDimensionGroups,
 } from "@/services/service_streams";
+import { loadIdentityConfig } from "@/utils/identityConfig";
 import { ENV_SEGMENTS, groupEnvKey } from "@/utils/serviceStreamEnvs";
-import {
-  buildStreamFilterCondition,
-  extractSemanticDimensions,
-} from "@/utils/telemetryCorrelation";
+import { buildStreamFilterCondition } from "@/utils/telemetryCorrelation";
 import { serviceNamesSql } from "@/utils/serviceCount";
 import {
   escapeSingleQuotes,
@@ -1070,13 +1078,20 @@ import {
   type MetricGroupDefinition,
   K8S_METRIC_GROUP_DEFINITIONS,
 } from "@/utils/metrics/metricGrouping";
-import { buildWorkloadChipDimensions } from "@/composables/useMetricSubjectButtons";
+import {
+  placeMissToast,
+  placeScope,
+  relatedLogsNote,
+  type PlaceChoice,
+  type PlaceScope,
+  type ServicePlace,
+} from "@/plugins/correlation/correlationHeader";
+import { SERVICE_GROUP_ID } from "@/plugins/correlation/correlationVersions";
 import { genAiAgentsQuery } from "@/services/gen-ai-agent-mapping.queries";
 import { queryClient } from "@/composables/query/queryClient";
-import { servicesListQuery } from "@/services/service_streams.queries";
-import { loadIdentityConfig } from "@/utils/identityConfig";
+import { streamNameListQuery } from "@/services/stream.queries";
+import { requestLogsReapply } from "@/utils/queryHistory/logs";
 import OAgentBadges from "@/components/shared/OAgentBadges.vue";
-import { normalizeSeverity } from "@/utils/sourceEventSeverity";
 import { serviceHealthFromErrorRate, serviceNodeErrorRate } from "@/utils/traces/serviceHealth";
 import { getIntlLocale } from "@/locales";
 import DeployedCode from "@/components/icons/DeployedCode.vue";
@@ -1099,8 +1114,6 @@ const RenderDashboardCharts = defineAsyncComponent(
 );
 
 const OTable = defineAsyncComponent(() => import("@/lib/core/Table/OTable.vue"));
-
-class LatestSpanError extends Error {}
 
 // Agent-scoped behavior signals shown on agent nodes (enterprise). Async so the
 // enterprise chunk only loads when an agent node's Behavior tab is opened.
@@ -2238,18 +2251,6 @@ export default defineComponent({
 
     // Metrics Correlation State
     const showTelemetryDialog = ref(false);
-    const correlationLoading = ref(false);
-    const correlationError = ref<string | null>(null);
-    const correlationData = ref<{
-      serviceName: string;
-      matchedDimensions: Record<string, string>;
-      additionalDimensions: Record<string, string>;
-      matchedSetId?: string;
-      chipDimensions?: Record<string, string>;
-      logStreams: any[];
-      metricStreams: any[];
-      traceStreams: any[];
-    } | null>(null);
 
     const telemetryTimeRange = computed(() => ({
       startTime: props.timeRange.startTime,
@@ -2265,217 +2266,131 @@ export default defineComponent({
       additionalDimensions: Record<string, string>;
       matchedSetId?: string;
       chipDimensions?: Record<string, string>;
-      sourceEvent?: {
-        timestamp?: number | string;
-        severity?: string;
-        message?: I18nText;
-      };
+      chipGroups?: Record<string, string>;
+      placeScope: PlaceScope | null;
       logStreams: any[];
       metricStreams: any[];
       traceStreams: any[];
+      checkMetricData: (
+        range: { startTime: number; endTime: number },
+        streams: string[],
+        signal?: AbortSignal,
+      ) => Promise<StreamInfo[]>;
     } | null>(null);
     const metricsCorrelationLoaded = ref(false);
-    const metricsCorrelationNotice = ref<I18nText | null>(null);
 
-    const fetchCorrelatedStreams = async (force = false) => {
-      if (!props.selectedNode || correlationLocked.value) return;
-      if (!force && correlationData.value) return;
-
-      correlationLoading.value = true;
-      correlationError.value = null;
-
-      try {
-        const { data, notice } = await correlateSelectedService();
-        if (!data) {
-          correlationError.value =
-            notice ?? t("traces.serviceGraphNodeSidePanel.noCorrelatedStreams");
-          correlationData.value = null;
-          return;
-        }
-
-        correlationData.value = {
-          serviceName: data.service_name,
-          matchedDimensions: data.matched_dimensions || {},
-          additionalDimensions: data.additional_dimensions || {},
-          matchedSetId: data.matched_set_id,
-          chipDimensions: buildChipDimensionsFromFilters(data, orgSemanticGroups.value),
-          // No source row available here — subject chips will be added by metricsCorrelationData path
-          logStreams: data.related_streams?.logs || [],
-          metricStreams: data.related_streams?.metrics || [],
-          traceStreams: data.related_streams?.traces || [],
-        };
-      } catch (err: any) {
-        if (err.response?.status === 403) {
-          correlationError.value = t("traces.serviceGraphNodeSidePanel.enterpriseFeature");
-        } else {
-          correlationError.value =
-            err.message || t("traces.serviceGraphNodeSidePanel.failedToLoadStreams");
-        }
-        correlationData.value = null;
-      } finally {
-        correlationLoading.value = false;
-      }
-    };
-
-    // Reset correlation data when node changes
-    watch([() => props.selectedNode?.id, () => props.streamFilter], () => {
-      correlationData.value = null;
-      correlationError.value = null;
-    });
-
-    const fetchLatestSpan = async (): Promise<Record<string, any> | null> => {
-      const streamName = props.streamFilter || "default";
-      try {
-        const rows = await streamTraceRows<Record<string, any>>({
-          org: store.state.selectedOrganization.identifier,
-          sql: `SELECT * FROM "${streamName}" WHERE ${serviceFilter()} ORDER BY _timestamp DESC`,
-          startTime: props.timeRange.startTime,
-          endTime: props.timeRange.endTime,
-          size: 1,
-          keepPartial: true,
-        });
-        return rows[0] ?? null;
-      } catch {
-        throw new LatestSpanError(t("traces.serviceGraphNodeSidePanel.latestSpanFailed"));
-      }
-    };
-
-    // Discovery stores names lowercased; with several rows the most recently seen wins.
-    const storedServiceLocation = async (
-      serviceName: string,
-    ): Promise<Record<string, string> | null> => {
-      const org = store.state.selectedOrganization.identifier;
-      const rows = await queryClient.fetchQuery(servicesListQuery(org));
-      const name = serviceName.trim().toLowerCase();
-      let latest: Record<string, any> | null = null;
-      for (const row of rows) {
-        if (row.service_name !== name) continue;
-        if (!latest || (row.last_seen ?? 0) > (latest.last_seen ?? 0)) latest = row;
-      }
-      const location = latest?.disambiguation ?? {};
-      return Object.keys(location).length ? { ...location } : null;
-    };
-
-    // Under service_optional the backend drops a bare service name, so send the latest span's location,
-    // else the stored row's. An inferred dependency's span is its caller's, so it keeps the bare name.
-    const correlateSelectedService = async (checkData = false) => {
+    // A node stands for every place its service runs at, so it asks by name until a place is chosen.
+    const nodeCorrelation = () => {
       const node = props.selectedNode;
-      const serviceName = node?.name || node?.label || node?.id || "";
+      const service = node?.name || node?.label || node?.id || "";
       const org = store.state.selectedOrganization.identifier;
       const base = { source_stream: props.streamFilter || "default", source_type: "traces" };
-      const { startTime, endTime } = props.timeRange;
+      const range = { start_time: props.timeRange.startTime, end_time: props.timeRange.endTime };
       const inferred = !!node?.service_type;
-      const [identityConfig] = await Promise.all([
-        loadIdentityConfig(org),
-        loadOrgSemanticGroups(),
-      ]);
-      const optional = identityConfig.service_optional === true;
-      // Only an instrumented service in a service_optional org takes its location from the span.
-      const latestSpan = await fetchLatestSpan().catch((err) => {
-        if (optional && !inferred) throw err;
-        return null;
-      });
-      if (inferred) {
-        const dataCheck = checkData
-          ? { check_data: true, start_time: startTime, end_time: endTime }
-          : {};
-        const response = await correlateStreams(org, {
-          ...base,
-          ...dataCheck,
-          available_dimensions: { service: serviceName },
-        });
-        return { data: response.data, latestSpan };
-      }
-      let location: Record<string, string> | null = {};
-      if (latestSpan) {
-        location = extractSemanticDimensions(
-          { timestamp: 0, fields: latestSpan },
-          orgSemanticGroups.value,
-        );
-      } else if (optional) {
-        location = await storedServiceLocation(serviceName);
-      }
-      if (!location) {
-        const notice = t("traces.serviceGraphNodeSidePanel.serviceIdentityMissing");
-        return { data: null, latestSpan, notice };
-      }
-      const dimensions = { ...location, service: serviceName };
-      const response = await correlateStreams(org, {
-        ...base,
-        available_dimensions: dimensions,
-        source_dimensions: dimensions,
-        resolve_from_source: true,
-        start_time: startTime,
-        end_time: endTime,
-        ...(checkData ? { check_data: true } : {}),
-      });
-      return { data: response.data, latestSpan };
+      // `check` asks for `has_data` on its streams over the window the Metrics tab charts.
+      return async (
+        place?: ServicePlace | null,
+        forMetrics = false,
+        check?: {
+          range: { startTime: number; endTime: number };
+          streams: string[];
+          signal?: AbortSignal;
+        },
+      ) => {
+        const named = { [SERVICE_GROUP_ID]: service };
+        const window = check
+          ? { start_time: check.range.startTime, end_time: check.range.endTime }
+          : range;
+        // The chips sort by the identity config's places, so it is read before they show.
+        const [response] = await Promise.all([
+          correlateStreams(
+            org,
+            {
+              ...base,
+              available_dimensions: { ...place, ...named },
+              ...(inferred && !place
+                ? {}
+                : { source_dimensions: named, resolve_from_source: true }),
+              ...(inferred && !forMetrics ? {} : window),
+              ...(check ? { check_data: true, check_streams: check.streams } : {}),
+            },
+            check?.signal,
+          ),
+          loadOrgSemanticGroups(),
+          loadIdentityConfig(org),
+        ]);
+        return response.data;
+      };
     };
 
-    // Fetch correlated metric streams for the Metrics tab
-    const fetchMetricsCorrelation = async (force = false) => {
-      if (!props.selectedNode || correlationLocked.value) return;
-      if (!force && metricsCorrelationLoaded.value) return;
+    // Each node, window or place pick is a new call; only the latest one writes its answer.
+    let metricsCall = 0;
 
+    // Resolves false when a newer node, window or pick replaced this call, so its caller stays silent.
+    const fetchMetricsCorrelation = async (
+      force = false,
+      asked: PlaceChoice = {},
+    ): Promise<boolean> => {
+      if (!props.selectedNode || correlationLocked.value) return true;
+      if (!force && metricsCorrelationLoaded.value) return true;
+      const call = ++metricsCall;
+
+      // A pick shows the loading state; one that comes back empty keeps the view it was picked from.
       metricsCorrelationLoading.value = true;
+      if (!asked.from) metricsCorrelationData.value = null;
       metricsCorrelationError.value = null;
-      metricsCorrelationData.value = null;
-      metricsCorrelationNotice.value = null;
+      const keepLeft = (failure: string | null) =>
+        toast(placeMissToast(t, failure, asked.from, asked.chosen, orgSemanticGroups.value));
 
       try {
-        const { data, latestSpan, notice } = await correlateSelectedService(true);
+        const correlate = nodeCorrelation();
+        const data = await correlate(asked.chosen, true);
+        if (call !== metricsCall) return false;
         if (!data) {
-          metricsCorrelationNotice.value = notice ?? null;
-          return;
+          if (asked.from) keepLeft(null);
+          else metricsCorrelationData.value = null;
+          return true;
         }
-
-        const spanSeverity = (() => {
-          if (!latestSpan) return undefined;
-          const ss =
-            typeof latestSpan.span_status === "string"
-              ? latestSpan.span_status.toUpperCase()
-              : null;
-          if (ss === "ERROR") return "ERROR";
-          return normalizeSeverity(latestSpan.severity_text ?? latestSpan.severity) ?? undefined;
-        })();
+        const scope: PlaceScope | null = placeScope(data, asked, (chosen) =>
+          fetchMetricsCorrelation(true, { chosen, from: scope ?? undefined }),
+        );
 
         metricsCorrelationData.value = {
           serviceName: data.service_name,
           matchedDimensions: data.matched_dimensions || {},
           additionalDimensions: data.additional_dimensions || {},
           matchedSetId: data.matched_set_id,
-          chipDimensions: {
-            ...buildChipDimensionsFromFilters(data, orgSemanticGroups.value),
-            ...buildWorkloadChipDimensions(
-              data.matched_set_id,
-              orgSemanticGroups.value,
-              latestSpan ?? undefined,
-            ),
-          },
-          sourceEvent: latestSpan
-            ? {
-                timestamp: latestSpan.start_time ?? latestSpan._timestamp,
-                severity: spanSeverity,
-                message: latestSpan.operation_name,
-              }
-            : undefined,
+          chipDimensions: buildChipDimensionsFromFilters(data, orgSemanticGroups.value),
+          chipGroups: chipDimensionGroups(data, orgSemanticGroups.value),
+          placeScope: scope,
           logStreams: data.related_streams?.logs || [],
           metricStreams: data.related_streams?.metrics || [],
           traceStreams: data.related_streams?.traces || [],
+          checkMetricData: async (range, streams, signal) =>
+            (await correlate(asked.chosen, true, { range, streams, signal }))?.related_streams
+              ?.metrics ?? [],
         };
       } catch (err: any) {
-        if (err.response?.status === 403) {
-          metricsCorrelationError.value = t("traces.serviceGraphNodeSidePanel.enterpriseFeature");
-        } else {
-          metricsCorrelationError.value = t("traces.serviceGraphNodeSidePanel.metricsLoadFailed", {
-            reason: err.response?.data?.message || err.message || "",
-          });
+        if (call !== metricsCall) return false;
+        const failure =
+          err.response?.status === 403
+            ? t("traces.serviceGraphNodeSidePanel.enterpriseFeature")
+            : t("traces.serviceGraphNodeSidePanel.metricsLoadFailed", {
+                reason: err.response?.data?.message || err.message || "",
+              });
+        if (asked.from) {
+          keepLeft(failure);
+          return true;
         }
+        metricsCorrelationError.value = failure;
         metricsCorrelationData.value = null;
       } finally {
-        metricsCorrelationLoading.value = false;
-        metricsCorrelationLoaded.value = true;
+        if (call === metricsCall) {
+          metricsCorrelationLoading.value = false;
+          metricsCorrelationLoaded.value = true;
+        }
       }
+      return true;
     };
 
     // Reload RED charts when node, time range, stream, visibility — or the
@@ -3407,11 +3322,11 @@ export default defineComponent({
       { immediate: true },
     );
 
-    // Correlation reads the window's latest span, so a new window needs a new answer.
     watch(
       () => [props.timeRange.startTime, props.timeRange.endTime],
       () => {
-        correlationData.value = null;
+        metricsCall += 1;
+        metricsCorrelationLoading.value = false;
         metricsCorrelationLoaded.value = false;
         if (props.visible && props.streamFilter !== "all" && activeTab.value === "metrics")
           fetchMetricsCorrelation();
@@ -3437,6 +3352,8 @@ export default defineComponent({
         schemaResolved.value = false;
         schemaFailed.value = false;
         streamFieldSet.value = new Set();
+        metricsCall += 1;
+        metricsCorrelationLoading.value = false;
         metricsCorrelationData.value = null;
         metricsCorrelationError.value = null;
         metricsCorrelationLoaded.value = false;
@@ -3573,84 +3490,118 @@ export default defineComponent({
       });
     };
 
+    // The log stream named like the trace stream, else the org's first; null when it has none.
+    const logStreamLike = async (org: string, source: string): Promise<string | null> => {
+      const streams: { name: string }[] = await queryClient.fetchQuery(
+        streamNameListQuery(org, "logs"),
+      );
+      return (streams.find((stream) => stream.name === source) ?? streams[0])?.name ?? null;
+    };
+
+    // Each click or place pick is a new call; only the latest one may open Logs.
+    let relatedLogsCall = 0;
+
+    // Related logs open on the matched streams, else, when nothing matched, on the service's name.
     const viewRelatedLogs = async () => {
       const serviceName = buildServiceName();
       if (!serviceName || logsLocked.value || correlationLocked.value) return;
-
       const org = store.state.selectedOrganization.identifier;
+      const source = props.streamFilter || "default";
+      const { startTime, endTime } = props.timeRange;
+      const byName = `${serviceNameField.value}='${serviceName}'`;
+      const correlate = nodeCorrelation();
 
-      let streamName: string | undefined;
-      let filterQuery = `${serviceNameField.value}='${serviceName}'`;
-
-      try {
-        const { data, notice } = await correlateSelectedService();
-        const logStreams = data?.related_streams?.logs || [];
-        if (logStreams.length > 0) {
-          const sourceStream = props.streamFilter || "default";
-          const firstLogStream =
-            logStreams.find((s) => s.stream_name === sourceStream) ?? logStreams[0];
-          streamName = firstLogStream.stream_name;
-
-          // Build filter from the stream's resolved field names
-          const filters: Record<string, string> = firstLogStream.filters || {};
-          const filterParts = Object.entries(filters)
-            .map(([field, value]) => buildStreamFilterCondition(firstLogStream, field, value))
-            .join(" AND ");
-          if (filterParts) {
-            filterQuery = filterParts;
-          }
-        } else {
-          toast({
-            variant: "warning",
-            message: notice ?? t("traces.noLogsAvailableForService"),
-          });
+      const open = async (asked: PlaceChoice = {}): Promise<void> => {
+        const call = ++relatedLogsCall;
+        let data: CorrelationResponse | null;
+        let fallback: string | null = null;
+        try {
+          data = await correlate(asked.chosen);
+          const listed = data?.related_streams?.logs ?? [];
+          if (!listed.length && !asked.chosen) fallback = await logStreamLike(org, source);
+        } catch (err: any) {
+          if (call !== relatedLogsCall) return;
+          // A failed lookup is no answer: it stays here and says what failed.
+          const reason = err.response?.data?.message || err.message || "";
+          const failure = t("traces.serviceGraphNodeSidePanel.relatedLogsFailed", { reason });
+          toast(placeMissToast(t, failure, asked.from, asked.chosen, orgSemanticGroups.value));
           return;
         }
-      } catch (err) {
-        toast(
-          err instanceof LatestSpanError
-            ? { variant: "error", message: raw(err.message) }
-            : { variant: "warning", message: t("traces.noLogsAvailableForService") },
+        if (call !== relatedLogsCall) return;
+        const found = data?.related_streams?.logs ?? [];
+        const first = found.find((s) => s.stream_name === source) ?? found[0];
+        if (asked.chosen && !first) {
+          toast(placeMissToast(t, null, asked.from, asked.chosen, orgSemanticGroups.value));
+          return;
+        }
+        if (!first && !fallback) {
+          toast({ variant: "warning", message: t("traces.noLogsAvailableForService") });
+          return;
+        }
+        const where = (stream: StreamInfo) =>
+          Object.entries(stream.filters ?? {})
+            .map(([field, value]) => buildStreamFilterCondition(stream, field, value))
+            .join(" AND ");
+        const query = (first && where(first)) || byName;
+        const scope: PlaceScope | null = placeScope(
+          data ?? { service_name: serviceName },
+          { ...asked, byName: !first },
+          (chosen) => open({ chosen, from: scope ?? undefined }),
         );
-        return;
-      }
+        // The note says every place is shown, so every stream the same filter fits is opened.
+        const streams = !first
+          ? [fallback]
+          : scope
+            ? found.filter((s) => where(s) === where(first)).map((s) => s.stream_name)
+            : [first.stream_name];
+        const stream = streams.join(",");
+        // A choice the streams have no field for changes nothing, so the note stays.
+        const narrowed = scope?.chosen && query !== relatedLogsNote.value?.query;
+        relatedLogsNote.value =
+          scope && !narrowed
+            ? {
+                org,
+                query,
+                stream,
+                from: startTime,
+                to: endTime,
+                scope,
+                groups: orgSemanticGroups.value,
+              }
+            : null;
 
-      const queryParams: any = {
-        stream_type: "logs",
-        from: props.timeRange.startTime,
-        to: props.timeRange.endTime,
-        sql_mode: "false",
-        query: b64EncodeUnicode(filterQuery),
-        org_identifier: org,
-        // The Logs route is keep-alive, so a repeat visit only runs onActivated —
-        // which restores the URL params solely on the trace-explorer branch.
-        type: "trace_explorer",
+        // While `isInitialized` is set, Logs restores its last session instead of reading this URL.
+        store.dispatch("logs/setIsInitialized", false);
+        await router.push({
+          path: "/logs",
+          query: {
+            stream_type: "logs",
+            stream,
+            from: startTime,
+            to: endTime,
+            sql_mode: "false",
+            query: b64EncodeUnicode(query),
+            org_identifier: org,
+            // The Logs route is kept alive and re-reads its URL only for this type.
+            type: "trace_explorer",
+          },
+        });
+        if (asked.from) requestLogsReapply(true);
       };
-
-      if (streamName) {
-        queryParams.stream = streamName;
-      }
-
-      // The Logs page keeps `isInitialized` in the store across unmounts, and while
-      // it is set it restores the previous session from the store instead of reading
-      // these params — dropping the stream, time range and filter. Clearing it makes
-      // the URL the source of truth, same as the trace-details "View Logs" button.
-      store.dispatch("logs/setIsInitialized", false);
-
-      router.push({
-        path: "/logs",
-        query: queryParams,
-      });
+      await open();
     };
 
+    // The dialog shows the Metrics tab's own answer, so the two never disagree.
     const handleShowTelemetry = async () => {
-      await fetchCorrelatedStreams();
-      if (correlationData.value) {
+      if (!(await fetchMetricsCorrelation())) return;
+      if (metricsCorrelationData.value) {
         showTelemetryDialog.value = true;
-      } else if (correlationError.value) {
+      } else if (metricsCorrelationError.value) {
+        toast({ variant: "error", message: raw(metricsCorrelationError.value) });
+      } else {
         toast({
           variant: "warning",
-          message: raw(correlationError.value),
+          message: t("traces.serviceGraphNodeSidePanel.noCorrelatedStreams"),
         });
       }
     };
@@ -3780,8 +3731,6 @@ export default defineComponent({
       viewInTraces,
       // Telemetry Correlation
       showTelemetryDialog,
-      correlationLoading,
-      correlationData,
       telemetryTimeRange,
       // Tabs
       activeTab,
@@ -3814,7 +3763,6 @@ export default defineComponent({
       metricsCorrelationError,
       metricsCorrelationData,
       metricsCorrelationLoaded,
-      metricsCorrelationNotice,
       fetchMetricsCorrelation,
       metricGroupResources,
       sortedOperationsTableRows,

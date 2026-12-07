@@ -254,7 +254,7 @@ import type {
   AlertPrefillWarning,
   AlertPrefillWarningLevel,
 } from "@/ts/interfaces/alertPrefill";
-import { isPrefillBlocked, needsThreshold } from "@/utils/alerts/alertPrefill";
+import { isPrefillBlocked, needsThreshold, withStream } from "@/utils/alerts/alertPrefill";
 import { typedThreshold } from "@/components/autoobserve/insight/targets/thresholds";
 import { getAlertSource } from "@/utils/alerts/alertSourceRegistry";
 import { formatSqlForDisplay } from "@/utils/query/formatSql";
@@ -407,8 +407,7 @@ const onConfirm = () => {
   if (!props.prefill || isBlocked.value) return;
 
   emit("confirm", {
-    ...props.prefill,
-    streamName: selectedStream.value || props.prefill.streamName,
+    ...withStream(props.prefill, selectedStream.value || props.prefill.streamName),
     thresholdShape: thresholdShape.value,
   });
   emit("update:open", false);

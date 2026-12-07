@@ -172,7 +172,7 @@ export type ConditionsTree = z.infer<typeof conditionGroupNodeSchema>;
 
 // ── Validation messages are i18n-driven (`alerts.validation.*` locale keys),
 //    resolved via the injected `t` inside `makeQueryConfigSchema`:
-//      threshold ≥ 1   → alerts.validation.thresholdPositive
+//      threshold int   → alerts.validation.thresholdInteger
 //      frequency ≥ 1   → alerts.validation.frequencyPositive
 //      org min-freq    → alerts.validation.minimumFrequency ({minutes} = the
 //                        ceil(min_auto_refresh_interval / 60) floor)
@@ -216,6 +216,10 @@ const isBelowOne = (v: unknown): boolean => {
   const n = Number(v);
   return Number.isNaN(n) || n < 1;
 };
+
+/** The backend threshold is any i64, so 0 and negatives are valid; blank, NaN
+ *  and fractions are not (the payload would truncate a fraction silently). */
+const isNotInteger = (v: unknown): boolean => isBlank(v) || !Number.isInteger(Number(v));
 
 /** Forecast mode's own fields: the PromQL is generated from them, so they are what the user fixes. */
 const refineForecast = (ctx: z.RefinementCtx, forecast: any, t: Translator): void => {
@@ -344,15 +348,15 @@ export const makeQueryConfigSchema = (t: Translator) =>
       // no threshold sentence / "Check every").
       if (!scheduled) return;
 
-      // ── Threshold ≥ 1 ────────────────────────────────────────────────────────
+      // ── Threshold: a whole number ────────────────────────────────────────────
       // Shown+required in every scheduled branch: custom (count OR the measure
-      // "having groups" — forced to 1 when no group-by, so ≥1 always holds), SQL
+      // "having groups" — pinned to 1 by the payload when no group-by), SQL
       // ("no. of events"), PromQL ("having series"). One rule covers them all.
-      if (isBelowOne(tc.threshold)) {
+      if (isNotInteger(tc.threshold)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["trigger_condition", "threshold"],
-          message: t("alerts.validation.thresholdPositive"),
+          message: t("alerts.validation.thresholdInteger"),
         });
       }
 
