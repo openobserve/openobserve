@@ -312,6 +312,42 @@ describe("AiEntryButton appearances", () => {
     wrapper.unmount();
   });
 
+  it("renders the Drill down Explain door when the gate is open and sends its findings", async () => {
+    const { drillDownExplainBuild } = await import("@/plugins/logs/logsDoors");
+    const summary = {
+      sides: { mode: "errors" as const, common: "", selection: "e", baseline: "b" },
+      rows: [],
+      together: null,
+    };
+    const base = () => ({
+      org: "default",
+      stream: "app_logs",
+      streamType: "logs",
+      range: { from: 1, to: 2 },
+      timeZone: "UTC",
+      query: "",
+      mode: "filter" as const,
+    });
+    const { wrapper } = setup({
+      objectKind: "log_field",
+      appearance: "button",
+      tooltip: raw("Explain what changed"),
+      dataTest: "ai-entry-log-drilldown-explain",
+      build: drillDownExplainBuild(
+        base,
+        () => summary,
+        () => ({ start: 1_000_000, end: 9_000_000 }),
+        () => null,
+        () => "",
+      ),
+    });
+    const button = door(wrapper, "ai-entry-log-drilldown-explain");
+    expect(button.exists()).toBe(true);
+    await button.trigger("click");
+    await vi.waitFor(() => expect(openAssistant).toHaveBeenCalled());
+    expect(lastCall()?.payload.text).toContain("Explain what changed in stream `app_logs`.");
+  });
+
   it("menu-item: a state line such as the cost sits under the label, never in a tooltip", () => {
     fake.current = fakeAssistant("available", { creditMode: "pay_as_you_go" });
     const wrapper = mount(ODropdown, {

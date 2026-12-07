@@ -4,6 +4,7 @@ import i18nInstance from "@/locales";
 const t = (i18nInstance.global as any).t;
 import useCancelQuery from "./useCancelQuery";
 import queryService from "../../services/search";
+import config from "@/aws-exports";
 
 // Mock dependencies
 const mockShowPositiveNotification = vi.fn();
@@ -40,16 +41,20 @@ vi.mock("vuex", () => ({
 }));
 
 describe("useCancelQuery", () => {
+  const edition = { isEnterprise: config.isEnterprise, isCloud: config.isCloud };
   let consoleErrorSpy: any;
   let windowDispatchEventSpy: any;
 
   beforeEach(() => {
     vi.clearAllMocks();
+    // Only enterprise and cloud builds have the server-side cancel these cases exercise.
+    Object.assign(config, { isEnterprise: "true", isCloud: "false" });
     consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     windowDispatchEventSpy = vi.spyOn(window, "dispatchEvent").mockImplementation(() => true);
   });
 
   afterEach(() => {
+    Object.assign(config, edition);
     consoleErrorSpy.mockRestore();
     windowDispatchEventSpy.mockRestore();
   });
@@ -193,6 +198,34 @@ describe("useCancelQuery", () => {
         "trace1",
         "trace2",
       ]);
+    });
+
+    it("sends the server-side cancel on a cloud-only build", () => {
+      Object.assign(config, { isEnterprise: "false", isCloud: "true" });
+      mockQueryService.delete_running_queries.mockResolvedValue({ data: [] });
+
+      const composable = useCancelQuery(t);
+      composable.searchRequestTraceIds(["trace1"]);
+
+      composable.cancelQuery();
+
+      expect(mockQueryService.delete_running_queries).toHaveBeenCalledWith(expect.anything(), [
+        "trace1",
+      ]);
+    });
+
+    it("skips the server-side cancel on OSS, which has no query manager route", () => {
+      Object.assign(config, { isEnterprise: "false", isCloud: "false" });
+      mockQueryService.delete_running_queries.mockResolvedValue({ data: [] });
+
+      const composable = useCancelQuery(t);
+      composable.searchRequestTraceIds(["trace1", "trace2"]);
+
+      composable.cancelQuery();
+
+      expect(windowDispatchEventSpy).toHaveBeenCalledWith(new Event("cancelQuery"));
+      expect(mockQueryService.delete_running_queries).not.toHaveBeenCalled();
+      expect(composable.traceIdRef.value).toEqual([]);
     });
 
     it("should show positive notification on successful cancellation", async () => {

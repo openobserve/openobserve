@@ -106,26 +106,19 @@ test.describe("Logs Analyze Dimensions testcases", () => {
     await pm.logsPage.clickAnalyzeDimensionsButton();
     await pm.logsPage.waitForAnalysisDashboardLoad();
 
-    // Sidebar should be visible by default (showDimensionSelector = ref(true))
     let sidebarVisible = await pm.logsPage.isDimensionSidebarVisible();
     expect(sidebarVisible).toBeTruthy();
-
-    // Sidebar should have dimension checkboxes
     const checkboxCount = await pm.logsPage.getDimensionCheckboxCount();
     expect(checkboxCount).toBeGreaterThan(0);
     testLogger.info(`Dimension sidebar visible with ${checkboxCount} checkboxes`);
 
-    // Collapse
     await pm.logsPage.toggleDimensionSidebar();
     sidebarVisible = await pm.logsPage.isDimensionSidebarVisible();
     expect(sidebarVisible).toBeFalsy();
-    testLogger.info('Sidebar collapsed');
 
-    // Expand
     await pm.logsPage.toggleDimensionSidebar();
     sidebarVisible = await pm.logsPage.isDimensionSidebarVisible();
     expect(sidebarVisible).toBeTruthy();
-    testLogger.info('Sidebar expanded');
 
     await pm.logsPage.closeAnalysisDashboard();
   });
@@ -140,27 +133,109 @@ test.describe("Logs Analyze Dimensions testcases", () => {
     await pm.logsPage.clickAnalyzeDimensionsButton();
     await pm.logsPage.waitForAnalysisDashboardLoad();
 
-    // Verify search input is visible
-    const searchVisible = await pm.logsPage.isDimensionSearchInputVisible();
-    expect(searchVisible).toBeTruthy();
+    const fields = await pm.logsPage.getDrillDownDimensionFields();
+    expect(fields.length, 'Precondition: several fields to filter').toBeGreaterThan(1);
+    const target = fields[fields.length - 1];
 
-    // Get initial count
-    const initialCount = await pm.logsPage.getDimensionCheckboxCount();
-    testLogger.info(`Initial dimension count: ${initialCount}`);
-    expect(initialCount, 'Dimensions must be available for filtering').toBeGreaterThan(0);
+    await pm.logsPage.searchDimension(target);
+    await expect.poll(() => pm.logsPage.getDrillDownDimensionFields()).toContain(target);
+    const shown = await pm.logsPage.getDrillDownDimensionFields();
+    expect(shown.length, 'the search narrows the list').toBeLessThan(fields.length);
+    for (const field of shown) expect(field.toLowerCase()).toContain(target.toLowerCase());
 
-    // Search for a term that should filter results
-    await pm.logsPage.searchDimension('_timestamp');
-
-    const filteredCount = await pm.logsPage.getDimensionCheckboxCount();
-    testLogger.info(`Filtered dimension count: ${filteredCount}`);
-
-    // Filtered count should be less than or equal to initial
-    expect(filteredCount).toBeLessThanOrEqual(initialCount);
-
-    testLogger.info('Dimension search filtering works');
+    await pm.logsPage.searchDimension('zz_no_such_field_zz');
+    await expect(page.locator(pm.logsPage.drillDownDimensionsNoMatch)).toBeVisible();
+    expect(await pm.logsPage.getDimensionCheckboxCount()).toBe(0);
 
     await pm.logsPage.closeAnalysisDashboard();
+  });
+
+  test("P1: Ticking a field shows its panel and rides in the URL; unticking removes it", {
+    tag: ['@logsAnalyze', '@logs', '@functional', '@P1', '@all']
+  }, async ({ page }) => {
+    testLogger.info('Testing a sidebar checkbox shows and keeps a field panel');
+
+    await searchAndOpenAnalyzeButton(page);
+
+    await pm.logsPage.clickAnalyzeDimensionsButton();
+    await pm.logsPage.waitForAnalysisDashboardLoad();
+
+    const checked = await pm.logsPage.getDrillDownCheckedFields();
+    // Unticking returns to the default grid, so the field must not already be one of its panels.
+    const shown = await pm.logsPage.getDrillDownCardFields();
+    const field = (await pm.logsPage.getDrillDownDimensionFields()).find((f) => !checked.includes(f) && !shown.includes(f));
+    expect(field, 'Precondition: one unticked field is not a default panel').toBeTruthy();
+    const order = await pm.logsPage.getDrillDownDimensionFields();
+
+    await pm.logsPage.toggleDrillDownField(field);
+    await expect.poll(() => pm.logsPage.getDrillDownCheckedFields()).toContain(field);
+    await expect.poll(() => pm.logsPage.getDrillDownCardFields()).toContain(field);
+    expect(await pm.logsPage.getDrillDownDimensionFields(), 'ticking never reorders the list').toEqual(order);
+    expect(new URL(page.url()).searchParams.get('drilldown_dims')).toContain(field);
+
+    await pm.logsPage.toggleDrillDownField(field);
+    await expect.poll(() => pm.logsPage.getDrillDownCheckedFields()).not.toContain(field);
+    await expect.poll(() => pm.logsPage.getDrillDownCardFields()).not.toContain(field);
+
+    await pm.logsPage.closeAnalysisDashboard();
+  });
+
+  test("P1: Stream select sits atop the sidebar", {
+    tag: ['@logsAnalyze', '@logs', '@functional', '@P1', '@all']
+  }, async ({ page }) => {
+    await searchAndOpenAnalyzeButton(page);
+
+    await pm.logsPage.clickAnalyzeDimensionsButton();
+    await pm.logsPage.waitForAnalysisDashboardLoad();
+
+    await expect(pm.logsPage.drillDownSidebarStreamSelect()).toBeVisible();
+    await expect(pm.logsPage.drillDownSidebarStreamSelect()).toHaveAttribute('data-test-selected-value', logData.Stream);
+
+    await pm.logsPage.closeAnalysisDashboard();
+  });
+
+  test("P1: Recent preset compares the halves of the range and rides in the URL", {
+    tag: ['@logsAnalyze', '@logs', '@functional', '@P1', '@all']
+  }, async ({ page }) => {
+    await searchAndOpenAnalyzeButton(page);
+
+    await pm.logsPage.clickAnalyzeDimensionsButton();
+    await pm.logsPage.waitForAnalysisDashboardLoad();
+
+    await pm.logsPage.selectDrillDownPreset('recent');
+    await expect.poll(() => new URL(page.url()).searchParams.get('drilldown_preset')).toBe('recent');
+    await expect(page.locator(pm.logsPage.drillDownSelectedChip)).toContainText('→');
+    await expect(page.locator(pm.logsPage.drillDownBaselineChip)).toContainText('→');
+
+    await page.reload();
+    await pm.logsPage.waitForAnalysisDashboardLoad();
+    expect(new URL(page.url()).searchParams.get('drilldown_preset')).toBe('recent');
+    await expect(page.locator(pm.logsPage.drillDownSelectedChip)).toContainText('→');
+  });
+
+  test("P1: Panel menu switches a field between values and histogram and remembers it", {
+    tag: ['@logsAnalyze', '@logs', '@functional', '@P1', '@all']
+  }, async ({ page }) => {
+    await searchAndOpenAnalyzeButton(page);
+
+    await pm.logsPage.clickAnalyzeDimensionsButton();
+    await pm.logsPage.waitForAnalysisDashboardLoad();
+
+    // Only fields that can be read as numbers offer the values/histogram switch.
+    const field = await pm.logsPage.findDrillDownFieldWithChartKindToggle();
+    test.skip(!field, 'No shown panel offers the values/histogram switch on this stream');
+    const before = await pm.logsPage.getDrillDownCardKind(field);
+    const after = before === 'numeric' ? 'categorical' : 'numeric';
+
+    await pm.logsPage.toggleDrillDownChartKind(field);
+    await expect.poll(() => pm.logsPage.getDrillDownCardKind(field)).toBe(after);
+
+    await page.reload();
+    await pm.logsPage.waitForAnalysisDashboardLoad();
+    await expect.poll(() => pm.logsPage.getDrillDownCardKind(field)).toBe(after);
+
+    await pm.logsPage.toggleDrillDownChartKind(field);
+    await expect.poll(() => pm.logsPage.getDrillDownCardKind(field)).toBe(before);
   });
 
   // ─── P2 — Edge Cases ─────────────────────────────────────────────────────────
@@ -194,13 +269,9 @@ test.describe("Logs Analyze Dimensions testcases", () => {
     await page.waitForLoadState('networkidle', { timeout: 30000 }).catch(() => {});
 
     // No results: Drill down shows the results pane's empty state (pick a stream, else run a query).
-    await page.locator('[data-test="logs-drilldown-toggle"]').click();
-    await expect(
-      page
-        .locator('[data-test="logs-drill-down-no-stream-selected-text"]')
-        .or(page.locator('[data-test="logs-drill-down-apply-search-text"]')),
-    ).toBeVisible({ timeout: 10000 });
-    await expect(page.locator('[data-test="traces-analysis-dashboard-page"]')).not.toBeVisible();
+    await pm.logsPage.drillDownToggle().click();
+    await expect(pm.logsPage.drillDownEmptyPrompt()).toBeVisible({ timeout: 10000 });
+    await expect(pm.logsPage.drillDownDashboard()).not.toBeVisible();
 
     testLogger.info('Drill down correctly shows no dashboard when no results');
   });
@@ -212,11 +283,11 @@ test.describe("Logs Analyze Dimensions testcases", () => {
 
     await searchAndOpenAnalyzeButton(page);
 
-    // Click analyze — immediately check for loading state
+    // Holding the panel queries keeps Drill down's placeholders on screen to assert.
+    const release = await pm.logsPage.delayDrillDownPanelQueries(2000);
     await pm.logsPage.clickAnalyzeDimensionsButton();
-
-    const isLoading = await pm.logsPage.isAnalysisDashboardLoading();
-    testLogger.info(`Loading state detected: ${isLoading}`);
+    await expect(page.locator(pm.logsPage.drillDownLoading).first()).toBeVisible({ timeout: 10000 });
+    await release();
 
     // Wait for load to complete
     await pm.logsPage.waitForAnalysisDashboardLoad();
