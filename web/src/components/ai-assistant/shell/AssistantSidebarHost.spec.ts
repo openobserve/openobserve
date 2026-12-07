@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { config, flushPromises, mount } from "@vue/test-utils";
+import { config, enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, ref } from "vue";
 
@@ -82,6 +82,26 @@ vi.mock("@/composables/assistant", async (importOriginal) => {
     }),
   };
 });
+// The thread has its own spec; its real view pulls in the whole RCA analysis, too slow to load here.
+// `__esModule` lets defineAsyncComponent take `default` from the mocked module.
+vi.mock("@/components/ai-assistant/rca/AssistantRcaThread.vue", async () => {
+  const { defineComponent, h } = await import("vue");
+  return {
+    __esModule: true,
+    default: defineComponent({
+      name: "AssistantRcaThread",
+      props: { org: String, incidentId: String, runId: String },
+      emits: ["close", "reanalyze"],
+      setup(_, { emit }) {
+        const close = () => emit("close");
+        return () =>
+          h("div", { "data-test": "assistant-rca-thread" }, [
+            h("button", { "data-test": "assistant-rca-thread-close", onClick: close }),
+          ]);
+      },
+    }),
+  };
+});
 vi.mock("@/services/assistantAnalytics", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/assistantAnalytics")>()),
   trackAssistant: track,
@@ -132,6 +152,10 @@ afterEach(() => {
   track.mockClear();
   document.documentElement.style.removeProperty("--o-assistant-inset-end");
 });
+
+// Hosts left mounted share the followed run and all re-render on every later follow.
+// Registered after the cleanup above, so it runs before it clears the body.
+enableAutoUnmount(afterEach);
 
 describe("AssistantSidebarHost", () => {
   it("gives the blocked deep-link gate and its Ask an admin request the assistant roles (`90` §2.2)", async () => {

@@ -165,6 +165,7 @@ async function initAssistant(uiVersion: string) {
         aiEnabled: zo.ai_enabled,
         rbacEnabled: zo.rbac_enabled !== false,
         persistence: share.isChatPersistenceEnabled(zo),
+        sharing: share.isChatSharingEnabled(zo),
         publicLinks: share.isPublicChatEnabled(zo),
         publicMaxExpiryDays: share.publicMaxExpirySecs(zo) / 86_400,
         rcaEnabled: zo.rca_enabled === true,

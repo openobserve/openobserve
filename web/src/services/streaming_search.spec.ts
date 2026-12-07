@@ -1,6 +1,7 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import stream from "@/services/streaming_search";
 import http from "@/services/http";
+import config from "@/aws-exports";
 
 vi.mock("@/services/http", () => ({
   default: vi.fn(() => ({
@@ -546,6 +547,36 @@ describe("streaming_search service", () => {
   });
 
   describe("cancelStream", () => {
+    const edition = { isEnterprise: config.isEnterprise, isCloud: config.isCloud };
+
+    beforeEach(() => {
+      Object.assign(config, { isEnterprise: "true", isCloud: "false" });
+    });
+
+    afterEach(() => {
+      Object.assign(config, edition);
+    });
+
+    it("sends the cancel on a cloud-only build", async () => {
+      Object.assign(config, { isEnterprise: "false", isCloud: "true" });
+      mockHttpInstance.put.mockResolvedValue({ data: {} });
+
+      await stream.cancelStream({ org_identifier: "test-org", traceId: "trace-cloud" });
+
+      expect(mockHttpInstance.put).toHaveBeenCalledWith("/api/test-org/query_manager/cancel", [
+        { trace_id: "trace-cloud", org_id: "test-org" },
+      ]);
+    });
+
+    it("rejects without a request on OSS", async () => {
+      Object.assign(config, { isEnterprise: "false", isCloud: "false" });
+
+      await expect(
+        stream.cancelStream({ org_identifier: "test-org", traceId: "trace-oss" }),
+      ).rejects.toThrow();
+      expect(mockHttpInstance.put).not.toHaveBeenCalled();
+    });
+
     it("should make PUT request with the trace id and its org in the body", async () => {
       mockHttpInstance.put.mockResolvedValue({ data: {} });
 

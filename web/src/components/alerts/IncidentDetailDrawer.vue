@@ -1100,6 +1100,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :additionalDimensions="correlationData.additionalDimensions"
                     :matched-set-id="correlationMatchedSetId"
                     :chip-dimensions="correlationChipDimensions"
+                    :chip-groups="correlationChipGroups"
                     :logStreams="correlationData.logStreams"
                     :metricStreams="correlationData.metricStreams"
                     :traceStreams="correlationData.traceStreams"
@@ -1288,6 +1289,7 @@ import { getIntlLocale } from "@/locales";
 import { useOrgId } from "@/composables/query";
 import serviceStreamsApi, {
   buildChipDimensionsFromFilters,
+  chipDimensionGroups,
   type CorrelationResponse,
 } from "@/services/service_streams";
 import { buildConditionsString } from "@/utils/alerts/conditionsFormatter";
@@ -1894,6 +1896,10 @@ export default defineComponent({
     const correlationChipDimensions = computed<Record<string, string>>(() => {
       const resp = correlationData.value?.correlationData;
       return resp ? buildChipDimensionsFromFilters(resp, semanticGroups.value) : {};
+    });
+    const correlationChipGroups = computed<Record<string, string>>(() => {
+      const resp = correlationData.value?.correlationData;
+      return resp ? chipDimensionGroups(resp, semanticGroups.value) : {};
     });
 
     // Run state, history and report text come from the detail's `rca`; while the
@@ -2875,6 +2881,7 @@ export default defineComponent({
       correlationData,
       correlationMatchedSetId,
       correlationChipDimensions,
+      correlationChipGroups,
       correlationLoading,
       correlationError,
       telemetryEmptyText,
