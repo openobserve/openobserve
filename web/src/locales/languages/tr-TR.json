@@ -18748,6 +18748,7 @@
       "compareEntryHint": "Bu aracının iki sürümünü yan yana karşılaştırın",
       "failedToLoad": "İçgörüler yüklenemedi",
       "retry": "Yeniden Dene",
+      "cancelledDescription": "Sonuç yüklenmedi. Insights verilerini yüklemek için yenileyin.",
       "noAgentsInRange": "Bu Aralıkta Aracı Yok",
       "noAgentsDescription": "Seçili zaman aralığında hiçbir GenAI ajanı algılanmadı. Daha geniş bir aralık deneyin, Akış sekmesine geçin veya Ajan Eşlemesi'ni yapılandırın.",
       "viewByStream": "Akışa Göre Görüntüle",
@@ -20327,7 +20328,14 @@
       "quality": {
         "issue": "Sorun",
         "multiple": "Birden Fazla",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (sağlıklı {operator} {threshold})",
+        "namedIssue": "{name}: {value} (sağlıklı: {rule})",
+        "failingScores": "Başarısız puanlar",
+        "failingCount": "{count} başarısız",
+        "failingScoresLabel": "{count} başarısız puan: {names} | {count} başarısız puan: {names}",
+        "openEvaluator": "Değerlendirici izini aç",
+        "openNamedEvaluator": "{name} için değerlendirici izini aç"
       },
       "inQueue": {
         "none": "Sıraya Alınmadı",
@@ -20866,6 +20874,7 @@
     "datasets": {
       "searchPlaceholder": "Veri Setlerinde Ara...",
       "newButton": "Yeni Veri Seti",
+      "importButton": "Veri Kümesi İçe Aktar",
       "loadError": "Veri setleri yüklenemedi",
       "columns": {
         "name": "Ad",
@@ -20889,10 +20898,19 @@
       "deleteMessage": "{name} veri kümesini ve tüm öğelerini silmek istiyor musunuz? Bu işlem geri alınamaz.",
       "deleteSuccess": "Veri seti silindi",
       "deleteError": "Veri seti silinemedi",
+      "import": {
+        "title": "Veri Kümesi İçe Aktar",
+        "submit": "İçe Aktar",
+        "itemsError": "Veri kümesi oluşturuldu ancak CSV içe aktarımı başarısız oldu. Yeniden denemek için Öğeleri İçe Aktar'ı kullanın.",
+        "errors": {
+          "file": "İçe aktarılacak bir CSV dosyası seçin"
+        }
+      },
       "create": {
         "title": "Yeni Veri Seti",
         "errors": {
-          "name": "Ad gerekli"
+          "name": "Ad gerekli",
+          "nameInUse": "Bu adı zaten başka bir veri kümesi kullanıyor"
         },
         "nameLabel": "Ad",
         "namePlaceholder": "ör. Destek Yanıt Kalitesi",
