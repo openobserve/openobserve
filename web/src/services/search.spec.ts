@@ -127,10 +127,26 @@ describe("Search Service", () => {
         is_ui_histogram: true,
       };
 
-      await search.search(params, "ui");
+      await search.search(params, "ui", false);
 
       expect(mockHttp.post).toHaveBeenCalledWith(
         "/api/test-org/_search?type=logs&search_type=ui&use_cache=true&is_ui_histogram=true",
+        params.query,
+        { transformResponse: [expect.any(Function)] },
+      );
+    });
+
+    it("should add is_multi_stream_search parameter when provided", async () => {
+      const params = {
+        org_identifier: "test-org",
+        query: { query: { sql: "SELECT * FROM logs" } },
+        page_type: "logs",
+      };
+
+      await search.search(params, "ui", true);
+
+      expect(mockHttp.post).toHaveBeenCalledWith(
+        "/api/test-org/_search?type=logs&search_type=ui&use_cache=true&is_multi_stream_search=true",
         params.query,
         { transformResponse: [expect.any(Function)] },
       );

@@ -508,6 +508,7 @@ async function loadMetric() {
         signal: mine.signal,
       },
       "ui",
+      false,
       ANOMALIES_USE_CACHE,
     );
     if (controller !== mine) return;

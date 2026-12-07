@@ -173,7 +173,7 @@ describe("useLogLineLink (4c C3, C4, C6)", () => {
       const done = api.copyLineLink(row, "menu");
       expect(clipboard.write).toHaveBeenCalledTimes(1);
       await done;
-      const [options, searchType, useCache] = vi.mocked(searchService.search).mock
+      const [options, searchType, , useCache] = vi.mocked(searchService.search).mock
         .calls[0] as any[];
       expect(searchType).toBe("other");
       expect(useCache).toBe(false);

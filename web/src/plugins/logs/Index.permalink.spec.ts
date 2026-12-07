@@ -206,7 +206,7 @@ describe("Logs Index — opening a line link (4c C5)", { timeout: 30000 }, () =>
       .mockResolvedValue({ status: 200, data: { hits: [line], is_partial: false } } as any);
     const logs = await land(linkQuery());
     await vi.waitFor(() => expect(permalinkBanner.value?.state).toBe("found"));
-    const [options, searchType, useCache] = search.mock.calls[0] as any[];
+    const [options, searchType, , useCache] = search.mock.calls[0] as any[];
     expect(options.query.query).toMatchObject({ start_time: TS, end_time: TS + 1 });
     expect([searchType, useCache]).toEqual(["other", false]);
     expect(logs).toHaveBeenCalledTimes(1);

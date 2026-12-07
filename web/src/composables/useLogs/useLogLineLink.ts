@@ -167,6 +167,7 @@ export function useLogLineLink() {
       const response = await searchService.search(
         request.options,
         request.searchType,
+        false,
         request.useCache,
       );
       return { status: response.status, data: response.data } as ResolveResult;

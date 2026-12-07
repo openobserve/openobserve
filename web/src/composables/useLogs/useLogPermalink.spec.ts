@@ -159,8 +159,9 @@ describe("useLogPermalink + permalinkResolve (4c C3–C5)", () => {
       beginPermalinkFromUrl(linkQuery({ log_id: "42" }), "default");
       await resolveActivePermalink({ regions: ["us"], clusters: ["c1"] });
       expect(search).toHaveBeenCalledTimes(1);
-      const [options, searchType, useCache] = search.mock.calls[0] as any[];
+      const [options, searchType, multi, useCache] = search.mock.calls[0] as any[];
       expect(searchType).toBe("other");
+      expect(multi).toBe(false);
       expect(useCache).toBe(false);
       expect(options.org_identifier).toBe("default");
       expect(options.signal).toBeInstanceOf(AbortSignal);

@@ -97,6 +97,7 @@ export async function resolveActivePermalink(context: ResolveContext = {}): Prom
     const response = await searchService.search(
       { ...request.options, signal: own.signal },
       request.searchType,
+      false,
       request.useCache,
     );
     result = { status: response.status, data: response.data };
