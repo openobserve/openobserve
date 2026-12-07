@@ -305,7 +305,7 @@ describe("AlertSettings — descendant (binds into ancestor OForm) mode", () => 
     expect(trigger.timezone).toBeTruthy();
   });
 
-  it("period with no even cron step: emits an empty cron", () => {
+  it("a long look back still leaves Notify at most every and the cron alone", () => {
     const host = mountDescendant("false");
     const step = host.findComponent(AlertSettings);
 
@@ -313,8 +313,8 @@ describe("AlertSettings — descendant (binds into ancestor OForm) mode", () => 
 
     const events = step.emitted("update:trigger") as any[];
     const trigger = events[events.length - 1][0];
-    expect(trigger.silence).toBe(300);
-    expect(trigger.cron).toBe("");
+    expect(trigger).toMatchObject({ period: "300", silence: 10 });
+    expect(trigger.cron).toBeUndefined();
   });
 
   describe("Check every, look back and Notify at most every", () => {
@@ -1021,11 +1021,18 @@ describe("AlertSettings — notify and timing in their sections", () => {
     document.body.innerHTML = "";
   });
 
-  const SLOTS = ["settingsNotify", "settingsNotifyMore", "settingsSchedule", "settingsHold"];
+  const SLOTS = [
+    "settingsNotify",
+    "settingsNotifyMore",
+    "settingsNotifyOptional",
+    "settingsHold",
+    "conditionCooldown",
+    "conditionFiring",
+  ];
   function mountSectioned(
     isRealTime: string,
     defaults: Record<string, any> = {},
-    opts: { reveal?: AlertSettingId[]; showAll?: boolean; destinations?: string[] } = {},
+    opts: { reveal?: AlertSettingId[]; destinations?: string[] } = {},
   ) {
     const targets = Object.fromEntries(
       SLOTS.map((slot) => [slot, document.body.appendChild(document.createElement("div"))]),
@@ -1033,7 +1040,6 @@ describe("AlertSettings — notify and timing in their sections", () => {
     const tiers = useAlertSettingTiers({
       available: () => true,
       isSet: () => false,
-      showAll: ref(opts.showAll ?? false),
     });
     (opts.reveal ?? []).forEach(tiers.reveal);
     const applied: Partial<Record<AlertSuggestionId, () => void>> = {};
@@ -1089,14 +1095,15 @@ describe("AlertSettings — notify and timing in their sections", () => {
   const amountInput = (host: VueWrapper, dataTest: string) =>
     host.findAllComponents(OInput).find((i) => i.attributes("data-test") === dataTest)!;
 
-  it.each(["false", "true", "composite"])(
-    "Remind at most every is in Who to tell (is_real_time %s)",
-    (kind) => {
-      const { inSlot } = mountSectioned(kind);
-      expect(inSlot("settingsNotify", "alert-settings-silence-duration-input")).toBe(true);
-      expect(inSlot("settingsSchedule", "alert-settings-silence-duration-input")).toBe(false);
-    },
-  );
+  it.each([
+    ["false", "conditionCooldown"],
+    ["composite", "conditionCooldown"],
+    ["true", "settingsNotifyOptional"],
+  ])("Notify at most every is in its own slot (is_real_time %s)", (kind, slot) => {
+    const { inSlot } = mountSectioned(kind);
+    expect(inSlot(slot, "alert-settings-silence-duration-input")).toBe(true);
+    expect(inSlot("settingsNotify", "alert-settings-silence-duration-input")).toBe(false);
+  });
 
   it.each([
     [90, "90", "min"],
@@ -1144,9 +1151,11 @@ describe("AlertSettings — notify and timing in their sections", () => {
   it.each([
     ["alert-settings-pending-period-input", "pending_period_sec"],
     ["alert-settings-keep-firing-for-input", "keep_firing_for"],
-  ])("with Show all on, an unset %s reads Off and writes nothing", (dataTest, field) => {
+  ])("an added, unset %s reads Off and writes nothing", (dataTest, field) => {
     const unset = { pending_period_sec: 0, keep_firing_for: 0, _ui: { pendingPeriod: 0 } };
-    const { host, values } = mountSectioned("false", unset, { showAll: true });
+    const { host, values } = mountSectioned("false", unset, {
+      reveal: ["holdFor", "keepFiring"],
+    });
     const input = amountInput(host, dataTest);
     expect([input.props("modelValue"), input.props("placeholder")]).toEqual(["", t("common.off")]);
     expect(values()[field]).toBe(0);
@@ -1174,12 +1183,12 @@ describe("AlertSettings — notify and timing in their sections", () => {
     host.unmount();
   });
 
-  it("recovery fields stay hidden while recovery is off, even with Show all", () => {
+  it("recovery destinations stay hidden while recovery is off", () => {
     const { inSlot } = mountSectioned(
       "false",
       { notify_on_recovery: false },
       {
-        showAll: true,
+        reveal: ["recovery"],
         destinations: ["dest-a"],
       },
     );
@@ -1251,19 +1260,16 @@ describe("AlertSettings — notify and timing in their sections", () => {
     ["false", perSvc, "alerts.form.remind.whileFiringEach", "per svc"],
   ])("Notify at most every explains itself for is_real_time %s %j", (kind, values, key, scope) => {
     const { targets } = mountSectioned(kind, values);
-    const info = targets.settingsNotify.querySelectorAll("[aria-label]");
-    expect([...info].map((el) => el.getAttribute("aria-label"))).toContain(
-      t(key, { labels: "svc" }),
-    );
-    const shown = targets.settingsNotify.querySelector(
-      '[data-test="alert-settings-silence-scope"]',
-    );
+    const slot = kind === "true" ? targets.settingsNotifyOptional : targets.conditionCooldown;
+    const row = slot.querySelector('[data-test="alert-settings-silence-row"]')!;
+    expect(row.textContent).toContain(t(key, { labels: "svc" }));
+    const shown = slot.querySelector('[data-test="alert-settings-silence-scope"]');
     expect(shown?.textContent?.trim() ?? null).toBe(scope);
   });
 
   it("composite Must last lives in the condition section", () => {
     const { inSlot } = mountSectioned("composite", {}, { reveal: ["holdFor"] });
     expect(inSlot("settingsHold", "add-alert-hold-for-row")).toBe(true);
-    expect(inSlot("settingsSchedule", "alert-settings-pending-period-input")).toBe(false);
+    expect(inSlot("conditionCooldown", "alert-settings-pending-period-input")).toBe(false);
   });
 });

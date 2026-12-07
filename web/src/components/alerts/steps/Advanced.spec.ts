@@ -433,21 +433,15 @@ describe("Advanced — in the sectioned editor", () => {
     expect(host.findComponent(Advanced).emitted("refresh:templates")).toHaveLength(1);
   });
 
-  it("each message link adds only its own row", () => {
-    const { targets, has } = mountSectioned({}, ["rowTemplate"]);
+  it("the message rows always show in Who to tell, none behind a link", () => {
+    const { targets, has } = mountSectioned();
     expect(has(targets.advancedMessage, "add-alert-row-input-textarea")).toBe(true);
-    expect(has(targets.advancedMessage, "advanced-template-override-select")).toBe(false);
-    expect(has(targets.advancedMessage, "advanced-variables-info-btn")).toBe(false);
+    expect(has(targets.advancedMessage, "advanced-template-override-select")).toBe(true);
+    expect(has(targets.advancedMessage, "advanced-variables-info-btn")).toBe(true);
   });
 
-  it("description starts as + Description, grows on focus, and Remove clears it", async () => {
-    const hidden = mountSectioned();
-    expect(hidden.has(hidden.targets.advancedDetails, "add-alert-description-textarea")).toBe(
-      false,
-    );
-    hidden.host.unmount();
-
-    const { host, targets, has } = mountSectioned({}, ["description"]);
+  it("description always shows and grows on focus", async () => {
+    const { host, targets } = mountSectioned();
     const box = () => targets.advancedDetails.querySelector("textarea") as HTMLTextAreaElement;
     box().value = "page the payments team";
     box().dispatchEvent(new Event("input"));
@@ -457,23 +451,14 @@ describe("Advanced — in the sectioned editor", () => {
     box().dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
     await nextTick();
     expect(box().rows).toBeGreaterThan(3);
-
-    (
-      targets.advancedDetails.querySelector(
-        '[data-test="add-alert-description-row-remove"]',
-      ) as HTMLElement
-    ).click();
-    await flushPromises();
-    expect(hostForm(host).state.values.description).toBe("");
-    expect(has(targets.advancedDetails, "add-alert-description-textarea")).toBe(false);
   });
 
   it.each([
-    ["alert-tags-input", {}, false],
+    ["alert-tags-input", {}, true],
     ["alert-tags-input", { tags: ["a"] }, true],
-    ["alert-priority-select", {}, false],
+    ["alert-priority-select", {}, true],
     ["alert-priority-select", { priority: 2 }, true],
-  ])("%s with %o shows: %s", (dt, values, shown) => {
+  ])("%s with %o shows: %s (Advanced rows always render)", (dt, values, shown) => {
     const { host } = mountSectioned(values);
     expect(host.find(`[data-test="${dt}"]`).exists()).toBe(shown);
   });

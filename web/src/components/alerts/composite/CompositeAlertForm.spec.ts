@@ -143,22 +143,21 @@ describe("CompositeAlertForm", () => {
     );
   });
 
-  it("lays sub-alerts, expression and settings out as setting rows with the explainer behind an info icon", () => {
+  it("lays expression and settings out as setting rows with the explainer behind an info icon", () => {
     const wrapper = mountForm(draft());
     const rows = wrapper.findAll("[data-o-setting-row]");
 
     expect(rows.map((row) => row.attributes("data-test"))).toEqual([
-      "alerts-composite-sub-alerts-row",
       "alerts-composite-expression-row",
       "alerts-composite-warning-row",
       "alerts-composite-stale-policy-row",
     ]);
-    expect(rows[1].find('[data-test="alerts-composite-expression-builder"]').exists()).toBe(true);
+    expect(rows[0].find('[data-test="alerts-composite-expression-builder"]').exists()).toBe(true);
     expect(
       wrapper.find('[data-test="alerts-composite-expression-row-info"]').attributes("aria-label"),
     ).toBe(i18n.global.t("alerts.composite.banner"));
     expect(wrapper.text()).not.toContain(i18n.global.t("alerts.composite.banner"));
-    expect(rows[3].find('[data-test="alerts-composite-stale-policy-help"]').exists()).toBe(true);
+    expect(rows[2].find('[data-test="alerts-composite-stale-policy-help"]').exists()).toBe(true);
   });
 
   it("defaults Warning to firing and stale children to explicit use-last-state", () => {
@@ -314,11 +313,8 @@ describe("CompositeAlertForm in the sectioned editor", () => {
   it.each<[AlertSettingId, string]>([
     ["compositeWarningCounts", "alerts-composite-warning-row"],
     ["compositeStalePolicy", "alerts-composite-stale-policy-row"],
-  ])("%s is hidden until added", async (id, row) => {
-    const { wrapper, tiers } = mountSectioned(draft());
-    expect(wrapper.find(`[data-test="${row}"]`).exists()).toBe(false);
-    tiers.reveal(id);
-    await flushPromises();
+  ])("%s always shows: its home is the Advanced tab", async (id, row) => {
+    const { wrapper } = mountSectioned(draft());
     expect(wrapper.find(`[data-test="${row}"]`).exists()).toBe(true);
   });
 });

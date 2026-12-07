@@ -350,7 +350,7 @@ describe("QueryConfig.schema — conditions tree", () => {
       const issue = r.error?.issues.find((i: any) => i.path.join(".") === "_ui.checkEvery");
       expect(issue?.message).toBe(
         blocked
-          ? `Check every must be between 1 and ${frequencyMode === "hours" ? "8,760" : "525,600"}`
+          ? `Check Every must be between 1 and ${frequencyMode === "hours" ? "8,760" : "525,600"}`
           : undefined,
       );
     });

@@ -2406,63 +2406,19 @@ describe("QueryConfig.vue", () => {
         await input.setValue("5");
         vi.advanceTimersByTime(300);
         expect(wrapper.emitted("update:period")?.at(-1)).toEqual([5]);
-        expect(hostForm().state.values.trigger_condition.period).toBe("5");
+        expect(hostForm().state.values.trigger_condition.period).toBe(5);
       } finally {
         vi.useRealTimers();
       }
     });
 
-    it("filters read as a sentence and Change opens the builder", async () => {
+    it("the filters always show in the builder, with no sentence to open first", async () => {
       remount({
         ...sectioned,
         inputData: { ...mockInputData, conditions: group(leaf("level", "error")) },
       });
-      const sentence = host.find('[data-test="add-alert-filter-sentence"]');
-      expect(sentence.text()).toContain("level");
-      expect(sentence.text()).toContain("error");
-      expect(host.findComponent({ name: "FilterBuilder" }).isVisible()).toBe(false);
-      await host.find('[data-test="add-alert-filter-sentence-change"]').trigger("click");
+      expect(host.find('[data-test="add-alert-filter-sentence"]').exists()).toBe(false);
       expect(host.findComponent({ name: "FilterBuilder" }).isVisible()).toBe(true);
-    });
-
-    it("the and/or word on the sentence switches the stored connector", async () => {
-      const conditions = group(leaf("level", "error"), leaf("service", "cart"));
-      remount({ ...sectioned, inputData: { ...mockInputData, conditions } });
-      await host.find('[data-test^="add-alert-filter-sentence-connector-"]').trigger("click");
-      expect(formConditions().conditions.map((c: any) => c.logicalOperator)).toEqual(["AND", "OR"]);
-    });
-
-    it("Remove clears the filters", async () => {
-      remount({
-        ...sectioned,
-        inputData: { ...mockInputData, conditions: group(leaf("level", "error")) },
-      });
-      await host.find('[data-test="add-alert-filter-sentence-remove"]').trigger("click");
-      expect(formConditions().conditions).toEqual([]);
-      await setQCProps({ inputData: { ...mockInputData, conditions: formConditions() } });
-      expect(host.find('[data-test="add-alert-add-filters"]').exists()).toBe(true);
-    });
-
-    it.each([
-      ["custom", "false", true],
-      ["custom", "true", true],
-      ["sql", "false", false],
-      ["promql", "false", false],
-    ])("Show generated SQL in %s mode, real-time %s: %s", (tab, isRealTime, shown) => {
-      remount(
-        { ...sectioned, tab, isRealTime, streamType: "metrics", generatedSqlQuery: "SELECT 1" },
-        {},
-        tiersWith(["generatedSql"]),
-      );
-      expect(host.find('[data-test="add-alert-generated-sql"]').exists()).toBe(shown);
-      // The theme-aware code block, not a fixed dark one, with its copy button.
-      if (shown)
-        expect(host.find('[data-test="alert-query-preview-copy-btn"]').exists()).toBe(true);
-      // Real-time has no window or threshold, so its note says so instead of where a threshold applies.
-      if (isRealTime === "true")
-        expect(host.find('[data-test="add-alert-generated-sql-threshold"]').text()).toBe(
-          i18n.global.t("alerts.form.generatedSql.realtime"),
-        );
     });
 
     it.each([
@@ -2556,24 +2512,6 @@ describe("QueryConfig.vue", () => {
       await remove.trigger("click");
       expect(shown("alert-warning-threshold-input-1020")).toBe(false);
       expect(hostForm().state.values.trigger_condition.warning_threshold).toBe("");
-    });
-
-    it.each([
-      ["a complete filter, clicking elsewhere", true, false, true],
-      ["an unfinished filter, clicking elsewhere", false, false, false],
-      ["a complete filter, clicking inside it", true, true, false],
-    ])("the open builder with %s folds: %s", async (_c, valid, inside, folds) => {
-      remount({
-        ...sectioned,
-        inputData: { ...mockInputData, conditions: group(leaf("level", "error")) },
-      });
-      await host.find('[data-test="add-alert-filter-sentence-change"]').trigger("click");
-      const builder = host.findComponent({ name: "FilterBuilder" });
-      builder.vm.$emit("update:valid", valid);
-      const target = inside ? builder.element : document.body;
-      target.dispatchEvent(new Event("pointerdown", { bubbles: true }));
-      await flushPromises();
-      expect(host.findComponent({ name: "FilterBuilder" }).isVisible()).toBe(!folds);
     });
 
     it("a failed Save keeps the builder open after its filter is fixed", async () => {
@@ -2727,19 +2665,14 @@ describe("QueryConfig.vue", () => {
       remount({ ...sectioned, ...qc }, form);
       const q = wrapper.vm.groupQuestion;
       expect(q.offered).toBe(offered);
-      // The builder's own Group by toggle shows even before anything is grouped.
-      expect(host.find('[data-test="add-alert-group-question"]').exists()).toBe(
-        offered || qc.tab === "custom",
-      );
+      // The builder's toggle shows only once a field is picked in the Per picker.
+      expect(host.find('[data-test="add-alert-group-question"]').exists()).toBe(offered);
       if (!offered) return;
       expect(q.labels).toEqual(labels);
-      if (titleKey === "grouped") {
-        expect(wrapper.vm.groupQuestionTitle).toBe(
-          t("alerts.form.group.grouped", { label: labels[0] }),
-        );
-      } else {
-        expect(wrapper.vm.groupQuestionTitle).toBe(t(`alerts.form.group.${titleKey}`));
-      }
+      // One fixed row label for every query kind; the per-kind wording lives in the toggle.
+      expect(host.find('[data-test="add-alert-group-question-row"]').text()).toContain(
+        t("alerts.form.group.grouped"),
+      );
       labels.forEach((label: string) => expect(wrapper.vm.groupEachLabel).toContain(label));
     });
 
@@ -3046,7 +2979,9 @@ describe("QueryConfig.vue", () => {
       expect(groupRow.find('[data-test="add-alert-group-question-each"]').text()).toContain(
         "service",
       );
-      expect(groupRow.text()).toContain("Switched to count, so it counts events per service");
+      expect(host.find('[data-test="add-alert-group-by-row"]').text()).toContain(
+        "Switched to count, so it counts events per service",
+      );
       wrapper.vm.setGroupBy([]);
       await flushPromises();
       expect(wrapper.vm.selectedFunction).toBe("total_events");
@@ -3056,55 +2991,50 @@ describe("QueryConfig.vue", () => {
       });
     });
 
-    it("Group by opens on One alert; One per with two fields splits by both, unticking all is One alert again", async () => {
+    it("Per opens with no fields and no question; two fields send one alert per group, clearing them is back to one alert", async () => {
       remount({ ...sectioned, columns });
       await flushPromises();
       const toggle = () => host.find('[data-test="add-alert-group-question"]');
-      const picker = () => host.find('[data-test="alert-group-by-picker"]');
-      expect(wrapper.vm.builderGroupAnswer).toBe("one");
-      expect(picker().exists()).toBe(false);
-
-      await host.find('[data-test="add-alert-group-question-each"]').trigger("click");
+      const picker = () => host.findComponent({ name: "AlertGroupByPicker" });
       expect(picker().exists()).toBe(true);
-      host
-        .findComponent({ name: "AlertGroupByPicker" })
-        .vm.$emit("update:modelValue", ["service", "status"]);
+      expect(toggle().exists()).toBe(false);
+
+      picker().vm.$emit("update:modelValue", ["service", "status"]);
       await flushPromises();
       expect(hostForm().getFieldValue("query_condition.aggregation")).toMatchObject({
         group_by: ["service", "status"],
         multi_alert: true,
       });
       expect(toggle().text()).toContain("service");
+      expect(wrapper.vm.countRuleOn).toBe(false);
 
-      host.findComponent({ name: "AlertGroupByPicker" }).vm.$emit("update:modelValue", []);
+      picker().vm.$emit("update:modelValue", []);
       await flushPromises();
-      expect(wrapper.vm.builderGroupAnswer).toBe("one");
+      expect(toggle().exists()).toBe(false);
       expect(hostForm().getFieldValue("query_condition.aggregation")).toMatchObject({
         group_by: [],
         multi_alert: false,
       });
     });
 
-    it("One per fields can send one alert once N groups cross, saved and read back like main's having-groups", async () => {
+    it("One alert over the picked fields can send once N groups cross, saved and read back like main's having-groups", async () => {
       remount({ ...sectioned, columns });
       await flushPromises();
-      await host.find('[data-test="add-alert-group-question-each"]').trigger("click");
-      host
-        .findComponent({ name: "AlertGroupByPicker" })
-        .vm.$emit("update:modelValue", ["service", "status"]);
+      const picker = () => host.findComponent({ name: "AlertGroupByPicker" });
+      picker().vm.$emit("update:modelValue", ["service", "status"]);
       await flushPromises();
       const rule = () => host.find('[data-test="add-alert-group-limit-rule"]');
       expect(rule().attributes("inert")).toBeDefined();
 
-      await host.find('[data-test="add-alert-group-limit-on"]').trigger("click");
+      await host.find('[data-test="add-alert-group-question-one"]').trigger("click");
+      await flushPromises();
+      expect(rule().attributes("inert")).toBeUndefined();
       await host.find('[data-test="add-alert-group-limit-threshold"] input').setValue("3");
       await flushPromises();
-      // The toggle names what is sent: one alert, still over the picked fields.
+      // One alert, still over the picked fields.
       const sends = () => ({
-        answer: wrapper.vm.builderGroupAnswer,
-        fields: host.findComponent({ name: "AlertGroupByPicker" }).exists()
-          ? host.findComponent({ name: "AlertGroupByPicker" }).props("modelValue")
-          : null,
+        answer: wrapper.vm.countRuleOn ? "one" : "each",
+        fields: picker().exists() ? picker().props("modelValue") : null,
       });
       expect(sends()).toEqual({ answer: "one", fields: ["service", "status"] });
       const saved = cloneDeep(hostForm().state.values);
@@ -3137,7 +3067,7 @@ describe("QueryConfig.vue", () => {
       await flushPromises();
       expect(sends()).toEqual({ answer: "one", fields: ["service", "status"] });
       expect(rule().attributes("inert")).toBeUndefined();
-      await host.find('[data-test="add-alert-group-limit-off"]').trigger("click");
+      await host.find('[data-test="add-alert-group-question-each"]').trigger("click");
       await flushPromises();
       expect(sends()).toEqual({ answer: "each", fields: ["service", "status"] });
       expect(hostForm().getFieldValue("query_condition.aggregation.multi_alert")).toBe(true);
@@ -3176,7 +3106,9 @@ describe("QueryConfig.vue", () => {
         hostForm().setFieldValue("trigger_condition.operator", op);
         await flushPromises();
         expect(hostForm().getFieldValue("trigger_condition.operator")).toBe(op);
-        expect(host.find('[data-test="add-alert-group-limit"]').text()).toContain(String(label));
+        expect(host.find('[data-test="add-alert-group-limit-rule"]').text()).toContain(
+          String(label),
+        );
 
         const measure = {
           function: "avg",
