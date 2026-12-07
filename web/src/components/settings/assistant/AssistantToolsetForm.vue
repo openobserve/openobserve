@@ -511,7 +511,9 @@ const DRAFT_FIELD_LABELS = {
 const PRESET_LOGOS: Record<string, string> = {
   datadog: "datadog",
   dynatrace: "dynatrace",
+  github: "github",
   grafana: "grafana",
+  kubernetes: "kubernetes",
 };
 
 const props = withDefaults(
