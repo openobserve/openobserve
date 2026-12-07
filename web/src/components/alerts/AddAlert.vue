@@ -413,7 +413,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                             :loading="isFetchingStreams"
                             :option-size="streamRowSize"
                             :group-header-class="GROUP_HEADER_CLASS"
-                            class="w-full! min-w-0 flex-1"
+                            :dropdown-style="STREAM_MENU"
+                            class="w-80! max-w-full min-w-0"
                             :disabled="beingUpdated || anomalyEditMode || !formData.stream_type"
                             @update:model-value="updateStreamFields($event)"
                           >
@@ -2753,6 +2754,7 @@ export default defineComponent({
 
     return {
       GROUP_HEADER_CLASS,
+      STREAM_MENU: { minWidth: "min(28rem, calc(100vw - 2rem))" },
       streamRowSize,
       raw,
       siemDetectionId,

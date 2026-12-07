@@ -1089,7 +1089,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :options="timezoneSelectOptions"
               searchable
               :placeholder="t('alerts.queryConfig.timezonePlaceholder')"
-              class="w-75!"
+              class="w-44!"
+              :dropdown-style="TIMEZONE_MENU"
               @update:model-value="onCronTimezoneChange"
             />
             <OTooltip v-if="cronTimezone" :content="raw(cronTimezone)" side="bottom" />
@@ -3042,6 +3043,8 @@ export default defineComponent({
     // computed() so the labels re-resolve on a locale change; the `value`s are
     // the frequency-mode identifiers and stay literal.
     // Cron is reached from its own "+ Use a cron schedule" link, not the unit list.
+    // The field stays narrow; the menu keeps room for long zone names.
+    const TIMEZONE_MENU = { minWidth: "18rem" };
     const frequencyUnitOptions = computed(() => [
       { label: t("alerts.form.units.minutes"), value: "minutes" },
       { label: t("alerts.form.units.hours"), value: "hours" },
@@ -4016,6 +4019,7 @@ export default defineComponent({
       timezoneSelectOptions,
       onFrequencyUnitChange,
       frequencyUnitOptions,
+      TIMEZONE_MENU,
       onCronExpressionChange,
       onCronTimezoneChange,
       logMeasureColumn,
