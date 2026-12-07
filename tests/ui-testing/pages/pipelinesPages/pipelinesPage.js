@@ -156,6 +156,7 @@ export class PipelinesPage {
         // OInput inner native input — `.fill()` MUST target the `-field`
         // variant per §4 (the wrapper isn't the input).
         this.pipelineSearchInputField = page.locator('[data-test="pipeline-list-search-input-field"]');
+        this.listEditButtons = page.locator('[data-test$="-update-pipeline"]');
         this.deletionSuccessMessage = page.locator('[data-test-message="Pipeline deleted successfully"]')
         this.sqlEditor = page.locator('[data-test="scheduled-pipeline-sql-editor"]');
         // Get the innermost Monaco editor element (handles nested .monaco-editor elements)
@@ -4337,6 +4338,162 @@ export class PipelinesPage {
     async expectOutputStreamNodePresent() {
         await expect(this.pipelineNodeOutputStreamNode.first())
             .toBeVisible({ timeout: 30000 });
+    }
+
+    // ========== Run outcomes: list state, last error, history ==========
+
+    /** `kind` is the node's data-test middle, e.g. 'input-stream'; pass `page` for an editor open in another tab. */
+    editorNode(kind, page = this.page) {
+        return page.locator(`[data-test="pipeline-node-${kind}-node"]`);
+    }
+
+    pipelineStateBadge(pipelineName) {
+        return this.page.locator(`[data-test="pipeline-list-${pipelineName}-state"]`);
+    }
+
+    get pipelineErrorDialog() {
+        return this.page.locator('[data-test="pipelines-list-error-dialog"]');
+    }
+
+    async openListFilteredTo(pipelineName) {
+        await this.openPipelineMenu();
+        await this.fillPipelineListSearch(pipelineName);
+        await expect(this.page.locator(`[data-test="pipeline-list-name-cell-${pipelineName}"]`))
+            .toBeVisible({ timeout: 20000 });
+    }
+
+    async openViewErrorDialog(pipelineName) {
+        await this.page.locator(`[data-test="pipeline-list-${pipelineName}-more-options"]`).click();
+        await this.page.locator(`[data-test="pipeline-list-${pipelineName}-view-error-action"]`).click();
+        await expect(this.pipelineErrorDialog).toBeVisible({ timeout: 10000 });
+    }
+
+    get historyDetailsDialog() {
+        return this.page.locator('[data-test="pipeline-history-details-dialog"]');
+    }
+
+    /** History rows of one pipeline; rows carry no per-row test id, so they are matched by name. */
+    historyRowsFor(pipelineName) {
+        return this.page.locator('[data-test="pipeline-history-table"] tbody tr').filter({ hasText: pipelineName });
+    }
+
+    historyRowWithStatus(pipelineName, status) {
+        const badge = this.page.locator(`[data-test="pipeline-history-status-badge"][data-test-status="${status}"]`);
+        return this.historyRowsFor(pipelineName).filter({ has: badge }).first();
+    }
+
+    historyRowStatusBadge(row) {
+        return row.locator('[data-test="pipeline-history-status-badge"]');
+    }
+
+    async closeHistoryDetails() {
+        await this.page.keyboard.press('Escape');
+    }
+
+    async filterHistoryToPipeline(pipelineName) {
+        const select = this.page.locator('[data-test="pipeline-history-search-select"]');
+        await select.click();
+        await this.page.keyboard.type(pipelineName);
+        await this.page.getByRole('option', { name: pipelineName, exact: true }).click();
+    }
+
+    // ========== Pipeline JSON editor ==========
+
+    get jsonEditorDrawer() {
+        return this.page.locator('[data-test="pipeline-editor-json-editor-drawer"]');
+    }
+
+    async openPipelineJsonEditor() {
+        await this.page.locator('[data-test="pipeline-json-edit-btn"]').click();
+        await expect(this.page.locator('[data-test="common-json-editor"]')).toBeVisible({ timeout: 15000 });
+    }
+
+    /** Reads or replaces the JSON editor's Monaco model; returns the value it now holds, or null until mounted. */
+    async _jsonEditorValue(next = null, flush = false) {
+        return this.page.locator('[data-test="common-json-editor"]').evaluate((el, [text, blur]) => {
+            const target = (window.monaco?.editor?.getEditors?.() ?? [])
+                .find((ed) => { const node = ed.getDomNode?.(); return node && el.contains(node); });
+            if (!target) return null;
+            if (text !== null) target.setValue(text);
+            // Save reads the editor's 300 ms debounced copy; a blur flushes it so Save sends this text.
+            if (blur) { target.focus(); el.ownerDocument.activeElement?.blur(); }
+            return target.getValue();
+        }, [next, flush]);
+    }
+
+    async readPipelineJson() {
+        let text = null;
+        await expect.poll(async () => (text = await this._jsonEditorValue()), { timeout: 15000 }).toBeTruthy();
+        return JSON.parse(text);
+    }
+
+    async writePipelineJson(pipeline) {
+        const text = JSON.stringify(pipeline, null, 2);
+        await expect.poll(() => this._jsonEditorValue(text, true), { timeout: 15000 }).toBe(text);
+    }
+
+    async saveFromJsonEditor() {
+        await this.page.locator('[data-test="json-editor-save"]').click();
+    }
+
+    /** Runs `save` and returns the pipeline-update PUT it fires. */
+    async saveAndGetUpdateResponse(save) {
+        const [response] = await Promise.all([
+            this.page.waitForResponse((r) => /\/api\/[^/]+\/pipelines$/.test(r.url()) && r.request().method() === 'PUT'),
+            save(),
+        ]);
+        return response;
+    }
+
+    // ========== Scheduled query node: cron mode ==========
+
+    pipelineListRow(pipelineName) {
+        return this.page.locator('[data-test="pipeline-list-table"] tbody tr')
+            .filter({ has: this.page.locator(`[data-test="pipeline-list-name-cell-${pipelineName}"]`) });
+    }
+
+    get cronToggle() {
+        return this.page.locator('[data-test="scheduled-pipeline-cron-toggle-btn"]')
+            .locator('xpath=descendant-or-self::*[@role="switch"]');
+    }
+
+    get cronInput() {
+        return this.page.locator('[data-test="scheduled-pipeline-cron-input-field"]')
+            .locator('xpath=descendant-or-self::input');
+    }
+
+    async openScheduledQueryNode() {
+        await this.queryNode.first().waitFor({ state: 'visible', timeout: 30000 });
+        await this.queryNode.first().click();
+        await this.waitForScheduledPipelineDialog();
+    }
+
+    async switchScheduleToCron(expression) {
+        await expect(this.cronToggle).not.toBeChecked();
+        await this.cronToggle.click();
+        await expect(this.cronToggle).toBeChecked();
+        await this.cronInput.fill(expression);
+        await expect(this.cronInput).toHaveValue(expression);
+    }
+
+    // ========== List: type tabs and bulk actions ==========
+
+    async selectListTab(tab) {
+        await this.page.locator(`[data-test="pipeline-list-tabs"] [data-test="tab-${tab}"]`).click();
+    }
+
+    async selectListRow(pipelineName) {
+        await this.pipelineListRow(pipelineName).locator('[data-test="o2-table-select-cell"]').getByRole('checkbox').click();
+    }
+
+    /** @param {'pause'|'resume'|'delete'} action - delete is confirmed in its dialog */
+    async bulkAction(action) {
+        await this.page.locator(`[data-test="pipeline-list-${action}-pipelines-btn"]`).click();
+        if (action === 'delete') {
+            const confirm = this.page.locator('[data-test="confirm-dialog"]');
+            await expect(confirm).toBeVisible({ timeout: 10000 });
+            await confirm.locator('[data-test="o-dialog-primary-btn"]').click();
+        }
     }
 
 }

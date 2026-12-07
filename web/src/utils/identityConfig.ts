@@ -45,11 +45,17 @@ export async function loadIdentityConfig(orgIdentifier: string): Promise<Service
   }
 }
 
+/** Removed, not invalidated: a lookup still running would otherwise store its old answer as fresh. */
+export function clearCorrelationAnswers(orgIdentifier: string): void {
+  queryClient.removeQueries({ queryKey: serviceStreamKeys.correlations(orgIdentifier) });
+}
+
 /**
  * Clear cached identity config for a specific organization
  * Useful when organization settings change
  */
 export function clearIdentityConfigCache(orgIdentifier: string): void {
+  clearCorrelationAnswers(orgIdentifier);
   queryClient.removeQueries({
     queryKey: serviceStreamKeys.identityConfig(orgIdentifier),
     exact: true,
@@ -62,7 +68,9 @@ export function clearIdentityConfigCache(orgIdentifier: string): void {
  */
 export function clearAllIdentityConfigCache(): void {
   queryClient.removeQueries({
-    predicate: (query) => isServiceStreamKey(query.queryKey, "identityConfig"),
+    predicate: (query) =>
+      isServiceStreamKey(query.queryKey, "identityConfig") ||
+      isServiceStreamKey(query.queryKey, "correlation"),
   });
 }
 
