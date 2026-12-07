@@ -43,9 +43,14 @@ use crate::search::{
     utils::{SearchStreamGuard, StreamPermissionResourceType},
 };
 
-/// An error that ends a search stream, as the SSE event the client receives.
+/// An error in a search stream, as the SSE event the client receives.
 pub(crate) trait StreamError: std::fmt::Display + Send + 'static {
     fn event(&self) -> StreamResponses;
+
+    /// Whether the stream sends nothing after this error, so dropping it no longer cancels.
+    fn ends_stream(&self) -> bool {
+        true
+    }
 }
 
 impl StreamError for infra::errors::Error {
@@ -61,6 +66,11 @@ impl StreamError for QueryError {
             *query_index = Some(self.query_index);
         }
         event
+    }
+
+    // The other queries keep running until the multi search sends Done.
+    fn ends_stream(&self) -> bool {
+        false
     }
 }
 
@@ -262,7 +272,9 @@ fn sse_response<E: StreamError>(
                 v
             }
             Err(err) => {
-                guard.mark_finished();
+                if err.ends_stream() {
+                    guard.mark_finished();
+                }
                 log::error!("[HTTP2_STREAM trace_id {trace_id}] Error in search stream: {err}");
                 err.event()
             }
@@ -473,6 +485,18 @@ mod tests {
         let single = infra::errors::Error::Message("broken".to_string());
         let event = serde_json::to_value(single.event()).unwrap();
         assert!(event.get("query_index").is_none());
+    }
+
+    #[test]
+    fn only_a_single_search_error_ends_the_stream() {
+        use super::{QueryError, StreamError};
+
+        let err = QueryError {
+            query_index: 0,
+            error: infra::errors::Error::Message("broken".to_string()),
+        };
+        assert!(!err.ends_stream());
+        assert!(infra::errors::Error::Message("broken".to_string()).ends_stream());
     }
 
     #[test]

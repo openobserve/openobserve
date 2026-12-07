@@ -18,14 +18,8 @@ use std::{cmp::Ordering, collections::BinaryHeap};
 use config::utils::json::Value;
 use search_service::streaming::sorting::{compare_numeric_values, compare_string_values};
 
-/// Incremental top-k heap for merging hits across partitions.
-///
-/// Feed one partition at a time via `push_hits` — the heap never exceeds k elements
-/// regardless of how many partitions exist. Peak memory = k + one_partition_size,
-/// not total_partitions × partition_size.
-///
-/// Honors all N ORDER BY columns in order: primary sort first, secondary as tiebreaker,
-/// and so on — matching the SQL semantics of multi-column ORDER BY.
+/// Top-k heap fed one partition at a time, so memory is k plus one partition.
+/// Orders by every ORDER BY column in turn, as SQL does.
 pub(super) struct TopKHeap {
     heap: BinaryHeap<std::cmp::Reverse<HeapHit>>,
     k: usize,
@@ -123,13 +117,8 @@ impl TopKHeap {
     }
 }
 
-/// Wrapper around a JSON hit that implements `Ord` across all ORDER BY columns.
-///
-/// Direction-aware so that `Reverse<HeapHit>` always evicts the "current worst":
-/// - DESC col: ascending cmp → `Reverse` = min-heap → evicts smallest → keeps k largest
-/// - ASC  col: descending cmp → `Reverse` = max-heap → evicts largest  → keeps k smallest
-///
-/// Tiebreaking proceeds to the next column just as SQL does.
+/// A hit ordered so `Reverse<HeapHit>` evicts the worst row: a DESC column keeps the k
+/// largest, an ASC column the k smallest, and ties fall to the next column.
 struct HeapHit {
     hit: Value,
     /// (col_name, is_descending, is_numeric) in ORDER BY order.

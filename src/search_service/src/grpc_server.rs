@@ -462,7 +462,6 @@ impl Search for Searcher {
     }
 }
 
-/// A 503 stays decodable by the caller; other errors keep the text callers already parse.
 /// The gRPC reply of a search: its serialized result, or the status its error maps to.
 fn search_reply<T: serde::Serialize>(
     trace_id: String,
@@ -474,6 +473,7 @@ fn search_reply<T: serde::Serialize>(
     Ok(Response::new(SearchResponse { trace_id, response }))
 }
 
+/// A 503 stays decodable by the caller; other errors keep the text callers already parse.
 fn search_error_status(e: &infra::errors::Error, context: &str) -> Status {
     e.to_unavailable_status()
         .unwrap_or_else(|| Status::internal(format!("{context}: {e}")))

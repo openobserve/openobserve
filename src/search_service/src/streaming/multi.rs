@@ -548,11 +548,8 @@ mod tests {
         assert_eq!(responses[0].function_error[0], "clamped");
     }
 
-    /// Test that a valid #ResultArray# VRL function is applied to the combined 2D array
-    /// and the transformed results are sent back with correct query_index values.
-    ///
-    /// VRL: Takes the 2D input array, builds a new 2D array where each inner array has
-    /// a single summary object with a "total" field = length of that query's hits.
+    /// A #ResultArray# VRL maps each query's hits to one `total` row, and each output array
+    /// goes back under its own query_index.
     #[test]
     fn test_apply_vrl_result_array_transforms_and_splits() {
         let vrl_fn = r#"#ResultArray#
