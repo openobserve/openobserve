@@ -4181,7 +4181,7 @@
           "note": "تتبع وإدارة الحوادث بكفاءة"
         },
         "sre_agent": {
-          "name": "وكيل SRE",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "عمليات SRE الآلية والرؤى"
         },
         "ai_assistant": {
@@ -36350,6 +36350,7 @@
   "autoInvestigate": {
     "greeting": "ما الذي يجب أن نحقّق فيه؟",
     "greetingNamed": "ما الذي يجب أن نحقّق فيه، {name}؟",
+    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
     "placeholder": "صِف ما حدث من خلل، أو الصق رابط تنبيه أو حادث.",
     "cards": {
       "whyAlertFired": {
@@ -38511,6 +38512,7 @@
     "welcome": {
       "lastRange": "آخر {period}",
       "launcher": {
+        "fixedOff": "{agent}: {reason}",
         "ask": "اسأل",
         "inputName": "اسأل {product}",
         "recentThreads": "المحادثات الأخيرة",
@@ -39769,7 +39771,7 @@
       "redirect": "عنوان عودة هذا التطبيق غير مسموح به.",
       "request": "هذا الطلب غير صالح. ابدأ من جديد من تطبيقك.",
       "expired": "انتهت صلاحية هذا الطلب. ابدأ من جديد من تطبيقك.",
-      "session": "لقد سجّلت الدخول بحساب مختلف. ابدأ من جديد من تطبيقك.",
+      "session": "تغيّر تسجيل دخولك بعد فتح هذه الصفحة. سجّل الدخول مرة أخرى، ثم ابدأ من جديد من تطبيقك.",
       "notAllowedLocal": "أوقفت مؤسستك التطبيقات على أجهزة الأشخاص.",
       "notAllowedWeb": "أوقفت مؤسستك تطبيقات الويب.",
       "notAllowedBlocked": "هذا التطبيق محظور على هذا الخادم.",

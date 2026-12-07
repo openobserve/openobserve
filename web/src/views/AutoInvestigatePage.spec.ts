@@ -41,7 +41,10 @@ vi.mock("@/composables/assistant", async () => {
   };
 });
 
-vi.mock("vue-router", () => ({ useRoute: () => mocks.route }));
+vi.mock("vue-router", () => ({
+  useRoute: () => mocks.route,
+  useRouter: () => ({ push: () => Promise.resolve() }),
+}));
 vi.mock("./home/useThreadUrl", () => ({ useThreadUrlSync: mocks.threadSync }));
 vi.mock("./AssistantView.vue", () => ({
   __esModule: true,
@@ -91,6 +94,7 @@ vi.mock("./home/HomeChatsRail.vue", () => ({
   default: {
     name: "HomeChatsRail",
     props: { investigations: Boolean, thread: Boolean },
+    emits: ["close"],
     template:
       '<div data-test="chats-rail-stub" :data-investigations="String(investigations)" :data-thread="String(thread)" />',
   },
@@ -119,6 +123,7 @@ describe("AutoInvestigatePage", () => {
     expect(wrapper.find('[data-test="launcher-stub"]').exists()).toBe(false);
     expect(wrapper.element.classList).toContain("overflow-hidden");
     expect(wrapper.element.classList).toContain("h-full");
+    expect(wrapper.find('[data-test="auto-investigate"]').exists()).toBe(false);
     expect(wrapper.get('[data-test="auto-investigate-thread"]').classes()).toContain("min-h-0");
     wrapper.unmount();
     expect(threadHost.value).toBe("home");
@@ -149,8 +154,8 @@ describe("AutoInvestigatePage", () => {
   it("shows the four investigate cards and no prompt list; a card fills the Ask box", async () => {
     const wrapper = mountPage();
     await flushPromises();
-    const cards = wrapper.findAll('[data-test^="assistant-home-capability-"]');
-    expect(cards.map((card) => card.text())).toEqual([
+    const cards = wrapper.findAll('[data-test^="assistant-capability-"][type="button"]');
+    expect(cards.map((card) => card.get(".font-medium").text())).toEqual([
       enUS.autoInvestigate.cards.whyAlertFired.title,
       enUS.autoInvestigate.cards.investigateIncident.title,
       enUS.autoInvestigate.cards.errorSpike.title,
@@ -170,6 +175,6 @@ describe("AutoInvestigatePage", () => {
       "not_entitled",
     );
     expect(wrapper.find('[data-test="launcher-stub"]').exists()).toBe(false);
-    expect(wrapper.find('[data-test^="assistant-home-capability-"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test^="assistant-capability-"]').exists()).toBe(false);
   });
 });

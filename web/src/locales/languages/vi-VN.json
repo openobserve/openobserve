@@ -4181,7 +4181,7 @@
           "note": "Theo dõi và quản lý sự cố hiệu quả"
         },
         "sre_agent": {
-          "name": "Tác nhân SRE",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "Vận hành và phân tích SRE tự động"
         },
         "ai_assistant": {
@@ -36350,6 +36350,7 @@
   "autoInvestigate": {
     "greeting": "Chúng ta nên điều tra gì?",
     "greetingNamed": "Chúng ta nên điều tra gì, {name}?",
+    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
     "placeholder": "Mô tả điều gì đã xảy ra, hoặc dán liên kết cảnh báo hoặc sự cố",
     "cards": {
       "whyAlertFired": {
@@ -38511,6 +38512,7 @@
     "welcome": {
       "lastRange": "{period} qua",
       "launcher": {
+        "fixedOff": "{agent}: {reason}",
         "ask": "Hỏi",
         "inputName": "Hỏi {product}",
         "recentThreads": "Cuộc trò chuyện gần đây",
@@ -39769,7 +39771,7 @@
       "redirect": "Địa chỉ trả về của ứng dụng này không được phép.",
       "request": "Yêu cầu này không hợp lệ. Hãy bắt đầu lại từ ứng dụng của bạn.",
       "expired": "Yêu cầu này đã hết hạn. Hãy bắt đầu lại từ ứng dụng của bạn.",
-      "session": "Bạn đã đăng nhập bằng một tài khoản khác. Hãy bắt đầu lại từ ứng dụng của bạn.",
+      "session": "Đăng nhập của bạn đã thay đổi sau khi trang này được mở. Vui lòng đăng nhập lại, rồi bắt đầu lại từ ứng dụng của bạn.",
       "notAllowedLocal": "Tổ chức của bạn đã tắt ứng dụng trên máy tính người dùng.",
       "notAllowedWeb": "Tổ chức của bạn đã tắt ứng dụng web.",
       "notAllowedBlocked": "Ứng dụng này bị chặn trên máy chủ này.",
