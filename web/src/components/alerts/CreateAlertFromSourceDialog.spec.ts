@@ -262,6 +262,48 @@ describe("CreateAlertFromSourceDialog", () => {
     expect((emitted![0][0] as AlertPrefill).thresholdShape).toBe("matching-rows");
   });
 
+  it("confirms the picked stream with that stream's own query", async () => {
+    const group = (column: string) => ({
+      filterType: "group" as const,
+      logicalOperator: "AND",
+      groupId: "g",
+      conditions: [{ filterType: "condition", id: "c", column, operator: "=", value: "x" }],
+    });
+    wrapper = mountDialog(
+      prefill({
+        streamName: "a",
+        queryType: "custom",
+        sql: undefined,
+        conditions: group("level") as any,
+        streamCandidates: [
+          {
+            name: "a",
+            type: "logs",
+            query: { queryType: "custom", conditions: group("level") as any },
+          },
+          {
+            name: "b",
+            type: "logs",
+            query: {
+              queryType: "sql",
+              sql: 'SELECT count(*) AS matches FROM "b" HAVING count(*) >= 1',
+              triggerThreshold: 1,
+              triggerOperator: ">=",
+            },
+          },
+        ],
+      }),
+    );
+    await wrapper.findComponent({ name: "ORadioGroup" }).vm.$emit("update:modelValue", "b");
+    await wrapper.findComponent(ODialogStub).vm.$emit("click:primary");
+
+    const confirmed = wrapper.emitted("confirm")![0][0] as AlertPrefill;
+    expect(confirmed.streamName).toBe("b");
+    expect(confirmed.queryType).toBe("sql");
+    expect(confirmed.sql).toBe('SELECT count(*) AS matches FROM "b" HAVING count(*) >= 1');
+    expect(confirmed.conditions).toBeUndefined();
+  });
+
   it("defaults the threshold shape from the source registry", async () => {
     wrapper = mountDialog(prefill({ source: "patterns" }));
     await wrapper.findComponent(ODialogStub).vm.$emit("click:primary");

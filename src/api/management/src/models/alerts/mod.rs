@@ -820,6 +820,8 @@ impl From<meta_search::SearchEventType> for SearchEventType {
             meta_search::SearchEventType::Download => Self::Download,
             meta_search::SearchEventType::Insights => Self::Insights,
             meta_search::SearchEventType::PublicDashboard => Self::PublicDashboard,
+            // Not an alert type: an alert saved as the Advisor would leave query history.
+            meta_search::SearchEventType::TelemetryAdvisor => Self::Other,
         }
     }
 }
@@ -1312,6 +1314,10 @@ mod tests {
         assert!(matches!(
             SearchEventType::from(M::Insights),
             SearchEventType::Insights
+        ));
+        assert!(matches!(
+            SearchEventType::from(M::TelemetryAdvisor),
+            SearchEventType::Other
         ));
     }
 

@@ -1344,6 +1344,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   "
                 />
               </OButton>
+              <CorrelationPlaceNote
+                v-if="relatedNote"
+                class="absolute! top-1.5 z-51 max-w-3/5!"
+                :style="{ right: relatedNoteRight }"
+                :scope="relatedNote.scope"
+                :semantic-groups="relatedNote.groups"
+              />
               <div
                 v-if="showFilterBuilder"
                 class="h-full overflow-y-auto py-0.75 ps-1.5"
@@ -1884,6 +1891,8 @@ const EDITOR_POINTER_FOCUS_MS = 1000;
 
 import AutoRefreshInterval from "@/components/AutoRefreshInterval.vue";
 import SqlFilterBuilder from "@/components/filterBar/SqlFilterBuilder.vue";
+import CorrelationPlaceNote from "@/plugins/correlation/CorrelationPlaceNote.vue";
+import { relatedLogsNote, relatedNoteFor } from "@/plugins/correlation/correlationHeader";
 import { useFilterBuilderPreference } from "@/components/filterBar/useFilterBuilderPreference";
 import { useFilterBarGrowth } from "@/components/filterBar/useFilterBarGrowth";
 import { toFilterFields } from "@/utils/query/filterBar";
@@ -1899,6 +1908,7 @@ import {
   useLocalInterestingFields,
   timestampToTimezoneDate,
   b64EncodeUnicode,
+  b64DecodeUnicodeSafe,
   buildDateTimeObject,
 } from "@/utils/zincutils";
 
@@ -2020,6 +2030,7 @@ export default defineComponent({
     OPageHeaderStatus,
     CreateAlertAction,
     SqlFilterBuilder,
+    CorrelationPlaceNote,
     OSeparator,
     OSplitter,
     OButtonGroup,
@@ -2397,6 +2408,20 @@ export default defineComponent({
       const corner = searchObj.meta.showTransformEditor ? 0.25 : 2.375;
       return `${aiButtonShown.value ? corner + 2.125 : corner}rem`;
     });
+    // It describes the search it came with; any other query, stream or time range is the user's own.
+    const relatedNote = computed(() => {
+      if (searchObj.meta.sqlMode || searchObj.meta.logsVisualizeToggle !== "logs") return null;
+      const { datetime } = searchObj.data;
+      const absolute = datetime.type === "absolute";
+      return relatedNoteFor(relatedLogsNote.value, {
+        org: store.state.selectedOrganization.identifier,
+        query: String(searchObj.data.query ?? "").trim(),
+        stream: searchObj.data.stream.selectedStream.join(","),
+        from: absolute ? Number(datetime.startTime) : NaN,
+        to: absolute ? Number(datetime.endTime) : NaN,
+      });
+    });
+    const relatedNoteRight = computed(() => `calc(${filterBuilderToggleRight.value} + 2.375rem)`);
     // The query editor loads async, so a click that beats it opens AI mode through the flag the editor reads.
     const openAiFromBuilder = () => {
       const editor = queryEditorRef.value as { openAiMode?: () => void } | null;
@@ -5213,9 +5238,12 @@ export default defineComponent({
     const buildLogsAlertPrefill = () => {
       const held = isFilterHeld(searchObj, store.state.zoConfig);
       const payload = buildSearch(true, true, held ? "" : undefined);
+      // An org that encodes SQL gets it base64 here; the adapter reads SQL text.
+      const sql = payload?.query?.sql ?? "";
+      const resolvedSql = payload?.encoding === "base64" ? b64DecodeUnicodeSafe(sql) : sql;
 
       return buildPrefillFromLogs(
-        logsAlertSnapshot(searchObj, payload?.query?.sql ?? "", store.state.timezone, held),
+        logsAlertSnapshot(searchObj, resolvedSql, store.state.timezone, held),
       );
     };
 
@@ -5476,6 +5504,8 @@ export default defineComponent({
       aiAccess,
       aiButtonShown,
       aiButtonRight,
+      relatedNote,
+      relatedNoteRight,
       openAiFromBuilder,
       filterBuilderToggleRight,
       filterBuilderFields,

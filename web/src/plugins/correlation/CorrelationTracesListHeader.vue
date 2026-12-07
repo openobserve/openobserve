@@ -20,7 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OIcon name="hub" size="md" />
       <div class="flex flex-col">
         <span class="text-sm font-semibold">{{ t("correlation.dimensionBasedCorrelation") }}</span>
-        <span class="text-text-secondary text-xs">{{
+        <span v-if="service" class="text-text-secondary text-xs">{{
           t("correlation.tracesFromService", { service })
         }}</span>
       </div>

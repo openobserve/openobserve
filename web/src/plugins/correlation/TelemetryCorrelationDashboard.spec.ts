@@ -17,7 +17,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
 import { createI18n } from "vue-i18n";
 import TelemetryCorrelationDashboard from "./TelemetryCorrelationDashboard.vue";
+import CorrelationEventHeader from "./CorrelationEventHeader.vue";
 import store from "@/test/unit/helpers/store";
+import { useMetricsCorrelationDashboard } from "@/composables/useMetricsCorrelationDashboard";
 import { nextTick } from "vue";
 
 const mockFetchQueryDataWithHttpStream = vi.fn();
@@ -52,12 +54,15 @@ vi.mock("@/composables/useMetricsCorrelationDashboard", () => ({
   })),
 }));
 
-vi.mock("@/composables/useServiceCorrelation", () => ({
-  useServiceCorrelation: vi.fn(() => ({
-    semanticGroups: { value: [] },
-    loadSemanticGroups: vi.fn(),
-  })),
-}));
+vi.mock("@/composables/useServiceCorrelation", async () => {
+  const { ref } = await import("vue");
+  return {
+    useServiceCorrelation: vi.fn(() => ({
+      semanticGroups: ref([]),
+      loadSemanticGroups: vi.fn(),
+    })),
+  };
+});
 
 vi.mock("@/utils/metrics/metricGrouping", async (importOriginal) => {
   const actual = (await importOriginal()) as any;
@@ -164,6 +169,7 @@ const mockTranslations = {
   "correlation.tracesFromService": "Traces from {service}",
   "correlation.viewInTraces": "View in Traces",
   "correlation.selectMetrics": "Select Metrics",
+  "correlation.streamsSelectedCount": "{selected} of {total} selected",
   "common.logs": "Logs",
   "common.apply": "Apply",
   "common.refresh": "Refresh",
@@ -406,6 +412,88 @@ describe("TelemetryCorrelationDashboard.vue", () => {
       expect(wrapper.vm.hasPendingChanges).toBe(false);
     });
   });
+
+  it("narrows an incident's charts to every matched dimension", async () => {
+    wrapper = createWrapper({ externalActiveTab: "metrics" });
+    await flushPromises();
+    const { generateDashboard } = vi.mocked(useMetricsCorrelationDashboard).mock.results[0].value;
+    expect(generateDashboard.mock.lastCall[1].userEdits).toMatchObject(
+      defaultProps.matchedDimensions,
+    );
+  });
+
+  it("hands charts the values the user changed, never the record's own", async () => {
+    wrapper = createWrapper({
+      ownFiltersOnly: true,
+      externalActiveTab: "metrics",
+      matchedSetId: "k8s",
+      chipDimensions: { "k8s-pod-name": "pod-a", "k8s-node-name": "node-a" },
+      metricStreams: ["k8s_pod_cpu", "k8s_node_cpu"].map((stream_name) => ({
+        stream_name,
+        stream_type: "metrics",
+        filters: {},
+      })),
+    });
+    await flushPromises();
+    const chartEdits = () =>
+      vi.mocked(useMetricsCorrelationDashboard).mock.results[0].value.generateDashboard.mock
+        .lastCall[1].userEdits;
+    expect(chartEdits()).toEqual({});
+
+    wrapper.vm.handleDimensionUpdate({ key: "env", value: "dev" });
+    wrapper.vm.pickOuterTab("nodes");
+    await flushPromises();
+    expect(chartEdits()).toEqual({ env: "dev", "k8s-node-name": "node-a" });
+    expect(wrapper.vm.outerTabResourceName).toEqual({ pods: undefined, nodes: "node-a" });
+
+    wrapper.vm.pickOuterTab("pods");
+    await flushPromises();
+    expect(chartEdits()).toEqual({ env: "dev" });
+    expect(wrapper.vm.outerTabResourceName).toEqual({ pods: undefined, nodes: undefined });
+  });
+
+  it.each([
+    {
+      tab: "pods",
+      listed: [
+        "container_cpu_usage_seconds_total",
+        "envoy_cluster_upstream_rq_total",
+        "k8s_pod_cpu_time",
+        "k8s_volume_available",
+      ],
+      footer: "1 of 4 selected",
+    },
+    { tab: "nodes", listed: ["k8s_node_cpu_time"], footer: "1 of 1 selected" },
+  ])(
+    "lists every non-node stream on Pods, ticks only pod streams, and counts the $tab tab alone",
+    async ({ tab, listed, footer }) => {
+      wrapper = createWrapper({
+        externalActiveTab: "metrics",
+        matchedSetId: "k8s",
+        metricStreams: [
+          "k8s_pod_cpu_time",
+          "container_cpu_usage_seconds_total",
+          "k8s_volume_available",
+          "envoy_cluster_upstream_rq_total",
+          "k8s_node_cpu_time",
+        ].map((stream_name) => ({ stream_name, stream_type: "metrics", filters: {} })),
+      });
+      await flushPromises();
+      const selected = () => wrapper.vm.selectedMetricStreams.map((s: any) => s.stream_name);
+      expect(selected()).toEqual(["k8s_pod_cpu_time"]);
+
+      wrapper.vm.pickOuterTab(tab);
+      await flushPromises();
+      const scoped = wrapper.vm.applyScopeFilter(wrapper.vm.uniqueMetricStreams);
+      expect(scoped.map((s: any) => s.stream_name)).toEqual(listed);
+
+      wrapper.vm.selectedMetricStreams = wrapper.vm.uniqueMetricStreams.filter((s: any) =>
+        ["k8s_pod_cpu_time", "k8s_node_cpu_time"].includes(s.stream_name),
+      );
+      await nextTick();
+      expect(wrapper.text()).toMatch(new RegExp(`(^|\\D)${footer}`));
+    },
+  );
 
   describe("unstableDimensionKeys computed", () => {
     it("should contain keys from additionalDimensions", () => {
@@ -1101,6 +1189,150 @@ describe("TelemetryCorrelationDashboard.vue", () => {
       expect(group.text()).toContain("No rows match these filters in this time range.");
     });
 
+    it("asks the server once the metrics tab shows, the streams on screen first and the rest after", async () => {
+      const answers = withData([true, false, false]);
+      let answerRest = () => {};
+      const checkMetricData = vi.fn((_range: unknown, names: string[]) => {
+        const answer = answers.map((s) =>
+          names.includes(s.stream_name) ? s : { ...s, has_data: undefined },
+        );
+        if (!names.includes("disk_io")) return Promise.resolve(answer);
+        return new Promise((resolve) => (answerRest = () => resolve(answer)));
+      });
+      wrapper = createWrapper({ externalActiveTab: "traces", checkMetricData });
+      await flushPromises();
+      expect(checkMetricData).not.toHaveBeenCalled();
+      wrapper.vm.selectedMetricStreams = mockMetricStreams.slice(0, 2);
+
+      // A kept-alive host mounts the metrics tab before the user opens it.
+      await wrapper.setProps({ externalActiveTab: "metrics", shown: false });
+      await flushPromises();
+      expect(checkMetricData).not.toHaveBeenCalled();
+
+      await wrapper.setProps({ shown: true });
+      await flushPromises();
+      expect(checkMetricData.mock.calls).toEqual([
+        [defaultProps.timeRange, ["cpu_usage", "memory_usage"], expect.any(AbortSignal)],
+        [defaultProps.timeRange, ["disk_io"], expect.any(AbortSignal)],
+      ]);
+      expect([...wrapper.vm.noDataStreamNames]).toEqual(["memory_usage"]);
+      const checking = () => wrapper.find('[data-test="telemetry-correlation-checking-data"]');
+      expect(checking().exists()).toBe(true);
+
+      answerRest();
+      await flushPromises();
+      expect([...wrapper.vm.noDataStreamNames].sort()).toEqual(["disk_io", "memory_usage"]);
+      expect(checking().exists()).toBe(false);
+      const probes = mockFetchQueryDataWithHttpStream.mock.calls.filter((c: any[]) =>
+        c[0]?.queryReq?.query?.sql?.startsWith("SELECT _timestamp"),
+      );
+      expect(probes).toHaveLength(0);
+    });
+
+    it("says it is still checking, not that nothing is selected, while the rest is unanswered", async () => {
+      let answerRest = () => {};
+      const checkMetricData = vi.fn((_range: unknown, names: string[]) => {
+        const answer = withData([false, false, true]);
+        if (!names.includes("disk_io")) return Promise.resolve(answer);
+        return new Promise((resolve) => (answerRest = () => resolve(answer)));
+      });
+      wrapper = createWrapper({ externalActiveTab: "traces", checkMetricData });
+      await flushPromises();
+      wrapper.vm.selectedMetricStreams = mockMetricStreams.slice(0, 2);
+      await wrapper.setProps({ externalActiveTab: "metrics" });
+      await flushPromises();
+
+      expect(wrapper.vm.selectedMetricStreams).toEqual([]);
+      const checking = () => wrapper.find('[data-test="telemetry-correlation-checking-metrics"]');
+      expect(checking().exists()).toBe(true);
+      expect(wrapper.text()).not.toContain("No metrics");
+
+      answerRest();
+      await flushPromises();
+      expect(checking().exists()).toBe(false);
+    });
+
+    it("never asks for the rest once the tab is gone before the streams on screen are answered", async () => {
+      let answerShown = () => {};
+      const checkMetricData = vi.fn(
+        () => new Promise<any[]>((resolve) => (answerShown = () => resolve(withData([true])))),
+      );
+      wrapper = createWrapper({ externalActiveTab: "traces", checkMetricData });
+      await flushPromises();
+      wrapper.vm.selectedMetricStreams = mockMetricStreams.slice(0, 1);
+      await wrapper.setProps({ externalActiveTab: "metrics" });
+      await flushPromises();
+      expect(checkMetricData.mock.calls).toEqual([
+        [defaultProps.timeRange, ["cpu_usage"], expect.any(AbortSignal)],
+      ]);
+
+      wrapper.unmount();
+      wrapper = null;
+      answerShown();
+      await flushPromises();
+      expect(checkMetricData).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      { action: "the tab hides", act: (w: any) => w.setProps({ shown: false }) },
+      {
+        // An equal answer asks the same question, so the old check must end before it can be joined.
+        action: "an equal answer arrives",
+        act: (w: any) => w.setProps({ metricStreams: [...mockMetricStreams] }),
+        replaces: true,
+      },
+      {
+        action: "a place is picked",
+        act: (w: any) =>
+          w
+            .findComponent(CorrelationEventHeader)
+            .props("placeScope")
+            .choose({ "k8s-cluster": "c1" }),
+      },
+      { action: "the view closes", act: (w: any) => w.unmount() },
+    ])(
+      "stops the background check it already sent when $action, leaving its streams unknown",
+      async ({ action, act, replaces }) => {
+        const signals: AbortSignal[] = [];
+        const oldEndedWhenAsked: boolean[] = [];
+        const checkMetricData = vi.fn((_range: unknown, names: string[], signal: AbortSignal) => {
+          if (signals.length >= 2) oldEndedWhenAsked.push(signals[1].aborted);
+          signals.push(signal);
+          if (!names.includes("disk_io"))
+            return Promise.resolve(withData([true, false, undefined]));
+          return new Promise<any[]>((_resolve, reject) =>
+            signal.addEventListener("abort", () =>
+              reject(new DOMException("aborted", "AbortError")),
+            ),
+          );
+        });
+        const choose = vi.fn();
+        const places = [{ "k8s-cluster": "c1" }, { "k8s-cluster": "c2" }];
+        wrapper = createWrapper({
+          externalActiveTab: "traces",
+          checkMetricData,
+          placeScope: { service: "svc", places, chosen: null, key: "", choose },
+        });
+        await flushPromises();
+        wrapper.vm.selectedMetricStreams = mockMetricStreams.slice(0, 2);
+        await wrapper.setProps({ externalActiveTab: "metrics" });
+        await flushPromises();
+        const background = signals[1];
+        expect(background.aborted).toBe(false);
+
+        await act(wrapper);
+        await flushPromises();
+        expect(background.aborted).toBe(true);
+        if (action === "the view closes") {
+          wrapper = null;
+          return;
+        }
+        if (action === "a place is picked") expect(choose).toHaveBeenCalledWith(places[0]);
+        if (replaces) expect(oldEndedWhenAsked).toEqual([true, true]);
+        expect([...wrapper.vm.noDataStreamNames]).not.toContain("disk_io");
+      },
+    );
+
     it("shows no group when every stream has data", async () => {
       wrapper = createWrapper({
         externalActiveTab: "metrics",
@@ -1114,18 +1346,22 @@ describe("TelemetryCorrelationDashboard.vue", () => {
       expect(wrapper.vm.selectedMetricStreams.length).toBeGreaterThan(0);
     });
 
-    it("probes streams without has_data over the streaming endpoint", async () => {
+    it("probes only the streams on screen without has_data, over the streaming endpoint", async () => {
+      answerProbes(() => "empty");
       wrapper = createWrapper({
-        externalActiveTab: "metrics",
-        metricStreams: withData([true, undefined, true]),
+        externalActiveTab: "traces",
+        metricStreams: withData([true, undefined, undefined]),
       });
       await flushPromises();
+      wrapper.vm.selectedMetricStreams = mockMetricStreams.slice(0, 2);
+      await wrapper.setProps({ externalActiveTab: "metrics" });
+      await flushPromises();
 
-      const sqls = mockFetchQueryDataWithHttpStream.mock.calls.map(
-        (c: any[]) => c[0]?.queryReq?.query?.sql,
-      );
-      expect(sqls).toContain('SELECT _timestamp FROM "memory_usage" LIMIT 1');
-      expect(sqls.some((q: string) => q?.includes('"cpu_usage" LIMIT 1'))).toBe(false);
+      const probed = mockFetchQueryDataWithHttpStream.mock.calls
+        .map((c: any[]) => c[0]?.queryReq?.query?.sql)
+        .filter((q: string) => q?.startsWith("SELECT _timestamp"));
+      expect(probed).toEqual(['SELECT _timestamp FROM "memory_usage" LIMIT 1']);
+      expect([...wrapper.vm.noDataStreamNames]).toEqual(["memory_usage"]);
       const probe = mockFetchQueryDataWithHttpStream.mock.calls.find((c: any[]) =>
         c[0]?.queryReq?.query?.sql?.includes("memory_usage"),
       );
@@ -1146,6 +1382,24 @@ describe("TelemetryCorrelationDashboard.vue", () => {
     const selectedNames = () =>
       wrapper.vm.selectedMetricStreams.map((s: any) => s.stream_name).sort();
 
+    it("asks again when a picked place finds nothing and the old answer stays", async () => {
+      const checkMetricData = vi.fn(async () => withData([true, true, true]));
+      const places = [{ "k8s-cluster": "c1" }, { "k8s-cluster": "c2" }];
+      const choose = vi.fn(async () => {});
+      wrapper = createWrapper({
+        externalActiveTab: "metrics",
+        checkMetricData,
+        placeScope: { service: "svc", places, chosen: null, key: "", choose },
+      });
+      await flushPromises();
+      const asked = checkMetricData.mock.calls.length;
+
+      await wrapper.findComponent(CorrelationEventHeader).props("placeScope").choose(places[0]);
+      await flushPromises();
+      expect(choose).toHaveBeenCalledWith(places[0]);
+      expect(checkMetricData.mock.calls.length).toBeGreaterThan(asked);
+    });
+
     it("counts only listed streams in the footer total", async () => {
       wrapper = createWrapper({
         externalActiveTab: "metrics",
@@ -1153,8 +1407,8 @@ describe("TelemetryCorrelationDashboard.vue", () => {
       });
       await flushPromises();
 
-      expect(wrapper.vm.listedMetricCount).toBe(2);
-      expect(wrapper.vm.listedSelectedCount).toBe(wrapper.vm.selectedMetricStreams.length);
+      expect(wrapper.vm.scopedListedNames.size).toBe(2);
+      expect(wrapper.vm.scopedSelectedCount).toBe(wrapper.vm.selectedMetricStreams.length);
     });
 
     it("recomputes on a range change, bringing back a stream that now has data", async () => {

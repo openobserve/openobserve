@@ -27,6 +27,11 @@ pub async fn migrate_report_folders() -> Result<(), anyhow::Error> {
     report_folders::migrate_report_folders(db).await
 }
 
+pub async fn repair_report_parents() -> Result<(), anyhow::Error> {
+    let db = get_orm_client_rw().await;
+    report_folders::repair_report_parents(db).await
+}
+
 pub async fn migrate_stream_names() -> Result<(), anyhow::Error> {
     let db = get_orm_client_rw().await;
     stream_name_migration::migrate_stream_names(db).await

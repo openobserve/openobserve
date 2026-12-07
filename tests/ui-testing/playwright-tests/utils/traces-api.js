@@ -21,6 +21,29 @@ async function ingestOtlpTraces(request, stream, payload, { message = 'Precondit
   expect(response.status(), message).toBe(200);
 }
 
+/** OTLP/JSON payload of one 5 ms server span of `service` that ends at `endUs`. */
+function oneSpanTracePayload({ traceId, spanId, name, endUs, service }) {
+  const endNs = BigInt(endUs) * 1000n;
+  return {
+    resourceSpans: [{
+      resource: { attributes: [stringAttr('service.name', service)] },
+      scopeSpans: [{
+        scope: { name: 'e2e' },
+        spans: [{
+          traceId,
+          spanId,
+          name,
+          kind: 2,
+          startTimeUnixNano: String(endNs - 5_000_000n),
+          endTimeUnixNano: String(endNs),
+          attributes: [],
+          status: {},
+        }],
+      }],
+    }],
+  };
+}
+
 /** Ingest RUM rows into `_rumdata` and assert it returned 200. */
 async function ingestRumData(request, rows, { message = 'Precondition: RUM rows must ingest', org = orgId() } = {}) {
   const response = await request.post(`${ingestionBaseUrl()}/api/${org}/_rumdata/_json`, {
@@ -111,6 +134,7 @@ module.exports = {
   stringAttr,
   intAttr,
   ingestOtlpTraces,
+  oneSpanTracePayload,
   ingestRumData,
   searchStream,
   waitForSearch,

@@ -59,6 +59,69 @@ class FunctionsPage {
     // Editor drafts: Cancel/Back with unsaved changes opens the shared leave dialog
     this.draftLeaveDialog = this.page.locator('[data-test="editor-draft-leave-dialog"]');
     this.draftLeaveDiscardBtn = this.draftLeaveDialog.locator('[data-test="o-dialog-neutral-btn"]');
+
+    // Pipelines that use a function: opened from the row action or the delete-refused toast
+    this.associatedPipelinesDialog = this.page.locator('[data-test="function-list-force-delete-dialog"]');
+    this.associatedPipelineItems = this.page.locator('[data-test^="function-list-pipeline-item-"]');
+    this.functionNameValue = this.page.locator('[data-test="add-function-name-input-value"]');
+
+    this.toastActionBtnSelector = '[data-test="o-toast-action-btn"]';
+    this.warningToast = this.page.locator('[data-test^="o-toast-"][data-test-variant="warning"]');
+
+    // Test panel: Query section
+    this.testQueryTitleSection = this.page.locator('[data-test="test-function-query-title-section"]');
+    this.testQueryEditorSection = this.page.locator('[data-test="test-function-query-editor-section"]');
+    // TestFunction.vue gives this error no data-test, so it rides on the CSS class.
+    this.testQueryError = this.testQueryEditorSection.locator('.invalid-sql-error');
+    this.testStreamNameTrigger = this.page.locator('[data-test="test-function-stream-name-select-trigger"]');
+    this.testSqlEditor = this.page.locator('[data-test="vrl-function-test-sql-editor"]');
+    this.runTestQueryButton = this.page.locator('[data-test="test-function-run-query-btn"]');
+  }
+
+  /** Error toast whose text contains `text`. */
+  errorToast(text) {
+    return this.page.locator('[data-test^="o-toast-"][data-test-variant="error"]').filter({ hasText: text });
+  }
+
+  async clickToastAction(toast) {
+    await toast.locator(this.toastActionBtnSelector).click();
+  }
+
+  associatedPipelineItem(pipelineId) {
+    return this.page.locator(`[data-test="function-list-pipeline-item-${pipelineId}"]`);
+  }
+
+  /** The desktop row action that lists the pipelines using a function (it has no data-test of its own). */
+  async openAssociatedPipelinesFor(functionName) {
+    const button = this.getRowByName(functionName).locator('[data-row-action="view"]');
+    await button.waitFor({ state: 'visible', timeout: 30000 });
+    await button.click();
+    await expect(this.associatedPipelinesDialog).toBeVisible({ timeout: 10000 });
+  }
+
+  /** Delete one function from its row and return the server's reply to the DELETE. */
+  async deleteFromRowAndGetResponse(functionName) {
+    await this.openDeleteConfirmFor(functionName);
+    const [response] = await Promise.all([
+      this.page.waitForResponse(
+        (r) => r.request().method() === 'DELETE' && r.url().includes(`/functions/${functionName}`),
+        { timeout: 15000 },
+      ),
+      this.confirmDialogPrimaryBtn.click(),
+    ]);
+    return response;
+  }
+
+  /** Save the open editor and return the server's reply to the PUT. */
+  async saveAndGetUpdateResponse(functionName) {
+    const [response] = await Promise.all([
+      this.page.waitForResponse(
+        (r) => r.request().method() === 'PUT' && r.url().includes(`/functions/${functionName}`),
+        { timeout: 15000 },
+      ),
+      this.saveButton.click(),
+    ]);
+    return response;
   }
 
   // ==================== Locator factories (runtime-dynamic) ====================
@@ -89,7 +152,8 @@ class FunctionsPage {
     const targetOrg = org || process.env.ORGID;
     await this.page.goto(`${process.env.ZO_BASE_URL}/web/pipeline/functions?org_identifier=${targetOrg}`);
     await this.page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
-    await this.page.waitForTimeout(2000);
+    // A full page load on a deployed env can take ~20s before the SPA renders.
+    await expect(this.searchInputWrapper).toBeVisible({ timeout: 45000 });
   }
 
   // ==================== Action Methods ====================
@@ -575,6 +639,104 @@ class FunctionsPage {
         break; // No more functions to delete
       }
     }
+  }
+
+  // ==================== Test panel: Query section ====================
+
+  async expandTestQuerySection() {
+    if (await this.testQueryEditorSection.isVisible()) return;
+    await this.testQueryTitleSection.getByText('Query', { exact: true }).click();
+    await expect(this.testQueryEditorSection).toBeVisible({ timeout: 10000 });
+  }
+
+  async selectTestStream(streamName) {
+    await this.testStreamNameTrigger.click();
+    await this.page.keyboard.type(streamName);
+    await this.page.getByRole('option', { name: streamName, exact: true }).click();
+  }
+
+  async _monacoIn(locator, next = null, flush = false) {
+    return locator.evaluate((el, [text, blur]) => {
+      const target = (window.monaco?.editor?.getEditors?.() ?? [])
+        .find((ed) => { const node = ed.getDomNode?.(); return node && el.contains(node); });
+      if (!target) return null;
+      if (text !== null) target.setValue(text);
+      // The editor reports edits after a debounce that a blur flushes, so the parent's copy now holds this text.
+      if (blur) { target.focus(); el.ownerDocument.activeElement?.blur(); }
+      return target.getValue();
+    }, [next, flush]);
+  }
+
+  async getTestQuery() {
+    return this._monacoIn(this.testSqlEditor);
+  }
+
+  async setTestQuery(sql) {
+    await expect.poll(() => this._monacoIn(this.testSqlEditor, sql, true),
+      { timeout: 10000 }).toBe(sql);
+  }
+
+  /** Clicks Run Query and returns the search response it triggered. */
+  async runTestQuery() {
+    const [response] = await Promise.all([
+      this.page.waitForResponse((r) => /\/_search(\?|$)/.test(r.url()) && r.request().method() === 'POST', { timeout: 30000 }),
+      this.runTestQueryButton.click(),
+    ]);
+    return response;
+  }
+
+  async getTestEvents() {
+    return this._monacoIn(this.testEventsEditor);
+  }
+
+  /** Bulk Delete for the selected rows, confirmed in the dialog. */
+  async bulkDeleteSelected() {
+    await this.bulkDeleteButton.click();
+    await expect(this.confirmDialog).toBeVisible({ timeout: 10000 });
+    await this.confirmDialogPrimaryBtn.click();
+  }
+
+  /** Bulk-deletes the selected rows and returns the server's reply to the bulk DELETE. */
+  async bulkDeleteSelectedAndGetResponse() {
+    const [response] = await Promise.all([
+      this.page.waitForResponse((r) => /\/functions\/bulk/.test(r.url()) && r.request().method() === 'DELETE'),
+      this.bulkDeleteSelected(),
+    ]);
+    return response;
+  }
+
+  /** Save a new function and return the server's reply to the create POST. */
+  async saveAndGetCreateResponse() {
+    const [response] = await Promise.all([
+      this.page.waitForResponse((r) => /\/api\/[^/]+\/functions$/.test(r.url()) && r.request().method() === 'POST'),
+      this.saveButton.click(),
+    ]);
+    return response;
+  }
+
+  /** Opens a new function with the test panel's Query section expanded. */
+  async openNewFunctionWithTestQuery(org) {
+    await this.navigate(org);
+    await this.clickAddFunctionButton(org);
+    await this.expandTestQuerySection();
+  }
+
+  // On a loaded env the list endpoint can stall and answer with an empty list, so the lookup retries.
+  async showFunctionInList(org, functionName) {
+    await expect(async () => {
+      await this.navigate(org);
+      await this.searchFunction(functionName);
+      await expect(this.getRowByName(functionName)).toBeVisible({ timeout: 30000 });
+    }).toPass({ timeout: 120000, intervals: [2000] });
+  }
+
+  /** Clicks a pipeline in the associated-pipelines dialog and returns the editor tab it opens. */
+  async openAssociatedPipelineInNewTab(pipelineId) {
+    const [editorTab] = await Promise.all([
+      this.page.context().waitForEvent('page'),
+      this.associatedPipelineItem(pipelineId).click(),
+    ]);
+    return editorTab;
   }
 }
 
