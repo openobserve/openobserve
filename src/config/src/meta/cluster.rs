@@ -269,7 +269,8 @@ impl From<SearchEventType> for RoleGroup {
             SearchEventType::Reports
             | SearchEventType::Alerts
             | SearchEventType::DerivedStream
-            | SearchEventType::SearchJob => RoleGroup::Background,
+            | SearchEventType::SearchJob
+            | SearchEventType::TelemetryAdvisor => RoleGroup::Background,
             _ => RoleGroup::Interactive,
         }
     }
@@ -575,6 +576,10 @@ mod tests {
     #[test]
     fn test_role_group_from_search_event_type_background() {
         // Reports, Alerts, DerivedStream, SearchJob → Background
+        assert_eq!(
+            RoleGroup::from(SearchEventType::TelemetryAdvisor),
+            RoleGroup::Background
+        );
         assert_eq!(
             RoleGroup::from(SearchEventType::Reports),
             RoleGroup::Background

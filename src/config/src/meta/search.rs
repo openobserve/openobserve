@@ -1180,7 +1180,11 @@ impl SearchEventType {
     pub fn is_background(&self) -> bool {
         matches!(
             self,
-            Self::Alerts | Self::Reports | Self::DerivedStream | Self::SearchJob
+            Self::Alerts
+                | Self::Reports
+                | Self::DerivedStream
+                | Self::SearchJob
+                | Self::TelemetryAdvisor
         )
     }
 }
@@ -3431,8 +3435,9 @@ mod tests {
     }
 
     #[test]
-    fn telemetry_advisor_search_type_is_named_the_same_on_the_wire_and_in_display() {
+    fn telemetry_advisor_search_type_is_background_and_named_on_the_wire() {
         let t = SearchEventType::TelemetryAdvisor;
+        assert!(t.is_background());
         assert_eq!(t.to_string(), "telemetry_advisor");
         assert_eq!(serde_json::to_string(&t).unwrap(), r#""telemetry_advisor""#);
         assert_eq!("telemetry_advisor".parse::<SearchEventType>().unwrap(), t);
