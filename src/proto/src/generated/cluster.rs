@@ -1125,6 +1125,9 @@ pub struct SearchResponse {
     pub trace_id: ::prost::alloc::string::String,
     #[prost(bytes = "vec", tag = "2")]
     pub response: ::prost::alloc::vec::Vec<u8>,
+    /// set when the result was written to storage and `response` is empty
+    #[prost(string, optional, tag = "3")]
+    pub result_path: ::core::option::Option<::prost::alloc::string::String>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct SearchPartitionRequest {

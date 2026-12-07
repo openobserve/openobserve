@@ -25,7 +25,7 @@ const t = (key: string, named?: Record<string, unknown>): string =>
 const conditionsTreeSchema = makeConditionsTreeSchema(t);
 const queryConfigSchema = makeQueryConfigSchema(t);
 const CONDITION_REQUIRED_MESSAGE = t("alerts.validation.fieldRequired");
-const THRESHOLD_REQUIRED_MESSAGE = t("alerts.validation.thresholdPositive");
+const THRESHOLD_REQUIRED_MESSAGE = t("alerts.validation.thresholdInteger");
 const FREQUENCY_REQUIRED_MESSAGE = t("alerts.validation.frequencyPositive");
 const CONDITION_VALUE_REQUIRED_MESSAGE = t("alerts.validation.fieldRequired");
 const AGGREGATION_COLUMN_REQUIRED_MESSAGE = t("alerts.validation.aggregationColumnRequired");
@@ -232,9 +232,17 @@ describe("QueryConfig.schema — conditions tree", () => {
       expect(r.error!.issues[0].message).toBe(THRESHOLD_REQUIRED_MESSAGE);
     });
 
-    it("blocks threshold < 1 and threshold 0 (scheduled)", () => {
-      expect(parse({ trigger_condition: { threshold: 0 } }).success).toBe(false);
-      expect(parse({ trigger_condition: { threshold: "0" } }).success).toBe(false);
+    it("accepts 0 and negative thresholds, which the backend's i64 allows (scheduled)", () => {
+      expect(parse({ trigger_condition: { threshold: 0 } }).success).toBe(true);
+      expect(parse({ trigger_condition: { threshold: "0" } }).success).toBe(true);
+      expect(parse({ trigger_condition: { threshold: "-2" } }).success).toBe(true);
+    });
+
+    it("blocks a fractional or non-numeric threshold (scheduled)", () => {
+      const r = parse({ trigger_condition: { threshold: "1.5" } });
+      expect(paths(r)).toContain("trigger_condition.threshold");
+      expect(r.error!.issues[0].message).toBe(THRESHOLD_REQUIRED_MESSAGE);
+      expect(parse({ trigger_condition: { threshold: "abc" } }).success).toBe(false);
     });
 
     it("coerces a numeric STRING threshold — '5' passes", () => {

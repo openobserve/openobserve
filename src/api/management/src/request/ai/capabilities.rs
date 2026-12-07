@@ -156,8 +156,10 @@ impl Capabilities {
             can_chat: permissions.chat,
             can_write: permissions.write && permissions.tools,
             can_use_tools: permissions.tools,
-            can_share: permissions.share,
-            can_read_shares: permissions.read_shares,
+            // Share routes refuse while sharing is off, so the role's permission alone is not
+            // enough.
+            can_share: permissions.share && settings.sharing,
+            can_read_shares: permissions.read_shares && settings.sharing,
             can_read_history: permissions.history,
             persistence: settings.persistence,
             public_links: settings.public_links,
@@ -558,6 +560,8 @@ impl Probe {
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Settings {
     persistence: bool,
+    /// In-org sharing; `ZO_AI_CHAT_SHARING_ENABLED` turns every kind of sharing off.
+    sharing: bool,
     public_links: bool,
     retention_days: Option<i64>,
     /// Incident analysis is on for this deployment, the first bar `POST …/rca` checks.
@@ -568,9 +572,22 @@ impl Settings {
     fn from_config() -> Self {
         let ai = &get_o2_config().ai;
         let persistence = ai.enabled && ai.has_agent_target() && ai.chat_persistence_enabled;
+        let cfg = config::get_config();
+        Self::with_sharing(
+            persistence,
+            cfg.ai_chat_sharing.enabled,
+            cfg.public_ai_chat.enabled,
+        )
+    }
+
+    /// Sharing needs stored chats; public links need in-org sharing as well.
+    fn with_sharing(persistence: bool, sharing_flag: bool, public_flag: bool) -> Self {
+        let ai = &get_o2_config().ai;
+        let sharing = persistence && sharing_flag;
         Self {
             persistence,
-            public_links: persistence && config::get_config().public_ai_chat.enabled,
+            sharing,
+            public_links: sharing && public_flag,
             // 0 means the org's stream default, which this server does not resolve here.
             retention_days: (ai.chat_retention_days > 0).then_some(ai.chat_retention_days),
             rca: get_o2_config().incidents.enabled && get_o2_config().incidents.rca_enabled,
@@ -742,7 +759,7 @@ pub(crate) fn agent_ready(org_id: &str, agent: &str) -> bool {
 /// Whether this deployment lets chats be shared `(in the org, publicly)`.
 pub(crate) fn deployment_sharing() -> (bool, bool) {
     let settings = Settings::from_config();
-    (settings.persistence, settings.public_links)
+    (settings.sharing, settings.public_links)
 }
 
 /// Whether o2-ai's discovery said it enforces the permission tier and data-sharing level.
@@ -1198,6 +1215,7 @@ mod tests {
     fn sample_settings() -> Settings {
         Settings {
             persistence: true,
+            sharing: true,
             public_links: false,
             retention_days: Some(90),
             rca: true,
@@ -1397,6 +1415,45 @@ mod tests {
             let on = serde_json::to_value(caps).unwrap();
             assert_eq!(on["data_sharing_level"], "aggregates", "{name}");
         }
+    }
+
+    #[test]
+    fn sharing_needs_its_own_flag_and_public_links_need_sharing() {
+        let table = [
+            ((true, false, false), (false, false)),
+            ((true, false, true), (false, false)),
+            ((true, true, false), (true, false)),
+            ((true, true, true), (true, true)),
+            ((false, true, true), (false, false)),
+        ];
+        for ((persistence, sharing_flag, public_flag), (sharing, public_links)) in table {
+            let settings = Settings::with_sharing(persistence, sharing_flag, public_flag);
+            assert_eq!(settings.persistence, persistence);
+            assert_eq!(
+                (settings.sharing, settings.public_links),
+                (sharing, public_links),
+                "{persistence} {sharing_flag} {public_flag}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn sharing_off_clears_the_share_flags_but_keeps_history() {
+        let settings = Settings {
+            sharing: false,
+            ..sample_settings()
+        };
+        let caps = Capabilities::new(
+            sample_health(),
+            permissions(Role::Admin).await,
+            settings,
+            Vec::new(),
+        );
+        assert!(!caps.can_share);
+        assert!(!caps.can_read_shares);
+        assert!(!caps.public_links);
+        assert!(caps.persistence);
+        assert!(caps.can_read_history);
     }
 
     #[test]
