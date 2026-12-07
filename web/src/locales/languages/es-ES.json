@@ -1677,6 +1677,7 @@
     "drillDownRunTitle": "Ejecuta una consulta para iniciar el análisis detallado",
     "drillDownRunDescription": "El análisis detallado compara los valores de las dimensiones entre los eventos de tu búsqueda. Ejecuta una consulta para cargarlos.",
     "patternsLogsOnly": "Los patrones solo están disponibles para streams de logs",
+    "timechartLogsOnly": "El gráfico temporal solo está disponible para streams de logs",
     "buildQuery": "Construir",
     "nlpModeDisabledForVisualization": "El modo de lenguaje natural no se puede deshabilitar durante la visualización con varios streams",
     "transformType": "Tipo de transformación",
@@ -18746,6 +18747,7 @@
       "compareEntryHint": "Comparar dos versiones de este agente lado a lado",
       "failedToLoad": "Error al cargar Insights",
       "retry": "Reintentar",
+      "cancelledDescription": "No se cargaron resultados. Actualiza para cargar Insights.",
       "noAgentsInRange": "No hay agentes en este rango",
       "noAgentsDescription": "No se detectaron agentes de GenAI para el intervalo de tiempo seleccionado. Prueba con un rango más amplio, cambia a la pestaña Stream o configura la asignación de agentes.",
       "viewByStream": "Ver por Stream",
@@ -20325,7 +20327,14 @@
       "quality": {
         "issue": "Problema",
         "multiple": "Múltiple",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (saludable {operator} {threshold})",
+        "namedIssue": "{name}: {value} (saludable: {rule})",
+        "failingScores": "Puntuaciones fallidas",
+        "failingCount": "{count} fallidas",
+        "failingScoresLabel": "{count} puntuación fallida: {names} | {count} puntuaciones fallidas: {names}",
+        "openEvaluator": "Abrir traza del evaluador",
+        "openNamedEvaluator": "Abrir traza del evaluador para {name}"
       },
       "inQueue": {
         "none": "No encolado",
@@ -20864,6 +20873,7 @@
     "datasets": {
       "searchPlaceholder": "Buscar conjuntos de datos...",
       "newButton": "Nuevo conjunto de datos",
+      "importButton": "Importar conjunto de datos",
       "loadError": "No se pudieron cargar los conjuntos de datos",
       "columns": {
         "name": "Nombre",
@@ -20887,10 +20897,19 @@
       "deleteMessage": "¿Eliminar el conjunto de datos {name} y todos sus elementos? Esta acción no se puede deshacer.",
       "deleteSuccess": "Conjunto de datos eliminado",
       "deleteError": "No se pudo eliminar el conjunto de datos",
+      "import": {
+        "title": "Importar conjunto de datos",
+        "submit": "Importar",
+        "itemsError": "Se creó el conjunto de datos, pero la importación de CSV falló. Usa Importar elementos para reintentar.",
+        "errors": {
+          "file": "Selecciona un archivo CSV para importar"
+        }
+      },
       "create": {
         "title": "Nuevo conjunto de datos",
         "errors": {
-          "name": "El nombre es obligatorio"
+          "name": "El nombre es obligatorio",
+          "nameInUse": "Otro conjunto de datos ya usa este nombre"
         },
         "nameLabel": "Nombre",
         "namePlaceholder": "p. ej. Calidad de respuestas de soporte",

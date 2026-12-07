@@ -1677,6 +1677,7 @@
     "drillDownRunTitle": "Chạy truy vấn để bắt đầu Drill down",
     "drillDownRunDescription": "Drill down so sánh các giá trị chiều trên các sự kiện trong tìm kiếm của bạn. Hãy chạy truy vấn để tải chúng.",
     "patternsLogsOnly": "Pattern chỉ khả dụng cho các stream nhật ký",
+    "timechartLogsOnly": "Biểu đồ thời gian chỉ khả dụng cho các stream nhật ký",
     "buildQuery": "Trực quan hóa",
     "nlpModeDisabledForVisualization": "Không thể tắt chế độ Ngôn ngữ tự nhiên khi đang ở biểu đồ thời gian với nhiều stream",
     "transformType": "Loại biến đổi",
@@ -18746,6 +18747,7 @@
       "compareEntryHint": "So sánh hai phiên bản của agent này cạnh nhau",
       "failedToLoad": "Không tải được Insights",
       "retry": "Thử lại",
+      "cancelledDescription": "Không có kết quả nào được tải. Làm mới để tải Insights.",
       "noAgentsInRange": "Không có tác nhân nào trong phạm vi này",
       "noAgentsDescription": "Không phát hiện tác nhân GenAI nào cho khung thời gian đã chọn. Hãy thử phạm vi rộng hơn, chuyển sang tab Stream hoặc cấu hình ánh xạ tác nhân trong cài đặt.",
       "viewByStream": "Xem theo stream",
@@ -20325,7 +20327,14 @@
       "quality": {
         "issue": "Vấn đề",
         "multiple": "Nhiều",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (đạt chuẩn {operator} {threshold})",
+        "namedIssue": "{name}: {value} (đạt chuẩn: {rule})",
+        "failingScores": "Điểm không đạt",
+        "failingCount": "{count} không đạt",
+        "failingScoresLabel": "{count} điểm không đạt: {names} | {count} điểm không đạt: {names}",
+        "openEvaluator": "Mở trace bộ đánh giá",
+        "openNamedEvaluator": "Mở trace bộ đánh giá cho {name}"
       },
       "inQueue": {
         "none": "Chưa xếp hàng",
@@ -20864,6 +20873,7 @@
     "datasets": {
       "searchPlaceholder": "Tìm kiếm tập dữ liệu...",
       "newButton": "Tập dữ liệu mới",
+      "importButton": "Nhập bộ dữ liệu",
       "loadError": "Không thể tải tập dữ liệu",
       "columns": {
         "name": "Tên",
@@ -20887,10 +20897,19 @@
       "deleteMessage": "Xóa tập dữ liệu {name} và toàn bộ mục của nó? Không thể hoàn tác.",
       "deleteSuccess": "Đã xóa tập dữ liệu",
       "deleteError": "Không thể xóa tập dữ liệu",
+      "import": {
+        "title": "Nhập bộ dữ liệu",
+        "submit": "Nhập",
+        "itemsError": "Đã tạo bộ dữ liệu, nhưng nhập CSV thất bại. Dùng Nhập mục để thử lại.",
+        "errors": {
+          "file": "Chọn tệp CSV để nhập"
+        }
+      },
       "create": {
         "title": "Tập dữ liệu mới",
         "errors": {
-          "name": "Tên là bắt buộc"
+          "name": "Tên là bắt buộc",
+          "nameInUse": "Bộ dữ liệu khác đã sử dụng tên này"
         },
         "nameLabel": "Tên",
         "namePlaceholder": "ví dụ: Chất lượng phản hồi hỗ trợ",

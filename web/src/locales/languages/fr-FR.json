@@ -1677,6 +1677,7 @@
     "drillDownRunTitle": "Exécutez une requête pour démarrer l'exploration",
     "drillDownRunDescription": "L'exploration compare les valeurs de dimension entre les événements de votre recherche. Exécutez une requête pour les charger.",
     "patternsLogsOnly": "Les motifs ne sont disponibles que pour les flux de logs",
+    "timechartLogsOnly": "Le Timechart est disponible uniquement pour les flux de logs",
     "buildQuery": "Visualiser",
     "nlpModeDisabledForVisualization": "Le mode langage naturel ne peut pas être désactivé lors de la visualisation avec plusieurs flux",
     "transformType": "Type de transformation",
@@ -18746,6 +18747,7 @@
       "compareEntryHint": "Comparer deux versions de cet agent côte à côte",
       "failedToLoad": "Échec du chargement des analyses",
       "retry": "Réessayer",
+      "cancelledDescription": "Aucun résultat n'a été chargé. Actualisez pour charger les Insights.",
       "noAgentsInRange": "Aucun agent dans cette plage",
       "noAgentsDescription": "Aucun agent GenAI n'a été détecté sur la plage temporelle sélectionnée. Essayez une plage plus large, passez à l'onglet Flux ou configurez le mappage des agents.",
       "viewByStream": "Afficher par flux",
@@ -20325,7 +20327,14 @@
       "quality": {
         "issue": "Problème",
         "multiple": "Plusieurs",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (sain {operator} {threshold})",
+        "namedIssue": "{name} : {value} (sain : {rule})",
+        "failingScores": "Scores en échec",
+        "failingCount": "{count} en échec",
+        "failingScoresLabel": "{count} score en échec : {names} | {count} scores en échec : {names}",
+        "openEvaluator": "Ouvrir la trace de l'évaluateur",
+        "openNamedEvaluator": "Ouvrir la trace de l'évaluateur pour {name}"
       },
       "inQueue": {
         "none": "Hors file",
@@ -20864,6 +20873,7 @@
     "datasets": {
       "searchPlaceholder": "Rechercher des jeux de données...",
       "newButton": "Nouveau jeu de données",
+      "importButton": "Importer un jeu de données",
       "loadError": "Échec du chargement des jeux de données",
       "columns": {
         "name": "Nom",
@@ -20887,10 +20897,19 @@
       "deleteMessage": "Supprimer le jeu de données {name} et tous ses éléments ? Cette action est irréversible.",
       "deleteSuccess": "Jeu de données supprimé",
       "deleteError": "Échec de la suppression du jeu de données",
+      "import": {
+        "title": "Importer un jeu de données",
+        "submit": "Importer",
+        "itemsError": "Jeu de données créé, mais l'import CSV a échoué. Utilisez Importer des éléments pour réessayer.",
+        "errors": {
+          "file": "Choisissez un fichier CSV à importer"
+        }
+      },
       "create": {
         "title": "Nouveau jeu de données",
         "errors": {
-          "name": "Le nom est obligatoire"
+          "name": "Le nom est obligatoire",
+          "nameInUse": "Un autre jeu de données utilise déjà ce nom"
         },
         "nameLabel": "Nom",
         "namePlaceholder": "par ex. Qualité des réponses du support",

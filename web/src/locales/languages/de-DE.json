@@ -1677,6 +1677,7 @@
     "drillDownRunTitle": "Abfrage ausführen, um Drill-down zu starten",
     "drillDownRunDescription": "Drill-down vergleicht Dimensionswerte über die Ereignisse Ihrer Suche hinweg. Führen Sie eine Abfrage aus, um sie zu laden.",
     "patternsLogsOnly": "Muster sind nur für Logs-Streams verfügbar",
+    "timechartLogsOnly": "Zeitdiagramm ist nur für Logs-Streams verfügbar",
     "buildQuery": "Bauen",
     "nlpModeDisabledForVisualization": "Der Natural Language-Modus kann bei einer Visualisierung mit mehreren Streams nicht deaktiviert werden",
     "transformType": "Transformationstyp",
@@ -18746,6 +18747,7 @@
       "compareEntryHint": "Vergleichen Sie zwei Versionen dieses Agenten nebeneinander",
       "failedToLoad": "Fehler beim Laden der Einblicke",
       "retry": "Wiederholen",
+      "cancelledDescription": "Es wurden keine Ergebnisse geladen. Aktualisieren Sie, um Insights zu laden.",
       "noAgentsInRange": "Keine Agenten in diesem Bereich",
       "noAgentsDescription": "Für den ausgewählten Zeitraum wurden keine GenAI-Agenten erkannt. Versuchen Sie einen größeren Bereich, wechseln Sie zum Stream-Tab oder konfigurieren Sie das Agent-Mapping.",
       "viewByStream": "Nach Stream anzeigen",
@@ -20325,7 +20327,14 @@
       "quality": {
         "issue": "Problem",
         "multiple": "Mehrere",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (gesund {operator} {threshold})",
+        "namedIssue": "{name}: {value} (gesund: {rule})",
+        "failingScores": "Fehlgeschlagene Bewertungen",
+        "failingCount": "{count} fehlgeschlagen",
+        "failingScoresLabel": "{count} fehlgeschlagene Bewertung: {names} | {count} fehlgeschlagene Bewertungen: {names}",
+        "openEvaluator": "Evaluator-Trace öffnen",
+        "openNamedEvaluator": "Evaluator-Trace für {name} öffnen"
       },
       "inQueue": {
         "none": "Nicht eingereiht",
@@ -20864,6 +20873,7 @@
     "datasets": {
       "searchPlaceholder": "Datensätze suchen...",
       "newButton": "Neuer Datensatz",
+      "importButton": "Datensatz importieren",
       "loadError": "Fehler beim Laden der Datensätze",
       "columns": {
         "name": "Name",
@@ -20887,10 +20897,19 @@
       "deleteMessage": "Das Dataset {name} und alle seine Elemente löschen? Dies kann nicht rückgängig gemacht werden.",
       "deleteSuccess": "Datensatz gelöscht",
       "deleteError": "Datensatz konnte nicht gelöscht werden",
+      "import": {
+        "title": "Datensatz importieren",
+        "submit": "Importieren",
+        "itemsError": "Datensatz erstellt, aber der CSV-Import ist fehlgeschlagen. Verwenden Sie „Elemente importieren“, um es erneut zu versuchen.",
+        "errors": {
+          "file": "Wählen Sie eine CSV-Datei zum Importieren"
+        }
+      },
       "create": {
         "title": "Neuer Datensatz",
         "errors": {
-          "name": "Name ist erforderlich"
+          "name": "Name ist erforderlich",
+          "nameInUse": "Ein anderer Datensatz verwendet diesen Namen bereits"
         },
         "nameLabel": "Name",
         "namePlaceholder": "z. B. Qualität der Support-Antworten",

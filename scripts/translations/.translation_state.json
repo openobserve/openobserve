@@ -1487,7 +1487,8 @@
         "descriptionPlaceholder": "e8453d1bc82b0264",
         "error": "32f135d52fde8b01",
         "errors": {
-          "name": "604fd1b2e29c688a"
+          "name": "604fd1b2e29c688a",
+          "nameInUse": "3273de2317f3b788"
         },
         "nameLabel": "dcd1d5223f73b3a9",
         "namePlaceholder": "a27d62e87277041c",
@@ -1580,6 +1581,15 @@
       "editError": "1ba88bf90eb0b2b5",
       "editSuccess": "8e418a319e01e796",
       "editTitle": "6ff62dc12aac1b32",
+      "import": {
+        "errors": {
+          "file": "576a3f75cde4ae18"
+        },
+        "itemsError": "4da5f2f7c62c9309",
+        "submit": "2cff9baabf56ca00",
+        "title": "2d9681762e0ea46d"
+      },
+      "importButton": "2d9681762e0ea46d",
       "loadError": "cc694504b7a53cd3",
       "newButton": "33a1560e431bd250",
       "searchPlaceholder": "c5c6bd8d95a33ca2",
@@ -1658,9 +1668,16 @@
       "loadError": "515b3b244c7f1401",
       "openQueue": "1983e104703da865",
       "quality": {
+        "failingCount": "502f2792b30e6e95",
+        "failingScores": "62420a469da7ada2",
+        "failingScoresLabel": "36a4b0a22e8dd310",
         "issue": "48dc76dfa23ae03f",
         "issueCount": "ae7cbb64a0123148",
-        "multiple": "14070fdb5ff79759"
+        "multiple": "14070fdb5ff79759",
+        "namedIssue": "3c6140af3802b615",
+        "numericIssue": "b3cad11b63cbf4e5",
+        "openEvaluator": "9acf3f109b0a66f0",
+        "openNamedEvaluator": "8dfb76392f3477d8"
       },
       "queuesError": "0aa2dea69f1ac4b5",
       "scope": {
@@ -30909,7 +30926,6 @@
     "drillDownTurnOffSqlMode": "e1345b04e335392d",
     "drillDownUnavailableInSqlMode": "2bb1c34e76eaf235",
     "enableSqlModeOrSelectSingleStream": "5ba3b95fd0e13aa4",
-    "enableSqlOrSelectStream": "7dde3c2a9f857b2e",
     "enterFunctionPrompt": "bd7b7d356f75b361",
     "enterPrompt": "2f5a5eea4423ad63",
     "enterTraceIdPlaceholder": "9ede749313f91367",
@@ -31444,6 +31460,7 @@
       "stream": "975af726860247f1"
     },
     "syntaxGuideLabel": "ea01eaee87b87f3d",
+    "timechartLogsOnly": "ee78439ffd54d372",
     "timestampWithTimezone": "b77ed85d798d863a",
     "toggleFunctionEditor": "6912b2ce1f017037",
     "tookChip": "2ddfc5d8db17ff40",
@@ -40209,6 +40226,7 @@
     },
     "lLMInsightsDashboard": {
       "agent": "11b39c93777e8f1f",
+      "cancelledDescription": "7fee6d7682e4140b",
       "compareEntry": "9e053092b7f30e0b",
       "compareEntryHint": "a20a955e4e1c8c55",
       "errorRate": "bf7d539c44f17179",

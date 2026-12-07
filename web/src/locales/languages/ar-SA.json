@@ -1677,6 +1677,7 @@
     "drillDownRunTitle": "شغّل استعلامًا لبدء التعمق",
     "drillDownRunDescription": "يقارن التعمق قيم الأبعاد عبر أحداث بحثك. شغّل استعلامًا لتحميلها.",
     "patternsLogsOnly": "الأنماط متاحة لتدفقات السجلات فقط",
+    "timechartLogsOnly": "المخطط الزمني متاح لتدفقات السجلات فقط",
     "buildQuery": "تصور",
     "nlpModeDisabledForVisualization": "لا يمكن تعطيل وضع اللغة الطبيعية أثناء الوضع على مخطط الوقت مع عدة تدفقات",
     "transformType": "نوع التحويل",
@@ -18746,6 +18747,7 @@
       "compareEntryHint": "قارن نسختين من هذا الوكيل جنبًا إلى جنب",
       "failedToLoad": "فشل في تحميل Insights",
       "retry": "إعادة المحاولة",
+      "cancelledDescription": "لم يتم تحميل أي نتائج. حدّث الصفحة لتحميل الرؤى.",
       "noAgentsInRange": "لا يوجد وكلاء في هذا النطاق",
       "noAgentsDescription": "لم يتم اكتشاف أي وكلاء GenAI في الفترة الزمنية المحددة. جرّب نطاقًا أوسع، أو بدّل إلى علامة تبويب التدفق، أو اضبط تعيين الوكلاء.",
       "viewByStream": "العرض حسب التدفق",
@@ -20325,7 +20327,14 @@
       "quality": {
         "issue": "الذرية",
         "multiple": "متعدد",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (سليم {operator} {threshold})",
+        "namedIssue": "{name}: {value} (سليم: {rule})",
+        "failingScores": "الدرجات غير الناجحة",
+        "failingCount": "{count} غير ناجحة",
+        "failingScoresLabel": "{count} درجة غير ناجحة: {names} | {count} درجة غير ناجحة: {names}",
+        "openEvaluator": "فتح تتبع أداة التقييم",
+        "openNamedEvaluator": "فتح تتبع أداة التقييم لـ {name}"
       },
       "inQueue": {
         "none": "غير مدرج في الطابور",
@@ -20864,6 +20873,7 @@
     "datasets": {
       "searchPlaceholder": "البحث في مجموعات البيانات...",
       "newButton": "مجموعة بيانات جديدة",
+      "importButton": "استيراد مجموعة البيانات",
       "loadError": "فشل في تحميل مجموعات البيانات",
       "columns": {
         "name": "الاسم",
@@ -20887,10 +20897,19 @@
       "deleteMessage": "هل تريد حذف مجموعة البيانات {name} وجميع عناصرها؟ لا يمكن التراجع عن هذا الإجراء.",
       "deleteSuccess": "تم حذف مجموعة البيانات",
       "deleteError": "فشل في حذف مجموعة البيانات",
+      "import": {
+        "title": "استيراد مجموعة البيانات",
+        "submit": "استيراد",
+        "itemsError": "تم إنشاء مجموعة البيانات، لكن فشل استيراد CSV. استخدم استيراد العناصر لإعادة المحاولة.",
+        "errors": {
+          "file": "اختر ملف CSV للاستيراد"
+        }
+      },
       "create": {
         "title": "مجموعة بيانات جديدة",
         "errors": {
-          "name": "الاسم مطلوب"
+          "name": "الاسم مطلوب",
+          "nameInUse": "تستخدم مجموعة بيانات أخرى هذا الاسم بالفعل"
         },
         "nameLabel": "الاسم",
         "namePlaceholder": "مثلا: جودة الرد الداعمة",
