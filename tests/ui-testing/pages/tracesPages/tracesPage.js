@@ -2183,8 +2183,12 @@ export class TracesPage {
   }
 
   // Returns the selector of the terminal state reached, loaded or empty, so callers branch instead of timing out.
-  async waitForComparisonState() {
+  async waitForComparisonState(expected = null) {
     const states = [this.comparisonPage, this.comparisonError, this.comparisonSideEmpty, this.comparisonNoFields];
+    // After a comparison change the previous run's state can still be on screen, so wait for the one the caller expects.
+    if (expected) {
+      await this.page.locator(expected).first().waitFor({ state: 'visible', timeout: 120000 }).catch(() => {});
+    }
     await this.page.locator(states.join(', ')).first().waitFor({ state: 'visible', timeout: 120000 });
     for (const state of states) {
       if (await this.page.locator(state).first().isVisible().catch(() => false)) return state;
@@ -2200,6 +2204,8 @@ export class TracesPage {
 
   /** @returns {Promise<{ name: string }[]>} the field panels in render order, most different first */
   async getComparisonCards() {
+    // Panels draw just after the grid appears, so read them once the first one is there.
+    await this.page.locator(this.comparisonFieldCards).first().waitFor({ state: 'visible', timeout: 60000 }).catch(() => {});
     return await this.page.locator(this.comparisonFieldCards).evaluateAll((cards) =>
       cards.map((c) => ({ name: c.getAttribute('data-field') || '' })),
     );

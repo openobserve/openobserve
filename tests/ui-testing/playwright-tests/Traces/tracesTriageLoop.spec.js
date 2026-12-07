@@ -108,7 +108,7 @@ test.describe('Traces triage loop', () => {
       expect([pm.tracesPage.comparisonPage, pm.tracesPage.comparisonSideEmpty]).toContain(beforeState);
       await expect(page).toHaveURL(/drilldown_baseline=before/);
       await pm.tracesPage.pickDrillDownBaseline('rest');
-      expect(await pm.tracesPage.waitForComparisonState()).toBe(pm.tracesPage.comparisonPage);
+      expect(await pm.tracesPage.waitForComparisonState(pm.tracesPage.comparisonPage)).toBe(pm.tracesPage.comparisonPage);
 
       // Step 6: include the top value and restore the range; live mode searches, manual mode waits for Run.
       const beforeApply = queries.length;
