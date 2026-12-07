@@ -51,8 +51,9 @@ impl RowsCacheKey {
         is_descending: bool,
     ) -> Option<Self> {
         let query = &req.query;
+        // Startup turns the result cache off whenever the disk cache is off.
         if !req.use_cache
-            || !get_config().disk_cache.enabled
+            || !get_config().common.result_cache_enabled
             || query.track_total_hits
             || query.analyze_profile
             || !super::is_time_range_cacheable(stream_type)
