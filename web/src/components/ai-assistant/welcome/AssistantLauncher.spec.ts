@@ -539,6 +539,64 @@ describe("AssistantLauncher", () => {
       expect(panel().attributes("data-query")).toBe("ta co");
     });
 
+    describe("a token's card", () => {
+      const stream = (name: string, tokenAt: number) => ({
+        ...chip,
+        id: `mention:stream:logs:${name}`,
+        label: raw(name),
+        ref: { type: "stream", id: name, stream: name, org: "default", streamType: "logs" },
+        tokenAt,
+      });
+      const popover = (test: string) =>
+        document.body.querySelector<HTMLElement>(`[data-test="assistant-chip-${test}"]`);
+
+      async function hovered(name: string) {
+        const ctx = setupOn({});
+        await flushPromises();
+        (
+          ctx.wrapper.vm as unknown as {
+            fill(prompt: string, agent?: string, chips?: unknown[]): void;
+          }
+        ).fill("@alpha @beta now", undefined, [stream("alpha", 0), stream("beta", 7)]);
+        await flushPromises();
+        const token = ctx.wrapper.get(
+          `[data-test="assistant-composer-token-layer"] [data-mention-chip="${stream(name, 0).id}"]`,
+        );
+        vi.spyOn(token.element, "getClientRects").mockReturnValue([
+          { left: 10, right: 80, top: 0, bottom: 20 },
+        ] as unknown as DOMRectList);
+        field(ctx.wrapper).dispatchEvent(
+          new MouseEvent("pointermove", { clientX: 20, clientY: 10 }),
+        );
+        await flushPromises();
+        return ctx;
+      }
+
+      it("opens on the token under the pointer, and Remove takes only that token out of the line", async () => {
+        const { wrapper } = await hovered("alpha");
+        expect(popover("popover")).not.toBeNull();
+        popover("remove")!.click();
+        await flushPromises();
+        expect(field(wrapper).value).toBe("@beta now");
+        expect(popover("popover")).toBeNull();
+        expect(
+          wrapper.findAll('[data-test="assistant-mention-token"]').map((token) => token.text()),
+        ).toEqual(["@beta"]);
+        await input(wrapper).trigger("keydown", { key: "Enter" });
+        expect(open.mock.calls[0][0].payload.chips).toEqual([stream("beta", 0)]);
+      });
+
+      it("opens the token's stream in Logs in a new tab, so the typed line stays", async () => {
+        const opened = vi.spyOn(window, "open").mockReturnValue({} as Window);
+        const { wrapper } = await hovered("beta");
+        expect(popover("open-source")?.textContent).toContain("Open in Logs");
+        popover("open-source")!.click();
+        expect(opened).toHaveBeenCalledWith(expect.stringContaining("/logs?"), "_blank");
+        expect(field(wrapper).value).toBe("@alpha @beta now");
+        opened.mockRestore();
+      });
+    });
+
     it("judges an IME composition only at its end, never on an interim string", async () => {
       const { wrapper } = await picked();
       await input(wrapper).trigger("compositionstart");

@@ -68,8 +68,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         data-test="assistant-launcher-input"
         @update:model-value="onInput"
         @keydown="onKeydown"
+        @blur="showCard(pointerToken)"
         @compositionstart="onCompositionStart"
         @compositionend="onCompositionEnd"
+        @token-hover="onTokenHover"
       >
         <template v-if="notice || trayChips.length > 0" #strip>
           <div
@@ -170,6 +172,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </AssistantComposerBottomRow>
         </template>
       </AssistantComposerFrame>
+      <AssistantChipPopover
+        v-if="card && cardChip"
+        :chip="cardChip"
+        :open="true"
+        :anchor="card.anchor"
+        :open-label="openTargetOf(cardChip)?.label ?? null"
+        passive
+        @update:open="(open) => !open && closeCard()"
+        @open-source="openChip(cardChip)"
+        @remove="removeToken(cardChip)"
+        @card-pointer="onCardPointer"
+      />
       <OFile
         v-if="mentionsOn"
         ref="file"
@@ -218,7 +232,7 @@ export function launcherState(gate: string): "loading" | "gate" | "ready" | null
 </script>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useStore } from "vuex";
 
@@ -228,6 +242,7 @@ import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import AssistantChipTray, {
   useChipCollapse,
 } from "@/components/ai-assistant/context/AssistantChipTray.vue";
+import AssistantChipPopover from "@/components/ai-assistant/context/AssistantChipPopover.vue";
 import AssistantHiddenChipRow from "@/components/ai-assistant/context/AssistantHiddenChipRow.vue";
 import AssistantContextChip from "@/components/ai-assistant/context/AssistantContextChip.vue";
 import AssistantMentionMenu, {
@@ -237,19 +252,23 @@ import {
   carryMentions,
   inlineMentionIds,
   insertMention,
+  mentionRanges,
   placeTokens,
   recordLoss,
   selectTokenToDelete,
   takeLoss,
   tokenAround,
   typedMention,
+  withoutTokens,
   type MentionLoss,
   type TypedMention,
 } from "@/components/ai-assistant/context/mentionTokens";
+import { explorerLabel } from "@/components/ai-assistant/evidence/evidenceText";
 import {
   MAX_FLOATING_CHATS,
   MAX_IMAGES,
   MAX_PROMPT_CHARS,
+  approvalTargetRoute,
   focusWhenReady,
   openAssistant,
   openTabWithoutOpener,
@@ -257,8 +276,9 @@ import {
   useAssistantCapability,
   useAssistantName,
   useAssistantStore,
+  type RouteTarget,
 } from "@/composables/assistant";
-import { agentName, agentReason } from "@/composables/assistant/pure";
+import { agentName, agentReason, chipOpenQuery } from "@/composables/assistant/pure";
 import { onOverviewFocusRequest } from "@/composables/goto/goToRequests";
 import useBreakpoint from "@/composables/useBreakpoint";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -267,6 +287,7 @@ import type { FileRejection, FileValue } from "@/lib/forms/File/OFile.types";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import { MAX_IMAGE_SIZE_BYTES, type ImageAttachment } from "@/ts/interfaces/chat";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
+import { explorerOf, explorerTarget } from "@/utils/assistant/explorerRoutes";
 import { getUUIDv7 } from "@/utils/uuid";
 
 import AssistantComposerBottomRow, {
@@ -281,7 +302,9 @@ import {
   type ComposerNotice,
   type NoticeAction,
 } from "@/components/ai-assistant/composer/composerNotice";
-import AssistantComposerFrame from "@/components/ai-assistant/composer/AssistantComposerFrame.vue";
+import AssistantComposerFrame, {
+  type ComposerTokenHover,
+} from "@/components/ai-assistant/composer/AssistantComposerFrame.vue";
 import {
   announceComposer,
   composerUi,
@@ -601,6 +624,94 @@ async function removeTrayChip(chip: ContextChip): Promise<void> {
   const target = at >= 0 ? buttons?.[at] : undefined;
   if (target) target.focus();
   else input.value?.focus();
+}
+
+// As in the chat, the token under the pointer, else the caret's, shows its card; a short grace lets the pointer reach it.
+const card = shallowRef<ComposerTokenHover | null>(null);
+const cardChip = computed(
+  () => mentionChips.value.find((c) => c.id === card.value?.chipId) ?? null,
+);
+let pointerToken: ComposerTokenHover | null = null;
+let cardHovered = false;
+let cardTimer: ReturnType<typeof setTimeout> | null = null;
+
+function showCard(token: ComposerTokenHover | null): void {
+  if (cardTimer) clearTimeout(cardTimer);
+  cardTimer = null;
+  if (token) {
+    card.value = token;
+    return;
+  }
+  cardTimer = setTimeout(() => {
+    if (!cardHovered) card.value = null;
+  }, 250);
+}
+
+function onTokenHover(token: ComposerTokenHover | null): void {
+  pointerToken = token;
+  showCard(token ?? caretToken());
+}
+
+function onCardPointer(over: boolean): void {
+  cardHovered = over;
+}
+
+function closeCard(): void {
+  card.value = null;
+  cardHovered = false;
+}
+
+function caretToken(): ComposerTokenHover | null {
+  const box = input.value?.textarea;
+  if (!box || document.activeElement !== box || box.selectionStart !== box.selectionEnd)
+    return null;
+  const token = tokenAround(text.value, box.selectionStart ?? 0, mentionChips.value);
+  const anchor = token ? input.value?.tokenAnchor(token.chipId) : null;
+  return token && anchor ? { chipId: token.chipId, anchor } : null;
+}
+
+function onSelection(): void {
+  if (document.activeElement === input.value?.textarea) showCard(pointerToken ?? caretToken());
+}
+onMounted(() => document.addEventListener("selectionchange", onSelection));
+onBeforeUnmount(() => {
+  document.removeEventListener("selectionchange", onSelection);
+  if (cardTimer) clearTimeout(cardTimer);
+});
+
+// The token goes with its chip; the edit is placed at the token, so the tokens after it move back exactly.
+function removeToken(chip: ContextChip): void {
+  const token = mentionRanges(text.value, [chip])[0];
+  closeCard();
+  mentionChips.value = mentionChips.value.filter((held) => held.id !== chip.id);
+  if (token) writeText(withoutTokens(text.value, [chip]), token.start);
+  announceComposer(LAUNCHER_DRAFT, t("assistant.context.removed", { label: chip.label }));
+  input.value?.focus();
+}
+
+// Home has no chat to dispatch through, so a mention's page is worked out here as the chat's tray does.
+function openTargetOf(chip: ContextChip): { label: I18nText; target: RouteTarget } | null {
+  if (chip.kind === "alert" && chip.ref?.route)
+    return { label: t("assistant.link.openUnnamed.alert"), target: chip.ref.route };
+  const query = chipOpenQuery(chip, org.value);
+  if (query) {
+    const explorer = explorerOf(query);
+    const page = explorerLabel(explorer, t);
+    const target = explorerTarget(query, explorer, "");
+    return { label: t("assistant.context.openSource", { page }), target };
+  }
+  const id = chip.ref?.type === "dashboard" ? chip.ref.id : undefined;
+  const folder = chip.ref?.folder;
+  const route = id
+    ? approvalTargetRoute(org.value, { type: "dashboard", id, name: String(chip.label), folder })
+    : null;
+  return route ? { label: t("assistant.link.openUnnamed.dashboard"), target: route } : null;
+}
+
+// Home has no chat to open it beside, so it opens in a new tab and the typed line stays.
+function openChip(chip: ContextChip): void {
+  const target = openTargetOf(chip)?.target;
+  if (target) openTabWithoutOpener(router.resolve(target).href);
 }
 
 function mentionKey(event: KeyboardEvent): boolean {
