@@ -406,8 +406,9 @@ export function validateAlert(alert: Alert, context?: AlertValidationContext): V
     }
 
     // Validate threshold
-    if (typeof trigger.threshold !== "number" || trigger.threshold < 1) {
-      result.errors.push(t("alerts.validation.thresholdPositiveNumber"));
+    // Any i64 is valid on the backend (SLO alerts store 0).
+    if (typeof trigger.threshold !== "number" || !Number.isInteger(trigger.threshold)) {
+      result.errors.push(t("alerts.validation.thresholdInteger"));
     }
 
     // Validate silence
@@ -633,8 +634,7 @@ export const validateInputs = (
   }
 
   if (
-    isNaN(Number(input.trigger_condition.threshold)) ||
-    Number(input.trigger_condition.threshold) < 1 ||
+    !Number.isInteger(Number(input.trigger_condition.threshold)) ||
     !input.trigger_condition.operator
   ) {
     notify &&
@@ -690,6 +690,16 @@ export const validateInputs = (
   }
 
   return true;
+};
+
+// buildQueryPayload marks the request base64 when the org encodes SQL, so the
+// search decodes it; SQL put in afterwards must be encoded the same way.
+const requestSql = (query: any, sql: string): string => {
+  if (query?.encoding !== "base64") return sql;
+  const encoded = b64EncodeUnicode(sql);
+  // Plain SQL under a base64 flag is a 400, so a text that cannot be encoded goes unflagged.
+  if (encoded === null) delete query.encoding;
+  return encoded ?? sql;
 };
 
 /** Outcome of one SQL check; `request_failed` means the check itself could not run. */
@@ -785,15 +795,13 @@ export const validateSqlQuery = async (
     if (sqlErrorRanges) sqlErrorRanges.value = [];
   };
 
-  // Delaying the validation by 300ms, as editor has debounce of 300ms. Else old value will be used for validation
-  await new Promise((resolve) => setTimeout(resolve, 300));
-
   // Skip validation if SQL query is empty or only whitespace
   if (!formData.query_condition.sql || formData.query_condition.sql.trim() === "") {
     showSqlError("");
     return "skipped";
   }
 
+  // getParser has already put the reason in sqlQueryErrorMsg.
   if (!getParser(formData.query_condition.sql)) {
     return "skipped";
   }
@@ -811,7 +819,11 @@ export const validateSqlQuery = async (
   // We get 15 minutes time range for the query, so reducing it by 13 minutes to get 2 minute data
   query.query.start_time = query.query.start_time + 780000000;
 
-  query.query.sql = formData.query_condition.sql;
+  // The streamed check encodes the SQL itself.
+  query.query.sql =
+    purpose === "save"
+      ? requestSql(query, formData.query_condition.sql)
+      : formData.query_condition.sql;
 
   if (formData.query_condition.vrl_function)
     query.query.query_fn = b64EncodeUnicode(formData.query_condition.vrl_function);
@@ -927,7 +939,7 @@ export const saveAlertJson = async (
 
       delete query.aggs;
       query.query.start_time = query.query.start_time + 780000000;
-      query.query.sql = jsonPayload.query_condition.sql;
+      query.query.sql = requestSql(query, jsonPayload.query_condition.sql);
 
       if (jsonPayload.query_condition.vrl_function) {
         query.query.query_fn = b64EncodeUnicode(jsonPayload.query_condition.vrl_function);

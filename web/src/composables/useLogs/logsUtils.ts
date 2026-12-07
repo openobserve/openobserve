@@ -29,6 +29,11 @@ import {
 
 import { searchState } from "@/composables/useLogs/searchState";
 import { encodeFtScan } from "@/utils/logs/freeTextScan";
+import {
+  formatDrillDownBaseline,
+  formatDrillDownCustom,
+  formatDrillDownSelection,
+} from "@/utils/logs/drillDownUrl";
 import { Parser } from "@openobserve/node-sql-parser/build/datafusionsql";
 import { queryClient } from "@/composables/query/queryClient";
 import { queryFunctionsQuery } from "@/services/query_functions.queries";
@@ -643,13 +648,32 @@ export const logsUtils = () => {
       query["logs_visualize_toggle"] = searchObj.meta.logsVisualizeToggle;
     }
 
+    // The checked filter set; none checked means every field, so the param is dropped.
     if (
       searchObj.meta.logsVisualizeToggle === "drilldown" &&
-      Array.isArray(searchObj.meta.drillDownDimensions)
+      searchObj.meta.drillDownDimensions?.length
     ) {
       query["drilldown_dims"] = searchObj.meta.drillDownDimensions
         .map(encodeURIComponent)
         .join(",");
+    }
+
+    if (searchObj.meta.logsVisualizeToggle === "drilldown") {
+      if (searchObj.meta.drillDownSelection) {
+        query["drilldown_sel"] = formatDrillDownSelection(searchObj.meta.drillDownSelection);
+      }
+      // A window or box replaces the preset, so a link must not reopen the preset once the window drops out of range.
+      const manualSelection =
+        !!searchObj.meta.drillDownSelection || !!searchObj.meta.drillDownCustomSelection;
+      if (searchObj.meta.drillDownPreset && !manualSelection)
+        query["drilldown_preset"] = searchObj.meta.drillDownPreset;
+      if (searchObj.meta.drillDownCustomSelection)
+        query["drilldown_custom"] = formatDrillDownCustom(searchObj.meta.drillDownCustomSelection);
+      const baseline = formatDrillDownBaseline(
+        searchObj.meta.drillDownBaselineMode,
+        searchObj.meta.drillDownSelection,
+      );
+      if (baseline) query["drilldown_baseline"] = baseline;
     }
 
     // Preserve visualization data in URL

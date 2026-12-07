@@ -70,6 +70,7 @@ import {
   validateInputs as validateInputsUtil,
   validateSqlQuery as validateSqlQueryUtil,
   saveAlertJson as saveAlertJsonUtil,
+  type AlertFormData,
   type ValidationContext,
   type JsonValidationContext,
   type SqlCheckPurpose,
@@ -1624,8 +1625,8 @@ export function useAlertForm(
       const source = cloneDeep(form.state.values) as any;
       const contextAttributes = Object.fromEntries(
         (Array.isArray(source.context_attributes) ? source.context_attributes : [])
-          .filter((attribute: any) => attribute.key?.trim() && attribute.value?.trim())
-          .map((attribute: any) => [attribute.key, attribute.value]),
+          .filter((attribute: any) => attribute.key?.trim())
+          .map((attribute: any) => [attribute.key, attribute.value ?? ""]),
       );
       return {
         ...(source.id ? { id: source.id } : {}),
@@ -1684,7 +1685,10 @@ export function useAlertForm(
       buildQueryPayload,
       getParser,
     };
-    return validateSqlQueryUtil(formData.value, validationContext, purpose);
+    // Save checks the form's current SQL, not the read-view's, which can lag a tick.
+    const values =
+      purpose === "save" ? (form.state.values as unknown as AlertFormData) : formData.value;
+    return validateSqlQueryUtil(values, validationContext, purpose);
   };
 
   const validateConditionsAgainstUDS = () => {
@@ -2149,6 +2153,8 @@ export function useAlertForm(
     const sqlMultiAlert = qc?.type === "sql" && !!qc.aggregation?.multi_alert;
     if (qc && !sqlMultiAlert && (!isAggregationEnabled.value || qc.type !== "custom"))
       qc.aggregation = null;
+    // The JSON is the wire shape, which the JSON Save sends as is: seconds, not the form's minutes.
+    data.pending_period_sec = Math.round((Number(data.pending_period_sec) || 0) * 60);
     return data;
   });
 
@@ -2206,7 +2212,9 @@ export function useAlertForm(
       props,
       validationErrors,
       showJsonEditorDialog,
-      resetForm,
+      // The form holds the pending period in minutes; the JSON holds seconds.
+      (obj: any) =>
+        resetForm({ ...obj, pending_period_sec: (Number(obj?.pending_period_sec) || 0) / 60 }),
       jsonValidationContext,
     );
   };
@@ -2874,7 +2882,6 @@ export function useAlertForm(
     }
 
     if (beingUpdated.value) {
-      payload.folder_id = router.currentRoute.value.query.folder || "default";
       callAlert = alertsService.update_by_alert_id(
         store.state.selectedOrganization.identifier,
         payload,
@@ -3025,6 +3032,10 @@ export function useAlertForm(
       // a composite carries `alert_type` but not `is_real_time`. Re-derive the
       // composite flag so the composite form (not the scheduled form) renders.
       if (data.alert_type === "composite") data.is_real_time = "composite";
+      // An edit link without ?folder= saves, and returns, to the alert's own folder, not "default".
+      // The composite GET names it `folderId`.
+      const ownFolder = data.folder_id || data.folderId;
+      if (!props.folderId && !folderQuery && ownFolder) activeFolderId.value = ownFolder;
       // Guard the enterprise workflows link: the edited alert is expected to
       // carry `workflows` (v2 GET returns it, serde-defaulted to []), but if a
       // partially-populated row is ever passed, default it so an edit-save can't
@@ -3038,12 +3049,8 @@ export function useAlertForm(
       // BE stores seconds; the form field displays minutes (mirrors the
       // frequency field's display unit). Falls back to 0 for any alert type
       // where the field is absent from the GET response (older cached
-      // response shape, etc.) rather than showing NaN.
-      const pendingMinutes = (Number(data.pending_period_sec) || 0) / 60;
-      data.pending_period_sec =
-        data.query_condition?.type === "promql" && data.query_condition.promql_rule_mode
-          ? pendingMinutes
-          : Math.round(pendingMinutes);
+      // response shape, etc.) rather than showing NaN. Not rounded: 90 s is 1.5 min.
+      data.pending_period_sec = (Number(data.pending_period_sec) || 0) / 60;
       isAggregationEnabled.value = !!data.query_condition?.aggregation;
       // The saved type is the user's earlier answer; ask again only on a switch.
       confirmedSaveMode.value = data.query_condition?.type ?? null;

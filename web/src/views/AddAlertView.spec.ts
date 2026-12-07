@@ -515,6 +515,24 @@ describe("AddAlertView.vue", () => {
       });
     });
 
+    // An edit link without ?folder= returns to the alert's folder; a composite names it `folderId`.
+    it.each([
+      ["scheduled", { name: "a", folder_id: "f-pay" }, "f-pay"],
+      ["composite", { name: "c", alert_type: "composite", folderId: "f-ops" }, "f-ops"],
+    ])("Cancel on a %s edit returns to the alert's own folder", async (_, alert, folder) => {
+      vi.mocked(destinationService.list).mockResolvedValue({ data: [{ id: 1 }] } as never);
+      vi.mocked(alertsService.get_by_alert_id).mockResolvedValue({ data: alert } as never);
+      const wrapper = await mountEditing();
+      const pushSpy = vi.spyOn(router, "push");
+
+      wrapper.findComponent(AddAlertStub).vm.$emit("cancel:hideform");
+      await flushPromises();
+
+      expect(pushSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ name: "alertList", query: expect.objectContaining({ folder }) }),
+      );
+    });
+
     it("stays put when the leave dialog's Save reports the save", async () => {
       vi.mocked(destinationService.list).mockResolvedValue({ data: [{ id: 1 }] } as never);
       vi.mocked(alertsService.get_by_alert_id).mockResolvedValue({

@@ -242,7 +242,14 @@ export default defineComponent({
       openAlertList(resolvedFolder, editedId ? String(editedId) : ALERT_LIST_SAVED_NEW);
     };
 
-    const handleCancel = () => openAlertList((route.query.folder as string) || "default");
+    // An edit link may carry no ?folder=; the loaded alert names its own.
+    const handleCancel = () =>
+      openAlertList(
+        (route.query.folder as string) ||
+          editedAlert.value?.folder_id ||
+          editedAlert.value?.folderId ||
+          "default",
+      );
 
     // A prefill picked from this form's own starter stays on this route, so the form is remade, after its leave question.
     const formKey = ref(0);

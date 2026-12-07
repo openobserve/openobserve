@@ -199,11 +199,10 @@ export const previewCountText = (count: number, atLeast: boolean | undefined, t:
   return atLeast ? t("alerts.verdict.atLeast", { value }) : value;
 };
 
-/** An event, row or series count limit: a whole number of 1 or more. */
+/** An event, row or series count limit: any whole number, as the backend threshold is an i64 (SLO alerts store 0). */
 export const isCountLimit = (value: unknown): boolean =>
   (typeof value === "number" || (typeof value === "string" && value.trim() !== "")) &&
-  Number.isInteger(Number(value)) &&
-  Number(value) >= 1;
+  Number.isInteger(Number(value));
 
 /** A scheduled alert's condition gap; an absent limit falls back to the default, so only a typed one can be bad. */
 export function conditionGap(

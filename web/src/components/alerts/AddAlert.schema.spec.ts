@@ -202,11 +202,12 @@ describe("addAlertSchema (composed orchestrator schema)", () => {
   });
 
   // ── QueryConfig (reused) ────────────────────────────────────────────────────
-  it("requires threshold ≥ 1 for scheduled alerts", () => {
+  it("requires a whole-number threshold for scheduled alerts, 0 included", () => {
     const base = validScheduled();
     base.trigger_condition.threshold = 0;
-    const m = issuesByPath(base);
-    expect(m["trigger_condition.threshold"]?.length).toBeGreaterThan(0);
+    expect(issuesByPath(base)["trigger_condition.threshold"]).toBeUndefined();
+    base.trigger_condition.threshold = "";
+    expect(issuesByPath(base)["trigger_condition.threshold"]?.length).toBeGreaterThan(0);
   });
 
   it("restores promql operator + value requiredness in promql mode (§4)", () => {

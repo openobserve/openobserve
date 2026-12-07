@@ -305,7 +305,7 @@ const SEARCH_CALLERS: [(&str, &str, Caller); 83] = [
     ("api/management/src/request/security/investigate.rs", "run_sql", Caller::InHandler),
     ("api/management/src/request/security/sigma.rs", "search_rows", Caller::InHandler),
     ("api/management/src/request/security/sources.rs", "search_rows", Caller::InHandler),
-    ("api/management/src/request/service_streams/has_data.rs", "exists", Caller::InHandler),
+    ("api/management/src/request/service_streams/has_data.rs", "hits", Caller::InHandler),
     ("api/management/src/request/synthetics/last_check.rs", "latest_result_per_check", Caller::Exempt("last check on the synthetics list; its route stays open")),
     ("api/management/src/request/workflows/mod.rs", "get_workflow_history", Caller::Exempt("the org's own workflow run history; its route stays open")),
     ("api/pipelines/src/request/pipelines/history.rs", "get_pipeline_history", Caller::Exempt("the org's own pipeline run history; its route stays open")),

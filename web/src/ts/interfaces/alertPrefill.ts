@@ -53,9 +53,20 @@ export interface AlertPrefillWarning {
   level: AlertPrefillWarningLevel;
 }
 
+/** The query one candidate stream runs, when a surface resolves its filter per stream. */
+export interface AlertPrefillStreamQuery {
+  queryType: "custom" | "sql";
+  sql?: string;
+  conditions?: AlertPrefillConditionGroup;
+  triggerThreshold?: number;
+  triggerOperator?: string;
+}
+
 export interface AlertPrefillStreamCandidate {
   name: string;
   type: string;
+  /** Replaces the prefill's query when this stream is chosen. */
+  query?: AlertPrefillStreamQuery;
 }
 
 /** The alert conditions-builder group shape (mirrors defaultAlertValue()). */
@@ -172,12 +183,11 @@ export interface AlertPrefill {
    * distinct from `promqlCondition` / `aggregation.having`, which are
    * thresholds on a VALUE.
    *
-   * Optional, and most surfaces leave it unset: a prefill derived from a logs
-   * search or a dashboard panel has no opinion about how many rows should
-   * count as an alert, so the form's own default is the honest answer. Set it
-   * only where the source carries a real, curated trigger — a library alert
-   * being the case it exists for. When set it WINS over the "threshold lives
-   * inside the query, so count ≥ 1" inference the form would otherwise make.
+   * Optional. A dashboard panel leaves it unset, so the form's own default
+   * applies. A logs search sets `>= 1` on both the builder and the count-SQL
+   * path, so one matching record fires either way. A library alert sets its
+   * curated trigger. When set it WINS over the "threshold lives inside the
+   * query, so count ≥ 1" inference the form would otherwise make.
    */
   triggerThreshold?: number;
   /** Comparison for `triggerThreshold`; only meaningful alongside it. */

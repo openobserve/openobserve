@@ -25,7 +25,7 @@ const t = (key: string, named?: Record<string, unknown>): string =>
 const conditionsTreeSchema = makeConditionsTreeSchema(t);
 const queryConfigSchema = makeQueryConfigSchema(t);
 const CONDITION_REQUIRED_MESSAGE = t("alerts.validation.fieldRequired");
-const THRESHOLD_REQUIRED_MESSAGE = t("alerts.validation.limitWholeNumber");
+const THRESHOLD_REQUIRED_MESSAGE = t("alerts.validation.thresholdInteger");
 const FREQUENCY_REQUIRED_MESSAGE = t("alerts.validation.frequencyPositive");
 const CONDITION_VALUE_REQUIRED_MESSAGE = t("alerts.guard.thresholdRequired", { example: "90" });
 const AGGREGATION_COLUMN_REQUIRED_MESSAGE = t("alerts.validation.aggregationColumnRequired");
@@ -235,10 +235,17 @@ describe("QueryConfig.schema — conditions tree", () => {
       expect(r.error!.issues[0].message).toBe(THRESHOLD_REQUIRED_MESSAGE);
     });
 
-    it.each([0, "0", -5, 2.5, "2.5"])("blocks threshold %s (scheduled)", (threshold) => {
-      const r = parse({ trigger_condition: { threshold } });
+    it("accepts 0 and negative thresholds, which the backend's i64 allows (scheduled)", () => {
+      expect(parse({ trigger_condition: { threshold: 0 } }).success).toBe(true);
+      expect(parse({ trigger_condition: { threshold: "0" } }).success).toBe(true);
+      expect(parse({ trigger_condition: { threshold: "-2" } }).success).toBe(true);
+    });
+
+    it("blocks a fractional or non-numeric threshold (scheduled)", () => {
+      const r = parse({ trigger_condition: { threshold: "1.5" } });
       expect(paths(r)).toContain("trigger_condition.threshold");
       expect(r.error!.issues[0].message).toBe(THRESHOLD_REQUIRED_MESSAGE);
+      expect(parse({ trigger_condition: { threshold: "abc" } }).success).toBe(false);
     });
 
     it("coerces a numeric STRING threshold — '5' passes", () => {
@@ -734,8 +741,8 @@ describe("QueryConfig.schema — conditions tree", () => {
           "alerts.validation.warnNotWith",
           { comparison: t("alerts.sections.operators.ne") },
         ],
-        [">=", -1, "alerts.validation.limitWholeNumber", {}],
-        ["<=", 2.5, "alerts.validation.limitWholeNumber", {}],
+        [">=", 1.5, "alerts.validation.thresholdInteger", {}],
+        ["<=", 2.5, "alerts.validation.thresholdInteger", {}],
       ])(
         "a bad warning count for '%s' (%s) says how to fix it",
         (operator, warning, key, named) => {

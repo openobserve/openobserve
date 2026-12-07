@@ -54,6 +54,11 @@ vi.mock("@/composables/useTraces", () => ({
   default: () => ({ searchObj: mockSearchObj, tracesParser: { value: null } }),
 }));
 
+vi.mock("vue-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("vue-router")>()),
+  useRouter: () => ({ currentRoute: { value: { name: "traces", query: {} } }, replace: vi.fn() }),
+}));
+
 vi.mock("@/composables/useParser", () => ({
   default: vi.fn(() => ({ sqlParser: vi.fn().mockResolvedValue({}) })),
 }));

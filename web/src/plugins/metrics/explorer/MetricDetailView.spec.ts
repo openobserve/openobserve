@@ -920,6 +920,65 @@ describe("MetricDetailView", () => {
         expect(menu).toContain(`No logs stream for service ${row.display_name}`);
       });
 
+      it.each([
+        {
+          name: "names no service",
+          answer: { service_name: "" },
+          says: ["No logs stream found", "No traces stream found"],
+          header: false,
+        },
+        {
+          name: "fits the service in several places",
+          answer: {
+            service_name: "checkout",
+            ambiguous_locations: [{ "k8s-cluster": "c1" }, { "k8s-cluster": "c2" }],
+          },
+          says: ["Showing checkout in 2 places: c1 and c2."],
+          header: true,
+        },
+      ])("reads like the other views when the answer $name", async ({ answer, says, header }) => {
+        drilldownApi.getSemanticGroups.mockResolvedValue({
+          data: [{ id: "service", display: "Service", fields: ["service_name"] }],
+        });
+        drilldownApi.correlate.mockResolvedValue({
+          data: {
+            ...answer,
+            matched_dimensions: {},
+            additional_dimensions: {},
+            related_streams: { logs: [], traces: [], metrics: [], profiles: [] },
+          },
+        });
+        wrapper = mountView(
+          {
+            filters: [{ label: "service_name", value: "checkout" }],
+            ensureSchemas: () => Promise.resolve(true),
+          },
+          {
+            stubs: {
+              ODropdown: {
+                name: "ODropdown",
+                template: "<div><slot name='trigger' /><slot /></div>",
+              },
+              ODropdownGroup: {
+                name: "ODropdownGroup",
+                props: ["label"],
+                template: "<div><span>{{ label }}</span><slot /></div>",
+              },
+              ODropdownItem: { name: "ODropdownItem", template: "<div><slot /></div>" },
+            },
+          },
+        );
+        await flushPromises();
+        wrapper.findComponent({ name: "ODropdown" }).vm.$emit("update:open", true);
+        await flushPromises();
+
+        const menu = wrapper.get('[data-test="metrics-detail-drilldown-menu"]').text();
+        for (const text of says) expect(menu).toContain(text);
+        expect(wrapper.find('[data-test="metrics-detail-drilldown-service"]').exists()).toBe(
+          header,
+        );
+      });
+
       it("stays disabled, saying it is checking access, until both reads answer", async () => {
         let answer!: (value: any) => void;
         drilldownApi.getSemanticGroups.mockReturnValueOnce(new Promise((r) => (answer = r)));

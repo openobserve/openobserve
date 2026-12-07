@@ -119,15 +119,10 @@ export function generateAlertSummary(
   }
 
   if (queryText) {
-    // Truncate if longer than 50 characters
-    const maxLength = 48;
-    const truncatedQuery =
-      queryText.length > maxLength ? queryText.substring(0, maxLength) + "..." : queryText;
-
-    // Create clickable span with query
+    // The chip truncates to the card width in CSS; the title carries the whole query.
     const queryLabel = translate("alerts.summary.queryCondition");
     parts.push(
-      `✓ ${queryLabel}: <span class="summary-clickable" data-focus-target="query">${esc(truncatedQuery)}</span>`,
+      `✓ ${queryLabel}: <span class="summary-clickable summary-clickable--query" data-focus-target="query" title="${esc(queryText)}">${esc(queryText)}</span>`,
     );
   }
 

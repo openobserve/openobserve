@@ -218,7 +218,7 @@ test.describe("Logs views, navigation and error messages (#17052)", () => {
   );
 
   test(
-    "#17052 P3: Drill down leaves a numeric measure (latency_ms) out of the default dimensions",
+    "#17052 P3: Drill down charts a numeric measure (latency_ms) as a range histogram, not a dimension",
     { tag: ["@bug-17052", "@P3", "@regression", "@logsRegression"] },
     async () => {
       await pm.logsPage.openLogsWithParams(STREAM, {
@@ -230,17 +230,17 @@ test.describe("Logs views, navigation and error messages (#17052)", () => {
       await pm.logsDrillDownPage.openDrillDown();
       await pm.logsDrillDownPage.waitForDrillDownDashboard();
 
+      // Drill down shows every field with values as a panel; a numeric measure is charted as a range histogram, never one bar per value.
       await expect
-        .poll(() => pm.logsDrillDownPage.selectedDimensionNames(), {
-          timeout: 30000,
-        })
+        .poll(() => pm.logsDrillDownPage.panelFields(), { timeout: 30000 })
         .toContain("service");
       await expect(
         pm.logsDrillDownPage.dimensionCheckbox("latency_ms"),
       ).toBeVisible();
-      expect(await pm.logsDrillDownPage.selectedDimensionNames()).not.toContain(
-        "latency_ms",
-      );
+      expect(await pm.logsDrillDownPage.panelKind("service")).toBe("categorical");
+      await expect
+        .poll(() => pm.logsDrillDownPage.panelKind("latency_ms"), { timeout: 30000 })
+        .toBe("numeric");
     },
   );
 

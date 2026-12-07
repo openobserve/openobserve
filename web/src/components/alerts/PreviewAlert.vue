@@ -306,10 +306,6 @@ const clearFieldLabels = (data: any) => {
 };
 
 const hasLimitValue = (v: unknown): boolean => v !== undefined && v !== null && v !== "";
-// 0 stays a gate the backend honours (`<= 0` fires on no series); the form still asks for 1 or more.
-const isPreviewCountLimit = (v: unknown): boolean =>
-  isCountLimit(v) ||
-  ((typeof v === "number" || typeof v === "string") && String(v).trim() !== "" && Number(v) === 0);
 
 // "One per <column>" on SQL: each row is a group, judged on one of its columns, not on the row count.
 const sqlPerGroup = (): boolean =>
@@ -335,7 +331,7 @@ const currentLimits = (): [unknown, unknown] => {
       : [undefined, undefined];
   }
   if (sqlPerGroup()) return [aggregation.having.value, aggregation.warning_value];
-  return [isPreviewCountLimit(tc?.threshold) ? tc.threshold : undefined, tc?.warning_threshold];
+  return [isCountLimit(tc?.threshold) ? tc.threshold : undefined, tc?.warning_threshold];
 };
 
 /**
@@ -2786,7 +2782,7 @@ const refreshDataFromParent = () => {
 const shownEvaluationStatus = computed(() => {
   const threshold = props.formData.trigger_condition?.threshold;
   if (comparisons.value.length) return compareStatus.value;
-  return threshold !== undefined && !isPreviewCountLimit(threshold) ? null : evaluationStatus.value;
+  return threshold !== undefined && !isCountLimit(threshold) ? null : evaluationStatus.value;
 });
 
 // Only a 4xx is the query's fault; a server or network failure says nothing about it.

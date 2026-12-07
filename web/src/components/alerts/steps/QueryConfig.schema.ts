@@ -179,7 +179,7 @@ export type ConditionsTree = z.infer<typeof conditionGroupNodeSchema>;
 
 // ── Validation messages are i18n-driven (`alerts.validation.*` locale keys),
 //    resolved via the injected `t` inside `makeQueryConfigSchema`:
-//      threshold whole ≥ 1 → alerts.validation.limitWholeNumber
+//      threshold int   → alerts.validation.thresholdInteger
 //      frequency ≥ 1   → alerts.validation.frequencyPositive
 //      org min-freq    → alerts.validation.minimumFrequency ({minutes} = the
 //                        ceil(min_auto_refresh_interval / 60) floor)
@@ -377,15 +377,15 @@ export const makeQueryConfigSchema = (t: Translator) =>
       // no threshold sentence / "Check every").
       if (!scheduled) return;
 
-      // ── Threshold ≥ 1 ────────────────────────────────────────────────────────
+      // ── Threshold: a whole number ────────────────────────────────────────────
       // Shown+required in every scheduled branch: custom (count OR the measure
-      // "having groups" — forced to 1 when no group-by, so ≥1 always holds), SQL
+      // "having groups" — pinned to 1 by the payload when no group-by), SQL
       // ("no. of events"), PromQL ("having series"). One rule covers them all.
       if (!isCountLimit(tc.threshold)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["trigger_condition", "threshold"],
-          message: t("alerts.validation.limitWholeNumber"),
+          message: t("alerts.validation.thresholdInteger"),
         });
       }
 
@@ -502,7 +502,7 @@ export const makeQueryConfigSchema = (t: Translator) =>
         // A warning count follows the same whole-number rule as the count it warns before.
         const msg =
           !isBlank(tc.warning_threshold) && !isCountLimit(tc.warning_threshold)
-            ? t("alerts.validation.limitWholeNumber")
+            ? t("alerts.validation.thresholdInteger")
             : matrixIssue(tc.warning_threshold, tc.threshold, tc.operator);
         if (msg) {
           ctx.addIssue({

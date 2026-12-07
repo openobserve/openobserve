@@ -260,13 +260,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </ODropdownItem>
               </ODropdownGroup>
               <template v-else-if="drilldownMenu.kind === 'streams'">
-                <ODropdownGroup :label="t('metrics.explorer.detail.drilldown.service')">
-                  <div
-                    v-if="drilldownService"
-                    class="px-3 py-1.5 text-sm"
-                    data-test="metrics-detail-drilldown-service"
-                  >
+                <ODropdownGroup
+                  v-if="drilldownService"
+                  :label="t('metrics.explorer.detail.drilldown.service')"
+                >
+                  <div class="px-3 py-1.5 text-sm" data-test="metrics-detail-drilldown-service">
                     <ServiceNameLabel v-bind="drilldownService.label" />
+                  </div>
+                  <div
+                    v-if="drilldownPlaceNote"
+                    class="text-text-secondary max-w-80 px-3 pb-1.5 text-xs"
+                    data-test="metrics-detail-drilldown-place-note"
+                  >
+                    {{ drilldownPlaceNote }}
                   </div>
                 </ODropdownGroup>
                 <ODropdownGroup
@@ -296,14 +302,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <span
                       class="text-text-secondary"
                       :data-test="`metrics-detail-drilldown-empty-${signal}`"
-                      >{{
-                        t(
-                          signal === "logs"
-                            ? "metrics.explorer.detail.drilldown.noLogsStream"
-                            : "metrics.explorer.detail.drilldown.noTracesStream",
-                          { service: drilldownService?.name ?? drilldownMenu.service },
-                        )
-                      }}</span
+                      >{{ noStreamText(signal) }}</span
                     >
                   </ODropdownItem>
                 </ODropdownGroup>
@@ -733,6 +732,7 @@ import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import ODropdownGroup from "@/lib/overlay/Dropdown/ODropdownGroup.vue";
 import ServiceNameLabel from "@/components/shared/ServiceNameLabel.vue";
 import { labelPropsForKey, serviceOptionParts } from "@/types/serviceRef";
+import { placeNoteText } from "@/plugins/correlation/correlationHeader";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -1052,14 +1052,32 @@ export default defineComponent({
         }),
     });
     const drilldownMenu = computed(() => drilldown.menu.value);
+    // An answer that fits several services equally names none.
     const drilldownService = computed(() => {
       const menu = drilldownMenu.value;
-      if (menu.kind !== "streams") return null;
+      if (menu.kind !== "streams" || !menu.service) return null;
       return {
         label: labelPropsForKey(menu.service, menu),
         name: serviceOptionParts(menu.service, menu).display,
       };
     });
+    const drilldownPlaceNote = computed(() => {
+      const menu = drilldownMenu.value;
+      const service = drilldownService.value?.name;
+      if (menu.kind !== "streams" || !service || !menu.places.length) return null;
+      return placeNoteText(t, { service, places: menu.places }, drilldown.groups());
+    });
+    const noStreamText = (signal: (typeof DRILLDOWN_SIGNALS)[number]) => {
+      const service = drilldownService.value?.name;
+      if (signal === "logs") {
+        return service
+          ? t("metrics.explorer.detail.drilldown.noLogsStream", { service })
+          : t("metrics.explorer.detail.drilldown.noLogsStreamFound");
+      }
+      return service
+        ? t("metrics.explorer.detail.drilldown.noTracesStream", { service })
+        : t("metrics.explorer.detail.drilldown.noTracesStreamFound");
+    };
     const drilldownBlockedReason = computed(() => {
       const state = drilldown.availability.value;
       if (state === "oss") return t("metrics.explorer.detail.drilldown.enterprise");
@@ -1535,6 +1553,8 @@ export default defineComponent({
       drilldown,
       drilldownMenu,
       drilldownService,
+      drilldownPlaceNote,
+      noStreamText,
       drilldownBlockedReason,
       isSignalLocked,
       signalLockedReason,

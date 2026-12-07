@@ -19,24 +19,7 @@ import { searchState, type HistogramTitleParts } from "@/composables/useLogs/sea
 
 import { BREAKDOWN_EMPTY_VALUE, INTERVAL_MAP, type IntervalMapKey } from "@/utils/logs/constants";
 
-// Severity-aware sort order for stacked histogram breakdown categories.
-// Lower index = bottom of stack (least severe), higher = top (most severe).
-// Categories not in this map fall back to alphabetical order at rank 100.
-const SEVERITY_ORDER: Record<string, number> = {
-  trace: 0,
-  debug: 1,
-  info: 2,
-  success: 3,
-  pending: 4,
-  cancelled: 5,
-  warn: 6,
-  warning: 6,
-  timeout: 7,
-  failure: 8,
-  error: 9,
-  critical: 10,
-  fatal: 11,
-};
+import { compareBreakdownCategories } from "@/utils/logs/breakdownOrder";
 
 import { formatSizeFromMB, histogramDateTimezone } from "@/utils/zincutils";
 import { formatLargeNumber } from "@/utils/formatters";
@@ -256,12 +239,7 @@ export const useHistogram = () => {
             ...new Set([...breakdownMap.values()].map((r) => r.zo_sql_breakdown)),
           ];
 
-          const allCategories = rawCategories.sort((a, b) => {
-            const aRank = SEVERITY_ORDER[a.toLowerCase()] ?? 100;
-            const bRank = SEVERITY_ORDER[b.toLowerCase()] ?? 100;
-            if (aRank !== bRank) return aRank - bRank;
-            return a.localeCompare(b); // alphabetical fallback for unknowns
-          });
+          const allCategories = rawCategories.sort(compareBreakdownCategories);
 
           // Build per-category count arrays, each aligned to allTimestamps indices
           const seriesMap = new Map<string, number[]>();
