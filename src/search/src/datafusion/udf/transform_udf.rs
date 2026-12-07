@@ -223,17 +223,17 @@ mod tests {
 
         let acme = names("acme");
         assert!(
-            acme.contains(&"acme_fn".to_string()),
+            acme.iter().any(|i: &String| i == "acme_fn"),
             "own transform missing"
         );
         assert!(
-            !acme.contains(&"prod_fn".to_string()),
+            !acme.iter().any(|i: &String| i == "prod_fn"),
             "org-prefix collision: acme must not see acme-prod's transform"
         );
 
         let prod = names("acme-prod");
-        assert!(prod.contains(&"prod_fn".to_string()));
-        assert!(!prod.contains(&"acme_fn".to_string()));
+        assert!(prod.iter().any(|i: &String| i == "prod_fn"));
+        assert!(!prod.iter().any(|i: &String| i == "acme_fn"));
 
         // The org id must not match inside a FUNCTION name either.
         assert!(

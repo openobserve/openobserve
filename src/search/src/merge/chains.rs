@@ -18,7 +18,7 @@
 use std::sync::Arc;
 
 use config::{
-    get_config, ider,
+    DATAFUSION_MIN_PARTITIONS, ider,
     meta::{
         search::{Session, StorageType},
         stream::FileKey,
@@ -73,7 +73,7 @@ async fn read_chains(schema: Arc<Schema>, files: Vec<FileKey>) -> Result<Vec<Vec
         id: ider::generate(),
         storage_type: StorageType::Memory,
         work_group: None,
-        target_partitions: 2,
+        target_partitions: DATAFUSION_MIN_PARTITIONS,
     };
     let trace_id = session.id.clone();
     let listed = list_file_chains(session, schema, files.clone(), sort_order).await;
@@ -113,7 +113,7 @@ async fn list_file_chains(
     let ctx = DataFusionContextBuilder::new()
         .trace_id(&session.id)
         .sort_order(sort_order)
-        .build(get_config().limit.datafusion_min_partition_num)
+        .build(DATAFUSION_MIN_PARTITIONS)
         .await?;
 
     let state = ctx.state();
@@ -189,7 +189,7 @@ mod tests {
     /// Each round's files form one chain; files without statistics are an error, not a guess.
     #[tokio::test(flavor = "multi_thread")]
     async fn test_read_chains() {
-        let id = ider::uuid();
+        let id = ider::ksuid();
         infra::storage::add_account(&id, Box::new(InMemory::new())).await;
         let account = format!("{id}:default");
         let mut rounds = Vec::new();

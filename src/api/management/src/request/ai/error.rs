@@ -58,10 +58,13 @@ pub enum AiErrorCode {
     RunLimitMember,
     RunLimitOrg,
     AgentUnreachable,
+    ResumeRefused,
+    ServiceAccount,
+    CallerInvalid,
 }
 
 impl AiErrorCode {
-    pub const ALL: [AiErrorCode; 32] = [
+    pub const ALL: [AiErrorCode; 35] = [
         AiErrorCode::SessionExpired,
         AiErrorCode::PermissionDenied,
         AiErrorCode::NotEnabled,
@@ -94,6 +97,9 @@ impl AiErrorCode {
         AiErrorCode::RunLimitMember,
         AiErrorCode::RunLimitOrg,
         AiErrorCode::AgentUnreachable,
+        AiErrorCode::ResumeRefused,
+        AiErrorCode::ServiceAccount,
+        AiErrorCode::CallerInvalid,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -130,6 +136,9 @@ impl AiErrorCode {
             AiErrorCode::RunLimitMember => "run_limit_member",
             AiErrorCode::RunLimitOrg => "run_limit_org",
             AiErrorCode::AgentUnreachable => "agent_unreachable",
+            AiErrorCode::ResumeRefused => "resume_refused",
+            AiErrorCode::ServiceAccount => "service_account",
+            AiErrorCode::CallerInvalid => "caller_invalid",
         }
     }
 
@@ -193,7 +202,7 @@ impl AiErrorCode {
     pub fn default_status(self) -> StatusCode {
         match self {
             AiErrorCode::SessionExpired | AiErrorCode::SignedOut => StatusCode::UNAUTHORIZED,
-            AiErrorCode::PermissionDenied => StatusCode::FORBIDDEN,
+            AiErrorCode::PermissionDenied | AiErrorCode::ServiceAccount => StatusCode::FORBIDDEN,
             AiErrorCode::NotEnabled | AiErrorCode::InvalidRequest => StatusCode::BAD_REQUEST,
             AiErrorCode::CreditsExhausted | AiErrorCode::SubscriptionRequired => {
                 StatusCode::PAYMENT_REQUIRED
@@ -202,6 +211,7 @@ impl AiErrorCode {
             AiErrorCode::AuthorizationUnavailable
             | AiErrorCode::AgentUnavailable
             | AiErrorCode::AgentUnreachable
+            | AiErrorCode::CallerInvalid
             | AiErrorCode::HistoryUnavailable => StatusCode::SERVICE_UNAVAILABLE,
             AiErrorCode::TurnLimit
             | AiErrorCode::RunLimitMember
@@ -213,7 +223,8 @@ impl AiErrorCode {
             | AiErrorCode::RestoreRequired
             | AiErrorCode::StaleEpoch
             | AiErrorCode::ChangedSince
-            | AiErrorCode::BelowUsage => StatusCode::CONFLICT,
+            | AiErrorCode::BelowUsage
+            | AiErrorCode::ResumeRefused => StatusCode::CONFLICT,
             AiErrorCode::NotFound => StatusCode::NOT_FOUND,
             AiErrorCode::TurnExpired | AiErrorCode::UndoExpired => StatusCode::GONE,
             AiErrorCode::PersistenceFailed
@@ -253,9 +264,9 @@ impl AiErrorCode {
             | AiErrorCode::HistoryUnavailable
             | AiErrorCode::ApprovalDeliveryFailed
             | AiErrorCode::ProviderError => Some(AiErrorAction::Retry),
-            AiErrorCode::PermissionDenied | AiErrorCode::NotEnabled => {
-                Some(AiErrorAction::AskAdmin)
-            }
+            AiErrorCode::PermissionDenied
+            | AiErrorCode::NotEnabled
+            | AiErrorCode::CallerInvalid => Some(AiErrorAction::AskAdmin),
             AiErrorCode::CreditsExhausted | AiErrorCode::SubscriptionRequired => {
                 Some(AiErrorAction::ManageBilling)
             }
@@ -275,7 +286,9 @@ impl AiErrorCode {
             | AiErrorCode::Internal
             | AiErrorCode::ChangedSince
             | AiErrorCode::UndoExpired
-            | AiErrorCode::BelowUsage => Some(AiErrorAction::None),
+            | AiErrorCode::BelowUsage
+            | AiErrorCode::ResumeRefused
+            | AiErrorCode::ServiceAccount => Some(AiErrorAction::None),
             AiErrorCode::AlreadySubmitted
             | AiErrorCode::RestoreRequired
             | AiErrorCode::StaleEpoch
@@ -454,6 +467,15 @@ pub fn permission_denied(message: impl Into<String>) -> Response {
     AiErrorEnvelope::new(AiErrorCode::PermissionDenied, message).into_response()
 }
 
+/// A request the assistant cannot act on as its user, answered with the refusal's one sentence.
+pub fn caller_refused(refusal: openobserve_core::auth::AiCallerRefusal) -> Response {
+    let code = match refusal {
+        openobserve_core::auth::AiCallerRefusal::ServiceAccount => AiErrorCode::ServiceAccount,
+        openobserve_core::auth::AiCallerRefusal::NoUser => AiErrorCode::SessionExpired,
+    };
+    AiErrorEnvelope::new(code, refusal.message()).into_response()
+}
+
 pub fn session_expired(message: impl Into<String>) -> Response {
     AiErrorEnvelope::new(AiErrorCode::SessionExpired, message).into_response()
 }
@@ -599,6 +621,9 @@ mod tests {
                 "run_limit_member",
                 "run_limit_org",
                 "agent_unreachable",
+                "resume_refused",
+                "service_account",
+                "caller_invalid",
             ]
         );
         for code in AiErrorCode::ALL {
@@ -783,7 +808,7 @@ mod tests {
         let mut frame = serde_json::json!({
             "type": "error",
             "code": "agent_unreachable",
-            "error": "The AI assistant is unreachable right now. Please try again.",
+            "error": "Autobot is unreachable right now. Please try again.",
             "recoverable": true,
         });
         normalize_error_frame(frame.as_object_mut().unwrap());

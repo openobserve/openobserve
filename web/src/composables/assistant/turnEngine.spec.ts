@@ -751,6 +751,21 @@ describe("turnEngine: refusals and retry (HT-03)", () => {
     expect(h.session().composer).toMatchObject({ text: "", chips: [], images: [] });
   });
 
+  it("never puts a refused approval resume's marker into an empty composer", async () => {
+    const h = setup();
+    const query = "[o2-approval-result apr_0123456789abcdef0123]";
+    const snapshot = { text: query, chips: [], images: [], mentions: [], timeOverride: null };
+    h.results.push(refusal(409, { error_code: "turn_busy", active_turn_id: "running-1" }));
+    await expect(
+      h.store.resend(h.current.sid, snapshot, "continue", { replyToApproval: "apr_1" }),
+    ).resolves.toMatchObject({ state: "refused", error: { code: "turn_busy" } });
+    expect(h.session().composer.text).toBe("");
+    expect(h.session().messages).toEqual([]);
+    h.results.push(refusal(409, { error_code: "turn_busy", active_turn_id: "running-1" }));
+    await h.store.resend(h.current.sid, snapshot, "continue", { replyToApproval: "apr_1" });
+    expect(h.session().composer.text).toBe("");
+  });
+
   it("types a 409 lease as turn_busy carrying the running turn (SH-08)", async () => {
     const h = setup();
     h.type("q");
@@ -1669,6 +1684,17 @@ describe("turnEngine: outcomes", () => {
     expect(tracked("ai_turn_ended")).toHaveLength(1);
   });
 
+  it("shows a live toolset call as toolset · tool from the org's toolsets", async () => {
+    const h = setup();
+    Object.assign(h.capability, { toolsets: () => ["datadog"] });
+    await start(h);
+    h.feed({ type: "tool_call", tool: "datadog_search_logs", call_id: "c1" });
+    expect(h.session().messages[1].contentBlocks?.[0]).toMatchObject({
+      call_id: "c1",
+      tool: "datadog · search_logs",
+    });
+  });
+
   it("emits the stall event after 30 s without a frame (HT-01 AC 3)", async () => {
     const h = setup();
     await start(h);
@@ -1713,7 +1739,7 @@ describe("turnEngine: outcomes", () => {
       type: "confirmation_required",
       tool: "o2_delete",
       call_id: "c9",
-      expires_at: clock + 25_000,
+      expires_at: (clock + 25_000) / 1000,
     });
     expect(h.session().turn).toEqual({ state: "awaiting_approval", callId: "c9" });
     await vi.advanceTimersByTimeAsync(26_000);
@@ -2304,6 +2330,28 @@ describe("turnEngine: WP-06 outcomes, Regenerate and Edit and resend", () => {
     await h.store.send(h.current.sid);
     expect(h.session().messages).toEqual([]);
     expect(h.store.canRetry(h.current.sid)).toBe(true);
+  });
+
+  it("offers no Retry when the approval result it resumed was already sent", async () => {
+    const h = setup();
+    h.results.push(
+      refusal(409, {
+        code: "resume_refused",
+        message: "This approval result was already sent to the assistant",
+        retryable: false,
+        action: "none",
+        error_code: "resume_refused",
+      }),
+    );
+    h.type("why?");
+    await h.store.send(h.current.sid);
+    const turn = h.session().turn;
+    expect(turn.state === "refused" && turn.error).toMatchObject({
+      code: "resume_refused",
+      retryable: false,
+      action: "none",
+    });
+    expect(h.store.canRetry(h.current.sid)).toBe(false);
   });
 
   it.each(["dropSession", "reset"] as const)(

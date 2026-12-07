@@ -83,6 +83,8 @@ pub enum DestinationError {
     JiraTokenChanged,
     #[error("{0}")]
     JiraAlertsUnsupported(String),
+    #[error("{0}")]
+    ServiceNowSignIn(String),
 }
 
 /// A refused Slack app save; `code` lets the form show its own copy (MK-7, MK-20).
@@ -161,7 +163,11 @@ pub async fn delete(org_id: &str, name: &str) -> Result<(), DestinationError> {
         return Err(DestinationError::NotFound);
     }
     table::destinations::delete(org_id, name).await?;
+    emit_deleted(org_id, name).await
+}
 
+/// Evicts a destination whose row the caller already deleted from every node's cache.
+pub async fn emit_deleted(org_id: &str, name: &str) -> Result<(), DestinationError> {
     // trigger watch event to update in-memory cache
     let event_key = format!("{DESTINATION_WATCHER_PREFIX}{org_id}/{name}");
     // in-cluster
@@ -383,7 +389,7 @@ mod tests {
 
     #[test]
     fn a_put_this_node_cannot_read_drops_the_stale_cached_copy() {
-        let org = format!("stale_{}", config::ider::uuid());
+        let org = format!("stale_{}", config::ider::ksuid());
         let key = format!("{org}/d");
         DESTINATIONS.insert(
             key.clone(),
@@ -426,7 +432,7 @@ mod tests {
         std::fs::create_dir_all(&config::get_config().common.data_db_dir).unwrap();
         infra::db_init().await.unwrap();
         infra::table::migrate().await.unwrap();
-        let org = format!("r128_{}", config::ider::uuid());
+        let org = format!("r128_{}", config::ider::ksuid());
         set(Destination {
             org_id: org.clone(),
             name: "slack-dest".to_string(),

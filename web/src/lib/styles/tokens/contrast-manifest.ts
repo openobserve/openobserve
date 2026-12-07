@@ -305,6 +305,12 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
   },
   {
     fg: "--color-timeline-dot-fg",
+    bg: "--color-timeline-dot-warning",
+    category: "text",
+    why: "a timeline label pill draws its time inside the dot",
+  },
+  {
+    fg: "--color-timeline-dot-fg",
     bg: "--color-timeline-dot-info",
     category: "text",
     why: "a timeline label pill draws its time inside the dot",
@@ -1037,6 +1043,13 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
     bg: "--color-checkbox-checked-bg",
     category: "text",
     why: "the tick is drawn inside the checked box; in dark it is the primary button's foreground, judged on the button",
+    themes: ["light"],
+  },
+  {
+    fg: "--color-checkbox-checked-disabled-fg",
+    bg: "--color-checkbox-checked-disabled-bg",
+    category: "text",
+    why: "the tick of a disabled checked box is drawn inside that box's own fill; in dark it aliases the secondary text colour, judged on the page",
     themes: ["light"],
   },
   {

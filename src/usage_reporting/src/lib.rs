@@ -275,6 +275,7 @@ pub async fn report_request_usage_stats(
                 now.hour()
             ),
             org_id: org_id.to_owned(),
+            org_name: None,
             request_body: request_body.clone(),
             function: None,
             size: stats.size,
@@ -319,6 +320,7 @@ pub async fn report_request_usage_stats(
             now.hour()
         ),
         org_id: org_id.to_owned(),
+        org_name: None,
         request_body,
         size: if matches!(
             event,
@@ -615,6 +617,7 @@ mod tests {
             hour: 12,
             event_time_hour: "2024-01-01T12:00:00Z".to_string(),
             org_id: "test-org".to_string(),
+            org_name: None,
             request_body: "test body".to_string(),
             size: 1024.0,
             unit: "bytes".to_string(),

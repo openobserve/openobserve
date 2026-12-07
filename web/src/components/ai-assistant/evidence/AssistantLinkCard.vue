@@ -18,12 +18,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <div
     role="group"
     :aria-label="groupName"
-    class="flex min-w-0 flex-col gap-0.5"
+    class="flex min-w-0 flex-col gap-0.5 [[data-test=assistant-link-card]+&]:-mt-1.5"
     :data-kind="redacted ? 'redacted' : (link?.kind ?? 'unsupported')"
     :data-source="source"
     data-test="assistant-link-card"
   >
-    <div class="flex min-w-0 flex-wrap items-center gap-1">
+    <div class="flex min-w-0 flex-wrap items-center">
       <OButton
         v-if="link && lockReason"
         variant="ghost"
@@ -47,7 +47,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :icon-left="assistantGlyph.link"
           :icon-right="opensElsewhere ? assistantGlyph.newTab : undefined"
           :aria-label="openName"
-          :class="['-ms-2 min-w-0', TOUCH_TARGET_CLASS]"
+          :class="['-ms-2 min-w-0 pe-2!', LINK_HOVER_CLASS, TOUCH_TARGET_CLASS]"
           data-test="assistant-link-card-open"
           @click="onOpen"
         >
@@ -64,7 +64,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           rel="noopener noreferrer"
           :icon-left="assistantGlyph.newTab"
           :aria-label="t('assistant.evidence.opensNewTab', { label: groupName })"
-          :class="TOUCH_TARGET_CLASS"
+          :class="['text-text-secondary', ICON_HOVER_CLASS, TOUCH_TARGET_CLASS]"
           data-test="assistant-link-card-new-tab"
           @click="onNewTab"
         >
@@ -82,7 +82,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :icon-left="assistantGlyph.link"
         :icon-right="assistantGlyph.newTab"
         :aria-label="t('assistant.evidence.opensNewTab', { label: groupName })"
-        :class="['-ms-2 min-w-0', TOUCH_TARGET_CLASS]"
+        :class="['-ms-2 min-w-0', LINK_HOVER_CLASS, TOUCH_TARGET_CLASS]"
         data-test="assistant-link-card-new-tab"
       >
         <span class="min-w-0 truncate" data-test="assistant-link-card-title">{{ title }}</span>
@@ -129,15 +129,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
       </template>
     </div>
-    <OText
-      v-if="link?.id"
-      variant="meta"
-      as="p"
-      class="break-all"
-      data-test="assistant-link-card-id"
-    >
-      {{ t("assistant.link.id", { id: raw(link.id) }) }}
-    </OText>
     <OTruncatedText
       v-if="details"
       class="text-text-secondary text-xs"
@@ -152,9 +143,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="assistant-link-card-caption"
     >
       {{ t("assistant.link.fromAnswer") }}
-    </OText>
-    <OText v-if="opened" variant="meta" as="p" data-test="assistant-link-card-outcome">
-      {{ opened }}
     </OText>
   </div>
 </template>
@@ -174,12 +162,17 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { useLicenseLocks } from "@/composables/useFeatureLock";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { copyToClipboard } from "@/utils/clipboard";
-import { routeLicenseFeature } from "@/utils/featureGate";
-import { formatOrgTime } from "@/utils/formatters";
+import { routeLockedFeature } from "@/utils/featureGate";
 
 import { explorerLabel, rangeText } from "./evidenceText";
 
 const MAX_DETAIL_QUERY = 160;
+
+// OButton's hover is `enabled:`, which an anchor never matches, so a link card sets its own.
+const LINK_HOVER_CLASS =
+  "hover:bg-button-ghost-primary-hover-bg hover:text-button-ghost-primary-hover-text focus-visible:bg-button-ghost-primary-hover-bg";
+const ICON_HOVER_CLASS =
+  "hover:bg-button-ghost-hover-bg hover:text-text-link focus-visible:bg-button-ghost-hover-bg";
 
 const props = withDefaults(
   defineProps<{
@@ -229,10 +222,11 @@ const { isLocked, lockedReason } = useLicenseLocks();
 const lockReason = computed<I18nText | null>(() => {
   if (!props.link || !router) return null;
   const { name, params, query } = props.link.route;
-  const key = routeLicenseFeature(
+  const key = routeLockedFeature(
     router.resolve({ name, params: params ?? {}, query: query ?? {} }),
+    isLocked,
   );
-  return key && isLocked(key) ? lockedReason(key) : null;
+  return key ? lockedReason(key) : null;
 });
 
 const href = computed(() => {
@@ -255,15 +249,15 @@ const title = computed<I18nText>(() => {
     case "explorer":
       return t("assistant.link.openIn", { explorer: explorerLabel(link.explorer ?? "logs", t) });
     case "dashboard":
-      return t("assistant.link.open.dashboard", { name });
     case "alert":
-      return t("assistant.link.open.alert", { name });
     case "incident":
-      return t("assistant.link.open.incident", { name });
-    case "trace":
-      return t("assistant.link.open.trace", { id: name });
     case "service":
-      return t("assistant.link.open.service", { name });
+      // An object known only by its id gets the plain label; ids stay in the step details.
+      return link.name
+        ? t(`assistant.link.open.${link.kind}`, { name })
+        : t(`assistant.link.openUnnamed.${link.kind}`);
+    case "trace":
+      return t("assistant.link.openUnnamed.trace");
     default:
       return t(`assistant.link.open.${link.kind}`);
   }
@@ -295,14 +289,6 @@ const openName = computed<I18nText>(() =>
     ? t("assistant.evidence.opensNewTab", { label: groupName.value })
     : groupName.value,
 );
-
-const opened = computed<I18nText | null>(() => {
-  const session = props.sid && evidence ? evidence.session(props.sid) : null;
-  const at = session?.annotations[props.blockId]?.linkOutcome?.openedAt;
-  return at
-    ? t("assistant.link.opened", { time: raw(formatOrgTime(at, { showZone: true })) })
-    : null;
-});
 
 // Ctrl/⌘, Shift and middle clicks keep the browser's own new-tab behaviour.
 function onOpen(event: MouseEvent): void {

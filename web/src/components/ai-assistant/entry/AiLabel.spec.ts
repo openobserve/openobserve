@@ -60,7 +60,9 @@ describe("AiLabel", () => {
       `Written by ${brandNames.autobot}`,
     );
     const revert = wrapper.get('[data-test="ai-label-revert"]');
-    expect(revert.attributes("aria-label")).toBe("Revert assistant's change");
+    expect(revert.attributes("aria-label")).toBe(
+      `Revert the change by ${brandLocale.brand.autobot}`,
+    );
     await revert.trigger("click");
     expect(wrapper.emitted("revert")).toEqual([["original"]]);
     wrapper.unmount();

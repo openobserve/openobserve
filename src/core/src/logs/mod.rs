@@ -795,14 +795,12 @@ async fn write_logs(
     }
     let writer =
         ingester::get_writer(thread_id, org_id, StreamType::Logs.as_str(), stream_name).await;
-    // A chat-events ack lets the writer advance its watermark in the DB, so those bytes must
-    // reach the OS before the ack: a kill after it must not lose them.
-    let req_stats = if stream_name == config::meta::self_reporting::ai_chat::AI_CHAT_EVENTS_STREAM {
-        write_entries_synced(&writer, stream_name, entries).await?
+    let req_stats = if acks_after_flush(stream_name) {
+        write_entries_synced(&writer, &[stream_name], entries).await?
     } else {
         write_entries(
             &writer,
-            stream_name,
+            &[stream_name],
             entries,
             !cfg.common.wal_fsync_disabled,
         )
@@ -818,6 +816,13 @@ async fn write_logs(
     }
 
     Ok(req_stats)
+}
+
+/// Writers of these streams save progress in the DB on the ack, so the WAL bytes must reach the
+/// OS first and skip the write queue: a kill after the ack must not lose them.
+fn acks_after_flush(stream_name: &str) -> bool {
+    stream_name == config::meta::self_reporting::ai_chat::AI_CHAT_EVENTS_STREAM
+        || config::meta::ai_factory::is_ai_factory_stream(stream_name)
 }
 
 fn columnar_entries(
@@ -923,6 +928,14 @@ mod tests {
     use config::utils::json::json;
 
     use super::*;
+
+    #[test]
+    fn rollup_and_chat_event_writes_ack_only_after_the_wal_flush() {
+        assert!(acks_after_flush("_o2_ai_chat_events"));
+        assert!(acks_after_flush("_o2_ai_factory_rack"));
+        assert!(acks_after_flush("_o2_ai_factory_workload_1h"));
+        assert!(!acks_after_flush("default"));
+    }
 
     #[test]
     fn test_reject_stream_rows_fails_every_row() {

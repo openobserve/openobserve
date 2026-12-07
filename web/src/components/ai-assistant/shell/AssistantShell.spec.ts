@@ -24,7 +24,6 @@ import {
   takeFullTabHandoff,
   viewedChatSids,
 } from "@/composables/assistant/pure";
-import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { CREDIT_NOTICE_PREFIX } from "@/composables/assistant/useAssistantCredits";
 import { MAX_CHIP_BYTES } from "@/composables/assistant";
@@ -145,6 +144,20 @@ vi.mock("@/services/assistantAnalytics", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/assistantAnalytics")>()),
   trackAssistant: vi.fn(),
 }));
+const toolsets = vi.hoisted(() => ({ state: "enabled" as "enabled" | "locked" | "hidden" }));
+
+// The memory panel ships with toolsets, an enterprise feature.
+vi.mock("@/utils/enterpriseFeatures", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/utils/enterpriseFeatures")>();
+  return {
+    ...actual,
+    aiToolsetsState: () => toolsets.state,
+    checkFeatureAccess: (key: Parameters<typeof actual.checkFeatureAccess>[0], ctx: any) =>
+      key === "aiToolsets"
+        ? { ...actual.checkFeatureAccess(key, ctx), allowed: true }
+        : actual.checkFeatureAccess(key, ctx),
+  };
+});
 
 function setup(
   props: Partial<AssistantShellProps> = {},
@@ -254,6 +267,19 @@ describe("AssistantShell states", () => {
     expect(wrapper.find('[data-gate="no_permission"]').exists()).toBe(false);
   });
 
+  it("shows a read-only role its own chat with no composer", async () => {
+    const { wrapper, store, capability } = setup();
+    const sid = store.createSession({
+      origin: { entryKind: "header_button", objectKind: "none", container: "sidebar" },
+      messages: [{ role: "user", content: raw("why?") }],
+    });
+    store.setActive(sid);
+    capability.value = { ...capability.value, gate: "no_permission", canReadHistory: true };
+    await flushPromises();
+    expect(root(wrapper).attributes("data-state")).toBe("conversation");
+    expect(wrapper.find('[data-test="assistant-composer"]').exists()).toBe(false);
+  });
+
   it("opens the locked sidebar's full view in a new tab and closes the panel", async () => {
     openLockedPanel(null);
     const open = vi.spyOn(window, "open").mockReturnValue(null);
@@ -297,15 +323,12 @@ describe("AssistantShell states", () => {
     );
   });
 
-  it("shows four skeleton bars at 70, 95, 88 and 40 % while a chat loads", () => {
+  it("shows the transcript-shaped skeleton while a chat loads", () => {
     const { wrapper } = setup({ placement: "full" }, "available", {}, "loading");
     const loading = wrapper.get('[data-test="assistant-shell-loading"]');
-    expect(loading.findAllComponents(OSkeleton)).toHaveLength(4);
     expect(
-      loading
-        .findAll('[data-test="assistant-shell-loading-bar"]')
-        .map((bar) => bar.classes().find((name) => name.startsWith("w-["))),
-    ).toEqual(["w-[70%]", "w-[95%]", "w-[88%]", "w-[40%]"]);
+      loading.findAll('[data-test="assistant-transcript-skeleton-line"]').length,
+    ).toBeGreaterThan(0);
     expect(loading.text()).toContain("Loading your chat…");
     expect(wrapper.find('[data-test="assistant-welcome"]').exists()).toBe(false);
   });
@@ -353,11 +376,6 @@ describe("AssistantShell states", () => {
     ).toBeTruthy();
     const welcome = full.wrapper.get('[data-test="assistant-welcome"]');
     expect(welcome.find('[data-test^="assistant-starter-"]').exists()).toBe(false);
-    const search = full.wrapper.getComponent({ name: "AssistantChatSearch" });
-    expect(search.props()).toMatchObject({ open: false, mode: "rail" });
-    below.vm.$emit("view-all");
-    await flushPromises();
-    expect(search.props("open")).toBe(true);
     full.wrapper.unmount();
     document.body.innerHTML = "";
     const side = setup({ placement: "sidebar" });
@@ -376,6 +394,42 @@ describe("AssistantShell states", () => {
     expect(store.state.sessions[sid].composer.text).toBe("Why did errors spike?");
     expect(send).not.toHaveBeenCalled();
   });
+
+  it("offers memory from the header's menu, not as an always-on button, before a chat exists and in one", async () => {
+    const { wrapper, store } = setup({ placement: "docked" });
+    expect(root(wrapper).attributes("data-state")).toBe("empty");
+    expect(wrapper.find('[data-test="ai-memory-panel-btn"]').exists()).toBe(false);
+    await wrapper.get('[data-test="assistant-thread-more"]').trigger("click");
+    await flushPromises();
+    const item = document.body.querySelector<HTMLElement>('[data-test="assistant-shell-memory"]');
+    expect(item?.textContent).toContain("AI Memory");
+    item!.click();
+    await flushPromises();
+    await new Promise((resolve) => setTimeout(resolve));
+    await flushPromises();
+    expect(document.body.querySelector('[data-test="ai-memory-panel"]')).not.toBeNull();
+    const sid = store.createSession({
+      origin: { entryKind: "header_button", objectKind: "none", container: "docked" },
+    });
+    store.state.sessions[sid].messages.push({ role: "user", content: raw("hi") });
+    await flushPromises();
+    expect(wrapper.find('[data-test="ai-memory-panel-btn"]').exists()).toBe(false);
+  });
+
+  it.each(["locked", "hidden"] as const)(
+    "leaves memory out while the toolsets license is %s, so an empty chat has no More menu",
+    async (state) => {
+      toolsets.state = state;
+      try {
+        const { wrapper } = setup({ placement: "docked" });
+        await flushPromises();
+        expect(wrapper.find('[data-test="assistant-thread-more"]').exists()).toBe(false);
+        expect(document.body.querySelector('[data-test="assistant-shell-memory"]')).toBeNull();
+      } finally {
+        toolsets.state = "enabled";
+      }
+    },
+  );
 
   it("renders the transcript slot once messages exist", async () => {
     const { wrapper, store } = setup();
@@ -448,9 +502,7 @@ describe("AssistantShell chrome and focus", () => {
     const { wrapper } = setup();
     expect(wrapper.find('[data-test="assistant-shell-place-full"]').exists()).toBe(true);
     expect(wrapper.find('[data-test="assistant-shell-place-window"]').exists()).toBe(true);
-    expect(
-      wrapper.get('[data-test="assistant-shell-place-sidebar"]').attributes("aria-pressed"),
-    ).toBe("true");
+    expect(wrapper.find('[data-test="assistant-shell-place-sidebar"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="assistant-density-switch"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="assistant-layout-button"]').exists()).toBe(false);
     expect(wrapper.get('[data-test="assistant-shell-close"]').attributes("aria-label")).toBe(
@@ -599,9 +651,7 @@ describe("AssistantShell chrome and focus", () => {
   it("leaves the full page by navigating, so it has no ×", () => {
     const { wrapper } = setup({ placement: "full" });
     expect(wrapper.find('[data-test="assistant-shell-place-sidebar"]').exists()).toBe(true);
-    expect(wrapper.get('[data-test="assistant-shell-place-full"]').attributes("aria-pressed")).toBe(
-      "true",
-    );
+    expect(wrapper.find('[data-test="assistant-shell-place-full"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="assistant-shell-close"]').exists()).toBe(false);
   });
 
@@ -1383,6 +1433,15 @@ describe("AssistantShell decision cards", () => {
     expect(hidden.wrapper.find('[data-test="assistant-approval-card"]').exists()).toBe(false);
   });
 
+  it("shows no approval card in an AutoResolve run's read-only chat", async () => {
+    const { wrapper, store, sid } = await mountWithCard();
+    expect(wrapper.find('[data-test="assistant-approval-card"]').exists()).toBe(true);
+    store.state.sessions[sid].record.autoresolve = { runId: "run-1" };
+    await flushPromises();
+    expect(wrapper.find('[data-test="assistant-approval-card"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
   it("gates the card on a server without split budgets, and lets it through with them", async () => {
     const older = await mountWithCard();
     expect(older.wrapper.find('[data-test="assistant-approval-gated"]').exists()).toBe(true);
@@ -1657,19 +1716,19 @@ describe("AssistantShell history states", () => {
     return { wrapper, store, sid };
   }
 
-  it("opens quick share once the title menu has handed focus back, and Esc returns it to the title", async () => {
+  it("opens quick share once the More menu has handed focus back, and Esc returns it to More", async () => {
     const { wrapper } = mountMenus();
     await flushPromises();
-    const title = wrapper.get('[data-test="assistant-thread-title-button"]').element as HTMLElement;
+    const more = wrapper.get('[data-test="assistant-thread-more"]').element as HTMLElement;
     const outside = document.body.appendChild(document.createElement("button"));
     outside.focus();
+    await wrapper.get('[data-test="assistant-thread-more"]').trigger("click");
     await wrapper.get('[data-test="assistant-thread-menu-share"]').trigger("click");
     await flushPromises();
     expect(wrapper.find('[data-test="assistant-share-quick"]').exists()).toBe(false);
-    title.focus();
+    more.focus();
     await flushPromises();
     const quick = wrapper.get('[data-test="assistant-share-quick"]');
-    outside.focus();
     await quick.trigger("keydown", { key: "Escape" });
     wrapper
       .findAllComponents(AssistantShareControl)
@@ -1677,7 +1736,7 @@ describe("AssistantShell history states", () => {
       ?.vm.$emit("update:open", false);
     await flushPromises();
     expect(wrapper.find('[data-test="assistant-share-quick"]').exists()).toBe(false);
-    expect(document.activeElement).toBe(title);
+    expect(document.activeElement).toBe(more);
   });
 
   it("draws no logo in the panel's or the sheet's bar and keeps what it sees out of the bar and the title menu", async () => {
@@ -1816,6 +1875,34 @@ describe("AssistantShell history states", () => {
         .attributes("aria-label"),
     ).toBe("Retry");
     expect(wrapper.find('[data-test="assistant-transcript"]').exists()).toBe(true);
+  });
+
+  it("shows an AutoResolve run's chat read-only: no composer or Stop, a link to the run instead", async () => {
+    const { wrapper, store, router } = setup();
+    const sid = open(store);
+    const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
+    store.state.sessions[sid].record.autoresolve = { runId: "run-1" };
+    store.state.sessions[sid].turn = { state: "responding.writing" } as never;
+    store.state.sessions[sid].turnMeta.ownedByThisTab = false;
+    await flushPromises();
+    expect(wrapper.find('[data-test="assistant-composer"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="assistant-shell-elsewhere-stop"]').exists()).toBe(false);
+    expect(wrapper.get('[data-test="assistant-shell-autoresolve"]').text()).toContain(
+      "AutoResolve run",
+    );
+    await wrapper.get('[data-test="assistant-shell-autoresolve-open"]').trigger("click");
+    expect(push).toHaveBeenCalledWith({
+      name: "autoresolveRun",
+      params: { id: "run-1" },
+      query: { org_identifier: store.state.sessions[sid].org },
+    });
+    store.state.sessions[sid].record.autoresolve = { runId: null };
+    await flushPromises();
+    await wrapper.get('[data-test="assistant-shell-autoresolve-open"]').trigger("click");
+    expect(push).toHaveBeenLastCalledWith({
+      name: "autoresolve",
+      query: { org_identifier: store.state.sessions[sid].org, tab: "runs" },
+    });
   });
 
   it("shows no credit notice or meter, whatever the usage, once history is back (no credits-used numbers)", async () => {

@@ -42,6 +42,8 @@ pub struct Memory {
     pub index: IndexCache,
     pub metrics: MetricsCache,
     pub queue: MemoryQueue,
+    #[cfg(feature = "enterprise")]
+    pub mcp: McpCache,
     pub allocation: Allocation,
 }
 
@@ -200,6 +202,17 @@ pub struct MemoryQueue {
     pub ratio: u32,
 }
 
+#[cfg(feature = "enterprise")]
+#[derive(Serialize, EnvConfig, Default)]
+pub struct McpCache {
+    #[env_config(
+        name = "ZO_MEMORY_RATIO_MCP_CLIENT_METADATA_CACHE",
+        default = 1,
+        help = "Share of the memory budget for the MCP OAuth client metadata document cache on every node: an integer 0-100; 0 keeps nothing cached."
+    )]
+    pub client_metadata_ratio: u32,
+}
+
 #[expect(
     clippy::disallowed_methods,
     reason = "the budget is where node memory is split"
@@ -283,6 +296,8 @@ fn consumer_setting(
         MemoryConsumer::IndexResultCache => memory.index.result_cache_ratio,
         MemoryConsumer::StreamingAggsCache => memory.datafusion.streaming_aggs_ratio,
         MemoryConsumer::MemoryQueue => memory.queue.ratio,
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::McpClientMetadataCache => memory.mcp.client_metadata_ratio,
     };
     let ratio = ratio.to_string();
     ConsumerSetting {
@@ -463,10 +478,16 @@ mod tests {
 
     #[test]
     fn test_mem_table_sizes_derive_from_the_memtable_quota() {
-        // 2 GB keeps the file size under its 512 MB cap: 1.6 GB x 80 / 130 / 4 = 252 MB
+        // 2 GB keeps the file size under its 512 MB cap: 1.6 GB x 80 / 130 / 4 = 252 MB,
+        // or / 131 = 250 MB where the enterprise MCP cache takes ratio 1.
+        let file_size = if cfg!(feature = "enterprise") {
+            250
+        } else {
+            252
+        } * MB;
         let ingester = resolved_at("ingester", 2 * GB, |_| {});
-        assert_eq!(ingester.limit.max_file_size_in_memory, 252 * MB);
-        assert_eq!(ingester.limit.max_file_size_on_disk, 252 * MB);
+        assert_eq!(ingester.limit.max_file_size_in_memory, file_size);
+        assert_eq!(ingester.limit.max_file_size_on_disk, file_size);
         assert_eq!(ingester.memory.memtable.bucket_num, 1);
 
         for edit in [
@@ -475,7 +496,7 @@ mod tests {
         ] {
             let compactor = resolved_at("compactor", 2 * GB, edit);
             assert_eq!(quota(&compactor, MemoryConsumer::MemTable), 0);
-            assert_eq!(compactor.limit.max_file_size_in_memory, 252 * MB);
+            assert_eq!(compactor.limit.max_file_size_in_memory, file_size);
             assert_eq!(compactor.memory.memtable.bucket_num, 1);
         }
 
@@ -525,6 +546,8 @@ mod tests {
             (IndexResultCache, "0"),
             (StreamingAggsCache, "1"),
             (MemoryQueue, "1"),
+            #[cfg(feature = "enterprise")]
+            (McpClientMetadataCache, "1"),
         ];
         assert_eq!(cases.len(), MemoryConsumer::ALL.len());
         for (consumer, default) in cases {

@@ -39,7 +39,7 @@ import {
 } from "./types";
 import { adaptSavedView } from "./packAdapt";
 import { RESERVED_FIELD } from "./packBinding";
-import { isRunning } from "./useInstallRecords";
+import { isLiveRun } from "./useInstallRecords";
 import { forgetPackCatalog } from "./usePackCatalog";
 import { forgetPackGate } from "./usePackGate";
 import { useStarterPacks } from "./useStarterPacks";
@@ -142,7 +142,7 @@ export function useStarterPackFlow(org: string, pack: StarterPack) {
     items.value.filter((item) => item.status !== "existing" && notSkipped(item)),
   );
   const liveByClock = computed(
-    () => !running.value && !!record.value && isRunning(record.value, nowUs.value),
+    () => !running.value && !!record.value && isLiveRun(record.value, nowUs.value),
   );
   const recheck = ref(false);
   // Until the re-read lands, a quiet run still reads as running, so Finish never shows on a stale copy.
@@ -367,6 +367,12 @@ export function useStarterPackFlow(org: string, pack: StarterPack) {
       resumeOf,
     } = choice;
     const shown = record.value;
+    // The setup runs only in this tab, so a reload or a closed tab stops it part-way.
+    const confirmLeave = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", confirmLeave);
     running.value = true;
     claimed.value = false;
     installFailed.value = false;
@@ -427,6 +433,7 @@ export function useStarterPackFlow(org: string, pack: StarterPack) {
       if (isRefusedRead(error)) forbidden.value = true;
       return false;
     } finally {
+      window.removeEventListener("beforeunload", confirmLeave);
       running.value = false;
       forgetPackCatalog(org);
       forgetPackGate(org);

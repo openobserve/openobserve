@@ -193,7 +193,17 @@ describe("AssistantMessageActions", () => {
     });
     afterEach(() => vi.unstubAllGlobals());
 
-    it("orders Copy, Share link, Regenerate, the stepper, Branch", () => {
+    it("offers a role that cannot chat no Re-run or Branch, only what reads", () => {
+      fake.current.capability.value = { ...fake.current.capability.value, gate: "no_permission" };
+      const wrapper = mount(AssistantMessageActions, {
+        props: { sid: fake.current.sid, isLast: true, message: answer, prompt, turnId: "t1" },
+      });
+      expect(wrapper.find('[data-test="assistant-msg-regenerate"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="assistant-msg-branch"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="assistant-msg-copy-answer"]').exists()).toBe(true);
+    });
+
+    it("orders Copy, Regenerate, the stepper, Branch, Share link", () => {
       const wrapper = mount(AssistantMessageActions, {
         props: { sid: fake.current.sid, isLast: true, message: answer, prompt, turnId: "t1" },
         slots: { versions: '<span data-test="stepper" />' },
@@ -205,10 +215,10 @@ describe("AssistantMessageActions", () => {
       ].map((el) => el.getAttribute("data-test"));
       expect(ids).toEqual([
         "assistant-msg-copy-answer",
-        "assistant-msg-share-link",
         "assistant-msg-regenerate",
         "stepper",
         "assistant-msg-branch",
+        "assistant-msg-share-link",
       ]);
     });
 

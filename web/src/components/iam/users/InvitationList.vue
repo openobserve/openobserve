@@ -96,7 +96,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <OButton
                 variant="primary"
                 size="sm"
-                class="max-md:hidden"
+                class="w-38 max-md:hidden"
                 @click="acceptInvitation(row)"
                 :data-test="`accept-invitation-${row.token}`"
               >
@@ -157,6 +157,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <p>{{ t("invitation.confirmAcceptMsg", { org: selectedInvitation?.org_name }) }}</p>
     </ODialog>
 
+    <SsoCodeDialog
+      v-if="codeAsk"
+      :org="codeAsk.invitation.org_name"
+      :email="codeAsk.email"
+      @close="codeAsk = null"
+      @joined="joinedByCode"
+    />
+
     <ODialog
       data-test="invitation-list-reject-dialog"
       v-model:open="confirmReject"
@@ -209,6 +217,7 @@ import { COL } from "@/lib/core/Table/OTable.types";
 // Not the barrel: it re-exports the cheatsheet, whose assistant imports would ride into the entry chunk via Login.
 import { useShortcuts } from "@/lib/vue-shortcut-manager/composables";
 import { isInputFocused } from "@/utils/keyboardShortcuts";
+import SsoCodeDialog from "@/components/login/SsoCodeDialog.vue";
 
 // Pending invitation row shape returned by GET /api/invites, enriched locally
 // with the row index (`#`) and a formatted `expiry` label.
@@ -238,6 +247,7 @@ export default defineComponent({
     ODialog,
     OTable,
     OSearchInput,
+    SsoCodeDialog,
   },
   props: {
     userEmail: {
@@ -254,6 +264,8 @@ export default defineComponent({
     const confirmAccept = ref(false);
     const confirmReject = ref(false);
     const selectedInvitation = ref<PendingInvitation | null>(null);
+    // The accept that asked for the emailed code; its dialog stays until joined or closed.
+    const codeAsk = ref<{ invitation: PendingInvitation; email: string } | null>(null);
 
     const columns: OTableColumnDef[] = [
       {
@@ -302,9 +314,9 @@ export default defineComponent({
         header: t("invitation.actions"),
         isAction: true,
         pinned: "right",
-        size: 180,
-        minSize: 140,
-        maxSize: 220,
+        size: 256,
+        minSize: 256,
+        maxSize: 256,
         meta: { align: "center", actionCount: 2, actionSize: "pill" },
       },
     ];
@@ -376,6 +388,37 @@ export default defineComponent({
       confirmReject.value = true;
     };
 
+    // Refreshes the organizations, then moves into the joined one.
+    const joined = async (selected: PendingInvitation) => {
+      analytics.track("invitation_accepted", { source: "invitation_list" });
+      const orgResponse = await organizationsService.list(0, 1000000, "name", false, "");
+      store.dispatch("setOrganizations", orgResponse.data.data);
+      const orgData = {
+        identifier: selected.org_id,
+        name: selected.org_name,
+      };
+      store.dispatch("setSelectedOrganization", orgData);
+      emit("invitations-processed", {
+        accepted: true,
+        organization: orgData,
+      });
+    };
+
+    const joinedByCode = async () => {
+      const ask = codeAsk.value;
+      codeAsk.value = null;
+      if (!ask) return;
+      toast({
+        message: t("login.ssoCode.joined", { org: ask.invitation.org_name }),
+        variant: "success",
+      });
+      try {
+        await joined(ask.invitation);
+      } catch {
+        // The invite is accepted; a failed refresh only delays the org list.
+      }
+    };
+
     const confirmAcceptInvitation = async () => {
       const selected = selectedInvitation.value;
       if (!selected) return;
@@ -388,29 +431,22 @@ export default defineComponent({
       });
 
       try {
-        await organizationsService.process_subscription(selected.token, "confirm", selected.org_id);
-        analytics.track("invitation_accepted", { source: "invitation_list" });
-
-        // Refresh the organizations list in the store
-        const orgResponse = await organizationsService.list(0, 1000000, "name", false, "");
-        store.dispatch("setOrganizations", orgResponse.data.data);
-
+        const res = await organizationsService.process_subscription(
+          selected.token,
+          "confirm",
+          selected.org_id,
+        );
+        // 202 with `proof: code`: the server emailed a code that proves the address first.
+        if (res.status === 202 && res.data?.proof === "code") {
+          dismiss();
+          codeAsk.value = { invitation: selected, email: res.data.email ?? "" };
+          return;
+        }
+        await joined(selected);
         dismiss();
         toast({
           message: t("iam.invitationList.acceptedSuccess"),
           variant: "success",
-        });
-
-        // Set the selected organization and redirect
-        const orgData = {
-          identifier: selected.org_id,
-          name: selected.org_name,
-        };
-
-        store.dispatch("setSelectedOrganization", orgData);
-        emit("invitations-processed", {
-          accepted: true,
-          organization: orgData,
         });
       } catch (error) {
         const e = error as { response?: { data?: { message?: string } } };
@@ -480,6 +516,8 @@ export default defineComponent({
       confirmAccept,
       confirmReject,
       selectedInvitation,
+      codeAsk,
+      joinedByCode,
       acceptInvitation,
       rejectInvitation,
       confirmAcceptInvitation,

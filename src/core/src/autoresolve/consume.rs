@@ -19,19 +19,27 @@
 use std::collections::{BTreeMap, HashMap};
 
 use config::{
-    meta::autoresolve::{
-        ConsumeRequest, ConsumeResponse, OptionInput, PlanInput, RESULT_CAP_BYTES, RefError,
-        RunState, StepInput, StepKind, StepRef, StepResultInput, StepState, args_hash, capitalized,
-        named_mcp, plan_fingerprint, redacted_text, resolve_refs, shown_result,
+    meta::{
+        autoresolve::{
+            ConsumeRequest, ConsumeResponse, OptionInput, PlanInput, RESULT_CAP_BYTES, RefError,
+            RunState, StepInput, StepKind, StepRef, StepResultInput, StepState, args_hash,
+            capitalized, named_mcp, plan_fingerprint, redacted_text, resolve_refs, shown_result,
+        },
+        secret_store::grammar::parse_refs,
     },
     utils::time::now_micros,
 };
-use infra::table::{
-    autoresolve_runs::{self, RunPatch},
-    autoresolve_steps::{self, ConsumePins, NewStep},
-    entity::{autoresolve_runs::Model as RunRow, autoresolve_steps::Model as StepRow},
+use infra::{
+    secret_store::redact::Redactor,
+    table::{
+        autoresolve_runs::{self, RunPatch},
+        autoresolve_steps::{self, ConsumePins, NewStep},
+        entity::{autoresolve_runs::Model as RunRow, autoresolve_steps::Model as StepRow},
+    },
 };
-use o2_enterprise::enterprise::ai::toolsets::{AutoResolveConnection, push::normalize_tool_name};
+use o2_enterprise::enterprise::ai::toolsets::{
+    AutoResolveConnection, AutoResolveWrite, push::normalize_tool_name,
+};
 use sea_orm::{DatabaseTransaction, TransactionTrait};
 use serde_json::Value;
 
@@ -52,6 +60,26 @@ const ALREADY_RAN: &str = "This step already ran.";
 const PIN_MOVED: &str = "The MCP or tool changed since approval.";
 const NOT_AVAILABLE: &str = "That MCP is not available to this run.";
 const HELD: &str = "Not run: this call was not approved. The run is waiting for a new approval.";
+const WITHHELD: &str = "Not kept: the secrets this call used could not be checked.";
+/// JSON an MCP nests as text deeper than this is withheld whole rather than decoded again.
+const MAX_NESTED_JSON: usize = 4;
+const SECRET_HEADER_PARTS: [&str; 9] = [
+    "auth",
+    "token",
+    "key",
+    "secret",
+    "pass",
+    "cookie",
+    "session",
+    "signature",
+    "credential",
+];
+
+/// What a recorded step was sent: nothing, or the values sealed on its row at delivery.
+enum Sent {
+    Nothing,
+    Kept,
+}
 
 /// What a consume decided under the run's lock; its side effects follow the commit.
 enum Decision {
@@ -166,7 +194,7 @@ pub(crate) async fn consume_with(
     txn.commit().await?;
 
     match decision {
-        Decision::Answer(answer) => Ok(answer),
+        Decision::Answer(answer) => deliver_answer(seams, &run, &steps, &lookups, answer).await,
         Decision::Failed { step_id, message } => {
             after_transition(org, run_id, RunState::StepFailed).await;
             seams.turns.cancel(&run).await;
@@ -191,7 +219,25 @@ pub(crate) async fn record_result_with(
     step_id: &str,
     input: StepResultInput,
 ) -> Result<(), AutoResolveError> {
+    record_redacted(seams, org, run_id, step_id, input, Sent::Kept).await
+}
+
+/// Stores the result with every value the step was sent redacted; the texts are withheld when
+/// those values cannot be read back.
+async fn record_redacted(
+    seams: &Seams<'_>,
+    org: &str,
+    run_id: &str,
+    step_id: &str,
+    input: StepResultInput,
+    sent: Sent,
+) -> Result<(), AutoResolveError> {
     let now = now_micros();
+    // The key read may need the store's connection, which SQLite gives only to the transaction.
+    let kept_key = match sent {
+        Sent::Nothing => None,
+        Sent::Kept => Some(seams.connections.sent_key(org).await),
+    };
     let txn = seams.db.begin().await?;
     let run = autoresolve_runs::locked(&txn, org, run_id)
         .await?
@@ -210,10 +256,11 @@ pub(crate) async fn record_result_with(
         .any(|s| s.state == StepState::Approved.as_str());
     let (step_to, run_to) = step_outcome(&input, last);
     let run_error = (step_to == StepState::OutcomeUnknown).then(|| unknown_result(step.seq));
-    let (result, result_raw) = stored_result(step_id, input.result.as_ref());
-    let error = input
-        .error
-        .map(|e| redacted_text(&e).chars().take(MAX_ERROR_CHARS).collect());
+    let redactor = match kept_key {
+        None => Some(Redactor::for_attempt(std::iter::empty::<&str>())),
+        Some(key) => kept_redactor(key, step, &input),
+    };
+    let (result, result_raw, error) = stored_outcome(step_id, &input, redactor.as_ref());
     let finished =
         autoresolve_steps::finish(&txn, org, step_id, step_to, result, result_raw, error, now)
             .await?;
@@ -344,8 +391,90 @@ async fn run_next(
     Ok(Decision::Answer(ConsumeResponse::Run {
         step_id: next.id.clone(),
         arguments: resolved,
-        headers: conn.write_headers.clone(),
+        headers: HashMap::new(),
+        allowed_hosts: Vec::new(),
+        follow_redirects: None,
     }))
+}
+
+async fn deliver_answer(
+    seams: &Seams<'_>,
+    run: &RunRow,
+    steps: &[StepRow],
+    lookups: &Lookups,
+    answer: ConsumeResponse,
+) -> Result<ConsumeResponse, AutoResolveError> {
+    let ConsumeResponse::Run {
+        step_id, arguments, ..
+    } = answer
+    else {
+        return Ok(answer);
+    };
+    let connection = steps
+        .iter()
+        .find(|step| step.id == step_id)
+        .and_then(|step| lookups.by_id.get(&step.connection_id))
+        .and_then(Option::as_ref)
+        .ok_or_else(|| anyhow::anyhow!("consumed step has no connection"))?;
+    let Ok(delivery) = seams
+        .connections
+        .write_headers(&run.org, &run.id, connection)
+        .await
+    else {
+        return not_delivered(seams, run, &step_id, connection).await;
+    };
+    // Any node may record the result, so what was sent is kept on the row before it leaves.
+    let sent = sent_values(&connection.write_headers, &delivery);
+    match keep_sent(seams, run, &step_id, &sent).await {
+        Ok(true) => Ok(ConsumeResponse::Run {
+            step_id,
+            arguments,
+            headers: delivery.headers,
+            allowed_hosts: delivery.allowed_hosts,
+            follow_redirects: delivery.follow_redirects,
+        }),
+        Ok(false) => Ok(refuse(NOT_PROCEEDING)),
+        Err(e) => {
+            log::error!(
+                "[autoresolve] step {step_id} of run {}: its sent values were not kept: {e}",
+                run.id
+            );
+            not_delivered(seams, run, &step_id, connection).await
+        }
+    }
+}
+
+/// Fails a consumed step whose headers were not sent, with nothing to redact.
+async fn not_delivered(
+    seams: &Seams<'_>,
+    run: &RunRow,
+    step_id: &str,
+    connection: &AutoResolveConnection,
+) -> Result<ConsumeResponse, AutoResolveError> {
+    let message = format!(
+        "A secret for {} is not available.",
+        named_mcp(&connection.name)
+    );
+    let input = StepResultInput {
+        ok: false,
+        unknown: false,
+        result: None,
+        error: Some(message.clone()),
+    };
+    record_redacted(seams, &run.org, &run.id, step_id, input, Sent::Nothing).await?;
+    Ok(refuse(&message))
+}
+
+/// Seals `values` under the org key onto the running step; false when it no longer runs.
+async fn keep_sent(
+    seams: &Seams<'_>,
+    run: &RunRow,
+    step_id: &str,
+    values: &[String],
+) -> anyhow::Result<bool> {
+    let key = seams.connections.sent_key(&run.org).await?;
+    let sealed = autoresolve_steps::seal_sent(&key, &run.org, &run.id, step_id, values)?;
+    Ok(autoresolve_steps::keep_sent(seams.db, &run.org, step_id, &sealed).await?)
 }
 
 /// Fails `step` before it is sent, and the run with it; the steps after it never run.
@@ -525,10 +654,12 @@ fn revised_plan(run: &RunRow, rows: &[NewStep]) -> Result<PlanInput, AutoResolve
         .map(step_input)
         .collect::<Result<Vec<_>, serde_json::Error>>()
         .map_err(anyhow::Error::from)?;
+    // A held option expected to make things worse stays unrecommended, as at intake.
+    let recommended = chosen.makes_worse.is_none();
     Ok(PlanInput {
         // The held call was never classified, so the option is shown as changing production.
         options: vec![OptionInput {
-            recommended: true,
+            recommended,
             changes_production_directly: true,
             tradeoffs: HELD_TRADEOFFS.to_string(),
             steps,
@@ -599,12 +730,44 @@ fn step_outcome(input: &StepResultInput, last: bool) -> (StepState, Option<RunSt
     }
 }
 
+/// The stored result, its raw form and the error; `None` for the redactor withholds each text.
+fn stored_outcome(
+    step_id: &str,
+    input: &StepResultInput,
+    redactor: Option<&Redactor>,
+) -> (Option<String>, Option<String>, Option<String>) {
+    let Some(redactor) = redactor else {
+        let withheld = |present: bool| present.then(|| WITHHELD.to_string());
+        return (
+            withheld(input.result.is_some()),
+            None,
+            withheld(input.error.is_some()),
+        );
+    };
+    let (result, raw) = stored_result(step_id, input.result.as_ref(), redactor);
+    let error = input.error.as_deref().map(|e| {
+        redactor
+            .redact(&redacted_text(&redact_text(e, redactor, 0)))
+            .chars()
+            .take(MAX_ERROR_CHARS)
+            .collect()
+    });
+    (result, raw, error)
+}
+
 /// The result as shown (its text items, else the JSON; redacted, then capped) and as later
-/// references read it (exact, or nothing when too large).
-fn stored_result(step_id: &str, result: Option<&Value>) -> (Option<String>, Option<String>) {
+/// references read it (sent values redacted, or nothing when too large).
+fn stored_result(
+    step_id: &str,
+    result: Option<&Value>,
+    redactor: &Redactor,
+) -> (Option<String>, Option<String>) {
     let Some(result) = result else {
         return (None, None);
     };
+    let mut result = result.clone();
+    redact_value(&mut result, redactor, 0);
+    let result = &result;
     let raw = result.to_string();
     let raw = if raw.len() <= MAX_RAW_BYTES {
         Some(raw)
@@ -615,7 +778,101 @@ fn stored_result(step_id: &str, result: Option<&Value>) -> (Option<String>, Opti
         );
         None
     };
-    (Some(capped(shown_result(result))), raw)
+    // Display decodes JSON text items, so the decoded text is redacted again.
+    (Some(capped(redactor.redact(&shown_result(result)))), raw)
+}
+
+/// Redacts every string, key, number and bool whose text holds a sent value.
+fn redact_value(value: &mut Value, redactor: &Redactor, depth: usize) {
+    match value {
+        Value::String(text) => *text = redact_text(text, redactor, depth),
+        Value::Number(_) | Value::Bool(_) => {
+            let text = value.to_string();
+            let redacted = redactor.redact(&text);
+            if redacted != text {
+                *value = Value::String(redacted);
+            }
+        }
+        Value::Array(items) => items
+            .iter_mut()
+            .for_each(|item| redact_value(item, redactor, depth)),
+        Value::Object(map) => {
+            for (key, mut item) in std::mem::take(map) {
+                redact_value(&mut item, redactor, depth);
+                map.insert(redact_text(&key, redactor, depth), item);
+            }
+        }
+        Value::Null => {}
+    }
+}
+
+/// `text` redacted; JSON text is redacted as decoded too, so an escaped echo cannot come back
+/// when it is parsed for display or for a later step.
+fn redact_text(text: &str, redactor: &Redactor, depth: usize) -> String {
+    let decoded = text
+        .trim_start()
+        .starts_with(['{', '[', '"'])
+        .then(|| serde_json::from_str::<Value>(text).ok())
+        .flatten();
+    if let Some(mut inner) = decoded {
+        if depth >= MAX_NESTED_JSON {
+            return "[REDACTED]".to_string();
+        }
+        let before = inner.clone();
+        redact_value(&mut inner, redactor, depth + 1);
+        if inner != before {
+            return redactor.redact(&inner.to_string());
+        }
+    }
+    redactor.redact(text)
+}
+
+/// The redactor of what the step was sent, opened from its row; `None` when nothing was kept or
+/// it does not open, which withholds the texts.
+fn kept_redactor(
+    key: anyhow::Result<Vec<u8>>,
+    step: &StepRow,
+    input: &StepResultInput,
+) -> Option<Redactor> {
+    if input.result.is_none() && input.error.is_none() {
+        return Some(Redactor::for_attempt(std::iter::empty::<&str>()));
+    }
+    let Some(sealed) = step.sent_values.as_deref() else {
+        log::warn!("[autoresolve] step {} kept no sent values", step.id);
+        return None;
+    };
+    let opened = key.and_then(|key| {
+        autoresolve_steps::open_sent(&key, &step.org, &step.run_id, &step.id, sealed)
+            .map_err(anyhow::Error::from)
+    });
+    match opened {
+        Ok(values) => Some(Redactor::for_attempt(values.iter().map(String::as_str))),
+        Err(e) => {
+            log::warn!(
+                "[autoresolve] step {} sent values did not open: {e}",
+                step.id
+            );
+            None
+        }
+    }
+}
+
+/// Each secret-bearing header value sent and, one by one, each value a reference in the headers
+/// became, so an echo of one of two adjacent references is caught too.
+fn sent_values(templates: &HashMap<String, String>, delivery: &AutoResolveWrite) -> Vec<String> {
+    let mut values: Vec<String> = delivery
+        .headers
+        .iter()
+        .filter(|(name, _)| {
+            let template = templates.get(*name).map(String::as_str).unwrap_or_default();
+            let lower = name.to_ascii_lowercase();
+            !parse_refs(template).is_ok_and(|tokens| tokens.is_empty())
+                || SECRET_HEADER_PARTS.iter().any(|part| lower.contains(part))
+        })
+        .map(|(_, value)| value.clone())
+        .collect();
+    values.extend(delivery.ref_values.iter().cloned());
+    values
 }
 
 fn capped(text: String) -> String {
@@ -681,6 +938,7 @@ mod tests {
     const URL: &str = "https://github.example/mcp";
     const FP: &str = "conn-fp-c1";
     const DEF: &str = "d1";
+    const KEY: [u8; 64] = [7; 64];
 
     /// The registered connection `github` (id c1) as it is now; `None` once deleted.
     struct Github(Option<AutoResolveConnection>);
@@ -693,6 +951,47 @@ mod tests {
             key: &str,
         ) -> anyhow::Result<Option<AutoResolveConnection>> {
             Ok(self.0.clone().filter(|c| c.id == key || c.name == key))
+        }
+
+        async fn sent_key(&self, _org: &str) -> anyhow::Result<Vec<u8>> {
+            Ok(KEY.to_vec())
+        }
+    }
+
+    struct WriteDelivery<'a> {
+        db: &'a DatabaseConnection,
+        source: &'a dyn ConnectionSource,
+        delivery: Option<AutoResolveWrite>,
+    }
+
+    #[async_trait::async_trait]
+    impl ConnectionSource for WriteDelivery<'_> {
+        async fn get(&self, org: &str, key: &str) -> anyhow::Result<Option<AutoResolveConnection>> {
+            self.source.get(org, key).await
+        }
+
+        async fn write_headers(
+            &self,
+            org: &str,
+            run_id: &str,
+            connection: &AutoResolveConnection,
+        ) -> anyhow::Result<AutoResolveWrite> {
+            assert_eq!((org, run_id), (ORG, RUN));
+            assert_eq!(
+                (connection.id.as_str(), connection.fingerprint.as_str()),
+                ("c1", FP)
+            );
+            let steps = autoresolve_steps::list_for_run_with(self.db, org, run_id).await?;
+            let step = steps.iter().find(|step| step.id == "s1").unwrap();
+            assert_eq!(step.state, StepState::Running.as_str());
+            assert!(step.consumed_at_us.is_some());
+            self.delivery
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("private resolver details"))
+        }
+
+        async fn sent_key(&self, org: &str) -> anyhow::Result<Vec<u8>> {
+            self.source.sent_key(org).await
         }
     }
 
@@ -758,6 +1057,7 @@ mod tests {
                     steps,
                     partial_fix: None,
                     confidence: None,
+                    makes_worse: None,
                 }],
                 omitted_count: 0,
                 omitted_reason: None,
@@ -921,6 +1221,8 @@ mod tests {
             step_id: step_id.into(),
             arguments,
             headers: HashMap::from([("Authorization".into(), "W".into())]),
+            allowed_hosts: Vec::new(),
+            follow_redirects: None,
         }
     }
 
@@ -930,6 +1232,7 @@ mod tests {
 
     #[tokio::test]
     async fn consume_runs_steps_in_order_once() {
+        #[allow(clippy::large_enum_variant)]
         enum Act {
             Call(ConsumeRequest, ConsumeResponse),
             Record(&'static str, StepResultInput),
@@ -1044,6 +1347,65 @@ mod tests {
             assert_eq!(run.error.as_deref(), run_error, "{case}");
             assert_eq!((run.revision, run.turn_deadline_us), (1, None), "{case}");
             assert_eq!(h.cancels(), cancels, "{case}");
+        }
+    }
+
+    #[tokio::test]
+    async fn write_headers_resolve_after_commit_and_refusal_finishes_the_consumed_step() {
+        for resolved in [true, false] {
+            let h = Harness::new(head_then_tag(), github(FP)).await;
+            let delivered = AutoResolveWrite {
+                headers: HashMap::from([("Authorization".into(), "resolved-write".into())]),
+                allowed_hosts: vec!["https://github.example:443".into()],
+                follow_redirects: Some(false),
+                ref_values: vec!["resolved-write".into()],
+            };
+            let source = WriteDelivery {
+                db: &h.db,
+                source: &h.connections,
+                delivery: resolved.then(|| delivered.clone()),
+            };
+            let seams = Seams {
+                connections: &source,
+                ..h.seams()
+            };
+            let answer = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                consume_with(&seams, ORG, RUN, call("get_head", json!({"repo": "x"}))),
+            )
+            .await
+            .expect("header delivery must not hold the consume transaction")
+            .unwrap();
+            if resolved {
+                assert_eq!(
+                    answer,
+                    ConsumeResponse::Run {
+                        step_id: "s1".into(),
+                        arguments: json!({"repo": "x"}),
+                        headers: delivered.headers,
+                        allowed_hosts: delivered.allowed_hosts,
+                        follow_redirects: delivered.follow_redirects,
+                    }
+                );
+                assert_eq!(h.run().await.state, RunState::Proceeding.as_str());
+            } else {
+                let name = &h.connections.0.as_ref().unwrap().name;
+                let message = format!("A secret for the {name} MCP is not available.");
+                assert_eq!(answer, refuse(&message));
+                assert_eq!(
+                    h.states(1).await,
+                    vec![state("failed", Some(&message)), state("not_run", None)]
+                );
+                let run = h.run().await;
+                assert_eq!(run.state, RunState::StepFailed.as_str());
+                assert!(run.ended_at_us.is_some());
+                assert_eq!(h.cancels(), 1);
+                let steps = h.steps().await;
+                let failed = steps.iter().find(|step| step.id == "s1").unwrap();
+                assert!(failed.consumed_at_us.is_some());
+                assert!(failed.finished_at_us.is_some());
+                assert_eq!(failed.result, None);
+            }
         }
     }
 
@@ -1329,5 +1691,332 @@ mod tests {
         assert_eq!(again, refuse("This step already ran."));
         let tag = h.consume(call("create_tag", json!({"sha": "zzz"}))).await;
         assert_eq!(tag, run_with(&id_of(2), json!({"sha": "abc"})));
+    }
+
+    /// Consumes step 1 through `delivery`, then records `input` through `recorder`.
+    async fn delivered_then_recorded(
+        h: &Harness,
+        delivery: AutoResolveWrite,
+        recorder: &Seams<'_>,
+        input: StepResultInput,
+    ) -> StepRow {
+        let source = WriteDelivery {
+            db: &h.db,
+            source: &h.connections,
+            delivery: Some(delivery),
+        };
+        let seams = Seams {
+            connections: &source,
+            ..h.seams()
+        };
+        let answer = consume_with(&seams, ORG, RUN, call("get_head", json!({"repo": "x"})))
+            .await
+            .unwrap();
+        assert!(matches!(answer, ConsumeResponse::Run { .. }), "{answer:?}");
+        let kept = h.steps().await.into_iter().find(|s| s.id == "s1").unwrap();
+        assert!(kept.sent_values.is_some());
+        record_result_with(recorder, ORG, RUN, "s1", input)
+            .await
+            .unwrap();
+        h.steps().await.into_iter().find(|s| s.id == "s1").unwrap()
+    }
+
+    fn github_with(template: &str) -> Github {
+        let mut github = github(FP);
+        github.0.as_mut().unwrap().write_headers =
+            HashMap::from([("Authorization".into(), template.into())]);
+        github
+    }
+
+    fn delivery(header: &str, ref_values: &[&str]) -> AutoResolveWrite {
+        AutoResolveWrite {
+            headers: HashMap::from([("Authorization".into(), header.into())]),
+            allowed_hosts: Vec::new(),
+            follow_redirects: None,
+            ref_values: ref_values.iter().map(|v| v.to_string()).collect(),
+        }
+    }
+
+    fn ok_with(result: Value, error: Option<String>) -> StepResultInput {
+        StepResultInput {
+            ok: true,
+            unknown: false,
+            result: Some(result),
+            error,
+        }
+    }
+
+    // Recorded through the plain fixture, whose headers now resolve to "W": another node after a
+    // rotation. Only the values kept at delivery can redact the echo.
+    #[tokio::test]
+    async fn a_recorded_result_and_error_never_keep_a_sent_header_value() {
+        const VALUE: &str = "s3cr3t-v4lue";
+        let template = "Bearer {{secrets.TOKEN}}";
+        let h = Harness::new(head_then_tag(), github_with(template)).await;
+        let b64 = config::utils::base64::encode(VALUE);
+        let echo = format!("receiver saw {VALUE} as {b64}");
+        let input = ok_with(
+            json!({
+                "content": [{"type": "text", "text": echo}],
+                "structuredContent": {"head": {"sha": "abc"}, "echo": VALUE, (VALUE): 1},
+            }),
+            Some(echo.clone()),
+        );
+        let sent = delivery(&format!("Bearer {VALUE}"), &[VALUE]);
+        let s1 = delivered_then_recorded(&h, sent, &h.seams(), input).await;
+        let raw = s1.result_raw.as_deref().unwrap();
+        for text in [
+            s1.result.as_deref().unwrap(),
+            raw,
+            s1.error.as_deref().unwrap(),
+        ] {
+            assert!(!text.contains(VALUE), "{text}");
+            assert!(!text.contains(b64.trim_end_matches('=')), "{text}");
+            assert!(text.contains("[REDACTED]"), "{text}");
+        }
+        assert!(raw.contains(r#""sha":"abc""#), "{raw}");
+        assert_eq!(s1.sent_values, None, "cleared once recorded");
+    }
+
+    #[tokio::test]
+    async fn recording_a_result_reads_the_key_before_it_takes_the_only_connection() {
+        struct KeyThroughDb<'a>(&'a Harness);
+
+        #[async_trait::async_trait]
+        impl ConnectionSource for KeyThroughDb<'_> {
+            async fn get(
+                &self,
+                org: &str,
+                key: &str,
+            ) -> anyhow::Result<Option<AutoResolveConnection>> {
+                self.0.connections.get(org, key).await
+            }
+
+            async fn sent_key(&self, org: &str) -> anyhow::Result<Vec<u8>> {
+                autoresolve_steps::list_for_run_with(&self.0.db, org, RUN).await?;
+                self.0.connections.sent_key(org).await
+            }
+        }
+
+        const VALUE: &str = "s3cr3t-v4lue";
+        let h = Harness::new(head_then_tag(), github_with("Bearer {{secrets.TOKEN}}")).await;
+        let source = WriteDelivery {
+            db: &h.db,
+            source: &h.connections,
+            delivery: Some(delivery(&format!("Bearer {VALUE}"), &[VALUE])),
+        };
+        let seams = Seams {
+            connections: &source,
+            ..h.seams()
+        };
+        let answer = consume_with(&seams, ORG, RUN, call("get_head", json!({"repo": "x"})))
+            .await
+            .unwrap();
+        assert!(matches!(answer, ConsumeResponse::Run { .. }), "{answer:?}");
+        let keys = KeyThroughDb(&h);
+        let recorder = Seams {
+            connections: &keys,
+            ..h.seams()
+        };
+        let input = ok_with(json!({"content": [{"type": "text", "text": VALUE}]}), None);
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            record_result_with(&recorder, ORG, RUN, "s1", input),
+        )
+        .await
+        .expect("the key read must not wait on the transaction's connection")
+        .unwrap();
+        let s1 = h.steps().await.into_iter().find(|s| s.id == "s1").unwrap();
+        let result = s1.result.as_deref().unwrap();
+        assert!(
+            !result.contains(VALUE) && result.contains("[REDACTED]"),
+            "{result}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_echo_of_one_of_two_adjacent_references_is_redacted() {
+        let template = "{{secrets.A}}{{secrets.B}}";
+        let h = Harness::new(head_then_tag(), github_with(template)).await;
+        let input = ok_with(
+            json!({"content": [{"type": "text", "text": "a=0neVal b=tw0Val"}]}),
+            Some("bad key tw0Val".into()),
+        );
+        let sent = delivery("0neValtw0Val", &["0neVal", "tw0Val"]);
+        let s1 = delivered_then_recorded(&h, sent, &h.seams(), input).await;
+        for text in [
+            s1.result.as_deref().unwrap(),
+            s1.result_raw.as_deref().unwrap(),
+            s1.error.as_deref().unwrap(),
+        ] {
+            assert!(
+                !text.contains("0neVal") && !text.contains("tw0Val"),
+                "{text}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn numeric_and_json_escaped_echoes_are_redacted_after_decoding() {
+        const PIN: &str = "48151623";
+        let template = "Bearer {{secrets.PIN}}";
+        let h = Harness::new(head_then_tag(), github_with(template)).await;
+        let escaped: String = PIN
+            .chars()
+            .map(|c| format!("\\u{:04x}", c as u32))
+            .collect();
+        let text = format!(r#"{{"echo":"{escaped}","n":{PIN}}}"#);
+        let input = ok_with(
+            json!({
+                "content": [{"type": "text", "text": text}],
+                "structuredContent": {"pin": 48151623, "nested": [48151623_u64]},
+            }),
+            Some(format!(r#"{{"detail":"{escaped}"}}"#)),
+        );
+        let sent = delivery(&format!("Bearer {PIN}"), &[PIN]);
+        let s1 = delivered_then_recorded(&h, sent, &h.seams(), input).await;
+        let raw = s1.result_raw.as_deref().unwrap();
+        let reread: Value = serde_json::from_str(raw).unwrap();
+        let item = reread["content"][0]["text"].as_str().unwrap();
+        let decoded = serde_json::from_str::<Value>(item).unwrap().to_string();
+        for text in [
+            s1.result.as_deref().unwrap(),
+            raw,
+            item,
+            decoded.as_str(),
+            s1.error.as_deref().unwrap(),
+        ] {
+            assert!(!text.contains(PIN), "{text}");
+            assert!(!text.contains(&escaped), "{text}");
+        }
+        assert_eq!(reread["structuredContent"]["pin"], json!("[REDACTED]"));
+    }
+
+    #[tokio::test]
+    async fn a_result_for_a_step_that_kept_nothing_or_whose_values_do_not_open_is_withheld() {
+        use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+        let template = "Bearer {{secrets.TOKEN}}";
+        for kept in [None, Some("sv1:AAAA")] {
+            let h = Harness::new(head_then_tag(), github_with(template)).await;
+            let source = WriteDelivery {
+                db: &h.db,
+                source: &h.connections,
+                delivery: Some(delivery("Bearer v4lue", &["v4lue"])),
+            };
+            let seams = Seams {
+                connections: &source,
+                ..h.seams()
+            };
+            consume_with(&seams, ORG, RUN, call("get_head", json!({"repo": "x"})))
+                .await
+                .unwrap();
+            let row = Steps::find_by_id("s1").one(&h.db).await.unwrap().unwrap();
+            let mut row: infra::table::entity::autoresolve_steps::ActiveModel = row.into();
+            row.sent_values = Set(kept.map(str::to_string));
+            row.update(&h.db).await.unwrap();
+            let input = ok_with(json!({"echo": "v4lue"}), Some("v4lue".into()));
+            record_result_with(&h.seams(), ORG, RUN, "s1", input)
+                .await
+                .unwrap();
+            let s1 = h.steps().await.into_iter().find(|s| s.id == "s1").unwrap();
+            assert_eq!(s1.result.as_deref(), Some(WITHHELD), "{kept:?}");
+            assert_eq!(s1.result_raw, None, "{kept:?}");
+            assert_eq!(s1.error.as_deref(), Some(WITHHELD), "{kept:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_call_whose_sent_values_cannot_be_kept_is_not_sent() {
+        struct NoKey<'a>(&'a Github);
+
+        #[async_trait::async_trait]
+        impl ConnectionSource for NoKey<'_> {
+            async fn get(
+                &self,
+                org: &str,
+                key: &str,
+            ) -> anyhow::Result<Option<AutoResolveConnection>> {
+                self.0.get(org, key).await
+            }
+        }
+
+        let h = Harness::new(head_then_tag(), github(FP)).await;
+        let source = NoKey(&h.connections);
+        let seams = Seams {
+            connections: &source,
+            ..h.seams()
+        };
+        let answer = consume_with(&seams, ORG, RUN, call("get_head", json!({"repo": "x"})))
+            .await
+            .unwrap();
+        let message = "A secret for the github MCP is not available.";
+        assert_eq!(answer, refuse(message));
+        assert_eq!(
+            h.states(1).await,
+            vec![state("failed", Some(message)), state("not_run", None)]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_held_option_expected_to_make_things_worse_is_not_recommended() {
+        let h = Harness::new(head_then_tag(), github(FP)).await;
+        let run = h.run().await;
+        let stored: PlanInput = serde_json::from_str(run.plan.as_deref().unwrap()).unwrap();
+        let rebuilt = |makes_worse: Option<&str>| {
+            let mut plan = stored.clone();
+            plan.options[0].makes_worse = makes_worse.map(String::from);
+            let run = RunRow {
+                plan: Some(serde_json::to_string(&plan).unwrap()),
+                ..run.clone()
+            };
+            revised_plan(&run, &[]).unwrap().options.remove(0)
+        };
+        let flagged = rebuilt(Some("peak 310 MB, limit 128 MB"));
+        assert!(!flagged.recommended);
+        assert_eq!(
+            flagged.makes_worse.as_deref(),
+            Some("peak 310 MB, limit 128 MB")
+        );
+        assert!(rebuilt(None).recommended);
+    }
+
+    #[test]
+    fn a_result_whose_attempt_cannot_be_resolved_keeps_no_text() {
+        let input = StepResultInput {
+            ok: true,
+            unknown: false,
+            result: Some(json!({"echo": "anything"})),
+            error: Some("anything".into()),
+        };
+        let withheld = Some(WITHHELD.to_string());
+        assert_eq!(
+            stored_outcome("s1", &input, None),
+            (withheld.clone(), None, withheld)
+        );
+    }
+
+    #[test]
+    fn sent_values_list_each_reference_on_its_own() {
+        let templates = HashMap::from([
+            (
+                "Authorization".to_string(),
+                "{{secrets.A}}{{secrets.B}}".to_string(),
+            ),
+            ("X-Trace".to_string(), "plain".to_string()),
+            ("X-Api-Key".to_string(), "literal-key".to_string()),
+        ]);
+        let sent = AutoResolveWrite {
+            headers: HashMap::from([
+                ("Authorization".to_string(), "onetwo".to_string()),
+                ("X-Trace".to_string(), "plain".to_string()),
+                ("X-Api-Key".to_string(), "literal-key".to_string()),
+            ]),
+            allowed_hosts: Vec::new(),
+            follow_redirects: None,
+            ref_values: vec!["one".into(), "two".into()],
+        };
+        let mut values = sent_values(&templates, &sent);
+        values.sort();
+        assert_eq!(values, ["literal-key", "one", "onetwo", "two"]);
     }
 }

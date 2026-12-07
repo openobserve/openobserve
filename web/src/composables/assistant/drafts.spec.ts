@@ -66,6 +66,14 @@ describe("drafts", () => {
     expect(reread.read(KEY, "sid-2")).not.toHaveProperty("homeStarter");
   });
 
+  it("keeps a merged queue item's parts and their steer ids across a reload", () => {
+    const drafts = createDraftStore();
+    const queuedParts = [{ text: "check the deploy", steerId: "stg_a" }, { text: "one" }];
+    drafts.schedule(KEY, "sid-1", { ...draft("check the deploy\n\none"), queuedParts });
+    drafts.flush();
+    expect(createDraftStore().read(KEY, "sid-1")?.queuedParts).toEqual(queuedParts);
+  });
+
   it("never persists images", () => {
     const drafts = createDraftStore();
     const withImage = { ...draft("look"), images: [{ filename: "a.png" }] } as DraftPayload;

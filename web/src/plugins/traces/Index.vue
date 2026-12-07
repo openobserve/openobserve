@@ -206,25 +206,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       data-test="traces-search-error-message"
                       class="bg-card-glass-bg flex h-full flex-col"
                     >
-                      <!-- The RED strip keeps its place above a failed query, each panel with its own state. -->
-                      <TracesMetricsDashboard
-                        v-if="
-                          searchObj.meta.sqlMode &&
-                          searchObj.meta.searchMode === 'spans' &&
-                          !statementsBlocked
-                        "
-                        v-show="searchObj.meta.showHistogram"
-                        class="shrink-0"
-                        :stream-name="searchObj.data.stream.selectedStream.value"
-                        :show="true"
-                        :ai-enabled="isAiEnabled"
-                        @time-range-selected="setHistogramDate"
-                        @editor-filter-set="onMetricsEditorFilterSet"
-                        @editor-filter-run="onMetricsEditorFilterRun"
-                        @send-to-ai-chat="sendToAiChat"
-                      />
+                      <p role="alert" class="sr-only" data-test="traces-search-error-alert">
+                        {{ errorAlertText }}
+                      </p>
                       <TracesSqlErrorState
-                        v-if="searchObj.meta.sqlMode"
+                        v-if="searchObj.meta.sqlMode || tracesErrorIsOutOfMemory()"
                         class="min-h-0 flex-1"
                         :error-code="searchObj.data.errorCode"
                         :error-msg="searchObj.data.errorMsg"
@@ -317,6 +303,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                         size="hero"
                         data-test="traces-search-cancelled-state"
                         @action="() => searchData()"
+                      />
+                    </div>
+                    <!-- A later page keeps the pager, so its warning shows as the results strip. -->
+                    <div
+                      v-else-if="
+                        !searchObj.loading &&
+                        searchObj.data.functionError &&
+                        !searchObj.data.queryResults?.hits?.length &&
+                        searchObj.data.resultGrid.currentPage === 0
+                      "
+                      class="bg-card-glass-solid h-full"
+                    >
+                      <TracesNoEventsState
+                        :function-error="searchObj.data.functionError"
+                        :stream-doc-time-range="streamDocTimeRange"
+                        :query-window-us="queryWindowUs"
+                        data-test="traces-no-events-state"
+                        @jump-to-stream-data="onJumpToTracesStreamData"
                       />
                     </div>
                     <div v-else data-test="logs-search-search-result" class="h-full!">
@@ -502,7 +506,16 @@ import { createStreamingHits } from "@/utils/traces/streamingHits";
 import { fieldsStoredInAll } from "@/utils/traces/tracesAllFields";
 import TracesSqlAwaitingRun from "./components/TracesSqlAwaitingRun.vue";
 import TracesSqlErrorState from "./components/TracesSqlErrorState.vue";
-import { ONE_HOUR_US } from "@/utils/traces/tracesSqlErrors";
+import TracesNoEventsState from "@/plugins/traces/TracesNoEventsState.vue";
+import { isOutOfMemoryError, ONE_HOUR_US } from "@/utils/traces/tracesSqlErrors";
+import {
+  clampRelativePeriod,
+  clampToMaxRange,
+  collectRunMessages,
+  emptyRunMessages,
+  settleRunNotice,
+  type TracesRunMessages,
+} from "@/utils/traces/tracesRunNotice";
 import {
   activeScopePredicate,
   isTracesScope,
@@ -571,9 +584,6 @@ const StreamFieldPanel = defineAsyncComponent(
   () => import("@/components/common/fieldPanel/StreamFieldPanel.vue"),
 );
 const SearchResult = defineAsyncComponent(() => import("./SearchResult.vue"));
-const TracesMetricsDashboard = defineAsyncComponent(
-  () => import("./metrics/TracesMetricsDashboard.vue"),
-);
 const ServiceGraph = defineAsyncComponent(() => import("./ServiceGraph.vue"));
 const ServicesCatalog = defineAsyncComponent(() => import("./ServicesCatalog.vue"));
 
@@ -768,7 +778,7 @@ let stopUrlSync = syncUrlViewState();
 // A page's stream can open with an empty batch, so only an actual write may end the replace phase.
 const tracesRequestState: Record<
   string,
-  { hasWritten: boolean; isPartial?: boolean; held?: any[] }
+  { hasWritten: boolean; isPartial?: boolean; held?: any[]; messages: TracesRunMessages }
 > = {};
 const searchCancelled = ref(false);
 
@@ -914,7 +924,11 @@ function resolveSearchWindow(reuseLastWindow: boolean) {
   if (reuseLastWindow && !pickerMoved && lastQuery?.start_time && lastQuery?.end_time) {
     return { startTime: lastQuery.start_time, endTime: lastQuery.end_time };
   }
-  if (datetime.type !== "relative") return cloneDeep(datetime);
+  if (datetime.type !== "relative") {
+    clampAbsoluteWindow(datetime);
+    return cloneDeep(datetime);
+  }
+  clampRelativeWindow(datetime);
 
   const timestamps: any = getConsumableRelativeTime(datetime.relativeTimePeriod);
   // The charts and side panels read datetime start/end, so they must match the window this request uses.
@@ -928,6 +942,51 @@ function resolveSearchWindow(reuseLastWindow: boolean) {
     datetime.endTime = timestamps.endTime;
   }
   return timestamps;
+}
+
+// The largest relative period that fits stays relative, so the next run and auto refresh move forward.
+function clampRelativeWindow(datetime: any) {
+  const period = clampRelativePeriod(
+    datetime.relativeTimePeriod,
+    datetime.queryRangeRestrictionInHour,
+  );
+  if (!period) return;
+  datetime.relativeTimePeriod = period;
+  noteRangeClamped({ ...datetime, type: "relative", relativeTimePeriod: period });
+}
+
+function clampAbsoluteWindow(datetime: any) {
+  const window = clampToMaxRange(
+    { startTime: Number(datetime.startTime), endTime: Number(datetime.endTime) },
+    datetime.queryRangeRestrictionInHour,
+  );
+  if (!window.clamped) return;
+  datetime.startTime = window.startTime;
+  noteRangeClamped({ ...datetime, type: "absolute", startTime: window.startTime });
+}
+
+function noteRangeClamped(datetime: TracesSavedView["datetime"]) {
+  void syncSavedViewDateTime(datetime);
+  toast({
+    variant: "warning",
+    message: t("logs.searchBar.rangeExceedsLimit", {
+      hours: searchObj.data.datetime.queryRangeRestrictionInHour,
+    }),
+  });
+}
+
+// A server limit tighter than the page knew narrows the run, so the picker, pager and charts follow it.
+function followServerClamp(range: { start: number; end: number } | null, sent: any): boolean {
+  if (!range || (range.start === sent.start_time && range.end === sent.end_time)) return false;
+  const datetime = searchObj.data.datetime;
+  datetime.type = "absolute";
+  datetime.startTime = range.start;
+  datetime.endTime = range.end;
+  sent.start_time = range.start;
+  sent.end_time = range.end;
+  void syncSavedViewDateTime({ ...datetime });
+  searchResultRef.value?.getDashboardData?.();
+  return true;
 }
 
 // A query-only write lands on whichever route is current and supersedes a pending navigation.
@@ -1023,17 +1082,21 @@ function dropKeptCount(results: any) {
   searchObj.meta.resultGrid.showPagination = false;
 }
 
+// A relative pick is one range however far the clock moved, so a plain refresh stays the same view.
+function rangeKeyOf(): string {
+  const dt = searchObj.data.datetime;
+  return dt.type === "relative" ? dt.relativeTimePeriod : `${dt.startTime}-${dt.endTime}`;
+}
+
 // Everything the count query reads, so a failed count only ever keeps the total of the same query.
 function countKeyOf(): string {
-  const dt = searchObj.data.datetime;
-  const range = dt.type === "relative" ? dt.relativeTimePeriod : `${dt.startTime}-${dt.endTime}`;
   return [
     selectedStreamName.value,
     searchObj.meta.searchMode,
     builtFromClause,
     builtWhereClause,
     submittedScope,
-    range,
+    rangeKeyOf(),
   ].join("\u0000");
 }
 
@@ -1055,12 +1118,8 @@ function keepLastCount(results: any): boolean {
   return true;
 }
 
-// Set by the run that was blocked, not read from the editor, so a typed `;` keeps the strip.
-const statementsBlocked = ref(false);
-
 // Empty SQL waits for typing; a statement in the Traces view filter gets its card instead.
 function runBlocked(): boolean {
-  statementsBlocked.value = false;
   const text = String(searchObj.data.editorValue ?? "");
   const inTraces = searchObj.meta.searchMode === "traces";
   const statement = inTraces && isAuthoredStatement(text);
@@ -1071,7 +1130,6 @@ function runBlocked(): boolean {
     return true;
   }
   if (sqlHasSecondStatement()) {
-    statementsBlocked.value = true;
     searchObj.data.errorMsg = t("traces.sqlMode.oneStatement");
     searchObj.data.errorDetail = "";
     searchObj.data.errorCode = 0;
@@ -1141,6 +1199,13 @@ function fetchTracesCount() {
     if (landed) results.countPending = false;
     else dropKeptCount(results);
   };
+  // A count that already landed stands; a failure after it must not replace it.
+  const fail = () => {
+    const current =
+      !landed && searchObj.data.queryResults === results && currentCountTraceId === countTraceId;
+    if (current && keepLastCount(results)) landed = true;
+    settle();
+  };
 
   fetchQueryDataWithHttpStream(
     {
@@ -1175,16 +1240,12 @@ function fetchTracesCount() {
       },
       error: (_payload: any, err: any) => {
         console.warn("Failed to fetch traces count", err);
-        // A count that already landed stands; an error after it must not replace it.
-        const current =
-          !landed &&
-          searchObj.data.queryResults === results &&
-          currentCountTraceId === countTraceId;
-        if (current && keepLastCount(results)) landed = true;
-        settle();
+        fail();
       },
+      // A count query always answers one row, so a completed count without one failed inside the query.
       complete: (_payload: any) => {
-        settle();
+        if (landed) settle();
+        else fail();
       },
       reset: (_payload: any) => {},
     },
@@ -1222,6 +1283,8 @@ function resultsViewKey() {
     // Rows read in another order are another view, so a failed re-sort never shows them under the new order.
     searchObj.meta.resultGrid.sortBy,
     searchObj.meta.resultGrid.sortOrder,
+    // Rows of another range are not a refresh, so a failure there shows its error, never them.
+    rangeKeyOf(),
   ].join("\u0000");
 }
 
@@ -1274,17 +1337,12 @@ async function getQueryData(
     if (!isPagination) resetTraceRowSelection();
     searchObj.data.errorMsg = "";
     searchObj.data.errorDetail = "";
+    searchObj.data.functionError = "";
     searchObj.data.sqlSyntaxErrorRanges = [];
 
-    const dispatchViewKey = resultsViewKey();
-    // A re-run of the same view that fails keeps these rows under the failed-refresh notice, never a blank page.
-    const keptResults =
-      !isPagination &&
-      dispatchViewKey === lastSettledViewKey &&
-      searchObj.data.queryResults?.hits?.length
-        ? searchObj.data.queryResults
-        : null;
-    const keptPayload = keptResults ? searchObj.data.queryPayload : null;
+    let dispatchViewKey = resultsViewKey();
+    let keptResults: any = null;
+    let keptPayload: any = null;
     searchObj.searchApplied = true;
     searchObj.loading = true;
 
@@ -1304,6 +1362,13 @@ async function getQueryData(
       submittedScope = activeScopePredicate(searchObj);
       queryReq = buildSearch(isSort);
       if (queryReq == null) return false;
+      // A range clamp moves the window, so the run settles as the view it actually read.
+      dispatchViewKey = resultsViewKey();
+      // A re-run of the same view that fails keeps these rows under the failed-refresh notice, never a blank page.
+      if (dispatchViewKey === lastSettledViewKey && searchObj.data.queryResults?.hits?.length) {
+        keptResults = searchObj.data.queryResults;
+        keptPayload = searchObj.data.queryPayload;
+      }
       searchObj.data.queryPayload = queryReq;
       const dataset = `${selectedStreamName.value}|${searchObj.meta.searchMode}`;
       const sameDataset = dataset === countedDataset;
@@ -1405,7 +1470,7 @@ async function getQueryData(
     // Generate a unique ID for this search request
     const searchTraceId = getUUID().replace(/-/g, "");
     currentSearchTraceId = searchTraceId;
-    tracesRequestState[searchTraceId] = { hasWritten: false };
+    tracesRequestState[searchTraceId] = { hasWritten: false, messages: emptyRunMessages() };
     if (isPagination) {
       recordPageRequest(
         searchObj.meta.resultGrid.navigation,
@@ -1543,10 +1608,8 @@ async function getQueryData(
             if (!requestState) return;
 
             if (response.content?.results?.is_partial === true) requestState.isPartial = true;
-
-            if (submittedSql && response.content?.results?.is_partial === true) {
-              searchObj.data.queryResults.is_partial = true;
-            }
+            // A failed query answers with no hits, so its messages are read before the empty return.
+            collectRunMessages(requestState.messages, response.content?.results ?? {});
 
             const rawHits: any[] = response.content?.results?.hits || [];
             const step = hitsStep(response);
@@ -1621,8 +1684,10 @@ async function getQueryData(
           if (code) {
             searchObj.data.errorCode = code;
             const customMessage = logsErrorMessage(code);
-            // SQL-mode fix cards read the field or stream the server named in its own message.
-            if (customMessage && !searchObj.meta.sqlMode) errorMsg = t(customMessage);
+            // SQL-mode fix cards and the memory card read the server's own message.
+            const outOfMemory = isOutOfMemoryError(code, `${message ?? ""} ${error_detail ?? ""}`);
+            if (customMessage && !searchObj.meta.sqlMode && !outOfMemory)
+              errorMsg = t(customMessage);
           }
           sqlErrorSuggestions.value = Array.isArray(suggestions) ? suggestions : [];
           if (trace_id) {
@@ -1654,6 +1719,13 @@ async function getQueryData(
         complete: (_payload: any) => {
           const settled = tracesRequestState[searchTraceId];
           if (settled?.held?.length) showHits(settled.held, settled);
+          if (settled) settleTracesRun(settled.messages, settled.hasWritten);
+          if (
+            settled &&
+            !isPagination &&
+            followServerClamp(settled.messages.clampRange, queryReq.query)
+          )
+            dispatchViewKey = resultsViewKey();
           if (historyRun && tracesRequestState[searchTraceId]) {
             const state = tracesRequestState[searchTraceId];
             // A partial answer is not proof that nothing matched.
@@ -1701,6 +1773,23 @@ async function getQueryData(
     searchObj.data.errorDetail = "";
     if (boundTraceId) noteTracesPageLoad(boundTraceId, "error");
   }
+}
+
+// A run with no rows that ran out of memory is an error page, so the memory card shows.
+function settleTracesRun(messages: TracesRunMessages, hasRows: boolean) {
+  const notice = settleRunNotice(messages, { timezone: store.state.timezone || "UTC" });
+  searchObj.data.queryResults.rowLimitCut = notice.rowLimitCut;
+  if (notice.outOfMemory && !hasRows) {
+    searchObj.data.errorMsg = notice.functionError;
+    searchObj.data.errorDetail = "";
+    return;
+  }
+  searchObj.data.functionError = notice.functionError;
+}
+
+function tracesErrorIsOutOfMemory() {
+  const { errorCode, errorMsg, errorDetail } = searchObj.data;
+  return isOutOfMemoryError(errorCode, `${errorMsg ?? ""} ${errorDetail ?? ""}`);
 }
 
 function isGroupsRun() {
@@ -1796,6 +1885,11 @@ async function extractFields() {
     }
 
     if (searchObj.data.streamResults.list.length > 0) {
+      // The first run may start before the schema lands, so the listed limit applies until then.
+      const listed = searchObj.data.streamResults.list.find(
+        (s: any) => s.name === searchObj.data.stream.selectedStream.value,
+      );
+      if (listed?.settings) applyQueryRangeLimit(listed.settings);
       const stream = await getStream(searchObj.data.stream.selectedStream.value, "traces", true);
       if (superseded()) return;
       // Mirror the real stats (doc_time_min/max) into streamResults so that
@@ -1811,25 +1905,7 @@ async function extractFields() {
       // the streams name-list) is missing stats. This is the same value the
       // query uses, fetched via getStream(force) above.
       selectedStreamStats.value = stream?.stats ?? streamResultEntry?.stats ?? null;
-      searchObj.data.datetime.queryRangeRestrictionInHour = -1;
-      if (
-        (stream.settings.max_query_range > 0 || store.state.zoConfig.max_query_range > 0) &&
-        (searchObj.data.datetime.queryRangeRestrictionInHour > stream.settings.max_query_range ||
-          stream.settings.max_query_range == 0 ||
-          searchObj.data.datetime.queryRangeRestrictionInHour == -1) &&
-        searchObj.data.datetime.queryRangeRestrictionInHour != 0
-      ) {
-        searchObj.data.datetime.queryRangeRestrictionInHour =
-          stream.settings.max_query_range > 0
-            ? stream.settings.max_query_range
-            : store.state.zoConfig.max_query_range;
-        searchObj.data.datetime.queryRangeRestrictionMsg = t("search.queryRangeRestrictionMsg", {
-          range:
-            searchObj.data.datetime.queryRangeRestrictionInHour > 1
-              ? searchObj.data.datetime.queryRangeRestrictionInHour + " hours"
-              : searchObj.data.datetime.queryRangeRestrictionInHour + " hour",
-        });
-      }
+      applyQueryRangeLimit(stream.settings);
       // Ingestion packs fields outside a user-defined schema into the _all column.
       storesExtraFieldsInAll.value = (stream.settings?.defined_schema_fields?.length ?? 0) > 0;
       searchObj.data.stream.fieldsInAll = Object.fromEntries(
@@ -1853,6 +1929,20 @@ async function extractFields() {
   } finally {
     if (!superseded()) searchObj.meta.loadingFields = false;
   }
+}
+
+function applyQueryRangeLimit(settings: { max_query_range?: number }) {
+  const datetime = searchObj.data.datetime;
+  const streamHours = Number(settings?.max_query_range ?? 0);
+  const hours = streamHours > 0 ? streamHours : Number(store.state.zoConfig.max_query_range ?? 0);
+  datetime.queryRangeRestrictionInHour = -1;
+  if (!(hours > 0)) return;
+  datetime.queryRangeRestrictionInHour = hours;
+  datetime.queryRangeRestrictionMsg = t("search.queryRangeRestrictionMsg", {
+    range: hours > 1 ? hours + " hours" : hours + " hour",
+  });
+  // The picker fits a too-long relative period to a new limit silently, so the clamp is noted here.
+  if (datetime.type === "relative") clampRelativeWindow(datetime);
 }
 
 function generateHistogramData() {
@@ -2633,6 +2723,11 @@ const tracesErrorCode = computed(() => {
   return code < 10000 ? 0 : code;
 });
 
+// errorMsg ends with the TraceID markup the error page reads; a screen reader gets only the message.
+const errorAlertText = computed(() =>
+  String(searchObj.data.errorMsg ?? "").replace(/\s*<br>\s*<span[^>]*>TraceID:[\s\S]*$/, ""),
+);
+
 // Authoritative doc time range for the selected stream, captured from
 // getStream(force) in extractFields. Drives the empty-state "jump to latest
 // data" card. Held in the parent (like the logs page) so it never depends on
@@ -2699,7 +2794,11 @@ const tracesErrorDoor = computed(() => ({
   dataTest: "ai-entry-query-error-troubleshoot" as const,
   build: tracingQueryBuild(
     () => tracesDoorBase(searchObj, store.state),
-    () => String(searchObj.data.errorMsg ?? ""),
+    () =>
+      [searchObj.data.errorMsg, searchObj.data.errorDetail]
+        .map((part) => String(part ?? "").trim())
+        .filter(Boolean)
+        .join("\n"),
   ),
 }));
 

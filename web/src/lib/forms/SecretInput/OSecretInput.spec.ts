@@ -113,6 +113,17 @@ describe("OSecretInput", () => {
     expect(emitted(w, "update:state")).toEqual(["unchanged"]);
   });
 
+  it("a field that cannot keep its stored value offers no Keep current, and Escape stays", async () => {
+    const w = mountSecret("replacing", { keepable: false });
+    expect(w.find('[data-test="secret-keep"]').exists()).toBe(false);
+    await w.find("input").trigger("keydown", { key: "Escape" });
+    expect(w.emitted("update:state")).toBeUndefined();
+    await w.find("input").setValue("s3cret");
+    expect(w.find('[data-test="secret-will-replace"]').exists()).toBe(true);
+    await w.setProps({ keepable: true });
+    expect(w.find('[data-test="secret-keep"]').exists()).toBe(true);
+  });
+
   it("ignores Escape while an IME composition is open", async () => {
     const w = mountSecret("replacing");
     await w.find("input").trigger("keydown", { key: "Escape", isComposing: true });

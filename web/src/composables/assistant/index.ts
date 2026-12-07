@@ -55,8 +55,8 @@ export type {
 export type { ElsewhereView } from "./historyElsewhere";
 export { LOCAL_CAP } from "./historyDb";
 export { useChatExport } from "./useChatExport";
+export { handoffSummary, type HandoffSummary } from "./handoffSummary";
 export {
-  HOLD_MS,
   assistantFocusCard,
   assistantGoToAnswer,
   historyTargetAbove,
@@ -111,6 +111,7 @@ export {
   MAIN_MIN_REM,
   MAX_IMAGES,
   MAX_CHIP_BYTES,
+  MAX_PROMPT_CHARS,
   NAV_RAIL_REM,
   SIDEBAR_MIN_REM,
   UNDO_WINDOW_MS,
@@ -157,7 +158,7 @@ export {
   setLauncherDismissed,
 } from "./prefs";
 export { assistantDashboardDraft, clearDashboardDraft } from "./actions/appliers/drafts";
-export { queuedDraftSid } from "./drafts";
+export { QUEUE_LIMIT, queuedDraftSid, queuedDraftSids, steerLedgerSid } from "./drafts";
 export {
   assistantObjectNameKey,
   focusDockComposer,
@@ -208,11 +209,13 @@ export {
   approvalHeading,
   approvalOutcomeOf,
   approvalTargetHref,
+  approvalTargetRoute,
   entityKeyOf,
   assistantApprovals,
   useAssistantApprovals,
 } from "./useAssistantApprovals";
-export { isMeteredCredit, orgDisplayName } from "./consent";
+export { isMeteredCredit } from "./consent";
+export { orgDisplayName } from "./chatHelpers";
 export {
   assistantKeydownAt,
   noteAssistantKeydown,
@@ -222,6 +225,7 @@ export type { TurnStatusText } from "./turnStateMachine";
 export type { AssistantContextView } from "./context/useAssistantContext";
 export type { ChipState, SeesRow, TimeWindow } from "./context/contextChips";
 export type { RecallEntry } from "./prefs";
+export { createWalkthroughHost } from "./walkthrough";
 export type { DashboardDraft } from "./actions/registry";
 export type {
   AssistantDockHost,

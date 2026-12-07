@@ -89,6 +89,22 @@ describe("buildNavigationRoute", () => {
     expect(JSON.stringify(link)).not.toContain("evil");
   });
 
+  it("opens an alert with the folder ID returned by the alert tools", () => {
+    const link = buildNavigationRoute(
+      {
+        resource_type: "alert",
+        action: "navigate_direct",
+        target: { alert_id: "a1", folder_id: "team-alerts" },
+      },
+      "acme",
+    );
+    expect(link?.route).toEqual({
+      name: "alertDetail",
+      params: { alert_id: "a1" },
+      query: { folder: "team-alerts" },
+    });
+  });
+
   it("builds the explorer target for load_query with the session's org and no run flag", () => {
     const link = buildNavigationRoute(
       {
@@ -192,6 +208,15 @@ describe("buildNavigationRoute", () => {
     expect(link).toMatchObject({ kind: "dashboard", name: "Checkout", id: "d1" });
   });
 
+  it("leaves the name empty when only an id is known, so the card never shows the id", () => {
+    const link = buildNavigationRoute(
+      { resource_type: "incident", action: "navigate_direct", target: { incident_id: "i9" } },
+      "acme",
+    );
+    expect(link).toMatchObject({ kind: "incident", id: "i9" });
+    expect(link?.name).toBeUndefined();
+  });
+
   // The navigation_action frames below are copied from a live agent run (persona test, 2026-11-11).
   it("opens SQL on a metrics stream in the SQL editor over the agent's relative window", () => {
     const link = buildNavigationRoute(
@@ -242,7 +267,8 @@ describe("buildNavigationRoute", () => {
       },
       "default",
     );
-    expect(link).toMatchObject({ kind: "trace", name: "3b44ad2e78a81d70dfc27f77457be8b8" });
+    expect(link).toMatchObject({ kind: "trace", id: "3b44ad2e78a81d70dfc27f77457be8b8" });
+    expect(link?.name).toBeUndefined();
     expect(link?.route).toEqual({
       name: "traceDetails",
       query: {
@@ -367,6 +393,16 @@ const searchArgs = (over: Record<string, any> = {}) => ({
 describe("generateNavigationFromToolResult", () => {
   it("returns null without callArgs", () => {
     expect(generateNavigationFromToolResult("Search", null, {}, t)).toBeNull();
+  });
+
+  it("keeps an alert's folder when the result names it only by folder_id", () => {
+    const action = generateNavigationFromToolResult(
+      "GetAlert",
+      { alert_id: "a1" },
+      { name: "checkout-5xx", folder_id: "payments" },
+      t,
+    )!;
+    expect(action.target).toEqual({ alert_id: "a1", name: "checkout-5xx", folder: "payments" });
   });
 
   it("builds a load_query action from a search tool", () => {

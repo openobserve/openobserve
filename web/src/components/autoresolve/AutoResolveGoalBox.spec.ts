@@ -13,7 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
+import { markFullConfigLoaded } from "@/composables/useFullConfigLoad";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import i18n from "@/locales";
 import { gt } from "@/types/i18n";
@@ -69,6 +70,7 @@ const mountBox = (props: Record<string, unknown>) => {
 };
 
 afterEach(() => {
+  delete store.state.zoConfig.is_org_admin;
   wrapper?.unmount();
   queryClient.clear();
   vi.restoreAllMocks();
@@ -82,6 +84,8 @@ const summary = () =>
     slack_approval_available: true,
     max_connections: 20,
   });
+
+beforeEach(() => markFullConfigLoaded("default"));
 
 describe("AutoResolveGoalBox", () => {
   it("Start is disabled for an empty goal and emits start with the goal and connections", async () => {
@@ -129,9 +133,11 @@ describe("AutoResolveGoalBox", () => {
   });
 
   it.each([
-    ["a person who may create MCPs is offered to add one", true, true],
-    ["anyone else is told to ask an admin", false, false],
-  ])("with no MCPs, %s", async (_case, canCreate, offered) => {
+    ["an org admin who may create MCPs is offered to add one", true, true, true],
+    ["a member who may create MCPs is told to ask an admin", true, false, false],
+    ["anyone else is told to ask an admin", false, true, false],
+  ])("with no MCPs, %s", async (_case, canCreate, isOrgAdmin, offered) => {
+    store.state.zoConfig.is_org_admin = isOrgAdmin;
     const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
     vi.mocked(autoresolve).getSummary.mockResolvedValue(summary());
     vi.mocked(aiToolsets.list).mockResolvedValue(
@@ -156,6 +162,26 @@ describe("AutoResolveGoalBox", () => {
     if (!offered) return;
     await add.trigger("click");
     expect(push).toHaveBeenCalledWith(expect.objectContaining({ name: "aiToolsets" }));
+  });
+
+  it("a refused summary shows the server's sentence on the no-access state", async () => {
+    const sentence = "AutoResolve needs the AutoResolve permission; ask an org admin.";
+    vi.mocked(autoresolve).getSummary.mockRejectedValue({
+      response: { status: 403, data: sentence },
+    });
+    vi.mocked(aiToolsets.list).mockResolvedValue(axiosReply({ toolsets: THREE }));
+    wrapper = mount(AutoResolveHome, {
+      global: {
+        plugins: [i18n, store, router],
+        provide: { store },
+        stubs: { AutoResolveRunsTable: true },
+      },
+    });
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="autoresolve-home-summary-forbidden"]').text()).toContain(
+      sentence,
+    );
   });
 
   it("keeps a start refusal while the reread MCP list drops the refused connection, until the person edits", async () => {

@@ -54,14 +54,8 @@ pub struct AccessRequestAccepted {
 
 /// The storage and mail a request touches.
 trait AccessIo {
-    /// `false` when the member already asked in this org this UTC day.
-    async fn store(
-        &self,
-        org_id: &str,
-        user_id: &str,
-        message: Option<&str>,
-        now: i64,
-    ) -> Result<bool, String>;
+    /// `false` when the member already asked in this org this UTC day; the message is not kept.
+    async fn store(&self, org_id: &str, user_id: &str, now: i64) -> Result<bool, String>;
     /// Returns at once; delivery runs in the background.
     fn notify(&self, org_id: &str, user_id: &str, message: Option<&str>);
 }
@@ -69,14 +63,8 @@ trait AccessIo {
 struct LiveIo;
 
 impl AccessIo for LiveIo {
-    async fn store(
-        &self,
-        org_id: &str,
-        user_id: &str,
-        message: Option<&str>,
-        now: i64,
-    ) -> Result<bool, String> {
-        infra::table::ai_access_requests::insert_if_absent(org_id, user_id, message, now)
+    async fn store(&self, org_id: &str, user_id: &str, now: i64) -> Result<bool, String> {
+        infra::table::ai_turn_marks::insert_access_request(org_id, user_id, now)
             .await
             .map_err(|e| e.to_string())
     }
@@ -136,7 +124,7 @@ async fn accept(
     message: Option<&str>,
     now: i64,
 ) -> Response {
-    match io.store(org_id, user_id, message, now).await {
+    match io.store(org_id, user_id, now).await {
         Ok(true) => {}
         Ok(false) => {
             return AiErrorEnvelope::new(
@@ -194,8 +182,8 @@ fn admin_emails(users: &[infra::table::org_users::OrgUserRecord]) -> Vec<String>
 
 fn email_text(org_id: &str, user_id: &str, message: Option<&str>) -> String {
     let mut text = format!(
-        "{user_id} asked for O2 Assistant access in the {org_id} organization.\n\nGrant it in \
-         IAM (O2 Assistant, Chat) if appropriate."
+        "{user_id} asked for Autobot access in the {org_id} organization.\n\nGrant it in \
+         IAM › Roles › Autobot if appropriate."
     );
     if let Some(message) = message {
         text.push_str(&format!(
@@ -238,7 +226,7 @@ async fn email_admins(org_id: &str, user_id: &str, message: Option<&str>) -> any
     }
     let mut email = Message::builder()
         .from(cfg.smtp.smtp_from_email.parse()?)
-        .subject(format!("O2 Assistant access for {org_id}"));
+        .subject(format!("Autobot access for {org_id}"));
     // Bcc, so admins are not listed to each other through this mail.
     for admin in admins {
         email = email.bcc(admin);
@@ -257,8 +245,8 @@ mod tests {
 
     use super::*;
 
-    /// `(org, user, day, message)` of one stored request.
-    type Stored = (String, String, i64, Option<String>);
+    /// `(org, user, day)` of one stored request.
+    type Stored = (String, String, i64);
 
     /// Keeps the unique `(org, user, day)` key the table enforces.
     #[derive(Default)]
@@ -268,27 +256,16 @@ mod tests {
     }
 
     impl AccessIo for FakeIo {
-        async fn store(
-            &self,
-            org_id: &str,
-            user_id: &str,
-            message: Option<&str>,
-            now: i64,
-        ) -> Result<bool, String> {
+        async fn store(&self, org_id: &str, user_id: &str, now: i64) -> Result<bool, String> {
             let mut stored = self.stored.lock().unwrap();
             let day = now.div_euclid(DAY_MICROS);
             if stored
                 .iter()
-                .any(|(o, u, d, _)| (o.as_str(), u.as_str(), *d) == (org_id, user_id, day))
+                .any(|(o, u, d)| (o.as_str(), u.as_str(), *d) == (org_id, user_id, day))
             {
                 return Ok(false);
             }
-            stored.push((
-                org_id.to_string(),
-                user_id.to_string(),
-                day,
-                message.map(str::to_string),
-            ));
+            stored.push((org_id.to_string(), user_id.to_string(), day));
             Ok(true)
         }
 
@@ -314,12 +291,7 @@ mod tests {
         assert_eq!(*io.notified.lock().unwrap(), 1);
         assert_eq!(
             io.stored.lock().unwrap().as_slice(),
-            [(
-                "o".to_string(),
-                "a@x".to_string(),
-                0,
-                Some("please".to_string())
-            )]
+            [("o".to_string(), "a@x".to_string(), 0)]
         );
     }
 

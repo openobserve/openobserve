@@ -93,6 +93,8 @@ export interface AutoResolveRunRow {
   ended_at_us: number | null;
   /** The run ended because no MCP of the run can make the fix its plan needs. */
   cant_fix: boolean;
+  /** The run ended because OpenObserve refused every plan the agent made; `outcome.error` says why. */
+  plans_refused: boolean;
   /** The run's re-read before its first approved step found the change no longer needed. */
   no_longer_needed: boolean;
 }
@@ -153,6 +155,8 @@ export interface AutoResolveOption {
   uses_removed_connection?: boolean;
   /** What this option leaves undone or costs; such an option is never recommended. */
   partial_fix?: string | null;
+  /** Expected to make the goal's symptom worse, with what was measured; never recommended. */
+  makes_worse?: string | null;
   /** The live MCPs its steps use, once each in step order; approving changes these. */
   changes: AutoResolveChangedMcp[];
   /** The agent's claim capped by the cause's graded band; null for a plan without a cause. */
@@ -213,6 +217,8 @@ export interface AutoResolvePlanRevision {
   options: { id: string; title: string; band: RcaBand | null; partial_fix: string | null }[];
   /** Set once a replan moved the run past this plan: what was approved, ran and how it ended. */
   attempt?: AutoResolvePlanAttempt | null;
+  /** Who asked for a different plan without a correction, and when. */
+  replan?: { by: string; at_us: number } | null;
 }
 
 export interface AutoResolvePlanAttempt {
@@ -319,6 +325,8 @@ export interface AutoResolveOutcome {
   explanation: string | null;
   /** The run's own error, kept apart from the model's explanation. */
   error?: string | null;
+  /** `error` names MCPs that did not answer when the investigation started. */
+  mcp_unreachable?: boolean;
 }
 
 /** Who may approve: an IAM role, a group holding such a role, or org admins. */
@@ -443,6 +451,8 @@ export interface AutoResolveRun {
   ended_at_us: number | null;
   /** The run ended because no MCP of the run can make the fix its plan needs. */
   cant_fix: boolean;
+  /** The run ended because OpenObserve refused every plan the agent made; `outcome.error` says why. */
+  plans_refused: boolean;
   /** The run's re-read before its first approved step found the change no longer needed. */
   no_longer_needed: boolean;
   /** While it waits: other runs' changes to its MCPs since its plan, newest first. */
@@ -457,6 +467,10 @@ export interface AutoResolveRun {
   chosen_option_id: string | null;
   approved_by: string | null;
   approved_at_us: number | null;
+  /** Who declined the plan; null when nobody did, or the decline predates the record. */
+  declined_by?: string | null;
+  /** When it was declined, set with `declined_by`. */
+  declined_at_us?: number | null;
   approvers: AutoResolveApprover[];
   can_approve: boolean;
   /** The connections chosen when the run started; each turn loads only these. */
@@ -484,11 +498,14 @@ export type AutoResolveLiveEvent =
 /** The live stream did not open: `status` is the server's answer. */
 export class AutoResolveLiveStreamRefused extends Error {
   readonly status: number;
+  /** The refusal's body as sent, read only for a 403. */
+  readonly body: string;
 
-  constructor(status: number) {
+  constructor(status: number, body = "") {
     super(`The live stream was refused with status ${status}`);
     this.name = "AutoResolveLiveStreamRefused";
     this.status = status;
+    this.body = body;
   }
 }
 
@@ -522,6 +539,19 @@ const errorBody = (error: unknown): Partial<AutoResolveErrorBody> | undefined =>
 export const autoresolveErrorMessage = (error: unknown): string | undefined => {
   const message = errorBody(error)?.message;
   return typeof message === "string" && message ? message : undefined;
+};
+
+/** A 403's sentence: the route's permission check answers in plain text, a handler in JSON. */
+export const autoresolveForbiddenMessage = (error: unknown): string | undefined => {
+  if (!isForbidden(error)) return undefined;
+  const e = error as { response?: { data?: unknown }; body?: unknown } | null;
+  const data = e?.response?.data ?? e?.body;
+  if (typeof data !== "string") return autoresolveErrorMessage(error);
+  try {
+    return autoresolveErrorMessage({ response: { data: JSON.parse(data) } });
+  } catch {
+    return data.trim() || undefined;
+  }
 };
 
 /** Who may decide, from a 403's body; empty when the refusal names nobody. */
@@ -670,7 +700,10 @@ const autoresolve = {
       response = await fetch(url, init);
     }
     const reader = response.ok ? response.body?.getReader() : undefined;
-    if (!reader) throw new AutoResolveLiveStreamRefused(response.status);
+    if (!reader) {
+      const body = response.status === 403 ? await response.text().catch(() => "") : "";
+      throw new AutoResolveLiveStreamRefused(response.status, body);
+    }
 
     const decoder = new TextDecoder();
     let buffer = "";

@@ -21,7 +21,9 @@ use axum::{
 };
 #[cfg(feature = "enterprise")]
 use config::meta::autoobserve::is_reserved_kv_key;
+use config::meta::autoobserve::kv_key_in_namespace;
 use hashbrown::HashMap;
+use infra::table::secret_store_job_markers::KV_NAMESPACE as SECRET_STORE_KV_NAMESPACE;
 
 use crate::{common::meta::http::HttpResponse as MetaHttpResponse, service::kv};
 
@@ -51,12 +53,11 @@ use crate::{common::meta::http::HttpResponse as MetaHttpResponse, service::kv};
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Key Values", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get value by key", "category": "kv-store"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get value by key", "category": "kv-store"}))
     )
 )]
 pub async fn get(Path((org_id, key)): Path<(String, String)>) -> Response {
-    #[cfg(feature = "enterprise")]
-    if is_reserved_kv_key(&key) {
+    if is_reserved(&key) {
         return reserved_key_refused();
     }
     match kv::get(&org_id, &key).await {
@@ -102,13 +103,12 @@ pub async fn get(Path((org_id, key)): Path<(String, String)>) -> Response {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Key Values", "operation": "create"})),
-        ("x-o2-mcp" = json!({"description": "Set key-value pair", "category": "kv-store"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Set key-value pair", "category": "kv-store"}))
     )
 )]
 pub async fn set(Path((org_id, key)): Path<(String, String)>, body: Bytes) -> Response {
     let key = key.trim();
-    #[cfg(feature = "enterprise")]
-    if is_reserved_kv_key(key) {
+    if is_reserved(key) {
         return reserved_key_refused();
     }
     match kv::set(&org_id, key, body).await {
@@ -156,12 +156,11 @@ pub async fn set(Path((org_id, key)): Path<(String, String)>, body: Bytes) -> Re
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Key Values", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"description": "Delete key-value pair", "category": "kv-store", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete key-value pair", "category": "kv-store", "requires_confirmation": true}))
     )
 )]
 pub async fn delete(Path((org_id, key)): Path<(String, String)>) -> Response {
-    #[cfg(feature = "enterprise")]
-    if is_reserved_kv_key(&key) {
+    if is_reserved(&key) {
         return reserved_key_refused();
     }
     match kv::delete(&org_id, &key).await {
@@ -204,7 +203,7 @@ pub async fn delete(Path((org_id, key)): Path<(String, String)>) -> Response {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Key Values", "operation": "list"})),
-        ("x-o2-mcp" = json!({"description": "List all keys", "category": "kv-store", "summary_fields": []}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List all keys", "category": "kv-store", "summary_fields": []}))
     )
 )]
 pub async fn list(
@@ -222,24 +221,23 @@ pub async fn list(
     }
 }
 
-/// The namespace holds investigation marks and owners' dismissals of hidden alerts (P4-Q2).
-#[cfg(feature = "enterprise")]
+/// Secret-store rows gate one-time jobs and the admin prescan; AutoObserve rows hold alert marks.
+fn is_reserved(key: &str) -> bool {
+    #[cfg(feature = "enterprise")]
+    if is_reserved_kv_key(key) {
+        return true;
+    }
+    kv_key_in_namespace(key, SECRET_STORE_KV_NAMESPACE)
+}
+
 fn reserved_key_refused() -> Response {
     MetaHttpResponse::forbidden(
-        "This key is reserved for alert analysis and cannot be read or changed here.",
+        "This key is reserved for internal use and cannot be read or changed here.",
     )
 }
 
-#[cfg(feature = "enterprise")]
 fn listable(keys: Vec<String>) -> Vec<String> {
-    keys.into_iter()
-        .filter(|key| !is_reserved_kv_key(key))
-        .collect()
-}
-
-#[cfg(not(feature = "enterprise"))]
-fn listable(keys: Vec<String>) -> Vec<String> {
-    keys
+    keys.into_iter().filter(|key| !is_reserved(key)).collect()
 }
 
 #[cfg(test)]
@@ -261,7 +259,7 @@ mod tests {
         conn.execute(backend.build(stmt.if_not_exists()))
             .await
             .unwrap();
-        format!("kvguard{}", config::ider::uuid())
+        format!("kvguard{}", config::ider::ksuid())
     }
 
     fn app() -> Router {
@@ -362,6 +360,74 @@ mod tests {
             assert_eq!(send("GET", &uri, "").await, (StatusCode::OK, "v".into()));
             assert_eq!(send("DELETE", &uri, "").await.0, StatusCode::OK, "{key}");
             assert_eq!(stored(&org, key).await, None);
+        }
+    }
+
+    #[tokio::test]
+    async fn secret_store_keys_cannot_be_read_written_deleted_or_listed() {
+        let org = setup().await;
+        let marker = infra::table::secret_store_job_markers::key("prescan");
+        kv_store::set(&org, &marker, b"done").await.unwrap();
+        kv_store::set(&org, "cfg/x", b"v").await.unwrap();
+        for uri_key in [
+            "secret-store%2Fjob%2Fprescan",
+            "%2FSecret-Store%2Fjob%2Fprescan",
+            "secret-store%252Fjob%252Fprescan",
+        ] {
+            let uri = format!("/{org}/kv/{uri_key}");
+            let (status, body) = send("GET", &uri, "").await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "GET {uri_key}");
+            assert!(
+                body.contains("reserved") && !body.contains("done"),
+                "{body}"
+            );
+            assert_eq!(send("POST", &uri, "forged").await.0, StatusCode::FORBIDDEN);
+            assert_eq!(send("DELETE", &uri, "").await.0, StatusCode::FORBIDDEN);
+        }
+        assert_eq!(stored(&org, &marker).await.as_deref(), Some(&b"done"[..]));
+        let (status, body) = send("GET", &format!("/{org}/kv"), "").await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, r#"["cfg/x"]"#));
+        let (status, body) = send("GET", &format!("/{org}/kv?prefix=secret-store%2F"), "").await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "[]"));
+    }
+
+    #[tokio::test]
+    async fn no_whitespace_traversal_unicode_or_prefix_variant_reaches_a_secret_store_row() {
+        let org = setup().await;
+        let marker = infra::table::secret_store_job_markers::key("prescan");
+        kv_store::set(&org, &marker, b"done").await.unwrap();
+        for uri_key in [
+            "%20secret-store%2Fjob%2Fprescan",
+            "%09secret-store%2Fjob%2Fprescan",
+            "%2F%2F%2Fsecret-store%2Fjob%2Fprescan",
+            "SECRET-STORE%2FJOB%2Fprescan",
+        ] {
+            let uri = format!("/{org}/kv/{uri_key}");
+            assert_eq!(
+                send("GET", &uri, "").await.0,
+                StatusCode::FORBIDDEN,
+                "{uri_key}"
+            );
+            assert_eq!(send("POST", &uri, "forged").await.0, StatusCode::FORBIDDEN);
+            assert_eq!(send("DELETE", &uri, "").await.0, StatusCode::FORBIDDEN);
+        }
+        // Keys are compared exactly, so these spellings name other rows and never the marker.
+        for uri_key in [
+            "x%2F..%2Fsecret-store%2Fjob%2Fprescan",
+            ".%2Fsecret-store%2Fjob%2Fprescan",
+            "secret%E2%80%90store%2Fjob%2Fprescan",
+            "secret-store%EF%BC%8Fjob%EF%BC%8Fprescan",
+        ] {
+            let uri = format!("/{org}/kv/{uri_key}");
+            let (_, body) = send("GET", &uri, "").await;
+            assert!(!body.contains("done"), "{uri_key}: {body}");
+            send("POST", &uri, "forged").await;
+            send("DELETE", &uri, "").await;
+        }
+        assert_eq!(stored(&org, &marker).await.as_deref(), Some(&b"done"[..]));
+        for prefix in ["s", "secret", "secret-store", "secret-store%2Fjob"] {
+            let (status, body) = send("GET", &format!("/{org}/kv?prefix={prefix}"), "").await;
+            assert_eq!((status, body.as_str()), (StatusCode::OK, "[]"), "{prefix}");
         }
     }
 

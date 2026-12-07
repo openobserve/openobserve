@@ -55,7 +55,7 @@ use openobserve_core::auth::UserEmail;
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Mute an alert or some of its groups", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Mute an alert or some of its groups", "category": "alerts"}))
     )
 )]
 pub async fn mute_alert(
@@ -114,7 +114,7 @@ pub async fn mute_alert(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Move the end of an alert's quick mute", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Move the end of an alert's quick mute", "category": "alerts"}))
     )
 )]
 pub async fn extend_alert_mute(
@@ -174,7 +174,7 @@ pub async fn extend_alert_mute(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "End an alert's quick mute now", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "End an alert's quick mute now", "category": "alerts"}))
     )
 )]
 pub async fn cancel_alert_mute(

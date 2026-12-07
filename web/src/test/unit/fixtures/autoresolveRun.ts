@@ -51,6 +51,7 @@ export function autoresolveOption(overrides: Partial<AutoResolveOption> = {}): A
     changes: [{ name: "Code host (infra repo)", short_description: null }],
     band: null,
     claimed: null,
+    makes_worse: null,
     ...overrides,
   };
 }
@@ -72,6 +73,7 @@ export function autoresolveRun(overrides: Partial<AutoResolveRun> = {}): AutoRes
     created_at_us: RCA_T0,
     ended_at_us: null,
     cant_fix: false,
+    plans_refused: false,
     no_longer_needed: false,
     changed_since_plan: [],
     approval_deadline_us: RCA_T0 + sec(1800),
@@ -93,6 +95,8 @@ export function autoresolveRun(overrides: Partial<AutoResolveRun> = {}): AutoRes
     chosen_option_id: null,
     approved_by: null,
     approved_at_us: null,
+    declined_by: null,
+    declined_at_us: null,
     approvers: [
       { kind: "role", name: "sre" },
       { kind: "org_admins", name: "Org admins" },

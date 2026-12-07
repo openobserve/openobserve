@@ -1512,17 +1512,29 @@ mod tests {
         assert!(
             common_set
                 .distinguish_by
-                .contains(&"environment".to_string())
+                .iter()
+                .any(|i: &String| i == "environment")
         );
-        assert!(common_set.distinguish_by.contains(&"region".to_string()));
+        assert!(
+            common_set
+                .distinguish_by
+                .iter()
+                .any(|i: &String| i == "region")
+        );
 
         // Check the Kubernetes category contains k8s fields
         let k8s_set = identity_sets.iter().find(|s| s.id == "kubernetes").unwrap();
-        assert!(k8s_set.distinguish_by.contains(&"k8s-cluster".to_string()));
         assert!(
             k8s_set
                 .distinguish_by
-                .contains(&"k8s-namespace".to_string())
+                .iter()
+                .any(|i: &String| i == "k8s-cluster")
+        );
+        assert!(
+            k8s_set
+                .distinguish_by
+                .iter()
+                .any(|i: &String| i == "k8s-namespace")
         );
 
         // Verify that labels are normalized to title case
