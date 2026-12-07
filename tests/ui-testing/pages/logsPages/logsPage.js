@@ -7881,7 +7881,19 @@ export class LogsPage {
     async waitForAnalysisDashboardLoad() {
         await this.page.locator(this.analysisDashboardCard).waitFor({ state: 'visible', timeout: 15000 });
         await this.page.locator(this.drillDownCard).first().waitFor({ state: 'visible', timeout: 30000 });
-        await expect(this.page.locator(this.drillDownLoading)).toHaveCount(0, { timeout: 60000 });
+        // Panels load only once on screen, like dashboard panels, so only the ones in view must finish.
+        await expect
+            .poll(
+                () =>
+                    this.page.evaluate((selector) =>
+                        [...document.querySelectorAll(selector)].filter((el) => {
+                            const box = el.getBoundingClientRect();
+                            return box.width > 0 && box.bottom > 0 && box.top < window.innerHeight;
+                        }).length,
+                    this.drillDownLoading),
+                { timeout: 60000 },
+            )
+            .toBe(0);
         testLogger.info('Drill down loaded');
     }
 
