@@ -12627,6 +12627,7 @@
     "edit": "Chỉnh sửa",
     "clone": "Nhân bản cảnh báo",
     "search": "Tìm kiếm cảnh báo",
+    "tagFilter": "Lọc theo thẻ",
     "name": "Tên",
     "addConditions": "Thêm điều kiện",
     "addCondition": "Thêm điều kiện",
@@ -18750,7 +18751,7 @@
       "compareEntryHint": "So sánh hai phiên bản của agent này cạnh nhau",
       "failedToLoad": "Không tải được Insights",
       "retry": "Thử lại",
-      "cancelledDescription": "Không có kết quả nào được tải. Làm mới để tải Insights.",
+      "cancelledDescription": "Không có kết quả nào được tải. Làm mới để tải Thông tin chuyên sâu.",
       "noAgentsInRange": "Không có tác nhân nào trong phạm vi này",
       "noAgentsDescription": "Không phát hiện tác nhân GenAI nào cho khung thời gian đã chọn. Hãy thử phạm vi rộng hơn, chuyển sang tab Stream hoặc cấu hình ánh xạ tác nhân trong cài đặt.",
       "viewByStream": "Xem theo stream",
@@ -20912,7 +20913,7 @@
         "title": "Tập dữ liệu mới",
         "errors": {
           "name": "Tên là bắt buộc",
-          "nameInUse": "Đã có bộ dữ liệu khác dùng tên này"
+          "nameInUse": "Một bộ dữ liệu khác đã sử dụng tên này"
         },
         "nameLabel": "Tên",
         "namePlaceholder": "ví dụ: Chất lượng phản hồi hỗ trợ",

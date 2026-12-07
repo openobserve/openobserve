@@ -12627,6 +12627,7 @@
     "edit": "Bearbeiten",
     "clone": "Alarm klonen",
     "search": "Alarm suchen",
+    "tagFilter": "Nach Tag filtern",
     "name": "Name",
     "addConditions": "Bedingungen hinzufügen",
     "addCondition": "Bedingung hinzufügen",
@@ -20876,7 +20877,7 @@
     "datasets": {
       "searchPlaceholder": "Datensätze suchen...",
       "newButton": "Neuer Datensatz",
-      "importButton": "Datensatz importieren",
+      "importButton": "Dataset importieren",
       "loadError": "Fehler beim Laden der Datensätze",
       "columns": {
         "name": "Name",
@@ -20901,9 +20902,9 @@
       "deleteSuccess": "Datensatz gelöscht",
       "deleteError": "Datensatz konnte nicht gelöscht werden",
       "import": {
-        "title": "Datensatz importieren",
+        "title": "Dataset importieren",
         "submit": "Importieren",
-        "itemsError": "Datensatz erstellt, aber der CSV-Import ist fehlgeschlagen. Verwenden Sie Elemente importieren, um es erneut zu versuchen.",
+        "itemsError": "Dataset erstellt, aber der CSV-Import ist fehlgeschlagen. Verwenden Sie Elemente importieren, um es erneut zu versuchen.",
         "errors": {
           "file": "Wählen Sie eine CSV-Datei zum Importieren"
         }
@@ -20912,7 +20913,7 @@
         "title": "Neuer Datensatz",
         "errors": {
           "name": "Name ist erforderlich",
-          "nameInUse": "Ein anderer Datensatz verwendet diesen Namen bereits"
+          "nameInUse": "Ein anderes Dataset verwendet diesen Namen bereits"
         },
         "nameLabel": "Name",
         "namePlaceholder": "z. B. Qualität der Support-Antworten",

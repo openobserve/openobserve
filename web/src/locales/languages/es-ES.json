@@ -12627,6 +12627,7 @@
     "edit": "Editar",
     "clone": "Clonar alerta",
     "search": "Buscar alerta",
+    "tagFilter": "Filtrar por etiqueta",
     "name": "Nombre",
     "addConditions": "Agregar condiciones",
     "addCondition": "Agregar condición",
@@ -18750,7 +18751,7 @@
       "compareEntryHint": "Comparar dos versiones de este agente lado a lado",
       "failedToLoad": "Error al cargar Insights",
       "retry": "Reintentar",
-      "cancelledDescription": "No se cargaron resultados. Actualiza para cargar Insights.",
+      "cancelledDescription": "No se cargó ningún resultado. Actualiza para cargar Insights.",
       "noAgentsInRange": "No hay agentes en este rango",
       "noAgentsDescription": "No se detectaron agentes de GenAI para el intervalo de tiempo seleccionado. Prueba con un rango más amplio, cambia a la pestaña Stream o configura la asignación de agentes.",
       "viewByStream": "Ver por Stream",
@@ -20331,8 +20332,8 @@
         "issue": "Problema",
         "multiple": "Múltiple",
         "issueCount": "({count})",
-        "numericIssue": "{name} {value} (saludable {operator} {threshold})",
-        "namedIssue": "{name}: {value} (saludable: {rule})",
+        "numericIssue": "{name} {value} (correcto {operator} {threshold})",
+        "namedIssue": "{name}: {value} (correcto: {rule})",
         "failingScores": "Puntuaciones fallidas",
         "failingCount": "{count} con fallo",
         "failingScoresLabel": "{count} puntuación fallida: {names} | {count} puntuaciones fallidas: {names}",
@@ -20905,7 +20906,7 @@
         "submit": "Importar",
         "itemsError": "Se creó el conjunto de datos, pero la importación del CSV falló. Usa Importar elementos para reintentar.",
         "errors": {
-          "file": "Elige un archivo CSV para importar"
+          "file": "Selecciona un archivo CSV para importar"
         }
       },
       "create": {

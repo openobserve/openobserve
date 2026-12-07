@@ -12625,6 +12625,7 @@
     "edit": "Edit",
     "clone": "Clone alert",
     "search": "Search Alert",
+    "tagFilter": "Filter by tag",
     "name": "Name",
     "addConditions": "Add Conditions",
     "addCondition": "Add Condition",

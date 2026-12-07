@@ -12627,6 +12627,7 @@
     "edit": "Edytuj",
     "clone": "Klonuj alert",
     "search": "Szukaj alertu",
+    "tagFilter": "Filtruj według tagu",
     "name": "Nazwa",
     "addConditions": "Dodaj warunki",
     "addCondition": "Dodaj warunek",
@@ -18750,7 +18751,7 @@
       "compareEntryHint": "Porównaj dwie wersje tego agenta obok siebie",
       "failedToLoad": "Nie udało się załadować Insights",
       "retry": "Ponów",
-      "cancelledDescription": "Nie wczytano żadnych wyników. Odśwież, aby wczytać Insights.",
+      "cancelledDescription": "Nie załadowano żadnych wyników. Odśwież, aby załadować Insights.",
       "noAgentsInRange": "Brak agentów w tym zakresie",
       "noAgentsDescription": "Nie wykryto agentów GenAI w wybranym przedziale czasu. Spróbuj szerszego zakresu, przełącz na zakładkę Strumień lub skonfiguruj mapowanie agentów w ustawieniach.",
       "viewByStream": "Widok według strumienia",
@@ -20331,11 +20332,11 @@
         "issue": "Problem",
         "multiple": "Wiele",
         "issueCount": "({count})",
-        "numericIssue": "{name} {value} (zdrowe {operator} {threshold})",
-        "namedIssue": "{name}: {value} (zdrowe: {rule})",
-        "failingScores": "Nieudane oceny",
-        "failingCount": "{count} nieudanych",
-        "failingScoresLabel": "{count} nieudana ocena: {names} | {count} nieudanych ocen: {names}",
+        "numericIssue": "{name} {value} (prawidłowo, gdy {operator} {threshold})",
+        "namedIssue": "{name}: {value} (prawidłowo: {rule})",
+        "failingScores": "Oceny poniżej progu",
+        "failingCount": "{count} poniżej progu",
+        "failingScoresLabel": "Ocena poniżej progu ({count}): {names} | Oceny poniżej progu ({count}): {names}",
         "openEvaluator": "Otwórz trace ewaluatora",
         "openNamedEvaluator": "Otwórz trace ewaluatora dla {name}"
       },
@@ -20876,7 +20877,7 @@
     "datasets": {
       "searchPlaceholder": "Szukaj zbiorów danych...",
       "newButton": "Nowy zbiór danych",
-      "importButton": "Importuj zbiór danych",
+      "importButton": "Importuj zestaw danych",
       "loadError": "Nie udało się załadować zbiorów danych",
       "columns": {
         "name": "Nazwa",
@@ -20901,9 +20902,9 @@
       "deleteSuccess": "Zbiór danych usunięty",
       "deleteError": "Nie udało się usunąć zbioru danych",
       "import": {
-        "title": "Importuj zbiór danych",
+        "title": "Import zestawu danych",
         "submit": "Importuj",
-        "itemsError": "Zbiór danych utworzono, ale import CSV nie powiódł się. Użyj opcji Importuj elementy, aby spróbować ponownie.",
+        "itemsError": "Zestaw danych został utworzony, ale import CSV nie powiódł się. Użyj opcji Importuj elementy, aby ponowić próbę.",
         "errors": {
           "file": "Wybierz plik CSV do importu"
         }
@@ -20912,7 +20913,7 @@
         "title": "Nowy zbiór danych",
         "errors": {
           "name": "Nazwa jest wymagana",
-          "nameInUse": "Inny zbiór danych już używa tej nazwy"
+          "nameInUse": "Inny zestaw danych już używa tej nazwy"
         },
         "nameLabel": "Nazwa",
         "namePlaceholder": "np. Jakość odpowiedzi wsparcia",

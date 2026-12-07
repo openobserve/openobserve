@@ -12627,6 +12627,7 @@
     "edit": "Modifier",
     "clone": "Cloner l'alerte",
     "search": "Rechercher une alerte",
+    "tagFilter": "Filtrer par étiquette",
     "name": "Nom",
     "addConditions": "Ajouter des conditions",
     "addCondition": "Ajouter une condition",

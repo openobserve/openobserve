@@ -780,6 +780,75 @@ describe("AlertList - data fetching and columns", () => {
     expect(wrapper.vm.stateFilters).toEqual([]);
   });
 
+  it("filters the list by tag, ANDing multiple selected tags", async () => {
+    const wrapper: any = await mountAlertList();
+    await waitData(wrapper);
+
+    wrapper.vm.filteredResults = [
+      { enabled: true, name: "a", tags: ["prod", "payments"] },
+      { enabled: true, name: "b", tags: ["prod"] },
+      { enabled: true, name: "c", tags: ["payments"] },
+      { enabled: true, name: "d", tags: [] },
+    ];
+    await wrapper.vm.$nextTick();
+
+    expect(wrapper.vm.availableTags).toEqual(["payments", "prod"]);
+
+    wrapper.vm.tagFilter = ["prod"];
+    await wrapper.vm.$nextTick();
+    expect(wrapper.vm.displayedAlerts.map((r: any) => r.name)).toEqual(["a", "b"]);
+
+    wrapper.vm.tagFilter = ["prod", "payments"];
+    await wrapper.vm.$nextTick();
+    expect(wrapper.vm.displayedAlerts.map((r: any) => r.name)).toEqual(["a"]);
+
+    wrapper.vm.tagFilter = [];
+    await wrapper.vm.$nextTick();
+    expect(wrapper.vm.displayedAlerts.length).toBe(4);
+  });
+
+  it("keeps the tag filter on screen while a selected tag has no rows in view", async () => {
+    const wrapper: any = await mountAlertList();
+    await waitData(wrapper);
+    const tagSelect = () => wrapper.find('[data-test="alert-list-tag-filter"]');
+    wrapper.vm.filteredResults = [{ enabled: true, name: "a", tags: [] }];
+    await flushPromises();
+    expect(tagSelect().exists()).toBe(false);
+
+    wrapper.vm.filteredResults = [
+      { enabled: true, name: "a", tags: ["prod"] },
+      { enabled: true, name: "b", tags: ["staging"] },
+    ];
+    wrapper.vm.tagFilter = ["prod"];
+    await flushPromises();
+    wrapper.vm.filteredResults = [{ enabled: true, name: "b", tags: ["staging"] }];
+    await flushPromises();
+    expect(wrapper.vm.availableTags).toEqual(["prod", "staging"]);
+
+    wrapper.vm.filteredResults = [{ enabled: true, name: "c", tags: [] }];
+    await flushPromises();
+    expect(wrapper.vm.displayedAlerts).toEqual([]);
+    expect(wrapper.vm.availableTags).toEqual(["prod"]);
+    expect(tagSelect().exists()).toBe(true);
+  });
+
+  it("clears the tag filter when the folder or the tab changes", async () => {
+    const wrapper: any = await mountAlertList();
+    await waitData(wrapper);
+
+    wrapper.vm.tagFilter = ["payments"];
+    await flushPromises();
+    await wrapper.vm.updateActiveFolderId("team-b");
+    await flushPromises();
+    expect(wrapper.vm.tagFilter).toEqual([]);
+
+    wrapper.vm.tagFilter = ["payments"];
+    await flushPromises();
+    wrapper.vm.activeTab = "scheduled";
+    await flushPromises();
+    expect(wrapper.vm.tagFilter).toEqual([]);
+  });
+
   it("dynamicQueryModel binds to filterQuery by default and to searchQuery when across-folders toggled", async () => {
     const wrapper: any = await mountAlertList();
     await waitData(wrapper);
@@ -2303,6 +2372,23 @@ describe("AlertList - row actions keep the view", () => {
     await flushPromises();
     expect(wrapper.vm.selectedAlertIds).toEqual(["alert-7"]);
     expect(pageIndex(wrapper)).toBe(1);
+  });
+
+  it("starts a tag change on page 1 and drops the selection", async () => {
+    const wrapper = await mountOnPageTwo(null);
+    wrapper.vm.filteredResults.forEach((r: any, i: number) => (r.tags = i < 15 ? ["prod"] : []));
+    wrapper.vm.selectedAlertIds = ["alert-7", "alert-20"];
+    wrapper.vm.allSelectedAlerts = true;
+    await flushPromises();
+
+    wrapper.vm.tagFilter = ["prod"];
+    await flushPromises();
+    expect(wrapper.vm.displayedAlerts).toHaveLength(15);
+    expect(pageIndex(wrapper)).toBe(0);
+    expect(wrapper.vm.currentPage).toBe(1);
+    expect(wrapper.vm.selectedAlertIds).toEqual([]);
+    expect(wrapper.vm.selectedAlerts).toEqual([]);
+    expect(wrapper.vm.allSelectedAlerts).toBe(false);
   });
 
   it("still starts a new tile filter on page 1", async () => {
@@ -4714,6 +4800,17 @@ describe("AlertList - first run and the alert library", () => {
     emptyState(wrapper).vm.$emit("action", "clear-filters");
     await flushPromises();
     expect(wrapper.vm.filterQuery).toBe("");
+  });
+
+  it("clears a selected tag from the filtered empty state", async () => {
+    const wrapper = await mountEmpty();
+    wrapper.vm.tagFilter = ["prod"];
+    await flushPromises();
+    expect(emptyState(wrapper).props("filtered")).toBe(true);
+
+    emptyState(wrapper).vm.$emit("action", "clear-filters");
+    await flushPromises();
+    expect(wrapper.vm.tagFilter).toEqual([]);
   });
 
   it("names an empty Firing tile by scope, shows all alerts from it, and keeps first run for an empty folder", async () => {

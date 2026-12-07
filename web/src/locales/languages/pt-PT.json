@@ -12627,6 +12627,7 @@
     "edit": "Editar",
     "clone": "Clonar alerta",
     "search": "Pesquisar alertas",
+    "tagFilter": "Filtrar por etiqueta",
     "name": "Nome",
     "addConditions": "Adicionar condições",
     "addCondition": "Adicionar condição",
@@ -20337,7 +20338,7 @@
         "failingCount": "{count} com falha",
         "failingScoresLabel": "{count} pontuação com falha: {names} | {count} pontuações com falha: {names}",
         "openEvaluator": "Abrir trace do avaliador",
-        "openNamedEvaluator": "Abrir trace do avaliador para {name}"
+        "openNamedEvaluator": "Abrir trace do avaliador de {name}"
       },
       "inQueue": {
         "none": "Não Enfileirado",

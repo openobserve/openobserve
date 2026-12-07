@@ -12627,6 +12627,7 @@
     "edit": "تعديل",
     "clone": "استنساخ التنبيه",
     "search": "البحث في التنبيهات",
+    "tagFilter": "التصفية حسب الوسم",
     "name": "الاسم",
     "addConditions": "إضافة شروط",
     "addCondition": "إضافة شرط",
@@ -20333,9 +20334,9 @@
         "issueCount": "({count})",
         "numericIssue": "{name} {value} (سليم {operator} {threshold})",
         "namedIssue": "{name}: {value} (سليم: {rule})",
-        "failingScores": "الدرجات غير الناجحة",
-        "failingCount": "{count} فاشلة",
-        "failingScoresLabel": "{count} درجة غير ناجحة: {names} | {count} درجة غير ناجحة: {names}",
+        "failingScores": "الدرجات الفاشلة",
+        "failingCount": "{count} درجة فاشلة",
+        "failingScoresLabel": "{count} درجة فاشلة: {names} | {count} من الدرجات الفاشلة: {names}",
         "openEvaluator": "فتح تتبع أداة التقييم",
         "openNamedEvaluator": "فتح تتبع أداة التقييم لـ {name}"
       },
@@ -20912,7 +20913,7 @@
         "title": "مجموعة بيانات جديدة",
         "errors": {
           "name": "الاسم مطلوب",
-          "nameInUse": "تستخدم مجموعة بيانات أخرى هذا الاسم بالفعل"
+          "nameInUse": "هذا الاسم مستخدم بالفعل في مجموعة بيانات أخرى"
         },
         "nameLabel": "الاسم",
         "namePlaceholder": "مثلا: جودة الرد الداعمة",

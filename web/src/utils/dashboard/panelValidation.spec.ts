@@ -15,15 +15,17 @@
 
 import { describe, expect, it, vi } from "vitest";
 import {
+  isUnsupportedPanelChoice,
   keepLoadedPanelChoices,
   panelConfigRangeError,
+  unsupportedChoiceEdits,
   validateConditions,
   validateDashboardJson,
   validateImportedDashboardJson,
   validatePanel,
   validateSQLPanelFields,
 } from "@/utils/dashboard/panelValidation";
-import { gt } from "@/types/i18n";
+import { gt, type I18nKey } from "@/types/i18n";
 import { MAX_ANNOTATION_SOURCES } from "@/utils/dashboard/annotationSources";
 
 vi.mock("@/utils/dashboard/convertDashboardSchemaVersion", () => ({
@@ -566,15 +568,21 @@ describe("validatePanel on cartesian settings", () => {
 
   it("rejects unsupported choices", () => {
     expect(run({ y_axis_scale: "sqrt", y_axis_log_base: 3 })).toEqual([
-      gt("dashboard.utils.unsupportedConfigValue", { setting: "y_axis_scale", value: "sqrt" }),
-      gt("dashboard.utils.unsupportedConfigValue", { setting: "y_axis_log_base", value: "3" }),
+      gt("dashboard.utils.unsupportedConfigValue", {
+        setting: gt("dashboard.yAxisScale"),
+        value: "sqrt",
+      }),
+      gt("dashboard.utils.unsupportedConfigValue", {
+        setting: gt("dashboard.yAxisLogBase"),
+        value: "3",
+      }),
     ]);
     expect(run({ stack_mode: "fill" }, { type: "stacked" })).toHaveLength(1);
   });
 
   it("rejects negative sizes, inverted soft ranges and a log axis from zero", () => {
     expect(run({ bar_radius: -1 })).toEqual([
-      gt("dashboard.utils.configValueNotNegative", { setting: "bar_radius" }),
+      gt("dashboard.utils.configValueNotNegative", { setting: gt("dashboard.barRadius") }),
     ]);
     expect(run({ y_axis_hard_min: 5, y_axis_hard_max: 1 })).toEqual([
       gt("dashboard.utils.yAxisHardRangeInverted"),
@@ -598,7 +606,7 @@ describe("validatePanel on cartesian settings", () => {
   it("checks scatter fields against the y fields", () => {
     expect(run({ scatter_size_field: "y_axis_2" }, { type: "scatter" })).toEqual([]);
     expect(run({ scatter_color_field: "nope" }, { type: "scatter" })).toEqual([
-      gt("dashboard.utils.scatterFieldUnknown", { setting: "scatter_color_field" }),
+      gt("dashboard.utils.scatterFieldUnknown", { setting: gt("dashboard.scatterColorField") }),
     ]);
     expect(run({ scatter_size_min: 9, scatter_size_max: 2 }, { type: "scatter" })).toEqual([
       gt("dashboard.utils.scatterSizeRangeInverted"),
@@ -680,11 +688,14 @@ describe("validatePanel on metric, gauge, pie, table, heatmap, state timeline an
 
   it("rejects unsupported choices and list entries", () => {
     expect(run("metric", { stat_text_mode: "ratio" })).toEqual([
-      gt("dashboard.utils.unsupportedConfigValue", { setting: "stat_text_mode", value: "ratio" }),
+      gt("dashboard.utils.unsupportedConfigValue", {
+        setting: gt("dashboard.statTextMode"),
+        value: "ratio",
+      }),
     ]);
     expect(run("table", { table_footer_calcs: ["sum", "median"] })).toEqual([
       gt("dashboard.utils.unsupportedConfigValue", {
-        setting: "table_footer_calcs",
+        setting: gt("dashboard.tableFooterCalcs"),
         value: "median",
       }),
     ]);
@@ -714,7 +725,7 @@ describe("validatePanel on metric, gauge, pie, table, heatmap, state timeline an
     expect(run("geomap", { map_cluster_radius: 0 })).toHaveLength(1);
     expect(run("heatmap", { heatmap_cell_gap: -2 })).toHaveLength(1);
     expect(run("heatmap", { heatmap_hide_below: "low" })).toEqual([
-      gt("dashboard.utils.configValueNotNumeric", { setting: "heatmap_hide_below" }),
+      gt("dashboard.utils.configValueNotNumeric", { setting: gt("dashboard.heatmapHideBelow") }),
     ]);
   });
 
@@ -978,13 +989,24 @@ describe("validatePanel on the alert list", () => {
   });
 
   it("checks the allowed values and types of the new keys", () => {
+    const unsupported = (label: I18nKey, value: string) =>
+      gt("dashboard.utils.unsupportedConfigValue", { setting: gt(label), value });
+    const outOfRange = gt("dashboard.utils.configValueOutOfRange", {
+      setting: gt("dashboard.alertListMax"),
+      min: "1",
+      max: "1000",
+    });
     expect(
       run({ alert_list_sort: "time", alert_list_state: ["firing", "paused"], alert_list_max: 5 }),
     ).toEqual([]);
-    expect(run({ alert_list_sort: "owner" })).toHaveLength(1);
-    expect(run({ alert_list_state: ["firing", "muted"] })).toHaveLength(1);
-    expect(run({ alert_list_max: 0 })).toHaveLength(1);
-    expect(run({ alert_list_max: 5000 })).toHaveLength(1);
+    expect(run({ alert_list_sort: "owner" })).toEqual([
+      unsupported("dashboard.alertListSort", "owner"),
+    ]);
+    expect(run({ alert_list_state: ["firing", "muted"] })).toEqual([
+      unsupported("dashboard.alertListState", "muted"),
+    ]);
+    expect(run({ alert_list_max: 0 })).toEqual([outOfRange]);
+    expect(run({ alert_list_max: 5000 })).toEqual([outOfRange]);
   });
 
   it("does not allow the alert list on PromQL", () => {
@@ -1038,6 +1060,11 @@ describe("validateImportedDashboardJson panel settings", () => {
   });
   const importErrors = (config: Record<string, unknown>, type?: string, id?: string) =>
     validateImportedDashboardJson(gt, dashboard(config, type, id));
+  const listError = (id: string, label: I18nKey, value: string) =>
+    gt("dashboard.utils.panelErrorPrefix", {
+      id,
+      error: gt("dashboard.utils.unsupportedConfigValue", { setting: gt(label), value }),
+    });
 
   it("leaves Edit JSON's gate as it was, so a stored value only an import refuses still saves", () => {
     const stored = dashboard({ alert_list_max: 5000, alert_list_state: ["silenced"] });
@@ -1053,7 +1080,7 @@ describe("validateImportedDashboardJson panel settings", () => {
       alert_list_folder: "does_not_exist_123",
     });
     expect(errors).toEqual([
-      expect.stringMatching(/^Panel p-alerts: Unsupported value "silenced" for /),
+      listError("p-alerts", "dashboard.alertListState", "silenced"),
       gt("dashboard.utils.panelErrorPrefix", {
         id: "p-alerts",
         error: gt("dashboard.utils.configValueOutOfRange", {
@@ -1066,9 +1093,9 @@ describe("validateImportedDashboardJson panel settings", () => {
   });
 
   it("refuses another panel type's range and list values the same way", () => {
-    expect(importErrors({ table_footer_calcs: ["bogus"] }, "table", "p-table")).toContainEqual(
-      expect.stringMatching(/^Panel p-table: Unsupported value "bogus" for /),
-    );
+    expect(importErrors({ table_footer_calcs: ["bogus"] }, "table", "p-table")).toEqual([
+      listError("p-table", "dashboard.tableFooterCalcs", "bogus"),
+    ]);
     expect(importErrors({ gauge_segments: 1 }, "gauge", "p-gauge")).toContain(
       gt("dashboard.utils.panelErrorPrefix", {
         id: "p-gauge",
@@ -1926,9 +1953,222 @@ describe("keepLoadedPanelChoices", () => {
     keepLoadedPanelChoices(panel);
     panel.config.logs_order = "random";
     expect(errorsFor(panel)).toEqual([
-      gt("dashboard.utils.unsupportedConfigValue", { setting: "logs_order", value: "random" }),
+      gt("dashboard.utils.unsupportedConfigValue", {
+        setting: gt("dashboard.logsOrder"),
+        value: "random",
+      }),
     ]);
     expect(errorsFor(logsPanel({ logs_order: "sideways" }))).toHaveLength(1);
     keepLoadedPanelChoices({ type: "logs" });
+  });
+
+  const sqlPanel = (type: string, config: any) => ({
+    type,
+    queryType: "sql",
+    config,
+    queries: [
+      { query: "SELECT 1", customQuery: true, fields: { x: [], y: [{ alias: "y" }], z: [] } },
+    ],
+  });
+  const unsupported = (label: I18nKey, value: string) =>
+    gt("dashboard.utils.unsupportedConfigValue", { setting: gt(label), value });
+
+  it.each([
+    ["line", { y_axis_scale: "sqrt" }, unsupported("dashboard.yAxisScale", "sqrt")],
+    ["line", { y_axis_log_base: 3 }, unsupported("dashboard.yAxisLogBase", "3")],
+    ["bar", { sort_order: "random" }, unsupported("dashboard.barSortOrder", "random")],
+    ["stacked", { stack_mode: "fill" }, unsupported("dashboard.stackMode", "fill")],
+    ["gauge", { gauge_style: "dial" }, unsupported("dashboard.gaugeStyle", "dial")],
+    [
+      "table",
+      { table_footer_calcs: ["sum", "median"] },
+      unsupported("dashboard.tableFooterCalcs", "median"),
+    ],
+    ["pie", { pie_label_content: ["emoji"] }, unsupported("dashboard.pieLabelContent", "emoji")],
+    [
+      "alert-list",
+      { alert_list_state: ["muted"] },
+      unsupported("dashboard.alertListState", "muted"),
+    ],
+  ])("keeps a loaded unknown value of %s %j", (type, config, error) => {
+    expect(errorsFor(sqlPanel(type, structuredClone(config)))).toContain(error);
+    const panel = sqlPanel(type, structuredClone(config));
+    keepLoadedPanelChoices(panel);
+    expect(errorsFor(panel)).not.toContain(error);
+  });
+
+  it("rejects a list entry or cartesian choice changed after load", () => {
+    const table = sqlPanel("table", { table_footer_calcs: ["sum", "median"] });
+    keepLoadedPanelChoices(table);
+    table.config.table_footer_calcs.push("mode");
+    expect(errorsFor(table)).toContain(unsupported("dashboard.tableFooterCalcs", "mode"));
+    expect(errorsFor(table)).not.toContain(unsupported("dashboard.tableFooterCalcs", "median"));
+
+    const line = sqlPanel("line", { y_axis_scale: "sqrt" });
+    keepLoadedPanelChoices(line);
+    line.config.y_axis_scale = "cube";
+    expect(errorsFor(line)).toContain(unsupported("dashboard.yAxisScale", "cube"));
+  });
+});
+
+describe("isUnsupportedPanelChoice", () => {
+  it.each([
+    [{ type: "state-timeline", config: { state_timeline_display: "grid" } }, true],
+    [{ type: "state-timeline", config: { state_timeline_display: "cells" } }, false],
+    [{ type: "line", config: { y_axis_log_base: 3 } }, true],
+    // A line chart keeps the tooltip mode a state timeline stored; it is not unknown.
+    [{ type: "line", config: { tooltip_mode: "all_rows" } }, false],
+    [{ type: "state-timeline", config: {} }, false],
+  ])("%j -> %s", (panel, expected) => {
+    expect(isUnsupportedPanelChoice(panel, Object.keys(panel.config)[0] ?? "x")).toBe(expected);
+  });
+});
+
+describe("panel config value errors name the setting by its UI label", () => {
+  const errorsFor = (type: string, config: any) => {
+    const errors: string[] = [];
+    validatePanel(
+      gt,
+      {
+        data: {
+          type,
+          queryType: "sql",
+          config,
+          queries: [
+            { customQuery: true, query: "SELECT 1", fields: { x: [], y: [{ alias: "y" }], z: [] } },
+          ],
+        },
+        layout: { currentQueryIndex: 0 },
+      },
+      errors,
+      false,
+      [],
+      "dashboard",
+      { state: { zoConfig: {} } },
+      () => true,
+    );
+    return errors;
+  };
+  const unsupported = (label: I18nKey) => () =>
+    gt("dashboard.utils.unsupportedConfigValue", { setting: gt(label), value: "x" });
+  const notNegative = (label: I18nKey) => () =>
+    gt("dashboard.utils.configValueNotNegative", { setting: gt(label) });
+  const notNumeric = (label: I18nKey) => () =>
+    gt("dashboard.utils.configValueNotNumeric", { setting: gt(label) });
+  const unknownField = (label: I18nKey) => () =>
+    gt("dashboard.utils.scatterFieldUnknown", { setting: gt(label) });
+
+  it.each([
+    ["line", "tooltip_mode", "x", unsupported("dashboard.chartTooltipMode")],
+    ["line", "tooltip_sort", "x", unsupported("dashboard.tooltipSort")],
+    ["line", "y_axis_scale", "x", unsupported("dashboard.yAxisScale")],
+    ["line", "line_style", "x", unsupported("dashboard.lineStyle")],
+    ["stacked", "stack_mode", "x", unsupported("dashboard.stackMode")],
+    ["bar", "sort_order", "x", unsupported("dashboard.barSortOrder")],
+    ["metric", "stat_text_mode", "x", unsupported("dashboard.statTextMode")],
+    ["gauge", "gauge_style", "x", unsupported("dashboard.gaugeStyle")],
+    ["table", "table_density", "x", unsupported("dashboard.tableDensity")],
+    ["state-timeline", "state_value_align", "x", unsupported("dashboard.stateValueAlign")],
+    ["bar-gauge", "bar_gauge_mode", "x", unsupported("dashboard.barGaugeMode")],
+    ["bar-gauge", "bar_gauge_orientation", "x", unsupported("dashboard.barGaugeOrientation")],
+    [
+      "state-timeline",
+      "state_timeline_display",
+      "x",
+      unsupported("dashboard.stateTimelineDisplay"),
+    ],
+    ["pie", "sort_order", "x", unsupported("dashboard.pieSortOrder")],
+    ["boxplot", "boxplot_whisker", "x", unsupported("dashboard.boxplotWhisker")],
+    ["logs", "logs_order", "x", unsupported("dashboard.logsOrder")],
+    ["funnel", "funnel_sort", "x", unsupported("dashboard.funnelSort")],
+    ["funnel", "funnel_orient", "x", unsupported("dashboard.barGaugeOrientation")],
+    ["node-graph", "node_graph_layout", "x", unsupported("dashboard.nodeGraphLayout")],
+    ["alert-list", "alert_list_sort", "x", unsupported("dashboard.alertListSort")],
+    ["pie", "pie_label_content", ["x"], unsupported("dashboard.pieLabelContent")],
+    ["table", "table_footer_calcs", ["x"], unsupported("dashboard.tableFooterCalcs")],
+    ["alert-list", "alert_list_state", ["x"], unsupported("dashboard.alertListState")],
+    ["line", "connect_nulls_threshold", -1, notNegative("dashboard.connectNullsThreshold")],
+    ["bar", "bar_radius", -1, notNegative("dashboard.barRadius")],
+    ["gauge", "gauge_neutral", "x", notNumeric("dashboard.gaugeNeutral")],
+    [
+      "distribution",
+      "distribution_bucket_offset",
+      "x",
+      notNumeric("dashboard.distributionBucketOffset"),
+    ],
+    ["heatmap", "heatmap_hide_below", "x", notNumeric("dashboard.heatmapHideBelow")],
+    ["scatter", "scatter_size_field", "x", unknownField("dashboard.scatterSizeField")],
+    ["scatter", "scatter_color_field", "x", unknownField("dashboard.scatterColorField")],
+  ])("%s %s", (type, key, value, expected) => {
+    const errors = errorsFor(type, { [key]: value });
+    expect(errors).toContain(expected());
+    expect(errors.join("\n")).not.toContain(key);
+  });
+});
+
+describe("unsupportedChoiceEdits", () => {
+  const dashboard = (...panels: any[]) => ({
+    tabs: [{ tabId: "t1", name: "Tab", panels }],
+  });
+  const panel = (id: string, type: string, config: any) => ({ id, type, title: id, config });
+  const opened = dashboard(
+    panel("p1", "logs", { logs_order: "sideways" }),
+    panel("p2", "gauge", { gauge_style: "arc" }),
+  );
+
+  it("passes values the dialog opened with and supported edits", () => {
+    expect(unsupportedChoiceEdits(gt, opened, opened)).toEqual([]);
+    const edited = dashboard(
+      panel("p1", "logs", { logs_order: "sideways" }),
+      panel("p2", "gauge", { gauge_style: "circle" }),
+    );
+    expect(unsupportedChoiceEdits(gt, edited, opened)).toEqual([]);
+  });
+
+  it("names the panel and the setting of each typed unsupported value", () => {
+    const edited = {
+      tabs: [
+        { tabId: "t1", name: "Tab", panels: [panel("p1", "logs", { logs_order: "random" })] },
+        {
+          tabId: "t2",
+          name: "Other",
+          panels: [
+            panel("p2", "gauge", { gauge_style: "dial" }),
+            panel("p3", "table", { table_footer_calcs: ["sum", "median"] }),
+          ],
+        },
+      ],
+    };
+    const prefixed = (id: string, label: I18nKey, value: string) =>
+      gt("dashboard.utils.panelErrorPrefix", {
+        id,
+        error: gt("dashboard.utils.unsupportedConfigValue", { setting: gt(label), value }),
+      });
+    expect(unsupportedChoiceEdits(gt, edited, opened)).toEqual([
+      prefixed("p1", "dashboard.logsOrder", "random"),
+      prefixed("p2", "dashboard.gaugeStyle", "dial"),
+      prefixed("p3", "dashboard.tableFooterCalcs", "median"),
+    ]);
+  });
+
+  it("keeps import as lenient as before: validateDashboardJson ignores unknown choices", () => {
+    const imported = {
+      dashboardId: "d",
+      title: "D",
+      version: "v3",
+      tabs: [
+        {
+          tabId: "t1",
+          name: "Tab",
+          panels: [
+            {
+              ...panel("p1", "gauge", { gauge_style: "dial" }),
+              layout: { i: 1, x: 0, y: 0, w: 1, h: 1 },
+            },
+          ],
+        },
+      ],
+    };
+    expect(validateDashboardJson(gt, imported)).toEqual([]);
   });
 });

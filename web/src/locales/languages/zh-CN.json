@@ -12627,6 +12627,7 @@
     "edit": "编辑",
     "clone": "克隆告警",
     "search": "搜索",
+    "tagFilter": "按标签筛选",
     "name": "名称",
     "addConditions": "添加条件",
     "addCondition": "添加条件",
@@ -18750,7 +18751,7 @@
       "compareEntryHint": "并排比较此智能体的两个版本",
       "failedToLoad": "加载 Insights 失败",
       "retry": "重试",
-      "cancelledDescription": "未加载任何结果。刷新以加载洞察。",
+      "cancelledDescription": "未加载任何结果。请刷新以加载洞察。",
       "noAgentsInRange": "此范围内无智能体",
       "noAgentsDescription": "所选时间窗口内未检测到 GenAI 代理。请尝试扩大范围、切换到数据流标签页，或配置代理映射。",
       "viewByStream": "按流查看",
@@ -20334,8 +20335,8 @@
         "numericIssue": "{name} {value}（健康 {operator} {threshold}）",
         "namedIssue": "{name}：{value}（健康：{rule}）",
         "failingScores": "未通过的评分",
-        "failingCount": "{count} 个未通过",
-        "failingScoresLabel": "{count} 个未通过评分：{names} | {count} 个未通过评分：{names}",
+        "failingCount": "{count} 项未通过",
+        "failingScoresLabel": "{count} 项未通过的评分：{names} | {count} 项未通过的评分：{names}",
         "openEvaluator": "打开评估器追踪",
         "openNamedEvaluator": "打开 {name} 的评估器追踪"
       },
@@ -20912,7 +20913,7 @@
         "title": "新建数据集",
         "errors": {
           "name": "名称为必填项",
-          "nameInUse": "此名称已被其他数据集使用"
+          "nameInUse": "另一个数据集已使用此名称"
         },
         "nameLabel": "名称",
         "namePlaceholder": "例如：支持回复质量",
