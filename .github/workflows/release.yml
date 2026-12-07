@@ -274,12 +274,16 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           name: "Release ${{ github.ref_name }}"
+          # A v1.2 patch release must not replace the newest release as GitHub "Latest".
+          make_latest: "false"
           generate_release_notes: true
           body: ${{ steps.generate-body.outputs.body }}
           files: openapi.json
           fail_on_unmatched_files: false
 
+      # v1.2 patch releases go to customers directly, so the website keeps the newest release as latest.
       - name: Send release notification to Strapi
+        if: false
         uses: actions/github-script@v9
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
