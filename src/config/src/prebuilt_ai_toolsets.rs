@@ -448,7 +448,7 @@ mod tests {
     fn every_preset_lists_its_methods_in_order() {
         let both = ["headers", "oauth_client_credentials"];
         let with_code = ["headers", "oauth_authorization_code"];
-        let expected: [(&str, &[&str]); 12] = [
+        let expected: [(&str, &[&str]); 13] = [
             ("datadog", &["headers"]),
             ("dynatrace", &both),
             ("grafana", &["headers"]),
@@ -461,6 +461,7 @@ mod tests {
             ("slack", &["oauth_authorization_code"]),
             ("pagerduty", &["oauth_authorization_code"]),
             ("servicenow", &["oauth_authorization_code"]),
+            ("kubernetes", &["headers"]),
         ];
         assert_eq!(expected.len(), prebuilt_ai_toolsets().presets.len());
         for (id, types) in expected {
