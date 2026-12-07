@@ -7973,8 +7973,19 @@ export class LogsPage {
                 () =>
                     this.page.evaluate((selector) =>
                         [...document.querySelectorAll(selector)].filter((el) => {
-                            const box = el.getBoundingClientRect();
-                            return box.width > 0 && box.bottom > 0 && box.top < window.innerHeight;
+                            // Visible means inside the window and every scrolling ancestor that clips it, as the lazy loader sees it.
+                            let { top, bottom, left, right } = el.getBoundingClientRect();
+                            if (right <= left) return false;
+                            top = Math.max(top, 0);
+                            bottom = Math.min(bottom, window.innerHeight);
+                            for (let node = el.parentElement; node; node = node.parentElement) {
+                                const overflow = getComputedStyle(node).overflowY;
+                                if (overflow === 'visible') continue;
+                                const clip = node.getBoundingClientRect();
+                                top = Math.max(top, clip.top);
+                                bottom = Math.min(bottom, clip.bottom);
+                            }
+                            return bottom > top;
                         }).length,
                     this.drillDownLoading),
                 { timeout: 60000 },
