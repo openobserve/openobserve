@@ -918,6 +918,33 @@ describe("panel records for Visualize and Build (J7)", () => {
     expect(run().persistReason("visualize", "add-to-dashboard")).toBeTruthy();
   });
 
+  it("a redraw certifies the config it loaded, not one edited while it loaded", () => {
+    run().setPanelConfigReader(() => ({ type: "bar" }));
+    fakeSearchObj.value.meta.logsVisualizeToggle = "build";
+    fakeSearchObj.value.data.datetime = { type: "relative", relativeTimePeriod: "15m" };
+    run().markPanelDispatched(run().openPanelRun());
+    run().endPanelRun(true);
+    run().setPanelConfigReader(() => ({ type: "pie" }));
+    run().panelLoadingChanged(true, false);
+    run().setPanelConfigReader(() => ({ type: "pie", agg: "avg" }));
+    run().panelLoadingChanged(false, false);
+    expect(run().persistReason("build", "add-to-dashboard")).toBeTruthy();
+  });
+
+  it("a redraw on the other surface does not borrow this surface's run", () => {
+    run().setPanelConfigReader(() => ({ type: "bar" }));
+    fakeSearchObj.value.meta.logsVisualizeToggle = "visualize";
+    fakeSearchObj.value.data.datetime = { type: "relative", relativeTimePeriod: "15m" };
+    run().markPanelDispatched(run().openPanelRun());
+    run().endPanelRun(true);
+    fakeSearchObj.value.meta.logsVisualizeToggle = "build";
+    run().notePanelScopeApplied();
+    run().setPanelConfigReader(() => ({ type: "pie" }));
+    run().panelLoadingChanged(true, false);
+    run().panelLoadingChanged(false, false);
+    expect(run().persistReason("build", "add-to-dashboard")).toBeTruthy();
+  });
+
   it("a redraw that fails, or one with no completed run, records nothing", () => {
     run().setPanelConfigReader(() => ({ type: "bar" }));
     fakeSearchObj.value.meta.logsVisualizeToggle = "visualize";

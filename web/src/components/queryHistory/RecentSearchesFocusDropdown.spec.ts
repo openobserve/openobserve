@@ -133,6 +133,7 @@ describe("RecentSearchesFocusDropdown placement at the caret", () => {
     vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(430);
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(270);
     const picker = document.createElement("div");
+    picker.setAttribute("data-recent-searches-avoid", "");
     picker.getBoundingClientRect = rectOf({ left: 100, top: 135, right: 344, bottom: 170 });
     document.body.appendChild(picker);
     mountDropdown(editorWithCaret(FIRST_LINE_CARET).anchor);

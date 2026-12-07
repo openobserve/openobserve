@@ -575,6 +575,7 @@ function createLogsAutoRun() {
     scope: PanelScope | null;
   } | null = null;
   let outsideRunLoad: PanelScope | null = null;
+  let outsideRunConfig: string | null = null;
 
   function currentPanelSignature(): string | null {
     if (!panelConfigReader) return null;
@@ -632,6 +633,7 @@ function createLogsAutoRun() {
     delete appliedScopes.visualize;
     delete appliedScopes.build;
     outsideRunLoad = null;
+    outsideRunConfig = null;
   }
 
   // Logs results reused by Visualize carry the time window they ran with, not the picker's.
@@ -686,22 +688,26 @@ function createLogsAutoRun() {
     engine.settleGeneration(run.generationId);
   }
 
-  // Only a redraw of the scope the search bar shows now may stand in for a run of the new config.
-  function recordPanelRedraw(scope: PanelScope | null): void {
-    if (!scope || scope.surface !== panelSurface()) return;
+  // Only a redraw of the scope the search bar shows now may stand in for a run of the config it drew.
+  function recordPanelRedraw(scope: PanelScope | null, signature: string | null): void {
+    if (!scope || signature === null || scope.surface !== panelSurface()) return;
     if (!sameSignature(scope.signature, readLogsSignature(searchObj()))) return;
-    const signature = currentPanelSignature();
-    if (signature !== null) engine.recordPanelRedraw(scope.surface, signature);
+    engine.recordPanelRedraw(scope.surface, signature);
   }
 
   function panelLoadingChanged(loading: boolean, hasErrors: boolean): void {
     if (!panelRun) {
-      if (loading) outsideRunLoad = appliedPanelScope();
-      else if (!hasErrors) {
+      if (loading) {
+        outsideRunLoad = appliedPanelScope();
+        outsideRunConfig = currentPanelSignature();
+      } else if (!hasErrors) {
         commitPanelScope(outsideRunLoad);
-        recordPanelRedraw(outsideRunLoad);
+        recordPanelRedraw(outsideRunLoad, outsideRunConfig);
       }
-      if (!loading) outsideRunLoad = null;
+      if (!loading) {
+        outsideRunLoad = null;
+        outsideRunConfig = null;
+      }
       return;
     }
     if (loading) {
@@ -732,6 +738,7 @@ function createLogsAutoRun() {
 
   function cancelPanelLoad(): void {
     outsideRunLoad = null;
+    outsideRunConfig = null;
     if (panelRun) panelRun.scope = null;
   }
 
