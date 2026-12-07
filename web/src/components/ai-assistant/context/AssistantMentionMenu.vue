@@ -468,13 +468,13 @@ const agentGroup = computed<Group[]>(() => {
 
 const groups = computed<Group[]>(() =>
   [
-    listGroup("page", t("assistant.composer.mention.group.page"), pageOptions.value),
-    listGroup(
-      "recent",
-      t("assistant.composer.mention.group.recent"),
-      terms.value.length ? [] : recentOptions.value,
-    ),
     ...byClosest([
+      listGroup("page", t("assistant.composer.mention.group.page"), pageOptions.value),
+      listGroup(
+        "recent",
+        t("assistant.composer.mention.group.recent"),
+        terms.value.length ? [] : recentOptions.value,
+      ),
       group(
         "streams",
         t("assistant.composer.mention.group.streams"),
@@ -639,7 +639,8 @@ function byClosest(list: Group[]): Group[] {
 // On this page and Recent hold a few rows each, so they show whole, never behind Show all.
 function listGroup(id: string, title: I18nText, all: MentionOption[]): Group {
   const items = all.filter(matches);
-  return { id, title, kind: title, state: "ready", items, total: items.length };
+  if (terms.value.length > 0) items.sort(closer);
+  return { id, title, kind: title, state: "ready", items, total: items.length, best: items[0] };
 }
 
 function option(

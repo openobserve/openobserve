@@ -307,6 +307,24 @@ describe("AssistantMentionMenu: On this page and Recent", () => {
     expect(groupIds()[0]).toBe("streams");
   });
 
+  it("ranks a typed query's exact match above a page stream that only starts with it", async () => {
+    const page = { selectedStreams: ["checkout_prod"], streamType: "logs" };
+    const { wrapper } = await open("", false, null, page);
+    queryClient.setQueryData(streamKeys.nameList(ORG, "logs"), [
+      { name: "checkout" },
+      { name: "checkout_prod" },
+    ]);
+    await wrapper.setProps({ query: "checkout" });
+    await flushPromises();
+    expect(groupIds()[0]).toBe("streams");
+    expect(groupIds()).toContain("page");
+    expect(wrapper.vm.current()?.chip?.id).toBe("mention:stream:logs:checkout");
+    await wrapper.setProps({ query: "checkout_prod" });
+    expect(groupIds()[0]).toBe("page");
+    await wrapper.setProps({ query: "" });
+    expect(groupIds()[0]).toBe("page");
+  });
+
   it("lists the last picks under Recent only while nothing is typed, a page stream once", async () => {
     withAgents();
     pushRecentMention("k1", picked("alert", "a1", "checkout-latency"));
