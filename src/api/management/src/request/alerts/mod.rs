@@ -2681,6 +2681,13 @@ async fn build_and_run_anomaly_update(
     if let Some(resp) = crate::request::anomaly_detection::disabled_response() {
         return resp;
     }
+    // Neither an alert nor an anomaly config of this org: the same 404 the OSS path gives,
+    // not the 500 a later "Config not found" would map to (o2-enterprise#3566).
+    match openobserve_core::anomaly_detection::get_config(org_id, anomaly_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return MetaHttpResponse::not_found(format!("alert {anomaly_id} not found")),
+        Err(e) => return MetaHttpResponse::internal_error(e.to_string()),
+    }
     // A folder_id on the update is a move, and the route gate only covers `?folder=`.
     if let Some(folder) = fields.folder_id.as_deref().filter(|f| !f.is_empty())
         && !check_folder_write_permissions(org_id, &user_id, "alert_folders", folder).await
