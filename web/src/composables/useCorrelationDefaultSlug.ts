@@ -152,8 +152,13 @@ export async function getCorrelationFieldNames(
 
 const STORAGE_PREFIX = "oo_correlation_filters";
 
-function storageKey(orgId: string, streamType: string, streamName: string): string {
-  return `${STORAGE_PREFIX}_${orgId}_${streamType}_${streamName}`;
+function storageKey(
+  orgId: string,
+  streamType: string,
+  streamName: string,
+  keyScope?: string,
+): string {
+  return `${STORAGE_PREFIX}${keyScope ? `_${keyScope}` : ""}_${orgId}_${streamType}_${streamName}`;
 }
 
 export interface SavedFilter {
@@ -201,19 +206,24 @@ export function saveCorrelationFilters(
   streamType: string,
   streamName: string,
   filters: SavedFilter[],
+  keyScope?: string,
 ): void {
   if (!orgId || !streamType || !streamName || !filters.length) return;
 
-  localStorage.setItem(storageKey(orgId, streamType, streamName), JSON.stringify(filters));
+  localStorage.setItem(
+    storageKey(orgId, streamType, streamName, keyScope),
+    JSON.stringify(filters),
+  );
 }
 
 export function loadCorrelationFilters(
   orgId: string,
   streamType: string,
   streamName: string,
+  keyScope?: string,
 ): SavedFilter[] {
   try {
-    const raw = localStorage.getItem(storageKey(orgId, streamType, streamName));
+    const raw = localStorage.getItem(storageKey(orgId, streamType, streamName, keyScope));
     if (!raw) return [];
     return JSON.parse(raw);
   } catch {
@@ -230,8 +240,9 @@ export function clearCorrelationFilters(
   orgId: string,
   streamType: string,
   streamName: string,
+  keyScope?: string,
 ): void {
-  localStorage.removeItem(storageKey(orgId, streamType, streamName));
+  localStorage.removeItem(storageKey(orgId, streamType, streamName, keyScope));
 }
 
 export function clearCorrelationCache(): void {
@@ -258,6 +269,8 @@ export interface CorrelationFiltersOptions {
   querySource?: WatchSource<string>;
   /** When true for a stream, restore() consumes its key but loads nothing. */
   skipRestore?: (streamName: string) => boolean;
+  /** Separates saved filters of pages that share an org, type and stream. */
+  keyScope?: string;
 }
 
 export function useCorrelationFilters(opts: CorrelationFiltersOptions) {
@@ -277,7 +290,7 @@ export function useCorrelationFilters(opts: CorrelationFiltersOptions) {
       if (!orgId || !streamType || !streamName) return;
 
       if (!queryStr) {
-        clearCorrelationFilters(orgId, streamType, streamName);
+        clearCorrelationFilters(orgId, streamType, streamName, opts.keyScope);
         return;
       }
 
@@ -293,9 +306,9 @@ export function useCorrelationFilters(opts: CorrelationFiltersOptions) {
 
       const filters = extractCorrelationFilters(queryStr, trackedFields);
       if (filters.length) {
-        saveCorrelationFilters(orgId, streamType, streamName, filters);
+        saveCorrelationFilters(orgId, streamType, streamName, filters, opts.keyScope);
       } else {
-        clearCorrelationFilters(orgId, streamType, streamName);
+        clearCorrelationFilters(orgId, streamType, streamName, opts.keyScope);
       }
     } catch (e) {
       console.error("[correlation:sync] error:", e);
@@ -318,7 +331,7 @@ export function useCorrelationFilters(opts: CorrelationFiltersOptions) {
       if (opts.skipRestore?.(streamName)) return;
       if (opts.getQuery()) return;
 
-      const saved = loadCorrelationFilters(orgId, streamType, streamName);
+      const saved = loadCorrelationFilters(orgId, streamType, streamName, opts.keyScope);
       if (!saved.length) return;
 
       const whereClause = buildCorrelationWhereClause(saved);
