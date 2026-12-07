@@ -39769,7 +39769,7 @@
       "redirect": "La dirección de retorno de esta aplicación no está permitida.",
       "request": "Esta solicitud no es válida. Vuelve a empezar desde tu aplicación.",
       "expired": "Esta solicitud ha caducado. Vuelve a empezar desde tu aplicación.",
-      "session": "Has iniciado sesión con otra cuenta. Vuelve a empezar desde tu aplicación.",
+      "session": "Tu inicio de sesión cambió después de abrir esta página. Vuelve a iniciar sesión y, después, empieza de nuevo desde tu aplicación.",
       "notAllowedLocal": "Tu organización ha desactivado las aplicaciones en los equipos de los usuarios.",
       "notAllowedWeb": "Tu organización ha desactivado las aplicaciones web.",
       "notAllowedBlocked": "Esta aplicación está bloqueada en este servidor.",

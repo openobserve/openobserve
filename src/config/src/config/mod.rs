@@ -2084,9 +2084,21 @@ pub struct Http {
                 CloudFrontViewerAddress (AWS CloudFront), ConnectInfo (TCP peer). Default \
                 covers the common k8s ingresses. Only list sources whose proxy is actually \
                 in front of this server; clients can spoof any header the server trusts \
-                without an upstream to terminate it."
+                without an upstream to terminate it. Headers count only on connections from \
+                ZO_HTTP_TRUSTED_PROXIES."
     )]
     pub real_ip_source: String,
+    #[env_config(
+        name = "ZO_HTTP_TRUSTED_PROXIES",
+        default = "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,fc00::/7",
+        help = "Comma-separated addresses or CIDRs of the proxies in front of this server. The \
+                ZO_HTTP_REAL_IP_SOURCE headers count only on connections from these peers, and \
+                RightmostXForwardedFor skips their hops; any other peer is itself the client. \
+                Default: loopback, private and CGNAT ranges. Add the ranges of proxies or CDNs \
+                on public addresses, and keep the cluster ranges, since nodes forward requests \
+                to each other. 0.0.0.0/0,::/0 trusts every peer."
+    )]
+    pub trusted_proxies: String,
 }
 
 #[derive(Serialize, EnvConfig, Default)]

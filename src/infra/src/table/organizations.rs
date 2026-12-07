@@ -25,6 +25,7 @@ use hashbrown::HashMap;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult, Order, PaginatorTrait, QueryFilter,
     QueryOrder, QuerySelect, Schema, Set, TransactionTrait, entity::prelude::*,
+    sea_query::OnConflict,
 };
 
 use super::{
@@ -151,6 +152,22 @@ pub async fn add(
     org_name: &str,
     org_type: OrganizationType,
 ) -> Result<(), errors::Error> {
+    let client = get_orm_client_rw().await;
+    if let Some(org) = add_on(client, org_id, org_name, org_type).await? {
+        let mut cache = CACHE.write().await;
+        cache.insert(org_id.to_string(), org);
+    }
+    Ok(())
+}
+
+/// [`add`] on a caller's transaction, leaving the cache to the caller; `None` when the org exists.
+/// A duplicate inserts nothing rather than failing, which would abort a Postgres transaction.
+pub async fn add_on<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    org_name: &str,
+    org_type: OrganizationType,
+) -> Result<Option<OrganizationRecord>, errors::Error> {
     let now = chrono::Utc::now().timestamp_micros();
     let record = ActiveModel {
         identifier: Set(org_id.to_string()),
@@ -177,18 +194,16 @@ pub async fn add(
         trial_ends_at: now + day_micros(15),
     };
 
-    let client = get_orm_client_rw().await;
-    match Entity::insert(record).exec(client).await {
-        Ok(_) => {
-            let mut cache = CACHE.write().await;
-            cache.insert(org_id.to_string(), org);
-            Ok(())
-        }
-        Err(e) => match e.sql_err() {
-            Some(SqlErr::UniqueConstraintViolation(_)) => Ok(()),
-            _ => Err(Error::DbError(DbError::SeaORMError(e.to_string()))),
-        },
-    }
+    let inserted = Entity::insert(record)
+        .on_conflict(
+            OnConflict::column(Column::Identifier)
+                .do_nothing()
+                .to_owned(),
+        )
+        .exec_without_returning(conn)
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+    Ok((inserted > 0).then_some(org))
 }
 
 #[cfg(feature = "cloud")]
