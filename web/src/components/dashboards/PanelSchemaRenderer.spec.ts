@@ -3651,7 +3651,7 @@ describe("PanelSchemaRenderer", () => {
       extras: {},
     });
 
-    const mountRacing = async () => {
+    const mountRacing = async (panelDiagnostics = ref<any>(null)) => {
       const data = ref<any[]>([]);
       const loading = ref(false);
       const errorDetail = ref({ message: "", code: "" });
@@ -3675,6 +3675,7 @@ describe("PanelSchemaRenderer", () => {
         searchRequestTraceIds: ref([]),
         loadingProgressPercentage: ref(0),
         isPartialData: ref(false),
+        panelDiagnostics,
       } as any);
 
       wrapper = mount(PanelSchemaRenderer, {
@@ -3859,6 +3860,35 @@ describe("PanelSchemaRenderer", () => {
       data.value = [{ ...primary }];
       await flushPromises();
       expect(host.find('[data-test="panel-notice-chip-series-cap"]').exists()).toBe(false);
+    });
+
+    it("emits the flame graph notice with the drawn query's own row cap", async () => {
+      const diagnostics = ref<any>({ queries: [{ rowsCapped: false }, { rowsCapped: true }] });
+      const { data } = await mountRacing(diagnostics);
+      const notice = {
+        skippedRows: 0,
+        stackField: "stack",
+        valueField: "value",
+        drawnRows: 1,
+        largestFirst: true,
+        ignoredQueries: 1,
+        queryIndex: 0,
+      };
+      expect(wrapper.emitted("flame-graph-notice-update")?.[0]).toEqual([null]);
+      vi.mocked(convertPanelData).mockResolvedValueOnce({
+        ...optionsWith("a"),
+        extras: { flameGraphNotice: notice },
+      });
+      data.value = [primary];
+      await flushPromises();
+      expect(wrapper.emitted("flame-graph-notice-update")?.at(-1)).toEqual([
+        { ...notice, capped: false },
+      ]);
+      diagnostics.value = { queries: [{ rowsCapped: true }, { rowsCapped: true }] };
+      await flushPromises();
+      expect(wrapper.emitted("flame-graph-notice-update")?.at(-1)).toEqual([
+        { ...notice, capped: true },
+      ]);
     });
 
     it("emits an empty map notice on mount, clearing a previous chart's chip", async () => {

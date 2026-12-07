@@ -237,6 +237,7 @@
                     @sankey-notice-update="handleSankeyNoticeUpdate"
                     @treemap-notice-update="handleTreemapNoticeUpdate"
                     @funnel-notice-update="handleFunnelNoticeUpdate"
+                    @flame-graph-notice-update="handleFlameGraphNoticeUpdate"
                     @limit-number-of-series-warning-message-update="
                       handleLimitNumberOfSeriesWarningMessage
                     "
@@ -511,6 +512,7 @@ export default defineComponent({
       handleSankeyNoticeUpdate,
       handleTreemapNoticeUpdate,
       handleFunnelNoticeUpdate,
+      handleFlameGraphNoticeUpdate,
     } = usePanelNotices(() => store.state.timezone);
     const limitNumberOfSeriesWarningMessage = ref("");
     const sparklineWarning = ref("");
@@ -1099,6 +1101,7 @@ export default defineComponent({
       handleSankeyNoticeUpdate,
       handleTreemapNoticeUpdate,
       handleFunnelNoticeUpdate,
+      handleFlameGraphNoticeUpdate,
       canEditFromNotice,
       onNoticeEditPanel,
       limitNumberOfSeriesWarningMessage,

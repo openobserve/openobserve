@@ -537,6 +537,7 @@ import type { RegionJoinInfo } from "@/utils/dashboard/convertMapsData";
 import type { SankeyNotice } from "@/utils/dashboard/convertSankeyData";
 import type { TreemapNotice } from "@/utils/dashboard/convertTreemapData";
 import type { FunnelNotice } from "@/utils/dashboard/convertFunnelData";
+import type { FlameGraphNotice } from "@/utils/dashboard/convertFlameGraphPanelData";
 
 interface CustomChartVariable {
   name: string;
@@ -808,6 +809,7 @@ export default defineComponent({
     "sankey-notice-update",
     "treemap-notice-update",
     "funnel-notice-update",
+    "flame-graph-notice-update",
     "panel-diagnostics-update",
     "sparkline-warning-update",
     "is-partial-data-update",
@@ -884,6 +886,7 @@ export default defineComponent({
     const sankeyNotice = ref<SankeyNotice | null>(null);
     const treemapNotice = ref<TreemapNotice | null>(null);
     const funnelNotice = ref<FunnelNotice | null>(null);
+    const flameGraphNotice = ref<FlameGraphNotice | null>(null);
 
     const chartPanelStyle = ref({
       height: "100%",
@@ -1851,6 +1854,7 @@ export default defineComponent({
           sankeyNotice.value = panelData.value?.extras?.sankeyNotice ?? null;
           treemapNotice.value = panelData.value?.extras?.treemapNotice ?? null;
           funnelNotice.value = panelData.value?.extras?.funnelNotice ?? null;
+          flameGraphNotice.value = panelData.value?.extras?.flameGraphNotice ?? null;
 
           // A new run reports its own outcome; with no run left there is nothing to report it.
           if (!showsCustomChartError.value || !customChartRun.value) {
@@ -1869,6 +1873,7 @@ export default defineComponent({
           sankeyNotice.value = null;
           treemapNotice.value = null;
           funnelNotice.value = null;
+          flameGraphNotice.value = null;
           errorDetail.value = {
             message: error?.message,
             code: error?.code || "",
@@ -1879,6 +1884,7 @@ export default defineComponent({
         sankeyNotice.value = null;
         treemapNotice.value = null;
         funnelNotice.value = null;
+        flameGraphNotice.value = null;
         // if no data is available, then show the default data
         // if there is an error config in the panel schema, then show the default data on error
         // if no default data on error is set, then show the custom error message
@@ -2272,6 +2278,20 @@ export default defineComponent({
       funnelNotice,
       (value) => {
         emit("funnel-notice-update", value);
+      },
+      { immediate: true },
+    );
+    // Only the drawn query's own row limit cuts the stacks; another query hitting it does not.
+    const flameGraphNoticeWithCap = computed(() => {
+      const notice = flameGraphNotice.value;
+      if (!notice) return null;
+      const index = keptDataIndexes.value?.[notice.queryIndex] ?? notice.queryIndex;
+      return { ...notice, capped: !!panelDiagnostics?.value?.queries?.[index]?.rowsCapped };
+    });
+    watch(
+      flameGraphNoticeWithCap,
+      (value) => {
+        emit("flame-graph-notice-update", value);
       },
       { immediate: true },
     );

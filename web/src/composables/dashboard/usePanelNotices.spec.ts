@@ -72,6 +72,7 @@ describe("usePanelNotices", () => {
       sankeyNotice: { returnLinks: 2, skippedRows: 1 },
       treemapNotice: null,
       funnelNotice: null,
+      flameGraphNotice: null,
       serverPartial: true,
       rowsCapped: true,
       serverPartialReasons: ["Warn: results are capped to meet default limit"],
@@ -100,6 +101,24 @@ describe("usePanelNotices", () => {
 
     notices.resetNotices();
     expect(notices.noticeProps.value.funnelNotice).toBeNull();
+  });
+
+  it("passes the flame graph's notice to PanelErrorButtons and clears it on reset", () => {
+    const notices = usePanelNotices(() => "UTC");
+    const flame = {
+      skippedRows: 3,
+      stackField: "stack",
+      valueField: null,
+      drawnRows: 9,
+      largestFirst: false,
+      ignoredQueries: 0,
+      queryIndex: 0,
+    };
+    notices.handleFlameGraphNoticeUpdate(flame);
+    expect(notices.noticeProps.value.flameGraphNotice).toEqual(flame);
+
+    notices.resetNotices();
+    expect(notices.noticeProps.value.flameGraphNotice).toBeNull();
   });
 
   it("passes the maps region join to PanelErrorButtons and clears it on reset", () => {

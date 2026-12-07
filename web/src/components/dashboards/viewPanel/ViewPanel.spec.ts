@@ -442,6 +442,27 @@ describe("ViewPanel", () => {
       expect(wrapper.find('[data-test="panel-notice-chip-function-error"]').exists()).toBe(true);
     });
 
+    it("passes the renderer's flame graph notice to the header chips", async () => {
+      wrapper = createWrapper({}, { PanelErrorButtons });
+      wrapper.vm.chartData = mockDashboardPanelData.data;
+      await flushPromises();
+      const notice = {
+        skippedRows: 3,
+        stackField: "stack",
+        valueField: "samples",
+        drawnRows: 6,
+        largestFirst: true,
+        ignoredQueries: 0,
+        queryIndex: 0,
+        capped: false,
+      };
+      wrapper
+        .findComponent('[data-test="dashboard-viewpanel-panel-schema-renderer"]')
+        .vm.$emit("flame-graph-notice-update", notice);
+      await flushPromises();
+      expect(wrapper.findComponent(PanelErrorButtons).props("flameGraphNotice")).toEqual(notice);
+    });
+
     it("closes the view and opens the editor on the fix for Edit function and Use Top N", async () => {
       wrapper = createWrapper({}, { PanelErrorButtons });
       await flushPromises();

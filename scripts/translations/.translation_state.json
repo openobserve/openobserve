@@ -7136,7 +7136,7 @@
         "tracesSeedUnavailable": "0eeb0bb9b1a96b48",
         "tracesStoredSpans": "76b5019e760436d4",
         "unresolvedQuery": "4cd999a9b4222ad7",
-        "unsupportedPanelType": "1f9928c4b86b85bb"
+        "unsupportedPanelType": "0e4574a55adb2e27"
       }
     },
     "preview": "324b134f57c70c72",
@@ -14872,6 +14872,14 @@
       "displayCapChip": "4eaea507292793b2",
       "displayCapTitle": "80c673f106d5a9de",
       "editFunction": "683c19bb3635626a",
+      "flameGraphCappedTitle": "61c8ee7e8bb47fc1",
+      "flameGraphNoStackBody": "09869d5348c141f6",
+      "flameGraphQueryOrderStacksBody": "c82c0f53c5d968fb",
+      "flameGraphQueryOrderStacksChip": "3a4935d9b8386eec",
+      "flameGraphSkippedRowsBody": "acec04a69a94410c",
+      "flameGraphSkippedRowsCountBody": "d9d46773b2fe6365",
+      "flameGraphTopStacksBody": "3a13826ef41d351f",
+      "flameGraphTopStacksChip": "cc5a17361051882d",
       "functionErrorBody": "eaee77ceeaae3c05",
       "functionErrorChip": "4e1a0cd132d0c7d4",
       "functionErrorTitle": "d4ccae1abe456b75",
