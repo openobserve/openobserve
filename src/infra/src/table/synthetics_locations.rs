@@ -68,6 +68,37 @@ static LOCATIONS_CACHE: LazyLock<RwLock<CachedLocations>> = LazyLock::new(|| RwL
 
 const LOCATIONS_CACHE_TTL: Duration = Duration::from_secs(30);
 
+#[derive(Debug, Clone, serde::Serialize, utoipa::ToSchema)]
+pub struct SyntheticsLocationRecord {
+    pub id: String,
+    pub org_id: Option<String>,
+    pub kind: String,
+    pub provider: String,
+    pub region: String,
+    pub label: String,
+    pub pool: String,
+    pub enabled: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl From<Model> for SyntheticsLocationRecord {
+    fn from(m: Model) -> Self {
+        Self {
+            id: m.id,
+            org_id: m.org_id,
+            kind: m.kind,
+            provider: m.provider,
+            region: m.region,
+            label: m.label,
+            pool: m.pool,
+            enabled: m.enabled,
+            created_at: m.created_at,
+            updated_at: m.updated_at,
+        }
+    }
+}
+
 /// Drops the cached table. Called by every write path in this module so a
 /// change made on *this* node is visible immediately rather than after the TTL.
 pub async fn invalidate_cache() {
@@ -83,12 +114,8 @@ async fn invalidate_and_publish() {
     }
 }
 
-/// Runs `f` over the cached rows, refreshing first if missing or past the TTL.
-///
-/// Callers project what they need under the read lock instead of cloning the
-/// whole table — `get`/`find_by_pool` run on every scheduler tick and every
-/// probe lease, so cloning ~20 records per call to return one would be the bulk
-/// of the work this cache exists to avoid.
+/// Runs `f` over the cached rows, reloading them first if missing or past the TTL.
+/// `f` borrows the rows under the read lock, so hot callers never clone the whole table.
 async fn with_cached<T, Fut>(
     lock: &RwLock<CachedLocations>,
     load: impl FnOnce() -> Fut,
@@ -133,37 +160,6 @@ async fn load_all() -> Result<Vec<SyntheticsLocationRecord>, errors::Error> {
         .await
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
     Ok(rows.into_iter().map(Into::into).collect())
-}
-
-#[derive(Debug, Clone, serde::Serialize, utoipa::ToSchema)]
-pub struct SyntheticsLocationRecord {
-    pub id: String,
-    pub org_id: Option<String>,
-    pub kind: String,
-    pub provider: String,
-    pub region: String,
-    pub label: String,
-    pub pool: String,
-    pub enabled: bool,
-    pub created_at: i64,
-    pub updated_at: i64,
-}
-
-impl From<Model> for SyntheticsLocationRecord {
-    fn from(m: Model) -> Self {
-        Self {
-            id: m.id,
-            org_id: m.org_id,
-            kind: m.kind,
-            provider: m.provider,
-            region: m.region,
-            label: m.label,
-            pool: m.pool,
-            enabled: m.enabled,
-            created_at: m.created_at,
-            updated_at: m.updated_at,
-        }
-    }
 }
 
 /// Insert a new location row.
