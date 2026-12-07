@@ -180,9 +180,6 @@ pub async fn tantivy_search(
         );
     }
     let time_range = query.time_range;
-    let index_exact = index_condition
-        .as_ref()
-        .is_some_and(IndexCondition::is_exact);
     let index_parquet_files = index_file_names.into_iter().map(|(_, f)| f).collect_vec();
     let index_parquet_files =
         partition_tantivy_files(index_parquet_files, &idx_optimize_mode, target_partitions);
@@ -255,11 +252,10 @@ pub async fn tantivy_search(
                             let matched = row_ids.count_set_bits() as u64;
                             tantivy_result_builder.add_row_nums(matched);
                             let file = file_list_map.get_mut(&file_name).unwrap();
-                            // skipped or inexact conditions make the rows a superset of the
-                            // matching ones
+                            // skipped conditions make the rows a superset of the matching ones
                             file.with_selection(FileSelection::Rows {
                                 rows: row_ids,
-                                exact: index_exact && !has_skipped_conditions,
+                                exact: !has_skipped_conditions,
                             });
                         }
                         TantivyResult::SelectCandidates(candidates) => {
