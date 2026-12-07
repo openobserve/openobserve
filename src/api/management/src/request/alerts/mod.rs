@@ -18,7 +18,10 @@ use std::{collections::HashMap as StdHashMap, str::FromStr};
 use axum::{
     Json,
     extract::{OriginalUri, Path, Query},
-    http::StatusCode,
+    http::{
+        HeaderMap, HeaderValue, StatusCode,
+        header::{ETAG, IF_MATCH},
+    },
     response::{IntoResponse, Response},
 };
 use axum_extra::extract::Query as ExtraQuery;
@@ -2080,8 +2083,9 @@ pub async fn get_alert(
         }
     };
     let client = get_orm_client_rw().await;
-    match alert::get_by_id(client, &org_id, alert_id).await {
-        Ok((folder, alert)) => {
+    // The cache can lag a save, so the body and its version come from the same row.
+    match alert::get_for_edit(client, &org_id, alert_id).await {
+        Ok((folder, alert, version)) => {
             #[cfg(feature = "enterprise")]
             if let Err(resp) = security::guard_siem(
                 &org_id,
@@ -2103,6 +2107,7 @@ pub async fn get_alert(
             resp_body.locked_target_names = locked_names;
             resp_body.folder_id = Some(folder.folder_id);
             resp_body.folder_name = Some(folder.name);
+            resp_body.version = Some(version);
             MetaHttpResponse::json(resp_body)
         }
         Err(AlertError::AlertNotFound) => {
@@ -2528,7 +2533,7 @@ pub async fn clone_alert(
     tag = "Alerts",
     operation_id = "UpdateAlert",
     summary = "Update alert configuration",
-    description = "Updates an existing alert's configuration including conditions, queries, thresholds, notification destinations, and scheduling. Allows users to modify alert behavior and settings as monitoring requirements change.",
+    description = "Updates an existing alert's configuration including conditions, queries, thresholds, notification destinations, and scheduling. Allows users to modify alert behavior and settings as monitoring requirements change. Send the `version` from GetAlert as `If-Match` to save only if nobody changed the alert since: a stale version returns 409 with error_detail \"alert_edit_conflict\", and a conditional save returns the new version as `ETag`. Without `If-Match` the save is unconditional. Composite and anomaly detection alerts have no version and ignore `If-Match`.",
     security(
         ("Authorization"= [])
     ),
@@ -2536,12 +2541,14 @@ pub async fn clone_alert(
         ("org_id" = String, Path, description = "Organization name"),
         ("alert_id" = String, Path, description = "Alert ID"),
         ("folder" = Option<String>, Query, description = "Folder ID (Required if RBAC enabled)"),
+        ("If-Match" = Option<String>, Header, description = "The alert's `version` from GetAlert; the save fails with 409 once another save landed"),
       ),
     request_body(content = inline(UpdateAlertRequestBody), description = "Alert data", content_type = "application/json"),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
         (status = 400, description = "Error",   content_type = "application/json", body = ()),
         (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
+        (status = 409, description = "The alert changed since the If-Match version was read", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
@@ -2551,6 +2558,7 @@ pub async fn clone_alert(
 pub async fn update_alert(
     Path((org_id, alert_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
+    headers: HeaderMap,
     Json(req_body): Json<UpdateAlertRequestBody>,
 ) -> Response {
     let alert_id_str = alert_id.clone();
@@ -2559,6 +2567,10 @@ pub async fn update_alert(
         Err(_) => {
             return MetaHttpResponse::not_found(format!("invalid alert id {alert_id}"));
         }
+    };
+    let expected_us = match if_match_version(&headers) {
+        Ok(expected_us) => expected_us,
+        Err(resp) => return resp,
     };
 
     // Explicit anomaly detection path (enterprise only).
@@ -2642,11 +2654,22 @@ pub async fn update_alert(
     }
 
     let client = get_orm_client_rw().await;
-    match alert::update(client, &org_id, None, alert).await {
-        Ok(v) => MetaHttpResponse::json(
-            MetaHttpResponse::message(StatusCode::OK, "Alert Updated").with_warnings(
-                save_warnings(&org_id, &v, workflows_locked(), oncall_locked()).await,
+    let saved = match expected_us {
+        Some(us) => alert::update_if_unchanged(client, &org_id, alert, us)
+            .await
+            .map(|(v, version)| (v, Some(version))),
+        None => alert::update(client, &org_id, None, alert)
+            .await
+            .map(|v| (v, None)),
+    };
+    match saved {
+        Ok((v, version)) => with_etag(
+            MetaHttpResponse::json(
+                MetaHttpResponse::message(StatusCode::OK, "Alert Updated").with_warnings(
+                    save_warnings(&org_id, &v, workflows_locked(), oncall_locked()).await,
+                ),
             ),
+            version,
         ),
         Err(AlertError::AlertNotFound) => {
             #[cfg(not(feature = "enterprise"))]
@@ -2682,6 +2705,13 @@ async fn build_and_run_anomaly_update(
 
     if let Some(resp) = crate::request::anomaly_detection::disabled_response() {
         return resp;
+    }
+    // Neither an alert nor an anomaly config of this org: the same 404 the OSS path gives,
+    // not the 500 a later "Config not found" would map to (o2-enterprise#3566).
+    match openobserve_core::anomaly_detection::get_config(org_id, anomaly_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return MetaHttpResponse::not_found(format!("alert {anomaly_id} not found")),
+        Err(e) => return MetaHttpResponse::internal_error(e.to_string()),
     }
     // A folder_id on the update is a move, and the route gate only covers `?folder=`.
     if let Some(folder) = fields.folder_id.as_deref().filter(|f| !f.is_empty())
@@ -2746,6 +2776,32 @@ async fn build_and_run_anomaly_update(
         Ok(v) => MetaHttpResponse::json(v),
         Err(e) => anomaly_save_error(e),
     }
+}
+
+/// The version an `If-Match` names; `*` and no header mean an unconditional save.
+fn if_match_version(headers: &HeaderMap) -> Result<Option<i64>, Response> {
+    let Some(value) = headers.get(IF_MATCH) else {
+        return Ok(None);
+    };
+    let tag = value.to_str().unwrap_or_default().trim();
+    if tag == "*" {
+        return Ok(None);
+    }
+    let tag = tag.strip_prefix("W/").unwrap_or(tag);
+    let tag = tag
+        .strip_prefix('"')
+        .and_then(|t| t.strip_suffix('"'))
+        .unwrap_or(tag);
+    tag.parse::<i64>().map(Some).map_err(|_| {
+        MetaHttpResponse::bad_request("If-Match must be the alert's version from GetAlert")
+    })
+}
+
+fn with_etag(mut resp: Response, version: Option<i64>) -> Response {
+    if let Some(value) = version.and_then(|v| HeaderValue::from_str(&format!("\"{v}\"")).ok()) {
+        resp.headers_mut().insert(ETAG, value);
+    }
+    resp
 }
 
 /// DeleteAlert
@@ -6174,5 +6230,70 @@ mod tests {
                 "{signature} must refuse a change to a detection's Sigma-compiled query"
             );
         }
+    }
+
+    fn if_match(value: &str) -> axum::http::HeaderMap {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(axum::http::header::IF_MATCH, value.parse().unwrap());
+        headers
+    }
+
+    #[test]
+    fn an_if_match_names_the_version_the_editor_read() {
+        let none = axum::http::HeaderMap::new();
+        assert_eq!(super::if_match_version(&none).ok(), Some(None));
+        assert_eq!(super::if_match_version(&if_match("*")).ok(), Some(None));
+        for tag in [
+            "1765000000123456",
+            "\"1765000000123456\"",
+            "W/\"1765000000123456\"",
+        ] {
+            let version = super::if_match_version(&if_match(tag)).ok();
+            assert_eq!(version, Some(Some(1_765_000_000_123_456)), "{tag}");
+        }
+        let bad = super::if_match_version(&if_match("\"abc\"")).unwrap_err();
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn a_conditional_save_hands_back_its_version() {
+        let resp = super::with_etag(Response::default(), Some(42));
+        assert_eq!(resp.headers()[axum::http::header::ETAG], "\"42\"");
+        let unconditional = super::with_etag(Response::default(), None);
+        assert!(
+            !unconditional
+                .headers()
+                .contains_key(axum::http::header::ETAG)
+        );
+    }
+
+    async fn json_of(resp: Response) -> serde_json::Value {
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_lost_save_is_a_conflict_the_editor_can_tell_apart() {
+        let resp: Response = AlertError::EditConflict.into();
+        assert_eq!(resp.status(), StatusCode::CONFLICT);
+        let other: Response = AlertError::CreateAlreadyExists.into();
+        assert_eq!(other.status(), StatusCode::CONFLICT);
+        assert_eq!(
+            json_of(resp).await["error_detail"],
+            openobserve_core::alerts::alert::EDIT_CONFLICT_DETAIL
+        );
+        assert!(json_of(other).await.get("error_detail").is_none());
+    }
+
+    #[test]
+    fn the_user_save_checks_the_version_it_was_sent() {
+        let text = include_str!("mod.rs");
+        let start = text.find("pub async fn update_alert(").expect("handler");
+        let body = &text[start..];
+        let body = &body[..body.find("\n}\n").expect("handler end")];
+        assert!(body.contains("if_match_version(&headers)"));
+        assert!(body.contains("alert::update_if_unchanged(client, &org_id, alert, us)"));
     }
 }

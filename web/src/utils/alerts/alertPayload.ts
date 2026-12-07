@@ -100,7 +100,22 @@ export interface SaveAlertContext {
   isAggregationEnabled: { value: boolean };
   activeFolderId: { value: string };
   handleAlertError: (err: any) => void;
+  /** The `If-Match` of the alert being edited; a save moves it to the version it wrote. */
+  editVersion?: { value: string | null };
 }
+
+/** The `error_detail` the server marks a save with when someone else saved first. */
+export const EDIT_CONFLICT_DETAIL = "alert_edit_conflict";
+
+export const isEditConflict = (err: any): boolean =>
+  err?.response?.status === 409 && err?.response?.data?.error_detail === EDIT_CONFLICT_DETAIL;
+
+/** The `If-Match` for an alert GET body; null for one the server gave no version. */
+export const editVersionOf = (alert: any): string | null =>
+  alert?.version === undefined || alert?.version === null ? null : `"${alert.version}"`;
+
+/** The next `If-Match` after a save: the version it wrote, or null for an unconditional save. */
+export const versionAfterSave = (res: any): string | null => res?.headers?.etag ?? null;
 
 /**
  * Drop the FORM-ONLY keys that are seeded into the form (by `withFormExtras`) but
@@ -481,11 +496,13 @@ export const prepareAndSaveAlert = async (
     });
 
     if (props.isUpdated) {
-      await alertsService.update_by_alert_id(
+      const res = await alertsService.update_by_alert_id(
         store.state.selectedOrganization.identifier,
         payload,
         activeFolderId.value,
+        context.editVersion?.value,
       );
+      if (context.editVersion) context.editVersion.value = versionAfterSave(res);
       emit("update:list", activeFolderId.value);
       toast({
         variant: "success",

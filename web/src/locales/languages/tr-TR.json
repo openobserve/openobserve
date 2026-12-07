@@ -14414,6 +14414,8 @@
       "sqlValidationRequestFailed": "SQL sorgusu doğrulanırken hata oluştu. Lütfen sorguyu kontrol edip tekrar deneyin.",
       "alertUpdated": "Uyarı başarıyla güncellendi.",
       "alertUpdatedNoDestination": "Uyarı hedef olmadan güncellendi.",
+      "editConflict": "Bu uyarı siz açtıktan sonra değiştirildi. En son sürümü görmek için yeniden yükleyin; buradaki kaydedilmemiş düzenlemeleriniz kaybolacak.",
+      "reloadAlert": "Yeniden yükle",
       "alertSaved": "Uyarı başarıyla kaydedildi.",
       "alertSavedNoDestination": "Uyarı hedef olmadan kaydedildi.",
       "cloneAnomalyFailed": "Anomali algılama klonlanamadı",
