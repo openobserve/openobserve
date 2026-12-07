@@ -2134,6 +2134,20 @@ describe("PanelContainer", () => {
       expect(wrapper.vm.hoverRevealClass).toContain("@max-[28rem]/panelbar:hidden");
     });
 
+    it("shows the box plot's chip only once the renderer marks its drawn query capped", async () => {
+      wrapper = mountWithChips();
+      const renderer = wrapper.findComponent({ name: "PanelSchemaRenderer" });
+      const notice = { rawRows: 10000, resultIndex: 0 };
+      renderer.vm.$emit("boxplot-notice-update", { ...notice, capped: false });
+      await flushPromises();
+      expect(wrapper.find('[data-test="panel-notice-chip-boxplot-capped"]').exists()).toBe(false);
+      expect(wrapper.vm.hoverRevealClass).not.toContain("@max-[28rem]/panelbar:hidden");
+      renderer.vm.$emit("boxplot-notice-update", { ...notice, capped: true });
+      await flushPromises();
+      expect(wrapper.find('[data-test="panel-notice-chip-boxplot-capped"]').exists()).toBe(true);
+      expect(wrapper.vm.hoverRevealClass).toContain("@max-[28rem]/panelbar:hidden");
+    });
+
     it("opens the Query Inspector when a chip is clicked", async () => {
       wrapper = mountWithChips();
       wrapper.vm.metaDataValue({ queries: [{ query: "SELECT 1", variables: [] }] });

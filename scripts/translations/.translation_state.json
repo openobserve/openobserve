@@ -14868,6 +14868,9 @@
     },
     "panelError": "15ae393ab2332845",
     "panelErrorButtons": {
+      "boxplotCappedBody": "cee2b1cac95baaac",
+      "boxplotCappedChip": "2431e8a678b72538",
+      "boxplotCappedTitle": "46776a26dc4ea42f",
       "cachedDataDiffers": "ba32a2f7535a7153",
       "collapsedChip": "1b2ac8d46c6ee466",
       "collapsedTitle": "a39fb72f7e216c74",

@@ -2753,7 +2753,10 @@ describe("PanelSchemaRenderer", () => {
     });
 
     // Conversion runs when the loader's rows change, so the rows arrive after mount.
-    const loadRowsAfterMount = (metadataQueries: Record<string, unknown>[]) => {
+    const loadRowsAfterMount = (
+      metadataQueries: Record<string, unknown>[],
+      panelDiagnostics = ref<any>(null),
+    ) => {
       const data = ref<any[]>([]);
       vi.mocked(usePanelDataLoader).mockReturnValueOnce({
         data,
@@ -2767,9 +2770,43 @@ describe("PanelSchemaRenderer", () => {
         searchRequestTraceIds: ref([]),
         loadingProgressPercentage: ref(0),
         isPartialData: ref(false),
+        panelDiagnostics,
       } as unknown as ReturnType<typeof usePanelDataLoader>);
       return data;
     };
+
+    it("caps a box plot notice past a hidden query by the drawn query's own row limit", async () => {
+      const rows = [{ x_axis_1: "a", y_axis_1: 2 }];
+      const diagnostics = ref<any>({ queries: [{ rowsCapped: true }, { rowsCapped: false }] });
+      const data = loadRowsAfterMount(
+        [{ panelQueryIndex: 0 }, { panelQueryIndex: 1 }],
+        diagnostics,
+      );
+      vi.mocked(convertPanelData).mockResolvedValueOnce({
+        chartType: "boxplot",
+        options: { series: [] },
+        extras: { boxplotNotice: { rawRows: 1, resultIndex: 0 } },
+      } as any);
+      const query = { ...defaultProps.panelSchema.queries[0], customQuery: true };
+      wrapper = createWrapper({
+        panelSchema: {
+          ...defaultProps.panelSchema,
+          type: "boxplot",
+          queries: [{ ...query, config: { hide: true } }, query],
+        },
+      });
+      await flushPromises();
+      data.value = [rows, rows];
+      await flushPromises();
+      expect(wrapper.emitted("boxplot-notice-update")?.at(-1)).toEqual([
+        { rawRows: 1, resultIndex: 0, capped: false },
+      ]);
+      diagnostics.value = { queries: [{ rowsCapped: false }, { rowsCapped: true }] };
+      await flushPromises();
+      expect(wrapper.emitted("boxplot-notice-update")?.at(-1)).toEqual([
+        { rawRows: 1, resultIndex: 0, capped: true },
+      ]);
+    });
 
     it("tells the SQL converter each shown query's own index past a hidden query", async () => {
       const rows = [{ timestamp: 1, count: 2 }];
