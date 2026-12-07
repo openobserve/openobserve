@@ -572,14 +572,14 @@ pub async fn test(Json(req): Json<PatternTestRequest>) -> Response {
     MetaHttpResponse::json(PatternTestResponse { results: ret })
 }
 
-/// Get built-in patterns from GitHub (pyWhat)
+/// Get built-in patterns from GitHub (pyWhat), or the embedded copy
 #[utoipa::path(
     get,
     path = "/{org_id}/re_patterns/built-in",
     context_path = "/api",
     operation_id = "ListBuiltInRegexPatterns",
     summary = "Get built-in regex patterns from GitHub",
-    description = "Fetches curated regex patterns from the pyWhat project on GitHub. Supports search and tag filtering. Uses frontend caching only.",
+    description = "Fetches curated regex patterns from the pyWhat project on GitHub, or serves the copy compiled into the binary when the fetch fails or no source URL is set. Supports search and tag filtering. Uses frontend caching only.",
     params(
         ("org_id" = String, Path, description = "Organization name"),
         ("search" = Option<String>, Query, description = "Search query to filter patterns by name, description, or tags"),
@@ -593,7 +593,6 @@ pub async fn test(Json(req): Json<PatternTestRequest>) -> Response {
             body = BuiltInPatternsResponse,
             content_type = "application/json",
         ),
-        (status = 500, description = "Failed to fetch patterns", content_type = "application/json")
     ),
     tag = "RePattern",
     extensions(
@@ -607,25 +606,32 @@ pub async fn get_built_in_patterns(
     Path(_org_id): Path<String>,
     Query(query): Query<BuiltInPatternsQuery>,
 ) -> Response {
-    use openobserve_builtins::github::{GitHubDataService, adapters::PyWhatAdapter};
+    use openobserve_builtins::github::{
+        GitHubDataService,
+        adapters::{PyWhatAdapter, pywhat::SEED_REGEX_PATTERNS_DATE},
+    };
 
-    // Create GitHub service
-    let github_service = GitHubDataService::new();
     let config = config::get_config();
-    let source_url = &config.common.regex_patterns_source_url;
-
-    // Fetch patterns without backend caching
-    let mut patterns =
-        match PyWhatAdapter::fetch_built_in_patterns(&github_service, source_url).await {
-            Ok(patterns) => patterns,
+    let remote_url = &config.common.regex_patterns_source_url;
+    let remote = if remote_url.is_empty() {
+        None
+    } else {
+        let github_service = GitHubDataService::new();
+        match PyWhatAdapter::fetch_built_in_patterns(&github_service, remote_url).await {
+            Ok(patterns) => Some(patterns),
             Err(e) => {
-                log::error!("Failed to fetch built-in patterns: {}", e);
-                return MetaHttpResponse::internal_error(format!(
-                    "Failed to fetch built-in patterns: {}",
-                    e
-                ));
+                log::warn!("Failed to fetch built-in patterns, serving the embedded copy: {e}");
+                None
             }
-        };
+        }
+    };
+    let (mut patterns, source_url) = match remote {
+        Some(patterns) => (patterns, remote_url.clone()),
+        None => (
+            PyWhatAdapter::embedded_built_in_patterns().to_vec(),
+            format!("embedded:{SEED_REGEX_PATTERNS_DATE}"),
+        ),
+    };
 
     // Apply search filter
     if !query.search.is_empty() {
@@ -640,7 +646,7 @@ pub async fn get_built_in_patterns(
     let response = BuiltInPatternsResponse {
         patterns,
         last_updated: chrono::Utc::now().timestamp(),
-        source_url: source_url.clone(),
+        source_url,
     };
 
     MetaHttpResponse::json(response)
