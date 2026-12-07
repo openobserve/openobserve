@@ -162,6 +162,26 @@ describe("createHintChannel over BroadcastChannel", () => {
     expect(toHint({ v: 1, type: "approval_stop", at })).toBeNull();
   });
 
+  it("carries how an approve ended and a short reason, and still takes a hint without them", () => {
+    const resolved = { v: 1, type: "approval_resolved", sid: "s1", approved: true, at };
+    expect(toHint(resolved)).toEqual(resolved);
+    expect(
+      toHint({
+        ...resolved,
+        outcome: "approved",
+        items: [{ key: "dash-id", status: "done", name: "Private name" }],
+      }),
+    ).toEqual({ ...resolved, outcome: "approved", items: [{ key: "dash-id", status: "done" }] });
+    expect(toHint({ ...resolved, outcome: "failed", detail: "Alert not found" })).toEqual({
+      ...resolved,
+      outcome: "failed",
+      detail: "Alert not found",
+    });
+    expect(toHint({ ...resolved, outcome: "exploded", detail: 7 })).toEqual(resolved);
+    const long = toHint({ ...resolved, outcome: "failed", detail: "x".repeat(900) });
+    expect(long && "detail" in long && long.detail?.length).toBe(200);
+  });
+
   it("re-binds to the new user+org for receiving", async () => {
     const a = channel("k1");
     const b = channel("k1");

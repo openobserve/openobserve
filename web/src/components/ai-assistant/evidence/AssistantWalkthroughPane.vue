@@ -54,8 +54,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :data-test="`assistant-walkthrough-step-${row.step.callId}`"
             :data-state="row.step.state"
           >
-            <span class="text-text-secondary pt-2 text-end text-xs leading-5 tabular-nums">
-              {{ row.step.n }}
+            <OText
+              v-for="(line, index) in narrationFor(row.step.callId, row.folded)"
+              :key="index"
+              variant="meta"
+              wrap
+              as="p"
+              class="col-start-2 py-1 break-words whitespace-pre-line"
+              data-test="assistant-walkthrough-narration"
+            >
+              {{ line }}
+            </OText>
+            <span
+              class="text-text-secondary pt-2 text-end text-xs leading-5 tabular-nums"
+              data-test="assistant-step-n"
+            >
+              {{ row.n }}
             </span>
             <OCollapsible
               v-if="expandable(row.step)"
@@ -198,6 +212,7 @@ import {
   assistantWalkthroughKey,
   buildNavigationRoute,
   stepsOf,
+  trailGroups,
   windowsOf,
   type AssistantWalkthroughEntry,
   type RouteTarget,
@@ -207,6 +222,7 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OCollapsible from "@/lib/core/Collapsible/OCollapsible.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OText from "@/lib/core/Typography/OText.vue";
+import { narrationOf, rowNarration } from "@/composables/assistant/pure";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { explorerOf, explorerTarget } from "@/utils/assistant/explorerRoutes";
@@ -224,6 +240,7 @@ import {
   clockRangeText,
   explorerLabel,
   revealStep,
+  schemaLine,
   stepDetail,
   stepLine,
   stepVerb,
@@ -304,19 +321,27 @@ let media: MediaQueryList | null = null;
 const turn = computed(() => props.entry.turn);
 const org = computed(() => turn.value?.org ?? "");
 const hidden = computed(() => turn.value?.hiddenByOwner === true);
-const steps = computed(() => stepsOf(props.entry.message, org.value));
-
-// A run of identical finished steps reads as one row, so the steps that differ stand out.
-const rows = computed<WalkthroughRow[]>(() => {
-  const out: WalkthroughRow[] = [];
-  for (const step of steps.value) {
-    const row: WalkthroughRow = { step, folded: [], title: titleOf(step), detail: detailOf(step) };
-    const last = out.at(-1);
-    if (last && sameStep(last, row)) last.folded.push(step.callId);
-    else out.push(row);
-  }
-  return out;
+// A later turn may decide or withdraw this answer's delete card.
+const chat = computed(() => {
+  const session = turn.value?.sid ? evidence?.session(turn.value.sid) : null;
+  return session ? { messages: session.messages, live: props.entry.live } : undefined;
 });
+const steps = computed(() => stepsOf(props.entry.message, org.value, chat.value));
+const narration = computed(() => narrationOf(props.entry.message.contentBlocks ?? []).byStep);
+
+// The inline trail and the step count fold the same rows, so all three agree.
+const rows = computed<WalkthroughRow[]>(() =>
+  trailGroups(steps.value).map(({ step, folded }, index) => {
+    const schemas = step.kind === "schema" && folded.length > 0;
+    return {
+      step,
+      n: index + 1,
+      folded: folded.map((other) => other.callId),
+      title: schemas ? schemaLine([step, ...folded], t) : titleOf(step),
+      detail: schemas ? null : detailOf(step),
+    };
+  }),
+);
 
 const evaluated = computed<I18nText | null>(() => {
   const windows = windowsOf(steps.value);
@@ -439,20 +464,14 @@ function detailOf(step: StepFacts): I18nText | null {
   return step.state === "done" ? stepDetail(step, t) : null;
 }
 
-function sameStep(a: WalkthroughRow, b: WalkthroughRow): boolean {
-  return (
-    a.step.state === "done" &&
-    b.step.state === "done" &&
-    a.step.tool === b.step.tool &&
-    a.title === b.title &&
-    a.detail === b.detail
-  );
-}
-
 function newTabLabel(link: PaneLink): I18nText | undefined {
   return opensInNewTab.value
     ? t("assistant.evidence.opensNewTab", { label: link.label })
     : undefined;
+}
+
+function narrationFor(callId: string, folded: string[]): I18nText[] {
+  return rowNarration(narration.value, [callId, ...folded]).map((text) => raw(text));
 }
 
 function expandable(step: StepFacts): boolean {

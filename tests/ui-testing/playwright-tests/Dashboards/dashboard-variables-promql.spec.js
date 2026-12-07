@@ -209,11 +209,14 @@ test.describe("Query Values variables - metrics and PromQL", { tag: ["@dashboard
     await qv.runPreview();
     expect(await qv.previewTexts()).toEqual(expect.arrayContaining(["cluster", "job", "namespace", "pod"]));
 
+    // Unscoped label_names() spans every metric in the org; at the default cap of 10, other labels push these out.
+    await qv.setMaxRecordSize(1000);
     await qv.fillQuery("label_names()");
     await expect.poll(async () => {
       await qv.runPreview();
       return qv.previewTexts().catch(() => []);
     }, { timeout: 60000 }).toEqual(expect.arrayContaining(["cluster", "namespace", "pod"]));
+    await qv.setMaxRecordSize("");
 
     await qv.fillQuery("metrics(e2e_qv_.*)");
     await expect.poll(async () => {

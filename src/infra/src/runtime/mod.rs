@@ -18,7 +18,7 @@ use std::sync::{Arc, LazyLock as Lazy};
 use config::get_config;
 use tokio::runtime::Runtime;
 
-const THREAD_STACK_SIZE: usize = 16 * 1024 * 1024;
+pub const THREAD_STACK_SIZE: usize = 16 * 1024 * 1024;
 
 pub fn create_main_runtime() -> std::io::Result<Runtime> {
     tokio::runtime::Builder::new_multi_thread()

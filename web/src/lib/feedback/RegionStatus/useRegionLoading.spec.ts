@@ -383,6 +383,12 @@ describe("regionText", () => {
     expect(loadingText(gt, "charts")).toBe("Loading charts…");
   });
 
+  it("names SQL result rows and Group by groups with their own nouns", () => {
+    expect(loadingText(gt, "rows")).toBe("Loading rows…");
+    expect(resultText(gt, { count: 5, noun: "rows" })).toBe("5 rows found");
+    expect(resultText(gt, { count: 3, noun: "groups" })).toBe("3 groups found");
+  });
+
   it("flags only a search that stopped before its last partition", () => {
     expect(isPartial({ done: 10, total: 12 })).toBe(true);
     expect(isPartial({ done: 12, total: 12 })).toBe(false);

@@ -249,11 +249,11 @@ mod tests {
         // An upgraded database needs the NOT NULL rotation too, or a cover staffs nothing.
         let override_columns = columns(&db, "oncall_overrides").await;
         assert!(
-            override_columns.contains(&"rotation_id".to_string()),
+            override_columns.iter().any(|i: &String| i == "rotation_id"),
             "{override_columns:?}"
         );
         assert!(
-            !override_columns.contains(&"slot".to_string()),
+            !override_columns.iter().any(|i: &String| i == "slot"),
             "the slot column must be gone, not merely unused: {override_columns:?}"
         );
     }

@@ -717,7 +717,7 @@ describe("useEnterpriseRoutes.ts", () => {
       ["onCallMine", "oncall"],
       ["incidentList", "incidents"],
       ["incidentDetail", "incidents"],
-      ["autobotInvestigate", "ai_assistant"],
+      ["autoInvestigate", "ai_assistant"],
       ["groups", "rbac"],
       ["editGroup", "rbac"],
       ["roles", "rbac"],
@@ -737,10 +737,10 @@ describe("useEnterpriseRoutes.ts", () => {
     });
 
     it("registers the investigate page at /investigate, lazy, with its menu title", () => {
-      const route = find(useEnterpriseRoutes(), "autobotInvestigate");
+      const route = find(useEnterpriseRoutes(), "autoInvestigate");
       expect(route.path).toBe("investigate");
       expect(route.component).toBeTypeOf("function");
-      expect(route.meta.titleKey).toBe("menu.autobotInvestigate");
+      expect(route.meta.titleKey).toBe("menu.autoInvestigate");
     });
 
     it.each(["users", "serviceAccounts", "organizations", "ingestionTokens"])(
@@ -754,7 +754,7 @@ describe("useEnterpriseRoutes.ts", () => {
       ["workflows", { workflows_enabled: false }],
       ["onCallTeams", { oncall_enabled: false }],
       ["incidentList", {}],
-      ["autobotInvestigate", {}],
+      ["autoInvestigate", {}],
       ["roles", { rbac_enabled: true }],
       ["synthetics", { synthetics_enabled: false }],
       ["syntheticsTokens", { synthetics_enabled: false }],

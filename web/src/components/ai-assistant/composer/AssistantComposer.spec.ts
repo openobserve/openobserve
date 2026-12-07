@@ -20,6 +20,7 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 
 import type { ContextChip, PendingApproval } from "@/composables/assistant";
+import { MAX_PROMPT_CHARS } from "@/composables/assistant";
 import { registerAssistantFocusTarget, runEscapeLadder } from "@/composables/assistant/shortcuts";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import assistantService from "@/services/assistant";
@@ -32,6 +33,7 @@ import { dashboardKeys } from "@/services/dashboards.querykeys";
 import { pipelineKeys } from "@/services/pipelines.querykeys";
 import { streamKeys } from "@/services/stream.querykeys";
 import AssistantComposer, {
+  ESC_STOP_WINDOW_MS,
   PREFILL_CHOICE_CHARS,
   type AssistantComposerProps,
 } from "./AssistantComposer.vue";
@@ -40,7 +42,7 @@ import AssistantComposerPlusMenu, {
 } from "./AssistantComposerPlusMenu.vue";
 import { composerUi, noteCap, noteDraftCleared, resetComposerUiForTests } from "./composerUi";
 import { queuedOf, resetComposerQueueForTests } from "./useComposerQueue";
-import { HOLD_MS, SILENCE_MS, resetVoiceForTests, setVoiceOptIn } from "./useAssistantVoice";
+import { SILENCE_MS, resetVoiceForTests, setVoiceOptIn } from "./useAssistantVoice";
 
 import brandLocale from "@/locales/languages/en-US.json";
 
@@ -124,6 +126,15 @@ function seedMentionGroups(): void {
   queryClient.setQueryData(dashboardKeys.search("default", ""), []);
 }
 
+const dictationChord = () =>
+  new KeyboardEvent("keydown", {
+    key: "D",
+    ctrlKey: true,
+    shiftKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+
 async function type(textarea: ReturnType<ReturnType<typeof setup>["textarea"]>, value: string) {
   await textarea.setValue(value);
   await flushPromises();
@@ -177,6 +188,18 @@ describe("names and regions (CT-08)", () => {
     expect(document.activeElement).not.toBe(textarea().element);
   });
 
+  it("holds the server's prompt limit and says so quietly once it is reached", async () => {
+    const { wrapper, store, sid, textarea } = setup();
+    expect(textarea().attributes("maxlength")).toBe(String(MAX_PROMPT_CHARS));
+    store.setDraft(sid, { text: "x".repeat(4_200) });
+    await flushPromises();
+    expect(wrapper.find('[data-notice="cap"]').exists()).toBe(false);
+    store.setDraft(sid, { text: "x".repeat(MAX_PROMPT_CHARS + 1) });
+    await flushPromises();
+    expect(wrapper.get('[data-notice="cap"]').text()).toContain("Message limit reached");
+    expect(wrapper.get('[data-test="assistant-send"]').attributes("aria-disabled")).toBe("true");
+  });
+
   it("asks anything and teaches @ in an empty chat, with no count (K4)", () => {
     const { textarea } = setup();
     expect(textarea().attributes("placeholder")).toBe("Ask anything · @ to add context");
@@ -192,10 +215,12 @@ describe("names and regions (CT-08)", () => {
     const { wrapper, textarea, store, sid } = setup();
     store.state.sessions[sid].nextAgentId = "sre";
     await flushPromises();
-    expect(textarea().attributes("placeholder")).toBe(`Ask ${brandNames.autobotInvestigate}…`);
-    expect(textarea().attributes("aria-label")).toBe(`Message ${brandNames.autobotInvestigate}`);
+    expect(textarea().attributes("placeholder")).toBe(
+      `Ask ${brandNames.autoInvestigate} · @ to add context`,
+    );
+    expect(textarea().attributes("aria-label")).toBe(`Message ${brandNames.autoInvestigate}`);
     expect(wrapper.get(NOTICE).attributes("title")).toBe(
-      `${brandNames.autobotInvestigate} answers from now on. Earlier answers stay.`,
+      `${brandNames.autoInvestigate} answers from now on. Earlier answers stay.`,
     );
   });
 });
@@ -288,6 +313,7 @@ describe("rows (§1, S1)", () => {
     expect(ids(right)).toEqual(["assistant-agent-pill", "assistant-dictate", "assistant-send"]);
     expect(wrapper.get('[data-test="assistant-composer-bar"]').classes()).toContain("flex-nowrap");
     expect(wrapper.findComponent(AssistantComposerPlusMenu).props("actions")).toEqual([
+      "context",
       "attach",
       "connectors",
     ]);
@@ -384,9 +410,7 @@ describe("refused sends (§1)", () => {
     refuse(store, sid, { code: "run_limit_member", limit: 3 });
     await flushPromises();
     const notice = wrapper.get('[data-notice="runLimit"]');
-    expect(notice.attributes("title")).toBe(
-      "3 chats are running or waiting for you. Your message wasn't sent.",
-    );
+    expect(notice.attributes("title")).toBe("3 chats are running. Your message wasn't sent.");
     expect(wrapper.get('[data-test="assistant-composer-notice-title"]').text()).toBe(
       "Run limit reached",
     );
@@ -833,8 +857,8 @@ describe("keys (`40` §1.4, CT-09)", () => {
     const { wrapper, send, store, sid, textarea, status } = setup();
     store.state.sessions[sid].turn = { state: "responding" } as never;
     await type(textarea(), "next");
-    expect(wrapper.get('[data-notice="answering"]').attributes("title")).toMatch(
-      /^Answer running · Enter queues · (⌘|Ctrl) Enter sends now$/,
+    expect(wrapper.get('[data-notice="answering"]').attributes("title")).toBe(
+      "Answer running · Enter queues",
     );
     await textarea().trigger("keydown", { key: "Enter" });
     await flushPromises();
@@ -846,8 +870,9 @@ describe("keys (`40` §1.4, CT-09)", () => {
     await flushPromises();
     expect(status()).toBe("2 queued");
     const rows = wrapper.findAll('[data-test="assistant-composer-queue-item"]');
-    expect(rows.map((row) => row.text())).toEqual(["1next", "2and another"]);
-    expect(wrapper.get('[data-test="assistant-composer-queue-header"]').text()).toBe(
+    expect(rows.map((row) => row.text())).toEqual(["next", "and another"]);
+    expect(wrapper.get('[data-test="assistant-composer-queue-header"]').text()).toBe("Queued · 2");
+    expect(wrapper.get('[data-test="assistant-composer-queue"]').attributes("aria-label")).toBe(
       "Queued · sent when this answer finishes",
     );
     expect(wrapper.find('[data-test="assistant-composer-queue-send"]').exists()).toBe(false);
@@ -918,6 +943,15 @@ describe("keys (`40` §1.4, CT-09)", () => {
     expect(document.activeElement).toBe(
       host.querySelector('[data-test="assistant-context-chip-button"]'),
     );
+  });
+
+  it("types an @ at the caret from the + menu's Add to context, and opens the mention menu", async () => {
+    const { wrapper, textarea } = setup();
+    await type(textarea(), "look at");
+    wrapper.findComponent(AssistantComposerPlusMenu).vm.$emit("select", "context");
+    await flushPromises();
+    expect(textarea().element.value).toBe("look at @");
+    expect(textarea().attributes("aria-controls")).toMatch(/^assistant-mention-/);
   });
 
   it("opens the mention menu only at a word boundary (CT-05 AC 1, 7)", async () => {
@@ -1045,6 +1079,52 @@ describe("prefill (IW-06, `70` §5)", () => {
     expect(wrapper.find('[data-notice="prefill"]').exists()).toBe(false);
     expect(store.state.sessions[sid].composer.text).toBe(long);
     expect(document.activeElement).toBe(textarea().element);
+  });
+});
+
+describe("Escape while an answer runs (rung c2)", () => {
+  const escapeFrom = (target: Element) => {
+    const event = new KeyboardEvent("keydown", { key: "Escape" });
+    Object.defineProperty(event, "target", { value: target });
+    return runEscapeLadder(event);
+  };
+
+  afterEach(() => vi.useRealTimers());
+
+  it("warns on the first Escape and stops on the second", async () => {
+    const { wrapper, store, sid, textarea } = setup();
+    const stop = vi.spyOn(store, "stop").mockResolvedValue();
+    store.state.sessions[sid].turn = { state: "responding" } as never;
+    await flushPromises();
+    expect(escapeFrom(textarea().element)).toBe(true);
+    await flushPromises();
+    expect(stop).not.toHaveBeenCalled();
+    expect(wrapper.get('[data-notice="blocked"]').attributes("title")).toBe(
+      "Press Esc again to stop",
+    );
+    expect(escapeFrom(textarea().element)).toBe(true);
+    expect(stop).toHaveBeenCalledWith(sid);
+  });
+
+  it("forgets the first Escape after the window, so the next one only warns again", async () => {
+    vi.useFakeTimers();
+    const { wrapper, store, sid, textarea } = setup();
+    const stop = vi.spyOn(store, "stop").mockResolvedValue();
+    store.state.sessions[sid].turn = { state: "responding" } as never;
+    await flushPromises();
+    escapeFrom(textarea().element);
+    await vi.advanceTimersByTimeAsync(ESC_STOP_WINDOW_MS);
+    expect(wrapper.find('[data-notice="blocked"]').exists()).toBe(false);
+    escapeFrom(textarea().element);
+    expect(stop).not.toHaveBeenCalled();
+  });
+
+  it("leaves Escape to the rest of the ladder when no answer runs or the key came from elsewhere", async () => {
+    const { store, sid, textarea } = setup();
+    expect(escapeFrom(textarea().element)).toBe(false);
+    store.state.sessions[sid].turn = { state: "responding" } as never;
+    await flushPromises();
+    expect(escapeFrom(document.body)).toBe(false);
   });
 });
 
@@ -1242,9 +1322,9 @@ describe("boards 04–06: inert field, error row, Stop and Send (S3, S4, S6, S7)
     expect(send().classes()).not.toContain("rounded-full");
     store.state.sessions[sid].nextAgentId = "sre";
     await flushPromises();
-    expect(send().attributes("aria-label")).toBe(`Send to ${brandNames.autobotInvestigate}`);
+    expect(send().attributes("aria-label")).toBe(`Send to ${brandNames.autoInvestigate}`);
     expect(wrapper.get('[data-test="assistant-agent-picker"]').text()).toBe(
-      `${brandNames.autobotInvestigate}`,
+      `${brandNames.autoInvestigate}`,
     );
     store.state.sessions[sid].nextAgentId = null as never;
     store.state.sessions[sid].pendingApproval = { id: "c1" } as PendingApproval;
@@ -1530,65 +1610,83 @@ describe("round 2 (U7–U9, U12, U16, U18–U19, F5, F8)", () => {
     store.state.sessions[sid].turn = { state: "stopped", steps: 1, partial: true } as never;
     await flushPromises();
     expect(send).not.toHaveBeenCalled();
-    expect(wrapper.get('[data-test="assistant-composer-queue-header"]').text()).toBe(
-      "Held · you stopped the answer",
-    );
+    expect(wrapper.get('[data-test="assistant-composer-queue-header"]').text()).toBe("Held · 2");
     await wrapper.get('[data-test="assistant-composer-queue-send"]').trigger("click");
     await flushPromises();
     expect(sent).toEqual(["draft an alert\n\nkeep it to 6 h"]);
   });
 
-  describe("⌘/Ctrl+Enter sends into the running answer (F1)", () => {
-    const steerKey = { key: "Enter", ctrlKey: true };
+  describe("Send now on a queued row sends it into the running answer (F1)", () => {
     const running = (store: ReturnType<typeof setup>["store"], sid: string) => {
       store.state.sessions[sid].turn = { state: "responding" } as never;
       store.state.sessions[sid].turnMeta.serverTurnId = "0199e7b2-6f0c-7a3e-a1b2-c3d4e5f60718";
     };
+    type Setup = ReturnType<typeof setup>;
+    const queueText = async ({ textarea }: Setup, text: string) => {
+      await type(textarea(), text);
+      await textarea().trigger("keydown", { key: "Enter" });
+      await flushPromises();
+    };
+    const sendNowButtons = ({ wrapper }: Setup) =>
+      wrapper.findAll('[data-test="assistant-composer-queue-send-now"]');
+    const sendNow = async (setupResult: Setup, index = -1) => {
+      await sendNowButtons(setupResult).at(index)!.trigger("click");
+      await flushPromises();
+    };
 
-    it("AC 4: posts the text into the running turn and clears the field", async () => {
+    it("AC 4: posts the row into the running turn and takes it off the queue", async () => {
       const steer = vi
         .spyOn(assistantService, "steerTurn")
         .mockResolvedValue({ steer_id: "stg_a", delivered_at: 1 });
-      const { store, sid, textarea, send } = setup();
-      running(store, sid);
-      await type(textarea(), "  also check the deploy ");
-      await textarea().trigger("keydown", steerKey);
-      await flushPromises();
+      const ctx = setup();
+      running(ctx.store, ctx.sid);
+      await queueText(ctx, "  also check the deploy ");
+      await sendNow(ctx);
       expect(steer).toHaveBeenCalledWith(
-        store.state.sessions[sid].org,
-        sid,
+        ctx.store.state.sessions[ctx.sid].org,
+        ctx.sid,
         "0199e7b2-6f0c-7a3e-a1b2-c3d4e5f60718",
         "also check the deploy",
         expect.stringMatching(/^stg_[0-9A-Za-z]{27}$/),
       );
-      expect(store.state.sessions[sid].composer.text).toBe("");
-      expect(queuedOf(sid)).toEqual([]);
-      expect(send).not.toHaveBeenCalled();
+      expect(queuedOf(ctx.sid)).toEqual([]);
+      expect(ctx.send).not.toHaveBeenCalled();
+    });
+
+    it("sends only the row it is on", async () => {
+      const steer = vi
+        .spyOn(assistantService, "steerTurn")
+        .mockResolvedValue({ steer_id: "stg_a", delivered_at: 1 });
+      steer.mockClear();
+      const ctx = setup();
+      running(ctx.store, ctx.sid);
+      await queueText(ctx, "first");
+      await queueText(ctx, "second");
+      await sendNow(ctx, 1);
+      expect(steer.mock.calls[0]![3]).toBe("second");
+      expect(queuedOf(ctx.sid).map((item) => item.text)).toEqual(["first"]);
     });
 
     it("E4: a refused injection goes first in the queue and says so", async () => {
       vi.spyOn(assistantService, "steerTurn").mockRejectedValue({ response: { status: 409 } });
-      const { store, sid, textarea, status } = setup();
-      running(store, sid);
-      await type(textarea(), "queued first");
-      await textarea().trigger("keydown", { key: "Enter" });
-      await type(textarea(), "injected");
-      await textarea().trigger("keydown", steerKey);
-      await flushPromises();
-      expect(queuedOf(sid).map((item) => item.text)).toEqual(["injected", "queued first"]);
-      expect(queuedOf(sid)[0]?.held).toBeUndefined();
-      expect(status()).toMatch(/Queued instead/);
+      const ctx = setup();
+      running(ctx.store, ctx.sid);
+      await queueText(ctx, "queued first");
+      await queueText(ctx, "injected");
+      await sendNow(ctx, 1);
+      expect(queuedOf(ctx.sid).map((item) => item.text)).toEqual(["injected", "queued first"]);
+      expect(queuedOf(ctx.sid)[0]?.held).toBeUndefined();
+      expect(ctx.status()).toMatch(/Queued instead/);
     });
 
-    it("E8: the flood limit leaves the text in the field", async () => {
+    it("E8: the flood limit puts the text in the field", async () => {
       vi.spyOn(assistantService, "steerTurn").mockRejectedValue({ response: { status: 429 } });
-      const { store, sid, textarea } = setup();
-      running(store, sid);
-      await type(textarea(), "again");
-      await textarea().trigger("keydown", steerKey);
-      await flushPromises();
-      expect(store.state.sessions[sid].composer.text).toBe("again");
-      expect(queuedOf(sid)).toEqual([]);
+      const ctx = setup();
+      running(ctx.store, ctx.sid);
+      await queueText(ctx, "again");
+      await sendNow(ctx);
+      expect(ctx.store.state.sessions[ctx.sid].composer.text).toBe("again");
+      expect(queuedOf(ctx.sid)).toEqual([]);
     });
 
     it("E8: text typed while the refused message was posting stays after it", async () => {
@@ -1596,14 +1694,14 @@ describe("round 2 (U7–U9, U12, U16, U18–U19, F5, F8)", () => {
       vi.spyOn(assistantService, "steerTurn").mockReturnValue(
         new Promise((_, reject) => (refuse = reject)),
       );
-      const { store, sid, textarea } = setup();
-      running(store, sid);
-      await type(textarea(), "again");
-      await textarea().trigger("keydown", steerKey);
-      await type(textarea(), "typed since");
+      const ctx = setup();
+      running(ctx.store, ctx.sid);
+      await queueText(ctx, "again");
+      await sendNow(ctx);
+      await type(ctx.textarea(), "typed since");
       refuse({ response: { status: 429 } });
       await flushPromises();
-      expect(store.state.sessions[sid].composer.text).toBe("again\n\ntyped since");
+      expect(ctx.store.state.sessions[ctx.sid].composer.text).toBe("again\n\ntyped since");
     });
 
     it("AC 6: a message no step read goes first in the queue, held once the answer ended", async () => {
@@ -1612,11 +1710,11 @@ describe("round 2 (U7–U9, U12, U16, U18–U19, F5, F8)", () => {
         delivered_at: 1,
       });
       steer.mockClear();
-      const { store, sid, textarea } = setup();
+      const ctx = setup();
+      const { store, sid } = ctx;
       running(store, sid);
-      await type(textarea(), "too late");
-      await textarea().trigger("keydown", steerKey);
-      await flushPromises();
+      await queueText(ctx, "too late");
+      await sendNow(ctx);
       const steerId = steer.mock.calls[0]![4];
       store.state.sessions[sid].messages.push({
         role: "assistant",
@@ -1635,175 +1733,165 @@ describe("round 2 (U7–U9, U12, U16, U18–U19, F5, F8)", () => {
         .spyOn(assistantService, "steerTurn")
         .mockRejectedValue({ response: { status: 503 } });
       steer.mockClear();
-      const { store, sid, textarea } = setup();
-      running(store, sid);
-      await type(textarea(), "maybe delivered");
-      await textarea().trigger("keydown", steerKey);
-      await flushPromises();
-      expect(queuedOf(sid)).toMatchObject([
+      const ctx = setup();
+      running(ctx.store, ctx.sid);
+      await queueText(ctx, "maybe delivered");
+      await sendNow(ctx);
+      expect(queuedOf(ctx.sid)).toMatchObject([
         { text: "maybe delivered", steerIds: [steer.mock.calls[0]![4]] },
       ]);
     });
 
+    it("E4: Send now re-posts a handed-back message under its first steer id", async () => {
+      const steer = vi
+        .spyOn(assistantService, "steerTurn")
+        .mockRejectedValue({ response: { status: 503 } });
+      steer.mockClear();
+      const ctx = setup();
+      running(ctx.store, ctx.sid);
+      await queueText(ctx, "maybe delivered");
+      await sendNow(ctx);
+      const first = steer.mock.calls[0]![4];
+      await sendNow(ctx);
+      expect(steer.mock.calls[1]![4]).toBe(first);
+      expect(queuedOf(ctx.sid)).toMatchObject([{ text: "maybe delivered", steerIds: [first] }]);
+    });
+
     it("keeps the page chips and time window with a refused message", async () => {
       vi.spyOn(assistantService, "steerTurn").mockRejectedValue({ response: { status: 503 } });
-      const { store, sid, textarea } = setup();
-      running(store, sid);
+      const ctx = setup();
+      running(ctx.store, ctx.sid);
       const page = { ...ROW, id: "page-1", provenance: "page" as const };
       const window = { from: 1, to: 2, period: "15m" };
-      Object.assign(store.state.sessions[sid].composer, { chips: [page], timeOverride: window });
-      await type(textarea(), "injected");
-      await textarea().trigger("keydown", steerKey);
-      await flushPromises();
-      expect(queuedOf(sid)).toMatchObject([
+      Object.assign(ctx.store.state.sessions[ctx.sid].composer, {
+        chips: [page],
+        timeOverride: window,
+      });
+      await queueText(ctx, "injected");
+      await sendNow(ctx);
+      expect(queuedOf(ctx.sid)).toMatchObject([
         { text: "injected", snapshot: { chips: [page], timeOverride: window } },
       ]);
     });
 
-    it("E6: a 409 in a tab that does not own the answer queues the text first", async () => {
-      vi.spyOn(assistantService, "steerTurn").mockRejectedValue({ response: { status: 409 } });
-      const { store, sid, textarea } = setup();
-      running(store, sid);
-      store.state.sessions[sid].turnMeta.ownedByThisTab = false;
-      await type(textarea(), "from the other tab");
-      await textarea().trigger("keydown", steerKey);
-      await flushPromises();
-      expect(queuedOf(sid).map((item) => item.text)).toEqual(["from the other tab"]);
-      expect(store.state.sessions[sid].composer.text).toBe("");
-    });
-
     it("E6: a 200 in a tab that does not own the answer shows the message at once", async () => {
       vi.spyOn(assistantService, "steerTurn").mockResolvedValue({ steer_id: "x", delivered_at: 1 });
-      const { store, sid, textarea } = setup();
+      const ctx = setup();
+      const { store, sid } = ctx;
       running(store, sid);
+      await queueText(ctx, "from the other tab");
       store.state.sessions[sid].turnMeta.ownedByThisTab = false;
       store.state.sessions[sid].messages.push({
         role: "assistant",
         content: raw(""),
         contentBlocks: [],
       } as never);
-      await type(textarea(), "from the other tab");
-      await textarea().trigger("keydown", steerKey);
       await flushPromises();
+      await sendNow(ctx);
       expect(store.state.sessions[sid].messages.at(-1)?.contentBlocks).toMatchObject([
         { type: "steer", steer: { text: "from the other tab", state: "sent" } },
       ]);
     });
 
-    it("E6: a 200 that arrives after the next answer started leaves that answer alone", async () => {
-      let reply!: (value: unknown) => void;
-      vi.spyOn(assistantService, "steerTurn").mockReturnValue(
-        new Promise((resolve) => (reply = resolve)) as never,
-      );
-      const { store, sid, textarea } = setup();
-      running(store, sid);
-      store.state.sessions[sid].turnMeta.ownedByThisTab = false;
-      await type(textarea(), "from the other tab");
-      await textarea().trigger("keydown", steerKey);
-      store.state.sessions[sid].turnMeta.serverTurnId = "turn-next";
-      store.state.sessions[sid].messages.push({
-        role: "assistant",
-        content: raw(""),
-        contentBlocks: [],
-      } as never);
-      reply({ steer_id: "x", delivered_at: 1 });
-      await flushPromises();
-      expect(store.state.sessions[sid].messages.at(-1)?.contentBlocks).toEqual([]);
+    it("E2: a card waiting in another tab hides Send now", async () => {
+      const ctx = setup();
+      running(ctx.store, ctx.sid);
+      await queueText(ctx, "not now");
+      expect(sendNowButtons(ctx)).toHaveLength(1);
+      await ctx.wrapper.setProps({ approvalElsewhere: true });
+      expect(sendNowButtons(ctx)).toHaveLength(0);
     });
 
-    it("an open mention menu leaves the steer key to steer", async () => {
-      const steer = vi
-        .spyOn(assistantService, "steerTurn")
-        .mockResolvedValue({ steer_id: "x", delivered_at: 1 });
+    it("a row with an image only waits: no Send now", async () => {
+      const ctx = setup();
+      running(ctx.store, ctx.sid);
+      ctx.store.state.sessions[ctx.sid].composer.images = [
+        { data: "AAAA", mimeType: "image/png", filename: "a.png", size: 4 },
+      ];
+      await type(ctx.textarea(), "look at this");
+      expect(ctx.wrapper.get('[data-notice="answering"]').attributes("title")).toBe(
+        "Answer running · Enter queues",
+      );
+      await ctx.textarea().trigger("keydown", { key: "Enter" });
+      await flushPromises();
+      expect(queuedOf(ctx.sid).map((item) => item.text)).toEqual(["look at this"]);
+      expect(sendNowButtons(ctx)).toHaveLength(0);
+    });
+
+    it("AC 7: a held queue with no running answer has Send n, not Send now", async () => {
+      const ctx = setup();
+      running(ctx.store, ctx.sid);
+      await queueText(ctx, "later");
+      ctx.store.state.sessions[ctx.sid].turn = {
+        state: "stopped",
+        steps: 1,
+        partial: true,
+      } as never;
+      await flushPromises();
+      expect(sendNowButtons(ctx)).toHaveLength(0);
+      expect(ctx.wrapper.find('[data-test="assistant-composer-queue-send"]').exists()).toBe(true);
+    });
+  });
+
+  describe("⌘/Ctrl+Enter is a new line", () => {
+    const running = (store: ReturnType<typeof setup>["store"], sid: string) => {
+      store.state.sessions[sid].turn = { state: "responding" } as never;
+    };
+    const caretAt = (textarea: HTMLTextAreaElement, at: number) =>
+      textarea.setSelectionRange(at, at);
+
+    it("inserts a new line at the caret, keeping the draft in step, and never sends", async () => {
+      const steer = vi.spyOn(assistantService, "steerTurn");
       steer.mockClear();
+      const { store, sid, textarea, send } = setup();
+      await type(textarea(), "firstsecond");
+      caretAt(textarea().element as HTMLTextAreaElement, 5);
+      await textarea().trigger("keydown", { key: "Enter", ctrlKey: true });
+      await flushPromises();
+      expect(store.state.sessions[sid].composer.text).toBe("first\nsecond");
+      expect((textarea().element as HTMLTextAreaElement).selectionStart).toBe(6);
+      expect(send).not.toHaveBeenCalled();
+      expect(steer).not.toHaveBeenCalled();
+    });
+
+    it("replaces a selection, and wins over an open mention menu", async () => {
       const { store, sid, textarea, wrapper } = setup();
-      running(store, sid);
       await type(textarea(), "check @");
       await flushPromises();
       expect(wrapper.find('[data-test="assistant-mention-menu"]').exists()).toBe(true);
-      await textarea().trigger("keydown", steerKey);
+      (textarea().element as HTMLTextAreaElement).setSelectionRange(0, 6);
+      await textarea().trigger("keydown", { key: "Enter", ctrlKey: true });
       await flushPromises();
-      expect(steer).toHaveBeenCalledTimes(1);
+      expect(store.state.sessions[sid].composer.text).toBe("\n@");
     });
 
-    it("E2: a card waiting in another tab turns the steer key off", async () => {
-      const steer = vi.spyOn(assistantService, "steerTurn");
-      steer.mockClear();
-      const { store, sid, textarea, wrapper } = setup();
-      running(store, sid);
-      store.state.sessions[sid].turnMeta.ownedByThisTab = false;
-      await wrapper.setProps({ approvalElsewhere: true });
-      await type(textarea(), "not now");
-      await textarea().trigger("keydown", steerKey);
-      await flushPromises();
-      expect(steer).not.toHaveBeenCalled();
-      expect(store.state.sessions[sid].composer.text).toBe("not now");
-    });
-
-    it("with an image staged the strip says the steer key queues, and it does", async () => {
-      const steer = vi.spyOn(assistantService, "steerTurn");
-      steer.mockClear();
-      const { wrapper, store, sid, textarea } = setup();
-      running(store, sid);
-      store.state.sessions[sid].composer.images = [
-        { data: "AAAA", mimeType: "image/png", filename: "a.png", size: 4 },
-      ];
-      await type(textarea(), "look at this");
-      expect(wrapper.get('[data-notice="answering"]').attributes("title")).toMatch(
-        /^Answer running · With an attachment, (⌘|Ctrl) Enter queues too$/,
-      );
-      await textarea().trigger("keydown", steerKey);
-      await flushPromises();
-      expect(steer).not.toHaveBeenCalled();
-      expect(queuedOf(sid).map((item) => item.text)).toEqual(["look at this"]);
-    });
-
-    it("on macOS only ⌘ Enter steers; Ctrl Enter there is a plain Enter", async () => {
+    it("on macOS only ⌘ Enter is a new line; Ctrl Enter there is a plain Enter", async () => {
       const platform = Object.getOwnPropertyDescriptor(Navigator.prototype, "platform");
       Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
       try {
-        const steer = vi
-          .spyOn(assistantService, "steerTurn")
-          .mockResolvedValue({ steer_id: "stg_a", delivered_at: 1 });
-        steer.mockClear();
         const { store, sid, textarea } = setup();
         running(store, sid);
         await type(textarea(), "queued by ctrl");
         await textarea().trigger("keydown", { key: "Enter", ctrlKey: true });
         await flushPromises();
-        expect(steer).not.toHaveBeenCalled();
         expect(queuedOf(sid).map((item) => item.text)).toEqual(["queued by ctrl"]);
-        await type(textarea(), "steered");
+        await type(textarea(), "line");
         await textarea().trigger("keydown", { key: "Enter", metaKey: true });
         await flushPromises();
-        expect(steer).toHaveBeenCalledTimes(1);
+        expect(store.state.sessions[sid].composer.text).toBe("line\n");
       } finally {
         delete (navigator as { platform?: string }).platform;
         if (platform) Object.defineProperty(Navigator.prototype, "platform", platform);
       }
     });
 
-    it("elsewhere ⌘ Enter is a plain Enter; only Ctrl Enter steers", async () => {
-      const steer = vi.spyOn(assistantService, "steerTurn");
-      steer.mockClear();
+    it("elsewhere ⌘ Enter is a plain Enter", async () => {
       const { store, sid, textarea } = setup();
       running(store, sid);
       await type(textarea(), "queued by cmd");
       await textarea().trigger("keydown", { key: "Enter", metaKey: true });
       await flushPromises();
-      expect(steer).not.toHaveBeenCalled();
       expect(queuedOf(sid).map((item) => item.text)).toEqual(["queued by cmd"]);
-    });
-
-    it("AC 7: with no running answer it sends like Enter", async () => {
-      const steer = vi.spyOn(assistantService, "steerTurn");
-      steer.mockClear();
-      const { sid, textarea, send } = setup();
-      await type(textarea(), "why?");
-      await textarea().trigger("keydown", steerKey);
-      await flushPromises();
-      expect(send).toHaveBeenCalledWith(sid);
-      expect(steer).not.toHaveBeenCalled();
     });
   });
 
@@ -1874,7 +1962,7 @@ describe("round 2 (U7–U9, U12, U16, U18–U19, F5, F8)", () => {
     expect(textarea().attributes("aria-controls")).toBeUndefined();
   });
 
-  it("offers only Photo and Connectors in the + menu, on touch too, since recent prompts live in history (D3)", async () => {
+  it("offers Add to context, Photo and Connectors in the + menu, on touch too, since recent prompts live in history (D3)", async () => {
     localStorage.setItem(
       "o2.assistant.recall:k1",
       JSON.stringify([{ text: "earlier question", chips: [], at: 1 }]),
@@ -1885,6 +1973,7 @@ describe("round 2 (U7–U9, U12, U16, U18–U19, F5, F8)", () => {
     vi.unstubAllGlobals();
     await flushPromises();
     expect(wrapper.findComponent(AssistantComposerPlusMenu).props("actions")).toEqual([
+      "context",
       "attach",
       "connectors",
     ]);
@@ -2436,43 +2525,54 @@ describe("dictation (WP-48)", () => {
     window.dispatchEvent(new Event("online"));
   });
 
-  it("dictates on a held chord in the focused box, and stops on release", async () => {
+  it("starts dictating on the chord in the focused box, and stops on the next press", async () => {
+    const ctx = voiceSetup();
+    await flushPromises();
+    ctx.textarea().element.focus();
+    document.dispatchEvent(dictationChord());
+    await flushPromises();
+    engine.handlers!.onStart();
+    await flushPromises();
+    expect(ctx.wrapper.find('[data-test="assistant-dictate-wave"]').exists()).toBe(true);
+    expect(mic(ctx.wrapper).attributes("aria-pressed")).toBe("true");
+    document.dispatchEvent(new KeyboardEvent("keyup", { key: "D" }));
+    await flushPromises();
+    expect(mic(ctx.wrapper).attributes("aria-pressed")).toBe("true");
+    document.dispatchEvent(dictationChord());
+    await flushPromises();
+    expect(mic(ctx.wrapper).attributes("aria-pressed")).toBe("false");
+  });
+
+  it("leaves Ctrl+I to the open chord: it never dictates", async () => {
     const ctx = voiceSetup();
     await flushPromises();
     vi.useFakeTimers();
     ctx.textarea().element.focus();
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "i", ctrlKey: true }));
-    await vi.advanceTimersByTimeAsync(HOLD_MS);
-    engine.handlers!.onStart();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(ctx.wrapper.find('[data-test="assistant-dictate-wave"]').exists()).toBe(true);
-    expect(mic(ctx.wrapper).attributes("aria-pressed")).toBe("true");
-    document.dispatchEvent(new KeyboardEvent("keyup", { key: "i" }));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(mic(ctx.wrapper).attributes("aria-pressed")).toBe("false");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(engine.handlers).toBeNull();
   });
 
-  it("takes a tap of the chord to the waiting request and starts nothing", async () => {
+  it("takes the chord in a held composer to the waiting request and starts nothing", async () => {
     const ctx = voiceSetup();
     ctx.store.state.sessions[ctx.sid].pendingApproval = { id: "c1" } as PendingApproval;
     await flushPromises();
     const focusCard = vi.fn(() => true);
     const off = registerAssistantFocusTarget("card", focusCard);
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "i", ctrlKey: true }));
-    document.dispatchEvent(new KeyboardEvent("keyup", { key: "i" }));
+    ctx.textarea().element.focus();
+    document.dispatchEvent(dictationChord());
     off();
     expect(focusCard).toHaveBeenCalled();
     expect(engine.handlers).toBeNull();
   });
 
-  it("does not dictate on a hold while a card holds the composer", async () => {
+  it("does not dictate on the chord while a card holds the composer", async () => {
     const ctx = voiceSetup();
     ctx.store.state.sessions[ctx.sid].turn = { state: "awaiting_consent" };
     await flushPromises();
-    vi.useFakeTimers();
     ctx.textarea().element.focus();
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "i", ctrlKey: true }));
-    await vi.advanceTimersByTimeAsync(HOLD_MS);
+    document.dispatchEvent(dictationChord());
+    await flushPromises();
     expect(engine.handlers).toBeNull();
   });
 

@@ -59,24 +59,9 @@ pub async fn aws_marketplace_register(
         form.agreement_id
     );
 
-    // Get the Dex login URL
-    let (login_url, state) = {
-        use o2_dex::service::auth::get_dex_login;
-        let login_data = get_dex_login();
-
-        // Store PKCE state
-        let state = login_data.state.clone();
-        if let Err(e) = openobserve_core::kv::set(
-            openobserve_api_common::auth::validator::PKCE_STATE_ORG,
-            &state,
-            state.clone().into(),
-        )
-        .await
-        {
-            log::error!("[AWS SAAS] Failed to store PKCE state: {}", e);
-        }
-
-        (login_data.url, state)
+    let (login_url, state) = match crate::request::status::start_dex_login(None).await {
+        Ok(login) => (login.url, login.state),
+        Err(e) => return crate::request::status::login_state_unavailable(&e),
     };
 
     // Create cookie with the marketplace token

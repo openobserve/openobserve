@@ -1,5 +1,5 @@
 import { flushPromises, mount } from "@vue/test-utils";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent } from "vue";
 import { createStore } from "vuex";
 
@@ -7,7 +7,7 @@ import appStore from "@/stores";
 
 import type { PackInstallRecord, StarterPack } from "./types";
 import { StarterPackBusyError, StarterPackStaleError } from "./types";
-import { RUN_STALE_US } from "./useInstallRecords";
+import { markRunStartedHere, RUN_STALE_US } from "./useInstallRecords";
 import { useStarterPackFlow } from "./useStarterPackFlow";
 
 const fake = vi.hoisted(() => ({
@@ -984,6 +984,74 @@ describe("a setup that is running or stopped", () => {
     expect(await flow.install()).toBe(false);
     expect(flow.runningBy.value).toBeNull();
     expect(flow.interrupted.value).toBe(true);
+  });
+
+  describe("a page reload during this tab's own setup", () => {
+    const mine = (runId: string) =>
+      theirs({ status: "installing", installedBy: "me@x", updatedAt: ago(5e6), runId });
+
+    afterEach(() => sessionStorage.clear());
+
+    it("shows the setup the reload stopped as stopped at once, and finishes it", async () => {
+      markRunStartedHere("reloaded");
+      window.dispatchEvent(new Event("pagehide"));
+      fake.installs = [mine("reloaded")];
+      const flow = setup();
+      await flow.load();
+      expect(flow.runningBy.value).toBeNull();
+      expect(flow.interrupted.value).toBe(true);
+
+      fake.installPack.mockResolvedValueOnce(theirs({ status: "complete" }));
+      expect(await flow.retry()).toBe(true);
+      expect(fake.installPack.mock.lastCall?.[1].resumeOf).toBe("i1");
+    });
+
+    it("still shows a setup another tab runs as running", async () => {
+      markRunStartedHere("reloaded");
+      window.dispatchEvent(new Event("pagehide"));
+      fake.installs = [mine("other-tab")];
+      const flow = setup();
+      await flow.load();
+      expect(flow.runningBy.value).toBe("me@x");
+      expect(flow.interrupted.value).toBe(false);
+    });
+
+    it("still shows the setup as running when its page was only kept for back/forward", async () => {
+      markRunStartedHere("cached");
+      window.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: true }));
+      fake.installs = [mine("cached")];
+      const flow = setup();
+      await flow.load();
+      expect(flow.runningBy.value).toBe("me@x");
+    });
+  });
+
+  describe("leaving the page during a setup", () => {
+    const leave = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    it("asks before leaving only while the setup runs", async () => {
+      let finish!: (value: PackInstallRecord) => void;
+      fake.installPack.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+      const flow = setup();
+      expect(leave()).toBe(false);
+      const run = flow.install();
+      await flushPromises();
+      expect(leave()).toBe(true);
+      finish(theirs({ status: "complete" }));
+      await run;
+      expect(leave()).toBe(false);
+    });
+
+    it("stops asking once the setup fails", async () => {
+      fake.installPack.mockRejectedValueOnce(new Error("kv down"));
+      const flow = setup();
+      await flow.install();
+      expect(leave()).toBe(false);
+    });
   });
 
   describe("a view that is out of date", () => {

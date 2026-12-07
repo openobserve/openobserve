@@ -15,17 +15,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
   <section
-    class="flex min-w-0 flex-col items-start gap-1.5"
+    class="flex min-w-0 flex-col items-start gap-0.5"
     :aria-label="t('assistant.transcript.followUps')"
     data-test="assistant-follow-ups"
   >
     <OButton
       v-for="item in items"
       :key="item"
-      variant="outline"
+      variant="ghost-muted"
       size="xs"
       :icon-left="REPLY_ICON"
-      :class="[CHIP_CLASS, TOUCH_TARGET_CLASS]"
+      :class="[ROW_CLASS, TOUCH_TARGET_CLASS]"
       data-test="assistant-follow-up"
       @click="emit('pick', item)"
     >
@@ -43,8 +43,8 @@ import { raw, useI18nTyped } from "@/types/i18n";
 
 // A suggestion answers the turn above, so it reads as a reply, quieter than the answer itself.
 const REPLY_ICON: IconName = "subdirectory-arrow-right";
-const CHIP_CLASS =
-  "max-w-full min-w-0 font-normal! text-text-secondary! hover:text-text-body! focus-visible:text-text-body!";
+const ROW_CLASS =
+  "h-auto! max-w-full min-w-0 py-0.5! ps-0! pe-1! font-normal! text-start text-text-secondary! hover:bg-transparent! hover:text-text-body! hover:underline underline-offset-2 focus-visible:text-text-body!";
 
 defineProps<{ items: string[] }>();
 

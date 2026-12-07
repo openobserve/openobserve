@@ -77,7 +77,7 @@ export async function saveSession(
   const isNew = !ctx.localById.value.has(written.id);
   if (server) await keepWritten(written, ctx);
   else await ctx.reloadLocal();
-  if (isNew && !server) ctx.postChanged(sid, "create");
+  if (isNew) ctx.postChanged(sid, "create");
   return server ? "server" : "local";
 }
 

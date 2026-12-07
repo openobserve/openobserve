@@ -14,7 +14,9 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { flushPromises, mount } from "@vue/test-utils";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
+import { markFullConfigLoaded } from "@/composables/useFullConfigLoad";
+import { createStore } from "vuex";
 
 import { assistantWalkthroughKey, turnAnnotationKey } from "@/composables/assistant/pure";
 import { createWalkthroughHost } from "@/composables/assistant/walkthrough";
@@ -25,6 +27,8 @@ import { raw } from "@/types/i18n";
 import { fakeEvidence } from "../__tests__/fakeEvidence";
 import { fakeRouter } from "../__tests__/fakeAssistant";
 import AssistantQueriesGroup from "./AssistantQueriesGroup.vue";
+import AssistantWalkthroughPane from "./AssistantWalkthroughPane.vue";
+import { WALKTHROUGH_PANE_ID } from "./AssistantWalkthroughChip.vue";
 import { revealStep } from "./evidenceText";
 
 vi.mock("@/components/QueryEditor.vue", () => ({
@@ -63,6 +67,8 @@ const message = (blocks: ContentBlock[]): ChatMessage => ({
   contentBlocks: blocks,
 });
 
+beforeEach(() => markFullConfigLoaded("default"));
+
 describe("AssistantQueriesGroup", () => {
   afterEach(() => (document.body.innerHTML = ""));
 
@@ -71,9 +77,8 @@ describe("AssistantQueriesGroup", () => {
     props: Record<string, unknown> = {},
     annotate?: (evidence: ReturnType<typeof fakeEvidence>) => void,
     turn: Record<string, unknown> = {},
-    isAdmin?: boolean,
   ) => {
-    const evidence = fakeEvidence({ isAdmin });
+    const evidence = fakeEvidence();
     annotate?.(evidence);
     const wrapper = mount(AssistantQueriesGroup, {
       props: { message: message(blocks), turn: evidence.turn(turn), ...props },
@@ -86,10 +91,23 @@ describe("AssistantQueriesGroup", () => {
     return { wrapper, ...evidence };
   };
 
-  it("leaves the steps to the walkthrough pane in the full page, keeping the line's actions", () => {
-    const { wrapper } = mountGroup([query("a", "default")], { inPane: true });
-    expect(wrapper.find('[data-test="assistant-queries-line"]').exists()).toBe(false);
-    expect(wrapper.get('[data-test="assistant-queries-group"]').attributes("role")).toBeUndefined();
+  it("opens the walkthrough pane from the same steps control in the full page, listing no rows", async () => {
+    const evidence = fakeEvidence();
+    const walkthrough = createWalkthroughHost({ sid: () => "s1" as never, userOrgKey: () => null });
+    const wrapper = mount(AssistantQueriesGroup, {
+      props: { message: message([query("a", "default")]), turn: evidence.turn(), inPane: true },
+      global: {
+        plugins: [fakeRouter([])],
+        provide: { ...evidence.provide, [assistantWalkthroughKey as symbol]: walkthrough },
+      },
+    });
+    const line = wrapper.get('[data-test="assistant-queries-line"]');
+    expect(line.attributes("aria-controls")).toBe(WALKTHROUGH_PANE_ID);
+    expect(line.attributes("aria-expanded")).toBe("false");
+    await line.trigger("click");
+    expect(walkthrough.turnId.value).toBe(evidence.turn().turnId);
+    expect(line.attributes("aria-expanded")).toBe("true");
+    expect(wrapper.find('[data-test="assistant-queries-rows"]').exists()).toBe(false);
   });
 
   it("shows one closed line counting the queries, their window only inside the open trail", async () => {
@@ -97,7 +115,8 @@ describe("AssistantQueriesGroup", () => {
     const line = wrapper.get('[data-test="assistant-queries-line"]');
     expect(line.text()).toBe("2 queries");
     expect(line.attributes("aria-expanded")).toBe("false");
-    expect(line.classes()).toContain("bg-surface-accent-hover!");
+    expect(line.classes().some((name) => name.startsWith("bg-surface-accent"))).toBe(false);
+    expect(line.attributes("aria-controls")).toBeUndefined();
     expect(wrapper.find('[data-test="assistant-queries-rows"]').exists()).toBe(false);
     await line.trigger("click");
     expect(wrapper.get('[data-test="assistant-queries-range"]').text()).toMatch(
@@ -105,17 +124,19 @@ describe("AssistantQueriesGroup", () => {
     );
   });
 
-  it("puts the answer's own line end beside the count, and renders it alone when no step ran", () => {
+  it("puts the answer's own line end below the count, and renders it alone when no step ran", () => {
     const slots = { "line-end": '<span data-test="end">Copy</span>' };
-    const { wrapper } = mountGroup([query("a", "default")], {}, undefined, {}, undefined);
+    const { wrapper } = mountGroup([query("a", "default")]);
     expect(wrapper.find('[data-test="end"]').exists()).toBe(false);
     const withEnd = mount(AssistantQueriesGroup, {
       props: { message: message([query("a", "default")]) },
       slots,
       global: { plugins: [fakeRouter([])] },
     });
-    const head = withEnd.get('[data-test="assistant-queries-line"]').element.parentElement!;
-    expect(head.querySelector('[data-test="end"]')).not.toBeNull();
+    const head = withEnd.get('[data-test="assistant-queries-line"]').element;
+    const end = withEnd.get('[data-test="end"]').element;
+    expect(head.parentElement!.contains(end)).toBe(false);
+    expect(head.compareDocumentPosition(end) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const alone = mount(AssistantQueriesGroup, {
       props: { message: message([]) },
       slots,
@@ -158,7 +179,11 @@ describe("AssistantQueriesGroup", () => {
       resultMessage: "Saved to org memory · rev 4",
     };
     const blank = { render: () => null };
-    const mountWith = (routes: { path: string; name: string }[], readonly = false) => {
+    const mountWith = (
+      routes: { path: string; name: string }[],
+      readonly = false,
+      isOrgAdmin = true,
+    ) => {
       const evidence = fakeEvidence();
       return mount(AssistantQueriesGroup, {
         props: {
@@ -167,7 +192,15 @@ describe("AssistantQueriesGroup", () => {
           readonly,
         },
         global: {
-          plugins: [fakeRouter(routes.map((route) => ({ ...route, component: blank })))],
+          plugins: [
+            fakeRouter(routes.map((route) => ({ ...route, component: blank }))),
+            createStore({
+              state: {
+                selectedOrganization: { identifier: "default" },
+                zoConfig: { is_org_admin: isOrgAdmin },
+              },
+            }),
+          ],
           provide: evidence.provide,
         },
       });
@@ -185,6 +218,12 @@ describe("AssistantQueriesGroup", () => {
     const readonly = mountWith([{ path: "/ai_memory", name: "aiMemory" }], true);
     await readonly.get('[data-test="assistant-queries-line"]').trigger("click");
     expect(readonly.find('[data-test="assistant-queries-memory-link-m1"]').exists()).toBe(false);
+    const member = mountWith([{ path: "/ai_memory", name: "aiMemory" }], false, false);
+    await member.get('[data-test="assistant-queries-line"]').trigger("click");
+    expect(member.get('[data-test="assistant-queries-row-m1"]').text()).toContain(
+      "Saved to org memory · rev 4",
+    );
+    expect(member.find('[data-test="assistant-queries-memory-link-m1"]').exists()).toBe(false);
   });
 
   it("opens to numbered rows that read each query from its start, with the row count and the table only when it differs", async () => {
@@ -239,6 +278,33 @@ describe("AssistantQueriesGroup", () => {
     expect(rows[0].text()).toContain("Read schema for default, other");
     expect(rows[0].find('[data-step-header="s2"]').exists()).toBe(true);
     expect(wrapper.get('[data-test="assistant-queries-line"]').text()).toBe("2 steps");
+  });
+
+  it("counts and numbers the rows 1..n, the same rows the walkthrough pane lists", async () => {
+    const second: ContentBlock = { ...schema, call_id: "s2", context: { stream_name: "other" } };
+    const list = [query("a", "default"), schema, second, query("b", "default"), query("c", "x")];
+    const { wrapper } = mountGroup(list);
+    const line = wrapper.get('[data-test="assistant-queries-line"]');
+    expect(line.text()).toBe("4 steps");
+    await line.trigger("click");
+    const numbers = (w: { findAll: typeof wrapper.findAll }) =>
+      w.findAll('[data-test="assistant-step-n"]').map((n) => n.text());
+    expect(numbers(wrapper)).toEqual(["1", "2", "3", "4"]);
+    const evidence = fakeEvidence();
+    const pane = mount(AssistantWalkthroughPane, {
+      props: { entry: { message: message(list), turn: evidence.turn(), live: false } },
+      global: { plugins: [fakeRouter([])], provide: evidence.provide },
+    });
+    expect(numbers(pane)).toEqual(["1", "2", "3", "4"]);
+    const ids = pane
+      .findAll('[data-test^="assistant-walkthrough-step-"]')
+      .map((row) => row.attributes("data-test"));
+    expect(ids).toEqual([
+      "assistant-walkthrough-step-a",
+      "assistant-walkthrough-step-s1",
+      "assistant-walkthrough-step-b",
+      "assistant-walkthrough-step-c",
+    ]);
   });
 
   it("opens a citation's line when the answer asks for that step, and leaves the row closed", async () => {
@@ -349,22 +415,9 @@ describe("AssistantQueriesGroup", () => {
     expect(host.dispatch).toHaveBeenCalledWith(sid, { kind: "rerun_wider", turnId: "t1" });
   });
 
-  it("explains unavailable citations under the line, and shows nothing but a count when the owner hid them", () => {
-    const { wrapper } = mountGroup([query("a", "app_logs")], { unavailable: 2, readonly: true });
-    expect(wrapper.get('[data-test="assistant-queries-no-access"]').text()).toContain(
-      "2 citations unavailable: no access to app_logs",
-    );
+  it("shows only a count when the owner hid the steps", () => {
     const hidden = mountGroup([query("a", "default")], {}, undefined, { hiddenByOwner: true });
     expect(hidden.wrapper.find('[data-test="assistant-trail-hidden"]').exists()).toBe(true);
     expect(hidden.wrapper.find('[data-test="assistant-queries-line"]').exists()).toBe(false);
-  });
-
-  it("offers Ask an admin to a member, never to an admin", () => {
-    const member = mountGroup([query("a", "app_logs")], { unavailable: 1 }, undefined, {}, false);
-    const line = (wrapper: typeof member.wrapper) =>
-      wrapper.get('[data-test="assistant-queries-no-access"]').text();
-    expect(line(member.wrapper)).toContain("·");
-    const admin = mountGroup([query("a", "app_logs")], { unavailable: 1 });
-    expect(line(admin.wrapper)).toBe("1 citation unavailable: no access to app_logs");
   });
 });

@@ -210,7 +210,7 @@ pub async fn translate_stacktrace(
 
 /// UploadZippedSourcemaps
 ///
-/// Upload a zipped fie with minfied source and sourcemaps
+/// Upload a zipped fie with minified source and sourcemaps
 /// This endpoint allows uploading a ZIP file containing minified source files and corresponding
 /// sourcemaps which will be extracted, processed, and stored.
 #[utoipa::path(

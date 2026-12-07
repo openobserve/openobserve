@@ -281,11 +281,29 @@ export function createHistoryList(ctx: HistoryCtx) {
 
   // A tab coming back re-reads the first page, at most every 15 s, so markers from other devices catch up.
   let readAt = 0;
-  const offVisibility = deps.onVisibility(() => {
+  const rereadFirstPage = () => {
     if (deps.hidden() || !ctx.serverMode() || !observers.length) return;
     if (deps.now() - readAt < LIST_REREAD_MS) return;
     readAt = deps.now();
     void observers[0]!.observer.refetch().catch(() => undefined);
+  };
+  const offVisibility = deps.onVisibility(rereadFirstPage);
+  // Without live sync no event announces a chat another session saved, so the list polls like the active list.
+  const polling = computed(() => {
+    const org = deps.org();
+    return !!org && ctx.serverMode() && deps.polls?.(org) === true;
+  });
+  let pollTimer: ReturnType<typeof setInterval> | undefined;
+  const stopPolling = watch(
+    polling,
+    (on) => {
+      clearInterval(pollTimer);
+      pollTimer = on ? setInterval(rereadFirstPage, LIST_REREAD_MS) : undefined;
+    },
+    { immediate: true },
+  );
+  const offFocus = deps.onFocus?.(() => {
+    if (polling.value) rereadFirstPage();
   });
 
   return {
@@ -296,6 +314,9 @@ export function createHistoryList(ctx: HistoryCtx) {
     invalidate: ctx.invalidateList,
     dispose() {
       offVisibility();
+      offFocus?.();
+      stopPolling();
+      clearInterval(pollTimer);
       stopIdentity();
       reset();
     },
@@ -351,12 +372,13 @@ function listLightOf(rows: ComputedRef<HistoryRow[]>, ctx: HistoryCtx) {
 function serverRow(summary: ChatSummaryWire, ctx: HistoryCtx): HistoryRow {
   const sid = summary.session_id;
   const cached = ctx.localBySid.value.get(sid);
-  const title = ctx.titles[sid] ?? summary.title ?? cached?.title ?? "";
+  // A chat whose first turn has not named it yet is stored with an empty title.
+  const title = ctx.titles[sid] || summary.title || cached?.title || "";
   const origin = wireOrigin(summary) !== "none" ? wireOrigin(summary) : (cached?.origin ?? "none");
   return {
     sid,
     chatId: cached?.id ?? sidTime(sid),
-    title: raw(title),
+    title: title ? raw(title) : ctx.deps.t("assistant.thread.newChatTitle"),
     titleSource: cached?.titleSource ?? "generated",
     createdAt: Math.floor(summary.created_at / 1000),
     updatedAt: Math.floor(summary.updated_at / 1000),
@@ -367,6 +389,9 @@ function serverRow(summary: ChatSummaryWire, ctx: HistoryCtx): HistoryRow {
     activeTurnId: summary.active_turn_id ?? null,
     pendingApproval: summary.pending_approval === true,
     lastTurnEnd: lastTurnEndOf(summary.last_turn_status),
+    lastTurnEndedAt: summary.last_turn_ended_at
+      ? Math.floor(summary.last_turn_ended_at / 1000)
+      : null,
     share: null,
     local: false,
     ephemeral: false,

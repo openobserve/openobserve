@@ -88,7 +88,10 @@ describe("ai_chat_share service", () => {
       {},
       { headers: { "Content-Type": "application/json" } },
     );
-    expect(api.get).toHaveBeenCalledWith("/api/public/ai_chats/tok", { params: undefined });
+    expect(api.get).toHaveBeenCalledWith("/api/public/ai_chats/tok", {
+      params: undefined,
+      anonymous: true,
+    });
   });
 
   it("tracks share writes and forks with their settings once they succeed", async () => {
@@ -130,6 +133,9 @@ describe("ai_chat_share service", () => {
 
   it("encodes path segments", async () => {
     await aiChatShare.getPublic("a/b");
-    expect(api.get).toHaveBeenCalledWith("/api/public/ai_chats/a%2Fb", { params: undefined });
+    expect(api.get).toHaveBeenCalledWith("/api/public/ai_chats/a%2Fb", {
+      params: undefined,
+      anonymous: true,
+    });
   });
 });

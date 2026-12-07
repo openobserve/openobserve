@@ -24,12 +24,14 @@ import securityCases, {
   type CaseSearchParams,
   type CaseRow,
   type CaseSettings,
+  type EscalateRequest,
   type PromoteEvent,
   type PromoteEventOptions,
   type SuppressFromCase,
   type Suppression,
 } from "./securityCases";
 import incidents, { type Incident } from "./incidents";
+import { incidentKeys } from "./incidents.querykeys";
 
 export const securityCaseKeys = {
   all: (org: string) => orgKey(org, "security", "cases"),
@@ -44,6 +46,7 @@ export const securityCaseKeys = {
   suppressions: (org: string) => orgKey(org, "security", "suppressions"),
   onEntities: (org: string, values: string[]) =>
     orgKey(org, "security", "cases", "on_entities", [...values].sort().join(",")),
+  escalationTargets: (org: string) => orgKey(org, "security", "cases", "escalation_targets"),
 };
 
 /** Most open cases offered per entity when opening a case from an event. */
@@ -175,4 +178,40 @@ export const endSuppressionMutation = (org: string) =>
       await securityCases.deleteSuppression(org, id);
     },
     meta: { invalidates: [securityCaseKeys.suppressions(org)], silentError: true },
+  });
+
+/** Page size for each status the escalate dialog lists. */
+export const ESCALATION_TARGETS_PAGE = 100;
+/** Statuses an incident can be linked in; the list API filters one status per request. */
+const LINKABLE_STATUSES = ["open", "acknowledged"] as const;
+
+async function incidentsWithStatus(org: string, status: string): Promise<Incident[]> {
+  const found: Incident[] = [];
+  for (;;) {
+    const res = await incidents.list(org, status, ESCALATION_TARGETS_PAGE, found.length);
+    const page = res.data?.incidents ?? [];
+    found.push(...page);
+    if (page.length < ESCALATION_TARGETS_PAGE || found.length >= (res.data?.total ?? 0)) {
+      return found;
+    }
+  }
+}
+
+/** Every open or acknowledged observability incident, latest alert first; the list API never returns cases. */
+export const escalationTargetsQuery = (org: string) =>
+  queryOptions({
+    queryKey: securityCaseKeys.escalationTargets(org),
+    queryFn: async (): Promise<Incident[]> => {
+      const lists = await Promise.all(LINKABLE_STATUSES.map((s) => incidentsWithStatus(org, s)));
+      return lists.flat().sort((a, b) => b.last_alert_at - a.last_alert_at);
+    },
+    staleTime: LIVE_STALE_TIME,
+  });
+
+/** The dialog shows the server's refusal itself, so the default error toast stays quiet. */
+export const escalateCaseMutation = (org: string) =>
+  mutationOptions({
+    mutationFn: async ({ caseId, body }: { caseId: string; body: EscalateRequest }) =>
+      (await securityCases.escalate(org, caseId, body)).data,
+    meta: { invalidates: [securityCaseKeys.all(org), incidentKeys.all(org)], silentError: true },
   });

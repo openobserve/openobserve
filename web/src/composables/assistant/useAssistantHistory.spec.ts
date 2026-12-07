@@ -363,6 +363,16 @@ describe("useAssistantHistory in local-only mode", () => {
 });
 
 describe("useAssistantHistory in server mode", () => {
+  it("names a listed chat the server stored with an empty title New chat", async () => {
+    const sid = "0190ffff-0000-7000-8000-00000000b1a2";
+    vi.spyOn(assistant, "listChats").mockResolvedValue({
+      chats: [{ session_id: sid, title: "", created_at: 1, updated_at: 1 }],
+    });
+    const fake = setup({ persistence: true });
+    await flushPromises();
+    expect(String(fake.history.rows.value.find((row) => row.sid === sid)?.title)).toBe("New chat");
+  });
+
   it("stops calling a chat answering once this tab saw the listed turn end", async () => {
     const sid = "0190ffff-0000-7000-8000-0000000a11ed";
     vi.spyOn(assistant, "listChats").mockResolvedValue({
@@ -645,6 +655,22 @@ describe("useAssistantHistory across tabs", () => {
     );
     expect(locks.query.mock.calls.length).toBeGreaterThan(1);
     expect(fake.history.elsewhere(sid)).toBeNull();
+  });
+});
+
+describe("useAssistantHistory cross-tab create in server mode", () => {
+  it("tells other tabs once about a chat its first server-mode save cached", async () => {
+    vi.spyOn(assistant, "listChats").mockResolvedValue({ chats: [] });
+    const fake = withBus({ persistence: true });
+    await flushPromises();
+    const sid = chat(fake);
+    expect(await fake.history.save(sid)).toBe("server");
+    await fake.history.save(sid);
+    const creates = fake.hints.post.mock.calls.filter(
+      ([hint]) => hint.type === "history_changed" && hint.op === "create",
+    );
+    expect(creates).toHaveLength(1);
+    expect(creates[0][0]).toMatchObject({ sid });
   });
 });
 
@@ -1353,6 +1379,8 @@ describe("useAssistantHistory reload of a chat waiting on an approval", () => {
       dispatch: vi.fn(async () => ({ ok: true }) as never),
       extend: vi.fn(),
       extendable: () => false,
+      readCard: async (org, sid, turnId, card, kind, hold) =>
+        serverCardOf(await assistant.getChat(org, sid), turnId, card, kind, hold),
       hints: { on: () => () => undefined },
       now: () => Date.now(),
       lastKeydownAt: () => Number.NEGATIVE_INFINITY,
@@ -1832,6 +1860,38 @@ describe("useAssistantHistory reload of a chat waiting on an approval", () => {
       expect(cardBlock(fake)?.noDecision).toBeUndefined();
     });
 
+    it("reconciles a queued approval on a live update after its turn ended", async () => {
+      const expiresAt = Date.now() + 600_000;
+      const fake = await reopen(endedWaiting(expiresAt));
+      const session = fake.store.state.sessions[sid];
+      expect(session.pendingApproval?.id).toBe(id);
+      expect(fake.history.elsewhere(sid)).toBeNull();
+      vi.mocked(assistant.getChat).mockResolvedValue(
+        endedWaiting(expiresAt, {
+          pending_approval: false,
+          approvals: [
+            {
+              id,
+              status: "approved",
+              resolved: {
+                outcome: "failed",
+                items: [{ type: "alert", name: "payment_errors", status: "failed" }],
+              },
+            },
+          ],
+        }) as never,
+      );
+
+      fake.history.refreshElsewhere(sid);
+      await flushPromises();
+
+      expect(session.pendingApproval).toBeNull();
+      expect(session.annotations[approvalAnnotationKey(id)]).toMatchObject({
+        approvalOutcome: { state: "failed" },
+        approvalResult: { items: [{ name: "payment_errors", status: "failed" }] },
+      });
+    });
+
     it("keeps an ask_user question answered in this browser answered after a reload", async () => {
       // Chat 01a1af52 as stored: two denied writes; the question is never stored, only this browser's copy and record keep it.
       const turn = "01a1af52-0b3b-73b7-a053-4221c2d37ccb";
@@ -1976,7 +2036,10 @@ describe("useAssistantHistory reload of a chat waiting on an approval", () => {
       expect(session.queuedApprovals?.map((card) => card.id)).toEqual([id]);
     });
 
-    it("leaves In progress once this tab denies the restored card, though the summary still says pending", async () => {
+    it.each([
+      { approved: true, scope: "once" } as const,
+      { approved: false, reason: "deny" } as const,
+    ])("leaves Needs you once this tab decides the restored card ($approved)", async (decision) => {
       // The active-chats summary read before the decision: the ended turn, its card still waiting.
       const summary = {
         session_id: sid,
@@ -1992,7 +2055,7 @@ describe("useAssistantHistory reload of a chat waiting on an approval", () => {
       } as ChatSummaryWire;
       const fake = await reopen(endedWaiting(Date.now() + 600_000), [summary]);
       expect(fake.history.rows.value.find((row) => row.sid === sid)?.pendingApproval).toBe(true);
-      await fake.approvals!.decide(sid, { approved: false, reason: "deny" }, id);
+      await fake.approvals!.decide(sid, decision, id);
       await flushPromises();
       const session = fake.store.state.sessions[sid];
       expect(session.pendingApproval).toBeNull();

@@ -83,6 +83,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             {{ sqlRowsLabel }}
           </span>
         </OTag>
+        <OInlineNotice
+          v-else-if="countUnavailable"
+          variant="warning"
+          class="me-2.5"
+          :text="t('traces.results.countUnavailable')"
+          data-test="traces-count-unavailable-note"
+        />
         <OTag
           v-else
           data-test="traces-count-badge"
@@ -140,7 +147,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </template>
         </OTag>
         <span
-          v-if="sqlInfo && searchObj.data.queryResults?.is_partial === true"
+          v-if="sqlInfo && searchObj.data.queryResults?.rowLimitCut === true"
           class="text-warning ms-1 inline-flex shrink-0 cursor-help"
           tabindex="0"
           data-test="traces-sql-partial-icon"
@@ -290,6 +297,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
           {{ t("traces.sqlMode.histogramLossWarning") }}
         </OBanner>
+        <div
+          v-if="!searchObj.loading && searchObj.data.functionError"
+          role="alert"
+          class="bg-status-warning-bg text-status-warning-text sticky start-0 text-xs"
+          data-test="traces-search-result-function-error"
+        >
+          <OCollapsible
+            variant="sidebar"
+            :label="t('search.functionErrorLabel')"
+            data-test="traces-function-error-toggle"
+          >
+            <pre class="px-page-edge m-0 pb-2 break-words whitespace-pre-wrap">{{
+              searchObj.data.functionError
+            }}</pre>
+          </OCollapsible>
+        </div>
         <OEmptyState
           v-if="matchAllFix"
           illustration="trace"
@@ -341,6 +364,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @update:sort="(sort) => (searchObj.meta.groupsSort = sort)"
           @open-group="(term: string) => $emit('open-group', term)"
           @update:count="(count: number | null) => (groupsCount = count)"
+          @update:loading="(busy: boolean) => (groupsLoading = busy)"
         />
         <TracesSearchResultList
           v-else
@@ -355,7 +379,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :show-header="showHeader"
           :current-page="searchObj.data.resultGrid.currentPage + 1"
           :rows-per-page="searchObj.meta.resultGrid.rowsPerPage"
-          :show-pagination="searchObj.meta.resultGrid.showPagination && !countPending"
+          :show-pagination="
+            (searchObj.meta.resultGrid.showPagination || (countUnavailable && totalPages > 1)) &&
+            !countPending
+          "
+          :page-count="countUnavailable ? totalPages : undefined"
           :sort-by="searchObj.meta.resultGrid.sortBy"
           :sort-order="searchObj.meta.resultGrid.sortOrder"
           :search-mode="searchObj.meta.searchMode"
@@ -412,6 +440,7 @@ import {
   isRowQuery,
   matchAllToStrMatch,
   MATCH_ALL_FALLBACK_FIELD,
+  openEndedPageCount,
   resultKeys,
   resultShape,
   type TracesSqlShape,
@@ -427,7 +456,9 @@ import type { SelectModelValue } from "@/lib/forms/Select/OSelect.types";
 import OPagination from "@/lib/navigation/Pagination/OPagination.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import OCollapsible from "@/lib/core/Collapsible/OCollapsible.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
+import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import TracesMetricsPlaceholder from "./metrics/TracesMetricsPlaceholder.vue";
 import ORegionStatus from "@/lib/feedback/RegionStatus/ORegionStatus.vue";
 import { useRegionLoading } from "@/lib/feedback/RegionStatus/useRegionLoading";
@@ -451,7 +482,9 @@ export default defineComponent({
     OPagination,
     OTag,
     OBanner,
+    OCollapsible,
     OSkeleton,
+    OInlineNotice,
     ORegionStatus,
     TracesSearchResultList,
     TracesSqlResultTable,
@@ -841,6 +874,7 @@ export default defineComponent({
     ]);
 
     const groupsCount = ref<number | null>(null);
+    const groupsLoading = ref(false);
 
     const groupsColumns = computed(() => {
       if (!groupsShown.value) return [];
@@ -852,9 +886,19 @@ export default defineComponent({
     // The count runs after the rows, so until it answers there is no total to show.
     const countPending = computed(() => searchObj.data.queryResults?.countPending === true);
     const regionBusy = computed(() => props.pending || searchObj.loading || countPending.value);
-    const regionNoun = computed<RegionNoun>(() =>
-      searchObj.meta.searchMode === "spans" ? "spans" : "traces",
+    // With no total the pager still pages, up to one page past a full one.
+    const countUnavailable = computed(
+      () => !countPending.value && searchObj.data.queryResults?.countFailed === true,
     );
+    const regionNoun = computed<RegionNoun>(() => {
+      if (groupsShown.value) return "groups";
+      if (sqlRowsOnly.value) return "rows";
+      return searchObj.meta.searchMode === "spans" ? "spans" : "traces";
+    });
+    const regionCount = computed(() => {
+      if (groupsShown.value) return groupsCount.value ?? 0;
+      return sqlRowsOnly.value ? hits.value.length : resultTotal.value;
+    });
 
     // Another stream or mode is another count, so its previous value is never kept.
     // A failed count with nothing kept has no total; the page size is not one.
@@ -876,7 +920,9 @@ export default defineComponent({
     const headerDimmed = computed(() => countSettled.dimmed.value);
     const pagerShown = computed(
       () =>
-        (searchObj.meta.resultGrid.showPagination || countState.value.loading) &&
+        (searchObj.meta.resultGrid.showPagination ||
+          countState.value.loading ||
+          (countUnavailable.value && totalPages.value > 1)) &&
         !sqlRowsOnly.value,
     );
     const pagerInert = computed(() => headerDimmed.value || countState.value.loading);
@@ -908,6 +954,13 @@ export default defineComponent({
       { immediate: true },
     );
     const totalPages = computed(() => {
+      if (countUnavailable.value) {
+        return openEndedPageCount(
+          searchObj.data.resultGrid.currentPage + 1,
+          searchObj.data.queryResults?.hits?.length ?? 0,
+          searchObj.meta.resultGrid.rowsPerPage,
+        );
+      }
       const total = searchObj.data.queryResults?.total ?? settledTotal.value;
       return total && searchObj.meta.resultGrid.rowsPerPage
         ? Math.max(1, Math.ceil(total / searchObj.meta.resultGrid.rowsPerPage))
@@ -918,8 +971,9 @@ export default defineComponent({
     let pageShown = true;
     onDeactivated(() => (pageShown = false));
     onActivated(() => (pageShown = true));
+    // The Groups table loads its own rows after the main run, so the result waits for its count.
     const region = useRegionLoading({
-      busy: () => regionBusy.value,
+      busy: () => regionBusy.value || (groupsShown.value && groupsLoading.value),
       noun: () => regionNoun.value,
       error: () =>
         pageShown && searchObj.meta.refreshFailedAt && searchObj.meta.lastRunAt
@@ -931,7 +985,9 @@ export default defineComponent({
       result: () =>
         !pageShown || searchObj.data.errorMsg?.trim()?.length || props.pending
           ? null
-          : resultText(t, { count: resultTotal.value, noun: regionNoun.value }),
+          : groupsShown.value && groupsCount.value === null
+            ? null
+            : resultText(t, { count: regionCount.value, noun: regionNoun.value }),
     });
 
     const resetRowSelection = () => {
@@ -1020,6 +1076,7 @@ export default defineComponent({
       searchPerformed,
       showHeader,
       countPending,
+      countUnavailable,
       countState,
       countLabel,
       countNoun,
@@ -1029,6 +1086,7 @@ export default defineComponent({
       shownErrorCount,
       regionBusy,
       regionNoun,
+      regionCount,
       region,
       rememberScrollTop,
       changePage,
@@ -1039,6 +1097,7 @@ export default defineComponent({
       spanControlsShown,
       groupByFields,
       groupsCount,
+      groupsLoading,
       groupsColumns,
       totalPages,
       openComparison,
