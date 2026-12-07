@@ -128,7 +128,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         />
       </template>
       <template #cell-last_satisfied_at="{ row }">
-        <span class="inline-flex min-w-0 items-center gap-1.5">
+        <span
+          class="inline-flex min-w-0 items-center gap-1.5"
+          :data-test="`dashboard-alert-list-panel-satisfied-${row.id}`"
+        >
           <span
             v-if="['hot', 'warm'].includes(recencyLevel(row.lastSatisfiedAt))"
             class="h-1.5 w-1.5 shrink-0 rounded-full"
@@ -144,7 +147,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             mode="absolute"
             :timezone="store.state.timezone"
             :empty-label="t('alerts.anomaly.retrainNever')"
-            :data-test="`dashboard-alert-list-panel-satisfied-${row.id}`"
           />
         </span>
       </template>
@@ -152,7 +154,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OEmptyState
           size="inline"
           icon="notifications"
-          :title="t('dashboard.alertListEmpty')"
+          :title="emptyTitle"
           :backdrop="false"
           data-test="dashboard-alert-list-panel-empty"
         />
@@ -180,15 +182,18 @@ import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { COL } from "@/lib/core/Table/OTable.types";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import { alertListPanelQuery } from "@/utils/dashboard/alertListPanelQuery";
+import { useAlertListFolders } from "@/composables/dashboard/useAlertListFolders";
 import { isFiringOutcome, outcomeLabel, shouldShowRunOutcome } from "@/utils/alerts/runOutcome";
-import { convertUnixToDateFormat } from "@/utils/date";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { formatTimestampInTimezoneOrLocal } from "@/utils/date";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { buildAlertListRows, type AlertListRow } from "@/utils/dashboard/alertListPanel";
 
 const props = defineProps<{
   config?: Record<string, any> | null;
   /** Changes on every dashboard, panel, auto or kiosk refresh. */
   refreshSignal?: unknown;
+  /** The panel's "No data text"; replaces the empty-state title when set. */
+  emptyText?: I18nText | null;
 }>();
 
 const { t } = useI18nTyped();
@@ -216,12 +221,34 @@ const rows = computed<AlertListRow[]>(() =>
   buildAlertListRows(query.data.value?.alerts ?? [], props.config),
 );
 
+// Asked only by an empty panel with a folder, so a panel showing rows costs no extra call.
+const { unavailable: folderUnavailable } = useAlertListFolders(
+  org,
+  folder,
+  computed(
+    () =>
+      !!org.value &&
+      !!folder.value &&
+      query.isSuccess.value &&
+      !query.data.value?.forbidden &&
+      !rows.value.length,
+  ),
+);
+// A missing folder names the real cause, so it wins over the panel's own "No data text".
+const emptyTitle = computed<I18nText>(() =>
+  folderUnavailable.value
+    ? t("dashboard.alertListPanelFolderUnavailable")
+    : props.emptyText || t("dashboard.alertListEmpty"),
+);
+
 // Columns, labels and widths follow the Alerts page list (read-only: no selection, sorting or actions).
 const columns = computed<OTableColumnDef<AlertListRow>[]>(() => [
   {
     id: "name",
     accessorKey: "name",
     header: t("alerts.name"),
+    // Without rows the filler would take only the leftover beside the fixed columns.
+    minSize: COL.name,
     meta: { align: "left", autoWidth: true, fillRemaining: true, isName: true },
   },
   {
@@ -277,7 +304,11 @@ const isAckedFiring = (row: AlertListRow): boolean =>
 // The outcome is the result of the last evaluation, so it is always qualified with when that ran.
 const runOutcomeTooltip = (row: AlertListRow) => {
   const at = row.lastOutcomeAt
-    ? convertUnixToDateFormat(row.lastOutcomeAt, "YYYY-MM-DD HH:mm:ss")
+    ? formatTimestampInTimezoneOrLocal(
+        row.lastOutcomeAt,
+        "YYYY-MM-DD HH:mm:ss",
+        store.state.timezone,
+      )
     : null;
   const label = outcomeLabel(
     row.lastOutcome,

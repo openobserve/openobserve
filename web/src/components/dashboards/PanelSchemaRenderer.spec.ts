@@ -617,6 +617,30 @@ describe("PanelSchemaRenderer", () => {
       expect(wrapper.find('[data-test="no-data"]').text()).toContain("No Data");
     });
 
+    it("hands the panel's empty-state text to the alert list", async () => {
+      const AlertListStub = {
+        name: "AlertListPanelRenderer",
+        props: ["config", "refreshSignal", "emptyText"],
+        template: '<div data-test="alert-list-stub" />',
+      };
+      const mountAlertList = async (config: Record<string, unknown>) => {
+        wrapper = createWrapper(
+          {
+            panelSchema: { ...defaultProps.panelSchema, type: "alert-list", queries: [], config },
+            variablesData: { values: [{ name: "team", value: "payments", type: "custom" }] },
+          },
+          { stubs: { AlertListPanelRenderer: AlertListStub } },
+        );
+        await flushPromises();
+        return wrapper.findComponent({ name: "AlertListPanelRenderer" });
+      };
+
+      const custom = await mountAlertList({ no_data_text: "Nothing for $team" });
+      expect(String(custom.props("emptyText"))).toBe("Nothing for payments");
+      wrapper.unmount();
+      expect((await mountAlertList({})).props("emptyText")).toBeNull();
+    });
+
     it("clears a stale custom_chart error when switching to another chart type", async () => {
       vi.mocked(usePanelDataLoader).mockReturnValueOnce({
         data: ref([]),

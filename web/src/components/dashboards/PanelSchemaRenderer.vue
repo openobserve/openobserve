@@ -107,6 +107,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-else-if="panelSchema.type == 'alert-list'"
           :config="panelSchema.config"
           :refresh-signal="selectedTimeObj"
+          :empty-text="customNoDataText ? noDataTitle : null"
         />
         <FlameGraphPanelRenderer
           v-else-if="panelSchema.type == 'flame-graph'"

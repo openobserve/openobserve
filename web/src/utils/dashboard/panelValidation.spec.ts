@@ -21,6 +21,7 @@ import {
   unsupportedChoiceEdits,
   validateConditions,
   validateDashboardJson,
+  validateImportedDashboardJson,
   validatePanel,
   validateSQLPanelFields,
 } from "@/utils/dashboard/panelValidation";
@@ -988,13 +989,24 @@ describe("validatePanel on the alert list", () => {
   });
 
   it("checks the allowed values and types of the new keys", () => {
+    const unsupported = (label: I18nKey, value: string) =>
+      gt("dashboard.utils.unsupportedConfigValue", { setting: gt(label), value });
+    const outOfRange = gt("dashboard.utils.configValueOutOfRange", {
+      setting: gt("dashboard.alertListMax"),
+      min: "1",
+      max: "1000",
+    });
     expect(
       run({ alert_list_sort: "time", alert_list_state: ["firing", "paused"], alert_list_max: 5 }),
     ).toEqual([]);
-    expect(run({ alert_list_sort: "owner" })).toHaveLength(1);
-    expect(run({ alert_list_state: ["firing", "muted"] })).toHaveLength(1);
-    expect(run({ alert_list_max: 0 })).toHaveLength(1);
-    expect(run({ alert_list_max: 5000 })).toHaveLength(1);
+    expect(run({ alert_list_sort: "owner" })).toEqual([
+      unsupported("dashboard.alertListSort", "owner"),
+    ]);
+    expect(run({ alert_list_state: ["firing", "muted"] })).toEqual([
+      unsupported("dashboard.alertListState", "muted"),
+    ]);
+    expect(run({ alert_list_max: 0 })).toEqual([outOfRange]);
+    expect(run({ alert_list_max: 5000 })).toEqual([outOfRange]);
   });
 
   it("does not allow the alert list on PromQL", () => {
@@ -1022,6 +1034,84 @@ describe("validatePanel on the alert list", () => {
       ],
     });
     expect(errors.filter((error) => /unsupported|not supported/i.test(error))).toEqual([]);
+  });
+});
+describe("validateImportedDashboardJson panel settings", () => {
+  const dashboard = (config: Record<string, unknown>, type = "alert-list", id = "p-alerts") => ({
+    dashboardId: "d",
+    title: "t",
+    version: "v3",
+    tabs: [
+      {
+        tabId: "default",
+        name: "Default",
+        panels: [
+          {
+            type,
+            id,
+            title: "t",
+            layout: { x: 0, y: 0, w: 1, h: 1, i: "1" },
+            queries: [{ query: "", customQuery: false, fields: {} }],
+            config,
+          },
+        ],
+      },
+    ],
+  });
+  const importErrors = (config: Record<string, unknown>, type?: string, id?: string) =>
+    validateImportedDashboardJson(gt, dashboard(config, type, id));
+  const listError = (id: string, label: I18nKey, value: string) =>
+    gt("dashboard.utils.panelErrorPrefix", {
+      id,
+      error: gt("dashboard.utils.unsupportedConfigValue", { setting: gt(label), value }),
+    });
+
+  it("leaves Edit JSON's gate as it was, so a stored value only an import refuses still saves", () => {
+    const stored = dashboard({ alert_list_max: 5000, alert_list_state: ["silenced"] });
+    expect(validateDashboardJson(gt, stored)).toEqual([]);
+    expect(validateImportedDashboardJson(gt, stored)).toHaveLength(2);
+  });
+
+  it("refuses the range and list values the panel editor refuses", () => {
+    const errors = importErrors({
+      alert_list_max: 5000,
+      alert_list_state: ["silenced", "firing"],
+      alert_list_sort: "bogus",
+      alert_list_folder: "does_not_exist_123",
+    });
+    expect(errors).toEqual([
+      listError("p-alerts", "dashboard.alertListState", "silenced"),
+      gt("dashboard.utils.panelErrorPrefix", {
+        id: "p-alerts",
+        error: gt("dashboard.utils.configValueOutOfRange", {
+          setting: gt("dashboard.alertListMax"),
+          min: "1",
+          max: "1000",
+        }),
+      }),
+    ]);
+  });
+
+  it("refuses another panel type's range and list values the same way", () => {
+    expect(importErrors({ table_footer_calcs: ["bogus"] }, "table", "p-table")).toEqual([
+      listError("p-table", "dashboard.tableFooterCalcs", "bogus"),
+    ]);
+    expect(importErrors({ gauge_segments: 1 }, "gauge", "p-gauge")).toContain(
+      gt("dashboard.utils.panelErrorPrefix", {
+        id: "p-gauge",
+        error: gt("dashboard.utils.configValueOutOfRange", {
+          setting: gt("dashboard.gaugeSegments"),
+          min: "2",
+          max: "100",
+        }),
+      }),
+    );
+  });
+
+  it("accepts in-range values and an unknown single choice, which a newer version may add", () => {
+    expect(
+      importErrors({ alert_list_max: 5, alert_list_state: ["firing"], alert_list_sort: "bogus" }),
+    ).toEqual([]);
   });
 });
 describe("validatePanel on the flame graph", () => {

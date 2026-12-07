@@ -1428,7 +1428,10 @@ import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import useStreams from "@/composables/useStreams";
 
-import { convertUnixToDateFormat as convertUnixToFormat } from "@/utils/date";
+import {
+  convertUnixToDateFormat as convertUnixToFormat,
+  formatTimestampInTimezoneOrLocal,
+} from "@/utils/date";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import {
   isErrorOutcome,
@@ -2019,7 +2022,13 @@ export default defineComponent({
     // Never present the outcome as live state: it is the result of the LAST
     // evaluation, so it is always qualified with when that ran.
     const runOutcomeTooltip = (row: any) => {
-      const at = row?.last_outcome_at ? convertUnixToDateFormat(row.last_outcome_at) : null;
+      const at = row?.last_outcome_at
+        ? formatTimestampInTimezoneOrLocal(
+            row.last_outcome_at,
+            "YYYY-MM-DD HH:mm:ss",
+            store.state.timezone,
+          )
+        : null;
       // Pass every label: outcomeLabel's own defaults are English.
       const label = outcomeLabel(
         row?.last_outcome,
