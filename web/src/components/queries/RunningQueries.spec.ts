@@ -169,8 +169,15 @@ describe("RunningQueries", () => {
     summary().vm.$emit("drill", groups[1]);
     await flushPromises();
 
-    expect(wrapper.findComponent(RunningQueriesFilters).props("view")).toBe("all");
-    expect((list().props("rows") as any[]).every((r) => r.user_id === "a@x.com")).toBe(true);
+    const filters = wrapper.findComponent(RunningQueriesFilters);
+    expect(filters.props("view")).toBe("all");
+    expect(filters.props("user")).toBe("a@x.com");
+    expect(filters.props("search")).toBe("");
+    expect((list().props("rows") as any[]).map((r) => r.trace_id)).toEqual(["t-new", "t-queued"]);
+
+    filters.vm.$emit("update:user", null);
+    await flushPromises();
+    expect(list().props("rows")).toHaveLength(3);
     expect(analytics.track).toHaveBeenCalledWith("query_management_user_drilled_down");
   });
 
@@ -219,6 +226,19 @@ describe("RunningQueries", () => {
     expect(list().props("selectedIds")).toEqual([]);
   });
 
+  it("leaves selected rows that the filters hide out of a bulk cancel", async () => {
+    list().vm.$emit("update:selectedIds", ["org-b/t-old", "org-a/t-queued"]);
+    wrapper.findComponent(RunningQueriesFilters).vm.$emit("update:states", ["waiting"]);
+    await flushPromises();
+
+    list().vm.$emit("cancel:selected");
+    await confirm();
+
+    expect(SearchService.cancel_running_queries).toHaveBeenCalledWith("default", [
+      { trace_id: "t-queued", org_id: "org-a" },
+    ]);
+  });
+
   it("sends nothing when the dialog is dismissed", async () => {
     list().vm.$emit("cancel", (list().props("rows") as any[])[0]);
     dialog().vm.$emit("update:cancel");
@@ -255,6 +275,11 @@ describe("RunningQueries", () => {
 
     expect(wrapper.findComponent(RunningQueryDetails).exists()).toBe(true);
     expect(wrapper.find('[data-test="running-queries-details-cancel-btn"]').exists()).toBe(false);
+
+    const stoppedAt = wrapper.findComponent(RunningQueryDetails).props("now");
+    (wrapper.vm as any).$.setupState.now = stoppedAt + 60_000;
+    await flushPromises();
+    expect(wrapper.findComponent(RunningQueryDetails).props("now")).toBe(stoppedAt);
   });
 
   it("shows the no-access state on a 403", async () => {

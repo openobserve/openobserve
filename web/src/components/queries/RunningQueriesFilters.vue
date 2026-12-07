@@ -31,6 +31,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         {{ t("queries.byUser") }}
       </OToggleGroupItem>
     </OToggleGroup>
+    <OFilterToken
+      v-if="user !== null"
+      :field="t('queries.user')"
+      :operator="raw('=')"
+      :value="user ? raw(user) : t('queries.noUser')"
+      removable
+      class="self-center"
+      data-test="running-queries-user-filter"
+      @remove="user = null"
+    />
     <div class="min-w-0 flex-1 max-md:min-w-40 md:min-w-48">
       <OInput
         v-model="search"
@@ -79,6 +89,7 @@ import { computed } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
+import OFilterToken from "@/lib/core/Badge/OFilterToken.vue";
 import type { SelectOption } from "@/lib/forms/Select/OSelect.types";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
@@ -99,6 +110,7 @@ const props = defineProps<{
 
 const view = defineModel<QueryView>("view", { required: true });
 const search = defineModel<string>("search", { required: true });
+const user = defineModel<string | null>("user", { required: true });
 const sources = defineModel<QuerySource[]>("sources", { required: true });
 const states = defineModel<QueryStateKey[]>("states", { required: true });
 

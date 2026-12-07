@@ -17,7 +17,7 @@ import type { CancelTarget, RunningQueryStatus } from "@/services/query_manager.
 import { matchesAnyKey } from "@/utils/filterKeys";
 import { timestampToTimezoneDate } from "@/utils/timezone";
 
-/** Backend `SearchEventType` values, with `_values` renamed and anything unknown folded into `other`. */
+/** Backend `SearchEventType` values under readable names; anything unknown folds into `other`. */
 export const QUERY_SOURCES = [
   "ui",
   "dashboards",
@@ -36,6 +36,13 @@ export const QUERY_SOURCES = [
 export type QuerySource = (typeof QUERY_SOURCES)[number];
 export type QueryStateKey = "processing" | "waiting";
 export type AgeTone = "error" | "warning" | null;
+
+// The API serializes the enum with serde `lowercase` (`derivedstream`); its Display form has underscores.
+const SOURCE_ALIASES = new Map<string, QuerySource>([
+  ["_values", "values"],
+  ["derivedstream", "derived_stream"],
+  ["searchjob", "search_job"],
+]);
 
 const DURATION_UNITS = [
   ["d", 86_400],
@@ -82,14 +89,16 @@ export interface UserQueryGroup {
 
 export interface RowFilters {
   search: string;
+  /** Exact user id from a drill-down; null means every user. */
+  user: string | null;
   sources: QuerySource[];
   states: QueryStateKey[];
 }
 
-const toSource = (searchType?: string): QuerySource => {
-  const key = searchType === "_values" ? "values" : searchType;
-  return QUERY_SOURCES.find((source) => source === key) ?? "other";
-};
+const toSource = (searchType = ""): QuerySource =>
+  SOURCE_ALIASES.get(searchType) ??
+  QUERY_SOURCES.find((source) => source === searchType) ??
+  "other";
 
 const joinNames = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(" / ");
 
@@ -151,8 +160,10 @@ export const shortDuration = (seconds: number): string => {
     .join(" ");
 };
 
-/** The searched window as `start → end tz`; query times are in microseconds. */
+/** The searched window as `start → end tz`, empty when the status carried no query. */
 export const queryWindow = (row: RunningQueryRow, timezone?: string): string => {
+  if (!row.start_time && !row.end_time) return "";
+
   const format = (micros: number) =>
     timestampToTimezoneDate(micros / 1000, timezone, "yyyy-MM-dd HH:mm");
   return `${format(row.start_time)} → ${format(row.end_time)} ${timezone ?? ""}`.trim();
@@ -176,6 +187,7 @@ export const matchesSearch = (row: RunningQueryRow, search: string) => {
 export const scopeRows = (rows: RunningQueryRow[], filters: Omit<RowFilters, "states">) =>
   rows.filter(
     (row) =>
+      (filters.user === null || row.user_id === filters.user) &&
       (!filters.sources.length || filters.sources.includes(row.source)) &&
       matchesSearch(row, filters.search),
   );

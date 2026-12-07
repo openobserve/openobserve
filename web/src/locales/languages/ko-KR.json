@@ -18152,7 +18152,8 @@
       "rum": "RUM",
       "insights": "인사이트",
       "other": "기타"
-    }
+    },
+    "noUser": "사용자 없음"
   },
   "traces": {
     "groups": {

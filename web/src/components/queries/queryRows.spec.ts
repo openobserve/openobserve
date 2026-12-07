@@ -19,6 +19,7 @@ import {
   ageTone,
   filterRows,
   groupByUser,
+  queryWindow,
   runningSeconds,
   scopeRows,
   shortDuration,
@@ -56,6 +57,9 @@ describe("queryRows", () => {
     expect(toRow(status({ search_type: "dashboards" })).source).toBe("dashboards");
     expect(toRow(status({ search_type: "derived_stream" })).source).toBe("derived_stream");
     expect(toRow(status({ search_type: "_values" })).source).toBe("values");
+    expect(toRow(status({ search_type: "derivedstream" })).source).toBe("derived_stream");
+    expect(toRow(status({ search_type: "searchjob" })).source).toBe("search_job");
+    expect(toRow(status({ search_type: "constructor" })).source).toBe("other");
     expect(toRow(status({ search_type: "future_kind" })).source).toBe("other");
     expect(toRow(status({ search_type: undefined })).source).toBe("other");
   });
@@ -103,10 +107,12 @@ describe("queryRows", () => {
       toRow(status({ trace_id: "def", user_id: "b@x.com" })),
     ];
 
-    expect(scopeRows(rows, { search: "NGINX", sources: [] }).map((r) => r.trace_id)).toEqual([
-      "abc",
-    ]);
-    expect(scopeRows(rows, { search: "b@x", sources: [] }).map((r) => r.trace_id)).toEqual(["def"]);
+    expect(
+      scopeRows(rows, { search: "NGINX", user: null, sources: [] }).map((r) => r.trace_id),
+    ).toEqual(["abc"]);
+    expect(
+      scopeRows(rows, { search: "b@x", user: null, sources: [] }).map((r) => r.trace_id),
+    ).toEqual(["def"]);
   });
 
   it("ORs the state chips within the search and source scope", () => {
@@ -117,13 +123,32 @@ describe("queryRows", () => {
       toRow(status({ trace_id: "dash", search_type: "dashboards", created_at: secondsAgo(400) })),
     ];
     const ids = (states: ("processing" | "waiting")[], sources: ("ui" | "dashboards")[] = []) =>
-      filterRows(rows, { search: "", sources, states }).map((r) => r.trace_id);
+      filterRows(rows, { search: "", user: null, sources, states }).map((r) => r.trace_id);
 
     expect(ids([])).toEqual(["fast", "slow", "queued", "dash"]);
     expect(ids(["waiting"])).toEqual(["queued"]);
     expect(ids(["processing", "waiting"])).toEqual(["fast", "slow", "queued", "dash"]);
     expect(ids(["processing"], ["ui"])).toEqual(["fast", "slow"]);
     expect(ids([], ["ui", "dashboards"])).toEqual(["fast", "slow", "queued", "dash"]);
+  });
+
+  it("narrows to one exact user, an empty user included", () => {
+    const rows = [
+      toRow(status({ trace_id: "al", user_id: "al@x.com" })),
+      toRow(status({ trace_id: "val", user_id: "val@x.com" })),
+      toRow(status({ trace_id: "sys", user_id: undefined })),
+    ];
+    const ids = (user: string | null) =>
+      scopeRows(rows, { search: "", user, sources: [] }).map((r) => r.trace_id);
+
+    expect(ids("al@x.com")).toEqual(["al"]);
+    expect(ids("")).toEqual(["sys"]);
+    expect(ids(null)).toEqual(["al", "val", "sys"]);
+  });
+
+  it("leaves the window empty when the status carried no query", () => {
+    expect(queryWindow(toRow(status({ query: undefined })), "UTC")).toBe("");
+    expect(queryWindow(toRow(status()), "UTC")).toContain("→");
   });
 
   it("groups queries by user with their cancel targets across orgs", () => {

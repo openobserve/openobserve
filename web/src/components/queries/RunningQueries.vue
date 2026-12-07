@@ -105,7 +105,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </OButton>
         </div>
       </template>
-      <RunningQueryDetails v-if="details" :query="details" :now="now" />
+      <RunningQueryDetails v-if="details" :query="details" :now="detailsNow" />
     </ODrawer>
   </OPageLayout>
 </template>
@@ -189,20 +189,29 @@ const rows = computed<RunningQueryRow[]>(() =>
 
 const view = ref<QueryView>("all");
 const search = ref("");
+const user = ref<string | null>(null);
 const sources = ref<QuerySource[]>([]);
 const states = ref<QueryStateKey[]>([]);
 
 const filtered = computed(
-  () => !!search.value.trim() || sources.value.length > 0 || states.value.length > 0,
+  () =>
+    !!search.value.trim() ||
+    user.value !== null ||
+    sources.value.length > 0 ||
+    states.value.length > 0,
 );
 
 const scopedRows = computed(() =>
-  scopeRows(rows.value, { search: search.value, sources: sources.value }),
+  scopeRows(rows.value, { search: search.value, user: user.value, sources: sources.value }),
 );
 
 const sourceCounts = computed(() => {
   const counts: Partial<Record<QuerySource, number>> = {};
-  for (const row of scopeRows(rows.value, { search: search.value, sources: [] })) {
+  for (const row of scopeRows(rows.value, {
+    search: search.value,
+    user: user.value,
+    sources: [],
+  })) {
     counts[row.source] = (counts[row.source] ?? 0) + 1;
   }
   return counts;
@@ -219,7 +228,12 @@ const counts = computed(() => {
 });
 
 const visibleRows = computed(() =>
-  filterRows(rows.value, { search: search.value, sources: sources.value, states: states.value }),
+  filterRows(rows.value, {
+    search: search.value,
+    user: user.value,
+    sources: sources.value,
+    states: states.value,
+  }),
 );
 
 const userGroups = computed(() =>
@@ -228,6 +242,7 @@ const userGroups = computed(() =>
 
 const clearFilters = () => {
   search.value = "";
+  user.value = null;
   sources.value = [];
   states.value = [];
 };
@@ -237,6 +252,7 @@ const filterBindings = computed(() => ({
   sourceCounts: sourceCounts.value,
   view: view.value,
   search: search.value,
+  user: user.value,
   sources: sources.value,
   states: states.value,
   "onUpdate:view": (value: QueryView) => {
@@ -244,6 +260,7 @@ const filterBindings = computed(() => ({
     analytics.track("query_management_tab_switched", { tab: value });
   },
   "onUpdate:search": (value: string) => (search.value = value),
+  "onUpdate:user": (value: string | null) => (user.value = value),
   "onUpdate:sources": (value: QuerySource[]) => (sources.value = value),
   "onUpdate:states": (value: QueryStateKey[]) => (states.value = value),
 }));
@@ -261,24 +278,31 @@ const refreshBindings = computed(() => ({
 const drillIntoUser = (group: { user_id: string }) => {
   analytics.track("query_management_user_drilled_down");
   clearFilters();
-  search.value = group.user_id;
+  user.value = group.user_id;
   view.value = "all";
 };
 
 // Details keep the last copy of a query that has finished, so the drawer does not empty under the reader.
 const details = ref<RunningQueryRow | null>(null);
 const detailsOpen = ref(false);
+// When the open query leaves the list, its clock stops at the last time it was seen running.
+const detailsLastSeen = ref(0);
 const detailsFinished = computed(
   () => !!details.value && !rows.value.some((row) => row.row_key === details.value?.row_key),
 );
+const detailsNow = computed(() => (detailsFinished.value ? detailsLastSeen.value : now.value));
 
 watch(rows, (next) => {
   const fresh = details.value && next.find((row) => row.row_key === details.value?.row_key);
-  if (fresh) details.value = fresh;
+  if (!fresh) return;
+
+  details.value = fresh;
+  detailsLastSeen.value = Date.now();
 });
 
 const openDetails = (row: RunningQueryRow) => {
   details.value = row;
+  detailsLastSeen.value = Date.now();
   detailsOpen.value = true;
   analytics.track("query_management_query_details_opened");
 };
@@ -300,14 +324,15 @@ const requestCancel = (targets: CancelTarget[]) => {
   cancelDialogOpen.value = true;
 };
 
+// Bulk cancel stops only what the filters show, the same set the row actions act on.
 const cancelSelectedQueries = () => {
   const keys = new Set(selectedQueryKeys.value);
-  requestCancel(rows.value.filter((row) => keys.has(row.row_key)).map(toTarget));
+  requestCancel(visibleRows.value.filter((row) => keys.has(row.row_key)).map(toTarget));
 };
 
 const cancelSelectedUsers = () => {
   const users = new Set(selectedUserIds.value);
-  requestCancel(rows.value.filter((row) => users.has(row.user_id)).map(toTarget));
+  requestCancel(visibleRows.value.filter((row) => users.has(row.user_id)).map(toTarget));
 };
 
 const confirmCancel = async () => {

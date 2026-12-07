@@ -58,7 +58,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       />
     </template>
     <template #cell-user_id="{ row }">
-      <OUserCell :value="row.user_id" />
+      <OUserCell :value="row.user_id" :empty-label="t('queries.noUser')" />
     </template>
     <template #cell-waiting="{ row }">
       <span :class="row.waiting ? '' : 'text-text-muted'">{{ row.waiting }}</span>

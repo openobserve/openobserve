@@ -18147,7 +18147,8 @@
       "rum": "RUM",
       "insights": "洞察",
       "other": "其他"
-    }
+    },
+    "noUser": "無使用者"
   },
   "traces": {
     "groups": {

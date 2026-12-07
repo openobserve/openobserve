@@ -18155,7 +18155,8 @@
       "rum": "RUM",
       "insights": "Insights",
       "other": "Other"
-    }
+    },
+    "noUser": "No user"
   },
   "traces": {
     "groups": {

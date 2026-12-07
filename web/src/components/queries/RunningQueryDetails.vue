@@ -34,13 +34,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     />
 
     <ODescriptionList dense label-width="narrow">
-      <ODescriptionItem :label="t('queries.user')">{{ query.user_id }}</ODescriptionItem>
+      <ODescriptionItem :label="t('queries.user')">
+        {{ query.user_id || t("queries.noUser") }}
+      </ODescriptionItem>
       <ODescriptionItem :label="t('queries.organization')">{{ query.org_id }}</ODescriptionItem>
       <ODescriptionItem :label="t('queries.source')">{{ sourceText }}</ODescriptionItem>
       <ODescriptionItem :label="t('queries.runningFor')">
         <RunningDuration :created-at="query.created_at" :now="now" />
       </ODescriptionItem>
-      <ODescriptionItem :label="t('queries.timeRange')">{{ timeRange }}</ODescriptionItem>
+      <ODescriptionItem :label="t('queries.timeRange')">{{ timeRange || EMPTY }}</ODescriptionItem>
       <ODescriptionItem :label="t('queries.queryRange')">
         {{ durationFormatter(query.query_range) }}
       </ODescriptionItem>

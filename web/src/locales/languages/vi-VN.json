@@ -18152,7 +18152,8 @@
       "rum": "RUM",
       "insights": "Thông tin chi tiết",
       "other": "Khác"
-    }
+    },
+    "noUser": "Không có người dùng"
   },
   "traces": {
     "groups": {

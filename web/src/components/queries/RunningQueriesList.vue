@@ -59,7 +59,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       />
     </template>
     <template #cell-user_id="{ row }">
-      <OUserCell :value="row.user_id" />
+      <OUserCell :value="row.user_id" :empty-label="t('queries.noUser')" />
     </template>
     <template #cell-sql="{ row }">
       <OTruncatedText class="font-mono text-xs">{{ row.sql }}</OTruncatedText>
@@ -148,7 +148,11 @@ const store = useStore();
 const sourceLabel = useQuerySourceLabel();
 
 const rangeTooltip = (row: RunningQueryRow) =>
-  raw(`${durationFormatter(row.query_range)} · ${queryWindow(row, store.state.timezone)}`);
+  raw(
+    [durationFormatter(row.query_range), queryWindow(row, store.state.timezone)]
+      .filter(Boolean)
+      .join(" · "),
+  );
 
 const defaultColumnVisibility = {
   org_id: false,

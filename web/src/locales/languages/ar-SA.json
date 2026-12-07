@@ -18152,7 +18152,8 @@
       "rum": "RUM",
       "insights": "الرؤى",
       "other": "أخرى"
-    }
+    },
+    "noUser": "لا يوجد مستخدم"
   },
   "traces": {
     "groups": {

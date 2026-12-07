@@ -18152,7 +18152,8 @@
       "rum": "RUM",
       "insights": "İçgörüler",
       "other": "Diğer"
-    }
+    },
+    "noUser": "Kullanıcı yok"
   },
   "traces": {
     "groups": {
