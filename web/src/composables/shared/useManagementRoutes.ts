@@ -98,7 +98,7 @@ const useManagementRoutes = () => {
     },
   ];
 
-  // Old Autobot settings links: toolsets and memory have their own pages; pure Cloud registers neither.
+  // Old assistant settings links: toolsets and memory have their own pages; pure Cloud registers neither.
   const selfHosted = config.isEnterprise == "true" || config.isCloud != "true";
   routes[0].children.push({
     path: "assistant/:tab?",

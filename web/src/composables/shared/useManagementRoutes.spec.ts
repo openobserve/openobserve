@@ -1095,7 +1095,7 @@ describe("useManagementRoutes for assistant settings, AI Toolsets, AI Memory and
     expect(routeGuard).toHaveBeenCalled();
   });
 
-  it("registers no Autobot settings page, only a redirect", () => {
+  it("registers no assistant settings page, only a redirect", () => {
     expect(child((r: any) => r.name === "assistantSettings")).toBeUndefined();
     expect(legacy().component).toBeUndefined();
   });
