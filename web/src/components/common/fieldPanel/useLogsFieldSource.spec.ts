@@ -1402,6 +1402,31 @@ describe("useLogsFieldSource", () => {
       },
     );
 
+    it.each([
+      { include: ["true"], exclude: [], written: "is_filtered is true" },
+      { include: ["false"], exclude: [], written: "is_filtered is false" },
+      { include: [], exclude: ["true"], written: "is_filtered is not true" },
+      { include: [], exclude: ["false"], written: "is_filtered is not false" },
+    ])(
+      "reads back $written as the boolean value it wrote, not the missing-value row",
+      async ({ include, exclude, written }) => {
+        seed([stream("s1", { schema: [{ name: "is_filtered", type: "Boolean" }] })]);
+        searchObj.data.stream.selectedStreamFields = [
+          field("is_filtered", { dataType: "Boolean" }),
+        ];
+        source.addValueFilters("is_filtered", include, exclude);
+        expect(searchObj.data.stream.addToFilter).toBe(written);
+        searchObj.data.query = searchObj.data.stream.addToFilter;
+        await nextTick();
+        expect(source.activeIncludeValues.value).toEqual(
+          include.length ? { is_filtered: include } : {},
+        );
+        expect(source.activeExcludeValues.value).toEqual(
+          exclude.length ? { is_filtered: exclude } : {},
+        );
+      },
+    );
+
     it("asks the search bar to drop a field's filter when its last value is unticked", () => {
       source.removeFieldFilter("level");
       expect(searchObj.data.stream.removeFilterField).toBe("level");
