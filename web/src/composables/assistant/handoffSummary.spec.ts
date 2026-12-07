@@ -57,6 +57,12 @@ describe("handoffSummary", () => {
     expect(summary).toHaveBeenCalledWith("org", "s1", "t1");
   });
 
+  it("drops claim markers outside code from the summary", async () => {
+    summary.mockReturnValue(answer("Latency rose [^call_1].\n```\ngrep '[^a-z]'\n```"));
+    const { text } = await handoffSummary("org", "s1", "t-claims");
+    expect(text).toBe("Latency rose.\n```\ngrep '[^a-z]'\n```");
+  });
+
   it("asks again after a new answer", async () => {
     summary.mockReturnValue(answer("x"));
     await handoffSummary("org", "s1", "t1");

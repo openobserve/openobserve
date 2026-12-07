@@ -52,6 +52,7 @@ describe("MemberSubscription.vue", () => {
           identifier: "test-org-id",
           name: "Test Organization",
         },
+        zoConfig: { sso_link_lifetime_minutes: 120 },
       },
     });
 
@@ -88,6 +89,10 @@ describe("MemberSubscription.vue", () => {
           $store: store,
         },
         stubs: {
+          SsoCodeDialog: {
+            template: '<div data-test="sso-code-dialog-stub" :org="org" :email="email" />',
+            props: ["org", "email"],
+          },
           SanitizedHtmlRenderer: {
             template:
               '<div class="sanitized-html" data-test="sanitized-html">{{ htmlContent }}</div>',
@@ -283,6 +288,26 @@ describe("MemberSubscription.vue", () => {
         "test-org-id",
       );
       expect(wrapper.vm.status).toBe("completed");
+    });
+
+    it("asks for the emailed code on a 202 and opens the joined org once it matches", async () => {
+      wrapper = createWrapper("#sub_key=test-token&org_id=test-org-id", true);
+      mockOrganizationsService.process_subscription.mockResolvedValue({
+        status: 202,
+        data: { proof: "code", email: "c•••l@x.io", org: "Org One" },
+      });
+      const processSubscriptionSpy = vi.spyOn(wrapper.vm, "ProcessSubscription");
+      processSubscriptionSpy.mockRestore();
+
+      await wrapper.vm.ProcessSubscription("test-token", "confirm");
+      await wrapper.vm.$nextTick();
+
+      const dialog = wrapper.find('[data-test="sso-code-dialog-stub"]');
+      expect(dialog.attributes()).toMatchObject({ org: "Org One", email: "c•••l@x.io" });
+
+      window.location.href = "";
+      wrapper.vm.joinedByCode();
+      expect(window.location.href).toBe("/organizations?org_identifier=test-org-id");
     });
 
     it("should handle successful subscription with organization data", async () => {

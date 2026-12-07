@@ -165,10 +165,12 @@ export function agentMatches(id: AgentId, name: string, query: string): boolean 
   const typed = query.trim().toLowerCase();
   if (!typed) return true;
   const label = name.toLowerCase();
+  const words = name
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/\s+/);
   return (
-    label.startsWith(typed) ||
-    label.split(/\s+/).some((word) => word.startsWith(typed)) ||
-    id.startsWith(typed)
+    label.startsWith(typed) || words.some((word) => word.startsWith(typed)) || id.startsWith(typed)
   );
 }
 

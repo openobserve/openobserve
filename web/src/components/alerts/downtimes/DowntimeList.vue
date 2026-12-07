@@ -618,6 +618,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed, ref, watch } from "vue";
 import { useStore } from "vuex";
 import { useRoute, useRouter } from "vue-router";
+import { useActiveFolderContext } from "@/composables/contextProviders/activeFolder";
 import { useMutation, useQuery } from "@tanstack/vue-query";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import analytics from "@/services/product_analytics";
@@ -782,6 +783,7 @@ const landed = ref(!!route.query.folder);
 // With no permitted folder the page keeps landing on "default", as before the list answered.
 const landingFolder = () => folderDefault.folderId.value ?? DEFAULT_DOWNTIME_FOLDER;
 const activeFolderId = ref<string>((route.query.folder as string) || landingFolder());
+useActiveFolderContext("downtimes", () => activeFolderId.value);
 
 const showFolder = (folderId: string) => {
   activeFolderId.value = folderId;

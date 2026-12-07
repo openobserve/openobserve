@@ -40,11 +40,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <h1
           ref="heading"
           tabindex="-1"
-          class="text-text-heading min-w-0 text-xl font-semibold outline-none"
+          class="text-text-heading min-w-0 truncate text-xl font-semibold outline-none"
+          :title="String(title)"
           :aria-describedby="descriptionId"
           data-test="assistant-shared-title"
         >
-          <OTruncatedText>{{ title }}</OTruncatedText>
+          {{ title }}
         </h1>
         <div
           :id="descriptionId"
@@ -126,6 +127,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             @select="emit('copyMarkdown')"
             >{{ t("assistant.shared.copyMarkdown") }}</ODropdownItem
           >
+          <slot name="menu" />
         </ODropdown>
       </div>
     </div>
@@ -168,7 +170,6 @@ import { shareUrl } from "@/components/ai-assistant/share/chatShare";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OText from "@/lib/core/Typography/OText.vue";
-import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import { raw, useI18nTyped } from "@/types/i18n";

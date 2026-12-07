@@ -391,6 +391,12 @@ export function sqlPaging(
   return { from: currentPage * rowsPerPage, size: rowsPerPage, paged: true };
 }
 
+/** Pages to offer with no total: one more while the 1-based page came back full. */
+export function openEndedPageCount(page: number, hitsOnPage: number, rowsPerPage: number): number {
+  const current = Math.max(1, page);
+  return rowsPerPage > 0 && hitsOnPage >= rowsPerPage ? current + 1 : current;
+}
+
 /** The statement SQL mode starts from: the filter as the WHERE, newest spans first. */
 export function buildTracesSql(stream: string, filter: string): string {
   const where = filter.trim() ? ` WHERE ${filter.trim()}` : "";

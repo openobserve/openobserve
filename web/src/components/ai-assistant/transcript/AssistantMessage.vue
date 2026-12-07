@@ -131,15 +131,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <AssistantAgentIdentity v-if="agent !== DEFAULT_AGENT" size="meta" :agent="agent" />
       <slot name="versions" />
     </div>
-    <slot name="status" />
-    <!-- The steps ran before the answer was written, so they open above it in every view -->
-    <AssistantQueriesGroup
-      v-if="!live && !inPane"
-      section="trail"
-      :message="message"
-      :readonly="readonly"
-      :turn="turn"
-    />
     <template v-for="item in rendered" :key="item.key">
       <!-- Inline-size containment keeps a 20k-character line from setting the transcript's width; layout and paint containment keep a filling part's repaint inside its block (Q1) -->
       <div
@@ -159,6 +150,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :live="item.live"
             :org="org"
             :openable="entitiesOpenable"
+            :range="turnRange"
           />
           <AssistantMarkdownCode
             v-else-if="fenceBlock(item.key, part)"
@@ -272,14 +264,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :turn-id="turn?.turnId"
       :readonly="readonly"
     />
+    <OText
+      v-if="liveNarration"
+      variant="meta"
+      as="div"
+      class="min-w-0"
+      data-test="assistant-message-narration"
+    >
+      <OTruncatedText as="p" :tooltip="false">{{ liveNarration }}</OTruncatedText>
+    </OText>
     <slot name="after" />
     <AssistantQueriesGroup
       v-if="!live"
-      section="line"
       :message="message"
       :readonly="readonly"
       :turn="turn"
-      :unavailable="unavailableClaims"
       :in-pane="inPane"
     >
       <template #line-end>
@@ -308,10 +307,27 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :density="density"
             :turn="turn"
           />
+          <time
+            v-if="endedAt"
+            :datetime="endedAt.iso"
+            class="text-text-secondary text-xs leading-5 tabular-nums"
+            data-test="assistant-answer-time"
+          >
+            {{ endedAt.short }}
+            <OTooltip :content="endedAt.full" />
+          </time>
           <slot name="actions" />
         </div>
       </template>
     </AssistantQueriesGroup>
+    <OText
+      v-if="!live && unavailableClaims"
+      as="p"
+      variant="meta"
+      data-test="assistant-citations-unavailable"
+    >
+      {{ t("assistant.evidence.noAccessPlain", { n: unavailableClaims }, unavailableClaims) }}
+    </OText>
   </div>
 </template>
 
@@ -444,10 +460,14 @@ import {
   assistantWalkthroughKey,
   claimNumbers,
   fenceQuery,
+  footerOf,
   rebuildMarkdownTarget,
   buildNavigationRoute,
+  approvalOutcomeOf,
+  approvalTotal,
   parseAttachmentBlocks,
   promptRange,
+  windowsOf,
   stepsOf,
   toolLinksOf,
   type LinkTarget,
@@ -457,13 +477,16 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OText from "@/lib/core/Typography/OText.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OPopover from "@/lib/overlay/Popover/OPopover.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import type { ImageAttachment } from "@/ts/interfaces/chat";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
-import { formatOrgRange } from "@/utils/formatters";
+import { formatElapsed, formatOrgRange, formatOrgTime } from "@/utils/formatters";
 
 import { decisionsAfterProposal } from "@/components/ai-assistant/approvals/approvalText";
+import { narrationLine, narrationOf } from "@/composables/assistant/pure";
 
 import AssistantAttachmentBlock from "./AssistantAttachmentBlock.vue";
 import AssistantSteerNote from "./AssistantSteerNote.vue";
@@ -475,6 +498,7 @@ import {
   useRenderedMarkdown,
   type MarkdownPart,
 } from "./markdown";
+import { steersAtParagraphEnd } from "./transcriptTurns";
 
 type Rendered =
   | { kind: "markdown"; key: string; parts: MarkdownPart[]; live: boolean; claims: string[] }
@@ -537,8 +561,16 @@ const baseBlocks = computed<ContentBlock[]>(() =>
     : unfencedBlocks.value,
 );
 
+// Text that leads into a step narrates the work, so it lives in the steps trail, not the answer.
+const narration = computed(() => narrationOf(baseBlocks.value));
+const liveNarration = computed(() => {
+  const latest = props.live ? narration.value.latest : null;
+  return latest ? raw(narrationLine(latest)) : null;
+});
+
 // The decision follows the "I proposed …" text it answers; the model's words stay as written.
-const shownBlocks = computed<ContentBlock[]>(() => decisionsAfterProposal(baseBlocks.value));
+const placed = computed(() => steersAtParagraphEnd(decisionsAfterProposal(narration.value.body)));
+const shownBlocks = computed<ContentBlock[]>(() => placed.value.blocks);
 
 // A record from before the v2 composer has its blocks in the text; a v2 message keeps typed text and chips apart.
 const legacyUser = computed(() =>
@@ -578,6 +610,32 @@ const rerunRange = computed(() => {
   return window ? raw(formatOrgRange(window.from, window.to)) : raw("");
 });
 
+// No answer stores its own end: the prompt's send time plus the run's duration, else the outcome's
+// stamp, else the send time alone (a reloaded turn keeps no duration).
+const endedAt = computed<{ iso: string; short: I18nText; full: I18nText } | null>(() => {
+  if (props.live || props.message.role !== "assistant") return null;
+  const sentAt = props.turn?.prompt?.sentAt;
+  const durationMs = footerOf(props.message)?.durationMs;
+  const outcomeAt = blocks.value.findLast(
+    (block) => block.outcome?.kind !== "restored" && typeof block.outcome?.at === "number",
+  )?.outcome?.at;
+  const at =
+    sentAt !== undefined && durationMs !== undefined ? sentAt + durationMs : (outcomeAt ?? sentAt);
+  if (at === undefined) return null;
+  const full = raw(formatOrgTime(at, { absolute: true }));
+  return {
+    iso: new Date(at).toISOString(),
+    short: raw(formatOrgTime(at)),
+    full:
+      durationMs === undefined
+        ? full
+        : t("assistant.turn.withElapsed", {
+            status: full,
+            elapsed: raw(formatElapsed(durationMs)),
+          }),
+  };
+});
+
 // A stopped or failed answer can end mid-link; its last text is repaired like a streaming one.
 const cutShort = computed(
   () =>
@@ -605,7 +663,7 @@ const entitiesOpenable = computed(() => {
 const steps = computed(() =>
   props.message.role === "assistant" ? stepsOf(props.message, org.value) : [],
 );
-// A reloaded turn has no series (the server keeps none), so its last PromQL step offers Show chart instead.
+// A reloaded turn has no series (the server keeps none), so its last PromQL step offers Open in Metrics instead.
 const answerChart = computed(() => {
   if (props.message.role !== "assistant" || props.live) return null;
   const found = chartOf(props.message);
@@ -620,6 +678,11 @@ const answerChart = computed(() => {
   return promql?.query ? { chart: null, query: promql.query } : null;
 });
 const pageRange = computed(() => promptRange(props.turn?.prompt, props.turn?.askedWindow));
+// What the answer names without a window of its own opens on the window the turn evaluated, else the one it asked about.
+const turnRange = computed(() => {
+  const newest = windowsOf(steps.value).at(-1);
+  return newest ? { from: newest.from, to: newest.to } : pageRange.value;
+});
 // Viewers lose the drafts; an unknown permission still shows them.
 const permissions = computed(() => {
   const canWrite = evidence?.capability().canWrite;
@@ -634,7 +697,7 @@ const rendered = computed<Rendered[]>(() => {
   const shown = shownBlocks.value;
   // Keys follow each block's reducer position, so a moved record keeps its node and no text is parsed again.
   const keyOf = (block: ContentBlock, at: number) => {
-    const own = baseBlocks.value.indexOf(block);
+    const own = baseBlocks.value.indexOf(placed.value.keyOf.get(block) ?? block);
     return own >= 0 ? own : at;
   };
   const findingsIndex = shown.findIndex((block) => block.type === "findings");
@@ -655,7 +718,7 @@ const rendered = computed<Rendered[]>(() => {
       copyText: null,
     });
   });
-  return withoutCardedLinks(withoutRepeatedQueries(out));
+  return withoutApprovedLinks(withoutCardedLinks(withoutRepeatedQueries(out)));
 });
 
 // The server's query frame repeats the fence the answer already shows; one query is one card, in the prose when it is there.
@@ -672,6 +735,40 @@ function withoutRepeatedQueries(items: Rendered[]): Rendered[] {
     shown.add(key);
     return true;
   });
+}
+
+// The objects an approved write in this turn already offers Open for, as `type:id`.
+const approvedOpens = computed(() => {
+  const keys = new Set<string>();
+  const sid = props.turn?.sid;
+  if (props.readonly || !sid) return keys;
+  const session = evidence?.session(sid);
+  for (const block of blocks.value) {
+    const card = block.approval;
+    if (!card || card.kind === "delete") continue;
+    const resolved = blocks.value.find((other) => other.resolved?.id === card.id)?.resolved;
+    const result = approvalOutcomeOf(session, card.id).result;
+    // Only this browser's own whole success shows an Open; another tab's or a partial one does not.
+    const own = result
+      ? result.status === "done"
+      : !!resolved?.recorded && resolved.approved && resolved.outcome !== "partial";
+    // A batch's result opens only the list, so its objects keep their own links.
+    if (!own || approvalTotal(card) > 1) continue;
+    const done = (result?.items ?? resolved?.items ?? []).filter((item) => item.status === "done");
+    if (done.length === 1 && done[0].id) keys.add(`${done[0].type.toLowerCase()}:${done[0].id}`);
+  }
+  return keys;
+});
+
+// A link to an object the approval result already opens would be a second Open for it.
+function withoutApprovedLinks(items: Rendered[]): Rendered[] {
+  if (!approvedOpens.value.size) return items;
+  return items.filter(
+    (item) =>
+      item.kind !== "link" ||
+      !item.link?.id ||
+      !approvedOpens.value.has(`${item.link.kind}:${item.link.id}`),
+  );
 }
 
 // A navigation link to a query the answer also shows as a card would be a second Open for the same query.
@@ -862,7 +959,7 @@ function fenceBlock(key: string, part: MarkdownPart): QueryBlock | null {
   const blockId = `${key}:${part.key}`;
   const memo = `${blockId}\u0000${part.code.length}\u0000${steps.value.length}\u0000${org.value}`;
   if (fences.has(memo)) return fences.get(memo)!;
-  const fence = fenceQuery(part.code, part.lang, steps.value, org.value, pageRange.value);
+  const fence = fenceQuery(part.code, part.lang, steps.value, org.value, turnRange.value);
   const block: QueryBlock | null = fence
     ? {
         blockId,
@@ -882,7 +979,7 @@ function typedQueryBlock(blockId: string, typed: QueryBlockData): QueryBlock {
   const fence =
     ranged && own.streamType
       ? null
-      : fenceQuery(own.text, own.language, steps.value, org.value, pageRange.value);
+      : fenceQuery(own.text, own.language, steps.value, org.value, turnRange.value);
   const { from, to, streamType } = fence?.query ?? {};
   return {
     blockId,
@@ -908,7 +1005,12 @@ function claimAvailable(callId: string): boolean {
 function heldWithoutStep(callId: string): boolean {
   return (
     !props.turn?.hiddenByOwner &&
-    blocks.value.some((block) => block.call_id === callId || block.approval?.id === callId)
+    blocks.value.some(
+      (block) =>
+        block.call_id === callId ||
+        block.approval?.callId === callId ||
+        block.approval?.id === callId,
+    )
   );
 }
 

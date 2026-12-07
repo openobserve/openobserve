@@ -651,18 +651,16 @@ mod tests {
         assert!(
             synthetics
                 .empty_variables
-                .contains(&"alert_agg_value".to_string())
+                .iter()
+                .any(|i| i == "alert_agg_value")
         );
         assert!(
             synthetics
                 .empty_variables
-                .contains(&"alert_threshold".to_string())
+                .iter()
+                .any(|i| i == "alert_threshold")
         );
-        assert!(
-            !synthetics
-                .empty_variables
-                .contains(&"alert_name".to_string())
-        );
+        assert!(!synthetics.empty_variables.iter().any(|i| i == "alert_name"));
         let alert = preview(&request(NotificationKind::Alert)).unwrap();
         assert!(
             alert.empty_variables.is_empty(),

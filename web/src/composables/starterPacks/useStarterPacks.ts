@@ -72,7 +72,7 @@ import {
 } from "./packMatchData";
 import { MAX_STREAM_COPIES } from "./streamCandidates";
 import { UNSAFE_NAME_ALL } from "./useEmailMeDestination";
-import { isRunning, useInstallRecords } from "./useInstallRecords";
+import { isLiveRun, markRunStartedHere, useInstallRecords } from "./useInstallRecords";
 import { catalogVersion } from "./usePackCatalog";
 import { StreamRewriteError } from "./streamRewriter";
 import { useRewriteChecks } from "./useRewriteChecks";
@@ -816,7 +816,7 @@ export function useStarterPacks(org: string) {
       ({ status }) => status === "installing" || status === "incomplete",
     );
     // A live run blocks everyone, its starter's other tabs too; a stopped one is anyone's to finish.
-    const live = unfinished.find((row) => isRunning(row, Date.now() * 1000));
+    const live = unfinished.find((row) => isLiveRun(row, Date.now() * 1000));
     if (live) throw new StarterPackBusyError(live.installedBy ?? "");
     const interrupted = resumeOf
       ? unfinished.find(({ installId }) => installId === resumeOf)
@@ -867,6 +867,7 @@ export function useStarterPacks(org: string) {
     // Claimed before the planning reads, so a refused write answers at once; stamped right before
     // the write, so the order the race check reads is the order of the writes.
     record.installedAt = Date.now() * 1000;
+    markRunStartedHere(record.runId!);
     await writeRun(record);
     let planned = record.items.some((item) => item.status !== "pending" || item.attempted);
     const run = async () => {

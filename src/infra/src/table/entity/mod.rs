@@ -139,6 +139,7 @@ pub mod secret_consumer_auth;
 pub mod secret_dependencies;
 pub mod secret_identity_jobs;
 pub mod secret_refs;
+pub mod security_entity_evaluations;
 pub mod service_identity_rules;
 pub mod service_name_aliases;
 pub mod service_version_deploys;

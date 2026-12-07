@@ -89,6 +89,22 @@ describe("buildNavigationRoute", () => {
     expect(JSON.stringify(link)).not.toContain("evil");
   });
 
+  it("opens an alert with the folder ID returned by the alert tools", () => {
+    const link = buildNavigationRoute(
+      {
+        resource_type: "alert",
+        action: "navigate_direct",
+        target: { alert_id: "a1", folder_id: "team-alerts" },
+      },
+      "acme",
+    );
+    expect(link?.route).toEqual({
+      name: "alertDetail",
+      params: { alert_id: "a1" },
+      query: { folder: "team-alerts" },
+    });
+  });
+
   it("builds the explorer target for load_query with the session's org and no run flag", () => {
     const link = buildNavigationRoute(
       {

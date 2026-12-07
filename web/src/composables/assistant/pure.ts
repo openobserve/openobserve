@@ -75,6 +75,13 @@ export {
   projectRecord,
 } from "./record";
 export type { ProjectRecordOptions, RecordAudience, StoredTurn } from "./record";
+export { approvalResumeOf, isApprovalResumePrompt, type ApprovalResume } from "./approvalResume";
+export {
+  approvalFailureText,
+  readableReason,
+  REFUSAL_TEXT,
+  refusalCodeOf,
+} from "./approvalRefusal";
 export {
   DEFAULT_AGENT,
   agentIdOf,
@@ -105,7 +112,7 @@ export {
 } from "./turnStateMachine";
 export { isRunning, isTerminal } from "./turnStates";
 export { isVendorLabel } from "./vendorTools";
-export { widerPeriodText } from "./chatHelpers";
+export { orgDisplayName, widerPeriodText } from "./chatHelpers";
 export { diffCounts, diffLines, type DiffLine } from "./lineDiff";
 export {
   assistantObjectNameKey,
@@ -161,6 +168,7 @@ export {
   promptRange,
   queryCount,
   stateOf,
+  trailGroups,
   trailRowCount,
   stepsOf,
   toolLinksOf,
@@ -184,7 +192,9 @@ export type {
   StepKind,
   StepResult,
   StepStateName,
+  TrailGroup,
 } from "./evidence";
+export { narrationLine, narrationOf, rowNarration, type NarrationSplit } from "./narration";
 export type { QueryRun } from "./actions/appliers/query";
 export { approvalCardOf, canAlwaysAllow, recordedLedger } from "./actions/appliers/approval";
 export {
@@ -194,6 +204,7 @@ export {
   approvalToolEntity,
   approvalNotifies,
   approvalFolderId,
+  approvalStream,
   approvalUntil,
   approvalName,
   approvalObjectId,
@@ -213,8 +224,11 @@ export {
   approvalNoun,
   approvalOutcomeOf,
   approvalTargetHref,
+  approvalTargetRoute,
+  approvalTotal,
   approvalVerbText,
   entityKeyOf,
+  remoteApprovalState,
   undoLimitsApply,
 } from "./useAssistantApprovals";
 export type {

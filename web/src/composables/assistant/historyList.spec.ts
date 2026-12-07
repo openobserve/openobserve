@@ -13,13 +13,16 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, expect, it } from "vitest";
+import { flushPromises } from "@vue/test-utils";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ref } from "vue";
 
 import { fakeAssistant } from "@/components/ai-assistant/__tests__/fakeAssistant";
+import assistant from "@/services/assistant";
 import { raw } from "@/types/i18n";
 
 import { sidTime } from "./historyContext";
-import { lastTurnEndOf } from "./historyList";
+import { LIST_REREAD_MS, lastTurnEndOf } from "./historyList";
 
 describe("lastTurnEndOf", () => {
   it("names how the server says the last turn ended", () => {
@@ -67,5 +70,81 @@ describe("a live row's time (B-conversation-18)", () => {
       { role: "user", content: raw("and now?"), turnId: "t2", sentAt: own },
     ]);
     expect(row().updatedAt).toBe(own);
+  });
+});
+
+describe("rereading the Chats list while live sync is off", () => {
+  const listed = (sid: string) => ({ session_id: sid, title: sid, created_at: 1, updated_at: 1 });
+  const A = "0190ffff-0000-7000-8000-00000000000a";
+  const B = "0190ffff-0000-7000-8000-00000000000b";
+
+  function serverList(polls: { value: boolean }) {
+    const focus = new Set<() => void>();
+    const list = vi.spyOn(assistant, "listChats").mockResolvedValue({ chats: [listed(A)] });
+    const fake = fakeAssistant("available", { persistence: true }, {}, 80, true, {
+      polls: () => polls.value,
+      onFocus: (cb) => {
+        focus.add(cb);
+        return () => focus.delete(cb);
+      },
+    });
+    fake.history.ensureLoaded();
+    const sids = () => fake.history.rows.value.map((row) => row.sid);
+    return { fake, list, sids, focus: () => focus.forEach((cb) => cb()) };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("rereads page 1 every 15 s, so a chat finished in another session appears", async () => {
+    const { list, sids } = serverList(ref(true));
+    await flushPromises();
+    expect(sids()).toEqual([A]);
+    list.mockResolvedValue({ chats: [listed(B), listed(A)] });
+    vi.advanceTimersByTime(LIST_REREAD_MS);
+    await flushPromises();
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(sids()).toEqual(expect.arrayContaining([A, B]));
+  });
+
+  it("rereads page 1 when the window regains focus", async () => {
+    const { list, sids, focus } = serverList(ref(true));
+    await flushPromises();
+    list.mockResolvedValue({ chats: [listed(B), listed(A)] });
+    vi.setSystemTime(Date.now() + LIST_REREAD_MS);
+    focus();
+    await flushPromises();
+    expect(sids()).toContain(B);
+  });
+
+  it("adds no polling while live sync is on", async () => {
+    const { list, focus } = serverList(ref(false));
+    await flushPromises();
+    vi.advanceTimersByTime(LIST_REREAD_MS * 3);
+    focus();
+    await flushPromises();
+    expect(list).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts polling when live sync falls back and stops when it recovers", async () => {
+    const polls = ref(false);
+    const { list } = serverList(polls);
+    await flushPromises();
+    polls.value = true;
+    await flushPromises();
+    vi.advanceTimersByTime(LIST_REREAD_MS);
+    await flushPromises();
+    expect(list).toHaveBeenCalledTimes(2);
+    polls.value = false;
+    await flushPromises();
+    vi.advanceTimersByTime(LIST_REREAD_MS * 3);
+    await flushPromises();
+    expect(list).toHaveBeenCalledTimes(2);
   });
 });

@@ -1181,7 +1181,7 @@ describe("StarterPackDrawer", () => {
     expectNoUndo(wrapper);
   });
 
-  it("shows progress while running, closable, pointing back at the header chip", async () => {
+  it("shows progress while running, closable, asking to keep the tab open", async () => {
     const wrapper = render(
       fakeFlow({
         running: ref(true),
@@ -1192,10 +1192,10 @@ describe("StarterPackDrawer", () => {
       "Setting up · 0 of 1 created",
     );
     expect(wrapper.get('[data-test="starter-pack-progress-come-back"]').text()).toBe(
-      "0 of 1 created · you can close this and keep working. Find it again from Starter packs in the header.",
+      "0 of 1 created · you can close this dialog and keep working in this tab. Find it again from Starter packs in the header.",
     );
     expect(wrapper.get('[data-test="starter-pack-drawer-summary"]').text()).toBe(
-      "You can close this. Setup keeps going.",
+      "You can close this dialog. Keep this browser tab open until setup ends.",
     );
     const row = wrapper.get('[data-test="starter-pack-progress-kind-creating-row"]');
     expect(row.text()).toContain("Alerts 0 of 1");
