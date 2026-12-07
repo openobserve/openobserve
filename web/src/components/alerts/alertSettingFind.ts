@@ -348,9 +348,9 @@ export const ALERT_FIND_ENTRIES: readonly AlertFindEntry[] = [
     labelKey: "alerts.find.labels.cron",
     aliases: ["cron", "cron expression", "crontab"],
     section: "condition",
-    tier: "add",
+    tier: "shown",
     groupKey: "alerts.find.groups.schedule",
-    targets: ["add-alert-add-cron", "alert-cron-input"],
+    targets: ["alert-cron-input", "alert-check-every-unit-select"],
   },
   {
     id: "timezone",

@@ -100,8 +100,8 @@ describe("useAlertSettingFind", () => {
 
   it("lands on a + add link without adding the setting", async () => {
     const { find, tiers, reveal } = setup();
-    const link = mountControl("add-alert-add-cron", "");
-    await find.select("cron");
+    const link = mountControl("add-alert-add-forecast", "");
+    await find.select("forecast");
     expect(tiers.reveal).not.toHaveBeenCalled();
     expect(reveal).toHaveBeenCalledWith(link);
   });

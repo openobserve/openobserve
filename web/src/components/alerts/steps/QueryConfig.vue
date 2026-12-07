@@ -1046,118 +1046,71 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :to="sectionTargets?.querySchedule"
           :disabled="!sectionTargets?.querySchedule"
         >
-          <template v-if="frequencyMode !== 'cron'">
-            <OFormInput
-              :aria-label="t('alerts.queryConfig.checkEvery')"
-              name="_ui.checkEvery"
-              data-test="alert-check-every-input"
-              type="number"
-              fit-content
-              min="1"
-              @update:model-value="onCheckEveryChange($event)"
-              @blur="restoreDefaultFrequency"
-            >
-              <template #error />
-            </OFormInput>
-            <OSelect
-              :aria-label="t('common.unitFor', { label: t('alerts.queryConfig.checkEvery') })"
-              class="w-28!"
-              :model-value="frequencyMode"
-              data-test="alert-check-every-unit-select"
-              :options="frequencyUnitOptions"
-              labelKey="label"
-              valueKey="value"
-              :searchable="false"
-              @update:model-value="onFrequencyUnitChange"
-            />
-            <AlertMessageLine
-              v-if="checkEveryError || checkGap"
-              class="order-last w-0 min-w-full"
-              :error="checkEveryError"
-              error-data-test="alert-check-every-error"
-              :note="checkGap"
-              data-test="alert-check-every-message"
-            />
-          </template>
-          <OSettingRow
-            v-else
-            :label="t('alerts.form.schedule.cronRow')"
-            :info="t('alerts.form.schedule.cronHint')"
-            fill
-            data-test="add-alert-cron-row"
+          <OFormInput
+            v-if="frequencyMode !== 'cron'"
+            :aria-label="t('alerts.queryConfig.checkEvery')"
+            name="_ui.checkEvery"
+            data-test="alert-check-every-input"
+            type="number"
+            fit-content
+            min="1"
+            @update:model-value="onCheckEveryChange($event)"
+            @blur="restoreDefaultFrequency"
           >
-            <div class="flex flex-col gap-1">
-              <div class="flex flex-wrap items-center gap-2">
-                <OFormInput
-                  :aria-label="t('alerts.queryConfig.cron')"
-                  name="trigger_condition.cron"
-                  data-test="alert-cron-input"
-                  :placeholder="t('alerts.queryConfig.cronExpressionPlaceholder')"
-                  class="w-50"
-                  @update:model-value="onCronExpressionChange"
-                >
-                  <template #error />
-                </OFormInput>
-                <span class="inline-block">
-                  <OFormSelect
-                    :aria-label="t('alerts.downtimes.scheduleForm.timezone')"
-                    name="trigger_condition.timezone"
-                    data-test="alert-cron-timezone-select"
-                    :options="timezoneSelectOptions"
-                    searchable
-                    :placeholder="t('alerts.queryConfig.timezonePlaceholder')"
-                    class="w-75!"
-                    @update:model-value="onCronTimezoneChange"
-                  />
-                  <OTooltip v-if="cronTimezone" :content="raw(cronTimezone)" side="bottom" />
-                </span>
-              </div>
-              <div
-                v-if="cronDescription && !cronError"
-                class="text-text-secondary text-xs"
-                data-test="alert-cron-description"
-              >
-                {{ cronDescription }}
-              </div>
-              <div
-                v-if="cronError"
-                class="text-status-error-text text-xs"
-                role="alert"
-                data-test="alert-cron-error"
-              >
-                {{ cronError }}
-              </div>
-            </div>
-            <template #actions>
-              <OButton
-                variant="ghost-primary"
-                size="sm"
-                data-test="add-alert-cron-row-remove"
-                @click="removeCronSchedule"
-              >
-                {{ t("common.remove") }}
-              </OButton>
-            </template>
-          </OSettingRow>
-        </Teleport>
-        <!-- The cron alternative, in section 2's Optional Settings; once used, its row replaces Check every. -->
-        <Teleport
-          v-if="isRealTime === 'false' && frequencyMode !== 'cron'"
-          :to="sectionTargets?.conditionCron"
-          :disabled="!sectionTargets?.conditionCron"
-        >
-          <OSettingRow :label="t('alerts.tiers.names.cron')" data-test="add-alert-cron-item">
-            <OButton
-              variant="link"
-              size="sm"
-              icon-left="add"
-              class="self-start"
-              data-test="add-alert-add-cron"
-              @click="useCronSchedule"
-            >
-              {{ t("alerts.tiers.add.cron") }}
-            </OButton>
-          </OSettingRow>
+            <template #error />
+          </OFormInput>
+          <OFormInput
+            v-else
+            :aria-label="t('alerts.queryConfig.cron')"
+            name="trigger_condition.cron"
+            data-test="alert-cron-input"
+            :placeholder="t('alerts.queryConfig.cronExpressionPlaceholder')"
+            fit-content
+            @update:model-value="onCronExpressionChange"
+          >
+            <template #error />
+          </OFormInput>
+          <OSelect
+            :aria-label="t('common.unitFor', { label: t('alerts.queryConfig.checkEvery') })"
+            class="w-28!"
+            :model-value="frequencyMode"
+            data-test="alert-check-every-unit-select"
+            :options="frequencyUnitOptions"
+            labelKey="label"
+            valueKey="value"
+            :searchable="false"
+            @update:model-value="onFrequencyUnitChange"
+          />
+          <span v-if="frequencyMode === 'cron'" class="inline-block">
+            <OFormSelect
+              :aria-label="t('alerts.downtimes.scheduleForm.timezone')"
+              name="trigger_condition.timezone"
+              data-test="alert-cron-timezone-select"
+              :options="timezoneSelectOptions"
+              searchable
+              :placeholder="t('alerts.queryConfig.timezonePlaceholder')"
+              class="w-75!"
+              @update:model-value="onCronTimezoneChange"
+            />
+            <OTooltip v-if="cronTimezone" :content="raw(cronTimezone)" side="bottom" />
+          </span>
+          <AlertMessageLine
+            v-if="frequencyMode !== 'cron' && (checkEveryError || checkGap)"
+            class="order-last w-0 min-w-full"
+            :error="checkEveryError"
+            error-data-test="alert-check-every-error"
+            :note="checkGap"
+            data-test="alert-check-every-message"
+          />
+          <div
+            v-if="frequencyMode === 'cron' && (cronError || cronDescription)"
+            class="order-last w-0 min-w-full text-xs"
+            :class="cronError ? 'text-status-error-text' : 'text-text-secondary'"
+            :role="cronError ? 'alert' : undefined"
+            :data-test="cronError ? 'alert-cron-error' : 'alert-cron-description'"
+          >
+            {{ cronError || cronDescription }}
+          </div>
         </Teleport>
       </div>
     </div>
@@ -3092,6 +3045,7 @@ export default defineComponent({
     const frequencyUnitOptions = computed(() => [
       { label: t("alerts.form.units.minutes"), value: "minutes" },
       { label: t("alerts.form.units.hours"), value: "hours" },
+      { label: t("alerts.queryConfig.cron"), value: "cron" },
     ]);
 
     const onFrequencyUnitChange = (modelValue: SelectModelValue) => {
@@ -3146,21 +3100,6 @@ export default defineComponent({
         }
       }
       emitTriggerUpdate();
-    };
-
-    let minutesBeforeCron: number | null = null;
-    const useCronSchedule = () => {
-      minutesBeforeCron = Number(fv("trigger_condition.frequency")) || null;
-      onFrequencyUnitChange("cron");
-    };
-    const removeCronSchedule = () => {
-      onFrequencyUnitChange("minutes");
-      if (minutesBeforeCron) {
-        checkEveryFrequency.value = minutesBeforeCron;
-        setStoredFrequency(minutesBeforeCron);
-        emitTriggerUpdate();
-      }
-      minutesBeforeCron = null;
     };
 
     // The `name=` binding owns the write, but this handler runs BEFORE the
@@ -4076,8 +4015,6 @@ export default defineComponent({
       filteredTimezones,
       timezoneSelectOptions,
       onFrequencyUnitChange,
-      useCronSchedule,
-      removeCronSchedule,
       frequencyUnitOptions,
       onCronExpressionChange,
       onCronTimezoneChange,

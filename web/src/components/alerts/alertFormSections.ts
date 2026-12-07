@@ -34,7 +34,6 @@ export type AlertSectionSlot =
   | "conditionWarning"
   | "conditionGroup"
   | "conditionForecast"
-  | "conditionCron"
   | "conditionCooldown"
   | "conditionFiring"
   | "queryCondition"

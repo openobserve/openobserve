@@ -318,6 +318,12 @@ describe("QueryConfig.vue", () => {
 
   /** The host form (the ONE form the step binds into). */
   const hostForm = () => (host.findComponent({ name: "OForm" }).vm as any).form;
+  const pickUnit = async (unit: string) => {
+    host
+      .findComponent<any>('[data-test="alert-check-every-unit-select"]')
+      .vm.$emit("update:modelValue", unit);
+    await flushPromises();
+  };
 
   /** Reactive stand-in for the old wrapper.setProps (the step is no longer the
    *  mount root). */
@@ -2760,15 +2766,14 @@ describe("QueryConfig.vue", () => {
       expect(host.find('[data-test="add-alert-group-question"]').exists()).toBe(false);
     });
 
-    it("+ Use a cron schedule turns the row into Run on cron with a timezone, and Remove returns to the minutes it had", async () => {
+    it("Cron in the Check every unit swaps in a cron input with a timezone, and minutes returns to the minutes it had", async () => {
       remount({ ...sectioned });
-      await host.find('[data-test="add-alert-add-cron"]').trigger("click");
-      await flushPromises();
+      await pickUnit("cron");
       expect(hostForm().state.values.trigger_condition.frequency_type).toBe("cron");
-      expect(host.find('[data-test="add-alert-cron-row"]').exists()).toBe(true);
+      expect(host.find('[data-test="alert-cron-input"]').exists()).toBe(true);
+      expect(host.find('[data-test="alert-check-every-input"]').exists()).toBe(false);
       expect(host.find('[data-test="alert-cron-timezone-select"]').exists()).toBe(true);
-      await host.find('[data-test="add-alert-cron-row-remove"]').trigger("click");
-      await flushPromises();
+      await pickUnit("minutes");
       const tc = hostForm().state.values.trigger_condition;
       expect([tc.frequency_type, tc.frequency, wrapper.vm.frequencyMode]).toEqual([
         "minutes",
@@ -2785,7 +2790,7 @@ describe("QueryConfig.vue", () => {
       "the %s shows its error once left, then on every change until fixed",
       async (name, inputId, errorId, [bad, worse, good]) => {
         remount({ ...sectioned });
-        if (name === "cron") await host.find('[data-test="add-alert-add-cron"]').trigger("click");
+        if (name === "cron") await pickUnit("cron");
         const input = () => host.find(`[data-test="${inputId}"] input`);
         const error = () => host.find(`[data-test="${errorId}"]`);
         await input().setValue(bad);
@@ -2817,10 +2822,11 @@ describe("QueryConfig.vue", () => {
       await vi.waitFor(() => expect(error().text()).toBe(t(key)));
     });
 
-    it("the unit select offers minutes and hours only", () => {
+    it("the unit select offers minutes, hours and cron", () => {
       expect(wrapper.vm.frequencyUnitOptions.map((o: any) => o.value)).toEqual([
         "minutes",
         "hours",
+        "cron",
       ]);
     });
 

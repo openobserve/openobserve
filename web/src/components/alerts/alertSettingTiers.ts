@@ -47,7 +47,6 @@ export type AlertSettingId =
   | "suppressRepeats"
   | "oncall"
   | "anomalyRecordOnly"
-  | "cron"
   | "description"
   | "cooldown"
   | "tags"
@@ -181,7 +180,6 @@ export const ALERT_SETTING_TIERS: readonly AlertSettingTierDef[] = [
   tierDef("rowTemplate", "notify", "add", "alerts.tiers.add.rowTemplate"),
   tierDef("variables", "notify", "add", "alerts.tiers.add.variables"),
   tierDef("anomalyTemplate", "notify", "add", "alerts.tiers.add.anomalyTemplate"),
-  tierDef("cron", "condition", "add", "alerts.tiers.add.cron", { inline: true }),
   tierDef("tags", "notify", "more", "alerts.tiers.names.tags"),
   tierDef("priority", "notify", "smart", "alerts.tiers.names.priority"),
   tierDef("anomalyTags", "notify", "more", "alerts.tiers.names.anomalyTags"),
@@ -194,7 +192,6 @@ export type OptionalItemId =
   | "holdFor"
   | "warning"
   | "forecast"
-  | "cron"
   | "cooldown"
   | "keepFiring"
   | "suppressRepeats"
@@ -204,7 +201,6 @@ export const OPTIONAL_CONDITION_ITEMS: readonly OptionalItemId[] = [
   "holdFor",
   "warning",
   "forecast",
-  "cron",
   "cooldown",
   "keepFiring",
   "suppressRepeats",
@@ -214,7 +210,6 @@ export const OPTIONAL_ITEM_NAMES: Record<OptionalItemId, I18nKey> = {
   holdFor: "alerts.tiers.names.holdFor",
   warning: "alerts.form.warning.label",
   forecast: "alerts.forecast.modeForecast",
-  cron: "alerts.tiers.names.cron",
   cooldown: "alerts.form.remind.label",
   keepFiring: "alerts.tiers.names.keepFiring",
   suppressRepeats: "alerts.tiers.names.suppressRepeats",
@@ -297,7 +292,6 @@ export function tierAvailable(id: AlertSettingId, ctx: AlertTierContext): boolea
     case "warning":
     case "recovery":
     case "keepFiring":
-    case "cron":
       return scheduled;
     case "suppressRepeats":
       return scheduled && ctx.suppressRepeatsEnabled;
@@ -412,8 +406,6 @@ export function tierIsSet(id: AlertSettingId, v: AlertTierValues): boolean {
       return fd.suppress_repeats === true;
     case "oncall":
       return has(fd.oncall_team);
-    case "cron":
-      return fd.trigger_condition?.frequency_type === "cron";
     case "cooldown":
       // An empty or broken value counts as set, so its error stays on screen.
       return Number(fd.trigger_condition?.silence) !== DEFAULT_SILENCE_MINUTES;

@@ -630,7 +630,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   </div>
                 </AlertTierPlace>
                 <OSettingRow
-                  v-if="formData.is_real_time === 'false' && !isCronSchedule"
+                  v-if="formData.is_real_time === 'false'"
                   :label="t('alerts.queryConfig.checkEvery')"
                   fill
                   data-test="add-alert-schedule-row"
@@ -699,11 +699,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   </OSettingRow>
                   <div
                     :ref="(el) => setSectionTarget('conditionForecast', el)"
-                    class="empty:hidden"
-                    data-snap-stop
-                  />
-                  <div
-                    :ref="(el) => setSectionTarget('conditionCron', el)"
                     class="empty:hidden"
                     data-snap-stop
                   />
@@ -2281,6 +2276,7 @@ export default defineComponent({
           return !composite && mode !== "custom";
         case "threshold":
         case "checkEvery":
+        case "cron":
         case "timezone":
         case "lookBack":
           return fd.is_real_time === "false";
@@ -2370,9 +2366,6 @@ export default defineComponent({
         ? every
         : undefined;
     });
-    const isCronSchedule = computed(
-      () => alertForm.formData.value.trigger_condition?.frequency_type === "cron",
-    );
 
     // Real-time alerts skip section 2, so their preview stays in the rail.
     const railInCondition = computed(
@@ -2844,7 +2837,6 @@ export default defineComponent({
       nobodyTold,
       RAIL_VERDICT_ICONS,
       tiers,
-      isCronSchedule,
       recentChecksExpectedEvery,
       railInCondition,
       conditionHelp,
