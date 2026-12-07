@@ -12625,6 +12625,7 @@
     "edit": "編集",
     "clone": "アラートを複製",
     "search": "アラートを検索",
+    "tagFilter": "タグで絞り込み",
     "name": "名前",
     "addConditions": "条件を追加",
     "addCondition": "条件を追加",
@@ -18748,7 +18749,7 @@
       "compareEntryHint": "このエージェントの2つのバージョンを並べて比較",
       "failedToLoad": "インサイトの読み込みに失敗しました",
       "retry": "再試行",
-      "cancelledDescription": "結果が読み込まれませんでした。更新してインサイトを読み込んでください。",
+      "cancelledDescription": "結果が読み込まれていません。更新してインサイトを読み込んでください。",
       "noAgentsInRange": "この範囲にエージェントはありません",
       "noAgentsDescription": "選択した時間範囲でGenAIエージェントは検出されませんでした。範囲を広げるか、ストリームタブに切り替えるか、設定でエージェントマッピングを構成してください。",
       "viewByStream": "ストリームで表示",
@@ -20331,11 +20332,11 @@
         "issueCount": "({count})",
         "numericIssue": "{name} {value} (正常 {operator} {threshold})",
         "namedIssue": "{name}: {value} (正常: {rule})",
-        "failingScores": "不合格スコア",
-        "failingCount": "{count} 件不合格",
-        "failingScoresLabel": "{count} 件の不合格スコア: {names} | {count} 件の不合格スコア: {names}",
-        "openEvaluator": "評価トレースを開く",
-        "openNamedEvaluator": "{name} の評価トレースを開く"
+        "failingScores": "失敗スコア",
+        "failingCount": "{count} 件が失敗",
+        "failingScoresLabel": "{count} 件の失敗スコア: {names} | {count} 件の失敗スコア: {names}",
+        "openEvaluator": "評価器のトレースを開く",
+        "openNamedEvaluator": "{name} の評価器トレースを開く"
       },
       "inQueue": {
         "none": "未エンキュー",
@@ -20899,7 +20900,7 @@
       "deleteSuccess": "データセットを削除しました",
       "deleteError": "データセットの削除に失敗しました",
       "import": {
-        "title": "データセットのインポート",
+        "title": "データセットをインポート",
         "submit": "インポート",
         "itemsError": "データセットは作成されましたが、CSV のインポートに失敗しました。再試行するには「アイテムをインポート」を使用してください。",
         "errors": {

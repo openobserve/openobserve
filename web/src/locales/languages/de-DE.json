@@ -12625,6 +12625,7 @@
     "edit": "Bearbeiten",
     "clone": "Alarm klonen",
     "search": "Alarm suchen",
+    "tagFilter": "Nach Tag filtern",
     "name": "Name",
     "addConditions": "Bedingungen hinzufügen",
     "addCondition": "Bedingung hinzufügen",
@@ -20901,7 +20902,7 @@
       "import": {
         "title": "Dataset importieren",
         "submit": "Importieren",
-        "itemsError": "Dataset erstellt, aber der CSV-Import ist fehlgeschlagen. Verwenden Sie „Elemente importieren“, um es erneut zu versuchen.",
+        "itemsError": "Dataset erstellt, aber der CSV-Import ist fehlgeschlagen. Verwenden Sie Elemente importieren, um es erneut zu versuchen.",
         "errors": {
           "file": "Wählen Sie eine CSV-Datei zum Importieren"
         }

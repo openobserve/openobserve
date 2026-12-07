@@ -12625,6 +12625,7 @@
     "edit": "Editar",
     "clone": "Clonar alerta",
     "search": "Pesquisar alertas",
+    "tagFilter": "Filtrar por etiqueta",
     "name": "Nome",
     "addConditions": "Adicionar condições",
     "addCondition": "Adicionar condição",
@@ -18748,7 +18749,7 @@
       "compareEntryHint": "Compare duas versões deste agente lado a lado",
       "failedToLoad": "Falha ao carregar Insights",
       "retry": "Tentar novamente",
-      "cancelledDescription": "Não foram carregados resultados. Atualize para carregar as Insights.",
+      "cancelledDescription": "Não foram carregados resultados. Atualize para carregar os Insights.",
       "noAgentsInRange": "Nenhum Agente Neste Intervalo",
       "noAgentsDescription": "Nenhum agente GenAI foi detetado para o período selecionado. Tente um intervalo maior, mude para o separador Stream ou configure o mapeamento de agentes nas definições.",
       "viewByStream": "Visualizar por Stream",
@@ -20335,7 +20336,7 @@
         "failingCount": "{count} com falha",
         "failingScoresLabel": "{count} pontuação com falha: {names} | {count} pontuações com falha: {names}",
         "openEvaluator": "Abrir trace do avaliador",
-        "openNamedEvaluator": "Abrir trace do avaliador para {name}"
+        "openNamedEvaluator": "Abrir trace do avaliador de {name}"
       },
       "inQueue": {
         "none": "Não Enfileirado",
@@ -20910,7 +20911,7 @@
         "title": "Novo Dataset",
         "errors": {
           "name": "O nome é obrigatório",
-          "nameInUse": "Outro conjunto de dados já utiliza este nome"
+          "nameInUse": "Já existe outro conjunto de dados com este nome"
         },
         "nameLabel": "Nome",
         "namePlaceholder": "ex.: Qualidade da Resposta de Suporte",

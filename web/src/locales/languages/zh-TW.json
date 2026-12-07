@@ -12620,6 +12620,7 @@
     "edit": "編輯",
     "clone": "複製警示",
     "search": "搜尋警示",
+    "tagFilter": "依標籤篩選",
     "name": "名稱",
     "addConditions": "新增條件",
     "addCondition": "新增條件",
@@ -18743,7 +18744,7 @@
       "compareEntryHint": "並排比較此代理程式的兩個版本",
       "failedToLoad": "載入深入解析失敗",
       "retry": "重試",
-      "cancelledDescription": "未載入任何結果。請重新整理以載入洞察。",
+      "cancelledDescription": "未載入任何結果。重新整理以載入洞察。",
       "noAgentsInRange": "此範圍內無代理",
       "noAgentsDescription": "在選取的時間視窗中未偵測到任何 GenAI 代理。請嘗試更寬的範圍、切換至串流標籤，或在設定中設定代理對應。",
       "viewByStream": "依串流檢視",
@@ -20328,7 +20329,7 @@
         "namedIssue": "{name}：{value}（健康：{rule}）",
         "failingScores": "未通過的評分",
         "failingCount": "{count} 項未通過",
-        "failingScoresLabel": "{count} 項未通過的評分：{names} | {count} 項未通過的評分：{names}",
+        "failingScoresLabel": "{count} 個未通過評分：{names} | {count} 個未通過評分：{names}",
         "openEvaluator": "開啟評估器追蹤",
         "openNamedEvaluator": "開啟 {name} 的評估器追蹤"
       },
@@ -20905,7 +20906,7 @@
         "title": "新增資料集",
         "errors": {
           "name": "名稱為必填",
-          "nameInUse": "其他資料集已使用此名稱"
+          "nameInUse": "已有其他資料集使用此名稱"
         },
         "nameLabel": "名稱",
         "namePlaceholder": "例如：支援回覆品質",

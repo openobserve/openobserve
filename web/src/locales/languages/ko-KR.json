@@ -12625,6 +12625,7 @@
     "edit": "편집",
     "clone": "알림 복제",
     "search": "알림 검색",
+    "tagFilter": "태그로 필터링",
     "name": "이름",
     "addConditions": "조건 추가",
     "addCondition": "조건 추가",
@@ -20331,11 +20332,11 @@
         "issueCount": "({count})",
         "numericIssue": "{name} {value} (정상 {operator} {threshold})",
         "namedIssue": "{name}: {value} (정상: {rule})",
-        "failingScores": "실패한 점수",
+        "failingScores": "실패 점수",
         "failingCount": "{count}개 실패",
         "failingScoresLabel": "{count}개 실패 점수: {names} | {count}개 실패 점수: {names}",
-        "openEvaluator": "평가자 트레이스 열기",
-        "openNamedEvaluator": "{name}의 평가자 트레이스 열기"
+        "openEvaluator": "평가기 트레이스 열기",
+        "openNamedEvaluator": "{name}의 평가기 트레이스 열기"
       },
       "inQueue": {
         "none": "대기 안 됨",

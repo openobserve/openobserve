@@ -12625,6 +12625,7 @@
     "edit": "Chỉnh sửa",
     "clone": "Nhân bản cảnh báo",
     "search": "Tìm kiếm cảnh báo",
+    "tagFilter": "Lọc theo thẻ",
     "name": "Tên",
     "addConditions": "Thêm điều kiện",
     "addCondition": "Thêm điều kiện",
@@ -18748,7 +18749,7 @@
       "compareEntryHint": "So sánh hai phiên bản của agent này cạnh nhau",
       "failedToLoad": "Không tải được Insights",
       "retry": "Thử lại",
-      "cancelledDescription": "Không có kết quả nào được tải. Làm mới để tải thông tin chi tiết.",
+      "cancelledDescription": "Không có kết quả nào được tải. Làm mới để tải Thông tin chuyên sâu.",
       "noAgentsInRange": "Không có tác nhân nào trong phạm vi này",
       "noAgentsDescription": "Không phát hiện tác nhân GenAI nào cho khung thời gian đã chọn. Hãy thử phạm vi rộng hơn, chuyển sang tab Stream hoặc cấu hình ánh xạ tác nhân trong cài đặt.",
       "viewByStream": "Xem theo stream",
@@ -20329,13 +20330,13 @@
         "issue": "Vấn đề",
         "multiple": "Nhiều",
         "issueCount": "({count})",
-        "numericIssue": "{name} {value} (đạt chuẩn khi {operator} {threshold})",
-        "namedIssue": "{name}: {value} (đạt chuẩn: {rule})",
+        "numericIssue": "{name} {value} (bình thường {operator} {threshold})",
+        "namedIssue": "{name}: {value} (bình thường: {rule})",
         "failingScores": "Điểm không đạt",
-        "failingCount": "{count} điểm không đạt",
+        "failingCount": "{count} không đạt",
         "failingScoresLabel": "{count} điểm không đạt: {names} | {count} điểm không đạt: {names}",
-        "openEvaluator": "Mở trace bộ đánh giá",
-        "openNamedEvaluator": "Mở trace bộ đánh giá cho {name}"
+        "openEvaluator": "Mở trace của bộ đánh giá",
+        "openNamedEvaluator": "Mở trace của bộ đánh giá cho {name}"
       },
       "inQueue": {
         "none": "Chưa xếp hàng",
@@ -20874,7 +20875,7 @@
     "datasets": {
       "searchPlaceholder": "Tìm kiếm tập dữ liệu...",
       "newButton": "Tập dữ liệu mới",
-      "importButton": "Nhập tập dữ liệu",
+      "importButton": "Nhập bộ dữ liệu",
       "loadError": "Không thể tải tập dữ liệu",
       "columns": {
         "name": "Tên",
@@ -20899,9 +20900,9 @@
       "deleteSuccess": "Đã xóa tập dữ liệu",
       "deleteError": "Không thể xóa tập dữ liệu",
       "import": {
-        "title": "Nhập tập dữ liệu",
+        "title": "Nhập bộ dữ liệu",
         "submit": "Nhập",
-        "itemsError": "Đã tạo tập dữ liệu nhưng nhập CSV thất bại. Dùng Nhập mục để thử lại.",
+        "itemsError": "Đã tạo bộ dữ liệu, nhưng nhập CSV thất bại. Dùng Nhập mục để thử lại.",
         "errors": {
           "file": "Chọn tệp CSV để nhập"
         }
@@ -20910,7 +20911,7 @@
         "title": "Tập dữ liệu mới",
         "errors": {
           "name": "Tên là bắt buộc",
-          "nameInUse": "Một tập dữ liệu khác đã dùng tên này"
+          "nameInUse": "Một bộ dữ liệu khác đã sử dụng tên này"
         },
         "nameLabel": "Tên",
         "namePlaceholder": "ví dụ: Chất lượng phản hồi hỗ trợ",

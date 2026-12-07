@@ -12625,6 +12625,7 @@
     "edit": "تعديل",
     "clone": "استنساخ التنبيه",
     "search": "البحث في التنبيهات",
+    "tagFilter": "التصفية حسب الوسم",
     "name": "الاسم",
     "addConditions": "إضافة شروط",
     "addCondition": "إضافة شرط",
@@ -18748,7 +18749,7 @@
       "compareEntryHint": "قارن نسختين من هذا الوكيل جنبًا إلى جنب",
       "failedToLoad": "فشل في تحميل Insights",
       "retry": "إعادة المحاولة",
-      "cancelledDescription": "لم يتم تحميل أي نتائج. أعد التحديث لتحميل الرؤى.",
+      "cancelledDescription": "لم يتم تحميل أي نتائج. حدّث الصفحة لتحميل الرؤى.",
       "noAgentsInRange": "لا يوجد وكلاء في هذا النطاق",
       "noAgentsDescription": "لم يتم اكتشاف أي وكلاء GenAI في الفترة الزمنية المحددة. جرّب نطاقًا أوسع، أو بدّل إلى علامة تبويب التدفق، أو اضبط تعيين الوكلاء.",
       "viewByStream": "العرض حسب التدفق",
@@ -20332,10 +20333,10 @@
         "numericIssue": "{name} {value} (سليم {operator} {threshold})",
         "namedIssue": "{name}: {value} (سليم: {rule})",
         "failingScores": "الدرجات الفاشلة",
-        "failingCount": "{count} من الدرجات الفاشلة",
-        "failingScoresLabel": "{count} درجة فاشلة: {names} | {count} درجات فاشلة: {names}",
-        "openEvaluator": "افتح تتبع أداة التقييم",
-        "openNamedEvaluator": "افتح تتبع أداة التقييم لـ {name}"
+        "failingCount": "{count} درجة فاشلة",
+        "failingScoresLabel": "{count} درجة فاشلة: {names} | {count} من الدرجات الفاشلة: {names}",
+        "openEvaluator": "فتح تتبع أداة التقييم",
+        "openNamedEvaluator": "فتح تتبع أداة التقييم لـ {name}"
       },
       "inQueue": {
         "none": "غير مدرج في الطابور",
