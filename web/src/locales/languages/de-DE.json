@@ -10407,6 +10407,7 @@
       "invalidVariableDependency": "Ungültige Abhängigkeit: {child} kann nicht von {parent} abhängen",
       "nestedArgPath": "{field} → Argument {index}",
       "seriesLimitWarningCounts": "Es werden {shown} von {total} Serien angezeigt, um das Diagramm schnell zu halten",
+      "querySeriesName": "{name} (Abfrage {index})",
       "heatmapRowsCapped": "Zeigt {shown} von {total} Zeilen an, um das Zellenlimit der Heatmap einzuhalten",
       "heatmapColumnsCapped": "Zeigt die letzten {shownColumns} von {totalColumns} Spalten und {shownRows} von {totalRows} Zeilen an, um das Zellenlimit der Heatmap einzuhalten",
       "heatmapDuplicateCells": "Doppelte (x, y)-Zeilen gefunden: {count}; jede betroffene Zelle zeigt den Wert der ersten Zeile",

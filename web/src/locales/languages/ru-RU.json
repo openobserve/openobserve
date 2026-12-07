@@ -10407,6 +10407,7 @@
       "invalidVariableDependency": "Недопустимая зависимость: {child} не может зависеть от {parent}",
       "nestedArgPath": "{field} → Аргумент {index}",
       "seriesLimitWarningCounts": "Показано серий: {shown} из {total}, чтобы диаграмма работала быстро",
+      "querySeriesName": "{name} (Запрос {index})",
       "heatmapRowsCapped": "Показано {shown} из {total} строк, чтобы уложиться в лимит ячеек тепловой карты",
       "heatmapColumnsCapped": "Показаны последние {shownColumns} из {totalColumns} столбцов и {shownRows} из {totalRows} строк, чтобы уложиться в лимит ячеек тепловой карты",
       "heatmapDuplicateCells": "Найдены дубликаты строк (x, y): {count}; в каждой затронутой ячейке отображается значение первой строки",

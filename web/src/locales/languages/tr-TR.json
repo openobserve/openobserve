@@ -10407,6 +10407,7 @@
       "invalidVariableDependency": "Geçersiz bağımlılık: {child}, {parent} öğesine bağımlı olamaz",
       "nestedArgPath": "{field} → Arg {index}",
       "seriesLimitWarningCounts": "Grafiği hızlı tutmak için {total} serinin {shown} tanesi gösteriliyor",
+      "querySeriesName": "{name} (Sorgu {index})",
       "heatmapRowsCapped": "Isı haritası hücre sınırında kalmak için {total} satırın {shown} tanesi gösteriliyor",
       "heatmapColumnsCapped": "Isı haritası hücre sınırında kalmak için {totalColumns} sütunun son {shownColumns} tanesi ve {totalRows} satırın {shownRows} tanesi gösteriliyor",
       "heatmapDuplicateCells": "Yinelenen (x, y) satırları bulundu: {count}; etkilenen her hücre ilk satırın değerini gösterir",

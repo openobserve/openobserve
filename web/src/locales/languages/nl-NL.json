@@ -10407,6 +10407,7 @@
       "invalidVariableDependency": "Ongeldige afhankelijkheid: {child} kan niet afhankelijk zijn van {parent}",
       "nestedArgPath": "{field} → Argument {index}",
       "seriesLimitWarningCounts": "Toont {shown} van {total} reeksen om de grafiek snel te houden",
+      "querySeriesName": "{name} (Query {index})",
       "heatmapRowsCapped": "{shown} van {total} rijen weergegeven om binnen de heatmap-cellimiet te blijven.",
       "heatmapColumnsCapped": "De laatste {shownColumns} van {totalColumns} kolommen en {shownRows} van {totalRows} rijen worden getoond om binnen de heatmap-cellimiet te blijven.",
       "heatmapDuplicateCells": "Dubbele (x, y)-rijen gevonden: {count}; elke getroffen cel toont de waarde van de eerste rij.",

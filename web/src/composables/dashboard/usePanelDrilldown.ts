@@ -351,6 +351,13 @@ export function usePanelDrilldown({
     };
   };
 
+  // A query-numbered series answers to the name its drilldowns were saved against.
+  const clickedMatchName = (params: any) => {
+    const index = params?.seriesIndex;
+    const series = index !== undefined ? panelData.value?.options?.series?.[index] : undefined;
+    return series?._matchName ?? params?.seriesName;
+  };
+
   const seriesDrilldownVariables = (params: any) => {
     const value = Array.isArray(params?.value)
       ? params.value[params.value.length - 1]
@@ -366,7 +373,7 @@ export function usePanelDrilldown({
     return {
       __name: NAMED_ITEM_TYPES.includes(panelSchema.value.type)
         ? drilldownItemName(params)
-        : params?.seriesName,
+        : clickedMatchName(params),
       __value: value,
       __axisValue: params?.value?.[0] ?? drilldownItemName(params),
       // Tiles of the same name sit under different parents, so the path tells them apart.
@@ -1530,7 +1537,7 @@ export function usePanelDrilldown({
           }
           const seriesName = isPieOrDonut
             ? drilldownParams[0]?.name
-            : drilldownParams[0]?.seriesName;
+            : clickedMatchName(drilldownParams[0]);
 
           if (isRowTimeline(chartType)) {
             Object.assign(
@@ -1676,7 +1683,7 @@ export function usePanelDrilldown({
               ? segment.__name
               : clickedSeries
                 ? clickedSeries.originalSeriesName
-                : drilldownParams[0]?.seriesName;
+                : clickedMatchName(drilldownParams[0]);
           const breakdownValue = uniqueSeriesName;
           const isOthersBucket = breakdownValue === OTHERS_BREAKDOWN_VALUE;
 

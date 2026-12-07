@@ -10407,6 +10407,7 @@
       "invalidVariableDependency": "Dipendenza non valida: {child} non può dipendere da {parent}",
       "nestedArgPath": "{field} → Argomento {index}",
       "seriesLimitWarningCounts": "Visualizzazione di {shown} serie su {total} per mantenere il grafico veloce",
+      "querySeriesName": "{name} (Query {index})",
       "heatmapRowsCapped": "Visualizzazione di {shown} righe su {total} per restare entro il limite di celle della heatmap",
       "heatmapColumnsCapped": "Visualizzazione delle ultime {shownColumns} colonne su {totalColumns} e delle ultime {shownRows} righe su {totalRows} per restare entro il limite di celle della heatmap",
       "heatmapDuplicateCells": "Trovate righe (x, y) duplicate: {count}; ogni cella interessata mostra il valore della prima riga",

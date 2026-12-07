@@ -10407,6 +10407,7 @@
       "invalidVariableDependency": "Nieprawidłowa zależność: {child} nie może zależeć od {parent}",
       "nestedArgPath": "{field} → Argument {index}",
       "seriesLimitWarningCounts": "Wyświetlane serie: {shown} z {total}, aby wykres działał szybko",
+      "querySeriesName": "{name} (Zapytanie {index})",
       "heatmapRowsCapped": "Wyświetlono {shown} z {total} wierszy, aby nie przekroczyć limitu komórek mapy cieplnej",
       "heatmapColumnsCapped": "Wyświetlono ostatnie {shownColumns} z {totalColumns} kolumn i {shownRows} z {totalRows} wierszy, aby nie przekroczyć limitu komórek mapy cieplnej",
       "heatmapDuplicateCells": "Znaleziono zduplikowane wiersze (x, y): {count}; w każdej takiej komórce wyświetlana jest wartość pierwszego wiersza",

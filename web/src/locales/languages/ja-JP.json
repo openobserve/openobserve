@@ -10407,6 +10407,7 @@
       "invalidVariableDependency": "無効な依存関係: {child} は {parent} に依存できません。",
       "nestedArgPath": "{field} → 引数 {index}",
       "seriesLimitWarningCounts": "チャートを高速に保つため、{total} シリーズ中 {shown} を表示しています",
+      "querySeriesName": "{name} (クエリ {index})",
       "heatmapRowsCapped": "ヒートマップのセル上限内に収めるため、{total} 行中 {shown} 行を表示しています",
       "heatmapColumnsCapped": "ヒートマップのセル上限内に収めるため、{totalColumns} 列中最後の {shownColumns} 列と、{totalRows} 行中 {shownRows} 行を表示しています",
       "heatmapDuplicateCells": "重複する (x, y) 行が見つかりました: {count}。影響を受ける各セルには最初の行の値が表示されます",

@@ -10407,6 +10407,7 @@
       "invalidVariableDependency": "الاعتماد غير الصحيح: لا يمكن {child} الاعتماد على {parent}",
       "nestedArgPath": "{field} → أر {index}",
       "seriesLimitWarningCounts": "السلاسل المعروضة: {shown} من أصل {total}، للحفاظ على سرعة المخطط",
+      "querySeriesName": "{name} (استعلام {index})",
       "heatmapRowsCapped": "عرض {shown} من {total} صفًا للبقاء ضمن حد خلايا الخريطة الحرارية",
       "heatmapColumnsCapped": "عرض آخر {shownColumns} من {totalColumns} عمودًا و{shownRows} من {totalRows} صفًا للبقاء ضمن حد خلايا الخريطة الحرارية",
       "heatmapDuplicateCells": "تم العثور على صفوف (x, y) مكررة: {count}؛ تعرض كل خلية متأثرة قيمة الصف الأول",

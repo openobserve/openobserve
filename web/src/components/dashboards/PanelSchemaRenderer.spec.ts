@@ -2728,6 +2728,131 @@ describe("PanelSchemaRenderer", () => {
       expect(wrapper.vm.contextMenuData.panelQueryIndex).toBeUndefined();
     });
 
+    // Conversion runs when the loader's rows change, so the rows arrive after mount.
+    const loadRowsAfterMount = (metadataQueries: Record<string, unknown>[]) => {
+      const data = ref<any[]>([]);
+      vi.mocked(usePanelDataLoader).mockReturnValueOnce({
+        data,
+        loading: ref(false),
+        errorDetail: ref({ message: "", code: "" }),
+        metadata: ref({ queries: metadataQueries }),
+        resultMetaData: ref([]),
+        annotations: ref([]),
+        lastTriggeredAt: ref(null),
+        isCachedDataDifferWithCurrentTimeRange: ref(false),
+        searchRequestTraceIds: ref([]),
+        loadingProgressPercentage: ref(0),
+        isPartialData: ref(false),
+      } as unknown as ReturnType<typeof usePanelDataLoader>);
+      return data;
+    };
+
+    it("tells the SQL converter each shown query's own index past a hidden query", async () => {
+      const rows = [{ timestamp: 1, count: 2 }];
+      const data = loadRowsAfterMount([
+        { panelQueryIndex: 0 },
+        { panelQueryIndex: 1 },
+        { panelQueryIndex: 2 },
+      ]);
+      const query = { ...defaultProps.panelSchema.queries[0], customQuery: true };
+      wrapper = createWrapper({
+        panelSchema: {
+          ...defaultProps.panelSchema,
+          queries: [query, { ...query, config: { hide: true } }, query],
+        },
+      });
+      await flushPromises();
+      data.value = [rows, rows, rows];
+      await flushPromises();
+      const schema: any = vi.mocked(convertPanelData).mock.calls.at(-1)?.[0];
+      expect(schema.queries).toHaveLength(2);
+      expect(schema.panelQueryIndexes).toEqual([0, 2]);
+    });
+
+    describe("a hidden SQL query beside a time-shifted one, drawn by the real converter", () => {
+      const countQuery = (config: Record<string, unknown> = {}) => ({
+        query: 'SELECT x_axis_1, count FROM "s"',
+        customQuery: true,
+        fields: {
+          stream: "s",
+          stream_type: "logs",
+          x: [{ alias: "x_axis_1", label: "x_axis_1" }],
+          y: [{ alias: "count", label: "count" }],
+        },
+        config,
+      });
+      const result = (panelQueryIndex: number, periodAsStr = "") => ({
+        panelQueryIndex,
+        timeRangeGap: { seconds: periodAsStr ? 3600 : 0, periodAsStr },
+      });
+      const drawn = async (queries: any[], results: Record<string, unknown>[]) => {
+        const actual = await vi.importActual<typeof import("@/utils/dashboard/convertPanelData")>(
+          "@/utils/dashboard/convertPanelData",
+        );
+        vi.mocked(convertPanelData).mockImplementation(actual.convertPanelData as any);
+        onTestFinished(() => {
+          vi.mocked(convertPanelData).mockResolvedValue({
+            chartType: "line",
+            options: {},
+            extras: { isTimeSeries: true },
+          } as any);
+        });
+        const data = loadRowsAfterMount(results);
+        wrapper = createWrapper({
+          panelSchema: { ...defaultProps.panelSchema, type: "bar", queries },
+        });
+        await flushPromises();
+        // Each result carries its own position + 1, so a mis-paired result shows up in the data.
+        data.value = results.map((_, index) => [{ x_axis_1: "a", count: index + 1 }]);
+        await flushPromises();
+        return wrapper.vm.panelData.options.series.filter((s: any) => s.name);
+      };
+      const hidden = countQuery({ hide: true });
+      const shift = { time_shift: [{ offSet: "1h" }] };
+
+      it.each([
+        [
+          "hidden, shifted, plain",
+          [hidden, countQuery(shift), countQuery()],
+          [result(0), result(1), result(1, "1 Hour ago"), result(2)],
+          ["count", "count (1 Hour ago)", "count (Query 3)"],
+          [2, 3, 4],
+        ],
+        [
+          "hidden, plain, shifted",
+          [hidden, countQuery(), countQuery(shift)],
+          [result(0), result(1), result(2), result(2, "1 Hour ago")],
+          ["count", "count (Query 3)", "count (Query 3) (1 Hour ago)"],
+          [2, 3, 4],
+        ],
+        [
+          "shifted, hidden, plain",
+          [countQuery(shift), hidden, countQuery()],
+          [result(0), result(0, "1 Hour ago"), result(1), result(2)],
+          ["count", "count (1 Hour ago)", "count (Query 3)"],
+          [1, 2, 4],
+        ],
+      ])(
+        "%s: each shown result is drawn and named by its own query",
+        async (_, queries, results, names, values) => {
+          const series = await drawn(queries, results);
+          expect(series.map((s: any) => s.name)).toEqual(names);
+          expect(series.map((s: any) => [s.data].flat(2)[0]?.value ?? [s.data].flat(2)[0])).toEqual(
+            values,
+          );
+        },
+      );
+
+      it("keeps a shifted twin on its primary's colour, apart from the other query", async () => {
+        const [plain, numbered, twin] = await drawn(
+          [hidden, countQuery(), countQuery({ time_shift: [{ offSet: "1h" }] })],
+          [result(0), result(1), result(2), result(2, "1 Hour ago")],
+        );
+        expect(twin.color).toBe(numbered.color);
+        expect(numbered.color).not.toBe(plain.color);
+      });
+    });
+
     it("maps a SQL series past a hidden query to its own panel query", () => {
       mockLoadedData(
         [[], [], []],

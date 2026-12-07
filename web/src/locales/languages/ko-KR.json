@@ -10407,6 +10407,7 @@
       "invalidVariableDependency": "잘못된 종속성: {child}은(는) {parent}에 종속될 수 없습니다.",
       "nestedArgPath": "{field} → 인자 {index}",
       "seriesLimitWarningCounts": "차트 속도를 유지하기 위해 {total}개 시리즈 중 {shown}개를 표시합니다",
+      "querySeriesName": "{name} (쿼리 {index})",
       "heatmapRowsCapped": "히트맵 셀 제한 내에서 유지하기 위해 {total}개 행 중 {shown}개를 표시합니다",
       "heatmapColumnsCapped": "히트맵 셀 제한 내에서 유지하기 위해 {totalColumns}개 열 중 마지막 {shownColumns}개와 {totalRows}개 행 중 {shownRows}개를 표시합니다",
       "heatmapDuplicateCells": "중복된 (x, y) 행 발견: {count}개. 영향을 받는 각 셀에는 첫 번째 행의 값이 표시됩니다",

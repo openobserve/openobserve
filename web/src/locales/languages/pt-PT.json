@@ -10407,6 +10407,7 @@
       "invalidVariableDependency": "Dependência inválida: {child} não pode depender de {parent}",
       "nestedArgPath": "{field} → Argumento {index}",
       "seriesLimitWarningCounts": "A mostrar {shown} de {total} séries para manter o gráfico rápido",
+      "querySeriesName": "{name} (Consulta {index})",
       "heatmapRowsCapped": "A mostrar {shown} de {total} linhas para não exceder o limite de células do mapa de calor",
       "heatmapColumnsCapped": "A mostrar as últimas {shownColumns} de {totalColumns} colunas e {shownRows} de {totalRows} linhas para não exceder o limite de células do mapa de calor",
       "heatmapDuplicateCells": "Encontradas {count} linhas (x, y) duplicadas; cada célula afetada mostra o valor da primeira linha",

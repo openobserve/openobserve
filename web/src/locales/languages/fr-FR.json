@@ -10407,6 +10407,7 @@
       "invalidVariableDependency": "Dépendance invalide : {child} ne peut pas dépendre de {parent}",
       "nestedArgPath": "{field} → Arg {index}",
       "seriesLimitWarningCounts": "Affichage de {shown} sur {total} séries pour que le graphique reste rapide",
+      "querySeriesName": "{name} (Requête {index})",
       "heatmapRowsCapped": "Affichage de {shown} lignes sur {total} pour rester dans la limite de cellules de la carte de chaleur",
       "heatmapColumnsCapped": "Affichage des {shownColumns} dernières colonnes sur {totalColumns} et des {shownRows} dernières lignes sur {totalRows} pour rester dans la limite de cellules de la carte de chaleur",
       "heatmapDuplicateCells": "Lignes (x, y) en double trouvées : {count} ; chaque cellule concernée affiche la valeur de la première ligne",

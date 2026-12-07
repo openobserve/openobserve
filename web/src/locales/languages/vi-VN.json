@@ -10407,6 +10407,7 @@
       "invalidVariableDependency": "Phụ thuộc không hợp lệ: {child} không thể phụ thuộc vào {parent}",
       "nestedArgPath": "{field} → Đối số {index}",
       "seriesLimitWarningCounts": "Đang hiển thị {shown} trong {total} series để giữ biểu đồ nhanh",
+      "querySeriesName": "{name} (Truy vấn {index})",
       "heatmapRowsCapped": "Đang hiển thị {shown} trong {total} hàng để nằm trong giới hạn số ô của heatmap",
       "heatmapColumnsCapped": "Đang hiển thị {shownColumns} cột cuối trong {totalColumns} cột và {shownRows} hàng trong {totalRows} hàng để nằm trong giới hạn số ô của heatmap",
       "heatmapDuplicateCells": "Đã tìm thấy các hàng (x, y) trùng lặp: {count}; mỗi ô bị ảnh hưởng hiển thị giá trị của hàng đầu tiên",

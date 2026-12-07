@@ -10407,6 +10407,7 @@
       "invalidVariableDependency": "无效的依赖关系：{child} 不能依赖 {parent}",
       "nestedArgPath": "{field} → 参数 {index}",
       "seriesLimitWarningCounts": "为保持图表流畅，正在显示 {total} 个序列中的 {shown} 个",
+      "querySeriesName": "{name}（查询 {index}）",
       "heatmapRowsCapped": "为不超过热力图单元格限制，显示 {total} 行中的 {shown} 行",
       "heatmapColumnsCapped": "为不超过热力图单元格限制，显示 {totalColumns} 列中的最后 {shownColumns} 列，以及 {totalRows} 行中的 {shownRows} 行",
       "heatmapDuplicateCells": "发现重复的 (x, y) 行：{count}；每个受影响的单元格显示第一行的值",
