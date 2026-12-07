@@ -234,6 +234,7 @@ watch(
           <OSettingRow
             v-if="tierShows('compositeWarningCounts')"
             :label="t('alerts.tiers.names.compositeWarningCounts')"
+            :description="t('alerts.composite.warningCountsHelp')"
             fill
             data-test="alerts-composite-warning-row"
           >
