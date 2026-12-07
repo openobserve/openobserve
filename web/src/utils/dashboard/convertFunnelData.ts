@@ -47,6 +47,8 @@ const STAGE_GAP = 2;
 const STAGE_BORDER = 1;
 // ECharts draws no stage narrower than this share of the funnel's width (its `minSize`).
 const STAGE_MIN_SHARE = 0.02;
+// Below this height no stage of a horizontal funnel holds its two-line label inside.
+const MIN_PLOT_HEIGHT = 2 * LABEL_LINE_HEIGHT + LABEL_EDGE_GAP;
 const FALLBACK_PANEL = { width: 800, height: 400 };
 
 /** One funnel stage; `percent` is its share of the largest stage. */
@@ -232,7 +234,7 @@ export const placeFunnelLabels = (
       )
     : { kept: [], column: 0 };
 
-  const place = () => {
+  const place = (within?: { top: number; bottom: number }) => {
     const plotHeight = Math.max(panel.height - inset.top - inset.bottom, 1);
     // The size axis runs across the flow; each stage gets an equal slot along it.
     const across = horizontal ? plotHeight : plotWidth - column;
@@ -286,7 +288,12 @@ export const placeFunnelLabels = (
         return;
       }
       if (horizontal) {
-        need[side] = Math.max(need[side], outsideReach - (across - scale(stage.value)) / 2);
+        const spill = outsideReach - (across - scale(stage.value)) / 2;
+        if (spill > (within?.[side] ?? Infinity)) {
+          hideLabel(stage);
+          return;
+        }
+        need[side] = Math.max(need[side], spill);
       }
       stage.label = {
         position: horizontal ? side : "right",
@@ -302,8 +309,18 @@ export const placeFunnelLabels = (
   // place again until the room holds them all; the room only grows, and a label never needs more than its reach.
   let need = place();
   while (need.top > inset.top - PLOT_TOP || need.bottom > inset.bottom - PLOT_BOTTOM) {
-    inset.top = PLOT_TOP + Math.ceil(Math.max(need.top, inset.top - PLOT_TOP));
-    inset.bottom = PLOT_BOTTOM + Math.ceil(Math.max(need.bottom, inset.bottom - PLOT_BOTTOM));
+    const top = PLOT_TOP + Math.ceil(Math.max(need.top, inset.top - PLOT_TOP));
+    const bottom = PLOT_BOTTOM + Math.ceil(Math.max(need.bottom, inset.bottom - PLOT_BOTTOM));
+    if (panel.height - top - bottom < MIN_PLOT_HEIGHT) {
+      // Room for every label would leave the funnel too thin, so it keeps the whole plot instead and a
+      // label above or below it shows only where it stays on the panel.
+      inset.top = PLOT_TOP;
+      inset.bottom = PLOT_BOTTOM;
+      place(inset);
+      break;
+    }
+    inset.top = top;
+    inset.bottom = bottom;
     need = place();
   }
   if (stack) {

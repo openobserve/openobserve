@@ -522,15 +522,20 @@ describe("funnel", () => {
         else expect(measured(text)).toBeLessThanOrEqual(stage.label.width - ZRENDER_TRUNCATE_PX);
       });
     };
-    // Each label's anchor as ECharts lays out the funnel; ECharts internals, so an upgrade may break it.
-    const labelLayouts = (options: any, size: { width: number; height: number }) => {
+    // Each stage's layout as ECharts draws the funnel; ECharts internals, so an upgrade may break it.
+    const itemLayouts = (options: any, size: { width: number; height: number }) => {
       const chart = echarts.init(null, null, { renderer: "svg", ssr: true, ...size });
       chart.setOption(options);
       const data = chart.getModel().getSeriesByIndex(0).getData();
-      const anchors = Array.from({ length: data.count() }, (_, i) => data.getItemLayout(i).label);
+      const layouts = Array.from({ length: data.count() }, (_, i) => data.getItemLayout(i));
       chart.dispose();
-      return anchors as { x: number; y: number }[];
+      return layouts;
     };
+    const labelLayouts = (options: any, size: { width: number; height: number }) =>
+      itemLayouts(options, size).map((layout) => layout.label as { x: number; y: number });
+    // A horizontal stage's first two points span its drawn height.
+    const stageHeights = (options: any, size: { width: number; height: number }) =>
+      itemLayouts(options, size).map(({ points }) => points[1][1] - points[0][1]);
     const labelStarts = (options: any, size: { width: number; height: number }) =>
       labelLayouts(options, size).map((anchor) => anchor.x);
     const withMeasure = async (
@@ -666,8 +671,10 @@ describe("funnel", () => {
 
     it.each([
       ["steep, 600x120", [100000, 30000, 9000, 2700, 800, 240], { width: 600, height: 120 }],
+      ["steep, 800x100", [100000, 30000, 9000, 2700, 800, 240], { width: 800, height: 100 }],
       ["shuffled, 800x100", [30, 100, 5], { width: 800, height: 100 }],
       ["linear, 800x100", [600, 500, 400, 300, 200, 100], { width: 800, height: 100 }],
+      ["linear, 800x120", [600, 500, 400, 300, 200, 100], { width: 800, height: 120 }],
     ])(
       "keeps every label above or below a short horizontal funnel on the panel: %s",
       async (_, counts, size) => {
@@ -687,6 +694,41 @@ describe("funnel", () => {
           expect(y - 8).toBeGreaterThanOrEqual(0);
           expect(y + 8).toBeLessThanOrEqual(size.height);
         });
+      },
+    );
+
+    const horizontal = { funnel_orient: "horizontal", funnel_show_percent: false, decimals: 2 };
+    const linear = [600, 500, 400, 300, 200, 100].map((value, i) => ({
+      x_axis_1: `stage ${i}`,
+      y_axis_1: value,
+    }));
+
+    it.each([100, 120])(
+      "keeps the whole plot for a horizontal funnel in an 800x%i tile rather than squeeze it for its labels",
+      async (height) => {
+        const size = { width: 800, height };
+        const options = await draw(linear, size, horizontal);
+        expect(stageHeights(options, size)[0]).toBeCloseTo(height - 32, 1);
+        expect(options.series[0]).toMatchObject({ top: 16, bottom: 16 });
+      },
+    );
+
+    it.each([
+      ["no room", linear, { top: 16, bottom: 16 }, 108],
+      // Both stages span the whole plot, so each label reaches its farthest past the funnel.
+      [
+        "the most room",
+        [longName, longTail].map((name) => ({ x_axis_1: name, y_axis_1: 1000 })),
+        { top: 51, bottom: 51 },
+        38,
+      ],
+    ])(
+      "keeps the layout of an 800x140 horizontal funnel whose labels need %s above and below",
+      async (_, rows, inset, tallest) => {
+        const size = { width: 800, height: 140 };
+        const options = await draw(rows, size, horizontal);
+        expect(options.series[0]).toMatchObject(inset);
+        expect(stageHeights(options, size)[0]).toBeCloseTo(tallest, 1);
       },
     );
 
