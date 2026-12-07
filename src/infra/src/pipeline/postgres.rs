@@ -299,6 +299,36 @@ SELECT * FROM pipeline WHERE org = $1 AND source_type = $2 AND stream_org = $3 A
         super::decode_row(pipeline_id, row)
     }
 
+    async fn get_with_same_source_stream(&self, pipeline: &Pipeline) -> Result<Vec<Pipeline>> {
+        let pool = CLIENT_RO.clone();
+        let similar_pipelines = match &pipeline.source {
+            PipelineSource::Realtime(stream_params) => {
+                let rows = sqlx::query(
+                    r#"
+SELECT * FROM pipeline
+    WHERE source_type = $1 AND stream_org = $2 AND stream_name = $3 AND stream_type = $4
+    ORDER BY kind ASC, id ASC;
+                "#,
+                )
+                .bind("realtime")
+                .bind(stream_params.org_id.as_str())
+                .bind(stream_params.stream_name.as_str())
+                .bind(stream_params.stream_type.as_str())
+                .fetch_all(&pool)
+                .await?;
+                super::decode_rows(rows)
+            }
+            PipelineSource::Scheduled(_) => {
+                // only checks for realtime pipelines
+                return Err(Error::from(DbError::KeyNotExists(
+                    "No matching pipeline found for scheduled source".to_string(),
+                )));
+            }
+        };
+
+        Ok(similar_pipelines)
+    }
+
     async fn list(&self) -> Result<super::DecodedPipelines> {
         let pool = CLIENT_RO.clone();
         let query = "SELECT * FROM pipeline ORDER BY id;";
