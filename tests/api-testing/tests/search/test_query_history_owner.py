@@ -21,14 +21,18 @@ def people(client: OpenObserveClient) -> Generator[dict[str, OpenObserveClient],
         members = {}
         for who in ("owner", "other"):
             email = unique_email(f"qh_{who}")
-            resp = client.users.create(user_payload(email=email, password=PASSWORD, role="admin"))
+            resp = client.users.create(
+                user_payload(
+                    email=email, password=PASSWORD, first_name="Automation", last_name="TestUser", role="admin"
+                )
+            )
             assert resp.status_code == 200, f"create {who} {email}: {resp.status_code} {resp.text[:300]}"
             created.append(email)
             members[who] = OpenObserveClient(email=email, password=PASSWORD)
         yield members
     finally:
-        for email in created:
-            client.users.delete(email)
+        failed = {email: r.status_code for email in created if (r := client.users.delete(email)).status_code != 200}
+        assert not failed, f"user delete: {failed}"
 
 
 @pytest.fixture
@@ -38,7 +42,8 @@ def entry(people: dict[str, OpenObserveClient]) -> Generator[dict[str, Any], Non
     resp = people["owner"].post("query_history", json={"source": "logs", "query": query, "context": {}})
     assert resp.status_code == 200, f"owner record: {resp.status_code} {resp.text[:300]}"
     yield resp.json()
-    people["owner"].delete(f"query_history/{resp.json()['id']}")
+    cleanup = people["owner"].delete(f"query_history/{resp.json()['id']}")
+    assert cleanup.status_code in (200, 404), f"owner delete: {cleanup.status_code} {cleanup.text[:300]}"
 
 
 def _ids(member: OpenObserveClient) -> set[str]:

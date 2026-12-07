@@ -8,6 +8,7 @@ const PageManager = require("../../../pages/page-manager.js");
 const { selectLogsViewMode } = require("../../../pages/commonActions.js");
 const {
   ingestRows,
+  serviceInfoRows,
   waitForSearchable,
   deleteStreamOrFail,
 } = require("../../utils/auto-run-helpers.js");
@@ -24,10 +25,8 @@ test.describe("Drill down stream switch", () => {
   let pm;
 
   test.beforeAll(async ({ request }) => {
-    const nowUs = Date.now() * 1000;
-    const rows = (n, service) => Array.from({ length: n }, (_, i) => ({ _timestamp: nowUs - 60e6 - i * 1e6, service, level: "info" }));
-    await ingestRows(request, ORG, FIRST, rows(10, "alpha"));
-    await ingestRows(request, ORG, SECOND, rows(6, "beta"));
+    await ingestRows(request, ORG, FIRST, serviceInfoRows(10, "alpha"));
+    await ingestRows(request, ORG, SECOND, serviceInfoRows(6, "beta"));
     await waitForSearchable(request, ORG, FIRST, 10);
     await waitForSearchable(request, ORG, SECOND, 6);
   });

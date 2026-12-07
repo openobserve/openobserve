@@ -655,14 +655,16 @@ class FunctionsPage {
     await this.page.getByRole('option', { name: streamName, exact: true }).click();
   }
 
-  async _monacoIn(locator, next = null) {
-    return locator.evaluate((el, text) => {
+  async _monacoIn(locator, next = null, flush = false) {
+    return locator.evaluate((el, [text, blur]) => {
       const target = (window.monaco?.editor?.getEditors?.() ?? [])
         .find((ed) => { const node = ed.getDomNode?.(); return node && el.contains(node); });
       if (!target) return null;
       if (text !== null) target.setValue(text);
+      // The editor reports edits after a debounce that a blur flushes, so the parent's copy now holds this text.
+      if (blur) { target.focus(); el.ownerDocument.activeElement?.blur(); }
       return target.getValue();
-    }, next);
+    }, [next, flush]);
   }
 
   async getTestQuery() {
@@ -670,10 +672,8 @@ class FunctionsPage {
   }
 
   async setTestQuery(sql) {
-    await expect.poll(() => this._monacoIn(this.testSqlEditor, sql),
+    await expect.poll(() => this._monacoIn(this.testSqlEditor, sql, true),
       { timeout: 10000 }).toBe(sql);
-    // The query editor reports edits after a debounce; Run Query reads the reported copy.
-    await this.page.waitForTimeout(1000);
   }
 
   /** Clicks Run Query and returns the search response it triggered. */

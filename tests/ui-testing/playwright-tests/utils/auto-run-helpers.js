@@ -262,6 +262,11 @@ function serviceStatusRows(counts, status) {
   return rows;
 }
 
+function serviceInfoRows(count, service) {
+  const nowUs = Date.now() * 1000;
+  return Array.from({ length: count }, (_, i) => ({ _timestamp: nowUs - 60e6 - i * 1e6, service, level: 'info' }));
+}
+
 function chartTotal(hits) {
   return hits.reduce(
     (sum, hit) =>
@@ -283,6 +288,7 @@ module.exports = {
   rerunWindowRows,
   serviceCountRows,
   serviceStatusRows,
+  serviceInfoRows,
   chartTotal,
   classifySearch,
   trackSearches,

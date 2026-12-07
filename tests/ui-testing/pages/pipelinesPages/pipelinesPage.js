@@ -4409,14 +4409,16 @@ export class PipelinesPage {
     }
 
     /** Reads or replaces the JSON editor's Monaco model; returns the value it now holds, or null until mounted. */
-    async _jsonEditorValue(next = null) {
-        return this.page.locator('[data-test="common-json-editor"]').evaluate((el, text) => {
+    async _jsonEditorValue(next = null, flush = false) {
+        return this.page.locator('[data-test="common-json-editor"]').evaluate((el, [text, blur]) => {
             const target = (window.monaco?.editor?.getEditors?.() ?? [])
                 .find((ed) => { const node = ed.getDomNode?.(); return node && el.contains(node); });
             if (!target) return null;
             if (text !== null) target.setValue(text);
+            // Save reads the editor's 300 ms debounced copy; a blur flushes it so Save sends this text.
+            if (blur) { target.focus(); el.ownerDocument.activeElement?.blur(); }
             return target.getValue();
-        }, next);
+        }, [next, flush]);
     }
 
     async readPipelineJson() {
@@ -4427,9 +4429,7 @@ export class PipelinesPage {
 
     async writePipelineJson(pipeline) {
         const text = JSON.stringify(pipeline, null, 2);
-        await expect.poll(() => this._jsonEditorValue(text), { timeout: 15000 }).toBe(text);
-        // The editor hands its text to Save only after a 300 ms debounce, so an instant Save sends the old copy.
-        await this.page.waitForTimeout(1000);
+        await expect.poll(() => this._jsonEditorValue(text, true), { timeout: 15000 }).toBe(text);
     }
 
     async saveFromJsonEditor() {
