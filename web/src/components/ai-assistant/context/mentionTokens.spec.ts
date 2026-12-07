@@ -203,8 +203,11 @@ describe("tokenAround", () => {
 });
 
 describe("typedMention", () => {
-  // The caret sits where `|` is; the bar is not part of the text.
-  const at = (marked: string) => ({ text: marked.replace("|", ""), caret: marked.indexOf("|") });
+  // The caret sits where the one `|` is; the bar is not part of the text.
+  const at = (marked: string) => {
+    const caret = marked.indexOf("|");
+    return { text: marked.slice(0, caret) + marked.slice(caret + 1), caret };
+  };
 
   it.each([
     ["one word", "why @che|", { at: 4, query: "che", end: 8 }],
