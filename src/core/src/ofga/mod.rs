@@ -668,11 +668,11 @@ fn all_org_ownership_keys(pending: &PendingMigrations) -> Vec<&'static str> {
     keys
 }
 
-/// Only models 0.0.71 and 0.0.72 defined the first secret store's tuple types, so only an upgrade
+/// Only models 0.0.71 to 0.0.73 defined the first secret store's tuple types, so only an upgrade
 /// from them runs the sweep, once, before the new version is saved.
 fn holds_retired_secret_store_types(existing: &str) -> bool {
     let at_least = |v| version_compare::compare_to(existing, v, version_compare::Cmp::Ge);
-    let below = version_compare::compare_to(existing, "0.0.73", version_compare::Cmp::Lt);
+    let below = version_compare::compare_to(existing, "0.0.74", version_compare::Cmp::Lt);
     at_least("0.0.71").unwrap_or(false) && below.unwrap_or(false)
 }
 
@@ -1176,10 +1176,10 @@ mod tests {
 
     #[test]
     fn retired_secret_store_sweep_runs_only_from_models_that_defined_the_types() {
-        for version in ["0.0.71", "0.0.72"] {
+        for version in ["0.0.71", "0.0.72", "0.0.73"] {
             assert!(holds_retired_secret_store_types(version), "{version}");
         }
-        for version in ["0.0.5", "0.0.69", "0.0.70", "0.0.73", "0.0.80", "garbage"] {
+        for version in ["0.0.5", "0.0.69", "0.0.70", "0.0.74", "0.0.80", "garbage"] {
             assert!(!holds_retired_secret_store_types(version), "{version}");
         }
     }
