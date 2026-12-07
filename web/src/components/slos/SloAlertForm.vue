@@ -118,6 +118,7 @@ import { hasDeliveryTarget } from "@/utils/alerts/deliveryTarget";
 import SloAlertCondition from "@/components/slos/SloAlertCondition.vue";
 import alertsService from "@/services/alerts";
 import { saveAlertMutation } from "@/services/alerts.queries";
+import { editVersionOf, isEditConflict } from "@/utils/alerts/alertPayload";
 import { useMutation } from "@tanstack/vue-query";
 import destinationService from "@/services/alert_destination";
 import type { Slo } from "@/ts/interfaces/slo";
@@ -260,9 +261,22 @@ const submit = async () => {
   saving.value = true;
   try {
     const body = buildSloAlertPayload(form, { slo: props.slo, existing: existing.value });
-    await saveAlert.mutateAsync({ payload: body });
+    await saveAlert.mutateAsync({ payload: body, version: editVersionOf(existing.value) });
     emit("saved");
   } catch (e: any) {
+    if (isEditConflict(e)) {
+      toast({
+        variant: "error",
+        message: t("alerts.messages.editConflict"),
+        timeout: 0,
+        action: {
+          label: t("alerts.messages.reloadAlert"),
+          handler: () => void loadAlert(),
+          dataTest: "slo-alert-edit-conflict-reload-btn",
+        },
+      });
+      return;
+    }
     toast({
       variant: "error",
       message: e?.response?.data?.message || t("alerts.saveFailed"),
@@ -292,13 +306,10 @@ function snapWindow(secs: number): number {
   return Math.max(onGrid, 2 * slice);
 }
 
-onMounted(async () => {
-  loadDestinations();
-
+// A failed load must NOT leave an empty create form behind: saving from one
+// would make a second alert rather than editing the first.
+const loadAlert = async () => {
   if (!props.alertId) return;
-
-  // A failed load must NOT leave an empty create form behind: saving from one
-  // would make a second alert rather than editing the first.
   try {
     const res = await alertsService.get_by_alert_id(org.value, props.alertId);
     const alert = res.data;
@@ -317,5 +328,10 @@ onMounted(async () => {
   } finally {
     nameFieldReady.value = true;
   }
+};
+
+onMounted(async () => {
+  loadDestinations();
+  await loadAlert();
 });
 </script>
