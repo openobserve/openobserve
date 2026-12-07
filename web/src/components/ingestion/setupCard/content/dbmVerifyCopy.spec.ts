@@ -168,6 +168,7 @@ describe("the verify copy stays consistent with the shipped recipes", () => {
       "dbmVerifyBlockingDesc",
       "dbmVerifyFullNoSampleTextDesc",
       "dbmVerifyFullPlainPlansDesc",
+      "dbmVerifyNetworkDesc",
     ]) {
       expect(setupCard[key], `${key} names the wrong nav path`).not.toContain("Traces → Databases");
       expect(setupCard[key]).toContain("Infra → Databases");

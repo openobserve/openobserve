@@ -55,8 +55,10 @@ export interface DbQuickInstallOptions {
   defaultDatabase?: string;
   /** Adds the "Metrics + Database Monitoring" variant (`--dbm`). */
   dbm?: boolean;
-  /** The log file the DBM config tails for deadlocks (`--log-path`); its id is shared with the manual DBM step. */
-  dbmLogPath?: { default: string; labelKey: I18nKey; helpKey: I18nKey };
+  /** The log file the DBM config tails for deadlocks (`--log-path`); its id (default `logpath`) is shared with the manual DBM step. */
+  dbmLogPath?: { id?: string; default: string; labelKey: I18nKey; helpKey: I18nKey };
+  /** Host shown before the user types (default `localhost`); a managed tab shows its endpoint shape instead. */
+  hostDefault?: string;
 }
 
 const SERVICE_INPUT = "serviceName";
@@ -67,7 +69,7 @@ const installCommand = (opts: DbQuickInstallOptions, withDbm: boolean) => {
     .map((i) => `{flag:${i.id}}`)
     .join("");
   const dbmFlags = withDbm
-    ? ` \\\n  --dbm${opts.dbmLogPath !== undefined ? "{flag:logpath}" : ""}`
+    ? ` \\\n  --dbm${opts.dbmLogPath !== undefined ? `{flag:${opts.dbmLogPath.id ?? "logpath"}}` : ""}`
     : "";
   return `curl -fsSLo o2-db-install.sh ${SCRIPT_BASE}/install.sh && \\
 O2_ACCESS_KEY={token} sudo --preserve-env=O2_ACCESS_KEY bash o2-db-install.sh \\
@@ -87,8 +89,8 @@ const stepInputs = (opts: DbQuickInstallOptions): RichCardInput[] => [
     id: opts.hostInputId ?? "host",
     cliFlag: "--host",
     labelKey: opts.hostLabelKey,
-    default: "localhost",
-    placeholder: raw("localhost"),
+    default: opts.hostDefault ?? "localhost",
+    placeholder: raw(opts.hostDefault ?? "localhost"),
   },
   {
     id: "port",
@@ -129,7 +131,7 @@ const stepInputs = (opts: DbQuickInstallOptions): RichCardInput[] => [
     default: "",
     // Spelled out so uninstall (which needs a name) targets what install created; mirrors install.sh's `<db>-<host>-<port>`.
     fallback: (get) =>
-      `${opts.db}-${get(opts.hostInputId ?? "host") || "localhost"}-${get("port") || opts.defaultPort}`,
+      `${opts.db}-${get(opts.hostInputId ?? "host") || opts.hostDefault || "localhost"}-${get("port") || opts.defaultPort}`,
     placeholder: raw(`${opts.db}-<host>-<port>`),
     helpKey: "ingestion.setupCard.dbInstallerServiceNameHelp",
   },
@@ -168,7 +170,7 @@ export function dbQuickInstallStep(
             opts.dbmLogPath !== undefined
               ? [
                   {
-                    id: "logpath",
+                    id: opts.dbmLogPath.id ?? "logpath",
                     cliFlag: "--log-path",
                     labelKey: opts.dbmLogPath.labelKey,
                     default: opts.dbmLogPath.default,
