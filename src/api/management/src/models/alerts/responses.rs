@@ -30,7 +30,8 @@ use super::{Alert, FrequencyType, QueryCondition, TriggerCondition};
 pub struct GetAlertResponseBody {
     #[serde(flatten)]
     pub alert: Alert,
-    /// Send back as `If-Match` on UpdateAlert so the save fails once someone else saved.
+    /// Send back as `If-Match` on UpdateAlert so the save fails once someone else saved; 0 for an
+    /// alert never saved since its migration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<i64>,
     /// Display names of the alert's locked workflows and on-call team, by id, for the edit form.

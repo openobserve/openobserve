@@ -2105,7 +2105,7 @@ pub async fn get_alert(
                 locked_target_names(&org_id, &alert.workflows, alert.oncall_team.as_deref()).await;
             let mut resp_body: GetAlertResponseBody = (alert, scheduled_job).into();
             resp_body.locked_target_names = locked_names;
-            resp_body.version = version;
+            resp_body.version = Some(version);
             MetaHttpResponse::json(resp_body)
         }
         Err(AlertError::AlertNotFound) => {

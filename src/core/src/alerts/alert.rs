@@ -111,6 +111,9 @@ pub const TZ_OFFSET_RANGE_MINUTES: std::ops::RangeInclusive<i32> = -1439..=1439;
 pub const WORKFLOWS_UNLICENSED_REASON: &str =
     "workflow not run: Workflows is not included in your license";
 
+/// The version of an alert never stamped since the 2024 migration: `updated_at` is NULL.
+pub const UNSTAMPED_VERSION: i64 = 0;
+
 /// The `error_detail` of the 409 an edit conflict answers, so a client tells it from other 409s.
 pub const EDIT_CONFLICT_DETAIL: &str = "alert_edit_conflict";
 
@@ -772,7 +775,7 @@ pub(crate) fn re_enables(was_enabled: Option<bool>, enabled: bool) -> bool {
 /// Lands only on `expected_us` and always writes a different version, even when clocks skew.
 pub(crate) fn unchanged_guard(expected_us: i64, now_us: i64) -> infra::table::alerts::WriteGuard {
     infra::table::alerts::WriteGuard {
-        written_us: Some(expected_us),
+        written_us: (expected_us != UNSTAMPED_VERSION).then_some(expected_us),
         writes_us: Some(now_us.max(expected_us.saturating_add(1))),
         ..Default::default()
     }
@@ -1723,11 +1726,11 @@ pub async fn update_where<C: ConnectionTrait + TransactionTrait>(
         reset_run_state(org_id, &id.to_string(), db::scheduler::TriggerModule::Alert).await?;
     }
     let guard = guard.or(unchanged);
-    let saved = db::alerts::alert::update_where(conn, org_id, dst_folder_id_info, alert, guard);
+    let saved = table::alerts::update_where(conn, org_id, dst_folder_id_info, alert, guard);
     let Some(alert) = saved.await? else {
         return Ok(None);
     };
-    // After the write, so a save its version check refused leaves the associations alone.
+    // After the write, so a refused save leaves them alone, and before the announcement can fail.
     #[cfg(feature = "enterprise")]
     if let (Some(id), Some(old_workflows)) = (alert.id, old_workflows)
         && old_workflows != alert.workflows
@@ -1778,6 +1781,7 @@ pub async fn update_where<C: ConnectionTrait + TransactionTrait>(
             }
         }
     }
+    let alert = db::alerts::alert::announce_update(org_id, dst_folder_id_info, alert).await?;
     slo_effect.apply().await;
     clean_up_opted_out_groups(&alert).await;
     if let Some(id) = alert.id
@@ -1832,10 +1836,11 @@ pub async fn get_for_edit<C: ConnectionTrait>(
     conn: &C,
     org_id: &str,
     alert_id: Ksuid,
-) -> Result<(Folder, Alert, Option<i64>), AlertError> {
-    table::alerts::get_versioned_by_id(conn, org_id, alert_id)
+) -> Result<(Folder, Alert, i64), AlertError> {
+    let (folder, alert, version) = table::alerts::get_versioned_by_id(conn, org_id, alert_id)
         .await?
-        .ok_or(AlertError::AlertNotFound)
+        .ok_or(AlertError::AlertNotFound)?;
+    Ok((folder, alert, version.unwrap_or(UNSTAMPED_VERSION)))
 }
 
 pub async fn get_by_id_db(org_id: &str, alert_id: Ksuid) -> Result<Alert, AlertError> {
@@ -2624,7 +2629,7 @@ mod slo_source_guard_tests {
                 "update",
                 "pub async fn update<C: ConnectionTrait + TransactionTrait>(",
                 "\n/// Gets the alert by its KSUID primary key.",
-                "db::alerts::alert::update_where(conn, org_id, dst_folder_id_info, alert, guard)",
+                "table::alerts::update_where(conn, org_id, dst_folder_id_info, alert, guard)",
             ),
         ] {
             let body = body_of(from, to);
@@ -2670,10 +2675,11 @@ mod slo_source_guard_tests {
             .expect("a stale version is refused before any side effect");
         let merged = body.find("let guard = guard.or(unchanged);").unwrap();
         let written = body
-            .find("db::alerts::alert::update_where(conn, org_id, dst_folder_id_info, alert, guard)")
+            .find("table::alerts::update_where(conn, org_id, dst_folder_id_info, alert, guard)")
             .unwrap();
         let sync = body.find("delete_workflow_association(").unwrap();
-        assert!(precheck < merged && merged < written && written < sync);
+        let announced = body.find("db::alerts::alert::announce_update(").unwrap();
+        assert!(precheck < merged && merged < written && written < sync && sync < announced);
     }
 
     #[test]
@@ -6476,6 +6482,9 @@ mod tests {
             Some(101),
             "a lagging clock"
         );
+        let unstamped = unchanged_guard(UNSTAMPED_VERSION, 500);
+        assert_eq!(unstamped.written_us, None, "matches a NULL updated_at");
+        assert_eq!(unstamped.writes_us, Some(500));
     }
 
     #[tokio::test]
@@ -6519,7 +6528,19 @@ mod tests {
             .await
             .unwrap();
         let id = opened.id.unwrap();
-        let read = edit_version(conn, &org, id).await.unwrap().unwrap();
+        // Rows untouched since the 2024 migration hold no `updated_at` at all.
+        {
+            use infra::table::entity::alerts as rows;
+            use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
+            rows::Entity::update_many()
+                .col_expr(rows::Column::UpdatedAt, Expr::value(Option::<i64>::None))
+                .filter(rows::Column::Id.eq(id.to_string()))
+                .exec(conn)
+                .await
+                .unwrap();
+        }
+        let (_, _, read) = get_for_edit(conn, &org, id).await.unwrap();
+        assert_eq!(read, UNSTAMPED_VERSION);
 
         let mut first = opened.clone();
         first.trigger_condition.silence = 33;
