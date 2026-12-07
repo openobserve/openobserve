@@ -156,9 +156,11 @@ impl IndexCondition {
     }
 
     pub fn can_remove_filter(&self) -> bool {
-        self.conditions
-            .iter()
-            .all(|condition| condition.can_remove_filter())
+        self.is_exact()
+            && self
+                .conditions
+                .iter()
+                .all(|condition| condition.can_remove_filter())
     }
 
     pub fn is_exact(&self) -> bool {

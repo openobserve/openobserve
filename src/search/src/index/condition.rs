@@ -1056,6 +1056,16 @@ mod tests {
         Condition::NotEqual("service".to_string(), value.to_string())
     }
 
+    #[test]
+    fn test_index_condition_keeps_filter_when_inexact() {
+        let condition = |c| IndexCondition {
+            conditions: vec![c],
+            ..Default::default()
+        };
+        assert!(condition(eq("auth")).can_remove_filter());
+        assert!(!condition(not_eq("auth")).can_remove_filter());
+    }
+
     // the index writes NULL as "" like the index builder, and `message` is the FTS field
     fn index_and_sql_rows(condition: &Condition) -> (Vec<u32>, Vec<u32>) {
         use config::tantivy::tokenizer::{CollectType, O2_TOKENIZER, o2_tokenizer_build};
