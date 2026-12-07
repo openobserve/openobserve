@@ -9495,11 +9495,15 @@
     "nodeGraphShowEdgeLabels": "Mostrar valores de las aristas",
     "alertListFolder": "Carpeta",
     "alertListAllFolders": "Todas las carpetas",
+    "alertListFolderUnavailable": "Carpeta no disponible ({id})",
+    "alertListFolderUnavailableHint": "Esta carpeta ya no existe o no tienes acceso a ella. Elige otra carpeta o Todas las carpetas.",
+    "alertListPanelFolderUnavailable": "La carpeta de este panel ya no existe o no tienes acceso a ella",
     "alertListState": "Estados",
     "alertListStatePlaceholder": "Todos los estados",
     "alertListSort": "Ordenar por",
     "alertListSortState": "Estado",
     "alertListSortName": "Nombre",
+    "alertListSortLastSatisfied": "Última vez satisfecha",
     "alertListMax": "Máximo de alertas",
     "alertListEmpty": "Ninguna alerta coincide con los filtros de este panel",
     "flameGraphStackField": "Campo de pila",
@@ -18746,6 +18750,7 @@
       "compareEntryHint": "Comparar dos versiones de este agente lado a lado",
       "failedToLoad": "Error al cargar Insights",
       "retry": "Reintentar",
+      "cancelledDescription": "No se cargaron resultados. Actualiza para cargar Insights.",
       "noAgentsInRange": "No hay agentes en este rango",
       "noAgentsDescription": "No se detectaron agentes de GenAI para el intervalo de tiempo seleccionado. Prueba con un rango más amplio, cambia a la pestaña Stream o configura la asignación de agentes.",
       "viewByStream": "Ver por Stream",
@@ -20325,7 +20330,14 @@
       "quality": {
         "issue": "Problema",
         "multiple": "Múltiple",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (saludable {operator} {threshold})",
+        "namedIssue": "{name}: {value} (saludable: {rule})",
+        "failingScores": "Puntuaciones fallidas",
+        "failingCount": "{count} con fallo",
+        "failingScoresLabel": "{count} puntuación fallida: {names} | {count} puntuaciones fallidas: {names}",
+        "openEvaluator": "Abrir traza del evaluador",
+        "openNamedEvaluator": "Abrir traza del evaluador para {name}"
       },
       "inQueue": {
         "none": "No encolado",
@@ -20864,6 +20876,7 @@
     "datasets": {
       "searchPlaceholder": "Buscar conjuntos de datos...",
       "newButton": "Nuevo conjunto de datos",
+      "importButton": "Importar conjunto de datos",
       "loadError": "No se pudieron cargar los conjuntos de datos",
       "columns": {
         "name": "Nombre",
@@ -20887,10 +20900,19 @@
       "deleteMessage": "¿Eliminar el conjunto de datos {name} y todos sus elementos? Esta acción no se puede deshacer.",
       "deleteSuccess": "Conjunto de datos eliminado",
       "deleteError": "No se pudo eliminar el conjunto de datos",
+      "import": {
+        "title": "Importar conjunto de datos",
+        "submit": "Importar",
+        "itemsError": "Se creó el conjunto de datos, pero la importación del CSV falló. Usa Importar elementos para reintentar.",
+        "errors": {
+          "file": "Elige un archivo CSV para importar"
+        }
+      },
       "create": {
         "title": "Nuevo conjunto de datos",
         "errors": {
-          "name": "El nombre es obligatorio"
+          "name": "El nombre es obligatorio",
+          "nameInUse": "Otro conjunto de datos ya usa este nombre"
         },
         "nameLabel": "Nombre",
         "namePlaceholder": "p. ej. Calidad de respuestas de soporte",

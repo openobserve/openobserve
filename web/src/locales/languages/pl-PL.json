@@ -9495,11 +9495,15 @@
     "nodeGraphShowEdgeLabels": "Pokaż wartości krawędzi",
     "alertListFolder": "Folder",
     "alertListAllFolders": "Wszystkie foldery",
+    "alertListFolderUnavailable": "Niedostępny folder ({id})",
+    "alertListFolderUnavailableHint": "Ten folder już nie istnieje lub nie masz do niego dostępu. Wybierz inny folder lub opcję Wszystkie foldery.",
+    "alertListPanelFolderUnavailable": "Folder tego panelu już nie istnieje lub nie masz do niego dostępu",
     "alertListState": "Stany",
     "alertListStatePlaceholder": "Wszystkie stany",
     "alertListSort": "Sortuj według",
     "alertListSortState": "Stan",
     "alertListSortName": "Nazwa",
+    "alertListSortLastSatisfied": "Ostatnio spełniony",
     "alertListMax": "Maksymalna liczba alertów",
     "alertListEmpty": "Żaden alert nie pasuje do filtrów tego panelu",
     "flameGraphStackField": "Pole stosu",
@@ -18746,6 +18750,7 @@
       "compareEntryHint": "Porównaj dwie wersje tego agenta obok siebie",
       "failedToLoad": "Nie udało się załadować Insights",
       "retry": "Ponów",
+      "cancelledDescription": "Nie wczytano żadnych wyników. Odśwież, aby wczytać Insights.",
       "noAgentsInRange": "Brak agentów w tym zakresie",
       "noAgentsDescription": "Nie wykryto agentów GenAI w wybranym przedziale czasu. Spróbuj szerszego zakresu, przełącz na zakładkę Strumień lub skonfiguruj mapowanie agentów w ustawieniach.",
       "viewByStream": "Widok według strumienia",
@@ -20325,7 +20330,14 @@
       "quality": {
         "issue": "Problem",
         "multiple": "Wiele",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (zdrowe {operator} {threshold})",
+        "namedIssue": "{name}: {value} (zdrowe: {rule})",
+        "failingScores": "Nieudane oceny",
+        "failingCount": "{count} nieudanych",
+        "failingScoresLabel": "{count} nieudana ocena: {names} | {count} nieudanych ocen: {names}",
+        "openEvaluator": "Otwórz trace ewaluatora",
+        "openNamedEvaluator": "Otwórz trace ewaluatora dla {name}"
       },
       "inQueue": {
         "none": "Niezakolejkowany",
@@ -20864,6 +20876,7 @@
     "datasets": {
       "searchPlaceholder": "Szukaj zbiorów danych...",
       "newButton": "Nowy zbiór danych",
+      "importButton": "Importuj zbiór danych",
       "loadError": "Nie udało się załadować zbiorów danych",
       "columns": {
         "name": "Nazwa",
@@ -20887,10 +20900,19 @@
       "deleteMessage": "Usunąć zbiór danych {name} i wszystkie jego elementy? Tej operacji nie można cofnąć.",
       "deleteSuccess": "Zbiór danych usunięty",
       "deleteError": "Nie udało się usunąć zbioru danych",
+      "import": {
+        "title": "Importuj zbiór danych",
+        "submit": "Importuj",
+        "itemsError": "Zbiór danych utworzono, ale import CSV nie powiódł się. Użyj opcji Importuj elementy, aby spróbować ponownie.",
+        "errors": {
+          "file": "Wybierz plik CSV do importu"
+        }
+      },
       "create": {
         "title": "Nowy zbiór danych",
         "errors": {
-          "name": "Nazwa jest wymagana"
+          "name": "Nazwa jest wymagana",
+          "nameInUse": "Inny zbiór danych już używa tej nazwy"
         },
         "nameLabel": "Nazwa",
         "namePlaceholder": "np. Jakość odpowiedzi wsparcia",

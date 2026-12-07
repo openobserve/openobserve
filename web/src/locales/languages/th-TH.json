@@ -9493,11 +9493,15 @@
     "nodeGraphShowEdgeLabels": "แสดงค่าเส้นเชื่อม",
     "alertListFolder": "โฟลเดอร์",
     "alertListAllFolders": "โฟลเดอร์ทั้งหมด",
+    "alertListFolderUnavailable": "โฟลเดอร์ไม่พร้อมใช้งาน ({id})",
+    "alertListFolderUnavailableHint": "โฟลเดอร์นี้ไม่มีอยู่แล้วหรือคุณไม่มีสิทธิ์เข้าถึง โปรดเลือกโฟลเดอร์อื่นหรือโฟลเดอร์ทั้งหมด",
+    "alertListPanelFolderUnavailable": "โฟลเดอร์ของพาเนลนี้ไม่มีอยู่แล้วหรือคุณไม่มีสิทธิ์เข้าถึง",
     "alertListState": "สถานะ",
     "alertListStatePlaceholder": "สถานะทั้งหมด",
     "alertListSort": "เรียงตาม",
     "alertListSortState": "สถานะ",
     "alertListSortName": "ชื่อ",
+    "alertListSortLastSatisfied": "ตรงตามเงื่อนไขล่าสุด",
     "alertListMax": "จำนวนการแจ้งเตือนสูงสุด",
     "alertListEmpty": "ไม่มีการแจ้งเตือนที่ตรงกับตัวกรองของพาเนลนี้",
     "flameGraphStackField": "ฟิลด์สแต็ก",
@@ -18744,6 +18748,7 @@
       "compareEntryHint": "Compare two versions of this agent side by side",
       "failedToLoad": "Failed to load Insights",
       "retry": "Retry",
+      "cancelledDescription": "ไม่มีผลลัพธ์ที่โหลด รีเฟรชเพื่อโหลด Insights",
       "noAgentsInRange": "No Agents In This Range",
       "noAgentsDescription": "No GenAI agents were detected for the selected time window. Try a wider range, switch to the Stream tab, or configure agent mapping in settings.",
       "viewByStream": "View by Stream",
@@ -20323,7 +20328,14 @@
       "quality": {
         "issue": "Issue",
         "multiple": "Multiple",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (เกณฑ์ปกติ {operator} {threshold})",
+        "namedIssue": "{name}: {value} (เกณฑ์ปกติ: {rule})",
+        "failingScores": "คะแนนที่ไม่ผ่าน",
+        "failingCount": "{count} ค่าไม่ผ่าน",
+        "failingScoresLabel": "{count} คะแนนที่ไม่ผ่าน: {names} | {count} คะแนนที่ไม่ผ่าน: {names}",
+        "openEvaluator": "เปิดเทรซของตัวประเมิน",
+        "openNamedEvaluator": "เปิดเทรซของตัวประเมินสำหรับ {name}"
       },
       "inQueue": {
         "none": "Not Enqueued",
@@ -20862,6 +20874,7 @@
     "datasets": {
       "searchPlaceholder": "Search Datasets...",
       "newButton": "New Dataset",
+      "importButton": "นำเข้าชุดข้อมูล",
       "loadError": "Failed to load datasets",
       "columns": {
         "name": "ชื่อ",
@@ -20885,10 +20898,19 @@
       "deleteMessage": "Delete the {name} dataset and all its items? This cannot be undone.",
       "deleteSuccess": "Dataset deleted",
       "deleteError": "Failed to delete dataset",
+      "import": {
+        "title": "นำเข้าชุดข้อมูล",
+        "submit": "นำเข้า",
+        "itemsError": "สร้างชุดข้อมูลแล้ว แต่การนำเข้า CSV ล้มเหลว ใช้ 'นำเข้ารายการ' เพื่อลองอีกครั้ง",
+        "errors": {
+          "file": "เลือกไฟล์ CSV เพื่อนำเข้า"
+        }
+      },
       "create": {
         "title": "New Dataset",
         "errors": {
-          "name": "Name is required"
+          "name": "Name is required",
+          "nameInUse": "มีชุดข้อมูลอื่นใช้ชื่อนี้อยู่แล้ว"
         },
         "nameLabel": "ชื่อ",
         "namePlaceholder": "e.g. Support Reply Quality",

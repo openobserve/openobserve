@@ -9495,11 +9495,15 @@
     "nodeGraphShowEdgeLabels": "显示边的值",
     "alertListFolder": "文件夹",
     "alertListAllFolders": "所有文件夹",
+    "alertListFolderUnavailable": "不可用的文件夹（{id}）",
+    "alertListFolderUnavailableHint": "此文件夹已不存在，或您无权访问。请选择其他文件夹或“所有文件夹”。",
+    "alertListPanelFolderUnavailable": "此面板所在的文件夹已不存在，或您无权访问",
     "alertListState": "状态",
     "alertListStatePlaceholder": "所有状态",
     "alertListSort": "排序方式",
     "alertListSortState": "状态",
     "alertListSortName": "名称",
+    "alertListSortLastSatisfied": "上次满足",
     "alertListMax": "最大告警数",
     "alertListEmpty": "没有告警符合此面板的筛选条件",
     "flameGraphStackField": "堆栈字段",
@@ -18746,6 +18750,7 @@
       "compareEntryHint": "并排比较此智能体的两个版本",
       "failedToLoad": "加载 Insights 失败",
       "retry": "重试",
+      "cancelledDescription": "未加载任何结果。刷新以加载洞察。",
       "noAgentsInRange": "此范围内无智能体",
       "noAgentsDescription": "所选时间窗口内未检测到 GenAI 代理。请尝试扩大范围、切换到数据流标签页，或配置代理映射。",
       "viewByStream": "按流查看",
@@ -20325,7 +20330,14 @@
       "quality": {
         "issue": "问题",
         "multiple": "多个",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value}（健康 {operator} {threshold}）",
+        "namedIssue": "{name}：{value}（健康：{rule}）",
+        "failingScores": "未通过的评分",
+        "failingCount": "{count} 个未通过",
+        "failingScoresLabel": "{count} 个未通过评分：{names} | {count} 个未通过评分：{names}",
+        "openEvaluator": "打开评估器追踪",
+        "openNamedEvaluator": "打开 {name} 的评估器追踪"
       },
       "inQueue": {
         "none": "未入队",
@@ -20864,6 +20876,7 @@
     "datasets": {
       "searchPlaceholder": "搜索数据集...",
       "newButton": "新建数据集",
+      "importButton": "导入数据集",
       "loadError": "加载数据集失败",
       "columns": {
         "name": "名称",
@@ -20887,10 +20900,19 @@
       "deleteMessage": "删除 {name} 数据集及其所有条目？此操作无法撤销。",
       "deleteSuccess": "数据集已删除",
       "deleteError": "删除数据集失败",
+      "import": {
+        "title": "导入数据集",
+        "submit": "导入",
+        "itemsError": "数据集已创建，但 CSV 导入失败。请使用“导入条目”重试。",
+        "errors": {
+          "file": "选择要导入的 CSV 文件"
+        }
+      },
       "create": {
         "title": "新建数据集",
         "errors": {
-          "name": "名称为必填项"
+          "name": "名称为必填项",
+          "nameInUse": "此名称已被其他数据集使用"
         },
         "nameLabel": "名称",
         "namePlaceholder": "例如：支持回复质量",

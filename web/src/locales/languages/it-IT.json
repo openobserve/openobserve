@@ -9495,11 +9495,15 @@
     "nodeGraphShowEdgeLabels": "Mostra valori degli archi",
     "alertListFolder": "Cartella",
     "alertListAllFolders": "Tutte le cartelle",
+    "alertListFolderUnavailable": "Cartella non disponibile ({id})",
+    "alertListFolderUnavailableHint": "Questa cartella non esiste più o non hai accesso. Scegli un'altra cartella o Tutte le cartelle.",
+    "alertListPanelFolderUnavailable": "La cartella di questo pannello non esiste più o non hai accesso",
     "alertListState": "Stati",
     "alertListStatePlaceholder": "Tutti gli stati",
     "alertListSort": "Ordina per",
     "alertListSortState": "Stato",
     "alertListSortName": "Nome",
+    "alertListSortLastSatisfied": "Ultima condizione soddisfatta",
     "alertListMax": "Numero massimo di avvisi",
     "alertListEmpty": "Nessun avviso corrisponde ai filtri di questo pannello",
     "flameGraphStackField": "Campo stack",
@@ -18746,6 +18750,7 @@
       "compareEntryHint": "Confronta due versioni di questo agente fianco a fianco",
       "failedToLoad": "Caricamento Insights fallito",
       "retry": "Riprova",
+      "cancelledDescription": "Nessun risultato caricato. Aggiorna per caricare gli Insight.",
       "noAgentsInRange": "Nessun agente in questo intervallo",
       "noAgentsDescription": "Nessun agente GenAI rilevato per l'intervallo di tempo selezionato. Prova un intervallo più ampio, passa alla scheda Stream o configura Agent Mapping.",
       "viewByStream": "Visualizza per Stream",
@@ -20325,7 +20330,14 @@
       "quality": {
         "issue": "Problema",
         "multiple": "Multiplo",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (sano {operator} {threshold})",
+        "namedIssue": "{name}: {value} (sano: {rule})",
+        "failingScores": "Punteggi non superati",
+        "failingCount": "{count} non superati",
+        "failingScoresLabel": "{count} punteggio non superato: {names} | {count} punteggi non superati: {names}",
+        "openEvaluator": "Apri traccia del valutatore",
+        "openNamedEvaluator": "Apri traccia del valutatore per {name}"
       },
       "inQueue": {
         "none": "Non in coda",
@@ -20864,6 +20876,7 @@
     "datasets": {
       "searchPlaceholder": "Cerca dataset...",
       "newButton": "Nuovo dataset",
+      "importButton": "Importa dataset",
       "loadError": "Impossibile caricare i dataset",
       "columns": {
         "name": "Nome",
@@ -20887,10 +20900,19 @@
       "deleteMessage": "Eliminare il dataset {name} e tutti i suoi elementi? L'operazione non può essere annullata.",
       "deleteSuccess": "Dataset eliminato",
       "deleteError": "Impossibile eliminare il dataset",
+      "import": {
+        "title": "Importa dataset",
+        "submit": "Importa",
+        "itemsError": "Dataset creato, ma l'importazione CSV non è riuscita. Usa Importa elementi per riprovare.",
+        "errors": {
+          "file": "Scegli un file CSV da importare"
+        }
+      },
       "create": {
         "title": "Nuovo dataset",
         "errors": {
-          "name": "Il nome è obbligatorio"
+          "name": "Il nome è obbligatorio",
+          "nameInUse": "Un altro dataset usa già questo nome"
         },
         "nameLabel": "Nome",
         "namePlaceholder": "es. Qualità della risposta di supporto",

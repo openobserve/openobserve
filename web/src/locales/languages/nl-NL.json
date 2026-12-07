@@ -9495,11 +9495,15 @@
     "nodeGraphShowEdgeLabels": "Waarden van verbindingen tonen",
     "alertListFolder": "Map",
     "alertListAllFolders": "Alle mappen",
+    "alertListFolderUnavailable": "Map niet beschikbaar ({id})",
+    "alertListFolderUnavailableHint": "Deze map bestaat niet meer of je hebt er geen toegang toe. Kies een andere map of Alle mappen.",
+    "alertListPanelFolderUnavailable": "De map van dit paneel bestaat niet meer of je hebt er geen toegang toe",
     "alertListState": "Statussen",
     "alertListStatePlaceholder": "Alle statussen",
     "alertListSort": "Sorteren op",
     "alertListSortState": "Status",
     "alertListSortName": "Naam",
+    "alertListSortLastSatisfied": "Laatst voldaan",
     "alertListMax": "Maximaal aantal waarschuwingen",
     "alertListEmpty": "Geen waarschuwingen komen overeen met de filters van dit paneel",
     "flameGraphStackField": "Stackveld",
@@ -18746,6 +18750,7 @@
       "compareEntryHint": "Vergelijk twee versies van deze agent naast elkaar",
       "failedToLoad": "Inzichten laden mislukt",
       "retry": "Opnieuw proberen",
+      "cancelledDescription": "Er zijn geen resultaten geladen. Vernieuw om Insights te laden.",
       "noAgentsInRange": "Geen agenten in dit bereik",
       "noAgentsDescription": "Er zijn geen GenAI-agenten gedetecteerd voor het geselecteerde tijdvenster. Probeer een breder bereik, schakel over naar het Stream-tabblad of configureer agenttoewijzing in de instellingen.",
       "viewByStream": "Bekijk op stream",
@@ -20325,7 +20330,14 @@
       "quality": {
         "issue": "Probleem",
         "multiple": "Meerdere",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (gezond {operator} {threshold})",
+        "namedIssue": "{name}: {value} (gezond: {rule})",
+        "failingScores": "Falende scores",
+        "failingCount": "{count} falend",
+        "failingScoresLabel": "{count} falende score: {names} | {count} falende scores: {names}",
+        "openEvaluator": "Evaluatortrace openen",
+        "openNamedEvaluator": "Evaluatortrace openen voor {name}"
       },
       "inQueue": {
         "none": "Niet in de wachtrij",
@@ -20864,6 +20876,7 @@
     "datasets": {
       "searchPlaceholder": "Zoek datasets...",
       "newButton": "Nieuwe dataset",
+      "importButton": "Dataset importeren",
       "loadError": "Kan datasets niet laden",
       "columns": {
         "name": "Naam",
@@ -20887,10 +20900,19 @@
       "deleteMessage": "De dataset {name} en alle items ervan verwijderen? Dit kan niet ongedaan worden gemaakt.",
       "deleteSuccess": "Dataset verwijderd",
       "deleteError": "Dataset verwijderen mislukt",
+      "import": {
+        "title": "Dataset importeren",
+        "submit": "Importeren",
+        "itemsError": "Dataset aangemaakt, maar de CSV-import is mislukt. Gebruik Items importeren om het opnieuw te proberen.",
+        "errors": {
+          "file": "Kies een CSV-bestand om te importeren"
+        }
+      },
       "create": {
         "title": "Nieuwe dataset",
         "errors": {
-          "name": "Naam is verplicht"
+          "name": "Naam is verplicht",
+          "nameInUse": "Een andere dataset gebruikt deze naam al"
         },
         "nameLabel": "Naam",
         "namePlaceholder": "bijv. Kwaliteit van ondersteuningsantwoorden",

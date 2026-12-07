@@ -9495,11 +9495,15 @@
     "nodeGraphShowEdgeLabels": "Показывать значения рёбер",
     "alertListFolder": "Папка",
     "alertListAllFolders": "Все папки",
+    "alertListFolderUnavailable": "Недоступная папка ({id})",
+    "alertListFolderUnavailableHint": "Эта папка больше не существует или у вас нет к ней доступа. Выберите другую папку или «Все папки».",
+    "alertListPanelFolderUnavailable": "Папка этой панели больше не существует или у вас нет к ней доступа",
     "alertListState": "Состояния",
     "alertListStatePlaceholder": "Все состояния",
     "alertListSort": "Сортировка",
     "alertListSortState": "Состояние",
     "alertListSortName": "Название",
+    "alertListSortLastSatisfied": "Последнее выполнение условия",
     "alertListMax": "Максимум оповещений",
     "alertListEmpty": "Нет оповещений, соответствующих фильтрам этой панели",
     "flameGraphStackField": "Поле стека",
@@ -18746,6 +18750,7 @@
       "compareEntryHint": "Сравнить две версии этого агента бок о бок",
       "failedToLoad": "Не удалось загрузить аналитику",
       "retry": "Повторить",
+      "cancelledDescription": "Результаты не загружены. Обновите страницу, чтобы загрузить Insights.",
       "noAgentsInRange": "Нет агентов в этом диапазоне",
       "noAgentsDescription": "Агенты GenAI не обнаружены за выбранный временной интервал. Попробуйте расширить диапазон, переключитесь на вкладку Поток или настройте сопоставление агентов в настройках.",
       "viewByStream": "Просмотр по потоку",
@@ -20325,7 +20330,14 @@
       "quality": {
         "issue": "Проблема",
         "multiple": "Несколько",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (норма {operator} {threshold})",
+        "namedIssue": "{name}: {value} (норма: {rule})",
+        "failingScores": "Проваленные оценки",
+        "failingCount": "{count} неуспешных",
+        "failingScoresLabel": "{count} неуспешная оценка: {names} | {count} неуспешных оценок: {names}",
+        "openEvaluator": "Открыть трейс оценщика",
+        "openNamedEvaluator": "Открыть трейс оценщика для {name}"
       },
       "inQueue": {
         "none": "Не добавлен",
@@ -20864,6 +20876,7 @@
     "datasets": {
       "searchPlaceholder": "Поиск датасетов...",
       "newButton": "Новый датасет",
+      "importButton": "Импортировать набор данных",
       "loadError": "Не удалось загрузить датасеты",
       "columns": {
         "name": "Название",
@@ -20887,10 +20900,19 @@
       "deleteMessage": "Удалить набор данных {name} и все его элементы? Это действие нельзя отменить.",
       "deleteSuccess": "Датасет удален",
       "deleteError": "Не удалось удалить датасет",
+      "import": {
+        "title": "Импорт набора данных",
+        "submit": "Импортировать",
+        "itemsError": "Набор данных создан, но импорт CSV не удался. Повторите попытку с помощью «Импортировать элементы».",
+        "errors": {
+          "file": "Выберите CSV-файл для импорта"
+        }
+      },
       "create": {
         "title": "Новый датасет",
         "errors": {
-          "name": "Требуется название"
+          "name": "Требуется название",
+          "nameInUse": "Другой набор данных уже использует это имя"
         },
         "nameLabel": "Название",
         "namePlaceholder": "напр. Качество ответов поддержки",
