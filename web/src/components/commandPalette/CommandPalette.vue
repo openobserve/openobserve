@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onScopeDispose, ref, toRef, watch } from "vue";
+import { computed, onMounted, onScopeDispose, ref, watch } from "vue";
 import { RouterLink, useRouter, type NavigationFailure, type RouteLocationRaw } from "vue-router";
 import { useStore } from "vuex";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
@@ -45,8 +45,21 @@ const peerKinds = computed(() =>
     !!store.state.zoConfig?.synthetics_enabled,
   ),
 );
+const fold = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const query = ref("");
 const picked = ref<ResourceKind[]>([]);
+const autobotAvailable = useAutobotAvailable();
+// "@" plus the assistant's name puts a question to it; a handle still being typed offers the same row.
+const autobotQuestion = computed<string | null>(() => {
+  if (!autobotAvailable.value) return null;
+  const text = query.value.trimStart();
+  const word = text.split(/\s/, 1)[0];
+  const handle = `@${fold(t("brand.autobot"))}`;
+  if (!word.startsWith("@") || !handle.startsWith(fold(word))) return null;
+  const rest = text.slice(word.length).trim();
+  return fold(word) === handle || !rest ? rest : null;
+});
+const asking = computed(() => autobotQuestion.value !== null);
 const filtering = computed(() => picked.value.length > 0);
 const activeKey = ref<string | null>(null);
 // Set once the keyboard or pointer moves the highlight; new text or types hand it back to the first row.
@@ -54,7 +67,7 @@ const chosen = ref(false);
 const offline = ref(!navigator.onLine);
 const openVersion = ref(0);
 const search = useResourceSearch({
-  open: toRef(props, "open"),
+  open: computed(() => props.open && !asking.value),
   org,
   subject,
   query,
@@ -72,7 +85,6 @@ const pages = computed(() =>
     t,
   ),
 );
-const fold = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const matches = (text: string) => fold(text).includes(fold(query.value.trim()));
 interface Entry {
   id: string;
@@ -83,11 +95,17 @@ interface Entry {
   locked?: boolean;
   licenseLocked?: boolean;
 }
+// The assistant is a panel with no route, so it joins the pages as a row that opens it.
+type PageEntry = Entry | (Omit<Entry, "route"> & { route: null });
 type Row = Pick<Entry, "id" | "locked">;
 const ASK_ROW: Row = { id: "ask-autobot" };
-const autobotAvailable = useAutobotAvailable();
-const pageMatches = computed<Entry[]>(() =>
-  pages.value.filter((p) => matches(`${p.name} ${p.id}`)),
+const autobotPage = computed<PageEntry[]>(() =>
+  autobotAvailable.value && query.value.trim()
+    ? [{ id: "autobot:", name: t("brand.askAutobot"), icon: "assistant-spark", route: null }]
+    : [],
+);
+const pageMatches = computed<PageEntry[]>(() =>
+  [...autobotPage.value, ...pages.value].filter((p) => matches(`${p.name} ${p.id}`)),
 );
 const pageEntries = computed(() => (filtering.value ? [] : pageMatches.value.slice(0, 5)));
 const actionMatches = computed<Entry[]>(() => {
@@ -136,7 +154,7 @@ const recentEntries = computed<Entry[]>(() =>
 );
 const groups = computed(() =>
   peerKinds.value
-    .filter((kind) => !filtering.value || picked.value.includes(kind))
+    .filter((kind) => !asking.value && (!filtering.value || picked.value.includes(kind)))
     .map((kind) => {
       const all = results.value?.hits.filter((hit) => hit.type === kind) ?? [];
       const source = results.value?.sources.find((s) => s.type === kind);
@@ -159,11 +177,14 @@ const groups = computed(() =>
     .filter((g) => g.entries.length || (!!g.source && retryable(g.source))),
 );
 const localGroups = computed(() =>
-  [
-    { id: "recent", label: t("commandPalette.recent"), entries: recentEntries.value },
-    { id: "pages", label: t("commandPalette.pages"), entries: pageEntries.value },
-    { id: "actions", label: t("commandPalette.actions"), entries: actionEntries.value },
-  ].filter((g) => g.entries.length),
+  (asking.value
+    ? []
+    : [
+        { id: "recent", label: t("commandPalette.recent"), entries: recentEntries.value },
+        { id: "pages", label: t("commandPalette.pages"), entries: pageEntries.value },
+        { id: "actions", label: t("commandPalette.actions"), entries: actionEntries.value },
+      ]
+  ).filter((g) => g.entries.length),
 );
 const found = computed(() => [
   ...localGroups.value.map((g) => g.entries),
@@ -171,6 +192,7 @@ const found = computed(() => [
 ]);
 const noMatches = computed(
   () =>
+    !asking.value &&
     !search.pending.value &&
     !found.value.some((list) => list.length) &&
     !search.error.value &&
@@ -178,7 +200,10 @@ const noMatches = computed(
     !offline.value,
 );
 // A question that matches nothing still has somewhere to go.
-const askShown = computed(() => autobotAvailable.value && hasQuery.value && noMatches.value);
+const askShown = computed(
+  () => asking.value || (autobotAvailable.value && hasQuery.value && noMatches.value),
+);
+const askText = computed(() => autobotQuestion.value ?? query.value.trim());
 // Display order, one list per section, for the arrow and page keys.
 const sections = computed<Row[][]>(() =>
   askShown.value ? [[ASK_ROW], ...found.value] : found.value,
@@ -196,7 +221,7 @@ const showFooter = computed(() => !isMobile.value || !!search.error.value || !!i
 
 // The last answer for this query keeps the counts on screen while the next keystroke is debounced.
 const counted = ref<ResourceSearchResponse | null>(null);
-const hasQuery = computed(() => !!query.value.trim());
+const hasQuery = computed(() => !asking.value && !!query.value.trim());
 watch(
   () => search.data.value,
   (data) => {
@@ -383,23 +408,21 @@ async function navigate(
 }
 // The chat's composer takes focus only once no modal is up, so the ask waits for the palette to leave.
 let pendingAsk: string | null = null;
-function askAutobot() {
-  pendingAsk = query.value.trim();
+function askAutobot(text = askText.value) {
+  pendingAsk = text;
   emit("update:open", false);
 }
 watch(resultsRef, (el) => {
   if (el || pendingAsk === null) return;
   const text = pendingAsk;
   pendingAsk = null;
+  const entry = { entryKind: "go_to_palette", entryVerb: "ask", objectKind: "none" } as const;
   void import("@/composables/assistant").then(({ openAssistant }) =>
-    openAssistant({
-      entryKind: "go_to_palette",
-      entryVerb: "ask",
-      objectKind: "none",
-      intent: "stage",
-      thread: "new",
-      payload: { chips: [], text },
-    }),
+    openAssistant(
+      text
+        ? { ...entry, intent: "stage", thread: "new", payload: { chips: [], text } }
+        : { ...entry, intent: "open", thread: "current" },
+    ),
   );
 });
 watch(
@@ -416,9 +439,10 @@ watch(
     }
   },
 );
+// New text can leave the rows unchanged (the Ask row while a question is typed), so the entries watch may not fire.
 watch([query, () => picked.value.join(","), org, subject], () => {
-  activeKey.value = null;
   chosen.value = false;
+  activeKey.value = firstSelectable.value?.id ?? null;
 });
 // The first row stays highlighted as results change, until the keyboard or pointer picks another.
 watch(
@@ -511,8 +535,12 @@ onScopeDispose(() => {
           :highlighted="optionId(ASK_ROW) === activeId"
           data-test="command-entry-ask-autobot"
           @pointermove="hover(ASK_ROW)"
-          @select="askAutobot"
-          >{{ t("commandPalette.askAutobot", { question: raw(query.trim()) }) }}</OListboxOption
+          @select="askAutobot()"
+          >{{
+            askText
+              ? t("commandPalette.askAutobot", { question: raw(askText) })
+              : t("brand.askAutobot")
+          }}</OListboxOption
         >
         <section
           v-for="group in localGroups"
@@ -536,28 +564,34 @@ onScopeDispose(() => {
               >{{ t("commandPalette.clearRecent") }}</OButton
             >
           </div>
-          <RouterLink
-            v-for="entry in group.entries"
-            :key="entry.id"
-            :to="entry.route"
-            custom
-            v-slot="{ href, navigate: go }"
-          >
+          <template v-for="entry in group.entries" :key="entry.id">
             <OListboxOption
+              v-if="entry.route === null"
               :id="optionId(entry)"
-              :href="href"
               :icon="entry.icon"
               :highlighted="optionId(entry) === activeId"
-              :disabled="entry.locked"
               :data-test="`command-entry-${entry.id}`"
               @pointermove="hover(entry)"
-              @select="navigate($event, go, entry.route)"
-              >{{ entry.name }}
-              <template v-if="entry.locked || entry.licenseLocked" #trailing>
-                <OIcon name="lock" size="xs" />
-              </template>
-            </OListboxOption>
-          </RouterLink>
+              @select="askAutobot('')"
+              >{{ entry.name }}</OListboxOption
+            >
+            <RouterLink v-else :to="entry.route" custom v-slot="{ href, navigate: go }">
+              <OListboxOption
+                :id="optionId(entry)"
+                :href="href"
+                :icon="entry.icon"
+                :highlighted="optionId(entry) === activeId"
+                :disabled="entry.locked"
+                :data-test="`command-entry-${entry.id}`"
+                @pointermove="hover(entry)"
+                @select="navigate($event, go, entry.route)"
+                >{{ entry.name }}
+                <template v-if="entry.locked || entry.licenseLocked" #trailing>
+                  <OIcon name="lock" size="xs" />
+                </template>
+              </OListboxOption>
+            </RouterLink>
+          </template>
         </section>
         <section
           v-for="group in groups"
