@@ -20,10 +20,7 @@
 //! Until a sync succeeds, or forever on an offline install, the seed list compiled into the
 //! binary ([`SEED_PRICING_JSON`]) supplies the built-in prices.
 
-use std::sync::{
-    LazyLock,
-    atomic::{AtomicI64, Ordering},
-};
+use std::sync::atomic::{AtomicI64, Ordering};
 
 use config::meta::model_pricing::{
     BUILT_IN_ORG, ModelPricingDefinition, PricingSource, PricingTierDefinition,
@@ -31,10 +28,7 @@ use config::meta::model_pricing::{
 use infra::table;
 use serde::{Deserialize, Serialize};
 
-use crate::github::GitHubDataService;
-
-/// Shared GitHub data service instance (reused by the cron and the built-in endpoint).
-pub static GITHUB_SERVICE: LazyLock<GitHubDataService> = LazyLock::new(GitHubDataService::new);
+use crate::github::GITHUB_SERVICE;
 
 /// Timestamp (Unix seconds) of the last successful sync from GitHub. 0 means never synced.
 static LAST_SYNC_TIMESTAMP: AtomicI64 = AtomicI64::new(0);
