@@ -158,7 +158,10 @@ pub struct NewImport<'a> {
     pub agent_type: &'a str,
     pub title: &'a str,
     pub pinned: bool,
+    /// The typed prompts `q` searches.
     pub search_text: &'a str,
+    /// Each turn's steers and answer, oldest first, indexed as a finished turn's are.
+    pub turn_texts: &'a [String],
     /// The browser's id of the chat; a member imports each one once while its chat lives.
     pub client_id: &'a str,
 }
@@ -261,6 +264,17 @@ fn with_turn(old: Option<&str>, turn: &str) -> String {
         prompts,
         &appended_section(answers, &head, ANSWER_SEARCH_MAX_CHARS),
     )
+}
+
+/// An imported chat's prompts, then each of its turns' text as [`with_turn`] adds a finished one.
+fn imported_search_text(import: &NewImport<'_>) -> String {
+    let prompts = capped_search_text(import.search_text, SEARCH_TEXT_MAX_CHARS);
+    import
+        .turn_texts
+        .iter()
+        .map(|text| text.trim())
+        .filter(|text| !text.is_empty())
+        .fold(prompts, |old, text| with_turn(Some(&old), text))
 }
 
 /// [`hand_off_with`] plus the owner's list version, which follows the agent filter.
@@ -493,10 +507,7 @@ async fn insert_import_with<C: ConnectionTrait>(
         pinned: Set(import.pinned),
         pinned_at: Set(import.pinned.then_some(now)),
         seed: Set(Some(serde_json::json!({ "turns": turns }).to_string())),
-        search_text: Set(Some(capped_search_text(
-            import.search_text,
-            SEARCH_TEXT_MAX_CHARS,
-        ))),
+        search_text: Set(Some(imported_search_text(import))),
         branched_from: Set(None),
         import_client_id: Set(Some(import.client_id.to_string())),
         seen_turn_id: Set(None),
@@ -2960,6 +2971,7 @@ mod tests {
             title: "Imported",
             pinned: true,
             search_text: "Why 5xx?",
+            turn_texts: &[],
             client_id,
         }
     }
@@ -3001,6 +3013,33 @@ mod tests {
         let seed: serde_json::Value = serde_json::from_str(row.seed.as_deref().unwrap()).unwrap();
         assert_eq!(seed, serde_json::json!({"turns": turns}));
         assert_eq!(count_imports_with(&db, ORG).await.unwrap(), 2);
+    }
+
+    #[tokio::test]
+    async fn an_imported_chat_finds_its_steers_and_answers_like_a_finished_turn() {
+        let db = import_db().await;
+        let long = format!("{}tail", "y".repeat(TURN_SEARCH_CHARS));
+        let turn_texts = [
+            "Use the EU region\nThe pool ran dry".to_string(),
+            " \n ".to_string(),
+            long.clone(),
+        ];
+        let chat = NewImport {
+            turn_texts: &turn_texts,
+            ..import("s1", ALICE, "c1")
+        };
+        import_chat_with(&db, &chat, &serde_json::json!([]), 5)
+            .await
+            .unwrap();
+        let row = get_with(&db, ORG, "s1").await.unwrap().unwrap();
+        let head = &long[..TURN_SEARCH_CHARS];
+        assert_eq!(
+            search_sections(row.search_text.as_deref()),
+            (
+                "why 5xx?",
+                &*format!("use the eu region\nthe pool ran dry\n{head}")
+            )
+        );
     }
 
     #[tokio::test]

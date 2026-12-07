@@ -1994,6 +1994,7 @@ async fn import_one(
     let session_id = uuid::Uuid::now_v7().to_string();
     let title = imported_title(&chat.title, &prepared);
     let search_text = imported_search_text(&prepared);
+    let turn_texts = imported_turn_texts(&prepared);
     let new = NewImport {
         org_id,
         session_id: &session_id,
@@ -2003,6 +2004,7 @@ async fn import_one(
         title: &title,
         pinned: chat.pinned,
         search_text: &search_text,
+        turn_texts: &turn_texts,
         client_id: &chat.client_id,
     };
     let now = config::utils::time::now_micros();
@@ -2156,6 +2158,16 @@ fn imported_search_text(turns: &Value) -> String {
         .map(|text| openobserve_core::ai_chat::projection::split_attachment_blocks(text).0)
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Each imported turn's steers and answer, as search reads a finished turn's.
+fn imported_turn_texts(turns: &Value) -> Vec<String> {
+    turns
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|turn| openobserve_core::ai_chat::projection::search_text(std::slice::from_ref(turn)))
+        .collect()
 }
 
 /// `home` when the chat's first turn was asked from the Home launcher (its stored
@@ -5671,6 +5683,24 @@ mod tests {
         assert_eq!(
             imported_agent_type("editor"),
             o2_enterprise::enterprise::ai::client::DEFAULT_AGENT_TYPE
+        );
+    }
+
+    #[test]
+    fn imported_turns_are_searched_by_their_steers_and_answers() {
+        let mut chat = import_chat(vec![
+            serde_json::json!({"user": {"text": "why?"}, "frames": [
+                {"type": "steer", "text": "only checkout"},
+                {"type": "message_delta", "content": "The pool "},
+                {"type": "message_delta", "content": "ran dry"},
+                {"type": "complete"}
+            ]}),
+            serde_json::json!({"user": {"text": "and now?"}, "frames": []}),
+        ]);
+        let turns = prepare_import(&mut chat).unwrap();
+        assert_eq!(
+            imported_turn_texts(&turns),
+            ["only checkout\nThe pool ran dry", ""]
         );
     }
 
