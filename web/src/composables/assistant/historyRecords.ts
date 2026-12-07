@@ -195,10 +195,13 @@ export function createHistoryRecords(ctx: HistoryCtx, list: HistoryList) {
       ? cached.messages
       : withRecordedApprovals(
           withCachedCards(
-            projectRecord(shownTurns(detail, patchCards(turns, cached?.turns)), "owner", {
-              ...ownerOptions(ctx),
-              ...(detail.approvals && { approvals: detail.approvals }),
-            }),
+            withSentChips(
+              projectRecord(shownTurns(detail, patchCards(turns, cached?.turns)), "owner", {
+                ...ownerOptions(ctx),
+                ...(detail.approvals && { approvals: detail.approvals }),
+              }),
+              cached?.messages,
+            ),
             cached?.messages,
             annotations,
             detail,
@@ -665,6 +668,22 @@ export function withCachedCards(
   return messages;
 }
 
+/** The server keeps no chips on a stored turn, so each prompt takes back the ones this browser's copy sent with it. */
+export function withSentChips(
+  messages: ChatMessage[],
+  held: ChatMessage[] | undefined,
+): ChatMessage[] {
+  const sent = new Map<string, NonNullable<ChatMessage["chips"]>>();
+  for (const message of held ?? [])
+    if (message.role === "user" && message.turnId && message.chips?.length)
+      sent.set(message.turnId, message.chips);
+  for (const message of messages) {
+    const chips = message.role === "user" && message.turnId ? sent.get(message.turnId) : undefined;
+    if (chips && !message.chips?.length) message.chips = chips.map((chip) => ({ ...chip }));
+  }
+  return messages;
+}
+
 // `forked_from_share` is the share's id, not its token, and a server-held seed outlives the share, so it carries no token to probe.
 function forkSeedField(
   detail: Pick<ChatDetail, "seed" | "forked_from_share" | "title">,
@@ -1078,7 +1097,7 @@ function localMessages(record: LocalRecord, sid: Sid, ctx: HistoryCtx): ChatMess
   // A row a legacy tab also wrote has turns the stored turns lack, so its messages are the whole record.
   if (turns.length === 0 || messageGroups(record.messages).length > turns.length)
     return record.messages;
-  const messages = projectRecord(turns, "owner", ownerOptions(ctx));
+  const messages = withSentChips(projectRecord(turns, "owner", ownerOptions(ctx)), record.messages);
   return withRecordedApprovals(messages, readAnnotations(ctx.key() ?? "", sid));
 }
 

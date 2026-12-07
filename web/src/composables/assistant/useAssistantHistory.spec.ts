@@ -28,6 +28,7 @@ import { gt, raw } from "@/types/i18n";
 
 import { approvalAnnotationKey } from "./actions/appliers/approval";
 import type { AssistantCapability } from "./assistantStore.types";
+import type { ContextChip } from "./context/types";
 import { CACHED_TURNS_SCHEMA, LOCAL_CAP, SERVER_CACHE_CAP, type LocalRecord } from "./historyDb";
 import { writeAnnotation } from "./prefs";
 import { LIVE_SAVE_GRACE_MS } from "./historyDb";
@@ -54,6 +55,31 @@ function record(id: number, over: Partial<LocalRecord> = {}): LocalRecord {
     ...over,
   };
 }
+
+// A prompt as this browser sent it: its mention chip and the turn the server stored for it.
+const MENTION: ContextChip = {
+  id: "mention:stream:logs:checkout",
+  kind: "stream",
+  label: raw("checkout"),
+  sizeBytes: 8,
+  provenance: "mention",
+  sent: "whitelist",
+  tokenAt: 4,
+};
+const SENT = {
+  messages: [
+    { role: "user" as const, content: raw("why @checkout 5xx?"), turnId: "t1", chips: [MENTION] },
+    { role: "assistant" as const, content: raw("Because"), turnId: "t1" },
+  ],
+  turns: [
+    {
+      turn_id: "t1",
+      user: { text: "why @checkout 5xx?" },
+      frames: [{ type: "message_delta", content: "Because" }, { type: "complete" }],
+      status: "completed" as const,
+    },
+  ],
+};
 
 function setup(over: Partial<AssistantCapability> = {}, seed: LocalRecord[] = []) {
   const fake = fakeAssistant("available", { persistence: false, ...over }, {}, 80, true);
@@ -271,6 +297,15 @@ describe("useAssistantHistory in local-only mode", () => {
     expect(String(session.title)).toBe("Payments p95");
     expect(session.titleSource).toBe("renamed");
     expect(session.messages.map((m) => String(m.content))).toEqual(["question 5", "answer 5"]);
+  });
+
+  it("gives a reopened prompt the mention chips this browser sent with it", async () => {
+    const fake = setup({}, [record(5, SENT)]);
+    await flushPromises();
+    const sid = record(5).sessionId!;
+    await fake.history.open({ sid });
+    const prompt = fake.store.state.sessions[sid].messages.find((m) => m.role === "user");
+    expect(prompt?.chips).toEqual([MENTION]);
   });
 
   it("follows the tab holding a browser chat's turn lock and re-reads the chat once it lets go", async () => {
@@ -1061,6 +1096,18 @@ describe("useAssistantHistory reload", () => {
     ]);
   });
 
+  it("gives a reopened prompt the mention chips this browser sent with it, which the server does not keep", async () => {
+    vi.spyOn(assistant, "listChats").mockResolvedValue({ chats: [] });
+    vi.spyOn(assistant, "getChat").mockResolvedValue(detail(SENT.turns) as never);
+    const fake = setup({ persistence: true }, [
+      record(1, { serverBacked: true, messages: SENT.messages }),
+    ]);
+    await flushPromises();
+    await fake.history.open({ sid });
+    const prompt = fake.store.state.sessions[sid].messages.find((m) => m.role === "user");
+    expect(prompt?.chips).toEqual([MENTION]);
+  });
+
   describe("B-conversation-21: carried turns survive a reload answered not_modified", () => {
     const carried = (n: number) => ({
       user_message_id: `msg_${n}`,
@@ -1629,6 +1676,30 @@ describe("useAssistantHistory reload of a chat waiting on an approval", () => {
     await fake.history.open({ sid });
     expect(fake.store.state.sessions[sid].pendingApproval).toBeNull();
     expect(cardBlock(fake)).toMatchObject({ id: "apr_1", question: frame.message });
+  });
+
+  it("keeps a followed prompt's mention chips through each re-read of the running turn", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      vi.spyOn(assistant, "listChats").mockResolvedValue({ chats: [] });
+      const frames = [{ type: "message_delta", content: "Looking" }];
+      const getChat = vi.spyOn(assistant, "getChat").mockResolvedValue(running(frames) as never);
+      const fake = open();
+      const prompt = { role: "user" as const, content: raw("mute it"), turnId: "t1" };
+      const sent = record(1, { serverBacked: true, messages: [{ ...prompt, chips: [MENTION] }] });
+      fake.db.rows.set(1, structuredClone(sent));
+      fake.history.ensureLoaded();
+      await flushPromises();
+      await fake.history.open({ sid });
+      const chips = () =>
+        fake.store.state.sessions[sid].messages.find((m) => m.role === "user")?.chips;
+      expect(chips()).toEqual([MENTION]);
+      await vi.advanceTimersByTimeAsync(POLL_FAST_MS);
+      expect(getChat).toHaveBeenCalledTimes(2);
+      expect(chips()).toEqual([MENTION]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps the prose and question a live save holds after a reload until the server commits past them (TA3-01)", async () => {

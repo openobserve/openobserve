@@ -30,6 +30,7 @@ import {
   ownerOptions,
   placeCard,
   shownTurns,
+  withSentChips,
   type ElsewhereMark,
   type HistoryRecords,
 } from "./historyRecords";
@@ -80,10 +81,13 @@ export function createHistoryCrossTab(ctx: HistoryCtx, records: HistoryRecords) 
       }
       const session = ctx.session(sid);
       if (session && !session.turnMeta.ownedByThisTab) {
-        const messages = projectRecord(shownTurns(detail), "owner", {
-          ...ownerOptions(ctx),
-          ...(detail.approvals && { approvals: detail.approvals }),
-        });
+        const messages = withSentChips(
+          projectRecord(shownTurns(detail), "owner", {
+            ...ownerOptions(ctx),
+            ...(detail.approvals && { approvals: detail.approvals }),
+          }),
+          session.messages,
+        );
         // A turn paused on a card commits nothing of its answer, so a reload's live save of that same running turn wins until the server catches up.
         const live = ctx.liveAhead.get(sid);
         const behind =
