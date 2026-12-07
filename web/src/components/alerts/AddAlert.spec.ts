@@ -1458,6 +1458,29 @@ describe("AddAlert (OForm owner)", () => {
       expect(step.props("previewSql")).toContain("time_bucket");
     });
 
+    it("shows the would-have-fired estimate in the notify section for a real-time alert", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      const backtests = () => wrapper.findAllComponents({ name: "AlertBacktest" });
+      const inSection = (id: string) =>
+        wrapper
+          .find(`[data-test="add-alert-section-${id}"]`)
+          .findComponent({ name: "AlertBacktest" })
+          .exists();
+
+      wrapper.vm.form.setFieldValue("stream_name", "_rundata");
+      wrapper.vm.form.setFieldValue("is_real_time", "false");
+      await flushPromises();
+      expect(backtests()).toHaveLength(1);
+      expect(inSection("condition")).toBe(true);
+
+      wrapper.vm.form.setFieldValue("is_real_time", "true");
+      await flushPromises();
+      expect(backtests()).toHaveLength(1);
+      expect(inSection("notify")).toBe(true);
+      expect(inSection("condition")).toBe(false);
+    });
+
     it("renders the scheduled data preview for a scheduled alert", async () => {
       wrapper = mountAlert();
       await flushPromises();

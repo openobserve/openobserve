@@ -656,7 +656,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   data-snap-stop
                 />
                 <AlertBacktest
-                  v-if="showsBacktest"
+                  v-if="showsBacktest && formData.is_real_time !== 'true'"
                   :query="backtestQuery"
                   :stream-type="formData.stream_type"
                   :period="Number(formData.trigger_condition.period)"
@@ -821,6 +821,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :ref="(el) => setSectionTarget('settingsNotifyOptional', el)"
                   class="empty:hidden"
                   data-snap-stop
+                />
+                <!-- The condition section is hidden for realtime, so its estimate shows here instead. -->
+                <AlertBacktest
+                  v-if="showsBacktest && formData.is_real_time === 'true'"
+                  :query="backtestQuery"
+                  :stream-type="formData.stream_type"
+                  :period="Number(formData.trigger_condition.period)"
+                  :operator="formData.trigger_condition.operator"
+                  :threshold="Number(formData.trigger_condition.threshold)"
+                  :trigger-condition="formData.trigger_condition"
+                  :real-time="true"
+                  :compares="!!formData.query_condition?.multi_time_range?.length"
                 />
                 <AlertOptionalGroup
                   v-show="optionalItems.notify.length"
