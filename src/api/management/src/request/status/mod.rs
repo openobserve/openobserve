@@ -2167,13 +2167,13 @@ fn sign_in_failed_url(conf: &Config) -> String {
     format!("{}?sso_error={SSO_LOGIN_FAILED}", login_page_url(conf))
 }
 
-/// A provisioning error that is not an SSO refusal still fails the sign-in with the generic answer;
-/// its text goes only to the log.
+/// A provisioning error that is not an SSO refusal fails the sign-in like a refused identity; its
+/// text goes only to the log.
 #[cfg(feature = "enterprise")]
 fn provisioning_refusal(error: anyhow::Error, email: &str) -> SsoRefusal {
     error.downcast::<SsoRefusal>().unwrap_or_else(|error| {
         log::error!("[SSO] provisioning {email} failed at /config/redirect: {error}");
-        SsoRefusal::ProvisioningFailed
+        SsoRefusal::Unclassified
     })
 }
 
@@ -3271,13 +3271,14 @@ mod tests {
 
     #[cfg(feature = "enterprise")]
     #[test]
-    fn a_refused_sign_in_is_named_only_for_an_email_domain_rule() {
+    fn a_refused_sign_in_leaves_the_code_page_only_for_a_domain_rule_or_a_server_failure() {
         use openobserve_api_common::auth::sso_identity::email_check_refusal;
 
         use crate::request::LoginFailure::{
             LoginPolicyDenied, SsoIdentityRefused as Refused, TokenValidationFailed,
         };
         let named = Some(openobserve_api_common::auth::sso_identity::SSO_EMAIL_DOMAIN_NOT_ACCEPTED);
+        let generic = Some(SSO_LOGIN_FAILED);
         let provisioned = |error| Refused(provisioning_refusal(error, "a@x.io"));
         let checked =
             |refused| provisioned(email_check_refusal(anyhow::anyhow!("x"), refused, "a@x.io"));
@@ -3287,10 +3288,11 @@ mod tests {
             (provisioned(SsoRefusal::ForeignDomain.into()), Refused(SsoRefusal::ForeignDomain), None),
             (provisioned(SsoRefusal::BindingMismatch.into()), Refused(SsoRefusal::BindingMismatch), None),
             (provisioned(SsoRefusal::EmailDomainNotAccepted.into()), Refused(SsoRefusal::EmailDomainNotAccepted), named),
-            (provisioned(anyhow::anyhow!("Email Domain not allowed")), Refused(SsoRefusal::ProvisioningFailed), None),
-            (provisioned(anyhow::anyhow!("db down")), Refused(SsoRefusal::ProvisioningFailed), None),
+            (provisioned(SsoRefusal::ProvisioningFailed.into()), Refused(SsoRefusal::ProvisioningFailed), generic),
+            (provisioned(anyhow::anyhow!("Email Domain not allowed")), Refused(SsoRefusal::Unclassified), None),
+            (provisioned(anyhow::anyhow!("User is blocked")), Refused(SsoRefusal::Unclassified), None),
             (checked(true), Refused(SsoRefusal::EmailDomainNotAccepted), named),
-            (checked(false), Refused(SsoRefusal::ProvisioningFailed), None),
+            (checked(false), Refused(SsoRefusal::Unclassified), None),
             (LoginPolicyDenied, LoginPolicyDenied, named),
             (TokenValidationFailed, TokenValidationFailed, None),
         ];

@@ -4046,6 +4046,7 @@ CN5lTowpVXP2OIiiNTGa75Fj
             consented_at: now,
             last_used_at: now,
             revoked_at: 0,
+            signed_in_at: now,
         };
         let grant_id = infra::mcp_oauth::grant::grant_id(&client);
         let key = infra::mcp_oauth::grant::grant_key(org, &id, &grant_id).unwrap();

@@ -26,7 +26,7 @@ import {
   EXPLORER_ROUTE_NAMES,
   explorerTarget,
 } from "@/utils/assistant/explorerRoutes";
-import { featureState, routeLicenseFeature } from "@/utils/featureGate";
+import { featureState, routeLockedFeature } from "@/utils/featureGate";
 import {
   ASSISTANT_SET_QUERY_KEY,
   encodeAssistantSet,
@@ -127,10 +127,15 @@ function assistantSetOf(query: Record<string, string>): string {
 }
 
 function isLicenseLocked(router: Pick<Router, "resolve">, target: RouteTarget): boolean {
-  const key = routeLicenseFeature(
-    router.resolve({ name: target.name, params: target.params ?? {}, query: target.query ?? {} }),
+  const route = router.resolve({
+    name: target.name,
+    params: target.params ?? {},
+    query: target.query ?? {},
+  });
+  return !!routeLockedFeature(
+    route,
+    (key) => featureState(store.state.zoConfig?.features, key) === "locked",
   );
-  return !!key && featureState(store.state.zoConfig?.features, key) === "locked";
 }
 
 function isOnDashboard(env: Pick<ActionEnv, "router">): boolean {

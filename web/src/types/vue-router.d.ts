@@ -32,6 +32,8 @@ declare module "vue-router" {
     requiresOnlineEvals?: boolean;
     /** License feature key the page needs; a `locked` key renders the page with every control disabled. */
     licenseFeature?: string;
+    /** A second license key the page needs; its `locked` state locks the page the same way. */
+    alsoLicenseFeature?: string;
     /** The license key comes from `query.stream_type` instead, via `streamTypeFeature`. */
     licenseFeatureFromStreamType?: boolean;
     /** Tab-title key per `?tab=` value, for a route several rail items share; wins over `titleKey`. */

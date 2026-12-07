@@ -44,6 +44,8 @@ export interface McpConsentView {
   access: McpAccess;
   /** The role can't write through MCP, so there is no choice to offer. */
   role_read_only?: boolean;
+  /** An admin's limit on this person's apps, which leaves no choice either. */
+  admin_read_only?: boolean;
   lasts: string;
   offer_remote_machine?: boolean;
   remote_machine_seen?: boolean;
@@ -61,6 +63,8 @@ export interface McpGrantRow {
   label: McpClientLabel;
   app_class: McpAppClass;
   access: McpAccess;
+  /** An admin limited this person's apps to read only; older servers omit it. */
+  admin_read_only?: boolean;
   /** Microseconds. */
   consented_at: number;
   /** Microseconds; 0 when never used. */

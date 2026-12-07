@@ -414,9 +414,9 @@ const useEnterpriseRoutes = () => {
     }),
     withLicenseFeature("ai_assistant", {
       path: "investigate",
-      name: "autobotInvestigate",
-      component: () => import("@/views/AutobotInvestigate.vue"),
-      meta: { titleKey: "menu.autobotInvestigate" },
+      name: "autoInvestigate",
+      component: () => import("@/views/AutoInvestigatePage.vue"),
+      meta: { titleKey: "menu.autoInvestigate" },
       beforeEnter: routeGuard,
     }),
   );

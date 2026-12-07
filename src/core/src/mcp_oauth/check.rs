@@ -39,7 +39,7 @@ pub struct McpCaller {
     pub email: String,
     pub grant_key: String,
     pub client_id: String,
-    /// The lower of the grant's access and the token's scope.
+    /// The lowest of the grant's access, an admin's limit on the person and the token's scope.
     pub access: u8,
     /// From the membership cache, confirmed on the primary at most 60 s before.
     pub role: UserRole,
@@ -101,15 +101,16 @@ async fn check_grant(
     now: i64,
     reads: Reads,
 ) -> anyhow::Result<Result<McpCaller, Refusal>> {
-    let (grant, email, role, is_external) =
+    let (grant, access, email, role, is_external) =
         match usable_by(&claims.org, &claims.sub, &key, "", now, reads).await? {
             Usable::Live {
                 grant,
+                access,
                 email,
                 role,
                 is_external,
                 ..
-            } => (grant, email, role, is_external),
+            } => (grant, access, email, role, is_external),
             Usable::Refused(refusal) => return Ok(Err(refusal)),
         };
     if grant.created_at != claims.grant_at
@@ -135,7 +136,7 @@ async fn check_grant(
         user_id: claims.sub.clone(),
         email,
         grant_key: key,
-        access: grant.access.min(scope_access(&claims.scope)),
+        access: access.min(scope_access(&claims.scope)),
         client_id: grant.client_id,
         role,
         is_external,
@@ -144,6 +145,7 @@ async fn check_grant(
 
 #[cfg(test)]
 mod tests {
+    use ::db::sso_binding::{self, Binding, EmailGuard, Retirement};
     use common::infra::config::ORG_USERS;
     use config::{
         META_ORG_ID,
@@ -157,10 +159,15 @@ mod tests {
     };
 
     use super::*;
-    use crate::mcp_oauth::{
-        AppReason,
-        consent::{Allowed, Mode, RequestClaims, allow},
-        test_support::{ISSUER, claims, ctx, keys, member, token, user},
+    use crate::{
+        mcp_oauth::{
+            AppReason,
+            consent::{Allowed, GrantSeen, Mode, RequestClaims, allow},
+            test_support::{ISSUER, claims, ctx, keys, member, token, user},
+        },
+        sign_in_methods::{
+            Context, RetireRequest, RetireTarget, Scope, allow_again, plan_retire, retire,
+        },
     };
 
     const ORG: &str = "mcp_check";
@@ -183,6 +190,20 @@ mod tests {
         let grant = stored(ORG, &user_id, &grant_id).await.0;
         let token = token(ORG, &user_id, &grant_id, &grant);
         (token, email)
+    }
+
+    /// A later consent for the same app, approved by a session that signed in at `signed_in_at`.
+    async fn consent_again(old: &McpClaims, signed_in_at: i64) -> Allowed {
+        let (dead, _) = stored(ORG, &old.sub, &old.grant).await;
+        let request = RequestClaims {
+            client_domain: DOMAIN.to_string(),
+            grant_seen: Some(GrantSeen::of(&dead)),
+            signed_in_at,
+            ..claims(ORG, &old.sub, Mode::Full)
+        };
+        allow(ctx(&keys()), &request, ACCESS_ROLE, false, None)
+            .await
+            .unwrap()
     }
 
     async fn stored(org: &str, user_id: &str, grant_id: &str) -> (Grant, u64) {
@@ -358,6 +379,62 @@ mod tests {
             "user-wide cut-off"
         );
 
+        let (revoked, revoked_email) = consented().await;
+        let signed_in = now_micros();
+        let admin = Context::load(ORG, "admin@example.com", Scope::All, Vec::new())
+            .await
+            .unwrap();
+        let target = RetireTarget {
+            email: revoked_email.clone(),
+            method: None,
+            account_id: None,
+            identities: Vec::new(),
+            lock: true,
+            keeps_active: false,
+        };
+        retire(&admin, vec![target], Default::default())
+            .await
+            .unwrap();
+        assert_eq!(outcome(&revoked, now_micros()).await, gone, "SSO revoked");
+        allow_again(&admin, &revoked_email).await.unwrap();
+        assert_eq!(outcome(&revoked, now_micros()).await, gone, "SSO restored");
+        let held = sso_binding::load(&revoked_email).await.unwrap();
+        for (case, signed_in) in [
+            // Its handler read the session just before the revoke and takes its own time after it.
+            ("a consent the revoke overtook", signed_in),
+            (
+                "a sign-in up to the retirement",
+                held.retired_all_micros.unwrap(),
+            ),
+        ] {
+            let consent = consent_again(&revoked, signed_in).await;
+            assert_eq!(consent, Allowed::Expired, "{case}");
+        }
+        rewrite(&revoked, |g| g.consented_at = now_micros()).await;
+        assert_eq!(
+            outcome(&revoked, now_micros()).await,
+            gone,
+            "its grant, stored anyway"
+        );
+        let back = consent_again(&revoked, now_micros()).await;
+        assert!(matches!(back, Allowed::Redirect { .. }), "signed in again");
+
+        let (changed, changed_email) = consented().await;
+        infra::table::users::update(&changed_email, "Ada", "L", "new", None, true)
+            .await
+            .unwrap();
+        assert_eq!(
+            outcome(&changed, now_micros()).await,
+            gone,
+            "signed in before the password change"
+        );
+        let back = consent_again(&changed, now_micros()).await;
+        assert!(matches!(back, Allowed::Redirect { .. }));
+        let (grant, _) = stored(ORG, &changed.sub, &changed.grant).await;
+        let back = token(ORG, &changed.sub, &changed.grant, &grant);
+        assert_eq!(outcome(&back, now_micros()).await, Ok(()), "reconnected");
+        assert_eq!(outcome(&changed, now_micros()).await, gone, "still ended");
+
         // Removed, then re-added under the same email: the cut-off teardown wrote still holds.
         let (moved, moved_email) = consented().await;
         infra::table::org_users::remove(ORG, &moved_email)
@@ -400,6 +477,61 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(outcome(&all, now_micros()).await, gone, "_all cut-off");
+    }
+
+    #[tokio::test]
+    async fn a_retried_sso_revoke_ends_sign_ins_up_to_the_retirement() {
+        let (late, email) = consented().await;
+        let bound: Binding = config::utils::json::from_value(config::utils::json::json!({
+            "issuer": "dex:x#google",
+            "connector_id": "google",
+            "subject": email,
+            "email": email,
+            "state": "bound",
+            "subject_kind": "upstream",
+            "bind_method": "sighting",
+            "account_id": late.sub,
+            "created_at": 1,
+            "updated_at": 1,
+        }))
+        .unwrap();
+        sso_binding::commit(&bound, None, EmailGuard::Latest)
+            .await
+            .unwrap();
+        // The revoke failed after the method was retired, before its last cut-off.
+        ::db::mcp_policy::revoke_sign_ins(&email, now_micros())
+            .await
+            .unwrap();
+        let retirement = Retirement {
+            identities: std::slice::from_ref(&bound.identity),
+            ..Default::default()
+        };
+        sso_binding::retire(&email, retirement).await.unwrap();
+        let held = sso_binding::load(&email).await.unwrap();
+        let signed_in = held.find(&bound.identity).unwrap().retired_at.unwrap();
+
+        let admin = Context::load(ORG, "admin@example.com", Scope::All, Vec::new())
+            .await
+            .unwrap();
+        let again = RetireRequest {
+            domain: "example.com".to_string(),
+            method: Some("google".to_string()),
+            emails: vec![email.clone()],
+            all: false,
+        };
+        let planned = plan_retire(&again, &admin.scope, &admin.caller, &admin.directory());
+        let (targets, outcome) = planned.unwrap();
+        let revoked = retire(&admin, targets.clone(), outcome.clone()).await;
+        assert_eq!(consent_again(&late, signed_in).await, Allowed::Expired);
+        assert_eq!(revoked.unwrap().people, 0, "an earlier call retired it");
+
+        // As on a node the last cut-off's eviction never reached.
+        let cut_off = policy::user_cut_off_key(&email).unwrap();
+        cache::fill(&cut_off, None, cache::ReadStart::now());
+        let again = retire(&admin, targets, outcome).await.unwrap();
+        assert_eq!(again.people, 0, "a second run retires no one");
+        let cached = cache::read(&cut_off).await.unwrap();
+        assert!(cached.is_some(), "a retry evicts the cut-off again");
     }
 
     #[tokio::test]

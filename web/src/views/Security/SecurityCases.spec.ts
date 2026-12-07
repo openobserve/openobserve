@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import type { Router } from "vue-router";
 import store from "@/test/unit/helpers/store";
@@ -733,7 +733,11 @@ describe("SecurityCases", () => {
         return () => (release(), remove());
       };
       const drawer = () => w.findComponent({ name: "SecurityRecordDrawer" });
-      const pastDebounce = () => new Promise((resolve) => setTimeout(resolve, 350));
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
+      const pastDebounce = () => vi.advanceTimersByTimeAsync(350);
       let done = holdNext();
       await w.find('[data-test="security-cases-search"] input').setValue("svc");
       await pastDebounce();

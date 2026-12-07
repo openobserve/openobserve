@@ -114,7 +114,7 @@ fn body(notice: &Notice, org_name: &str, web_base: &str) -> String {
         NoticeKind::NewGrant { read_only } => {
             let access = if *read_only { "Read only" } else { "Your role" };
             format!(
-                "<p>You allowed <b>{app}</b> to use <b>{org}</b> in region {region} as you, until you revoke it or it goes 90 days without use.</p><p>Access: {access}</p>"
+                "<p>You allowed <b>{app}</b> to use <b>{org}</b> in region {region} as you, until you revoke it or after 90 days without use (180 days at most).</p><p>Access: {access}</p>"
             )
         }
         NoticeKind::RemoteRedeem { ip, at } => {

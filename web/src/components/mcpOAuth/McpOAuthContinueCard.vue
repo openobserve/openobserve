@@ -22,6 +22,7 @@ import McpOAuthAppIdentity from "./McpOAuthAppIdentity.vue";
 import McpOAuthSwitchAccount from "./McpOAuthSwitchAccount.vue";
 import { useI18nTyped } from "@/types/i18n";
 import type { McpConsentView } from "@/types/mcpOAuth";
+import { fixedAccess, hostedWarningText } from "@/utils/mcpOAuth";
 
 const props = defineProps<{
   view: McpConsentView;
@@ -36,8 +37,9 @@ const emit = defineEmits<{
 
 const { t } = useI18nTyped();
 
+const fixed = computed(() => fixedAccess(t, props.view));
 const accessText = computed(() => {
-  if (props.view.role_read_only) return t("mcpOAuth.consent.accessRoleReadOnly");
+  if (fixed.value) return fixed.value.label;
   return props.view.access === "read"
     ? t("mcpOAuth.consent.accessReadLabel")
     : t("mcpOAuth.consent.accessRoleLabel");
@@ -58,12 +60,15 @@ const accessText = computed(() => {
       </template>
     </i18n-t>
     <div class="flex items-center gap-2">
-      <p class="text-text-secondary text-sm" data-test="mcp-oauth-access">
-        {{ t("mcpOAuth.consent.accessLabel") }}:
-        <span class="text-text-body font-medium">{{ accessText }}</span>
-      </p>
+      <div class="flex flex-col" data-test="mcp-oauth-access">
+        <p class="text-text-secondary text-sm">
+          {{ t("mcpOAuth.consent.accessLabel") }}:
+          <span class="text-text-body font-medium">{{ accessText }}</span>
+        </p>
+        <p v-if="fixed?.reason" class="text-text-secondary text-xs">{{ fixed.reason }}</p>
+      </div>
       <OButton
-        v-if="!view.role_read_only"
+        v-if="!fixed"
         variant="link"
         :disabled="!!busy"
         data-test="mcp-oauth-access-change"
@@ -74,10 +79,10 @@ const accessText = computed(() => {
     </div>
     <OBanner
       v-if="view.warning === 'hosted_redirect'"
-      variant="default"
-      icon="info"
+      variant="warning"
+      icon="warning"
       dense
-      :content="t('mcpOAuth.consent.redirectHosted', { client: view.client.name })"
+      :content="hostedWarningText(t, view)"
       data-test="mcp-oauth-hosted-warning"
     />
     <OButton

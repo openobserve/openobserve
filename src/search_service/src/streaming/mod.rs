@@ -39,12 +39,9 @@ use config::{
 };
 use log;
 #[cfg(feature = "enterprise")]
-use o2_enterprise::enterprise::{
-    common::{
-        auditor::{AuditMessage, Protocol, ResponseMeta},
-        config::get_config as get_o2_config,
-    },
-    log_patterns::{PatternAccumulator, PatternExtractionConfig},
+use o2_enterprise::enterprise::common::{
+    auditor::{AuditMessage, Protocol, ResponseMeta},
+    config::get_config as get_o2_config,
 };
 use sqlparser::{ast::VisitMut, dialect::PostgreSqlDialect, parser::Parser};
 use tokio::sync::mpsc;
@@ -54,11 +51,6 @@ use vector_enrichment::TableRegistry;
 use self::{
     cache::{search_around_cache, summarize_results, write_first_page_to_cache},
     execution::search_uncached,
-};
-// Only used by the enterprise pattern-extraction path (per-pattern volume buckets).
-#[cfg(feature = "enterprise")]
-use crate::sql::visitor::histogram_interval::{
-    convert_histogram_interval_to_seconds, generate_histogram_interval,
 };
 use crate::{
     cache as search_cache,
@@ -124,66 +116,11 @@ pub async fn process_search_stream_request(
     fallback_order_by_col: Option<String>,
     _audit_ctx: Option<AuditContext>,
     is_multi_stream_search: bool,
-    extract_patterns: bool,
     skip_max_query_range: bool,
 ) {
     log::info!(
         "[HTTP2_STREAM trace_id {trace_id}] Received HTTP/2 stream request for org_id: {org_id}",
     );
-
-    // Initialize pattern accumulator if pattern extraction is requested
-    #[cfg(feature = "enterprise")]
-    let (pattern_accumulator, pattern_config) = if extract_patterns {
-        log::info!("[HTTP2_STREAM trace_id {trace_id}] Pattern extraction enabled");
-
-        // Get FTS fields from stream settings for all streams being searched
-        let mut all_fts_fields = Vec::new();
-        for stream_name in &stream_names {
-            if let Ok(schema) = infra::schema::get(&org_id, stream_name, stream_type).await {
-                let stream_settings = infra::schema::unwrap_stream_settings(&schema);
-                let fts_fields = infra::schema::get_stream_setting_fts_fields(&stream_settings);
-                let configured = stream_settings
-                    .as_ref()
-                    .map(|s| s.full_text_search_keys.as_slice())
-                    .unwrap_or_default();
-                all_fts_fields.extend(order_fts_fields_for_patterns(configured, fts_fields));
-            }
-        }
-
-        // The miner takes the first usable field, so keep priority order.
-        let mut seen = std::collections::HashSet::new();
-        all_fts_fields.retain(|f| seen.insert(f.clone()));
-
-        log::info!(
-            "[HTTP2_STREAM trace_id {trace_id}] Using FTS fields for pattern extraction: {all_fts_fields:?}",
-        );
-
-        // Get configuration from O2 config and OpenObserve config
-        let o2_config = get_o2_config();
-        let zo_config = config::get_config();
-
-        let max_logs = extraction_size(
-            req.query.size,
-            o2_config.log_patterns.max_logs_for_extraction,
-            zo_config.limit.query_default_limit,
-        ) as usize;
-
-        log::info!(
-            "[HTTP2_STREAM trace_id {trace_id}] Pattern extraction config: max_logs={max_logs}, min_cluster={}, threshold={}, min_field_len={}",
-            o2_config.log_patterns.min_cluster_size,
-            o2_config.log_patterns.similarity_threshold,
-            o2_config.log_patterns.min_field_length
-        );
-
-        // Create config with stream-specific FTS fields and O2 config values
-        let config = PatternExtractionConfig::default()
-            .with_fts_fields(all_fts_fields)
-            .with_max_logs(max_logs);
-
-        (Some(PatternAccumulator::new(config.clone())), Some(config))
-    } else {
-        (None, None)
-    };
 
     // Send a progress: 0 event as an indicator of search initiation
     if sender
@@ -213,16 +150,7 @@ pub async fn process_search_stream_request(
     if !search_cache::is_result_cache_allowed(stream_type) {
         req.use_cache = false;
     }
-    // Disable caching when pattern extraction is requested since patterns are generated
-    // dynamically from search results and cannot be cached
-    let cache_mode = if extract_patterns {
-        search_cache::CacheMode::Bypass
-    } else {
-        search_cache::CacheMode::from_request(&req)
-    };
-    if extract_patterns && req.use_cache {
-        log::info!("[HTTP2_STREAM trace_id {trace_id}] Disabling cache for pattern extraction");
-    }
+    let cache_mode = search_cache::CacheMode::from_request(&req);
     let start_time = req.query.start_time;
     let end_time = req.query.end_time;
     let all_streams = stream_names.join(",");
@@ -271,7 +199,6 @@ pub async fn process_search_stream_request(
         cache_mode,
         max_query_range,
         started_at,
-        extract_patterns,
         &mut accumulated_results,
     )
     .instrument(search_span.clone())
@@ -337,112 +264,6 @@ pub async fn process_search_stream_request(
 
     #[cfg(feature = "enterprise")]
     audit_stream(&ctx, _audit_ctx.as_ref(), 200, None).await;
-
-    // Extract patterns if requested (enterprise feature)
-    #[cfg(feature = "enterprise")]
-    if let Some(mut accumulator) = pattern_accumulator {
-        log::info!(
-            "[HTTP2_STREAM trace_id {trace_id}] Extracting patterns from {} accumulated results",
-            accumulated_results.len()
-        );
-
-        // Calculate total scan_records from all search results (actual logs scanned with sampling)
-        let mut total_scan_records = 0;
-
-        // Convert accumulated_results to hits for pattern extraction
-        for result in &accumulated_results {
-            let response = match result {
-                SearchResultType::Search(r) => r,
-                SearchResultType::Cached(r) => r,
-            };
-            accumulator.add_slice(&response.hits, response.total);
-            total_scan_records += response.scan_records;
-        }
-
-        let stats = accumulator.stats();
-        log::info!(
-            "[HTTP2_STREAM trace_id {trace_id}] Pattern accumulator stats: {} logs accumulated from {} seen by accumulator, {total_scan_records} total scanned with sampling (sampled: {})",
-            stats.accumulated_logs,
-            stats.total_logs_seen,
-            stats.was_sampled
-        );
-
-        // Extract patterns if we have logs
-        if stats.accumulated_logs > 0 {
-            // Bucket interval (seconds) for per-pattern volume sparklines, computed
-            // only here (pattern extraction) rather than on every streaming search.
-            // Reuse the query's histogram interval when it has one; otherwise derive
-            // it from the window, since pattern queries carry no histogram() call.
-            let pattern_histogram_interval = if req.query.histogram_interval > 0 {
-                req.query.histogram_interval
-            } else {
-                convert_histogram_interval_to_seconds(generate_histogram_interval((
-                    start_time, end_time,
-                )))
-                .unwrap_or(0)
-            };
-            match o2_enterprise::enterprise::log_patterns::extract_patterns_from_stream(
-                &trace_id,
-                accumulator,
-                all_streams.clone(),
-                pattern_config.unwrap(),
-                stats.total_logs_seen, // Use actual logs seen, not file metadata
-                start_time,
-                end_time,
-                pattern_histogram_interval,
-            )
-            .await
-            {
-                Ok(patterns_response) => {
-                    // Convert to JSON and send
-                    match config::utils::json::to_value(&patterns_response) {
-                        Ok(mut patterns_json) => {
-                            execution::tag_partial_extraction(
-                                &mut patterns_json,
-                                &accumulated_results,
-                            );
-                            log::info!(
-                                "[HTTP2_STREAM trace_id {trace_id}] Sending {} patterns",
-                                patterns_response.patterns.len()
-                            );
-                            if sender
-                                .send(Ok(config::meta::search::StreamResponses::PatternExtractionResult {
-                                    patterns: patterns_json,
-                                }))
-                                .await
-                                .is_err()
-                            {
-                                log::warn!(
-                                    "[HTTP2_STREAM trace_id {trace_id}] Sender closed, could not send pattern results"
-                                );
-                            }
-                        }
-                        Err(e) => {
-                            log::error!(
-                                "[HTTP2_STREAM trace_id {trace_id}] Failed to serialize patterns: {e}",
-                            );
-                        }
-                    }
-                }
-                Err(e) => {
-                    log::error!(
-                        "[HTTP2_STREAM trace_id {trace_id}] Pattern extraction failed: {e} (continuing with search results)",
-                    );
-                }
-            }
-        } else {
-            log::info!(
-                "[HTTP2_STREAM trace_id {trace_id}] No logs accumulated for pattern extraction"
-            );
-            if let Some(patterns) = execution::empty_partial_patterns(&accumulated_results) {
-                let _ = sender
-                    .send(Ok(
-                        config::meta::search::StreamResponses::PatternExtractionResult { patterns },
-                    ))
-                    .await;
-            }
-        }
-    }
 
     // Send a completion signal
     if sender.send(Ok(StreamResponses::Done)).await.is_err() {
@@ -563,7 +384,6 @@ pub async fn process_search_stream_request_multi(
                 None,  // no fallback order by col
                 None,  // no audit context for individual queries
                 false, // not multi stream search at individual level
-                false, // no pattern extraction for multi-stream
                 false, // the stream's max_query_range applies
             );
 
@@ -783,21 +603,6 @@ pub async fn process_search_stream_request_multi(
     }
 }
 
-/// Logs to mine: the caller's size capped at `max_logs` (0 = query default). [pure]
-#[cfg(feature = "enterprise")]
-pub fn extraction_size(requested: i64, max_logs: usize, query_default_limit: i64) -> i64 {
-    let max = if max_logs > 0 {
-        max_logs as i64
-    } else {
-        query_default_limit
-    };
-    if requested <= 0 {
-        max
-    } else {
-        requested.min(max)
-    }
-}
-
 /// Runs the search into `accumulated_results` and returns its scan summary.
 #[allow(clippy::too_many_arguments)]
 async fn run_stream_search(
@@ -807,7 +612,6 @@ async fn run_stream_search(
     cache_mode: search_cache::CacheMode,
     max_query_range: i64,
     started_at: i64,
-    extract_patterns: bool,
     accumulated_results: &mut Vec<SearchResultType>,
 ) -> Result<(ScanStats, usize), infra::errors::Error> {
     let trace_id = ctx.trace_id.as_str();
@@ -867,15 +671,7 @@ async fn run_stream_search(
             .await?;
         }
         None => {
-            search_uncached(
-                ctx,
-                req,
-                req_order_by,
-                max_query_range,
-                extract_patterns,
-                accumulated_results,
-            )
-            .await?;
+            search_uncached(ctx, req, req_order_by, max_query_range, accumulated_results).await?;
         }
     }
     log::info!(
@@ -886,18 +682,11 @@ async fn run_stream_search(
     let Some(c_resp) = c_resp else {
         return Ok(summarize_results(accumulated_results));
     };
-    write_first_page_to_cache(
-        c_resp,
-        req,
-        start_time,
-        end_time,
-        accumulated_results,
-        extract_patterns,
-    )
-    .await
-    .inspect_err(|e| {
-        log::error!("[HTTP2_STREAM trace_id {trace_id}] Error writing results to cache: {e}")
-    })
+    write_first_page_to_cache(c_resp, req, start_time, end_time, accumulated_results)
+        .await
+        .inspect_err(|e| {
+            log::error!("[HTTP2_STREAM trace_id {trace_id}] Error writing results to cache: {e}")
+        })
 }
 
 #[cfg(feature = "enterprise")]
@@ -1199,7 +988,7 @@ async fn apply_vrl_to_multi_results(
 }
 
 /// The adjusted interval of the first `histogram()`, read over the query's whole time range.
-fn full_range_histogram_interval(
+pub(crate) fn full_range_histogram_interval(
     query: &config::meta::search::Query,
 ) -> Result<Option<i64>, sqlparser::parser::ParserError> {
     if !crate::sql::histogram::mentions_histogram(&query.sql) {
@@ -1217,30 +1006,6 @@ fn full_range_histogram_interval(
         .map(|interval| validate_and_adjust_histogram_interval(interval, time_range)))
 }
 
-/// Orders FTS fields for pattern mining: configured keys first, then `message`/`log`,
-/// then the rest. The miner takes the first field long enough, so order picks the text.
-#[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
-fn order_fts_fields_for_patterns(configured: &[String], all: Vec<String>) -> Vec<String> {
-    let mut ordered: Vec<String> = Vec::with_capacity(all.len() + configured.len());
-    let preferred = configured
-        .iter()
-        .map(String::as_str)
-        .chain(["message", "log"]);
-    for name in preferred {
-        if (all.iter().any(|f| f == name) || configured.iter().any(|f| f == name))
-            && !ordered.iter().any(|f| f == name)
-        {
-            ordered.push(name.to_string());
-        }
-    }
-    for name in all {
-        if !ordered.contains(&name) {
-            ordered.push(name);
-        }
-    }
-    ordered
-}
-
 #[cfg(test)]
 mod tests {
     use config::{
@@ -1251,34 +1016,11 @@ mod tests {
     use tracing_subscriber::Registry;
 
     use super::{
-        apply_vrl_to_multi_results, full_range_histogram_interval, order_fts_fields_for_patterns,
-        process_search_stream_request, process_search_stream_request_multi,
+        apply_vrl_to_multi_results, full_range_histogram_interval, process_search_stream_request,
+        process_search_stream_request_multi,
     };
 
     type StreamItem = Result<StreamResponses, infra::errors::Error>;
-
-    fn names(v: &[&str]) -> Vec<String> {
-        v.iter().map(|s| s.to_string()).collect()
-    }
-
-    #[test]
-    fn fts_order_prefers_message_over_alphabetical_error() {
-        let all = names(&["content", "error", "log", "message"]);
-        assert_eq!(
-            order_fts_fields_for_patterns(&[], all),
-            names(&["message", "log", "content", "error"])
-        );
-    }
-
-    #[test]
-    fn fts_order_puts_configured_keys_first_in_order() {
-        let all = names(&["error", "message", "yy_text", "zz_text"]);
-        let configured = names(&["zz_text", "yy_text"]);
-        assert_eq!(
-            order_fts_fields_for_patterns(&configured, all),
-            names(&["zz_text", "yy_text", "message", "error"])
-        );
-    }
 
     fn full_channel() -> (mpsc::Sender<StreamItem>, mpsc::Receiver<StreamItem>) {
         let (tx, rx) = mpsc::channel(1);
@@ -1540,7 +1282,6 @@ for_each(result) -> |_idx, query_hits| {
             None,
             false,
             false,
-            false,
         ));
 
         assert!(futures::poll!(fut.as_mut()).is_pending());
@@ -1570,27 +1311,6 @@ for_each(result) -> |_idx, query_hits| {
 
         assert!(futures::poll!(fut.as_mut()).is_pending());
         assert!(tracing::Span::current().is_none());
-    }
-
-    #[cfg(feature = "enterprise")]
-    #[test]
-    fn test_extraction_size_caps_caller_size() {
-        // (requested, max_logs, query_default_limit, expected)
-        let cases = [
-            (-1, 10_000, 1_000, 10_000),
-            (0, 10_000, 1_000, 10_000),
-            (500, 10_000, 1_000, 500),
-            (9_999_999, 10_000, 1_000, 10_000),
-            (-1, 0, 1_000, 1_000),
-            (9_999_999, 0, 1_000, 1_000),
-        ];
-        for (requested, max_logs, default_limit, expected) in cases {
-            assert_eq!(
-                super::extraction_size(requested, max_logs, default_limit),
-                expected,
-                "requested={requested} max_logs={max_logs}"
-            );
-        }
     }
 
     #[test]

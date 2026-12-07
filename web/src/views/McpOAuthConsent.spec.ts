@@ -190,14 +190,15 @@ describe("McpOAuthConsent", () => {
       form: { req: "signed-req", decision: "allow", access: "role", remote_machine: "true" },
     },
     {
-      name: "full, domain-verified web app: hosted line and shared-grant line, no Another machine",
+      name: "full, domain-verified web app: hosted warning names the domain, shared-grant line, no Another machine",
       framed: false,
       answers: [screen(webApp)],
       act: async (w: VueWrapper) => {
         expect(w.find(testId("mcp-oauth-app-title")).text()).toBe("agents.example.com");
-        expect(w.find(testId("mcp-oauth-return-line")).text()).toContain(
-          "the Example Agent account that started this request",
-        );
+        const warning = w.get(testId("mcp-oauth-return-line"));
+        expect(warning.text()).toContain("agents.example.com");
+        expect(warning.text()).not.toContain("Example Agent");
+        expect(warning.attributes("role")).toBe("alert");
         await click(w, "mcp-oauth-allow");
       },
       posts: [QUERY],
@@ -206,7 +207,7 @@ describe("McpOAuthConsent", () => {
       form: { req: "signed-req", decision: "allow", access: "role" },
     },
     {
-      name: "full: choosing Read only posts access=read",
+      name: "full, a live grant with the role: choosing Read only posts access=read",
       framed: false,
       answers: [screen({})],
       act: async (w: VueWrapper) => {
@@ -220,11 +221,12 @@ describe("McpOAuthConsent", () => {
       form: { req: "signed-req", decision: "allow", access: "read" },
     },
     {
-      name: "full, the app asked for mcp_read: Read only is pre-selected",
+      name: "full, a new connection: Read only is pre-selected and the role is still offered",
       framed: false,
       answers: [screen({ access: "read" })],
       act: async (w: VueWrapper) => {
         expect(w.get(testId("mcp-oauth-access-read")).attributes("data-state")).toBe("checked");
+        expect(w.get(testId("mcp-oauth-access-role")).attributes("data-state")).toBe("unchecked");
         await click(w, "mcp-oauth-allow");
       },
       posts: [QUERY],
@@ -246,12 +248,52 @@ describe("McpOAuthConsent", () => {
       form: { req: "signed-req", decision: "allow", access: "read" },
     },
     {
-      name: "continue with the hosted warning: the kept access as text, Cancel posts decision=cancel",
+      name: "full, a person an admin limited: no choice, and it says who limited it",
+      framed: false,
+      answers: [screen({ access: "read", admin_read_only: true })],
+      act: async (w: VueWrapper) => {
+        expect(w.get(testId("mcp-oauth-access")).text()).toMatch(
+          /^Read only\s*An admin limited your apps/,
+        );
+        await click(w, "mcp-oauth-allow");
+      },
+      posts: [QUERY],
+      shows: [],
+      hides: ["mcp-oauth-access-choice"],
+      form: { req: "signed-req", decision: "allow", access: "read" },
+    },
+    {
+      name: "continue, a person an admin limited: no Change, and it says who limited it",
+      framed: false,
+      answers: [screen({ mode: "continue", access: "read", admin_read_only: true })],
+      act: async (w: VueWrapper) => {
+        expect(w.get(testId("mcp-oauth-access")).text()).toMatch(
+          /^Access: Read only\s*An admin limited your apps/,
+        );
+      },
+      posts: [QUERY],
+      shows: ["mcp-oauth-continue"],
+      hides: ["mcp-oauth-access-change"],
+      form: null,
+    },
+    {
+      name: "continue with the hosted warning: domain and other redirect host, kept access, Cancel",
       framed: false,
       answers: [
-        screen({ ...webApp, mode: "continue", warning: "hosted_redirect", access: "read" }),
+        screen({
+          ...webApp,
+          redirect: { host: "callback.example.net", class: "web" },
+          mode: "continue",
+          warning: "hosted_redirect",
+          access: "read",
+        }),
       ],
       act: async (w: VueWrapper) => {
+        const warning = w.get(testId("mcp-oauth-hosted-warning"));
+        expect(warning.text()).toContain("agents.example.com");
+        expect(warning.text()).toContain("callback.example.net");
+        expect(warning.text()).not.toContain("Example Agent");
+        expect(warning.attributes("role")).toBe("alert");
         expect(w.find(testId("mcp-oauth-continue-as")).text()).toBe("Continue as ana@acme.example");
         expect(w.get(testId("mcp-oauth-access")).text()).toBe("Access: Read only");
         expect(w.find(testId("mcp-oauth-access-choice")).exists()).toBe(false);

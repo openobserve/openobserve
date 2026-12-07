@@ -96,7 +96,7 @@ pub struct TriggerReportResponse {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Reports", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Create a scheduled report", "category": "dashboards"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Legacy scheduled report creation, limited to the Default folder. Use CreateReportV2 for folder-aware creation.", "category": "dashboards"}))
     )
 )]
 pub async fn create_report(
@@ -594,7 +594,7 @@ pub async fn trigger_report(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Reports", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Create a scheduled report. Set the top-level folder argument to the destination report folder ID. The report body's dashboard folder is separate.", "category": "dashboards"}))
     )
 )]
 pub async fn create_report_v2(
@@ -642,9 +642,10 @@ pub async fn create_report_v2(
         ("folder" = Option<String>, Query, description = "Folder ID filter"),
         ("dashboard_id" = Option<String>, Query, description = "Dashboard ID filter"),
         ("cache" = Option<bool>, Query, description = "Filter destination-less (cache) reports"),
+        ("report_name_substring" = Option<String>, Query, description = "Filter reports by name substring"),
     ),
     responses(
-        (status = StatusCode::OK, body = inline(Vec<Report>)),
+        (status = StatusCode::OK, body = inline(ListReportsResponseBody)),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Reports", "operation": "list"})),

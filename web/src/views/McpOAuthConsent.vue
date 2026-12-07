@@ -60,7 +60,7 @@ const { t } = useI18nTyped();
 const screen = ref<Screen>({ kind: "loading" });
 const busy = ref<Busy>(null);
 const remote = ref(false);
-const access = ref<McpAccess>("role");
+const access = ref<McpAccess>("read");
 // A continue request keeps the grant's access, so changing it needs a full screen the server signs.
 const full = ref(false);
 const form = ref<HTMLFormElement | null>(null);

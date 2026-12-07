@@ -216,11 +216,11 @@ describe("names and regions (CT-08)", () => {
     store.state.sessions[sid].nextAgentId = "sre";
     await flushPromises();
     expect(textarea().attributes("placeholder")).toBe(
-      `Ask ${brandNames.autobotInvestigate} · @ to add context`,
+      `Ask ${brandNames.autoInvestigate} · @ to add context`,
     );
-    expect(textarea().attributes("aria-label")).toBe(`Message ${brandNames.autobotInvestigate}`);
+    expect(textarea().attributes("aria-label")).toBe(`Message ${brandNames.autoInvestigate}`);
     expect(wrapper.get(NOTICE).attributes("title")).toBe(
-      `${brandNames.autobotInvestigate} answers from now on. Earlier answers stay.`,
+      `${brandNames.autoInvestigate} answers from now on. Earlier answers stay.`,
     );
   });
 });
@@ -1322,9 +1322,9 @@ describe("boards 04–06: inert field, error row, Stop and Send (S3, S4, S6, S7)
     expect(send().classes()).not.toContain("rounded-full");
     store.state.sessions[sid].nextAgentId = "sre";
     await flushPromises();
-    expect(send().attributes("aria-label")).toBe(`Send to ${brandNames.autobotInvestigate}`);
+    expect(send().attributes("aria-label")).toBe(`Send to ${brandNames.autoInvestigate}`);
     expect(wrapper.get('[data-test="assistant-agent-picker"]').text()).toBe(
-      `${brandNames.autobotInvestigate}`,
+      `${brandNames.autoInvestigate}`,
     );
     store.state.sessions[sid].nextAgentId = null as never;
     store.state.sessions[sid].pendingApproval = { id: "c1" } as PendingApproval;
