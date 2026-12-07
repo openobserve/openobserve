@@ -925,13 +925,22 @@ describe("usePanelAggregation", () => {
           starterFor("stacktrace", 'sum("count")'),
         ],
         [
-          "the first text column and a row count when no name matches",
+          "the stack placeholder when no text column is named like a stack, as on a logs stream",
           [
             { name: "_timestamp", type: "Int64" },
-            { name: "msg", type: "Utf8" },
-            { name: "n", type: "Int64" },
+            { name: "body", type: "Utf8" },
+            { name: "severity", type: "Utf8" },
+            { name: "code", type: "Int64" },
           ],
-          starterFor("msg", "count(*)"),
+          starterFor("stack", "count(*)"),
+        ],
+        [
+          "a stack-like column rather than an earlier free-text column",
+          [
+            { name: "body", type: "Utf8" },
+            { name: "frames", type: "Utf8" },
+          ],
+          starterFor("frames", "count(*)"),
         ],
         [
           "a row count when the value-like column holds text",
@@ -940,19 +949,6 @@ describe("usePanelAggregation", () => {
             { name: "stack", type: "Utf8" },
           ],
           starterFor("stack", "count(*)"),
-        ],
-        [
-          "a text column named value, kept apart from the value alias",
-          [{ name: "value", type: "Utf8" }],
-          'SELECT "value" AS stack, count(*) AS value FROM "s" GROUP BY "value" ORDER BY value DESC',
-        ],
-        [
-          "keyword and digit-first column names, quoted",
-          [
-            { name: "1st_frame", type: "Utf8" },
-            { name: "from", type: "Utf8" },
-          ],
-          starterFor("1st_frame", "count(*)"),
         ],
         [
           "text typed as Utf8View or string",
@@ -1013,23 +1009,47 @@ describe("usePanelAggregation", () => {
         });
       });
 
-      it("returns an empty SQL tab with no builder fields to the builder on a switch to a line chart", () => {
-        const panelData = makePanelData("flame-graph");
-        makeAggregation(panelData).resetAggregationFunction();
-        panelData.data.queries.push(makeDefaultQuery({ customQuery: true, query: "" }));
-        panelData.data.queries.push(
-          makeDefaultQuery({
-            customQuery: true,
-            query: "",
-            fields: { ...makeDefaultQuery().fields, x: [{ alias: "x_axis_1" }] },
-          }),
-        );
+      it.each(["flame-graph", "logs"])(
+        "returns an empty SQL tab with no builder fields to the builder on a switch from %s to a line chart",
+        (type) => {
+          const panelData = makePanelData(type);
+          const { resetAggregationFunction } = makeAggregation(panelData);
+          resetAggregationFunction();
+          panelData.data.queries.push(makeDefaultQuery({ customQuery: true, query: "" }));
+          panelData.data.queries.push(
+            makeDefaultQuery({
+              customQuery: true,
+              query: "",
+              fields: { ...makeDefaultQuery().fields, x: [{ alias: "x_axis_1" }] },
+            }),
+          );
+          panelData.data.type = "line";
+          resetAggregationFunction();
+          const [, added, toggled] = panelData.data.queries;
+          expect(added.customQuery).toBe(false);
+          expect(added.fields.y.map((field: any) => field.functionName)).toEqual(["count"]);
+          expect(toggled.customQuery).toBe(true);
+        },
+      );
+
+      it("keeps an empty custom SQL tab in custom mode on a switch from a bar to a line chart", () => {
+        const panelData = makePanelData("bar");
+        Object.assign(panelData.data.queries[0], { customQuery: true, query: "" });
+        const { resetAggregationFunction } = makeAggregation(panelData);
         panelData.data.type = "line";
-        makeAggregation(panelData).resetAggregationFunction();
-        const [, added, toggled] = panelData.data.queries;
-        expect(added.customQuery).toBe(false);
-        expect(added.fields.y.map((field: any) => field.functionName)).toEqual(["count"]);
-        expect(toggled.customQuery).toBe(true);
+        resetAggregationFunction();
+        expect(panelData.data.queries[0]).toMatchObject({ customQuery: true, query: "" });
+      });
+
+      it("keeps a later empty custom SQL tab in custom mode when the line chart is picked again", () => {
+        const panelData = makePanelData("flame-graph");
+        const { resetAggregationFunction } = makeAggregation(panelData);
+        resetAggregationFunction();
+        panelData.data.type = "line";
+        resetAggregationFunction();
+        panelData.data.queries.push(makeDefaultQuery({ customQuery: true, query: "" }));
+        resetAggregationFunction();
+        expect(panelData.data.queries[1]).toMatchObject({ customQuery: true, query: "" });
       });
 
       it("returns an untouched flame graph starter to the builder on a switch to a line chart", () => {

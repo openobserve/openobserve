@@ -17,7 +17,6 @@ import { describe, expect, it, vi } from "vitest";
 import { convertPanelData } from "./convertPanelData";
 import { buildFoldedStackTree, convertFlameGraphPanelData } from "./convertFlameGraphPanelData";
 import { buildPanelNotices } from "./panelNotices";
-import { defaultFlameGraphPanelQuery } from "@/composables/dashboard/usePanelAggregation";
 import { gt } from "@/types/i18n";
 
 vi.mock("./convertCustomChartData", () => ({
@@ -185,13 +184,11 @@ describe("convertFlameGraphPanelData", () => {
     );
   });
 
-  it("reports a starter on a stream with no folded stacks as having no stack column", () => {
-    const starter = panel();
-    starter.queries[0].query = defaultFlameGraphPanelQuery("fg_nostack", [
-      { name: "msg", type: "Utf8" },
-      { name: "n", type: "Int64" },
-    ]);
-    const result = convertFlameGraphPanelData(starter, [[{ msg: "hello", value: 1 }]]);
+  it("reports rows with no folded stacks as having no stack column", () => {
+    const grouped = panel();
+    grouped.queries[0].query =
+      'SELECT "msg", count(*) AS value FROM "fg_nostack" GROUP BY "msg" ORDER BY value DESC';
+    const result = convertFlameGraphPanelData(grouped, [[{ msg: "hello", value: 1 }]]);
     expect(result.root).toBeNull();
     expect(result.extras.flameGraphNotice).toMatchObject({ stackField: null, skippedRows: 1 });
     const [chip] = buildPanelNotices({ flameGraphNotice: result.extras.flameGraphNotice }, gt);

@@ -54,20 +54,16 @@ const typeOf = (schema: SchemaField[], name: string): string =>
 /** The SQL a new flame graph panel starts from, largest stacks first so the server's row cap drops the smallest. */
 export const defaultFlameGraphPanelQuery = (stream: string, schema: SchemaField[] = []): string => {
   if (!stream) return "";
-  // With no text column the template keeps `stack`, which shows the shape the panel needs.
+  // Only stack-like names are trusted: grouping by another text column, such as a log body, can draw a fake graph.
+  // With none, the `stack` template shows the shape the panel needs.
   const stack =
-    STACK_FIELD_NAMES.find((name) => TEXT_FIELD_TYPES.has(typeOf(schema, name))) ??
-    schema.find((field) => !field?.name?.startsWith("_") && TEXT_FIELD_TYPES.has(field?.type ?? ""))
-      ?.name ??
-    "stack";
+    STACK_FIELD_NAMES.find((name) => TEXT_FIELD_TYPES.has(typeOf(schema, name))) ?? "stack";
   const valueColumn = VALUE_FIELD_NAMES.find((name) =>
     NUMERIC_SCHEMA_TYPE.test(typeOf(schema, name)),
   );
   const value = valueColumn ? `sum(${quoteIdentifier(valueColumn)})` : "count(*)";
   const column = quoteIdentifier(stack);
-  // Quoted, as a column may be a keyword or start with a digit; one named "value" would clash with the alias.
-  const select = stack === "value" ? `${column} AS stack` : column;
-  return `SELECT ${select}, ${value} AS value FROM ${quoteIdentifier(stream)} GROUP BY ${column} ORDER BY value DESC`;
+  return `SELECT ${column}, ${value} AS value FROM ${quoteIdentifier(stream)} GROUP BY ${column} ORDER BY value DESC`;
 };
 
 /** The SQL a new logs panel starts from: the stream's latest rows, or its earliest when ordered oldest first. */
@@ -180,10 +176,21 @@ export const usePanelAggregation = ({
     return query;
   };
 
+  // Callers set the new type before they reset, so the type a switch leaves is caught as it changes.
+  let leftType: unknown;
+  watch(
+    () => dashboardPanelData.data?.type,
+    (_type, previous) => (leftType = previous),
+    { flush: "sync" },
+  );
+
   // An untouched starter is not the user's SQL, so a builder chart takes the query back.
-  const returnStartersToBuilder = () => {
+  const returnStartersToBuilder = (left: unknown) => {
+    // Only a panel with no builder adds empty SQL tabs; on a builder chart an empty editor is the user's.
+    const takesEmptyTabs = isCustomSqlPanel(left);
     dashboardPanelData.data.queries?.forEach((query: any) => {
-      if (!query?.customQuery || !(isPanelStarterQuery(query) || isEmptySqlTab(query))) return;
+      if (!query?.customQuery) return;
+      if (!isPanelStarterQuery(query) && !(takesEmptyTabs && isEmptySqlTab(query))) return;
       query.customQuery = false;
       query.query = "";
       if (query.fields.x.length || query.fields.y.length) return;
@@ -244,6 +251,9 @@ export const usePanelAggregation = ({
   );
 
   const resetAggregationFunction = () => {
+    const left = leftType;
+    // Picking the current type again changes nothing, so it must not reuse what an earlier switch left.
+    leftType = undefined;
     dropFunnelConfig(dashboardPanelData.data);
     // Skip resetting fields for PromQL mode to preserve the query
     if (dashboardPanelData.data.queryType === "promql") {
@@ -259,7 +269,7 @@ export const usePanelAggregation = ({
     }
 
     const type = dashboardPanelData.data.type;
-    if (!isCustomSqlPanel(type) && !NON_BUILDER_TYPES.includes(type)) returnStartersToBuilder();
+    if (!isCustomSqlPanel(type) && !NON_BUILDER_TYPES.includes(type)) returnStartersToBuilder(left);
 
     switch (type) {
       case "distribution":
