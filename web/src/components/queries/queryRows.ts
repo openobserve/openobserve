@@ -1,0 +1,175 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+import type { CancelTarget, RunningQueryStatus } from "@/services/query_manager.queries";
+import { matchesAnyKey } from "@/utils/filterKeys";
+
+/** Backend `SearchEventType` values, with `_values` renamed and anything unknown folded into `other`. */
+export const QUERY_SOURCES = [
+  "ui",
+  "dashboards",
+  "public_dashboard",
+  "alerts",
+  "reports",
+  "derived_stream",
+  "search_job",
+  "download",
+  "values",
+  "rum",
+  "insights",
+  "other",
+] as const;
+
+export type QuerySource = (typeof QUERY_SOURCES)[number];
+export type QueryStateKey = "processing" | "waiting";
+export type AgeTone = "error" | "warning" | null;
+
+export const SLOW_SECONDS = 60;
+export const VERY_SLOW_SECONDS = 300;
+
+export interface RunningQueryRow {
+  row_key: string;
+  trace_id: string;
+  org_id: string;
+  user_id: string;
+  status: string;
+  created_at: number;
+  started_at: number;
+  work_group: string;
+  stream_type: string;
+  search_type: string;
+  source: QuerySource;
+  source_detail: string;
+  sql: string;
+  start_time: number;
+  end_time: number;
+  query_range: number;
+  files: number | null;
+  records: number | null;
+  original_size: number | null;
+  compressed_size: number | null;
+}
+
+export interface UserQueryGroup {
+  row_id: string;
+  user_id: string;
+  count: number;
+  waiting: number;
+  sources: QuerySource[];
+  oldest_created_at: number;
+  queries: CancelTarget[];
+}
+
+export interface RowFilters {
+  search: string;
+  sources: QuerySource[];
+  states: QueryStateKey[];
+}
+
+const toSource = (searchType?: string): QuerySource => {
+  const key = searchType === "_values" ? "values" : searchType;
+  return QUERY_SOURCES.find((source) => source === key) ?? "other";
+};
+
+const joinNames = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(" / ");
+
+/** Names the dashboard, alert, report or derived stream behind a query; empty when unknown. */
+export const sourceDetail = (status: RunningQueryStatus): string => {
+  const ctx = status.search_event_context ?? {};
+  if (ctx.dashboard_name) return joinNames(ctx.folder_name, ctx.dashboard_name);
+  if (ctx.alert_name) return ctx.alert_name;
+  return ctx.derived_stream_key || ctx.report_id || "";
+};
+
+export const toRow = (status: RunningQueryStatus): RunningQueryRow => {
+  const start = status.query?.start_time ?? 0;
+  const end = status.query?.end_time ?? 0;
+  return {
+    row_key: `${status.org_id ?? ""}/${status.trace_id}`,
+    trace_id: status.trace_id,
+    org_id: status.org_id ?? "",
+    user_id: status.user_id ?? "",
+    status: status.status,
+    created_at: status.created_at,
+    started_at: status.started_at,
+    work_group: status.work_group ?? "",
+    stream_type: status.stream_type ?? "",
+    search_type: status.search_type ?? "",
+    source: toSource(status.search_type),
+    source_detail: sourceDetail(status),
+    sql: status.query?.sql ?? "",
+    start_time: start,
+    end_time: end,
+    query_range: Math.max(0, Math.floor((end - start) / 1_000_000)),
+    files: status.scan_stats?.files ?? null,
+    records: status.scan_stats?.records ?? null,
+    original_size: status.scan_stats?.original_size ?? null,
+    compressed_size: status.scan_stats?.compressed_size ?? null,
+  };
+};
+
+/** Seconds since the query was created; `created_at` is in microseconds. */
+export const runningSeconds = (createdAt: number, nowMs: number): number =>
+  Math.max(0, Math.floor((nowMs * 1000 - createdAt) / 1_000_000));
+
+export const ageTone = (seconds: number): AgeTone => {
+  if (seconds >= VERY_SLOW_SECONDS) return "error";
+  if (seconds >= SLOW_SECONDS) return "warning";
+  return null;
+};
+
+export const matchesState = (row: RunningQueryRow, key: QueryStateKey) => row.status === key;
+
+const SEARCHED_FIELDS = ["user_id", "org_id", "trace_id", "sql", "source_detail"] as const;
+
+export const matchesSearch = (row: RunningQueryRow, search: string) => {
+  const needle = search.trim().toLowerCase();
+  return !needle || SEARCHED_FIELDS.some((f) => row[f].toLowerCase().includes(needle));
+};
+
+export const scopeRows = (rows: RunningQueryRow[], filters: Omit<RowFilters, "states">) =>
+  rows.filter(
+    (row) =>
+      (!filters.sources.length || filters.sources.includes(row.source)) &&
+      matchesSearch(row, filters.search),
+  );
+
+/** Search and sources scope the list; the state chips then narrow it, OR'ed. */
+export const filterRows = (rows: RunningQueryRow[], filters: RowFilters) =>
+  scopeRows(rows, filters).filter((row) => matchesAnyKey(filters.states, row, matchesState));
+
+export const groupByUser = (rows: RunningQueryRow[]): UserQueryGroup[] => {
+  const groups = new Map<string, UserQueryGroup>();
+
+  for (const row of rows) {
+    const group = groups.get(row.user_id) ?? {
+      row_id: row.user_id,
+      user_id: row.user_id,
+      count: 0,
+      waiting: 0,
+      sources: [],
+      oldest_created_at: row.created_at,
+      queries: [],
+    };
+    group.count += 1;
+    if (row.status === "waiting") group.waiting += 1;
+    if (!group.sources.includes(row.source)) group.sources.push(row.source);
+    group.oldest_created_at = Math.min(group.oldest_created_at, row.created_at);
+    group.queries.push({ trace_id: row.trace_id, org_id: row.org_id });
+    groups.set(row.user_id, group);
+  }
+
+  return [...groups.values()];
+};

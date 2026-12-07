@@ -27,7 +27,9 @@ export class QueryManagementPage {
     this.queryTypeTabs = page.locator('[data-test="running-queries-query-type-tabs"]');
     this.summaryList = page.locator('[data-test="running-queries-summary-list"]');
     this.allQueriesList = page.locator('[data-test="running-queries-all-queries-list"]');
-    this.searchTypeFilter = this.allQueriesList.locator('[data-otoggle-value="dashboards"]');
+    this.searchTypeFilter = this.allQueriesList.locator(
+      '[data-test="running-queries-source-filter-trigger"]',
+    );
     // Cancel-flow controls: the confirm dialog and its primary/secondary actions.
     this.confirmDialog = page.locator('[data-test="confirm-dialog"]');
     this.confirmDialogPrimary = page.locator(
@@ -46,8 +48,9 @@ export class QueryManagementPage {
     await expect(this.queryDetailsTable).toBeVisible({ timeout: 15000 });
   }
 
+  // The SQL column of the All Queries table cuts long statements and shows the full one in a tooltip.
   sqlValueCell(sqlPrefix) {
-    return this.queryDetailsTable.getByText(sqlPrefix).first();
+    return this.allQueriesList.getByText(sqlPrefix).first();
   }
 
   async hoverUntilTooltipShown(cell) {
@@ -112,11 +115,10 @@ export class QueryManagementPage {
 
   async stubRunningQueries(org, queries) {
     await this.page.route(`**/api/${org}/query_manager/status`, (route) =>
-      route.fulfill({ json: { status: queries } })
+      route.fulfill({ json: { status: queries } }),
     );
   }
 
-  // Rows use search_type 'dashboards' (the All Queries default) so they stay visible.
   runningQuery(traceId, orgId, userId) {
     const now = Date.now() * 1000;
     return {
@@ -130,7 +132,12 @@ export class QueryManagementPage {
       work_group: 'default',
       stream_type: 'logs',
       query: { start_time: now - 60000000, end_time: now, sql: 'SELECT 1' },
-      scan_stats: { files: 1, records: 1, original_size: 1, compressed_size: 1 },
+      scan_stats: {
+        files: 1,
+        records: 1,
+        original_size: 1,
+        compressed_size: 1,
+      },
       search_event_context: { folder_name: 'f', dashboard_name: 'd' },
     };
   }
@@ -151,7 +158,9 @@ export class QueryManagementPage {
     await expect(tab).toHaveAttribute('data-state', 'on', { timeout: 10000 });
   }
 
+  // The page opens on All Queries, so switch to the By user view first.
   async drillIntoUser(email) {
+    await this.selectQueryTypeTab('summary');
     await this.summaryList.getByText(email, { exact: true }).first().click();
   }
 
@@ -203,6 +212,7 @@ export class QueryManagementPage {
 
   // Summary tab: cancel the summary row whose user_id cell matches `email`.
   async cancelSummaryRow(email) {
+    await this.selectQueryTypeTab('summary');
     const row = this.summaryList.locator('tr', { hasText: email }).first();
     await expect(row).toBeVisible({ timeout: 15000 });
     await row.locator('[data-test="cancelQuery-btn"]').first().click();

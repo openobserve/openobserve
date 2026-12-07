@@ -4,15 +4,14 @@
 // an OSS build redirects /settings/query_management to the enterprise-locked
 // page, and an enterprise build redirects any non-meta org back to General
 // Settings. The page therefore has to be reached as `_meta` on an enterprise
-// build, and the landing tab is User Summary — the per-query rows (and their
-// Query List drawer) only exist under the All Queries tab.
+// build.
 
 const { test, navigateToBase } = require('../../utils/enhanced-baseFixtures.js');
 const testLogger = require('../../utils/test-logger.js');
 const PageManager = require('../../../pages/page-manager.js');
 
-// Long enough to exceed QueryList's 300-char wrap threshold, so the SQL cell
-// truncates and grows the cut-off tooltip this test is about.
+// Long enough that the All Queries SQL cell truncates and grows the cut-off
+// tooltip this test is about.
 const LONG_SQL = `SELECT ${Array.from({ length: 60 }, (_, i) => `col_${i}`).join(', ')} FROM "default" WHERE code = 500`;
 
 test.describe("Query Management SQL tooltip Regression", () => {
@@ -31,8 +30,7 @@ test.describe("Query Management SQL tooltip Regression", () => {
 
     const now = Date.now() * 1000;
     // The response shape must match the API: SQL and the time range live under
-    // `query`, scan counters under `scan_stats`. RunningQueries flattens both
-    // before handing a row to the Query List drawer.
+    // `query`, scan counters under `scan_stats`.
     await pm.queryManagementPage.stubRunningQueries('_meta', [
       {
         trace_id: 'qm-tooltip-trace-1',
@@ -40,7 +38,6 @@ test.describe("Query Management SQL tooltip Regression", () => {
         user_id: 'tooltip.user@example.com',
         org_id: '_meta',
         stream_type: 'logs',
-        // The All Queries tab filters by search type, and defaults to dashboards.
         search_type: 'dashboards',
         work_group: 'default',
         created_at: now - 5000000,
@@ -53,7 +50,6 @@ test.describe("Query Management SQL tooltip Regression", () => {
 
     await pm.queryManagementPage.navigateToRunningQueries('_meta');
     await pm.queryManagementPage.selectQueryTypeTab('all');
-    await pm.queryManagementPage.openFirstQueryDetails();
 
     const sqlCell = pm.queryManagementPage.sqlValueCell('SELECT col_0');
     await pm.queryManagementPage.hoverUntilTooltipShown(sqlCell);
