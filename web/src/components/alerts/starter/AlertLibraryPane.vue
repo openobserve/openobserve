@@ -40,13 +40,48 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="alert-starter-library-search"
         />
         <!-- Sized to its value, so the search keeps the rest of the row. -->
-        <div class="flex max-w-1/2 shrink-0">
+        <div v-if="!pickOnly" class="flex max-w-1/2 shrink-0">
           <StarterScopeSelect v-model="scope" />
         </div>
       </div>
 
+      <!-- In the drawer the scope and pack are two selects under the search, not a wall of chips. -->
+      <div v-if="pickOnly" class="flex shrink-0 flex-wrap items-center gap-2">
+        <div class="flex max-w-full min-w-0 shrink-0">
+          <StarterScopeSelect v-model="scope" />
+        </div>
+        <template v-if="!failed">
+          <OSkeleton
+            v-if="busy"
+            animation="none"
+            class="rounded-default h-7 w-28"
+            :aria-label="t('alertStarter.library.loading')"
+          />
+          <div v-else class="flex max-w-full min-w-0 shrink-0">
+            <OSelect
+              :model-value="pack"
+              :options="packOptions"
+              size="sm"
+              :aria-label="t('alertStarter.library.packsLabel')"
+              data-test="alert-starter-library-packs"
+              @update:model-value="pack = String($event ?? 'all')"
+            />
+          </div>
+          <div v-if="!busy" class="flex max-w-full min-w-0 shrink-0">
+            <OSelect
+              :model-value="severity"
+              :options="severityOptions"
+              size="sm"
+              :aria-label="t('alertStarter.library.severityLabel')"
+              data-test="alert-starter-library-severity"
+              @update:model-value="severity = String($event ?? 'all')"
+            />
+          </div>
+        </template>
+      </div>
+
       <div
-        v-if="!failed"
+        v-if="!failed && !pickOnly"
         class="flex min-h-7 shrink-0 flex-wrap items-center gap-1.5"
         role="group"
         :aria-label="t('alertStarter.library.packsLabel')"
@@ -103,6 +138,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @update:model-value="toggleAll"
         />
       </div>
+
+      <p
+        v-if="fallbackNote && !busy && !failed"
+        class="text-text-secondary text-xs"
+        data-test="alert-starter-library-scope-fallback"
+      >
+        {{
+          t("alertStarter.library.scopeFallback", {
+            name: raw(fallbackNote.name),
+            count: formatNumber(fallbackNote.count),
+          })
+        }}
+      </p>
     </div>
 
     <OInlineNotice
@@ -198,7 +246,7 @@ import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 
 import { buildInstallPayload } from "@/components/alertLibrary/libraryInstall";
-import { packLabel } from "@/components/alertLibrary/libraryFacets";
+import { packLabel, severityLabel } from "@/components/alertLibrary/libraryFacets";
 import { fileForInstall } from "@/components/alertLibrary/libraryTunables";
 import type { StarterScope } from "@/components/create-starter/createStarter.types";
 import type { AlertPrefill } from "@/ts/interfaces/alertPrefill";
@@ -212,6 +260,8 @@ import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import OCheckbox from "@/lib/forms/Checkbox/OCheckbox.vue";
+import OSelect from "@/lib/forms/Select/OSelect.vue";
+import type { SelectOption } from "@/lib/forms/Select/OSelect.types";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import { librarySuggestionsQuery } from "@/services/alert_library.queries";
 import { streamSchemaQuery } from "@/services/stream.queries";
@@ -222,7 +272,12 @@ import type { EvaluateAlertBody } from "@/utils/alerts/alertEvaluate.types";
 import type { DayVerdict } from "@/utils/alerts/alertTestRun";
 import type { AlreadySetUp } from "@/utils/alerts/librarySuggest.types";
 import { buildPrefillFromLibrary } from "@/utils/alerts/prefill/fromLibrary";
-import { entryInScope, scopePrefill, type ScopeSkipReason } from "@/utils/alerts/starterScope";
+import {
+  entryInScope,
+  scopeKey,
+  scopePrefill,
+  type ScopeSkipReason,
+} from "@/utils/alerts/starterScope";
 
 import LibraryPaneRow from "./LibraryPaneRow.vue";
 import StarterScopeSelect from "./StarterScopeSelect.vue";
@@ -284,11 +339,50 @@ const localScope = ref<StarterScope>({ kind: "all" });
 const scope = computed<StarterScope>({
   get: () => props.scope ?? localScope.value,
   set: (value) => {
+    ownKey = scopeKey(value);
+    fallbackNote.value = null;
     localScope.value = value;
     emit("update:scope", value);
   },
 });
 const pack = ref("all");
+const severity = ref("all");
+
+// ── drawer only: a stream the host hands in that has no library alert falls back to all ──
+const fallbackNote = ref<{ name: string; count: number } | null>(null);
+// Key of the last scope this pane emitted, so the host echoing it back is not a host change.
+let ownKey: string | null = null;
+const hostPending = ref(!!props.pickOnly);
+watch(
+  () => (props.scope ? scopeKey(props.scope) : null),
+  (key) => {
+    if (key !== null && key === ownKey) {
+      ownKey = null;
+      return;
+    }
+    ownKey = null;
+    fallbackNote.value = null;
+    if (props.pickOnly) hostPending.value = true;
+  },
+);
+watch(
+  [hostPending, busy, failed],
+  () => {
+    if (!hostPending.value || busy.value) return;
+    hostPending.value = false;
+    const current = scope.value;
+    if (failed.value || current.kind !== "stream") return;
+    if (ready.value.some((entry) => entryInScope(entry, current, null))) return;
+    fallbackNote.value = { name: current.streamName, count: ready.value.length };
+    ownKey = scopeKey({ kind: "all" });
+    localScope.value = { kind: "all" };
+    emit("update:scope", { kind: "all" });
+  },
+  { immediate: true },
+);
+watch([search, pack, severity], () => {
+  fallbackNote.value = null;
+});
 
 const notReadyCount = computed(() => entries.value.length - ready.value.length);
 
@@ -311,7 +405,11 @@ const searched = computed(() =>
   ),
 );
 const filtered = computed(() =>
-  pack.value === "all" ? searched.value : searched.value.filter((e) => e.pack === pack.value),
+  searched.value.filter(
+    (e) =>
+      (pack.value === "all" || e.pack === pack.value) &&
+      (severity.value === "all" || e.severity === severity.value),
+  ),
 );
 
 // A count is held at the width of its unsearched size, so a search never resizes its chip.
@@ -341,6 +439,38 @@ const packChips = computed(() => {
       countWidth: countWidthFor(ready.value.length),
     },
     ...packs,
+  ];
+});
+
+const packOptions = computed<SelectOption[]>(() =>
+  packChips.value
+    .filter((chip) => chip.id === "all" || chip.id === pack.value || chip.count > 0)
+    .map((chip) => ({
+      value: chip.id,
+      label: chip.id === "all" ? t("alertStarter.library.packAllPacks") : chip.label,
+      suffix: raw(formatNumber(chip.count)),
+    })),
+);
+
+const severityOptions = computed<SelectOption[]>(() => {
+  const counts = new Map<string, number>();
+  for (const entry of searched.value)
+    counts.set(entry.severity, (counts.get(entry.severity) ?? 0) + 1);
+  const ids = new Set([...counts.keys(), ...(severity.value === "all" ? [] : [severity.value])]);
+  const rank = (id: string) => ["critical", "warning", "info"].indexOf(id) + 1 || 9;
+  return [
+    {
+      value: "all",
+      label: t("alertStarter.library.severityAll"),
+      suffix: raw(formatNumber(searched.value.length)),
+    },
+    ...[...ids]
+      .sort((a, b) => rank(a) - rank(b))
+      .map((id) => ({
+        value: id,
+        label: severityLabel(t, id),
+        suffix: raw(formatNumber(counts.get(id) ?? 0)),
+      })),
   ];
 });
 
@@ -543,7 +673,11 @@ const toggleAll = () => {
 
 // ── empty and failure ──
 const filtersOn = computed(
-  () => !!needle.value || scope.value.kind !== "all" || pack.value !== "all",
+  () =>
+    !!needle.value ||
+    scope.value.kind !== "all" ||
+    pack.value !== "all" ||
+    severity.value !== "all",
 );
 const emptyTitle = computed(() =>
   ready.value.length
@@ -571,6 +705,7 @@ const onEmptyAction = () => {
     search.value = "";
     scope.value = { kind: "all" };
     pack.value = "all";
+    severity.value = "all";
     return;
   }
   browseAll();

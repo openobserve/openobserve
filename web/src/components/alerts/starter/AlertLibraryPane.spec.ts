@@ -45,7 +45,10 @@ vi.mock("@/utils/alerts/prefill/fromLibrary", () => ({
   buildPrefillFromLibrary: () => ({ streamName: "app", streamType: "logs", source: "library" }),
 }));
 
+import OSelect from "@/lib/forms/Select/OSelect.vue";
+
 import AlertLibraryPane from "./AlertLibraryPane.vue";
+import StarterScopeSelect from "./StarterScopeSelect.vue";
 import { orderRows, selectAllNext, useLibraryDryRun, useLibraryReadiness } from "./libraryPaneData";
 
 const entry = (id: string, stream: string, severity = "warning", title = id) =>
@@ -172,5 +175,106 @@ describe("AlertLibraryPane", () => {
     await flushPromises();
     expect(w.emitted("pick")?.length ?? 0).toBe(picks);
     expect(open).toHaveBeenCalledTimes(routes);
+  });
+
+  describe("drawer pack select and scope fallback", () => {
+    const packManifest = {
+      ...manifest,
+      alerts: [
+        entry("apm/a", "app"),
+        entry("apm/b", "app"),
+        { ...entry("infra/x", "app"), pack: "infra" },
+        { ...entry("db/y", "missing"), pack: "db" },
+      ],
+    };
+    const mountPane = async (props: Record<string, unknown> = {}) => {
+      streams.list.mockResolvedValue({ list: [{ name: "app", stream_type: "logs" }] });
+      const w = mount(AlertLibraryPane, {
+        props: { alertType: "scheduled", selected: [], ...props },
+        global: { plugins: [libraryStore(packManifest)] },
+      });
+      await flushPromises();
+      return w;
+    };
+    const rowIds = (w: Awaited<ReturnType<typeof mountPane>>) =>
+      w
+        .findAll('[data-test^="alert-starter-library-row-open-"]')
+        .map((r) => r.attributes("data-test"));
+
+    it("shows the pack select, not chips, when pick-only", async () => {
+      const w = await mountPane({ pickOnly: true });
+      expect(w.findComponent(OSelect).exists()).toBe(true);
+      expect(w.find('[data-test="alert-starter-library-pack-apm"]').exists()).toBe(false);
+      const select = w
+        .findAllComponents(OSelect)
+        .find((c) => c.attributes("data-test") === "alert-starter-library-packs");
+      expect(select).toBeTruthy();
+    });
+
+    it("keeps the chips when not pick-only", async () => {
+      const w = await mountPane();
+      expect(w.find('[data-test="alert-starter-library-pack-apm"]').exists()).toBe(true);
+    });
+
+    it("lists only packs with rows and filters by the chosen pack", async () => {
+      const w = await mountPane({ pickOnly: true });
+      const select = w
+        .findAllComponents(OSelect)
+        .find((c) => c.attributes("data-test") === "alert-starter-library-packs")!;
+      const values = (select.props("options") as Array<{ value: string }>).map((o) => o.value);
+      expect(values).toEqual(["all", "apm", "infra"]);
+      select.vm.$emit("update:modelValue", "infra");
+      await flushPromises();
+      expect(rowIds(w)).toEqual(["alert-starter-library-row-open-infra/x"]);
+    });
+
+    it("falls back to all when the host stream has no library alert", async () => {
+      const scope = { kind: "stream", streamType: "logs", streamName: "nothing" };
+      const w = await mountPane({ pickOnly: true, scope });
+      expect(w.emitted("update:scope")?.at(-1)).toEqual([{ kind: "all" }]);
+      expect(w.get('[data-test="alert-starter-library-scope-fallback"]').text()).toContain(
+        "nothing",
+      );
+      await w.setProps({ scope: { kind: "all" } });
+      expect(w.find('[data-test="alert-starter-library-scope-fallback"]').exists()).toBe(true);
+      await w.setProps({ scope: { kind: "stream", streamType: "logs", streamName: "app" } });
+      expect(w.find('[data-test="alert-starter-library-scope-fallback"]').exists()).toBe(false);
+    });
+
+    it("does not fall back for a stream the user picked", async () => {
+      const w = await mountPane({ pickOnly: true, scope: { kind: "all" } });
+      const scopeSelect = w.findComponent(StarterScopeSelect);
+      const picked = { kind: "stream", streamType: "logs", streamName: "nothing" };
+      scopeSelect.vm.$emit("update:modelValue", picked);
+      await w.setProps({ scope: picked });
+      await flushPromises();
+      expect(w.emitted("update:scope")).toEqual([[picked]]);
+      expect(w.find('[data-test="alert-starter-library-scope-fallback"]').exists()).toBe(false);
+      expect(w.find('[data-test="alert-starter-library-empty"]').exists()).toBe(true);
+    });
+
+    it("filters by severity and hides severities with no rows", async () => {
+      streams.list.mockResolvedValue({ list: [{ name: "app", stream_type: "logs" }] });
+      const w = mount(AlertLibraryPane, {
+        props: { alertType: "scheduled", selected: [], pickOnly: true },
+        global: {
+          plugins: [
+            libraryStore({
+              ...packManifest,
+              alerts: [entry("apm/a", "app", "critical"), entry("apm/b", "app", "warning")],
+            }),
+          ],
+        },
+      });
+      await flushPromises();
+      const select = w
+        .findAllComponents(OSelect)
+        .find((c) => c.attributes("data-test") === "alert-starter-library-severity")!;
+      const values = (select.props("options") as Array<{ value: string }>).map((o) => o.value);
+      expect(values).toEqual(["all", "critical", "warning"]);
+      select.vm.$emit("update:modelValue", "critical");
+      await flushPromises();
+      expect(rowIds(w)).toEqual(["alert-starter-library-row-open-apm/a"]);
+    });
   });
 });
