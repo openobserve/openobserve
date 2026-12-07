@@ -65,6 +65,16 @@ describe("applyMetaSettings", () => {
     expect(data.destinations).toEqual(["ops-webhook"]);
   });
 
+  it("keeps an assistant proposal's realtime mode and reads its hold seconds as minutes", () => {
+    const data = applyMetaSettings(defaultAlertValue(), {
+      isRealTime: true,
+      pendingPeriodSec: 300,
+    });
+
+    expect(data.is_real_time).toBe("true");
+    expect(data.pending_period_sec).toBe(5);
+  });
+
   it("leaves the form's own values when meta carries none", () => {
     const data = applyMetaSettings(
       { ...defaultAlertValue(), description: "mine", destinations: ["d"] },

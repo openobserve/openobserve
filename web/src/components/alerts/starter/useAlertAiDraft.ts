@@ -163,13 +163,14 @@ export function useAlertAiDraft(folder: () => string = () => "default"): AlertAi
       : null;
   });
 
-  // The payload's flags are booleans where the form's read-back expects strings.
+  // The payload's flags are booleans where the read-back expects strings, and its hold is seconds where the read-back reads minutes.
   const readBackAlert = computed<ReadBackAlert | null>(() => {
     const proposal = ai.result.value?.draft;
     if (!proposal) return null;
     return {
       ...proposal,
       is_real_time: String(!!proposal.is_real_time),
+      pending_period_sec: (Number(proposal.pending_period_sec) || 0) / 60,
     } as unknown as ReadBackAlert;
   });
   const condition = computed<I18nText>(() =>

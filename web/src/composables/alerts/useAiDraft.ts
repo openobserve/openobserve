@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { ref, shallowRef, type Ref, type ShallowRef } from "vue";
+import { getCurrentScope, onScopeDispose, ref, shallowRef, type Ref, type ShallowRef } from "vue";
 import type { ZodType } from "zod";
 import store from "@/stores";
 import useAiChat, { type AiConfirmAnswer } from "@/composables/useAiChat";
@@ -506,6 +506,9 @@ export function useAiDraft<T>(host: AiDraftHost<T>): AiDraft<T> {
   };
 
   const retry = () => start(prompt.value);
+
+  // The owner leaving ends the turn: the drawer's close never fires on unmount.
+  if (getCurrentScope()) onScopeDispose(reset);
 
   return {
     phase,

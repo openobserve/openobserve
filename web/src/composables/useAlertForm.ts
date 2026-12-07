@@ -469,6 +469,11 @@ export const applyMetaSettings = (data: any, meta: AlertPrefill["meta"]): any =>
     ? meta.destinations.filter((name): name is string => typeof name === "string" && name !== "")
     : [];
   if (destinations.length) data.destinations = [...new Set(destinations)];
+  if (typeof meta?.isRealTime === "boolean") data.is_real_time = String(meta.isRealTime);
+  // The wire hold is seconds; the form keeps it in minutes until save.
+  if (typeof meta?.pendingPeriodSec === "number" && meta.pendingPeriodSec > 0) {
+    data.pending_period_sec = meta.pendingPeriodSec / 60;
+  }
   return data;
 };
 

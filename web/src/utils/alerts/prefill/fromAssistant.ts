@@ -99,6 +99,9 @@ export const buildPrefillFromAssistant = (
       description: typeof proposal?.description === "string" ? proposal.description : "",
       destinations: proposal?.destinations ?? [],
       assistantFields: Object.keys(proposal ?? {}),
+      // AlertPrefill has no field for the schedule mode or the hold, so the form seed reads them here.
+      isRealTime: proposal?.is_real_time === true,
+      pendingPeriodSec: Number(proposal?.pending_period_sec) || 0,
     },
   };
 };

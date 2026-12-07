@@ -341,4 +341,34 @@ describe("useAiDraft", () => {
     expect([signal.aborted, ai.phase.value]).toEqual([true, "idle"]);
     expect(chat.cancelAiChat).toHaveBeenCalledWith("org1", ai.sessionId.value);
   });
+
+  it("unmounting the owner aborts the stream and stops the server's turn", async () => {
+    let signal!: AbortSignal;
+    chat.fetchAiChat.mockImplementationOnce((_m, _model, _org, s: AbortSignal) => {
+      signal = s;
+      return new Promise((resolve) =>
+        s.addEventListener("abort", () => resolve({ cancelled: true })),
+      );
+    });
+    let api!: AiDraft<Args>;
+    const w = mount(
+      defineComponent({
+        setup() {
+          api = useAiDraft<Args>({
+            kind: "alert",
+            tool: "CreateAlert",
+            schema: z.object({ name: z.string().min(3) }),
+          });
+          return () => null;
+        },
+      }),
+    );
+    const started = api.start("disk fills up");
+    await flushPromises();
+    w.unmount();
+    await started;
+
+    expect(signal.aborted).toBe(true);
+    expect(chat.cancelAiChat).toHaveBeenCalledWith("org1", expect.any(String));
+  });
 });
