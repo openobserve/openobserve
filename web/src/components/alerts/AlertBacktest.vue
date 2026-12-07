@@ -147,7 +147,20 @@ const sql = computed(() => {
   });
   return windowedCountSql(props.query, bucket);
 });
-const runKey = computed(() => (sql.value ? `${props.streamType}\u0000${sql.value}` : null));
+// The scan depends on the schedule and look-back too, not only on the SQL.
+const runKey = computed(() =>
+  sql.value
+    ? [
+        props.streamType,
+        sql.value,
+        props.period,
+        props.triggerCondition?.frequency_type,
+        props.triggerCondition?.frequency,
+        props.triggerCondition?.cron,
+        props.triggerCondition?.timezone,
+      ].join("\u0000")
+    : null,
+);
 
 const rowRef = ref<ComponentPublicInstance | null>(null);
 // Without an observer (tests, old browsers) the row counts as on screen.

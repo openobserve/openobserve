@@ -113,6 +113,25 @@ describe("AlertBacktest", () => {
     observer.restore();
   });
 
+  it.each([
+    ["the look-back grows", { period: 60 }],
+    [
+      "the cron changes",
+      { triggerCondition: { frequency_type: "cron", cron: "0 * * * *", timezone: "UTC" } },
+    ],
+  ])("scans again when %s", async (_name, change) => {
+    const first =
+      "triggerCondition" in (change as object)
+        ? { triggerCondition: { frequency_type: "cron", cron: "* * * * *", timezone: "UTC" } }
+        : {};
+    const wrapper = mountBacktest(SQL("default"), ref(null), first);
+    await vi.advanceTimersByTimeAsync(700);
+    expect(calls).toHaveLength(1);
+    await wrapper.setProps(change as Record<string, unknown>);
+    await vi.advanceTimersByTimeAsync(700);
+    expect(calls).toHaveLength(2);
+  });
+
   it("replays every check of the day in one scan and publishes the signal", async () => {
     const signal = ref<BacktestSignal | null>(null);
     const wrapper = mountBacktest(SQL("default"), signal);

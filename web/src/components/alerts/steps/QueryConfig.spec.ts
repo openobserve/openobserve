@@ -145,7 +145,10 @@ let mockStoreInstance: any;
 const { streamFixtures } = vi.hoisted(() => ({ streamFixtures: {} as Record<string, any> }));
 vi.mock("@/composables/useStreams", () => ({
   default: () => ({
-    getStream: vi.fn(async (name: string) => streamFixtures[name] ?? null),
+    getStream: vi.fn(async (name: string) => {
+      const fixture = streamFixtures[name];
+      return typeof fixture === "function" ? fixture() : (fixture ?? null);
+    }),
     getStreams: vi.fn(async () => ({ list: [] })),
   }),
 }));
@@ -552,6 +555,29 @@ describe("QueryConfig.vue", () => {
       await flushPromises();
       expect([qcProps.promqlQuery, qcProps.tab]).toEqual([promql, tab]);
     });
+  });
+
+  it("ignores a slower metadata answer for a metric picked before the current one", async () => {
+    const pending: ((v: unknown) => void)[] = [];
+    streamFixtures.counter_a = () => new Promise((resolve) => pending.push(resolve));
+    streamFixtures.gauge_b = {
+      schema: [{ name: "value" }],
+      metrics_meta: { metric_type: "gauge" },
+    };
+    await setQCProps({
+      "onUpdate:promqlQuery": (v: string) => (qcProps.promqlQuery = v),
+      "onUpdate:tab": (v: string) => (qcProps.tab = v),
+      streamType: "metrics",
+      streamName: "counter_a",
+    });
+    await setQCProps({ streamName: "gauge_b" });
+    await flushPromises();
+    pending.forEach((answer) =>
+      answer({ schema: [{ name: "value" }], metrics_meta: { metric_type: "counter" } }),
+    );
+    await flushPromises();
+    expect([qcProps.promqlQuery, qcProps.tab]).not.toEqual(["rate(gauge_b[10m])", "promql"]);
+    expect(qcProps.tab).toBe("custom");
   });
 
   describe("Tab Options Computation", () => {

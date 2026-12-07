@@ -192,6 +192,20 @@ describe("QueryEditorDialog - defined schema", () => {
   });
 });
 
+describe("QueryEditorDialog - canceled run", () => {
+  it("stops loading when the drawer closes mid-run", async () => {
+    streamFetch.mockImplementation(() => {});
+    const wrapper = await mountComp({ tab: "promql", streamType: "metrics", promqlQuery: "up" });
+    const vm = wrapper.vm as any;
+    vm.runPromqlQuery();
+    await flushPromises();
+    expect(vm.runQueryLoading).toBe(true);
+    await wrapper.setProps({ modelValue: false });
+    await flushPromises();
+    expect(vm.runQueryLoading).toBe(false);
+  });
+});
+
 describe("QueryEditorDialog - rendering", () => {
   beforeEach(() => vi.clearAllMocks());
 

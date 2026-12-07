@@ -924,7 +924,12 @@ interface StreamedRun {
 
 const { fetchQueryDataWithHttpStream, cancelStreamQueryBasedOnRequestId } = useHttpStreaming();
 let runTraceId = "";
+// A canceled transport never calls back, so this settles the awaiting caller.
+let settleCanceled: (() => void) | null = null;
+let querySeq = 0;
 const stopRun = () => {
+  settleCanceled?.();
+  settleCanceled = null;
   if (!runTraceId) return;
   cancelStreamQueryBasedOnRequestId({
     trace_id: runTraceId,
@@ -941,6 +946,7 @@ const streamRun = (queryReq: any): Promise<StreamedRun> =>
     runTraceId = traceId;
     const run: StreamedRun = { hitsByQuery: [], total: null, functionError: "" };
     let queryIndex = 0;
+    settleCanceled = () => resolve(run);
     fetchQueryDataWithHttpStream(
       {
         queryReq,
@@ -992,6 +998,7 @@ const streamPromqlRun = (queryReq: {
       enableLogging: false,
     });
     let merged: any = null;
+    settleCanceled = () => resolve([]);
     fetchQueryDataWithHttpStream(
       {
         queryReq,
@@ -1105,13 +1112,14 @@ const runSqlQuery = async () => {
 
   tempRunQuery.value = true;
   expandSqlOutput.value = true;
+  const seq = ++querySeq;
   try {
     runQueryLoading.value = true;
     await triggerQuery();
   } catch (err) {
     console.error("[QueryEditorDialog] Error in runSqlQuery:", err);
   } finally {
-    runQueryLoading.value = false;
+    if (seq === querySeq) runQueryLoading.value = false;
     suppressPropError.value = false;
   }
 };
@@ -1174,11 +1182,13 @@ const runPromqlQuery = async () => {
   tempRunQuery.value = true;
   expandSqlOutput.value = true;
   runQueryLoading.value = true;
+  const seq = ++querySeq;
   try {
     await triggerPromqlQuery();
-    runQueryLoading.value = false;
   } catch (err) {
-    runQueryLoading.value = false;
+    // The finally below clears loading.
+  } finally {
+    if (seq === querySeq) runQueryLoading.value = false;
   }
 };
 

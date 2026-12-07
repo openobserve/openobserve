@@ -1681,13 +1681,17 @@ export default defineComponent({
     // metric. The rate window binds to the alert's period.
     const { getStream } = useStreams(t);
     const promqlMetricType = ref("");
+    let metaSeq = 0;
     watch(
       () => [props.streamName, props.streamType, localTab.value],
       async () => {
+        const seq = ++metaSeq;
         promqlMetricType.value = "";
         if (props.streamType !== "metrics" || !props.streamName) return;
         try {
           const stream: any = await getStream(props.streamName, "metrics", false);
+          // A slower answer for a metric picked before this one is stale.
+          if (seq !== metaSeq) return;
           promqlMetricType.value = stream?.metrics_meta?.metric_type ?? "";
         } catch {
           // Unknown type falls back to gauge-style samples — safe, just blander.
