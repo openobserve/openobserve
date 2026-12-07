@@ -553,8 +553,8 @@ impl Condition {
         }
     }
 
-    /// Whether the index matches exactly the rows SQL keeps. NULL is indexed as
-    /// `""`, so negations and empty-string matches also return the NULL rows.
+    /// Whether the index matches exactly the rows SQL keeps. NULL is indexed as `""`,
+    /// so `<>`, NOT IN, empty-string matches and NULL-able negations also match NULL rows.
     pub fn is_exact(&self) -> bool {
         match self {
             Condition::NotEqual(..) | Condition::In(_, _, true) => false,
@@ -562,9 +562,10 @@ impl Condition {
             Condition::Not(condition) => condition.is_exact() && condition.is_never_null(),
             Condition::Equal(_, value) | Condition::StrMatch(_, value, _) => !value.is_empty(),
             Condition::In(_, values, false) => values.iter().all(|value| !value.is_empty()),
-            // the plan keeps its own LIKE filter, so the index adds nothing back for it
-            Condition::Like { .. } => true,
-            Condition::MatchAll(_) | Condition::FuzzyMatchAll(..) | Condition::All() => true,
+            Condition::MatchAll(_)
+            | Condition::FuzzyMatchAll(..)
+            | Condition::Like { .. }
+            | Condition::All() => true,
             Condition::Or(items) | Condition::And(items) => items.iter().all(Condition::is_exact),
         }
     }
