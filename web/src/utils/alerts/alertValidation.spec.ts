@@ -252,6 +252,16 @@ describe("saveAlertJson with a builder (custom condition) alert", () => {
     expect(saved.query_condition.conditions).toEqual(legacy);
   });
 
+  it("fills value for a unary leaf of a legacy or/and alert", async () => {
+    const legacy = { and: [{ column: "trace_id", operator: "is_null" }] };
+    const { errors, saved } = await run(builderAlert(legacy));
+
+    expect(errors).toEqual([]);
+    expect(saved.query_condition.conditions).toEqual({
+      and: [{ column: "trace_id", operator: "is_null", value: "" }],
+    });
+  });
+
   it("still converts a legacy items alert to the backend shape", async () => {
     const legacy = {
       groupId: "g",
