@@ -2844,7 +2844,7 @@ pub struct Common {
     #[env_config(
         name = "ZO_REGEX_PATTERNS_SOURCE_URL",
         default = "https://raw.githubusercontent.com/openobserve/sdr_patterns/main/regex.json",
-        help = "URL for built-in regex patterns JSON source. Can be customized to use different pattern libraries."
+        help = "URL for built-in regex patterns JSON source. Can be customized to use different pattern libraries. Empty, or a failed fetch, serves the copy compiled into the binary."
     )]
     pub regex_patterns_source_url: String,
     #[env_config(
