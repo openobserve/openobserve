@@ -303,11 +303,15 @@ export default defineComponent({
       Object.entries(UNIT_KEYS).map(([value, key]) => ({ label: t(key, amount), value }));
     const noLabel = raw("");
 
-    // An offset is stored as a code such as "15m" or "1d".
+    // Read a code the way the server does: the last character is the unit (h, d, w, M; anything else, including "s", counts as minutes) and the rest is the amount, 1 if it is not a whole number.
     const parseOffset = (code: string) => {
-      const match = String(code ?? "").match(/^(\d+)([smhdwM])$/);
-      if (!match) return { amount: 1, unit: "d" };
-      return { amount: Number(match[1]), unit: match[2] === "s" ? "m" : match[2] };
+      const text = String(code ?? "");
+      const head = text.slice(0, -1);
+      const last = text.slice(-1);
+      return {
+        amount: /^[+-]?\d+$/.test(head) ? Number(head) : 1,
+        unit: "hdwM".includes(last) && last ? last : "m",
+      };
     };
     const setOffset = (index: number, amount: unknown, unit: string) => {
       const n = Math.max(1, Math.floor(Number(amount)) || 1);
