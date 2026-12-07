@@ -10407,6 +10407,7 @@
       "invalidVariableDependency": "Phụ thuộc không hợp lệ: {child} không thể phụ thuộc vào {parent}",
       "nestedArgPath": "{field} → Đối số {index}",
       "seriesLimitWarningCounts": "Đang hiển thị {shown} trong {total} series để giữ biểu đồ nhanh",
+      "querySeriesName": "{name} (Truy vấn {index})",
       "heatmapRowsCapped": "Đang hiển thị {shown} trong {total} hàng để nằm trong giới hạn số ô của heatmap",
       "heatmapColumnsCapped": "Đang hiển thị {shownColumns} cột cuối trong {totalColumns} cột và {shownRows} hàng trong {totalRows} hàng để nằm trong giới hạn số ô của heatmap",
       "heatmapDuplicateCells": "Đã tìm thấy các hàng (x, y) trùng lặp: {count}; mỗi ô bị ảnh hưởng hiển thị giá trị của hàng đầu tiên",
@@ -18747,6 +18748,7 @@
       "compareEntryHint": "So sánh hai phiên bản của agent này cạnh nhau",
       "failedToLoad": "Không tải được Insights",
       "retry": "Thử lại",
+      "cancelledDescription": "Không có kết quả nào được tải. Làm mới để tải thông tin chi tiết.",
       "noAgentsInRange": "Không có tác nhân nào trong phạm vi này",
       "noAgentsDescription": "Không phát hiện tác nhân GenAI nào cho khung thời gian đã chọn. Hãy thử phạm vi rộng hơn, chuyển sang tab Stream hoặc cấu hình ánh xạ tác nhân trong cài đặt.",
       "viewByStream": "Xem theo stream",
@@ -20326,7 +20328,14 @@
       "quality": {
         "issue": "Vấn đề",
         "multiple": "Nhiều",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (đạt chuẩn khi {operator} {threshold})",
+        "namedIssue": "{name}: {value} (đạt chuẩn: {rule})",
+        "failingScores": "Điểm không đạt",
+        "failingCount": "{count} điểm không đạt",
+        "failingScoresLabel": "{count} điểm không đạt: {names} | {count} điểm không đạt: {names}",
+        "openEvaluator": "Mở trace bộ đánh giá",
+        "openNamedEvaluator": "Mở trace bộ đánh giá cho {name}"
       },
       "inQueue": {
         "none": "Chưa xếp hàng",
@@ -20865,6 +20874,7 @@
     "datasets": {
       "searchPlaceholder": "Tìm kiếm tập dữ liệu...",
       "newButton": "Tập dữ liệu mới",
+      "importButton": "Nhập tập dữ liệu",
       "loadError": "Không thể tải tập dữ liệu",
       "columns": {
         "name": "Tên",
@@ -20888,10 +20898,19 @@
       "deleteMessage": "Xóa tập dữ liệu {name} và toàn bộ mục của nó? Không thể hoàn tác.",
       "deleteSuccess": "Đã xóa tập dữ liệu",
       "deleteError": "Không thể xóa tập dữ liệu",
+      "import": {
+        "title": "Nhập tập dữ liệu",
+        "submit": "Nhập",
+        "itemsError": "Đã tạo tập dữ liệu nhưng nhập CSV thất bại. Dùng Nhập mục để thử lại.",
+        "errors": {
+          "file": "Chọn tệp CSV để nhập"
+        }
+      },
       "create": {
         "title": "Tập dữ liệu mới",
         "errors": {
-          "name": "Tên là bắt buộc"
+          "name": "Tên là bắt buộc",
+          "nameInUse": "Một tập dữ liệu khác đã dùng tên này"
         },
         "nameLabel": "Tên",
         "namePlaceholder": "ví dụ: Chất lượng phản hồi hỗ trợ",

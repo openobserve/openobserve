@@ -10407,6 +10407,7 @@
       "invalidVariableDependency": "Dipendenza non valida: {child} non può dipendere da {parent}",
       "nestedArgPath": "{field} → Argomento {index}",
       "seriesLimitWarningCounts": "Visualizzazione di {shown} serie su {total} per mantenere il grafico veloce",
+      "querySeriesName": "{name} (Query {index})",
       "heatmapRowsCapped": "Visualizzazione di {shown} righe su {total} per restare entro il limite di celle della heatmap",
       "heatmapColumnsCapped": "Visualizzazione delle ultime {shownColumns} colonne su {totalColumns} e delle ultime {shownRows} righe su {totalRows} per restare entro il limite di celle della heatmap",
       "heatmapDuplicateCells": "Trovate righe (x, y) duplicate: {count}; ogni cella interessata mostra il valore della prima riga",
@@ -18747,6 +18748,7 @@
       "compareEntryHint": "Confronta due versioni di questo agente fianco a fianco",
       "failedToLoad": "Caricamento Insights fallito",
       "retry": "Riprova",
+      "cancelledDescription": "Nessun risultato caricato. Aggiorna per caricare Insights.",
       "noAgentsInRange": "Nessun agente in questo intervallo",
       "noAgentsDescription": "Nessun agente GenAI rilevato per l'intervallo di tempo selezionato. Prova un intervallo più ampio, passa alla scheda Stream o configura Agent Mapping.",
       "viewByStream": "Visualizza per Stream",
@@ -20326,7 +20328,14 @@
       "quality": {
         "issue": "Problema",
         "multiple": "Multiplo",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (ottimale {operator} {threshold})",
+        "namedIssue": "{name}: {value} (ottimale: {rule})",
+        "failingScores": "Punteggi insufficienti",
+        "failingCount": "{count} insufficienti",
+        "failingScoresLabel": "{count} punteggio insufficiente: {names} | {count} punteggi insufficienti: {names}",
+        "openEvaluator": "Apri traccia del valutatore",
+        "openNamedEvaluator": "Apri traccia del valutatore per {name}"
       },
       "inQueue": {
         "none": "Non in coda",
@@ -20865,6 +20874,7 @@
     "datasets": {
       "searchPlaceholder": "Cerca dataset...",
       "newButton": "Nuovo dataset",
+      "importButton": "Importa dataset",
       "loadError": "Impossibile caricare i dataset",
       "columns": {
         "name": "Nome",
@@ -20888,10 +20898,19 @@
       "deleteMessage": "Eliminare il dataset {name} e tutti i suoi elementi? L'operazione non può essere annullata.",
       "deleteSuccess": "Dataset eliminato",
       "deleteError": "Impossibile eliminare il dataset",
+      "import": {
+        "title": "Importa dataset",
+        "submit": "Importa",
+        "itemsError": "Dataset creato, ma l'importazione CSV non è riuscita. Usa Importa elementi per riprovare.",
+        "errors": {
+          "file": "Scegli un file CSV da importare"
+        }
+      },
       "create": {
         "title": "Nuovo dataset",
         "errors": {
-          "name": "Il nome è obbligatorio"
+          "name": "Il nome è obbligatorio",
+          "nameInUse": "Un altro dataset usa già questo nome"
         },
         "nameLabel": "Nome",
         "namePlaceholder": "es. Qualità della risposta di supporto",

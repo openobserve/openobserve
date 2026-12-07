@@ -10407,6 +10407,7 @@
       "invalidVariableDependency": "无效的依赖关系：{child} 不能依赖 {parent}",
       "nestedArgPath": "{field} → 参数 {index}",
       "seriesLimitWarningCounts": "为保持图表流畅，正在显示 {total} 个序列中的 {shown} 个",
+      "querySeriesName": "{name}（查询 {index}）",
       "heatmapRowsCapped": "为不超过热力图单元格限制，显示 {total} 行中的 {shown} 行",
       "heatmapColumnsCapped": "为不超过热力图单元格限制，显示 {totalColumns} 列中的最后 {shownColumns} 列，以及 {totalRows} 行中的 {shownRows} 行",
       "heatmapDuplicateCells": "发现重复的 (x, y) 行：{count}；每个受影响的单元格显示第一行的值",
@@ -18747,6 +18748,7 @@
       "compareEntryHint": "并排比较此智能体的两个版本",
       "failedToLoad": "加载 Insights 失败",
       "retry": "重试",
+      "cancelledDescription": "未加载任何结果。请刷新以加载 Insights。",
       "noAgentsInRange": "此范围内无智能体",
       "noAgentsDescription": "所选时间窗口内未检测到 GenAI 代理。请尝试扩大范围、切换到数据流标签页，或配置代理映射。",
       "viewByStream": "按流查看",
@@ -20326,7 +20328,14 @@
       "quality": {
         "issue": "问题",
         "multiple": "多个",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value}（健康值 {operator} {threshold}）",
+        "namedIssue": "{name}：{value}（健康：{rule}）",
+        "failingScores": "不合格的评分",
+        "failingCount": "{count} 项不合格",
+        "failingScoresLabel": "{count} 项不合格评分：{names} | {count} 项不合格评分：{names}",
+        "openEvaluator": "打开评估器追踪",
+        "openNamedEvaluator": "打开 {name} 的评估器追踪"
       },
       "inQueue": {
         "none": "未入队",
@@ -20865,6 +20874,7 @@
     "datasets": {
       "searchPlaceholder": "搜索数据集...",
       "newButton": "新建数据集",
+      "importButton": "导入数据集",
       "loadError": "加载数据集失败",
       "columns": {
         "name": "名称",
@@ -20888,10 +20898,19 @@
       "deleteMessage": "删除 {name} 数据集及其所有条目？此操作无法撤销。",
       "deleteSuccess": "数据集已删除",
       "deleteError": "删除数据集失败",
+      "import": {
+        "title": "导入数据集",
+        "submit": "导入",
+        "itemsError": "数据集已创建，但 CSV 导入失败。请使用“导入条目”重试。",
+        "errors": {
+          "file": "选择要导入的 CSV 文件"
+        }
+      },
       "create": {
         "title": "新建数据集",
         "errors": {
-          "name": "名称为必填项"
+          "name": "名称为必填项",
+          "nameInUse": "另一个数据集已使用此名称"
         },
         "nameLabel": "名称",
         "namePlaceholder": "例如：支持回复质量",

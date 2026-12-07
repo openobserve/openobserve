@@ -10407,6 +10407,7 @@
       "invalidVariableDependency": "無効な依存関係: {child} は {parent} に依存できません。",
       "nestedArgPath": "{field} → 引数 {index}",
       "seriesLimitWarningCounts": "チャートを高速に保つため、{total} シリーズ中 {shown} を表示しています",
+      "querySeriesName": "{name} (クエリ {index})",
       "heatmapRowsCapped": "ヒートマップのセル上限内に収めるため、{total} 行中 {shown} 行を表示しています",
       "heatmapColumnsCapped": "ヒートマップのセル上限内に収めるため、{totalColumns} 列中最後の {shownColumns} 列と、{totalRows} 行中 {shownRows} 行を表示しています",
       "heatmapDuplicateCells": "重複する (x, y) 行が見つかりました: {count}。影響を受ける各セルには最初の行の値が表示されます",
@@ -18747,6 +18748,7 @@
       "compareEntryHint": "このエージェントの2つのバージョンを並べて比較",
       "failedToLoad": "インサイトの読み込みに失敗しました",
       "retry": "再試行",
+      "cancelledDescription": "結果が読み込まれませんでした。更新してインサイトを読み込んでください。",
       "noAgentsInRange": "この範囲にエージェントはありません",
       "noAgentsDescription": "選択した時間範囲でGenAIエージェントは検出されませんでした。範囲を広げるか、ストリームタブに切り替えるか、設定でエージェントマッピングを構成してください。",
       "viewByStream": "ストリームで表示",
@@ -20326,7 +20328,14 @@
       "quality": {
         "issue": "問題",
         "multiple": "複数",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (正常 {operator} {threshold})",
+        "namedIssue": "{name}: {value} (正常: {rule})",
+        "failingScores": "不合格スコア",
+        "failingCount": "{count} 件不合格",
+        "failingScoresLabel": "{count} 件の不合格スコア: {names} | {count} 件の不合格スコア: {names}",
+        "openEvaluator": "評価トレースを開く",
+        "openNamedEvaluator": "{name} の評価トレースを開く"
       },
       "inQueue": {
         "none": "未エンキュー",
@@ -20865,6 +20874,7 @@
     "datasets": {
       "searchPlaceholder": "データセットを検索...",
       "newButton": "新しいデータセット",
+      "importButton": "データセットをインポート",
       "loadError": "データセットの読み込みに失敗しました",
       "columns": {
         "name": "名前",
@@ -20888,10 +20898,19 @@
       "deleteMessage": "{name} データセットとそのすべての項目を削除しますか？この操作は元に戻せません。",
       "deleteSuccess": "データセットを削除しました",
       "deleteError": "データセットの削除に失敗しました",
+      "import": {
+        "title": "データセットのインポート",
+        "submit": "インポート",
+        "itemsError": "データセットは作成されましたが、CSV のインポートに失敗しました。再試行するには「アイテムをインポート」を使用してください。",
+        "errors": {
+          "file": "インポートする CSV ファイルを選択してください"
+        }
+      },
       "create": {
         "title": "新しいデータセット",
         "errors": {
-          "name": "名前は必須です"
+          "name": "名前は必須です",
+          "nameInUse": "この名前は別のデータセットで既に使用されています"
         },
         "nameLabel": "名前",
         "namePlaceholder": "例: サポート返信の品質",

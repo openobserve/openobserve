@@ -10407,6 +10407,7 @@
       "invalidVariableDependency": "Недопустимая зависимость: {child} не может зависеть от {parent}",
       "nestedArgPath": "{field} → Аргумент {index}",
       "seriesLimitWarningCounts": "Показано серий: {shown} из {total}, чтобы диаграмма работала быстро",
+      "querySeriesName": "{name} (Запрос {index})",
       "heatmapRowsCapped": "Показано {shown} из {total} строк, чтобы уложиться в лимит ячеек тепловой карты",
       "heatmapColumnsCapped": "Показаны последние {shownColumns} из {totalColumns} столбцов и {shownRows} из {totalRows} строк, чтобы уложиться в лимит ячеек тепловой карты",
       "heatmapDuplicateCells": "Найдены дубликаты строк (x, y): {count}; в каждой затронутой ячейке отображается значение первой строки",
@@ -18747,6 +18748,7 @@
       "compareEntryHint": "Сравнить две версии этого агента бок о бок",
       "failedToLoad": "Не удалось загрузить аналитику",
       "retry": "Повторить",
+      "cancelledDescription": "Результаты не загружены. Обновите страницу, чтобы загрузить Insights.",
       "noAgentsInRange": "Нет агентов в этом диапазоне",
       "noAgentsDescription": "Агенты GenAI не обнаружены за выбранный временной интервал. Попробуйте расширить диапазон, переключитесь на вкладку Поток или настройте сопоставление агентов в настройках.",
       "viewByStream": "Просмотр по потоку",
@@ -20326,7 +20328,14 @@
       "quality": {
         "issue": "Проблема",
         "multiple": "Несколько",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (норма {operator} {threshold})",
+        "namedIssue": "{name}: {value} (норма: {rule})",
+        "failingScores": "Неуспешные оценки",
+        "failingCount": "{count} неуспешных",
+        "failingScoresLabel": "{count} неуспешная оценка: {names} | {count} неуспешных оценок: {names}",
+        "openEvaluator": "Открыть трейс оценщика",
+        "openNamedEvaluator": "Открыть трейс оценщика для {name}"
       },
       "inQueue": {
         "none": "Не добавлен",
@@ -20865,6 +20874,7 @@
     "datasets": {
       "searchPlaceholder": "Поиск датасетов...",
       "newButton": "Новый датасет",
+      "importButton": "Импортировать датасет",
       "loadError": "Не удалось загрузить датасеты",
       "columns": {
         "name": "Название",
@@ -20888,10 +20898,19 @@
       "deleteMessage": "Удалить набор данных {name} и все его элементы? Это действие нельзя отменить.",
       "deleteSuccess": "Датасет удален",
       "deleteError": "Не удалось удалить датасет",
+      "import": {
+        "title": "Импортировать датасет",
+        "submit": "Импортировать",
+        "itemsError": "Датасет создан, но импорт CSV не удался. Используйте «Импорт элементов», чтобы повторить.",
+        "errors": {
+          "file": "Выберите CSV-файл для импорта"
+        }
+      },
       "create": {
         "title": "Новый датасет",
         "errors": {
-          "name": "Требуется название"
+          "name": "Требуется название",
+          "nameInUse": "Это имя уже используется другим датасетом"
         },
         "nameLabel": "Название",
         "namePlaceholder": "напр. Качество ответов поддержки",

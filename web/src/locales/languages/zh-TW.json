@@ -10402,6 +10402,7 @@
       "invalidVariableDependency": "無效的相依性：{child} 不能依賴於 {parent}",
       "nestedArgPath": "{field} → 參數 {index}",
       "seriesLimitWarningCounts": "為保持圖表流暢，顯示 {total} 個數列中的 {shown} 個",
+      "querySeriesName": "{name}（查詢 {index}）",
       "heatmapRowsCapped": "顯示 {shown} 列（共 {total} 列），以維持在熱圖儲存格限制內",
       "heatmapColumnsCapped": "顯示最後 {shownColumns} 欄（共 {totalColumns} 欄）及 {shownRows} 列（共 {totalRows} 列），以維持在熱圖儲存格限制內",
       "heatmapDuplicateCells": "找到重複的 (x, y) 列：{count}；每個受影響的儲存格會顯示第一列的值",
@@ -18742,6 +18743,7 @@
       "compareEntryHint": "並排比較此代理程式的兩個版本",
       "failedToLoad": "載入深入解析失敗",
       "retry": "重試",
+      "cancelledDescription": "未載入任何結果。請重新整理以載入洞察。",
       "noAgentsInRange": "此範圍內無代理",
       "noAgentsDescription": "在選取的時間視窗中未偵測到任何 GenAI 代理。請嘗試更寬的範圍、切換至串流標籤，或在設定中設定代理對應。",
       "viewByStream": "依串流檢視",
@@ -20321,7 +20323,14 @@
       "quality": {
         "issue": "問題",
         "multiple": "多個",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value}（健康 {operator} {threshold}）",
+        "namedIssue": "{name}：{value}（健康：{rule}）",
+        "failingScores": "未通過的評分",
+        "failingCount": "{count} 項未通過",
+        "failingScoresLabel": "{count} 項未通過的評分：{names} | {count} 項未通過的評分：{names}",
+        "openEvaluator": "開啟評估器追蹤",
+        "openNamedEvaluator": "開啟 {name} 的評估器追蹤"
       },
       "inQueue": {
         "none": "未加入佇列",
@@ -20860,6 +20869,7 @@
     "datasets": {
       "searchPlaceholder": "搜尋資料集...",
       "newButton": "新增資料集",
+      "importButton": "匯入資料集",
       "loadError": "載入資料集失敗",
       "columns": {
         "name": "名稱",
@@ -20883,10 +20893,19 @@
       "deleteMessage": "要刪除 {name} 資料集及其所有項目嗎？此操作無法復原。",
       "deleteSuccess": "資料集已刪除",
       "deleteError": "刪除資料集失敗",
+      "import": {
+        "title": "匯入資料集",
+        "submit": "匯入",
+        "itemsError": "資料集已建立，但 CSV 匯入失敗。請使用「匯入項目」重試。",
+        "errors": {
+          "file": "請選擇要匯入的 CSV 檔案"
+        }
+      },
       "create": {
         "title": "新增資料集",
         "errors": {
-          "name": "名稱為必填"
+          "name": "名稱為必填",
+          "nameInUse": "其他資料集已使用此名稱"
         },
         "nameLabel": "名稱",
         "namePlaceholder": "例如：支援回覆品質",
