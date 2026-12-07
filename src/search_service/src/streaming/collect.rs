@@ -100,7 +100,7 @@ pub async fn search_multi(
         futures::join!(stream_multi_search(inputs, tx, post_vrl), collect);
 
     // Held failures already name themselves in their query's post-search VRL page.
-    let messages: Vec<String> = failures.iter().map(|f| f.error.to_string()).collect();
+    let messages: Vec<String> = failures.iter().map(ToString::to_string).collect();
     failures.extend(held.into_iter().flatten());
     failures.sort_by_key(|f| f.query_index);
     if let Some(i) = failures.iter().position(|f| fail_on.fails(f)) {
@@ -197,15 +197,14 @@ async fn collect_chunks(input: SearchInput) -> Result<Response, infra::errors::E
     folded
 }
 
-/// Collects a multi search's chunks per query, in query order: the responses of the queries that
-/// did not fail, the failures, and whether the search was cancelled.
+/// Collects a multi search's chunks per query, in query order: one response per query, empty
+/// where it failed, the failures, and whether the search was cancelled.
 async fn collect_query_chunks(
     mut rx: mpsc::Receiver<Result<StreamResponses, QueryError>>,
     total_queries: usize,
     trace_id: &str,
 ) -> (Vec<Response>, Vec<QueryError>, bool) {
     let mut per_query: Vec<Option<Response>> = vec![None; total_queries];
-    let mut failed = vec![false; total_queries];
     let (mut failures, mut cancelled) = (Vec::new(), false);
 
     while let Some(event) = rx.recv().await {
@@ -215,29 +214,27 @@ async fn collect_query_chunks(
                 streaming_aggs,
                 ..
             }) => {
+                // A post-search VRL may return more groups than there are queries.
                 let idx = results.query_index.unwrap_or_default();
-                if let Some(slot) = per_query.get_mut(idx) {
-                    merge_chunk(slot, results, streaming_aggs);
+                if idx >= per_query.len() {
+                    per_query.resize(idx + 1, None);
                 }
+                merge_chunk(&mut per_query[idx], results, streaming_aggs);
             }
             Ok(StreamResponses::Done) => break,
             Ok(StreamResponses::Cancelled) => cancelled = true,
             Ok(_) => {}
             Err(failure) => {
                 log::error!("[trace_id {trace_id}] search_multi: {failure}");
-                if let Some(f) = failed.get_mut(failure.query_index) {
-                    *f = true;
-                }
                 failures.push(failure);
             }
         }
     }
 
-    // A failed query adds nothing, but one that succeeded with no chunk still holds its place.
+    // A failed or empty query still holds its place, so later queries keep their index.
     let responses = per_query
         .into_iter()
-        .zip(failed)
-        .filter_map(|(res, failed)| res.or((!failed).then(Response::default)))
+        .map(Option::unwrap_or_default)
         .collect();
     (responses, failures, cancelled)
 }
@@ -352,13 +349,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn collect_query_chunks_keeps_the_queries_that_did_not_fail() {
+    async fn collect_query_chunks_holds_a_failed_query_s_place() {
         let events = vec![query_chunk(1, vec![json!({"q": 1})]), query_error(0)];
         let (responses, failures, _) = collect_events(events, 2).await;
-        assert_eq!(responses.len(), 1);
-        assert_eq!(responses[0].hits, vec![json!({"q": 1})]);
+        assert_eq!(responses.len(), 2);
+        assert!(responses[0].hits.is_empty());
+        assert_eq!(responses[1].hits, vec![json!({"q": 1})]);
         assert_eq!(failures.len(), 1);
         assert_eq!(failures[0].query_index, 0);
+    }
+
+    #[tokio::test]
+    async fn collect_query_chunks_keeps_a_vrl_group_past_the_last_query() {
+        let events = vec![query_chunk(2, vec![json!({"summary": 1})])];
+        let (responses, ..) = collect_events(events, 1).await;
+        assert_eq!(responses.len(), 3);
+        assert_eq!(responses[2].hits, vec![json!({"summary": 1})]);
     }
 
     #[test]

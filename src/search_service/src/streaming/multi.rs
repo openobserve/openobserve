@@ -294,7 +294,7 @@ async fn send_post_vrl_pages(
     for failure in held {
         if let Some(page) = pages.get_mut(failure.query_index) {
             page.is_partial = true;
-            page.function_error.push(failure.error.to_string());
+            page.function_error.push(failure.to_string());
         }
     }
 
@@ -353,7 +353,10 @@ fn run_post_vrl(
     let (transformed, errors) = if RESULT_ARRAY.is_match(input_fn) {
         let query_num = hits.len();
         match post_vrl_result_array(org_id, &resolver, &hits) {
-            (Some(rows), error) => (rows, vec![error; query_num]),
+            (Some(rows), error) => {
+                let groups = rows.len();
+                (rows, vec![error; groups])
+            }
             (None, error) => {
                 // Partial, so an alert does not judge rows the VRL never shaped.
                 for res in &mut responses {
@@ -368,6 +371,13 @@ fn run_post_vrl(
 
     for msg in errors.iter().flatten() {
         log::error!("[trace_id {trace_id}] Error applying vrl function in multi_stream: {msg}");
+    }
+
+    // A VRL may return more groups than queries, and each extra group is a page of its own.
+    for query_index in responses.len()..transformed.len() {
+        let mut res = Response::new(0, 0);
+        res.query_index = Some(query_index);
+        responses.push(res);
     }
 
     for ((res, rows), error) in responses.iter_mut().zip(transformed).zip(errors) {
@@ -409,7 +419,7 @@ fn post_vrl_result_array(
             message.or_else(|| Some("the function must return one array per query".to_string())),
         );
     };
-    let transformed = (0..query_num)
+    let transformed = (0..query_num.max(per_query.len()))
         .map(|qi| {
             let rows = per_query.get(qi).and_then(|v| v.as_array());
             rows.into_iter()
@@ -644,6 +654,17 @@ for_each(result) -> |_idx, query_hits| {
             responses[0].function_error
         );
         assert_eq!(responses[1].hits, vec![json::json!({"a": 3})]);
+    }
+
+    #[test]
+    fn a_result_array_vrl_group_past_the_last_query_is_its_own_page() {
+        let buffered = vec![chunk(vec![json::json!({"a": 1})])];
+
+        let vrl_fn = "#ResultArray# \n. = [[{\"a\": 1}], [{\"summary\": 2}]]";
+        let (responses, _) = run_post_vrl("t", "", vrl_fn, buffered);
+        assert_eq!(responses.len(), 2);
+        assert_eq!(responses[1].query_index, Some(1));
+        assert_eq!(responses[1].hits, vec![json::json!({"summary": 2})]);
     }
 
     #[test]
