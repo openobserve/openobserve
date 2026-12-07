@@ -12322,7 +12322,7 @@
       "streamNameInvalid": "تنبيه - {index}: اسم التدفق إجباري، يجب أن يكون موجودًا في قائمة التدفقات ويجب أن يكون نصًا صالحًا.",
       "destinationsArray": "تنبيه - {index}: يجب أن تكون الوجهات مصفوفة.",
       "enabledBoolean": "تنبيه - {index}: يجب أن يكون التمكين (Enabled) منطقيًا (Boolean).",
-      "tzOffsetNumber": "التنبيه - {index}: يجب أن تكون إزاحة المنطقة الزمنية عددًا صحيحًا من الدقائق من -1439 إلى 1439.",
+      "tzOffsetNumber": "التنبيه - {index}: يجب أن تكون إزاحة المنطقة الزمنية عددًا صحيحًا من الدقائق بين -1439 و1439.",
       "timezoneRequiredForCron": "تنبيه - {index}: المنطقة الزمنية مطلوبة عندما يكون نوع التكرار 'cron'.",
       "destinationNotExist": "تنبيه - {index}: الوجهة \"{destination}\" غير موجودة",
       "createSuccess": "تنبيه - {index}: تم إنشاء \"{name}\" بنجاح\nملاحظة: يرجى إزالة كائن التنبيه المُنشأ {name} من ملف json",
@@ -12563,7 +12563,7 @@
       "invalidConditionGroup": "يجب أن يكون الشرط {index} شرطًا ذا filterType \"condition\"، أو مجموعة ذات filterType \"group\" وlogicalOperator بقيمة AND أو OR ومصفوفة conditions",
       "conditionLogicalOperator": "يجب أن يحتوي الشرط {index} على logicalOperator بقيمة AND أو OR",
       "caseInsensitiveBoolean": "يجب أن تكون case_insensitive قيمة منطقية في الشرط {index}",
-      "invalidConditionValue": "يحتوي الشرط {index} على قيمة لا يمكن للمعامل \"{operator}\" استخدامها",
+      "invalidConditionValue": "يحتوي الشرط {index} على قيمة لا يمكن للمُعامِل \"{operator}\" استخدامها",
       "multiTimeRangeEmpty": "مدى الوقت المتعدد يجب أن يكون مصفوفة فارغة أو null",
       "sqlQueryRequired": "SQL الاستعلام مطلوب",
       "selectAllNotAllowed": "تحديد جميع الأعمدة غير مسموح به. يرجى تحديد الأعمدة صراحة",
@@ -17864,8 +17864,7 @@
       "sectionDesc": "اطّلع على من يسجّل الدخول عبر SSO وكيفية ذلك، وألغِ طرق المستخدمين المغادرين، وأصلح محاولات تسجيل الدخول الفاشلة.",
       "droppedAttempts": "لا تُعرض {count} محاولة أقدم (الحد الأقصى {limit}) | لا تُعرض {count} محاولات أقدم (الحد الأقصى {limit})",
       "verifiedByDns": "تم التحقق عبر سجل DNS"
-    },
-    "autobotDesc": "الأذونات ومشاركة الدردشة وما يمكن للنموذج رؤيته"
+    }
   },
   "reports": {
     "history": {
@@ -37828,46 +37827,9 @@
         "level": "ما يمكن للنموذج رؤيته",
         "levelAggregates": "المخطط والتجميعات",
         "levelRaw": "المخطط والتجميعات والصفوف الخام",
-        "levelRawDefault": "جميع البيانات المتاحة (افتراضي)",
-        "levelSchema": "المخطط فقط",
-        "levelStructureOnly": "بنية التدفق فقط",
-        "levelStructureAndSummaries": "البنية والملخصات",
-        "title": "البيانات المرسلة إلى النموذج",
-        "description": "اختر ما يمكن للنموذج رؤيته من البيانات التي يمكن لكل عضو الوصول إليها.",
-        "aboutProvider": "يتم إنشاء الإجابات بواسطة {provider}.",
-        "aboutRedaction": "تُطبّق قواعد تنقيح البيانات الحساسة أولًا.",
-        "levelSchemaLine": "أسماء التدفقات والحقول فقط.",
-        "levelAggregatesLine": "يتضمن العدّات والمئينات.",
-        "levelRawLine": "يتضمن صفوف السجلات وسمات الامتدادات.",
-        "notice": "يمكن للنموذج رؤية السجلات الفردية حتى يتم تحديث الوكيل لدعم خيارات أخرى.",
-        "aboutProviderRedaction": "يتم إنشاء الإجابات بواسطة {provider}. تُطبّق قواعد تنقيح البيانات الحساسة أولًا."
+        "levelSchema": "المخطط فقط"
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
-      "forbidden": "ليس لديك حق الوصول إلى هذه الإعدادات.",
-      "unsupported": "Per-organization @:{'brand.autobot'} settings need a newer server version.",
-      "saved": "@:{'brand.autobot'} settings saved",
-      "policy": {
-        "title": "الأذونات ومشاركة الدردشة",
-        "description": "Choose what @:{'brand.autobot'} can do and how members can share chats.",
-        "tier": "وضع الأذونات",
-        "tierRead": "للقراءة فقط",
-        "tierReadLine": "@:{'brand.autobot'} can inspect data and run queries. Changes are blocked.",
-        "tierPropose": "وضع الخطة",
-        "tierProposeLine": "@:{'brand.autobot'} can suggest changes. You apply them yourself.",
-        "tierAct": "اطلب الموافقة (افتراضي)",
-        "tierActLine": "وافق على أداة مرة واحدة، لهذه الدردشة، أو للدردشات المستقبلية. تتطلب عمليات الحذف الموافقة دائمًا.",
-        "tierNeedsAgent": "يُطبّق الوضع الافتراضي حتى يتم تحديث الوكيل لدعم خيارات أخرى.",
-        "orgSharing": "مشاركة الدردشات في هذه المؤسسة",
-        "orgSharingLine": "يمكن للأعضاء الذين لديهم صلاحية المشاركة مشاركة الدردشات مع آخرين في هذه المؤسسة.",
-        "publicSharing": "روابط الدردشة العامة",
-        "publicSharingLine": "يمكن للأعضاء الذين لديهم صلاحية المشاركة إنشاء روابط تفتح دردشة دون تسجيل الدخول.",
-        "publicSharingDeploymentOff": "الروابط العامة معطّلة في هذا النشر.",
-        "publicOff": {
-          "title": "هل تريد إيقاف الروابط العامة؟",
-          "message": "{count} رابط موجود سيتوقف عن العمل. | {count} روابط موجودة ستتوقف عن العمل.",
-          "confirm": "إيقاف الروابط العامة"
-        }
-      }
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
     },
     "runs": {
       "agent": {

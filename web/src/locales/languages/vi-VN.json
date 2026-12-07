@@ -17864,8 +17864,7 @@
       "sectionDesc": "Xem ai đăng nhập bằng SSO và bằng cách nào, thu hồi phương thức của những người dùng đã rời đi và khắc phục các lần đăng nhập thất bại.",
       "droppedAttempts": "{count} lần thử cũ hơn không được hiển thị (giới hạn {limit}) | {count} lần thử cũ hơn không được hiển thị (giới hạn {limit})",
       "verifiedByDns": "Đã xác minh bằng bản ghi DNS"
-    },
-    "autobotDesc": "Quyền, chia sẻ hội thoại và những gì mô hình có thể thấy"
+    }
   },
   "reports": {
     "history": {
@@ -37828,46 +37827,9 @@
         "level": "Những gì mô hình có thể thấy",
         "levelAggregates": "Lược đồ và dữ liệu tổng hợp",
         "levelRaw": "Lược đồ, dữ liệu tổng hợp và các dòng thô",
-        "levelRawDefault": "Tất cả dữ liệu có thể truy cập (mặc định)",
-        "levelSchema": "Chỉ lược đồ",
-        "levelStructureOnly": "Chỉ cấu trúc stream",
-        "levelStructureAndSummaries": "Cấu trúc và bản tóm tắt",
-        "title": "Dữ liệu gửi đến mô hình",
-        "description": "Chọn những gì mô hình có thể thấy từ dữ liệu mà mỗi thành viên có thể truy cập.",
-        "aboutProvider": "Câu trả lời được tạo bởi {provider}.",
-        "aboutRedaction": "Quy tắc che dấu dữ liệu nhạy cảm được áp dụng trước.",
-        "levelSchemaLine": "Chỉ tên stream và tên trường.",
-        "levelAggregatesLine": "Bao gồm số đếm và phân vị.",
-        "levelRawLine": "Bao gồm các dòng nhật ký và thuộc tính span.",
-        "notice": "Mô hình có thể thấy từng bản ghi cho đến khi agent được cập nhật để hỗ trợ các tùy chọn khác.",
-        "aboutProviderRedaction": "Câu trả lời được tạo bởi {provider}. Quy tắc che dấu dữ liệu nhạy cảm được áp dụng trước."
+        "levelSchema": "Chỉ lược đồ"
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
-      "forbidden": "Bạn không có quyền truy cập các cài đặt này.",
-      "unsupported": "Per-organization @:{'brand.autobot'} settings need a newer server version.",
-      "saved": "@:{'brand.autobot'} settings saved",
-      "policy": {
-        "title": "Quyền và chia sẻ hội thoại",
-        "description": "Choose what @:{'brand.autobot'} can do and how members can share chats.",
-        "tier": "Chế độ quyền",
-        "tierRead": "Chỉ đọc",
-        "tierReadLine": "@:{'brand.autobot'} can inspect data and run queries. Changes are blocked.",
-        "tierPropose": "Chế độ lập kế hoạch",
-        "tierProposeLine": "@:{'brand.autobot'} can suggest changes. You apply them yourself.",
-        "tierAct": "Yêu cầu phê duyệt (mặc định)",
-        "tierActLine": "Phê duyệt một công cụ một lần, cho hội thoại này hoặc cho các hội thoại sau. Thao tác xóa luôn cần phê duyệt.",
-        "tierNeedsAgent": "Chế độ mặc định được áp dụng cho đến khi agent được cập nhật để hỗ trợ các tùy chọn khác.",
-        "orgSharing": "Chia sẻ hội thoại trong tổ chức này",
-        "orgSharingLine": "Thành viên có quyền chia sẻ có thể chia sẻ hội thoại với người khác trong tổ chức này.",
-        "publicSharing": "Liên kết hội thoại công khai",
-        "publicSharingLine": "Thành viên có quyền chia sẻ có thể tạo liên kết mở hội thoại mà không cần đăng nhập.",
-        "publicSharingDeploymentOff": "Liên kết công khai đã tắt cho triển khai này.",
-        "publicOff": {
-          "title": "Tắt liên kết công khai?",
-          "message": "{count} liên kết hiện có sẽ ngừng hoạt động. | {count} liên kết hiện có sẽ ngừng hoạt động.",
-          "confirm": "Tắt liên kết công khai"
-        }
-      }
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
     },
     "runs": {
       "agent": {

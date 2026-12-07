@@ -12317,7 +12317,7 @@
       "streamNameInvalid": "警示 - {index}: 串流名稱是必填欄位，必須存在於串流清單中，且必須是有效的字串。",
       "destinationsArray": "警示 - {index}：目標必須是陣列。",
       "enabledBoolean": "警示 - {index}: 啟用值應為布林值。",
-      "tzOffsetNumber": "警示 - {index}: 時區偏移應為 -1439 到 1439 之間的整數分鐘。",
+      "tzOffsetNumber": "警示 - {index}：時區偏移應為介於 -1439 到 1439 之間的整數分鐘。",
       "timezoneRequiredForCron": "Alert - {index}: 當頻率類型為 'cron' 時，需要時區。",
       "destinationNotExist": "警示 - {index}：「{destination}」目標不存在",
       "createSuccess": "Alert - {index}: \"{name}\" 建立成功\n注意：請從 JSON 檔案中移除已建立的警示物件 {name}",
@@ -12340,13 +12340,13 @@
       "promqlRequired": "警示 - {index}：當類型為 'promql' 時，應提供 PromQL。",
       "vrlFunctionString": "警示 - {index}：VRL 函式應為字串或 null。",
       "multiTimeRangeEmpty": "警示 - {index}：多重時間範圍應為空陣列或 null。",
-      "queryConditionRequired": "警示 - {index}: 查詢條件為必填。",
+      "queryConditionRequired": "警示 - {index}：查詢條件為必填。",
       "triggerConditionRequired": "警示 - {index}：觸發條件為必填。",
       "periodPositiveNumber": "警示 - {index}：期間應為大於 0 的正數，且必須是數字。",
       "triggerOperatorInvalid": "警示 - {index}：運算子應為下列之一：'=', '!=', '>=', '<=', '>', '<', 'Contains', 'NotContains'。",
       "frequencyPositiveNumber": "警示 - {index}：頻率應為大於 0 的正數，且必須是數字。",
       "cronExpressionString": "警示 - {index}：Cron 表達式應為字串。",
-      "thresholdWholeNumber": "警示 - {index}: 閾值應為整數。",
+      "thresholdWholeNumber": "警示 - {index}：閾值應為整數。",
       "silenceNonNegativeNumber": "警示 - {index}：冷卻時間應大於或等於 0，且必須為數字。",
       "frequencyTypeInvalid": "警示 - {index}：頻率類型必須是 'minutes' 或 'cron'，且應為字串。",
       "cronExpressionInvalid": "警示 - {index}：Cron 表達式應為有效的 cron 表達式。"
@@ -12554,10 +12554,10 @@
       "conditionIncomplete": "查詢條件 {index} 必須包含欄位、運算子和值",
       "invalidOperatorInCondition": "條件 {index} 中的運算子 \"{operator}\" 無效",
       "ignoreCaseBoolean": "條件 {index} 中的 ignore_case 必須為布林值",
-      "invalidConditionsFormat": "無效的條件格式。請使用群組，其 filterType 為 \"group\"、logicalOperator 為 AND 或 OR，並包含 conditions 陣列、items 陣列或 or/and 陣列",
+      "invalidConditionsFormat": "無效的條件格式。請使用 filterType 為 \"group\"、logicalOperator 為 AND 或 OR 且包含 conditions 陣列的群組，或 items 陣列，或 or/and 陣列",
       "invalidConditionGroup": "條件 {index} 必須是 filterType 為 \"condition\" 的條件，或是 filterType 為 \"group\"、logicalOperator 為 AND 或 OR 且包含 conditions 陣列的群組",
-      "conditionLogicalOperator": "條件 {index} 必須具有 logicalOperator AND 或 OR",
-      "caseInsensitiveBoolean": "在條件 {index} 中，case_insensitive 必須是布林值",
+      "conditionLogicalOperator": "條件 {index} 的 logicalOperator 必須是 AND 或 OR",
+      "caseInsensitiveBoolean": "條件 {index} 中的 case_insensitive 必須是布林值",
       "invalidConditionValue": "條件 {index} 含有運算子 \"{operator}\" 無法使用的值",
       "multiTimeRangeEmpty": "多時間範圍應為空陣列或 null",
       "sqlQueryRequired": "需要 SQL 查詢",
@@ -17859,8 +17859,7 @@
       "sectionDesc": "查看誰使用 SSO 以及如何登入，撤銷已離開使用者的登入方式，並修正失敗的登入。",
       "droppedAttempts": "{count} 次較舊的嘗試未顯示 (上限 {limit}) | {count} 次較舊的嘗試未顯示 (上限 {limit})",
       "verifiedByDns": "已透過 DNS 記錄驗證"
-    },
-    "autobotDesc": "權限、對話分享，以及模型可查看的內容"
+    }
   },
   "reports": {
     "history": {
@@ -37823,46 +37822,9 @@
         "level": "模型可查看的內容",
         "levelAggregates": "結構描述與彙總",
         "levelRaw": "結構描述、彙總與原始資料列",
-        "levelRawDefault": "所有可存取的資料（預設）",
-        "levelSchema": "僅結構描述",
-        "levelStructureOnly": "僅限串流結構",
-        "levelStructureAndSummaries": "結構與摘要",
-        "title": "傳送給模型的資料",
-        "description": "選擇模型可從每位成員可存取的資料中看到哪些內容。",
-        "aboutProvider": "答案由 {provider} 產生。",
-        "aboutRedaction": "敏感資料遮蔽規則會優先套用。",
-        "levelSchemaLine": "僅限串流與欄位名稱。",
-        "levelAggregatesLine": "包含計數與百分位數。",
-        "levelRawLine": "包含日誌資料列和 Span 屬性。",
-        "notice": "在代理程式更新以支援其他選項之前，模型可以看到個別記錄。",
-        "aboutProviderRedaction": "答案由 {provider} 產生。敏感資料遮蔽規則會優先套用。"
+        "levelSchema": "僅結構描述"
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
-      "forbidden": "您無權存取這些設定。",
-      "unsupported": "Per-organization @:{'brand.autobot'} settings need a newer server version.",
-      "saved": "@:{'brand.autobot'} settings saved",
-      "policy": {
-        "title": "權限與對話分享",
-        "description": "Choose what @:{'brand.autobot'} can do and how members can share chats.",
-        "tier": "權限模式",
-        "tierRead": "唯讀",
-        "tierReadLine": "@:{'brand.autobot'} can inspect data and run queries. Changes are blocked.",
-        "tierPropose": "規劃模式",
-        "tierProposeLine": "@:{'brand.autobot'} can suggest changes. You apply them yourself.",
-        "tierAct": "要求核准（預設）",
-        "tierActLine": "核准工具時可選擇單次、僅限此對話，或供未來對話使用。刪除操作一律需要核准。",
-        "tierNeedsAgent": "在代理程式更新以支援其他選項之前，會套用預設模式。",
-        "orgSharing": "在此組織中分享對話",
-        "orgSharingLine": "具備分享權限的成員可以與此組織中的其他人分享對話。",
-        "publicSharing": "公開對話連結",
-        "publicSharingLine": "具備分享權限的成員可以建立無需登入即可開啟對話的連結。",
-        "publicSharingDeploymentOff": "此部署已停用公開連結。",
-        "publicOff": {
-          "title": "要關閉公開連結嗎？",
-          "message": "{count} 個現有連結將停止運作。 | {count} 個現有連結將停止運作。",
-          "confirm": "關閉公開連結"
-        }
-      }
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
     },
     "runs": {
       "agent": {

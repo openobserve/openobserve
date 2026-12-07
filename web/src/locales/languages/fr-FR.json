@@ -12322,7 +12322,7 @@
       "streamNameInvalid": "Alerte - {index} : le nom du flux est obligatoire, doit exister dans la liste des flux et doit être une chaîne valide.",
       "destinationsArray": "Alerte - {index} : Les destinations doivent être un tableau.",
       "enabledBoolean": "Alerte - {index} : le champ « enabled » doit être un booléen.",
-      "tzOffsetNumber": "Alerte - {index} : le décalage horaire doit être un nombre entier de minutes compris entre -1439 et 1439.",
+      "tzOffsetNumber": "Alerte - {index} : Le décalage horaire doit être un nombre entier de minutes compris entre -1439 et 1439.",
       "timezoneRequiredForCron": "Alerte - {index} : le fuseau horaire est requis lorsque le type de fréquence est 'cron'.",
       "destinationNotExist": "Alerte - {index} : la destination « {destination} » n'existe pas",
       "createSuccess": "Alerte - {index} : « {name} » créée avec succès \nRemarque : veuillez retirer l'objet d'alerte {name} du fichier JSON",
@@ -12345,13 +12345,13 @@
       "promqlRequired": "Alerte - {index} : PromQL doit être fourni lorsque le type est 'promql'.",
       "vrlFunctionString": "Alerte - {index} : la fonction VRL doit être une chaîne ou null.",
       "multiTimeRangeEmpty": "Alerte - {index} : Multi Time Range doit être un tableau vide ou null.",
-      "queryConditionRequired": "Alerte - {index} : la condition de requête est requise.",
+      "queryConditionRequired": "Alerte - {index} : La condition de requête est requise.",
       "triggerConditionRequired": "Alerte - {index} : la condition de déclenchement est requise.",
       "periodPositiveNumber": "Alerte - {index} : la période doit être un nombre positif supérieur à 0 et doit être un nombre.",
       "triggerOperatorInvalid": "Alerte - {index} : l'opérateur doit être l'un des suivants : '=', '!=', '>=', '<=', '>', '<', 'Contains', 'NotContains'.",
       "frequencyPositiveNumber": "Alerte - {index} : la fréquence doit être un nombre positif supérieur à 0 et doit être un nombre.",
       "cronExpressionString": "Alerte - {index} : l'expression Cron doit être une chaîne.",
-      "thresholdWholeNumber": "Alerte - {index} : le seuil doit être un nombre entier.",
+      "thresholdWholeNumber": "Alerte - {index} : Le seuil doit être un nombre entier.",
       "silenceNonNegativeNumber": "Alerte - {index} : le délai de réarmement doit être un nombre supérieur ou égal à 0.",
       "frequencyTypeInvalid": "Alerte - {index} : le type de fréquence doit être 'minutes' ou 'cron' et doit être une chaîne.",
       "cronExpressionInvalid": "Alerte - {index} : l'expression Cron doit être une expression Cron valide."
@@ -17864,8 +17864,7 @@
       "sectionDesc": "Voyez qui se connecte avec SSO et comment, révoquez les méthodes des utilisateurs partis et corrigez les connexions échouées.",
       "droppedAttempts": "{count} tentative plus ancienne n'est pas affichée (limite {limit}) | {count} tentatives plus anciennes ne sont pas affichées (limite {limit})",
       "verifiedByDns": "Vérifié par enregistrement DNS"
-    },
-    "autobotDesc": "Permissions, partage des chats et ce que le modèle peut voir"
+    }
   },
   "reports": {
     "history": {
@@ -37828,46 +37827,9 @@
         "level": "Ce que le modèle peut voir",
         "levelAggregates": "Schéma et agrégats",
         "levelRaw": "Schéma, agrégats et lignes brutes",
-        "levelRawDefault": "Toutes les données accessibles (par défaut)",
-        "levelSchema": "Schéma uniquement",
-        "levelStructureOnly": "Structure des flux uniquement",
-        "levelStructureAndSummaries": "Structure et résumés",
-        "title": "Données envoyées au modèle",
-        "description": "Choisissez ce que le modèle peut voir parmi les données auxquelles chaque membre a accès.",
-        "aboutProvider": "Les réponses sont générées par {provider}.",
-        "aboutRedaction": "Les règles de masquage des données sensibles sont appliquées en premier.",
-        "levelSchemaLine": "Noms des flux et des champs uniquement.",
-        "levelAggregatesLine": "Inclut les comptages et les percentiles.",
-        "levelRawLine": "Inclut les lignes de logs et les attributs de Span.",
-        "notice": "Le modèle peut voir des enregistrements individuels jusqu'à ce que l'agent soit mis à jour pour prendre en charge d'autres options.",
-        "aboutProviderRedaction": "Les réponses sont générées par {provider}. Les règles de masquage des données sensibles sont appliquées en premier."
+        "levelSchema": "Schéma uniquement"
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
-      "forbidden": "Vous n'avez pas accès à ces paramètres.",
-      "unsupported": "Per-organization @:{'brand.autobot'} settings need a newer server version.",
-      "saved": "@:{'brand.autobot'} settings saved",
-      "policy": {
-        "title": "Permissions et partage des chats",
-        "description": "Choose what @:{'brand.autobot'} can do and how members can share chats.",
-        "tier": "Mode de permissions",
-        "tierRead": "Lecture seule",
-        "tierReadLine": "@:{'brand.autobot'} can inspect data and run queries. Changes are blocked.",
-        "tierPropose": "Mode plan",
-        "tierProposeLine": "@:{'brand.autobot'} can suggest changes. You apply them yourself.",
-        "tierAct": "Demander l'approbation (par défaut)",
-        "tierActLine": "Approuvez un outil une fois, pour ce chat ou pour les chats futurs. Les suppressions nécessitent toujours une approbation.",
-        "tierNeedsAgent": "Le mode par défaut s'applique jusqu'à ce que l'agent soit mis à jour pour prendre en charge d'autres options.",
-        "orgSharing": "Partager les chats dans cette organisation",
-        "orgSharingLine": "Les membres disposant de l'accès au partage peuvent partager des chats avec d'autres personnes de cette organisation.",
-        "publicSharing": "Liens de chat publics",
-        "publicSharingLine": "Les membres disposant de l'accès au partage peuvent créer des liens qui ouvrent un chat sans connexion.",
-        "publicSharingDeploymentOff": "Les liens publics sont désactivés pour ce déploiement.",
-        "publicOff": {
-          "title": "Désactiver les liens publics ?",
-          "message": "{count} lien existant cessera de fonctionner. | {count} liens existants cesseront de fonctionner.",
-          "confirm": "Désactiver les liens publics"
-        }
-      }
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
     },
     "runs": {
       "agent": {

@@ -25,7 +25,6 @@ import {
   assistantSettingsQuery,
   revokeGrantMutation,
   setToolsetEnabledMutation,
-  updateAssistantSettingsMutation,
 } from "./assistant_settings.queries";
 
 vi.mock("./assistant_settings", async (importOriginal) => ({
@@ -64,47 +63,6 @@ describe("assistant settings queries", () => {
     const fn = assistantSettingsQuery("acme").queryFn as () => Promise<unknown>;
     await expect(fn()).resolves.toBeNull();
     expect(assistantSettings.get).toHaveBeenCalledWith("acme");
-  });
-
-  it("a settings save refetches the settings and the gate", () => {
-    expect(updateAssistantSettingsMutation("acme").meta?.invalidates).toEqual([
-      assistantSettingsKeys.org("acme"),
-      assistantKeys.capabilities("acme"),
-    ]);
-  });
-
-  it("a save puts the edited keys on a fresh read, so another admin's change survives", async () => {
-    vi.mocked(assistantSettings.get).mockResolvedValueOnce({
-      enabled: false,
-      permission_tier: "read",
-      org_sharing: false,
-      public_sharing: false,
-      data_sharing_level: "schema",
-      updated_by: "b@example.com",
-    });
-    const fn = updateAssistantSettingsMutation("acme").mutationFn as (
-      v: unknown,
-    ) => Promise<unknown>;
-    await fn({ data_sharing_level: "aggregates" });
-    expect(assistantSettings.update).toHaveBeenCalledWith(
-      "acme",
-      expect.objectContaining({
-        enabled: false,
-        permission_tier: "read",
-        org_sharing: false,
-        public_sharing: false,
-        data_sharing_level: "aggregates",
-      }),
-    );
-  });
-
-  it("a save refuses to write when the server no longer has org settings", async () => {
-    vi.mocked(assistantSettings.update).mockClear();
-    const fn = updateAssistantSettingsMutation("acme").mutationFn as (
-      v: unknown,
-    ) => Promise<unknown>;
-    await expect(fn({ org_sharing: false })).rejects.toThrow();
-    expect(assistantSettings.update).not.toHaveBeenCalled();
   });
 
   it("writes declare the scope they refetch", () => {

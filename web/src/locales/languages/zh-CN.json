@@ -12322,7 +12322,7 @@
       "streamNameInvalid": "告警 - {index}: 流名称必填，应存在于流列表中，且应为有效字符串。",
       "destinationsArray": "告警 - {index}：目标必须为数组。",
       "enabledBoolean": "告警 - {index}: 启用应为布尔值。",
-      "tzOffsetNumber": "告警 - {index}：时区偏移应为 -1439 到 1439 之间的整数分钟。",
+      "tzOffsetNumber": "告警 - {index}：时区偏移量应为 -1439 到 1439 之间的整数分钟。",
       "timezoneRequiredForCron": "Alert - {index}: 当频率类型为 'cron' 时，必须提供时区。",
       "destinationNotExist": "Alert - {index}: 目标 \"{destination}\" 不存在",
       "createSuccess": "Alert - {index}: \"{name}\" 创建成功 \n注意：请从 json 文件中删除已创建的告警对象 {name}",
@@ -12559,11 +12559,11 @@
       "conditionIncomplete": "查询条件 {index} 必须包含列、运算符和值",
       "invalidOperatorInCondition": "条件 {index} 中的运算符 \"{operator}\" 无效",
       "ignoreCaseBoolean": "条件 {index} 中的 ignore_case 必须为布尔值",
-      "invalidConditionsFormat": "条件格式无效。请使用 filterType 为 \"group\"、logicalOperator 为 AND 或 OR 且包含 conditions 数组的组，或使用 items 数组，或使用 or/and 数组",
-      "invalidConditionGroup": "条件 {index} 必须是 filterType 为 \"condition\" 的条件，或者是 filterType 为 \"group\"、logicalOperator 为 AND 或 OR 且包含 conditions 数组的组",
+      "invalidConditionsFormat": "条件格式无效。请使用包含 filterType \"group\"、logicalOperator 为 AND 或 OR 和 conditions 数组的分组，或使用 items 数组，或 or/and 数组",
+      "invalidConditionGroup": "条件 {index} 必须是 filterType 为 \"condition\" 的条件，或是 filterType 为 \"group\"、logicalOperator 为 AND 或 OR 且包含 conditions 数组的分组",
       "conditionLogicalOperator": "条件 {index} 的 logicalOperator 必须为 AND 或 OR",
-      "caseInsensitiveBoolean": "条件 {index} 中的 case_insensitive 必须是布尔值",
-      "invalidConditionValue": "条件 {index} 包含一个运算符 \"{operator}\" 无法使用的值",
+      "caseInsensitiveBoolean": "条件 {index} 中的 case_insensitive 必须为布尔值",
+      "invalidConditionValue": "条件 {index} 中存在运算符 \"{operator}\" 无法使用的值",
       "multiTimeRangeEmpty": "多时间范围应为空数组或 null",
       "sqlQueryRequired": "需要 SQL 查询",
       "selectAllNotAllowed": "不允许选择所有列。请显式指定列",
@@ -17864,8 +17864,7 @@
       "sectionDesc": "查看哪些用户通过 SSO 登录及其登录方式，撤销已离开用户的登录方式，并修复失败的登录。",
       "droppedAttempts": "未显示 {count} 次较早的尝试（上限 {limit}） | 未显示 {count} 次较早的尝试（上限 {limit}）",
       "verifiedByDns": "已通过 DNS 记录验证"
-    },
-    "autobotDesc": "权限、聊天共享以及模型可见的内容"
+    }
   },
   "reports": {
     "history": {
@@ -37828,46 +37827,9 @@
         "level": "模型可见的内容",
         "levelAggregates": "Schema 和聚合数据",
         "levelRaw": "Schema、聚合数据和原始行",
-        "levelRawDefault": "所有可访问的数据（默认）",
-        "levelSchema": "仅 Schema",
-        "levelStructureOnly": "仅数据流结构",
-        "levelStructureAndSummaries": "结构与摘要",
-        "title": "发送给模型的数据",
-        "description": "选择模型可以查看每位成员可访问数据中的哪些内容。",
-        "aboutProvider": "答案由 {provider} 生成。",
-        "aboutRedaction": "将优先应用敏感数据脱敏规则。",
-        "levelSchemaLine": "仅数据流和字段名称。",
-        "levelAggregatesLine": "包含计数和百分位数。",
-        "levelRawLine": "包含日志行和 Span 属性。",
-        "notice": "在代理更新以支持其他选项之前，模型可以查看单条记录。",
-        "aboutProviderRedaction": "答案由 {provider} 生成。将优先应用敏感数据脱敏规则。"
+        "levelSchema": "仅 Schema"
       },
-      "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
-      "forbidden": "您无权访问这些设置。",
-      "unsupported": "Per-organization @:{'brand.autobot'} settings need a newer server version.",
-      "saved": "@:{'brand.autobot'} settings saved",
-      "policy": {
-        "title": "权限与聊天共享",
-        "description": "Choose what @:{'brand.autobot'} can do and how members can share chats.",
-        "tier": "权限模式",
-        "tierRead": "只读",
-        "tierReadLine": "@:{'brand.autobot'} can inspect data and run queries. Changes are blocked.",
-        "tierPropose": "计划模式",
-        "tierProposeLine": "@:{'brand.autobot'} can suggest changes. You apply them yourself.",
-        "tierAct": "请求批准（默认）",
-        "tierActLine": "可对工具批准一次、在本次聊天中批准或对未来的聊天批准。删除操作始终需要批准。",
-        "tierNeedsAgent": "在代理更新以支持其他选项之前，将使用默认模式。",
-        "orgSharing": "在此组织中共享聊天",
-        "orgSharingLine": "拥有共享权限的成员可以与此组织中的其他人共享聊天。",
-        "publicSharing": "公开聊天链接",
-        "publicSharingLine": "拥有共享权限的成员可以创建无需登录即可打开聊天的链接。",
-        "publicSharingDeploymentOff": "此部署已关闭公开链接。",
-        "publicOff": {
-          "title": "关闭公开链接？",
-          "message": "{count} 个现有链接将失效。 | {count} 个现有链接将失效。",
-          "confirm": "关闭公开链接"
-        }
-      }
+      "offInDeployment": "@:{'brand.autobot'} is off in this deployment."
     },
     "runs": {
       "agent": {
