@@ -10145,6 +10145,14 @@
       "skippedRowsBody": "{count} wiersz: brak źródła lub celu albo wartość nie jest liczbą dodatnią, więc nie jest rysowany. | {count} wierszy: brak źródła lub celu albo wartość nie jest liczbą dodatnią, więc nie są rysowane.",
       "treemapSkippedRowsBody": "{count} wiersz ma rozmiar, który nie jest liczbą dodatnią, więc nie jest rysowany ani liczony w sumach. | {count} wierszy ma rozmiar, który nie jest liczbą dodatnią, więc nie są rysowane ani liczone w sumach.",
       "funnelSkippedRowsBody": "{count} wiersz zawiera wartość brakującą, niebędącą liczbą lub ujemną, dlatego nie jest rysowany. | {count} wierszy zawiera wartość brakującą, niebędącą liczbą lub ujemną, dlatego nie są rysowane.",
+      "flameGraphSkippedRowsBody": "{count} wiersz nie ma stosu w \"{stackField}\" ani liczby dodatniej w \"{valueField}\", więc nie jest rysowany ani liczony w sumie. | {count} wierszy nie ma stosu w \"{stackField}\" ani liczby dodatniej w \"{valueField}\", więc nie jest rysowanych ani liczonych w sumie.",
+      "flameGraphSkippedRowsCountBody": "{count} wiersz nie ma stosu w \"{stackField}\", więc nie jest rysowany ani liczony w sumie. | {count} wierszy nie ma stosu w \"{stackField}\", więc nie jest rysowanych ani liczonych w sumie.",
+      "flameGraphNoStackBody": "Żadna kolumna nie zawiera złożonych stosów (ramki połączone \";\"), więc {count} wiersz nie jest rysowany. Ustaw pole stosu w konfiguracji panelu. | Żadna kolumna nie zawiera złożonych stosów (ramki połączone \";\"), więc {count} wierszy nie jest rysowanych. Ustaw pole stosu w konfiguracji panelu.",
+      "flameGraphCappedTitle": "Stosy obcięte na limicie wierszy",
+      "flameGraphTopStacksChip": "Top {count} stos | Top {count} stosów",
+      "flameGraphTopStacksBody": "Zapytanie osiągnęło limit wierszy, więc rysowany jest tylko top {count} stos, a suma uwzględnia tylko jego. | Zapytanie osiągnęło limit wierszy, więc rysowane są tylko top {count} stosów, a suma uwzględnia tylko je.",
+      "flameGraphQueryOrderStacksChip": "{count} stos w kolejności zapytania | {count} stosów w kolejności zapytania",
+      "flameGraphQueryOrderStacksBody": "Zapytanie osiągnęło limit wierszy bez sortowania po wartości od największej, więc {count} stos jest rysowany w kolejności zapytania, największy może brakować, a suma uwzględnia tylko jego. Sortuj po wartości od największej, aby zachować największe. | Zapytanie osiągnęło limit wierszy bez sortowania po wartości od największej, więc {count} stosów jest rysowanych w kolejności zapytania, największe mogą brakować, a suma uwzględnia tylko je. Sortuj po wartości od największej, aby zachować największe.",
       "ignoredQueriesChip": "{count} zapytanie nienarysowane | {count} zapytań nienarysowanych",
       "ignoredQueriesTitle": "Zapytania nienarysowane",
       "ignoredQueriesBody": "Ten wykres rysuje tylko swoje pierwsze widoczne zapytanie, więc {count} inne zapytanie jest pomijane. | Ten wykres rysuje tylko swoje pierwsze widoczne zapytanie, więc {count} innych zapytań jest pomijanych.",
@@ -14650,7 +14658,7 @@
         "noResults": "Twoje zapytanie nie zwróciło wyników — alert uruchomi się dopiero, gdy pojawią się pasujące dane.",
         "savedFunctionCopied": "Treść funkcji została skopiowana do alertu. Późniejsze edycje zapisanej funkcji nie będą do niego zastosowane.",
         "panelVariablesFixed": "Zmienne pulpitu {variables} zostały zastąpione bieżącymi wartościami. Alert zachowuje te wartości i nie podąża za późniejszymi zmianami na pulpicie.",
-        "unsupportedPanelType": "Typ panelu \"{type}\" nie ma liczby wierszy do alertów; sprawdź zapytanie przed zapisaniem.",
+        "unsupportedPanelType": "Panele {type} nie mają liczby wierszy, na której można oprzeć alert; sprawdź zapytanie przed zapisaniem.",
         "unresolvedQuery": "Nie można rozwiązać zapytania w coś, co może uruchomić alert.",
         "noStream": "Nie wybrano strumienia, więc nie ma na czym oprzeć alertu.",
         "emptyQuery": "Brak zapytania, na podstawie którego można utworzyć alert.",
@@ -18747,6 +18755,7 @@
       "compareEntryHint": "Porównaj dwie wersje tego agenta obok siebie",
       "failedToLoad": "Nie udało się załadować Insights",
       "retry": "Ponów",
+      "cancelledDescription": "Nie wczytano żadnych wyników. Odśwież, aby wczytać Insights.",
       "noAgentsInRange": "Brak agentów w tym zakresie",
       "noAgentsDescription": "Nie wykryto agentów GenAI w wybranym przedziale czasu. Spróbuj szerszego zakresu, przełącz na zakładkę Strumień lub skonfiguruj mapowanie agentów w ustawieniach.",
       "viewByStream": "Widok według strumienia",
@@ -20326,7 +20335,14 @@
       "quality": {
         "issue": "Problem",
         "multiple": "Wiele",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (prawidłowo {operator} {threshold})",
+        "namedIssue": "{name}: {value} (prawidłowo: {rule})",
+        "failingScores": "Nieudane oceny",
+        "failingCount": "{count} nieudanych",
+        "failingScoresLabel": "{count} nieudana ocena: {names} | {count} nieudanych ocen: {names}",
+        "openEvaluator": "Otwórz trace ewaluatora",
+        "openNamedEvaluator": "Otwórz trace ewaluatora dla {name}"
       },
       "inQueue": {
         "none": "Niezakolejkowany",
@@ -20865,6 +20881,7 @@
     "datasets": {
       "searchPlaceholder": "Szukaj zbiorów danych...",
       "newButton": "Nowy zbiór danych",
+      "importButton": "Importuj zbiór danych",
       "loadError": "Nie udało się załadować zbiorów danych",
       "columns": {
         "name": "Nazwa",
@@ -20888,10 +20905,19 @@
       "deleteMessage": "Usunąć zbiór danych {name} i wszystkie jego elementy? Tej operacji nie można cofnąć.",
       "deleteSuccess": "Zbiór danych usunięty",
       "deleteError": "Nie udało się usunąć zbioru danych",
+      "import": {
+        "title": "Import zbioru danych",
+        "submit": "Importuj",
+        "itemsError": "Zbiór danych został utworzony, ale import CSV nie powiódł się. Użyj opcji Importuj elementy, aby spróbować ponownie.",
+        "errors": {
+          "file": "Wybierz plik CSV do importu"
+        }
+      },
       "create": {
         "title": "Nowy zbiór danych",
         "errors": {
-          "name": "Nazwa jest wymagana"
+          "name": "Nazwa jest wymagana",
+          "nameInUse": "Inny zbiór danych już używa tej nazwy"
         },
         "nameLabel": "Nazwa",
         "namePlaceholder": "np. Jakość odpowiedzi wsparcia",

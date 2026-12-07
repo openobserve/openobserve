@@ -10145,6 +10145,14 @@
       "skippedRowsBody": "{count} hàng không có nguồn hoặc đích, hoặc có giá trị không phải số dương, nên không được vẽ. | {count} hàng không có nguồn hoặc đích, hoặc có giá trị không phải số dương, nên không được vẽ.",
       "treemapSkippedRowsBody": "{count} hàng có kích thước không phải là số dương nên không được vẽ và không được tính vào tổng. | {count} hàng có kích thước không phải là số dương nên không được vẽ và không được tính vào tổng.",
       "funnelSkippedRowsBody": "{count} hàng có giá trị bị thiếu, không phải là số hoặc là số âm, nên không được vẽ. | {count} hàng có giá trị bị thiếu, không phải là số hoặc là số âm, nên không được vẽ.",
+      "flameGraphSkippedRowsBody": "{count} dòng không có stack trong \"{stackField}\" hoặc không có số dương trong \"{valueField}\", nên dòng đó không được vẽ hoặc tính vào tổng. | {count} dòng không có stack trong \"{stackField}\" hoặc không có số dương trong \"{valueField}\", nên các dòng đó không được vẽ hoặc tính vào tổng.",
+      "flameGraphSkippedRowsCountBody": "{count} dòng không có stack trong \"{stackField}\", nên dòng đó không được vẽ hoặc tính vào tổng. | {count} dòng không có stack trong \"{stackField}\", nên các dòng đó không được vẽ hoặc tính vào tổng.",
+      "flameGraphNoStackBody": "Không có cột nào chứa stack gộp (các frame nối bằng \";\"), nên {count} dòng không được vẽ. Đặt trường stack trong cấu hình panel. | Không có cột nào chứa stack gộp (các frame nối bằng \";\"), nên {count} dòng không được vẽ. Đặt trường stack trong cấu hình panel.",
+      "flameGraphCappedTitle": "Stack bị cắt tại giới hạn số dòng",
+      "flameGraphTopStacksChip": "Top {count} stack | Top {count} stack",
+      "flameGraphTopStacksBody": "Truy vấn đã đạt giới hạn số dòng, nên chỉ top {count} stack được vẽ và tổng chỉ tính các stack đó. | Truy vấn đã đạt giới hạn số dòng, nên chỉ top {count} stack được vẽ và tổng chỉ tính các stack đó.",
+      "flameGraphQueryOrderStacksChip": "{count} stack theo thứ tự truy vấn | {count} stack theo thứ tự truy vấn",
+      "flameGraphQueryOrderStacksBody": "Truy vấn đã đạt giới hạn số dòng mà không sắp xếp theo giá trị, lớn nhất trước, nên {count} stack được vẽ theo thứ tự của truy vấn, stack lớn nhất có thể bị thiếu và tổng chỉ tính các stack đó. Hãy sắp xếp theo giá trị, lớn nhất trước, để giữ stack lớn nhất. | Truy vấn đã đạt giới hạn số dòng mà không sắp xếp theo giá trị, lớn nhất trước, nên {count} stack được vẽ theo thứ tự của truy vấn, stack lớn nhất có thể bị thiếu và tổng chỉ tính các stack đó. Hãy sắp xếp theo giá trị, lớn nhất trước, để giữ stack lớn nhất.",
       "ignoredQueriesChip": "{count} truy vấn không được vẽ | {count} truy vấn không được vẽ",
       "ignoredQueriesTitle": "Truy vấn không được vẽ",
       "ignoredQueriesBody": "Biểu đồ này chỉ vẽ truy vấn hiển thị đầu tiên của nó, vì vậy {count} truy vấn khác bị bỏ qua. | Biểu đồ này chỉ vẽ truy vấn hiển thị đầu tiên của nó, vì vậy {count} truy vấn khác bị bỏ qua.",
@@ -14650,7 +14658,7 @@
         "noResults": "Truy vấn của bạn không trả về kết quả — cảnh báo sẽ chỉ kích hoạt khi dữ liệu khớp xuất hiện.",
         "savedFunctionCopied": "Nội dung hàm đã được sao chép vào cảnh báo. Các chỉnh sửa sau đó đối với hàm đã lưu sẽ không áp dụng cho nó.",
         "panelVariablesFixed": "Các biến bảng điều khiển {variables} đã được thay thế bằng giá trị hiện tại của chúng. Cảnh báo sẽ giữ các giá trị đó và không theo dõi những thay đổi sau này trên bảng điều khiển.",
-        "unsupportedPanelType": "Loại panel \"{type}\" không có số lượng hàng để cảnh báo; hãy kiểm tra truy vấn trước khi lưu.",
+        "unsupportedPanelType": "Panel {type} không có số dòng để cảnh báo; hãy kiểm tra truy vấn trước khi lưu.",
         "unresolvedQuery": "Không thể phân giải truy vấn thành thứ mà cảnh báo có thể chạy.",
         "noStream": "Không có stream nào được chọn, vì vậy không có gì để cảnh báo.",
         "emptyQuery": "Không có truy vấn nào để tạo cảnh báo.",
@@ -18747,6 +18755,7 @@
       "compareEntryHint": "So sánh hai phiên bản của agent này cạnh nhau",
       "failedToLoad": "Không tải được Insights",
       "retry": "Thử lại",
+      "cancelledDescription": "Không có kết quả nào được tải. Làm mới để tải Insights.",
       "noAgentsInRange": "Không có tác nhân nào trong phạm vi này",
       "noAgentsDescription": "Không phát hiện tác nhân GenAI nào cho khung thời gian đã chọn. Hãy thử phạm vi rộng hơn, chuyển sang tab Stream hoặc cấu hình ánh xạ tác nhân trong cài đặt.",
       "viewByStream": "Xem theo stream",
@@ -20326,7 +20335,14 @@
       "quality": {
         "issue": "Vấn đề",
         "multiple": "Nhiều",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (tốt khi {operator} {threshold})",
+        "namedIssue": "{name}: {value} (tốt: {rule})",
+        "failingScores": "Điểm không đạt",
+        "failingCount": "{count} không đạt",
+        "failingScoresLabel": "{count} điểm không đạt: {names} | {count} điểm không đạt: {names}",
+        "openEvaluator": "Mở trace của bộ đánh giá",
+        "openNamedEvaluator": "Mở trace của bộ đánh giá cho {name}"
       },
       "inQueue": {
         "none": "Chưa xếp hàng",
@@ -20865,6 +20881,7 @@
     "datasets": {
       "searchPlaceholder": "Tìm kiếm tập dữ liệu...",
       "newButton": "Tập dữ liệu mới",
+      "importButton": "Nhập bộ dữ liệu",
       "loadError": "Không thể tải tập dữ liệu",
       "columns": {
         "name": "Tên",
@@ -20888,10 +20905,19 @@
       "deleteMessage": "Xóa tập dữ liệu {name} và toàn bộ mục của nó? Không thể hoàn tác.",
       "deleteSuccess": "Đã xóa tập dữ liệu",
       "deleteError": "Không thể xóa tập dữ liệu",
+      "import": {
+        "title": "Nhập bộ dữ liệu",
+        "submit": "Nhập",
+        "itemsError": "Đã tạo bộ dữ liệu, nhưng nhập CSV thất bại. Dùng Nhập mục để thử lại.",
+        "errors": {
+          "file": "Chọn tệp CSV để nhập"
+        }
+      },
       "create": {
         "title": "Tập dữ liệu mới",
         "errors": {
-          "name": "Tên là bắt buộc"
+          "name": "Tên là bắt buộc",
+          "nameInUse": "Bộ dữ liệu khác đã sử dụng tên này"
         },
         "nameLabel": "Tên",
         "namePlaceholder": "ví dụ: Chất lượng phản hồi hỗ trợ",

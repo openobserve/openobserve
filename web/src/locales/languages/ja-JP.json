@@ -10145,6 +10145,14 @@
       "skippedRowsBody": "{count} 行にはソースまたはターゲットがないか、正の数ではない値が含まれているため、描画されません。 | {count} 行にはソースまたはターゲットがないか、正の数ではない値が含まれているため、描画されません。",
       "treemapSkippedRowsBody": "{count} 行のサイズが正の数ではないため、描画されず合計にも含まれません。 | {count} 行のサイズが正の数ではないため、描画されず合計にも含まれません。",
       "funnelSkippedRowsBody": "{count} 行は、値が欠落しているか、数値でないか、負の値のため描画されません。 | {count} 行は、値が欠落しているか、数値でないか、負の値のため描画されません。",
+      "flameGraphSkippedRowsBody": "{count} 行には \"{stackField}\" にスタックがないか、\"{valueField}\" に正の数がないため、描画も合計への計上もされません。 | {count} 行には \"{stackField}\" にスタックがないか、\"{valueField}\" に正の数がないため、描画も合計への計上もされません。",
+      "flameGraphSkippedRowsCountBody": "{count} 行には \"{stackField}\" にスタックがないため、描画も合計への計上もされません。 | {count} 行には \"{stackField}\" にスタックがないため、描画も合計への計上もされません。",
+      "flameGraphNoStackBody": "折りたたみスタック（フレームを \";\" で連結）を持つ列がないため、{count} 行は描画されません。パネル設定でスタックフィールドを設定してください。 | 折りたたみスタック（フレームを \";\" で連結）を持つ列がないため、{count} 行は描画されません。パネル設定でスタックフィールドを設定してください。",
+      "flameGraphCappedTitle": "行数上限でスタックが切り捨てられました",
+      "flameGraphTopStacksChip": "上位 {count} スタック | 上位 {count} スタック",
+      "flameGraphTopStacksBody": "クエリが行数上限に達したため、上位 {count} スタックのみが描画され、合計もその分のみ計上されます。 | クエリが行数上限に達したため、上位 {count} スタックのみが描画され、合計もその分のみ計上されます。",
+      "flameGraphQueryOrderStacksChip": "クエリ順の {count} スタック | クエリ順の {count} スタック",
+      "flameGraphQueryOrderStacksBody": "クエリが値を降順に並べ替えられないまま行数上限に達したため、{count} スタックがクエリの順序で描画され、最大のものが欠ける可能性があり、合計もその分のみ計上されます。最大のものを残すには、値を降順に並べ替えてください。 | クエリが値を降順に並べ替えられないまま行数上限に達したため、{count} スタックがクエリの順序で描画され、最大のものが欠ける可能性があり、合計もその分のみ計上されます。最大のものを残すには、値を降順に並べ替えてください。",
       "ignoredQueriesChip": "{count} 件のクエリが未描画 | {count} 件のクエリが未描画",
       "ignoredQueriesTitle": "描画されていないクエリ",
       "ignoredQueriesBody": "このチャートは最初の表示クエリのみを描画するため、他に {count} 件のクエリが除外されます。 | このチャートは最初の表示クエリのみを描画するため、他に {count} 件のクエリが除外されます。",
@@ -14650,7 +14658,7 @@
         "noResults": "クエリは結果を返しませんでした — 一致するデータが表示されるまでアラートは発火しません。",
         "savedFunctionCopied": "関数本体はアラートにコピーされました。保存された関数への後からの編集はアラートに適用されません。",
         "panelVariablesFixed": "ダッシュボード変数 {variables} は現在の値に置き換えられました。アラートはその値を保持し、以降のダッシュボードの変更には追従しません。",
-        "unsupportedPanelType": "「{type}」パネルタイプにはアラート対象の行数がありません。保存前にクエリを確認してください。",
+        "unsupportedPanelType": "{type} パネルにはアラートの対象となる行数がないため、保存前にクエリを確認してください。",
         "unresolvedQuery": "クエリをアラートが実行できる形式に解決できませんでした。",
         "noStream": "ストリームが選択されていないため、アラート対象がありません。",
         "emptyQuery": "アラートを作成するためのクエリがありません。",
@@ -18747,6 +18755,7 @@
       "compareEntryHint": "このエージェントの2つのバージョンを並べて比較",
       "failedToLoad": "インサイトの読み込みに失敗しました",
       "retry": "再試行",
+      "cancelledDescription": "結果が読み込まれませんでした。更新してインサイトを読み込んでください。",
       "noAgentsInRange": "この範囲にエージェントはありません",
       "noAgentsDescription": "選択した時間範囲でGenAIエージェントは検出されませんでした。範囲を広げるか、ストリームタブに切り替えるか、設定でエージェントマッピングを構成してください。",
       "viewByStream": "ストリームで表示",
@@ -20326,7 +20335,14 @@
       "quality": {
         "issue": "問題",
         "multiple": "複数",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value}（正常 {operator} {threshold}）",
+        "namedIssue": "{name}: {value}（正常: {rule}）",
+        "failingScores": "不合格のスコア",
+        "failingCount": "{count} 件不合格",
+        "failingScoresLabel": "{count} 件の不合格スコア: {names} | {count} 件の不合格スコア: {names}",
+        "openEvaluator": "評価トレースを開く",
+        "openNamedEvaluator": "{name} の評価トレースを開く"
       },
       "inQueue": {
         "none": "未エンキュー",
@@ -20865,6 +20881,7 @@
     "datasets": {
       "searchPlaceholder": "データセットを検索...",
       "newButton": "新しいデータセット",
+      "importButton": "データセットをインポート",
       "loadError": "データセットの読み込みに失敗しました",
       "columns": {
         "name": "名前",
@@ -20888,10 +20905,19 @@
       "deleteMessage": "{name} データセットとそのすべての項目を削除しますか？この操作は元に戻せません。",
       "deleteSuccess": "データセットを削除しました",
       "deleteError": "データセットの削除に失敗しました",
+      "import": {
+        "title": "データセットをインポート",
+        "submit": "インポート",
+        "itemsError": "データセットは作成されましたが、CSV のインポートに失敗しました。「アイテムをインポート」から再試行してください。",
+        "errors": {
+          "file": "インポートする CSV ファイルを選択してください"
+        }
+      },
       "create": {
         "title": "新しいデータセット",
         "errors": {
-          "name": "名前は必須です"
+          "name": "名前は必須です",
+          "nameInUse": "この名前は別のデータセットで既に使用されています"
         },
         "nameLabel": "名前",
         "namePlaceholder": "例: サポート返信の品質",

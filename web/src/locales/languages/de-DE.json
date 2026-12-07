@@ -10145,6 +10145,14 @@
       "skippedRowsBody": "{count} Zeile hat keine Quelle, kein Ziel oder einen Wert, der keine positive Zahl ist, und wird daher nicht gezeichnet. | {count} Zeilen haben keine Quelle, kein Ziel oder einen Wert, der keine positive Zahl ist, und werden daher nicht gezeichnet.",
       "treemapSkippedRowsBody": "{count} Zeile hat eine Größe, die keine positive Zahl ist, daher wird sie nicht gezeichnet und nicht in den Summen gezählt. | {count} Zeilen haben eine Größe, die keine positive Zahl ist, daher werden sie nicht gezeichnet und nicht in den Summen gezählt.",
       "funnelSkippedRowsBody": "{count} Zeile hat einen Wert, der fehlt, keine Zahl ist oder negativ ist, und wird daher nicht dargestellt. | {count} Zeilen haben einen Wert, der fehlt, keine Zahl ist oder negativ ist, und werden daher nicht dargestellt.",
+      "flameGraphSkippedRowsBody": "{count} Zeile hat keinen Stack in \"{stackField}\" oder keine positive Zahl in \"{valueField}\", daher wird sie nicht gezeichnet und nicht in die Summe eingerechnet. | {count} Zeilen haben keinen Stack in \"{stackField}\" oder keine positive Zahl in \"{valueField}\", daher werden sie nicht gezeichnet und nicht in die Summe eingerechnet.",
+      "flameGraphSkippedRowsCountBody": "{count} Zeile hat keinen Stack in \"{stackField}\", daher wird sie nicht gezeichnet und nicht in die Summe eingerechnet. | {count} Zeilen haben keinen Stack in \"{stackField}\", daher werden sie nicht gezeichnet und nicht in die Summe eingerechnet.",
+      "flameGraphNoStackBody": "Keine Spalte enthält gefaltete Stacks (durch \";\" getrennte Frames), daher wird {count} Zeile nicht gezeichnet. Legen Sie das Stack-Feld in der Panel-Konfiguration fest. | Keine Spalte enthält gefaltete Stacks (durch \";\" getrennte Frames), daher werden {count} Zeilen nicht gezeichnet. Legen Sie das Stack-Feld in der Panel-Konfiguration fest.",
+      "flameGraphCappedTitle": "Stacks am Zeilenlimit abgeschnitten",
+      "flameGraphTopStacksChip": "Top {count} Stack | Top {count} Stacks",
+      "flameGraphTopStacksBody": "Die Abfrage hat das Zeilenlimit erreicht, daher wird nur der Top-{count}-Stack gezeichnet und die Summe berücksichtigt nur diesen. | Die Abfrage hat das Zeilenlimit erreicht, daher werden nur die Top-{count}-Stacks gezeichnet und die Summe berücksichtigt nur diese.",
+      "flameGraphQueryOrderStacksChip": "{count} Stack in Abfragereihenfolge | {count} Stacks in Abfragereihenfolge",
+      "flameGraphQueryOrderStacksBody": "Die Abfrage hat das Zeilenlimit erreicht, ohne nach Wert (größter zuerst) zu sortieren, daher wird {count} Stack in der Reihenfolge der Abfrage gezeichnet, der größte kann fehlen, und die Summe berücksichtigt nur diesen. Sortieren Sie nach Wert, größter zuerst, um den größten zu behalten. | Die Abfrage hat das Zeilenlimit erreicht, ohne nach Wert (größter zuerst) zu sortieren, daher werden {count} Stacks in der Reihenfolge der Abfrage gezeichnet, die größten können fehlen, und die Summe berücksichtigt nur diese. Sortieren Sie nach Wert, größter zuerst, um die größten zu behalten.",
       "ignoredQueriesChip": "{count} Abfrage nicht dargestellt | {count} Abfragen nicht dargestellt",
       "ignoredQueriesTitle": "Nicht dargestellte Abfragen",
       "ignoredQueriesBody": "Dieses Diagramm stellt nur seine erste sichtbare Abfrage dar, daher wird {count} weitere Abfrage ausgelassen. | Dieses Diagramm stellt nur seine erste sichtbare Abfrage dar, daher werden {count} weitere Abfragen ausgelassen.",
@@ -14650,7 +14658,7 @@
         "noResults": "Ihre Abfrage lieferte keine Ergebnisse — der Alarm wird nur ausgelöst, sobald passende Daten erscheinen.",
         "savedFunctionCopied": "Der Funktionskörper wurde in den Alarm kopiert. Spätere Änderungen an der gespeicherten Funktion werden darauf nicht angewendet.",
         "panelVariablesFixed": "Die Dashboard-Variablen {variables} wurden durch ihre aktuellen Werte ersetzt. Der Alarm behält diese Werte bei und folgt späteren Änderungen am Dashboard nicht.",
-        "unsupportedPanelType": "Der Panel-Typ \"{type}\" hat keine Zeilenanzahl, auf die ein Alarm gesetzt werden kann; prüfen Sie die Abfrage vor dem Speichern.",
+        "unsupportedPanelType": "{type}-Panels haben keine Zeilenanzahl, auf die ein Alarm ausgelöst werden kann; prüfen Sie die Abfrage vor dem Speichern.",
         "unresolvedQuery": "Die Abfrage konnte nicht in eine Form aufgelöst werden, die ein Alarm ausführen kann.",
         "noStream": "Es ist kein Stream ausgewählt, daher gibt es nichts, worauf ein Alarm gesetzt werden kann.",
         "emptyQuery": "Es gibt keine Abfrage, aus der ein Alarm erstellt werden kann.",
@@ -18747,6 +18755,7 @@
       "compareEntryHint": "Vergleichen Sie zwei Versionen dieses Agenten nebeneinander",
       "failedToLoad": "Fehler beim Laden der Einblicke",
       "retry": "Wiederholen",
+      "cancelledDescription": "Es wurden keine Ergebnisse geladen. Aktualisieren Sie, um Insights zu laden.",
       "noAgentsInRange": "Keine Agenten in diesem Bereich",
       "noAgentsDescription": "Für den ausgewählten Zeitraum wurden keine GenAI-Agenten erkannt. Versuchen Sie einen größeren Bereich, wechseln Sie zum Stream-Tab oder konfigurieren Sie das Agent-Mapping.",
       "viewByStream": "Nach Stream anzeigen",
@@ -20326,7 +20335,14 @@
       "quality": {
         "issue": "Problem",
         "multiple": "Mehrere",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (gesund {operator} {threshold})",
+        "namedIssue": "{name}: {value} (gesund: {rule})",
+        "failingScores": "Fehlschlagende Scores",
+        "failingCount": "{count} fehlschlagend",
+        "failingScoresLabel": "{count} fehlschlagender Score: {names} | {count} fehlschlagende Scores: {names}",
+        "openEvaluator": "Evaluator-Trace öffnen",
+        "openNamedEvaluator": "Evaluator-Trace für {name} öffnen"
       },
       "inQueue": {
         "none": "Nicht eingereiht",
@@ -20865,6 +20881,7 @@
     "datasets": {
       "searchPlaceholder": "Datensätze suchen...",
       "newButton": "Neuer Datensatz",
+      "importButton": "Dataset importieren",
       "loadError": "Fehler beim Laden der Datensätze",
       "columns": {
         "name": "Name",
@@ -20888,10 +20905,19 @@
       "deleteMessage": "Das Dataset {name} und alle seine Elemente löschen? Dies kann nicht rückgängig gemacht werden.",
       "deleteSuccess": "Datensatz gelöscht",
       "deleteError": "Datensatz konnte nicht gelöscht werden",
+      "import": {
+        "title": "Dataset importieren",
+        "submit": "Importieren",
+        "itemsError": "Dataset erstellt, aber der CSV-Import ist fehlgeschlagen. Versuchen Sie es über „Elemente importieren“ erneut.",
+        "errors": {
+          "file": "Wählen Sie eine CSV-Datei zum Importieren"
+        }
+      },
       "create": {
         "title": "Neuer Datensatz",
         "errors": {
-          "name": "Name ist erforderlich"
+          "name": "Name ist erforderlich",
+          "nameInUse": "Ein anderes Dataset verwendet diesen Namen bereits"
         },
         "nameLabel": "Name",
         "namePlaceholder": "z. B. Qualität der Support-Antworten",

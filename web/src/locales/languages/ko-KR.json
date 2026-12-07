@@ -10145,6 +10145,14 @@
       "skippedRowsBody": "{count}개 행에 소스 또는 대상이 없거나 양수가 아닌 값이 있어 그려지지 않습니다. | {count}개 행에 소스 또는 대상이 없거나 양수가 아닌 값이 있어 그려지지 않습니다.",
       "treemapSkippedRowsBody": "{count}개 행의 크기가 양수가 아니므로 그려지지 않고 합계에도 포함되지 않습니다. | {count}개 행의 크기가 양수가 아니므로 그려지지 않고 합계에도 포함되지 않습니다.",
       "funnelSkippedRowsBody": "{count}개 행은 값이 누락되었거나 숫자가 아니거나 음수이므로 그려지지 않습니다. | {count}개 행은 값이 누락되었거나 숫자가 아니거나 음수이므로 그려지지 않습니다.",
+      "flameGraphSkippedRowsBody": "{count}개 행에 \"{stackField}\"의 스택이 없거나 \"{valueField}\"에 양수가 없어서 그려지지 않고 합계에도 포함되지 않습니다. | {count}개 행에 \"{stackField}\"의 스택이 없거나 \"{valueField}\"에 양수가 없어서 그려지지 않고 합계에도 포함되지 않습니다.",
+      "flameGraphSkippedRowsCountBody": "{count}개 행에 \"{stackField}\"의 스택이 없어서 그려지지 않고 합계에도 포함되지 않습니다. | {count}개 행에 \"{stackField}\"의 스택이 없어서 그려지지 않고 합계에도 포함되지 않습니다.",
+      "flameGraphNoStackBody": "접힌 스택(\";\"로 연결된 프레임)을 담은 컬럼이 없어서 {count}개 행이 그려지지 않습니다. 패널 설정에서 스택 필드를 지정하세요. | 접힌 스택(\";\"로 연결된 프레임)을 담은 컬럼이 없어서 {count}개 행이 그려지지 않습니다. 패널 설정에서 스택 필드를 지정하세요.",
+      "flameGraphCappedTitle": "행 제한으로 잘린 스택",
+      "flameGraphTopStacksChip": "상위 {count}개 스택 | 상위 {count}개 스택",
+      "flameGraphTopStacksBody": "쿼리가 행 제한에 도달하여 상위 {count}개 스택만 그려지고 합계에도 그것만 포함됩니다. | 쿼리가 행 제한에 도달하여 상위 {count}개 스택만 그려지고 합계에도 그것만 포함됩니다.",
+      "flameGraphQueryOrderStacksChip": "쿼리 순서대로 {count}개 스택 | 쿼리 순서대로 {count}개 스택",
+      "flameGraphQueryOrderStacksBody": "쿼리가 값을 기준으로 내림차순 정렬하지 않은 채 행 제한에 도달하여, {count}개 스택이 쿼리 순서대로 그려지고 가장 큰 스택이 누락될 수 있으며 합계에는 그것만 포함됩니다. 가장 큰 스택을 유지하려면 값을 기준으로 내림차순 정렬하세요. | 쿼리가 값을 기준으로 내림차순 정렬하지 않은 채 행 제한에 도달하여, {count}개 스택이 쿼리 순서대로 그려지고 가장 큰 스택이 누락될 수 있으며 합계에는 그것만 포함됩니다. 가장 큰 스택을 유지하려면 값을 기준으로 내림차순 정렬하세요.",
       "ignoredQueriesChip": "{count}개 쿼리가 그려지지 않음 | {count}개 쿼리가 그려지지 않음",
       "ignoredQueriesTitle": "그려지지 않은 쿼리",
       "ignoredQueriesBody": "이 차트는 표시되는 첫 번째 쿼리만 그리므로 다른 쿼리 {count}개가 제외됩니다. | 이 차트는 표시되는 첫 번째 쿼리만 그리므로 다른 쿼리 {count}개가 제외됩니다.",
@@ -14650,7 +14658,7 @@
         "noResults": "쿼리 결과가 없습니다 — 일치하는 데이터가 나타날 때만 알림이 발생됩니다.",
         "savedFunctionCopied": "함수 본문이 알림에 복사되었습니다. 저장된 함수의 이후 편집은 이 알림에 적용되지 않습니다.",
         "panelVariablesFixed": "대시보드 변수 {variables}이(가) 현재 값으로 대체되었습니다. 알림은 해당 값을 유지하며 이후 대시보드의 변경 사항을 따르지 않습니다.",
-        "unsupportedPanelType": "\"{type}\" 패널 유형에는 알림을 설정할 행 수가 없습니다. 저장 전에 쿼리를 확인하십시오.",
+        "unsupportedPanelType": "{type} 패널은 알림을 설정할 행 수가 없습니다. 저장하기 전에 쿼리를 확인하세요.",
         "unresolvedQuery": "쿼리를 알림이 실행할 수 있는 형태로 변환할 수 없습니다.",
         "noStream": "선택된 스트림이 없어 알림을 설정할 대상이 없습니다.",
         "emptyQuery": "알림을 생성할 쿼리가 없습니다.",
@@ -18747,6 +18755,7 @@
       "compareEntryHint": "이 에이전트의 두 버전을 나란히 비교",
       "failedToLoad": "인사이트 로드 실패",
       "retry": "재시도",
+      "cancelledDescription": "결과가 로드되지 않았습니다. 인사이트를 로드하려면 새로고침하세요.",
       "noAgentsInRange": "이 범위에 에이전트 없음",
       "noAgentsDescription": "선택한 시간 범위에서 GenAI 에이전트가 감지되지 않았습니다. 더 넓은 범위로 시도하거나, 스트림 탭으로 전환하거나, 설정에서 에이전트 매핑을 구성하세요.",
       "viewByStream": "스트림별 보기",
@@ -20326,7 +20335,14 @@
       "quality": {
         "issue": "이슈",
         "multiple": "여러 개",
-        "issueCount": "({count})"
+        "issueCount": "({count})",
+        "numericIssue": "{name} {value} (정상 {operator} {threshold})",
+        "namedIssue": "{name}: {value} (정상: {rule})",
+        "failingScores": "실패한 점수",
+        "failingCount": "{count}개 실패",
+        "failingScoresLabel": "{count}개 실패 점수: {names} | {count}개 실패 점수: {names}",
+        "openEvaluator": "평가자 트레이스 열기",
+        "openNamedEvaluator": "{name}의 평가자 트레이스 열기"
       },
       "inQueue": {
         "none": "대기 안 됨",
@@ -20865,6 +20881,7 @@
     "datasets": {
       "searchPlaceholder": "데이터셋 검색...",
       "newButton": "새 데이터셋",
+      "importButton": "데이터셋 가져오기",
       "loadError": "데이터셋을 불러오지 못했습니다",
       "columns": {
         "name": "이름",
@@ -20888,10 +20905,19 @@
       "deleteMessage": "{name} 데이터셋과 모든 항목을 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.",
       "deleteSuccess": "데이터셋이 삭제되었습니다",
       "deleteError": "데이터셋을 삭제하지 못했습니다",
+      "import": {
+        "title": "데이터셋 가져오기",
+        "submit": "가져오기",
+        "itemsError": "데이터셋이 생성되었지만 CSV 가져오기에 실패했습니다. 다시 시도하려면 항목 가져오기를 사용하세요.",
+        "errors": {
+          "file": "가져올 CSV 파일을 선택하세요"
+        }
+      },
       "create": {
         "title": "새 데이터셋",
         "errors": {
-          "name": "이름은 필수입니다"
+          "name": "이름은 필수입니다",
+          "nameInUse": "다른 데이터셋이 이미 이 이름을 사용하고 있습니다"
         },
         "nameLabel": "이름",
         "namePlaceholder": "예: 지원 응답 품질",
