@@ -2490,6 +2490,31 @@ mod tests {
     }
 
     #[test]
+    fn test_healthy_first_check_does_not_start_the_rollup_must_last_clock() {
+        // A healthy first check used to record the rollup Pending, so a match one
+        // Must last later fired the rollup at once while its group was still Pending.
+        let c = tc(Operator::GreaterThan, 100, None);
+        let check = |db: &mut HashMap<String, AlertState>, value: f64, at: i64| {
+            let obs = vec![GroupObservation::new(labels(&[("host", "a")]), value)];
+            let plan =
+                plan_group_updates("alert-1", &classify_groups(obs, &c, 500), db, at, 300, 0);
+            for state in plan.updates.into_iter().filter_map(|u| u.state) {
+                db.insert(state.group_key.clone(), state);
+            }
+        };
+        let mut db = HashMap::new();
+        check(&mut db, 1.0, 100);
+        assert_eq!(db[ROLLUP_GROUP_KEY].last_outcome, Some(RunOutcome::Normal));
+        check(&mut db, 150.0, 100 + 301 * SEC);
+        assert_eq!(db[ROLLUP_GROUP_KEY].last_outcome, Some(RunOutcome::Pending));
+        let group = db
+            .values()
+            .find(|s| s.group_key != ROLLUP_GROUP_KEY)
+            .unwrap();
+        assert_eq!(group.last_outcome, Some(RunOutcome::Pending));
+    }
+
+    #[test]
     fn test_unchanged_group_refreshes_state_without_a_transition() {
         // M-3 + the write-volume contract: per-group rows are the high-churn
         // path, so a steady group must cost exactly one upsert and zero
