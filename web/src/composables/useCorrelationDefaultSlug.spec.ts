@@ -169,6 +169,70 @@ describe("loadCorrelationFilters", () => {
   });
 });
 
+describe("keyScope", () => {
+  const f: SavedFilter[] = [{ field: "host", value: "web-01" }];
+
+  it("a scoped save is not loaded without a scope", () => {
+    saveCorrelationFilters("org1", "traces", "s1", f, "traces_page");
+    expect(loadCorrelationFilters("org1", "traces", "s1")).toEqual([]);
+    expect(loadCorrelationFilters("org1", "traces", "s1", "traces_page")).toEqual(f);
+  });
+
+  it("an unscoped save is not loaded with a scope", () => {
+    saveCorrelationFilters("org1", "traces", "s1", f);
+    expect(loadCorrelationFilters("org1", "traces", "s1", "traces_page")).toEqual([]);
+  });
+
+  it("key text is unchanged without a scope and prefixed with one", () => {
+    saveCorrelationFilters("org1", "traces", "s1", f);
+    saveCorrelationFilters("org1", "traces", "s1", f, "traces_page");
+    const keys = localStorageMock.setItem.mock.calls.map((c: any[]) => c[0]);
+    expect(keys).toEqual([
+      "oo_correlation_filters_org1_traces_s1",
+      "oo_correlation_filters_traces_page_org1_traces_s1",
+    ]);
+  });
+
+  it("clear with a scope removes only the scoped key", () => {
+    saveCorrelationFilters("org1", "traces", "s1", f);
+    saveCorrelationFilters("org1", "traces", "s1", f, "traces_page");
+    clearCorrelationFilters("org1", "traces", "s1", "traces_page");
+    expect(loadCorrelationFilters("org1", "traces", "s1", "traces_page")).toEqual([]);
+    expect(loadCorrelationFilters("org1", "traces", "s1")).toEqual(f);
+  });
+
+  it("restore() without a scope ignores a filter saved by a scoped instance", () => {
+    saveCorrelationFilters("org1", "traces", "s1", f, "traces_page");
+    const setQuery = vi.fn();
+    const { restore } = useCorrelationFilters({
+      orgId: () => "org1",
+      streamType: () => "traces",
+      streamName: () => "s1",
+      streamSchemaFields: () => [{ name: "host" }],
+      getQuery: () => "",
+      setQuery,
+    });
+    restore();
+    expect(setQuery).not.toHaveBeenCalled();
+  });
+
+  it("restore() with a scope picks up its own saved filter", () => {
+    saveCorrelationFilters("org1", "traces", "s1", f, "traces_page");
+    const setQuery = vi.fn();
+    const { restore } = useCorrelationFilters({
+      orgId: () => "org1",
+      streamType: () => "traces",
+      streamName: () => "s1",
+      streamSchemaFields: () => [{ name: "host" }],
+      getQuery: () => "",
+      setQuery,
+      keyScope: "traces_page",
+    });
+    restore();
+    expect(setQuery).toHaveBeenCalledWith("host = 'web-01'");
+  });
+});
+
 // ── clearCorrelationFilters ───────────────────────────────────────────────────
 
 describe("clearCorrelationFilters", () => {

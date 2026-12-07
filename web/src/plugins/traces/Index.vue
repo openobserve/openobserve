@@ -686,6 +686,7 @@ const correlationFilters = useCorrelationFilters({
     searchObj.data.editorValue = whereClause;
   },
   querySource: () => searchObj.data.editorValue,
+  keyScope: "traces_page",
 });
 correlationFilters.watchQuery();
 
