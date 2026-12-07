@@ -329,38 +329,37 @@ export const withoutHiddenQueries = (
 ): SeriesOverridePreviewSource => {
   const hidden = source.hiddenQueries ?? [];
   if (!hidden.length || !Array.isArray(source.data)) return source;
-  const isPromql = source.panelSchema?.queryType === "promql";
-  // Shifted PromQL results follow their primaries, so an array index is not a query index there.
-  const isHiddenAt = (index: number) =>
-    hidden.includes(
-      isPromql ? (source.metadata?.queries?.[index]?.panelQueryIndex ?? index) : index,
-    );
-  const data = source.data.filter((_: unknown, index: number) => !isHiddenAt(index));
-  if (!isPromql) {
-    const queries = source.panelSchema?.queries;
-    if (!Array.isArray(queries)) return { ...source, data };
-    return {
-      ...source,
-      data,
-      panelSchema: {
-        ...source.panelSchema,
-        queries: queries.filter((_: unknown, index: number) => !hidden.includes(index)),
-      },
-    };
-  }
   const metaQueries = source.metadata?.queries;
+  // A query's time-shifted results sit beside it, so an array index is not a query index.
+  const queryIndexAt = (index: number) => metaQueries?.[index]?.panelQueryIndex ?? index;
+  const kept: number[] = source.data
+    .map((_: unknown, index: number) => index)
+    .filter((index: number) => !hidden.includes(queryIndexAt(index)));
+  const keep = (list: any) => (Array.isArray(list) ? kept.map((index) => list[index]) : list);
+  const queries = source.panelSchema?.queries;
+  const isSql = source.panelSchema?.queryType !== "promql" && Array.isArray(queries);
+  const shown = isSql
+    ? queries.map((_: unknown, index: number) => index).filter((i: number) => !hidden.includes(i))
+    : [];
+  // SQL reads a result's query among the shown ones and numbers its series by the panel's.
+  const metaAt = (index: number) =>
+    isSql
+      ? { ...metaQueries[index], panelQueryIndex: shown.indexOf(queryIndexAt(index)) }
+      : metaQueries[index];
   return {
     ...source,
-    data,
+    data: keep(source.data),
     metadata: Array.isArray(metaQueries)
-      ? {
-          ...source.metadata,
-          queries: metaQueries.filter((_: unknown, index: number) => !isHiddenAt(index)),
-        }
+      ? { ...source.metadata, queries: kept.map(metaAt) }
       : source.metadata,
-    resultMetaData: Array.isArray(source.resultMetaData)
-      ? source.resultMetaData.filter((_: unknown, index: number) => !isHiddenAt(index))
-      : source.resultMetaData,
+    resultMetaData: keep(source.resultMetaData),
+    ...(isSql && {
+      panelSchema: {
+        ...source.panelSchema,
+        queries: shown.map((index: number) => queries[index]),
+        panelQueryIndexes: shown,
+      },
+    }),
   };
 };
 

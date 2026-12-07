@@ -22,6 +22,7 @@ import {
   getSeriesOverrideEntries,
   isSeriesOverrideEntry,
   parseDecimals,
+  readOriginalNames,
   serializeSeriesOverride,
   serializeSeriesOverrides,
   seriesPatternError,
@@ -193,20 +194,31 @@ describe("withoutHiddenQueries", () => {
     expect(withoutHiddenQueries(source)).toBe(source);
   });
 
-  it("drops a hidden SQL query from the data and the schema, like the panel does", () => {
-    const metadata = { queries: [{ a: 0 }, { a: 1 }, { a: 2 }] };
+  it("drops a hidden SQL query from data, schema and metadata past a time-shifted one, like the panel does", () => {
     const source = {
       panelSchema: { queryType: "sql", queries: [{ q: "A" }, { q: "B" }, { q: "C" }] },
-      data: [["a"], ["b"], ["c"]],
-      metadata,
-      resultMetaData: [["ma"], ["mb"], ["mc"]],
+      data: [["a"], ["a 1h ago"], ["b"], ["c"]],
+      metadata: {
+        queries: [
+          { panelQueryIndex: 0 },
+          { panelQueryIndex: 0, shift: "1h" },
+          { panelQueryIndex: 1 },
+          { panelQueryIndex: 2 },
+        ],
+      },
+      resultMetaData: [["ma"], ["ma2"], ["mb"], ["mc"]],
       hiddenQueries: [1],
     };
     const visible = withoutHiddenQueries(source);
-    expect(visible.data).toEqual([["a"], ["c"]]);
+    expect(visible.data).toEqual([["a"], ["a 1h ago"], ["c"]]);
     expect(visible.panelSchema.queries).toEqual([{ q: "A" }, { q: "C" }]);
-    expect(visible.metadata).toBe(metadata);
-    expect(visible.resultMetaData).toEqual([["ma"], ["mb"], ["mc"]]);
+    expect(visible.panelSchema.panelQueryIndexes).toEqual([0, 2]);
+    expect(visible.metadata.queries).toEqual([
+      { panelQueryIndex: 0 },
+      { panelQueryIndex: 0, shift: "1h" },
+      { panelQueryIndex: 1 },
+    ]);
+    expect(visible.resultMetaData).toEqual([["ma"], ["ma2"], ["mc"]]);
   });
 
   it("drops a hidden PromQL query with its shifted twin, by panel query index", () => {
@@ -229,6 +241,50 @@ describe("withoutHiddenQueries", () => {
     expect(visible.metadata.queries).toEqual([{ panelQueryIndex: 0 }, { panelQueryIndex: 0 }]);
     expect(visible.resultMetaData).toEqual(["mA", "mA2"]);
     expect(visible.panelSchema.queries).toHaveLength(2);
+  });
+
+  it("numbers a same-named series by its panel query, as the chart does, when an earlier query is hidden", async () => {
+    const aliases = ["v1", "v2", "v3"];
+    const query = (alias: string) => ({
+      query: "SELECT 1",
+      customQuery: false,
+      fields: {
+        stream: "default",
+        stream_type: "logs",
+        x: [{ label: "Category", alias: "cat", column: "cat", args: [] }],
+        y: [{ label: "count", alias, column: alias, aggregationFunction: "count", args: [] }],
+        z: [],
+        breakdown: [],
+        filter: { conditions: [] },
+      },
+      config: {},
+    });
+    const source = {
+      panelSchema: { id: "p", type: "line", queryType: "sql", queries: aliases.map(query) },
+      data: aliases.map((alias) => [{ cat: "a", [alias]: 1 }]),
+      metadata: {
+        queries: aliases.map((_, panelQueryIndex) => ({
+          query: "SELECT 1",
+          startTime: 1704067200000000,
+          endTime: 1704068400000000,
+          timeRangeGap: { seconds: 0, periodAsStr: "" },
+          panelQueryIndex,
+        })),
+      },
+      resultMetaData: [[], [], []],
+      hiddenQueries: [1],
+    };
+    const store = {
+      state: {
+        theme: "light",
+        timezone: "UTC",
+        zoConfig: { timestamp_column: "_timestamp", max_dashboard_series: 100 },
+        selectedOrganization: { identifier: "default" },
+      },
+    };
+    const original = await readOriginalNames(withoutHiddenQueries(source), "line", store);
+    expect(original.names).toEqual(["count", "count (Query 3)"]);
+    expect(original.matchNames).toEqual({ "count (Query 3)": "count" });
   });
 });
 
