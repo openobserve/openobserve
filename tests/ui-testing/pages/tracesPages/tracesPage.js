@@ -500,8 +500,8 @@ export class TracesPage {
     await expect(this.page.locator(this.resultNotFoundText)).toBeVisible();
   }
 
-  async expectTraceDetailsVisible() {
-    await expect(this.page.locator(this.traceDetailsTree)).toBeVisible({ timeout: 15000 });
+  async expectTraceDetailsVisible(timeout = 15000) {
+    await expect(this.page.locator(this.traceDetailsTree)).toBeVisible({ timeout });
   }
 
   /** `fromUs` / `toUs` are microsecond epoch bounds (traceDetails.utils.ts resolveUrlTimeRange). */
