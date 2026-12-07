@@ -27,6 +27,47 @@ export type Translator = (key: string, named?: Record<string, unknown>) => I18nT
  *  validity rather than message text on that path). */
 const echoKeyTranslator: Translator = (key) => key as unknown as I18nText;
 
+// Every spelling the backend `Operator` enum deserializes (names and serde aliases).
+const V2_CONDITION_OPERATORS = new Set([
+  "=",
+  "!=",
+  "<>",
+  ">",
+  ">=",
+  "<",
+  "<=",
+  "contains",
+  "Contains",
+  "str_match",
+  "not_contains",
+  "NotContains",
+  "Not Contains",
+  "is_null",
+  "IsNull",
+  "Is Null",
+  "is_not_null",
+  "IsNotNull",
+  "Is Not Null",
+  "is_empty",
+  "IsEmpty",
+  "is_not_empty",
+  "IsNotEmpty",
+  "in",
+  "IN",
+  "not_in",
+  "NOT IN",
+  "starts_with",
+  "Starts With",
+  "ends_with",
+  "Ends With",
+  "re_match",
+  "regex",
+  "re_not_match",
+  "not_regex",
+]);
+
+const V2_LOGICAL_OPERATORS = ["AND", "OR"];
+
 interface QueryCondition {
   conditions?: {
     groupId?: string;
@@ -50,6 +91,10 @@ interface QueryCondition {
       value: string;
       ignore_case?: boolean;
     }>;
+    filterType?: string;
+    logicalOperator?: string;
+    version?: number;
+    conditions?: any;
   };
   sql?: string | null;
   promql?: string | null;
@@ -161,8 +206,15 @@ export function validateAlert(alert: Alert, context?: AlertValidationContext): V
       case "custom":
         // Handle both condition formats
         if (alert.query_condition.conditions) {
+          const v2Group =
+            alert.query_condition.conditions.version === 2
+              ? alert.query_condition.conditions.conditions
+              : alert.query_condition.conditions;
+          if (alert.query_condition.conditions.version === 2 || v2Group.filterType === "group") {
+            validateV2Group(v2Group, "", result.errors, t);
+          }
           // Format 1: Using groupId and items
-          if (alert.query_condition.conditions.items) {
+          else if (alert.query_condition.conditions.items) {
             if (!Array.isArray(alert.query_condition.conditions.items)) {
               result.errors.push(t("alerts.validation.conditionItemsArray"));
             } else {
@@ -402,6 +454,54 @@ export function validateAlert(alert: Alert, context?: AlertValidationContext): V
 
   result.isValid = result.errors.length === 0;
   return result;
+}
+
+const isV2Group = (node: any): boolean =>
+  !!node &&
+  node.filterType === "group" &&
+  V2_LOGICAL_OPERATORS.includes(node.logicalOperator) &&
+  Array.isArray(node.conditions);
+
+/** Mirrors the backend `ConditionGroup` / `ConditionItem` deserializer; `path` is the 1-based position. */
+function validateV2Group(group: any, path: string, errors: string[], t: Translator): void {
+  if (!isV2Group(group)) {
+    errors.push(
+      path
+        ? t("alerts.validation.invalidConditionGroup", { index: path })
+        : t("alerts.validation.invalidConditionsFormat"),
+    );
+    return;
+  }
+  group.conditions.forEach((item: any, i: number) => {
+    const index = path ? `${path}.${i + 1}` : `${i + 1}`;
+    if (item?.filterType === "group") {
+      validateV2Group(item, index, errors, t);
+      return;
+    }
+    if (item?.filterType !== "condition") {
+      errors.push(t("alerts.validation.invalidConditionGroup", { index }));
+      return;
+    }
+    if (
+      typeof item.column !== "string" ||
+      !item.column.trim() ||
+      !item.operator ||
+      (item.value === undefined && !isUnaryOperator(item.operator))
+    ) {
+      errors.push(t("alerts.validation.conditionIncomplete", { index }));
+    }
+    if (item.operator && !V2_CONDITION_OPERATORS.has(item.operator)) {
+      errors.push(
+        t("alerts.validation.invalidOperatorInCondition", { operator: item.operator, index }),
+      );
+    }
+    if (!V2_LOGICAL_OPERATORS.includes(item.logicalOperator)) {
+      errors.push(t("alerts.validation.conditionLogicalOperator", { index }));
+    }
+    if (item.ignore_case != null && typeof item.ignore_case !== "boolean") {
+      errors.push(t("alerts.validation.ignoreCaseBoolean", { index }));
+    }
+  });
 }
 
 export interface ValidationContext {
