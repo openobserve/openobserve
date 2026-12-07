@@ -1265,6 +1265,46 @@ describe("inline mention tokens", () => {
     });
   });
 
+  it("keeps the next token and its chip when Remove on a token's card takes the one before it", async () => {
+    fake.current = fakeAssistant();
+    const store = fake.current.store;
+    const sid = store.createSession({
+      origin: { entryKind: "header_button", objectKind: "none", container: "sidebar" },
+    });
+    const wrapper = mount(AssistantComposer, {
+      props: { sid },
+      slots: { chips: () => h(AssistantContextTray, { sid }) },
+      global: { plugins: [fakeRouter(), fakeVuex()] },
+      attachTo: document.body,
+    });
+    mounted.push(wrapper);
+    const named = (id: string, tokenAt: number): ContextChip => ({
+      id,
+      kind: "panel",
+      label: raw(id),
+      sizeBytes: id.length,
+      provenance: "mention",
+      sent: "whitelist",
+      tokenAt,
+    });
+    store.addChip(sid, named("alpha", 0));
+    store.addChip(sid, named("beta", 7));
+    store.setDraft(sid, { text: "@alpha @beta now" });
+    await flushPromises();
+    const alpha = wrapper.get(
+      '[data-test="assistant-composer-token-layer"] [data-mention-chip="alpha"]',
+    );
+    composerUi(sid).tokenCard = { chipId: "alpha", anchor: alpha.element };
+    await flushPromises();
+    document.body.querySelector<HTMLElement>('[data-test="assistant-chip-remove"]')!.click();
+    await flushPromises();
+    expect(store.state.sessions[sid].composer.text).toBe("@beta now");
+    const chips = store.state.sessions[sid].composer.chips;
+    expect(chips.map((c: ContextChip) => [c.id, c.tokenAt])).toEqual([["beta", 0]]);
+    const tokens = wrapper.findAll('[data-test="assistant-mention-token"]');
+    expect(tokens.map((token) => token.text())).toEqual(["@beta"]);
+  });
+
   it("takes a token out of the text when its chip is removed outside the text", async () => {
     const { store, sid, textarea } = await picked();
     await type(textarea(), "what is on @checkout now");

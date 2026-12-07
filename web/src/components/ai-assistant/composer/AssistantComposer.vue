@@ -291,6 +291,7 @@ import {
   carryMentions,
   inlineMentionIds,
   insertMention,
+  mentionRanges,
   placeTokens,
   recordLoss,
   selectTokenToDelete,
@@ -1160,8 +1161,11 @@ watch(
   ([id, now], [before, then]) => {
     if (!id || id !== before) return;
     const gone = then.filter((chip) => !now.some((held) => held.id === chip.id));
-    const next = withoutTokens(text.value, gone);
-    if (next !== text.value) writeText(id, next);
+    // Right to left, each at its own offset, so the tokens after it move back by exactly its length.
+    for (const token of mentionRanges(text.value, gone).reverse()) {
+      const chip = gone.filter((held) => held.id === token.chipId);
+      writeText(id, withoutTokens(text.value, chip), token.start);
+    }
   },
 );
 
