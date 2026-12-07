@@ -57,8 +57,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :filtered="filtered"
           :selected-ids="selectedUserIds"
           @update:selected-ids="selectedUserIds = $event"
-          @drill="drillIntoUser"
-          @cancel="(group) => requestCancel(group.queries)"
+          @open="openDetails"
+          @cancel="(group) => requestCancel(group.queries.map(toTarget))"
+          @cancel:query="(row) => requestCancel([toTarget(row)])"
           @cancel:selected="cancelSelectedUsers"
           @clear:filters="clearFilters"
           @retry="refresh"
@@ -73,18 +74,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </div>
     </div>
 
-    <ConfirmDialog
-      v-model="cancelDialogOpen"
-      :title="t('queries.cancelDialogTitle', { count: pendingCancel.length }, pendingCancel.length)"
-      :message="
-        t('queries.cancelDialogMessage', { count: pendingCancel.length }, pendingCancel.length)
-      "
-      :ok-label="t('queries.cancelQueryAction')"
-      :cancel-label="t('queries.keepRunning')"
-      ok-variant="destructive"
-      @update:ok="confirmCancel"
-      @update:cancel="cancelDialogOpen = false"
-    />
     <ODrawer
       v-model:open="detailsOpen"
       size="lg"
@@ -99,14 +88,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             variant="outline-destructive"
             size="sm"
             data-test="running-queries-details-cancel-btn"
-            @click="requestCancel([toTarget(details)])"
+            @click="requestCancel([toTarget(details)], true)"
           >
             {{ t("queries.cancelQueryAction") }}
           </OButton>
         </div>
       </template>
       <RunningQueryDetails v-if="details" :query="details" :now="detailsNow" />
+      <!-- Inside the drawer so its scrim stacks above the drawer, not under it. -->
+      <ConfirmDialog
+        :model-value="cancelDialogOpen && cancelFromDetails"
+        v-bind="cancelDialogProps"
+        @update:model-value="cancelDialogOpen = $event"
+        @update:ok="confirmCancel"
+        @update:cancel="cancelDialogOpen = false"
+      />
     </ODrawer>
+    <ConfirmDialog
+      :model-value="cancelDialogOpen && !cancelFromDetails"
+      v-bind="cancelDialogProps"
+      @update:model-value="cancelDialogOpen = $event"
+      @update:ok="confirmCancel"
+      @update:cancel="cancelDialogOpen = false"
+    />
   </OPageLayout>
 </template>
 
@@ -258,16 +262,6 @@ const refreshBindings = computed(() => ({
   onRefresh: refresh,
 }));
 
-// Queries with no user have nothing to search for, so their group has no drill-down.
-const drillIntoUser = (group: { user_id: string }) => {
-  if (!group.user_id) return;
-
-  analytics.track("query_management_user_drilled_down");
-  clearFilters();
-  search.value = group.user_id;
-  view.value = "all";
-};
-
 // Details keep the last copy of a query that has finished, so the drawer does not empty under the reader.
 const details = ref<RunningQueryRow | null>(null);
 const detailsOpen = ref(false);
@@ -303,10 +297,23 @@ const toTarget = (row: RunningQueryRow): CancelTarget => ({
 
 const pendingCancel = ref<CancelTarget[]>([]);
 const cancelDialogOpen = ref(false);
+const cancelFromDetails = ref(false);
 
-const requestCancel = (targets: CancelTarget[]) => {
+const cancelDialogProps = computed(() => {
+  const count = pendingCancel.value.length;
+  return {
+    title: t("queries.cancelDialogTitle", { count }, count),
+    message: t("queries.cancelDialogMessage", { count }, count),
+    okLabel: t("queries.cancelQueryAction"),
+    cancelLabel: t("queries.keepRunning"),
+    okVariant: "destructive" as const,
+  };
+});
+
+const requestCancel = (targets: CancelTarget[], fromDetails = false) => {
   if (!targets.length) return;
   pendingCancel.value = targets;
+  cancelFromDetails.value = fromDetails;
   cancelDialogOpen.value = true;
 };
 
@@ -369,5 +376,5 @@ useShortcuts([
   },
 ]);
 
-defineExpose({ rows, visibleRows, userGroups, pendingCancel, confirmCancel, drillIntoUser });
+defineExpose({ rows, visibleRows, userGroups, pendingCancel, confirmCancel });
 </script>

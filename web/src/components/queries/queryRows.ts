@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import type { CancelTarget, RunningQueryStatus } from "@/services/query_manager.queries";
+import type { RunningQueryStatus } from "@/services/query_manager.queries";
 import { matchesAnyKey } from "@/utils/filterKeys";
 import { timestampToTimezoneDate } from "@/utils/timezone";
 
@@ -35,7 +35,6 @@ export const QUERY_SOURCES = [
 
 export type QuerySource = (typeof QUERY_SOURCES)[number];
 export type QueryStateKey = "processing" | "waiting";
-export type AgeTone = "error" | "warning" | null;
 
 // The API serializes the enum with serde `lowercase` (`derivedstream`); its Display form has underscores.
 const SOURCE_ALIASES = new Map<string, QuerySource>([
@@ -50,9 +49,6 @@ const DURATION_UNITS = [
   ["m", 60],
   ["s", 1],
 ] as const;
-
-export const SLOW_SECONDS = 60;
-export const VERY_SLOW_SECONDS = 300;
 
 export interface RunningQueryRow {
   row_key: string;
@@ -84,7 +80,7 @@ export interface UserQueryGroup {
   waiting: number;
   sources: QuerySource[];
   oldest_created_at: number;
-  queries: CancelTarget[];
+  queries: RunningQueryRow[];
 }
 
 export interface RowFilters {
@@ -139,6 +135,16 @@ export const toRow = (status: RunningQueryStatus): RunningQueryRow => {
 export const runningSeconds = (createdAt: number, nowMs: number): number =>
   Math.max(0, Math.floor((nowMs * 1000 - createdAt) / 1_000_000));
 
+/** Seconds the query spent in the queue; it keeps counting while the query still waits. */
+export const queuedSeconds = (row: RunningQueryRow, nowMs: number): number =>
+  row.started_at
+    ? Math.max(0, Math.floor((row.started_at - row.created_at) / 1_000_000))
+    : runningSeconds(row.created_at, nowMs);
+
+/** Seconds since the query left the queue, or null while it still waits (`started_at` is 0). */
+export const runSeconds = (row: RunningQueryRow, nowMs: number): number | null =>
+  row.started_at ? runningSeconds(row.started_at, nowMs) : null;
+
 /** The largest unit and the one right after it, e.g. `37d 12h`; a zero second unit is dropped. */
 export const shortDuration = (seconds: number): string => {
   let rest = Math.max(0, Math.floor(seconds));
@@ -165,12 +171,6 @@ export const queryWindow = (row: RunningQueryRow, timezone?: string): string => 
   const format = (micros: number) =>
     timestampToTimezoneDate(micros / 1000, timezone, "yyyy-MM-dd HH:mm");
   return `${format(row.start_time)} → ${format(row.end_time)} ${timezone ?? ""}`.trim();
-};
-
-export const ageTone = (seconds: number): AgeTone => {
-  if (seconds >= VERY_SLOW_SECONDS) return "error";
-  if (seconds >= SLOW_SECONDS) return "warning";
-  return null;
 };
 
 export const matchesState = (row: RunningQueryRow, key: QueryStateKey) => row.status === key;
@@ -210,7 +210,7 @@ export const groupByUser = (rows: RunningQueryRow[]): UserQueryGroup[] => {
     if (row.status === "waiting") group.waiting += 1;
     if (!group.sources.includes(row.source)) group.sources.push(row.source);
     group.oldest_created_at = Math.min(group.oldest_created_at, row.created_at);
-    group.queries.push({ trace_id: row.trace_id, org_id: row.org_id });
+    group.queries.push(row);
     groups.set(row.user_id, group);
   }
 

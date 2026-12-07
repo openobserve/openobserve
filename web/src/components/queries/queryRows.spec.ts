@@ -16,11 +16,12 @@
 import { describe, expect, it } from "vitest";
 import type { RunningQueryStatus } from "@/services/query_manager.queries";
 import {
-  ageTone,
   filterRows,
   groupByUser,
   queryWindow,
+  queuedSeconds,
   runningSeconds,
+  runSeconds,
   scopeRows,
   shortDuration,
   sourceDetail,
@@ -80,10 +81,18 @@ describe("queryRows", () => {
     expect(runningSeconds(secondsAgo(-5), NOW_MS)).toBe(0);
   });
 
-  it("turns amber after a minute and red after five", () => {
-    expect(ageTone(59)).toBeNull();
-    expect(ageTone(60)).toBe("warning");
-    expect(ageTone(300)).toBe("error");
+  it("splits a started query's time into its queue wait and its run", () => {
+    const row = toRow(status({ created_at: secondsAgo(100), started_at: secondsAgo(70) }));
+
+    expect(queuedSeconds(row, NOW_MS)).toBe(30);
+    expect(runSeconds(row, NOW_MS)).toBe(70);
+  });
+
+  it("keeps counting the queue wait of a query that has not started", () => {
+    const row = toRow(status({ status: "waiting", created_at: secondsAgo(45), started_at: 0 }));
+
+    expect(queuedSeconds(row, NOW_MS)).toBe(45);
+    expect(runSeconds(row, NOW_MS)).toBeNull();
   });
 
   it("shortens a duration to its two largest units", () => {

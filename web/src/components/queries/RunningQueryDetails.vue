@@ -26,25 +26,34 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="running-queries-details-sql"
     />
 
-    <OStatStrip
-      :items="scanStats"
-      inline
-      compact-values
-      data-test="running-queries-details-scan-stats"
-    />
-
     <ODescriptionList dense label-width="narrow">
       <ODescriptionItem :label="t('queries.user')">
         {{ query.user_id || t("queries.noUser") }}
       </ODescriptionItem>
       <ODescriptionItem :label="t('queries.organization')">{{ query.org_id }}</ODescriptionItem>
       <ODescriptionItem :label="t('queries.source')">{{ sourceText }}</ODescriptionItem>
+      <ODescriptionItem :label="t('queries.queuedFor')">
+        <RunningDuration :seconds="queuedSeconds(query, now)" />
+      </ODescriptionItem>
       <ODescriptionItem :label="t('queries.runningFor')">
-        <RunningDuration :created-at="query.created_at" :now="now" />
+        <RunningDuration :seconds="runSeconds(query, now)" />
+      </ODescriptionItem>
+      <ODescriptionItem :label="t('queries.totalTime')">
+        <RunningDuration :seconds="runningSeconds(query.created_at, now)" />
       </ODescriptionItem>
       <ODescriptionItem :label="t('queries.timeRange')">{{ timeRange || EMPTY }}</ODescriptionItem>
       <ODescriptionItem :label="t('queries.queryRange')">
         {{ durationFormatter(query.query_range) }}
+      </ODescriptionItem>
+      <ODescriptionItem :label="t('queries.scanRecords')">
+        {{ countValue(query.records) }}
+      </ODescriptionItem>
+      <ODescriptionItem :label="t('queries.files')">{{ countValue(query.files) }}</ODescriptionItem>
+      <ODescriptionItem :label="t('queries.originalSize')">
+        {{ sizeValue(query.original_size) }}
+      </ODescriptionItem>
+      <ODescriptionItem :label="t('queries.compressedSize')">
+        {{ sizeValue(query.compressed_size) }}
       </ODescriptionItem>
       <ODescriptionItem :label="t('queries.streamType')">{{ query.stream_type }}</ODescriptionItem>
       <ODescriptionItem :label="t('queries.workGroup')">{{ query.work_group }}</ODescriptionItem>
@@ -64,11 +73,15 @@ import { raw, useI18nTyped } from "@/types/i18n";
 import ODescriptionList from "@/lib/lists/DescriptionList/ODescriptionList.vue";
 import ODescriptionItem from "@/lib/lists/DescriptionList/ODescriptionItem.vue";
 import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
-import OStatStrip from "@/lib/data/StatStrip/OStatStrip.vue";
-import type { StatItem } from "@/lib/data/StatStrip/OStatStrip.types";
-import { durationFormatter, formatSizeFromMB } from "@/utils/formatters";
+import { durationFormatter, formatCompactCount, formatSizeFromMB } from "@/utils/formatters";
 import RunningDuration from "./RunningDuration.vue";
-import { queryWindow, type RunningQueryRow } from "./queryRows";
+import {
+  queryWindow,
+  queuedSeconds,
+  runningSeconds,
+  runSeconds,
+  type RunningQueryRow,
+} from "./queryRows";
 import { useQuerySourceLabel } from "./useQuerySourceLabel";
 
 const props = defineProps<{
@@ -90,21 +103,6 @@ const sourceText = computed(() => {
 
 const timeRange = computed(() => raw(queryWindow(props.query, store.state.timezone)));
 
-const countValue = (value: number | null) => value ?? EMPTY;
+const countValue = (value: number | null) => (value == null ? EMPTY : formatCompactCount(value));
 const sizeValue = (value: number | null) => (value == null ? EMPTY : formatSizeFromMB(value));
-
-const scanStats = computed<StatItem[]>(() => [
-  { key: "records", label: t("queries.scanRecords"), value: countValue(props.query.records) },
-  { key: "files", label: t("queries.files"), value: countValue(props.query.files) },
-  {
-    key: "original",
-    label: t("queries.originalSize"),
-    value: sizeValue(props.query.original_size),
-  },
-  {
-    key: "compressed",
-    label: t("queries.compressedSize"),
-    value: sizeValue(props.query.compressed_size),
-  },
-]);
 </script>

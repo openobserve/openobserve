@@ -37,7 +37,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     table-id="settings-query-management-queries"
     :show-global-filter="false"
     :row-actions="rowActions"
-    :row-rail-tone="railTone"
     row-actions-more-data-test="running-queries-row-more-actions"
     @row-click="(row: RunningQueryRow) => $emit('open', row)"
     @update:selected-ids="$emit('update:selectedIds', $event)"
@@ -65,15 +64,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OTruncatedText class="font-mono text-xs">{{ row.sql }}</OTruncatedText>
     </template>
     <template #cell-source="{ row }">
-      <div class="flex min-w-0 flex-col">
-        <span>{{ sourceLabel(row.source) }}</span>
-        <OTruncatedText v-if="row.source_detail" class="text-text-secondary text-xs">
-          {{ row.source_detail }}
-        </OTruncatedText>
-      </div>
+      <span>
+        {{ sourceLabel(row.source) }}
+        <OTooltip v-if="row.source_detail" :content="raw(row.source_detail)" />
+      </span>
+    </template>
+    <template #cell-queued="{ row }">
+      <RunningDuration :seconds="queuedSeconds(row, now)" />
     </template>
     <template #cell-running_for="{ row }">
-      <RunningDuration :created-at="row.created_at" :now="now" />
+      <OTag v-if="row.status === 'waiting'" type="queryStatus" value="waiting" />
+      <RunningDuration v-else :seconds="runSeconds(row, now)" />
     </template>
     <template #cell-query_range="{ row }">
       <span class="tabular-nums">
@@ -99,7 +100,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -115,15 +115,15 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { durationFormatter } from "@/utils/formatters";
 import RunningDuration from "./RunningDuration.vue";
 import {
-  ageTone,
   queryWindow,
-  runningSeconds,
+  queuedSeconds,
+  runSeconds,
   shortDuration,
   type RunningQueryRow,
 } from "./queryRows";
 import { useQuerySourceLabel } from "./useQuerySourceLabel";
 
-const props = defineProps<{
+defineProps<{
   rows: RunningQueryRow[];
   now: number;
   selectedIds: string[];
@@ -159,6 +159,8 @@ const defaultColumnVisibility = {
   stream_type: false,
   work_group: false,
   trace_id: false,
+  // Running for already tags the waiting queries, and processing is the norm.
+  status: false,
 };
 
 const columns: OTableColumnDef<RunningQueryRow>[] = [
@@ -199,15 +201,27 @@ const columns: OTableColumnDef<RunningQueryRow>[] = [
     sortable: true,
     resizable: true,
     hideable: true,
-    size: 180,
+    size: 170,
     minSize: 120,
+    meta: { align: "left" },
+  },
+  {
+    id: "queued",
+    header: t("queries.queuedFor"),
+    // A waiting query's queue time grows with the clock, so it sorts on its age at render.
+    accessorFn: (row) => (row.started_at || Date.now() * 1000) - row.created_at,
+    sortable: true,
+    resizable: true,
+    hideable: true,
+    size: 120,
+    minSize: 100,
     meta: { align: "left" },
   },
   {
     id: "running_for",
     header: t("queries.runningFor"),
-    // Oldest first when sorted descending: the longest-running query has the smallest `created_at`.
-    accessorFn: (row) => -row.created_at,
+    // Longest run first when sorted descending; queries still waiting sort last.
+    accessorFn: (row) => (row.started_at ? -row.started_at : Number.NEGATIVE_INFINITY),
     sortable: true,
     resizable: true,
     hideable: true,
@@ -288,10 +302,4 @@ const rowActions: OTableRowAction<RunningQueryRow>[] = [
     dataTest: () => "cancelQuery-btn",
   },
 ];
-
-// Recomputed on each tick so a row's rail turns amber, then red, while it keeps running.
-const railTone = computed(() => {
-  const now = props.now;
-  return (row: RunningQueryRow) => ageTone(runningSeconds(row.created_at, now));
-});
 </script>

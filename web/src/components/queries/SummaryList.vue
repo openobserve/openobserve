@@ -36,9 +36,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :persist-columns="true"
     table-id="settings-query-management-users"
     :row-actions="rowActions"
-    :row-rail-tone="railTone"
     row-actions-more-data-test="running-queries-summary-row-more-actions"
-    @row-click="(row: UserQueryGroup) => $emit('drill', row)"
+    expansion="multiple"
+    :expand-on-row-click="true"
+    v-model:expanded-ids="expandedIds"
     @update:selected-ids="$emit('update:selectedIds', $event)"
     @retry="$emit('retry')"
   >
@@ -67,7 +68,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OTruncatedText>{{ sourceList(row.sources) }}</OTruncatedText>
     </template>
     <template #cell-longest="{ row }">
-      <RunningDuration :created-at="row.oldest_created_at" :now="now" />
+      <RunningDuration :seconds="runningSeconds(row.oldest_created_at, now)" />
+    </template>
+    <template #expansion="{ row }: { row: UserQueryGroup }">
+      <UserQueriesTable
+        :rows="row.queries"
+        :now="now"
+        @open="$emit('open', $event)"
+        @cancel="$emit('cancel:query', $event)"
+      />
     </template>
 
     <template #selection-actions>
@@ -84,7 +93,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { ref } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -95,10 +104,16 @@ import type { OTableColumnDef, OTableRowAction } from "@/lib/core/Table/OTable.t
 import { COL } from "@/lib/core/Table/OTable.types";
 import type { ForbiddenState } from "@/utils/featureGate";
 import RunningDuration from "./RunningDuration.vue";
-import { ageTone, runningSeconds, type QuerySource, type UserQueryGroup } from "./queryRows";
+import UserQueriesTable from "./UserQueriesTable.vue";
+import {
+  runningSeconds,
+  type QuerySource,
+  type RunningQueryRow,
+  type UserQueryGroup,
+} from "./queryRows";
 import { useQuerySourceLabel } from "./useQuerySourceLabel";
 
-const props = defineProps<{
+defineProps<{
   rows: UserQueryGroup[];
   now: number;
   selectedIds: string[];
@@ -109,8 +124,9 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  drill: [row: UserQueryGroup];
+  open: [row: RunningQueryRow];
   cancel: [row: UserQueryGroup];
+  "cancel:query": [row: RunningQueryRow];
   "cancel:selected": [];
   "update:selectedIds": [ids: string[]];
   "clear:filters": [];
@@ -120,6 +136,7 @@ const emit = defineEmits<{
 const { t } = useI18nTyped();
 
 const sourceLabel = useQuerySourceLabel();
+const expandedIds = ref<string[]>([]);
 const sourceList = (sources: QuerySource[]) => sources.map(sourceLabel).join(", ");
 
 const columns: OTableColumnDef<UserQueryGroup>[] = [
@@ -128,6 +145,7 @@ const columns: OTableColumnDef<UserQueryGroup>[] = [
     header: t("queries.user"),
     accessorKey: "user_id",
     size: COL.email,
+    minSize: 160,
     sortable: true,
     resizable: true,
     meta: { align: "left", flex: true },
@@ -179,14 +197,6 @@ const columns: OTableColumnDef<UserQueryGroup>[] = [
 
 const rowActions: OTableRowAction<UserQueryGroup>[] = [
   {
-    id: "view",
-    label: t("queries.viewUserQueries"),
-    icon: "arrow-forward",
-    onSelect: (row) => emit("drill", row),
-    visible: (row) => !!row.user_id,
-    dataTest: () => "running-queries-view-user-btn",
-  },
-  {
     id: "cancel",
     label: t("queries.cancelUserQueries"),
     icon: "cancel",
@@ -195,9 +205,4 @@ const rowActions: OTableRowAction<UserQueryGroup>[] = [
     dataTest: () => "cancelQuery-btn",
   },
 ];
-
-const railTone = computed(() => {
-  const now = props.now;
-  return (row: UserQueryGroup) => ageTone(runningSeconds(row.oldest_created_at, now));
-});
 </script>

@@ -156,36 +156,36 @@ describe("RunningQueries", () => {
     expect((list().props("rows") as any[]).map((r) => r.trace_id)).toEqual(["t-queued"]);
   });
 
-  it("groups by user and drills a user into the query list", async () => {
+  it("groups by user and opens a query from a user's expanded row", async () => {
     wrapper.findComponent(RunningQueriesFilters).vm.$emit("update:view", "summary");
     await flushPromises();
 
     const groups = summary().props("rows") as any[];
-    expect(groups.map((g) => [g.user_id, g.count])).toEqual([
-      ["b@x.com", 1],
-      ["a@x.com", 2],
+    expect(groups.map((g) => [g.user_id, g.queries.map((q: any) => q.trace_id)])).toEqual([
+      ["b@x.com", ["t-old"]],
+      ["a@x.com", ["t-new", "t-queued"]],
     ]);
 
-    summary().vm.$emit("drill", groups[1]);
+    summary().vm.$emit("open", groups[1].queries[1]);
     await flushPromises();
 
-    const filters = wrapper.findComponent(RunningQueriesFilters);
-    expect(filters.props("view")).toBe("all");
-    expect(filters.props("search")).toBe("a@x.com");
-    expect((list().props("rows") as any[]).map((r) => r.trace_id)).toEqual(["t-new", "t-queued"]);
-    expect(analytics.track).toHaveBeenCalledWith("query_management_user_drilled_down");
+    expect(wrapper.findComponent(RunningQueriesFilters).props("view")).toBe("summary");
+    expect(wrapper.findComponent(RunningQueryDetails).props("query")).toMatchObject({
+      trace_id: "t-queued",
+    });
   });
 
-  it("does not drill into the group of queries with no user", async () => {
+  it("cancels one query from a user's expanded row", async () => {
     wrapper.findComponent(RunningQueriesFilters).vm.$emit("update:view", "summary");
     await flushPromises();
+    const group = (summary().props("rows") as any[]).find((g) => g.user_id === "a@x.com");
 
-    summary().vm.$emit("drill", { user_id: "" });
-    await flushPromises();
+    summary().vm.$emit("cancel:query", group.queries[0]);
+    await confirm();
 
-    const filters = wrapper.findComponent(RunningQueriesFilters);
-    expect(filters.props("view")).toBe("summary");
-    expect(filters.props("search")).toBe("");
+    expect(SearchService.cancel_running_queries).toHaveBeenCalledWith("default", [
+      { trace_id: "t-new", org_id: "org-a" },
+    ]);
   });
 
   it("cancels only the chosen row's org-scoped pair", async () => {
@@ -287,6 +287,25 @@ describe("RunningQueries", () => {
     (wrapper.vm as any).$.setupState.now = stoppedAt + 60_000;
     await flushPromises();
     expect(wrapper.findComponent(RunningQueryDetails).props("now")).toBe(stoppedAt);
+  });
+
+  it("confirms a cancel from the details drawer inside the drawer, above it", async () => {
+    list().vm.$emit("open", (list().props("rows") as any[])[0]);
+    await flushPromises();
+
+    await wrapper.find('[data-test="running-queries-details-cancel-btn"]').trigger("click");
+    await flushPromises();
+
+    const drawer = wrapper.findComponent(DrawerStub);
+    const pageDialog = wrapper.findAllComponents(ConfirmDialog).at(-1)!;
+    expect(pageDialog.props("modelValue")).toBe(false);
+    expect(drawer.findComponent(ConfirmDialog).props("modelValue")).toBe(true);
+
+    drawer.findComponent(ConfirmDialog).vm.$emit("update:ok");
+    await flushPromises();
+    expect(SearchService.cancel_running_queries).toHaveBeenCalledWith("default", [
+      { trace_id: "t-old", org_id: "org-b" },
+    ]);
   });
 
   it("shows the no-access state on a 403", async () => {

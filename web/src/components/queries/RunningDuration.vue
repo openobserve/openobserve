@@ -15,29 +15,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
-  <span :class="toneClass" data-test="running-queries-duration">{{ label }}</span>
+  <span :class="tone" data-test="running-queries-duration">{{ label }}</span>
 </template>
 
 <script setup lang="ts">
 import { computed } from "vue";
 import { raw } from "@/types/i18n";
 import { durationFormatter } from "@/utils/formatters";
-import { ageTone, runningSeconds } from "./queryRows";
 
 const props = defineProps<{
-  /** Query creation time in microseconds. */
-  createdAt: number;
-  /** Current time in epoch ms, ticked by the page. */
-  now: number;
+  /** Elapsed seconds, or null when the span has not started. */
+  seconds: number | null;
 }>();
 
-const seconds = computed(() => runningSeconds(props.createdAt, props.now));
-const label = computed(() => raw(durationFormatter(seconds.value)));
-
-const toneClass = computed(() => {
-  const tone = ageTone(seconds.value);
-  if (tone === "error") return "text-status-error-text font-medium tabular-nums";
-  if (tone === "warning") return "text-status-warning-text font-medium tabular-nums";
-  return "tabular-nums";
-});
+const tone = computed(() => (props.seconds == null ? "text-text-muted" : "tabular-nums"));
+const label = computed(() => raw(props.seconds == null ? "—" : durationFormatter(props.seconds)));
 </script>
