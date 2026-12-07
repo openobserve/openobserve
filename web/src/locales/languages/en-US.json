@@ -12588,6 +12588,8 @@
       "invalidConditionsFormat": "Invalid conditions format. Use a group with filterType \"group\", logicalOperator AND or OR and a conditions array, an items array, or an or/and array",
       "invalidConditionGroup": "Condition {index} must be a condition with filterType \"condition\", or a group with filterType \"group\", logicalOperator AND or OR and a conditions array",
       "conditionLogicalOperator": "Condition {index} must have logicalOperator AND or OR",
+      "caseInsensitiveBoolean": "case_insensitive must be a boolean in condition {index}",
+      "invalidConditionValue": "Condition {index} has a value that operator \"{operator}\" cannot use",
       "multiTimeRangeEmpty": "Multi Time Range should be an empty array or null",
       "sqlQueryRequired": "SQL query is required",
       "selectAllNotAllowed": "Selecting all columns is not allowed. Please specify the columns explicitly",

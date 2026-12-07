@@ -315,6 +315,33 @@ describe("saveAlertJson with a builder (custom condition) alert", () => {
       "alerts.validation.ignoreCaseBoolean",
     ],
     [
+      "a non-boolean case_insensitive",
+      (tree: any) => (tree.conditions[1].conditions[0].case_insensitive = "false"),
+      "alerts.validation.caseInsensitiveBoolean",
+    ],
+    [
+      "an empty in list",
+      (tree: any) => Object.assign(tree.conditions[1].conditions[0], { operator: "in", value: [] }),
+      "alerts.validation.invalidConditionValue",
+    ],
+    [
+      "an in list with an object item",
+      (tree: any) =>
+        Object.assign(tree.conditions[1].conditions[0], { operator: "not_in", value: [{}] }),
+      "alerts.validation.invalidConditionValue",
+    ],
+    [
+      "a starts_with without a scalar value",
+      (tree: any) =>
+        Object.assign(tree.conditions[1].conditions[1], { operator: "starts_with", value: null }),
+      "alerts.validation.invalidConditionValue",
+    ],
+    [
+      "a regex that is not a string",
+      (tree: any) => Object.assign(tree.conditions[0], { operator: "re_match", value: 5 }),
+      "alerts.validation.invalidConditionValue",
+    ],
+    [
       "a root group with a bad logicalOperator",
       (tree: any) => (tree.logicalOperator = "XOR"),
       "alerts.validation.invalidConditionsFormat",
@@ -325,6 +352,30 @@ describe("saveAlertJson with a builder (custom condition) alert", () => {
     const { errors, saved } = await run(builderAlert(tree));
 
     expect(errors).toContain(error);
+    expect(saved).toBeUndefined();
+  });
+
+  it("saves the extended operators with values the backend accepts", async () => {
+    const tree: any = builderTree("AND", "OR");
+    Object.assign(tree.conditions[1].conditions[0], { operator: "in", value: ["500", 503] });
+    Object.assign(tree.conditions[1].conditions[1], {
+      operator: "re_match",
+      value: "time(out)?",
+      case_insensitive: true,
+    });
+    tree.conditions[0].operator = "starts_with";
+    const { errors, saved } = await run(builderAlert(cloneDeep(tree)));
+
+    expect(errors).toEqual([]);
+    expect(saved.query_condition.conditions).toEqual({ version: 2, conditions: tree });
+  });
+
+  it("rejects a bad leaf inside a version 2 envelope", async () => {
+    const tree: any = builderTree("AND", "OR");
+    tree.conditions[1].conditions[0].logicalOperator = "and";
+    const { errors, saved } = await run(builderAlert({ version: 2, conditions: tree }));
+
+    expect(errors).toContain("alerts.validation.conditionLogicalOperator");
     expect(saved).toBeUndefined();
   });
 

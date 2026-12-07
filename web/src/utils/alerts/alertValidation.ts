@@ -8,7 +8,7 @@ import { rangesFromServerError } from "@/utils/query/sqlDiagnostics";
 import CronExpressionParser from "cron-parser";
 import { b64EncodeUnicode } from "@/utils/zincutils";
 import { toast } from "@/lib/feedback/Toast/useToast";
-import { isUnaryOperator } from "@/utils/alerts/conditionsFormatter";
+import { conditionListValues, isUnaryOperator } from "@/utils/alerts/conditionsFormatter";
 import type { I18nText } from "@/types/i18n";
 
 /**
@@ -67,6 +67,10 @@ const V2_CONDITION_OPERATORS = new Set([
 ]);
 
 const V2_LOGICAL_OPERATORS = ["AND", "OR"];
+
+// Backend limits in src/config/src/meta/alerts/condition_ops.rs.
+const MAX_IN_LIST_VALUES = 1000;
+const MAX_REGEX_PATTERN_LEN = 1024;
 
 interface QueryCondition {
   conditions?: {
@@ -501,7 +505,31 @@ function validateV2Group(group: any, path: string, errors: string[], t: Translat
     if (item.ignore_case != null && typeof item.ignore_case !== "boolean") {
       errors.push(t("alerts.validation.ignoreCaseBoolean", { index }));
     }
+    if (item.case_insensitive != null && typeof item.case_insensitive !== "boolean") {
+      errors.push(t("alerts.validation.caseInsensitiveBoolean", { index }));
+    }
+    if (!extendedValueAccepted(item.operator, item.value)) {
+      errors.push(t("alerts.validation.invalidConditionValue", { operator: item.operator, index }));
+    }
   });
+}
+
+const isScalar = (v: unknown): boolean =>
+  typeof v === "string" || typeof v === "number" || typeof v === "boolean";
+
+/** The backend's save-time value shape checks (condition_ops.rs validate_condition_value); regex syntax is left to the server. */
+function extendedValueAccepted(operator: unknown, value: unknown): boolean {
+  if (operator === "in" || operator === "IN" || operator === "not_in" || operator === "NOT IN") {
+    const items = conditionListValues(value);
+    return items.length >= 1 && items.length <= MAX_IN_LIST_VALUES && items.every(isScalar);
+  }
+  if (["starts_with", "Starts With", "ends_with", "Ends With"].includes(operator as string)) {
+    return isScalar(value);
+  }
+  if (["re_match", "regex", "re_not_match", "not_regex"].includes(operator as string)) {
+    return typeof value === "string" && [...value].length <= MAX_REGEX_PATTERN_LEN;
+  }
+  return true;
 }
 
 export interface ValidationContext {
