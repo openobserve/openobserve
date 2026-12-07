@@ -113,6 +113,8 @@ export {
 export { isRunning, isTerminal } from "./turnStates";
 export { isVendorLabel } from "./vendorTools";
 export { orgDisplayName, widerPeriodText } from "./chatHelpers";
+export { extractFrames, extractTailFrames } from "./sseParser";
+export { extractStreamText } from "./reducer";
 export { diffCounts, diffLines, type DiffLine } from "./lineDiff";
 export {
   assistantObjectNameKey,
@@ -179,6 +181,7 @@ export {
   MARKDOWN_LINK_ROUTES,
   rebuildMarkdownTarget,
   buildNavigationRoute,
+  generateNavigationFromToolResult,
   type LinkKind,
   type LinkTarget,
 } from "./navigationRoutes";

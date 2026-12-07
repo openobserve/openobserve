@@ -201,7 +201,11 @@ export interface StreamSuggestion {
 
 /** Alerts per stream of one stream type, in one folder and across the org, from alert list rows. */
 export function alertCountsByStream(
-  alerts: readonly { stream_name?: string | null; stream_type?: string | null; folder_id?: string }[],
+  alerts: readonly {
+    stream_name?: string | null;
+    stream_type?: string | null;
+    folder_id?: string;
+  }[],
   streamType: string,
   folderId: string,
 ): Map<string, { folder: number; org: number }> {
@@ -293,15 +297,13 @@ export function streamOptions(
   // The reason leads; the freshness line stays after it.
   const suggested = (options.suggested ?? [])
     .filter((s) => byName.has(s.value) && !systemNames.has(s.value))
-    .map(
-      (s): StreamOption => ({
-        ...byName.get(s.value)!,
-        subLabel: t("alerts.discovery.suggestedRow", {
-          reason: s.reason,
-          detail: byName.get(s.value)!.subLabel as I18nText,
-        }),
+    .map((s): StreamOption => ({
+      ...byName.get(s.value)!,
+      subLabel: t("alerts.discovery.suggestedRow", {
+        reason: s.reason,
+        detail: byName.get(s.value)!.subLabel as I18nText,
       }),
-    );
+    }));
   const taken = new Set(suggested.map((row) => row.value));
   const rest = rows.filter((row) => !taken.has(row.value));
   const groups: [I18nText, StreamOption[]][] = [

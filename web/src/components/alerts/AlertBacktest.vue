@@ -582,7 +582,7 @@ const hourTip = (index: number) => {
   >
     <p
       v-if="status !== 'ready'"
-      class="text-text-secondary m-0 min-h-8.5 pt-[7px] text-sm"
+      class="text-text-secondary m-0 min-h-8.5 pt-[0.4375rem] text-sm"
       data-test="add-alert-backtest-status"
     >
       {{
@@ -605,7 +605,7 @@ const hourTip = (index: number) => {
     </p>
     <p
       v-else-if="!inPanel"
-      class="m-0 min-h-8.5 pt-[7px] text-sm"
+      class="m-0 min-h-8.5 pt-[0.4375rem] text-sm"
       :class="noisyDay ? 'text-status-warning-text' : 'text-text-body'"
       data-test="add-alert-backtest-result"
     >

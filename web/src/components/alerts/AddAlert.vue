@@ -1831,11 +1831,11 @@ export default defineComponent({
         const fd = alertForm.formData.value;
         return fd.stream_name
           ? {
-              kind: "stream",
+              kind: "stream" as const,
               streamType: fd.stream_type as "logs" | "metrics" | "traces",
               streamName: fd.stream_name,
             }
-          : { kind: "all" };
+          : { kind: "all" as const };
       },
       set: (value) => (libraryScopePick.value = value),
     });

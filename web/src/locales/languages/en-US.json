@@ -16186,6 +16186,13 @@
       "window": {
         "theLast": "the last {n}",
         "queryReads": "The query reads the last {n}"
+      },
+      "moreOptions": "More options ({count})",
+      "generatedSql": {
+        "thresholdAfter": "The threshold {threshold} is compared with {column} after the query runs.",
+        "thresholdPerGroup": "The threshold {threshold} is compared with {column} for each group after the query runs.",
+        "thresholdRows": "The threshold {threshold} is compared with the number of rows the query returns.",
+        "storedAs": "{value} ({stored})"
       }
     },
     "copy": {

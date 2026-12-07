@@ -63,7 +63,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       @click="openHelp('template')"
                       >{{ t("alerts.alertSettings.helpLearnMore") }}</OButton
                     ></template
-                  ><div class="flex items-center gap-2">
+                  >
+                  <div class="flex items-center gap-2">
                     <OFormSelect
                       name="template"
                       :aria-label="t('alerts.template')"
@@ -150,7 +151,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       @click="openHelp('variables')"
                       >{{ t("alerts.alertSettings.helpLearnMore") }}</OButton
                     ></template
-                  ><div class="flex items-start gap-2 max-md:w-full">
+                  >
+                  <div class="flex items-start gap-2 max-md:w-full">
                     <div class="flex flex-col items-start gap-1 max-md:w-full max-md:items-stretch">
                       <template v-if="lastVariableIndex < 0">
                         <OButton
@@ -211,8 +213,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           </div>
                         </template>
                       </template>
-                    </div>
-                  </div></OSettingRow
+                    </div></div></OSettingRow
               ></AlertTierPlace></div
           ></Teleport>
 

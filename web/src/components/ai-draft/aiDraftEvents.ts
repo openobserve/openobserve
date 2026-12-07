@@ -14,7 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import type { z } from "zod";
-import { extractStreamText } from "@/composables/assistant/reducer";
+import { extractStreamText } from "@/composables/assistant/pure";
 import type { NavigationAction } from "@/ts/interfaces/chat";
 
 /** What a host drafts. */

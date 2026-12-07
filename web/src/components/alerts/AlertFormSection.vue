@@ -68,18 +68,29 @@ provide(SETTING_ROW_GRID_KEY, true);
       <header
         data-snap-sticky
         class="border-border-default sticky top-0 z-30 flex flex-wrap items-center gap-x-2 px-4 max-lg:static max-lg:z-auto"
-        :class="lockedText ? 'rounded-surface min-h-8 py-0' : 'bg-surface-subtle rounded-t-surface min-h-9 border-b py-0.5'"
+        :class="
+          lockedText
+            ? 'rounded-surface min-h-8 py-0'
+            : 'bg-surface-subtle rounded-t-surface min-h-9 border-b py-0.5'
+        "
       >
         <h2
           class="m-0 text-sm focus:outline-none"
-          :class="lockedText ? 'text-text-secondary font-medium' : 'text-text-heading font-semibold'"
+          :class="
+            lockedText ? 'text-text-secondary font-medium' : 'text-text-heading font-semibold'
+          "
           tabindex="-1"
           data-snap-heading
           :data-test="`add-alert-section-${id}-title`"
         >
           {{ title }}
         </h2>
-        <OPopover v-if="!lockedText" side="bottom" align="start" :aria-label="t('alerts.sections.aboutStep')">
+        <OPopover
+          v-if="!lockedText"
+          side="bottom"
+          align="start"
+          :aria-label="t('alerts.sections.aboutStep')"
+        >
           <template #trigger>
             <OButton
               variant="ghost"

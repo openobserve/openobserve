@@ -17,12 +17,13 @@ import { ref, shallowRef, type Ref, type ShallowRef } from "vue";
 import type { ZodType } from "zod";
 import store from "@/stores";
 import useAiChat, { type AiConfirmAnswer } from "@/composables/useAiChat";
-import { extractFrames, extractTailFrames } from "@/composables/assistant/sseParser";
 import {
   buildNavigationRoute as buildLinkTarget,
+  extractFrames,
+  extractTailFrames,
   generateNavigationFromToolResult,
-} from "@/composables/assistant/navigationRoutes";
-import type { RouteTarget as NavigationRoute } from "@/composables/assistant/actions/types";
+} from "@/composables/assistant/pure";
+import type { RouteTarget as NavigationRoute } from "@/composables/assistant";
 import {
   draftProse,
   followUpMessage,
@@ -201,7 +202,7 @@ export function useAiDraft<T>(host: AiDraftHost<T>): AiDraft<T> {
     if (isPaidOverageConsentError(response.status, body)) return { consent: body.consent };
     if (response.status === 402) return { kind: "quota", detail: aiCreditsNotice(body, t) };
     if (response.status === 429) {
-      return { kind: "stream", detail: t("aiAssistant.turnLimitReached") };
+      return { kind: "stream", detail: t("assistant.error.turn_limit.title") };
     }
     if (response.status === 403) {
       const group = accessDeniedMessage([viewDenial("ai", "update")], t).groups[0];
@@ -211,7 +212,7 @@ export function useAiDraft<T>(host: AiDraftHost<T>): AiDraft<T> {
     if ([401, 404, 501, 503].includes(response.status)) return { kind: "unavailable", detail };
     return {
       kind: "stream",
-      detail: detail ?? t("aiAssistant.aiChat.serverErrorStatus", { status: response.status }),
+      detail: detail ?? t("assistant.error.unknown.status", { status: response.status }),
     };
   };
 

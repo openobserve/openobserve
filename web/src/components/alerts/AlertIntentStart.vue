@@ -186,6 +186,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <AlertMessageLine
             :error="t('alerts.intent.missingMeasure')"
             error-data-test="add-alert-intent-measure-error"
+            data-test="add-alert-intent-measure-message"
           />
         </template>
         <template v-else-if="active === 'ratio' && familyText.length" #note>
@@ -313,6 +314,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <AlertMessageLine
             :error="t('alerts.intent.missingValue')"
             error-data-test="add-alert-intent-value-error"
+            data-test="add-alert-intent-value-message"
           />
         </template>
       </OSettingRow>

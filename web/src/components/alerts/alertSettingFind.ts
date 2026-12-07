@@ -32,6 +32,7 @@ export type AlertFindId =
   | "queryEditor"
   | "threshold"
   | "checkEvery"
+  | "cron"
   | "timezone"
   | "lookBack"
   | "cooldown"
