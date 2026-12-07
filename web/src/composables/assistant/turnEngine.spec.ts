@@ -2599,6 +2599,42 @@ describe("turnEngine: WP-06 outcomes, Regenerate and Edit and resend", () => {
     expect(String(messages.at(-1)?.content)).toBe("ok");
   });
 
+  it("keeps resending a first message as a new turn after the server refused two attempts (#43)", async () => {
+    const h = setup();
+    h.type("why?");
+    h.results.push(refusal(502, { code: 502, error: "down" }));
+    await h.store.send(h.current.sid);
+    h.results.push(refusal(502, { code: 502, error: "down" }));
+    await expect(h.store.retry(h.current.sid)).resolves.toMatchObject({ state: "failed" });
+    const third = h.store.retry(h.current.sid);
+    await settle();
+    expect(h.sends).toHaveLength(3);
+    expect(h.last().req.replacesTurnId).toBeUndefined();
+    h.feed({ type: "message_delta", content: "ok" }, { type: "complete", persisted: true });
+    h.end();
+    await third;
+    expect(String(h.session().messages.at(-1)?.content)).toBe("ok");
+  });
+
+  it("versions the admitted answer when a regenerate's retries never reach the server", async () => {
+    const h = setup();
+    h.type("why?");
+    const first = h.store.send(h.current.sid);
+    await settle();
+    const answered = h.last().req.turnId;
+    h.feed({ type: "message_delta", content: "kept" }, { type: "complete", persisted: true });
+    h.end();
+    await first;
+    h.results.push(refusal(502, { code: 502, error: "down" }));
+    await h.store.regenerate(h.current.sid);
+    h.results.push(refusal(502, { code: 502, error: "down" }));
+    await h.store.retry(h.current.sid);
+    void h.store.retry(h.current.sid);
+    await settle();
+    expect(h.sends).toHaveLength(4);
+    expect(h.last().req.replacesTurnId).toBe(answered);
+  });
+
   it("keeps the draft when an edit is refused, and Retry resends the edit (S7)", async () => {
     const h = setup();
     await answered(h, "kept");
