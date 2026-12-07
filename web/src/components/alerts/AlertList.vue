@@ -3611,8 +3611,10 @@ export default defineComponent({
 
     const getTemplates = (force = false) => {
       const options = templatesQuery(store.state.selectedOrganization.identifier);
-      // The mount read stays cache-first; only the form's refresh button forces a server read.
-      const ready = force
+      // Cache-first, except a cached empty list: it disables New alert, and a template made in
+      // another tab never expires it. The form's refresh button always forces a server read.
+      const reread = force || queryClient.getQueryData(options.queryKey)?.length === 0;
+      const ready = reread
         ? queryClient.invalidateQueries({
             queryKey: options.queryKey,
             exact: true,

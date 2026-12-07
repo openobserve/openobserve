@@ -100,6 +100,7 @@ import AlertService from "@/services/alerts";
 import DowntimeService from "@/services/downtimes";
 import { queryClient } from "@/composables/query/queryClient";
 import { alertKeys } from "@/services/alerts.querykeys";
+import { templateKeys } from "@/services/alert_templates.querykeys";
 import { fenceAlertWrite } from "@/services/alerts.readFence";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { setMutationNotifier } from "@/composables/query/queryClient";
@@ -4862,6 +4863,31 @@ describe("AlertList - first run and the alert library", () => {
       expect(
         wrapper.findAllComponents(OTooltip).some((tip: any) => tip.props("content") === reason()),
       ).toBe(false);
+    });
+
+    // A template made in another tab or by another user never expires this tab's cached list.
+    it("re-reads an empty cached template list, so a template made elsewhere enables New alert", async () => {
+      const org = store.state.selectedOrganization.identifier;
+      queryClient.setQueryData(templateKeys.list(org), []);
+      templatesSvc.list.mockResolvedValue({ data: [{ name: "made elsewhere" }] } as any);
+
+      const wrapper = await mountList();
+
+      expect(templatesSvc.list).toHaveBeenCalledTimes(1);
+      const add = wrapper.get('[data-test="alert-list-add-alert-btn"]');
+      expect(add.attributes("aria-disabled")).toBeUndefined();
+      expect(add.attributes("aria-describedby")).toBeUndefined();
+    });
+
+    it("serves a cached template list that has a template without asking the server again", async () => {
+      const org = store.state.selectedOrganization.identifier;
+      queryClient.setQueryData(templateKeys.list(org), [{ name: "template1" }]);
+
+      const wrapper = await mountList();
+
+      expect(templatesSvc.list).not.toHaveBeenCalled();
+      const add = wrapper.get('[data-test="alert-list-add-alert-btn"]');
+      expect(add.attributes("aria-disabled")).toBeUndefined();
     });
 
     it.each([
