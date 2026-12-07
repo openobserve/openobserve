@@ -11,7 +11,8 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const distDir = process.argv[2] ?? join(__dirname, "..", "dist");
 // The assistant's locale namespace ships in the entry because eager pages render its keys before mount.
 // The secret store's two Management routes, their preload map and the shared control states add ~1 KB.
-const BUDGET_BYTES = 1_447_000;
+// Drill down's utility classes in the shared stylesheet and the shared select chip add ~0.3 KB.
+const BUDGET_BYTES = 1_448_000;
 
 const html = readFileSync(join(distDir, "index.html"), "utf8");
 const gzipSizeOf = (asset) =>
