@@ -184,8 +184,8 @@ mod tests {
         assert!(read_guard.contains_key("test_metric"));
         if let Some(nodes) = read_guard.get("test_metric") {
             assert_eq!(nodes.len(), 2);
-            assert!(nodes.contains(&"node1".to_string()));
-            assert!(nodes.contains(&"node2".to_string()));
+            assert!(nodes.iter().any(|i: &String| i == "node1"));
+            assert!(nodes.iter().any(|i: &String| i == "node2"));
         }
     }
 

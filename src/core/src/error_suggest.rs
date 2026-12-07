@@ -365,7 +365,7 @@ mod tests {
             &mut resp,
             &ErrorCodes::SearchFunctionNotDefined("Invalid function 'cout'".to_string()),
         );
-        assert!(resp.suggestions.unwrap().contains(&"count".to_string()));
+        assert!(resp.suggestions.unwrap().iter().any(|i| i == "count"));
     }
 
     #[test]

@@ -182,7 +182,10 @@ const aiChatShare = {
     http().patch<unknown>(`/api/${enc(org)}/ai/chats/${enc(sessionId)}`, { title }),
 
   getPublic: (token: string, known?: SharedChatKnown) =>
-    http().get<SharedChat>(`/api/public/ai_chats/${enc(token)}`, { params: knownParams(known) }),
+    http().get<SharedChat>(`/api/public/ai_chats/${enc(token)}`, {
+      params: knownParams(known),
+      anonymous: true,
+    }),
 };
 
 export default aiChatShare;

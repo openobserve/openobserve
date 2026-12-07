@@ -194,8 +194,15 @@ async fn end_run(
             autoresolve_runs::set_state_with(&txn, org, run_id, &[from], to, patch).await?
         }
         Some(to) => {
+            // The turn's own end and this deadline must agree on how an investigation ends.
+            let error = match (rule, from, ending.error) {
+                (Rule::TurnDeadline, RunState::Investigating, Some(text)) => {
+                    Some(turn::with_unreachable_note(&txn, &run, text, turn::TURN_TIMED_OUT).await)
+                }
+                (.., error) => error,
+            };
             let patch = RunPatch {
-                error: ending.error.map(Some),
+                error: error.map(Some),
                 ..Default::default()
             };
             transition_with(&txn, org, run_id, &[from], to, patch).await?
@@ -323,7 +330,11 @@ fn ending(
 
 #[cfg(test)]
 mod tests {
-    use infra::table::{autoresolve_runs::NewRun, autoresolve_steps::NewStep};
+    use infra::table::{
+        autoresolve_runs::NewRun,
+        autoresolve_steps::NewStep,
+        org_ai_toolsets::{self, OrgToolset},
+    };
 
     use super::*;
     use crate::autoresolve::test_support::{ORG, RecordingTurns, memory_db, new_run};
@@ -529,5 +540,62 @@ mod tests {
             6,
             "second_node_sweeps_same_rows"
         );
+    }
+
+    #[tokio::test]
+    async fn a_deadline_sweep_keeps_the_timeout_and_names_the_mcp_that_did_not_answer() {
+        let db: &'static DatabaseConnection = Box::leak(Box::new(memory_db().await));
+        org_ai_toolsets::create_table_for_tests(db).await.unwrap();
+        let toolset = OrgToolset {
+            id: "c1".into(),
+            org: ORG.into(),
+            name: "hang".into(),
+            kind: "mcp".into(),
+            description: None,
+            data: None,
+            created_by: "rita@example.com".into(),
+            created_at: 0,
+            updated_at: 0,
+            enabled: true,
+            status_state: None,
+            status_since: None,
+            last_error: None,
+            last_used_at: None,
+            region_only: false,
+            origin_region: None,
+        };
+        org_ai_toolsets::add_for_tests(db, toolset).await.unwrap();
+        let down = org_ai_toolsets::HealthOutcome::Failing("could not be connected");
+        org_ai_toolsets::record_health_with(db, ORG, "c1", down, 5)
+            .await
+            .unwrap();
+        let name = "investigating_with_an_mcp_that_did_not_answer";
+        let s = Seed {
+            name,
+            region: REGION,
+            state: RunState::Investigating,
+            approval_deadline_us: None,
+            turn_deadline_us: Some(NOW - 1),
+            check_retried: false,
+            steps: &[],
+            want: RunState::Failed,
+            want_steps: &[],
+            shows: "",
+        };
+        seed(db, &s).await;
+
+        let launcher: Arc<dyn TurnLauncher> = Arc::new(RecordingTurns::default());
+        let (counts, _) = sweep_with(db, launcher, REGION, NOW).await;
+
+        assert_eq!(counts.failed, 1);
+        let run = autoresolve_runs::get_with(db, ORG, name)
+            .await
+            .unwrap()
+            .unwrap();
+        let error = run.error.unwrap_or_default();
+        let limit = "The investigation took longer than 15 minutes and was stopped.";
+        let note = "The hang MCP did not answer when the investigation started.";
+        assert_eq!(error, format!("{limit} {note}"));
+        assert!(turn::is_unreachable_note(&error));
     }
 }

@@ -46,6 +46,7 @@ import {
   type FullTabHandoff,
 } from "@/composables/assistant/pure";
 import useBreakpoint from "@/composables/useBreakpoint";
+import { toast } from "@/lib/feedback/Toast/useToast";
 import { trackAssistant, type PlacementMode } from "@/services/assistantAnalytics";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
 import { isSavedSession } from "@/views/home/useThreadUrl";
@@ -254,15 +255,18 @@ export function useAssistantPlaces(input: () => AssistantPlacesInput): {
   }
 
   // A chat with messages opens on itself, even mid-run; one never sent opens as a new chat carrying its draft.
-  function openFullTab(sid: Sid | null): void {
+  function openFullTab(sid: Sid | null): boolean {
     const session = sid ? store.state.sessions[sid] : undefined;
     const target = session && (session.messages.length > 0 || isSavedSession(session)) ? sid : null;
     const { userOrgKey } = store.state;
     const handoff = session ? handoffOf(session, target) : null;
-    if (userOrgKey && handoff) leaveFullTabHandoff({ userOrgKey, ...handoff, at: Date.now() });
+    const left =
+      !userOrgKey || !handoff || leaveFullTabHandoff({ userOrgKey, ...handoff, at: Date.now() });
+    if (!left) toast({ variant: "info", message: t("assistant.shell.draftStays") });
     // The server holds a running turn back until it ends; the browser copy shows it there meanwhile.
     if (target && session && isRunning(session.turn)) void history.save(target, { live: true });
     openTabWithoutOpener(router.resolve(fullThreadLocation(target, homeQueryFrom(route))).href);
+    return left;
   }
 
   function toFull(): void {
@@ -271,7 +275,8 @@ export function useAssistantPlaces(input: () => AssistantPlacesInput): {
     const { placement, sheet } = input();
     const sid = input().sid ?? store.state.shell.activeSid;
     if (sheet) return moveFullHere(sid ?? ensureChat());
-    openFullTab(sid);
+    // A draft storage could not hand over stays in this tab, so the chat stays open with it.
+    if (!openFullTab(sid)) return;
     // The chat now lives in its own tab; this one stops showing it, so it is never answered twice.
     if (placement === "window" && sid) store.closeWindow(sid, { toTab: true });
     else if (placement === "sidebar") {

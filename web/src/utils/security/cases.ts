@@ -6,6 +6,7 @@ import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import { securityTime } from "@/utils/security/time";
 import type { BadgeVariant } from "@/lib/core/Badge/OBadge.types";
 import type { SeverityTone } from "./severity";
+import { NO_FURTHER_ACTIVITY_REASON, visibleEvents } from "./caseGrouping";
 
 export type CaseStatus = "open" | "acknowledged" | "resolved";
 
@@ -71,6 +72,8 @@ export interface TimelineEntry {
     | "assignment"
     | "evidence"
     | "analysis"
+    | "link"
+    | "warning"
     | "other";
   icon: IconName;
   /** i18n key under siem.cases.event and its params. */
@@ -78,7 +81,34 @@ export interface TimelineEntry {
   params: Record<string, string | number>;
   /** Free text written by a person (comments), shown as-is. */
   body?: string;
+  /** Alert names a line lists, which the page turns into detection titles. */
+  alertNames?: string[];
+  /** The alert a firing or Overflow line is about; a deleted detection's name can be reused. */
+  alertId?: string;
   actor?: string;
+}
+
+const LINK_EVENT_KEY: Record<string, string> = {
+  ContinuationOf: "continues",
+  ContinuedAs: "continuedIn",
+  RecurrenceOf: "recurrenceOf",
+  RecurredAs: "recurredAs",
+  PromotedFrom: "promotedFrom",
+  PromotedTo: "promotedTo",
+  EscalatedTo: "escalatedTo",
+};
+/** Link lines that carry their own icon; the rest read as a plain link. */
+const LINK_EVENT_ICON: Record<string, IconName> = {
+  EscalatedTo: "campaign",
+  PromotedFrom: "alt-route",
+  PromotedTo: "alt-route",
+};
+
+/** The kind every entity of a digest shares, else `mixed`, which picks the noun its line uses. */
+function entityKindOf(entities: { kind?: unknown }[]): string {
+  const kinds = new Set(entities.map((e) => String(e?.kind ?? "")));
+  const [only] = kinds;
+  return kinds.size === 1 && ["ip", "user", "host"].includes(only) ? only : "mixed";
 }
 
 /** One readable timeline line per server event; unknown types are kept, not dropped. */
@@ -97,7 +127,8 @@ export function toTimelineEntry(event: IncidentEventRaw): TimelineEntry {
         kind: "alert",
         icon: "notifications-active",
         key: "alert",
-        params: { name: String(d.alert_name ?? ""), n: Number(d.count ?? 1) },
+        params: { name: String(d.alert_name ?? ""), n: Math.max(1, Number(d.count) || 1) },
+        alertId: d.alert_id ? String(d.alert_id) : undefined,
       };
     case "SeverityUpgrade":
       return {
@@ -122,14 +153,17 @@ export function toTimelineEntry(event: IncidentEventRaw): TimelineEntry {
       };
     case "Acknowledged":
       return { ...base, kind: "status", icon: "visibility", key: "acknowledged", actor: d.user_id };
-    case "Resolved":
+    case "Resolved": {
+      const byPerson = !!d.user_id && d.user_id !== SYSTEM_USER;
+      const quiet = !byPerson && d.reason === NO_FURTHER_ACTIVITY_REASON;
       return {
         ...base,
         kind: "status",
         icon: "task-alt",
-        key: d.user_id && d.user_id !== SYSTEM_USER ? "resolved" : "autoResolved",
-        actor: d.user_id && d.user_id !== SYSTEM_USER ? d.user_id : undefined,
+        key: byPerson ? "resolved" : quiet ? "closedQuiet" : "autoResolved",
+        actor: byPerson ? d.user_id : undefined,
       };
+    }
     case "Reopened":
       return {
         ...base,
@@ -164,7 +198,7 @@ export function toTimelineEntry(event: IncidentEventRaw): TimelineEntry {
         icon: "fact-check",
         key: `verdict.${String(d.verdict ?? "")}`,
         body: String(d.reason ?? ""),
-        actor: d.user_id,
+        actor: d.user_id && d.user_id !== SYSTEM_USER ? d.user_id : undefined,
       };
     case "DetectionJoined": {
       const from = String(d.from_severity ?? "");
@@ -188,7 +222,7 @@ export function toTimelineEntry(event: IncidentEventRaw): TimelineEntry {
         kind: "alert",
         icon: "library-add",
         key: "alertsAttached",
-        params: { names: (Array.isArray(d.alert_names) ? d.alert_names : []).join(", ") },
+        alertNames: (Array.isArray(d.alert_names) ? d.alert_names : []).map(String),
         actor: d.user_id,
       };
     case "EventAttached":
@@ -212,6 +246,52 @@ export function toTimelineEntry(event: IncidentEventRaw): TimelineEntry {
         body: String(d.comment ?? ""),
         actor: d.user_id,
       };
+    case "ContinuationOf":
+    case "ContinuedAs":
+    case "RecurrenceOf":
+    case "RecurredAs":
+    case "PromotedFrom":
+    case "PromotedTo":
+    case "EscalatedTo":
+      return {
+        ...base,
+        kind: "link",
+        icon: LINK_EVENT_ICON[event.type] ?? "link",
+        key: LINK_EVENT_KEY[event.type],
+        params: {
+          id: String(d.incident_id ?? ""),
+          ...(d.entity?.value ? { entity: String(d.entity.value) } : {}),
+        },
+        actor: d.user_id ?? undefined,
+      };
+    case "EscalatedFrom":
+      return {
+        ...base,
+        kind: "link",
+        icon: "campaign",
+        key: "escalatedFrom",
+        params: { id: String(d.case_id ?? "") },
+        actor: d.user_id ?? undefined,
+      };
+    case "Overflow":
+      return {
+        ...base,
+        kind: "warning",
+        icon: "call-merge",
+        key: "overflow",
+        params: { name: String(d.alert_name ?? ""), n: Number(d.limit ?? 0) },
+        alertId: d.alert_id ? String(d.alert_id) : undefined,
+      };
+    case "EntitiesDigest": {
+      const entities = Array.isArray(d.entities) ? d.entities : [];
+      return {
+        ...base,
+        kind: "alert",
+        icon: "mail",
+        key: `entitiesDigest.${entityKindOf(entities)}`,
+        params: { n: entities.length },
+      };
+    }
     case "ai_analysis_begin":
       return { ...base, kind: "analysis", icon: "psychology", key: "analysisBegin" };
     case "ai_analysis_complete":
@@ -237,13 +317,19 @@ export function toTimelineEntry(event: IncidentEventRaw): TimelineEntry {
   }
 }
 
-/** Newest first, the order a timeline is read in during an incident. */
+/** Newest first, the order a timeline is read in during an incident; bookkeeping events are left out. */
 export function toTimeline(events: IncidentEventRaw[] | null | undefined): TimelineEntry[] {
-  return (events ?? []).map(toTimelineEntry).sort((a, b) => b.timestamp - a.timestamp);
+  return visibleEvents(events)
+    .map(toTimelineEntry)
+    .sort((a, b) => b.timestamp - a.timestamp);
 }
 
+/** Prefix of the case-key fields the server writes for security cases. */
+const CASE_KEY_PREFIX = "security_";
 /** Case-key field holding the detection id a case was opened for; it is not an entity. */
 export const CASE_DETECTION_KEY = "security_detection";
+/** Case-key field holding a roll-up's entity list as a JSON string. */
+const CASE_ENTITIES_KEY = "security_entities";
 
 /** The detection id in a case's key, if the case was opened for one detection. */
 export function caseDetectionId(groupValues: unknown): string | null {
@@ -252,11 +338,11 @@ export function caseDetectionId(groupValues: unknown): string | null {
   return typeof id === "string" && id ? id : null;
 }
 
-/** Correlation dimensions as label/value pairs; the server stores them as a free-form object. */
+/** Correlation dimensions as label/value pairs; the `security_` keys are read as entities or the detection instead. */
 export function groupValueRows(groupValues: unknown): { key: string; value: string }[] {
   if (!groupValues || typeof groupValues !== "object" || Array.isArray(groupValues)) return [];
   return Object.entries(groupValues as Record<string, unknown>)
-    .filter(([k, v]) => k !== CASE_DETECTION_KEY && v !== null && v !== undefined && v !== "")
+    .filter(([k, v]) => !k.startsWith(CASE_KEY_PREFIX) && v !== null && v !== undefined && v !== "")
     .map(([key, v]) => ({ key, value: typeof v === "object" ? JSON.stringify(v) : String(v) }));
 }
 
@@ -288,10 +374,10 @@ export function caseEntities(row: CaseEntitySource): { kind: CaseEntityKind; val
   if (row.entity && row.entity_kind) add(row.entity_kind, row.entity);
   for (const e of row.entities ?? []) add(e.kind, e.value);
   const gv = row.group_values;
-  if (!out.length && gv && typeof gv === "object" && !Array.isArray(gv)) {
-    for (const kind of ENTITY_KEY_ORDER)
-      add(kind, (gv as Record<string, unknown>)[`security_${kind}`]);
-  }
+  if (!gv || typeof gv !== "object" || Array.isArray(gv)) return out;
+  const keyed = gv as Record<string, unknown>;
+  for (const e of listedEntities(keyed[CASE_ENTITIES_KEY])) add(e.kind, e.value);
+  if (!out.length) for (const kind of ENTITY_KEY_ORDER) add(kind, keyed[`security_${kind}`]);
   return out;
 }
 
@@ -302,17 +388,45 @@ export interface CaseTrigger {
   alert_fired_at: number;
 }
 
+/** One detection's firings in a case, keyed by alert id. */
+export interface CaseDetection {
+  alertId: string;
+  alertName: string;
+  count: number;
+  last: number;
+}
+
+/** A case's triggers by source: SIEM, missing from the caller's alert list, another listed alert,
+ *  or `unknown` while that list hasn't loaded, when nothing can be claimed about them. */
+export function splitCaseTriggers<T extends CaseTrigger>(
+  triggers: T[] | null | undefined,
+  siemIds: { has(id: string): boolean },
+  listedIds: { has(id: string): boolean } | null,
+): { siem: T[]; unavailable: T[]; unknown: T[]; other: T[] } {
+  const out = { siem: [] as T[], unavailable: [] as T[], unknown: [] as T[], other: [] as T[] };
+  for (const t of triggers ?? []) {
+    const id = String(t.alert_id ?? "");
+    let bucket: keyof typeof out = "other";
+    if (siemIds.has(id)) bucket = "siem";
+    else if (!listedIds || !id) bucket = "unknown";
+    else if (!listedIds.has(id)) bucket = "unavailable";
+    out[bucket].push(t);
+  }
+  return out;
+}
+
 /** Counted from `triggers`; the response's `alerts` are definitions with no firing time. */
-export function caseDetections(
-  triggers: CaseTrigger[] | null | undefined,
-): { alertName: string; count: number; last: number }[] {
-  const seen = new Map<string, { alertName: string; count: number; last: number }>();
+export function caseDetections(triggers: CaseTrigger[] | null | undefined): CaseDetection[] {
+  const seen = new Map<string, CaseDetection>();
   for (const t of triggers ?? []) {
     if (!t?.alert_name) continue;
-    const entry = seen.get(t.alert_name) ?? { alertName: t.alert_name, count: 0, last: 0 };
+    const alertId = String(t.alert_id ?? "");
+    // A deleted detection's name can be reused, so only the id tells two detections apart.
+    const key = alertId || `name:${t.alert_name}`;
+    const entry = seen.get(key) ?? { alertId, alertName: t.alert_name, count: 0, last: 0 };
     entry.count += 1;
     entry.last = Math.max(entry.last, Number(t.alert_fired_at) || 0);
-    seen.set(t.alert_name, entry);
+    seen.set(key, entry);
   }
   return [...seen.values()].sort((a, b) => b.count - a.count || b.last - a.last);
 }
@@ -352,4 +466,17 @@ export function firingRange(
 /** Firings newest first. */
 export function caseFirings<T extends CaseTrigger>(triggers: T[] | null | undefined): T[] {
   return [...(triggers ?? [])].sort((a, b) => b.alert_fired_at - a.alert_fired_at);
+}
+
+/** A roll-up's stored entity list; anything that isn't one reads as none. */
+function listedEntities(stored: unknown): { kind: CaseEntityKind; value: unknown }[] {
+  let list = stored;
+  if (typeof stored === "string") {
+    try {
+      list = JSON.parse(stored);
+    } catch {
+      return [];
+    }
+  }
+  return (Array.isArray(list) ? list : []).filter((e) => ENTITY_KEY_ORDER.includes(e?.kind));
 }

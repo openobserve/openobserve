@@ -15,6 +15,7 @@
 
 import { ref, type Ref } from "vue";
 
+import { stripProseClaimMarkers } from "@/components/ai-assistant/transcript/claimMarkers";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { trackAssistant } from "@/services/assistantAnalytics";
 import type { ChatMessage, ContentBlock } from "@/ts/interfaces/chat";
@@ -23,6 +24,7 @@ import { redactText } from "@/utils/assistant/prompts/redact";
 import { downloadFile } from "@/utils/dom";
 import { formatOrgRange, orgTimeZone } from "@/utils/formatters";
 
+import { isApprovalResumePrompt, isApprovalResumeText } from "./approvalResume";
 import type { EntryOrigin, Sid } from "./assistantStore.types";
 import { stepsOf, windowsOf, type QueryBlockData } from "./evidence";
 import { isHelperChat, rowHints } from "./historyContext";
@@ -185,7 +187,7 @@ export function chatJson(source: ExportSource, ctx: ExportContext) {
       timezone: ctx.timezone,
       scrubModels: true,
       t: ctx.t,
-    }),
+    }).map(withoutResumePrompt),
   };
 }
 
@@ -234,12 +236,19 @@ function markdownOf(messages: ChatMessage[], ctx: ExportContext, withQueries: bo
   let turnAt = ctx.now;
   const parts: string[] = [];
   for (const message of messages) {
+    if (isApprovalResumePrompt(message)) continue;
     if (message.role === "user") {
       turnAt = message.sentAt ?? turnAt;
       parts.push(`**${ctx.t("assistant.export.you")}**`, userText(message, ctx));
     } else parts.push(`**${ctx.product}**`, answerText(message, turnAt, ctx, withQueries));
   }
   return parts.filter(Boolean).join("\n\n");
+}
+
+// A resumed turn's prompt is the client's marker, not anything the user wrote.
+function withoutResumePrompt(turn: StoredTurn): StoredTurn {
+  if (!turn.user || !isApprovalResumeText(String(turn.user.text ?? ""))) return turn;
+  return { ...turn, user: { ...turn.user, text: "" } };
 }
 
 function userText(message: ChatMessage, ctx: ExportContext): string {
@@ -283,7 +292,11 @@ function answerText(
     if (block.type === "text" && block.text) wrote = true;
   }
   if (!wrote && String(message.content).trim())
-    lines.splice((steps.length ? 1 : 0) + queries.length, 0, String(message.content));
+    lines.splice(
+      (steps.length ? 1 : 0) + queries.length,
+      0,
+      stripProseClaimMarkers(String(message.content)),
+    );
   const evaluated = evaluatedLine(message, ctx);
   if (evaluated) lines.push(evaluated);
   return lines.join("\n\n");
@@ -418,7 +431,7 @@ function blockLine(
   ctx: ExportContext,
 ): string | null {
   const time = (at: number) => raw(minuteLabel(at, ctx.timezone));
-  if (block.type === "text") return block.text ?? null;
+  if (block.type === "text") return block.text == null ? null : stripProseClaimMarkers(block.text);
   if (block.type === "approval_result" && block.resolved)
     return (
       String(

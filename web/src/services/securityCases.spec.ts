@@ -155,4 +155,15 @@ describe("securityCases service", () => {
     await securityCases.deleteSuppression("acme", "s/1");
     expect(client.delete).toHaveBeenCalledWith("/api/acme/security/suppressions/s%2F1");
   });
+
+  it.each([
+    { incident_id: "inc1" },
+    { incident_id: null },
+    { incident_id: null, title: "Data exfiltration", severity: "P2" as const },
+  ])("escalates with %o and leaves a 403 to the dialog", async (body) => {
+    await securityCases.escalate("acme", "c/1", body);
+    expect(client.post).toHaveBeenCalledWith("/api/acme/security/cases/c%2F1/escalate", body, {
+      skipAccessToast: true,
+    });
+  });
 });

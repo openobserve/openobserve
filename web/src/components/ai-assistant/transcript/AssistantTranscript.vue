@@ -146,16 +146,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :turn="views.get(turn.turnId)"
               :agent="turnAgent(turn)"
             >
-              <template v-if="walkthrough && chipTurns.has(turn.turnId)" #status>
-                <div class="flex min-w-0" :data-status-row="statusShown(turn) ? '' : undefined">
-                  <AssistantWalkthroughChip
-                    :open="walkthrough.turnId.value === turn.turnId"
-                    :live="statusShown(turn) ? liveStatus(turn) : null"
-                    :label="stepsLabel(turn)"
-                    @toggle="walkthrough.toggle(turn.turnId)"
-                  />
-                </div>
-              </template>
               <template v-if="turn.version.count > 1 && !answerActionsFor(turn)" #versions>
                 <AssistantVersionPicker
                   :current="turn.version.current"
@@ -173,6 +163,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :role="isAdmin ? 'admin' : 'member'"
                   :readonly="closed"
                   :retry-snapshot-available="turn.isLast && canRetry"
+                  :answer-running="running"
                   :at="outcome.record.at"
                   :partial="turn.partial"
                   :cancel-unconfirmed="outcome.record.cancelUnconfirmed"
@@ -213,7 +204,20 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               </template>
             </AssistantMessage>
             <!-- The live line closes the turn, so an answered record never sits under it (A3) -->
-            <div v-if="statusShown(turn) && !walkthrough" data-status-row>
+            <!-- A finished answer's steps control sits in its message; a running one's chip carries the live status -->
+            <div
+              v-if="walkthrough && chipTurns.has(turn.turnId)"
+              class="flex min-w-0"
+              :data-status-row="statusShown(turn) ? '' : undefined"
+            >
+              <AssistantWalkthroughChip
+                :open="walkthrough.turnId.value === turn.turnId"
+                :live="statusShown(turn) ? liveStatus(turn) : null"
+                :label="stepsLabel(turn)"
+                @toggle="walkthrough.toggle(turn.turnId)"
+              />
+            </div>
+            <div v-else-if="statusShown(turn)" data-status-row>
               <AssistantTurnStatus
                 variant="block"
                 :turn="session!.turn"
@@ -270,7 +274,7 @@ import type {
   QueryRef,
   Sid,
 } from "@/composables/assistant/pure";
-import { stepsOf } from "@/composables/assistant/pure";
+import { stepsOf, trailRowCount } from "@/composables/assistant/pure";
 import type { ChatMessage, TurnOutcomeRecord } from "@/ts/interfaces/chat";
 import { raw, type I18nText } from "@/types/i18n";
 
@@ -498,7 +502,7 @@ const turns = computed<TranscriptTurn[]>(() => {
     const blocks = answer?.contentBlocks ?? [];
     const records = outcomeRecordsOf(blocks);
     if (isLast && session.value?.turn.state === "done" && session.value.turn.saved === "not_saved")
-      records.push({ kind: "doneNotSaved" });
+      records.push(notSavedRecord(group.turnId));
     const prompt = String(group.user?.content ?? "");
     return {
       turnId: group.turnId,
@@ -522,13 +526,13 @@ const turns = computed<TranscriptTurn[]>(() => {
 
 const views = computed(() => new Map(turns.value.map((turn) => [turn.turnId, turnView(turn)])));
 
-// The chip stands for the answer's steps; a running answer without any carries the status alone.
+// Only a running answer has the chip; a finished one opens the pane from its own steps control.
 const chipTurns = computed(
   () =>
     new Set(
       walkthrough
         ? mounted.value
-            .filter((turn) => statusShown(turn) || stepCountOf(turn) > 0)
+            .filter((turn) => turn.live && (statusShown(turn) || stepCountOf(turn) > 0))
             .map((turn) => turn.turnId)
         : [],
     ),
@@ -632,11 +636,11 @@ const stepCounts = new WeakMap<ChatMessage, number>();
 
 function stepCountOf(turn: TranscriptTurn): number {
   if (!turn.answer) return 0;
-  if (turn.live) return stepsOf(turn.answer, "").length;
+  if (turn.live) return trailRowCount(stepsOf(turn.answer, ""));
   const key = toRaw(turn.answer);
   const known = stepCounts.get(key);
   if (known !== undefined) return known;
-  const count = stepsOf(turn.answer, "").length;
+  const count = trailRowCount(stepsOf(turn.answer, ""));
   stepCounts.set(key, count);
   return count;
 }
@@ -754,6 +758,20 @@ function turnView(turn: TranscriptTurn): AssistantTurnView {
     outcome,
     isLast: turn.isLast,
     startedAt: turn.live ? (session.value?.turnMeta.startedAt ?? null) : null,
+  };
+}
+
+// The server keeps its own history, so its failed save offers no retry; Details name the turn.
+function notSavedRecord(turnId: string): TurnOutcomeRecord {
+  if (!persistence.value) return { kind: "doneNotSaved" };
+  const meta = session.value?.turnMeta;
+  return {
+    kind: "doneNotSaved",
+    code: "persistence_failed",
+    action: "none",
+    turnId: meta?.serverTurnId ?? meta?.turnId ?? turnId,
+    ...(props.sid && { sessionId: props.sid }),
+    ...(meta?.traceId && { traceId: meta.traceId }),
   };
 }
 

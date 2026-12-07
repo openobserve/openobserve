@@ -265,7 +265,7 @@ fn defers_to_episode_close(
 
 /// The Recovered thread reply on every Slack app destination the alert posts to.
 async fn send_slack_recovered(alert: &Alert, event: &RecoveryEvent) {
-    let mut names: Vec<String> = alert.destinations.clone();
+    let mut names = alert.firing_destinations(event.last_notified_level);
     for name in &alert.recovery_destinations {
         if !names.contains(name) {
             names.push(name.clone());

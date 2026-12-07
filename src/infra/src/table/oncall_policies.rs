@@ -405,7 +405,6 @@ mod tests {
 
     /// The upgrade contract, at the layer that reads the row: a policy whose
     /// repeat columns hold their defaults must come back as the ladder the
-
     #[test]
     fn test_rungs_round_trip_through_the_json_column() {
         let defaults = EscalationPolicy::default_for_team(

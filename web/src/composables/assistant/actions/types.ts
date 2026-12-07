@@ -58,7 +58,13 @@ export type AssistantAction =
   | { kind: "rerun_now"; turnId: string }
   | { kind: "rerun_wider"; turnId: string }
   | { kind: "navigate"; target: RouteTarget; newTab?: boolean; label: I18nText }
-  | { kind: "approval"; decision: ApprovalDecision; approvalId: string }
+  | {
+      kind: "approval";
+      decision: ApprovalDecision;
+      approvalId: string;
+      /** Asks again only for the resume of an approve the server already decided; the record is left as it is. */
+      recover?: true;
+    }
   | { kind: "undo"; ledgerId: string }
   | { kind: "retry" }
   | { kind: "stop" }
@@ -81,4 +87,5 @@ export type ActionResult =
       reason:
         "gated" | "needs_host" | "host_too_narrow" | "guard_declined" | "failed" | "other_org";
       error?: AssistantError;
+      detail?: unknown;
     };

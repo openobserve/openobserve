@@ -132,6 +132,7 @@ pub mod secret_dependencies;
 pub mod secret_identity_jobs;
 pub mod secret_refs;
 pub mod secret_store_job_markers;
+pub mod security_entity_evaluations;
 pub mod service_identity_rules;
 pub mod service_name_aliases;
 pub mod service_streams;
@@ -155,6 +156,7 @@ pub mod slo_backfill_jobs;
 pub mod slo_budget;
 pub mod slos;
 pub mod source_maps;
+pub mod sso_write_guard;
 pub mod status_page_domains;
 pub mod status_pages;
 pub mod super_cluster_oncall;
@@ -277,6 +279,7 @@ pub async fn create_user_tables() -> Result<(), anyhow::Error> {
     user_auth_state::create_table().await?;
     // Removing a user or a membership deletes the user's AI memory in the same transaction.
     migration::create_ai_memory_tables(get_orm_client_ddl().await).await?;
+    sessions::create_table().await?;
 
     Ok(())
 }

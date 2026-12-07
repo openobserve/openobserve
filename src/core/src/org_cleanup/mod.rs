@@ -72,6 +72,10 @@ const FILE_ROWS_BATCH: i64 = 10_000;
 const PARK_MICROS: i64 = 3600 * 1_000_000;
 // The statuses the promotion tick re-sends, for nodes that missed their broadcast.
 const RESENT_STATUS_SET: [&str; 3] = [STATUS_PENDING_DELETION, STATUS_DELETING, STATUS_BLOCKED];
+// The users step's last sweep: after one listing, at most this many passes take the rest.
+const REMAINING_MEMBER_PASSES: usize = 3;
+// Pages one pass reads, so members joining ahead of its cursor cannot keep it going.
+const MEMBER_PAGES_PER_PASS: usize = 10;
 
 // Per process, so each compactor alerts at most once per org until the org recovers.
 static FAILED_ORGS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
@@ -1617,9 +1621,7 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/org_telephony: {e}"))?;
     delete_org_fleet_resources(org_id).await?;
-    crate::db::kv::delete_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/kv_store: {e}"))?;
+    delete_org_kv_resources(org_id).await?;
     rum_pa::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/rum_pa: {e}"))?;
@@ -1768,6 +1770,15 @@ async fn delete_org_service_rows(org_id: &str) -> Result<(), anyhow::Error> {
     Ok(())
 }
 
+async fn delete_org_kv_resources(org_id: &str) -> Result<(), anyhow::Error> {
+    crate::db::kv::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/kv_store: {e}"))?;
+    infra::mcp_oauth::grant::delete_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/mcp_oauth: {e}"))
+}
+
 async fn step_delete_scheduler_triggers(org_id: &str) -> Result<(), anyhow::Error> {
     infra::scheduler::delete_by_org(org_id)
         .await
@@ -1792,26 +1803,119 @@ fn user_fga_role(role: &config::meta::user::UserRole) -> String {
 async fn step_delete_users(org_id: &str) -> Result<(), anyhow::Error> {
     use infra::table::org_users;
     for member in org_users::list_users_by_org(org_id).await? {
-        // Only this org's tuples go first; the transaction below decides the user.
-        drop_member_tuples(org_id, &member.email, &member.role, false).await?;
-        // Evicted while the rows exist, so a failed notification leaves the member for the retry.
-        crate::db::org_users::evict_cached(org_id, &member.email)
-            .await
-            .map_err(|e| anyhow::anyhow!("evict org_user {}: {e}", member.email))?;
-        let user_removed = org_users::remove_member(org_id, &member.email)
-            .await
-            .map_err(|e| anyhow::anyhow!("remove member {}: {e}", member.email))?;
-        if user_removed {
-            drop_member_tuples(org_id, &member.email, &member.role, true).await?;
-        }
-        announce_removed_member(org_id, &member.email, user_removed).await?;
+        remove_org_member(org_id, &member.email, &member.role).await?;
     }
-    // One transaction takes any member the listing missed; its tuples and events follow the rows.
-    for member in org_users::remove_all_members(org_id).await? {
-        drop_member_tuples(org_id, &member.email, &member.role, member.user_removed).await?;
-        announce_removed_member(org_id, &member.email, member.user_removed).await?;
+    remove_remaining_members(org_id).await
+}
+
+/// Takes the members the listing missed, each the same way; one that joins meanwhile waits for
+/// the next pass.
+async fn remove_remaining_members(org_id: &str) -> Result<(), anyhow::Error> {
+    for _ in 0..REMAINING_MEMBER_PASSES {
+        if !remove_member_pages(org_id).await? {
+            return Ok(());
+        }
+    }
+    if members_after(org_id, None).await?.is_empty() {
+        return Ok(());
+    }
+    anyhow::bail!("members kept joining org {org_id} while its users were deleted")
+}
+
+/// Removes up to `MEMBER_PAGES_PER_PASS` pages of the org's members, by email; false when it
+/// found none.
+async fn remove_member_pages(org_id: &str) -> Result<bool, anyhow::Error> {
+    let mut after: Option<String> = None;
+    for _ in 0..MEMBER_PAGES_PER_PASS {
+        let page = members_after(org_id, after.as_deref()).await?;
+        let Some(last) = page.last() else {
+            return Ok(after.is_some());
+        };
+        after = Some(last.email.clone());
+        for member in &page {
+            remove_org_member(org_id, &member.email, &member.role).await?;
+        }
+    }
+    Ok(true)
+}
+
+/// The org's next page of members after `after`, read on the writer by a removal that lists none.
+async fn members_after(
+    org_id: &str,
+    after: Option<&str>,
+) -> Result<Vec<infra::table::org_users::OrgMember>, anyhow::Error> {
+    use infra::table::org_users::{self, LeftMembers};
+    let removal = org_users::remove_listed_members(org_id, &[], LeftMembers::After(after)).await?;
+    #[cfg(test)]
+    tests::read_rows(org_id, removal.left.len());
+    Ok(removal.left)
+}
+
+/// Removes one member under its email's lock, held from its pending tombstone until its binding
+/// cleanup, so no sweep or sign-in lands in between.
+async fn remove_org_member(
+    org_id: &str,
+    email: &str,
+    role: &config::meta::user::UserRole,
+) -> Result<(), anyhow::Error> {
+    let removal = async {
+        let intent = note_deleting(email).await?;
+        #[cfg(test)]
+        tests::at_stage(email, tests::Stage::Noted).await?;
+        let account = intent.as_ref().and_then(|i| i.account_id.as_deref());
+        remove_member_rows(org_id, email, role, account).await?;
+        if let Some(intent) = &intent {
+            crate::db::sso_outbox::forget_tombstone(&intent.entry).await;
+        }
+        Ok(())
+    };
+    if !cfg!(feature = "enterprise") {
+        return removal.await;
+    }
+    let keys = [crate::db::sso_lock::LockKey::Email(email)];
+    crate::db::sso_lock::serialized(&keys, removal).await
+}
+
+/// Deletes the member's rows while its users row is still `account`, then its tuples and events.
+async fn remove_member_rows(
+    org_id: &str,
+    email: &str,
+    role: &config::meta::user::UserRole,
+    account: Option<&str>,
+) -> Result<(), anyhow::Error> {
+    use infra::table::org_users::{self, LeftMembers};
+    // Only this org's tuples go first; the transaction below decides the user.
+    drop_member_tuples(org_id, email, role, false).await?;
+    // Evicted while the rows exist, so a failed notification leaves the member for the retry.
+    crate::db::org_users::evict_cached(org_id, email)
+        .await
+        .map_err(|e| anyhow::anyhow!("evict org_user {email}: {e}"))?;
+    let listed = [org_users::ListedMember {
+        email,
+        account_id: account,
+    }];
+    let removal = org_users::remove_listed_members(org_id, &listed, LeftMembers::Skip)
+        .await
+        .map_err(|e| anyhow::anyhow!("remove member {email}: {e}"))?;
+    #[cfg(test)]
+    tests::read_rows(org_id, removal.removed.len() + removal.left.len());
+    #[cfg(test)]
+    tests::at_stage(email, tests::Stage::RowsGone).await?;
+    for member in &removal.removed {
+        if member.user_removed {
+            drop_member_tuples(org_id, email, role, true).await?;
+        }
+        announce_removed_member(org_id, email, member.user_removed).await?;
     }
     Ok(())
+}
+
+async fn note_deleting(
+    email: &str,
+) -> Result<Option<crate::db::sso_binding::Deleting>, anyhow::Error> {
+    #[cfg(test)]
+    tests::at_stage(email, tests::Stage::Noting).await?;
+    crate::db::sso_binding::note_deleting(email).await
 }
 
 /// Drops the member's tuples in this org, or every tuple of the user once it has no other org.
@@ -1849,6 +1953,10 @@ async fn announce_removed_member(
         crate::db::user::evict_cached(email)
             .await
             .map_err(|e| anyhow::anyhow!("evict user {email}: {e}"))?;
+        #[cfg(feature = "enterprise")]
+        crate::db::sso_binding::delete_for_email(email)
+            .await
+            .map_err(|e| anyhow::anyhow!("delete the SSO bindings of {email}: {e}"))?;
     } else {
         crate::db::org_users::evict_cached(org_id, email)
             .await
@@ -3010,9 +3118,13 @@ mod tests {
         (
             "organizations",
             "org_users",
-            "org_users::remove_all_members(org_id)",
+            "org_users::remove_listed_members(org_id, &listed, LeftMembers::Skip)",
         ),
-        ("users", "org_users", "org_users::remove_member(org_id"),
+        (
+            "users",
+            "org_users",
+            "org_users::remove_listed_members(org_id, &listed, LeftMembers::Skip)",
+        ),
     ];
     /// The membership and user deletes step 600 runs, each in one transaction.
     const INFRA_ORG_USERS_SOURCE: &str = include_str!("../../../infra/src/table/org_users.rs");
@@ -3023,6 +3135,22 @@ mod tests {
     // Orgs whose unblock eviction a test makes fail; per org, so parallel tests stay independent.
     pub(super) static FAILING_EVICTIONS: LazyLock<Mutex<HashSet<String>>> =
         LazyLock::new(Default::default);
+    // Per member, what a test runs at a step of its removal; an error fails the removal there.
+    pub(super) static STAGE_HOOKS: LazyLock<Mutex<HashMap<(String, Stage), StageHook>>> =
+        LazyLock::new(Default::default);
+    // Per org, the member rows its removal path got back from the database.
+    static ROWS_READ: LazyLock<Mutex<HashMap<String, usize>>> = LazyLock::new(Default::default);
+
+    /// The steps of `remove_org_member` a test can fail or pause at.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub(super) enum Stage {
+        Noting,
+        Noted,
+        RowsGone,
+    }
+
+    pub(super) type StageHook =
+        Arc<dyn Fn() -> futures::future::BoxFuture<'static, anyhow::Result<()>> + Send + Sync>;
 
     struct FailingStreamDataCleanup;
 
@@ -4860,6 +4988,359 @@ mod tests {
         assert_eq!(status.as_deref(), Some("deleting"));
     }
 
+    // A failed pending-tombstone write stops the last pass before any listed row goes, and a
+    // retry records it and removes the member.
+    #[tokio::test]
+    async fn test_a_remaining_member_keeps_its_row_until_its_tombstone_is_recorded() {
+        use config::meta::user::UserRole;
+        use infra::table::{org_users, users};
+        if !meta_store().await {
+            return;
+        }
+        let org_id = format!("t_intents_{}", config::utils::time::now_micros());
+        organizations::add(
+            &org_id,
+            &org_id,
+            config::meta::organization::OrganizationType::Custom,
+        )
+        .await
+        .unwrap();
+        let emails: Vec<String> = (0..3).map(|i| format!("m{i}-{org_id}@x.io")).collect();
+        for email in &emails {
+            users::add(user_record(email)).await.unwrap();
+            org_users::add(
+                &org_id,
+                email,
+                UserRole::Admin,
+                &config::ider::ksuid(),
+                None,
+            )
+            .await
+            .unwrap();
+        }
+        let failing: StageHook =
+            Arc::new(|| Box::pin(async { anyhow::bail!("intent write failed") }));
+        let key = (emails[1].clone(), Stage::Noting);
+        let hooks = || STAGE_HOOKS.lock().unwrap_or_else(PoisonError::into_inner);
+        hooks().insert(key.clone(), failing);
+        let failed = remove_remaining_members(&org_id).await;
+        hooks().remove(&key);
+        let members = || async {
+            let listed = org_users::list_users_by_org(&org_id).await.unwrap();
+            listed.into_iter().map(|m| m.email).collect::<Vec<_>>()
+        };
+        let left = members().await;
+        let retried = remove_remaining_members(&org_id).await;
+        let gone = members().await;
+        organizations::remove(&org_id).await.unwrap();
+
+        assert!(failed.is_err(), "the cleanup errors");
+        assert!(
+            left.contains(&emails[1]),
+            "the member without a tombstone keeps its row"
+        );
+        assert!(retried.is_ok() && gone.is_empty(), "a retry finishes it");
+        assert!(users::get(&emails[1]).await.is_err(), "its user went too");
+    }
+
+    // A removal holds its email lock from the pending tombstone to the binding
+    // cleanup, deletes only the row that tombstone names, reads O(members) rows and ends on joins.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_a_member_removal_holds_its_email_lock_and_its_recorded_row() {
+        use config::meta::user::UserRole;
+        use infra::table::{org_users, users};
+        if !meta_store().await {
+            return;
+        }
+        let mut failed = Vec::new();
+        for row in [
+            "bound after the delete",
+            "swept while noted",
+            "row replaced",
+            "five members",
+            "members keep joining",
+        ] {
+            let org_id = format!("t_locked_{}", config::utils::time::now_micros());
+            organizations::add(
+                &org_id,
+                &org_id,
+                config::meta::organization::OrganizationType::Custom,
+            )
+            .await
+            .unwrap();
+            let email = format!("m-{org_id}@x.io");
+            let old_row = config::ider::ksuid();
+            users::add_new(user_record(&email), Some(old_row.clone()))
+                .await
+                .unwrap();
+            org_users::add(
+                &org_id,
+                &email,
+                UserRole::Admin,
+                &config::ider::ksuid(),
+                None,
+            )
+            .await
+            .unwrap();
+            let old_pair = sso_pair(&email, &old_row, "old");
+            bind_under_lock(old_pair.clone()).await.unwrap();
+            let new_row = config::ider::ksuid();
+            let new_pair = sso_pair(&email, &new_row, "new");
+            let task: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>> = Arc::default();
+            let hook = |stage: Stage, run: StageHook| {
+                let mut hooks = STAGE_HOOKS.lock().unwrap_or_else(PoisonError::into_inner);
+                hooks.insert((email.clone(), stage), run);
+            };
+            let (spawned, mail) = (Arc::clone(&task), email.clone());
+            let (pair, account) = (new_pair.clone(), new_row.clone());
+            let others: Vec<String> = if row == "five members" {
+                (1..5).map(|i| format!("m{i}-{org_id}@x.io")).collect()
+            } else {
+                vec![]
+            };
+            let joiners: Vec<String> = if row == "members keep joining" {
+                let cap = REMAINING_MEMBER_PASSES * MEMBER_PAGES_PER_PASS + 2;
+                (0..cap).map(|i| format!("n{i:04}-{org_id}@x.io")).collect()
+            } else {
+                vec![]
+            };
+            for other in &others {
+                users::add(user_record(other)).await.unwrap();
+                let token = config::ider::ksuid();
+                org_users::add(&org_id, other, UserRole::Admin, &token, None)
+                    .await
+                    .unwrap();
+            }
+            match row {
+                "bound after the delete" => hook(
+                    Stage::RowsGone,
+                    Arc::new(move || {
+                        let (spawned, mail, pair) = (spawned.clone(), mail.clone(), pair.clone());
+                        let account = account.clone();
+                        Box::pin(async move {
+                            users::add_new(user_record(&mail), Some(account)).await?;
+                            let bind = tokio::spawn(async move {
+                                bind_under_lock(pair).await.unwrap();
+                            });
+                            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                            *spawned.lock().unwrap_or_else(PoisonError::into_inner) = Some(bind);
+                            Ok(())
+                        })
+                    }),
+                ),
+                "swept while noted" => {
+                    hook(
+                        Stage::Noted,
+                        Arc::new(move || {
+                            let spawned = spawned.clone();
+                            Box::pin(async move {
+                                let sweep = tokio::spawn(async {
+                                    crate::db::sso_outbox::sweep(due()).await;
+                                });
+                                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                                *spawned.lock().unwrap_or_else(PoisonError::into_inner) =
+                                    Some(sweep);
+                                Ok(())
+                            })
+                        }),
+                    );
+                    let crash: StageHook = Arc::new(|| {
+                        Box::pin(async { anyhow::bail!("crashed before the tombstone") })
+                    });
+                    hook(Stage::RowsGone, crash);
+                }
+                "five members" => {}
+                "members keep joining" => join_ahead(&org_id, &email, joiners.clone()),
+                _ => {
+                    let org = org_id.clone();
+                    hook(
+                        Stage::Noted,
+                        Arc::new(move || {
+                            let (org, mail, account) = (org.clone(), mail.clone(), account.clone());
+                            Box::pin(async move {
+                                users::remove_with_memberships(&mail).await?;
+                                users::add_new(user_record(&mail), Some(account)).await?;
+                                let token = config::ider::ksuid();
+                                org_users::add(&org, &mail, UserRole::Admin, &token, None).await?;
+                                Ok(())
+                            })
+                        }),
+                    );
+                }
+            }
+
+            let removed = if row == "row replaced" {
+                let removed = remove_org_member(&org_id, &email, &UserRole::Admin).await;
+                let left = org_users::list_users_by_org(&org_id).await.unwrap();
+                removed.map(|()| left.iter().any(|m| m.email == email))
+            } else {
+                remove_remaining_members(&org_id).await.map(|()| false)
+            };
+            STAGE_HOOKS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|(mail, _), _| !mail.contains(&org_id));
+            let spawned = task.lock().unwrap_or_else(PoisonError::into_inner).take();
+            if let Some(spawned) = spawned {
+                spawned.await.unwrap();
+            }
+            let pair_of = |pair: &crate::db::sso_binding::Binding| {
+                let identity = pair.identity.clone();
+                async move {
+                    let found = crate::db::sso_binding::get_pair(&identity).await.unwrap();
+                    found.is_some()
+                }
+            };
+            let ok = match row {
+                "bound after the delete" => {
+                    removed.is_ok() && pair_of(&new_pair).await && !pair_of(&old_pair).await
+                }
+                "swept while noted" => {
+                    crate::db::sso_outbox::sweep(due()).await;
+                    removed.is_err() && !pair_of(&old_pair).await
+                }
+                "five members" => {
+                    let left = org_users::list_users_by_org(&org_id).await.unwrap();
+                    removed.is_ok() && left.is_empty() && rows_read(&org_id) <= 2 * 5
+                }
+                "members keep joining" => {
+                    let left = org_users::list_users_by_org(&org_id).await.unwrap();
+                    let stopped = removed.is_err_and(|e| e.to_string().contains("kept joining"));
+                    stopped && !left.is_empty()
+                }
+                _ => {
+                    let kept = users::find_row_primary(&email).await.unwrap();
+                    bind_under_lock(new_pair.clone()).await.unwrap();
+                    crate::db::sso_outbox::sweep(due()).await;
+                    let untouched = kept.is_some_and(|kept| kept.id == new_row);
+                    removed.unwrap_or(false) && untouched && pair_of(&new_pair).await
+                }
+            };
+            for mail in others.iter().chain(&joiners).chain([&email]) {
+                let _ = users::remove_with_memberships(mail).await;
+            }
+            organizations::remove(&org_id).await.unwrap();
+            if !ok {
+                failed.push(row);
+            }
+        }
+        assert!(failed.is_empty(), "rows failed: {failed:?}");
+    }
+
+    /// Before `before` leaves, the first joiner joins with a later email, then the next, and so on.
+    #[cfg(feature = "enterprise")]
+    fn join_ahead(org_id: &str, before: &str, joiners: Vec<String>) {
+        use infra::table::{org_users, users};
+        if joiners.is_empty() {
+            return;
+        }
+        let org_id = org_id.to_string();
+        let hook: StageHook = Arc::new(move || {
+            let (org_id, mut rest) = (org_id.clone(), joiners.clone());
+            Box::pin(async move {
+                let joiner = rest.remove(0);
+                users::add(user_record(&joiner)).await?;
+                let (role, token) = (config::meta::user::UserRole::Admin, config::ider::ksuid());
+                org_users::add(&org_id, &joiner, role, &token, None).await?;
+                join_ahead(&org_id, &joiner, rest);
+                Ok(())
+            })
+        });
+        let mut hooks = STAGE_HOOKS.lock().unwrap_or_else(PoisonError::into_inner);
+        hooks.insert((before.to_string(), Stage::Noted), hook);
+    }
+
+    fn user_record(email: &str) -> infra::table::users::UserRecord {
+        infra::table::users::UserRecord {
+            email: email.to_string(),
+            first_name: String::new(),
+            last_name: String::new(),
+            password: String::new(),
+            salt: String::new(),
+            is_root: false,
+            password_ext: None,
+            user_type: config::meta::user::UserType::Internal,
+            created_at: 0,
+            updated_at: 0,
+            must_reset_password: false,
+            password_reset_reason: None,
+            flagged_at: None,
+            password_updated_at: None,
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    fn sso_pair(email: &str, account: &str, subject: &str) -> crate::db::sso_binding::Binding {
+        use crate::db::sso_binding::{BindMethod, Binding, BindingState, Identity, SubjectKind};
+        Binding {
+            identity: Identity {
+                issuer: "dex:x#google".into(),
+                connector_id: "google".into(),
+                subject: format!("{email}-{subject}"),
+            },
+            email: email.to_string(),
+            state: BindingState::Bound,
+            subject_kind: SubjectKind::Upstream,
+            bind_method: BindMethod::SignUp,
+            remap_from: None,
+            account_id: Some(account.to_string()),
+            sign_up_token: None,
+            account_key: None,
+            row_region: None,
+            rows: Default::default(),
+            first: false,
+            moved_to: None,
+            retired_at: None,
+            created_at: 1,
+            updated_at: 1,
+        }
+    }
+
+    /// Commits `pair` under its email's lock, as a sign-in does.
+    #[cfg(feature = "enterprise")]
+    async fn bind_under_lock(pair: crate::db::sso_binding::Binding) -> anyhow::Result<()> {
+        use crate::db::sso_binding::{EmailGuard, WriteOutcome, commit};
+        let keys = [crate::db::sso_lock::LockKey::Email(&pair.email)];
+        let written = crate::db::sso_lock::serialized(&keys, async {
+            commit(&pair, None, EmailGuard::Latest).await
+        });
+        match written.await? {
+            WriteOutcome::Written => Ok(()),
+            other => anyhow::bail!("binding {} not written: {other:?}", pair.email),
+        }
+    }
+
+    /// A sweep time that finds every outbox entry due.
+    #[cfg(feature = "enterprise")]
+    fn due() -> i64 {
+        let after = crate::db::sso_outbox::RESEND_AFTER.as_micros() + 1_000_000;
+        config::utils::time::now_micros() + i64::try_from(after).unwrap()
+    }
+
+    pub(super) fn read_rows(org_id: &str, rows: usize) {
+        let mut read = ROWS_READ.lock().unwrap_or_else(PoisonError::into_inner);
+        *read.entry(org_id.to_string()).or_default() += rows;
+    }
+
+    #[cfg(feature = "enterprise")]
+    fn rows_read(org_id: &str) -> usize {
+        let read = ROWS_READ.lock().unwrap_or_else(PoisonError::into_inner);
+        read.get(org_id).copied().unwrap_or_default()
+    }
+
+    pub(super) async fn at_stage(email: &str, stage: Stage) -> anyhow::Result<()> {
+        let hook = STAGE_HOOKS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&(email.to_string(), stage))
+            .cloned();
+        match hook {
+            Some(hook) => hook().await,
+            None => Ok(()),
+        }
+    }
+
     /// A pending org whose soft delete happened at `deleted_at`, as another node writes it.
     async fn pending_org(org_id: &str, deleted_at: i64) {
         organizations::add(
@@ -6283,19 +6764,17 @@ mod tests {
                 "step_delete_users never empties {child} ({target})"
             );
         }
-        for teardown in ["remove_member", "remove_all_members"] {
-            let body = fn_body(INFRA_ORG_USERS_SOURCE, teardown);
-            let membership = body
-                .find("Entity::delete_many()")
-                .unwrap_or_else(|| panic!("{teardown} deletes the memberships"));
-            let orphaned = body
-                .find("remove_orphaned_users(")
-                .unwrap_or_else(|| panic!("{teardown} deletes the users it leaves in no org"));
-            assert!(
-                body.contains(".begin()") && membership < orphaned && body.contains("txn.commit()"),
-                "{teardown} must decide and delete the user in the membership delete's transaction"
-            );
-        }
+        let body = fn_body(INFRA_ORG_USERS_SOURCE, "remove_listed_members");
+        let membership = body
+            .find("Entity::delete_many()")
+            .expect("remove_listed_members deletes the memberships");
+        let orphaned = body
+            .find("remove_orphaned_users(")
+            .expect("remove_listed_members deletes the users it leaves in no org");
+        assert!(
+            body.contains(".begin()") && membership < orphaned && body.contains("txn.commit()"),
+            "the user must be decided and deleted in the membership delete's transaction"
+        );
         let orphaned = INFRA_ORG_USERS_SOURCE
             .split("fn remove_orphaned_users<")
             .nth(1)
@@ -6304,9 +6783,11 @@ mod tests {
             orphaned[..orphaned.find("\n}\n").unwrap()].contains("Expr::exists(membership).not()"),
             "a user with a membership in another org must survive"
         );
-        let removed = users.find("org_users::remove_member(").unwrap();
+        let removed = users
+            .find("org_users::remove_listed_members(org_id, &listed, LeftMembers::Skip)")
+            .unwrap();
         let announced = users
-            .find("announce_removed_member(org_id, &member.email, user_removed)")
+            .find("announce_removed_member(org_id, email, member.user_removed)")
             .expect("step_delete_users announces each removed member");
         assert!(
             removed < announced,
@@ -6318,9 +6799,14 @@ mod tests {
     fn test_users_step_propagates_tuple_errors_before_removing_membership() {
         let users = users_step();
         let tuples = users
-            .find("drop_member_tuples(org_id, &member.email, &member.role, false).await?;")
+            .find("drop_member_tuples(org_id, email, role, false).await?;")
             .expect("a failed tuple delete must stop the step");
-        assert!(tuples < users.find("org_users::remove_member(").unwrap());
+        assert!(
+            tuples
+                < users
+                    .find("org_users::remove_listed_members(org_id, &listed, LeftMembers::Skip)")
+                    .unwrap()
+        );
         let drop = fn_body(SOURCE, "drop_member_tuples");
         for call in ["delete_user_tuples(", "delete_user_from_org("] {
             let at = drop.find(call).unwrap();
@@ -6334,13 +6820,13 @@ mod tests {
 
     #[test]
     fn test_users_step_evicts_caches_before_deleting_rows() {
-        let step = fn_body(SOURCE, "step_delete_users");
+        let step = fn_body(SOURCE, "remove_member_rows");
         let first_delete = step
-            .find("org_users::remove_member(")
-            .expect("step_delete_users deletes rows");
+            .find("org_users::remove_listed_members(org_id, &listed, LeftMembers::Skip)")
+            .expect("remove_member_rows deletes rows");
         let at = step
             .find("crate::db::org_users::evict_cached(")
-            .expect("step_delete_users evicts the membership");
+            .expect("remove_member_rows evicts the membership");
         assert!(
             at < first_delete,
             "the membership must be evicted while its row exists"
@@ -6356,29 +6842,26 @@ mod tests {
 
     #[test]
     fn test_only_the_membership_delete_decides_the_whole_user_tuple_drop() {
-        let step = fn_body(SOURCE, "step_delete_users");
         assert!(
-            !step.contains("list_orgs_by_user") && !step.contains("sole_org"),
+            !users_step().contains("list_orgs_by_user") && !users_step().contains("sole_org"),
             "no listing may decide that the member holds no other org"
         );
+        let step = fn_body(SOURCE, "remove_member_rows");
         let removed = step
-            .find("let user_removed = org_users::remove_member(")
-            .expect("remove_member returns whether it removed the user");
+            .find("let removal = org_users::remove_listed_members(")
+            .expect("the removal says whether it removed the user");
         let before = &step[..removed];
         assert_eq!(before.matches("drop_member_tuples(").count(), 1);
-        assert!(before.contains("drop_member_tuples(org_id, &member.email, &member.role, false)"));
+        assert!(before.contains("drop_member_tuples(org_id, email, role, false)"));
         let after = &step[removed..];
-        let gate = after.find("if user_removed {").unwrap();
+        let gate = after.find("if member.user_removed {").unwrap();
         let whole = after
-            .find("drop_member_tuples(org_id, &member.email, &member.role, true)")
+            .find("drop_member_tuples(org_id, email, role, true)")
             .expect("a removed user loses every tuple");
         assert!(
             gate < whole,
             "only a user the transaction removed loses every tuple"
         );
-        assert!(step.contains(
-            "drop_member_tuples(org_id, &member.email, &member.role, member.user_removed)"
-        ));
     }
 
     mod workflow_teardown {

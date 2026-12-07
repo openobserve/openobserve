@@ -88,6 +88,9 @@ const Terraform = () => import("@/components/ingestion/devops/Terraform.vue");
 const GithubActions = () => import("@/components/ingestion/devops/GithubActions.vue");
 const Networking = () => import("@/components/ingestion/Networking.vue");
 const Netflow = () => import("@/components/ingestion/networking/Netflow.vue");
+const Snmp = () => import("@/components/ingestion/networking/Snmp.vue");
+const Gnmi = () => import("@/components/ingestion/networking/Gnmi.vue");
+const Redfish = () => import("@/components/ingestion/networking/Redfish.vue");
 const Server = () => import("@/components/ingestion/Server.vue");
 const Nginx = () => import("@/components/ingestion/servers/Nginx.vue");
 const Apache = () => import("@/components/ingestion/servers/Apache.vue");
@@ -756,6 +759,30 @@ const useIngestionRoutes = () => {
               path: "netflow",
               name: "netflow",
               component: Netflow,
+              beforeEnter(to: any, from: any, next: any) {
+                routeGuard(to, from, next);
+              },
+            },
+            {
+              path: "snmp",
+              name: "snmp",
+              component: Snmp,
+              beforeEnter(to: any, from: any, next: any) {
+                routeGuard(to, from, next);
+              },
+            },
+            {
+              path: "gnmi",
+              name: "gnmi",
+              component: Gnmi,
+              beforeEnter(to: any, from: any, next: any) {
+                routeGuard(to, from, next);
+              },
+            },
+            {
+              path: "redfish",
+              name: "redfish",
+              component: Redfish,
               beforeEnter(to: any, from: any, next: any) {
                 routeGuard(to, from, next);
               },

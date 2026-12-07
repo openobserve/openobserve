@@ -105,6 +105,12 @@ export function queryFragments(queries: string[]): string[] {
   });
 }
 
+/** The one row every read schema folds into, naming each stream once. */
+export function schemaLine(schemas: StepFacts[], t: TranslateFn): I18nText {
+  const streams = schemas.map((step) => step.target ?? step.query?.stream ?? "").filter(Boolean);
+  return t("assistant.steps.step.schema", { stream: raw([...new Set(streams)].join(", ")) });
+}
+
 /** A trail row: what the step did, then its facts, composed from structured fields. */
 export function stepLine(step: StepFacts, t: TranslateFn): I18nText {
   if (step.state === "running") {
@@ -122,7 +128,8 @@ export function stepLine(step: StepFacts, t: TranslateFn): I18nText {
   if (step.memory)
     return step.memory.kind === "pending" ? t("aiMemory.sentForApproval") : raw(step.memory.text);
   const verb = stepVerb(step, t);
-  if (step.state === "interrupted") return joined([verb, t("assistant.steps.stoppedBeforeFinish")]);
+  if (step.state === "interrupted" && step.kind !== "delete_request")
+    return joined([verb, t("assistant.steps.stoppedBeforeFinish")]);
   return joined([verb, ...stepFactsText(step, t)]);
 }
 
@@ -150,6 +157,8 @@ export function stepVerb(step: StepFacts, t: TranslateFn): I18nText {
       return t("assistant.steps.step.updated", { resource: target });
     case "delete":
       return t("assistant.steps.step.deleted", { resource: target });
+    case "delete_request":
+      return deleteRequestVerb(step, target, t);
     default:
       return toolDone(step.tool, t);
   }
@@ -164,7 +173,9 @@ export function stepName(step: StepFacts, t: TranslateFn): I18nText {
         ? t("assistant.step.failed")
         : step.state === "interrupted"
           ? t("assistant.step.interrupted")
-          : t("assistant.step.done");
+          : step.state === "waiting"
+            ? t("assistant.turn.waitingApproval")
+            : t("assistant.step.done");
   return t("assistant.steps.rowName", { step: stepLine(step, t), state });
 }
 
@@ -228,6 +239,13 @@ function stepFactsText(step: StepFacts, t: TranslateFn): (I18nText | null)[] {
       : null,
     took,
   ];
+}
+
+function deleteRequestVerb(step: StepFacts, target: I18nText, t: TranslateFn): I18nText {
+  if (step.state === "done") return t("assistant.steps.step.deleted", { resource: target });
+  if (step.state === "interrupted")
+    return t("assistant.steps.step.notDeleted", { resource: target });
+  return t("assistant.steps.step.deleteRequested", { resource: target });
 }
 
 // Splits on the WHERE's top-level ANDs; a quoted or bracketed AND stays inside its term.

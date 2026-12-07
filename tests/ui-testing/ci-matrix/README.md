@@ -44,6 +44,30 @@ in **both** repos automatically — no more hand-syncing two workflow files.
   (the overlay), never this file. Two shapes:
   - add it to an existing shared shard → `"append": { "<testfolder>": ["my.spec.js"] }`
   - a whole new ENT-only shard → add an object to `"shards": [ … ]`.
+
+  OSS only skips such a spec, and the ENT crosscheck runs only overlay specs, so one
+  listed here runs nowhere. The required `Playwright E2E Crosscheck` check
+  (`ent-e2e-gate.yml`) runs `.github/scripts/ent-only-spec-guard.js` first on every
+  PR, before it defers to a sister ENT PR. It fails a PR that adds a spec with a skip that fires on OSS but
+  not ENT: an edition check (`buildType !== 'enterprise'`, `!isEnterprise`,
+  `rbacEnabled`), or a reason that says enterprise-only, Enterprise/Cloud, "absent in
+  the OSS build" or "not supported on open source". Split a spec that mixes OSS and
+  ENT tests: its ENT tests go to a sibling `<name>-ent.spec.js` listed only in the overlay.
+
+  The guard reads source, not runtime results, so it misses these skips:
+  - a condition stored in a variable first:
+    `const s = buildType !== 'enterprise'; test.skip(s, …)`
+  - a ternary, `!['enterprise', 'cloud'].includes(edition)`, or a `switch` on the edition
+  - `edition === 'opensource' && test.skip()`, or `process.env.IS_OSS === 'true'`
+  - `if (!isEnterprise) return;` (an early return, no skip)
+  - `process.env.ZO_EDITION !== 'enterprise'`
+  - a reason like "Requires an ENT license"
+  - a reason with other wording, or one that says only "cloud-only": that passes, as a
+    real cloud-only skip must. A reason that says "cloud-only" but also "absent in the
+    OSS build" is caught, so give a probe skip a reason that names the OSS build.
+
+  A spec the tokenizer cannot read (an unbalanced bracket, or a regex literal holding a
+  quote right after `}`) fails the guard with "could not scan" rather than passing.
 - **A new shard:** add a new object to `ci_matrix.json` with `testfolder`,
   `actual_folder`, `group`, `browser`, `run_files`.
 - **Splitting a hot folder:** shards may share one `actual_folder` with disjoint

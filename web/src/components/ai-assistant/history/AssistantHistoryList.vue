@@ -505,7 +505,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :sid="deleting?.sid ?? null"
       :chat-title="deleting ? String(deleting.title) : ''"
       :running="!!deleting?.activeTurn"
-      @update:open="(open) => !open && (deleting = null)"
+      @update:open="(open) => !open && cancelDelete()"
       @confirm="confirmDelete"
     />
     <AssistantHistoryConfirm
@@ -1150,6 +1150,15 @@ function deleteDraft(sid: Sid): void {
 
 function askDelete(sid: Sid): void {
   deleting.value = history.rows.value.find((row) => row.sid === sid) ?? null;
+}
+
+// The menu item that opened the dialog is gone, so focus returns to its row's menu once the dialog settles.
+async function cancelDelete(): Promise<void> {
+  const sid = deleting.value?.sid;
+  deleting.value = null;
+  if (!sid) return;
+  await nextTick();
+  requestAnimationFrame(() => void rowRefs.get(sid)?.focusMenu());
 }
 
 async function confirmDelete(): Promise<void> {

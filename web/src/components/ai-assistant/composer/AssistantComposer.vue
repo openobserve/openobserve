@@ -26,9 +26,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :items="queue.queued.value"
       :held="queue.held.value"
       :sendable="!running"
+      :can-send-now="canSendNow"
       @edit="editQueued"
       @remove="removeQueued"
       @send="sendHeldQueue"
+      @send-now="sendQueuedNow"
     />
     <div class="relative">
       <AssistantMentionMenu
@@ -239,6 +241,11 @@ const CARET_KEYS: ReadonlySet<string> = new Set(["ArrowLeft", "ArrowRight", "Hom
 
 const THREAD_WINDOW_MS = 30 * 60_000;
 
+/** How long a first Escape during an answer waits for the second that stops it. */
+export const ESC_STOP_WINDOW_MS = 2_500;
+
+const ASSISTANT_ROOT_SELECTOR = "[data-assistant-root]";
+
 // Either control returns with the card's next render, so focus waits for it.
 const REPLY_SELECTOR =
   '[data-test="assistant-approval-reply"], [data-test="assistant-question-other"]';
@@ -263,6 +270,7 @@ import AssistantContextChip from "@/components/ai-assistant/context/AssistantCon
 import { isCreditsRefusal } from "@/components/ai-assistant/turn/creditsRefusal";
 import {
   MAX_IMAGES,
+  MAX_PROMPT_CHARS,
   STALL_MS,
   UNDO_WINDOW_MS,
   assistantFocusCard,
@@ -340,12 +348,11 @@ import {
 } from "./composerUi";
 import { useAssistantVoice } from "./useAssistantVoice";
 import {
-  QUEUED_MAX_CHARS,
   newSteerId,
   postSteer,
   queueFirst,
-  snapshotOf,
   useComposerQueue,
+  type QueuedMessage,
 } from "./useComposerQueue";
 import { helpBrand } from "./voiceEngine";
 
@@ -395,6 +402,8 @@ let pointerDown = false;
 let cancelDeferredClose: (() => void) | null = null;
 let clearedTimer: ReturnType<typeof setTimeout> | null = null;
 let capTimer: ReturnType<typeof setTimeout> | null = null;
+const escArmed = ref(false);
+let escTimer: ReturnType<typeof setTimeout> | null = null;
 const usedSendIds = new Set<string>();
 const offs: (() => void)[] = [];
 
@@ -487,6 +496,7 @@ const state = computed(() => {
 const showStop = computed(
   () => running.value && !elsewhere.value && !replying.value && !inertKind.value,
 );
+watch(showStop, (live) => live || disarmEscape());
 
 // After 30 s without a frame the answering line goes quiet; the clock runs only while a turn does.
 const clock = ref(Date.now());
@@ -539,6 +549,7 @@ const canSend = computed(
   () =>
     voice.mine.value ||
     (hasContent.value &&
+      text.value.length <= MAX_PROMPT_CHARS &&
       !inertKind.value &&
       !props.accessLost &&
       (replying.value ||
@@ -572,7 +583,7 @@ const placeholder = computed<I18nText>(() => {
   if (inertKind.value) return raw("");
   if (replying.value) return t("assistant.composer.replyPlaceholder");
   if (shownAgent.value !== DEFAULT_AGENT)
-    return t("assistant.composer.askAgent", { agent: agentLabel.value });
+    return t("assistant.composer.askAgentAt", { agent: agentLabel.value });
   return session.value?.messages.length
     ? t("assistant.composer.followUpAt")
     : t("assistant.composer.placeholderAt");
@@ -613,15 +624,11 @@ const queue = useComposerQueue({
 
 // A followed turn speaks once, in the shell's elsewhere row, which also knows a run this tab started before a reload (B1).
 const macOS = isMacOS();
-const modKey = macOS ? "⌘" : "Ctrl";
 const answeringLine = computed<I18nText | null>(() => {
   if (elsewhere.value) return null;
   const typing = hasContent.value || queue.queued.value.length > 0;
   if (!running.value || !typing || stalled.value || state.value === "stopping") return null;
-  // An attachment cannot ride into the running answer, so the steer key queues as well.
-  return attached.value
-    ? t("assistant.composer.strip.enterQueuesAttached", { mod: raw(modKey) })
-    : t("assistant.composer.strip.enterQueues", { mod: raw(modKey) });
+  return t("assistant.composer.strip.runningQueues");
 });
 
 const creditsSentence = computed(() =>
@@ -696,9 +703,7 @@ const holdNotice = computed<ComposerNotice | null>(() => {
     const title =
       inertKind.value === "asking"
         ? t("assistant.composer.inertAnswer")
-        : running.value
-          ? t("assistant.composer.strip.steerOff", { mod: raw(modKey) })
-          : t("assistant.composer.strip.decideAbove");
+        : t("assistant.composer.strip.decideAbove");
     const links = cardAway.value
       ? [{ action: "goToRequest" as const, label: t("assistant.composer.goToRequest") }]
       : [];
@@ -840,6 +845,12 @@ const stateNotice = computed<ComposerNotice | null>(() => {
 
 const draftNotice = computed<ComposerNotice | null>(() => {
   if (capLine.value) return sentenceNotice("cap", capLine.value);
+  if (text.value.length >= MAX_PROMPT_CHARS)
+    return sentenceNotice(
+      "cap",
+      t("assistant.composer.promptCap", { max: MAX_PROMPT_CHARS.toLocaleString() }),
+      "info",
+    );
   if (clearedText.value) {
     const notice = cleared.value;
     const links: ComposerNotice["links"] = notice?.from
@@ -897,6 +908,7 @@ const notice = computed(() =>
     holdNotice.value,
     voiceNotice.value,
     blockedLine.value && sentenceNotice("blocked", blockedLine.value),
+    escArmed.value && sentenceNotice("blocked", t("assistant.composer.strip.escToStop"), "info"),
     refusalNotice.value,
     stateNotice.value,
     draftNotice.value,
@@ -910,6 +922,7 @@ const textboxAttrs = computed(() => ({
   "aria-label": t("assistant.composer.name", { product: agentLabel.value }),
   "aria-multiline": "true",
   "aria-placeholder": placeholder.value,
+  maxlength: MAX_PROMPT_CHARS,
   "aria-describedby":
     [
       notice.value && noticeId,
@@ -1087,13 +1100,14 @@ function caretOnLastLine(target: HTMLTextAreaElement): boolean {
 function onKeydown(event: KeyboardEvent): void {
   if (event.isComposing || event.keyCode === 229) return;
   voice.clearHint();
-  // Before the mention menu: its Enter picks a suggestion, the steer key never does.
+  const target = el();
+  // Before the mention menu: its Enter picks a suggestion, the newline key never does.
   if (event.key === "Enter" && !event.shiftKey && (macOS ? event.metaKey : event.ctrlKey)) {
     event.preventDefault();
-    return void steerNow();
+    if (target) insertNewline(target);
+    return;
   }
   if (mentionAt.value !== null && mentionKey(event)) return;
-  const target = el();
   if (!target) return;
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
@@ -1234,29 +1248,36 @@ function queueOrHold(): void {
   emphasise(line);
 }
 
-// ⌘/Ctrl+Enter posts the text into the running answer; anything it cannot take waits first in the queue.
-async function steerNow(): Promise<void> {
+// The native Shift+Enter newline, typed at the caret so the draft and the textbox height follow.
+function insertNewline(target: HTMLTextAreaElement): void {
+  if (target.readOnly) return;
+  target.setRangeText("\n", target.selectionStart ?? 0, target.selectionEnd ?? 0, "end");
+  target.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+// An attachment cannot ride into a running answer, so such a row only waits.
+function canSendNow(item: QueuedMessage): boolean {
+  if (!running.value || inertKind.value || replying.value) return false;
+  if (props.approvalElsewhere) return false;
+  return (
+    item.snapshot.images.length === 0 &&
+    item.snapshot.chips.every((chip) => chip.provenance === "page")
+  );
+}
+
+// Send now posts one queued message into the running answer; one it cannot take goes back first in the queue.
+async function sendQueuedNow(index: number): Promise<void> {
   const id = liveSid.value;
   const current = session.value;
-  if (!id || !current || !composer.value) return;
-  // A card waiting here or in the tab that owns the answer comes first.
-  if (inertKind.value || replying.value || props.approvalElsewhere) {
-    const line = t("assistant.composer.strip.steerOff", { mod: raw(modKey) });
-    return say(line);
-  }
-  if (!running.value || attached.value) return running.value ? queueOrHold() : trySend();
-  if (!hasContent.value || steering) return;
-  if (text.value.trim().length > QUEUED_MAX_CHARS) {
-    say(t("assistant.composer.queue.tooLong"));
-    return emphasise(t("assistant.composer.queue.tooLong"));
-  }
-  // The page chips and time window go with it, so a queued copy asks about the same thing.
-  const snapshot: ComposerSnapshot = { ...snapshotOf(composer.value), text: text.value.trim() };
+  const item = queue.queued.value[index];
+  if (!id || !current || !item || steering || !canSendNow(item)) return;
+  const snapshot: ComposerSnapshot = { ...item.snapshot, text: item.text.trim() };
   const turnId = current.turnMeta.serverTurnId ?? current.turnMeta.turnId;
   const followed = elsewhere.value;
-  const steerId = newSteerId();
+  // A row handed back from an uncertain post keeps its id, so the server drops it if the first copy landed.
+  const steerId = item.steerIds?.[0] ?? newSteerId();
   steering = true;
-  store.setDraft(id, { text: "", recallIndex: -1, recallDraft: null });
+  queue.remove(index);
   try {
     if (!turnId) throw new Error("no running turn id");
     await postSteer(id, steerId, snapshot, () =>
@@ -1369,6 +1390,29 @@ function leaveReply(): void {
 
 function goToRequest(): void {
   assistantFocusCard();
+}
+
+function disarmEscape(): void {
+  escArmed.value = false;
+  if (escTimer) clearTimeout(escTimer);
+  escTimer = null;
+}
+
+// Rung c2: while this tab's answer runs, the first Escape warns and the second stops it; nothing closes.
+function escapeRunning(event: KeyboardEvent): boolean {
+  const scope = root.value?.closest(ASSISTANT_ROOT_SELECTOR) ?? root.value;
+  if (!showStop.value || !(event.target instanceof Node) || !scope?.contains(event.target))
+    return false;
+  if (state.value === "stopping") return true;
+  if (escArmed.value) {
+    disarmEscape();
+    stop();
+    return true;
+  }
+  escArmed.value = true;
+  say(t("assistant.composer.strip.escToStop"));
+  escTimer = setTimeout(disarmEscape, ESC_STOP_WINDOW_MS);
+  return true;
 }
 
 // Stop turns into Send, so the textbox takes focus rather than the page (HT-04 AC 3).
@@ -1489,11 +1533,26 @@ function openPicker(): void {
 
 // A reply carries no context, so its + menu offers nothing.
 const plusActions = computed<ComposerPlusAction[]>(() =>
-  replying.value ? [] : ["attach", "connectors"],
+  replying.value ? [] : ["context", "attach", "connectors"],
 );
 
 function onPlus(action: ComposerPlusAction): void {
   if (action === "attach") openPicker();
+  else if (action === "context") startMention();
+}
+
+// Add to context types the `@` at the caret, so it opens the same menu typing does.
+function startMention(): void {
+  const id = ensureSid();
+  if (!id || inertKind.value) return;
+  const at = el()?.selectionStart ?? text.value.length;
+  const before = text.value.slice(0, at);
+  const lead = before && !/\s$/.test(before) ? " " : "";
+  store.setDraft(id, { text: `${before}${lead}@${text.value.slice(at)}` });
+  void nextTick(() => {
+    focusInput(at + lead.length + 1);
+    detectMention();
+  });
 }
 
 function onPicked(value: FileValue): void {
@@ -1886,6 +1945,7 @@ onMounted(() => {
       focusInput("end");
       return true;
     }),
+    registerEscapeRung("c2", escapeRunning),
     // Rung c: Escape in Reply mode leaves it before anything closes.
     registerEscapeRung("c", (event) => {
       if (!replying.value || !(event.target instanceof Node) || !root.value?.contains(event.target))
@@ -1914,6 +1974,7 @@ onBeforeUnmount(() => {
   if (mentionTimer) clearTimeout(mentionTimer);
   if (capTimer) clearTimeout(capTimer);
   if (busyTimer) clearInterval(busyTimer);
+  disarmEscape();
   cancelDeferredClose?.();
 });
 

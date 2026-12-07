@@ -57,7 +57,7 @@ pub struct IncidentsQuery {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "AutoObserve", "operation": "list"})),
-        ("x-o2-mcp" = json!({"description": "List incidents AutoObserve opened", "category": "autoobserve"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List incidents AutoObserve opened", "category": "autoobserve"}))
     )
 )]
 pub async fn list_incidents(

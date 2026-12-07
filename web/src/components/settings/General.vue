@@ -387,7 +387,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :aria-label="t('settings.deleteOrganizationTypeToConfirm', { name: deleteOrgName })"
           data-test="general-delete-org-confirm-input"
           v-model="deleteConfirmInput"
-          :placeholder="deleteOrgName"
+          :placeholder="raw(deleteOrgName)"
           size="sm"
           autocomplete="off"
           @keyup.enter="deleteConfirmMatches && deleteOrg()"
@@ -427,6 +427,7 @@ import DOMPurify from "dompurify";
 import { applyThemeColors, switchThemeMode } from "@/utils/theme";
 import { isTrialExpired, useLocalOrganization } from "@/utils/zincutils";
 import { formatSizeFromMB } from "@/utils/formatters";
+import { orgDisplayName } from "@/composables/assistant/pure";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
@@ -658,12 +659,12 @@ export default defineComponent({
     // types the exact org name. Guards against accidental clicks on an irreversible
     // action (same pattern GitHub/Stripe use for delete-repo/close-account).
     const deleteConfirmInput = ref("");
-    const deleteOrgName = computed(
-      () =>
-        store.state.selectedOrganization?.label ||
-        store.state.selectedOrganization?.identifier ||
-        "",
-    );
+    const deleteOrgName = computed(() => {
+      const selected = store.state.selectedOrganization;
+      return selected?.identifier
+        ? orgDisplayName(selected.identifier, selected, store.state.organizations)
+        : "";
+    });
     const deleteConfirmMatches = computed(
       () => deleteConfirmInput.value.trim() === deleteOrgName.value,
     );

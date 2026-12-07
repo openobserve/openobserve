@@ -25,10 +25,16 @@ import { fakeAssistant, fakeRouter, fakeVuex, historyStubs } from "../__tests__/
 import AssistantModeButtons, { placementMode } from "./AssistantModeButtons.vue";
 import type { AssistantModeButtonsProps } from "./AssistantModeButtons.vue";
 
-const { fake, lg, track } = vi.hoisted(() => ({
+const { fake, lg, track, toast } = vi.hoisted(() => ({
   fake: { current: null as any },
   lg: { value: true },
   track: vi.fn(),
+  toast: vi.fn(),
+}));
+
+vi.mock("@/lib/feedback/Toast/useToast", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/feedback/Toast/useToast")>()),
+  toast,
 }));
 
 vi.mock("@/composables/useBreakpoint", async () => {
@@ -393,6 +399,28 @@ describe("Open as", () => {
     const handoff = takeFullTabHandoff(store.state.userOrgKey, "fresh", true);
     expect(handoff).toMatchObject({ target: null, text: "why 5xx?" });
     expect(store.state.sessions[sid].composer.text).toBe("why 5xx?");
+    open.mockRestore();
+  });
+
+  it("keeps the chat here and says so when storage cannot hand its draft to the new tab", async () => {
+    const { store } = fake.current;
+    const sid = store.state.shell.activeSid;
+    store.state.sessions[sid].composer.text = "x".repeat(10);
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    toast.mockClear();
+    await setup({});
+    item("full")!.click();
+    await flushPromises();
+    set.mockRestore();
+    expect(toast).toHaveBeenCalledWith({
+      variant: "info",
+      message: "Draft too large to move to the new tab · kept here",
+    });
+    expect(store.state.shell.placement.kind).toBe("sidebar");
+    expect(store.state.sessions[sid].composer.text).toBe("x".repeat(10));
     open.mockRestore();
   });
 

@@ -25,7 +25,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       type="assistantContext"
       :value="state"
       :label="label"
-      :icon="chip.withheldAt ? assistantGlyph.withheld : chipGlyph[chip.kind]"
+      :icon="chipGlyph[chip.kind]"
       :clickable="!inert"
       :removable="removable"
       label-button
@@ -56,7 +56,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :data-test="chip.withheldAt ? 'assistant-context-chip-withheld' : undefined"
         >{{ compact ? (shortLabel ?? label) : label }}</OTruncatedText
       >
-      <span v-if="secondary && !compact" class="shrink-0 font-normal" aria-hidden="true"
+      <span
+        v-if="secondary && !compact"
+        class="text-text-secondary shrink-0 font-normal"
+        aria-hidden="true"
         >{{ dot }} {{ secondary }}</span
       >
     </OTag>
@@ -96,7 +99,7 @@ export interface AssistantContextChipEmits {
 <script setup lang="ts">
 import { computed } from "vue";
 
-import { assistantGlyph, chipGlyph } from "@/components/ai-assistant/common/glyphs";
+import { chipGlyph } from "@/components/ai-assistant/common/glyphs";
 import { CHIP_HIT_AREA_CLASS } from "@/components/ai-assistant/composer/composerUi";
 import { chipSecondaryOf, chipStateOf } from "@/composables/assistant";
 import OTag from "@/lib/core/Badge/OTag.vue";

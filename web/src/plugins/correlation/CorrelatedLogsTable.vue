@@ -1017,7 +1017,8 @@ const handleApplyFilters = () => {
 const expandOnRowClick = (): boolean => !window.getSelection()?.toString();
 
 const handleCopy = (log: any, copyAsJson: boolean = true) => {
-  const copyData = copyAsJson ? JSON.stringify(log) : log;
+  // Text is copied as shown; JSON.stringify would wrap it in quotes.
+  const copyData = copyAsJson && typeof log !== "string" ? JSON.stringify(log) : log;
   copyToClipboard(copyData, t, {
     successMessage: t("common.contentCopiedSuccessfully"),
     timeout: 1000,

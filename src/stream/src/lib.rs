@@ -1874,7 +1874,8 @@ mod tests {
             stream
                 .settings
                 .full_text_search_keys
-                .contains(&"message".to_string())
+                .iter()
+                .any(|i| i == "message")
         );
     }
 
@@ -2420,8 +2421,14 @@ mod tests {
         // read what was persisted, not what this node cached
         evict_settings_test_stream(name).await;
         let index_fields = settings_test_stream(name).await.index_fields;
-        assert!(index_fields.contains(&"fa".to_string()), "{index_fields:?}");
-        assert!(index_fields.contains(&"fb".to_string()), "{index_fields:?}");
+        assert!(
+            index_fields.iter().any(|i: &String| i == "fa"),
+            "{index_fields:?}"
+        );
+        assert!(
+            index_fields.iter().any(|i: &String| i == "fb"),
+            "{index_fields:?}"
+        );
     }
 
     #[tokio::test]

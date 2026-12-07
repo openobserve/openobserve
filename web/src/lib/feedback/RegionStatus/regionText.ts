@@ -16,7 +16,7 @@
 import type { I18nText, TranslateFn } from "@/types/i18n";
 
 /** What a region loads; one shared list so every surface names its work the same way. */
-export type RegionNoun = "spans" | "traces" | "logs" | "charts";
+export type RegionNoun = "spans" | "traces" | "logs" | "charts" | "rows" | "groups";
 
 /** Partitions a search has finished, out of all it will run. */
 export interface Partitions {
