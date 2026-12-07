@@ -30936,7 +30936,6 @@
     "drillDownTurnOffSqlMode": "e1345b04e335392d",
     "drillDownUnavailableInSqlMode": "2bb1c34e76eaf235",
     "enableSqlModeOrSelectSingleStream": "5ba3b95fd0e13aa4",
-    "enableSqlOrSelectStream": "7dde3c2a9f857b2e",
     "enterFunctionPrompt": "bd7b7d356f75b361",
     "enterPrompt": "2f5a5eea4423ad63",
     "enterTraceIdPlaceholder": "9ede749313f91367",
@@ -31471,6 +31470,7 @@
       "stream": "975af726860247f1"
     },
     "syntaxGuideLabel": "ea01eaee87b87f3d",
+    "timechartLogsOnly": "ee78439ffd54d372",
     "timestampWithTimezone": "b77ed85d798d863a",
     "toggleFunctionEditor": "6912b2ce1f017037",
     "tookChip": "2ddfc5d8db17ff40",
