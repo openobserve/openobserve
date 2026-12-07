@@ -34,10 +34,8 @@ test.describe("Logs Field Value Rendering Regression", () => {
     const rendering = await pm.logsPage.getFirstFieldValueRendering(MULTILINE_FIELD);
     testLogger.info(`white-space=${rendering.whiteSpace} newlines=${rendering.newlineCount}`);
 
-    // The label collapsed newlines because it did not carry pre-wrap, so the
-    // wrapping mode is the contract -- the text alone can look right while the
-    // browser still renders it on one line.
-    expect(rendering.whiteSpace, 'the value label must preserve newlines')
+    // The text alone can look right while the browser still renders it on one line, so the wrapping mode is the contract.
+    expect(rendering.whiteSpace, 'the full value must preserve newlines')
       .toMatch(/pre-wrap|pre-line|pre/);
     expect(rendering.newlineCount, 'the rendered value must still contain its newlines')
       .toBeGreaterThan(0);

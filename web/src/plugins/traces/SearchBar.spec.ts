@@ -70,6 +70,7 @@ vi.mock("@/composables/useStreams", () => ({
 const suggestState = vi.hoisted(() => ({
   autoCompleteData: null as any,
   setValuesTimeRange: vi.fn(),
+  resolveFieldValuesDetailed: vi.fn(),
   updateFieldKeywords: null as any,
 }));
 const editorDiagnostics = vi.hoisted(() => ({ last: null as any }));
@@ -91,6 +92,7 @@ vi.mock("@/composables/useSuggestions", () => ({
     updateFieldKeywords: (suggestState.updateFieldKeywords = vi.fn()),
     updateStreamKeywords: vi.fn(),
     setValuesTimeRange: suggestState.setValuesTimeRange,
+    resolveFieldValuesDetailed: suggestState.resolveFieldValuesDetailed,
   }),
 }));
 
@@ -2022,6 +2024,22 @@ describe("SearchBar", () => {
 
       expect(wrapper.findComponent(SqlFilterBuilder).props("freeText")).toBe(false);
     });
+
+    it("passes the lookup's cap on, so an empty capped list names the window searched", async () => {
+      localStorage.setItem("o2.traces.queryInput", "builder");
+      searchObjInstance.meta.showQuery = true;
+      searchObjInstance.meta.sqlMode = false;
+      const capped = { values: [], cappedToHours: 24 };
+      suggestState.resolveFieldValuesDetailed.mockResolvedValueOnce(capped);
+      wrapper = mountSearchBar();
+      await flushPromises();
+
+      const loadValues = wrapper.findComponent(SqlFilterBuilder).props("loadValues");
+      await expect(loadValues("service_name", "che")).resolves.toEqual(capped);
+      expect(suggestState.resolveFieldValuesDetailed).toHaveBeenCalledWith("service_name", {
+        prefix: "che",
+      });
+    });
   });
 
   describe("filter builder growth", () => {
@@ -2499,6 +2517,51 @@ describe("SearchBar", () => {
         relative_period: null,
       });
       expect(analytics.track).not.toHaveBeenCalledWith("Button Click", expect.anything());
+    });
+  });
+
+  describe("updateDateTime over the Max Query Range", () => {
+    const HOUR_US = 3_600_000_000;
+    const endTime = 1_700_000_000_000_000;
+    const pickAbsolute = async (startTime: number) => {
+      const value = {
+        startTime,
+        endTime,
+        relativeTimePeriod: null,
+        valueType: "absolute",
+        userChangedValue: true,
+        selectedDate: { from: "2023/11/14", to: "2023/11/14" },
+        selectedTime: { startTime: "00:00", endTime: "22:13" },
+      };
+      await (wrapper.vm as any).updateDateTime(value);
+      return value;
+    };
+
+    it("keeps the end, moves the start and says so with the Logs toast", async () => {
+      searchObjInstance.data.datetime.queryRangeRestrictionInHour = 1;
+      wrapper = mountSearchBar();
+      await flushPromises();
+
+      const value = await pickAbsolute(endTime - 6 * HOUR_US);
+
+      expect(searchObjInstance.data.datetime.startTime).toBe(endTime - HOUR_US);
+      expect(value.selectedDate.from).toMatch(/^\d{4}\/\d{2}\/\d{2}$/);
+      expect(searchObjInstance.data.datetime.endTime).toBe(endTime);
+      expect(toastMock).toHaveBeenCalledWith({
+        variant: "warning",
+        message: "logs.searchBar.rangeExceedsLimit",
+      });
+    });
+
+    it("leaves a pick that fits alone, with no toast", async () => {
+      searchObjInstance.data.datetime.queryRangeRestrictionInHour = 1;
+      wrapper = mountSearchBar();
+      await flushPromises();
+
+      await pickAbsolute(endTime - HOUR_US / 2);
+
+      expect(searchObjInstance.data.datetime.startTime).toBe(endTime - HOUR_US / 2);
+      expect(toastMock).not.toHaveBeenCalled();
     });
   });
 
@@ -3072,10 +3135,10 @@ describe("SearchBar", () => {
         .findAll('[data-test^="traces-saved-view-apply-"]')
         .map((item) => item.attributes("data-test"));
       expect(items).toEqual(["traces-saved-view-apply-t1", "traces-saved-view-apply-t2"]);
-      const pressed = (id: string) =>
-        wrapper.find(`[data-test="traces-saved-view-favorite-${id}"]`).attributes("aria-pressed");
-      expect(pressed("t1")).toBe("true");
-      expect(pressed("t2")).toBe("false");
+      const label = (id: string) =>
+        wrapper.find(`[data-test="traces-saved-view-favorite-${id}"]`).attributes("aria-label");
+      expect(label("t1")).toBe("search.unfavoriteViewNamed");
+      expect(label("t2")).toBe("search.favoriteViewNamed");
     });
 
     it("pinned dropdown shows a loading row while the list loads", async () => {
@@ -3643,7 +3706,7 @@ describe("SearchBar", () => {
   });
 
   describe("recent-searches dropdown on an edit that empties the editor", () => {
-    it("opens without a refocus when the text is cleared and closes on the next character", async () => {
+    it("does not open when the text is cleared, and closes an open list on the next character", async () => {
       store.state.zoConfig.query_history_enabled = true;
       wrapper = mountSearchBar();
       await flushPromises();
@@ -3656,20 +3719,18 @@ describe("SearchBar", () => {
 
       editor.vm.$emit("user-edit", true, false);
       await flushPromises();
-      expect(vm.recentFocusOpen).toBe(true);
-
-      editor.vm.$emit("user-edit", false, true);
-      await flushPromises();
       expect(vm.recentFocusOpen).toBe(false);
 
       searchObjInstance.data.editorValue = "";
       editor.vm.$emit("focus");
       await flushPromises();
       expect(vm.recentFocusOpen).toBe(true);
-      vm.recentFocusOpen = false;
+      editor.vm.$emit("user-edit", false, true);
+      await flushPromises();
+      expect(vm.recentFocusOpen).toBe(false);
       editor.vm.$emit("user-edit", true, false);
       await flushPromises();
-      expect(vm.recentFocusOpen).toBe(true);
+      expect(vm.recentFocusOpen).toBe(false);
       delete store.state.zoConfig.query_history_enabled;
     });
 

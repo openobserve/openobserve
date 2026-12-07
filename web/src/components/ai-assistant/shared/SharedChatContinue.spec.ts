@@ -112,16 +112,31 @@ describe("SharedChatContinue", () => {
     expect(router.currentRoute.value.fullPath).toBe("/");
   });
 
-  it("offers Open my copy and numbers the next fork", async () => {
+  it("makes Open my copy the single action once a copy exists, and numbers the next fork", async () => {
     rememberFork("k1", { linkDigest: await shareLinkDigest("tok"), sessionId: "s-first", at: 1 });
     const { wrapper, router } = await setup();
     await vi.waitFor(() => expect(at(wrapper, "assistant-shared-open-copy").exists()).toBe(true));
+    expect(wrapper.findAll("button")).toHaveLength(1);
+    expect(at(wrapper, "shared-chat-continue").exists()).toBe(false);
+    const exposed = wrapper.vm as unknown as {
+      hasCopy: boolean;
+      continueChat: () => Promise<void>;
+    };
+    expect(exposed.hasCopy).toBe(true);
     await at(wrapper, "assistant-shared-open-copy").trigger("click");
     await flushPromises();
     expect(router.currentRoute.value.fullPath).toBe("/assistant/s-first?org_identifier=default");
-    await at(wrapper, "shared-chat-continue").trigger("click");
+    await exposed.continueChat();
     await vi.waitFor(() => expect(api.renameChat).toHaveBeenCalled());
     expect(api.renameChat.mock.calls[0][2]).toBe("Checkout 5xx (continued 2)");
+  });
+
+  it("offers only Continue while no copy exists", async () => {
+    const { wrapper } = await setup();
+    await flushPromises();
+    expect(at(wrapper, "assistant-shared-open-copy").exists()).toBe(false);
+    expect(at(wrapper, "shared-chat-continue").exists()).toBe(true);
+    expect((wrapper.vm as unknown as { hasCopy: boolean }).hasCopy).toBe(false);
   });
 });
 

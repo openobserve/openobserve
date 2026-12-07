@@ -14,6 +14,7 @@ const props = withDefaults(defineProps<SecretInputProps>(), {
   disabled: false,
   error: false,
   errorMessage: undefined,
+  keepable: true,
 });
 const emit = defineEmits<SecretInputEmits>();
 
@@ -22,6 +23,7 @@ const labelId = `${id}-label`;
 const inputId = `${id}-input`;
 const unchangedId = `${id}-unchanged`;
 const willReplaceId = `${id}-will-replace`;
+const unchangedErrorId = `${id}-unchanged-error`;
 
 const input = ref<InstanceType<typeof OInput> | null>(null);
 const replaceButton = ref<InstanceType<typeof OButton> | null>(null);
@@ -36,6 +38,9 @@ const describedBy = computed(() => {
   if (props.error && props.errorMessage) ids.push(`${inputId}-error`);
   return ids.length ? ids.join(" ") : undefined;
 });
+const unchangedDescribedBy = computed(() =>
+  props.error && props.errorMessage ? `${unchangedId} ${unchangedErrorId}` : unchangedId,
+);
 
 // A revealed value must not survive the field closing or reopening.
 watch(
@@ -64,7 +69,8 @@ function onInput(value: string | number | null | undefined) {
 }
 
 function onKeydown(event: KeyboardEvent) {
-  if (event.key !== "Escape" || event.isComposing || props.state !== "replacing") return;
+  if (event.key !== "Escape" || event.isComposing) return;
+  if (props.state !== "replacing" || !props.keepable) return;
   event.stopPropagation();
   void keep();
 }
@@ -95,12 +101,22 @@ function onKeydown(event: KeyboardEvent) {
           variant="outline"
           size="sm"
           :disabled="disabled"
-          :aria-describedby="unchangedId"
+          :aria-describedby="unchangedDescribedBy"
           :data-test="`${dataTest}-replace`"
           @click="replace"
           >{{ replaceLabel }}</OButton
         >
       </div>
+      <!-- A kept value can be refused, e.g. when it would go to a changed URL. -->
+      <p
+        v-if="error && errorMessage"
+        :id="unchangedErrorId"
+        role="alert"
+        class="text-input-error-text text-xs leading-snug"
+        :data-test="`${dataTest}-error`"
+      >
+        {{ errorMessage }}
+      </p>
     </template>
     <div v-else class="flex flex-col gap-1" @keydown="onKeydown">
       <OInput
@@ -136,7 +152,10 @@ function onKeydown(event: KeyboardEvent) {
           />
         </template>
       </OInput>
-      <div v-if="state === 'replacing'" class="flex flex-wrap items-center gap-2">
+      <div
+        v-if="state === 'replacing' && (willReplace || keepable)"
+        class="flex flex-wrap items-center gap-2"
+      >
         <OTag
           v-if="willReplace"
           :id="willReplaceId"
@@ -145,6 +164,7 @@ function onKeydown(event: KeyboardEvent) {
           :data-test="`${dataTest}-will-replace`"
         />
         <OButton
+          v-if="keepable"
           variant="ghost-primary"
           size="xs"
           :disabled="disabled"

@@ -80,6 +80,8 @@ pub struct Model {
     pub plan_history: Option<String>,
     /// The incident this run works on; the incident has at most one live run.
     pub incident_id: Option<String>,
+    /// Who declined the run's plan; the decline time is `ended_at_us`.
+    pub declined_by: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

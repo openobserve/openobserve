@@ -5,7 +5,7 @@
 import type { AgentId } from "@/composables/assistant";
 import type { I18nKey } from "@/types/i18n";
 
-type HomeCardId = "query" | "incident" | "dashboard" | "alert";
+export type HomeCardId = "query" | "incident" | "dashboard" | "alert";
 type InvestigateCardId = "whyAlertFired" | "investigateIncident" | "errorSpike" | "slowService";
 
 export interface CapabilityCard {
@@ -32,9 +32,9 @@ const homeText = (id: HomeCardId) => ({
 
 const investigateText = (id: InvestigateCardId) => ({
   id,
-  title: `autobotInvestigate.cards.${id}.title` as const,
-  description: `autobotInvestigate.cards.${id}.description` as const,
-  prompt: `autobotInvestigate.cards.${id}.prompt` as const,
+  title: `autoInvestigate.cards.${id}.title` as const,
+  description: `autoInvestigate.cards.${id}.description` as const,
+  prompt: `autoInvestigate.cards.${id}.prompt` as const,
 });
 
 export const CAPABILITY_CARDS: CapabilityCard[] = [

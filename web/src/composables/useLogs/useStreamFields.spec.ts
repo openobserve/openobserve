@@ -337,6 +337,35 @@ describe("useStreamFields Composable", () => {
     });
   });
 
+  describe("extractFields for several streams", () => {
+    const { searchObj } = searchState();
+
+    const run = async () => {
+      searchObj.data.stream.selectedStream = ["qa_logs_a", "qa_logs_b"];
+      searchObj.data.streamResults = {
+        list: ["qa_logs_a", "qa_logs_b"].map((name) => ({
+          name,
+          settings: {},
+          schema: [
+            { name: "_timestamp", type: "Int64" },
+            { name: "level", type: "Utf8" },
+            { name: `only_${name.slice(-1)}`, type: "Utf8" },
+          ],
+        })),
+      } as any;
+      searchObj.data.queryResults = { hits: [] } as any;
+      await wrapper.vm.extractFields({ reuseLoadedSchema: true });
+      return searchObj.data.stream.selectedStreamFields as any[];
+    };
+
+    it("names each stream header exactly as the stream is spelled", async () => {
+      const labels = (await run()).filter((row) => row.label).map((row) => row.name);
+      expect(labels).toContain("qa_logs_a");
+      expect(labels).toContain("qa_logs_b");
+      expect(labels).not.toContain("Qa_logs_b");
+    });
+  });
+
   describe("updateGridColumns stream name column", () => {
     const { searchObj } = searchState();
 
@@ -475,6 +504,19 @@ describe("useStreamFields Composable", () => {
         missing: [],
         source: "none",
       });
+    });
+
+    it("prefers a default stream with data over the newest stream", () => {
+      const withDefault = [...list, { name: "default", stats: { doc_time_max: 20 } }];
+      expect(pick({ list: withDefault })).toEqual({
+        selected: ["default"],
+        missing: [],
+        source: "default",
+      });
+      expect(pick({ list: withDefault, persisted: ["old"] }).source).toBe("persisted");
+      expect(pick({ list: withDefault, allowLatest: false }).source).toBe("none");
+      const emptyDefault = [...list, { name: "default", stats: { doc_time_max: 0 } }];
+      expect(pick({ list: emptyDefault })).toMatchObject({ selected: ["a_new"], source: "latest" });
     });
 
     it("never preselects the newest stream when the guard is not active", () => {

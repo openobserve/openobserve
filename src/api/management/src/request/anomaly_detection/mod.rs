@@ -94,7 +94,7 @@ pub(crate) fn disabled_response() -> Option<Response> {
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "List anomaly detection configs", "category": "anomaly_detection"})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List anomaly detection configs", "category": "anomaly_detection"})),
         ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "list"}))
     )
 )]
@@ -195,7 +195,7 @@ async fn add_active_downtimes(_org_id: &str, _configs: &mut [serde_json::Value])
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "Get an anomaly detection config by ID", "category": "anomaly_detection"})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get an anomaly detection config by ID", "category": "anomaly_detection"})),
         ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "get"}))
     )
 )]
@@ -479,6 +479,49 @@ async fn guard_stored(org_id: &str, anomaly_id: &str, user_id: &str) -> Option<R
     .err()
 }
 
+/// Run Now delivers from detached tasks the human-sender scope cannot reach, so the
+/// person's strict secret use is checked here, as for a composite manual trigger.
+pub(crate) async fn run_now_secret_refusal(
+    org_id: &str,
+    anomaly_id: &str,
+    user_id: &str,
+) -> Option<Response> {
+    // The detached run claims from the primary, so a replica could check an older set.
+    let db = infra::db::get_orm_client_rw().await;
+    let config = match infra::table::anomaly_detection::config::get_by_id(db, org_id, anomaly_id)
+        .await
+    {
+        Ok(Some(config)) => config,
+        Ok(None) => return None,
+        Err(e) => {
+            tracing::error!("Failed to load anomaly config for the send check: {}", e);
+            return Some(
+                MetaHttpResponse::error(StatusCode::INTERNAL_SERVER_ERROR.as_u16(), e.to_string())
+                    .into_response(),
+            );
+        }
+    };
+    // An unreadable set must refuse, not check nothing: a later reader may parse it differently.
+    let names: Vec<String> = match config.alert_destinations.map(serde_json::from_value) {
+        None => Vec::new(),
+        Some(Ok(names)) => names,
+        Some(Err(e)) => {
+            tracing::error!("Unreadable anomaly destinations for the send check: {}", e);
+            return Some(
+                MetaHttpResponse::error(
+                    StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
+                    "The anomaly config's destinations could not be read.",
+                )
+                .into_response(),
+            );
+        }
+    };
+    openobserve_core::alerts::destinations::authorize_human_sends(org_id, user_id, &names)
+        .await
+        .err()
+        .map(|refusal| openobserve_core::http::secret_refusal_response(&refusal))
+}
+
 /// The create's own checks answer first, so a bad body is never reported as a refused read.
 #[cfg(feature = "enterprise")]
 async fn guard_create(
@@ -604,7 +647,7 @@ fn resolve_owner(owner: Option<String>, fallback: &str) -> Option<String> {
         content_type = "application/json",
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "Create an anomaly detection config", "category": "anomaly_detection"})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Create an anomaly detection config", "category": "anomaly_detection"})),
         ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "create"}))
     )
 )]
@@ -665,7 +708,7 @@ pub async fn create_config(
         content_type = "application/json",
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "Update an anomaly detection config", "category": "anomaly_detection"})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Update an anomaly detection config", "category": "anomaly_detection"})),
         ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "update"}))
     )
 )]
@@ -719,7 +762,7 @@ pub async fn update_config(
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "Delete an anomaly detection config by ID", "category": "anomaly_detection", "requires_confirmation": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete an anomaly detection config by ID", "category": "anomaly_detection", "requires_confirmation": true})),
         ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "delete"}))
     )
 )]
@@ -766,7 +809,7 @@ pub async fn delete_config(Path((org_id, anomaly_id)): Path<(String, String)>) -
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "Start training the model for an anomaly detection config", "category": "anomaly_detection"})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Start training the model for an anomaly detection config", "category": "anomaly_detection"})),
         ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "create"}))
     )
 )]
@@ -816,7 +859,7 @@ pub async fn train_model(
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "Cancel in-progress training for an anomaly detection config", "category": "anomaly_detection", "requires_confirmation": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Cancel in-progress training for an anomaly detection config", "category": "anomaly_detection", "requires_confirmation": true})),
         ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "delete"}))
     )
 )]
@@ -858,7 +901,7 @@ pub async fn cancel_training(Path((org_id, anomaly_id)): Path<(String, String)>)
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"description": "Run anomaly detection now for a config", "category": "anomaly_detection"})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Run anomaly detection now for a config", "category": "anomaly_detection"})),
         ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "create"}))
     )
 )]
@@ -872,6 +915,9 @@ pub async fn detect_anomalies(
     }
     #[cfg(feature = "enterprise")]
     if let Some(resp) = guard_stored(&org_id, &anomaly_id, &user_email.user_id).await {
+        return resp;
+    }
+    if let Some(resp) = run_now_secret_refusal(&org_id, &anomaly_id, &user_email.user_id).await {
         return resp;
     }
     match anomaly_service::detect_anomalies(&org_id, &anomaly_id).await {
@@ -1041,7 +1087,7 @@ mod tests {
 
         fn denied_user() -> Headers<UserEmail> {
             Headers(UserEmail {
-                user_id: format!("{}@example.com", config::ider::uuid()),
+                user_id: format!("{}@example.com", config::ider::ksuid()),
             })
         }
 
@@ -1056,6 +1102,19 @@ mod tests {
         }
 
         async fn stored_config(org: &str, id: &str, enabled: bool) {
+            stored_config_sending_to(org, id, enabled, &[]).await;
+        }
+
+        async fn stored_config_sending_to(org: &str, id: &str, enabled: bool, sends: &[&str]) {
+            stored_config_with(org, id, enabled, json!(sends)).await;
+        }
+
+        async fn stored_config_with(
+            org: &str,
+            id: &str,
+            enabled: bool,
+            destinations: serde_json::Value,
+        ) {
             use infra::table::entity::anomaly_detection_config::{Entity, Model};
 
             let db = infra::db::get_orm_client_rw().await;
@@ -1075,7 +1134,7 @@ mod tests {
                 "is_trained": false, "current_model_version": 0, "rcf_num_trees": 50,
                 "rcf_tree_size": 256, "rcf_shingle_size": 8, "alert_enabled": false,
                 "folder_id": "f1", "status": 0, "retries": 0, "last_updated": 0,
-                "created_at": 1000, "updated_at": 1000
+                "created_at": 1000, "updated_at": 1000, "alert_destinations": destinations
             }))
             .unwrap();
             model.into_active_model().insert(db).await.unwrap();
@@ -1106,7 +1165,7 @@ mod tests {
         #[tokio::test]
         async fn an_invalid_update_from_a_denied_user_gets_the_validation_400() {
             fake_checker();
-            let id = config::ider::uuid();
+            let id = config::ider::ksuid();
             stored_config("ad_org1", &id, true).await;
             let req = UpdateAnomalyConfigRequest {
                 histogram_interval: Some("0m".to_string()),
@@ -1119,10 +1178,116 @@ mod tests {
             assert!(message.contains("validation error"), "{message}");
         }
 
+        /// Stores an enabled config whose one destination sends a secret header; returns its id.
+        async fn config_sending_a_secret_header(user: &Headers<UserEmail>) -> String {
+            use config::meta::destinations::{Destination, DestinationType, Endpoint, Module};
+            use svix_ksuid::KsuidLike as _;
+
+            #[cfg(feature = "enterprise")]
+            fake_checker().grant_admin("ad_org1", &user.0.user_id);
+            #[cfg(not(feature = "enterprise"))]
+            let _ = user;
+            let id = config::ider::ksuid();
+            let hook = format!("ad_hook_{id}");
+            stored_config_sending_to("ad_org1", &id, true, &[&hook]).await;
+            let destination = Destination {
+                id: Some(svix_ksuid::Ksuid::new(None, None)),
+                name: hook.clone(),
+                org_id: "ad_org1".into(),
+                module: Module::Alert {
+                    template: None,
+                    destination_type: DestinationType::Http(Endpoint {
+                        url: "https://hooks.example.com/events".into(),
+                        headers: Some(
+                            [("Authorization".into(), "{{secrets.TOKEN}}".into())].into(),
+                        ),
+                        ..Default::default()
+                    }),
+                },
+            };
+            common::infra::config::DESTINATIONS.insert(format!("ad_org1/{hook}"), destination);
+            id
+        }
+
+        /// Runs `call` with secret references enabled and asserts it was a secret refusal.
+        async fn assert_refused_with_refs_enabled<F>(call: F)
+        where
+            F: std::future::Future<Output = Response>,
+        {
+            // SAFETY: nextest runs this test alone in its process; nothing reads env concurrently.
+            unsafe { std::env::set_var("O2_SECRET_STORE_REFS_ENABLED", "true") };
+            config::refresh_config().unwrap();
+            let resp = call.await;
+            // SAFETY: as above.
+            unsafe { std::env::remove_var("O2_SECRET_STORE_REFS_ENABLED") };
+            config::refresh_config().unwrap();
+            let status = resp.status();
+            let bytes = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+            // A meta store without the members table answers unavailable; both are refusals.
+            let refused = [
+                (StatusCode::FORBIDDEN, "secret_use_denied"),
+                (StatusCode::SERVICE_UNAVAILABLE, "permissions_unavailable"),
+            ];
+            assert!(
+                refused.contains(&(status, body["code"].as_str().unwrap_or_default())),
+                "{status} {body}"
+            );
+        }
+
+        #[tokio::test]
+        async fn run_now_refuses_a_person_without_use_of_a_destination_secret() {
+            let user = denied_user();
+            let id = config_sending_a_secret_header(&user).await;
+            assert_refused_with_refs_enabled(detect_anomalies(
+                Path(("ad_org1".to_string(), id)),
+                user,
+            ))
+            .await;
+        }
+
+        #[tokio::test]
+        async fn run_now_refuses_when_the_destination_set_is_unreadable() {
+            let id = config::ider::ksuid();
+            stored_config_with("ad_org1", &id, true, json!({"not": "a list"})).await;
+            let user = denied_user();
+            let refused = run_now_secret_refusal("ad_org1", &id, &user.0.user_id)
+                .await
+                .expect("an unreadable destination set must refuse the run");
+            assert_eq!(refused.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        }
+
+        /// The alert manual trigger falls back to a detection run for an anomaly id.
+        #[cfg(feature = "enterprise")]
+        #[tokio::test]
+        async fn alert_trigger_of_an_anomaly_refuses_a_person_without_use_of_a_destination_secret()
+        {
+            use infra::table::entity::{alerts, folders};
+
+            let db = infra::db::get_orm_client_rw().await;
+            let backend = db.get_database_backend();
+            let schema = Schema::new(backend);
+            for mut table in [
+                schema.create_table_from_entity(folders::Entity),
+                schema.create_table_from_entity(alerts::Entity),
+            ] {
+                db.execute(backend.build(table.if_not_exists()))
+                    .await
+                    .unwrap();
+            }
+            let user = denied_user();
+            let id = config_sending_a_secret_header(&user).await;
+            assert_refused_with_refs_enabled(crate::request::alerts::trigger_alert(
+                Path(("ad_org1".to_string(), id)),
+                user,
+            ))
+            .await;
+        }
+
         #[tokio::test]
         async fn detect_and_train_on_a_disabled_config_answer_before_the_stream_check() {
             fake_checker();
-            let id = config::ider::uuid();
+            let id = config::ider::ksuid();
             stored_config("ad_org1", &id, false).await;
             let detected =
                 detect_anomalies(Path(("ad_org1".to_string(), id.clone())), denied_user()).await;

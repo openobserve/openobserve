@@ -32,6 +32,7 @@ const CONFIG: AssistantServerConfig = {
   aiEnabled: true,
   rbacEnabled: true,
   persistence: true,
+  sharing: true,
   publicLinks: true,
   publicMaxExpiryDays: 30,
   rcaEnabled: false,
@@ -190,6 +191,16 @@ describe("gate order (10 §5)", () => {
     expect(cap(noShare.handle)).toMatchObject({ canShare: "no", reasonCode: "no_share" });
   });
 
+  it("keeps history but drops the no-share reason when the deployment turns sharing off", async () => {
+    const off = setup({ config: { ...CONFIG, sharing: false }, isOrgAdmin: false, role: "editor" });
+    await flushPromises();
+    expect(cap(off.handle)).toMatchObject({
+      persistence: true,
+      sharing: false,
+      reasonCode: "available",
+    });
+  });
+
   it("allows the chord only on available and unhealthy", async () => {
     const oss = setup({ edition: { isEnterprise: false, isCloud: false } });
     const off = setup({ config: { ...CONFIG, aiEnabled: false } });
@@ -309,6 +320,40 @@ describe("B-06 capabilities", () => {
       "rcaChatMode",
     ])
       expect(cap(handle)).not.toHaveProperty(flag);
+  });
+
+  it("reads the enabled toolsets by the name the agent calls them, and none when unlisted", async () => {
+    const toolsets = [
+      { id: "a", name: "Datadog Prod", enabled: true },
+      { id: "b", name: "grafana", enabled: false },
+      { id: "c", name: "pagerduty", enabled: true },
+    ];
+    const { handle } = setup({ b06: { can_chat: true, toolsets } });
+    await flushPromises();
+    expect(cap(handle).toolsets).toEqual(["datadog-prod", "pagerduty"]);
+    const none = setup({ b06: { can_chat: true, toolsets: [] } });
+    await flushPromises();
+    expect(cap(none.handle)).not.toHaveProperty("toolsets");
+  });
+
+  it("marks a role that may list its chats, and only when the server says so", async () => {
+    const reads = setup({ b06: { can_chat: false, can_read_history: true } as never });
+    await flushPromises();
+    expect(cap(reads.handle).canReadHistory).toBe(true);
+    const silent = setup({ b06: { can_chat: false } as never });
+    await flushPromises();
+    expect(cap(silent.handle)).not.toHaveProperty("canReadHistory");
+  });
+
+  it("takes whether the caller may read shares from the server", async () => {
+    for (const [read, expected] of [
+      [false, "no"],
+      [true, "yes"],
+    ] as const) {
+      const { handle } = setup({ b06: { can_chat: true, can_read_shares: read } as never });
+      await flushPromises();
+      expect(cap(handle).canShareRead).toBe(expected);
+    }
   });
 
   it("reads the server's unreachable health as down, so the gate says unhealthy", async () => {

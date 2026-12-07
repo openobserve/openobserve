@@ -320,6 +320,7 @@ import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import config from "@/aws-exports";
+import useIsMetaOrg from "@/composables/useIsMetaOrg";
 import usersService from "@/services/users";
 import UpdateUserRole from "@/components/iam/users/UpdateRole.vue";
 import AddUser from "@/components/iam/users/AddUser.vue";
@@ -362,6 +363,7 @@ export default defineComponent({
   setup() {
     const store = useStore();
     const router = useRouter();
+    const { selectMetaOrg } = useIsMetaOrg();
     const { t } = useI18nTyped();
     const showUpdateUserDialog: any = ref(false);
     const showAddUserDialog: any = ref(false);
@@ -535,6 +537,14 @@ export default defineComponent({
         onSelect: (row) => addRoutePush(row),
         visible: canEditRow,
         dataTest: (_row, index) => `edit-basic-user-${index}`,
+      },
+      {
+        id: "signInMethods",
+        label: t("settings.signInMethods.tab"),
+        icon: "key",
+        onSelect: (row) => openSignInMethods(row),
+        visible: (row) => row.status != "pending" && canManageSignIn(row),
+        dataTest: (row) => `sign-in-methods-${row.email}`,
       },
       {
         id: "block",
@@ -1312,7 +1322,19 @@ export default defineComponent({
         });
         await getOrgMembers(true);
         updateUserActions();
-        if (operationType == "created") {
+        if (operationType == "created" && res.existing_sso_account) {
+          toast({
+            message: t("iam.user.userAddedExistingSso"),
+            variant: "warning",
+          });
+        } else if (operationType == "created" && data?.signs_in_with_sso) {
+          toast({
+            message: t("iam.user.userAddedSso", {
+              name: raw(data.first_name || data.email),
+            }),
+            variant: "success",
+          });
+        } else if (operationType == "created") {
           toast({
             message: t("iam.user.userAddedSuccess"),
             variant: "success",
@@ -1503,6 +1525,37 @@ export default defineComponent({
     const canInvite = computed(
       () => currentUserRole.value === "admin" || currentUserRole.value === "root",
     );
+
+    // Self-hosted sign-in is managed in _meta, where only root speaks for every domain; root never gets SSO.
+    const canManageSignIn = (row: any): boolean => {
+      if (String(row.role).toLowerCase() === "root") return false;
+      if (config.isCloud === "true") return canInvite.value;
+      return !!store.state.zoConfig?.sso_enabled && currentUserRole.value === "root";
+    };
+
+    const openSignInMethods = (row: any) => {
+      if (config.isCloud !== "true") selectMetaOrg();
+      router.push(signInMethodsRoute(row));
+    };
+
+    // Opens the failed sign-ins searched for the row's email.
+    const signInMethodsRoute = (row: any) => {
+      const query = { view: "refused", q: row.rawEmail ?? row.email };
+      if (config.isCloud === "true") {
+        return {
+          name: "orgDomainMapping",
+          query: {
+            ...query,
+            tab: "signin",
+            org_identifier: store.state.selectedOrganization.identifier,
+          },
+        };
+      }
+      return {
+        name: "domainManagement",
+        query: { ...query, org_identifier: store.state.zoConfig.meta_org },
+      };
+    };
 
     const openInviteDialog = (email = "") => {
       inviteInitialEmail.value = email;

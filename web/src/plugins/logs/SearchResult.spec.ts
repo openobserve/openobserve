@@ -81,6 +81,19 @@ vi.mock("@/plugins/logs/logsDoors", async (importOriginal) => ({
   currentUserOrgKey: () => "u|org-a",
 }));
 
+// Spy on what reaches the clipboard while keeping the real helper.
+const clipboardSpy = vi.hoisted(() => vi.fn());
+vi.mock("@/utils/clipboard", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/utils/clipboard")>();
+  return {
+    ...actual,
+    copyToClipboard: (...args: Parameters<typeof actual.copyToClipboard>) => {
+      clipboardSpy(...args);
+      return actual.copyToClipboard(...args);
+    },
+  };
+});
+
 vi.mock("@/components/common/LoadingProgress.vue", () => ({
   default: {
     name: "LoadingProgress",
@@ -146,6 +159,28 @@ describe("SearchResult Component", () => {
     });
 
     await flushPromises();
+  });
+
+  describe("query function warning", () => {
+    const warningText = async (functionError: unknown) => {
+      wrapper.vm.searchObj.loading = false;
+      wrapper.vm.searchObj.data.functionError = functionError;
+      wrapper.vm.isFunctionErrorOpen = true;
+      await flushPromises();
+      return wrapper.find('[data-test="log-search-result-function-error"] pre').text();
+    };
+
+    it("shows a list of messages as text, not as escaped JSON", async () => {
+      const text = await warningText(['error[E203]: syntax error\n  "x" is not valid']);
+      expect(text).toBe('error[E203]: syntax error\n  "x" is not valid');
+      expect(text).not.toContain("\\n");
+      expect(text).not.toContain('\\"');
+    });
+
+    it("unwraps a message that arrives as JSON text", async () => {
+      const text = await warningText(JSON.stringify(["bad\nfunction"]));
+      expect(text).toBe("bad\nfunction");
+    });
   });
 
   afterEach(() => {
@@ -498,6 +533,26 @@ describe("SearchResult Component", () => {
       await wrapper.vm.copyLogToClipboard(mockLog, false);
 
       expect(typeof wrapper.vm.copyLogToClipboard).toBe("function");
+    });
+
+    it("copies a text cell value without surrounding quotes", async () => {
+      clipboardSpy.mockClear();
+
+      await wrapper.vm.copyLogToClipboard("slackb.com");
+
+      expect(clipboardSpy).toHaveBeenCalledWith("slackb.com", expect.anything(), expect.anything());
+    });
+
+    it("still copies an object as JSON", async () => {
+      clipboardSpy.mockClear();
+
+      await wrapper.vm.copyLogToClipboard({ env: "prod" });
+
+      expect(clipboardSpy).toHaveBeenCalledWith(
+        '{"env":"prod"}',
+        expect.anything(),
+        expect.anything(),
+      );
     });
   });
 

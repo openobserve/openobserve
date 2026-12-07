@@ -53,7 +53,7 @@ use crate::common::meta::http::HttpResponse as MetaHttpResponse;
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Enrichment Table", "operation": "create"})),
-        ("x-o2-mcp" = json!({"description": "Create/update enrichment table", "category": "enrichment"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Create/update enrichment table", "category": "enrichment"}))
     )
 )]
 pub async fn save_enrichment_table(
@@ -248,7 +248,7 @@ pub struct EnrichmentTableUrlRequest {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Enrichment Table", "operation": "create"})),
-        ("x-o2-mcp" = json!({"description": "Create table from URL", "category": "enrichment"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Create table from URL", "category": "enrichment"}))
     )
 )]
 pub async fn save_enrichment_table_from_url(
@@ -881,9 +881,9 @@ mod tests {
 
         /// One caller who may only create tables and one who may only edit `table`.
         fn creator_and_editor(table: &str) -> (String, String) {
-            let creator = format!("{}@example.com", config::ider::uuid());
+            let creator = format!("{}@example.com", config::ider::ksuid());
             grant(&creator, &[("enrichment_tables", Target::All, "POST")]);
-            let editor = format!("{}@example.com", config::ider::uuid());
+            let editor = format!("{}@example.com", config::ider::ksuid());
             grant(&editor, &[("enrichment_tables", Target::One(table), "PUT")]);
             (creator, editor)
         }

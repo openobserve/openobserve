@@ -18,30 +18,34 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <OSkeleton
     v-if="view.state === 'loading'"
     type="rect"
-    class="size-7.5 shrink-0 max-md:size-11 pointer-coarse:size-11"
+    class="size-7 shrink-0"
     data-test="assistant-header-skeleton"
   />
   <template v-else-if="view.state !== 'hidden'">
     <OButton
       ref="button"
-      variant="ghost"
-      size="icon-toolbar"
+      variant="ai-subtle"
+      size="icon-xs-sq"
       data-test="menu-link-ai-item"
       data-entry="ai-entry-header-ask"
       :data-state="view.state"
       :aria-label="view.name"
       :class="[
-        'relative max-md:min-h-11 max-md:min-w-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11',
+        'relative max-md:after:absolute max-md:after:-inset-2 pointer-coarse:after:absolute pointer-coarse:after:-inset-2',
         view.state === 'open' ? OPEN_CLASS : '',
       ]"
       @click="onClick"
     >
       <span class="relative inline-flex">
-        <AssistantSpark
-          :size="20"
-          :working="view.state === 'working'"
-          :muted="view.state === 'off'"
-        />
+        <span
+          class="inline-flex transition-transform duration-600 ease-in-out group-hover:rotate-180 motion-reduce:transition-none"
+        >
+          <AssistantSpark
+            :size="20"
+            :working="view.state === 'working'"
+            :muted="view.state === 'off'"
+          />
+        </span>
         <!-- Anchored by its start edge so a needs-you count grows away from the icon, not over it -->
         <span
           v-if="view.signal"
@@ -57,6 +61,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <span
           v-else-if="view.badge"
           aria-hidden="true"
+          data-test="menu-link-ai-badge"
           class="rounded-default bg-surface-base text-text-secondary absolute -end-1.5 -top-1.5 inline-flex size-3.5 items-center justify-center"
         >
           <OIcon :name="assistantGlyph[view.badge]" size="xs" />
@@ -188,7 +193,7 @@ interface HeaderView {
   tooltip: I18nText;
   signal: AssistantSignal | null;
   count?: number;
-  badge: "locked" | "notSetUp" | null;
+  badge: "locked" | null;
   /** The pitch or setup card a click opens instead of the container. */
   dialog: GateReason | null;
 }
@@ -336,11 +341,9 @@ function gateView(): HeaderView | null {
     };
   if (gate === "not_configured") {
     if (!capability.value.isAdmin) return plain("hidden", raw(""), raw(""));
-    return {
-      ...plain("off", t("assistant.header.offName", p), t("assistant.gate.notConfigured.title", p)),
-      badge: "notSetUp",
-      dialog: "not_configured",
-    };
+    // The setup dialog a click opens already says it isn't set up, so the button stays at rest.
+    const name = t("assistant.header.tooltip", p);
+    return { ...plain("idle", name, name), dialog: "not_configured" };
   }
   if (gate === "no_permission" || gate === "off_for_org")
     return {
@@ -533,7 +536,7 @@ function closeDialog(): void {
 }
 
 function onGateAction(cta: GateCta): void {
-  if (cta === "close" || cta === "see_plans" || cta === "open_settings") closeDialog();
+  if (cta === "close" || cta === "see_plans") closeDialog();
   if (cta !== "learn_more" || dialogGate.value === "not_entitled") return;
   // Focus stays put, so the closing sheet never hands it to the button and dismisses the dialog opening after it.
   dialogGate.value = null;
@@ -547,7 +550,7 @@ function onLockedOpen(open: boolean): void {
 
 // Ask an admin opens its own popover from the gate, so only the actions that leave close it.
 function onLockedAction(cta: GateCta): void {
-  if (cta === "learn_more" || cta === "open_settings") onLockedOpen(false);
+  if (cta === "learn_more") onLockedOpen(false);
 }
 
 function closeLearn(): void {

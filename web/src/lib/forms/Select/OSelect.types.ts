@@ -134,6 +134,8 @@ export interface SelectProps {
    * this text in the trigger instead of listing every selected label as chips.
    */
   allSelectedLabel?: I18nText;
+  /** Multi-select only: chips follow the options' order instead of the order they were picked. */
+  chipsInOptionOrder?: boolean;
   /** Allows creating new values by typing — emits @create event */
   creatable?: boolean;
   /** Optional dropdown content style passthrough */

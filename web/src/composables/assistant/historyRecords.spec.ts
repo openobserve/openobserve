@@ -31,9 +31,11 @@ import { decisionsAfterProposal } from "@/components/ai-assistant/approvals/appr
 import { parseFrame } from "./frames";
 import type { HistoryCtx } from "./historyContext";
 import {
+  cardEnding,
   grantedLedger,
   joinGrantedLedger,
   ledgerFromActivity,
+  serverCardOf,
   shownTurns,
   withGrantedRecords,
   withTargetResults,
@@ -502,5 +504,116 @@ describe("historyRecords: a replayed delete request with the server's expiry", (
 
   it("leaves a legacy request with no expiry unanswerable after a reload", () => {
     expect(cardOf(undefined)?.expiresAt).toBeUndefined();
+  });
+});
+
+describe("historyRecords: an ended turn's pending row", () => {
+  const now = 1_800_000_000_000;
+  const detailOf = (expires_at: number) =>
+    parseChatDetail({
+      session_id: "s1",
+      active_turn: false,
+      pending_approval: true,
+      turns: [{ turn_id: "t1", user: { text: "delete it" }, status: "completed", frames: [] }],
+      approvals: [{ id: "apr_1", status: "pending", expires_at }],
+    });
+
+  it("reads an expiry of 0 as unknown, so the card still waits", () => {
+    expect(cardEnding(detailOf(0), "t1", "apr_1", "delete", now)).toBeNull();
+  });
+
+  it("still expires a row past its own expiry", () => {
+    expect(cardEnding(detailOf(now * 1000 - 1), "t1", "apr_1", "delete", now)).toBe("expired");
+  });
+
+  it("holds a card with no row only 30 s past its turn's end", () => {
+    const ended = parseChatDetail({
+      session_id: "s1",
+      active_turn: false,
+      pending_approval: false,
+      last_turn_ended_at: now * 1000,
+      turns: [{ turn_id: "t1", user: { text: "delete it" }, status: "completed", frames: [] }],
+      approvals: [],
+    });
+    const hold = { expiresAt: now + 600_000, arrivedAt: now - 60_000 };
+    expect(cardEnding(ended, "t1", "apr_1", "delete", now + 29_000, hold)).toBeNull();
+    expect(cardEnding(ended, "t1", "apr_1", "delete", now + 30_000, hold)).toBe("withdrawn");
+  });
+});
+
+describe("historyRecords: a single delete card keyed on the server's id (3873-1)", () => {
+  const now = 1_800_000_000_000;
+  const card = { id: "apr_x", callId: "c1" };
+  const storedCard = { type: "confirmation_required", id: "apr_x", call_id: "c1" };
+  const detailOf = (over: Record<string, unknown> = {}) =>
+    parseChatDetail({
+      session_id: "s1",
+      active_turn: false,
+      pending_approval: true,
+      last_turn_ended_at: (now - 120_000) * 1000,
+      turns: [{ turn_id: "t1", user: { text: "delete del-me" }, status: "completed", frames: [] }],
+      approvals: [
+        {
+          id: "apr_x",
+          status: "pending",
+          expires_at: (now + 600_000) * 1000,
+          user_extends_left: 2,
+          card: storedCard,
+        },
+      ],
+      ...over,
+    });
+  const hold = { expiresAt: now + 600_000, arrivedAt: now - 120_000 };
+
+  it("stays live past the grace while its row waits, with the row's expiry", () => {
+    expect(cardEnding(detailOf(), "t1", card, "delete", now, hold)).toBeNull();
+    expect(serverCardOf(detailOf(), "t1", card, "delete", hold, now)).toEqual({
+      ending: null,
+      expires_at: now + 600_000,
+      user_extends_left: 2,
+    });
+  });
+
+  it("ends on a resolution frame that names the server's id", () => {
+    const detail = detailOf({
+      approvals: [],
+      pending_approval: false,
+      turns: [
+        {
+          turn_id: "t1",
+          user: { text: "delete del-me" },
+          status: "completed",
+          frames: [{ type: "confirmation_resolved", id: "apr_x", approved: true, at: 1 }],
+        },
+      ],
+    });
+    expect(cardEnding(detail, "t1", card, "delete", now)).toBe("approved_elsewhere");
+  });
+
+  it("reads its call's result as an answer when no row or resolution is stored", () => {
+    const detail = detailOf({
+      approvals: [],
+      active_turn: true,
+      turns: [
+        {
+          turn_id: "t1",
+          user: { text: "delete del-me" },
+          status: "running",
+          frames: [{ type: "tool_result", call_id: "c1", success: true }],
+        },
+      ],
+    });
+    expect(cardEnding(detail, "t1", card, "delete", now)).toBe("approved_elsewhere");
+  });
+
+  it("still finds the row for a card cached under its tool call", () => {
+    expect(cardEnding(detailOf(), "t1", "c1", "delete", now, hold)).toBeNull();
+    expect(serverCardOf(detailOf(), "t1", "c1", "delete", hold, now).expires_at).toBe(
+      now + 600_000,
+    );
+    const denied = detailOf({
+      approvals: [{ id: "apr_x", status: "denied", card: { ...storedCard } }],
+    });
+    expect(cardEnding(denied, "t1", "c1", "delete", now)).toBe("declined_elsewhere");
   });
 });

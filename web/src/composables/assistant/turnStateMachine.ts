@@ -18,6 +18,7 @@ import type { I18nKey, I18nText, TranslateFn } from "@/types/i18n";
 import { sqlStreamOf } from "@/utils/assistant/explorerRoutes";
 
 import { DEFAULT_AGENT, agentIdOf, agentName } from "./agents";
+import { isVendorLabel } from "./vendorTools";
 import {
   ERROR_LEDGER,
   isAssistantErrorCode,
@@ -333,8 +334,9 @@ export function stepDoneLabel(tool: string): { key: I18nKey; params: Record<stri
     : { key: "assistant.steps.step.ranTool", params: { tool: toolWords(tool) } };
 }
 
-/** A tool name as words, so no row reads a raw identifier: "o2_GetAlertHistory" is "get alert history". */
+/** A tool name as words: "o2_GetAlertHistory" is "get alert history"; a toolset's `toolset · tool` stays as named. */
 export function toolWords(tool: string): string {
+  if (isVendorLabel(tool)) return tool;
   return tool
     .replace(/^o2_/, "")
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
@@ -876,8 +878,10 @@ export function elapsedText(ms: number, t: TranslateFn): I18nText {
   return t("assistant.turn.elapsedMinutes", { m: Math.floor(total / 60), s: total % 60 });
 }
 
-function mutationVerb(tool: string): "create" | "update" | "delete" | null {
+function mutationVerb(tool: string): "create" | "update" | "delete" | "deleteRequest" | null {
   const name = tool.replace(/^o2_/, "");
+  // `o2_delete` only queues the target for approval at turn end; named deletes run it.
+  if (/^delete$/i.test(name)) return "deleteRequest";
   if (/^delete/i.test(name)) return "delete";
   if (/^update/i.test(name)) return "update";
   if (/^create/i.test(name)) return "create";

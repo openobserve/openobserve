@@ -20,9 +20,21 @@ vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: vi.fn() }));
 vi.mock("@/utils/query/sqlDiagnostics", () => ({
   rangesFromServerError: vi.fn().mockResolvedValue([]),
 }));
+vi.mock("@/services/alerts", () => ({
+  default: { create_by_alert_id: vi.fn(), update_by_alert_id: vi.fn() },
+}));
 
+import { cloneDeep } from "lodash-es";
 import searchService from "@/services/search";
-import { validateSqlQuery, type AlertFormData, type ValidationContext } from "./alertValidation";
+import alertsService from "@/services/alerts";
+import { prepareAndSaveAlert } from "./alertPayload";
+import {
+  saveAlertJson,
+  validateSqlQuery,
+  type AlertFormData,
+  type JsonValidationContext,
+  type ValidationContext,
+} from "./alertValidation";
 
 const formData = {
   stream_name: "logs",
@@ -77,5 +89,310 @@ describe("validateSqlQuery rejection handling", () => {
 
     expect(unhandled).not.toHaveBeenCalled();
     await expect(context.validateSqlQueryPromise.value).rejects.toBe("function_error");
+  });
+});
+
+describe("saveAlertJson with a builder (custom condition) alert", () => {
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const builderTree = (rootOperator: "AND" | "OR", nestedOperator: "AND" | "OR") => ({
+    filterType: "group",
+    logicalOperator: rootOperator,
+    groupId: "g0",
+    conditions: [
+      {
+        filterType: "condition",
+        column: "level",
+        operator: "=",
+        value: "error",
+        ignore_case: false,
+        logicalOperator: rootOperator,
+        id: "c1",
+      },
+      {
+        filterType: "group",
+        logicalOperator: nestedOperator,
+        groupId: "g1",
+        conditions: [
+          {
+            filterType: "condition",
+            column: "code",
+            operator: ">=",
+            value: "500",
+            logicalOperator: nestedOperator,
+            id: "c2",
+          },
+          {
+            filterType: "condition",
+            column: "message",
+            operator: "contains",
+            value: "timeout",
+            logicalOperator: nestedOperator,
+            id: "c3",
+          },
+          {
+            filterType: "condition",
+            column: "trace_id",
+            operator: "is_null",
+            value: "",
+            logicalOperator: nestedOperator,
+            id: "c4",
+          },
+        ],
+      },
+    ],
+  });
+
+  const builderAlert = (conditions: unknown, type = "custom") => ({
+    name: "builder_alert",
+    stream_type: "logs",
+    stream_name: "app",
+    is_real_time: false,
+    query_condition: {
+      type,
+      conditions,
+      sql: type === "sql" ? "SELECT level FROM app" : "",
+      promql: null,
+      promql_condition: null,
+      aggregation: null,
+      vrl_function: null,
+      multi_time_range: [],
+    },
+    trigger_condition: {
+      period: 10,
+      operator: ">=",
+      frequency: 5,
+      cron: "",
+      threshold: 3,
+      silence: 10,
+      frequency_type: "minutes",
+      timezone: "UTC",
+    },
+    destinations: ["slack"],
+    context_attributes: [],
+    enabled: true,
+  });
+
+  const run = async (alert: unknown) => {
+    vi.mocked(alertsService.create_by_alert_id).mockResolvedValue({ data: {} } as any);
+    vi.mocked(searchService.search).mockResolvedValue({ data: {} } as any);
+    const t = ((key: string) => key) as JsonValidationContext["t"];
+    const store = {
+      state: { selectedOrganization: { identifier: "default" }, userInfo: { email: "a@b.c" } },
+    };
+    const validationErrors = { value: [] as string[] };
+    const showJsonEditorDialog = { value: true };
+    const context: JsonValidationContext = {
+      store,
+      t,
+      streams: { value: { logs: [{ name: "app" }] } },
+      getStreams: vi.fn(),
+      getParser: () => true,
+      buildQueryPayload: () => ({ query: { start_time: 0, sql: "" }, aggs: {} }),
+      prepareAndSaveAlert: async (data: any) => {
+        await prepareAndSaveAlert(data, {
+          store,
+          t,
+          props: { isUpdated: false },
+          emit: vi.fn(),
+          router: { currentRoute: { value: { query: {} } } },
+          isAggregationEnabled: { value: false },
+          activeFolderId: { value: "default" },
+          handleAlertError: vi.fn(),
+        });
+      },
+    };
+    await saveAlertJson(
+      JSON.stringify(alert),
+      { destinations: [{ name: "slack" }] },
+      validationErrors,
+      showJsonEditorDialog,
+      vi.fn(),
+      context,
+    );
+    const call = vi.mocked(alertsService.create_by_alert_id).mock.calls[0];
+    return { errors: validationErrors.value, saved: call?.[1] as any };
+  };
+
+  it.each([
+    ["AND", "OR"],
+    ["OR", "AND"],
+  ] as const)("saves a %s root with a nested %s group unchanged", async (root, nested) => {
+    const tree = builderTree(root, nested);
+    const { errors, saved } = await run(builderAlert(cloneDeep(tree)));
+
+    expect(errors).toEqual([]);
+    expect(saved.query_condition.conditions).toEqual({ version: 2, conditions: tree });
+  });
+
+  it("accepts the backend's version 2 envelope as is", async () => {
+    const envelope = { version: 2, conditions: builderTree("AND", "OR") };
+    const { errors, saved } = await run(builderAlert(cloneDeep(envelope)));
+
+    expect(errors).toEqual([]);
+    expect(saved.query_condition.conditions).toEqual(envelope);
+  });
+
+  it("fills value for a unary leaf that omits it, as the backend requires", async () => {
+    const tree: any = builderTree("AND", "OR");
+    delete tree.conditions[1].conditions[2].value;
+    const { errors, saved } = await run(builderAlert(tree));
+
+    expect(errors).toEqual([]);
+    expect(saved.query_condition.conditions.conditions.conditions[1].conditions[2].value).toBe("");
+  });
+
+  it("still saves a legacy or/and alert with its conditions", async () => {
+    const legacy = { or: [{ column: "level", operator: "=", value: "error", ignore_case: false }] };
+    const { errors, saved } = await run(builderAlert(cloneDeep(legacy)));
+
+    expect(errors).toEqual([]);
+    expect(saved.query_condition.conditions).toEqual(legacy);
+  });
+
+  it("fills value for a unary leaf of a legacy or/and alert", async () => {
+    const legacy = { and: [{ column: "trace_id", operator: "is_null" }] };
+    const { errors, saved } = await run(builderAlert(legacy));
+
+    expect(errors).toEqual([]);
+    expect(saved.query_condition.conditions).toEqual({
+      and: [{ column: "trace_id", operator: "is_null", value: "" }],
+    });
+  });
+
+  it("still converts a legacy items alert to the backend shape", async () => {
+    const legacy = {
+      groupId: "g",
+      label: "and",
+      items: [{ column: "level", operator: "=", value: "error", ignore_case: true, id: "1" }],
+    };
+    const { errors, saved } = await run(builderAlert(legacy));
+
+    expect(errors).toEqual([]);
+    expect(saved.query_condition.conditions).toEqual({
+      and: [{ column: "level", operator: "=", value: "error", ignore_case: true }],
+    });
+  });
+
+  it("leaves an SQL alert's conditions handling as before", async () => {
+    const { errors, saved } = await run(builderAlert(builderTree("AND", "OR"), "sql"));
+
+    expect(errors).toEqual([]);
+    expect(saved.query_condition.conditions).toEqual({});
+  });
+
+  it.each([
+    [
+      "a leaf without logicalOperator",
+      (tree: any) => delete tree.conditions[0].logicalOperator,
+      "alerts.validation.conditionLogicalOperator",
+    ],
+    [
+      "a lower-case logicalOperator",
+      (tree: any) => (tree.conditions[1].conditions[0].logicalOperator = "or"),
+      "alerts.validation.conditionLogicalOperator",
+    ],
+    [
+      "an operator the backend does not know",
+      (tree: any) => (tree.conditions[1].conditions[1].operator = "like"),
+      "alerts.validation.invalidOperatorInCondition",
+    ],
+    [
+      "a leaf without a column",
+      (tree: any) => (tree.conditions[0].column = ""),
+      "alerts.validation.conditionIncomplete",
+    ],
+    [
+      "a binary leaf without a value",
+      (tree: any) => delete tree.conditions[0].value,
+      "alerts.validation.conditionIncomplete",
+    ],
+    [
+      "a nested group without logicalOperator",
+      (tree: any) => delete tree.conditions[1].logicalOperator,
+      "alerts.validation.invalidConditionGroup",
+    ],
+    [
+      "an item with an unknown filterType",
+      (tree: any) => (tree.conditions[0].filterType = "rule"),
+      "alerts.validation.invalidConditionGroup",
+    ],
+    [
+      "a non-boolean ignore_case",
+      (tree: any) => (tree.conditions[0].ignore_case = "yes"),
+      "alerts.validation.ignoreCaseBoolean",
+    ],
+    [
+      "a non-boolean case_insensitive",
+      (tree: any) => (tree.conditions[1].conditions[0].case_insensitive = "false"),
+      "alerts.validation.caseInsensitiveBoolean",
+    ],
+    [
+      "an empty in list",
+      (tree: any) => Object.assign(tree.conditions[1].conditions[0], { operator: "in", value: [] }),
+      "alerts.validation.invalidConditionValue",
+    ],
+    [
+      "an in list with an object item",
+      (tree: any) =>
+        Object.assign(tree.conditions[1].conditions[0], { operator: "not_in", value: [{}] }),
+      "alerts.validation.invalidConditionValue",
+    ],
+    [
+      "a starts_with without a scalar value",
+      (tree: any) =>
+        Object.assign(tree.conditions[1].conditions[1], { operator: "starts_with", value: null }),
+      "alerts.validation.invalidConditionValue",
+    ],
+    [
+      "a regex that is not a string",
+      (tree: any) => Object.assign(tree.conditions[0], { operator: "re_match", value: 5 }),
+      "alerts.validation.invalidConditionValue",
+    ],
+    [
+      "a root group with a bad logicalOperator",
+      (tree: any) => (tree.logicalOperator = "XOR"),
+      "alerts.validation.invalidConditionsFormat",
+    ],
+  ])("rejects %s before calling the server", async (_name, breakIt, error) => {
+    const tree = builderTree("AND", "OR");
+    breakIt(tree);
+    const { errors, saved } = await run(builderAlert(tree));
+
+    expect(errors).toContain(error);
+    expect(saved).toBeUndefined();
+  });
+
+  it("saves the extended operators with values the backend accepts", async () => {
+    const tree: any = builderTree("AND", "OR");
+    Object.assign(tree.conditions[1].conditions[0], { operator: "in", value: ["500", 503] });
+    Object.assign(tree.conditions[1].conditions[1], {
+      operator: "re_match",
+      value: "time(out)?",
+      case_insensitive: true,
+    });
+    tree.conditions[0].operator = "starts_with";
+    const { errors, saved } = await run(builderAlert(cloneDeep(tree)));
+
+    expect(errors).toEqual([]);
+    expect(saved.query_condition.conditions).toEqual({ version: 2, conditions: tree });
+  });
+
+  it("rejects a bad leaf inside a version 2 envelope", async () => {
+    const tree: any = builderTree("AND", "OR");
+    tree.conditions[1].conditions[0].logicalOperator = "and";
+    const { errors, saved } = await run(builderAlert({ version: 2, conditions: tree }));
+
+    expect(errors).toContain("alerts.validation.conditionLogicalOperator");
+    expect(saved).toBeUndefined();
+  });
+
+  it("rejects a version 2 envelope without a group", async () => {
+    const { errors, saved } = await run(builderAlert({ version: 2 }));
+
+    expect(errors).toContain("alerts.validation.invalidConditionsFormat");
+    expect(saved).toBeUndefined();
   });
 });

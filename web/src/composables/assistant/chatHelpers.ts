@@ -138,3 +138,15 @@ export function markdownMessage(
     contentBlocks: [...(extra ?? []), { type: "text", text }],
   } as ChatMessage;
 }
+
+/** The org's display name; the identifier only when neither the selection nor the org list names it. */
+export function orgDisplayName(
+  id: string,
+  selected: { identifier?: unknown; label?: unknown } | null | undefined,
+  organizations?: readonly { identifier?: unknown; name?: unknown }[] | null,
+): string {
+  if (selected?.identifier === id && selected?.label) return String(selected.label);
+  // An org picked from the URL or restored from this browser is selected without a label.
+  const listed = organizations?.find((org) => org?.identifier === id)?.name;
+  return listed ? String(listed) : id;
+}

@@ -413,7 +413,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 data-test="traces-search-bar-cancel-btn"
                 size="sm-toolbar"
                 :title="t('search.cancel')"
-                class="bg-cancel-query-bg! text-button-primary-foreground! rounded-s-default! min-w-[5.875rem] rounded-e-none! [transition:box-shadow_0.3s_ease,_opacity_0.2s_ease]"
+                class="bg-cancel-query-bg! text-button-primary-foreground! rounded-s-default! min-w-[5.875rem] shrink-0 rounded-e-none! [transition:box-shadow_0.3s_ease,_opacity_0.2s_ease]"
                 @click="cancelQueryData"
                 >{{ t("search.cancel") }}</OButton
               >
@@ -426,7 +426,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :aria-label="showRunQueryPending ? t('search.runQueryPendingLabel') : undefined"
                 size="sm-toolbar"
                 :title="t('search.runQuery')"
-                class="min-w-[5.875rem] [transition:box-shadow_0.3s_ease,_opacity_0.2s_ease]"
+                class="min-w-[5.875rem] shrink-0 [transition:box-shadow_0.3s_ease,_opacity_0.2s_ease]"
                 :class="[
                   store.state.zoConfig.auto_query_enabled
                     ? 'rounded-s-default! rounded-e-none!'
@@ -738,10 +738,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OButton
           v-if="showFilterBuilder && isAiEnabled"
           data-test="traces-search-bar-filter-builder-ai-btn"
-          variant="ghost"
+          variant="ai-subtle"
           size="icon-toolbar"
           :aria-label="t('search.aiModeIconAlt')"
-          class="rounded-default border-card-glass-border! absolute! top-0.75 right-1 z-51 h-7.5! min-h-7.5! w-7.5! min-w-7.5! border!"
+          class="rounded-default absolute! top-0.75 right-1 z-51 h-7.5! min-h-7.5! w-7.5! min-w-7.5!"
           @click="openAiFromBuilder"
         >
           <AssistantSpark :size="16" />
@@ -856,6 +856,7 @@ import {
 import { useQueryPlaceholder } from "@/components/logs/useQueryPlaceholder";
 import { useTracesAlertAction } from "@/plugins/traces/composables/useTracesAlertAction";
 import { getAlertSource } from "@/utils/alerts/alertSourceRegistry";
+import { timestampToTimezoneDate } from "@/utils/timezone";
 import { resolveTracesFilter } from "@/utils/traces/resolveTracesFilter";
 import { activeScopePredicate, isTracesScope, withScope } from "@/utils/traces/tracesScope";
 import {
@@ -1138,12 +1139,11 @@ export default defineComponent({
       if (props.assistantSet.has(field)) emit("assistant-set-cleared", field);
     };
 
-    const onRecentEditorEdit = (isBlank = false, wasBlank = false) => {
+    const onRecentEditorEdit = (isBlank = false, _wasBlank = false) => {
       clearAssistantSet("query");
       recentFocusDismissed = false;
       recentFocusOpen.value = recentsOpenAfterEdit(
         recentFocusOpen.value,
-        wasBlank,
         recentSearchesEnabled.value && isBlank,
       );
     };
@@ -1211,6 +1211,7 @@ export default defineComponent({
       updateFieldKeywords,
       updateStreamKeywords,
       resolveFieldValues,
+      resolveFieldValuesDetailed,
       setValuesTimeRange,
     } = useSqlSuggestions();
 
@@ -1254,7 +1255,7 @@ export default defineComponent({
       toFilterFields(searchObj.data.stream.selectedStreamFields ?? []),
     );
     const loadFilterBuilderValues = (field: string, search: string) =>
-      resolveFieldValues(field, { prefix: search });
+      resolveFieldValuesDetailed(field, { prefix: search });
     // Returns whether the change should search now, the same rule a field-list click follows.
     const onFilterBuilderQuery = (sql: string): boolean => {
       searchObj.data.editorValue = sql;
@@ -1523,7 +1524,7 @@ export default defineComponent({
       if (value.userChangedValue === true) clearAssistantSet("time");
       if (
         value.valueType == "absolute" &&
-        searchObj.data.stream.selectedStream.length > 0 &&
+        !!searchObj.data.stream.selectedStream?.value &&
         searchObj.data.datetime.queryRangeRestrictionInHour > 0 &&
         Object.prototype.hasOwnProperty.call(value, "selectedDate") &&
         Object.prototype.hasOwnProperty.call(value, "selectedTime") &&
@@ -1536,12 +1537,18 @@ export default defineComponent({
           searchObj.data.datetime.queryRangeRestrictionInHour * 60 * 60 * 1000000;
 
         if (parseInt(newStartTime) > parseInt(value.startTime)) {
+          toast({
+            variant: "warning",
+            message: t("logs.searchBar.rangeExceedsLimit", {
+              hours: searchObj.data.datetime.queryRangeRestrictionInHour,
+            }),
+          });
           value.startTime = newStartTime;
 
           value.selectedDate.from = timestampToTimezoneDate(
             value.startTime / 1000,
             store.state.timezone,
-            "yyyy/MM/DD",
+            "yyyy/MM/dd",
           );
           value.selectedTime.startTime = timestampToTimezoneDate(
             value.startTime / 1000,

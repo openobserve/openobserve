@@ -178,7 +178,6 @@
           <AiEntryButton
             v-bind="fieldDoor(String(key), value[key])"
             appearance="menu-item"
-            reveal
             @opened="closeOnAdd"
           />
           <AiEntryButton
@@ -206,8 +205,9 @@
           <span class="log-key">{{ key }}</span
           ><span class="log-separator">: </span
           ><span
+            ><span v-if="value[key] === null" class="log-null">{{ raw("null") }}</span
             ><ChunkedContent
-              v-if="getContentSize(value[key]) > 50000"
+              v-else-if="getContentSize(value[key]) > 50000"
               :data="value[key]"
               :field-key="`json_preview_${key}`"
               :query-string="scopeHighlightQuery(highlightQuery, String(key))"
@@ -215,6 +215,7 @@
               v-else
               :data="getDisplayValue(key, value[key])"
               :show-braces="false"
+              :show-quotes="typeof value[key] === 'string'"
               :query-string="scopeHighlightQuery(highlightQuery, String(key))" /></span
           ><span v-if="index < Object.keys(value).length - 1">,</span>
         </span>
@@ -273,7 +274,7 @@ import { scopeHighlightQuery } from "@/composables/useTextHighlighter";
 import { useTheme } from "@/composables/useTheme";
 import EqualIcon from "@/components/icons/EqualIcon.vue";
 import NotEqualIcon from "@/components/icons/NotEqualIcon.vue";
-import { useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped } from "@/types/i18n";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import { useRouter } from "vue-router";
 import AppTabs from "@/components/common/AppTabs.vue";
@@ -946,6 +947,7 @@ export default {
     return {
       scopeHighlightQuery,
       t,
+      raw,
       copyLogToClipboard,
       getImageURL,
       addSearchTerm,

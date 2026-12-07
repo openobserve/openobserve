@@ -168,6 +168,7 @@ mod tests {
         let sample = config::meta::self_reporting::usage::UsageData::init_for_reflection();
 
         // Verify key fields are populated
+        assert!(sample.org_name.is_some());
         assert!(sample.trace_id.is_some());
         assert!(sample.cached_ratio.is_some());
         assert!(sample.scan_files.is_some());

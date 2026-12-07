@@ -15,11 +15,11 @@
 
 import { describe, expect, it } from "vitest";
 
-import { belowUsageOf, grantsChat } from "./assistant_settings.queries";
+import { belowUsageOf } from "./assistant_settings.queries";
 
 const rejection = (status: number, data: unknown) => ({ response: { status, data } });
 
-describe("assistant billing and role reads", () => {
+describe("assistant billing reads", () => {
   it("reads the typed below-usage refusal, flat or in the error envelope", () => {
     expect(belowUsageOf(rejection(409, { code: "below_usage", used: 125, limit: 100 }))).toEqual({
       used: 125,
@@ -31,13 +31,5 @@ describe("assistant billing and role reads", () => {
     expect(belowUsageOf(rejection(409, { code: "conflict" }))).toBeNull();
     expect(belowUsageOf(rejection(400, { code: "below_usage", used: 1, limit: 0 }))).toBeNull();
     expect(belowUsageOf(new Error("offline"))).toBeNull();
-  });
-
-  it("counts chat only for a PUT or AllowAll on the assistant module", () => {
-    expect(grantsChat([{ object: "ai:_all_default", permission: "AllowPut" }])).toBe(true);
-    expect(grantsChat([{ object: "ai:_all_default", permission: "AllowAll" }])).toBe(true);
-    expect(grantsChat([{ object: "ai:_all_default", permission: "AllowGet" }])).toBe(false);
-    expect(grantsChat([{ object: "alert:x", permission: "AllowPut" }])).toBe(false);
-    expect(grantsChat("nope")).toBe(false);
   });
 });

@@ -135,12 +135,16 @@ export function rcaBlindSpotFeature(fix: RcaBlindSpotFix): "ai_toolsets" | "pipe
   return null;
 }
 
-/** The page a blind spot's button opens, or null for no button. */
-export function rcaBlindSpotRoute(fix: RcaBlindSpotFix, org: string): RouteLocationRaw | null {
+/** The page a blind spot's button opens, or null for no button; AI Toolsets is for org admins only. */
+export function rcaBlindSpotRoute(
+  fix: RcaBlindSpotFix,
+  org: string,
+  isOrgAdmin: boolean,
+): RouteLocationRaw | null {
   const query = { org_identifier: org };
   switch (fix) {
     case "connect_toolset":
-      return { name: "aiToolsets", query };
+      return isOrgAdmin ? { name: "aiToolsets", query } : null;
     case "ingest_data":
       return { name: "ingestion", query };
     case "open_pipeline":

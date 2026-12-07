@@ -585,6 +585,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               if (!open) showDownloadSubmenu = false;
             }
           "
+          @close-auto-focus="keepFocusInExplainDialog"
         >
           <template #trigger>
             <OButton
@@ -1361,6 +1362,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   data-test="logs-search-bar-filter-builder"
                   @update:query="onFilterBuilderQuery"
                   @submit="handleRunQueryFn()"
+                  @enter-commit="onFilterBuilderEnterCommit"
                   @exit="toggleFilterBuilder"
                   @focus="onFilterBuilderFocus"
                   @extra-select="pickRecentFilterRow"
@@ -1369,12 +1371,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <OButton
                 v-if="showFilterBuilder && aiButtonShown"
                 data-test="logs-search-bar-filter-builder-ai-btn"
-                variant="ghost"
+                variant="ai-subtle"
                 size="icon-toolbar"
                 :disabled="!searchObj.data.stream.selectedStream.length"
                 @click="openAiFromBuilder"
                 :aria-label="t('search.aiModeIconAlt')"
-                class="rounded-default border-card-glass-border! absolute! top-0.75 z-51 h-7.5! min-h-7.5! w-7.5! min-w-7.5! border!"
+                class="rounded-default absolute! top-0.75 z-51 h-7.5! min-h-7.5! w-7.5! min-w-7.5!"
                 :style="{ right: aiButtonRight }"
               >
                 <AssistantSpark :size="16" :muted="!searchObj.data.stream.selectedStream.length" />
@@ -1453,13 +1455,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               />
               <!-- Query editor placeholder overlay — shown when editor is empty and unfocused -->
               <div
-                v-if="
-                  searchObj.data.editorValue == '' &&
-                  searchObj.meta.queryEditorPlaceholderFlag &&
-                  !searchObj.meta.nlpMode &&
-                  !showFilterBuilder &&
-                  !recentFocusOpen
-                "
+                v-if="showEditorPlaceholder"
+                data-test="logs-search-bar-query-placeholder"
                 class="query-editor-placeholder-overlay pointer-events-none absolute top-0 right-0 bottom-0 left-0 z-1 flex items-start [padding:0.1875rem_0.5rem_0_2.15rem] select-none"
               >
                 <span class="query-editor-placeholder-typewriter">{{ editorPlaceholder }}</span>
@@ -2426,12 +2423,16 @@ export default defineComponent({
       return selected.length > 0 && selected.every((name) => targets[name]?.mode === "fts");
     });
     const loadFilterBuilderValues = (field: string, search: string) =>
-      resolveFieldValues(field, { prefix: search });
+      resolveFieldValuesDetailed(field, { prefix: search });
     const onFilterBuilderQuery = (sql: string) => {
       searchObj.data.query = sql;
       searchObj.data.editorValue = sql;
       (queryEditorRef.value as { setValue?: (v: string) => void } | null)?.setValue?.(sql);
       autoRun.request("filter");
+    };
+    // With auto-run off nothing else follows the new chip, so the Enter that made it also runs.
+    const onFilterBuilderEnterCommit = () => {
+      if (!isAutoRunActive(store.state.zoConfig ?? {}, searchObj.meta)) handleRunQueryFn();
     };
     const syntaxGuideRef = ref(null);
 
@@ -2594,6 +2595,7 @@ export default defineComponent({
       updateFunctionKeywords,
       updateStreamKeywords,
       resolveFieldValues,
+      resolveFieldValuesDetailed,
       setValuesTimeRange,
     } = useSqlSuggestions();
 
@@ -4088,6 +4090,31 @@ export default defineComponent({
               if (leftViewOrg()) return;
             } else {
               // ----- Here we are explicitly handling stream change -----
+              let selectedStreams = [];
+              if (typeof extractedObj.data.stream.selectedStream == "object") {
+                if (
+                  Object.prototype.hasOwnProperty.call(
+                    extractedObj.data.stream.selectedStream,
+                    "value",
+                  )
+                ) {
+                  selectedStreams.push(extractedObj.data.stream.selectedStream.value);
+                } else {
+                  selectedStreams.push(...extractedObj.data.stream.selectedStream);
+                }
+              } else {
+                selectedStreams.push(extractedObj.data.stream.selectedStream);
+              }
+              // Validate against the target type's streams before any state is touched.
+              const targetType = extractedObj.data.stream.streamType;
+              const targetStreamData = await getStreams(targetType, true);
+              if (leftViewOrg()) return;
+              const targetStreams = new Set((targetStreamData?.list ?? []).map((s) => s.name));
+              const streamNotExist = selectedStreams.filter((n) => !targetStreams.has(n));
+              if (streamNotExist.length > 0) {
+                let errMsg = t("search.streamNotExist").replace("[STREAM_NAME]", streamNotExist);
+                throw Object.assign(new Error(errMsg), { userFacing: true });
+              }
               searchObj.meta.sqlMode = false;
               await nextTick();
               if (leftViewOrg()) return;
@@ -4105,22 +4132,6 @@ export default defineComponent({
               // const selectedStream = cloneDeep(
               //   extractedObj.data.stream.selectedStream
               // );
-              let selectedStreams = [];
-              if (typeof extractedObj.data.stream.selectedStream == "object") {
-                if (
-                  Object.prototype.hasOwnProperty.call(
-                    extractedObj.data.stream.selectedStream,
-                    "value",
-                  )
-                ) {
-                  selectedStreams.push(extractedObj.data.stream.selectedStream.value);
-                } else {
-                  selectedStreams.push(...extractedObj.data.stream.selectedStream);
-                }
-              } else {
-                selectedStreams.push(extractedObj.data.stream.selectedStream);
-              }
-
               extractedObj.data.transforms = searchObj.data.transforms;
               extractedObj.data.histogram = {
                 xData: [],
@@ -4147,20 +4158,12 @@ export default defineComponent({
               }
               await restoreBuildData(extractedObj.data.buildData ?? null);
 
+              // resetStreamData() cleared the store, so reload the list into it.
               const streamData = await getStreams(searchObj.data.stream.streamType, true);
               if (leftViewOrg()) return;
               searchObj.data.streamResults = streamData;
               await loadStreamLists();
-              searchObj.data.stream.selectedStream = [selectedStreams];
-
-              const streamValues = searchObj.data.stream.streamLists.map((item) => item.value);
-              const streamNotExist = selectedStreams.filter(
-                (stream_str) => !streamValues.includes(stream_str),
-              );
-              if (streamNotExist.length > 0) {
-                let errMsg = t("search.streamNotExist").replace("[STREAM_NAME]", streamNotExist);
-                throw Object.assign(new Error(errMsg), { userFacing: true });
-              }
+              searchObj.data.stream.selectedStream = selectedStreams;
               // await nextTick();
               if (extractedObj.data.tempFunctionContent != "") {
                 populateFunctionImplementation(
@@ -4410,8 +4413,11 @@ export default defineComponent({
             }
           })
           .catch((err) => {
+            const detail = err?.response?.data?.message;
             toast({
-              message: t("search.errorCreatingSavedView"),
+              message: detail
+                ? t("search.errorCreatingSavedViewDetail", { detail })
+                : t("search.errorCreatingSavedView"),
               variant: "error",
             });
             console.log("Error while creating saved view", err);
@@ -4474,8 +4480,11 @@ export default defineComponent({
           })
           .catch((err) => {
             dismiss();
+            const detail = err?.response?.data?.message;
             toast({
-              message: t("search.errorUpdatingSavedView"),
+              message: detail
+                ? t("search.errorUpdatingSavedViewDetail", { detail })
+                : t("search.errorUpdatingSavedView"),
               variant: "error",
             });
             console.log("Error while updating saved view", err);
@@ -4543,22 +4552,29 @@ export default defineComponent({
       if (searchObj.meta.sqlMode == true) {
         const parsedSQL = fnParsedSQL();
         if (Object.hasOwn(parsedSQL, "from") && parsedSQL.from.length > 0) {
-          if (Object.hasOwn(parsedSQL, "where") && parsedSQL.where != "") {
-            parsedSQL.where = null;
-          }
+          // Re-printing the parsed SQL rewrites it, so a query with nothing to clear is left as typed.
+          const hasLimit = (limit: any): boolean =>
+            Array.isArray(limit?.value) ? limit.value.length > 0 : !!limit;
+          const hasClearable = (node: any): boolean =>
+            !!node?.where || hasLimit(node?.limit) || (!!node?._next && hasClearable(node._next));
+          if (hasClearable(parsedSQL)) {
+            if (Object.hasOwn(parsedSQL, "where") && parsedSQL.where != "") {
+              parsedSQL.where = null;
+            }
 
-          if (Object.hasOwn(parsedSQL, "limit") && parsedSQL.limit != "") {
-            parsedSQL.limit = null;
-          }
+            if (Object.hasOwn(parsedSQL, "limit") && parsedSQL.limit != "") {
+              parsedSQL.limit = null;
+            }
 
-          if (Object.hasOwn(parsedSQL, "_next") && parsedSQL._next != "") {
-            parsedSQL._next.where = null;
-            parsedSQL._next.limit = null;
-          }
+            if (Object.hasOwn(parsedSQL, "_next") && parsedSQL._next != "") {
+              parsedSQL._next.where = null;
+              parsedSQL._next.limit = null;
+            }
 
-          searchObj.data.query = fnUnparsedSQL(parsedSQL);
-          searchObj.data.query = searchObj.data.query.replaceAll("`", '"');
-          searchObj.data.editorValue = searchObj.data.query;
+            searchObj.data.query = fnUnparsedSQL(parsedSQL);
+            searchObj.data.query = searchObj.data.query.replaceAll("`", '"');
+            searchObj.data.editorValue = searchObj.data.query;
+          }
         } else {
           // Handle both single and multiple stream scenarios
           const queries = searchObj.data.stream.selectedStream
@@ -4705,13 +4721,12 @@ export default defineComponent({
       t,
     );
 
-    const onEditorUserEdit = (isBlank = false, wasBlank = false) => {
+    const onEditorUserEdit = (isBlank = false, _wasBlank = false) => {
       recentFocusDismissed = false;
       autoRun.engine.markEditorDirty();
       updateFreeTextPreview();
       recentFocusOpen.value = recentsOpenAfterEdit(
         recentFocusOpen.value,
-        wasBlank,
         recentSearchesEnabled.value && isBlank,
       );
     };
@@ -5333,6 +5348,10 @@ export default defineComponent({
         showExplainDialog.value = true;
       }
     };
+    // Refocusing the menu trigger opens its tooltip over the dialog, eating the first click.
+    const keepFocusInExplainDialog = (event: Event) => {
+      if (showExplainDialog.value) event.preventDefault();
+    };
     // [END] explain query functionality
 
     // [START] query editor placeholder overlay
@@ -5340,13 +5359,21 @@ export default defineComponent({
     const _fieldValues = computed(() => props.fieldValues ?? {});
     const _sqlMode = computed(() => searchObj.meta.sqlMode);
     const _noStream = computed(() => !searchObj.data.stream.selectedStream.length);
+    const showEditorPlaceholder = computed(
+      () =>
+        searchObj.data.editorValue == "" &&
+        searchObj.meta.queryEditorPlaceholderFlag &&
+        !searchObj.meta.nlpMode &&
+        !showFilterBuilder.value &&
+        !recentFocusOpen.value,
+    );
     const { placeholder: editorPlaceholder } = useQueryPlaceholder(
       _streamFields,
       _fieldValues,
       _sqlMode,
       _noStream,
       t,
-      { freeText: true },
+      { freeText: true, enabled: showEditorPlaceholder },
     );
     // [END] query editor placeholder overlay
 
@@ -5456,6 +5483,7 @@ export default defineComponent({
       activateFilterBuilder,
       loadFilterBuilderValues,
       onFilterBuilderQuery,
+      onFilterBuilderEnterCommit,
       onRefreshIntervalUpdate,
       updateTimezone,
       dateTimeRef,
@@ -5596,6 +5624,7 @@ export default defineComponent({
       showExplainDialog,
       isExplainQuery,
       openExplainDialog,
+      keepFocusInExplainDialog,
       vrlEditorNlpMode,
       shouldMoveShareToMenu,
       toolbarLeftRef,
@@ -5618,6 +5647,7 @@ export default defineComponent({
       toggleLiveMode,
       aiQueryPlaceholder,
       editorPlaceholder,
+      showEditorPlaceholder,
       vrlPlaceholder,
       patternsState,
       cancelPatterns,

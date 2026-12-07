@@ -15,12 +15,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
 <template>
+  <!-- The Threads chip floats 3.75 rem up, clear of a table's pager row, and never reserves page space -->
   <section
     v-if="hasItems"
     ref="root"
     :aria-label="t('assistant.threadsBar.label')"
     data-test="threads-bar"
-    class="fixed end-[calc((var(--o-tray-end,0)+1.5)*1rem)] bottom-[calc(var(--o-tray-lift,1.5)*1rem)] z-5000 flex flex-col items-end gap-2 max-md:end-4 max-md:bottom-[calc(var(--o-tray-lift,1)*1rem)]"
+    class="fixed end-[calc((var(--o-tray-end,0)+1.5)*1rem)] bottom-[calc(var(--o-tray-lift,3.75)*1rem)] z-5000 flex flex-col items-end gap-2 max-md:end-4"
   >
     <div
       v-if="expanded"
@@ -115,16 +116,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </ul>
       </div>
     </div>
+    <!-- The header AI button already shows these chats' working and needs-you light -->
     <AssistantFloatingLauncher
       ref="launcher"
-      :minimised="minimisedPills"
       :others-count="othersCount"
       :others-signal="othersSignal"
-      :others-shown="!listOnScreen && (!chatOpen || othersSignal === SIGNAL.approval)"
+      :others-shown="false"
       :expanded="expanded"
       @toggle="toggle"
-      @restore="openThread"
-      @close="(sid) => emit('close', sid)"
     />
   </section>
 </template>
@@ -148,7 +147,7 @@ import { useStore } from "vuex";
 
 import config from "@/aws-exports";
 import AssistantStatusDot from "@/components/ai-assistant/common/AssistantStatusDot.vue";
-import { historyTargetAbove, useAssistantRuns, useAssistantStore } from "@/composables/assistant";
+import { useAssistantRuns, useAssistantStore } from "@/composables/assistant";
 import {
   fullThreadLocation,
   isFullThreadRoute,
@@ -167,8 +166,8 @@ import AssistantFloatingLauncher from "./AssistantFloatingLauncher.vue";
 import {
   INCIDENT_PAGE,
   liveIncidentPills,
+  minimisedPill,
   threadPills,
-  trayState,
   type ThreadPill,
 } from "./threadsBar";
 
@@ -185,15 +184,9 @@ const INCIDENT_REFRESH_OPEN_MS = 60_000;
 
 const INCIDENT_REFRESH_COLLAPSED_MS = 300_000;
 
-const TRAY_SIGNAL: Partial<Record<ReturnType<typeof trayState>, ThreadPill["signal"]>> = {
-  needsYou: "approval",
-  working: "running",
-  failed: "failed",
-};
-
 const props = withDefaults(defineProps<ThreadsBarProps>(), { chatOpen: false });
 
-const emit = defineEmits<{ restore: [sid: Sid]; close: [sid: Sid] }>();
+const emit = defineEmits<{ restore: [sid: Sid] }>();
 
 const { t } = useI18nTyped();
 const router = useRouter();
@@ -244,27 +237,19 @@ const threads = computed(() => {
   return threadPills([...fromRuns, ...unread], props.order);
 });
 const minimisedPills = computed<ThreadPill[]>(() =>
-  props.order.map((sid) => {
-    const session = store.state.sessions[sid];
-    return {
-      sid,
-      title: String(session?.title ?? t("assistant.thread.newChatTitle")),
-      signal: TRAY_SIGNAL[trayState(session)] ?? (session?.unread ? "unread" : "idle"),
-    };
-  }),
+  props.order.map((sid) =>
+    minimisedPill(sid, store.state.sessions[sid], String(t("assistant.thread.newChatTitle"))),
+  ),
 );
 const othersCount = computed(() => threads.value.length + incidents.value.shown.length);
-// A chat list rail already on the page lists these chats, so the pill would repeat it.
-const listOnScreen = computed(() => historyTargetAbove(1));
 const othersSignal = computed(() => {
   const signals = threads.value.map((pill) => pill.signal);
   if (signals.includes("approval")) return SIGNAL.approval;
   if (signals.includes("running") || incidents.value.shown.length > 0) return SIGNAL.running;
   return signals.includes("unread") ? SIGNAL.unread : null;
 });
-const hasItems = computed(
-  () => incidents.value.shown.length > 0 || threads.value.length > 0 || props.order.length > 0,
-);
+// Minimised chats sit on the side rail, so the bar shows for other threads and incidents only.
+const hasItems = computed(() => incidents.value.shown.length > 0 || threads.value.length > 0);
 watch(hasItems, (has) => {
   if (!has) expanded.value = false;
 });

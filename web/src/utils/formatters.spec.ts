@@ -40,6 +40,7 @@ import {
   timezoneAbbr,
   formatUtcWindowsInTz,
   uiIntlLocale,
+  formatOrgListTime,
   formatOrgTime,
   formatOrgRange,
   formatRelative,
@@ -337,8 +338,14 @@ describe("formatLargeNumber", () => {
 // ---------------------------------------------------------------------------
 
 describe("formatEventCount", () => {
-  it("prints counts below 100 000 exactly", () => {
-    expect(formatEventCount(99_999)).toBe("99999");
+  it("prints counts below 100 000 exactly, with thousands separators like the rows beside them", () => {
+    expect(formatEventCount(99_999)).toBe("99,999");
+    expect(formatEventCount(79_212)).toBe("79,212");
+    expect(formatEventCount(2_003)).toBe("2,003");
+    expect(formatEventCount(999)).toBe("999");
+    expect(formatEventCount(0)).toBe("0");
+    // A fractional measure keeps its decimals untouched rather than getting commas inside them.
+    expect(formatEventCount(1234.5678)).toBe("1234.5678");
   });
 
   it("formats larger counts with one decimal and drops a trailing .0", () => {
@@ -818,6 +825,23 @@ describe("assistant formatters", () => {
       uiIntlLocale();
       formatCount(1);
       expect(spy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("formatOrgListTime", () => {
+    beforeEach(() => setLocale("en-us"));
+    const at = (y: number, m: number, d: number) => Date.UTC(y, m, d, 12, 0);
+    const now = at(2026, 10, 28);
+
+    it("renders the clock today, the weekday within a week, then the date with the year once it differs", () => {
+      expect(formatOrgListTime(now, { timeZone: "UTC", now })).toBe("12:00");
+      expect(formatOrgListTime(at(2026, 10, 25), { timeZone: "UTC", now })).toBe("Wed");
+      expect(formatOrgListTime(at(2026, 10, 21), { timeZone: "UTC", now })).toBe("Nov 21");
+      expect(formatOrgListTime(at(2025, 10, 28), { timeZone: "UTC", now })).toBe("Nov 28, 2025");
+    });
+
+    it("keeps a stamp ahead of the clock on the clock, never a date", () => {
+      expect(formatOrgListTime(now + 60_000, { timeZone: "UTC", now })).toBe("12:01");
     });
   });
 

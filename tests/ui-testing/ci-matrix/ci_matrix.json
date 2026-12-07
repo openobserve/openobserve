@@ -1,32 +1,66 @@
 [
   {
-    "testfolder": "Alerts",
+    "testfolder": "Alerts-Composite-Library",
     "actual_folder": "Alerts",
+    "group": "Alerts",
     "browser": "chrome",
     "run_files": [
-      "alerts-help-drawer.spec.js",
-      "alerts-import.spec.js",
-      "alerts-metrics-notification.spec.js",
-      "dl-email-destinations.spec.js",
-      "alerts-vrl-encoding.spec.js",
-      "alerts-history.spec.js",
-      "alerts-template-prebuilt-guard.spec.js",
-      "alerts-form-validation.spec.js",
-      "alerts-priority-tags.spec.js",
-      "alerts-multialert-ui.spec.js",
-      "alerts-add-alert-org-identifier.spec.js",
-      "alerts-chart-error-state.spec.js",
-      "alertsPagination.spec.js",
+      "alert-leases.spec.js",
+      "alert-library-anomaly.spec.js",
+      "alert-library.spec.js",
+      "alertCalibration.spec.js",
+      "alerts-composite-builder.spec.js",
+      "alerts-composite-detail.spec.js",
+      "alerts-composite-list.spec.js",
+      "alerts-composite-preview.spec.js"
+    ],
+    "disabled": []
+  },
+  {
+    "testfolder": "Alerts-Destinations-Templates",
+    "_comment": "dl-email-destinations.spec.js asserts real delivery, so this shard sets mail_sink and the workflow starts Mailpit and the distribution-list relay for it.",
+    "actual_folder": "Alerts",
+    "group": "Alerts",
+    "browser": "chrome",
+    "mail_sink": true,
+    "run_files": [
+      "alertDestinationsPagination.spec.js",
       "alertTemplatesPagination.spec.js",
       "alertTemplatesToolbar.spec.js",
-      "alertDestinationsPagination.spec.js",
-      "alerts-destinations-usage.spec.js",
-      "alerts-no-destination.spec.js",
-      "alerts-from-panel.spec.js",
-      "alertCalibration.spec.js",
-      "alertCalibrationDismiss.spec.js",
       "alerts-content-templates.spec.js",
-      "alert-leases.spec.js"
+      "alerts-destinations-prebuilt.spec.js",
+      "alerts-destinations-usage.spec.js",
+      "alerts-metrics-notification.spec.js",
+      "alerts-no-destination.spec.js",
+      "alerts-template-prebuilt-guard.spec.js",
+      "dl-email-destinations.spec.js"
+    ],
+    "disabled": []
+  },
+  {
+    "testfolder": "Alerts-Rules",
+    "_comment": "list-quick-filter-cards.spec.js counts every pipeline and public link of the org, so no spec in this shard may create either.",
+    "actual_folder": "Alerts",
+    "group": "Alerts",
+    "browser": "chrome",
+    "run_files": [
+      "alerts-add-alert-org-identifier.spec.js",
+      "alerts-chart-error-state.spec.js",
+      "alerts-clone-dialog.spec.js",
+      "alerts-evaluation-chart.spec.js",
+      "alerts-form-validation.spec.js",
+      "alerts-from-panel.spec.js",
+      "alerts-help-drawer.spec.js",
+      "alerts-history.spec.js",
+      "alerts-import.spec.js",
+      "alerts-list-opens-on-firing.spec.js",
+      "alerts-multialert-ui.spec.js",
+      "alerts-priority-tags.spec.js",
+      "alerts-save-query-mode.spec.js",
+      "alerts-ui-operations.spec.js",
+      "alerts-vrl-encoding.spec.js",
+      "alertsPagination.spec.js",
+      "list-quick-filter-cards.spec.js"
     ],
     "disabled": [
       {
@@ -44,113 +78,103 @@
     ]
   },
   {
-    "testfolder": "Alerts-Composite-Library",
-    "_comment": "list-quick-filter-cards.spec.js counts every pipeline and public link of the org, so no spec in this shard may create either.",
-    "actual_folder": "Alerts",
-    "browser": "chrome",
-    "run_files": [
-      "alerts-ui-operations.spec.js",
-      "alerts-destinations-prebuilt.spec.js",
-      "alert-library.spec.js",
-      "alert-library-anomaly.spec.js",
-      "alerts-composite-builder.spec.js",
-      "alerts-composite-detail.spec.js",
-      "alerts-composite-list.spec.js",
-      "alerts-composite-preview.spec.js",
-      "alerts-clone-dialog.spec.js",
-      "alerts-save-query-mode.spec.js",
-      "alerts-evaluation-chart.spec.js",
-      "list-quick-filter-cards.spec.js",
-      "alerts-list-opens-on-firing.spec.js"
-    ],
-    "disabled": []
-  },
-  {
-    "testfolder": "Dashboard-Config-Settings",
-    "actual_folder": "Dashboards",
-    "browser": "chrome",
-    "run_files": [
-      "dashboard-series-color-multiwindow.spec.js",
-      "dashboard-config-advanced.spec.js",
-      "dashboard-config-axis.spec.js",
-      "dashboard-stacked-axis-bounds.spec.js",
-      "dashboard-config-gauge-maps.spec.js",
-      "dashboard-config-bar-gauge.spec.js",
-      "dashboard-config-general.spec.js",
-      "dashboard-config-heatmap.spec.js",
-      "dashboard-config-state-timeline.spec.js",
-      "dashboard-config-distribution.spec.js",
-      "dashboard-config-sunburst.spec.js",
-      "dashboard-config-funnel.spec.js",
-      "dashboard-config-boxplot.spec.js",
-      "dashboard-config-legends.spec.js",
-      "dashboard-config-line-style.spec.js",
-      "dashboard-config-panel-time.spec.js",
-      "dashboard-config-table.spec.js",
-      "dashboard-table-timezone.spec.js",
-      "dashboard-config-trellis.spec.js",
-      "dashboard-config-promql.spec.js",
-      "dashboard-config-markline.spec.js",
-      "dashboard-config-unit-locale.spec.js",
-      "dashboard-chart-options-foundation.spec.js"
-    ],
-    "disabled": []
-  },
-  {
     "testfolder": "Dashboards-Charts",
     "_comment": "Dashboard panel tests are grouped by feature so each shard stays under the ephemeral-runner endurance window. A single combined 16-spec shard ran ~40 min and got reclaimed mid-run ('runner lost communication'). Add new specs to the shard of the feature they cover.",
     "actual_folder": "Dashboards",
+    "group": "Dashboards",
     "browser": "chrome",
     "run_files": [
       "custom-charts.spec.js",
       "dashboard-geoMap.spec.js",
-      "dashboard-maps.spec.js",
-      "dashboard-multi-y-axis.spec.js",
       "dashboard-html-chart.spec.js",
-      "dashboard-text-panel-variables.spec.js",
-      "dashboard-sankey.spec.js",
+      "dashboard-maps.spec.js",
       "dashboard-pie-donut.spec.js",
       "dashboard-pie-legend-values.spec.js",
-      "dashboard-enrichment-table-panel.spec.js",
-      "dashboard-metric-camelcase.spec.js",
-      "dashboard-create-alert.spec.js",
-      "dashboard-zoom-brush.spec.js",
-      "dashboard-config-drilldown.spec.js"
+      "dashboard-sankey.spec.js"
     ],
     "disabled": []
   },
   {
-    "testfolder": "Dashboards-Core",
+    "testfolder": "Dashboards-Config-Axes-Legends",
     "actual_folder": "Dashboards",
+    "group": "Dashboards",
     "browser": "chrome",
     "run_files": [
-      "dashboard-sql-autocomplete-values.spec.js",
-      "dashboard.spec.js",
-      "dashboard2.spec.js",
-      "dashboardtype.spec.js",
-      "dashboard-folder.spec.js",
-      "dashboard-import.spec.js",
-      "maxquery.spec.js",
-      "dashboard-chartJson.spec.js",
-      "dashboard-promql-suggestions.spec.js",
-      "dashboard-sql-autocomplete.spec.js",
-      "dashboard-share-link.spec.js",
-      "dashboard-panel-live-preview.spec.js",
-      "dashboard-refresh-without-cache.spec.js",
-      "dashboard-print-layout.spec.js",
-      "dashboard-layout-edit-mode.spec.js",
-      "dashboardPagination.spec.js",
-      "dashboard-save-conflict.spec.js",
-      "refreshCancelButtons.spec.js",
-      "dashboard-refresh-button.spec.js",
-      "panelNotices.spec.js",
-      "promqlAutocomplete.spec.js"
+      "dashboard-chart-options-foundation.spec.js",
+      "dashboard-config-advanced.spec.js",
+      "dashboard-config-axis.spec.js",
+      "dashboard-config-general.spec.js",
+      "dashboard-config-legends.spec.js",
+      "dashboard-config-line-style.spec.js",
+      "dashboard-config-markline.spec.js",
+      "dashboard-config-unit-locale.spec.js",
+      "dashboard-legends-copy.spec.js",
+      "dashboard-multi-y-axis.spec.js",
+      "dashboard-series-color-multiwindow.spec.js",
+      "dashboard-stacked-axis-bounds.spec.js",
+      "dashboard-zoom-brush.spec.js"
     ],
     "disabled": []
   },
   {
-    "testfolder": "Dashboards-Isolated",
+    "testfolder": "Dashboards-Config-Panels",
     "actual_folder": "Dashboards",
+    "group": "Dashboards",
+    "browser": "chrome",
+    "run_files": [
+      "dashboard-config-alert-list.spec.js",
+      "dashboard-config-bar-gauge.spec.js",
+      "dashboard-config-boxplot.spec.js",
+      "dashboard-config-distribution.spec.js",
+      "dashboard-config-drilldown.spec.js",
+      "dashboard-config-funnel.spec.js",
+      "dashboard-config-gauge-maps.spec.js",
+      "dashboard-config-heatmap.spec.js",
+      "dashboard-config-logs.spec.js",
+      "dashboard-config-promql.spec.js",
+      "dashboard-config-state-timeline.spec.js",
+      "dashboard-config-sunburst.spec.js",
+      "dashboard-config-trellis.spec.js"
+    ],
+    "disabled": []
+  },
+  {
+    "testfolder": "Dashboards-CrossLinks",
+    "_comment": "Both cross-linking halves share this server: org-level links only add entries next to a stream's own links, and the stream-level spec finds its links by name or by deletable rows.",
+    "actual_folder": "Dashboards",
+    "group": "Dashboards",
+    "browser": "chrome",
+    "run_files": [
+      "crossLinkMultiStream.spec.js",
+      "crossLinking-org.spec.js",
+      "crossLinking.spec.js"
+    ],
+    "disabled": []
+  },
+  {
+    "testfolder": "Dashboards-Editing",
+    "actual_folder": "Dashboards",
+    "group": "Dashboards",
+    "browser": "chrome",
+    "run_files": [
+      "dashboard-chart-point-explorer.spec.js",
+      "dashboard-create-alert.spec.js",
+      "dashboard-general-setting.spec.js",
+      "dashboard-layout-edit-mode.spec.js",
+      "dashboard-panel-live-preview.spec.js",
+      "dashboard-panel-unsaved-changes.spec.js",
+      "dashboard-print-layout.spec.js",
+      "dashboard-save-conflict.spec.js",
+      "dashboard-tabs-setting.spec.js",
+      "dashboards-form-validation.spec.js"
+    ],
+    "disabled": []
+  },
+  {
+    "testfolder": "Dashboards-Favorites-Playlist",
+    "_comment": "Own instance since #13362: favorites are one per-user settings row that every write replaces wholesale, so specs changing it in parallel lose each other's updates.",
+    "actual_folder": "Dashboards",
+    "group": "Dashboards",
     "browser": "chrome",
     "run_files": [
       "dashboard-favorites.spec.js",
@@ -159,110 +183,38 @@
     "disabled": []
   },
   {
-    "testfolder": "Dashboards-Panel-Level-DateTime-Config",
+    "testfolder": "Dashboards-Manage",
     "actual_folder": "Dashboards",
-    "browser": "chrome",
-    "run_files": [
-      "dashboard-panel-time-config-behavior.spec.js",
-      "dashboard-panel-time-url-priority.spec.js",
-      "dashboard-panel-time-advanced-edge-cases.spec.js",
-      "dashboard-panel-time-apply-behavior.spec.js",
-      "dashboard-panel-time-variables-behavior.spec.js",
-      "dashboard-time-range-apply.spec.js"
-    ],
-    "disabled": []
-  },
-  {
-    "testfolder": "Dashboards-Settings",
-    "actual_folder": "Dashboards",
+    "group": "Dashboards",
     "browser": "chrome",
     "run_files": [
       "dashboard-filter.spec.js",
-      "dashboard-general-setting.spec.js",
-      "dashboard-tabs-setting.spec.js",
-      "dashboard-transpose.spec.js",
-      "dashboard-join.spec.js",
-      "dashboard-nested-functions.spec.js",
-      "dashboard-legends-copy.spec.js",
-      "dashboard-raw-query.spec.js",
-      "dashboards-form-validation.spec.js"
+      "dashboard-folder.spec.js",
+      "dashboard-import.spec.js",
+      "dashboard-share-link.spec.js",
+      "dashboard.spec.js",
+      "dashboard2.spec.js",
+      "dashboardPagination.spec.js",
+      "dashboardtype.spec.js"
     ],
     "disabled": []
   },
   {
-    "testfolder": "Dashboards-Streaming",
+    "testfolder": "Dashboards-Query-Editor",
     "actual_folder": "Dashboards",
+    "group": "Dashboards",
     "browser": "chrome",
     "run_files": [
+      "dashboard-chartJson.spec.js",
+      "dashboard-metric-camelcase.spec.js",
+      "dashboard-promql-suggestions.spec.js",
+      "dashboard-sql-autocomplete-values.spec.js",
+      "dashboard-sql-autocomplete.spec.js",
       "dashboard-streaming.spec.js",
-      "dashboard-multi-sql.spec.js",
-      "dashboard-variables-stream-field.spec.js",
-      "dashboard-variables-dependency.spec.js"
-    ],
-    "disabled": []
-  },
-  {
-    "testfolder": "Dashboards-Tables",
-    "_comment": "Owns the pagination and pivot-table specs (previously their own single-spec shards) \u2014 keep them here.",
-    "actual_folder": "Dashboards",
-    "browser": "chrome",
-    "run_files": [
-      "dashboard-table-chart.spec.js",
-      "dashboard-table-copy-cell.spec.js",
-      "dashboard-table-csv-download.spec.js",
-      "dashboard-table-column-formatting.spec.js",
-      "dashboard-table-column-filtering.spec.js",
-      "dashboard-table-pagination.spec.js",
-      "dashboard-pivot-table.spec.js",
-      "interactive-dashboard-table.spec.js",
-      "dashboard-cell-explorer-detail.spec.js",
-      "dashboard-panel-unsaved-changes.spec.js"
-    ],
-    "disabled": []
-  },
-  {
-    "testfolder": "Dashboards-Variables",
-    "actual_folder": "Dashboards",
-    "browser": "chrome",
-    "run_files": [
-      "dashboard-variables-setting.spec.js",
-      "dashboard-variables-global.spec.js",
-      "dashboard-variables-tab-level.spec.js",
-      "dashboard-variables-panel-level.spec.js",
-      "dashboard-variables-refresh.spec.js",
-      "dashboard-variables-url-sync.spec.js",
-      "dashboard-variables-creation-scopes.spec.js",
-      "dashboard-variables-default-values-chain.spec.js",
-      "dashboard-variables-custom-parents.spec.js",
-      "dashboard-mustache-variables.spec.js",
-      "dashboard-variable-select-all.spec.js",
-      "dashboard-variables-auto-run.spec.js",
-      "dashboard-variables-date-format.spec.js"
-    ],
-    "disabled": []
-  },
-  {
-    "testfolder": "Dashboards-Variables-Query",
-    "actual_folder": "Dashboards",
-    "browser": "chrome",
-    "run_files": [
-      "dashboard-variables-query-compat.spec.js",
-      "dashboard-variables-filter-groups.spec.js",
-      "dashboard-variables-promql.spec.js",
-      "dashboard-variables-custom-sql.spec.js",
-      "dashboard-variables-query-runtime.spec.js"
-    ],
-    "disabled": []
-  },
-  {
-    "testfolder": "Dashboards-Visualize",
-    "actual_folder": "Dashboards",
-    "browser": "chrome",
-    "run_files": [
-      "visualize.spec.js",
+      "panelNotices.spec.js",
+      "promqlAutocomplete.spec.js",
       "visualize-vrl.spec.js",
-      "crossLinking.spec.js",
-      "crossLinkMultiStream.spec.js"
+      "visualize.spec.js"
     ],
     "disabled": [],
     "paths": [
@@ -270,8 +222,104 @@
     ]
   },
   {
+    "testfolder": "Dashboards-Query-Join",
+    "actual_folder": "Dashboards",
+    "group": "Dashboards",
+    "browser": "chrome",
+    "run_files": [
+      "dashboard-join.spec.js",
+      "dashboard-multi-sql.spec.js",
+      "dashboard-nested-functions.spec.js",
+      "dashboard-raw-query.spec.js"
+    ],
+    "disabled": []
+  },
+  {
+    "testfolder": "Dashboards-Tables",
+    "_comment": "Owns the pagination and pivot-table specs (previously their own single-spec shards) \u2014 keep them here.",
+    "actual_folder": "Dashboards",
+    "group": "Dashboards",
+    "browser": "chrome",
+    "run_files": [
+      "dashboard-cell-explorer-detail.spec.js",
+      "dashboard-config-table.spec.js",
+      "dashboard-enrichment-table-panel.spec.js",
+      "dashboard-pivot-table.spec.js",
+      "dashboard-table-chart.spec.js",
+      "dashboard-table-column-filtering.spec.js",
+      "dashboard-table-column-formatting.spec.js",
+      "dashboard-table-copy-cell.spec.js",
+      "dashboard-table-csv-download.spec.js",
+      "dashboard-table-pagination.spec.js",
+      "dashboard-table-timezone.spec.js",
+      "dashboard-transpose.spec.js",
+      "interactive-dashboard-table.spec.js"
+    ],
+    "disabled": []
+  },
+  {
+    "testfolder": "Dashboards-Time-Refresh",
+    "actual_folder": "Dashboards",
+    "group": "Dashboards",
+    "browser": "chrome",
+    "run_files": [
+      "dashboard-config-panel-time.spec.js",
+      "dashboard-panel-time-advanced-edge-cases.spec.js",
+      "dashboard-panel-time-apply-behavior.spec.js",
+      "dashboard-panel-time-config-behavior.spec.js",
+      "dashboard-panel-time-url-priority.spec.js",
+      "dashboard-refresh-button.spec.js",
+      "dashboard-refresh-without-cache.spec.js",
+      "dashboard-time-range-apply.spec.js",
+      "maxquery.spec.js",
+      "refreshCancelButtons.spec.js"
+    ],
+    "disabled": []
+  },
+  {
+    "testfolder": "Dashboards-Variables-Chains",
+    "actual_folder": "Dashboards",
+    "group": "Dashboards",
+    "browser": "chrome",
+    "run_files": [
+      "dashboard-mustache-variables.spec.js",
+      "dashboard-panel-time-variables-behavior.spec.js",
+      "dashboard-text-panel-variables.spec.js",
+      "dashboard-variables-custom-parents.spec.js",
+      "dashboard-variables-custom-sql.spec.js",
+      "dashboard-variables-default-values-chain.spec.js",
+      "dashboard-variables-dependency.spec.js",
+      "dashboard-variables-filter-groups.spec.js",
+      "dashboard-variables-promql.spec.js",
+      "dashboard-variables-query-compat.spec.js",
+      "dashboard-variables-query-runtime.spec.js",
+      "dashboard-variables-stream-field.spec.js"
+    ],
+    "disabled": []
+  },
+  {
+    "testfolder": "Dashboards-Variables-Core",
+    "actual_folder": "Dashboards",
+    "group": "Dashboards",
+    "browser": "chrome",
+    "run_files": [
+      "dashboard-variable-select-all.spec.js",
+      "dashboard-variables-auto-run.spec.js",
+      "dashboard-variables-creation-scopes.spec.js",
+      "dashboard-variables-date-format.spec.js",
+      "dashboard-variables-global.spec.js",
+      "dashboard-variables-panel-level.spec.js",
+      "dashboard-variables-refresh.spec.js",
+      "dashboard-variables-setting.spec.js",
+      "dashboard-variables-tab-level.spec.js",
+      "dashboard-variables-url-sync.spec.js"
+    ],
+    "disabled": []
+  },
+  {
     "testfolder": "Functions",
     "actual_folder": "Functions",
+    "group": "Functions",
     "browser": "chrome",
     "run_files": [
       "js-transform-type.spec.js",
@@ -288,6 +336,7 @@
   {
     "testfolder": "GeneralTests",
     "actual_folder": "GeneralTests",
+    "group": "GeneralTests",
     "browser": "chrome",
     "run_files": [
       "navRailShortScreen.spec.js",
@@ -301,12 +350,9 @@
       "dateTimeCustomRange.spec.js",
       "otableSelectCell.spec.js",
       "shared-components-form-validation.spec.js",
-      "ai-toolsets-form-validation.spec.js",
-      "annotationQueueInputPreview.spec.js",
       "login-form-validation.spec.js",
       "stale-build-toast.spec.js",
       "oselect-search-scroll-reset.spec.js",
-      "runningQueriesCancel.spec.js",
       "navRailHeaderKeyboard.spec.js"
     ],
     "disabled": [
@@ -323,18 +369,16 @@
   {
     "testfolder": "Management",
     "actual_folder": "Management",
+    "group": "Management",
     "browser": "chrome",
     "run_files": [
       "iam-form-validation.spec.js",
       "serviceAccount.spec.js",
       "users.spec.js",
-      "passwordPolicy.spec.js",
-      "cipher-keys-form-validation.spec.js",
       "settings-form-validation.spec.js",
       "theme.spec.js",
       "languageTranslation.spec.js",
       "edition-features.spec.js",
-      "onboarding-form-validation.spec.js",
       "settings-query-management-redirect.spec.js"
     ],
     "disabled": []
@@ -342,6 +386,7 @@
   {
     "testfolder": "Org",
     "actual_folder": "Org",
+    "group": "Org",
     "browser": "chrome",
     "run_files": [
       "org.spec.js",
@@ -350,94 +395,24 @@
     "disabled": []
   },
   {
-    "testfolder": "Logs-Builder-Advanced",
+    "testfolder": "Logs-Page-Features",
     "actual_folder": "Logs",
+    "group": "Logs",
     "browser": "chrome",
     "run_files": [
-      "logsQueryBuilder-editor.spec.js",
-      "logsQueryBuilder-filters-advanced.spec.js",
-      "logsquickmode.spec.js",
-      "logshistogram.spec.js",
-      "logsQuickPick.spec.js",
-      "logs-jk-navigation.spec.js",
-      "monaco-query-prefill.spec.js",
-      "logsVisualizePersistence.spec.js",
-      "logsqueries.matchall.spec.js"
-    ],
-    "disabled": []
-  },
-  {
-    "testfolder": "Logs-Builder-Basic",
-    "actual_folder": "Logs",
-    "browser": "chrome",
-    "run_files": [
-      "logsQueryBuilder-chart.spec.js",
-      "logsQueryBuilder-filters-basic.spec.js",
-      "pagination.spec.js",
-      "unflattened.spec.js",
-      "logsNoFtsRecovery.spec.js"
-    ],
-    "disabled": []
-  },
-  {
-    "testfolder": "Logs-Core",
-    "actual_folder": "Logs",
-    "browser": "chrome",
-    "run_files": [
-      "streamsExploreLogsTypePersistence.spec.js",
-      "logspage.spec.js",
-      "logstable.spec.js",
-      "logsqueries.spec.js",
-      "join.spec.js",
-      "shareLink.spec.js",
-      "logsAnalyzeDimensions.spec.js",
-      "ftsDefaultColumn.spec.js",
-      "streamNotFound.spec.js",
-      "logsRefreshCacheDropdown.spec.js",
-      "logs-highlighting.spec.js",
       "logs-search-around-multistream.spec.js",
-      "logs-default-columns.spec.js",
-      "logsResultsToolbar.spec.js",
-      "logsSavedFunctionOverwrite.spec.js",
-      "logs-explain-analyze.spec.js"
-    ],
-    "disabled": [
-      {
-        "file": "logsqueries.sql-comments.spec.js",
-        "reason": "silently dead: manifest listed it under the wrong folder, so it never ran; revalidate before enabling"
-      }
-    ]
-  },
-  {
-    "testfolder": "Logs-Features",
-    "actual_folder": "Logs",
-    "browser": "chrome",
-    "run_files": [
-      "logs-autocomplete-quote-enter.spec.js",
-      "logs-autocomplete-suggestions.spec.js",
-      "logs-sql-autocomplete.spec.js",
-      "logsqueries.cte.spec.js",
-      "logsDownloads.spec.js",
-      "secondsPrecisionAdded.spec.js",
-      "searchpartition.spec.js",
-      "indexquery.spec.js",
-      "region.spec.js",
-      "timezoneDisplay.spec.js",
-      "searchPatternsMultiStream.spec.js",
-      "logsActionReasons.spec.js",
-      "logsSearchCancelled.spec.js",
-      "logsToolbarPins.spec.js",
-      "logs-query-editor-keyboard.spec.js",
       "logsCrossLinks.spec.js",
-      "logsFieldValuePaging.spec.js",
-      "logsFreeText.spec.js",
-      "logsFilterBuilder.spec.js"
+      "logsQuickPick.spec.js",
+      "logsRefreshCacheDropdown.spec.js",
+      "logsSavedFunctionOverwrite.spec.js",
+      "logsSearchCancelled.spec.js",
+      "logsVisualizePersistence.spec.js",
+      "logspage.spec.js",
+      "logsquickmode.spec.js",
+      "searchPatternsMultiStream.spec.js",
+      "streamsExploreLogsTypePersistence.spec.js"
     ],
     "disabled": [
-      {
-        "file": "searchJobInspector.spec.js",
-        "reason": "TODO: update for new correlation feature"
-      },
       {
         "file": "logsShippedDefaults.spec.js",
         "reason": "Backend phase: /config must expose auto_query_max_scan_mb (the spec skips itself without it), and its beforeAll waits 120s for stream stats, which the server default ZO_CALCULATE_STATS_INTERVAL=600 cannot deliver."
@@ -449,20 +424,114 @@
     ]
   },
   {
+    "testfolder": "Logs-Pagination-Share",
+    "actual_folder": "Logs",
+    "group": "Logs",
+    "browser": "chrome",
+    "run_files": [
+      "pagination.spec.js",
+      "shareLink.spec.js"
+    ],
+    "disabled": []
+  },
+  {
+    "testfolder": "Logs-Query-Builder",
+    "actual_folder": "Logs",
+    "group": "Logs",
+    "browser": "chrome",
+    "run_files": [
+      "logsFilterBuilder.spec.js",
+      "logsQueryBuilder-chart.spec.js",
+      "logsQueryBuilder-editor.spec.js",
+      "logsQueryBuilder-filters-advanced.spec.js",
+      "logsQueryBuilder-filters-basic.spec.js"
+    ],
+    "disabled": []
+  },
+  {
+    "testfolder": "Logs-Results",
+    "actual_folder": "Logs",
+    "group": "Logs",
+    "browser": "chrome",
+    "run_files": [
+      "logs-default-columns.spec.js",
+      "logs-highlighting.spec.js",
+      "logs-jk-navigation.spec.js",
+      "logsActionReasons.spec.js",
+      "logsAnalyzeDimensions.spec.js",
+      "logsDownloads.spec.js",
+      "logsFieldValuePaging.spec.js",
+      "logsResultsToolbar.spec.js",
+      "logsToolbarPins.spec.js",
+      "logshistogram.spec.js",
+      "logstable.spec.js"
+    ],
+    "disabled": []
+  },
+  {
+    "testfolder": "Logs-SQL-Editor",
+    "actual_folder": "Logs",
+    "group": "Logs",
+    "browser": "chrome",
+    "run_files": [
+      "logs-autocomplete-quote-enter.spec.js",
+      "logs-autocomplete-suggestions.spec.js",
+      "logs-query-editor-keyboard.spec.js",
+      "logs-sql-autocomplete.spec.js",
+      "monaco-query-prefill.spec.js"
+    ],
+    "disabled": []
+  },
+  {
+    "testfolder": "Logs-Search",
+    "actual_folder": "Logs",
+    "group": "Logs",
+    "browser": "chrome",
+    "run_files": [
+      "ftsDefaultColumn.spec.js",
+      "indexquery.spec.js",
+      "join.spec.js",
+      "logs-explain-analyze.spec.js",
+      "logsFreeText.spec.js",
+      "logsNoFtsRecovery.spec.js",
+      "logsqueries.cte.spec.js",
+      "logsqueries.matchall.spec.js",
+      "logsqueries.spec.js",
+      "region.spec.js",
+      "searchpartition.spec.js",
+      "secondsPrecisionAdded.spec.js",
+      "streamNotFound.spec.js",
+      "timezoneDisplay.spec.js",
+      "unflattened.spec.js"
+    ],
+    "disabled": [
+      {
+        "file": "logsqueries.sql-comments.spec.js",
+        "reason": "silently dead: manifest listed it under the wrong folder, so it never ran; revalidate before enabling"
+      },
+      {
+        "file": "searchJobInspector.spec.js",
+        "reason": "TODO: update for new correlation feature"
+      }
+    ]
+  },
+  {
     "_comment": "Own shard because isSelectStarForTable() only exists when the server runs with ZO_QUICK_MODE_ENABLED=true. That flag is read once at process start, so it cannot vary between tests sharing a backend \u2014 each shard gets its own OpenObserve process. Every other shard omits quick_mode_enabled and keeps the default (false).",
     "testfolder": "Logs-SelectStar",
     "actual_folder": "Logs",
+    "group": "Logs",
     "browser": "chrome",
     "quick_mode_enabled": "true",
     "run_files": [
-      "logsVisualizeSelectStar.spec.js",
-      "logsBuildStreamList.spec.js"
+      "logsBuildStreamList.spec.js",
+      "logsVisualizeSelectStar.spec.js"
     ],
     "disabled": []
   },
   {
     "testfolder": "Metrics",
     "actual_folder": "Metrics",
+    "group": "Metrics",
     "browser": "chrome",
     "run_files": [
       "metrics-explorer-exemplars.spec.js",
@@ -494,19 +563,32 @@
     ]
   },
   {
-    "testfolder": "Pipelines",
+    "testfolder": "Pipelines-Conditions",
     "actual_folder": "Pipelines",
+    "group": "Pipelines",
     "browser": "chrome",
     "run_files": [
-      "pipelines.spec.js",
-      "pipeline-core.spec.js",
-      "pipeline-traces.spec.js",
-      "pipeline-metrics.spec.js",
+      "pipeline-conditions-validation.spec.js",
+      "pipeline-conditions.spec.js",
+      "pipeline-dynamic.spec.js"
+    ],
+    "disabled": []
+  },
+  {
+    "testfolder": "Pipelines-Core",
+    "actual_folder": "Pipelines",
+    "group": "Pipelines",
+    "browser": "chrome",
+    "run_files": [
       "pipeline-backfill.spec.js",
+      "pipeline-core.spec.js",
+      "pipeline-function-bundling.spec.js",
       "pipeline-history.spec.js",
-      "scheduled-pipeline-query-builder.spec.js",
+      "pipeline-metrics.spec.js",
+      "pipeline-traces.spec.js",
       "pipelines-form-validation.spec.js",
-      "pipeline-function-bundling.spec.js"
+      "pipelines.spec.js",
+      "scheduled-pipeline-query-builder.spec.js"
     ],
     "disabled": [
       {
@@ -516,29 +598,32 @@
     ]
   },
   {
-    "testfolder": "Pipelines-Conditions",
-    "actual_folder": "Pipelines",
+    "testfolder": "Reports-Manage",
+    "actual_folder": "Reports",
+    "group": "Reports",
     "browser": "chrome",
     "run_files": [
-      "pipeline-conditions.spec.js",
-      "pipeline-conditions-validation.spec.js",
-      "pipeline-dynamic.spec.js"
+      "reportCsvMediaType.spec.js",
+      "reportFolders.spec.js",
+      "reportHistory.spec.js",
+      "reports-bulk-operations.spec.js",
+      "reports-form-validation.spec.js"
     ],
-    "disabled": []
+    "disabled": [],
+    "paths": [
+      "web/src/components/dashboards/**",
+      "web/src/views/Dashboards/**"
+    ]
   },
   {
-    "testfolder": "Reports",
+    "testfolder": "Reports-Scheduling",
     "actual_folder": "Reports",
+    "group": "Reports",
     "browser": "chrome",
     "run_files": [
-      "reportsScheduleNow.spec.js",
       "reportsScheduleLater.spec.js",
-      "reportFolders.spec.js",
-      "reports-bulk-operations.spec.js",
-      "reports-form-validation.spec.js",
-      "reportCsvMediaType.spec.js",
-      "scheduledReportsDrawer.spec.js",
-      "reportHistory.spec.js"
+      "reportsScheduleNow.spec.js",
+      "scheduledReportsDrawer.spec.js"
     ],
     "disabled": [],
     "paths": [
@@ -550,6 +635,7 @@
     "testfolder": "RUM",
     "_comment": "The RUM ingest/token/sourcemaps routes are part of the standard (OSS) router (src/api/http/src/handler/http/router/mod.rs), so these specs run against the OSS binary. Ingestion-auth negative cases live in the API suite (tests/api-testing/tests/rum).",
     "actual_folder": "RUM",
+    "group": "RUM",
     "browser": "chrome",
     "run_files": [
       "rum-cdn-dataflow.spec.js",
@@ -567,6 +653,7 @@
     "testfolder": "RUM-Analytics",
     "_comment": "RUM Product Analytics on the real query engine. The specs seed three weeks of back-dated _rumdata (retention, funnels, paths) under a per-run application_id, so this shard accepts 60 days of backdated ingestion; the workflow default of 5 hours would drop the history while still answering 200. Own instance, not merged into RUM. workers 1: both specs drive long analytics searches, which contend on a debug build.",
     "actual_folder": "RUM-Analytics",
+    "group": "RUM",
     "browser": "chrome",
     "ingest_allowed_upto": "1440",
     "workers": 1,
@@ -580,6 +667,7 @@
     "testfolder": "RUM-Token",
     "_comment": "rum-token.spec.js RESETS the org RUM token; running it beside the dataflow specs (workers run files in parallel) would 401 their in-flight SDK beacons. Own shard = own isolated instance \u2014 do NOT merge back into RUM.",
     "actual_folder": "RUM",
+    "group": "RUM",
     "browser": "chrome",
     "run_files": [
       "rum-token.spec.js"
@@ -592,6 +680,7 @@
   {
     "testfolder": "Streams",
     "actual_folder": "Streams",
+    "group": "Streams",
     "browser": "chrome",
     "run_files": [
       "multiselect-stream.spec.js",
@@ -612,44 +701,57 @@
     "disabled": []
   },
   {
-    "testfolder": "Traces",
+    "testfolder": "Traces-Details",
     "actual_folder": "Traces",
+    "group": "Traces",
     "browser": "chrome",
     "run_files": [
       "service-catalog.spec.js",
-      "traceDetailsPaging.spec.js",
-      "tracesTriageLoop.spec.js",
-      "traceGenAiParts.spec.js",
-      "tracesCharts.spec.js",
-      "tracesRedActions.spec.js",
-      "traceSessionReplay.spec.js",
-      "traces-jk-navigation.spec.js",
       "service-graph-side-panel.spec.js",
-      "tracesSqlMode.spec.js",
-      "tracesGroups.spec.js",
-      "tracesScope.spec.js"
+      "traceDetails.spec.js",
+      "traceDetailsPaging.spec.js",
+      "traceGenAiParts.spec.js",
+      "traceSessionReplay.spec.js",
+      "tracesTriageLoop.spec.js"
+    ],
+    "disabled": []
+  },
+  {
+    "testfolder": "Traces-Filters",
+    "actual_folder": "Traces",
+    "group": "Traces",
+    "browser": "chrome",
+    "run_files": [
+      "traceAdvancedFiltering.spec.js",
+      "traceErrorFilter.spec.js",
+      "traces-autocomplete-filter-mode.spec.js",
+      "traces-autocomplete-suggestions.spec.js",
+      "traces-jk-navigation.spec.js",
+      "tracesFilterBuilder.spec.js",
+      "tracesRedActions.spec.js"
     ],
     "disabled": []
   },
   {
     "testfolder": "Traces-Search",
     "actual_folder": "Traces",
+    "group": "Traces",
     "browser": "chrome",
     "run_files": [
-      "tracesSearch.spec.js",
-      "traceAdvancedFiltering.spec.js",
-      "traceErrorFilter.spec.js",
       "traceQueryEditor.spec.js",
-      "traces-autocomplete-suggestions.spec.js",
-      "traces-autocomplete-filter-mode.spec.js",
-      "traceDetails.spec.js",
-      "tracesFilterBuilder.spec.js"
+      "tracesCharts.spec.js",
+      "tracesGroups.spec.js",
+      "tracesQueryFailure.spec.js",
+      "tracesScope.spec.js",
+      "tracesSearch.spec.js",
+      "tracesSqlMode.spec.js"
     ],
     "disabled": []
   },
   {
     "testfolder": "Ingestion-Onboarding",
     "actual_folder": "Onboarding",
+    "group": "Onboarding",
     "browser": "chrome",
     "run_files": [
       "first-data-notice.spec.js",
@@ -664,6 +766,7 @@
     "_comment": "Own shard because these specs skip unless the server runs with ZO_RESTRICTED_ROUTES_ON_EMPTY_DATA=true, which is read once at process start. The workflow also creates the empty org onboarding_test for this shard only; nothing here may ingest into it.",
     "testfolder": "Onboarding-Empty-Data",
     "actual_folder": "Onboarding",
+    "group": "Onboarding",
     "browser": "chrome",
     "restricted_routes_on_empty_data": "true",
     "run_files": [
@@ -676,6 +779,7 @@
     "testfolder": "SLO",
     "_comment": "SLO lifecycle, form validation and the alert SLI type. No backfill dependency, so these run in parallel \u2014 but pinned to 3 workers: at 5 the concurrent SLO/alert/destination writes trip SQLite's 'database is locked' on the single-node meta store. The REST contract is covered by pytest in tests/api-testing/tests/slos/.",
     "actual_folder": "SLO",
+    "group": "SLO",
     "browser": "chrome",
     "ingest_allowed_upto": "240",
     "workers": 3,
@@ -691,6 +795,7 @@
     "testfolder": "Synthetics",
     "_comment": "Own shard because the synthetics routes only exist when the server runs with ZO_SYNTHETICS_ENABLED=true (router registers /api/{org}/synthetics* conditionally). The flag is read once at process start, so it cannot vary between tests sharing a backend \u2014 each shard gets its own OpenObserve process; every other shard omits synthetics_enabled and keeps the default (false). Pinned to 3 workers: every create/list test writes a check and 5 concurrent writers trip SQLite's 'database is locked' (SLO shard precedent). Results/run-detail pages are fed by seeding the synthetics_results streams in beforeAll \u2014 no probe runs on CI. status-pages-enterprise-gating lives here because the status-page routes sit inside the same gate.",
     "actual_folder": "Synthetics",
+    "group": "Synthetics",
     "browser": "chrome",
     "synthetics_enabled": "true",
     "workers": 3,
@@ -711,6 +816,7 @@
     "testfolder": "SLO-Measurement",
     "_comment": "SEPARATE SHARD ON PURPOSE. These two specs seed 8 days of history and wait for the backfill job (ZO_SCHEDULER_SLO_BACKFILL_CONCURRENCY=1, so its 3 backfilled SLOs queue strictly one at a time). slo_backfill_chunk_secs is bumped from the 86400 (1-day) server default to the full 604800 (7-day) window each of those SLOs uses, so each finishes in 1 chunk instead of 7 -- no test here asserts on per-chunk timing or partial coverage, only on the final measured state. Any spec creating SLOs on the same instance queues behind them and starves the wait, so they must not share a runner with the SLO shard. Both specs are mode:serial and pay the backfill once in beforeAll.",
     "actual_folder": "SLO",
+    "group": "SLO",
     "browser": "chrome",
     "ingest_allowed_upto": "240",
     "slo_backfill_chunk_secs": "604800",
@@ -724,6 +830,7 @@
   {
     "testfolder": "Profiles",
     "actual_folder": "Profiles",
+    "group": "Profiles",
     "browser": "chrome",
     "run_files": [
       "profiles-navigation-entry.spec.js",
@@ -733,38 +840,6 @@
       "profiles-flame-graph.spec.js",
       "profiles-compare.spec.js",
       "profiles-states-edge.spec.js"
-    ],
-    "disabled": []
-  },
-  {
-    "testfolder": "Assistant",
-    "_comment": "Assistant mocked harness on the production bundle the binary embeds. Every assistant WP appends its spec files here in the PR that creates them; @edition flows skip here and run in the assistant_editions job. OSS CI sets O2_BUNDLE_EDITION=oss, so on its OSS bundle only @stack-oss flows run; ENT CI runs the full set on its enterprise bundle.",
-    "actual_folder": "assistant",
-    "browser": "chrome",
-    "run_files": [
-      "shell.spec.js",
-      "gates.spec.js",
-      "context.spec.js",
-      "turns.spec.js",
-      "refusals.spec.js",
-      "home.spec.js",
-      "perf.spec.js",
-      "security.spec.js",
-      "doors.spec.js",
-      "evidence.spec.js",
-      "editors.spec.js",
-      "lifecycle.spec.js",
-      "approvals.spec.js",
-      "credits.spec.js",
-      "history.spec.js",
-      "xtab.spec.js",
-      "sharing.spec.js",
-      "rca.spec.js",
-      "admin.spec.js",
-      "admin-tools.spec.js",
-      "billing.spec.js",
-      "a11y.spec.js",
-      "stack.spec.js"
     ],
     "disabled": []
   }

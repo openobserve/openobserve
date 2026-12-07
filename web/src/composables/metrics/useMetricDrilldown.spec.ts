@@ -296,6 +296,22 @@ describe("useMetricDrilldown", () => {
       expect(drilldown.menu.value.kind).toBe("streams");
     });
 
+    it("sends only the available dimensions, without resolving from the source", async () => {
+      const { drilldown } = setup({
+        filters: [
+          { label: "service_name", value: "checkout" },
+          { label: "k8s_namespace_name", value: "shop" },
+        ],
+      });
+      await flushPromises();
+      await drilldown.open();
+      expect(api.correlate).toHaveBeenCalledWith("acme", {
+        source_stream: "http_requests_total",
+        source_type: "metrics",
+        available_dimensions: { service: "checkout", "k8s-namespace": "shop" },
+      });
+    });
+
     it("forgets the pick on the next opening", async () => {
       const { drilldown } = setup();
       await flushPromises();
@@ -346,6 +362,25 @@ describe("useMetricDrilldown", () => {
       await drilldown.open();
       expect(api.correlate.mock.calls[0][1].available_dimensions).toEqual({
         "k8s-namespace": "shop",
+      });
+    });
+
+    it("sends the service filter as a source dimension, so the answer is that service", async () => {
+      const { drilldown } = setup({
+        filters: [
+          { label: "service_name", value: "recommendation" },
+          { label: "k8s_namespace_name", value: "default" },
+        ],
+      });
+      await flushPromises();
+      await drilldown.open();
+      expect(api.correlate).toHaveBeenCalledWith("acme", {
+        source_stream: "http_requests_total",
+        source_type: "metrics",
+        available_dimensions: { "k8s-namespace": "default" },
+        source_dimensions: { service: "recommendation", "k8s-namespace": "default" },
+        resolve_from_source: true,
+        ...WINDOW,
       });
     });
   });

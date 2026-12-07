@@ -392,7 +392,7 @@ mod tests {
         writer.commit().unwrap();
         let searcher = index.reader().unwrap().searcher();
 
-        let mut condition = IndexCondition::new();
+        let mut condition = IndexCondition::new(Vec::new());
         condition.add_condition(Condition::All());
         let result =
             TantivyResult::handle_simple_distinct(&searcher, &condition, "svc", 10, true).unwrap();

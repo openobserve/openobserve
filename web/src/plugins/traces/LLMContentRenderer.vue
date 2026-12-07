@@ -155,7 +155,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
             <!-- eslint-disable local/no-hardcoded-px -- hairline: a 1-device-pixel rule must not scale with text or it smears at fractional zoom -->
             <div
-              v-for="(msg, idx) in parsedMessages"
+              v-for="(msg, idx) in fullMessages"
               :key="idx"
               class="message-item mb-2"
               :class="shouldFillSingleJsonMessage && 'mb-0 flex h-full flex-col'"
@@ -177,12 +177,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 {{ roleLabel(msg.role) }}
               </div>
               <div
-                v-if="isMessageJson(msg.content)"
-                class="message-content-json text-compact bg-code-bg min-h-0 flex-1 p-2"
+                v-if="msg.isJson"
+                ref="jsonBoxes"
+                class="message-content-json text-compact bg-code-bg flex-1 p-2"
+                :class="shouldFillSingleJsonMessage ? 'min-h-0' : 'min-h-29'"
+                :data-json-idx="idx"
               >
                 <CodeQueryEditor
+                  v-if="
+                    shouldFillSingleJsonMessage || !canObserveVisibility || liveEditors.has(idx)
+                  "
                   :editor-id="`${editorIdPrefix}msg-json-editor-full-${idx}`"
-                  :query="stringifyMessageContent(msg.content)"
+                  :query="msg.prettyJson"
                   language="json"
                   :read-only="true"
                   :show-auto-complete="false"
@@ -190,11 +196,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :sticky-scroll="false"
                   class="rounded-default h-full! max-h-full! min-h-25 w-full overflow-hidden"
                 />
+                <pre
+                  v-else
+                  data-test="traces-llm-content-renderer-json-placeholder"
+                  class="text-text-body bg-card-glass-bg rounded-default m-0 h-25 w-full overflow-hidden ps-6.5 pt-0.75 font-mono text-xs leading-4.5 wrap-anywhere whitespace-pre-wrap"
+                  >{{ msg.jsonPreview }}</pre>
               </div>
               <div
                 v-else
                 class="message-content markdown-body bg-code-bg max-w-full min-w-0 overflow-x-auto p-2 wrap-anywhere"
-                v-html="renderMarkdown(msg.content)"
+                v-html="msg.html"
               />
             </div>
           </div>
@@ -242,7 +253,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref } from "vue";
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  ref,
+  shallowRef,
+  toRaw,
+  watch,
+} from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { renderMarkdown as renderMarkdownHtml } from "./markdown";
 import { extractGenAiPartText } from "./genAiParts";
@@ -254,6 +276,14 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 
 const INITIAL_LINE_LIMIT = 15;
+// The placeholder box fits five lines; a sixth is cut in half.
+const JSON_PREVIEW_LINES = 5;
+// An editor mounts just before its box scrolls into view.
+// eslint-disable-next-line local/no-hardcoded-px -- IntersectionObserver margins parse px/% only — a rem value throws SyntaxError
+const EDITOR_MOUNT_MARGIN = "200px 0px";
+// The most recently viewed JSON messages keep their editor, so folds, selection and scroll
+// position survive scrolling away and back. The cap keeps a long conversation from piling them up.
+const MAX_LIVE_EDITORS = 50;
 
 const props = defineProps({
   content: {
@@ -685,6 +715,75 @@ const shouldFillFormattedContent = computed(() => {
 });
 
 const renderMarkdown = (content: string): string => renderMarkdownHtml(toMarkdown(content));
+
+// Computed once per message: a template call would redo the whole list on every editor swap.
+const fullMessages = computed(() =>
+  parsedMessages.value.map((msg) => {
+    const isJson = isMessageJson(msg.content);
+    const prettyJson = isJson ? stringifyMessageContent(msg.content) : "";
+    return {
+      role: msg.role,
+      isJson,
+      prettyJson,
+      jsonPreview: prettyJson.split("\n", JSON_PREVIEW_LINES).join("\n"),
+      html: isJson ? "" : renderMarkdown(msg.content),
+    };
+  }),
+);
+
+// Template refs, not a DOM query: message text can carry its own data-json-idx through v-html.
+const jsonBoxes = shallowRef<HTMLElement[]>([]);
+const canObserveVisibility = typeof IntersectionObserver !== "undefined";
+// Only recently viewed JSON messages hold a Monaco editor; one per message freezes the tab on long lists.
+const liveEditors = reactive(new Set<number>());
+let editorObserver: IntersectionObserver | null = null;
+
+const markViewed = (idx: number) => {
+  // Reordered through the raw Set: membership is unchanged, so nothing has to re-render.
+  const viewOrder = toRaw(liveEditors);
+  if (viewOrder.delete(idx)) viewOrder.add(idx);
+  else liveEditors.add(idx);
+};
+
+const observeJsonBoxes = () => {
+  editorObserver?.disconnect();
+  editorObserver = null;
+  liveEditors.clear();
+  const boxes = jsonBoxes.value;
+  if (!canObserveVisibility || !boxes.length) return;
+  // scrollMargin as well as rootMargin: the messages scroll inside a pane, and that pane clips
+  // a box before rootMargin is applied.
+  const options: IntersectionObserverInit & { scrollMargin: string } = {
+    rootMargin: EDITOR_MOUNT_MARGIN,
+    scrollMargin: EDITOR_MOUNT_MARGIN,
+  };
+  // A released box gets no new callback until it leaves and re-enters, so one near the screen
+  // is never released.
+  const nearScreen = new Set<number>();
+  editorObserver = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      const idx = Number((entry.target as HTMLElement).dataset.jsonIdx);
+      if (entry.isIntersecting) {
+        nearScreen.add(idx);
+        markViewed(idx);
+      } else nearScreen.delete(idx);
+    }
+    for (const leastRecent of toRaw(liveEditors)) {
+      if (liveEditors.size <= MAX_LIVE_EDITORS) break;
+      if (!nearScreen.has(leastRecent)) liveEditors.delete(leastRecent);
+    }
+  }, options);
+  boxes.forEach((box) => editorObserver?.observe(box));
+};
+
+onMounted(observeJsonBoxes);
+// A rebuilt list gets new editors under the same indexes, so they are dropped before it renders.
+watch([isExpanded, parsedMessages, () => props.viewMode, isToolObservation], async () => {
+  liveEditors.clear();
+  await nextTick();
+  observeJsonBoxes();
+});
+onBeforeUnmount(() => editorObserver?.disconnect());
 </script>
 
 <style scoped>

@@ -537,6 +537,27 @@ impl super::Db for SqliteDb {
         Ok(())
     }
 
+    async fn delete_if_revision(&self, key: &str, revision: u64) -> Result<bool> {
+        let Some((value, current)) = self.get_with_revision_primary(key).await? else {
+            return Ok(false);
+        };
+        if current != revision {
+            return Ok(false);
+        }
+        // One statement on the exact value read, so a write since the read keeps its row.
+        let (module, key1, key2) = super::parse_key(key);
+        let deleted = sqlx::query(
+            r#"DELETE FROM meta WHERE module = $1 AND key1 = $2 AND key2 = $3 AND value = $4;"#,
+        )
+        .bind(module)
+        .bind(key1)
+        .bind(key2)
+        .bind(String::from_utf8(value.to_vec()).unwrap_or_default())
+        .execute(&*CLIENT_RW)
+        .await?;
+        Ok(deleted.rows_affected() > 0)
+    }
+
     async fn list(&self, prefix: &str) -> Result<HashMap<String, Bytes>> {
         let (module, key1, key2) = super::parse_key(prefix);
         let mut sql =
@@ -1501,7 +1522,13 @@ mod tests {
         assert_eq!(value, Bytes::from("b"));
         assert_ne!(newer, revision);
 
-        db.delete(key, false, false, None).await.unwrap();
+        assert!(
+            !db.delete_if_revision(key, revision).await.unwrap(),
+            "a delete on a stale revision keeps the newer value"
+        );
+        assert!(db.get_with_revision(key).await.unwrap().is_some());
+        assert!(db.delete_if_revision(key, newer).await.unwrap());
         assert!(db.get_with_revision(key).await.unwrap().is_none());
+        assert!(!db.delete_if_revision(key, newer).await.unwrap(), "gone");
     }
 }

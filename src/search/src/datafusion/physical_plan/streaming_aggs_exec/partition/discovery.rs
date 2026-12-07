@@ -241,7 +241,7 @@ fn parse_cache_file_name(cache_file_path: &str, file_name: &str) -> Option<Cache
 /// Infers the interval enum from duration in microseconds
 ///
 /// # Arguments
-/// * `duration_micros` - Duration in microseconds (expected range: 5 min to 1 day)
+/// * `duration_micros` - Duration in microseconds (expected range: 5 min to 2 days)
 ///
 /// # Returns
 /// The corresponding `Interval` enum variant based on the duration in minutes
@@ -386,6 +386,32 @@ mod tests {
     }
 
     #[test]
+    fn test_two_day_cache_file_is_discovered() {
+        let two_days = Interval::TwoDays.get_interval_microseconds();
+        let query_start = 10 * two_days;
+        let query_end = query_start + 50 * two_days + 7 * 60 * MICROS_PER_MINUTE;
+        let entries: Vec<_> = (11..13)
+            .map(|i| {
+                let name = format!("{}_{}.arrow", i * two_days, (i + 1) * two_days);
+                parse_cache_file_name("test", &name).unwrap()
+            })
+            .collect();
+        assert!(entries.iter().all(|e| e.interval == Interval::TwoDays));
+        assert!(entries[0].is_within(query_start, query_end, Interval::TwoDays));
+        assert!(!entries[0].is_within(query_start, query_end, Interval::OneDay));
+
+        let discovery = CacheDiscoveryResult::from_entries(entries, query_start, query_end);
+        assert_eq!(discovery.cached_ranges.len(), 2);
+        assert_eq!(
+            discovery.uncached_ranges,
+            vec![
+                TimeRange::new(query_start, 11 * two_days),
+                TimeRange::new(13 * two_days, query_end),
+            ]
+        );
+    }
+
+    #[test]
     fn test_interval_from_minutes() {
         assert_eq!(Interval::from(0), Interval::Zero);
         assert_eq!(Interval::from(5), Interval::FiveMinutes);
@@ -396,6 +422,7 @@ mod tests {
         assert_eq!(Interval::from(360), Interval::SixHours);
         assert_eq!(Interval::from(720), Interval::TwelveHours);
         assert_eq!(Interval::from(1440), Interval::OneDay);
+        assert_eq!(Interval::from(2880), Interval::TwoDays);
         assert_eq!(Interval::from(999), Interval::Zero); // Unknown interval
     }
 

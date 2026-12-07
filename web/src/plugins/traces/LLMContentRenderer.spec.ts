@@ -14,12 +14,13 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
-import { mount, config } from "@vue/test-utils";
+import { mount, config, flushPromises } from "@vue/test-utils";
 import i18n from "@/locales";
 import DOMPurify from "dompurify";
 
 config.global.plugins = [...(config.global.plugins ?? []), i18n];
 import LLMContentRenderer from "@/plugins/traces/LLMContentRenderer.vue";
+import { installFakeIntersectionObserver } from "@/test/unit/helpers/intersectionObserverFake";
 
 // Mock DOMPurify
 vi.mock("dompurify", () => ({
@@ -1499,6 +1500,187 @@ describe("LLMContentRenderer", () => {
 
       const roleDiv = wrapper.find(".message-role");
       expect(roleDiv.attributes("style")).toContain("rgba(25, 118, 210, 0.1)");
+    });
+  });
+
+  describe("JSON message editors in a long conversation", () => {
+    const EDITOR = '[data-test="code-query-editor"]';
+    const PLACEHOLDER = '[data-test="traces-llm-content-renderer-json-placeholder"]';
+    let io: ReturnType<typeof installFakeIntersectionObserver>;
+
+    const withMargin = (margin: string) => (options: IntersectionObserverInit) =>
+      options.rootMargin === margin &&
+      (options as { scrollMargin?: string }).scrollMargin === margin;
+
+    const jsonMessages = (count: number, body = (i: number): unknown => ({ i })) =>
+      Array.from({ length: count }, (_, i) => ({
+        role: "tool",
+        content: JSON.stringify(body(i)),
+      }));
+
+    const mountExpanded = async (messages: unknown[]) => {
+      wrapper = mount(LLMContentRenderer, {
+        props: { content: JSON.stringify(messages), viewMode: "formatted" },
+        global: {
+          stubs: {
+            CodeQueryEditor: {
+              template: '<div data-test="code-query-editor">CodeQueryEditorStub</div>',
+            },
+          },
+        },
+      });
+      wrapper.vm.isExpanded = true;
+      await flushPromises();
+    };
+
+    beforeEach(() => {
+      io = installFakeIntersectionObserver();
+    });
+
+    afterEach(() => {
+      io.restore();
+    });
+
+    it("should mount no editor for JSON messages that are off screen", async () => {
+      await mountExpanded(jsonMessages(50));
+
+      expect(wrapper.findAll(".message-content-json")).toHaveLength(50);
+      expect(wrapper.findAll(EDITOR)).toHaveLength(0);
+      expect(wrapper.findAll(PLACEHOLDER)).toHaveLength(50);
+    });
+
+    it("should mount an editor just before its message scrolls into view", async () => {
+      await mountExpanded(jsonMessages(50));
+      const box = wrapper.findAll(".message-content-json")[20];
+
+      io.setVisible(box.element, true, withMargin("200px 0px"));
+      await flushPromises();
+
+      expect(wrapper.findAll(EDITOR)).toHaveLength(1);
+      expect(box.find(EDITOR).exists()).toBe(true);
+    });
+
+    it("should keep an editor after its message leaves the screen", async () => {
+      await mountExpanded(jsonMessages(50));
+      const box = wrapper.findAll(".message-content-json")[20];
+      io.setVisible(box.element, true);
+      await flushPromises();
+
+      io.setVisible(box.element, false);
+      await flushPromises();
+
+      expect(box.find(EDITOR).exists()).toBe(true);
+    });
+
+    it("should release the least recently viewed editor beyond 50", async () => {
+      await mountExpanded(jsonMessages(60));
+      const boxes = wrapper.findAll(".message-content-json");
+      const scrollPast = (i: number) => {
+        io.setVisible(boxes[i].element, true);
+        io.setVisible(boxes[i].element, false);
+      };
+
+      for (let i = 0; i < 50; i++) scrollPast(i);
+      scrollPast(0);
+      scrollPast(50);
+      await flushPromises();
+
+      expect(wrapper.findAll(EDITOR)).toHaveLength(50);
+      expect(boxes[0].find(EDITOR).exists()).toBe(true);
+      expect(boxes[1].find(EDITOR).exists()).toBe(false);
+    });
+
+    it("should not release an editor whose message is still on screen", async () => {
+      await mountExpanded(jsonMessages(60));
+      const boxes = wrapper.findAll(".message-content-json");
+
+      for (let i = 0; i <= 50; i++) io.setVisible(boxes[i].element, true);
+      await flushPromises();
+
+      expect(wrapper.findAll(EDITOR)).toHaveLength(51);
+    });
+
+    it("should show only the first lines of an off-screen JSON body", async () => {
+      const rows = Array.from({ length: 40 }, (_, n) => `row ${n}`);
+      await mountExpanded(jsonMessages(20, () => ({ rows })));
+
+      expect(wrapper.find(PLACEHOLDER).exists()).toBe(true);
+      const text = wrapper.find(PLACEHOLDER).text();
+      expect(text).toContain("row 0");
+      expect(text.split("\n")).toHaveLength(5);
+    });
+
+    it("should not carry mounted editors over to another conversation", async () => {
+      await mountExpanded(jsonMessages(50));
+      io.setVisible(wrapper.findAll(".message-content-json")[20].element, true);
+      await flushPromises();
+      expect(wrapper.findAll(EDITOR)).toHaveLength(1);
+
+      await wrapper.setProps({ content: JSON.stringify(jsonMessages(50, (i) => ({ next: i }))) });
+      await flushPromises();
+
+      expect(wrapper.findAll(EDITOR)).toHaveLength(0);
+    });
+
+    it("should not format the messages again when the view re-renders", async () => {
+      const messages = Array.from({ length: 20 }, (_, i) =>
+        i % 2
+          ? { role: "tool", content: JSON.stringify({ i }) }
+          : { role: "user", content: `text ${i}` },
+      );
+      await mountExpanded(messages);
+      const parsedOnce = parseMarkdown.mock.calls.length;
+      expect(parsedOnce).toBeGreaterThan(0);
+
+      wrapper.vm.$forceUpdate();
+      await flushPromises();
+
+      expect(parseMarkdown.mock.calls.length).toBe(parsedOnce);
+    });
+
+    it("should keep a JSON box at the editor's height before its editor has loaded", async () => {
+      await mountExpanded(jsonMessages(20));
+
+      expect(wrapper.find(".message-content-json").classes()).toContain("min-h-29");
+    });
+
+    it("should ignore a visibility marker that comes from message text", async () => {
+      await mountExpanded([
+        ...jsonMessages(30),
+        { role: "user", content: 'see <i data-json-idx="3"></i>' },
+      ]);
+      const fromText = wrapper.find('.message-content [data-json-idx="3"]');
+      expect(fromText.exists()).toBe(true);
+
+      io.setVisible(fromText.element, true);
+      await flushPromises();
+
+      expect(wrapper.findAll(EDITOR)).toHaveLength(0);
+    });
+
+    it("should not format messages the collapsed preview does not show", () => {
+      const messages = Array.from({ length: 20 }, (_, i) => ({
+        role: "user",
+        content: `text ${i}`,
+      }));
+      wrapper = mount(LLMContentRenderer, {
+        props: { content: JSON.stringify(messages), viewMode: "formatted" },
+      });
+
+      expect(parseMarkdown.mock.calls.length).toBeLessThan(messages.length);
+    });
+
+    it("should mount every editor when IntersectionObserver is unavailable", async () => {
+      io.restore();
+      const original = globalThis.IntersectionObserver;
+      // @ts-expect-error the fallback path is the environment without the API
+      delete globalThis.IntersectionObserver;
+      try {
+        await mountExpanded(jsonMessages(20));
+        expect(wrapper.findAll(EDITOR)).toHaveLength(20);
+      } finally {
+        globalThis.IntersectionObserver = original;
+      }
     });
   });
 });

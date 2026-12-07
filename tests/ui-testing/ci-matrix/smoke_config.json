@@ -68,14 +68,16 @@
     "scripts/translations/**"
   ],
   "core_shards": [
-    "Alerts",
+    "Alerts-Rules",
+    "Alerts-Destinations-Templates",
     "Alerts-Composite-Library",
-    "Dashboards-Core",
-    "Logs-Core",
+    "Dashboards-Manage",
+    "Logs-Search",
+    "Logs-Results",
     "Metrics",
-    "Traces",
+    "Traces-Details",
     "Traces-Search",
-    "Pipelines",
+    "Pipelines-Core",
     "Pipelines-Conditions",
     "GeneralTests",
     "Management",
@@ -234,16 +236,6 @@
       "web/src/services/status_pages.ts",
       "tests/ui-testing/pages/generalPages/statusPagesPage.js",
       "tests/ui-testing/pages/syntheticsPages/**"
-    ],
-    "assistant": [
-      "web/src/components/ai-assistant/**",
-      "web/src/views/SharedChatView.vue",
-      "web/src/views/AssistantView.vue",
-      "web/src/lib/overlay/Sheet/**",
-    "web/src/composables/assistant/**",
-    "web/src/composables/contextProviders/**",
-      "web/src/services/assistant*",
-      "tests/ui-testing/pages/assistantPage.js"
     ]
   }
 }

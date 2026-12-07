@@ -140,6 +140,8 @@ export interface ComposerState {
   sendId: string;
   /** The text came from a Home starter; cleared when it is replaced or emptied (PO A26). */
   homeStarter?: boolean;
+  /** The text is a drained queue; its parts and steer ids, cleared by any other text. */
+  queuedParts?: ComposerSnapshot["queuedParts"];
 }
 
 /** Captured at `queued` and given back whole on a refusal (HT-03, constraint 13). */
@@ -152,6 +154,8 @@ export interface ComposerSnapshot {
   /** The page fields removed at Send, so a retry sends what was on screen then. */
   removedPageKeys?: string[];
   homeStarter?: boolean;
+  /** A drained queue: each message joined into `text`, with the steer id it carries, if any. */
+  queuedParts?: { text: string; steerId?: string }[];
 }
 
 /** Token counters from `usage`/`complete.usage`; never credits (constraint 33). */
@@ -213,6 +217,8 @@ export interface RecordMeta {
   historyUnavailable: boolean;
   ephemeral: boolean;
   pinned: boolean;
+  /** An AutoResolve run's chat: read-only here, answered on the run page; null on any other chat. */
+  autoresolve?: { runId: string | null } | null;
   seed?: ForkSeed;
   /** Ms `updated_at` of the read that found nothing waiting though the server still said pending. */
   lapsedAt?: number | null;
@@ -363,6 +369,8 @@ export interface ApprovalTarget {
   type: string;
   id?: string;
   name: string;
+  sourceFolder?: { id: string; name?: string };
+  destinationFolder?: { id: string; name?: string };
   /** In-app route. */
   link?: string;
   /** A multi-target card's own change for this target, redacted and bounded. */
@@ -375,6 +383,8 @@ export interface ApprovalTarget {
 export interface PendingApproval {
   /** `call_id` or batch id from the server; the key for resolve and withdraw. */
   id: string;
+  /** The tool call the card stands for, when it differs from `id`; the stored row may be keyed by it. */
+  callId?: string;
   /** Originating session; `/confirm` is always posted here (constraint 6). */
   sessionId: string;
   turnId: string;
@@ -425,7 +435,7 @@ export interface ApprovalResultItem {
   type: string;
   name: string;
   status: "done" | "failed" | "skipped";
-  /** An HTTP status for a failed item; an `ApprovalSkipCode` for a skipped one. */
+  /** An HTTP status or approval refusal for a failed item; an `ApprovalSkipCode` for a skipped one. */
   code?: string;
   message?: string;
   link?: string;
@@ -478,6 +488,7 @@ export interface ApprovalOutcome {
   by?: string;
   /** Why a decision came to nothing, in the server's words from `detail`. */
   reason?: string;
+  skipCode?: ApprovalSkipCode;
   /** The server refused or failed to store the grant an approve asked for. */
   grant?: { stored: false; reason?: string };
 }
@@ -542,6 +553,8 @@ export interface HistoryRow {
   pendingApproval: boolean;
   /** How the server says the last turn ended; survives a reload, unlike the tab's session. */
   lastTurnEnd?: "done" | "stopped" | "failed" | null;
+  /** Ms the last turn ended, when the list payload says; the row's time falls back to `updatedAt`. */
+  lastTurnEndedAt?: number | null;
   share: ShareSummary | null;
   local: boolean;
   ephemeral: boolean;
@@ -591,11 +604,15 @@ export interface AssistantCapability {
   canShare: Tri;
   canShareRead: Tri;
   persistence: boolean;
+  /** Deployment-wide chat sharing (`ai_chat_sharing_enabled`); independent of history. */
+  sharing: boolean;
   publicLinks: boolean;
   publicMaxExpiryDays: number;
   retentionDays?: number;
   /** `agents[]` of the capabilities read; absent means no picker and no `agent` on the wire. */
   agents?: CapabilityAgent[];
+  /** Enabled toolsets by the name the agent calls them, from `toolsets[]` of the capabilities read. */
+  toolsets?: string[];
   /** B-09: the server takes typed `attachments` and echoes `context_used`. */
   attachments?: boolean;
   /** `/confirm {id, extend:true}` gives a card more time. */
@@ -606,6 +623,8 @@ export interface AssistantCapability {
   historySearch?: boolean;
   historyPins?: boolean;
   historyImport?: boolean;
+  /** The role may list and read its chats; set only when the server says so. */
+  canReadHistory?: boolean;
   /** The server answers a turn's versions (`turn_versions`). */
   turnVersions?: boolean;
   /** `mode: "chat"` with `incident_id` reaches the interactive incident agent (`rca_chat_mode`). */
@@ -614,6 +633,8 @@ export interface AssistantCapability {
   dataLevel?: DataLevel;
   /** Absent off Cloud; doors read it for the cost line (`80` §3.3). */
   creditMode?: CreditMode;
+  /** The server pushes chat-list changes on `/ai/events` (`live_sync`). */
+  liveSync?: boolean;
   isAdmin: boolean;
   rcaEnabled: boolean;
   source: "config" | "capabilities" | "heuristic" | "probe" | "cached_403";
@@ -664,7 +685,11 @@ export type AssistantErrorCode =
   | "agent_disabled"
   | "agent_not_permitted"
   | "agent_unreachable"
-  | "handoff_failed";
+  | "handoff_failed"
+  | "prompt_too_large"
+  | "resume_refused"
+  | "service_account"
+  | "caller_invalid";
 
 /** The one action a terminal block offers (`80` §1.3); `none` renders Details only. */
 export type AssistantErrorAction =
@@ -770,6 +795,20 @@ export interface AssistantState {
   runs: { cap: number; cleared: Sid[] };
 }
 
+/** Why a browser polls instead of following `/ai/events`; the server clamps `lr` to these. */
+export type LiveFallbackReason =
+  | "no_hello"
+  | "early_close"
+  | "h1"
+  | "no_locks"
+  | "degraded"
+  | "cap"
+  | "draining"
+  | "disabled"
+  | "old_cluster"
+  | "org_refused"
+  | "errors";
+
 /** Ids, enums and timestamps only; a receiver re-reads and never applies the payload as state. */
 export type AssistantHint =
   | {
@@ -802,7 +841,18 @@ export type AssistantHint =
       expiresAt?: number;
       at: number;
     }
-  | { v: 1; type: "approval_resolved"; sid: string; callId?: string; approved: boolean; at: number }
+  | {
+      v: 1;
+      type: "approval_resolved";
+      sid: string;
+      callId?: string;
+      approved: boolean;
+      /** How an approve ended; absent from decision-only hints. */
+      outcome?: "approved" | "partial" | "failed" | "skipped";
+      items?: { key: string; status: ApprovalResultItem["status"] }[];
+      detail?: string;
+      at: number;
+    }
   /** Stop from a tab waiting on another tab's card: the holder declines it and stops the turn. */
   | { v: 1; type: "approval_stop"; sid: string; at: number }
   | { v: 1; type: "signed_out"; at: number }
@@ -821,7 +871,31 @@ export type AssistantHint =
     }
   | { v: 1; type: "share_changed"; sid: string; at: number }
   /** A row cleared or opened in this browser; receivers re-read the cleared set. */
-  | { v: 1; type: "runs_cleared"; sid: string; at: number };
+  | { v: 1; type: "runs_cleared"; sid: string; at: number }
+  /** A server event the live-sync leader relays; receivers compare `version` with their own reads. */
+  | {
+      v: 1;
+      type: "live";
+      org: string;
+      version: number;
+      sid?: string;
+      scope: "list" | "history" | "detail";
+      at: number;
+    }
+  /** Per-user channel: a tab's org, so the leader streams for every org a tab shows. */
+  | { v: 1; type: "live_org"; org: string; visible: boolean; at: number }
+  /** Per-user channel: the leader's stream health and newest version for one org. */
+  | {
+      v: 1;
+      type: "live_state";
+      org: string;
+      mode: "live" | "fallback";
+      reason: LiveFallbackReason | null;
+      version: number;
+      at: number;
+    }
+  /** Per-user channel: a visible tab asks a hidden leader to hand over the stream. */
+  | { v: 1; type: "live_want"; at: number };
 
 export interface AssistantStoreApi {
   /** Reactive; components read through `computed()`. */

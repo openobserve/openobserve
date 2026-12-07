@@ -129,6 +129,7 @@ describe("AssistantHeaderButton gates", () => {
     const { wrapper } = setup("not_entitled");
     const el = button(wrapper);
     expect(el.attributes("data-state")).toBe("locked");
+    expect(el.find('[data-test="menu-link-ai-badge"]').exists()).toBe(true);
     expect(el.attributes("aria-label")).toBe(`${brandNames.autobot}, Enterprise and Cloud feature`);
     expect(tooltip(wrapper)).toBe(
       `${brandNames.autobot} is part of OpenObserve Enterprise and Cloud`,
@@ -143,14 +144,16 @@ describe("AssistantHeaderButton gates", () => {
     expect(openAssistant).not.toHaveBeenCalled();
   });
 
-  it("is hidden for a member and muted, never aria-disabled, for an admin when not configured", async () => {
+  it("is hidden for a member and at rest, never aria-disabled, for an admin when not configured", async () => {
     expect(button(setup("not_configured", { isAdmin: false }).wrapper).exists()).toBe(false);
     document.body.innerHTML = "";
     const { wrapper } = setup("not_configured", { isAdmin: true });
     const el = button(wrapper);
-    expect(el.attributes("data-state")).toBe("off");
-    expect(el.get('[data-test="assistant-spark"]').attributes("data-tone")).toBe("muted");
-    expect(el.attributes("aria-label")).toBe(`${brandNames.autobot}, not set up`);
+    expect(el.attributes("data-state")).toBe("idle");
+    expect(el.get('[data-test="assistant-spark"]').attributes("data-tone")).toBe("brand");
+    expect(el.find('[data-test="assistant-header-status-anchor"]').exists()).toBe(false);
+    expect(el.find('[data-test="menu-link-ai-badge"]').exists()).toBe(false);
+    expect(el.attributes("aria-label")).toBe(`Ask ${brandNames.autobot}`);
     expect(el.attributes("aria-disabled")).toBeUndefined();
     expect(el.attributes("disabled")).toBeUndefined();
     await el.trigger("click");
@@ -184,13 +187,21 @@ describe("AssistantHeaderButton gates", () => {
     wrapper.unmount();
   });
 
-  it("reserves the button's phone-sized slot while loading", () => {
+  it("reserves the button's slot while loading", () => {
     const classes = setup("loading")
       .wrapper.get('[data-test="assistant-header-skeleton"]')
       .classes();
+    expect(classes).toContain("size-7");
+    expect(classes).not.toContain("max-md:size-11");
+  });
+
+  // The button matches the 28px header controls; the touch target grows through ::after to 44px.
+  it("grows only its touch target on phones", () => {
+    const classes = button(setup("idle").wrapper).classes();
     expect(classes).toEqual(
-      expect.arrayContaining(["size-7.5", "max-md:size-11", "pointer-coarse:size-11"]),
+      expect.arrayContaining(["h-7", "max-md:after:-inset-2", "pointer-coarse:after:-inset-2"]),
     );
+    expect(classes).not.toContain("max-md:min-h-11");
   });
 
   it("anchors the locked gate popover on the button and hands focus back on Escape", async () => {
@@ -270,13 +281,13 @@ describe("AssistantHeaderButton light", () => {
     );
   });
 
-  it("draws the spark alone, with no gradient tile, and takes the system colour in forced colours", () => {
+  it("draws the spark image on the subtle AI button, with no solid gradient tile", () => {
     const { wrapper } = setup();
     const el = button(wrapper);
-    expect(el.find("img").exists()).toBe(false);
-    expect(el.classes().join(" ")).not.toContain("gradient-ai");
+    expect(el.find('[data-test="assistant-spark-logo"]').exists()).toBe(true);
+    expect(el.classes()).toContain("bg-gradient-ai-subtle");
+    expect(el.classes()).not.toContain("bg-gradient-ai");
     expect(el.get('[data-test="assistant-spark"]').attributes("data-tone")).toBe("brand");
-    expect(el.get("path").classes()).toContain("forced-colors:fill-current");
   });
 
   it("shows open as a pressed state that hover alone never looks like", async () => {

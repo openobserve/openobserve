@@ -81,6 +81,7 @@ const OUTCOME_STATES: ReadonlySet<unknown> = new Set<ApprovalOutcome["state"]>([
   "done",
   "partial",
   "failed",
+  "skipped",
   "declined",
   "new_chat",
   "stopped",
@@ -117,6 +118,7 @@ const SESSION_KEYS = {
   windows: (k: string) => `o2.assistant.windows:${k}`,
   historyFilter: (k: string) => `o2.assistant.historyFilter:${k}`,
   tab: (k: string) => `o2.assistant.tab:${k}`,
+  walkthrough: (k: string) => `o2.assistant.walkthrough:${k}`,
 };
 
 // One restore per user+org per page load, so a later "New chat" is never undone by it (constraint 19).
@@ -425,6 +427,26 @@ export function writeHistoryFilter(userOrgKey: string, filter: HistoryFilter): v
   writeJson("session", SESSION_KEYS.historyFilter(userOrgKey), filter);
 }
 
+/** The answer whose walkthrough pane this tab has open, if any. */
+export function readWalkthrough(userOrgKey: string): { sid: Sid; turnId: string } | null {
+  const stored = readJson<{ sid?: unknown; turnId?: unknown }>(
+    "session",
+    SESSION_KEYS.walkthrough(userOrgKey),
+  );
+  return typeof stored?.sid === "string" && typeof stored.turnId === "string"
+    ? { sid: stored.sid as Sid, turnId: stored.turnId }
+    : null;
+}
+
+export function writeWalkthrough(
+  userOrgKey: string,
+  open: { sid: Sid; turnId: string } | null,
+): void {
+  const key = SESSION_KEYS.walkthrough(userOrgKey);
+  if (!open) return removeKey("session", key);
+  writeJson("session", key, open);
+}
+
 /** Every `o2.assistant.*` sessionStorage key of this user+org, drafts included (sign-out, SH-03 AC 8). */
 export function removeAllSessionKeys(userOrgKey: string): void {
   const store = storage("session");
@@ -559,6 +581,9 @@ function keptOutcome(value: any): ApprovalOutcome | null {
     ...(isNumber(value.httpStatus) && { httpStatus: value.httpStatus }),
     ...(typeof value.by === "string" && { by: value.by.slice(0, 200) }),
     ...(typeof value.reason === "string" && value.reason && { reason: value.reason.slice(0, 500) }),
+    ...((value.skipCode === "changed_since" || value.skipCode === "recheck_failed") && {
+      skipCode: value.skipCode,
+    }),
   };
 }
 
@@ -581,7 +606,7 @@ function keptDecision(value: any): ApprovalDecision | null {
 function keptResult(value: any): ApprovalResult | null {
   const status = value?.status;
   if (
-    (status !== "done" && status !== "partial" && status !== "failed") ||
+    (status !== "done" && status !== "partial" && status !== "failed" && status !== "skipped") ||
     !isNumber(value.resolvedAt)
   )
     return null;
@@ -593,9 +618,9 @@ function keptResult(value: any): ApprovalResult | null {
             {
               type: item.type.slice(0, 40),
               name: item.name.slice(0, 200),
-              status: item.status === "done" ? "done" : "failed",
+              status: item.status === "done" || item.status === "skipped" ? item.status : "failed",
               ...(typeof item.id === "string" && { id: item.id.slice(0, 200) }),
-              ...(typeof item.code === "string" && { code: item.code.slice(0, 10) }),
+              ...(typeof item.code === "string" && { code: item.code.slice(0, 40) }),
               ...(typeof item.ledgerId === "string" &&
                 item.undoable === true && {
                   undoable: true,

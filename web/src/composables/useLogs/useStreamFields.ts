@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { inferResultFieldType } from "@/utils/logs/resultFieldType";
 import { CancelledError } from "@tanstack/vue-query";
 import { effectScope, getCurrentScope, nextTick, onScopeDispose, ref, type EffectScope } from "vue";
 import { byString } from "@/utils/json";
@@ -76,7 +77,7 @@ export interface InitialStreamInput {
 export interface InitialStreamPick {
   selected: string[];
   missing: string[];
-  source: "url" | "current" | "persisted" | "latest" | "none";
+  source: "url" | "current" | "persisted" | "default" | "latest" | "none";
 }
 
 export interface StreamListOptions {
@@ -122,6 +123,12 @@ export function pickInitialLogsStreams(input: InitialStreamInput): InitialStream
   }
   const persisted = input.persisted.filter((name) => readable.has(name));
   if (persisted.length) return { selected: persisted, missing: [], source: "persisted" };
+  const hasDefault = input.list.some(
+    (entry) => entry.name === "default" && Number(entry.stats?.doc_time_max ?? 0) > 0,
+  );
+  if (input.allowLatest && hasDefault) {
+    return { selected: ["default"], missing: [], source: "default" };
+  }
   const latest = input.allowLatest ? pickLatestStream(input.list) : null;
   if (latest) return { selected: [latest], missing: [], source: "latest" };
   return { selected: [], missing: [], source: "none" };
@@ -470,9 +477,10 @@ export const useStreamFields = () => {
                 searchObj.data.hasSearchDataTimestampField = true;
               }
               if (!fieldMap.has(key) && key !== "_stream_name") {
+                const resultType = inferResultFieldType(searchObj.data.queryResults.hits, key);
                 fieldMap.set(key, {
                   name: key,
-                  type: "Utf8",
+                  type: resultType,
                   ftsKey: false,
                   group: "",
                   isSchemaField: false,
@@ -480,7 +488,7 @@ export const useStreamFields = () => {
                   // Never interesting: a persisted entry would be re-added on every extract.
                   isInterestingField: false,
                   streams: [],
-                  dataType: "",
+                  dataType: resultType,
                 });
               }
             }

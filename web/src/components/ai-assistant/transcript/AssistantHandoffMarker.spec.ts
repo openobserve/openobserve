@@ -28,7 +28,7 @@ describe("AssistantHandoffMarker", () => {
   it("names the agent and the time, and keeps the disclosure closed", () => {
     const w = mount(AssistantHandoffMarker, { props: { ...base, at: 1_000 } });
     expect(w.get('[data-test="assistant-handoff-label"]').text()).toContain(
-      `Handed to ${brandNames.autobotInvestigate} by you ·`,
+      `Handed to ${brandNames.autoInvestigate} by you ·`,
     );
     expect(w.get('[data-test="assistant-handoff-given"]').attributes("aria-expanded")).toBe(
       "false",
@@ -39,7 +39,7 @@ describe("AssistantHandoffMarker", () => {
   it("drops the time it does not have", () => {
     const w = mount(AssistantHandoffMarker, { props: base });
     expect(w.get('[data-test="assistant-handoff-label"]').text()).toBe(
-      `Handed to ${brandNames.autobotInvestigate} by you`,
+      `Handed to ${brandNames.autoInvestigate} by you`,
     );
   });
 

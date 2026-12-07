@@ -14,6 +14,12 @@ pub struct Model {
     pub notified_checkpoint: i16,
     /// `0` is a lifetime row. A monthly pool carries the `YYYYMM` its count belongs to.
     pub period: i32,
+    /// Who last turned the pool's paid usage on, and when; set on the pool's seed row only.
+    pub paid_overage_enabled_by: Option<String>,
+    pub paid_overage_enabled_at: Option<i64>,
+    /// Who last turned it off; a change clears the other side, so only the last one shows.
+    pub paid_overage_disabled_by: Option<String>,
+    pub paid_overage_disabled_at: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -36,6 +42,10 @@ mod tests {
             updated_at: 1000,
             notified_checkpoint: 0,
             period: 0,
+            paid_overage_enabled_by: None,
+            paid_overage_enabled_at: None,
+            paid_overage_disabled_by: None,
+            paid_overage_disabled_at: None,
         };
         assert_eq!(m.org_id, "org");
         assert_eq!(m.usage_count, 100);

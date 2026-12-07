@@ -92,9 +92,6 @@ async fn sweep() -> Result<(), infra::errors::Error> {
     if let Err(e) = infra::table::ai_chat_feedback::purge_orphans().await {
         log::error!("[AI_CHAT_RETENTION] feedback purge failed: {e}");
     }
-    if let Err(e) = infra::table::ai_chat_imports::purge_orphans().await {
-        log::error!("[AI_CHAT_RETENTION] import purge failed: {e}");
-    }
     Ok(())
 }
 
