@@ -236,6 +236,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
          empty states / dashboard content stays intact without adding a DOM
          wrapper node. -->
     <template v-if="!compareMode">
+      <!-- After the header's Cancel, in place of a skeleton or the previous
+         window's numbers. Unmounting the panels also stops their queries. -->
+      <OEmptyState
+        v-if="cancelled"
+        size="hero"
+        illustration="query"
+        data-test="llm-insights-cancelled"
+        :title="t('emptyState.searchCancelled.title')"
+        :description="t('traces.lLMInsightsDashboard.cancelledDescription')"
+        :action-label="t('common.refresh')"
+        action-id="refresh"
+        action-icon="refresh"
+        @action="emit('refresh')"
+      />
+
       <!-- Full-page skeleton until the stream list is known and the first load
          has settled the mode and the selection (agents list included). The
          panels then mount once, with the final scope, and fire their queries
@@ -243,7 +258,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
          Mounting them earlier meant a mode or agent flip remounted them and
          cancelled their in-flight queries. -->
       <LLMInsightsSkeleton
-        v-if="!streamsLoaded || !scopeReady || switching"
+        v-else-if="!streamsLoaded || !scopeReady || switching"
         :hide-toolbar="streamsLoaded && scopeReady"
         class="px-page-edge flex-1"
       />
@@ -408,7 +423,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <!-- KPI strip: keep a skeleton until the first KPI result lands so the
            cards never flash zeros. The panels below render regardless, so
            their queries fire in parallel with the KPI fetch. -->
-        <LLMInsightsSkeleton v-if="loading || !hasLoadedOnce" kpi-only class="mb-2.5" />
+        <LLMInsightsSkeleton v-if="kpiLoading || !hasLoadedOnce" kpi-only class="mb-2.5" />
         <!-- KPI Cards Row -->
         <KpiCardRow v-else :columns="5" class="mt-2.5 mb-2.5">
           <div
@@ -684,6 +699,8 @@ interface Props {
 }
 
 const props = defineProps<Props>();
+// The cancelled state's Refresh: the page re-anchors a relative window before it reloads.
+const emit = defineEmits<{ (e: "refresh"): void }>();
 
 // --- Stream selection (mirrors ServiceGraph's pattern) ---
 const STREAM_LS_KEY = "llmInsights_streamFilter";
@@ -691,7 +708,7 @@ const STREAM_LS_KEY = "llmInsights_streamFilter";
 const {
   kpi,
   sparklines,
-  loading,
+  loading: kpiLoading,
   p95Loading,
   p95Unavailable,
   error,
@@ -775,6 +792,10 @@ const agentsLoaded = ref(false);
 // `loading`, so without this the page would show stale stream data during that
 // gap. We show the full skeleton instead so the switch feels immediate.
 const switching = ref(false);
+// True from the header's Cancel until the next load starts; the body shows a cancelled state meanwhile.
+const cancelled = ref(false);
+// True while the latest loadInsights runs, from the stream list and agents through P95.
+const loadInFlight = ref(false);
 
 // Filter mode: "stream" = view a whole stream; "agent" = view a single agent,
 // whose source stream + trace filter both come from the agents API.
@@ -1446,7 +1467,7 @@ const isEmpty = computed<boolean>(
       (largeStreamBytes.value === null &&
         hasLoadedOnce.value &&
         !hasData.value &&
-        !loading.value &&
+        !kpiLoading.value &&
         !hasActiveFilters.value)),
 );
 // No LLM data at all here: the filter bar has nothing to narrow.
@@ -1663,12 +1684,14 @@ async function loadInsights(
   opts?: { force?: boolean; windowPicked?: boolean },
 ) {
   const mine = ++loadSeq;
+  loadInFlight.value = true;
   try {
     const force = opts?.force ?? false;
     const start = startTime ?? props.startTime;
     const end = endTime ?? props.endTime;
     if (!start || !end) return;
     insightsWindow.value = { start, end };
+    cancelled.value = false;
     // Stream-mode reads `effectiveStream` from `activeStream`, which is only set
     // once the stream list loads — so make sure that's done before we fetch,
     // regardless of whether this call raced ahead of the mount's stream load.
@@ -1762,7 +1785,10 @@ async function loadInsights(
   } finally {
     // The switch is resolved (data ready, or we bailed early) — drop the switch
     // skeleton. Any in-flight KPI/panel fetch keeps its own skeleton from here.
-    if (mine === loadSeq) switching.value = false;
+    if (mine === loadSeq) {
+      switching.value = false;
+      loadInFlight.value = false;
+    }
   }
 }
 
@@ -1823,15 +1849,38 @@ async function refresh(startTime?: number, endTime?: number, force = true, windo
 const lastRunAt = ref<number | null>(null);
 // Sync: a cache restore ends a load and then sets the snapshot's time, which a deferred stamp would overwrite.
 watch(
-  loading,
+  kpiLoading,
   (isLoading, wasLoading) => {
     if (wasLoading && !isLoading) lastRunAt.value = Date.now();
   },
   { flush: "sync" },
 );
+// The header's Cancel/Refresh: the whole load and a compare run, not just the KPI summary.
+const loading = computed(
+  () => loadInFlight.value || versionCompare.loadingA.value || versionCompare.loadingB.value,
+);
+
+// The header's Cancel. The data health check and the agents list have no abort:
+// they run to the end, and the load they belonged to goes no further.
+function cancel() {
+  // In compare mode only a cancelled main load leaves the hidden tiles on the previous window.
+  const mainLoadOut = loadInFlight.value;
+  // A load still waiting on the stream list or the agents must not go on to fetch.
+  loadSeq++;
+  loadInFlight.value = false;
+  switching.value = false;
+  // cancelAll ends `kpiLoading`, which the watcher above stamps as a run; a cancelled load is not one.
+  const stamped = lastRunAt.value;
+  cancelAll();
+  lastRunAt.value = stamped;
+  versionCompare.cancel();
+  // The panels' own queries are not observable here and stop only when the body unmounts.
+  cancelled.value = !compareMode.value || mainLoadOut;
+}
 
 defineExpose({
   refresh,
+  cancel,
   lastRunAt,
   loading,
   compareDateDisabled,
