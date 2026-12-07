@@ -35,7 +35,8 @@ pub const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 static CLIENT: LazyLock<Option<reqwest::Client>> = LazyLock::new(|| {
     let builder = reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
-        .timeout(TOTAL_TIMEOUT);
+        .timeout(TOTAL_TIMEOUT)
+        .retry(reqwest::retry::never());
     ssrf_guard::build_secret_bearing_client(builder, RedirectMode::Deny)
         .inspect_err(|e| log::error!("cloud_auth: building the HTTP client failed: {e}"))
         .ok()
@@ -142,12 +143,41 @@ async fn exchange(
     }
     let response = transport.send(form_post(url, pairs)?).await?;
     let token: TokenResponse = json_body(&response)?;
-    Ok(Zeroizing::new(token.access_token))
+    let token = Zeroizing::new(token.access_token);
+    if token.is_empty() {
+        return Err(Error::Invalid);
+    }
+    Ok(token)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Replies(&'static [u8]);
+
+    #[async_trait]
+    impl Transport for Replies {
+        async fn send(&self, _: Request) -> Result<Response, Error> {
+            Ok(Response {
+                status: StatusCode::OK,
+                body: Zeroizing::new(self.0.to_vec()),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn an_empty_access_token_is_invalid() {
+        let url = "https://login.example.com/token";
+        for body in [br#"{"access_token":""}"#.as_slice(), br#"{"token":"t"}"#] {
+            assert_eq!(
+                exchange(&Replies(body), url, &[]).await.err(),
+                Some(Error::Invalid)
+            );
+        }
+        let token = exchange(&Replies(br#"{"access_token":"t"}"#), url, &[]).await;
+        assert_eq!(token.unwrap().as_str(), "t");
+    }
 
     #[test]
     fn a_non_success_reply_is_its_status_and_the_body_is_not_parsed() {
