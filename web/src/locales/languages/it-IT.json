@@ -12958,6 +12958,8 @@
       "loadingCorrelatedTraces": "Caricamento delle tracce correlate...",
       "disambiguationChangedMessage": "La configurazione di service discovery (campi di disambiguazione) è stata modificata dopo la creazione di questo incidente.",
       "noActivityYet": "Nessuna attività ancora",
+      "noActiveDescription": "Tutti gli incidenti in questa organizzazione sono risolti. Scegli Risolti o Tutti per visualizzarli.",
+      "noActiveLoadedDescription": "I {count} incidenti più recenti sono tutti risolti. Scegli Risolti o Tutti per visualizzarli.",
       "eventsAndCommentsAppearHere": "Gli eventi e i commenti appariranno qui",
       "scrollToTop": "Torna in cima",
       "scrollToBottom": "Vai in fondo",
@@ -13077,9 +13079,9 @@
       "rawPayloadError": "Impossibile caricare il payload grezzo per questo avviso",
       "externalSourceTooltip": "Attivato da una o più sorgenti di avvisi esterne",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "Dimensioni",
-      "correlatedBySemanticGroups": "Dimensioni",
-      "correlatedByAlertId": "ID avviso",
+      "correlatedByServiceDiscovery": "Stesso servizio",
+      "correlatedBySemanticGroups": "Etichette condivise",
+      "correlatedByAlertId": "Stesso avviso",
       "errorLoading": "Caricamento degli incidenti non riuscito",
       "statusUpdated": "Stato dell'incidente aggiornato",
       "statusUpdateFailed": "Aggiornamento dello stato dell'incidente non riuscito",
@@ -13443,7 +13445,14 @@
         "justNow": "adesso",
         "minuteAgo": "{count} minuto fa | {count} minuti fa",
         "hourAgo": "{count} ora fa | {count} ore fa",
-        "dayAgo": "{count} giorno fa | {count} giorni fa"
+        "dayAgo": "{count} giorno fa | {count} giorni fa",
+        "runSteps": "{badge} · {count} passaggio | {badge} · {count} passaggi",
+        "runAnalyzed": "Incidente analizzato",
+        "runAnalyzedAgain": "Incidente analizzato di nuovo",
+        "runAnalyzing": "Analisi dell'incidente in corso",
+        "runReplaced": "Sostituito da un'analisi più recente",
+        "showSteps": "Mostra passaggi",
+        "hideSteps": "Nascondi passaggi"
       },
       "byAssistant": "Analisi dell'incidente · a cura di {product}",
       "rcaLight": {
@@ -13738,7 +13747,12 @@
       "liveQuietSome": "{quiet} avviso su {total} in quiete ora | {quiet} avvisi su {total} in quiete ora",
       "linkedCase": "Caso collegato | {n} casi collegati",
       "linkedCaseUnavailable": "Caso non disponibile",
-      "linkedCaseTip": "Escalato da {n} casi di sicurezza"
+      "linkedCaseTip": "Escalato da {n} casi di sicurezza",
+      "correlatedByFinding": "Rilevamento AutoObserve",
+      "triggerLabel": "{key}: {value}",
+      "triggerLabelKey": "{key}:",
+      "findingStreamType": "Tipo di stream",
+      "findingStreamName": "Nome dello stream"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -15398,7 +15412,12 @@
     "siemDetection": {
       "notice": "Questo avviso è un rilevamento di Sicurezza. La sua query è compilata dalla regola Sigma, quindi regola, stream e pianificazione si modificano in Sicurezza, che mantiene allineate regola e query.",
       "open": "Modifica in Sicurezza"
-    }
+    },
+    "noAlertsThisFolder": "Nessun avviso in questa cartella",
+    "noAlertsThisFolderDescription": "Questa cartella non contiene ancora avvisi. Cerca in tutte le cartelle oppure rimuovi il filtro per aggiungerne uno qui.",
+    "noAlertsThisFolderAddDescription": "Questa cartella non contiene ancora avvisi. Cerca in tutte le cartelle oppure aggiungine uno qui.",
+    "searchAllFoldersAction": "Cerca in tutte le cartelle",
+    "tileNoAlerts": "Nessun avviso da conteggiare qui"
   },
   "alert_dependencies": {
     "actionOpen": "Apri",
@@ -31202,7 +31221,9 @@
         "analyzed": "Analisi completata",
         "analysisFailed": "Analisi interrotta",
         "by": "da {user}",
-        "now": "Adesso"
+        "now": "Adesso",
+        "analyzedRuns": "Analisi completata · {count} esecuzione | Analisi completata · {count} esecuzioni",
+        "runsFirstLast": "primo alle {first}, ultimo alle {last}"
       },
       "unfold": {
         "back": "Invio dati ripreso",
@@ -31242,7 +31263,8 @@
         "irregular": "{stream} è troppo irregolare per un livello usuale.",
         "noData": "AutoObserve non ha ancora cronologia per {stream}, quindi non ha un livello usuale.",
         "approximate": "Il livello usuale è approssimativo: parte della sua cronologia è mancante."
-      }
+      },
+      "copyId": "Copia ID"
     }
   },
   "autoobserveLive": {
@@ -31412,7 +31434,8 @@
         "alertNotifyFailedNoCounts": "{monitor} si è attivato e le sue notifiche non sono riuscite.",
         "alertStreamGone": "{monitor} continua a fallire perché il suo stream non esiste",
         "alertFieldGone": "{monitor} continua a fallire perché un campo che usa non esiste",
-        "other": "Ho trovato qualcosa che questa pagina non può ancora mostrare"
+        "other": "Ho trovato qualcosa che questa pagina non può ancora mostrare",
+        "quotedName": "“{name}”"
       },
       "detail": {
         "cell": "{check}: {state}",

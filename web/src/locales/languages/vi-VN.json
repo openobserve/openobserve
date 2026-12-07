@@ -12958,6 +12958,8 @@
       "loadingCorrelatedTraces": "Đang tải các trace tương quan...",
       "disambiguationChangedMessage": "Cấu hình khám phá dịch vụ (các trường phân biệt) đã được thay đổi sau khi sự cố này được tạo.",
       "noActivityYet": "Chưa có hoạt động nào",
+      "noActiveDescription": "Mọi sự cố trong tổ chức này đều đã được giải quyết. Chọn Đã giải quyết hoặc Tất cả để xem chúng.",
+      "noActiveLoadedDescription": "{count} sự cố gần nhất đều đã được giải quyết. Chọn Đã giải quyết hoặc Tất cả để xem chúng.",
       "eventsAndCommentsAppearHere": "Sự kiện và bình luận sẽ xuất hiện tại đây",
       "scrollToTop": "Cuộn lên đầu",
       "scrollToBottom": "Cuộn xuống cuối",
@@ -13077,9 +13079,9 @@
       "rawPayloadError": "Không thể tải payload thô cho cảnh báo này",
       "externalSourceTooltip": "Được kích hoạt bởi (các) nguồn cảnh báo bên ngoài",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "Kích thước",
-      "correlatedBySemanticGroups": "Kích thước",
-      "correlatedByAlertId": "Mã cảnh báo",
+      "correlatedByServiceDiscovery": "Cùng dịch vụ",
+      "correlatedBySemanticGroups": "Nhãn chung",
+      "correlatedByAlertId": "Cùng cảnh báo",
       "errorLoading": "Không thể tải sự cố",
       "statusUpdated": "Trạng thái sự cố đã được cập nhật",
       "statusUpdateFailed": "Không thể cập nhật trạng thái sự cố",
@@ -13443,7 +13445,14 @@
         "justNow": "vừa xong",
         "minuteAgo": "{count} phút trước | {count} phút trước",
         "hourAgo": "{count} giờ trước | {count} giờ trước",
-        "dayAgo": "{count} ngày trước | {count} ngày trước"
+        "dayAgo": "{count} ngày trước | {count} ngày trước",
+        "runSteps": "{badge} · {count} bước | {badge} · {count} bước",
+        "runAnalyzed": "Đã phân tích sự cố",
+        "runAnalyzedAgain": "Đã phân tích lại sự cố",
+        "runAnalyzing": "Đang phân tích sự cố",
+        "runReplaced": "Đã được thay thế bằng một phân tích mới hơn",
+        "showSteps": "Hiện các bước",
+        "hideSteps": "Ẩn các bước"
       },
       "byAssistant": "Phân tích sự cố · bởi {product}",
       "rcaLight": {
@@ -13738,7 +13747,12 @@
       "liveQuietSome": "{quiet} trên {total} cảnh báo hiện đang im lặng | {quiet} trên {total} cảnh báo hiện đang im lặng",
       "linkedCase": "Vụ việc liên kết | {n} vụ việc liên kết",
       "linkedCaseUnavailable": "Vụ việc không khả dụng",
-      "linkedCaseTip": "Được chuyển cấp từ {n} vụ việc bảo mật"
+      "linkedCaseTip": "Được chuyển cấp từ {n} vụ việc bảo mật",
+      "correlatedByFinding": "Phát hiện của AutoObserve",
+      "triggerLabel": "{key}: {value}",
+      "triggerLabelKey": "{key}:",
+      "findingStreamType": "Loại stream",
+      "findingStreamName": "Tên stream"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -15398,7 +15412,12 @@
     "siemDetection": {
       "notice": "Cảnh báo này là một phát hiện Security. Truy vấn của nó được biên dịch từ quy tắc Sigma, vì vậy quy tắc, stream và lịch chạy được chỉnh sửa trong Security để giữ quy tắc và truy vấn luôn khớp nhau.",
       "open": "Chỉnh sửa trong Security"
-    }
+    },
+    "noAlertsThisFolder": "Không có cảnh báo trong thư mục này",
+    "noAlertsThisFolderDescription": "Thư mục này chưa có cảnh báo nào. Tìm kiếm tất cả thư mục, hoặc xóa bộ lọc để thêm một cảnh báo tại đây.",
+    "noAlertsThisFolderAddDescription": "Thư mục này chưa có cảnh báo nào. Tìm kiếm tất cả thư mục, hoặc thêm một cảnh báo tại đây.",
+    "searchAllFoldersAction": "Tìm kiếm tất cả thư mục",
+    "tileNoAlerts": "Không có cảnh báo nào để đếm ở đây"
   },
   "alert_dependencies": {
     "actionOpen": "Mở",
@@ -31202,7 +31221,9 @@
         "analyzed": "Phân tích đã hoàn tất",
         "analysisFailed": "Phân tích đã dừng",
         "by": "bởi {user}",
-        "now": "Bây giờ"
+        "now": "Bây giờ",
+        "analyzedRuns": "Phân tích đã xong · {count} lần chạy | Phân tích đã xong · {count} lần chạy",
+        "runsFirstLast": "đầu tiên lúc {first}, cuối cùng lúc {last}"
       },
       "unfold": {
         "back": "Đang gửi dữ liệu trở lại",
@@ -31242,7 +31263,8 @@
         "irregular": "{stream} quá thất thường để xác định mức bình thường.",
         "noData": "AutoObserve chưa có lịch sử cho {stream}, nên chưa có mức bình thường.",
         "approximate": "Mức bình thường chỉ mang tính gần đúng: một phần lịch sử của nó bị thiếu."
-      }
+      },
+      "copyId": "Sao chép ID"
     }
   },
   "autoobserveLive": {
@@ -31412,7 +31434,8 @@
         "alertNotifyFailedNoCounts": "{monitor} đã kích hoạt, và các thông báo của nó thất bại.",
         "alertStreamGone": "{monitor} liên tục thất bại vì stream của nó không tồn tại",
         "alertFieldGone": "{monitor} liên tục thất bại vì một trường nó dùng không tồn tại",
-        "other": "Tôi tìm thấy điều gì đó mà trang này chưa thể hiển thị"
+        "other": "Tôi tìm thấy điều gì đó mà trang này chưa thể hiển thị",
+        "quotedName": "“{name}”"
       },
       "detail": {
         "cell": "{check}: {state}",

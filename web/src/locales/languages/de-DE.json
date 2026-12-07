@@ -11785,7 +11785,7 @@
       }
     },
     "dismiss": {
-      "button": "Ausblenden",
+      "button": "Verwerfen",
       "title": "Befund für {alert} ausblenden",
       "alertFallback": "diesen Alarm",
       "scopeUntil": "Für alle in {org} bis {date} ausgeblendet; danach wieder sichtbar, wenn der Alarm weiterhin fehlschlägt. Mit Ihrem Namen und dem Grund aufgezeichnet. Rückgängig über „Ausgeblendet“.",
@@ -12958,6 +12958,8 @@
       "loadingCorrelatedTraces": "Korrelierte Traces werden geladen...",
       "disambiguationChangedMessage": "Die Service-Discovery-Konfiguration (Disambiguierungsfelder) wurde geändert, nachdem dieser Vorfall erstellt wurde.",
       "noActivityYet": "Noch keine Aktivität",
+      "noActiveDescription": "Jeder Vorfall in dieser Organisation ist gelöst. Wählen Sie Gelöst oder Alle, um sie zu sehen.",
+      "noActiveLoadedDescription": "Die letzten {count} Vorfälle sind alle gelöst. Wählen Sie Gelöst oder Alle, um sie zu sehen.",
       "eventsAndCommentsAppearHere": "Ereignisse und Kommentare erscheinen hier",
       "scrollToTop": "Nach oben scrollen",
       "scrollToBottom": "Nach unten scrollen",
@@ -13077,9 +13079,9 @@
       "rawPayloadError": "Fehler beim Laden der Rohdaten für diesen Alarm",
       "externalSourceTooltip": "Durch externe Alarmquellen ausgelöst",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "Dimensionen",
-      "correlatedBySemanticGroups": "Dimensionen",
-      "correlatedByAlertId": "Alarm-ID",
+      "correlatedByServiceDiscovery": "Gleicher Dienst",
+      "correlatedBySemanticGroups": "Gemeinsame Labels",
+      "correlatedByAlertId": "Gleicher Alarm",
       "errorLoading": "Vorfälle konnten nicht geladen werden",
       "statusUpdated": "Status des Vorfalls aktualisiert",
       "statusUpdateFailed": "Der Status des Vorfalls konnte nicht aktualisiert werden",
@@ -13443,7 +13445,14 @@
         "justNow": "gerade eben",
         "minuteAgo": "{count} Minute her | {count} Minuten her",
         "hourAgo": "{count} Stunde her | {count} Stunden her",
-        "dayAgo": "{count} Tag her | {count} Tage her"
+        "dayAgo": "{count} Tag her | {count} Tage her",
+        "runSteps": "{badge} · {count} Schritt | {badge} · {count} Schritte",
+        "runAnalyzed": "Vorfall analysiert",
+        "runAnalyzedAgain": "Vorfall erneut analysiert",
+        "runAnalyzing": "Vorfall wird analysiert",
+        "runReplaced": "Durch eine neuere Analyse ersetzt",
+        "showSteps": "Schritte anzeigen",
+        "hideSteps": "Schritte ausblenden"
       },
       "byAssistant": "Vorfallanalyse · von {product}",
       "rcaLight": {
@@ -13738,7 +13747,12 @@
       "liveQuietSome": "{quiet} von {total} Alarmen ist jetzt ruhig | {quiet} von {total} Alarmen sind jetzt ruhig",
       "linkedCase": "Verknüpfter Fall | {n} verknüpfte Fälle",
       "linkedCaseUnavailable": "Fall nicht verfügbar",
-      "linkedCaseTip": "Aus {n} Sicherheitsfällen eskaliert"
+      "linkedCaseTip": "Aus {n} Sicherheitsfällen eskaliert",
+      "correlatedByFinding": "AutoObserve-Befund",
+      "triggerLabel": "{key}: {value}",
+      "triggerLabelKey": "{key}:",
+      "findingStreamType": "Stream-Typ",
+      "findingStreamName": "Stream-Name"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -15398,7 +15412,12 @@
     "siemDetection": {
       "notice": "Dieser Alert ist eine Security-Erkennung. Seine Abfrage wird aus der Sigma-Regel kompiliert, daher werden Regel, Stream und Zeitplan in Security bearbeitet, damit Regel und Abfrage übereinstimmen.",
       "open": "In Security bearbeiten"
-    }
+    },
+    "noAlertsThisFolder": "Keine Alarme in diesem Ordner",
+    "noAlertsThisFolderDescription": "Dieser Ordner enthält noch keine Alarme. Durchsuchen Sie alle Ordner oder löschen Sie den Filter, um hier einen hinzuzufügen.",
+    "noAlertsThisFolderAddDescription": "Dieser Ordner enthält noch keine Alarme. Durchsuchen Sie alle Ordner oder fügen Sie hier einen hinzu.",
+    "searchAllFoldersAction": "Alle Ordner durchsuchen",
+    "tileNoAlerts": "Keine Alarme zum Zählen vorhanden"
   },
   "alert_dependencies": {
     "actionOpen": "Öffnen",
@@ -31202,7 +31221,9 @@
         "analyzed": "Analyse abgeschlossen",
         "analysisFailed": "Analyse gestoppt",
         "by": "von {user}",
-        "now": "Jetzt"
+        "now": "Jetzt",
+        "analyzedRuns": "Analyse abgeschlossen · {count} Lauf | Analyse abgeschlossen · {count} Läufe",
+        "runsFirstLast": "zuerst um {first}, zuletzt um {last}"
       },
       "unfold": {
         "back": "Sendet wieder Daten",
@@ -31242,7 +31263,8 @@
         "irregular": "{stream} ist zu unregelmäßig für ein übliches Niveau.",
         "noData": "AutoObserve hat noch keine Historie für {stream}, daher gibt es kein übliches Niveau.",
         "approximate": "Das übliche Niveau ist nur ungefähr: Ein Teil seiner Historie fehlt."
-      }
+      },
+      "copyId": "ID kopieren"
     }
   },
   "autoobserveLive": {
@@ -31412,7 +31434,8 @@
         "alertNotifyFailedNoCounts": "{monitor} wurde ausgelöst, und seine Benachrichtigungen sind fehlgeschlagen.",
         "alertStreamGone": "{monitor} schlägt immer wieder fehl, weil sein Stream nicht existiert",
         "alertFieldGone": "{monitor} schlägt immer wieder fehl, weil ein von ihm verwendetes Feld nicht existiert",
-        "other": "Ich habe etwas gefunden, das diese Seite noch nicht anzeigen kann"
+        "other": "Ich habe etwas gefunden, das diese Seite noch nicht anzeigen kann",
+        "quotedName": "„{name}“"
       },
       "detail": {
         "cell": "{check}: {state}",

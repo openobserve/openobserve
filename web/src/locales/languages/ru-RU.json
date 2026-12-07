@@ -11785,7 +11785,7 @@
       }
     },
     "dismiss": {
-      "button": "Скрыть",
+      "button": "Отклонить",
       "title": "Скрыть результат для {alert}",
       "alertFallback": "это оповещение",
       "scopeUntil": "Скрыто для всех в {org} до {date}, затем снова показано, если проблема сохранится. Записано с вашим именем и причиной. Отменить можно в разделе «Скрытые».",
@@ -12958,6 +12958,8 @@
       "loadingCorrelatedTraces": "Загрузка коррелированных трейсов...",
       "disambiguationChangedMessage": "Конфигурация обнаружения сервисов (поля устранения неоднозначности) была изменена после создания этого инцидента.",
       "noActivityYet": "Пока нет активности",
+      "noActiveDescription": "Все инциденты в этой организации решены. Выберите «Решённые» или «Все», чтобы увидеть их.",
+      "noActiveLoadedDescription": "Все последние инциденты ({count}) решены. Выберите «Решённые» или «Все», чтобы увидеть их.",
       "eventsAndCommentsAppearHere": "События и комментарии появятся здесь",
       "scrollToTop": "Прокрутить вверх",
       "scrollToBottom": "Прокрутить вниз",
@@ -13077,9 +13079,9 @@
       "rawPayloadError": "Не удалось загрузить исходную полезную нагрузку для этого оповещения",
       "externalSourceTooltip": "Сработало от внешних источников оповещений",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "Измерения",
-      "correlatedBySemanticGroups": "Измерения",
-      "correlatedByAlertId": "ИД оповещения",
+      "correlatedByServiceDiscovery": "Тот же сервис",
+      "correlatedBySemanticGroups": "Общие метки",
+      "correlatedByAlertId": "То же оповещение",
       "errorLoading": "Не удалось загрузить инциденты",
       "statusUpdated": "Статус инцидента обновлен",
       "statusUpdateFailed": "Не удалось обновить статус инцидента",
@@ -13443,7 +13445,14 @@
         "justNow": "только что",
         "minuteAgo": "{count} минуту назад | {count} мин назад",
         "hourAgo": "{count} час назад | {count} ч назад",
-        "dayAgo": "{count} день назад | {count} дн. назад"
+        "dayAgo": "{count} день назад | {count} дн. назад",
+        "runSteps": "{badge} · {count} шаг | {badge} · {count} шагов",
+        "runAnalyzed": "Инцидент проанализирован",
+        "runAnalyzedAgain": "Инцидент повторно проанализирован",
+        "runAnalyzing": "Идёт анализ инцидента",
+        "runReplaced": "Заменено более новым анализом",
+        "showSteps": "Показать шаги",
+        "hideSteps": "Скрыть шаги"
       },
       "byAssistant": "Анализ инцидента · от {product}",
       "rcaLight": {
@@ -13738,7 +13747,12 @@
       "liveQuietSome": "Сейчас заглушено {quiet} из {total} оповещений | Сейчас заглушено {quiet} из {total} оповещений",
       "linkedCase": "Связанный кейс | {n} связанных кейсов",
       "linkedCaseUnavailable": "Кейс недоступен",
-      "linkedCaseTip": "Эскалировано из {n} кейсов безопасности"
+      "linkedCaseTip": "Эскалировано из {n} кейсов безопасности",
+      "correlatedByFinding": "Находка AutoObserve",
+      "triggerLabel": "{key}: {value}",
+      "triggerLabelKey": "{key}:",
+      "findingStreamType": "Тип потока",
+      "findingStreamName": "Имя потока"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -15398,7 +15412,12 @@
     "siemDetection": {
       "notice": "Это оповещение является детекцией Безопасности. Его запрос компилируется из правила Sigma, поэтому правило, поток и расписание редактируются в разделе Безопасность, который поддерживает согласованность правила и запроса.",
       "open": "Изменить в Безопасности"
-    }
+    },
+    "noAlertsThisFolder": "В этой папке нет оповещений",
+    "noAlertsThisFolderDescription": "В этой папке пока нет оповещений. Найдите их во всех папках или сбросьте фильтр, чтобы добавить оповещение сюда.",
+    "noAlertsThisFolderAddDescription": "В этой папке пока нет оповещений. Найдите их во всех папках или добавьте оповещение сюда.",
+    "searchAllFoldersAction": "Искать во всех папках",
+    "tileNoAlerts": "Здесь нет оповещений для подсчёта"
   },
   "alert_dependencies": {
     "actionOpen": "Открыть",
@@ -31202,7 +31221,9 @@
         "analyzed": "Анализ завершён",
         "analysisFailed": "Анализ остановлен",
         "by": "автор: {user}",
-        "now": "Сейчас"
+        "now": "Сейчас",
+        "analyzedRuns": "Анализ завершён · {count} запуск | Анализ завершён · {count} запусков",
+        "runsFirstLast": "первый — {first}, последний — {last}"
       },
       "unfold": {
         "back": "Снова отправляет данные",
@@ -31242,7 +31263,8 @@
         "irregular": "{stream} слишком нерегулярен для обычного уровня.",
         "noData": "У AutoObserve пока нет истории для {stream}, поэтому обычного уровня у него нет.",
         "approximate": "Обычный уровень приблизителен: часть его истории отсутствует."
-      }
+      },
+      "copyId": "Копировать ID"
     }
   },
   "autoobserveLive": {
@@ -31412,7 +31434,8 @@
         "alertNotifyFailedNoCounts": "{monitor} сработал, но его уведомления не удалось отправить.",
         "alertStreamGone": "{monitor} постоянно завершается с ошибкой, потому что его поток не существует",
         "alertFieldGone": "{monitor} постоянно завершается с ошибкой, потому что используемого им поля не существует",
-        "other": "Я нашёл кое-что, что эта страница пока не может показать"
+        "other": "Я нашёл кое-что, что эта страница пока не может показать",
+        "quotedName": "“{name}”"
       },
       "detail": {
         "cell": "{check}: {state}",
@@ -34420,7 +34443,7 @@
     "actions": {
       "openInLogs": "Открыть в логах",
       "openInCalibration": "Открыть в калибровке оповещений",
-      "dismiss": "Скрыть"
+      "dismiss": "Закрыть"
     },
     "note": {
       "reviewQuery": "Открывает редактор оповещения на запросе. Ничего не сохранится, пока вы не сохраните.",
@@ -34720,7 +34743,7 @@
       "openInCalibration": "Открыть в калибровке оповещений",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "Спросить администраторов",
-      "dismiss": "Отклонить",
+      "dismiss": "Закрыть",
       "markIntendedReport": "Отметить отчёт как ожидаемый",
       "reviewAndMarkIntendedReports": "Просмотреть и отметить отчёты как ожидаемые",
       "undo": "Отменить",
