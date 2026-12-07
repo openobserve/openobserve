@@ -1210,6 +1210,7 @@ pub struct Config {
     pub db_monitoring: DatabaseMonitoring,
     pub service_versions: ServiceVersions,
     pub self_profiles: SelfProfiles,
+    pub ai_chat_sharing: AiChatSharing,
     pub public_ai_chat: PublicAiChat,
     pub status_page_domain: StatusPageDomain,
 }
@@ -1361,13 +1362,24 @@ impl std::fmt::Debug for StatusPageDomain {
     }
 }
 
+/// Sharing of AI chats, in the org and through public links.
+#[derive(Debug, Serialize, EnvConfig, Default)]
+pub struct AiChatSharing {
+    #[env_config(
+        name = "ZO_AI_CHAT_SHARING_ENABLED",
+        default = false,
+        help = "Allow AI chats to be shared, both with members of the org and through public links. Off by default. Chat history must also be on; public links also need ZO_PUBLIC_AI_CHAT_ENABLED."
+    )]
+    pub enabled: bool,
+}
+
 /// Unauthenticated read-only links to shared AI chats.
 #[derive(Debug, Serialize, EnvConfig, Default)]
 pub struct PublicAiChat {
     #[env_config(
         name = "ZO_PUBLIC_AI_CHAT_ENABLED",
         default = false,
-        help = "Allow AI chats to be shared through public links. Off by default; the public route only exists when this is true."
+        help = "Allow AI chats to be shared through public links. Off by default; needs ZO_AI_CHAT_SHARING_ENABLED too, and the public route only exists when both are true."
     )]
     pub enabled: bool,
     #[env_config(
@@ -2856,7 +2868,7 @@ pub struct Common {
     #[env_config(
         name = "ZO_REGEX_PATTERNS_SOURCE_URL",
         default = "https://raw.githubusercontent.com/openobserve/sdr_patterns/main/regex.json",
-        help = "URL for built-in regex patterns JSON source. Can be customized to use different pattern libraries."
+        help = "URL for built-in regex patterns JSON source. Can be customized to use different pattern libraries. Empty, or a failed fetch, serves the copy compiled into the binary."
     )]
     pub regex_patterns_source_url: String,
     #[env_config(

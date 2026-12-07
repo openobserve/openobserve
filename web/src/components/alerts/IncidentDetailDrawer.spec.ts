@@ -120,6 +120,7 @@ vi.mock("@/services/service_streams", () => ({
     getSemanticGroups: vi.fn(),
   },
   buildChipDimensionsFromFilters: vi.fn(() => ({})),
+  chipDimensionGroups: vi.fn(() => ({})),
 }));
 
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";

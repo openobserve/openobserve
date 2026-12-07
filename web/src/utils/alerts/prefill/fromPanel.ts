@@ -37,6 +37,7 @@ import {
   warn,
 } from "../alertPrefill";
 import { formulaLeafRefs, isFormulaQuery, queryRefs } from "@/utils/dashboard/promql/formula";
+import { placeholderNamesIn } from "@/utils/dashboard/variables/variablesUtils";
 import { selectorMetricNames } from "@/utils/dashboard/exemplars/exemplarPlacement";
 
 /** Panel types whose shape has no meaningful row count to alert on: the ones the warning has a label for. */
@@ -272,6 +273,31 @@ export const panelQueryChoices = (
     query: executedPanelQuery(metadataQueries, index) ?? queries[index]?.query ?? "",
   }));
 
+/** Dashboard variables of the raw panel query, when the executed query replaced them. */
+const substitutedVariables = (rawQuery: unknown, executedQuery: string | undefined): string[] => {
+  if (typeof rawQuery !== "string" || !executedQuery || executedQuery.trim() === rawQuery.trim()) {
+    return [];
+  }
+  return placeholderNamesIn(rawQuery).map((name) => `$${name}`);
+};
+
+/** A formula's own text has no variables; its referenced inputs, nested formulas included, hold them. */
+const formulaInputVariables = (
+  queries: any[],
+  formula: string,
+  metadataQueries: any[] | undefined,
+  self?: string,
+): string[] => {
+  const letters = queryRefs(queries);
+  const referenced = formulaLeafRefs(queries, formula, self);
+  const names = queries.flatMap((query, i) =>
+    letters[i] && referenced.has(letters[i]) && !isFormulaQuery(query)
+      ? substitutedVariables(query?.query, executedPanelQuery(metadataQueries, i))
+      : [],
+  );
+  return [...new Set(names)];
+};
+
 export const buildPrefillFromPanel = (
   input: PanelPrefillInput,
   makeId: () => string = () => Math.random().toString(36).slice(2),
@@ -301,8 +327,20 @@ export const buildPrefillFromPanel = (
         )
       : codeModeStreams(query, sourceQuery);
   // Raw text from a query that never ran may still hold dashboard variables the evaluator cannot fill.
-  if (!input.executedQuery && /\$(\w|\{)/.test(sourceQuery)) {
+  if (!input.executedQuery && placeholderNamesIn(sourceQuery).length) {
     warnings.push(warn("unresolvedQuery", "blocking"));
+  }
+  const fixedVariables =
+    isPromql && isFormulaQuery(query)
+      ? formulaInputVariables(
+          input.queries ?? [],
+          query.config.formula,
+          input.metadataQueries,
+          queryRefs(input.queries ?? [])[queryIndex],
+        )
+      : substitutedVariables(query?.query, input.executedQuery);
+  if (fixedVariables.length) {
+    warnings.push(warn("panelVariablesFixed", "info", { variables: fixedVariables.join(", ") }));
   }
 
   const { minutes, warnings: rangeWarnings } = periodMinutesFromRange(
