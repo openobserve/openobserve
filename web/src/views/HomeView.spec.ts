@@ -1272,6 +1272,31 @@ describe("HomeView", () => {
         }
       });
 
+      it.each([
+        [true, 1],
+        [false, 0],
+      ])("first-run layout at lg width %s shows %i Chats aside", async (isWide, count) => {
+        localStorage.removeItem("o2_home_active_tab");
+        setFlag(false);
+        store.commit("setConfig", { ...store.state.zoConfig, ai_enabled: true });
+        orgData.initial = false;
+        reactive(wide).value = isWide;
+        await router.replace({ name: "home", query: { home_tab: "ai" } });
+        try {
+          wrapper = mountHome();
+          await resolveKey("k1");
+          await settleAsync();
+          expect(has("home-ai-first-run")).toBe(true);
+          const rails = wrapper.findAll('[data-test="assistant-home-chats"]');
+          expect(rails).toHaveLength(count);
+          if (count) expect(rails[0].classes()).toEqual(HOME_RAIL_CLASS.split(" "));
+        } finally {
+          reactive(wide).value = true;
+          orgData.initial = true;
+          await router.replace({ path: "/" }).catch(() => undefined);
+        }
+      });
+
       it("keeps the normal AI tab for an org with data when the takeover flag is off", async () => {
         localStorage.removeItem("o2_home_active_tab");
         setFlag(false);

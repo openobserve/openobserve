@@ -15,7 +15,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
-import { flushPromises, mount } from "@vue/test-utils";
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import { gt } from "@/types/i18n";
@@ -42,6 +42,9 @@ vi.mock("@/utils/clipboard", () => ({ copyToClipboard: mockCopy }));
 vi.mock("@/composables/useTraces", () => ({
   default: () => ({ searchObj: sharedSearchObj }),
 }));
+
+// Every live table shares `hoveredColumn`, so a leaked one renders CellActions on each later hover.
+enableAutoUnmount(afterEach);
 
 const HOUR_US = 3_600_000_000;
 const START = 1_793_640_000_000_000;
@@ -179,6 +182,29 @@ describe("TracesGroupsTable", () => {
       "Showing 50 of ~1.2K values",
     );
     expect(wrapper.emitted("update:count")!.at(-1)).toEqual([1234]);
+  });
+
+  it("stays loading until the distinct total past the row limit lands", async () => {
+    const fifty = Array.from({ length: 50 }, (_, i) => hit(`svc-${i}`, 100 - i, 0));
+    let landDistinct: (hits: Record<string, unknown>[]) => void = () => {};
+    respond(fifty, []);
+    mockSearch.mockReturnValueOnce(new Promise((resolve) => (landDistinct = resolve)));
+    const wrapper = await mountTable();
+    expect(wrapper.emitted("update:loading")!.at(-1)).toEqual([true]);
+    landDistinct([{ n: 1234 }]);
+    await flushPromises();
+    expect(wrapper.emitted("update:loading")!.at(-1)).toEqual([false]);
+    expect(wrapper.emitted("update:count")!.at(-1)).toEqual([1234]);
+  });
+
+  it("stops reporting loading when it leaves mid-load", async () => {
+    const fifty = Array.from({ length: 50 }, (_, i) => hit(`svc-${i}`, 100 - i, 0));
+    respond(fifty, []);
+    mockSearch.mockReturnValueOnce(new Promise(() => {}));
+    const wrapper = await mountTable();
+    expect(wrapper.emitted("update:loading")!.at(-1)).toEqual([true]);
+    wrapper.unmount();
+    expect(wrapper.emitted("update:loading")!.at(-1)).toEqual([false]);
   });
 
   it("shows no footer when the count is not above 50", async () => {

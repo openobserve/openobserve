@@ -76,7 +76,7 @@ impl ResourceKind {
         }
     }
 
-    /// The folder type that holds this kind; folder renames and moves refresh its catalog.
+    /// The folder type that holds this kind.
     pub const fn folder_type(self) -> Option<FolderType> {
         match self {
             Self::Dashboard => Some(FolderType::Dashboards),
@@ -86,12 +86,6 @@ impl ResourceKind {
                 None
             }
         }
-    }
-
-    pub fn from_folder_type(folder_type: FolderType) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|kind| kind.folder_type() == Some(folder_type))
     }
 }
 
@@ -236,12 +230,6 @@ pub struct SearchResponse {
     pub catalog_ms: u64,
 }
 
-#[derive(Debug)]
-pub struct SummaryPage {
-    pub items: Vec<ResourceSummary>,
-    pub next: Option<String>,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,9 +264,6 @@ mod tests {
         assert_eq!(unique.len(), ResourceKind::COUNT);
         for kind in ResourceKind::ALL {
             assert_eq!(kind.as_str().parse::<ResourceKind>(), Ok(kind));
-            if let Some(folder_type) = kind.folder_type() {
-                assert_eq!(ResourceKind::from_folder_type(folder_type), Some(kind));
-            }
         }
     }
 }

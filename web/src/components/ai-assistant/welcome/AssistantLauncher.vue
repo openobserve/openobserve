@@ -47,7 +47,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :input-attrs="{
           'aria-label': t('assistant.welcome.launcher.inputName', { product }),
           'aria-describedby': notice ? noticeId : undefined,
-          maxlength: MAX_LAUNCHER_CHARS,
+          maxlength: MAX_PROMPT_CHARS,
           enterkeyhint: 'send',
           ...(mentionAt !== null && {
             role: 'combobox',
@@ -109,7 +109,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
             <template v-if="mentionsOn" #plus>
               <AssistantComposerPlusMenu
-                :actions="['attach', 'connectors']"
+                :actions="['context', 'attach', 'connectors']"
                 :disabled="fieldLoading"
                 @select="onPlus"
               />
@@ -188,9 +188,6 @@ import type { AgentId, ContextChip, Sid } from "@/composables/assistant";
 // Dictation writes here, never to a chat; the line becomes a chat only when it is sent.
 const LAUNCHER_DRAFT: Sid = "assistant-launcher";
 
-/** The launcher's line is one prompt; longer text belongs in the full view's composer. */
-export const MAX_LAUNCHER_CHARS = 4_000;
-
 // G0 and G1 leave no gap on Home: the header carries the locked or muted button (DG-04 AC 3, DG-05 AC 1).
 const HIDDEN_GATES: ReadonlySet<string> = new Set([
   "not_entitled",
@@ -233,6 +230,7 @@ import AssistantMentionMenu, {
 import {
   MAX_FLOATING_CHATS,
   MAX_IMAGES,
+  MAX_PROMPT_CHARS,
   focusWhenReady,
   openAssistant,
   openTabWithoutOpener,
@@ -240,7 +238,7 @@ import {
   useAssistantName,
   useAssistantStore,
 } from "@/composables/assistant";
-import { agentReason } from "@/composables/assistant/pure";
+import { agentName, agentReason } from "@/composables/assistant/pure";
 import { onOverviewFocusRequest } from "@/composables/goto/goToRequests";
 import useBreakpoint from "@/composables/useBreakpoint";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -328,6 +326,7 @@ const canSend = computed(
   () =>
     !fieldLoading.value &&
     !fixedOff.value &&
+    text.value.length <= MAX_PROMPT_CHARS &&
     (voice.mine.value || text.value.trim() !== "" || images.value.length > 0),
 );
 // The ask field stays with the dock open, and always starts a new chat.
@@ -385,6 +384,7 @@ const voice = useAssistantVoice({
 });
 const shownText = computed(() => voice.shown(text.value));
 const noticeId = `assistant-launcher-notice-${useId()}`;
+const atPromptCap = computed(() => text.value.length >= MAX_PROMPT_CHARS);
 
 // The same voice lines the chat composer's strip shows, so dictation reads alike in every host.
 const notice = computed<ComposerNotice | null>(() => {
@@ -399,8 +399,15 @@ const notice = computed<ComposerNotice | null>(() => {
       links: [{ action: "voiceCancel", label: t("common.cancel") }],
     };
   }
+  if (fixedOff.value && props.fixedAgent) {
+    const sentence = t("assistant.welcome.launcher.fixedOff", {
+      agent: agentName(props.fixedAgent, t),
+      reason: fixedOff.value,
+    });
+    return { id: "blocked", tone: "warning", title: sentence, sentence, links: [] };
+  }
   const line = voice.helperLine.value;
-  if (!line) return null;
+  if (!line) return atPromptCap.value ? promptCapNotice() : null;
   if (voice.action.value === "how")
     return {
       id: "voice",
@@ -417,6 +424,14 @@ const notice = computed<ComposerNotice | null>(() => {
       : [];
   return sentenceNotice("voice", line, voice.failure.value ? "warning" : "info", links);
 });
+
+function promptCapNotice(): ComposerNotice {
+  return sentenceNotice(
+    "cap",
+    t("assistant.composer.promptCap", { max: MAX_PROMPT_CHARS.toLocaleString() }),
+    "info",
+  );
+}
 
 function onNoticeAction(action: NoticeAction): void {
   if (action === "voiceCancel") voice.stop("other");
@@ -528,6 +543,21 @@ function onMicPress(event: MouseEvent): void {
 
 function onPlus(action: ComposerPlusAction): void {
   if (action === "attach") file.value?.open();
+  else if (action === "context") startMention();
+}
+
+// Add to context types the `@` at the caret, so it opens the same menu typing does.
+function startMention(): void {
+  const at = input.value?.textarea?.selectionStart ?? text.value.length;
+  const before = text.value.slice(0, at);
+  const lead = before && !/\s$/.test(before) ? " " : "";
+  text.value = `${before}${lead}@${text.value.slice(at)}`;
+  const caret = at + lead.length + 1;
+  void nextTick(() => {
+    input.value?.focus();
+    input.value?.textarea?.setSelectionRange(caret, caret);
+    detectMention();
+  });
 }
 
 function onPicked(value: FileValue): void {
@@ -686,6 +716,8 @@ function askFull(draft: NonNullable<ReturnType<typeof takeDraft>>): void {
 }
 
 defineExpose({
+  /** The agent picked in the pill, so the cards under the box can follow it. */
+  agent,
   /** Focus on arrival; skipped when the field is gated or the user is elsewhere. */
   focusAsk: () => focusWhenReady(() => input.value?.textarea),
   /** Puts an example prompt in the field, with the agent it is for when that one can answer, and focuses it. */

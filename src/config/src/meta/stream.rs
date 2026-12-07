@@ -1804,20 +1804,44 @@ mod tests {
     fn test_uds_internal_columns() {
         let mut settings = StreamSettings::default();
         let columns = settings.uds_internal_columns();
-        assert!(columns.contains(&crate::TIMESTAMP_COL_NAME.to_string()));
-        assert!(!columns.contains(&crate::O2_INGEST_TS_COL_NAME.to_string()));
+        assert!(
+            columns
+                .iter()
+                .any(|i: &String| i == crate::TIMESTAMP_COL_NAME)
+        );
+        assert!(
+            !columns
+                .iter()
+                .any(|i: &String| i == crate::O2_INGEST_TS_COL_NAME)
+        );
         assert!(columns.contains(&get_config().common.column_all));
-        assert!(!columns.contains(&crate::ID_COL_NAME.to_string()));
-        assert!(!columns.contains(&crate::ALL_VALUES_COL_NAME.to_string()));
+        assert!(!columns.iter().any(|i: &String| i == crate::ID_COL_NAME));
+        assert!(
+            !columns
+                .iter()
+                .any(|i: &String| i == crate::ALL_VALUES_COL_NAME)
+        );
 
         settings.is_llm_stream = true;
         settings.store_original_data = true;
         settings.index_all_values = true;
         let columns = settings.uds_internal_columns();
-        assert!(columns.contains(&crate::O2_INGEST_TS_COL_NAME.to_string()));
-        assert!(columns.contains(&crate::ID_COL_NAME.to_string()));
-        assert!(columns.contains(&crate::ORIGINAL_DATA_COL_NAME.to_string()));
-        assert!(columns.contains(&crate::ALL_VALUES_COL_NAME.to_string()));
+        assert!(
+            columns
+                .iter()
+                .any(|i: &String| i == crate::O2_INGEST_TS_COL_NAME)
+        );
+        assert!(columns.iter().any(|i: &String| i == crate::ID_COL_NAME));
+        assert!(
+            columns
+                .iter()
+                .any(|i: &String| i == crate::ORIGINAL_DATA_COL_NAME)
+        );
+        assert!(
+            columns
+                .iter()
+                .any(|i: &String| i == crate::ALL_VALUES_COL_NAME)
+        );
 
         for column in settings.uds_internal_columns() {
             assert!(crate::is_uds_internal_column(&column));

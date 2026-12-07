@@ -31,6 +31,7 @@ use o2_enterprise::enterprise::security::{
         self, DetectionEdit, DetectionTiming, PREVIEW_ROWS_PER_WINDOW, PREVIEW_SAMPLE_ROWS,
         PreviewFiring, PreviewWindow,
     },
+    cases::CaseOptions,
     detection::LAST_SEEN_COLUMN,
     sigma::{self, catalog, types::SigmaRule},
 };
@@ -72,6 +73,9 @@ pub struct UpdateDetectionRequest {
     /// Replaces the notification destinations when set.
     #[serde(default)]
     pub destinations: Option<Vec<String>>,
+    /// Replaces how the detection's firings group into cases when set.
+    #[serde(default)]
+    pub case_options: Option<CaseOptions>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -180,6 +184,9 @@ pub async fn update_detection(
     if req.rule_yaml.len() > MAX_RULE_YAML {
         return MetaHttpResponse::bad_request("rule_yaml is too large");
     }
+    if let Some(Err(e)) = req.case_options.as_ref().map(CaseOptions::validate) {
+        return MetaHttpResponse::bad_request(e);
+    }
     let stream = req.stream.trim().to_string();
     if stream.is_empty() {
         return MetaHttpResponse::bad_request("A detection needs a stream");
@@ -268,6 +275,13 @@ pub async fn update_detection(
     );
     if let Some(destinations) = req.destinations {
         alert.destinations = destinations;
+    }
+    if let Some(options) = req.case_options {
+        options.write(
+            alert
+                .context_attributes
+                .get_or_insert_with(Default::default),
+        );
     }
     alert.last_edited_by = Some(user_id.clone());
     if let Err(resp) = super::validate_detection(&org_id, None, &alert).await {
@@ -613,6 +627,7 @@ mod tests {
                 frequency: 15,
                 silence: 0,
                 destinations: None,
+                case_options: None,
             })),
         )
         .await;
@@ -620,21 +635,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_update_refuses_an_unknown_detection() {
-        let response = update_detection(
-            Path(("org".to_string(), "not-a-ksuid".to_string())),
-            headers(),
-            Ok(Json(UpdateDetectionRequest {
-                rule_yaml: "title: x".to_string(),
-                stream: "s".to_string(),
-                source_type: None,
-                period: 15,
-                frequency: 15,
-                silence: 0,
-                destinations: None,
-            })),
-        )
-        .await;
-        assert_eq!(response.status(), axum::http::StatusCode::NOT_FOUND);
+    async fn test_update_refuses_an_unknown_detection_or_an_out_of_range_case_span() {
+        use axum::http::StatusCode;
+
+        for (span_minutes, refused) in [
+            (None, StatusCode::NOT_FOUND),
+            (Some(5), StatusCode::BAD_REQUEST),
+        ] {
+            let response = update_detection(
+                Path(("org".to_string(), "not-a-ksuid".to_string())),
+                headers(),
+                Ok(Json(UpdateDetectionRequest {
+                    rule_yaml: "title: x".to_string(),
+                    stream: "s".to_string(),
+                    source_type: None,
+                    period: 15,
+                    frequency: 15,
+                    silence: 0,
+                    destinations: None,
+                    case_options: Some(CaseOptions {
+                        span_minutes,
+                        ..Default::default()
+                    }),
+                })),
+            )
+            .await;
+            assert_eq!(response.status(), refused, "{span_minutes:?}");
+        }
     }
 }

@@ -61,6 +61,9 @@ export interface DialogProps {
    */
   maxHeight?: number;
 
+  /** A multi-step form's current step; a new step centres the panel again, like a fresh open. */
+  step?: string | number;
+
   // ── Header subtitle ────────────────────────────────────────────────────
 
   /**

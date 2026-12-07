@@ -37,6 +37,7 @@ import {
 } from "./evidence";
 import { contextUsedKeys } from "./frames";
 import { approvalToolEntity } from "./approvalAnatomy";
+import { refusalCodeOf } from "./approvalRefusal";
 import { vendorToolLabel } from "./vendorTools";
 import type {
   ApprovalKind,
@@ -148,7 +149,10 @@ declare module "@/ts/interfaces/chat" {
 
 /** The card a `confirmation_required` asked for, as the transcript keeps it; the runtime adds the session ids and the expiry. */
 export interface ApprovalBlockData {
+  /** The server's approval id: every row, `/confirm` and `confirmation_resolved` speaks it. */
   id: string;
+  /** The tool call the card holds, when the server names one; links the card to its step. */
+  callId?: string;
   kind: ApprovalKind;
   destructive: boolean;
   operation: string;
@@ -1251,6 +1255,7 @@ function resolvedItemsOf(raw: unknown): { items?: ApprovalResultItem[] } {
         status,
         ...(typeof item.id === "string" && item.id && { id: item.id.slice(0, 200) }),
         ...(typeof item.message === "string" && { message: item.message.slice(0, MAX_LINE_CHARS) }),
+        ...(status === "failed" && refusalCodeOf(item) && { code: refusalCodeOf(item) }),
         ...(typeof item.ledger_id === "string" && { ledgerId: item.ledger_id.slice(0, 200) }),
         ...(item.undoable === true && { undoable: true }),
         ...skipped,
@@ -1326,10 +1331,12 @@ export function approvalOf(data: any): ApprovalBlockData {
         .slice(0, MAX_IMPACT)
         .map((line: string) => line.slice(0, MAX_LINE_CHARS))
     : undefined;
-  const expiresAt = epochMsOf(data?.expires_at);
-  const wireId = data?.call_id ?? data?.approval_id ?? data?.id;
+  const expiresAt = expiryMsOf(data?.expires_at);
+  const wireId = data?.id ?? data?.approval_id ?? data?.call_id;
+  const callId = typeof data?.call_id === "string" ? data.call_id.slice(0, 200) : "";
   return {
     id: typeof wireId === "string" ? wireId.slice(0, 200) : "",
+    ...(callId && { callId }),
     kind,
     destructive,
     operation: typeof data?.operation === "string" ? data.operation.slice(0, 60) : "",
@@ -1398,12 +1405,16 @@ function targetsOf(data: any, args: Record<string, unknown>): ApprovalTarget[] {
     const id = boundedId(typeof target?.id === "string" ? target.id : undefined);
     const type = typeof target?.type === "string" ? target.type.slice(0, 40).toLowerCase() : "";
     const key = typeof target?.key === "string" && target.key ? target.key.slice(0, 200) : "";
+    const sourceFolder = approvalTargetFolder(target?.source_folder);
+    const destinationFolder = approvalTargetFolder(target?.destination_folder);
     return [
       {
         ...(key && { key }),
         type: type || "object",
         name,
         ...(id && { id }),
+        ...(sourceFolder && { sourceFolder }),
+        ...(destinationFolder && { destinationFolder }),
         ...(target?.after !== undefined && { after: boundedJson(target.after) }),
         ...(target?.before !== undefined && { before: boundedJson(target.before) }),
         ...(typeof target?.before_digest === "string" &&
@@ -1411,6 +1422,14 @@ function targetsOf(data: any, args: Record<string, unknown>): ApprovalTarget[] {
       },
     ];
   });
+}
+
+function approvalTargetFolder(value: unknown): ApprovalTarget["sourceFolder"] {
+  if (!isRecord(value) || typeof value.id !== "string") return undefined;
+  const id = boundedId(value.id);
+  if (!id) return undefined;
+  const name = typeof value.name === "string" ? value.name.slice(0, 200) : "";
+  return { id, ...(name && { name }) };
 }
 
 // One notice per type and answer, none after a card; a tool result and its `resource_changed` are one change, so the larger count wins.
@@ -1471,7 +1490,9 @@ function settleGrantedWrite(state: StreamState, grant: ResolvedGrant): void {
 function heldByCard(state: StreamState, callId: string | undefined): boolean {
   if (!callId) return false;
   return state.messages.some((message) =>
-    (message.contentBlocks ?? []).some((block) => block.approval?.id === callId),
+    (message.contentBlocks ?? []).some(
+      (block) => block.approval?.callId === callId || block.approval?.id === callId,
+    ),
   );
 }
 
@@ -1543,8 +1564,8 @@ function isBulk(value: unknown): boolean {
   return typeof value === "object" && value !== null;
 }
 
-// Seconds or milliseconds on the wire; anything else is no expiry.
-function epochMsOf(value: unknown): number | null {
+/** A wire expiry in seconds or milliseconds as epoch ms; `null` for none, including 0. */
+export function expiryMsOf(value: unknown): number | null {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return null;
   return value < 1e12 ? value * 1000 : value;
 }

@@ -121,7 +121,7 @@ fn downtimes_enabled() -> bool {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Folders", "operation": "create"})),
-        ("x-o2-mcp" = json!({"description": "Create a new folder", "category": "folders"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Create a new folder", "category": "folders"}))
     ),
 )]
 pub async fn create_folder(
@@ -173,7 +173,7 @@ pub async fn create_folder(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Folders", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Update folder properties", "category": "folders"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Update folder properties", "category": "folders"}))
     ),
 )]
 pub async fn update_folder(
@@ -209,6 +209,8 @@ pub async fn update_folder(
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Folders", "operation": "list"})),
         ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": true,
             "description": "List all folders",
             "category": "folders",
             "summary_fields": ["folderId", "name", "description"]
@@ -272,7 +274,7 @@ pub async fn list_folders(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Folders", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get folder details by ID", "category": "folders"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get folder details by ID", "category": "folders"}))
     ),
 )]
 pub async fn get_folder(
@@ -310,7 +312,7 @@ pub async fn get_folder(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Folders", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get folder by name", "category": "folders"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get folder by name", "category": "folders"}))
     ),
 )]
 #[allow(unused_variables)]
@@ -367,7 +369,7 @@ pub async fn get_folder_by_name(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Folders", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"description": "Delete a folder by ID", "category": "folders", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete a folder by ID", "category": "folders", "requires_confirmation": true}))
     ),
 )]
 pub async fn delete_folder(
@@ -376,261 +378,6 @@ pub async fn delete_folder(
     match folders::delete_folder(&org_id, &folder_id, folder_type.into()).await {
         Ok(()) => MetaHttpResponse::ok("Folder deleted"),
         Err(err) => folder_error_response(err),
-    }
-}
-
-/// Deprecated folder endpoints.
-pub mod deprecated {
-    use super::*;
-
-    /// CreateFolder
-    #[deprecated]
-    #[utoipa::path(
-        post,
-        path = "/{org_id}/folders",
-        context_path = "/api",
-        tag = "Folders",
-        operation_id = "CreateFolderDeprecated",
-        summary = "Create a new folder (deprecated)",
-        description = "Creates a new dashboard folder - this endpoint is deprecated",
-        security(
-            ("Authorization" = [])
-        ),
-        params(
-            ("org_id" = String, Path, description = "Organization name"),
-        ),
-        request_body(
-            content = inline(CreateFolderRequestBody),
-            description = "Folder details",
-            example = json!({
-                "name": "Infrastructure",
-                "description": "Traffic patterns and network performance of the infrastructure",
-            }),
-        ),
-        responses(
-            (status = StatusCode::OK, description = "Folder created", body = inline(CreateFolderResponseBody)),
-            (status = StatusCode::INTERNAL_SERVER_ERROR, description = "Internal Server Error", body = ()),
-        ),
-        extensions(
-            ("x-o2-ratelimit" = json!({"module": "Folders", "operation": "create"})),
-            ("x-o2-mcp" = json!({"enabled": false}))
-        ),
-    )]
-    pub async fn create_folder(
-        Path(org_id): Path<String>,
-        axum::Json(body): axum::Json<CreateFolderRequestBody>,
-    ) -> Response {
-        let folder = body.into();
-        let folder_type = config::meta::folder::FolderType::Dashboards;
-        match folders::save_folder(&org_id, folder, folder_type, false).await {
-            Ok(folder) => {
-                let body: CreateFolderResponseBody = folder.into();
-                MetaHttpResponse::json(body)
-            }
-            Err(err) => folder_error_response(err),
-        }
-    }
-
-    /// UpdateFolder
-    #[deprecated]
-    #[utoipa::path(
-        put,
-        path = "/{org_id}/folders/{folder_id}",
-        context_path = "/api",
-        tag = "Folders",
-        operation_id = "UpdateFolderDeprecated",
-        summary = "Update an existing folder (deprecated)",
-        description = "Updates folder details like name and description - this endpoint is deprecated",
-        security(
-            ("Authorization" = [])
-        ),
-        params(
-            ("org_id" = String, Path, description = "Organization name"),
-            ("folder_id" = String, Path, description = "Folder name"),
-        ),
-        request_body(
-            content = inline(Folder),
-            description = "Folder details",
-            example = json!({
-                "title": "Infra",
-                "description": "Traffic patterns and network performance of the infrastructure",
-            }),
-        ),
-        responses(
-            (status = StatusCode::OK, description = "Folder updated", body = String),
-            (status = StatusCode::INTERNAL_SERVER_ERROR, description = "Internal Server Error", body = ()),
-        ),
-        extensions(
-            ("x-o2-ratelimit" = json!({"module": "Folders", "operation": "update"})),
-            ("x-o2-mcp" = json!({"enabled": false}))
-        ),
-    )]
-    pub async fn update_folder(
-        Path((org_id, folder_id)): Path<(String, String)>,
-        axum::Json(body): axum::Json<UpdateFolderRequestBody>,
-    ) -> Response {
-        let folder = body.into();
-        let folder_type = config::meta::folder::FolderType::Dashboards;
-        match folders::update_folder(&org_id, &folder_id, folder_type, folder).await {
-            Ok(_) => MetaHttpResponse::ok("Folder updated"),
-            Err(err) => folder_error_response(err),
-        }
-    }
-
-    /// ListFolders
-    #[deprecated]
-    #[utoipa::path(
-        get,
-        path = "/{org_id}/folders",
-        context_path = "/api",
-        tag = "Folders",
-        operation_id = "ListFoldersDeprecated",
-        summary = "List all folders (deprecated)",
-        description = "Retrieves all dashboard folders for the organization - this endpoint is deprecated",
-        security(
-            ("Authorization" = [])
-        ),
-        params(
-            ("org_id" = String, Path, description = "Organization name"),
-        ),
-        responses(
-            (status = StatusCode::OK, body = inline(ListFoldersResponseBody)),
-        ),
-        extensions(
-            ("x-o2-ratelimit" = json!({"module": "Folders", "operation": "list"})),
-            ("x-o2-mcp" = json!({"enabled": false}))
-        ),
-    )]
-    #[allow(unused_variables)]
-    pub async fn list_folders(
-        Path(org_id): Path<String>,
-        #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
-    ) -> Response {
-        #[cfg(not(feature = "enterprise"))]
-        let user_id = None;
-
-        #[cfg(feature = "enterprise")]
-        let user_id = Some(user_email.user_id.as_str());
-
-        let folder_type = config::meta::folder::FolderType::Dashboards;
-        match folders::list_folders(&org_id, user_id, folder_type).await {
-            Ok(folders) => {
-                let body: ListFoldersResponseBody = folders.into();
-                MetaHttpResponse::json(body)
-            }
-            Err(err) => folder_error_response(err),
-        }
-    }
-
-    /// GetFolder
-    #[deprecated]
-    #[utoipa::path(
-        get,
-        path = "/{org_id}/folders/{folder_id}",
-        context_path = "/api",
-        tag = "Folders",
-        operation_id = "GetFolderDeprecated",
-        summary = "Get folder by ID (deprecated)",
-        description = "Retrieves a specific folder by its identifier - this endpoint is deprecated",
-        security(
-            ("Authorization" = [])
-        ),
-        params(
-            ("org_id" = String, Path, description = "Organization name"),
-            ("folder_id" = String, Path, description = "Folder ID"),
-        ),
-        responses(
-            (status = StatusCode::OK, body = inline(GetFolderResponseBody)),
-            (status = StatusCode::NOT_FOUND, description = "Folder not found", body = ()),
-        ),
-        extensions(
-            ("x-o2-ratelimit" = json!({"module": "Folders", "operation": "get"})),
-            ("x-o2-mcp" = json!({"enabled": false}))
-        ),
-    )]
-    pub async fn get_folder(Path((org_id, folder_id)): Path<(String, String)>) -> Response {
-        let folder_type = config::meta::folder::FolderType::Dashboards;
-        match folders::get_folder(&org_id, &folder_id, folder_type).await {
-            Ok(folder) => {
-                let body: CreateFolderResponseBody = folder.into();
-                MetaHttpResponse::json(body)
-            }
-            Err(err) => folder_error_response(err),
-        }
-    }
-
-    /// GetFolderByName
-    #[deprecated]
-    #[utoipa::path(
-        get,
-        path = "/{org_id}/folders/name/{folder_name}",
-        context_path = "/api",
-        tag = "Folders",
-        operation_id = "GetFolderByNameDeprecated",
-        summary = "Get folder by name (deprecated)",
-        description = "Retrieves a folder using its name instead of ID - this endpoint is deprecated",
-        security(
-            ("Authorization" = [])
-        ),
-        params(
-            ("org_id" = String, Path, description = "Organization name"),
-            ("folder_name" = String, Path, description = "Folder Name"),
-        ),
-        responses(
-            (status = StatusCode::OK, body = inline(GetFolderResponseBody)),
-            (status = StatusCode::NOT_FOUND, description = "Folder not found", body = ()),
-        ),
-        extensions(
-            ("x-o2-ratelimit" = json!({"module": "Folders", "operation": "get"})),
-            ("x-o2-mcp" = json!({"enabled": false}))
-        ),
-    )]
-    pub async fn get_folder_by_name(
-        Path((org_id, folder_name)): Path<(String, String)>,
-    ) -> Response {
-        let folder_type = config::meta::folder::FolderType::Dashboards;
-        match folders::get_folder_by_name(&org_id, &folder_name, folder_type).await {
-            Ok(folder) => {
-                let body: CreateFolderResponseBody = folder.into();
-                MetaHttpResponse::json(body)
-            }
-            Err(err) => folder_error_response(err),
-        }
-    }
-
-    /// DeleteFolder
-    #[deprecated]
-    #[utoipa::path(
-        delete,
-        path = "/{org_id}/folders/{folder_id}",
-        context_path = "/api",
-        tag = "Folders",
-        operation_id = "DeleteFolderDeprecated",
-        summary = "Delete a folder (deprecated)",
-        description = "Removes a folder and all its contents - this endpoint is deprecated",
-        security(
-            ("Authorization" = [])
-        ),
-        params(
-            ("org_id" = String, Path, description = "Organization name"),
-            ("folder_id" = String, Path, description = "Folder ID"),
-        ),
-        responses(
-            (status = StatusCode::OK, description = "Success", body = MetaHttpResponse),
-            (status = StatusCode::NOT_FOUND, description = "NotFound", body = ()),
-            (status = StatusCode::INTERNAL_SERVER_ERROR, description = "Error", body = ()),
-        ),
-        extensions(
-            ("x-o2-ratelimit" = json!({"module": "Folders", "operation": "delete"})),
-            ("x-o2-mcp" = json!({"enabled": false}))
-        ),
-    )]
-    pub async fn delete_folder(Path((org_id, folder_id)): Path<(String, String)>) -> Response {
-        let folder_type = config::meta::folder::FolderType::Dashboards;
-        match folders::delete_folder(&org_id, &folder_id, folder_type).await {
-            Ok(()) => MetaHttpResponse::ok("Folder deleted"),
-            Err(err) => folder_error_response(err),
-        }
     }
 }
 

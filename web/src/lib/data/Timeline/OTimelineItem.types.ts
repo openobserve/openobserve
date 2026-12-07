@@ -6,12 +6,14 @@
  * | primary       | --color-timeline-dot-primary     |
  * | success       | --color-timeline-dot-success     |
  * | destructive   | --color-timeline-dot-destructive |
+ * | warning       | --color-timeline-dot-warning     |
  * | info          | --color-timeline-dot-info        |
  * | muted         | --color-timeline-dot-muted       |
  */
 import type { I18nText } from "@/types/i18n";
 
-export type TimelineItemVariant = "primary" | "success" | "destructive" | "info" | "muted";
+export type TimelineItemVariant =
+  "primary" | "success" | "destructive" | "warning" | "info" | "muted";
 
 export interface TimelineItemProps {
   /** Header text rendered in bold above the subtitle. */

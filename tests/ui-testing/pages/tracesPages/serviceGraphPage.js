@@ -72,7 +72,10 @@ export class ServiceGraphPage {
     // data-tests carry a dynamic id (k8s-pod-name, k8s-node-name, ...), never 'pods'/'nodes'.
     this.resourceTab = (tabId) => `[data-test="service-graph-node-panel-tab-${tabId}"]`;
     this.resourceTable = (tabId) => `[data-test="service-graph-side-panel-${tabId}-table"]`;
-    this.fixedPanelTabs = ['operations', 'behavior', 'metrics'];
+    this.fixedPanelTabs = ['operations', 'dependencies', 'behavior', 'metrics'];
+    this.dependenciesTab = '[data-test="service-graph-node-panel-tab-dependencies"]';
+    this.dependencyChips = '[data-test="service-graph-node-panel-dependencies"]';
+    this.dependenciesTable = '[data-test="service-graph-side-panel-dependencies-table"]';
 
     // ===== TELEMETRY CORRELATION (Metrics tab) =====
     this.metricsTab = '[data-test="service-graph-node-panel-tab-metrics"]';
@@ -709,6 +712,17 @@ export class ServiceGraphPage {
   async getResourceTabIds() {
     const tabIds = await this.getSidePanelTabIds();
     return tabIds.filter((id) => id && !this.fixedPanelTabs.includes(id));
+  }
+
+  /** Clicks a dependency chip in the panel's facts row ('callers', 'callees' or 'failure'). */
+  async clickDependencyChip(kind) {
+    await this.page
+      .locator(`[data-test="service-graph-node-panel-dependencies-${kind}-chip"]`)
+      .click();
+  }
+
+  async expectDependenciesTableVisible() {
+    await expect(this.page.locator(this.dependenciesTable)).toBeVisible({ timeout: 15000 });
   }
 
   async switchToResourceTab(tabId) {

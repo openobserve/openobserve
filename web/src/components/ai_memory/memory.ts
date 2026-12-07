@@ -67,9 +67,12 @@ export function formatBytes(bytes: number): string {
 }
 
 /** `user:<id>` and `agent:<session>/<turn>` as people read them. */
-export function authorLabel(author: string | null | undefined): string {
+export function authorLabel(
+  author: string | null | undefined,
+  t: (_k: "aiMemory.authorAgent") => string,
+): string {
   if (!author) return "";
-  if (author.startsWith("agent:")) return "AI agent";
+  if (author.startsWith("agent:")) return t("aiMemory.authorAgent");
   if (author.startsWith("user:")) return author.slice("user:".length);
   return author;
 }

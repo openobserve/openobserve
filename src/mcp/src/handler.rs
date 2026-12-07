@@ -15,6 +15,7 @@
 
 use anyhow::Result;
 use bytes::Bytes;
+use config::utils::delegation::{SCOPE_MCP, SCOPE_MCP_READ};
 use futures_util::stream::{self, Stream};
 use serde::Serialize;
 
@@ -46,6 +47,12 @@ pub struct OAuthServerMetadata {
     pub code_challenge_methods_supported: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub registration_endpoint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revocation_endpoint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_id_metadata_document_supported: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub authorization_response_iss_parameter_supported: Option<bool>,
 }
 
 impl OAuthServerMetadata {
@@ -77,6 +84,30 @@ impl OAuthServerMetadata {
             device_authorization_endpoint: Some(format!("{base_url}/device/code")),
             code_challenge_methods_supported: Some(vec!["S256".to_string(), "plain".to_string()]),
             registration_endpoint: Some(format!("{base_url}/register")),
+            revocation_endpoint: None,
+            client_id_metadata_document_supported: None,
+            authorization_response_iss_parameter_supported: None,
+        }
+    }
+
+    /// O2 as the MCP authorization server; its tokens are opaque HMAC tokens, so no `jwks_uri`.
+    pub fn build_o2(issuer: &str) -> Self {
+        let strings = |values: &[&str]| values.iter().map(|v| v.to_string()).collect::<Vec<_>>();
+        Self {
+            issuer: issuer.to_string(),
+            authorization_endpoint: format!("{issuer}/oauth/authorize"),
+            token_endpoint: format!("{issuer}/oauth/token"),
+            response_types_supported: strings(&["code"]),
+            grant_types_supported: Some(strings(&["authorization_code", "refresh_token"])),
+            scopes_supported: Some(strings(&[SCOPE_MCP, SCOPE_MCP_READ])),
+            token_endpoint_auth_methods_supported: Some(strings(&["none"])),
+            jwks_uri: None,
+            device_authorization_endpoint: None,
+            code_challenge_methods_supported: Some(strings(&["S256"])),
+            registration_endpoint: Some(format!("{issuer}/oauth/register")),
+            revocation_endpoint: Some(format!("{issuer}/oauth/revoke")),
+            client_id_metadata_document_supported: Some(true),
+            authorization_response_iss_parameter_supported: Some(true),
         }
     }
 }
@@ -104,6 +135,16 @@ impl OAuthProtectedResourceMetadata {
                 "profile".to_string(),
                 "offline_access".to_string(),
             ],
+            bearer_methods_supported: vec!["header".to_string()],
+        }
+    }
+
+    /// This MCP resource guarded by O2's own authorization server; its tokens follow the role.
+    pub fn build_o2(resource: &str, issuer: &str) -> Self {
+        Self {
+            resource: resource.to_string(),
+            authorization_servers: vec![issuer.to_string()],
+            scopes_supported: vec![SCOPE_MCP.to_string(), SCOPE_MCP_READ.to_string()],
             bearer_methods_supported: vec!["header".to_string()],
         }
     }
@@ -389,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn protected_resource_metadata_build_shape() {
+    fn metadata_build_shape() {
         let m = OAuthProtectedResourceMetadata::build(
             "http://localhost:5080/api/default/mcp",
             "http://localhost:5556/dex",
@@ -404,5 +445,18 @@ mod tests {
                 .unwrap()
                 .contains(&serde_json::json!("openid"))
         );
+
+        let issuer = "http://localhost:5080";
+        let o2 = [
+            serde_json::to_value(OAuthServerMetadata::build_o2(issuer)).unwrap(),
+            serde_json::to_value(OAuthProtectedResourceMetadata::build_o2(
+                "http://localhost:5080/api/default/mcp",
+                issuer,
+            ))
+            .unwrap(),
+        ];
+        for doc in o2 {
+            assert_eq!(doc["scopes_supported"], json!(["mcp", "mcp_read"]));
+        }
     }
 }

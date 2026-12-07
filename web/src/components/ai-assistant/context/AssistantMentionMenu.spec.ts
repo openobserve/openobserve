@@ -148,7 +148,7 @@ describe("AssistantMentionMenu: Agents group (MULTI-AGENT-02)", () => {
       "assistant-mention-group-agents",
     );
     expect(agentRows(wrapper)).toEqual(["o2-ai", "sre", "generate-query"]);
-    for (const query of ["sre", `${brandNames.autobotInvestigate}`]) {
+    for (const query of ["sre", `${brandNames.autoInvestigate}`]) {
       await wrapper.setProps({ query });
       expect(agentRows(wrapper)).toEqual(["sre"]);
       expect(wrapper.vm.current()?.agent).toBe("sre");
@@ -215,7 +215,7 @@ describe("AssistantMentionMenu: Agents group (MULTI-AGENT-02)", () => {
     const [picked] = wrapper.emitted("select")![0] as [MentionOption];
     expect(picked.chip).toBeUndefined();
     expect(store.state.sessions[sid].agentId).toBe("sre");
-    expect(composerUi(sid).status?.text).toBe(`${brandNames.autobotInvestigate} will answer.`);
+    expect(composerUi(sid).status?.text).toBe(`${brandNames.autoInvestigate} will answer.`);
   });
 
   it("sets the agent of the chat it was typed in, not the active sidebar chat", async () => {
@@ -229,10 +229,20 @@ describe("AssistantMentionMenu: Agents group (MULTI-AGENT-02)", () => {
     wrapper.vm.choose(wrapper.vm.current()!);
     expect(store.state.sessions[floating].agentId).toBe("sre");
     expect(store.state.sessions[sidebar].agentId).toBeUndefined();
-    expect(composerUi(floating).status?.text).toBe(`${brandNames.autobotInvestigate} will answer.`);
+    expect(composerUi(floating).status?.text).toBe(`${brandNames.autoInvestigate} will answer.`);
     const disabled = await open("query", false, floating);
     disabled.wrapper.vm.choose(disabled.wrapper.vm.current()!);
     expect(composerUi(floating).status?.text).toBe("Not available · Ask an admin");
+  });
+
+  it("draws a disabled agent muted with its own glyph, never a lock, and names its reason", async () => {
+    withAgents();
+    const { wrapper } = await open("query");
+    const row = wrapper.get('[data-agent="generate-query"]');
+    expect(row.classes()).toContain("cursor-not-allowed");
+    expect(row.find('[data-test="assistant-mention-agent-clause"]').exists()).toBe(false);
+    expect(row.attributes("aria-label")).toContain("Not available");
+    expect(wrapper.html()).not.toContain('name="lock"');
   });
 
   it("keeps a disabled agent reachable: Enter reads the reason and chooses nothing", async () => {
@@ -338,8 +348,7 @@ describe("AssistantMentionMenu", () => {
     expect(more.querySelector('[data-test="assistant-mention-glyph"]')).toBeNull();
     expect(more.className).toContain("text-text-link");
     const groups = [...document.body.querySelectorAll<HTMLElement>('[role="group"]')];
-    expect(groups[0].className).not.toContain("border-t");
-    expect(groups.slice(1).every((g) => g.className.includes("border-t"))).toBe(true);
+    expect(groups.some((g) => g.className.includes("border-t"))).toBe(false);
   });
 
   it("filters across groups, a query showing more per group, with Show all (CT-05 AC 2)", async () => {
@@ -372,6 +381,15 @@ describe("AssistantMentionMenu", () => {
     expect(labels.some((label) => label.includes("Payments SLOs"))).toBe(true);
     const { default: api } = await import("@/services/dashboards");
     expect(vi.mocked(api.list).mock.calls.at(-1)?.[6]).toBe("");
+  });
+
+  it("sends no dashboard search for a mention term longer than any title", async () => {
+    queryClient.clear();
+    const { default: api } = await import("@/services/dashboards");
+    vi.mocked(api.list).mockClear();
+    await open("x".repeat(3_000));
+    expect(vi.mocked(api.list)).not.toHaveBeenCalled();
+    expect(document.body.querySelector('[aria-busy="true"]')).toBeNull();
   });
 
   it("M1-R: a bare @ lists dashboards from every folder, not only the default one", async () => {
@@ -452,6 +470,15 @@ describe("AssistantMentionMenu", () => {
     expect(
       document.body.querySelector('[data-test="assistant-mention-group-alerts"]'),
     ).not.toBeNull();
+  });
+
+  it("draws a 403 group's row as muted text with no glyph", async () => {
+    await open("", true);
+    const row = document.body.querySelector<HTMLElement>(
+      '[data-test="assistant-mention-no-access"]',
+    )!;
+    expect(row.querySelector('[data-test="assistant-mention-glyph"]')).toBeNull();
+    expect(row.className).toContain("text-text-secondary");
   });
 
   it("renders in place above the textbox, with 2.75 rem rows below md and on touch (CT-05 AC 10)", async () => {

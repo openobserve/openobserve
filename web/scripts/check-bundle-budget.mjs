@@ -10,8 +10,8 @@ import { checkBundleBudget } from "../src/utils/bundleBudget.ts";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const distDir = process.argv[2] ?? join(__dirname, "..", "dist");
 // The assistant's locale namespace ships in the entry because eager pages render its keys before mount.
-// The secret store's two Management routes, their preload map and the shared control states add ~1 KB.
-const BUDGET_BYTES = 1_447_000;
+// The secret store's Management routes add ~1 KB; the alert editor's If-Match save adds ~0.1 KB.
+const BUDGET_BYTES = 1_447_500;
 
 const html = readFileSync(join(distDir, "index.html"), "utf8");
 const gzipSizeOf = (asset) =>

@@ -155,7 +155,7 @@ fn foreign_user_response() -> Response {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Settings", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get resolved system setting", "category": "system"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get resolved system setting", "category": "system"}))
     )
 )]
 pub async fn get_setting(
@@ -211,7 +211,7 @@ pub async fn get_setting(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Settings", "operation": "list"})),
-        ("x-o2-mcp" = json!({"description": "List resolved system settings", "category": "system"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List resolved system settings", "category": "system"}))
     )
 )]
 pub async fn list_settings(

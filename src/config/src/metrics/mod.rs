@@ -15,6 +15,7 @@
 
 pub mod authz;
 mod base;
+pub mod mcp_oauth;
 pub mod oncall;
 pub mod promql;
 pub mod slack;
@@ -37,6 +38,7 @@ pub fn init() {
     oncall::register(registry);
     slack::register(registry);
     status_page_domains::register(registry);
+    mcp_oauth::register(registry);
 }
 
 pub fn create_const_labels() -> HashMap<String, String> {

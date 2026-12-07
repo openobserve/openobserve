@@ -120,6 +120,11 @@ test.describe("Pre-Test Cleanup", () => {
       ['default'],
     );
 
+    // dashboard-chart-point-explorer.spec.js seeds a per-run logs, traces and metrics stream; safety net should its afterAll not run.
+    await pm.apiCleanup.cleanupStreams([/^e2e_pe_logs_/], ['default']);
+    await pm.apiCleanup.cleanupStreams([/^e2e_pe_traces_/], ['default'], { streamType: 'traces' });
+    await pm.apiCleanup.cleanupStreams([/^e2e_pe_gauge_/], [], { streamType: 'metrics' });
+
 
     // Clean up all reports owned by automation user
     await pm.apiCleanup.cleanupReports();
