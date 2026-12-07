@@ -201,6 +201,7 @@ import { buildInstallPayload } from "@/components/alertLibrary/libraryInstall";
 import { packLabel } from "@/components/alertLibrary/libraryFacets";
 import { fileForInstall } from "@/components/alertLibrary/libraryTunables";
 import type { StarterScope } from "@/components/create-starter/createStarter.types";
+import type { AlertPrefill } from "@/ts/interfaces/alertPrefill";
 import { useAlertCreation } from "@/composables/alerts/useAlertCreation";
 import { streamDataState, useAlertLibrary } from "@/composables/alerts/useAlertLibrary";
 import { queryClient } from "@/composables/query/queryClient";
@@ -244,10 +245,13 @@ const props = defineProps<{
   noteTo?: HTMLElement | null;
   /** Rows open on click only, with no ticks for a bulk add. */
   pickOnly?: boolean;
+  /** A row click emits `pick` for the host form to fill, instead of routing to a new form. */
+  fillHere?: boolean;
 }>();
 
 const emit = defineEmits<{
   (e: "opened"): void;
+  (e: "pick", prefill: AlertPrefill): void;
   (e: "update:selected", value: string[]): void;
   (e: "update:scope", value: StarterScope): void;
 }>();
@@ -616,11 +620,12 @@ const openEntry = async (entry: AlertLibraryEntry) => {
         groups: scopeData.groups.value,
       }));
     }
-    if (!openAlertCreation(prefill)) throw new Error("not opened");
+    if (props.fillHere) emit("pick", prefill);
+    else if (!openAlertCreation(prefill)) throw new Error("not opened");
     if (reason) {
       toast({ variant: "info", message: t(SKIP_KEYS[reason], { name: raw(scopeName.value) }) });
     }
-    emit("opened");
+    if (!props.fillHere) emit("opened");
   } catch {
     toast({ variant: "error", message: t("alert_library.drawer.customizeFailed") });
   } finally {

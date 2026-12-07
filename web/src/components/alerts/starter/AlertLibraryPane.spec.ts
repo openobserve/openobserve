@@ -27,7 +27,25 @@ vi.mock("@/composables/useStreams", () => ({
   default: () => ({ getStreams: streams.list }),
 }));
 vi.mock("@/services/alerts", () => ({ default: { evaluate } }));
+const open = vi.hoisted(() => vi.fn(() => true));
+vi.mock("@/composables/alerts/useAlertCreation", () => ({
+  useAlertCreation: () => ({ openAlertCreation: open }),
+}));
+vi.mock("@/composables/alerts/useAlertLibrary", async (importOriginal) => {
+  const actual = await importOriginal<{ useAlertLibrary: () => object }>();
+  return {
+    ...actual,
+    useAlertLibrary: () => ({
+      ...actual.useAlertLibrary(),
+      loadAlertFile: async () => ({ alert_type: "scheduled", name: "a", stream_name: "app" }),
+    }),
+  };
+});
+vi.mock("@/utils/alerts/prefill/fromLibrary", () => ({
+  buildPrefillFromLibrary: () => ({ streamName: "app", streamType: "logs", source: "library" }),
+}));
 
+import AlertLibraryPane from "./AlertLibraryPane.vue";
 import { orderRows, selectAllNext, useLibraryDryRun, useLibraryReadiness } from "./libraryPaneData";
 
 const entry = (id: string, stream: string, severity = "warning", title = id) =>
@@ -138,5 +156,21 @@ describe("AlertLibraryPane", () => {
     { name: "unticks the view once all of it is ticked", from: ["x", "a", "b"], to: ["x"] },
   ])("select all $name", ({ from, to }) => {
     expect(selectAllNext(from, ["a", "b"])).toEqual(to);
+  });
+
+  it.each([
+    { fillHere: true, picks: 1, routes: 0 },
+    { fillHere: false, picks: 0, routes: 1 },
+  ])("a row click with fillHere=$fillHere", async ({ fillHere, picks, routes }) => {
+    streams.list.mockResolvedValue({ list: [{ name: "app", stream_type: "logs" }] });
+    const w = mount(AlertLibraryPane, {
+      props: { alertType: "scheduled", selected: [], pickOnly: true, fillHere },
+      global: { plugins: [libraryStore(manifest)] },
+    });
+    await flushPromises();
+    await w.get('[data-test="alert-starter-library-row-open-apm/a"]').trigger("click");
+    await flushPromises();
+    expect(w.emitted("pick")?.length ?? 0).toBe(picks);
+    expect(open).toHaveBeenCalledTimes(routes);
   });
 });

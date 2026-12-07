@@ -2308,6 +2308,19 @@ describe("AddAlert (OForm owner)", () => {
       });
     });
 
+    it("the library drawer is scoped to the picked stream", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("stream_name", "app");
+      wrapper.vm.form.setFieldValue("stream_type", "logs");
+      await flushPromises();
+      expect(wrapper.vm.libraryScope).toEqual({
+        kind: "stream",
+        streamType: "logs",
+        streamName: "app",
+      });
+    });
+
     it("a ready-made alert saves with its pack tag, and starting from scratch takes it back off", async () => {
       wrapper = mountAlert();
       await flushPromises();

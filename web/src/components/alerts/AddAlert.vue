@@ -1134,7 +1134,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       alert-type="scheduled"
       :selected="[]"
       pick-only
-      @opened="libraryOpen = false"
+      fill-here
+      v-model:scope="libraryScope"
+      @pick="pickFromLibrary"
     />
   </ODrawer>
 
@@ -1242,6 +1244,9 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import AlertStarter from "./starter/AlertStarter.vue";
 import AlertLibraryPane from "./starter/AlertLibraryPane.vue";
+import { useAlertCreation } from "@/composables/alerts/useAlertCreation";
+import type { AlertPrefill } from "@/ts/interfaces/alertPrefill";
+import type { StarterScope } from "@/components/create-starter/createStarter.types";
 import { justAddedAlerts, takeJustAdded } from "@/utils/alerts/justAddedAlerts";
 
 import JsonEditor from "../common/JsonEditor.vue";
@@ -1761,6 +1766,28 @@ export default defineComponent({
         !(store.state.zoConfig?.custom_hide_menus ?? "").split(",").includes("alertLibrary"),
     );
     const libraryOpen = ref(false);
+    const { openAlertCreation } = useAlertCreation();
+    // Same route, so the open form asks before it is replaced.
+    const pickFromLibrary = (prefill: AlertPrefill) => {
+      if (openAlertCreation(prefill)) libraryOpen.value = false;
+    };
+    // Opens on the form's stream; a pick inside the drawer holds until it closes.
+    const libraryScopePick = ref<StarterScope | null>(null);
+    watch(libraryOpen, () => (libraryScopePick.value = null));
+    const libraryScope = computed<StarterScope>({
+      get: () => {
+        if (libraryScopePick.value) return libraryScopePick.value;
+        const fd = alertForm.formData.value;
+        return fd.stream_name
+          ? {
+              kind: "stream",
+              streamType: fd.stream_type as "logs" | "metrics" | "traces",
+              streamName: fd.stream_name,
+            }
+          : { kind: "all" };
+      },
+      set: (value) => (libraryScopePick.value = value),
+    });
     // Ready-made alerts that fit the picked stream, counted on the Browse Alert Library button.
     const anomalyLibraryAccess = useAnomalyLibraryAccess();
     const librarySuggestions = useServerQuery(
@@ -2808,6 +2835,8 @@ export default defineComponent({
       streamTypeOptions,
       showsLibraryLink,
       libraryOpen,
+      libraryScope,
+      pickFromLibrary,
       showsBacktest,
       backtestQuery,
       issueCount,
