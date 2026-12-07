@@ -60,8 +60,9 @@ impl Search for Searcher {
         // The sender resolved the permission; an old sender without the field gets redaction.
         request.raw_streams = Some(search::RawStreams::from(req.raw_streams));
         let stream_type = StreamType::from(req.stream_type.as_str());
+        let is_job = request.search_type == Some(search::SearchEventType::SearchJob);
         // a job's leader runs here, so partition planning and the aggregation cache stay local
-        let ret = if request.search_type == Some(search::SearchEventType::SearchJob) {
+        let ret = if is_job {
             let job_size = request.query.size;
             let res = match config::meta::sql::resolve_stream_names(&request.query.sql) {
                 Ok(streams) => {
@@ -104,12 +105,20 @@ impl Search for Searcher {
         match ret {
             Ok(mut ret) => {
                 ret.set_took(start.elapsed().as_millis() as usize);
-                let response = json::to_vec(&ret).map_err(|e| {
-                    Status::internal(format!("failed to serialize search response: {e}"))
-                })?;
+                let result_path = match req.result_path.filter(|_| is_job) {
+                    Some(path) => store_job_result(path, &req.trace_id, &mut ret).await?,
+                    None => None,
+                };
+                let response = match result_path {
+                    Some(_) => Vec::new(),
+                    None => json::to_vec(&ret).map_err(|e| {
+                        Status::internal(format!("failed to serialize search response: {e}"))
+                    })?,
+                };
                 Ok(Response::new(SearchResponse {
                     trace_id: req.trace_id,
                     response,
+                    result_path,
                 }))
             }
             Err(e) => Err(search_error_status(&e, "search failed")),
@@ -151,6 +160,7 @@ impl Search for Searcher {
                 Ok(Response::new(SearchResponse {
                     trace_id: req.trace_id,
                     response,
+                    result_path: None,
                 }))
             }
             Err(e) => Err(search_error_status(&e, "search failed")),
@@ -529,6 +539,35 @@ fn search_error_status(e: &infra::errors::Error, context: &str) -> Status {
         .unwrap_or_else(|| Status::internal(format!("{context}: {e}")))
 }
 
+/// Writes a job result to the worker's path, so a large one never meets the gRPC size cap.
+#[cfg(feature = "enterprise")]
+async fn store_job_result(
+    path: String,
+    trace_id: &str,
+    res: &mut search::Response,
+) -> Result<Option<String>, Status> {
+    if !crate::search_jobs::is_search_job_result_path(&path) {
+        return Err(Status::invalid_argument("invalid result path"));
+    }
+
+    res.set_trace_id(trace_id.to_string());
+    let body = json::to_vec(res)
+        .map_err(|e| Status::internal(format!("failed to serialize search response: {e}")))?;
+    infra::storage::put("", &path, body.into())
+        .await
+        .map_err(|e| Status::internal(format!("failed to store result: {e}")))?;
+    Ok(Some(path))
+}
+
+#[cfg(not(feature = "enterprise"))]
+async fn store_job_result(
+    _path: String,
+    _trace_id: &str,
+    _res: &mut search::Response,
+) -> Result<Option<String>, Status> {
+    Ok(None)
+}
+
 /// A job keeps the records the user picked; the cut is not a partial result.
 fn truncate_job_rows(res: &mut search::Response, size: i64) {
     let Ok(size) = usize::try_from(size) else {
@@ -784,6 +823,30 @@ mod tests {
         let res = searcher.delete_result(req).await;
 
         assert!(res.is_ok(), "result path was rejected: {res:?}");
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_job_result_is_not_written_outside_the_result_dir() {
+        let mut res = search::Response::default();
+        let err = store_job_result("files/acme/logs/x.result.json".into(), "t", &mut res)
+            .await
+            .expect_err("a path outside result/ was written");
+        assert_eq!(err.code(), tonic::Code::InvalidArgument);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_job_result_is_written_to_the_workers_path() {
+        let path = "result/2026/12/07/store-job/final.result.json";
+        let mut res = search::Response::default();
+        let stored = store_job_result(path.into(), "store-job", &mut res)
+            .await
+            .unwrap();
+        assert_eq!(stored.as_deref(), Some(path));
+        let body = infra::storage::get_bytes("", path).await.unwrap();
+        let body: search::Response = json::from_slice(&body).unwrap();
+        assert_eq!(body.trace_id, "store-job");
     }
 
     #[test]

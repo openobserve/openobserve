@@ -51,11 +51,15 @@ message SearchRequest {
     optional string     user_id = 4;
     bytes               request = 5;
     repeated string raw_streams = 6;
+    // a search job's querier writes the result here instead of returning it
+    optional string result_path = 7;
 }
 
 message SearchResponse {
     string             trace_id = 1;
     bytes              response = 2;
+    // set when the result was written to storage and `response` is empty
+    optional string result_path = 3;
 }
 
 message SearchPartitionRequest {
