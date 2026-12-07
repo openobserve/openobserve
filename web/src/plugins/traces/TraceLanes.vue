@@ -233,7 +233,11 @@ const correlate = (span: any, onFail: () => void) =>
     "traces",
     5,
     props.streamName,
-    correlationWindow(Math.floor(Number(span.start_time) / 1000)),
+    correlationWindow(
+      Math.floor(Number(span.start_time) / 1000),
+      Math.floor(Number(span.end_time) / 1000),
+    ),
+    { orByName: true },
   )
     .then((result) => result?.correlationData ?? null)
     .catch(() => {
