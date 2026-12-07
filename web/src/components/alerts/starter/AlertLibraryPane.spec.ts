@@ -162,20 +162,58 @@ describe("AlertLibraryPane", () => {
     expect(selectAllNext(from, ["a", "b"])).toEqual(to);
   });
 
-  it.each([
-    { fillHere: true, picks: 1, routes: 0 },
-    { fillHere: false, picks: 0, routes: 1 },
-  ])("a row click with fillHere=$fillHere", async ({ fillHere, picks, routes }) => {
+  const mountFill = async (fillHere: boolean) => {
     streams.list.mockResolvedValue({ list: [{ name: "app", stream_type: "logs" }] });
     const w = mount(AlertLibraryPane, {
       props: { alertType: "scheduled", selected: [], pickOnly: true, fillHere },
-      global: { plugins: [libraryStore(manifest)] },
+      global: {
+        plugins: [libraryStore(manifest)],
+        stubs: { LibraryDetail: { template: '<div data-test="detail-stub" />' } },
+      },
     });
     await flushPromises();
-    await w.get('[data-test="alert-starter-library-row-open-apm/a"]').trigger("click");
+    return w;
+  };
+  const rowOpen = '[data-test="alert-starter-library-row-open-apm/a"]';
+
+  it("without fillHere a row click routes to the form", async () => {
+    const w = await mountFill(false);
+    await w.get(rowOpen).trigger("click");
     await flushPromises();
-    expect(w.emitted("pick")?.length ?? 0).toBe(picks);
-    expect(open).toHaveBeenCalledTimes(routes);
+    expect(w.emitted("pick")).toBeUndefined();
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("with fillHere a row click emits the entry, and the exposed apply emits pick once", async () => {
+    const w = await mountFill(true);
+    await w.get(rowOpen).trigger("click");
+    await flushPromises();
+    expect(w.emitted("pick")).toBeUndefined();
+    expect((w.emitted("update:detail")?.[0]?.[0] as { id: string }).id).toBe("apm/a");
+    expect(w.find('[data-test="detail-stub"]').exists()).toBe(true);
+    await (w.vm as unknown as { apply: () => Promise<void> }).apply();
+    await flushPromises();
+    expect(w.emitted("pick")?.length).toBe(1);
+    expect(w.emitted("update:detail")?.at(-1)).toEqual([null]);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("clearing the detail returns to the list and keeps the search text", async () => {
+    const w = await mountFill(true);
+    // Controlled like the host: the parent owns the entry and clears it.
+    await w.setProps({
+      detail: null,
+      "onUpdate:detail": (v: unknown) => w.setProps({ detail: v as null }),
+    });
+    await w.get('[data-test="alert-starter-library-search"] input').setValue("a");
+    await w.get(rowOpen).trigger("click");
+    await flushPromises();
+    await w.setProps({ detail: null });
+    expect(w.find('[data-test="alert-starter-library-detail"]').exists()).toBe(false);
+    expect(
+      (w.get('[data-test="alert-starter-library-search"] input').element as HTMLInputElement).value,
+    ).toBe("a");
+    expect(w.emitted("pick")).toBeUndefined();
   });
 
   describe("drawer pack select and scope fallback", () => {

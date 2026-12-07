@@ -1127,10 +1127,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <ODrawer
     v-model:open="libraryOpen"
     size="lg"
-    :title="t('alert_library.header')"
+    :title="libraryDetail ? undefined : t('alert_library.header')"
     data-test="add-alert-library-drawer"
   >
+    <template v-if="libraryDetail" #header-left>
+      <OButton
+        size="icon-xs"
+        variant="ghost"
+        icon-left="arrow-back"
+        :aria-label="t('common.back')"
+        data-test="alert-starter-library-detail-back"
+        @click="libraryDetail = null"
+      />
+      <OTruncatedText
+        class="text-dialog-header-text block text-base font-semibold"
+        data-test="add-alert-library-detail-title"
+      >
+        {{ libraryDetail.title }}
+      </OTruncatedText>
+    </template>
     <AlertLibraryPane
+      ref="libraryPane"
+      v-model:detail="libraryDetail"
       alert-type="scheduled"
       :selected="[]"
       pick-only
@@ -1138,6 +1156,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-model:scope="libraryScope"
       @pick="pickFromLibrary"
     />
+    <!-- Always passed: ODrawer reads whether a footer exists once, not on every render. -->
+    <template #footer>
+      <div v-if="!libraryDetail" ref="libraryNote" class="flex w-full justify-between gap-2" />
+      <div v-else class="flex w-full justify-end gap-2">
+        <OButton
+          variant="outline"
+          size="sm-action"
+          data-test="alert-starter-library-detail-cancel"
+          @click="libraryDetail = null"
+        >
+          {{ t("common.cancel") }}
+        </OButton>
+        <OButton
+          variant="primary"
+          size="sm-action"
+          data-test="alert-starter-library-detail-apply"
+          @click="libraryPane?.apply()"
+        >
+          {{ t("alertStarter.library.detailApply") }}
+        </OButton>
+      </div>
+    </template>
   </ODrawer>
 
   <ODrawer
@@ -1247,6 +1287,7 @@ import AlertLibraryPane from "./starter/AlertLibraryPane.vue";
 import { useAlertCreation } from "@/composables/alerts/useAlertCreation";
 import type { AlertPrefill } from "@/ts/interfaces/alertPrefill";
 import type { StarterScope } from "@/components/create-starter/createStarter.types";
+import type { AlertLibraryEntry } from "@/types/alertLibrary";
 import { justAddedAlerts, takeJustAdded } from "@/utils/alerts/justAddedAlerts";
 
 import JsonEditor from "../common/JsonEditor.vue";
@@ -1774,6 +1815,12 @@ export default defineComponent({
     // Opens on the form's stream; a pick inside the drawer holds until it closes.
     const libraryScopePick = ref<StarterScope | null>(null);
     watch(libraryOpen, () => (libraryScopePick.value = null));
+    const libraryDetail = ref<AlertLibraryEntry | null>(null);
+    const libraryPane = ref<{ apply: () => Promise<void>; hasNote: boolean } | null>(null);
+    const libraryNote = ref<HTMLElement | null>(null);
+    watch(libraryOpen, (open) => {
+      if (!open) libraryDetail.value = null;
+    });
     const libraryScope = computed<StarterScope>({
       get: () => {
         if (libraryScopePick.value) return libraryScopePick.value;
@@ -2835,6 +2882,9 @@ export default defineComponent({
       streamTypeOptions,
       showsLibraryLink,
       libraryOpen,
+      libraryDetail,
+      libraryPane,
+      libraryNote,
       libraryScope,
       pickFromLibrary,
       showsBacktest,

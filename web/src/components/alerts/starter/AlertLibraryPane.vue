@@ -28,6 +28,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   >
     <!-- Pinned to the top of the panel's scroll, so search and Select all stay in reach down a long list. -->
     <div
+      v-show="!detailEntry"
       class="bg-dialog-bg -top-dialog-content-py -mt-dialog-content-py pt-dialog-content-py sticky z-1 flex flex-col gap-2 pb-1"
     >
       <div class="flex shrink-0 items-center gap-2">
@@ -155,6 +156,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <OInlineNotice
       v-if="failed"
+      v-show="!detailEntry"
       variant="error"
       :text="t('alertStarter.library.loadFailed')"
       :action-label="t('alert_library.retry')"
@@ -165,6 +167,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <div
       v-else
+      v-show="!detailEntry"
       class="min-h-48"
       :class="pickOnly ? 'border-table-header-border border-t' : ''"
       role="list"
@@ -211,12 +214,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :own="ownById[entry.id] ?? []"
           :pick-only="pickOnly"
           :compact="pickOnly"
-          @open="openEntry(entry)"
+          @open="onRowOpen(entry)"
           @update:selected="setSelected(entry.id, $event)"
           @open-existing="openExisting"
         />
       </template>
     </div>
+
+    <!-- Kept mounted behind v-show above, so search, filters and scroll survive a visit here. -->
+    <template v-if="detailEntry">
+      <!-- overflow-x-clip: a wide chart child can not widen the drawer body and scroll the padding away. -->
+      <div
+        class="flex min-w-0 flex-col gap-3 overflow-x-clip"
+        data-test="alert-starter-library-detail"
+      >
+        <LibraryDetail
+          :entry="detailEntry"
+          :ready="detailReady"
+          :data-state="detailState.state"
+          :last-ingested-micros="detailState.lastIngestedMicros"
+        />
+      </div>
+    </template>
 
     <Teleport :to="noteTo" :disabled="!noteTo">
       <div
@@ -248,6 +267,7 @@ import { useQueries } from "@tanstack/vue-query";
 import { useRouter } from "vue-router";
 import { useStore } from "vuex";
 
+import LibraryDetail from "@/components/alertLibrary/LibraryDetail.vue";
 import { buildInstallPayload } from "@/components/alertLibrary/libraryInstall";
 import { packLabel, severityLabel } from "@/components/alertLibrary/libraryFacets";
 import { fileForInstall } from "@/components/alertLibrary/libraryTunables";
@@ -771,12 +791,29 @@ const openEntry = async (entry: AlertLibraryEntry) => {
   }
 };
 
+// With fillHere a row click shows the alert first; Apply to Form then runs openEntry.
+const detailEntry = defineModel<AlertLibraryEntry | null>("detail", { default: null });
+const detailState = computed(() =>
+  detailEntry.value
+    ? streamDataState(detailEntry.value, streamsByType.value)
+    : { state: "fresh" as const, lastIngestedMicros: null },
+);
+const detailReady = computed(() => ready.value.some((e) => e.id === detailEntry.value?.id));
+const onRowOpen = (entry: AlertLibraryEntry) => {
+  if (props.fillHere) detailEntry.value = entry;
+  else void openEntry(entry);
+};
+const applyDetail = async () => {
+  if (detailEntry.value) await openEntry(detailEntry.value);
+  detailEntry.value = null;
+};
+
 const entriesById = (ids: string[]): AlertLibraryEntry[] => {
   const wanted = new Set(ids);
   return entries.value.filter((entry) => wanted.has(entry.id));
 };
 
-defineExpose({ entriesById });
+defineExpose({ entriesById, apply: applyDetail });
 
 onMounted(() => load());
 </script>

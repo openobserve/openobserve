@@ -36776,6 +36776,7 @@
       "destinationsRefused": "Who to tell couldn't be checked, so nothing was created"
     },
     "library": {
+      "detailApply": "Apply to Form",
       "searchPlaceholder": "Search the library",
       "scopeLabel": "Which services the alerts watch",
       "scopeSearch": "Find a service or stream",
