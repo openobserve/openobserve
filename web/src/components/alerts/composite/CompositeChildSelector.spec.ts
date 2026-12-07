@@ -63,6 +63,25 @@ describe("CompositeChildSelector", () => {
     expect(wrapper.emitted("update:modelValue")?.at(-1)?.[0]).toEqual(["child-1", "child-2"]);
   });
 
+  it("puts the add button after the rows, with a label and hint that follow the count", async () => {
+    const empty = mountSelector([], [child(1), child(2)]);
+    expect(addButton(empty).text()).toBe("Add Alert");
+    expect(empty.find('[data-test="alerts-composite-child-need-more"]').exists()).toBe(false);
+
+    const one = mountSelector(["child-1"], [child(1), child(2)]);
+    expect(addButton(one).text()).toBe("Add Another Alert");
+    expect(one.find('[data-test="alerts-composite-child-need-more"]').text()).toContain(
+      "at least one more",
+    );
+    const html = one.html();
+    expect(html.indexOf("alerts-composite-selected-child-child-1")).toBeLessThan(
+      html.indexOf("alerts-composite-child-add"),
+    );
+
+    const two = mountSelector(["child-1", "child-2"], [child(1), child(2), child(3)]);
+    expect(two.find('[data-test="alerts-composite-child-need-more"]').exists()).toBe(false);
+  });
+
   it("removes a child by slot", async () => {
     const wrapper = mountSelector(
       ["child-1", "child-2", "child-3"],

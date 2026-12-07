@@ -91,30 +91,6 @@ const childLink = (child: CompositeChildOption): string =>
 
 <template>
   <section class="flex flex-col gap-2" data-test="alerts-composite-child-selector">
-    <div class="flex items-center justify-between gap-3">
-      <div class="flex">
-        <OTooltip v-if="addUnavailableReason" :content="addUnavailableReason" />
-        <OButton
-          variant="outline"
-          size="sm"
-          icon-left="add"
-          :disabled="!!addUnavailableReason"
-          focusable-unavailable
-          data-test="alerts-composite-child-add"
-          @click="add"
-        >
-          {{ t("alerts.composite.addAlert") }}
-          <template #unavailable-reason>{{ addUnavailableReason }}</template>
-        </OButton>
-      </div>
-      <OTag
-        data-test="alerts-composite-child-cap"
-        :variant="atCap ? 'warning-soft' : 'default-soft'"
-        size="sm"
-        :label="t('alerts.composite.alertCap', { count, max })"
-      />
-    </div>
-
     <div class="flex flex-col gap-2">
       <div
         v-for="(id, index) in modelValue"
@@ -186,6 +162,36 @@ const childLink = (child: CompositeChildOption): string =>
         data-test="alerts-composite-child-empty"
       >
         {{ t("alerts.form.composite.empty") }}
+      </div>
+
+      <div class="flex items-center justify-between gap-3">
+        <div class="flex">
+          <OTooltip v-if="addUnavailableReason" :content="addUnavailableReason" />
+          <OButton
+            variant="outline"
+            size="sm"
+            :disabled="!!addUnavailableReason"
+            focusable-unavailable
+            data-test="alerts-composite-child-add"
+            @click="add"
+          >
+            {{ count > 0 ? t("alerts.composite.addAnotherAlert") : t("alerts.composite.addAlert") }}
+            <template #unavailable-reason>{{ addUnavailableReason }}</template>
+          </OButton>
+        </div>
+        <OTag
+          data-test="alerts-composite-child-cap"
+          :variant="atCap ? 'warning-soft' : 'default-soft'"
+          size="sm"
+          :label="t('alerts.composite.alertCap', { count, max })"
+        />
+      </div>
+      <div
+        v-if="count === 1"
+        class="text-text-secondary text-xs"
+        data-test="alerts-composite-child-need-more"
+      >
+        {{ t("alerts.composite.needMoreChildren") }}
       </div>
     </div>
   </section>
