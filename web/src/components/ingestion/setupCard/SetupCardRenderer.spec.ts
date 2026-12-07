@@ -1262,8 +1262,15 @@ describe("SetupCardRenderer — setup modes", () => {
       attachTo: document.body,
     });
     expect(stepIds()).not.toContain("install");
-    expect(stepIds()).not.toContain("dbm-configure");
-    expect(stepIds().slice(0, 3)).toEqual(["prepare", "quick-install", "verify"]);
+    expect(stepIds()).toEqual([
+      "prepare",
+      "params",
+      "dbm-auto-explain",
+      "check-logs",
+      "quick-install",
+      "verify",
+      "verify-dbm",
+    ]);
     const quick = () => wrapper.find('[data-test="ai-step-quick-install"]');
     const code = () => quick().findComponent(OCodeBlock);
     expect(code().props("code")).toContain("--db=postgres");
@@ -1294,16 +1301,13 @@ describe("SetupCardRenderer — setup modes", () => {
     expect(wrapper.find('[data-test="ai-uninstall-accordion"]').exists()).toBe(false);
     expect(stepIds()).toEqual([
       "prepare",
+      "params",
+      "dbm-auto-explain",
+      "check-logs",
       "install",
       "configure",
       "run",
       "verify",
-      "dbm-grant",
-      "dbm-logging",
-      "dbm-logging-verify",
-      "dbm-auto-explain",
-      "dbm-configure",
-      "dbm-run",
       "verify-dbm",
     ]);
   });
