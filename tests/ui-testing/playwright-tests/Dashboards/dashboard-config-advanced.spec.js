@@ -93,12 +93,21 @@ test.describe("ConfigPanel — Advanced Settings", () => {
     // A run that reached the back-filled window before it was readable never redraws, so each retry refreshes the dashboard.
     await expect(async () => {
       if (attempt++ > 0) await pm.dashboardTimeRefresh.refreshDashboard();
+      // The current and shifted queries stream back separately, so wait until both series are drawn.
       await expect
-        .poll(async () => (names = await pm.dashboardPanelActions.getChartSeriesNames()), {
-          timeout: 20000,
-          message: "a '(10 Minutes ago)' series should be drawn next to the current one",
-        })
-        .toContainEqual(expect.stringMatching(/ \(10 Minutes ago\)$/));
+        .poll(
+          async () => {
+            names = await pm.dashboardPanelActions.getChartSeriesNames();
+            return names.some(
+              (n) => n.endsWith(" (10 Minutes ago)") && names.includes(n.slice(0, -" (10 Minutes ago)".length)),
+            );
+          },
+          {
+            timeout: 20000,
+            message: "both a '(10 Minutes ago)' series and its current twin should be drawn",
+          },
+        )
+        .toBe(true);
     }).toPass({ timeout: 90000, intervals: [2000] });
     testLogger.info("PromQL time shift series", { names });
 

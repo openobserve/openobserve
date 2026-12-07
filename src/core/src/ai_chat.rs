@@ -18,6 +18,8 @@
 pub mod admission;
 pub mod cancel;
 pub mod fork;
+pub mod handoff;
+pub mod live;
 pub mod projection;
 pub mod rca_ledger;
 pub mod rca_thread;
@@ -49,10 +51,12 @@ use infra::table::{
 };
 use o2_enterprise::enterprise::ai::{
     chat::{
-        AiChatEventRecord, Binding, CancelReason, ChatStore, batcher::DurableEvent,
-        record::assemble_event, registry,
+        AiChatEventRecord, Binding, CancelReason, ChatStore, RecordContext, TurnResult,
+        batcher::DurableEvent,
+        record::{assemble_event, to_records},
+        registry,
     },
-    client::{AiAgentClient, get_agent_client},
+    client::{AiAgentClient, AiCaller, get_agent_client},
 };
 use tokio::sync::OnceCell;
 
@@ -65,6 +69,8 @@ const READ_WINDOW: i64 = 500;
 /// Search-visibility lag is retried this often before a missing committed event is an error.
 const READ_RETRIES: u32 = 4;
 const REFRESH_BATCH: usize = 500;
+/// A failed turn's prompt; stored at seq `NO_SEQ`, so no committed read ever selects it.
+pub const TURN_PROMPT_EVENT: &str = "turn_prompt";
 
 /// Writes a persisted turn's durable events to the org's protected stream and its session index.
 pub struct StreamChatStore {
@@ -117,6 +123,7 @@ impl ChatStore for StreamChatStore {
         new_seq: i64,
         first_event_at: i64,
         last_event_at: i64,
+        confirm_seq: Option<i64>,
     ) -> Result<bool> {
         let now = now_micros();
         let advanced = ai_chat_sessions::advance_watermark(
@@ -128,6 +135,7 @@ impl ChatStore for StreamChatStore {
             first_event_at,
             last_event_at,
             now,
+            confirm_seq,
         )
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -240,6 +248,8 @@ impl ReadError {
 
 /// One committed event: the stored rows (its parts, in order) it was assembled from.
 pub type StoredEvent = (Vec<AiChatEventRecord>, DurableEvent);
+/// Delete requests per chat, each by its key, oldest first.
+pub type PendingRequests = HashMap<String, Vec<(String, projection::DeleteRequest)>>;
 
 /// Which stored rows count as a chat's committed history (contract R1).
 #[derive(Debug, Default)]
@@ -325,6 +335,43 @@ impl Version {
     }
 }
 
+/// A turn's prompt, kept as a `turn_prompt` event when the turn ends having committed nothing.
+pub struct TurnPrompt {
+    ctx: RecordContext,
+    prompt: String,
+    admitted_seq: i64,
+}
+
+impl TurnPrompt {
+    pub fn new(ctx: RecordContext, prompt: &str, admitted_seq: i64) -> Self {
+        Self {
+            ctx,
+            prompt: prompt.to_string(),
+            admitted_seq,
+        }
+    }
+
+    /// Whether a turn that ended so stored nothing of its prompt and shows as failed.
+    pub fn lost_by(&self, result: TurnResult, committed_seq: i64) -> bool {
+        committed_seq <= self.admitted_seq
+            && !matches!(result, TurnResult::Cancelled | TurnResult::Deleted)
+    }
+
+    /// Best effort: a lost write leaves the turn as it read before, without its prompt.
+    pub async fn keep(self, retention_days: i64, max_part_bytes: usize) {
+        let rows = turn_prompt_records(&self.ctx, &self.prompt, now_micros(), max_part_bytes);
+        let store = StreamChatStore::new(retention_days);
+        if let Err(e) = store.write_events(&self.ctx.org_id, rows).await {
+            log::warn!(
+                "[AI-CHAT] cannot keep the prompt of failed turn {} of {}/{}: {e}",
+                self.ctx.turn_id,
+                self.ctx.org_id,
+                self.ctx.session_id
+            );
+        }
+    }
+}
+
 /// A chat's verified, contiguous committed events past `after_seq`, or an error, never fewer.
 pub async fn read_committed_events(
     row: &ai_chat_sessions::Model,
@@ -381,13 +428,23 @@ pub async fn pending_confirmations(
     org_id: &str,
     chats: &[(&ai_chat_sessions::Model, &str, i64)],
 ) -> std::result::Result<HashMap<String, Vec<(String, projection::DeleteRequest)>>, ReadError> {
+    pending_confirmations_seen(org_id, chats)
+        .await
+        .map(|(pending, _)| pending)
+}
+
+/// [`pending_confirmations`], plus every committed seq the search returned per chat.
+pub async fn pending_confirmations_seen(
+    org_id: &str,
+    chats: &[(&ai_chat_sessions::Model, &str, i64)],
+) -> std::result::Result<(PendingRequests, HashMap<String, HashSet<i64>>), ReadError> {
     let newest: Vec<(&ai_chat_sessions::Model, &str, i64)> = chats
         .iter()
         .filter(|(c, ..)| c.last_committed_seq > NO_SEQ && c.last_event_at.is_some())
         .copied()
         .collect();
     let Some(start) = newest.iter().map(|(.., at)| *at).min() else {
-        return Ok(HashMap::new());
+        return Ok((HashMap::new(), HashMap::new()));
     };
     let end = newest
         .iter()
@@ -408,7 +465,8 @@ pub async fn pending_confirmations(
         quoted(newest.iter().map(|(_, turn, _)| *turn).collect()),
     );
     let rows = search_rows(org_id, sql, start, end).await?;
-    let mut pending: HashMap<String, Vec<(String, projection::DeleteRequest)>> = HashMap::new();
+    let mut pending: PendingRequests = HashMap::new();
+    let mut seen: HashMap<String, HashSet<i64>> = HashMap::new();
     for row in rows {
         let Some((chat, ..)) = newest
             .iter()
@@ -416,9 +474,12 @@ pub async fn pending_confirmations(
         else {
             continue;
         };
-        if row.seq > chat.last_committed_seq {
+        if row.seq <= NO_SEQ || row.seq > chat.last_committed_seq {
             continue;
         }
+        seen.entry(row.session_id.clone())
+            .or_default()
+            .insert(row.seq);
         // A split event cannot be parsed from one row; it still waits, timed by the row's write.
         let requests = match row.to_verified_event() {
             Ok(event) => projection::delete_confirmation_requests(&event.event_type, &event.data),
@@ -436,7 +497,28 @@ pub async fn pending_confirmations(
             entry.push((key, request));
         }
     }
-    Ok(pending)
+    Ok((pending, seen))
+}
+
+/// The kept prompts of `turn_ids`, by turn; a deleted chat's are never read.
+pub async fn failed_turn_prompts(
+    row: &ai_chat_sessions::Model,
+    turn_ids: &[&str],
+    since: i64,
+) -> std::result::Result<HashMap<String, String>, ReadError> {
+    if row.status != STATUS_ACTIVE || turn_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let quoted = |v: &str| format!("'{}'", v.replace('\'', "''"));
+    let turns: Vec<String> = turn_ids.iter().map(|t| quoted(t)).collect();
+    let sql = format!(
+        "SELECT * FROM \"{AI_CHAT_EVENTS_STREAM}\" WHERE session_id = {} AND seq = {NO_SEQ} \
+         AND event_type = '{TURN_PROMPT_EVENT}' AND turn_id IN ({})",
+        quoted(&row.session_id),
+        turns.join(", ")
+    );
+    let rows = search_rows(&row.org_id, sql, since, now_micros()).await?;
+    Ok(prompts_of(rows))
 }
 
 /// Rewrites committed rows with fresh timestamps (caller holds the lease); returns how many.
@@ -566,20 +648,23 @@ pub fn forget_org(org_id: &str) {
     INITIALIZED_ORGS.remove(org_id);
 }
 
-/// Header a replica purge sends: the SRE agent's, else only the internal secret.
-pub async fn replica_purge_auth(org_id: &str) -> String {
+/// The system caller a replica purge sends: the SRE agent, else only the internal secret.
+pub async fn replica_purge_auth(org_id: &str) -> AiCaller {
     match crate::organization::get_sre_agent_credentials(org_id).await {
-        Ok((email, token)) => crate::auth::build_basic_auth_header(&email, &token),
+        Ok((email, token)) => {
+            let auth = crate::auth::build_basic_auth_header(&email, &token);
+            AiCaller::system(org_id, email, auth)
+        }
         // o2-ai still accepts the internal secret the client attaches.
-        Err(_) => String::new(),
+        Err(_) => AiCaller::system(org_id, "", ""),
     }
 }
 
 /// `replica_purge_auth` for the retention sweep, which keeps re-purging a deleted org's chats.
-pub async fn sweep_purge_auth(org_id: &str) -> String {
+pub async fn sweep_purge_auth(org_id: &str) -> AiCaller {
     // Minting the SRE account would re-create users and tuples the org's teardown removed.
     if crate::db::org_status::is_gone(org_id) {
-        return String::new();
+        return AiCaller::system(org_id, "", "");
     }
     replica_purge_auth(org_id).await
 }
@@ -588,11 +673,11 @@ pub async fn sweep_purge_auth(org_id: &str) -> String {
 pub async fn purge_replica_copy(
     client: &AiAgentClient,
     org_id: &str,
-    auth: &str,
+    caller: &AiCaller,
     session_id: &str,
 ) -> Result<()> {
     let result = client
-        .delete_session_everywhere(session_id, org_id, auth)
+        .delete_session_everywhere(session_id, org_id, caller)
         .await;
     let label = if result.is_ok() { "ok" } else { "failed" };
     metrics::AI_CHAT_REPLICA_PURGES_TOTAL
@@ -679,6 +764,46 @@ fn user_message_id(event: &DurableEvent) -> Option<&str> {
     } else {
         None
     }
+}
+
+/// The `turn_prompt` rows of `prompt`, split into parts as committed events are.
+fn turn_prompt_records(
+    ctx: &RecordContext,
+    prompt: &str,
+    timestamp: i64,
+    max_part_bytes: usize,
+) -> Vec<AiChatEventRecord> {
+    let event = DurableEvent {
+        id: format!("prompt_{}", ctx.turn_id),
+        aggregate_id: ctx.opencode_session_id.clone(),
+        seq: NO_SEQ,
+        event_type: TURN_PROMPT_EVENT.to_string(),
+        data: json::json!({ "text": prompt }),
+    };
+    to_records(ctx, &event, timestamp, max_part_bytes)
+}
+
+/// Each turn's prompt from its `turn_prompt` rows; a retried write repeats every part.
+fn prompts_of(rows: Vec<AiChatEventRecord>) -> HashMap<String, String> {
+    let mut parts: BTreeMap<(String, String), BTreeMap<i64, AiChatEventRecord>> = BTreeMap::new();
+    for row in rows
+        .into_iter()
+        .filter(|r| r.event_type == TURN_PROMPT_EVENT)
+    {
+        let key = (row.turn_id.clone(), row.event_hash.clone());
+        parts.entry(key).or_default().insert(row.part, row);
+    }
+    let mut prompts = HashMap::new();
+    for ((turn_id, _), rows) in parts {
+        let rows: Vec<AiChatEventRecord> = rows.into_values().collect();
+        let Ok(event) = assemble_event(&rows) else {
+            continue;
+        };
+        if let Some(text) = event.data.get("text").and_then(json::Value::as_str) {
+            prompts.insert(turn_id, text.to_string());
+        }
+    }
+    prompts
 }
 
 /// [`read_committed_events`], with the stored rows each event was assembled from.
@@ -1160,7 +1285,7 @@ mod tests {
             ("sweep-auth-deleted", OrgStatus::Deleted),
         ] {
             ORG_STATUS_CACHE.insert(org.to_string(), status);
-            assert_eq!(sweep_purge_auth(org).await, "");
+            assert_eq!(sweep_purge_auth(org).await, AiCaller::system(org, "", ""));
             ORG_STATUS_CACHE.remove(org);
         }
     }
@@ -1514,6 +1639,41 @@ mod tests {
             .map(|c| c.iter().map(|e| e.seq).collect())
             .collect();
         assert_eq!(seqs, vec![vec![0, 1], vec![2, 3, 4], vec![5, 6]]);
+    }
+
+    #[test]
+    fn a_refused_turns_prompt_is_kept_outside_the_committed_history() {
+        let prompt = "show me the errors of checkout ".repeat(20);
+        let rows = turn_prompt_records(&ctx("ses_A", 1, "t9"), &prompt, 5, 64);
+        assert!(rows.len() > 1, "split as committed events are");
+        assert!(
+            rows.iter()
+                .all(|r| r.seq == NO_SEQ && r.event_type == TURN_PROMPT_EVENT)
+        );
+        let mut mixed = rows.clone();
+        mixed.push(stored(0, "a"));
+        let events = verify_window(mixed.clone(), NO_SEQ, 0, &resolver(1, &[])).unwrap();
+        assert_eq!(data_of(&events), vec!["a"]);
+        let mut retried = rows.clone();
+        retried.extend(rows);
+        retried.push(stored(0, "a"));
+        let prompts = prompts_of(retried);
+        assert_eq!(prompts.len(), 1);
+        assert_eq!(prompts["t9"], prompt);
+    }
+
+    #[test]
+    fn a_prompt_is_kept_only_when_its_turn_stored_nothing() {
+        use o2_enterprise::enterprise::ai::chat::TurnResult;
+        let kept = TurnPrompt::new(ctx("ses_A", 1, "t9"), "hi", 4);
+        assert!(kept.lost_by(TurnResult::Error, 4));
+        assert!(kept.lost_by(TurnResult::Interrupted, 4));
+        assert!(
+            !kept.lost_by(TurnResult::Error, 6),
+            "its prompt is in the committed events"
+        );
+        assert!(!kept.lost_by(TurnResult::Cancelled, 4));
+        assert!(!kept.lost_by(TurnResult::Deleted, 4));
     }
 
     #[test]

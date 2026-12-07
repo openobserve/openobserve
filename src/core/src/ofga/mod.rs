@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+pub mod deferred;
 mod migrations;
 
 use std::cmp::Ordering;
@@ -80,6 +81,7 @@ struct PendingMigrations {
     ai_chat_shares: bool,
     fleet: bool,
     ownership_repair: bool,
+    report_parent_repair: bool,
     public_dashboards: bool,
     incident_integrations: bool,
     missing_ownership: bool,
@@ -150,16 +152,9 @@ pub async fn init() -> Result<(), anyhow::Error> {
     // we don't need all node to do same changes again and again to the same db.
 
     let mut init_tuples = vec![];
-    let mut migrate_native_objects = false;
 
     let existing_meta: Option<o2_openfga::meta::mapping::OFGAModel> =
-        match db::ofga::get_ofga_model().await {
-            Ok(Some(model)) => Some(model),
-            Ok(None) | Err(_) => {
-                migrate_native_objects = true;
-                None
-            }
-        };
+        db::ofga::get_ofga_model().await.ok().flatten();
 
     let meta = o2_openfga::model::read_ofga_model().await;
     get_all_init_tuples(&mut init_tuples).await;
@@ -190,11 +185,14 @@ pub async fn init() -> Result<(), anyhow::Error> {
     // check again, if ofga model is already updated by other node
     let mut existing_meta = match db::ofga::get_ofga_model().await {
         Ok(meta) => meta,
+        // Falling back to the first read keeps a transient error from looking like a fresh install.
         Err(e) => {
             log::warn!("[OFGA] Error getting OFGA model from local: {e}");
-            None
+            existing_meta
         }
     };
+    // A failed first read must not skip the upgrade migrations of a model the reread found.
+    let mut migrate_native_objects = existing_meta.is_none();
     if get_o2_config().super_cluster.enabled {
         // Compare super cluster model and local meta model
         let meta_in_super = match get_model().await {
@@ -487,6 +485,16 @@ async fn run_folder_and_data_migrations(pending: &PendingMigrations) {
             }
             Err(e) => {
                 log::error!("[OFGA:Local] Error migrating report folders to openfga: {e}");
+            }
+        }
+    }
+    if pending.report_parent_repair {
+        match migrations::repair_report_parents().await {
+            Ok(_) => {
+                log::info!("[OFGA:Local] Report parent folders repaired in openfga");
+            }
+            Err(e) => {
+                log::error!("[OFGA:Local] Error repairing report parent folders in openfga: {e}");
             }
         }
     }
@@ -857,6 +865,15 @@ fn pending_migrations(latest: &str, existing: &str) -> PendingMigrations {
         log::info!("[OFGA:Local] ai_memory permissions migration needed");
         pending.ai_memory = true;
     }
+    // v1.0.x lost whole `_all_` batches to a duplicate tuple; v0.80 to v0.90 parented reports by
+    // folder row id. Neither left a version mark, so every older install gets both repairs.
+    let v0_0_73 = version_compare::Version::from("0.0.73").unwrap();
+    if meta_version >= v0_0_73 && existing_model_version < v0_0_73 {
+        log::info!("[OFGA:Local] org-ownership and report parent repair needed");
+        pending.ownership_repair = true;
+        pending.profiles = true;
+        pending.report_parent_repair = true;
+    }
 
     pending
 }
@@ -1015,6 +1032,33 @@ mod tests {
         assert!(!pending_migrations("0.0.63", "0.0.63").ownership_repair);
         assert!(!pending_migrations("0.0.62", "0.0.59").ownership_repair);
         assert!(all_org_ownership_keys(&pending_migrations("0.0.63", "0.0.63")).is_empty());
+    }
+
+    #[test]
+    fn upgrade_repair_at_0_0_73_rewrites_ownership_and_report_parents() {
+        // 0.0.31 is v0.80.3, 0.0.44 is v1.0.4, 0.0.53 is v1.1.2, 0.0.63 is v1.2.0.
+        for existing in ["0.0.31", "0.0.44", "0.0.53", "0.0.63", "0.0.72"] {
+            let pending = pending_migrations("0.0.73", existing);
+            assert!(
+                pending.ownership_repair && pending.report_parent_repair,
+                "{existing}"
+            );
+            let keys = all_org_ownership_keys(&pending);
+            for key in [
+                "annotation_queues",
+                "datasets",
+                "experiments",
+                "remote_tasks",
+            ] {
+                assert!(keys.contains(&key), "{key} missing for {existing}");
+            }
+            assert!(pending.writes_report_folder_tuples(), "{existing}");
+        }
+        let current = pending_migrations("0.0.73", "0.0.73");
+        assert!(!current.ownership_repair && !current.report_parent_repair);
+        assert!(all_org_ownership_keys(&current).is_empty());
+        assert!(!pending_migrations("0.0.72", "0.0.44").report_parent_repair);
+        assert!(!pending_migrations("0.0.72", "0.0.44").ownership_repair);
     }
 
     #[test]

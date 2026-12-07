@@ -57,6 +57,7 @@ mod schemas;
 mod search_job;
 mod service_streams;
 mod short_urls;
+mod sso;
 mod status_pages;
 mod synthetics;
 mod synthetics_locations;
@@ -280,6 +281,11 @@ pub async fn init() -> Result<(), anyhow::Error> {
                 }
             });
         }
+    }
+    // The nodes that consume the queue ask; a region that ran an older build dropped SSO writes.
+    if LOCAL_NODE.is_compactor() {
+        tokio::task::spawn(db::sso_resync::request_resync());
+        tokio::task::spawn(db::sso_resync::resume_owed());
     }
 
     Ok(())

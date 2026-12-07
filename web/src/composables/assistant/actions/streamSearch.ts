@@ -15,6 +15,7 @@
 
 import type useHttpStreaming from "@/composables/useStreamingSearch";
 import { b64EncodeUnicode } from "@/utils/zincutils";
+import { createStreamingHits } from "@/utils/traces/streamingHits";
 
 import type { SearchRequest } from "./registry";
 
@@ -34,18 +35,24 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const numberOr = (value: unknown, fallback: number): number =>
   typeof value === "number" && Number.isFinite(value) ? value : fallback;
 
-/** One SQL search over `_search_stream`, folded into the one-shot response shape; rejects like axios (`response.status`, `response.data`). */
+/** `insights` makes the server check the Insights permission instead of Search, as main's Insights panels do. */
+export type StreamSearchType = "ui" | "insights";
+
+/** One SQL search over `_search_stream`, folded into the one-shot response shape; rejects like axios (`response.status`, `response.data`). A size of 0 or less keeps every hit. */
 export function streamSearch(
   stream: SearchStream,
-  request: SearchRequest,
+  request: SearchRequest & { searchType?: StreamSearchType },
   traceId: string,
 ): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     const aborted = () => reject(new DOMException("Aborted", "AbortError"));
     if (request.signal.aborted) return aborted();
     const hits: Record<string, unknown>[] = [];
+    const cap = request.size > 0 ? request.size : Infinity;
+    const hitsStep = createStreamingHits();
     // A partitioned stream sends metadata per partition; Logs sums them the same way.
     const totals = { total: 0, took: 0, scan_size: 0, seen: false };
+    let histogramInterval: number | null = null;
     let settled = false;
     const finish = (settle: () => void) => {
       if (settled) return;
@@ -75,20 +82,25 @@ export function streamSearch(
         traceId,
         org_id: request.org,
         pageType: request.streamType,
-        searchType: "ui",
+        searchType: request.searchType ?? "ui",
       },
       {
         data: (_request: unknown, frame: StreamFrame) => {
           const results = frame.content?.results;
           if (settled || !isRecord(results) || !frame.type?.startsWith("search_response")) return;
+          // Under streaming_aggs each batch and each total is the whole answer so far, as in Logs.
+          if (hitsStep(frame) === "replace") hits.length = 0;
           if (frame.type === "search_response_metadata") {
             totals.seen = true;
-            totals.total += numberOr(results.total, 0);
+            const total = numberOr(results.total, 0);
+            totals.total = frame.content?.streaming_aggs ? total : totals.total + total;
             totals.took += numberOr(results.took, 0);
             totals.scan_size += numberOr(results.scan_size, 0);
+            histogramInterval ??= numberOr(results.histogram_interval, NaN) || null;
           }
-          if (Array.isArray(results.hits) && hits.length < request.size)
-            hits.push(...results.hits.filter(isRecord).slice(0, request.size - hits.length));
+          if (!Array.isArray(results.hits)) return;
+          if (hits.length < cap)
+            hits.push(...results.hits.filter(isRecord).slice(0, cap - hits.length));
         },
         error: (_request: unknown, frame: StreamFrame) => {
           const { trace_id: _trace, ...data } = frame?.content ?? {};
@@ -97,7 +109,9 @@ export function streamSearch(
         },
         complete: () => {
           const { seen, ...sums } = totals;
-          finish(() => resolve({ hits, ...(seen ? sums : { total: hits.length }) }));
+          const interval =
+            histogramInterval === null ? {} : { histogram_interval: histogramInterval };
+          finish(() => resolve({ hits, ...(seen ? sums : { total: hits.length }), ...interval }));
         },
       },
     );

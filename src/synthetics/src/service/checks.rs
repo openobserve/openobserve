@@ -1009,7 +1009,7 @@ pub(crate) async fn resolver_snapshot(
 }
 
 /// Refuses a `{{NAME}}` of a write-only value in any request URL, because the runner fills URLs
-/// from the same `env_inject` map that carries those values (D275 reversed, V40 N5).
+/// from the same `env_inject` map that carries those values.
 pub fn refuse_write_only_url_placeholders(
     snapshot: &Synthetic,
     shared_secret_names: &[String],
@@ -1718,7 +1718,7 @@ async fn save_check(
     if latched {
         WRITE_ONLY_READS.store(true, Ordering::Relaxed);
     }
-    synthetics_checks::invalidate_and_publish(org_id, &saved.id).await;
+    synthetics_checks::publish_saved(&saved).await;
     Ok((saved, request))
 }
 
@@ -2651,6 +2651,19 @@ mod tests {
         composition_lock,
     };
 
+    /// The synthetics tables plus `kv_store`, which holds the deployment markers.
+    async fn db_with_markers() -> sea_orm::DatabaseConnection {
+        use infra::table::entity::kv_store::Entity;
+        use sea_orm::{ConnectionTrait, Schema};
+
+        let db = db_with_synthetics_defaults().await;
+        let backend = db.get_database_backend();
+        db.execute(backend.build(&Schema::new(backend).create_table_from_entity(Entity)))
+            .await
+            .unwrap();
+        db
+    }
+
     #[tokio::test]
     async fn missing_check_secret_is_hidden_only_from_non_admins() {
         use config::meta::secret_store::SecretErrorCode;
@@ -2682,7 +2695,7 @@ mod tests {
         }
     }
 
-    /// S3-04: the check is committed by then, so a failed latch lookup must not turn it into an
+    /// The check is committed by then, so a failed latch lookup must not turn it into an
     /// error.
     #[tokio::test]
     async fn a_failed_latch_lookup_after_a_save_answers_fully_redacted() {
@@ -2955,16 +2968,9 @@ mod tests {
 
     #[tokio::test]
     async fn the_first_latch_makes_edit_reads_write_only_before_any_save() {
-        use infra::table::entity::kv_store::Entity;
-        use sea_orm::{ConnectionTrait, Schema};
-
         use super::{META_ORG, SYNTHETICS_WRITE_ONLY, get_marker_in, write_only_reads_in};
 
-        let db = db_with_synthetics_defaults().await;
-        let backend = db.get_database_backend();
-        db.execute(backend.build(&Schema::new(backend).create_table_from_entity(Entity)))
-            .await
-            .unwrap();
+        let db = db_with_markers().await;
         let seen = AtomicBool::new(false);
         let off = || async { Ok(false) };
         assert!(!write_only_reads_in(&db, &seen, false, off()).await.unwrap());
@@ -2981,20 +2987,13 @@ mod tests {
         );
     }
 
-    /// N01: a node whose cached gate is stale or suspended still redacts once the latch is on
+    /// A node whose cached gate is stale or suspended still redacts once the latch is on
     /// record, and writes the marker for the nodes after it.
     #[tokio::test]
     async fn a_stale_gate_view_redacts_once_the_latch_is_on_record() {
-        use infra::table::entity::kv_store::Entity;
-        use sea_orm::{ConnectionTrait, Schema};
-
         use super::{META_ORG, SYNTHETICS_WRITE_ONLY, get_marker_in, write_only_reads_in};
 
-        let db = db_with_synthetics_defaults().await;
-        let backend = db.get_database_backend();
-        db.execute(backend.build(&Schema::new(backend).create_table_from_entity(Entity)))
-            .await
-            .unwrap();
+        let db = db_with_markers().await;
         let seen = AtomicBool::new(false);
         assert!(
             write_only_reads_in(&db, &seen, false, async { Ok(true) })
@@ -3007,16 +3006,9 @@ mod tests {
 
     #[tokio::test]
     async fn an_unreadable_latch_never_reads_as_unlatched() {
-        use infra::table::entity::kv_store::Entity;
-        use sea_orm::{ConnectionTrait, Schema};
-
         use super::write_only_live_in;
 
-        let db = db_with_synthetics_defaults().await;
-        let backend = db.get_database_backend();
-        db.execute(backend.build(&Schema::new(backend).create_table_from_entity(Entity)))
-            .await
-            .unwrap();
+        let db = db_with_markers().await;
         assert!(!config::get_config().common.secret_store_refs_enabled);
         let down = || async { Err(anyhow::anyhow!("coordinator down")) };
         assert!(write_only_live_in(&db, false, down()).await.is_err());
@@ -3028,16 +3020,9 @@ mod tests {
     /// A recent absent latch skips only the coordinator read; the marker still decides first.
     #[tokio::test]
     async fn a_known_absent_latch_still_honours_the_marker() {
-        use infra::table::entity::kv_store::Entity;
-        use sea_orm::{ConnectionTrait, Schema};
-
         use super::{META_ORG, SYNTHETICS_WRITE_ONLY, insert_if_absent_in, write_only_live_at};
 
-        let db = db_with_synthetics_defaults().await;
-        let backend = db.get_database_backend();
-        db.execute(backend.build(&Schema::new(backend).create_table_from_entity(Entity)))
-            .await
-            .unwrap();
+        let db = db_with_markers().await;
         let down = || async { Err(anyhow::anyhow!("coordinator down")) };
         assert!(!write_only_live_at(&db, false, true, down()).await.unwrap());
         assert!(write_only_live_at(&db, false, false, down()).await.is_err());
@@ -3075,16 +3060,9 @@ mod tests {
 
     #[tokio::test]
     async fn only_a_committed_latched_save_sets_the_deployment_marker() {
-        use infra::table::entity::kv_store::Entity;
-        use sea_orm::{ConnectionTrait, Schema};
-
         use super::{META_ORG, SYNTHETICS_WRITE_ONLY, WriteOnlySave, get_marker_in, persist_check};
 
-        let db = db_with_synthetics_defaults().await;
-        let backend = db.get_database_backend();
-        db.execute(backend.build(&Schema::new(backend).create_table_from_entity(Entity)))
-            .await
-            .unwrap();
+        let db = db_with_markers().await;
         let body = check("client-id", SyntheticType::Http);
         let saved = persist_check(&db, "org", None, body.clone(), None, Ok(()))
             .await
@@ -3138,16 +3116,9 @@ mod tests {
 
     #[tokio::test]
     async fn keep_uses_the_current_row_and_refusal_rolls_back_the_edit() {
-        use infra::table::entity::kv_store::Entity;
-        use sea_orm::{ConnectionTrait, Schema};
-
         use super::{SlotRefusal, WriteOnlySave, persist_check};
 
-        let db = db_with_synthetics_defaults().await;
-        let backend = db.get_database_backend();
-        db.execute(backend.build(&Schema::new(backend).create_table_from_entity(Entity)))
-            .await
-            .unwrap();
+        let db = db_with_markers().await;
         let mut write = WriteOnlySave {
             updated_by: "writer",
             now: 1,
@@ -3533,7 +3504,15 @@ mod tests {
     }
 
     async fn race_parent_save_against_child_delete(org: &str, save_polled_first: bool) {
+        use sea_orm::{ConnectionTrait, Schema};
         let db = db_with_jobs().await;
+        // Another test can latch the shared global DB; the write-only save then reads `db` too.
+        let backend = db.get_database_backend();
+        db.execute(backend.build(
+            &Schema::new(backend).create_table_from_entity(infra::table::entity::kv_store::Entity),
+        ))
+        .await
+        .unwrap();
         let nav = serde_json::json!({ "id": "s0", "action": "navigate", "url": "https://x" });
         synthetics_checks::create(
             &db,

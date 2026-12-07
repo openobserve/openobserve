@@ -417,6 +417,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :isAggregationEnabled="isAggregationEnabled"
                     :destinations="formData.destinations"
                     :recoveryDestinations="formData.recovery_destinations"
+                    :warningDestinations="formData.warning_destinations"
                     :formattedDestinations="getFormattedDestinations"
                     :destinationObjects="destinations"
                     :workflows="formData.workflows"
@@ -427,6 +428,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     @update:promqlCondition="updatePromqlCondition"
                     @update:destinations="updateDestinations"
                     @update:recoveryDestinations="updateRecoveryDestinations"
+                    @update:warningDestinations="updateWarningDestinations"
                     @refresh:destinations="refreshDestinations"
                     @update:workflows="updateWorkflows"
                   />
@@ -889,6 +891,7 @@ export default defineComponent({
       editorDraft: alertEditorDraft,
       modelValue: () => props.modelValue,
     });
+    alertForm.onBeforeConflictReload(() => alertEditorDraft.draft.discard());
     onFormSaved = (folderId) => {
       void calibrationHandoff.recordSaved();
       alertEditorDraft.handleSaved(folderId);
@@ -1084,7 +1087,13 @@ export default defineComponent({
     const activeFolderName = computed(() => {
       const folders = alertForm.store.state.organizationData.foldersByType?.alerts ?? [];
       const found = folders.find((f: any) => f.folderId === alertForm.activeFolderId.value);
-      return found?.name ?? "default";
+      // The edited alert's GET names its folder before the folder list has loaded.
+      const loaded = alertForm.formData.value;
+      const loadedName =
+        loaded?.folder_id && loaded.folder_id === alertForm.activeFolderId.value
+          ? loaded.folder_name
+          : undefined;
+      return found?.name ?? loadedName ?? "default";
     });
     // Opened straight from an alert's page, the folder list may not be loaded, which read as "default".
     onMounted(() => {

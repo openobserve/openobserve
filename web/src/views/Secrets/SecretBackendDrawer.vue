@@ -14,7 +14,7 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 
-<!-- Connect or edit one external store (X2–X4, X8, X9). Static credentials only until V15. -->
+<!-- Connect or edit one external store. Static credentials only until cloud identity is live. -->
 <template>
   <ODrawer
     :open="!!kind"
@@ -366,8 +366,6 @@ const unreadRow = (id: string, kind: BackendKind, value: BackendForm): SecretBac
   cred_set: !!value.credential,
   ready: false,
   secrets_count: 0,
-  ttl_secs: 0,
-  stale_max_secs: 0,
   backend_rev: "",
   created_by: "",
   created_at: 0,

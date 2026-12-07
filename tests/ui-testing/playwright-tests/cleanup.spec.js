@@ -44,7 +44,8 @@ test.describe("Pre-Test Cleanup", () => {
         /^destination\d{1,3}$/,    // destination4, destination44, destination444, etc.
         'wf_auto_dest_',           // Workflows v1 test destinations
         'wf_auto_',                // Workflows v1 generic test destinations
-        'pw_lib_dest_'             // alert-library.spec.js (Alert Library e2e destinations)
+        'pw_lib_dest_',            // alert-library.spec.js (Alert Library e2e destinations)
+        'e2e_alertlist_'           // dashboard-config-alert-list.spec.js (alert list panel destination)
       ],
       // Template prefixes to clean up
       [
@@ -73,7 +74,8 @@ test.describe("Pre-Test Cleanup", () => {
         'pw_lib_tmpl_'             // alert-library.spec.js (Alert Library e2e templates)
       ],
       // Folder prefixes to clean up
-      ['auto_', 'incident_e2e_folder_', 'E2E Incidents ', 'E2E Scheduled ', 'wf_auto_']
+      // e2e_alertlist_: dashboard-config-alert-list.spec.js (one alert folder per test)
+      ['auto_', 'incident_e2e_folder_', 'E2E Incidents ', 'E2E Scheduled ', 'wf_auto_', 'e2e_alertlist_']
       // NOTE: 4th arg (workflowPrefixes) defaults to ['wf_auto_'] inside completeCascadeCleanup;
       // STEP 5 there deletes workflows AFTER their linked alerts are removed (delete-protection).
     );
@@ -112,11 +114,17 @@ test.describe("Pre-Test Cleanup", () => {
         /^e2e_16987_viz_/,
         /^e2e_16987_rerun_/,
         /^e2e_16987dd_/,
+        /^e2e_17061_/,
         /^e2e_17219_/,
         /^e2e_offset_/,
       ],
       ['default'],
     );
+
+    // dashboard-chart-point-explorer.spec.js seeds a per-run logs, traces and metrics stream; safety net should its afterAll not run.
+    await pm.apiCleanup.cleanupStreams([/^e2e_pe_logs_/], ['default']);
+    await pm.apiCleanup.cleanupStreams([/^e2e_pe_traces_/], ['default'], { streamType: 'traces' });
+    await pm.apiCleanup.cleanupStreams([/^e2e_pe_gauge_/], [], { streamType: 'metrics' });
 
 
     // Clean up all reports owned by automation user

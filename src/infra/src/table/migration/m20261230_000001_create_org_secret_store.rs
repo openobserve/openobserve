@@ -604,6 +604,10 @@ mod tests {
             .up(&manager)
             .await
             .unwrap();
+        super::super::m20261231_000002_drop_secret_backend_cache_ages::Migration
+            .up(&manager)
+            .await
+            .unwrap();
         for table in TABLES {
             assert!(manager.has_table(table).await.unwrap(), "{table}");
         }

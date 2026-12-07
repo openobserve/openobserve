@@ -218,6 +218,15 @@ export const NAV_GROUPS: NavGroupDef[] = [
         requires: "sloList",
         feature: "anomaly_detection",
       },
+      // Rides on Alerts like Calibration: it has no tile of its own to require.
+      {
+        titleKey: "menu.autoInvestigate",
+        icon: "manage-search",
+        name: "autoInvestigate",
+        categoryKey: "menu.response",
+        requires: "alertList",
+        feature: "ai_assistant",
+      },
       {
         titleKey: "menu.incidents",
         icon: "notifications-active",
@@ -380,6 +389,23 @@ export const NAV_GROUPS: NavGroupDef[] = [
         icon: "hub",
         name: "infraKubernetes",
         feature: "kubernetes_monitoring",
+      },
+      // The routes exist only in enterprise builds, so the child's own `hasRoute` filter hides it elsewhere.
+      {
+        titleKey: "menu.aiFactory",
+        icon: "memory",
+        name: "aiFactoryOverview",
+        feature: "ai_factory",
+        activeOnRoutes: [
+          "aiFactoryFleet",
+          "aiFactoryWorkloads",
+          "aiFactoryFacility",
+          "aiFactoryGpuFleet",
+          "aiFactoryFabric",
+          "aiFactoryComputeTrays",
+          "aiFactoryTenants",
+          "aiFactorySettings",
+        ],
       },
     ],
   },

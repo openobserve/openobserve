@@ -123,6 +123,29 @@ describe("useAutoResolveRun", () => {
     expect(host.api.error.value !== null).toBe(failed);
   });
 
+  it.each([
+    [
+      "the route's plain sentence",
+      "AutoResolve needs the AutoResolve permission; ask an org admin.",
+    ],
+    ["a handler's JSON message", JSON.stringify({ code: 403, message: "Not your run." })],
+    ["no body", ""],
+  ])("a refused stream shows %s as the error", async (_case, body) => {
+    host = mountHost();
+    await flushPromises();
+    service.openAutoResolveLiveStream.mockRejectedValueOnce(
+      new AutoResolveLiveStreamRefused(403, body),
+    );
+    host.api.retry();
+    await flushPromises();
+
+    expect(host.api.errorStatus.value).toBe(403);
+    const want = body.startsWith("{")
+      ? "Not your run."
+      : body || "You don't have access to this run";
+    expect(String(host.api.error.value)).toBe(want);
+  });
+
   it("reconnects quietly after the server closes the stream, with backoff after a failure, keeping the last snapshot", async () => {
     host = mountHost();
     await flushPromises();

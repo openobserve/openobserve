@@ -30,9 +30,21 @@ use super::{Alert, FrequencyType, QueryCondition, TriggerCondition};
 pub struct GetAlertResponseBody {
     #[serde(flatten)]
     pub alert: Alert,
+    /// Send back as `If-Match` on UpdateAlert so the save fails once someone else saved; 0 for an
+    /// alert never saved since its migration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<i64>,
     /// Display names of the alert's locked workflows and on-call team, by id, for the edit form.
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub locked_target_names: HashMap<String, String>,
+    /// Public id of the folder that holds the alert. Set by `GetAlert` only; export omits it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(read_only, example = "default")]
+    pub folder_id: Option<String>,
+    /// Name of the folder that holds the alert. Set by `GetAlert` only; export omits it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(read_only, example = "default")]
+    pub folder_name: Option<String>,
 }
 
 /// HTTP response body for `ListAlerts` endpoint.
@@ -479,7 +491,10 @@ impl From<(meta_alerts::Alert, Option<Trigger>)> for GetAlertResponseBody {
     fn from(value: (meta_alerts::Alert, Option<Trigger>)) -> Self {
         Self {
             alert: value.into(),
+            version: None,
             locked_target_names: HashMap::new(),
+            folder_id: None,
+            folder_name: None,
         }
     }
 }
@@ -1440,6 +1455,7 @@ mod anomaly_priority_tag_tests {
             group: None,
             fields: vec!["service".to_string()],
             is_workload_type: false,
+            is_location: false,
         }];
         let v = cfg(serde_json::json!({
             "query_mode": "custom_sql",

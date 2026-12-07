@@ -29,197 +29,221 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-dd-privacy="mask"
       :data-readonly="readonly ? '' : undefined"
       :class="[
-        'focus-visible:ring-border-strong flex min-h-0 flex-1 flex-col overflow-y-auto contain-layout contain-paint contain-size outline-none focus-visible:ring-2 focus-visible:ring-inset',
-        density === 'roomy' ? 'gap-6 px-4 py-4' : 'gap-4 px-4 py-3',
+        'data-[tabbed]:focus-visible:ring-border-default flex min-h-0 flex-1 [scrollbar-gutter:stable] flex-col overflow-y-auto contain-layout contain-paint contain-size outline-none data-[tabbed]:focus-visible:ring-1 data-[tabbed]:focus-visible:ring-inset',
+        'px-4',
+        density === 'roomy'
+          ? 'pt-4 pb-[calc(var(--o-composer-h,0rem)+1rem)]'
+          : 'pt-3 pb-[calc(var(--o-composer-h,0rem)+0.75rem)]',
       ]"
+      :data-tabbed="tabbedIn ? '' : undefined"
       @keydown="scroll.onKeydown"
+      @focus="tabbedIn = lastKeyWasTab"
+      @blur="tabbedIn = false"
+      @focusin="markKeyedAnswer"
+      @focusout="unmarkAnswer"
     >
+      <!-- The log scrolls at the pane's edge while its turns keep the reading column -->
       <div
-        v-if="hiddenCount > 0"
-        class="flex flex-wrap items-center gap-2"
-        data-test="assistant-transcript-window"
-      >
-        <OButton
-          variant="ghost"
-          size="sm"
-          class="max-md:min-h-11 pointer-coarse:min-h-11"
-          data-test="assistant-transcript-earlier"
-          @click="showEarlier"
-        >
-          {{ t("assistant.transcript.showEarlier") }}
-        </OButton>
-        <OText variant="meta">
-          {{ t("assistant.transcript.earlierCount", { count: hiddenCount }, hiddenCount) }}
-        </OText>
-      </div>
-      <article
-        v-for="turn in mounted"
-        :key="turn.turnId"
-        :data-test="`assistant-turn-${turn.turnId}`"
-        :data-turn-id="turn.turnId"
-        :aria-label="turnName(turn)"
-        class="[&+article]:border-border-subtle flex min-w-0 flex-col gap-1 [&+article]:border-t [&+article]:pt-4"
+        :class="[
+          'mx-auto flex w-full max-w-180 min-w-0 flex-col',
+          density === 'roomy' ? 'gap-6' : 'gap-4',
+        ]"
+        data-test="assistant-transcript-column"
       >
         <div
-          v-if="compactionOf(turn.user)"
-          class="flex min-w-0 items-center gap-2"
-          data-test="assistant-compaction-divider"
+          v-if="hiddenCount > 0"
+          class="flex flex-wrap items-center gap-2"
+          data-test="assistant-transcript-window"
         >
-          <OSeparator class="min-w-4 flex-1" />
-          <OText variant="meta" as="p" class="min-w-0 text-center break-words">
-            {{ compactionOf(turn.user) }}
+          <OButton
+            variant="ghost"
+            size="sm"
+            class="max-md:min-h-11 pointer-coarse:min-h-11"
+            data-test="assistant-transcript-earlier"
+            @click="showEarlier"
+          >
+            {{ t("assistant.transcript.showEarlier") }}
+          </OButton>
+          <OText variant="meta">
+            {{ t("assistant.transcript.earlierCount", { count: hiddenCount }, hiddenCount) }}
           </OText>
-          <OSeparator class="min-w-4 flex-1" />
         </div>
-        <AssistantHandoffMarker
-          v-if="turn.user?.handoffFrom && turn.user.agentId"
-          :agent="turn.user.agentId"
-          :at="turn.user.sentAt"
-          :questions="carried(turn).questions"
-          :answers="carried(turn).answers"
-          :chips="(turn.user.chips ?? []).map((chip) => String(chip.label))"
-          :withdrew-approval="turn.user.handoffWithdrewApproval"
-        />
-        <AssistantTurnOutcome
-          v-if="turn.user?.handoffFailed"
-          kind="failed"
-          :error="handoffError(turn.user.handoffFailed)"
-          :role="isAdmin ? 'admin' : 'member'"
-          :readonly="closed || !handoffOpen(turn)"
-          :retry-snapshot-available="handoffOpen(turn)"
-          :sid="sid ?? undefined"
-          :online="online"
-          @action="(action) => onHandoffAction(action, turn)"
-        />
-        <AssistantMessage
-          v-if="turn.user"
-          :message="turn.user"
-          :turn-id="turn.turnId"
-          :readonly="readonly"
-          :density="density"
-        >
-          <template v-if="promptActionsFor(turn)" #actions>
-            <AssistantMessageActions
-              :sid="sid!"
-              :message="turn.user"
-              variant="prompt"
-              :is-last="false"
-            />
-          </template>
-        </AssistantMessage>
         <article
-          v-if="turn.answer || statusShown(turn)"
-          :aria-label="
-            t('assistant.transcript.answerName', {
-              agent: agentName(turnAgent(turn), t),
-              prompt: turn.firstLine,
-            })
-          "
-          :id="answerAnchor(turn.turnId)"
-          tabindex="-1"
-          data-answer
-          :data-test="`assistant-answer-${turn.turnId}`"
-          class="rounded-surface focus-visible:ring-border-strong -m-2 flex min-w-0 flex-col gap-2 p-2 outline-none focus-visible:ring-2"
+          v-for="turn in mounted"
+          :key="turn.turnId"
+          :data-test="`assistant-turn-${turn.turnId}`"
+          :data-turn-id="turn.turnId"
+          :aria-label="turnName(turn)"
+          class="[&+article]:border-border-subtle flex min-w-0 flex-col gap-1 [&+article]:border-t [&+article]:pt-4"
         >
+          <div
+            v-if="compactionOf(turn.user)"
+            class="flex min-w-0 items-center gap-2"
+            data-test="assistant-compaction-divider"
+          >
+            <OSeparator class="min-w-4 flex-1" />
+            <OText variant="meta" wrap as="p" class="min-w-0 text-center break-words">
+              {{ compactionOf(turn.user) }}
+            </OText>
+            <OSeparator class="min-w-4 flex-1" />
+          </div>
+          <AssistantHandoffMarker
+            v-if="turn.user?.handoffFrom && turn.user.agentId"
+            :agent="turn.user.agentId"
+            :at="turn.user.sentAt"
+            :questions="carried(turn).questions"
+            :answers="carried(turn).answers"
+            :chips="(turn.user.chips ?? []).map((chip) => String(chip.label))"
+            :withdrew-approval="turn.user.handoffWithdrewApproval"
+          />
+          <AssistantTurnOutcome
+            v-if="turn.user?.handoffFailed"
+            kind="failed"
+            :error="handoffError(turn.user.handoffFailed)"
+            :role="isAdmin ? 'admin' : 'member'"
+            :readonly="closed || !handoffOpen(turn)"
+            :retry-snapshot-available="handoffOpen(turn)"
+            :sid="sid ?? undefined"
+            :online="online"
+            @action="(action) => onHandoffAction(action, turn)"
+          />
           <AssistantMessage
-            :message="turn.answer ?? pendingAnswer"
-            :turn-id="`${sid ?? 'shared'}:${turn.turnId}:v${turn.version.current}`"
-            :live="turn.live"
+            v-if="turn.user"
+            :message="turn.user"
+            :turn-id="turn.turnId"
             :readonly="readonly"
             :density="density"
-            :turn="views.get(turn.turnId)"
-            :agent="turnAgent(turn)"
           >
-            <template v-if="turn.version.count > 1 && !answerActionsFor(turn)" #versions>
-              <AssistantVersionPicker
-                :current="turn.version.current"
-                :count="turn.version.count"
-                @select="(n) => selectVersion(turn.turnId, n, turn.version.count)"
-              />
-            </template>
-            <template #after>
-              <AssistantTurnOutcome
-                v-for="outcome in outcomesOf(turn)"
-                :key="outcome.key"
-                :kind="outcome.record.kind"
-                :error="outcome.error"
-                :steps="outcome.record.steps ?? 0"
-                :role="isAdmin ? 'admin' : 'member'"
-                :readonly="closed"
-                :retry-snapshot-available="turn.isLast && canRetry"
-                :at="outcome.record.at"
-                :partial="turn.partial"
-                :cancel-unconfirmed="outcome.record.cancelUnconfirmed"
-                :org="session?.org ?? ''"
-                :sid="sid ?? undefined"
-                :elapsed-ms="outcome.record.elapsedMs"
-                :online="online"
-                :persistence="persistence"
-                :manual-route="manualRouteFor(turn) ?? undefined"
-                @action="(action) => onOutcome(action, outcome.record)"
-                @manual="(query: QueryRef) => onManualRoute(query, turn.turnId)"
-              />
-              <StarterPackTurnRows
-                v-if="packRowsShown(turn)"
-                :request="turn.user"
-                :org="session?.org ?? ''"
-              />
-            </template>
-            <template v-if="turn.answer && answerActionsFor(turn)" #actions>
+            <template v-if="promptActionsFor(turn)" #actions>
               <AssistantMessageActions
                 :sid="sid!"
-                :message="turn.answer"
-                :prompt="turn.user"
-                :is-last="turn.isLast"
-                :can-regenerate="!closed && canRegenerate(turn)"
-                :fresh="closed ? null : freshRerunOf(turn)"
-                :turn-id="turn.turnId"
-                :version="turn.version"
-              >
-                <template v-if="turn.version.count > 1" #versions>
-                  <AssistantVersionPicker
-                    :current="turn.version.current"
-                    :count="turn.version.count"
-                    @select="(n) => selectVersion(turn.turnId, n, turn.version.count)"
-                  />
-                </template>
-              </AssistantMessageActions>
-            </template>
-            <template v-if="!decisionPending && followUpsOf(turn).length" #follow-ups>
-              <AssistantFollowUps :sid="sid!" :items="followUpsOf(turn)" />
+                :message="turn.user"
+                variant="prompt"
+                :is-last="false"
+              />
             </template>
           </AssistantMessage>
-          <!-- The live line closes the turn, so an answered record never sits under it (A3) -->
-          <div v-if="statusShown(turn)" data-status-row>
-            <AssistantTurnStatus
-              variant="block"
-              :turn="session!.turn"
-              :meta="session!.turnMeta"
-              :owned-by-this-tab="session!.turnMeta.ownedByThisTab"
-              :answer="turn.answer"
-            />
-          </div>
+          <article
+            v-if="turn.answer || statusShown(turn)"
+            :aria-label="
+              t('assistant.transcript.answerName', {
+                agent: agentName(turnAgent(turn), t),
+                prompt: turn.firstLine,
+              })
+            "
+            :id="answerAnchor(turn.turnId)"
+            tabindex="-1"
+            data-answer
+            :data-test="`assistant-answer-${turn.turnId}`"
+            class="rounded-surface data-[keyed]:focus-visible:ring-border-strong -m-2 flex min-w-0 flex-col gap-2 p-2 outline-none data-[keyed]:focus-visible:ring-2"
+          >
+            <AssistantMessage
+              :message="turn.answer ?? pendingAnswer"
+              :turn-id="`${sid ?? 'shared'}:${turn.turnId}:v${turn.version.current}`"
+              :live="turn.live"
+              :readonly="readonly"
+              :density="density"
+              :turn="views.get(turn.turnId)"
+              :agent="turnAgent(turn)"
+            >
+              <template v-if="turn.version.count > 1 && !answerActionsFor(turn)" #versions>
+                <AssistantVersionPicker
+                  :current="turn.version.current"
+                  :count="turn.version.count"
+                  @select="(n) => selectVersion(turn.turnId, n, turn.version.count)"
+                />
+              </template>
+              <template #after>
+                <AssistantTurnOutcome
+                  v-for="outcome in outcomesOf(turn)"
+                  :key="outcome.key"
+                  :kind="outcome.record.kind"
+                  :error="outcome.error"
+                  :steps="outcome.record.steps ?? 0"
+                  :role="isAdmin ? 'admin' : 'member'"
+                  :readonly="closed"
+                  :retry-snapshot-available="turn.isLast && canRetry"
+                  :answer-running="running"
+                  :at="outcome.record.at"
+                  :partial="turn.partial"
+                  :cancel-unconfirmed="outcome.record.cancelUnconfirmed"
+                  :org="session?.org ?? ''"
+                  :sid="sid ?? undefined"
+                  :elapsed-ms="outcome.record.elapsedMs"
+                  :online="online"
+                  :persistence="persistence"
+                  :manual-route="manualRouteFor(turn) ?? undefined"
+                  @action="(action) => onOutcome(action, outcome.record)"
+                  @manual="(query: QueryRef) => onManualRoute(query, turn.turnId)"
+                />
+                <StarterPackTurnRows
+                  v-if="packRowsShown(turn)"
+                  :request="turn.user"
+                  :org="session?.org ?? ''"
+                />
+              </template>
+              <template v-if="turn.answer && answerActionsFor(turn)" #actions>
+                <AssistantMessageActions
+                  :sid="sid!"
+                  :message="turn.answer"
+                  :prompt="turn.user"
+                  :is-last="turn.isLast"
+                  :can-regenerate="!closed && canRegenerate(turn)"
+                  :fresh="closed ? null : freshRerunOf(turn)"
+                  :turn-id="turn.turnId"
+                  :version="turn.version"
+                >
+                  <template v-if="turn.version.count > 1" #versions>
+                    <AssistantVersionPicker
+                      :current="turn.version.current"
+                      :count="turn.version.count"
+                      @select="(n) => selectVersion(turn.turnId, n, turn.version.count)"
+                    />
+                  </template>
+                </AssistantMessageActions>
+              </template>
+            </AssistantMessage>
+            <!-- The live line closes the turn, so an answered record never sits under it (A3) -->
+            <!-- A finished answer's steps control sits in its message; a running one's chip carries the live status -->
+            <div
+              v-if="walkthrough && chipTurns.has(turn.turnId)"
+              class="flex min-w-0"
+              :data-status-row="statusShown(turn) ? '' : undefined"
+            >
+              <AssistantWalkthroughChip
+                :open="walkthrough.turnId.value === turn.turnId"
+                :live="statusShown(turn) ? liveStatus(turn) : null"
+                :label="stepsLabel(turn)"
+                @toggle="walkthrough.toggle(turn.turnId)"
+              />
+            </div>
+            <div v-else-if="statusShown(turn)" data-status-row>
+              <AssistantTurnStatus
+                variant="block"
+                :turn="session!.turn"
+                :meta="session!.turnMeta"
+                :owned-by-this-tab="session!.turnMeta.ownedByThisTab"
+                :answer="turn.answer"
+              />
+            </div>
+          </article>
+          <AssistantHandoffSuggestion
+            v-if="suggestionOf(turn)"
+            :agent="suggestionOf(turn)!.agent"
+            :collapsed="suggestionOf(turn)!.collapsed"
+            :metered="metered"
+            @accept="acceptSuggestion(suggestionOf(turn)!.reason)"
+            @dismiss="agentStore()?.dismissHandoff(sid!)"
+          />
         </article>
-        <AssistantHandoffSuggestion
-          v-if="suggestionOf(turn)"
-          :agent="suggestionOf(turn)!.agent"
-          :collapsed="suggestionOf(turn)!.collapsed"
-          :metered="metered"
-          @accept="acceptSuggestion(suggestionOf(turn)!.reason)"
-          @dismiss="agentStore()?.dismissHandoff(sid!)"
-        />
-      </article>
-      <slot name="cards" />
-      <!-- A pending card is the next step, so the suggestions wait under it, never above it -->
-      <AssistantFollowUps
-        v-if="decisionPending && pendingFollowUps.length"
-        :sid="sid!"
-        :items="pendingFollowUps"
-      />
+        <slot name="cards" />
+        <!-- After the latest answer and any card it raised, apart from the answer's own body -->
+        <AssistantFollowUps v-if="followUps.length" :items="followUps" @pick="pickFollowUp" />
+      </div>
     </section>
     <div
       v-if="jumpShown"
-      class="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center max-md:justify-end max-md:pe-3"
+      class="pointer-events-none absolute inset-x-0 bottom-[calc(var(--o-composer-h,0rem)+0.75rem)] flex justify-center max-md:justify-end max-md:pe-3"
       data-test="assistant-transcript-jump-row"
     >
       <OButton
@@ -251,8 +275,12 @@ import type {
   Sid,
 } from "@/composables/assistant/pure";
 import { stepsOf, trailRowCount } from "@/composables/assistant/pure";
-import type { ChatMessage, ContentBlock, TurnOutcomeRecord } from "@/ts/interfaces/chat";
+import type { ChatMessage, TurnOutcomeRecord } from "@/ts/interfaces/chat";
 import { raw, type I18nText } from "@/types/i18n";
+
+import { answerOf, groupTurns, outcomeRecordsOf } from "./transcriptTurns";
+
+export { answerOf, groupTurns, outcomeRecordsOf };
 
 export interface AssistantTranscriptProps {
   /** Live: the session the shell shows; exactly one of `sid` and `messages`. */
@@ -299,61 +327,37 @@ export const WINDOW_TURNS = 40;
 
 const TURN_LABEL_CHARS = 60;
 
-/** Groups a flat record into turns; a turn starts at each user message (`30` §0 decision 1). */
-export function groupTurns(messages: ChatMessage[]): {
-  turnId: string;
-  user: ChatMessage | null;
-  answers: ChatMessage[];
-}[] {
-  const turns: { turnId: string; user: ChatMessage | null; answers: ChatMessage[] }[] = [];
-  messages.forEach((message, index) => {
-    if (message.role === "user" || turns.length === 0) {
-      const id = message.turnId ?? `m${index}`;
-      turns.push({ turnId: id, user: message.role === "user" ? message : null, answers: [] });
-      if (message.role === "user") return;
-    }
-    turns[turns.length - 1].answers.push(message);
-  });
-  return turns;
+// Browsers mark a scripted focus focus-visible after any key, so the log rings only when Tab reached it.
+let lastKeyWasTab = false;
+// An answer rings only when a key moved focus there (Go to answer); a click or a restore that lands focus on it does not.
+let lastInputWasKey = false;
+if (typeof document !== "undefined") {
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      lastKeyWasTab = e.key === "Tab";
+      lastInputWasKey = true;
+    },
+    true,
+  );
+  document.addEventListener(
+    "pointerdown",
+    () => {
+      lastKeyWasTab = false;
+      lastInputWasKey = false;
+    },
+    true,
+  );
 }
 
-/** The answer of a turn as one message; a legacy record may hold several assistant messages. */
-export function answerOf(answers: ChatMessage[]): ChatMessage | null {
-  if (answers.length === 0) return null;
-  if (answers.length === 1) return answers[0];
-  const last = answers[answers.length - 1];
-  return { ...last, contentBlocks: answers.flatMap((answer) => answer.contentBlocks ?? []) };
+function markKeyedAnswer(event: FocusEvent): void {
+  const el = event.target;
+  if (el instanceof HTMLElement && el.hasAttribute("data-answer") && lastInputWasKey)
+    el.setAttribute("data-keyed", "");
 }
 
-/** The stored ends of a turn: typed blocks, and the replay markers `record.ts` writes for old turns. */
-export function outcomeRecordsOf(blocks: ContentBlock[]): TurnOutcomeRecord[] {
-  const answerStepCount = () =>
-    trailRowCount(stepsOf({ role: "assistant", content: raw(""), contentBlocks: blocks }, ""));
-  return blocks.flatMap<TurnOutcomeRecord>((block) => {
-    // "After N steps" is counted from the answer as shown, so it matches the trail chip in any record.
-    if (block.type === "turn_outcome" && block.outcome)
-      return [
-        block.outcome.kind === "stopped"
-          ? { ...block.outcome, steps: answerStepCount() }
-          : block.outcome,
-      ];
-    if (block.type === "status" && block.turnStatus === "stopped")
-      return [{ kind: "stopped", steps: answerStepCount() }];
-    if (block.type === "error" && block.errorType) {
-      const kind = block.errorType === "cancelled_elsewhere" ? "cancelledElsewhere" : "failed";
-      return [{ kind, code: block.errorType }];
-    }
-    // A legacy chat wrote its failures as text; the cause is kept only for Details (constraint 12).
-    if (block.type === "error")
-      return [
-        {
-          kind: "failed",
-          code: "unknown",
-          ...(block.message && { serverMessage: String(block.message) }),
-        },
-      ];
-    return [];
-  });
+function unmarkAnswer(event: FocusEvent): void {
+  if (event.target instanceof HTMLElement) event.target.removeAttribute("data-keyed");
 }
 
 export function isRunningTurn(session: AssistantSession | null): boolean {
@@ -371,6 +375,7 @@ import {
   onBeforeUnmount,
   onMounted,
   ref,
+  toRaw,
   watch,
 } from "vue";
 
@@ -382,6 +387,9 @@ import AssistantTurnOutcome, {
   type OutcomeAction,
 } from "@/components/ai-assistant/turn/AssistantTurnOutcome.vue";
 import AssistantTurnStatus from "@/components/ai-assistant/turn/AssistantTurnStatus.vue";
+import AssistantWalkthroughChip, {
+  type WalkthroughLiveStatus,
+} from "@/components/ai-assistant/evidence/AssistantWalkthroughChip.vue";
 import {
   ERROR_LEDGER,
   agentName,
@@ -391,6 +399,7 @@ import {
   assistantEvidenceHostKey,
   assistantSessionSourceKey,
   assistantTranscriptHostKey,
+  assistantWalkthroughKey,
   isStaleAnswer,
   manualRouteOf,
   outcomeError,
@@ -410,9 +419,10 @@ import { useI18nTyped } from "@/types/i18n";
 import { STARTER_PACKS_ENABLED } from "@/constants/starterPacks";
 import { digestPackIds } from "@/composables/starterPacks/packDigest";
 
+import AssistantFollowUps from "./AssistantFollowUps.vue";
 import AssistantHandoffMarker from "./AssistantHandoffMarker.vue";
 import AssistantHandoffSuggestion from "./AssistantHandoffSuggestion.vue";
-import { splitFollowUps } from "./followUpsText";
+import { latestFollowUps } from "./followUpsText";
 import AssistantMessage from "./AssistantMessage.vue";
 import { answerAnchor, answerTurnOf } from "./answerLink";
 import AssistantVersionPicker from "./AssistantVersionPicker.vue";
@@ -420,8 +430,6 @@ import { useTranscriptScroll } from "./useTranscriptScroll";
 
 // The answer's buttons act on the store, so a readonly page never loads them (constraint 29).
 const AssistantMessageActions = defineAsyncComponent(() => import("./AssistantMessageActions.vue"));
-
-const AssistantFollowUps = defineAsyncComponent(() => import("./AssistantFollowUps.vue"));
 
 // Pack rows act in the org, so they load only under an answer to a message that sent a pack digest.
 const StarterPackTurnRows = defineAsyncComponent(
@@ -460,11 +468,13 @@ const { product } = useAssistantName();
 const source = inject(assistantSessionSourceKey, null);
 const live = props.readonly || props.messages ? null : inject(assistantTranscriptHostKey, null);
 const evidence = live ? inject(assistantEvidenceHostKey, null) : null;
+const walkthrough = live ? inject(assistantWalkthroughKey, null) : null;
 
 // Before the first frame the running turn has no answer yet; its live line still sits where the answer will grow.
 const pendingAnswer: ChatMessage = { role: "assistant", content: raw(""), contentBlocks: [] };
 
 const root = ref<HTMLElement | null>(null);
+const tabbedIn = ref(false);
 const windowTurns = ref(WINDOW_TURNS);
 
 const sourceMessages = computed(() => (props.sid && source ? source(props.sid).value : []));
@@ -492,7 +502,7 @@ const turns = computed<TranscriptTurn[]>(() => {
     const blocks = answer?.contentBlocks ?? [];
     const records = outcomeRecordsOf(blocks);
     if (isLast && session.value?.turn.state === "done" && session.value.turn.saved === "not_saved")
-      records.push({ kind: "doneNotSaved" });
+      records.push(notSavedRecord(group.turnId));
     const prompt = String(group.user?.content ?? "");
     return {
       turnId: group.turnId,
@@ -516,6 +526,18 @@ const turns = computed<TranscriptTurn[]>(() => {
 
 const views = computed(() => new Map(turns.value.map((turn) => [turn.turnId, turnView(turn)])));
 
+// Only a running answer has the chip; a finished one opens the pane from its own steps control.
+const chipTurns = computed(
+  () =>
+    new Set(
+      walkthrough
+        ? mounted.value
+            .filter((turn) => turn.live && (statusShown(turn) || stepCountOf(turn) > 0))
+            .map((turn) => turn.turnId)
+        : [],
+    ),
+);
+
 const blockCount = computed(() =>
   messages.value.reduce((sum, message) => sum + (message.contentBlocks?.length ?? 1), 0),
 );
@@ -530,12 +552,6 @@ const hiddenCount = computed(() =>
     .slice(0, turns.value.length - mounted.value.length)
     .reduce((sum, turn) => sum + (turn.user ? 1 : 0) + (turn.answer ? 1 : 0), 0),
 );
-
-const decisionPending = computed(() => !!session.value?.pendingApproval);
-const pendingFollowUps = computed(() => {
-  const last = mounted.value.at(-1);
-  return last ? followUpsOf(last) : [];
-});
 
 // Every committed batch changes this, so following lands in the same frame as the DOM commit (`00` §5.6).
 const contentVersion = computed(() => {
@@ -615,6 +631,35 @@ function statusShown(turn: TranscriptTurn): boolean {
   );
 }
 
+// A finished answer's blocks never change, so its step count is read once per message.
+const stepCounts = new WeakMap<ChatMessage, number>();
+
+function stepCountOf(turn: TranscriptTurn): number {
+  if (!turn.answer) return 0;
+  if (turn.live) return trailRowCount(stepsOf(turn.answer, ""));
+  const key = toRaw(turn.answer);
+  const known = stepCounts.get(key);
+  if (known !== undefined) return known;
+  const count = trailRowCount(stepsOf(turn.answer, ""));
+  stepCounts.set(key, count);
+  return count;
+}
+
+function stepsLabel(turn: TranscriptTurn): I18nText | null {
+  const count = stepCountOf(turn);
+  return count ? t("assistant.steps.summary", { count }, count) : null;
+}
+
+function liveStatus(turn: TranscriptTurn): WalkthroughLiveStatus {
+  const current = session.value!;
+  return {
+    turn: current.turn,
+    meta: current.turnMeta,
+    ownedByThisTab: current.turnMeta.ownedByThisTab,
+    answer: turn.answer,
+  };
+}
+
 function turnName(turn: TranscriptTurn): I18nText {
   return t("assistant.transcript.turnLabel", { n: turn.number, prompt: turn.firstLine });
 }
@@ -657,15 +702,30 @@ function rerunRangeText(window: { from: number; to: number }): I18nText {
   return t("assistant.footer.theLastMinutes", { n: minutes });
 }
 
-// At most three, and two under findings, which already fill the turn (the design's budget).
-function followUpsOf(turn: TranscriptTurn): string[] {
-  if (!turn.isLast || turn.live || closed.value || !props.sid || !live) return [];
-  if (turn.outcomes.length) return [];
-  const blocks = turn.answer?.contentBlocks ?? [];
-  const typed = blocks.find((block) => block.type === "follow_ups")?.followUps;
-  const lastText = blocks.findLast((block) => block.type === "text")?.text;
-  const items = typed?.length ? typed : splitFollowUps(lastText ?? "").items;
-  return items.slice(0, blocks.some((block) => block.type === "findings") ? 2 : 3);
+// Only the latest finished answer suggests what to ask next; a failed, stopped or unsaved one does not.
+const followUps = computed(() => {
+  const current = session.value;
+  if (!current || !props.sid || !live || props.readonly || running.value) return [];
+  if (current.turn.state === "done" && current.turn.saved === "not_saved") return [];
+  return latestFollowUps(messages.value, current.ui.activeVersion);
+});
+
+// Suggestions mount after the answer ends, so a reader already at the latest line is kept there.
+watch(
+  () => followUps.value.length,
+  (count, before) => {
+    const node = root.value;
+    if (!node || !count || before) return;
+    const atEnd = node.scrollHeight - node.scrollTop - node.clientHeight < 32;
+    if (atEnd) void nextTick(() => node.scrollTo({ top: node.scrollHeight }));
+  },
+);
+
+// A suggestion fills the composer for the reader to edit; it never sends on its own.
+function pickFollowUp(text: string): void {
+  if (!props.sid) return;
+  agentStore()?.stage(props.sid, { text, mode: "replace" });
+  live?.focusComposer();
 }
 
 // The picker's name is not re-read while focus stays inside it, so the switch is spoken (EB-09 AC 12).
@@ -698,6 +758,20 @@ function turnView(turn: TranscriptTurn): AssistantTurnView {
     outcome,
     isLast: turn.isLast,
     startedAt: turn.live ? (session.value?.turnMeta.startedAt ?? null) : null,
+  };
+}
+
+// The server keeps its own history, so its failed save offers no retry; Details name the turn.
+function notSavedRecord(turnId: string): TurnOutcomeRecord {
+  if (!persistence.value) return { kind: "doneNotSaved" };
+  const meta = session.value?.turnMeta;
+  return {
+    kind: "doneNotSaved",
+    code: "persistence_failed",
+    action: "none",
+    turnId: meta?.serverTurnId ?? meta?.turnId ?? turnId,
+    ...(props.sid && { sessionId: props.sid }),
+    ...(meta?.traceId && { traceId: meta.traceId }),
   };
 }
 
@@ -908,6 +982,42 @@ watch(
   },
 );
 
+// The pane reads its answer from here; a delta changes neither the message nor the view it reads.
+const paneTurn = computed(() => {
+  const id = walkthrough?.turnId.value;
+  return id ? (turns.value.find((candidate) => candidate.turnId === id) ?? null) : null;
+});
+
+const paneView = computed(() => (paneTurn.value ? views.value.get(paneTurn.value.turnId) : null));
+
+watch(
+  [
+    () => paneTurn.value?.turnId,
+    () => (paneTurn.value ? toRaw(paneTurn.value.answer ?? pendingAnswer) : null),
+    () => paneTurn.value?.live,
+    () => paneView.value?.outcome,
+    () => paneView.value?.org,
+    () => paneView.value?.openable,
+    () => paneView.value?.hiddenByOwner,
+  ],
+  () => {
+    const turn = paneTurn.value;
+    if (!walkthrough) return;
+    walkthrough.entry.value = turn
+      ? { message: turn.answer ?? pendingAnswer, turn: paneView.value ?? null, live: turn.live }
+      : null;
+  },
+  { immediate: true },
+);
+
+// An open pane follows the answer that starts running; a closed one stays closed.
+watch(
+  () => turns.value.find((turn) => turn.live)?.turnId ?? null,
+  (id) => {
+    if (id) walkthrough?.follow(id);
+  },
+);
+
 onMounted(() => {
   observeStatusRow();
   observeLatestAnswer();
@@ -916,6 +1026,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   observer?.disconnect();
   answerObserver?.disconnect();
+  if (walkthrough) walkthrough.entry.value = null;
 });
 
 defineExpose({ jumpToLatest: scroll.jumpToLatest, focusLatestAnswer, root });

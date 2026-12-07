@@ -21,8 +21,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :trigger-class="TOUCH_TARGET_CLASS"
     >
       <div class="flex min-w-0 flex-col gap-1.5">
-        <OText variant="label" as="p">{{ t("assistant.actions.heading") }}</OText>
-        <ul class="flex min-w-0 flex-col gap-1">
+        <ul class="flex min-w-0 flex-col gap-1" :aria-label="t('assistant.actions.heading')">
           <li
             v-for="entry in rows"
             :key="entry.id"
@@ -82,6 +81,7 @@ import { TOUCH_TARGET_CLASS } from "@/components/ai-assistant/common/assistantUi
 import {
   approvalVerb,
   entityKeyOf,
+  readableReason,
   undoLimitsApply,
   type ActionLedgerEntry,
   type PolicyBlockData,
@@ -95,7 +95,6 @@ import type { IconName } from "@/lib/core/Icon/OIcon.types";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { formatOrgTime } from "@/utils/formatters";
 
-import { readableReason } from "./approvalText";
 import AssistantUndoControl from "./AssistantUndoControl.vue";
 
 const props = withDefaults(

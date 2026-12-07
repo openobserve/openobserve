@@ -1475,7 +1475,8 @@ mod tests {
         );
         assert!(
             s.everyone_in("On-call rotation", ANCHOR)
-                .contains(&"sam@o2.ai".to_string())
+                .iter()
+                .any(|i| i == "sam@o2.ai")
         );
         assert!(s.is_staffed(ANCHOR));
     }

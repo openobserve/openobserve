@@ -43,8 +43,8 @@ use crate::{
     },
 };
 
-// A pre-pointer binary can report the P1 store floor while it is still a live writer.
-pub const P1E1_RELEASE: &str = "v1.3.0-rc1";
+// A pre-pointer binary can report the store floor version while it is still a live writer.
+pub const EXTERNAL_STORE_RELEASE: &str = "v1.3.0-rc1";
 
 pub struct PointerWrite {
     pub org_id: String,
@@ -253,7 +253,7 @@ pub async fn write_pointer_in<C: ConnectionTrait>(
         .await
         .map_err(Error::SecretStore)?;
     check_locator(&ready.backend, ready.kind, &write.pointer).map_err(Error::SecretStore)?;
-    if !release_floor_ignored() && !cluster::all_live_nodes_at_least(P1E1_RELEASE).await {
+    if !release_floor_ignored() && !cluster::all_live_nodes_at_least(EXTERNAL_STORE_RELEASE).await {
         return Err(Error::SecretStore(SecretErrorCode::StoreGateClosed));
     }
     persist_pointer_in(conn, write).await
@@ -513,8 +513,6 @@ mod tests {
             credential_rev: Set(ksuid()),
             state: Set("active".into()),
             backend_rev: Set(ksuid()),
-            ttl_secs: Set(30),
-            stale_max_secs: Set(0),
             created_by: Set("owner".into()),
             updated_by: Set("owner".into()),
             created_at: Set(1),
@@ -588,7 +586,7 @@ mod tests {
             .unwrap();
         txn.commit().await.unwrap();
         config::CONFIG.store(std::sync::Arc::new(config::config::init()));
-        node.version = P1E1_RELEASE.to_owned();
+        node.version = EXTERNAL_STORE_RELEASE.to_owned();
         cluster::add_node_to_cache(node).await;
         input.pointer.locator = "project-rotated".into();
         let txn = conn.begin().await.unwrap();

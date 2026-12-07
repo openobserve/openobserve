@@ -1195,7 +1195,7 @@ describe("DetailTable Component", () => {
   describe("J/K footer and page crossing (4a §3.3)", () => {
     const dashboardStub = {
       name: "TelemetryCorrelationDashboard",
-      props: ["externalActiveTab", "shortcutsActive"],
+      props: ["externalActiveTab", "shortcutsActive", "checkMetricData", "shown"],
       template: "<div />",
     };
 
@@ -1315,16 +1315,39 @@ describe("DetailTable Component", () => {
         expect(names()).not.toContain("correlated-metrics");
       });
 
-      it("lets only the visible correlated-traces tab own the trace shortcuts (AC1.8)", async () => {
-        await mountFooter({ correlationProps: { serviceName: "svc" }, initialTab: "json" });
-        const traces = () =>
+      it("lets only the visible correlated-traces tab own the trace shortcuts (AC1.8) and the Metrics tab the data check", async () => {
+        const checkMetricData = vi.fn();
+        await mountFooter({
+          correlationProps: { serviceName: "svc", checkMetricData },
+          initialTab: "json",
+        });
+        const dashboard = (of: string) =>
           wrapper
             .findAllComponents(dashboardStub)
-            .find((c: any) => c.props("externalActiveTab") === "traces");
+            .find((c: any) => c.props("externalActiveTab") === of);
+        const traces = () => dashboard("traces");
+        expect(dashboard("metrics")?.props("checkMetricData")).toBe(checkMetricData);
+        // Kept alive, the Metrics tab mounts hidden; it checks data only once shown.
+        expect(dashboard("metrics")?.props("shown")).toBe(false);
         expect(traces()?.props("shortcutsActive")).toBe(false);
         wrapper.vm.tab = "correlated-traces";
         await flushPromises();
         expect(traces()?.props("shortcutsActive")).toBe(true);
+        wrapper.vm.tab = "correlated-metrics";
+        await flushPromises();
+        expect(dashboard("metrics")?.props("shown")).toBe(true);
+      });
+
+      it("shows the loading state, not the last answer, while a place pick loads", async () => {
+        await mountFooter({
+          correlationProps: { serviceName: "svc" },
+          correlationLoading: true,
+          initialTab: "correlated-metrics",
+        });
+        expect(wrapper.findComponent(dashboardStub).exists()).toBe(false);
+        expect(wrapper.find('[data-test="logs-correlation-loading-indicator"]').exists()).toBe(
+          true,
+        );
       });
 
       describe("when the license locks correlation", () => {

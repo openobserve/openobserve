@@ -16,7 +16,6 @@
 use std::collections::VecDeque;
 
 use bytes::Bytes as BytesImpl;
-use chrono::Duration;
 use hashbrown::HashMap;
 use proto::cluster_rpc;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -248,14 +247,15 @@ pub struct Query {
     /// Base64-encoded VRL program applied to the result hits.
     #[serde(default)]
     pub query_fn: Option<String>,
-    /// Not read by the search path; skipping the WAL is controlled by `feature_query_skip_wal`.
-    #[serde(default)]
-    pub skip_wal: bool,
     /// Set with `streaming_id` by the streaming search endpoints; other callers leave both unset.
     #[serde(default)]
     pub streaming_output: bool,
     #[serde(default)]
     pub streaming_id: Option<String>,
+    /// Internal: the caller drops this slice's output, so a cache hit reads nothing. On a whole
+    /// request it covers every slice but the last, which the partition loop clears.
+    #[serde(skip)]
+    pub streaming_slice_only: bool,
     /// Seconds; 0 uses the SQL `histogram()` interval, falling back to one from the time range.
     #[serde(default)]
     pub histogram_interval: i64,
@@ -284,9 +284,9 @@ impl Default for Query {
             track_total_hits: false,
             uses_zo_fn: false,
             query_fn: None,
-            skip_wal: false,
             streaming_output: false,
             streaming_id: None,
+            streaming_slice_only: false,
             histogram_interval: 0,
             timezone: None,
             analyze_profile: false,
@@ -299,17 +299,7 @@ impl Request {
     pub fn decode(&mut self) -> Result<(), std::io::Error> {
         match self.encoding {
             RequestEncoding::Base64 => {
-                let decoded = base64::decode_url(&self.query.sql)?;
-                self.query.sql =
-                    match crate::utils::query_select_utils::replace_o2_custom_patterns(&decoded) {
-                        Ok(sql) => sql,
-                        Err(e) => {
-                            log::error!(
-                                "Error replacing o2 custom patterns , returning original sql: {e}"
-                            );
-                            decoded
-                        }
-                    };
+                self.query.sql = base64::decode_url(&self.query.sql)?;
             }
             RequestEncoding::Empty => {}
         }
@@ -1046,7 +1036,6 @@ impl TryFrom<Query> for cluster_rpc::SearchQuery {
             track_total_hits: query.track_total_hits,
             uses_zo_fn: query.uses_zo_fn,
             query_fn: query.query_fn.unwrap_or_default(),
-            skip_wal: query.skip_wal,
             histogram_interval: query.histogram_interval,
             timezone: query.timezone,
         })
@@ -1109,6 +1098,9 @@ pub enum SearchEventType {
     Insights,
     #[serde(rename = "public_dashboard")]
     PublicDashboard,
+    /// Set only by the Telemetry Advisor's server side; readers of query history leave it out.
+    #[serde(rename = "telemetry_advisor")]
+    TelemetryAdvisor,
 }
 
 impl<'de> Deserialize<'de> for SearchEventType {
@@ -1154,6 +1146,7 @@ impl std::fmt::Display for SearchEventType {
             Self::Download => write!(f, "download"),
             Self::Insights => write!(f, "insights"),
             Self::PublicDashboard => write!(f, "public_dashboard"),
+            Self::TelemetryAdvisor => write!(f, "telemetry_advisor"),
         }
     }
 }
@@ -1174,8 +1167,9 @@ impl std::str::FromStr for SearchEventType {
             "download" => Ok(Self::Download),
             "insights" => Ok(Self::Insights),
             "public_dashboard" | "publicdashboard" => Ok(Self::PublicDashboard),
+            "telemetry_advisor" | "telemetryadvisor" => Ok(Self::TelemetryAdvisor),
             _ => Err(format!(
-                "invalid SearchEventType `{s}`, expected one of `ui`, `dashboards`, `reports`, `alerts`, `values`, `other`, `rum`, `derived_stream`, `search_job`, `insights`, `public_dashboard`"
+                "invalid SearchEventType `{s}`, expected one of `ui`, `dashboards`, `reports`, `alerts`, `values`, `other`, `rum`, `derived_stream`, `search_job`, `insights`, `public_dashboard`, `telemetry_advisor`"
             )),
         }
     }
@@ -1186,7 +1180,11 @@ impl SearchEventType {
     pub fn is_background(&self) -> bool {
         matches!(
             self,
-            Self::Alerts | Self::Reports | Self::DerivedStream | Self::SearchJob
+            Self::Alerts
+                | Self::Reports
+                | Self::DerivedStream
+                | Self::SearchJob
+                | Self::TelemetryAdvisor
         )
     }
 }
@@ -1383,8 +1381,6 @@ pub struct MultiStreamRequest {
     pub start_time: i64,
     pub end_time: i64,
     #[serde(default)]
-    pub sort_by: Option<String>,
-    #[serde(default)]
     pub quick_mode: bool,
     #[serde(default)]
     pub track_total_hits: bool,
@@ -1392,8 +1388,6 @@ pub struct MultiStreamRequest {
     pub uses_zo_fn: bool,
     #[serde(default)]
     pub query_fn: Option<String>,
-    #[serde(default)]
-    pub skip_wal: bool,
     /// Set to false to skip the inverted index for every query.
     #[serde(default = "default_use_index")]
     #[schema(default = true)]
@@ -1408,8 +1402,6 @@ pub struct MultiStreamRequest {
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub search_event_context: Option<SearchEventContext>,
-    #[serde(default)]
-    pub index_type: String, // parquet(default) or fst
     #[serde(default)]
     pub per_query_response: bool,
 }
@@ -1459,16 +1451,9 @@ impl MultiStreamRequest {
                     .as_ref()
                     .and_then(|v| base64::decode_url(v).ok())
             };
-            let sql = if let Ok(sql) =
-                crate::utils::query_select_utils::replace_o2_custom_patterns(&query.sql)
-            {
-                sql
-            } else {
-                query.sql.clone()
-            };
             res.push(Request {
                 query: Query {
-                    sql,
+                    sql: query.sql.clone(),
                     from: self.from,
                     size: self.size,
                     start_time: query.start_time.unwrap_or(self.start_time),
@@ -1477,7 +1462,6 @@ impl MultiStreamRequest {
                     track_total_hits: self.track_total_hits,
                     uses_zo_fn: self.uses_zo_fn,
                     query_fn,
-                    skip_wal: self.skip_wal,
                     ..Default::default()
                 },
                 regions: self.regions.clone(),
@@ -1595,13 +1579,18 @@ pub struct CrossLinksResponse {
     pub org_links: Vec<super::stream::CrossLink>,
 }
 
-const AGGREGATION_CACHE_INTERVALS: [(Option<Duration>, Interval); 6] = [
-    (Duration::try_days(31), Interval::OneDay),
-    (Duration::try_days(8), Interval::SixHours),
-    (Duration::try_hours(23), Interval::TwoHours),
-    (Duration::try_hours(6), Interval::OneHour),
-    (Duration::try_hours(1), Interval::ThirtyMinutes),
-    (Duration::try_minutes(15), Interval::FiveMinutes),
+const HOUR_MICROS: i64 = 3_600_000_000;
+const DAY_MICROS: i64 = 24 * HOUR_MICROS;
+/// Matched on `range > bound`: common ranges (1 hour, 7 days, 30 days) sit at the top of a
+/// tier, so they reuse the cache files that shorter queries wrote at the same interval.
+const AGGREGATION_CACHE_INTERVALS: [(i64, Interval); 7] = [
+    (90 * DAY_MICROS, Interval::TwoDays),
+    (45 * DAY_MICROS, Interval::OneDay),
+    (21 * DAY_MICROS, Interval::TwelveHours),
+    (7 * DAY_MICROS, Interval::SixHours),
+    (23 * HOUR_MICROS, Interval::TwoHours),
+    (6 * HOUR_MICROS, Interval::OneHour),
+    (HOUR_MICROS, Interval::ThirtyMinutes),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
@@ -1615,6 +1604,7 @@ pub enum Interval {
     SixHours = 360,
     TwelveHours = 720,
     OneDay = 1440,
+    TwoDays = 2880,
 }
 
 impl Interval {
@@ -1645,6 +1635,7 @@ impl From<i64> for Interval {
             360 => Interval::SixHours,
             720 => Interval::TwelveHours,
             1440 => Interval::OneDay,
+            2880 => Interval::TwoDays,
             _ => {
                 log::warn!("Unknown cache interval: {minutes} minutes, defaulting to Zero");
                 Interval::Zero
@@ -1663,11 +1654,11 @@ pub enum CardinalityLevel {
 
 impl From<f64> for CardinalityLevel {
     fn from(value: f64) -> Self {
-        if value < 10000.0 {
+        if value < 100_000.0 {
             CardinalityLevel::Low
-        } else if value < 1000000.0 {
+        } else if value < 1_000_000.0 {
             CardinalityLevel::Medium
-        } else if value < 5000000.0 {
+        } else if value < 5_000_000.0 {
             CardinalityLevel::High
         } else {
             CardinalityLevel::Huge
@@ -1675,27 +1666,25 @@ impl From<f64> for CardinalityLevel {
     }
 }
 
+/// Higher cardinality levels cap the range table's interval; Huge skips the cache because
+/// even one partition's group state may not fit the query memory pool.
 pub fn generate_aggregation_search_interval(
     start_time: i64,
     end_time: i64,
     cardinality_level: CardinalityLevel,
 ) -> Interval {
-    let timers = AGGREGATION_CACHE_INTERVALS.iter();
-    let timers = match cardinality_level {
-        #[allow(clippy::iter_skip_zero)]
-        CardinalityLevel::Low => timers.skip(0),
-        CardinalityLevel::Medium => timers.skip(1),
-        CardinalityLevel::High => timers.skip(2),
+    let cap = match cardinality_level {
+        CardinalityLevel::Low => Interval::TwoDays,
+        CardinalityLevel::Medium => Interval::OneDay,
+        CardinalityLevel::High => Interval::SixHours,
         CardinalityLevel::Huge => return Interval::Zero,
     };
-
-    for (time, value) in timers {
-        let time = time.unwrap().num_microseconds().unwrap();
-        if (end_time - start_time) >= time {
-            return *value;
-        }
-    }
-    Interval::FiveMinutes
+    let range = end_time - start_time;
+    let interval = AGGREGATION_CACHE_INTERVALS
+        .iter()
+        .find(|(bound, _)| range > *bound)
+        .map_or(Interval::FiveMinutes, |(_, interval)| *interval);
+    if interval > cap { cap } else { interval }
 }
 
 mod search_history_utils {
@@ -1925,18 +1914,6 @@ pub enum StreamResponses {
         code: u16,
         message: String,
         error_detail: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        hint: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        suggestions: Option<Vec<String>>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        trace_id: Option<String>,
-        /// The application error code; `code` is the HTTP status.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        error_code: Option<u16>,
-    },
-    PatternExtractionResult {
-        patterns: json::Value,
     },
     Done,
     Cancelled,
@@ -1963,16 +1940,12 @@ impl Iterator for StreamResponseChunks {
 }
 
 impl StreamResponses {
-    /// An `error` event with no hint, suggestions or trace id.
+    /// Construct a stream `error` event.
     pub fn error(code: u16, message: String, error_detail: Option<String>) -> Self {
         StreamResponses::Error {
             code,
             message,
             error_detail,
-            hint: None,
-            suggestions: None,
-            trace_id: None,
-            error_code: None,
         }
     }
 
@@ -2139,17 +2112,6 @@ impl StreamResponses {
                     single_chunk: Some(Ok(bytes)),
                 }
             }
-            StreamResponses::PatternExtractionResult { patterns } => {
-                let data = serde_json::to_string(patterns).unwrap_or_else(|_| {
-                    log::error!("Failed to serialize pattern extraction result: {patterns:?}");
-                    String::new()
-                });
-                let bytes = format_event("pattern_extraction_result", &data);
-                StreamResponseChunks {
-                    chunks_iter: None,
-                    single_chunk: Some(Ok(bytes)),
-                }
-            }
             StreamResponses::Done => {
                 let bytes = BytesImpl::from("data: [[DONE]]\n\n");
                 StreamResponseChunks {
@@ -2282,7 +2244,6 @@ mod tests {
         assert!(!query.track_total_hits);
         assert!(!query.uses_zo_fn);
         assert!(query.query_fn.is_none());
-        assert!(!query.skip_wal);
         assert!(!query.streaming_output);
         assert!(query.streaming_id.is_none());
         assert_eq!(query.histogram_interval, 0);
@@ -2737,7 +2698,6 @@ mod tests {
             track_total_hits: true,
             uses_zo_fn: true,
             query_fn: Some("test_fn".to_string()),
-            skip_wal: true,
             histogram_interval: 3600,
             ..Default::default()
         };
@@ -2752,7 +2712,6 @@ mod tests {
         assert!(cluster_query.track_total_hits);
         assert!(cluster_query.uses_zo_fn);
         assert_eq!(cluster_query.query_fn, "test_fn");
-        assert!(cluster_query.skip_wal);
         assert_eq!(cluster_query.histogram_interval, 3600);
     }
 
@@ -2988,18 +2947,15 @@ mod tests {
             size: 25,
             start_time: 50,
             end_time: 250,
-            sort_by: Some("timestamp".to_string()),
             quick_mode: true,
             track_total_hits: true,
             uses_zo_fn: true,
             query_fn: Some("global_fn".to_string()),
-            skip_wal: true,
             use_index: false,
             regions: vec!["region1".to_string()],
             clusters: vec!["cluster1".to_string()],
             search_type: Some(SearchEventType::UI),
             search_event_context: Some(SearchEventContext::default()),
-            index_type: "parquet".to_string(),
             per_query_response: true,
         };
 
@@ -3017,7 +2973,6 @@ mod tests {
         assert!(first_req.query.quick_mode);
         assert!(first_req.query.track_total_hits);
         assert!(first_req.query.uses_zo_fn);
-        assert!(first_req.query.skip_wal);
         assert_eq!(first_req.encoding, RequestEncoding::Base64);
         assert_eq!(first_req.timeout, 30);
         assert_eq!(first_req.regions, vec!["region1".to_string()]);
@@ -3246,6 +3201,8 @@ mod tests {
         );
         assert_eq!(Interval::OneHour.get_interval_microseconds(), 3_600_000_000);
         assert_eq!(Interval::OneDay.get_interval_microseconds(), 86_400_000_000);
+        assert_eq!(Interval::TwoDays.get_duration_minutes(), 2880);
+        assert_eq!(Interval::from(2880), Interval::TwoDays);
     }
 
     #[test]
@@ -3258,272 +3215,118 @@ mod tests {
 
     #[test]
     fn test_cardinality_level_from_f64() {
-        // Test cardinality level conversion from f64
-        assert_eq!(CardinalityLevel::from(1000.0), CardinalityLevel::Low);
-        assert_eq!(CardinalityLevel::from(50000.0), CardinalityLevel::Medium);
-        assert_eq!(CardinalityLevel::from(2000000.0), CardinalityLevel::High);
-        assert_eq!(CardinalityLevel::from(10000000.0), CardinalityLevel::Huge);
-
-        // Test boundary values
-        assert_eq!(CardinalityLevel::from(9999.9), CardinalityLevel::Low);
-        assert_eq!(CardinalityLevel::from(10000.0), CardinalityLevel::Medium);
-        assert_eq!(CardinalityLevel::from(999999.9), CardinalityLevel::Medium);
-        assert_eq!(CardinalityLevel::from(1000000.0), CardinalityLevel::High);
-        assert_eq!(CardinalityLevel::from(4999999.9), CardinalityLevel::High);
-        assert_eq!(CardinalityLevel::from(5000000.0), CardinalityLevel::Huge);
+        let cases = [
+            (0.0, CardinalityLevel::Low),
+            (99_999.9, CardinalityLevel::Low),
+            (100_000.0, CardinalityLevel::Medium),
+            (999_999.9, CardinalityLevel::Medium),
+            (1_000_000.0, CardinalityLevel::High),
+            (4_999_999.9, CardinalityLevel::High),
+            (5_000_000.0, CardinalityLevel::Huge),
+            (50_000_000.0, CardinalityLevel::Huge),
+        ];
+        for (value, expected) in cases {
+            assert_eq!(
+                CardinalityLevel::from(value),
+                expected,
+                "cardinality {value}"
+            );
+        }
     }
 
     #[test]
-    fn test_generate_aggregation_search_interval() {
-        // Test CardinalityLevel::Low (skips 0 intervals)
-        let test_cases_low = vec![
-            // (time_range, expected_interval)
-            // 45 days range -> OneDay interval
-            (
-                (
-                    0,
-                    Duration::try_days(45).unwrap().num_microseconds().unwrap(),
-                ),
-                Interval::OneDay,
-            ),
-            // 15 days range -> SixHours interval
-            (
-                (
-                    0,
-                    Duration::try_days(15).unwrap().num_microseconds().unwrap(),
-                ),
-                Interval::SixHours,
-            ),
-            // 3 days range -> TwoHours interval
-            (
-                (
-                    0,
-                    Duration::try_days(3).unwrap().num_microseconds().unwrap(),
-                ),
-                Interval::TwoHours,
-            ),
-            // 1 day range -> TwoHours interval
-            (
-                (
-                    0,
-                    Duration::try_hours(24).unwrap().num_microseconds().unwrap(),
-                ),
-                Interval::TwoHours,
-            ),
-            // 8 hours range -> OneHour interval
-            (
-                (
-                    0,
-                    Duration::try_hours(8).unwrap().num_microseconds().unwrap(),
-                ),
-                Interval::OneHour,
-            ),
-            // 6 hours range -> OneHour interval
-            (
-                (
-                    0,
-                    Duration::try_hours(6).unwrap().num_microseconds().unwrap(),
-                ),
-                Interval::OneHour,
-            ),
-            // 2 hours range -> ThirtyMinutes interval
-            (
-                (
-                    0,
-                    Duration::try_hours(2).unwrap().num_microseconds().unwrap(),
-                ),
-                Interval::ThirtyMinutes,
-            ),
-            // 1 hour range -> ThirtyMinutes interval
-            (
-                (
-                    0,
-                    Duration::try_hours(1).unwrap().num_microseconds().unwrap(),
-                ),
-                Interval::ThirtyMinutes,
-            ),
-            // 30 minutes range -> FiveMinutes interval
-            (
-                (
-                    0,
-                    Duration::try_minutes(30)
-                        .unwrap()
-                        .num_microseconds()
-                        .unwrap(),
-                ),
-                Interval::FiveMinutes,
-            ),
-            // 15 minutes range -> FiveMinutes interval
-            (
-                (
-                    0,
-                    Duration::try_minutes(15)
-                        .unwrap()
-                        .num_microseconds()
-                        .unwrap(),
-                ),
-                Interval::FiveMinutes,
-            ),
-            // Less than 15 minutes -> FiveMinutes interval (default)
-            (
-                (
-                    0,
-                    Duration::try_minutes(10)
-                        .unwrap()
-                        .num_microseconds()
-                        .unwrap(),
-                ),
-                Interval::FiveMinutes,
-            ),
+    fn test_generate_aggregation_search_interval_low_boundaries() {
+        let day = DAY_MICROS;
+        let hour = HOUR_MICROS;
+        let cases = [
+            (180 * day, Interval::TwoDays),
+            (90 * day + 1, Interval::TwoDays),
+            (90 * day, Interval::OneDay),
+            (60 * day, Interval::OneDay),
+            (45 * day + 1, Interval::OneDay),
+            (45 * day, Interval::TwelveHours),
+            (30 * day, Interval::TwelveHours),
+            (21 * day + 1, Interval::TwelveHours),
+            (21 * day, Interval::SixHours),
+            (14 * day, Interval::SixHours),
+            (7 * day + 1, Interval::SixHours),
+            (7 * day, Interval::TwoHours),
+            (3 * day, Interval::TwoHours),
+            (24 * hour, Interval::TwoHours),
+            (23 * hour + 1, Interval::TwoHours),
+            (23 * hour, Interval::OneHour),
+            (6 * hour + 1, Interval::OneHour),
+            (6 * hour, Interval::ThirtyMinutes),
+            (hour + 1, Interval::ThirtyMinutes),
+            (hour, Interval::FiveMinutes),
+            (15 * 60 * 1_000_000, Interval::FiveMinutes),
+            (0, Interval::FiveMinutes),
+            (-hour, Interval::FiveMinutes),
         ];
-
-        for (time_range, expected_interval) in test_cases_low {
-            let result = generate_aggregation_search_interval(
-                time_range.0,
-                time_range.1,
-                CardinalityLevel::Low,
-            );
-            assert_eq!(
-                result, expected_interval,
-                "CardinalityLevel::Low - Time range {time_range:?} should return {expected_interval}, but got {result}"
-            );
+        for (range, expected) in cases {
+            let start = 1_700_000_000_000_000;
+            let got =
+                generate_aggregation_search_interval(start, start + range, CardinalityLevel::Low);
+            assert_eq!(got, expected, "range {range}us");
         }
+    }
 
-        // Test CardinalityLevel::Medium (skips 1 interval - OneDay)
-        let test_cases_medium = vec![
-            // 45 days range -> SixHours interval (OneDay skipped)
+    #[test]
+    fn test_generate_aggregation_search_interval_cardinality_caps() {
+        let day = DAY_MICROS;
+        let hour = HOUR_MICROS;
+        let cases = [
+            (CardinalityLevel::Low, 7 * day, Interval::TwoHours),
+            (CardinalityLevel::Low, 30 * day, Interval::TwelveHours),
+            (CardinalityLevel::Low, 180 * day, Interval::TwoDays),
+            (CardinalityLevel::Medium, 7 * day, Interval::TwoHours),
+            (CardinalityLevel::Medium, 30 * day, Interval::TwelveHours),
+            (CardinalityLevel::Medium, 60 * day, Interval::OneDay),
+            (CardinalityLevel::Medium, 90 * day + 1, Interval::OneDay),
+            (CardinalityLevel::Medium, 180 * day, Interval::OneDay),
+            (CardinalityLevel::High, 7 * day, Interval::TwoHours),
+            (CardinalityLevel::High, 14 * day, Interval::SixHours),
+            (CardinalityLevel::High, 30 * day, Interval::SixHours),
+            (CardinalityLevel::High, 180 * day, Interval::SixHours),
+            (CardinalityLevel::High, 8 * hour, Interval::OneHour),
             (
-                (
-                    0,
-                    Duration::try_days(45).unwrap().num_microseconds().unwrap(),
-                ),
-                Interval::SixHours,
-            ),
-            // 15 days range -> SixHours interval
-            (
-                (
-                    0,
-                    Duration::try_days(15).unwrap().num_microseconds().unwrap(),
-                ),
-                Interval::SixHours,
-            ),
-            // 3 days range -> TwoHours interval
-            (
-                (
-                    0,
-                    Duration::try_days(3).unwrap().num_microseconds().unwrap(),
-                ),
-                Interval::TwoHours,
-            ),
-        ];
-
-        for (time_range, expected_interval) in test_cases_medium {
-            let result = generate_aggregation_search_interval(
-                time_range.0,
-                time_range.1,
-                CardinalityLevel::Medium,
-            );
-            assert_eq!(
-                result, expected_interval,
-                "CardinalityLevel::Medium -  Time range {time_range:?} should return {expected_interval}, but got {result}"
-            );
-        }
-
-        // Test CardinalityLevel::High (skips 2 intervals - OneDay, SixHours)
-        let test_cases_high = vec![
-            // 45 days range -> TwoHours interval (OneDay, SixHours skipped)
-            (
-                (0, Duration::days(45).num_microseconds().unwrap()),
-                Interval::TwoHours,
-            ),
-            // 3 days range -> TwoHours interval
-            (
-                (0, Duration::days(3).num_microseconds().unwrap()),
-                Interval::TwoHours,
-            ),
-            // 1 day range -> TwoHours interval
-            (
-                (0, Duration::hours(24).num_microseconds().unwrap()),
-                Interval::TwoHours,
-            ),
-        ];
-
-        for (time_range, expected_interval) in test_cases_high {
-            let result = generate_aggregation_search_interval(
-                time_range.0,
-                time_range.1,
                 CardinalityLevel::High,
-            );
-            assert_eq!(
-                result, expected_interval,
-                "CardinalityLevel::High -  Time range {time_range:?} should return {expected_interval}, but got {result}"
-            );
-        }
-
-        // Test CardinalityLevel::Huge (we do not cache for huge cardinality)
-        let test_cases_huge = vec![
-            // 45 days range -> Zero interval
-            (
-                (
-                    0,
-                    Duration::try_days(45).unwrap().num_microseconds().unwrap(),
-                ),
-                Interval::Zero,
+                10 * 60 * 1_000_000,
+                Interval::FiveMinutes,
             ),
-            // 8 hours range -> Zero interval
-            (
-                (
-                    0,
-                    Duration::try_hours(8).unwrap().num_microseconds().unwrap(),
-                ),
-                Interval::Zero,
-            ),
-            // 6 hours range -> Zero interval
-            (
-                (
-                    0,
-                    Duration::try_hours(6).unwrap().num_microseconds().unwrap(),
-                ),
-                Interval::Zero,
-            ),
-            // 2 hours range -> Zero interval
-            (
-                (
-                    0,
-                    Duration::try_hours(2).unwrap().num_microseconds().unwrap(),
-                ),
-                Interval::Zero,
-            ),
+            (CardinalityLevel::Huge, 7 * day, Interval::Zero),
+            (CardinalityLevel::Huge, 30 * day, Interval::Zero),
+            (CardinalityLevel::Huge, 180 * day, Interval::Zero),
+            (CardinalityLevel::Huge, 2 * hour, Interval::Zero),
         ];
+        for (level, range, expected) in cases {
+            let got = generate_aggregation_search_interval(0, range, level);
+            assert_eq!(got, expected, "{level:?} range {range}us");
+        }
+    }
 
-        for (time_range, expected_interval) in test_cases_huge {
-            let result = generate_aggregation_search_interval(
-                time_range.0,
-                time_range.1,
-                CardinalityLevel::Huge,
-            );
+    #[test]
+    fn test_common_ranges_stay_under_soft_partition_target() {
+        let day = DAY_MICROS;
+        let cases = [
+            (7, 84),
+            (14, 56),
+            (21, 84),
+            (30, 60),
+            (45, 90),
+            (60, 60),
+            (90, 90),
+            (180, 90),
+        ];
+        for (days, partitions) in cases {
+            let interval =
+                generate_aggregation_search_interval(0, days * day, CardinalityLevel::Low);
             assert_eq!(
-                result, expected_interval,
-                "CardinalityLevel::Huge -  Time range {time_range:?} should return {expected_interval}, but got {result}"
+                days * day / interval.get_interval_microseconds(),
+                partitions,
+                "{days} days"
             );
         }
-
-        // Test edge cases
-        // Zero time range should return FiveMinutes (default)
-        let result = generate_aggregation_search_interval(100, 100, CardinalityLevel::Low);
-        assert_eq!(
-            result,
-            Interval::FiveMinutes,
-            "Zero time range should return FiveMinutes"
-        );
-
-        // Negative time range should return FiveMinutes (default)
-        let result = generate_aggregation_search_interval(200, 100, CardinalityLevel::Low);
-        assert_eq!(
-            result,
-            Interval::FiveMinutes,
-            "Negative time range should return FiveMinutes"
-        );
     }
 
     #[test]
@@ -3628,6 +3431,19 @@ mod tests {
                 "range_key": "r3600",
                 "panel_id": "p1"
             })
+        );
+    }
+
+    #[test]
+    fn telemetry_advisor_search_type_is_background_and_named_on_the_wire() {
+        let t = SearchEventType::TelemetryAdvisor;
+        assert!(t.is_background());
+        assert_eq!(t.to_string(), "telemetry_advisor");
+        assert_eq!(serde_json::to_string(&t).unwrap(), r#""telemetry_advisor""#);
+        assert_eq!("telemetry_advisor".parse::<SearchEventType>().unwrap(), t);
+        assert_eq!(
+            serde_json::from_str::<SearchEventType>(r#""telemetry_advisor""#).unwrap(),
+            t
         );
     }
 
@@ -3920,11 +3736,15 @@ mod tests {
     }
 
     #[test]
-    fn test_request_ignores_removed_sampling_fields() {
+    fn test_requests_ignore_removed_fields() {
         // Old clients and queued search-job payloads may still carry these.
-        let body = r#"{"query":{"sql":"SELECT * FROM t","start_time":0,"end_time":1,"sampling_ratio":0.5,"sampling_config":{"sampling_ratio":0.5}}}"#;
+        let body = r#"{"query":{"sql":"SELECT * FROM t","start_time":0,"end_time":1,"skip_wal":true,"sampling_ratio":0.5,"sampling_config":{"sampling_ratio":0.5}}}"#;
         let req: Request = serde_json::from_str(body).unwrap();
         assert_eq!(req.query.sql, "SELECT * FROM t");
+
+        let body = r#"{"sql":["SELECT * FROM t"],"start_time":0,"end_time":1,"skip_wal":true,"sort_by":"_timestamp","index_type":"fst"}"#;
+        let req: MultiStreamRequest = serde_json::from_str(body).unwrap();
+        assert_eq!(req.sql.len(), 1);
     }
 
     #[test]

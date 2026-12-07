@@ -27,7 +27,7 @@ pub const LOCK_KEY: &str = "/secret_store/maint/probe_token_repair";
 pub const INTERVAL: Duration = Duration::from_secs(600);
 
 /// Blanking runs after repair, so a row sealed in this pass loses its plaintext in the same pass;
-/// it is a no-op until every live node reports P1-11.
+/// it is a no-op until every live node reports `LEVEL_REFS`.
 pub async fn run_pass() -> Result<(RepairOutcome, BlankReport), errors::Error> {
     let locker = dist_lock::lock(LOCK_KEY, 0).await?;
     let result = repair_owned_rows(get_orm_client_rw().await).await;

@@ -878,8 +878,10 @@ export function elapsedText(ms: number, t: TranslateFn): I18nText {
   return t("assistant.turn.elapsedMinutes", { m: Math.floor(total / 60), s: total % 60 });
 }
 
-function mutationVerb(tool: string): "create" | "update" | "delete" | null {
+function mutationVerb(tool: string): "create" | "update" | "delete" | "deleteRequest" | null {
   const name = tool.replace(/^o2_/, "");
+  // `o2_delete` only queues the target for approval at turn end; named deletes run it.
+  if (/^delete$/i.test(name)) return "deleteRequest";
   if (/^delete/i.test(name)) return "delete";
   if (/^update/i.test(name)) return "update";
   if (/^create/i.test(name)) return "create";

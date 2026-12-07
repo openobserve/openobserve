@@ -135,11 +135,8 @@ pub async fn save_folder(
         folder.folder_id = ider::generate();
     }
 
-    // Check if there is already a folder with the same name in the organization
-    if get_folder_by_name(org_id, &folder.name, folder_type)
-        .await
-        .is_ok()
-    {
+    // A name another folder already has, in any letter case, is taken (o2-enterprise#3566).
+    if table::folders::name_taken(org_id, &folder.name, folder_type, None).await? {
         return Err(FolderError::FolderNameAlreadyExists);
     }
 
@@ -225,8 +222,13 @@ pub async fn update_folder(
     }
 
     folder.folder_id = folder_id.to_string();
-    if let Ok(existing_folder) = get_folder_by_name(org_id, &folder.name, folder_type).await
-        && existing_folder.folder_id != folder_id
+    // Only a new name is checked, so an edit that keeps the name still saves when an older
+    // folder differs from it only in letter case.
+    let keeps_name = table::folders::get(org_id, folder_id, folder_type)
+        .await?
+        .is_some_and(|current| current.name == folder.name);
+    if !keeps_name
+        && table::folders::name_taken(org_id, &folder.name, folder_type, Some(folder_id)).await?
     {
         return Err(FolderError::FolderNameAlreadyExists);
     }

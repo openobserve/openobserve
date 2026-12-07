@@ -55,7 +55,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
     <div v-if="activeTab === 'home'" class="flex flex-col gap-6 py-6">
       <div v-if="summaryForbidden" data-test="autoresolve-home-summary-forbidden">
-        <OEmptyState preset="no-access" />
+        <OEmptyState preset="no-access" :description="summaryRefusal" />
       </div>
       <div v-else-if="loadFailed" data-test="autoresolve-home-summary-error">
         <OEmptyState preset="load-error" :description="summaryError" @action="retry" />
@@ -131,6 +131,7 @@ import { mcpToolsetsQuery } from "@/services/ai_toolsets.queries";
 import {
   autoresolveErrorMessage,
   autoresolveErrorStatus,
+  autoresolveForbiddenMessage,
   DEFAULT_MAX_CONNECTIONS,
   isForbidden,
 } from "@/services/autoresolve";
@@ -167,6 +168,11 @@ const maxConnections = computed(
   () => summary.data.value?.max_connections || DEFAULT_MAX_CONNECTIONS,
 );
 const summaryForbidden = computed(() => isForbidden(summary.error.value));
+// The server's refusal names the permission and who grants it; without one the preset's text stays.
+const summaryRefusal = computed(() => {
+  const message = autoresolveForbiddenMessage(summary.error.value);
+  return message ? raw(message) : undefined;
+});
 const loadFailed = computed(() => summary.isError.value || mcps.isError.value);
 const summaryError = computed(() => {
   const e: any = summary.error.value ?? mcps.error.value;

@@ -150,7 +150,7 @@ mod tests {
     use crate::{
         db::sqlite::SqliteDb,
         secret_store::{
-            capability::{self, CapabilityRecord, FgaMode, LEVEL_P1_11, STORE_FLOOR_VERSION},
+            capability::{self, CapabilityRecord, FgaMode, LEVEL_REFS, STORE_FLOOR_VERSION},
             gate::{self, tests::isolated_store_test},
         },
         table::{
@@ -274,7 +274,7 @@ mod tests {
                     &coordinator,
                     &node.uuid,
                     &CapabilityRecord {
-                        level: LEVEL_P1_11,
+                        level: LEVEL_REFS,
                         binary_version: STORE_FLOOR_VERSION.to_owned(),
                         booted_at: now,
                         refs_enabled: false,
@@ -287,7 +287,7 @@ mod tests {
                 gate::evaluate_once_in(&coordinator, vec![node], now)
                     .await
                     .unwrap();
-                assert!(gate::all_live_nodes_at_level(LEVEL_P1_11));
+                assert!(gate::all_live_nodes_at_level(LEVEL_REFS));
                 assert!(!gate::durably_latched().await.unwrap());
 
                 let manager = SchemaManager::new(db);

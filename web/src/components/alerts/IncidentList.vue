@@ -156,6 +156,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :tooltip="mutedTooltip(row.muted_by_downtime_id)"
               :to="mutedRoute(row.muted_by_downtime_id)"
             />
+            <LinkedRecordTag v-if="row.linked_ids?.length" kind="case" :ids="row.linked_ids" />
           </div>
         </template>
         <template #cell-dimensions="{ row }">
@@ -404,6 +405,7 @@ import { forbiddenState } from "@/utils/featureGate";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import IncidentMutedTag from "@/components/alerts/downtimes/IncidentMutedTag.vue";
+import LinkedRecordTag from "@/components/shared/LinkedRecordTag.vue";
 import ODimensionChip from "@/lib/core/Badge/ODimensionChip.vue";
 import { chipDimensionKeys, dimensionDisplay } from "@/utils/incidents/findingDimensions";
 import ServiceNameLabel from "@/components/shared/ServiceNameLabel.vue";
@@ -431,6 +433,7 @@ export default defineComponent({
   name: "IncidentList",
   components: {
     IncidentMutedTag,
+    LinkedRecordTag,
     OPageLayout,
     OEmptyState,
     OButton,

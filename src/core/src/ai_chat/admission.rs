@@ -17,7 +17,6 @@
 //! new epoch.
 
 use infra::table::{
-    ai_approvals,
     ai_chat_sessions::{self, Model, STATUS_ACTIVE},
     ai_chat_turns::{self, Admission, TURN_FAILED},
 };
@@ -25,7 +24,7 @@ use o2_enterprise::enterprise::{
     ai::{
         chat::{
             lease::{self, LeaseError, TurnLease},
-            registry::{self, Registration, TurnCaps, TurnOwner, TurnRefusal, WaitingApproval},
+            registry::{self, Registration, TurnCaps, TurnOwner, TurnRefusal},
         },
         client::{AUTORESOLVE_AGENT_TYPE, QueryRequest, RCA_AGENT_TYPE},
     },
@@ -152,14 +151,19 @@ pub fn normalize_uuid(value: &str) -> Option<String> {
     is_uuid(value).then(|| value.to_ascii_lowercase())
 }
 
-/// A new chat's provisional title: the first line of its first prompt, bounded.
+/// A new chat's provisional title: the first line of its first prompt, bounded at a word break.
+/// No ellipsis is stored; the UI truncates only what does not fit.
 pub fn prompt_title(prompt: &str) -> Option<String> {
     let line = prompt.lines().map(str::trim).find(|l| !l.is_empty())?;
-    let mut title: String = line.chars().take(PROMPT_TITLE_CHARS).collect();
-    if line.chars().count() > PROMPT_TITLE_CHARS {
-        title.push('…');
+    if line.chars().count() <= PROMPT_TITLE_CHARS {
+        return Some(line.to_string());
     }
-    Some(title)
+    let cut: String = line.chars().take(PROMPT_TITLE_CHARS).collect();
+    let title = match cut.rfind(char::is_whitespace) {
+        Some(at) if at > 0 => cut[..at].trim_end(),
+        _ => cut.as_str(),
+    };
+    Some(title.to_string())
 }
 
 /// A new session's first title: an RCA run's whole rendered prompt or an AutoResolve run's whole
@@ -212,10 +216,10 @@ pub async fn admit_turn(
     .await
 }
 
-/// Takes a turn's slot under the caps, its cards undecided past their turns counted as running.
+/// Takes a turn's slot under the caps; only running turns count, so a chat left on an undecided
+/// card holds none.
 pub async fn register_turn(
     turn: TurnKey<'_>,
-    user_email: &str,
     user_id: &str,
     owner: TurnOwner<'_>,
     caps: TurnCaps,
@@ -225,16 +229,7 @@ pub async fn register_turn(
         session_id,
         turn_id,
     } = turn;
-    let now = config::utils::time::now_micros();
-    // Cards are only an addition to the running turns, so an unreadable table costs no admission.
-    let cards = ai_approvals::list_waiting(org_id, now)
-        .await
-        .unwrap_or_else(|e| {
-            log::warn!("[AI-CHAT] cannot read the waiting approvals of {org_id}: {e}");
-            Vec::new()
-        });
-    let waiting = waiting_chats(&cards, user_email);
-    registry::register_in_cluster(org_id, session_id, turn_id, user_id, owner, caps, &waiting).await
+    registry::register_in_cluster(org_id, session_id, turn_id, user_id, owner, caps).await
 }
 
 /// Whether the cluster runs only v2 nodes, which a chat's first hand-off and `agents[]` wait for.
@@ -296,7 +291,7 @@ pub async fn admit_signed_in_turn(
         turn_id: &turn_id,
     };
     let budget = turn_budget_key(&owner, agent_type);
-    let registration = match register_turn(turn, user_email, &budget, turn_owner, caps).await {
+    let registration = match register_turn(turn, &budget, turn_owner, caps).await {
         Ok(registration) => registration,
         Err(refusal) => {
             lease.release().await;
@@ -471,19 +466,6 @@ async fn record_turn_agent(turn: &NewTurn<'_>, row: &Model) {
     }
 }
 
-fn waiting_chats<'a>(
-    cards: &'a [ai_approvals::Model],
-    user_email: &str,
-) -> Vec<WaitingApproval<'a>> {
-    cards
-        .iter()
-        .map(|card| WaitingApproval {
-            session_id: &card.session_id,
-            mine: card.user_email == user_email,
-        })
-        .collect()
-}
-
 /// A node at this build's own version is as new as this one, so unversioned dev builds pass.
 fn at_v2(version: &str, own: &str) -> bool {
     if version == own {
@@ -582,8 +564,12 @@ mod tests {
         assert_eq!(prompt_title("   \n"), None);
         let long = "x".repeat(200);
         let title = prompt_title(&long).unwrap();
-        assert_eq!(title.chars().count(), PROMPT_TITLE_CHARS + 1);
-        assert!(title.ends_with('…'));
+        assert_eq!(title.chars().count(), PROMPT_TITLE_CHARS);
+        assert!(!title.ends_with('…'));
+        let words = "word ".repeat(40);
+        let title = prompt_title(&words).unwrap();
+        assert!(title.chars().count() <= PROMPT_TITLE_CHARS);
+        assert!(title.ends_with("word"));
     }
 
     /// A turn id is a hyphenated UUID in either case; anything else is refused.
@@ -714,33 +700,6 @@ mod tests {
             "the same build as this one"
         );
         assert!(!at_v2("dev-build", "other"));
-    }
-
-    #[test]
-    fn a_waiting_card_is_the_member_s_only_when_it_is_theirs() {
-        let card = |session_id: &str, user_email: &str| ai_approvals::Model {
-            id: session_id.to_string(),
-            org_id: "o".to_string(),
-            session_id: session_id.to_string(),
-            user_email: user_email.to_string(),
-            tool: None,
-            status: ai_approvals::STATUS_PENDING.to_string(),
-            scope: None,
-            card: "{}".to_string(),
-            resolved: None,
-            expires_at: 1,
-            created_at: 0,
-            decided_at: None,
-        };
-        let cards = [card("s1", "dana@acme.io"), card("s2", "ari@acme.io")];
-        let waiting = waiting_chats(&cards, "dana@acme.io");
-        assert_eq!(
-            waiting
-                .iter()
-                .map(|w| (w.session_id, w.mine))
-                .collect::<Vec<_>>(),
-            [("s1", true), ("s2", false)]
-        );
     }
 
     /// An RCA run's session title is its whole rendered prompt, trimmed; any chat's is the bounded

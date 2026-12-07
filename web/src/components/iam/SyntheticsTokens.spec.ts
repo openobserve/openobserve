@@ -42,7 +42,26 @@ const token = (name: string, pre_cutover: boolean) => ({
   pre_cutover,
 });
 
-describe("SyntheticsTokens pre-cutover tokens (S4)", () => {
+const mountTokens = async (tokens: ReturnType<typeof token>[]) => {
+  vi.mocked(syntheticsService.listAgentTokens).mockResolvedValue({ data: { tokens } } as any);
+  const w = mount(SyntheticsTokens, {
+    global: {
+      plugins: [i18n, store, router],
+      provide: { store },
+      stubs: {
+        OTable: {
+          props: ["data"],
+          template: `<div><div v-for="r in data" :key="r.name"><slot name="cell-name" :row="r" /></div></div>`,
+        },
+        ORefreshButton: true,
+      },
+    },
+  });
+  await flushPromises();
+  return w;
+};
+
+describe("SyntheticsTokens pre-cutover tokens", () => {
   beforeEach(() => {
     queryClient.clear();
     vi.clearAllMocks();
@@ -50,29 +69,11 @@ describe("SyntheticsTokens pre-cutover tokens (S4)", () => {
   });
 
   it("shows the rotate banner and a Rotate required badge on each older token", async () => {
-    vi.mocked(syntheticsService.listAgentTokens).mockResolvedValue({
-      data: {
-        tokens: [
-          token("agent-token eu-1", true),
-          token("legacy-default", true),
-          token("agent-token us-2", false),
-        ],
-      },
-    } as any);
-    const w = mount(SyntheticsTokens, {
-      global: {
-        plugins: [i18n, store, router],
-        provide: { store },
-        stubs: {
-          OTable: {
-            props: ["data"],
-            template: `<div><div v-for="r in data" :key="r.name"><slot name="cell-name" :row="r" /></div></div>`,
-          },
-          ORefreshButton: true,
-        },
-      },
-    });
-    await flushPromises();
+    const w = await mountTokens([
+      token("agent-token eu-1", true),
+      token("legacy-default", true),
+      token("agent-token us-2", false),
+    ]);
     expect(w.find("[data-test='synthetics-tokens-pre-cutover-banner']").text()).toContain(
       "2 agent tokens were created before agent tokens became admin-only",
     );
@@ -85,17 +86,7 @@ describe("SyntheticsTokens pre-cutover tokens (S4)", () => {
   });
 
   it("shows no banner when every token is current", async () => {
-    vi.mocked(syntheticsService.listAgentTokens).mockResolvedValue({
-      data: { tokens: [token("agent-token us-2", false)] },
-    } as any);
-    const w = mount(SyntheticsTokens, {
-      global: {
-        plugins: [i18n, store, router],
-        provide: { store },
-        stubs: { OTable: true, ORefreshButton: true },
-      },
-    });
-    await flushPromises();
+    const w = await mountTokens([token("agent-token us-2", false)]);
     expect(w.find("[data-test='synthetics-tokens-pre-cutover-banner']").exists()).toBe(false);
   });
 });

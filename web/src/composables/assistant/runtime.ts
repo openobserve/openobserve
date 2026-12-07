@@ -47,6 +47,7 @@ import assistantService, {
   type ChatsPage,
 } from "@/services/assistant";
 import { toast } from "@/lib/feedback/Toast/useToast";
+import vuexStore from "@/stores";
 import { gt } from "@/types/i18n";
 import { copyToClipboard } from "@/utils/clipboard";
 import {
@@ -87,8 +88,9 @@ import { createHintChannel, type AssistantHintChannel } from "./hints";
 import { isFullThreadRoute, isHomeAskShown } from "./fullThreadRoute";
 import { createIndexedDbHistory } from "./historyDb";
 import { assistantClientId } from "./historyElsewhere";
-import { serverCardOf } from "./historyRecords";
+import { serverCardOf, type CardHold, type CardRef } from "./historyRecords";
 import { createLifecycle, type AssistantLifecycleRuntime } from "./lifecycle";
+import { apiProtocol, createLiveSync, domLifecycle, type LiveSync } from "./liveSync";
 import { forgetHistoryKeys, historyKeysOf, markKeptOnSignOut, readClearOnSignOut } from "./prefs";
 import { createOpenAssistant, type OpenAssistantCall } from "./openAssistant";
 import { openTabWithoutOpener, viewedChatSids } from "./uiHelpers";
@@ -144,6 +146,7 @@ export interface AssistantRuntime {
   history: AssistantHistory;
   runs: AssistantRuns;
   keepAlive: ApprovalKeepAlive;
+  liveSync: LiveSync;
   context: ShallowRef<AssistantRuntimeContext | null>;
   /** Set by `telemetryContext`; the `context.client.ui_version` of every turn (B-13). */
   uiVersion: ShallowRef<string>;
@@ -171,6 +174,7 @@ export function resetAssistantRuntimeForTests(): void {
   runtime?.history.dispose();
   runtime?.keepAlive.dispose();
   runtime?.runs.dispose();
+  runtime?.liveSync.stop();
   runtime?.lifecycle.dispose();
   runtime?.hints.close();
   runtime = null;
@@ -279,6 +283,8 @@ function buildRuntime(): AssistantRuntime {
       (sids) => pruneQueryRuns(new Set(sids)),
     );
     const capability = createAssistantCapability(capabilityDeps(context));
+    // Live sync reads the history, so the list learns of it only after both exist.
+    const liveSyncRef = shallowRef<LiveSync | null>(null);
     const history = createAssistantHistory({
       ...historyDeps(
         context,
@@ -287,6 +293,7 @@ function buildRuntime(): AssistantRuntime {
         deps,
       ),
       approvals: () => approvals,
+      polls: (org) => liveSyncRef.value?.polls(org) ?? false,
     });
     deps.history = history;
     const hosts = createHostRegistry();
@@ -317,6 +324,8 @@ function buildRuntime(): AssistantRuntime {
       endedTurns.add(hint.turnId);
       refreshUsage(hint.org);
     });
+    const liveSync = createLiveSync(liveSyncDeps(context, capability, hints, history));
+    liveSyncRef.value = liveSync;
     const runs = createRuns(
       runsDeps(
         context,
@@ -326,6 +335,7 @@ function buildRuntime(): AssistantRuntime {
         hints,
         () => history,
         pageVisible,
+        liveSync,
       ),
     );
     const keepAlive = createApprovalKeepAlive({
@@ -370,6 +380,7 @@ function buildRuntime(): AssistantRuntime {
       history,
       runs,
       keepAlive,
+      liveSync,
       context,
       uiVersion,
       openAssistant,
@@ -410,17 +421,99 @@ async function readCard(
   org: string,
   sid: string,
   turnId: string,
-  id: string,
+  card: CardRef,
   kind: ApprovalBlockData["kind"],
+  hold?: CardHold,
 ) {
-  return serverCardOf(await assistantService.getChat(org, sid), turnId, id, kind);
+  return serverCardOf(await assistantService.getChat(org, sid), turnId, card, kind, hold);
 }
 
 // The runtime outlives every container, so the list follows the active read on its own observer.
-function watchActiveChats(org: string, onChats: (chats: ChatSummaryWire[]) => void): () => void {
-  return observe<ChatsPage>(assistantActiveChatsQuery(org), (result) => {
-    if (result.data) onChats(result.data.chats);
-  });
+function watchActiveChats(
+  org: string,
+  onChats: (chats: ChatSummaryWire[]) => void,
+  live: LiveSync,
+): () => void {
+  const options = (poll: boolean) =>
+    assistantActiveChatsQuery(org, poll) as unknown as QueryObserverOptions<
+      ChatsPage,
+      Error,
+      ChatsPage,
+      ChatsPage,
+      QueryKey
+    >;
+  const observer = new QueryObserver(queryClient, options(live.polls(org)));
+  let lapse: ReturnType<typeof setTimeout> | undefined;
+  // Approval expiry and the running cutoff have no writer, so no stream event announces them.
+  const scheduleLapse = () => {
+    clearTimeout(lapse);
+    lapse = undefined;
+    const ms = assistantService.activeListValidFor(org);
+    if (live.polls(org) || ms === undefined) return;
+    lapse = setTimeout(
+      () => void observer.refetch({ cancelRefetch: false }),
+      Math.min(ms, 2 ** 31 - 1),
+    );
+  };
+  const report = (result: QueryObserverResult<ChatsPage, Error>) => {
+    if ((result.isFetched || result.isError) && result.data) onChats(result.data.chats);
+    if (result.isFetched) scheduleLapse();
+  };
+  const stop = observer.subscribe(report);
+  report(observer.getCurrentResult());
+  // A healthy stream stops the 15 s poll; any fallback brings it back (D5).
+  const stopPoll = watch(
+    () => live.polls(org),
+    (poll) => {
+      observer.setOptions(options(poll));
+      scheduleLapse();
+    },
+  );
+  return () => {
+    clearTimeout(lapse);
+    stopPoll();
+    stop();
+  };
+}
+
+// One stream per browser; every getter is lazy because the capability and the org resolve later.
+function liveSyncDeps(
+  context: ShallowRef<AssistantRuntimeContext | null>,
+  capability: AssistantCapabilityHandle,
+  hints: AssistantHintChannel,
+  history: AssistantHistory,
+): Parameters<typeof createLiveSync>[0] {
+  const baseUrl = () => String(vuexStore.state.API_ENDPOINT ?? "");
+  const chatsKey = (org: string) => assistantKeys.chats(org);
+  return {
+    enabled: () =>
+      capability.capability.value.liveSync === true && capability.capability.value.persistence,
+    org: () => context.value?.getOrg()?.identifier ?? null,
+    email: () => context.value?.getUser()?.email ?? null,
+    hints,
+    userOrgKey: computeUserOrgKey,
+    locks: locksApi(),
+    fetch: (url, init) => fetch(url, init),
+    baseUrl,
+    protocol: () => apiProtocol(baseUrl()),
+    visible: () => typeof document === "undefined" || document.visibilityState !== "hidden",
+    onLifecycle: domLifecycle,
+    read: (org) =>
+      queryClient.invalidateQueries(
+        { queryKey: assistantKeys.activeChats(org) },
+        { cancelRefetch: false },
+      ),
+    // The active list has its own coalesced read; this one refreshes the history pages only.
+    readHistory: (org) =>
+      void queryClient.invalidateQueries({
+        queryKey: chatsKey(org),
+        predicate: (query) => query.queryKey[chatsKey(org).length] !== "active",
+      }),
+    poke: (sid) => history.refreshElsewhere(sid),
+    versions: assistantService,
+    now: () => Date.now(),
+    random: Math.random,
+  };
 }
 
 // Getters, because the list is built before anything calls it and reads the runtime lazily.
@@ -432,6 +525,7 @@ function runsDeps(
   hints: AssistantHintChannel,
   history: () => AssistantHistory,
   pageVisible: Ref<boolean>,
+  liveSync: LiveSync,
 ): RunsDeps {
   return {
     store,
@@ -441,9 +535,12 @@ function runsDeps(
     org: () => context.value?.getOrg()?.identifier ?? null,
     clientId: assistantClientId,
     serverMode: () => capability().capability.value.persistence,
-    watchActive: watchActiveChats,
+    watchActive: (org, onChats) => watchActiveChats(org, onChats, liveSync),
     invalidateActive: (org) =>
-      void queryClient.invalidateQueries({ queryKey: assistantKeys.activeChats(org) }),
+      void queryClient.invalidateQueries(
+        { queryKey: assistantKeys.activeChats(org) },
+        { cancelRefetch: false },
+      ),
     reveal: (invoker) =>
       getAssistantRuntime().openAssistant({
         entryKind: "header_button",
@@ -509,6 +606,11 @@ function historyDeps(
       if (typeof document === "undefined") return () => undefined;
       document.addEventListener("visibilitychange", cb);
       return () => document.removeEventListener("visibilitychange", cb);
+    },
+    onFocus(cb) {
+      if (typeof window === "undefined") return () => undefined;
+      window.addEventListener("focus", cb);
+      return () => window.removeEventListener("focus", cb);
     },
     toast: (options) => void toast(options),
     userHash: () => (deps.hints as AssistantHintChannel).userHash(),

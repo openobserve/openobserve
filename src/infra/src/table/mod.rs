@@ -21,14 +21,14 @@ use sea_orm_migration::{MigratorTrait, SchemaManager};
 
 use crate::{db::get_orm_client_ddl, dist_lock};
 
-pub mod ai_access_requests;
 pub mod ai_actions;
 pub mod ai_approvals;
 pub mod ai_chat_feedback;
-pub mod ai_chat_imports;
 pub mod ai_chat_sessions;
 pub mod ai_chat_shares;
 pub mod ai_chat_turns;
+pub mod ai_chat_user_versions;
+pub mod ai_factory_jobs;
 pub mod ai_grants;
 pub mod ai_memory;
 pub mod ai_turn_marks;
@@ -110,8 +110,6 @@ pub mod org_storage_providers;
 pub mod org_telephony;
 pub mod org_users;
 pub mod organizations;
-#[cfg(feature = "cloud")]
-pub mod paid_overage_attribution;
 pub mod providers;
 pub mod public_dashboards;
 pub mod query_history;
@@ -134,6 +132,7 @@ pub mod secret_dependencies;
 pub mod secret_identity_jobs;
 pub mod secret_refs;
 pub mod secret_store_job_markers;
+pub mod security_entity_evaluations;
 pub mod service_identity_rules;
 pub mod service_name_aliases;
 pub mod service_streams;
@@ -157,6 +156,7 @@ pub mod slo_backfill_jobs;
 pub mod slo_budget;
 pub mod slos;
 pub mod source_maps;
+pub mod sso_write_guard;
 pub mod status_page_domains;
 pub mod status_pages;
 pub mod super_cluster_oncall;
@@ -279,6 +279,7 @@ pub async fn create_user_tables() -> Result<(), anyhow::Error> {
     user_auth_state::create_table().await?;
     // Removing a user or a membership deletes the user's AI memory in the same transaction.
     migration::create_ai_memory_tables(get_orm_client_ddl().await).await?;
+    sessions::create_table().await?;
 
     Ok(())
 }

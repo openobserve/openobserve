@@ -219,7 +219,7 @@ mod tests {
         db::get_orm_client_rw,
         secret_store::{
             capability::{
-                FgaMode, LEVEL_P1_11, LEVEL_STORE, STORE_FLOOR_VERSION, own_record, write_record_in,
+                FgaMode, LEVEL_REFS, LEVEL_STORE, STORE_FLOOR_VERSION, own_record, write_record_in,
             },
             gate,
         },
@@ -324,7 +324,7 @@ mod tests {
             .await
             .unwrap();
         change_owned_value(&bad_ciphertext.name).await;
-        publish_capabilities(LEVEL_P1_11).await;
+        publish_capabilities(LEVEL_REFS).await;
 
         let open = probe_tokens::blank_plaintext_pass().await.unwrap();
         assert_eq!((open.blanked, open.mismatched, open.skipped), (2, 2, 0));
@@ -366,7 +366,7 @@ mod tests {
                 == rotated.token
         );
 
-        // T04: the periodic repair pass seals a legacy row and then blanks its plaintext.
+        // The periodic repair pass seals a legacy row and then blanks its plaintext.
         let late = insert_legacy_named("late-legacy").await;
         let (repair, blank) = infra::secret_store::probe_token_repair::run_pass()
             .await
@@ -387,9 +387,9 @@ mod tests {
         let now = now_micros();
         let mut record = own_record(FgaMode::On, now);
         // Blanking also needs the durable latch, which only a refs-on cluster records.
-        record.refs_enabled = peer_level == LEVEL_P1_11;
+        record.refs_enabled = peer_level == LEVEL_REFS;
         let mut nodes = Vec::new();
-        for (uuid, level) in [("local", LEVEL_P1_11), ("peer", peer_level)] {
+        for (uuid, level) in [("local", LEVEL_REFS), ("peer", peer_level)] {
             record.level = level;
             write_record_in(coordinator, uuid, &record).await.unwrap();
             nodes.push(Node {
@@ -403,8 +403,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            gate::all_live_nodes_at_level(LEVEL_P1_11),
-            peer_level == LEVEL_P1_11
+            gate::all_live_nodes_at_level(LEVEL_REFS),
+            peer_level == LEVEL_REFS
         );
     }
 

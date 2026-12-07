@@ -308,6 +308,7 @@ mod m20261227_000001_add_autoresolve_plan_history;
 mod m20261227_000001_status_page_domain_manager;
 mod m20261228_000001_add_autoresolve_run_incident;
 mod m20261229_000001_add_source_stream_to_llm_annotation_queue_items;
+mod m20261229_000001_create_ai_factory_jobs;
 mod m20261230_000001_create_org_secret_store;
 mod m20261230_000002_create_secret_store_jobs;
 mod m20261230_000003_add_secret_store_columns;
@@ -317,6 +318,13 @@ mod m20261230_000006_probe_token_partial_unique;
 mod m20261230_000007_add_requested_by_to_oncall_responses;
 mod m20261230_000008_add_autoresolve_step_sent_values;
 mod m20261230_000009_drop_pre_upgrade_secret_store_kv;
+mod m20261230_000010_create_ai_chat_user_versions;
+mod m20261231_000001_fold_ai_assistant_tables;
+mod m20261231_000002_drop_secret_backend_cache_ages;
+mod m20261231_000003_add_alert_warning_destinations;
+mod m20261231_000004_add_autoresolve_run_declined_by;
+mod m20261231_000005_create_security_entity_evaluations;
+mod m20261231_000006_move_system_templates_to_meta;
 /// Shared body of the two `folder_id` migrations above; not a migration itself.
 mod workflow_folder_id;
 
@@ -716,6 +724,12 @@ pub(crate) fn autoresolve_step_sent_values_migration_for_test()
     m20261230_000008_add_autoresolve_step_sent_values::Migration
 }
 
+#[cfg(any(test, feature = "test-utils"))]
+pub(crate) fn autoresolve_run_declined_by_migration_for_test()
+-> m20261231_000004_add_autoresolve_run_declined_by::Migration {
+    m20261231_000004_add_autoresolve_run_declined_by::Migration
+}
+
 /// Run the v1 run-pointer backfill over the current rows, for tests in any crate.
 #[cfg(any(test, feature = "test-utils"))]
 pub(crate) async fn backfill_v1_rca_pointer(db: &sea_orm::DatabaseConnection) -> Result<(), DbErr> {
@@ -1073,6 +1087,14 @@ impl MigratorTrait for Migrator {
             Box::new(m20261230_000007_add_requested_by_to_oncall_responses::Migration),
             Box::new(m20261230_000008_add_autoresolve_step_sent_values::Migration),
             Box::new(m20261230_000009_drop_pre_upgrade_secret_store_kv::Migration),
+            Box::new(m20261230_000010_create_ai_chat_user_versions::Migration),
+            Box::new(m20261231_000001_fold_ai_assistant_tables::Migration),
+            Box::new(m20261229_000001_create_ai_factory_jobs::Migration),
+            Box::new(m20261231_000002_drop_secret_backend_cache_ages::Migration),
+            Box::new(m20261231_000003_add_alert_warning_destinations::Migration),
+            Box::new(m20261231_000004_add_autoresolve_run_declined_by::Migration),
+            Box::new(m20261231_000005_create_security_entity_evaluations::Migration),
+            Box::new(m20261231_000006_move_system_templates_to_meta::Migration),
         ]
     }
 }
@@ -1242,6 +1264,14 @@ mod tests {
         (181, "m20261227_000001_status_page_domain_manager"),
         (182, "m20261230_000007_add_requested_by_to_oncall_responses"),
         (183, "m20261230_000009_drop_pre_upgrade_secret_store_kv"),
+        (184, "m20261230_000010_create_ai_chat_user_versions"),
+        (185, "m20261231_000001_fold_ai_assistant_tables"),
+        (186, "m20261229_000001_create_ai_factory_jobs"),
+        (187, "m20261231_000002_drop_secret_backend_cache_ages"),
+        (188, "m20261231_000003_add_alert_warning_destinations"),
+        (189, "m20261231_000004_add_autoresolve_run_declined_by"),
+        (190, "m20261231_000005_create_security_entity_evaluations"),
+        (191, "m20261231_000006_move_system_templates_to_meta"),
     ];
 
     // Two branches that each claim the next version merge cleanly, so a reused number must fail
@@ -1321,6 +1351,10 @@ mod tests {
 
         for (earlier, later) in [
             (
+                "m20261213_000001_retire_compiled_default_templates",
+                "m20261231_000006_move_system_templates_to_meta",
+            ),
+            (
                 "m20261224_000001_delete_cli_ai_toolsets",
                 "m20261230_000001_create_org_secret_store",
             ),
@@ -1343,6 +1377,10 @@ mod tests {
             (
                 "m20261230_000005_create_secret_backends",
                 "m20261230_000006_probe_token_partial_unique",
+            ),
+            (
+                "m20261230_000005_create_secret_backends",
+                "m20261231_000002_drop_secret_backend_cache_ages",
             ),
             (
                 "m20261230_000006_probe_token_partial_unique",
@@ -1459,6 +1497,14 @@ mod tests {
             (
                 "m20261225_000001_create_autoresolve_tables",
                 "m20261228_000001_add_autoresolve_run_incident",
+            ),
+            (
+                "m20261225_000013_create_paid_overage_attribution",
+                "m20261231_000001_fold_ai_assistant_tables",
+            ),
+            (
+                "m20261225_000015_ai_chat_sessions_branched_from",
+                "m20261231_000001_fold_ai_assistant_tables",
             ),
             (
                 "m20251204_000001_create_alert_incidents_table",
@@ -1579,6 +1625,10 @@ mod tests {
             (
                 "m20261225_000008_add_history_to_ai_chat_sessions",
                 "m20261225_000015_ai_chat_sessions_branched_from",
+            ),
+            (
+                "m20261225_000015_ai_chat_sessions_branched_from",
+                "m20261230_000010_create_ai_chat_user_versions",
             ),
             (
                 "m20261225_000005_create_ai_actions",

@@ -21,16 +21,14 @@ use axum::{extract::Path, response::Response};
 #[cfg(feature = "enterprise")]
 use common::meta::http::HttpResponse;
 #[cfg(feature = "enterprise")]
-use config::meta::secret_store::api::{
-    BackendGrantsResponse, BackendIdentityResponse, BackendListPage, BackendTestResponse,
-    CreateBackendResponse, IdentityAccepted, IdentityJobsResponse, RetryIdentityRequest,
-    SecretErrorBody, TrustTemplateResponse,
-};
+use config::meta::secret_store::api::RetryIdentityRequest;
 use config::meta::secret_store::{
     api::{
-        BackendCredentialRequest, BackendGrants, BackendTestRequest, CreateBackendRequest,
-        DeleteBackendQuery, IdentityJobsQuery, PutBackendIdentityRequest, TrustTemplateQuery,
-        UpdateBackendRequest,
+        BackendCredentialRequest, BackendGrants, BackendGrantsResponse, BackendIdentityResponse,
+        BackendListPage, BackendTestRequest, BackendTestResponse, CreateBackendRequest,
+        CreateBackendResponse, DeleteBackendQuery, IdentityAccepted, IdentityJobsQuery,
+        IdentityJobsResponse, PutBackendIdentityRequest, SecretErrorBody, TrustTemplateQuery,
+        TrustTemplateResponse, UpdateBackendRequest,
     },
     external::BackendKind,
 };
@@ -48,7 +46,7 @@ use super::{caller, empty_reply, json_reply, store_error};
 #[cfg(feature = "enterprise")]
 use crate::service::auth::UserEmail;
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     get,
     path = "/{org_id}/secrets/backends",
     context_path = "/api",
@@ -71,27 +69,7 @@ use crate::service::auth::UserEmail;
         ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "list"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    get,
-    path = "/{org_id}/secrets/backends",
-    context_path = "/api",
-    operation_id = "ListSecretBackends",
-    tag = "Secrets",
-    summary = "List external secret backends",
-    description = "Lists the external secret backends the caller can see. Credentials are write-only and never returned.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-    ),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "list"}))
-    )
-))]
+)]
 pub async fn list_backends(
     Path(org_id): Path<String>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
@@ -113,7 +91,7 @@ pub async fn list_backends(
     }
 }
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     post,
     path = "/{org_id}/secrets/backends",
     context_path = "/api",
@@ -137,28 +115,7 @@ pub async fn list_backends(
         ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "create"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    post,
-    path = "/{org_id}/secrets/backends",
-    context_path = "/api",
-    operation_id = "CreateSecretBackend",
-    tag = "Secrets",
-    summary = "Create an external secret backend",
-    description = "Creates an external secret backend; it serves only after a passing connection test. Credentials are write-only and never returned.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-    ),
-    request_body(content = CreateBackendRequest, content_type = "application/json"),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "create"}))
-    )
-))]
+)]
 pub async fn create_backend(
     Path(org_id): Path<String>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
@@ -180,7 +137,7 @@ pub async fn create_backend(
     }
 }
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     put,
     path = "/{org_id}/secrets/backends/{backend_id}",
     context_path = "/api",
@@ -205,29 +162,7 @@ pub async fn create_backend(
         ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    put,
-    path = "/{org_id}/secrets/backends/{backend_id}",
-    context_path = "/api",
-    operation_id = "UpdateSecretBackend",
-    tag = "Secrets",
-    summary = "Update an external secret backend",
-    description = "Updates the backend's name, description, settings or path prefixes. Credentials are write-only and never returned.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-        ("backend_id" = String, Path, description = "Backend ID"),
-    ),
-    request_body(content = UpdateBackendRequest, content_type = "application/json"),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
-    )
-))]
+)]
 pub async fn update_backend(
     Path(path): Path<(String, String)>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
@@ -250,7 +185,7 @@ pub async fn update_backend(
     }
 }
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     delete,
     path = "/{org_id}/secrets/backends/{backend_id}",
     context_path = "/api",
@@ -275,29 +210,7 @@ pub async fn update_backend(
         ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "delete"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    delete,
-    path = "/{org_id}/secrets/backends/{backend_id}",
-    context_path = "/api",
-    operation_id = "DeleteSecretBackend",
-    tag = "Secrets",
-    summary = "Delete an external secret backend",
-    description = "Deletes the backend; with pointers it needs force=true. Credentials are write-only and never returned.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-        ("backend_id" = String, Path, description = "Backend ID"),
-        DeleteBackendQuery,
-    ),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "delete"}))
-    )
-))]
+)]
 pub async fn delete_backend(
     Path(path): Path<(String, String)>,
     #[cfg(feature = "enterprise")] Query(query): Query<DeleteBackendQuery>,
@@ -327,7 +240,7 @@ pub async fn delete_backend(
     }
 }
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     put,
     path = "/{org_id}/secrets/backends/{backend_id}/credential",
     context_path = "/api",
@@ -352,29 +265,7 @@ pub async fn delete_backend(
         ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    put,
-    path = "/{org_id}/secrets/backends/{backend_id}/credential",
-    context_path = "/api",
-    operation_id = "PutSecretBackendCredential",
-    tag = "Secrets",
-    summary = "Replace an external secret backend credential",
-    description = "Stores the backend's static credential. Credentials are write-only and never returned.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-        ("backend_id" = String, Path, description = "Backend ID"),
-    ),
-    request_body(content = BackendCredentialRequest, content_type = "application/json"),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
-    )
-))]
+)]
 pub async fn put_backend_credential(
     Path(path): Path<(String, String)>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
@@ -398,7 +289,7 @@ pub async fn put_backend_credential(
     }
 }
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     post,
     path = "/{org_id}/secrets/backends/{backend_id}/test",
     context_path = "/api",
@@ -423,29 +314,7 @@ pub async fn put_backend_credential(
         ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    post,
-    path = "/{org_id}/secrets/backends/{backend_id}/test",
-    context_path = "/api",
-    operation_id = "TestSecretBackend",
-    tag = "Secrets",
-    summary = "Test an external secret backend",
-    description = "Tests the backend connection, optionally for one locator, and returns a status only. Secret values are never returned.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-        ("backend_id" = String, Path, description = "Backend ID"),
-    ),
-    request_body(content = BackendTestRequest, content_type = "application/json"),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
-    )
-))]
+)]
 pub async fn test_backend(
     Path(path): Path<(String, String)>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
@@ -468,7 +337,7 @@ pub async fn test_backend(
     }
 }
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     get,
     path = "/{org_id}/secrets/backends/{backend_id}/grants",
     context_path = "/api",
@@ -492,28 +361,7 @@ pub async fn test_backend(
         ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "get"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    get,
-    path = "/{org_id}/secrets/backends/{backend_id}/grants",
-    context_path = "/api",
-    operation_id = "GetSecretBackendGrants",
-    tag = "Secrets",
-    summary = "Get external secret backend grants",
-    description = "Lists the roles granted rights on this backend. Secret values are never returned.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-        ("backend_id" = String, Path, description = "Backend ID"),
-    ),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "get"}))
-    )
-))]
+)]
 pub async fn get_backend_grants(
     Path(path): Path<(String, String)>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
@@ -538,7 +386,7 @@ pub async fn get_backend_grants(
     }
 }
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     put,
     path = "/{org_id}/secrets/backends/{backend_id}/grants",
     context_path = "/api",
@@ -563,29 +411,7 @@ pub async fn get_backend_grants(
         ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    put,
-    path = "/{org_id}/secrets/backends/{backend_id}/grants",
-    context_path = "/api",
-    operation_id = "PutSecretBackendGrants",
-    tag = "Secrets",
-    summary = "Replace external secret backend grants",
-    description = "Replaces the roles granted rights on this backend. Secret values are never returned.",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-        ("backend_id" = String, Path, description = "Backend ID"),
-    ),
-    request_body(content = BackendGrants, content_type = "application/json"),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
-    )
-))]
+)]
 pub async fn put_backend_grants(
     Path(path): Path<(String, String)>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
@@ -608,7 +434,7 @@ pub async fn put_backend_grants(
     }
 }
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     get,
     path = "/{org_id}/secrets/backends/{backend_id}/identity",
     context_path = "/api",
@@ -631,27 +457,7 @@ pub async fn put_backend_grants(
         ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "get"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    get,
-    path = "/{org_id}/secrets/backends/{backend_id}/identity",
-    context_path = "/api",
-    operation_id = "GetSecretBackendIdentity",
-    tag = "Secrets",
-    summary = "Get a backend identity",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-        ("backend_id" = String, Path, description = "Backend ID"),
-    ),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "get"}))
-    )
-))]
+)]
 pub async fn get_backend_identity(
     Path(path): Path<(String, String)>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
@@ -678,7 +484,7 @@ pub async fn get_backend_identity(
     }
 }
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     get,
     path = "/{org_id}/secrets/backends/{backend_id}/trust_template",
     context_path = "/api",
@@ -702,28 +508,7 @@ pub async fn get_backend_identity(
         ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "get"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    get,
-    path = "/{org_id}/secrets/backends/{backend_id}/trust_template",
-    context_path = "/api",
-    operation_id = "GetSecretBackendTrustTemplate",
-    tag = "Secrets",
-    summary = "Get a backend trust template",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-        ("backend_id" = String, Path, description = "Backend ID"),
-        TrustTemplateQuery,
-    ),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "get"}))
-    )
-))]
+)]
 pub async fn get_backend_trust_template(
     Path(path): Path<(String, String)>,
     #[cfg(feature = "enterprise")] Query(query): Query<TrustTemplateQuery>,
@@ -757,7 +542,7 @@ pub async fn get_backend_trust_template(
     }
 }
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     post,
     path = "/{org_id}/secrets/backends/{backend_id}/identity/rotate",
     context_path = "/api",
@@ -780,27 +565,7 @@ pub async fn get_backend_trust_template(
         ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    post,
-    path = "/{org_id}/secrets/backends/{backend_id}/identity/rotate",
-    context_path = "/api",
-    operation_id = "RotateSecretBackendIdentity",
-    tag = "Secrets",
-    summary = "Request backend identity rotation",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-        ("backend_id" = String, Path, description = "Backend ID"),
-    ),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
-    )
-))]
+)]
 pub async fn rotate_backend_identity(
     Path(path): Path<(String, String)>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
@@ -820,7 +585,7 @@ pub async fn rotate_backend_identity(
     }
 }
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     put,
     path = "/{org_id}/secrets/backend_identities/{target_org}/{provider}",
     context_path = "/api",
@@ -845,29 +610,7 @@ pub async fn rotate_backend_identity(
         ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    put,
-    path = "/{org_id}/secrets/backend_identities/{target_org}/{provider}",
-    context_path = "/api",
-    operation_id = "PutSecretBackendIdentity",
-    tag = "Secrets",
-    summary = "Set a manual backend identity",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-        ("target_org" = String, Path, description = "Target organization ID"),
-        ("provider" = BackendKind, Path, description = "Provider kind"),
-    ),
-    request_body(content = PutBackendIdentityRequest, content_type = "application/json"),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
-    )
-))]
+)]
 pub async fn put_backend_identity(
     #[cfg(feature = "enterprise")] Path(path): Path<(String, String, BackendKind)>,
     #[cfg(not(feature = "enterprise"))] Path(path): Path<(String, String, String)>,
@@ -891,7 +634,7 @@ pub async fn put_backend_identity(
     }
 }
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     get,
     path = "/{org_id}/secrets/identity_jobs",
     context_path = "/api",
@@ -914,27 +657,7 @@ pub async fn put_backend_identity(
         ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "get"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    get,
-    path = "/{org_id}/secrets/identity_jobs",
-    context_path = "/api",
-    operation_id = "ListSecretIdentityJobs",
-    tag = "Secrets",
-    summary = "List identity provisioning runs",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-        IdentityJobsQuery,
-    ),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "get"}))
-    )
-))]
+)]
 pub async fn list_identity_jobs(
     Path(path): Path<String>,
     #[cfg(feature = "enterprise")] Query(query): Query<IdentityJobsQuery>,
@@ -958,7 +681,7 @@ pub async fn list_identity_jobs(
     }
 }
 
-#[cfg_attr(feature = "enterprise", utoipa::path(
+#[utoipa::path(
     post,
     path = "/{org_id}/secrets/identities/{target_org}/{provider}/retry",
     context_path = "/api",
@@ -983,29 +706,7 @@ pub async fn list_identity_jobs(
         ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
     )
-))]
-#[cfg_attr(not(feature = "enterprise"), utoipa::path(
-    post,
-    path = "/{org_id}/secrets/identities/{target_org}/{provider}/retry",
-    context_path = "/api",
-    operation_id = "RetrySecretBackendIdentity",
-    tag = "Secrets",
-    summary = "Retry identity provisioning",
-    security(("Authorization" = [])),
-    params(
-        ("org_id" = String, Path, description = "Organization ID"),
-        ("target_org" = String, Path, description = "Target organization ID"),
-        ("provider" = BackendKind, Path, description = "Provider kind"),
-    ),
-    request_body(content = ref("#/components/schemas/RetryIdentityRequest"), description = "May be omitted; force_switch defaults to false", content_type = "application/json"),
-    responses(
-        (status = 403, description = "Not available in this edition", content_type = "application/json"),
-    ),
-    extensions(
-        ("x-o2-mcp" = json!({"enabled": false})),
-        ("x-o2-ratelimit" = json!({"module": "Secrets", "operation": "update"}))
-    )
-))]
+)]
 pub async fn retry_backend_identity(
     #[cfg(feature = "enterprise")] Path(path): Path<(String, String, BackendKind)>,
     #[cfg(not(feature = "enterprise"))] Path(path): Path<(String, String, String)>,

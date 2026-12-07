@@ -1365,8 +1365,6 @@ mod tests {
                 credential_rev: Set(ksuid()),
                 state: Set("active".into()),
                 backend_rev: Set(ksuid()),
-                ttl_secs: Set(300),
-                stale_max_secs: Set(600),
                 created_by: Set("user".into()),
                 updated_by: Set("user".into()),
                 created_at: Set(1),
@@ -2120,7 +2118,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn d229_pointer_authentication_precedes_every_provider_fetch() {
+    async fn pointer_authentication_precedes_every_provider_fetch() {
         let Some(f) = Fixture::new(ConsumerType::AlertDestination).await else {
             return;
         };
@@ -2219,7 +2217,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn d229_owner_and_ad_class_swaps_refuse_both_sources() {
+    async fn owner_and_ad_class_swaps_refuse_both_sources() {
         let Some(f) = Fixture::new(ConsumerType::AlertDestination).await else {
             return;
         };
@@ -2250,7 +2248,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn d230_probe_token_still_resolves_with_store_disabled() {
+    async fn probe_token_still_resolves_with_store_disabled() {
         let Some(f) = Fixture::new(ConsumerType::SyntheticsCheck).await else {
             return;
         };
@@ -2293,7 +2291,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn d29_draft_with_store_refs_refuses_before_any_read() {
+    async fn draft_with_store_refs_refuses_before_any_read() {
         let conn = MockDatabase::new(DatabaseBackend::Sqlite).into_connection();
         let s = snapshot(ConsumerType::AlertDestination);
         for fields in [
@@ -2315,7 +2313,7 @@ mod tests {
     }
 
     #[test]
-    fn d253_store_modules_read_the_primary() {
+    fn store_modules_read_the_primary() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/secret_store");
         for entry in fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();

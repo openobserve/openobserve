@@ -16,7 +16,7 @@
 import { describe, expect, it } from "vitest";
 
 import { stepsOf } from "@/composables/assistant/evidence";
-import type { ContentBlock } from "@/ts/interfaces/chat";
+import type { ChatMessage, ContentBlock } from "@/ts/interfaces/chat";
 import { gt, raw } from "@/types/i18n";
 
 import { queryFragments, stepLine, stepVerb } from "./evidenceText";
@@ -96,6 +96,87 @@ describe("stepLine / stepVerb", () => {
     expect(lineOf({ tool: "o2_StreamList", call_id: "c" })).toBe(
       "Listed streams · stopped before it finished",
     );
+  });
+});
+
+describe("a queued delete's row", () => {
+  const ask: ContentBlock = {
+    type: "tool_call",
+    tool: "o2_delete",
+    call_id: "d1",
+    callArgs: { resource_type: "stream", name: "app_logs" },
+  } as ContentBlock;
+  const card = {
+    type: "approval",
+    approval: { id: "card-1", kind: "delete", targets: [{ type: "stream", name: "app_logs" }] },
+  } as unknown as ContentBlock;
+  const decided = (resolved: Record<string, unknown>) =>
+    ({ type: "approval_result", resolved: { id: "card-1", ...resolved } }) as ContentBlock;
+  const rowOf = (blocks: ContentBlock[]) =>
+    stepsOf({ role: "assistant", content: raw(""), contentBlocks: blocks }, "acme")[0];
+
+  const answer = (blocks: ContentBlock[]) =>
+    ({ role: "assistant", content: raw(""), contentBlocks: blocks }) as ChatMessage;
+  const done = { ...ask, stepState: "done" } as ContentBlock;
+
+  it("is a request, never a deletion, while its card waits", () => {
+    const live = answer([done]);
+    for (const step of [
+      rowOf([ask, card]),
+      stepsOf(live, "acme", { messages: [live], live: true })[0],
+    ]) {
+      expect(step.kind).toBe("delete_request");
+      expect(step.state).toBe("waiting");
+      expect(stepLine(step, gt)).toBe("Asked to delete app_logs");
+    }
+  });
+
+  it("deleted nothing when its turn ended without a card or before the step finished", () => {
+    const ended = answer([done]);
+    for (const step of [
+      rowOf([done]),
+      stepsOf(ended, "acme", { messages: [ended], live: false })[0],
+      rowOf([{ ...ask, call_id: "d1" } as ContentBlock]),
+    ]) {
+      expect([step.state, stepLine(step, gt)]).toEqual(["interrupted", "app_logs not deleted"]);
+    }
+  });
+
+  it("reads a decision a later turn made on its card", () => {
+    const first = answer([ask, card]);
+    const withdrawn = answer([decided({ approved: false, withdrawn: true })]);
+    const step = stepsOf(first, "acme", { messages: [first, withdrawn], live: false })[0];
+    expect([step.state, stepLine(step, gt)]).toEqual(["interrupted", "app_logs not deleted"]);
+    const approved = answer([decided({ approved: true })]);
+    expect(stepsOf(first, "acme", { messages: [first, approved], live: true })[0].state).toBe(
+      "done",
+    );
+  });
+
+  it("follows the decision on its card", () => {
+    const approved = rowOf([
+      ask,
+      card,
+      decided({ approved: true, items: [{ type: "stream", name: "app_logs", status: "done" }] }),
+    ]);
+    expect([approved.state, stepLine(approved, gt)]).toEqual(["done", "Deleted app_logs"]);
+    for (const resolved of [{ approved: false }, { approved: false, expired: true }]) {
+      const denied = rowOf([ask, card, decided(resolved)]);
+      expect([denied.state, stepLine(denied, gt)]).toEqual(["interrupted", "app_logs not deleted"]);
+    }
+    const failed = rowOf([
+      ask,
+      card,
+      decided({ approved: true, outcome: "failed", detail: "403" }),
+    ]);
+    expect(failed.state).toBe("failed");
+  });
+
+  it("keeps a named delete, which runs only after approval, as a deletion", () => {
+    const step = rowOf([
+      { type: "tool_call", tool: "DeleteDashboard", stepState: "done", callArgs: { name: "x" } },
+    ]);
+    expect(stepLine(step, gt)).toBe("Deleted x");
   });
 });
 

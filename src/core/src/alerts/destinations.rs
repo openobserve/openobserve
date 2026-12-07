@@ -1252,6 +1252,13 @@ async fn save_internal(
     {
         return Err(SecretRefusal::from(SecretErrorCode::PinHostsEmpty).into());
     }
+    if let Module::Alert {
+        destination_type, ..
+    } = &destination.module
+    {
+        super::notifications::servicenow::check(destination_type)
+            .map_err(DestinationError::ServiceNowSignIn)?;
+    }
     let slots = if store_refs_enabled {
         destination_slots(&destination, previous.as_ref())?
     } else {
@@ -1331,8 +1338,8 @@ async fn prepare_template(destination: &mut Destination) -> Result<(), Destinati
         }
     }
 
-    // The write stores null for a name it finds no row for, so refuse it here. The lookup falls
-    // back to the default org and follows renames; the canonical name is what the write resolves.
+    // The write fails on a name it finds no row for, so refuse it here with a clear error. The
+    // lookup reads the default org only for a system template and follows renames.
     if let Module::Alert {
         template: Some(template_name),
         ..
@@ -1503,8 +1510,16 @@ fn pointer_component(key: &str) -> String {
 }
 
 fn is_pagerduty(destination: &Destination) -> bool {
-    use super::notifications::platform::{Platform, platform_of};
-    matches!(&destination.module, Module::Alert { destination_type, .. } if platform_of(destination_type) == Some(Platform::PagerDuty))
+    metadata_platform(destination) == "pagerduty"
+}
+
+fn metadata_platform(destination: &Destination) -> &'static str {
+    match &destination.module {
+        Module::Alert {
+            destination_type, ..
+        } => super::notifications::platform::metadata_slot_platform(destination_type),
+        Module::Pipeline { .. } => "",
+    }
 }
 
 fn destination_slots(
@@ -1531,11 +1546,7 @@ fn destination_slots(
                 &previous,
             )?;
         }
-        let platform = if is_pagerduty(destination) {
-            "pagerduty"
-        } else {
-            ""
-        };
+        let platform = metadata_platform(destination);
         for (key, value) in &ep.metadata {
             refuse_tokens(key)?;
             let slot = Slot::Metadata {
@@ -2348,7 +2359,7 @@ mod tests {
                         SecretErrorCode::StoreGateClosed,
                     );
                     assert!(
-                        table::templates::get_own(&f.org, "prebuilt_pagerduty")
+                        table::templates::get(&f.org, "prebuilt_pagerduty")
                             .await
                             .unwrap()
                             .is_none()
@@ -2410,32 +2421,11 @@ mod tests {
         }
 
         #[test]
-        fn human_send_authorizes_ref_free_and_rejects_unsaved_destinations() {
-            crate::ssrf_test_support::isolated(
-                concat!(
-                    module_path!(),
-                    "::human_send_authorizes_ref_free_and_rejects_unsaved_destinations"
-                ),
-                &[("O2_SECRET_STORE_REFS_ENABLED", "true")],
-                || async {
-                    let f = Fixture::new();
-                    authorize_human_send(&f.root, &f.destination("literal"))
-                        .await
-                        .unwrap();
-                    let refused = authorize_human_send(&f.root, &f.destination(TOKEN))
-                        .await
-                        .unwrap_err();
-                    assert_eq!(refused.code, SecretErrorCode::SecretUnbound);
-                },
-            );
-        }
-
-        #[test]
-        fn t22_super_cluster_ref_save_is_store_disabled() {
+        fn a_super_cluster_ref_save_is_store_disabled() {
             run(
                 concat!(
                     module_path!(),
-                    "::t22_super_cluster_ref_save_is_store_disabled"
+                    "::a_super_cluster_ref_save_is_store_disabled"
                 ),
                 true,
                 async {
@@ -2460,6 +2450,9 @@ mod tests {
                 true,
                 async {
                     let f = Fixture::new();
+                    authorize_human_send(&f.root, &f.destination("literal"))
+                        .await
+                        .unwrap();
                     let mut unbound = f.destination(TOKEN);
                     unbound.id = Some(ksuid().parse().unwrap());
                     let refused = authorize_human_send(&f.root, &unbound).await.unwrap_err();
@@ -2659,11 +2652,11 @@ mod tests {
         }
 
         #[test]
-        fn missing_variable_dependencies_follow_secret_role_visibility() {
+        fn missing_secrets_and_variables_follow_secret_role_visibility() {
             run(
                 concat!(
                     module_path!(),
-                    "::missing_variable_dependencies_follow_secret_role_visibility"
+                    "::missing_secrets_and_variables_follow_secret_role_visibility"
                 ),
                 true,
                 async {
@@ -2691,6 +2684,22 @@ mod tests {
                             code,
                         );
                         assert_eq!(absent.secret.as_deref(), Some("MISSING"));
+                        let mut destination = f.destination("Bearer {{secrets.MISSING}}");
+                        destination.id = Some(ksuid().parse().unwrap());
+                        let slots = destination_slots(&destination, None).unwrap();
+                        let refused = prepare_bind(
+                            get_orm_client_rw().await,
+                            &destination,
+                            None,
+                            &slots,
+                            &actor,
+                            &[],
+                        )
+                        .await
+                        .err()
+                        .unwrap();
+                        assert_eq!(refused.code, code);
+                        assert_eq!(refused.secret.as_deref(), Some("MISSING"));
                         if code == SecretErrorCode::SecretUseDenied {
                             let variable = f.variable("MISSING").await;
                             f.allow(&variable).await;
@@ -2752,7 +2761,7 @@ mod tests {
                         SecretErrorCode::StoreGateClosed,
                     );
                     assert!(
-                        infra::table::templates::get_own(&f.org, "prebuilt_pagerduty")
+                        infra::table::templates::get(&f.org, "prebuilt_pagerduty")
                             .await
                             .unwrap()
                             .is_none()
@@ -2874,61 +2883,52 @@ mod tests {
                     let f = Fixture::new();
                     let row = f.secret(PinMode::Hosts, ORG_ENV).await;
                     f.allow(&row).await;
-                    for (platform, key) in [
+                    for (index, (platform, key)) in [
                         ("servicenow", "routing_key"),
+                        ("servicenow", "servicenow_username"),
+                        ("servicenow", "servicenow_password"),
                         ("pagerduty", "note"),
+                        ("pagerduty", "servicenow_password"),
                         ("custom", "routing_key"),
                         ("pagerduty", "routing_key"),
-                    ] {
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
                         let mut dest = f.destination("literal");
+                        dest.name = format!("webhook{index}");
                         let ep = endpoint(&mut dest);
                         ep.destination_type = Some(platform.into());
+                        // A valid Basic sign-in, so only the metadata slot rule can refuse.
+                        if platform == "servicenow" {
+                            ep.headers = None;
+                            ep.metadata.extend([
+                                ("servicenow_auth".into(), "basic".into()),
+                                ("servicenow_username".into(), "abcd".into()),
+                                ("servicenow_password".into(), TOKEN.into()),
+                            ]);
+                        }
                         ep.metadata.insert(key.into(), TOKEN.into());
                         let result = f.save(dest, true).await;
-                        if platform == "pagerduty" && key == "routing_key" {
-                            let (_, bind) = result.unwrap();
-                            assert_eq!(bind.unwrap().refs[0].secret_id, row.id);
-                        } else {
-                            refusal(result.unwrap_err(), SecretErrorCode::RefNotAllowedInField);
+                        match (platform, key) {
+                            ("pagerduty", "routing_key")
+                            | ("servicenow", "servicenow_password") => {
+                                let (_, bind) = result.unwrap();
+                                assert_eq!(bind.unwrap().refs[0].secret_id, row.id);
+                            }
+                            ("pagerduty", "servicenow_password") => assert!(
+                                matches!(
+                                    result,
+                                    Err(DestinationSaveError::Destination(
+                                        DestinationError::ServiceNowSignIn(_)
+                                    ))
+                                ),
+                                "{platform} {key}"
+                            ),
+                            _ => {
+                                refusal(result.unwrap_err(), SecretErrorCode::RefNotAllowedInField);
+                            }
                         }
-                    }
-                },
-            );
-        }
-
-        #[test]
-        fn missing_secret_is_not_found_for_org_admins_and_hidden_from_members() {
-            run(
-                concat!(
-                    module_path!(),
-                    "::missing_secret_is_not_found_for_org_admins_and_hidden_from_members"
-                ),
-                true,
-                async {
-                    for (role, code) in [
-                        (UserRole::Root, SecretErrorCode::SecretNotFound),
-                        (UserRole::Admin, SecretErrorCode::SecretNotFound),
-                        (UserRole::Editor, SecretErrorCode::SecretUseDenied),
-                        (UserRole::Viewer, SecretErrorCode::SecretUseDenied),
-                    ] {
-                        let f = Fixture::new();
-                        let mut destination = f.destination("Bearer {{secrets.MISSING}}");
-                        destination.id = Some(ksuid().parse().unwrap());
-                        let slots = destination_slots(&destination, None).unwrap();
-                        let actor = SavePrincipal { role, ..f.root };
-                        let refused = prepare_bind(
-                            get_orm_client_rw().await,
-                            &destination,
-                            None,
-                            &slots,
-                            &actor,
-                            &[],
-                        )
-                        .await
-                        .err()
-                        .unwrap();
-                        assert_eq!(refused.code, code);
-                        assert_eq!(refused.secret.as_deref(), Some("MISSING"));
                     }
                 },
             );
@@ -3186,11 +3186,11 @@ mod tests {
         }
 
         #[test]
-        fn a_vars_ref_naming_a_secret_is_refused_at_save() {
+        fn a_vars_ref_naming_a_secret_is_refused_at_save_and_after_the_use_check() {
             run(
                 concat!(
                     module_path!(),
-                    "::a_vars_ref_naming_a_secret_is_refused_at_save"
+                    "::a_vars_ref_naming_a_secret_is_refused_at_save_and_after_the_use_check"
                 ),
                 true,
                 async {
@@ -3203,22 +3203,6 @@ mod tests {
                         .unwrap_err();
                     let refused = refusal(err, SecretErrorCode::SecretKindMismatch);
                     assert_eq!(refused.secret.as_deref(), Some("TOKEN"));
-                },
-            );
-        }
-
-        #[test]
-        fn a_vars_ref_naming_a_secret_is_refused_after_the_use_check() {
-            run(
-                concat!(
-                    module_path!(),
-                    "::a_vars_ref_naming_a_secret_is_refused_after_the_use_check"
-                ),
-                true,
-                async {
-                    let f = Fixture::new();
-                    let secret = f.secret(PinMode::Hosts, ORG_ENV).await;
-                    f.allow(&secret).await;
                     let editor = SavePrincipal {
                         user_id: "editor@example.org".into(),
                         role: UserRole::Editor,
@@ -3907,12 +3891,13 @@ mod tests {
         }
     }
 
-    /// An unknown name is refused; a name only the default org holds still saves.
+    /// An unknown name and a user template of the `_meta` org are refused; a system template
+    /// of the `_meta` org still saves.
     #[tokio::test]
-    async fn test_save_refuses_an_unknown_template_and_keeps_the_default_org_fallback() {
+    async fn test_save_refuses_an_unknown_template_and_shares_only_system_templates() {
         meta_store().await;
         let org_id = "test_org_unknown_template";
-        let shared = "b22_shared_template";
+        let (user, system) = ("b22_shared_template", "o2_default_b22_shared_template");
         let _ = db::alerts::destinations::delete(org_id, "b22_typo").await;
         let _ = db::alerts::destinations::delete(org_id, "b22_shared").await;
 
@@ -3929,38 +3914,49 @@ mod tests {
         );
         assert_eq!(err.to_string(), "template 'no_such_t' does not exist");
 
-        infra::table::templates::put(Template {
-            org_id: config::DEFAULT_ORG.to_string(),
-            name: shared.to_string(),
-            body: "{}".to_string(),
-            template_type: config::meta::destinations::TemplateType::Http,
-            ..Default::default()
-        })
-        .await
-        .expect("default org template");
+        for name in [user, system] {
+            infra::table::templates::put(Template {
+                org_id: config::META_ORG_ID.to_string(),
+                name: name.to_string(),
+                body: "{}".to_string(),
+                template_type: config::meta::destinations::TemplateType::Http,
+                ..Default::default()
+            })
+            .await
+            .expect("template");
+        }
+        let err = save("b22_shared", sns_destination(org_id, "", Some(user)), true)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, DestinationError::UnknownTemplate(ref n) if n == user),
+            "{err:?}"
+        );
         let saved = save(
             "b22_shared",
-            sns_destination(org_id, "", Some(shared)),
+            sns_destination(org_id, "", Some(system)),
             true,
         )
         .await
-        .expect("default org fallback saves");
+        .expect("a system template of the _meta org saves");
         assert!(
-            matches!(&saved.module, Module::Alert { template: Some(t), .. } if t == shared),
+            matches!(&saved.module, Module::Alert { template: Some(t), .. } if t == system),
             "{saved:?}"
         );
-        // Read the row back: the write stored the default org template's id, not null.
+        // Read the row back: the write stored the _meta org template's id, not null.
         let stored = infra::table::destinations::get(org_id, "b22_shared")
             .await
             .expect("read back")
             .expect("row");
         assert!(
-            matches!(&stored.module, Module::Alert { template: Some(t), .. } if t == shared),
+            matches!(&stored.module, Module::Alert { template: Some(t), .. } if t == system),
             "{stored:?}"
         );
 
         let _ = db::alerts::destinations::delete(org_id, "b22_shared").await;
-        let _ = infra::table::templates::delete(config::DEFAULT_ORG, shared).await;
+        for name in [user, system] {
+            let _ = infra::table::templates::delete(config::META_ORG_ID, name).await;
+        }
     }
 
     #[tokio::test]

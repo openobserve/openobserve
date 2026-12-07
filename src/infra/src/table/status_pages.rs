@@ -3689,15 +3689,15 @@ mod tests {
         );
         let later = due_ids(&db, now + 1).await;
         assert!(
-            later.contains(&"pending-this-tick".to_string()),
+            later.iter().any(|i: &String| i == "pending-this-tick"),
             "non-holders are due on every tick"
         );
         assert!(
-            later.contains(&"old-verification".to_string()),
+            later.iter().any(|i: &String| i == "old-verification"),
             "so is a claim awaiting repair"
         );
         assert!(
-            !later.contains(&"released".to_string()),
+            !later.iter().any(|i: &String| i == "released"),
             "a released claim is never due"
         );
     }

@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { approvalClock, type HistoryRow } from "@/composables/assistant";
+import { isRunning, isTerminal, type TurnState } from "@/composables/assistant/pure";
 import { raw, type I18nKey, type I18nText, type TranslateFn } from "@/types/i18n";
 
 /** A chat's status word; `null` is a chat at rest, which shows its time. */
@@ -63,6 +64,19 @@ export function chatStatusOf(
   if (row.activeTurn) return "answering";
   if (held?.state !== "failed") return null;
   return held.error?.code === "approval_expired" ? "expired" : "failed";
+}
+
+/** A list summary can outlive its turn: this tab's running turn, then the live active-chats read
+ * (`activeSids`, null until it answers), then this tab's ended turn settle it. */
+export function liveChatStatus(
+  row: Pick<HistoryRow, "sid" | "pendingApproval" | "activeTurn">,
+  turn: TurnState | undefined,
+  activeSids: ReadonlySet<string> | null,
+): ChatStatus | null {
+  const status = chatStatusOf(row, turn);
+  if (status !== "answering" || (turn && isRunning(turn))) return status;
+  const settled = activeSids ? !activeSids.has(row.sid) : !!turn && isTerminal(turn);
+  return settled ? chatStatusOf({ ...row, activeTurn: false }, turn) : status;
 }
 
 /** A failed chat is at rest, so only a chat that still answers or waits is in progress. */

@@ -17,7 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <template>
   <div v-if="!connections.length && !loading" data-test="autoresolve-goal-box-empty">
     <OEmptyState
-      v-if="canAddMcps"
+      v-if="canAddMcps && isAdmin"
       preset="no-autoresolve-connections"
       :action-label="t('autoresolve.goalBox.addConnection')"
       action-id="add-connection"
@@ -119,7 +119,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed, useId, watch } from "vue";
 import { useRouter } from "vue-router";
+import { useStore } from "vuex";
 import { useI18nTyped, type I18nText } from "@/types/i18n";
+import { isOrgAdmin } from "@/utils/orgAdmin";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
@@ -207,6 +209,10 @@ const onKeydown = (event: KeyboardEvent) => {
     start();
   }
 };
+
+const store = useStore();
+// The AI Toolsets page is admin only.
+const isAdmin = computed(() => isOrgAdmin(store?.state));
 
 const addConnection = () =>
   router.push({

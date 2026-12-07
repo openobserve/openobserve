@@ -241,6 +241,11 @@ pub struct Alert {
     #[serde(default)]
     pub recovery_destinations: Vec<String>,
 
+    /// Where WARNING-level notifications go. Empty = every level uses `destinations`; CRITICAL
+    /// always uses `destinations`.
+    #[serde(default)]
+    pub warning_destinations: Vec<String>,
+
     /// Seconds the condition must stay clear before the alert recovers.
     /// 0 recovers on the first clear evaluation.
     #[serde(default)]
@@ -634,6 +639,7 @@ impl From<(meta_alerts::alert::Alert, Option<Trigger>)> for Alert {
             trigger_condition: alert.trigger_condition.into(),
             destinations: alert.destinations,
             recovery_destinations: alert.recovery_destinations,
+            warning_destinations: alert.warning_destinations,
             template: alert.template,
             context_attributes: alert.context_attributes,
             row_template: alert.row_template,
@@ -814,6 +820,8 @@ impl From<meta_search::SearchEventType> for SearchEventType {
             meta_search::SearchEventType::Download => Self::Download,
             meta_search::SearchEventType::Insights => Self::Insights,
             meta_search::SearchEventType::PublicDashboard => Self::PublicDashboard,
+            // Not an alert type: an alert saved as the Advisor would leave query history.
+            meta_search::SearchEventType::TelemetryAdvisor => Self::Other,
         }
     }
 }
@@ -876,6 +884,7 @@ impl From<Alert> for meta_alerts::alert::Alert {
         alert.pending_period_sec = value.pending_period_sec;
         alert.notify_on_recovery = value.notify_on_recovery;
         alert.recovery_destinations = value.recovery_destinations;
+        alert.warning_destinations = value.warning_destinations;
         alert.keep_firing_for = value.keep_firing_for.max(0);
         alert.suppress_repeats = value.suppress_repeats;
         alert.normalize_promql_rule_mode();
@@ -1305,6 +1314,10 @@ mod tests {
         assert!(matches!(
             SearchEventType::from(M::Insights),
             SearchEventType::Insights
+        ));
+        assert!(matches!(
+            SearchEventType::from(M::TelemetryAdvisor),
+            SearchEventType::Other
         ));
     }
 

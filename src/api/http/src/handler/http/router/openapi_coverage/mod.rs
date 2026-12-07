@@ -34,6 +34,8 @@ const EXCLUDED_ROUTES: &str = include_str!("excluded_routes.txt");
 const RATELIMIT_EXEMPT: &str = include_str!("ratelimit_exempt.txt");
 const BASELINE: &str = include_str!("baseline.txt");
 const MCP_ENABLED: &str = include_str!("mcp_enabled.txt");
+const MCP_UNTAGGED: &str = include_str!("mcp_untagged.txt");
+const MCP_READ_ONLY_NON_GET: &str = include_str!("mcp_read_only_non_get.txt");
 const UNTYPED_BODIES: &str = include_str!("untyped_bodies.txt");
 
 // Sits just below the real counts, so a parser regression that loses routes fails loudly.
@@ -574,6 +576,11 @@ const ALWAYS_FORBIDDEN: &[(&str, &str, &str)] = &[
     ("oss", "POST", "/api/{org_id}/settings/logo/text"),
     ("oss", "DELETE", "/api/{org_id}/settings/logo/text"),
     ("oss", "GET", "/api/{org_id}/starter_packs/catalog"),
+    (
+        "oss",
+        "POST",
+        "/api/{org_id}/ai/chats/{session_id}/handoff_summary",
+    ),
 ];
 
 /// `Option<Json<T>>` bodies and their schema: leaving the body out works, a JSON `null` is a 422.
@@ -2310,5 +2317,48 @@ fn enabled_mcp_tools_match_the_snapshot() {
         &enabled,
         &edition_entries(MCP_ENABLED),
         "the enabled MCP tool set changed; edit mcp_enabled.txt only to enable or disable a tool on purpose",
+    );
+}
+
+// A tool that leaves `enabled` to its default disappears once the default turns off.
+// Reads the snapshot, not the runtime filter, so it still names such a tool after the switch.
+#[test]
+fn every_tool_states_enabled_and_read_only() {
+    let tools = edition_entries(MCP_ENABLED);
+    let spec = published_spec();
+    let untagged: BTreeSet<String> = published_ops(&spec)
+        .into_iter()
+        .filter_map(|op| {
+            let id = op.op["operationId"].as_str()?;
+            let mcp = &op.op["x-o2-mcp"];
+            let stated = mcp["enabled"] == true && mcp["readOnlyHint"].is_boolean();
+            (tools.contains(id) && !stated).then(|| id.to_string())
+        })
+        .collect();
+    assert_no_difference(
+        &untagged,
+        &edition_entries(MCP_UNTAGGED),
+        "every MCP tool states `enabled: true` and `readOnlyHint` in its x-o2-mcp; tag the new ones and delete stale lines from mcp_untagged.txt",
+    );
+}
+
+// A read-only connection runs every tool tagged read-only, so each one that is not a GET is
+// reviewed.
+#[test]
+fn read_only_tools_other_than_get_match_the_snapshot() {
+    let tools = edition_entries(MCP_ENABLED);
+    let spec = published_spec();
+    let found: BTreeSet<String> = published_ops(&spec)
+        .into_iter()
+        .filter_map(|op| {
+            let id = op.op["operationId"].as_str()?;
+            let read_only = op.op["x-o2-mcp"]["readOnlyHint"] == true;
+            (tools.contains(id) && read_only && op.method != "GET").then(|| id.to_string())
+        })
+        .collect();
+    assert_no_difference(
+        &found,
+        &edition_entries(MCP_READ_ONLY_NON_GET),
+        "a tool tagged readOnlyHint: true that sends, writes, triggers jobs or spends must say false; list only tools that just read in mcp_read_only_non_get.txt",
     );
 }

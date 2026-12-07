@@ -18,7 +18,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick, ref } from "vue";
 
 import type { AssistantCapability } from "@/composables/assistant";
-import { registerHistoryTarget } from "@/composables/assistant/shortcuts";
+import { projectRecord } from "@/composables/assistant/record";
+import { registerHistoryTarget, runNewChatTarget } from "@/composables/assistant/shortcuts";
 import { raw } from "@/types/i18n";
 
 import {
@@ -71,6 +72,9 @@ vi.mock("@/services/assistantAnalytics", async (importOriginal) => ({
   trackAssistant: track,
 }));
 vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast }));
+vi.mock("@/composables/assistant/handoffSummary", () => ({
+  handoffSummary: vi.fn(() => new Promise(() => undefined)),
+}));
 
 async function setup(
   props: Partial<AssistantThreadHeaderProps> = {},
@@ -143,7 +147,7 @@ describe("AssistantThreadHeader", () => {
     expect(heading.text()).toContain("New chat");
     const button = wrapper.get(title);
     expect(button.attributes("aria-haspopup")).toBe("menu");
-    expect(button.attributes("aria-label")).toBe("New chat, chats and chat actions");
+    expect(button.attributes("aria-label")).toBe("New chat, chats");
     expect(wrapper.get('[data-test="assistant-thread-new"]').attributes("aria-disabled")).toBe(
       "true",
     );
@@ -208,6 +212,7 @@ describe("AssistantThreadHeader", () => {
     expect(String(store.state.sessions[sid].title)).toBe("Payments p95");
     expect(store.state.sessions[sid].titleSource).toBe("renamed");
     expect([...db.rows.values()][0]?.title).toBe("Payments p95");
+    await new Promise((resolve) => requestAnimationFrame(resolve));
     (wrapper.vm as unknown as { startRename(): void }).startRename();
     await flushPromises();
     const again = wrapper.get(editInput);
@@ -326,12 +331,47 @@ describe("AssistantThreadHeader", () => {
     off();
   });
 
+  it("ignores the new-chat chord while the New button is disabled", async () => {
+    const { wrapper, newChat } = await setup({}, { messages: false });
+    expect(runNewChatTarget()).toBe(true);
+    expect(newChat).not.toHaveBeenCalled();
+    wrapper.unmount();
+    const ready = await setup();
+    runNewChatTarget();
+    expect(ready.newChat).toHaveBeenCalledTimes(1);
+  });
+
   it("draws + on a window's bar and keeps New chat at the head of its menu", async () => {
     const { wrapper, newChat } = await setup({ placement: "window", narrow: true });
     await wrapper.get('[data-test="assistant-thread-new"]').trigger("click");
     expect(newChat).toHaveBeenCalledTimes(1);
     await wrapper.get('[data-test="assistant-title-menu-new"]').trigger("click");
     expect(newChat).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["side panel", { placement: "sidebar" }],
+    ["floating window", { placement: "window", narrow: false }],
+  ] as const)("draws More in the %s bar between + and the mode buttons", async (_name, props) => {
+    const { wrapper } = await setup({ ...props });
+    const order = wrapper
+      .findAll("[data-test]")
+      .map((el) => el.attributes("data-test"))
+      .filter((id) =>
+        ["assistant-thread-new", "assistant-thread-more", "close-stub"].includes(id ?? ""),
+      );
+    expect(order).toEqual(["assistant-thread-new", "assistant-thread-more", "close-stub"]);
+    expect(wrapper.get('[data-test="assistant-thread-more"]').attributes("aria-haspopup")).toBe(
+      "menu",
+    );
+    const items = wrapper.findAll("[data-test^='assistant-thread-menu-']");
+    expect(items[0].attributes("data-test")).toBe("assistant-thread-menu-copy-for-agent");
+    expect(wrapper.find('[data-test="assistant-thread-title-button"]').exists()).toBe(true);
+  });
+
+  it("draws no More before the chat has anything to act on", async () => {
+    const { wrapper } = await setup({ placement: "sidebar" }, { messages: false });
+    expect(wrapper.find('[data-test="assistant-thread-more"]').exists()).toBe(false);
   });
 
   it("moves New chat into the title menu on a phone's Full page, so the title keeps the bar (B-shell3-7)", async () => {
@@ -399,6 +439,71 @@ describe("AssistantThreadHeader", () => {
     const { wrapper, sid } = await setup();
     await wrapper.get('[data-test="assistant-thread-menu-download-markdown"]').trigger("click");
     expect(exporter.exportChat).toHaveBeenCalledWith(sid, "markdown");
+  });
+
+  it("opens Copy for coding agent from the title menu, for the newest answer", async () => {
+    const { wrapper, store, sid } = await setup();
+    store.state.sessions[sid].messages.push({
+      role: "assistant",
+      content: raw("a"),
+      turnId: "t1",
+      contentBlocks: [{ type: "footer", footer: { serverTurnId: "srv-1" } } as never],
+    });
+    await flushPromises();
+    const item = wrapper.get('[data-test="assistant-thread-menu-copy-for-agent"]');
+    expect(item.text()).toContain("Copy for coding agent");
+    await item.trigger("click");
+    await flushPromises();
+    const dialog = wrapper.findComponent({ name: "AssistantHandoffDialog" });
+    expect(dialog.exists()).toBe(true);
+    expect(dialog.props()).toMatchObject({ open: true, sid, turnId: "srv-1" });
+  });
+
+  it("opens Copy for coding agent as unsaved when the newest answer has no server turn", async () => {
+    const { wrapper, store, sid } = await setup();
+    store.state.sessions[sid].messages.push({ role: "assistant", content: raw("a"), turnId: "t1" });
+    await flushPromises();
+    await wrapper.get('[data-test="assistant-thread-menu-copy-for-agent"]').trigger("click");
+    await flushPromises();
+    const dialog = wrapper.findComponent({ name: "AssistantHandoffDialog" });
+    expect(dialog.props()).toMatchObject({ open: true, sid, turnId: null });
+  });
+
+  it("opens Copy for coding agent for the newest stored turn of a saved chat reopened in a fresh tab", async () => {
+    const { wrapper, store, sid } = await setup();
+    const stored = [
+      {
+        turn_id: "srv-1",
+        status: "complete",
+        user: { text: "first", images: [] },
+        frames: [{ type: "message_delta", content: "one" }, { type: "complete" }],
+      },
+      {
+        turn_id: "srv-2",
+        status: "complete",
+        user: { text: "second", images: [] },
+        frames: [{ type: "message_delta", content: "two" }, { type: "complete" }],
+      },
+    ];
+    const session = store.state.sessions[sid];
+    session.record.serverBacked = true;
+    session.messages.push(
+      ...projectRecord(stored as never, "owner", { timezone: "UTC", scrubModels: false }),
+    );
+    await flushPromises();
+    await wrapper.get('[data-test="assistant-thread-menu-copy-for-agent"]').trigger("click");
+    await flushPromises();
+    const dialog = wrapper.findComponent({ name: "AssistantHandoffDialog" });
+    expect(dialog.props()).toMatchObject({ open: true, sid, turnId: "srv-2" });
+  });
+
+  it("keeps Copy for coding agent unavailable while an answer runs", async () => {
+    const { wrapper, store, sid } = await setup();
+    store.state.sessions[sid].turn = { ...store.state.sessions[sid].turn, state: "streaming" };
+    await flushPromises();
+    const item = wrapper.get('[data-test="assistant-thread-menu-copy-for-agent"]');
+    expect(item.attributes("disabled")).toBe("true");
+    expect(item.text()).toContain("Wait for the answer to finish");
   });
 
   describe("as a toolbar", () => {
@@ -469,12 +574,12 @@ describe("AssistantThreadHeader", () => {
       expect(wrapper.find('[data-test="assistant-thread-more"]').exists()).toBe(true);
     });
 
-    it("shows the title as plain text that describes itself as Rename chat, with no pencil or hint", async () => {
+    it("shows the title as plain text, with no pencil or hint", async () => {
       const { wrapper } = await setup(toolbar);
       const trigger = wrapper.get('[data-test="assistant-thread-heading-edit-trigger"]');
       expect(trigger.text()).toBe("Checkout 5xx spike");
       expect(trigger.find("svg, [data-test='o-icon']").exists()).toBe(false);
-      expect(wrapper.get(`#${trigger.attributes("aria-describedby")}`).text()).toBe("Rename chat");
+      expect(trigger.attributes("aria-describedby")).toBeUndefined();
     });
 
     it("cancels a rename on Escape and saves one on blur", async () => {
@@ -516,10 +621,12 @@ describe("AssistantThreadHeader", () => {
       expect(label.text()).toBe("Checkout 5xx spike");
     });
 
-    it("names the title button by the title it shows and labels only the edit field", async () => {
+    it("names the title button by its text and the edit field Chat title", async () => {
       const { wrapper } = await setup(toolbar);
       const edit = '[data-test="assistant-thread-heading-edit';
-      expect(wrapper.get(`${edit}-trigger"]`).attributes("aria-label")).toBeUndefined();
+      expect(wrapper.get(`${edit}-trigger"]`).attributes("aria-label")).toBe(
+        "Chat title: Checkout 5xx spike",
+      );
       await wrapper.get(`${edit}-trigger"]`).trigger("click");
       await flushPromises();
       expect(wrapper.get(`${edit}-input"]`).attributes("aria-label")).toBe("Chat title");
@@ -575,6 +682,13 @@ describe("AssistantThreadHeader", () => {
     expect(wrapper.find('[data-test="assistant-thread-menu-delete"]').exists()).toBe(false);
   });
 
+  it("names the chat's actions on the title only where the title menu still holds them", async () => {
+    const { wrapper } = await setup({ placement: "full", container: "full_view" });
+    expect(wrapper.get(title).attributes("aria-label")).toBe(
+      "Checkout 5xx spike, chats and chat actions",
+    );
+  });
+
   it("marks waiting chats in amber over answering ones, and names the count", async () => {
     const { wrapper, sid, runs } = await setup();
     const mark = () => wrapper.find('[data-test="assistant-title-mark"]');
@@ -584,14 +698,14 @@ describe("AssistantThreadHeader", () => {
     expect(mark().attributes("data-state")).toBe("working");
     expect(mark().text()).toBe("2");
     expect(wrapper.get(title).attributes("aria-label")).toBe(
-      "Checkout 5xx spike, chats and chat actions, 2 other chats answering",
+      "Checkout 5xx spike, chats, 2 other chats answering",
     );
     runs.rows.value = [runRow("a", { group: "needs_you" }), runRow("b")];
     await nextTick();
     expect(mark().attributes("data-state")).toBe("attention");
     expect(mark().text()).toBe("1");
     expect(wrapper.get(title).attributes("aria-label")).toBe(
-      "Checkout 5xx spike, chats and chat actions, 1 other chat needs you",
+      "Checkout 5xx spike, chats, 1 other chat needs you",
     );
     // A phone shows the count on the header button; the title's name still says it (B-shell3-7).
     expect(mark().classes()).toContain("max-md:hidden");

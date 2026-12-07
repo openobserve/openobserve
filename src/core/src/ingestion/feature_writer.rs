@@ -20,6 +20,7 @@ use common::infra::config::ORG_INGESTION_TOKENS;
 use config::{
     META_ORG_ID, get_config,
     meta::{
+        ai_factory::is_ai_factory_stream,
         alerts::alert_calibration::DIGEST_STREAM,
         autoobserve::AUTOOBSERVE_STREAM_PREFIX,
         autoresolve::AUTORESOLVE_RUNS_STREAM,
@@ -69,15 +70,17 @@ pub enum FeatureWriter {
     AutoObserve,
     ServiceSignals,
     SessionReplay,
+    AiFactory,
 }
 
 impl FeatureWriter {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::AlertCalibration,
         Self::AutoResolve,
         Self::AutoObserve,
         Self::ServiceSignals,
         Self::SessionReplay,
+        Self::AiFactory,
     ];
 
     pub fn from_token_name(name: &str) -> Option<Self> {
@@ -91,6 +94,7 @@ impl FeatureWriter {
             Self::AutoObserve => "_o2_autoobserve",
             Self::ServiceSignals => "_o2_service_signals",
             Self::SessionReplay => "_o2_sessionreplay_resources",
+            Self::AiFactory => "_o2_ai_factory",
         }
     }
 
@@ -100,7 +104,8 @@ impl FeatureWriter {
             Self::AlertCalibration
             | Self::AutoResolve
             | Self::ServiceSignals
-            | Self::SessionReplay => org,
+            | Self::SessionReplay
+            | Self::AiFactory => org,
             Self::AutoObserve => META_ORG_ID,
         }
     }
@@ -112,6 +117,7 @@ impl FeatureWriter {
             Self::AutoObserve => stream.starts_with(AUTOOBSERVE_STREAM_PREFIX),
             Self::ServiceSignals => stream.starts_with(SERVICE_SIGNALS_STREAM_PREFIX),
             Self::SessionReplay => stream == SESSION_REPLAY_RESOURCES_STREAM,
+            Self::AiFactory => is_ai_factory_stream(stream),
         }
     }
 
@@ -121,7 +127,8 @@ impl FeatureWriter {
             Self::AlertCalibration
             | Self::AutoResolve
             | Self::AutoObserve
-            | Self::SessionReplay => &[StreamType::Logs],
+            | Self::SessionReplay
+            | Self::AiFactory => &[StreamType::Logs],
             Self::ServiceSignals => &[StreamType::Logs, StreamType::Metrics],
         }
     }
@@ -130,7 +137,9 @@ impl FeatureWriter {
     /// unbilled.
     pub fn ingestion_type(self) -> cluster_rpc::IngestionType {
         match self {
-            Self::AlertCalibration | Self::ServiceSignals => cluster_rpc::IngestionType::Json,
+            Self::AlertCalibration | Self::ServiceSignals | Self::AiFactory => {
+                cluster_rpc::IngestionType::Json
+            }
             Self::AutoResolve | Self::AutoObserve | Self::SessionReplay => {
                 cluster_rpc::IngestionType::Usage
             }
@@ -144,6 +153,7 @@ impl FeatureWriter {
             Self::AutoObserve => SystemJobType::AutoObserve,
             Self::ServiceSignals => SystemJobType::ServiceSignals,
             Self::SessionReplay => SystemJobType::SessionReplay,
+            Self::AiFactory => SystemJobType::AiFactory,
         }
     }
 
@@ -172,6 +182,7 @@ impl FeatureWriter {
             Self::AutoObserve => "AutoObserve",
             Self::ServiceSignals => "Service Versions",
             Self::SessionReplay => "Session Replay",
+            Self::AiFactory => "AI Factory",
         }
     }
 

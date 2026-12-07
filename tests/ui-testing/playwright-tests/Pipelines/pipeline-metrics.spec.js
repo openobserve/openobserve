@@ -17,6 +17,7 @@ import logData from "../../fixtures/log.json";
 import PageManager from "../../pages/page-manager.js";
 const testLogger = require('../utils/test-logger.js');
 const { ensureMetricsIngested } = require('../utils/shared-metrics-setup.js');
+const PipelineSeedApi = require('../../pages/pipelinesPages/pipelineSeedApi.js');
 const path = require('path');
 
 // Parallel-safe: each test uses a unique per-test source stream
@@ -539,21 +540,39 @@ test.describe("Metrics Pipeline Tests", { tag: ['@all', '@pipelines', '@metrics'
    */
   test("should search and filter pipelines in the list @P1 @search @functional", async ({ page }) => {
     testLogger.info('Testing pipeline search functionality');
+    const apiCleanup = pageManager.apiCleanup;
+    const stamp = `${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    // Two names that share a prefix, so only an exact-name search separates them.
+    const wanted = `lpf1_search_${stamp}_keep`;
+    const other = `lpf1_search_${stamp}_hide`;
+    const ids = [];
+    try {
+      for (const name of [wanted, other]) {
+        ids.push(await apiCleanup.createPlainPipeline(name, `${name}_src`));
+      }
+      expect(ids.every(Boolean), 'both pipelines must be created').toBe(true);
 
-    await pageManager.pipelinesPage.openPipelineMenu();
-    await page.waitForTimeout(1000);
+      await pageManager.pipelinesPage.openPipelineMenu();
+      const wantedRow = pageManager.pipelinesPage.getPipelineEditButton(wanted);
+      const otherRow = pageManager.pipelinesPage.getPipelineEditButton(other);
 
-    // Use the search input with POM method
-    const isSearchVisible = await pageManager.pipelinesPage.isPipelineListSearchInputVisible();
-    expect(isSearchVisible).toBe(true);
+      await pageManager.pipelinesPage.fillPipelineListSearch(`lpf1_search_${stamp}`);
+      await expect(wantedRow).toBeVisible({ timeout: 30000 });
+      await expect(otherRow).toBeVisible();
 
-    await pageManager.pipelinesPage.fillPipelineListSearch('test');
-    testLogger.info('Search term entered');
+      await pageManager.pipelinesPage.fillPipelineListSearch(wanted);
+      await expect(wantedRow).toBeVisible();
+      await expect(otherRow).toHaveCount(0);
 
-    // Clear search using POM method
-    await pageManager.pipelinesPage.clearPipelineListSearch();
-
-    testLogger.info('Test completed: Pipeline search functionality');
+      await pageManager.pipelinesPage.clearPipelineListSearch();
+      await expect(pageManager.pipelinesPage.pipelineSearchInputField).toHaveValue('');
+      // The unfiltered list is paged, so assert it widened past the one exact match rather than naming rows.
+      await expect.poll(() => pageManager.pipelinesPage.listEditButtons.count(), { timeout: 15000 }).toBeGreaterThan(1);
+      await pageManager.pipelinesPage.fillPipelineListSearch(`lpf1_search_${stamp}`);
+      await expect(otherRow).toBeVisible();
+    } finally {
+      await new PipelineSeedApi(apiCleanup).cleanup({ pipelines: ids.filter(Boolean) });
+    }
   });
 
   /**
@@ -597,18 +616,21 @@ test.describe("Metrics Pipeline Tests", { tag: ['@all', '@pipelines', '@metrics'
     await pageManager.pipelinesPage.searchPipeline(pipelineName);
     await page.waitForTimeout(1000);
 
-    let toggleSwitch = await pageManager.pipelinesPage.openPipelineRowMenuAndGetToggle(pipelineName);
-    await toggleSwitch.click();
-    await page.waitForTimeout(1000);
-    testLogger.info('Pipeline paused');
+    const toggle = pageManager.pipelinesPage.getPipelineToggle(pipelineName);
+    const state = pageManager.pipelinesPage.pipelineStateBadge(pipelineName);
+    await expect(toggle).toHaveAttribute('data-row-action', 'pause', { timeout: 15000 });
+    await expect.poll(() => pageManager.apiCleanup.pipelineEnabled(pipelineName), { timeout: 15000 }).toBe(true);
 
-    // Second toggle: resume → ResumePipelineDialog opens asking "from now" vs
-    // "from where paused". Click the primary button to confirm resume; without
-    // this, the dialog stays open and blocks subsequent UI clicks (cleanup).
-    toggleSwitch = await pageManager.pipelinesPage.openPipelineRowMenuAndGetToggle(pipelineName);
-    await toggleSwitch.click();
-    await pageManager.pipelinesPage.confirmResumePipelineDialog();
-    testLogger.info('Pipeline toggled back');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('data-row-action', 'resume', { timeout: 15000 });
+    await expect(state).toContainText('Paused');
+    await expect.poll(() => pageManager.apiCleanup.pipelineEnabled(pipelineName), { timeout: 15000 }).toBe(false);
+
+    // Realtime pipelines resume straight away; the resume dialog is for scheduled ones.
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('data-row-action', 'pause', { timeout: 15000 });
+    await expect(state).toContainText('Active');
+    await expect.poll(() => pageManager.apiCleanup.pipelineEnabled(pipelineName), { timeout: 15000 }).toBe(true);
 
     // Cleanup using helper
     await pageManager.pipelinesPage.cleanupPipelineByName(pipelineName);

@@ -16,8 +16,12 @@
 import { describe, expect, it } from "vitest";
 import i18n from "@/locales";
 import {
-  inferAppliesTo,
+  NOTIFICATION_KINDS,
+  asNotificationKind,
   isGenericWebhook,
+  kindsSkippingLimited,
+  limitedKinds,
+  limitedNoteText,
   resolveEffectiveTemplate,
   sendsLegacyPayload,
   sentTemplatesText,
@@ -26,96 +30,56 @@ import {
   type TemplateSource,
 } from "./notificationKinds";
 
-describe("inferAppliesTo with a length or modifiers", () => {
-  it("reads the variable name before a length or a modifier", () => {
-    expect(inferAppliesTo("{check_target:30}")).toEqual(["synthetics"]);
-    expect(inferAppliesTo("{anomaly_count|humanize}")).toEqual(["anomaly"]);
-    expect(inferAppliesTo("{alert_name} {downtime_name:12|upper}")).toEqual(["downtime"]);
+describe("limitedKinds", () => {
+  it("returns [] for an empty, missing or all-six list", () => {
+    expect(limitedKinds([])).toEqual([]);
+    expect(limitedKinds(undefined)).toEqual([]);
+    expect(limitedKinds(null)).toEqual([]);
+    expect(limitedKinds([...NOTIFICATION_KINDS].reverse())).toEqual([]);
+  });
+
+  it("returns two stored kinds in the fixed kind order", () => {
+    expect(limitedKinds(["downtime", "synthetics"])).toEqual(["synthetics", "downtime"]);
+  });
+
+  it("drops unknown values, and a list of only unknown values is not limited", () => {
+    expect(limitedKinds(["bogus", "anomaly"])).toEqual(["anomaly"]);
+    expect(limitedKinds(["bogus"])).toEqual([]);
   });
 });
 
-describe("inferAppliesTo", () => {
-  it("returns all kinds ([]) for a body with no kind specific variable", () => {
-    expect(inferAppliesTo("{alert_name} fired in {stream_name}")).toEqual([]);
-  });
+describe("kindsSkippingLimited and limitedNoteText", () => {
+  const t = i18n.global.t as any;
 
-  it("picks anomaly for an anomaly variable", () => {
-    expect(inferAppliesTo("{anomaly_count} anomalies")).toEqual(["anomaly"]);
-    expect(inferAppliesTo("worst {worst_actual_value} vs {worst_expected}")).toEqual(["anomaly"]);
-    expect(inferAppliesTo("{max_deviation_percent}% {deviation_kind}")).toEqual(["anomaly"]);
-  });
-
-  it("treats common field names as all kinds, not anomaly", () => {
-    // B4: an alert on a stream with these fields must still apply to alerts.
-    expect(inferAppliesTo("CPU on {host} is {cpu_pct}% (limit {threshold})")).toEqual([]);
-    expect(inferAppliesTo("{score} {window_start} {window_end}")).toEqual([]);
-  });
-
-  it("matches only the exact names the server sends, not a shared prefix", () => {
-    expect(inferAppliesTo("{worst_host} {deviation_pct}")).toEqual([]);
-    expect(inferAppliesTo("{check_interval} {check_owner}")).toEqual([]);
-    expect(inferAppliesTo("{check_status_label} {check_consecutive_failures}")).toEqual([
-      "synthetics",
-    ]);
-  });
-
-  it("knows every anomaly and synthetics variable the server sends", () => {
-    // Mirrors ANOMALY_VARIABLES and SYNTHETICS_VARIABLES in
-    // src/core/src/alerts/notifications/examples.rs, minus the bare common names.
-    const anomaly = [
-      "anomaly_id",
-      "anomaly_name",
-      "anomaly_kind",
-      "anomaly_count",
-      "max_deviation_percent",
-      "deviation_kind",
-      "worst_actual_value",
-      "worst_expected",
-      "anomaly_score",
-      "anomaly_explore_url",
-      "anomaly_explore_label",
-      "anomaly_url",
-    ];
-    const synthetics = [
-      "check_id",
-      "check_name",
-      "check_type",
-      "check_target",
-      "check_status",
-      "check_status_label",
-      "check_status_reason",
-      "check_locations_line",
-      "check_location_count",
-      "check_consecutive_failures",
-      "check_flaky",
-      "check_degraded",
-      "check_run_id",
-      "check_url",
-      "check_error",
-      "check_environments",
-      "check_checked_at",
-      "check_title",
-    ];
-    for (const name of anomaly) expect(inferAppliesTo(`{${name}}`), name).toEqual(["anomaly"]);
-    for (const name of synthetics)
-      expect(inferAppliesTo(`{${name}}`), name).toEqual(["synthetics"]);
-  });
-
-  it("adds synthetics when a check variable appears, in chip order", () => {
-    expect(inferAppliesTo("{check_name} {anomaly_count}")).toEqual(["anomaly", "synthetics"]);
-  });
-
-  it("maps incident, downtime and on-call variables", () => {
-    expect(inferAppliesTo("{oncall_team} {runbook_url} {downtime_name} {incident_id}")).toEqual([
+  it("names the kinds that skip a limited template, never alert", () => {
+    expect(kindsSkippingLimited(["synthetics", "downtime"])).toEqual([
       "incident",
-      "downtime",
+      "anomaly",
       "on_call",
     ]);
+    expect(kindsSkippingLimited([])).toEqual([]);
   });
 
-  it("reads variables inside a serialized content spec", () => {
-    const spec = JSON.stringify({ title: "{incident_title}", body: "x" });
-    expect(inferAppliesTo(spec)).toEqual(["incident"]);
+  it("writes the note with the stored and the skipped kinds", () => {
+    const note = limitedNoteText(["synthetics", "downtime"], t);
+    expect(note).toContain("Limited to Synthetics and Downtime");
+    expect(note).toContain("Incident, Anomaly, and On-call");
+    expect(note).toContain("prebuilt_default");
+  });
+
+  it("uses the alert-only note when every other kind is stored", () => {
+    const note = limitedNoteText(["anomaly", "incident", "synthetics", "downtime", "on_call"], t);
+    expect(note).toContain("Alert messages on its destinations still use this template.");
+    expect(note).not.toContain("prebuilt_default");
+  });
+});
+
+describe("asNotificationKind", () => {
+  it("parses a known kind and rejects anything else", () => {
+    expect(asNotificationKind("anomaly")).toBe("anomaly");
+    expect(asNotificationKind("bogus")).toBeUndefined();
+    expect(asNotificationKind(["anomaly"])).toBeUndefined();
+    expect(asNotificationKind(undefined)).toBeUndefined();
   });
 });
 

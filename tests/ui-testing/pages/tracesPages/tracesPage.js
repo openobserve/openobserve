@@ -8,6 +8,7 @@ const testLogger = require('../../playwright-tests/utils/test-logger.js');
 const MonacoEditorHelper = require('../../playwright-tests/utils/MonacoEditorHelper.js');
 const { isCloudEnvironment } = require('../cloudPages/cloud-env.js');
 const { ingestTraces } = require('../../playwright-tests/utils/trace-ingestion.js');
+const { orgId } = require('../../playwright-tests/utils/traces-api.js');
 
 // Rate and Errors come from web/src/plugins/traces/metrics/metrics.json; Duration is the latency heatmap.
 const TRACES_METRICS_PANELS = ['Rate', 'Errors', 'Duration'];
@@ -30,11 +31,17 @@ export function decodedSqlOf(request) {
   };
 }
 
-// The comparison sends its own counts and LIMIT 4000 samples; nothing else does.
-export const isComparison = (q) => /^SELECT count\(\*\) AS n\b/.test(q.sql) || /LIMIT 4000$/.test(q.sql);
-export const isCount = (q) => /^SELECT count\(\*\) AS n\b/.test(q.sql);
 // The table search: spans mode posts a base64 `SELECT *` SQL.
 export const isTableSearch = (q) => /^SELECT \* FROM/.test(q.sql);
+
+// Shapes only Drill down sends: per-field value counts, its histogram strip, and a selection/baseline split.
+export const DRILL_DOWN_SHAPES = [
+  /COALESCE\(CAST\(.+ AS VARCHAR\), '.*'\) AS value\b/i,
+  /\bhistogram\("[^"]+"\) AS t, /i,
+  /'(selection|baseline)' AS series\b/i,
+];
+export const isDrillDownQuery = (q) =>
+  !isTableSearch(q) && /\bFROM "default"/.test(q.sql) && DRILL_DOWN_SHAPES.some((shape) => shape.test(q.sql));
 
 // The band's bounds in µs as the SQL writes them; a missing side is absent.
 export function bandSql(editorBand) {
@@ -158,7 +165,7 @@ export class TracesPage {
     this.serviceGraphRefreshButton = '[data-test="service-graph-refresh-btn"]';
 
     // ===== DRILL DOWN AND RED CHART SELECTORS (VERIFIED against Vue source) =====
-    this.insightsButton = '[data-test="insights-button"]';
+    this.insightsButton = '[data-test="traces-search-mode-drilldown-btn"]';
     // SearchResult.vue: error-count badge doubles as the error-only toggle
     this.errorOnlyToggle = '[data-test="traces-error-count-badge"]';
     this.metricsToggle = '[data-test="traces-search-bar-show-metrics-toggle-btn"]';
@@ -179,19 +186,25 @@ export class TracesPage {
     // Auto Run (live mode) toggle in the Run Query dropdown — source: web/src/plugins/traces/SearchBar.vue
     this.liveModeToggleItem = '[data-test="traces-search-bar-live-mode-toggle-btn"]';
 
-    // ===== DRILL DOWN COMPARISON (web/src/plugins/traces/metrics/TracesComparison.vue) =====
-    this.comparisonPage = '[data-test="traces-comparison"]';
-    this.comparisonNoSelection = '[data-test="traces-comparison-no-selection"]';
-    this.comparisonError = '[data-test="traces-comparison-error"]';
-    this.comparisonEmptySelection = '[data-test="traces-comparison-empty-selection"]';
-    this.comparisonEmptyBaseline = '[data-test="traces-comparison-empty-baseline"]';
-    this.comparisonSummary = '[data-test="traces-comparison-summary"]';
-    this.comparisonSampleNote = '[data-test="traces-comparison-sample-note"]';
-    this.comparisonBaselineBefore = '[data-test="traces-comparison-baseline-toggle-before"]';
-    this.comparisonBaselineOutside = '[data-test="traces-comparison-baseline-toggle-outside"]';
-    this.comparisonFieldCards = '[data-test^="traces-comparison-field-"]';
-    this.drillDownPage = '[data-test="traces-drill-down-page"]';
-    this.drillDownBackButton = '[data-test="traces-drill-down-back-btn"]';
+    // ===== DRILL DOWN (web/src/plugins/traces/metrics/TracesDrillDown.vue wraps the shared LogsDrillDown) =====
+    this.comparisonPage = '[data-test="traces-drill-down"] [data-test="logs-drilldown-rows"]';
+    this.comparisonError =
+      '[data-test="traces-drill-down"] [data-test="logs-drilldown-error"], [data-test="traces-drill-down-schema-error"]';
+    // One notice covers both an empty selection and an empty baseline.
+    this.comparisonSideEmpty = '[data-test="traces-drill-down"] [data-test="logs-drilldown-selection-empty"]';
+    this.comparisonNoFields = '[data-test="traces-drill-down"] [data-test="logs-drilldown-empty"]';
+    this.drillDownSelectedChip = '[data-test="traces-drill-down"] [data-test="logs-drilldown-selected-chip"]';
+    this.drillDownBaselineChip = '[data-test="traces-drill-down"] [data-test="logs-drilldown-baseline-chip"]';
+    this.drillDownPresetButton = '[data-test="traces-drill-down"] [data-test="logs-drilldown-preset"]';
+    this.drillDownPresetOption = (preset) => `[data-test="logs-drilldown-preset-${preset}"]`;
+    this.drillDownBaselineOption = (mode) => `[data-test="logs-drilldown-baseline-mode-${mode}"]`;
+    this.comparisonFieldCards = '[data-test="traces-drill-down"] [data-test="logs-drilldown-card"]';
+    this.drillDownCardFor = (field) => `[data-test="traces-drill-down"] [data-test="logs-drilldown-card"][data-field="${field}"]`;
+    this.drillDownCardMenu = '[data-test="logs-drilldown-card-menu"]';
+    this.drillDownValueEntry = '[data-test="logs-drilldown-entry"]';
+    // A ⋮ entry opens the same compact action menu a bar click opens.
+    this.drillDownInclude = '[data-test="logs-drilldown-point-include"]';
+    this.drillDownPage = '[data-test="traces-drill-down"]';
 
     // Index List / Field List
     this.streamSelect = '[data-test="log-search-index-list-select-stream"]';
@@ -487,8 +500,8 @@ export class TracesPage {
     await expect(this.page.locator(this.resultNotFoundText)).toBeVisible();
   }
 
-  async expectTraceDetailsVisible() {
-    await expect(this.page.locator(this.traceDetailsTree)).toBeVisible({ timeout: 15000 });
+  async expectTraceDetailsVisible(timeout = 15000) {
+    await expect(this.page.locator(this.traceDetailsTree)).toBeVisible({ timeout });
   }
 
   /** `fromUs` / `toUs` are microsecond epoch bounds (traceDetails.utils.ts resolveUrlTimeRange). */
@@ -2153,11 +2166,11 @@ export class TracesPage {
   // ===== ANALYZE DIMENSIONS POM METHODS =====
   // Selectors verified against actual Vue source code
 
-  // --- Drill down button (Traces SearchBar.vue) ---
+  // --- Drill down tab (Traces SearchBar.vue view toggle) ---
 
   /**
-   * Check if the Drill down button is visible.
-   * It shows in Spans/Traces mode once a search is applied without error.
+   * Check if the Drill down tab is visible.
+   * It shows whenever the org has a trace stream; it is enabled once a search is applied.
    * @returns {Promise<boolean>}
    */
   async isInsightsButtonVisible() {
@@ -2169,44 +2182,47 @@ export class TracesPage {
     return await this.waitForComparisonState();
   }
 
-  // Returns the data-test of the terminal state reached, loaded or empty, so callers branch instead of timing out.
-  async waitForComparisonState() {
-    const states = [
-      this.comparisonPage,
-      this.comparisonNoSelection,
-      this.comparisonError,
-      this.comparisonEmptySelection,
-      this.comparisonEmptyBaseline,
-    ];
+  // Returns the selector of the terminal state reached, loaded or empty, so callers branch instead of timing out.
+  async waitForComparisonState(expected = null) {
+    const states = [this.comparisonPage, this.comparisonError, this.comparisonSideEmpty, this.comparisonNoFields];
+    // After a comparison change the previous run's state can still be on screen, so wait for the one the caller expects.
+    if (expected) {
+      await this.page.locator(expected).first().waitFor({ state: 'visible', timeout: 120000 }).catch(() => {});
+    }
     await this.page.locator(states.join(', ')).first().waitFor({ state: 'visible', timeout: 120000 });
     for (const state of states) {
-      if (await this.page.locator(state).isVisible().catch(() => false)) return state;
+      if (await this.page.locator(state).first().isVisible().catch(() => false)) return state;
     }
     return '';
   }
 
-  /** Leave the Drill down page with its back button and wait for it to close. */
+  /** Leave the Drill down tab for the Spans view and wait for it to hide. */
   async closeComparison() {
-    await this.page.locator(this.drillDownBackButton).click();
+    await this.page.locator(this.spansToggle).click();
     await this.page.locator(this.drillDownPage).waitFor({ state: 'hidden', timeout: 15000 });
   }
 
-  /** @returns {Promise<{ name: string, score: number }[]>} the comparison cards in render order */
+  /** @returns {Promise<{ name: string }[]>} the field panels in render order, most different first */
   async getComparisonCards() {
+    // Panels draw just after the grid appears, so read them once the first one is there.
+    await this.page.locator(this.comparisonFieldCards).first().waitFor({ state: 'visible', timeout: 60000 }).catch(() => {});
     return await this.page.locator(this.comparisonFieldCards).evaluateAll((cards) =>
-      cards.map((c) => ({
-        name: (c.getAttribute('data-test') || '').replace('traces-comparison-field-', ''),
-        score: Number(c.getAttribute('data-score')),
-      })),
+      cards.map((c) => ({ name: c.getAttribute('data-field') || '' })),
     );
   }
 
-  /** Click "Filter to this value" on the first value of a comparison card. */
+  /** Include the first value listed in a field panel's menu. */
   async includeFirstComparisonValue(field) {
-    await this.page.locator(`[data-test="traces-comparison-include-${field}-0"]`).click();
+    await this.page.locator(this.drillDownCardFor(field)).locator(this.drillDownCardMenu).click();
+    await this.page.locator(this.drillDownValueEntry).first().click();
+    await this.page.locator(this.drillDownInclude).click();
   }
 
-  // --- Analysis Dashboard (TracesAnalysisDashboard.vue) ---
+  /** Pick the baseline: "rest" of the range or the window "before" the selection. */
+  async pickDrillDownBaseline(mode) {
+    await this.page.locator(this.drillDownPresetButton).click();
+    await this.page.locator(this.drillDownBaselineOption(mode)).click();
+  }
 
   // --- Error Only Toggle (SearchResult.vue — error-count badge) ---
 
@@ -2652,11 +2668,6 @@ export class TracesPage {
     return true;
   }
 
-  // --- Dimension Selector Sidebar (TracesAnalysisDashboard.vue) ---
-
-  // --- Tab Navigation (TracesAnalysisDashboard.vue) ---
-  // Tab labels from i18n: "Rate" (volume), "Latency" (latency), "Errors" (error)
-
   // --- Percentile Refresh (Latency tab only) ---
 
   // --- Composite Helper Methods ---
@@ -2664,6 +2675,19 @@ export class TracesPage {
   /**
    * Wait for trace search results to load after running search.
    */
+  // Charts re-render after a search, and a drag landing mid-render is dropped; wait until no search has gone out for a while.
+  async waitForQuietSearches(list) {
+    await this.page.waitForLoadState('networkidle');
+    let seen = -1;
+    await expect
+      .poll(() => {
+        const quiet = list.length === seen;
+        seen = list.length;
+        return quiet;
+      }, { intervals: [1000], timeout: 30000 })
+      .toBe(true);
+  }
+
   async waitForTraceSearchResults() {
     try {
       await this.page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
@@ -3608,6 +3632,45 @@ export class TracesPage {
     await this.page.locator('[data-test="panel-explore-create-alert"]').click();
   }
 
+  /** The panel's assistant menu shows only while the gate is open, so the env's AI setup and licence are pinned open. */
+  async pinAssistantAvailable() {
+    await this.page.route(/\/api\/[^/]+\/config(\?.*)?$/, async (route) => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const response = await route.fetch();
+      const body = await response.json().catch(() => ({}));
+      await route.fulfill({ response, json: { ...body, ai_enabled: true } });
+    });
+    await this.page.route(/\/api\/[^/]+\/ai\/capabilities(\?.*)?$/, async (route) => {
+      if (route.request().method() !== 'GET') return route.continue();
+      await route.fulfill({ json: { gate: 'available', can_chat: true } });
+    });
+  }
+
+  async expectSinglePanelMenuTrigger(title) {
+    const panel = this.metricsPanelLocator(title);
+    await expect(panel.locator('[data-test="panel-explore-actions-btn"]'), `${title}: one explore menu`)
+      .toHaveCount(1, { timeout: 15000 });
+    await expect(panel.locator('[data-test$="-ai-menu"]'), `${title}: no second assistant menu`)
+      .toHaveCount(0);
+  }
+
+  async expectPanelMenuItems(title) {
+    const actionsBtn = this.metricsPanelLocator(title).locator('[data-test="panel-explore-actions-btn"]');
+    await actionsBtn.hover();
+    await actionsBtn.click();
+    // The assistant items prove the gate was open, so a passing count is not a vacuous one.
+    for (const item of [
+      'ai-entry-panel-explain',
+      'ai-entry-panel-add',
+      'panel-explore-create-alert',
+      'panel-explore-add-to-dashboard',
+    ]) {
+      await expect(this.page.locator(`[data-test="${item}"]`), `${title} menu: ${item}`).toBeVisible();
+    }
+    await this.page.keyboard.press('Escape');
+    await expect(this.page.locator('[data-test="panel-explore-create-alert"]')).toBeHidden();
+  }
+
   async expectAddToDashboardPanels(count) {
     const dialog = this.page.locator('[data-test="add-to-dashboard-dialog"]');
     await expect(dialog).toBeVisible({ timeout: 15000 });
@@ -4272,5 +4335,101 @@ export class TracesPage {
   getGroupsMenuItem(item) {
     // item: include-term | exclude-term | open-traces
     return this.page.locator(`[data-test="traces-groups-context-${item}"]`);
+  }
+
+  // ===== QUERY FAILURE NOTICES =====
+
+  // Starts a run without waiting, so a test can hold or watch the routed answer.
+  async clickRunQuery() {
+    await this.page.locator(this.refreshButton).click();
+  }
+
+  // A direct link skips the nav rail, whose hover flyout can cover the stream picker.
+  async openSpansTab(streamName, period = '15m') {
+    await this.page.goto(
+      `${process.env.ZO_BASE_URL}/web/traces?org_identifier=${orgId()}&stream=${encodeURIComponent(streamName)}&period=${period}&tab=spans`,
+    );
+    // A cold dev server can take longer than the 10 s toggle check to mount the page.
+    await expect(this.page.locator(this.queryEditor)).toBeVisible({ timeout: 30000 });
+    await this.expectSpansModeActive();
+    await expect(this.page.locator('[data-test="log-search-index-list-select-stream-trigger"]')).toHaveAttribute(
+      'data-test-selected-value',
+      streamName,
+      { timeout: 20000 },
+    );
+    this.sqlModeOn = false;
+  }
+
+  // A null range keeps the picker as it is.
+  async runSqlQuery(sql, range = '1h') {
+    if (!this.sqlModeOn) {
+      await this.toggleSqlModeFromToolbar();
+      await this.expectSqlMode(true);
+      this.sqlModeOn = true;
+    }
+    await this.setQueryEditorValue(sql);
+    if (range) await this.setTimeRange(range);
+    await this.clickRunQuery();
+  }
+
+  getDateTimeButton() {
+    return this.page.locator(this.dateTimeDropdown);
+  }
+
+  getNoEventsQueryError() {
+    return this.page.locator('[data-test="traces-no-events-query-error"]');
+  }
+
+  getNoEventsState() {
+    return this.page.locator('[data-test="traces-no-events-state"]');
+  }
+
+  getFunctionErrorStrip() {
+    return this.page.locator('[data-test="traces-search-result-function-error"]');
+  }
+
+  getFunctionErrorToggle() {
+    return this.page.locator('[data-test="traces-function-error-toggle"]');
+  }
+
+  getSqlPartialIcon() {
+    return this.page.locator('[data-test="traces-sql-partial-icon"]');
+  }
+
+  getSearchErrorMessage() {
+    return this.page.locator(this.errorMessage);
+  }
+
+  getSearchErrorAlert() {
+    return this.page.locator('[data-test="traces-search-error-alert"]');
+  }
+
+  getQueryErrorTitle() {
+    return this.page.locator('[data-test="query-error-title"]');
+  }
+
+  getLastHourFixCard() {
+    return this.page.locator('[data-test="traces-sql-fix-last-hour-card"]');
+  }
+
+  getSectionHeader() {
+    return this.page.locator('[data-test="traces-section-header"]');
+  }
+
+  getCountUnavailableNote() {
+    return this.page.locator('[data-test="traces-count-unavailable-note"]');
+  }
+
+  getPaginationPage(pageNumber) {
+    return this.page.locator(`[data-test="traces-search-result-pagination-page-${pageNumber}"]`);
+  }
+
+  // The app-wide polite live region that speaks "N rows found" after a run.
+  getRegionAnnouncer() {
+    return this.page.locator('[data-test="region-announcer"]');
+  }
+
+  getQueryErrorTroubleshootDoor() {
+    return this.page.locator('[data-test="ai-entry-query-error-troubleshoot"]');
   }
 }

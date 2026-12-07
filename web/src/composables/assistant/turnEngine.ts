@@ -68,6 +68,7 @@ import { useAssistantName } from "./uiHelpers";
 import {
   answerProgress,
   emptyExtras,
+  expiryMsOf,
   interruptSteps,
   reduce,
   type ReducerCtx,
@@ -130,6 +131,8 @@ const PAGE_CONTEXT_FIELDS = [
   "currentVRLQuery",
   "currentQuery",
   "dashboardId",
+  "dashboardFolderId",
+  "activeFolder",
   "panelId",
   "alertId",
   "alertName",
@@ -420,7 +423,10 @@ export function createTurnEngine(deps: TurnEngineDeps): TurnEngine {
       out.turn.push(...next.effects);
       if (session.turn.state !== "awaiting_approval") clearApproval(rec);
       else if (frame.type === "confirmation_required" || frame.type === "ask_user")
-        watchApproval(rec, session.pendingApproval?.expiresAt ?? frame.expires_at);
+        watchApproval(
+          rec,
+          session.pendingApproval?.expiresAt ?? expiryMsOf(frame.expires_at) ?? undefined,
+        );
       return out;
     };
 
@@ -1101,7 +1107,10 @@ export function createTurnEngine(deps: TurnEngineDeps): TurnEngine {
     },
     canRetry(sid) {
       const session = sessionOf(sid);
-      return !!last.get(sid) && !record(sid) && !!session && isTerminal(session.turn);
+      if (!session || !isTerminal(session.turn)) return false;
+      // The resume is single-use, so the same turn again can only be refused again.
+      if ("error" in session.turn && session.turn.error.code === "resume_refused") return false;
+      return !!last.get(sid) && !record(sid);
     },
     async cancelTurn(sid, turnId) {
       const session = sessionOf(sid);
@@ -1245,6 +1254,7 @@ function newRecord(
 
 function sourceOf(opts: Parameters<TurnEngine["send"]>[1] = {}): TurnSource {
   if (opts.input === "regenerate") return "regenerate";
+  if (opts.input === "continue" && opts.replyToApproval) return "internal";
   return opts.snapshot || opts.input === "edit_resend" ? "edit" : "composer";
 }
 
@@ -1275,6 +1285,7 @@ function queueTurn(
     recallIndex: -1,
     recallDraft: null,
     homeStarter: undefined,
+    queuedParts: undefined,
   });
   return { stream: [], turn: effects };
 }
@@ -1611,6 +1622,7 @@ function snapshotOf(composer: AssistantSession["composer"]): ComposerSnapshot {
     timeOverride: raw.timeOverride ? { ...raw.timeOverride } : null,
     removedPageKeys: [...raw.removedPageKeys],
     ...(raw.homeStarter && { homeStarter: true }),
+    ...(raw.queuedParts && { queuedParts: raw.queuedParts.map((part) => ({ ...part })) }),
   };
 }
 

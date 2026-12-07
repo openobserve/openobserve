@@ -74,8 +74,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="min-w-0"
       data-test="ai-memory-readonly"
       :class="{
-        'rounded-default border-border-default bg-surface-subtle h-28 overflow-x-hidden overflow-y-auto border p-2':
-          compact,
+        'rounded-default border-border-default max-h-28 overflow-x-hidden overflow-y-auto border p-2':
+          compact && memory.content,
       }"
     >
       <div
@@ -137,12 +137,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           data-test="ai-memory-text"
         />
         <p
-          v-if="compact"
+          v-if="compact && showSizeHint"
           class="-mt-1 text-xs"
-          :class="[
-            overLimit ? 'text-status-error-text' : 'text-text-secondary',
-            { invisible: !showSizeHint },
-          ]"
+          :class="overLimit ? 'text-status-error-text' : 'text-text-secondary'"
           data-test="ai-memory-size"
         >
           {{ sizeHint }}
@@ -196,10 +193,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </span>
           <OButton
             v-if="!embedded"
-            size="sm"
+            :size="compact ? 'xs' : 'sm'"
             :variant="compact ? 'outline' : 'primary'"
             type="submit"
-            :disabled="overLimit"
+            :disabled="overLimit || !dirty"
             data-test="ai-memory-save"
           >
             {{ saveLabel }}
@@ -291,7 +288,7 @@ const modeOptions = computed(() => [
   { label: t("aiMemory.off"), value: "off" },
 ]);
 
-const schema = makeAiMemorySchema(t);
+const schema = makeAiMemorySchema(t, () => props.target.scope);
 const form = useOForm<AiMemoryForm>({
   defaultValues: aiMemoryDefaults(),
   schema,
@@ -300,6 +297,7 @@ const form = useOForm<AiMemoryForm>({
 const draft = form.useStore((s: any) => s.values.content as string);
 const mode = form.useStore((s: any) => s.values.agent_memory_writes as string);
 
+const values = form.useStore((s: any) => s.values as AiMemoryForm);
 const maxKib = form.useStore((s: any) => s.values.max_kib as string);
 // Follows the limit typed below, so the hint matches what Save will apply.
 const shownMax = computed(() => {
@@ -385,6 +383,10 @@ const changes = (v: AiMemoryForm, m: Memory): MemoryUpdate => {
   return body;
 };
 
+const dirty = computed(
+  () => !!memory.value && Object.keys(changes(values.value, memory.value)).length > 0,
+);
+
 const save = async (values: AiMemoryForm) => {
   if (!memory.value || !canEdit.value || overLimit.value) return;
   const body = changes(values, memory.value);
@@ -422,5 +424,5 @@ const takeCurrent = () => {
   conflict.value = null;
 };
 
-defineExpose({ load, formId, saveLabel, canEdit, overLimit });
+defineExpose({ load, formId, saveLabel, canEdit, overLimit, dirty });
 </script>

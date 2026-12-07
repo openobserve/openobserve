@@ -37,6 +37,7 @@ export interface AssistantCapabilitiesResponse {
   redaction_applied?: boolean;
   can_chat?: boolean;
   can_write?: boolean;
+  can_use_tools?: boolean;
   can_share?: boolean;
   can_read_shares?: boolean;
   persistence?: boolean;
@@ -56,11 +57,14 @@ export interface AssistantCapabilitiesResponse {
   history_search?: boolean;
   history_pins?: boolean;
   history_import?: boolean;
+  can_read_history?: boolean;
   /** `chat_stream` takes `replaces_turn_id`. */
   turn_versions?: boolean;
   rca_chat_mode?: boolean;
   data_sharing_level?: string;
   rca_feedback?: boolean;
+  /** `/ai/events` streams chat-list changes; off by default. */
+  live_sync?: boolean;
   gate?: string;
 }
 
@@ -120,6 +124,8 @@ export interface ConfirmResponse {
   resolved?: { outcome?: string; detail?: string; code?: string } | null;
   /** Whether the grant a chat or always approve asked for was stored; absent for any other decision. */
   grant?: { stored?: boolean; reason?: unknown } | null;
+  /** An approved write's follow-up turn: `query` goes as the chat's next message, done or failed alike. */
+  resume?: { approval_id: string; query: string };
 }
 
 /** The restored object, when the server's action ledger can undo an entry. */
@@ -550,8 +556,96 @@ function chatApprovalOf(value: unknown): ChatApproval[] {
 // Orgs whose server answered `pinned=true` with an unpinned row, until when it is not asked again.
 const pinnedIgnoredUntil = new Map<string, number>();
 
+/** What this tab read of an org's chat lists; memory only, so every tab advances on its own reads. */
+interface ListVersion {
+  /** The newest list version this tab has read. */
+  applied: number;
+  /** A version a same-browser hint proves exists; reads ask for it until one returns it. */
+  target: number;
+  /** The next first page of the history list follows a `history_changed` hint. */
+  historyHinted: boolean;
+  /** Counts history hints, so a read clears only the hints that arrived before it started. */
+  historyHints?: number;
+  active?: { etag: string; validUntil: number; page: ChatsPage };
+  /** `performance.now()` time the last active read can change by time alone. */
+  activeValidUntil?: number;
+}
+
+const listVersions = new Map<string, ListVersion>();
+
+function listVersion(org: string): ListVersion {
+  let version = listVersions.get(org);
+  if (!version) {
+    version = { applied: 0, target: 0, historyHinted: false };
+    listVersions.set(org, version);
+  }
+  return version;
+}
+
+// `W/"v<version>-o<clients>"` on the active list, `W/"v<version>"` on a hinted history read.
+function etagVersion(etag: unknown): number | null {
+  const match = typeof etag === "string" ? /^W\/"v(\d+)[-"]/.exec(etag) : null;
+  return match ? Number(match[1]) : null;
+}
+
+function noteListRead(version: ListVersion, etag: unknown): void {
+  const read = etagVersion(etag);
+  if (read === null) return;
+  version.applied = Math.max(version.applied, read);
+  if (version.target <= version.applied) version.target = 0;
+}
+
+// Sent on every active read, so a lagging replica never shows this tab an older list than it saw.
+function minVersion(version: ListVersion): Record<string, string> {
+  const min = Math.max(version.applied, version.target);
+  return min > 0 ? { min_v: String(min) } : {};
+}
+
+/** A same-browser hint proves a list change this tab has not read; `history` for `history_changed`. */
+function noteListChange(org: string, history = false): void {
+  const version = listVersion(org);
+  version.target = Math.max(version.target, version.applied + 1);
+  if (history) {
+    version.historyHinted = true;
+    version.historyHints = (version.historyHints ?? 0) + 1;
+  }
+}
+
+/** A version the server announced: reads ask for it until one returns it; true while this tab is behind. */
+function noteListTarget(org: string, target: number, history = false): boolean {
+  const version = listVersion(org);
+  if (history) {
+    version.historyHinted = true;
+    version.historyHints = (version.historyHints ?? 0) + 1;
+  }
+  if (target <= version.applied) return false;
+  version.target = Math.max(version.target, target);
+  return true;
+}
+
+function appliedListVersion(org: string): number {
+  return listVersions.get(org)?.applied ?? 0;
+}
+
+/** Milliseconds until the last active read lapses by time alone; undefined when it never does. */
+function activeListValidFor(org: string): number | undefined {
+  const until = listVersions.get(org)?.activeValidUntil;
+  return until === undefined ? undefined : Math.max(0, until - performance.now());
+}
+
+// Why this tab polls an org instead of following live sync; sent as `lr`, so the server counts it.
+const liveFallbackReasons = new Map<string, string>();
+
+function noteLiveFallback(org: string, reason: string | null): void {
+  if (reason) liveFallbackReasons.set(org, reason);
+  else liveFallbackReasons.delete(org);
+}
+
 // One read beside the first page in the common case; the page loads whatever this does.
-async function listPinnedChats(org: string): Promise<ChatSummaryWire[]> {
+async function listPinnedChats(
+  org: string,
+  floor: Record<string, string> = {},
+): Promise<ChatSummaryWire[]> {
   if ((pinnedIgnoredUntil.get(org) ?? 0) > Date.now()) return [];
   const pinned: ChatSummaryWire[] = [];
   const visited = new Set<string>();
@@ -563,7 +657,12 @@ async function listPinnedChats(org: string): Promise<ChatSummaryWire[]> {
       reads += 1;
       const res = await http().get<ChatsPage>(`/api/${enc(org)}/ai/chats`, {
         ...ASSISTANT_REQUEST,
-        params: { limit: String(PINNED_CHATS_PAGE), pinned: "true", ...(cursor && { cursor }) },
+        params: {
+          limit: String(PINNED_CHATS_PAGE),
+          pinned: "true",
+          ...(cursor && { cursor }),
+          ...(!cursor && floor),
+        },
       });
       const page = parseChatsPage(res.data);
       pinned.push(...page.chats.filter((chat) => chat.pinned === true));
@@ -581,6 +680,12 @@ async function listPinnedChats(org: string): Promise<ChatSummaryWire[]> {
 }
 
 const assistant = {
+  noteListChange,
+  noteListTarget,
+  appliedListVersion,
+  activeListValidFor,
+  noteLiveFallback,
+
   /** Whether this browser's session cookie is still signed in; a 401 never logs the page out. */
   sessionAlive: async (): Promise<boolean> => {
     try {
@@ -660,6 +765,22 @@ const assistant = {
     );
   },
 
+  /** Posts a message into the turn running in `sid`; the agent reads it at its next step. */
+  steerTurn: async (
+    org: string,
+    sid: string,
+    turnId: string,
+    text: string,
+    steerId: string,
+  ): Promise<{ steer_id: string; delivered_at: number }> => {
+    const res = await http().post<{ steer_id: string; delivered_at: number }>(
+      `/api/${enc(org)}/ai/chats/${enc(sid)}/steer`,
+      { turn_id: turnId, text, steer_id: steerId },
+      { ...ASSISTANT_REQUEST, headers: { "x-o2-assistant-session-id": sid } },
+    );
+    return res.data;
+  },
+
   /** Posted on the originating session only; keepalive, so a decision made as the page goes still lands, and bounded, so a card never hangs on it. */
   confirm: async (
     org: string,
@@ -719,10 +840,18 @@ const assistant = {
     if (params.cursor) query.cursor = params.cursor;
     if (params.q) query.q = params.q;
     const first = !params.cursor && !params.q;
+    const version = listVersion(org);
+    const hinted = first && version.historyHinted;
+    const hints = version.historyHints;
+    // Read after another tab's change, neither first-page read may come from a replica that lacks it.
+    const floor = hinted ? minVersion(version) : {};
+    Object.assign(query, floor);
     const [res, pinned] = await Promise.all([
       http().get<ChatsPage>(`/api/${enc(org)}/ai/chats`, { ...ASSISTANT_REQUEST, params: query }),
-      first ? listPinnedChats(org) : Promise.resolve([]),
+      first ? listPinnedChats(org, floor) : Promise.resolve([]),
     ]);
+    if (hinted && version.historyHints === hints) version.historyHinted = false;
+    noteListRead(version, res.headers?.etag);
     const page = parseChatsPage(res.data);
     const listed = new Set(page.chats.map((chat) => chat.session_id));
     const older = pinned.filter((chat) => !listed.has(chat.session_id));
@@ -731,22 +860,57 @@ const assistant = {
 
   /** Running, waiting and recently finished chats, every page of them; a server without `state` answers its plain first page. */
   listActiveChats: async (org: string): Promise<ChatsPage> => {
+    const version = listVersion(org);
     const chats: ChatSummaryWire[] = [];
     const visited = new Set<string>();
     let cursor: string | undefined;
+    let first: unknown = null;
+    let pageVersion: number | null | undefined;
+    let validUntil = Infinity;
+    const lr = liveFallbackReasons.get(org);
     do {
       if (cursor) visited.add(cursor);
+      const asked = performance.now();
+      const cached = !cursor && version.active;
+      const conditional = cached && performance.now() < cached.validUntil ? cached : undefined;
       const res = await http().get<ChatsPage>(`/api/${enc(org)}/ai/chats`, {
         ...ASSISTANT_REQUEST,
-        params: { limit: String(ACTIVE_CHATS_PAGE), state: "active", ...(cursor && { cursor }) },
+        params: {
+          limit: String(ACTIVE_CHATS_PAGE),
+          state: "active",
+          ...(cursor && { cursor }),
+          ...minVersion(version),
+          ...(lr && { lr }),
+        },
+        ...(conditional && {
+          headers: { "If-None-Match": conditional.etag },
+          validateStatus: (status: number) => (status >= 200 && status < 300) || status === 304,
+        }),
       });
+      noteListRead(version, res.headers?.etag);
+      if (conditional && res.status === 304) return conditional.page;
+      first ??= res.headers?.etag;
+      // Every page must name one version, else the assembled list mixes two and is never cached.
+      const read = etagVersion(res.headers?.etag);
+      pageVersion = pageVersion === undefined || pageVersion === read ? read : null;
+      const validForMs = (res.data as { valid_for_ms?: unknown } | undefined)?.valid_for_ms;
+      validUntil = Math.min(
+        validUntil,
+        typeof validForMs === "number" && validForMs > 0 ? asked + validForMs : -Infinity,
+      );
       const parsed = parseChatsPage(res.data);
       chats.push(...parsed.chats);
       // The server pages its recent rows before it filters them, so an empty page can still have a next one and a live chat may sit behind any number of them.
       cursor = parsed.next_cursor ?? undefined;
       if (!parsed.chats.every(inProgress)) break;
     } while (cursor && !visited.has(cursor));
-    return { chats };
+    const page = { chats };
+    version.activeValidUntil = Number.isFinite(validUntil) ? validUntil : undefined;
+    version.active =
+      typeof first === "string" && pageVersion != null && validUntil > performance.now()
+        ? { etag: first, validUntil, page }
+        : undefined;
+    return page;
   },
 
   /** With `known`, an unchanged chat answers `not_modified` and a stale one only its newer turns. */

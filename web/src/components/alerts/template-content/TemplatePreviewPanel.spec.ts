@@ -22,6 +22,7 @@ import templateService from "@/services/alert_templates";
 import destinationService from "@/services/alert_destination";
 import { dismissAll, toastRecords } from "@/lib/feedback/Toast/useToast";
 import { emptyContentSpec } from "./contentSpec";
+import type { NotificationKind } from "@/utils/alerts/notificationKinds";
 
 function makeStore() {
   return createStore({
@@ -172,7 +173,35 @@ describe("TemplatePreviewPanel", () => {
     await flushPromises();
 
     const chip = w.find('[data-test="template-preview-panel-empty-variables-chip"]');
-    expect(chip.text()).toBe("Empty for Alert: alert_operator, alert_threshold");
+    expect(chip.text()).toBe(
+      "2 variables in the title or body are empty for Alert: alert_operator, alert_threshold.",
+    );
+    expect(w.find('[data-test="template-preview-panel-empty-variables-toggle"]').exists()).toBe(
+      false,
+    );
+  });
+
+  it("shortens seven empty variables to two names and a count, and Show all lists every name", async () => {
+    const names = ["v1", "v2", "v3", "v4", "v5", "v6", "v7"];
+    vi.spyOn(templateService, "preview").mockResolvedValue(
+      makePreviewResponse({ empty_variables: names }) as any,
+    );
+    const w = await mountPanel();
+    await vi.advanceTimersByTimeAsync(300);
+    await flushPromises();
+
+    const chip = () => w.find('[data-test="template-preview-panel-empty-variables-chip"]');
+    const toggle = () => w.find('[data-test="template-preview-panel-empty-variables-toggle"]');
+    expect(chip().text()).toBe(
+      "7 variables in the title or body are empty for Alert: v1, v2 and 5 more.",
+    );
+    expect(toggle().text()).toBe("Show all");
+
+    await toggle().trigger("click");
+    expect(chip().text()).toBe(
+      `7 variables in the title or body are empty for Alert: ${names.join(", ")}.`,
+    );
+    expect(toggle().text()).toBe("Show less");
   });
 
   it("names the previewed channel on the card, so switching Channel is visibly acknowledged", async () => {
@@ -510,12 +539,9 @@ describe("TemplatePreviewPanel", () => {
     expect(w.find('[data-test="template-preview-panel-slack-hidden-links"]').exists()).toBe(false);
   });
 
-  it("puts Channel first, Severity next and Kind last in the preview row", async () => {
+  it("puts Channel first, Severity next and Preview as last in the preview row", async () => {
     vi.spyOn(templateService, "preview").mockResolvedValue(makePreviewResponse() as any);
-    const w = mount(TemplatePreviewPanel, {
-      props: { spec: emptyContentSpec(), kinds: ["alert", "synthetics"] },
-      global: { plugins: [i18n, makeStore()] },
-    });
+    const w = await mountPanel();
     await vi.advanceTimersByTimeAsync(300);
     await flushPromises();
 
@@ -531,7 +557,7 @@ describe("TemplatePreviewPanel", () => {
       .findAllComponents({ name: "OSelect" })
       .slice(0, 3)
       .map((c) => c.props("label"));
-    expect(labels).toEqual(["Channel", "Severity", "Kind"]);
+    expect(labels).toEqual(["Channel", "Severity", "Preview as"]);
     expect(
       (
         w
@@ -542,12 +568,12 @@ describe("TemplatePreviewPanel", () => {
     ).toBe(10);
   });
 
-  it("previews as the first selected kind and sends kind on each request", async () => {
+  it("previews as the initial kind and sends kind on each request", async () => {
     const previewSpy = vi
       .spyOn(templateService, "preview")
       .mockResolvedValue(makePreviewResponse() as any);
     const w = mount(TemplatePreviewPanel, {
-      props: { spec: emptyContentSpec(), kinds: ["incident", "anomaly"] },
+      props: { spec: emptyContentSpec(), initialKind: "incident" },
       global: { plugins: [i18n, makeStore()] },
     });
     await vi.advanceTimersByTimeAsync(300);
@@ -556,16 +582,92 @@ describe("TemplatePreviewPanel", () => {
     const kindSelect = w
       .find('[data-test="template-preview-panel-kind-select"]')
       .findComponent({ name: "OSelect" });
-    expect((kindSelect.props("options") as any[]).map((o) => o.value)).toEqual([
-      "incident",
-      "anomaly",
-    ]);
     expect(previewSpy.mock.calls.at(-1)?.[0].data.kind).toBe("incident");
 
     await kindSelect.vm.$emit("update:modelValue", "anomaly");
     await vi.advanceTimersByTimeAsync(300);
     await flushPromises();
     expect(previewSpy.mock.calls.at(-1)?.[0].data.kind).toBe("anomaly");
+  });
+
+  it.each([false, true])(
+    "lists all six kinds when limited is %s, with its hint",
+    async (limited) => {
+      vi.spyOn(templateService, "preview").mockResolvedValue(makePreviewResponse() as any);
+      const limitedKinds: NotificationKind[] = limited ? ["synthetics", "downtime"] : [];
+      const w = mount(TemplatePreviewPanel, {
+        props: { spec: emptyContentSpec(), limitedKinds },
+        global: { plugins: [i18n, makeStore()] },
+      });
+      await flushPromises();
+
+      const kindSelect = w
+        .find('[data-test="template-preview-panel-kind-select"]')
+        .findComponent({ name: "OSelect" });
+      expect((kindSelect.props("options") as any[]).map((o) => o.value)).toEqual([
+        "alert",
+        "incident",
+        "anomaly",
+        "synthetics",
+        "downtime",
+        "on_call",
+      ]);
+      const hint = w.find('[data-test="template-preview-panel-preview-as-hint"]').text();
+      expect(hint).toBe(
+        limited
+          ? '"Preview as" only changes the sample data. See the note on the left for the kinds that use this template.'
+          : 'This template is used for every kind. "Preview as" only changes the sample data.',
+      );
+    },
+  );
+
+  it("marks the kinds a limited template never serves and notes the chosen one", async () => {
+    vi.spyOn(templateService, "preview").mockResolvedValue(makePreviewResponse() as any);
+    const w = mount(TemplatePreviewPanel, {
+      props: { spec: emptyContentSpec(), limitedKinds: ["synthetics", "downtime"] },
+      global: { plugins: [i18n, makeStore()] },
+    });
+    await flushPromises();
+    const kindSelect = w
+      .find('[data-test="template-preview-panel-kind-select"]')
+      .findComponent({ name: "OSelect" });
+    const note = () => w.find('[data-test="template-preview-panel-kind-not-used-note"]');
+
+    // Every kind stays selectable; alerts always use the destination template.
+    expect((kindSelect.props("options") as any[]).map((o) => String(o.label))).toEqual([
+      "Alert",
+      "Incident · not used",
+      "Anomaly · not used",
+      "Synthetics",
+      "Downtime",
+      "On-call · not used",
+    ]);
+    expect(note().exists()).toBe(false);
+
+    for (const kind of ["incident", "anomaly", "on_call"]) {
+      await kindSelect.vm.$emit("update:modelValue", kind);
+      expect(note().exists()).toBe(true);
+    }
+    expect(note().text()).toBe(
+      "On-call messages on these destinations do not use this template. They use prebuilt_default unless an override is set.",
+    );
+    for (const kind of ["synthetics", "downtime", "alert"]) {
+      await kindSelect.vm.$emit("update:modelValue", kind);
+      expect(note().exists()).toBe(false);
+    }
+  });
+
+  it("marks no kind when the template serves every kind", async () => {
+    vi.spyOn(templateService, "preview").mockResolvedValue(makePreviewResponse() as any);
+    const w = await mountPanel();
+    const kindSelect = w
+      .find('[data-test="template-preview-panel-kind-select"]')
+      .findComponent({ name: "OSelect" });
+    expect(
+      (kindSelect.props("options") as any[]).some((o) => String(o.label).includes("not used")),
+    ).toBe(false);
+    await kindSelect.vm.$emit("update:modelValue", "anomaly");
+    expect(w.find('[data-test="template-preview-panel-kind-not-used-note"]').exists()).toBe(false);
   });
 
   it("heads the section Playground, says nothing is sent, and keeps Send test in it", async () => {
@@ -590,28 +692,30 @@ describe("TemplatePreviewPanel", () => {
     );
   });
 
-  it("opens on Alert when the template applies to every kind and reports each Kind change", async () => {
+  it("opens on Alert when the template applies to every kind and follows each Kind change", async () => {
     vi.spyOn(templateService, "preview").mockResolvedValue(makePreviewResponse() as any);
     const w = await mountPanel();
-    expect(w.emitted("kind-change")).toEqual([["alert"]]);
+    expect((w.vm as any).previewKind).toBe("alert");
 
     const kindSelect = w
       .find('[data-test="template-preview-panel-kind-select"]')
       .findComponent({ name: "OSelect" });
     expect((kindSelect.props("options") as any[]).length).toBe(6);
     await kindSelect.vm.$emit("update:modelValue", "downtime");
-    expect(w.emitted("kind-change")?.at(-1)).toEqual(["downtime"]);
+    expect((w.vm as any).previewKind).toBe("downtime");
   });
 
-  it("opens on the first kind of Applies to", async () => {
+  it("opens on the initial kind and follows a later initial kind", async () => {
     vi.spyOn(templateService, "preview").mockResolvedValue(makePreviewResponse() as any);
     const w = mount(TemplatePreviewPanel, {
-      props: { spec: emptyContentSpec(), kinds: ["synthetics", "downtime"] },
+      props: { spec: emptyContentSpec(), initialKind: "synthetics" },
       global: { plugins: [i18n, makeStore()] },
     });
     await flushPromises();
     expect((w.vm as any).previewKind).toBe("synthetics");
-    expect(w.emitted("kind-change")).toEqual([["synthetics"]]);
+
+    await w.setProps({ initialKind: "downtime" });
+    expect((w.vm as any).previewKind).toBe("downtime");
   });
 
   it("names the blank variables of the kind picked in the playground", async () => {
@@ -635,7 +739,7 @@ describe("TemplatePreviewPanel", () => {
     await vi.advanceTimersByTimeAsync(300);
     await flushPromises();
     expect(w.find('[data-test="template-preview-panel-empty-variables-chip"]').text()).toBe(
-      "Empty for Anomaly: alert_threshold",
+      "1 variable in the title or body is empty for Anomaly: alert_threshold.",
     );
   });
 
@@ -692,7 +796,7 @@ describe("TemplatePreviewPanel", () => {
     },
   });
 
-  it("lists the sample rows the real message adds, with no severity bar", async () => {
+  it("lists the sample rows the real message adds", async () => {
     vi.spyOn(templateService, "preview").mockResolvedValue(
       makePreviewResponse(rowsModel({})) as any,
     );
@@ -703,9 +807,6 @@ describe("TemplatePreviewPanel", () => {
     expect(rows).toContain("host");
     expect(rows).toContain("web-1");
     expect(rows).toContain("88.1");
-    const card = w.get('[data-test="template-preview-panel-visual-card"]');
-    expect(card.classes()).not.toContain("border-s-4");
-    expect(card.classes().some((c) => c.startsWith("border-s-"))).toBe(false);
   });
 
   it("shows the template's row lines instead of the columns when it formats rows", async () => {
@@ -758,5 +859,134 @@ describe("TemplatePreviewPanel", () => {
     const error = toastRecords.find((r) => r.variant === "error");
     expect(String(error?.message)).toContain("try again in 41s");
     dismissAll();
+  });
+
+  it("shows the empty-variable note as gray text, not an amber chip", async () => {
+    vi.spyOn(templateService, "preview").mockResolvedValue(
+      makePreviewResponse({ empty_variables: ["check_name"] }) as any,
+    );
+    const w = await mountPanel();
+    await vi.advanceTimersByTimeAsync(300);
+    await flushPromises();
+    const note = w.find('[data-test="template-preview-panel-empty-variables-chip"]');
+    expect(note.classes()).toContain("text-text-secondary");
+    expect(note.findComponent({ name: "OTag" }).exists()).toBe(false);
+  });
+
+  it.each([
+    ["slack", true],
+    ["teams_adaptivecard", false],
+    ["email", false],
+  ])("draws the color bar on the %s card: %s", async (channel, bar) => {
+    vi.spyOn(templateService, "preview").mockResolvedValue(makePreviewResponse() as any);
+    const w = await mountPanel();
+    await vi.advanceTimersByTimeAsync(300);
+    await flushPromises();
+    (w.vm as any).channel = channel;
+    await flushPromises();
+    const style = (
+      w.find('[data-test="template-preview-panel-visual-card"]').element as HTMLElement
+    ).style;
+    const color = (w.vm as any).previewModel.color;
+    expect(color).toBeTruthy();
+    const card = w.find('[data-test="template-preview-panel-visual-card"]');
+    expect(card.classes().includes("border-s-4")).toBe(bar);
+    expect(style.borderInlineStartColor !== "").toBe(bar);
+  });
+
+  it("emits the variable samples, or null from an older server, and each Preview as kind", async () => {
+    const preview = vi.spyOn(templateService, "preview").mockResolvedValue(
+      makePreviewResponse({
+        variable_samples: { alert_name: "Sample CPU alert" },
+        variable_samples_by_kind: { anomaly: { alert_name: "a" } },
+      }) as any,
+    );
+    const w = await mountPanel();
+    expect(w.emitted("variable-samples-by-kind")?.[0]).toEqual([null]);
+    // A fresh panel first clears samples a parent kept from an earlier mount.
+    expect(w.emitted("variable-samples")?.[0]).toEqual([null]);
+    await vi.advanceTimersByTimeAsync(300);
+    await flushPromises();
+    expect(w.emitted("variable-samples")?.at(-1)).toEqual([{ alert_name: "Sample CPU alert" }]);
+    expect(w.emitted("variable-samples-by-kind")?.at(-1)).toEqual([
+      { anomaly: { alert_name: "a" } },
+    ]);
+    expect(w.emitted("kind-change")).toEqual([["alert"]]);
+
+    preview.mockResolvedValue(makePreviewResponse() as any);
+    const kindSelect = w
+      .find('[data-test="template-preview-panel-kind-select"]')
+      .findComponent({ name: "OSelect" });
+    await kindSelect.vm.$emit("update:modelValue", "anomaly");
+    await vi.advanceTimersByTimeAsync(300);
+    await flushPromises();
+    expect(w.emitted("kind-change")?.at(-1)).toEqual(["anomaly"]);
+    expect(w.emitted("variable-samples")?.at(-1)).toEqual([null]);
+  });
+
+  it("ignores a preview of the last kind that answers after Preview as changed", async () => {
+    let answer: (v: unknown) => void = () => {};
+    const preview = vi
+      .spyOn(templateService, "preview")
+      .mockResolvedValue(makePreviewResponse({ variable_samples: { a: "1" } }) as any);
+    const w = await mountPanel();
+    await vi.advanceTimersByTimeAsync(300);
+    await flushPromises();
+
+    preview.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)) as any);
+    (w.vm as any).channel = "email";
+    await vi.advanceTimersByTimeAsync(300);
+    const kindSelect = w
+      .find('[data-test="template-preview-panel-kind-select"]')
+      .findComponent({ name: "OSelect" });
+    preview.mockRejectedValue(new Error("boom"));
+    await kindSelect.vm.$emit("update:modelValue", "synthetics");
+    answer(makePreviewResponse({ variable_samples: { a: "stale" } }));
+    await flushPromises();
+    expect(w.emitted("variable-samples")?.at(-1)).toEqual([null]);
+    await vi.advanceTimersByTimeAsync(300);
+    await flushPromises();
+    expect(w.emitted("variable-samples")?.at(-1)).toEqual([null]);
+  });
+
+  it("drops the last kind's samples when Preview as changes, also if the new preview fails", async () => {
+    const preview = vi
+      .spyOn(templateService, "preview")
+      .mockResolvedValue(makePreviewResponse({ variable_samples: { a: "1" } }) as any);
+    const w = await mountPanel();
+    await vi.advanceTimersByTimeAsync(300);
+    await flushPromises();
+    expect(w.emitted("variable-samples")?.at(-1)).toEqual([{ a: "1" }]);
+
+    preview.mockRejectedValue(new Error("boom"));
+    const kindSelect = w
+      .find('[data-test="template-preview-panel-kind-select"]')
+      .findComponent({ name: "OSelect" });
+    await kindSelect.vm.$emit("update:modelValue", "synthetics");
+    expect(w.emitted("variable-samples")?.at(-1)).toEqual([null]);
+    await vi.advanceTimersByTimeAsync(300);
+    await flushPromises();
+    expect(w.emitted("variable-samples")?.at(-1)).toEqual([null]);
+  });
+
+  it("hides the empty-variable note of the last kind until the new kind's preview answers", async () => {
+    const preview = vi
+      .spyOn(templateService, "preview")
+      .mockResolvedValue(makePreviewResponse({ empty_variables: ["check_name"] }) as any);
+    const w = await mountPanel();
+    await vi.advanceTimersByTimeAsync(300);
+    await flushPromises();
+    const note = () => w.find('[data-test="template-preview-panel-empty-variables-chip"]');
+    expect(note().exists()).toBe(true);
+
+    preview.mockRejectedValue(new Error("boom"));
+    const kindSelect = w
+      .find('[data-test="template-preview-panel-kind-select"]')
+      .findComponent({ name: "OSelect" });
+    await kindSelect.vm.$emit("update:modelValue", "synthetics");
+    expect(note().exists()).toBe(false);
+    await vi.advanceTimersByTimeAsync(300);
+    await flushPromises();
+    expect(note().exists()).toBe(false);
   });
 });
