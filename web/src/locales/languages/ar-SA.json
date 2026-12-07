@@ -12624,6 +12624,7 @@
     "edit": "تعديل",
     "clone": "استنساخ التنبيه",
     "search": "البحث في التنبيهات",
+    "tagFilter": "التصفية حسب الوسم",
     "name": "الاسم",
     "addConditions": "إضافة شروط",
     "addCondition": "إضافة شرط",
@@ -20330,9 +20331,9 @@
         "issueCount": "({count})",
         "numericIssue": "{name} {value} (سليم {operator} {threshold})",
         "namedIssue": "{name}: {value} (سليم: {rule})",
-        "failingScores": "الدرجات غير الناجحة",
-        "failingCount": "{count} غير ناجحة",
-        "failingScoresLabel": "{count} درجة غير ناجحة: {names} | {count} درجة غير ناجحة: {names}",
+        "failingScores": "الدرجات الفاشلة",
+        "failingCount": "{count} درجة فاشلة",
+        "failingScoresLabel": "{count} درجة فاشلة: {names} | {count} من الدرجات الفاشلة: {names}",
         "openEvaluator": "فتح تتبع أداة التقييم",
         "openNamedEvaluator": "فتح تتبع أداة التقييم لـ {name}"
       },
@@ -20873,7 +20874,7 @@
     "datasets": {
       "searchPlaceholder": "البحث في مجموعات البيانات...",
       "newButton": "مجموعة بيانات جديدة",
-      "importButton": "استيراد مجموعة البيانات",
+      "importButton": "استيراد مجموعة بيانات",
       "loadError": "فشل في تحميل مجموعات البيانات",
       "columns": {
         "name": "الاسم",
@@ -20898,7 +20899,7 @@
       "deleteSuccess": "تم حذف مجموعة البيانات",
       "deleteError": "فشل في حذف مجموعة البيانات",
       "import": {
-        "title": "استيراد مجموعة البيانات",
+        "title": "استيراد مجموعة بيانات",
         "submit": "استيراد",
         "itemsError": "تم إنشاء مجموعة البيانات، لكن فشل استيراد CSV. استخدم استيراد العناصر لإعادة المحاولة.",
         "errors": {
@@ -20909,7 +20910,7 @@
         "title": "مجموعة بيانات جديدة",
         "errors": {
           "name": "الاسم مطلوب",
-          "nameInUse": "تستخدم مجموعة بيانات أخرى هذا الاسم بالفعل"
+          "nameInUse": "هذا الاسم مستخدم بالفعل في مجموعة بيانات أخرى"
         },
         "nameLabel": "الاسم",
         "namePlaceholder": "مثلا: جودة الرد الداعمة",

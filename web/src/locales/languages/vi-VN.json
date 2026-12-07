@@ -12624,6 +12624,7 @@
     "edit": "Chỉnh sửa",
     "clone": "Nhân bản cảnh báo",
     "search": "Tìm kiếm cảnh báo",
+    "tagFilter": "Lọc theo thẻ",
     "name": "Tên",
     "addConditions": "Thêm điều kiện",
     "addCondition": "Thêm điều kiện",
@@ -18747,7 +18748,7 @@
       "compareEntryHint": "So sánh hai phiên bản của agent này cạnh nhau",
       "failedToLoad": "Không tải được Insights",
       "retry": "Thử lại",
-      "cancelledDescription": "Không có kết quả nào được tải. Làm mới để tải Insights.",
+      "cancelledDescription": "Không có kết quả nào được tải. Làm mới để tải Thông tin chuyên sâu.",
       "noAgentsInRange": "Không có tác nhân nào trong phạm vi này",
       "noAgentsDescription": "Không phát hiện tác nhân GenAI nào cho khung thời gian đã chọn. Hãy thử phạm vi rộng hơn, chuyển sang tab Stream hoặc cấu hình ánh xạ tác nhân trong cài đặt.",
       "viewByStream": "Xem theo stream",
@@ -20328,13 +20329,13 @@
         "issue": "Vấn đề",
         "multiple": "Nhiều",
         "issueCount": "({count})",
-        "numericIssue": "{name} {value} (đạt chuẩn {operator} {threshold})",
-        "namedIssue": "{name}: {value} (đạt chuẩn: {rule})",
+        "numericIssue": "{name} {value} (bình thường {operator} {threshold})",
+        "namedIssue": "{name}: {value} (bình thường: {rule})",
         "failingScores": "Điểm không đạt",
         "failingCount": "{count} không đạt",
         "failingScoresLabel": "{count} điểm không đạt: {names} | {count} điểm không đạt: {names}",
-        "openEvaluator": "Mở trace bộ đánh giá",
-        "openNamedEvaluator": "Mở trace bộ đánh giá cho {name}"
+        "openEvaluator": "Mở trace của bộ đánh giá",
+        "openNamedEvaluator": "Mở trace của bộ đánh giá cho {name}"
       },
       "inQueue": {
         "none": "Chưa xếp hàng",
@@ -20909,7 +20910,7 @@
         "title": "Tập dữ liệu mới",
         "errors": {
           "name": "Tên là bắt buộc",
-          "nameInUse": "Bộ dữ liệu khác đã sử dụng tên này"
+          "nameInUse": "Một bộ dữ liệu khác đã sử dụng tên này"
         },
         "nameLabel": "Tên",
         "namePlaceholder": "ví dụ: Chất lượng phản hồi hỗ trợ",

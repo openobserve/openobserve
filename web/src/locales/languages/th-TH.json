@@ -12622,6 +12622,7 @@
     "edit": "แก้ไข",
     "clone": "Clone alert",
     "search": "Search Alert",
+    "tagFilter": "กรองตามแท็ก",
     "name": "ชื่อ",
     "addConditions": "Add Conditions",
     "addCondition": "Add Condition",
@@ -18745,7 +18746,7 @@
       "compareEntryHint": "Compare two versions of this agent side by side",
       "failedToLoad": "Failed to load Insights",
       "retry": "Retry",
-      "cancelledDescription": "ยังไม่มีผลลัพธ์ที่โหลด รีเฟรชเพื่อโหลด Insights",
+      "cancelledDescription": "ไม่มีผลลัพธ์ที่โหลด กรุณารีเฟรชเพื่อโหลด Insights",
       "noAgentsInRange": "No Agents In This Range",
       "noAgentsDescription": "No GenAI agents were detected for the selected time window. Try a wider range, switch to the Stream tab, or configure agent mapping in settings.",
       "viewByStream": "View by Stream",
@@ -20898,7 +20899,7 @@
       "import": {
         "title": "นำเข้าชุดข้อมูล",
         "submit": "นำเข้า",
-        "itemsError": "สร้างชุดข้อมูลแล้ว แต่การนำเข้า CSV ล้มเหลว ใช้ปุ่ม 'นำเข้ารายการ' เพื่อลองใหม่",
+        "itemsError": "สร้างชุดข้อมูลแล้ว แต่การนำเข้า CSV ล้มเหลว โปรดใช้ นำเข้ารายการ เพื่อลองอีกครั้ง",
         "errors": {
           "file": "เลือกไฟล์ CSV เพื่อนำเข้า"
         }

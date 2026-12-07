@@ -12624,6 +12624,7 @@
     "edit": "Bewerken",
     "clone": "Alarm klonen",
     "search": "Alarm zoeken",
+    "tagFilter": "Filteren op label",
     "name": "Naam",
     "addConditions": "Voorwaarden toevoegen",
     "addCondition": "Conditie toevoegen",
@@ -20909,7 +20910,7 @@
         "title": "Nieuwe dataset",
         "errors": {
           "name": "Naam is verplicht",
-          "nameInUse": "Een andere dataset gebruikt deze naam al."
+          "nameInUse": "Een andere dataset gebruikt deze naam al"
         },
         "nameLabel": "Naam",
         "namePlaceholder": "bijv. Kwaliteit van ondersteuningsantwoorden",

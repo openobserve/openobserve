@@ -12624,6 +12624,7 @@
     "edit": "편집",
     "clone": "알림 복제",
     "search": "알림 검색",
+    "tagFilter": "태그로 필터링",
     "name": "이름",
     "addConditions": "조건 추가",
     "addCondition": "조건 추가",
@@ -18747,7 +18748,7 @@
       "compareEntryHint": "이 에이전트의 두 버전을 나란히 비교",
       "failedToLoad": "인사이트 로드 실패",
       "retry": "재시도",
-      "cancelledDescription": "결과가 로드되지 않았습니다. 인사이트를 로드하려면 새로 고침하세요.",
+      "cancelledDescription": "결과가 로드되지 않았습니다. 인사이트를 로드하려면 새로고침하세요.",
       "noAgentsInRange": "이 범위에 에이전트 없음",
       "noAgentsDescription": "선택한 시간 범위에서 GenAI 에이전트가 감지되지 않았습니다. 더 넓은 범위로 시도하거나, 스트림 탭으로 전환하거나, 설정에서 에이전트 매핑을 구성하세요.",
       "viewByStream": "스트림별 보기",
@@ -20333,8 +20334,8 @@
         "failingScores": "실패 점수",
         "failingCount": "{count}개 실패",
         "failingScoresLabel": "{count}개 실패 점수: {names} | {count}개 실패 점수: {names}",
-        "openEvaluator": "평가자 트레이스 열기",
-        "openNamedEvaluator": "{name}의 평가자 트레이스 열기"
+        "openEvaluator": "평가기 트레이스 열기",
+        "openNamedEvaluator": "{name}의 평가기 트레이스 열기"
       },
       "inQueue": {
         "none": "대기 안 됨",
@@ -20909,7 +20910,7 @@
         "title": "새 데이터셋",
         "errors": {
           "name": "이름은 필수입니다",
-          "nameInUse": "다른 데이터셋에서 이미 이 이름을 사용 중입니다"
+          "nameInUse": "다른 데이터셋이 이미 이 이름을 사용하고 있습니다"
         },
         "nameLabel": "이름",
         "namePlaceholder": "예: 지원 응답 품질",

@@ -12624,6 +12624,7 @@
     "edit": "Düzenle",
     "clone": "Uyarıyı klonla",
     "search": "Uyarı ara",
+    "tagFilter": "Etikete göre filtrele",
     "name": "İsim",
     "addConditions": "Koşulları Ekle",
     "addCondition": "Koşul Ekle",
@@ -18747,7 +18748,7 @@
       "compareEntryHint": "Bu aracının iki sürümünü yan yana karşılaştırın",
       "failedToLoad": "İçgörüler yüklenemedi",
       "retry": "Yeniden Dene",
-      "cancelledDescription": "Sonuç yüklenmedi. İçgörüleri yüklemek için yenileyin.",
+      "cancelledDescription": "Sonuç yüklenmedi. Insights verilerini yüklemek için yenileyin.",
       "noAgentsInRange": "Bu Aralıkta Aracı Yok",
       "noAgentsDescription": "Seçili zaman aralığında hiçbir GenAI ajanı algılanmadı. Daha geniş bir aralık deneyin, Akış sekmesine geçin veya Ajan Eşlemesi'ni yapılandırın.",
       "viewByStream": "Akışa Göre Görüntüle",
@@ -20873,7 +20874,7 @@
     "datasets": {
       "searchPlaceholder": "Veri Setlerinde Ara...",
       "newButton": "Yeni Veri Seti",
-      "importButton": "Veri Kümesini İçe Aktar",
+      "importButton": "Veri Kümesi İçe Aktar",
       "loadError": "Veri setleri yüklenemedi",
       "columns": {
         "name": "Ad",
@@ -20898,9 +20899,9 @@
       "deleteSuccess": "Veri seti silindi",
       "deleteError": "Veri seti silinemedi",
       "import": {
-        "title": "Veri Kümesini İçe Aktar",
+        "title": "Veri Kümesi İçe Aktar",
         "submit": "İçe Aktar",
-        "itemsError": "Veri kümesi oluşturuldu ancak CSV içe aktarma başarısız oldu. Yeniden denemek için Öğeleri İçe Aktar'ı kullanın.",
+        "itemsError": "Veri kümesi oluşturuldu ancak CSV içe aktarımı başarısız oldu. Yeniden denemek için Öğeleri İçe Aktar'ı kullanın.",
         "errors": {
           "file": "İçe aktarılacak bir CSV dosyası seçin"
         }

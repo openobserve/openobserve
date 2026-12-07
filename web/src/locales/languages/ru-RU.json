@@ -12624,6 +12624,7 @@
     "edit": "Редактировать",
     "clone": "Клонировать оповещение",
     "search": "Поиск оповещений",
+    "tagFilter": "Фильтр по тегу",
     "name": "Имя",
     "addConditions": "Добавить условия",
     "addCondition": "Добавить условие",
@@ -20328,8 +20329,8 @@
         "issue": "Проблема",
         "multiple": "Несколько",
         "issueCount": "({count})",
-        "numericIssue": "{name} {value} (норма {operator} {threshold})",
-        "namedIssue": "{name}: {value} (норма: {rule})",
+        "numericIssue": "{name} {value} (в норме {operator} {threshold})",
+        "namedIssue": "{name}: {value} (в норме: {rule})",
         "failingScores": "Неуспешные оценки",
         "failingCount": "{count} неуспешных",
         "failingScoresLabel": "{count} неуспешная оценка: {names} | {count} неуспешных оценок: {names}",
@@ -20900,7 +20901,7 @@
       "import": {
         "title": "Импорт набора данных",
         "submit": "Импортировать",
-        "itemsError": "Набор данных создан, но не удалось импортировать CSV. Чтобы повторить, используйте «Импорт элементов».",
+        "itemsError": "Набор данных создан, но импорт CSV не выполнен. Чтобы повторить, используйте «Импорт элементов».",
         "errors": {
           "file": "Выберите CSV-файл для импорта"
         }
