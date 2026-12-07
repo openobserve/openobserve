@@ -360,21 +360,52 @@ describe("AssistantLauncher", () => {
       expect(open.mock.calls[0][0].payload).toMatchObject({ text: "count errors", chips: [] });
     });
 
-    it("stages the chip again when an undo brings its deleted token back", async () => {
-      const { wrapper } = await picked("@ta_comp");
-      field(wrapper).setSelectionRange(17, 17);
-      await input(wrapper).trigger("keydown", { key: "Backspace" });
-      await nativeDelete(wrapper);
-      field(wrapper).value = "@ta_composer_logs ";
-      field(wrapper).setSelectionRange(0, 18);
-      await input(wrapper).trigger("input");
+    // jsdom has no undo stack, so the browser's own edit is played as the input event it fires.
+    async function nativeEdit(
+      wrapper: ReturnType<typeof setup>["wrapper"],
+      value: string,
+      inputType: "historyUndo" | "insertText",
+    ) {
+      field(wrapper).value = value;
+      field(wrapper).setSelectionRange(value.length, value.length);
+      field(wrapper).dispatchEvent(new InputEvent("input", { inputType, bubbles: true }));
       await flushPromises();
+    }
+
+    async function deletedToken() {
+      const ctx = await picked("@ta_comp");
+      field(ctx.wrapper).setSelectionRange(17, 17);
+      await input(ctx.wrapper).trigger("keydown", { key: "Backspace" });
+      await nativeDelete(ctx.wrapper);
+      return ctx;
+    }
+
+    it("stages the chip again when an undo brings its deleted token back", async () => {
+      const { wrapper } = await deletedToken();
+      await nativeEdit(wrapper, "@ta_composer_logs ", "historyUndo");
       expect(wrapper.get('[data-test="assistant-launcher-status"]').text()).toBe(
         "ta_composer_logs added to context",
       );
       expect(wrapper.findAll('[data-test="assistant-mention-token"]')).toHaveLength(1);
       await input(wrapper).trigger("keydown", { key: "Enter" });
       expect(open.mock.calls[0][0].payload.chips).toEqual([{ ...chip, tokenAt: 0 }]);
+    });
+
+    it("never stages a deleted token's chip again when the same text is typed back", async () => {
+      const { wrapper } = await deletedToken();
+      await nativeEdit(wrapper, "@ta_composer_logs ", "insertText");
+      expect(wrapper.find('[data-test="assistant-mention-token"]').exists()).toBe(false);
+      expect(wrapper.get('[data-test="assistant-launcher-status"]').text()).toBe(
+        "ta_composer_logs removed from context",
+      );
+    });
+
+    it("forgets a deleted token once the box takes its text from elsewhere, as a fill does", async () => {
+      const { wrapper } = await deletedToken();
+      (wrapper.vm as unknown as { fill(prompt: string): void }).fill("count errors");
+      await flushPromises();
+      await nativeEdit(wrapper, "@ta_composer_logs ", "historyUndo");
+      expect(wrapper.find('[data-test="assistant-mention-token"]').exists()).toBe(false);
     });
 
     it("moves each token back by the blanks the sent line loses at its start", async () => {

@@ -20,6 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     data-test="assistant-composer-root"
     data-dd-privacy="mask"
     class="flex shrink-0 flex-col px-3 pt-1.5 pb-2"
+    @input.capture="noteInputType"
   >
     <AssistantComposerQueue
       v-if="queue.queued.value.length"
@@ -439,8 +440,10 @@ let emptyEnterSaid = false;
 let mentionTimer: ReturnType<typeof setTimeout> | null = null;
 // The draft as an IME composition began; its interim strings only move tokens, its end may unstage one.
 let composeBase: { text: string; chips: ContextChip[] } | null = null;
-// Per chat, the edits that unstaged a mention, so an undo back to that text stages it again.
-const mentionLosses = new Map<Sid, MentionLoss[]>();
+// Per chat, the edits that unstaged a mention since the field last took its text from elsewhere (a send, recall).
+const mentionLosses = new Map<Sid, { text: string; losses: MentionLoss[] }>();
+// Only the browser's own undo stages a lost chip again, so retyping the same text never does.
+let undoing = false;
 let pointerDown = false;
 let cancelDeferredClose: (() => void) | null = null;
 let clearedTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1052,16 +1055,20 @@ function onInput(value: string): void {
   emptyEnterSaid = false;
   // Typing in the new chat ends the Undo offer, so Undo never replaces new work (U9).
   if (ui.value.cleared) composerUi(props.sid ?? id).cleared = null;
-  writeText(id, value, el()?.selectionEnd);
+  writeText(id, value, el()?.selectionEnd, undoing);
   void nextTick(detectMention);
 }
 
+function noteInputType(event: Event): void {
+  undoing = (event as InputEvent).inputType === "historyUndo";
+}
+
 // `caret` is where the edit ends; without it, repeated text can move a token onto its twin.
-function writeText(id: Sid, value: string, caret?: number): void {
+function writeText(id: Sid, value: string, caret?: number, undo = false): void {
   const composer = store.state.sessions[id]?.composer;
   const base = composeBase ?? { text: composer?.text ?? "", chips: composer?.chips ?? [] };
   const lost = carryText(id, base, value, caret);
-  if (composeBase === null) settleMentions(id, base.text, value, lost);
+  if (composeBase === null) settleMentions(id, base.text, value, lost, undo);
 }
 
 // Never unstages: an IME's interim strings pass through here, and only the composition's end may drop a chip.
@@ -1079,10 +1086,17 @@ function carryText(
 }
 
 // A broken token unstages its chip, leaving its characters as text; an undo back to it stages the chip again.
-function settleMentions(id: Sid, before: string, after: string, lost: ContextChip[]): void {
-  const losses = mentionLosses.get(id) ?? [];
-  mentionLosses.set(id, losses);
-  const back = takeLoss(losses, after);
+function settleMentions(
+  id: Sid,
+  before: string,
+  after: string,
+  lost: ContextChip[],
+  undo: boolean,
+): void {
+  const held = mentionLosses.get(id);
+  const losses = held?.text === before ? held.losses : [];
+  mentionLosses.set(id, { text: after, losses });
+  const back = undo ? takeLoss(losses, after) : [];
   for (const chip of lost) {
     store.removeChip(id, chip.id);
     say(t("assistant.context.removed", { label: chip.label }));
@@ -2129,7 +2143,7 @@ onMounted(() => {
     const id = liveSid.value;
     if (!base || !id) return;
     const value = field?.value ?? text.value;
-    settleMentions(id, base.text, value, carryText(id, base, value, field?.selectionEnd));
+    settleMentions(id, base.text, value, carryText(id, base, value, field?.selectionEnd), false);
   };
   field?.addEventListener("compositionstart", onCompositionStart);
   field?.addEventListener("compositionend", onCompositionEnd);

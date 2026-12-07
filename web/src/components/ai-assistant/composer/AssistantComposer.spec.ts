@@ -1349,20 +1349,49 @@ describe("inline mention tokens", () => {
     expect(store.state.sessions[sid].composer.chips).toEqual([]);
   });
 
-  it("stages the chip again when an undo brings its deleted token back", async () => {
-    const { textarea, store, sid, status, wrapper } = await picked();
-    field(textarea()).setSelectionRange(20, 20);
-    await textarea().trigger("keydown", { key: "Backspace" });
-    await nativeDelete(textarea());
-    expect(store.state.sessions[sid].composer.chips).toEqual([]);
-    field(textarea()).value = "what is on @checkout ";
-    field(textarea()).setSelectionRange(11, 21);
-    await textarea().trigger("input");
+  // jsdom has no undo stack, so the browser's own edit is played as the input event it fires.
+  async function nativeEdit(
+    textarea: ReturnType<ReturnType<typeof setup>["textarea"]>,
+    value: string,
+    inputType: "historyUndo" | "insertText",
+  ) {
+    field(textarea).value = value;
+    field(textarea).setSelectionRange(value.length, value.length);
+    field(textarea).dispatchEvent(new InputEvent("input", { inputType, bubbles: true }));
     await flushPromises();
+  }
+
+  async function deletedToken() {
+    const ctx = await picked();
+    field(ctx.textarea()).setSelectionRange(20, 20);
+    await ctx.textarea().trigger("keydown", { key: "Backspace" });
+    await nativeDelete(ctx.textarea());
+    expect(ctx.store.state.sessions[ctx.sid].composer.chips).toEqual([]);
+    return ctx;
+  }
+
+  it("stages the chip again when an undo brings its deleted token back", async () => {
+    const { textarea, store, sid, status, wrapper } = await deletedToken();
+    await nativeEdit(textarea(), "what is on @checkout ", "historyUndo");
     const chips = store.state.sessions[sid].composer.chips;
     expect(chips.map((c: ContextChip) => [c.label, c.tokenAt])).toEqual([["checkout", 11]]);
     expect(status()).toBe("checkout added to context");
     expect(wrapper.findAll('[data-test="assistant-mention-token"]')).toHaveLength(1);
+  });
+
+  it("never stages a deleted token's chip again when the same text is typed back", async () => {
+    const { textarea, store, sid, status } = await deletedToken();
+    await nativeEdit(textarea(), "what is on @checkout ", "insertText");
+    expect(store.state.sessions[sid].composer.chips).toEqual([]);
+    expect(status()).toBe("checkout removed from context");
+  });
+
+  it("forgets a deleted token once the field takes its text from elsewhere, as a send does", async () => {
+    const { textarea, store, sid } = await deletedToken();
+    store.setDraft(sid, { text: "" });
+    await flushPromises();
+    await nativeEdit(textarea(), "what is on @checkout ", "historyUndo");
+    expect(store.state.sessions[sid].composer.chips).toEqual([]);
   });
 
   it("deletes one character of an open query that spells a staged label", async () => {

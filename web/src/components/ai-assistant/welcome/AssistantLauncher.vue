@@ -24,7 +24,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     data-dd-privacy="mask"
     :data-state="state"
   >
-    <div ref="field" class="relative min-w-0" data-assistant-keep-clear>
+    <div
+      ref="field"
+      class="relative min-w-0"
+      data-assistant-keep-clear
+      @input.capture="noteInputType"
+    >
       <AssistantMentionMenu
         ref="mention"
         :open="mentionAt !== null"
@@ -330,8 +335,10 @@ const mentionBelow = ref(false);
 let endedMention: Pick<TypedMention, "at" | "query"> | null = null;
 // The line as an IME composition began; its interim strings only move tokens, its end may unstage one.
 let composeBase: { text: string; chips: ContextChip[] } | null = null;
-// The edits that unstaged a mention, so an undo back to that text stages it again.
-const mentionLosses: MentionLoss[] = [];
+// The edits that unstaged a mention since the box last took its text from elsewhere (a fill, an ask).
+let mentionLosses: { text: string; losses: MentionLoss[] } = { text: "", losses: [] };
+// As in the composer, only the browser's own undo stages a lost chip again.
+let undoing = false;
 // The launcher has no chat yet, so its @ picks wait here and go with the line it opens.
 const mentionChips = ref<ContextChip[]>([]);
 // Attached images wait here too, under the composer's caps, and ride with the line into the new chat.
@@ -467,16 +474,20 @@ function onNoticeAction(action: NoticeAction): void {
 }
 
 function onInput(value: string): void {
-  writeText(value, input.value?.textarea?.selectionEnd);
+  writeText(value, input.value?.textarea?.selectionEnd, undoing);
   voice.noteEdit(input.value?.textarea?.selectionStart ?? value.length);
   void nextTick(detectMention);
 }
 
+function noteInputType(event: Event): void {
+  undoing = (event as InputEvent).inputType === "historyUndo";
+}
+
 // As in the composer, `caret` is where the edit ends, so a token is never moved onto its twin.
-function writeText(value: string, caret?: number): void {
+function writeText(value: string, caret?: number, undo = false): void {
   const base = composeBase ?? { text: text.value, chips: mentionChips.value };
   const lost = carryText(base, value, caret);
-  if (composeBase === null) settleMentions(base.text, value, lost);
+  if (composeBase === null) settleMentions(base.text, value, lost, undo);
 }
 
 function carryText(
@@ -491,13 +502,15 @@ function carryText(
 }
 
 // As in the composer, a broken token unstages its chip, and an undo back to it stages the chip again.
-function settleMentions(before: string, after: string, lost: ContextChip[]): void {
-  const back = takeLoss(mentionLosses, after);
+function settleMentions(before: string, after: string, lost: ContextChip[], undo: boolean): void {
+  const losses = mentionLosses.text === before ? mentionLosses.losses : [];
+  mentionLosses = { text: after, losses };
+  const back = undo ? takeLoss(losses, after) : [];
   const gone = new Set(lost.map((chip) => chip.id));
   mentionChips.value = mentionChips.value.filter((chip) => !gone.has(chip.id));
   for (const chip of lost)
     announceComposer(LAUNCHER_DRAFT, t("assistant.context.removed", { label: chip.label }));
-  recordLoss(mentionLosses, before, lost);
+  recordLoss(losses, before, lost);
   for (const chip of back) {
     if (mentionChips.value.some((held) => held.id === chip.id) || mixedStream(chip)) continue;
     mentionChips.value = [...mentionChips.value, chip];
@@ -515,7 +528,7 @@ function onCompositionEnd(): void {
   if (!base) return;
   const field = input.value?.textarea;
   const value = field?.value ?? text.value;
-  settleMentions(base.text, value, carryText(base, value, field?.selectionEnd));
+  settleMentions(base.text, value, carryText(base, value, field?.selectionEnd), false);
 }
 
 // The same `@` rule as the composer: only at a word boundary, so `ops@acme.com` stays text.
