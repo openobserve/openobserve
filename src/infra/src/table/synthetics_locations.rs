@@ -92,7 +92,18 @@ async fn invalidate_and_publish() {
 async fn with_cached<T>(
     f: impl FnOnce(&[SyntheticsLocationRecord]) -> T,
 ) -> Result<T, errors::Error> {
-    let guard = LOCATIONS_CACHE.read().await;
+    read_through(&LOCATIONS_CACHE, load_all, f).await
+}
+
+async fn read_through<T, Fut>(
+    lock: &RwLock<CachedLocations>,
+    load: impl FnOnce() -> Fut,
+    f: impl FnOnce(&[SyntheticsLocationRecord]) -> T,
+) -> Result<T, errors::Error>
+where
+    Fut: Future<Output = Result<Vec<SyntheticsLocationRecord>, errors::Error>>,
+{
+    let guard = lock.read().await;
     if let Some(rows) = fresh_rows(&guard) {
         return Ok(f(rows));
     }
@@ -100,9 +111,9 @@ async fn with_cached<T>(
 
     // Held across the load so `invalidate_cache` waits for it; a load that read
     // the table before a write must not store over that write's invalidation.
-    let mut cache = LOCATIONS_CACHE.write().await;
+    let mut cache = lock.write().await;
     if fresh_rows(&cache).is_none() {
-        *cache = Some((load_all().await?, Instant::now()));
+        *cache = Some((load().await?, Instant::now()));
     }
 
     let guard = cache.downgrade();
@@ -118,7 +129,9 @@ fn fresh_rows(cache: &CachedLocations) -> Option<&[SyntheticsLocationRecord]> {
 }
 
 async fn load_all() -> Result<Vec<SyntheticsLocationRecord>, errors::Error> {
-    let client = get_orm_client_ro().await;
+    // Primary, not replica: a reload right after a write's invalidation must see
+    // that write, or a lagging replica re-caches the old rows for the whole TTL.
+    let client = get_orm_client_rw().await;
     let rows = Entity::find()
         .order_by_asc(Column::Kind)
         .order_by_asc(Column::Label)
@@ -408,5 +421,68 @@ mod tests {
         // would be handed to every org.
         assert_eq!(model.org_id, Set(Some("org1".to_string())));
         assert_eq!(model.kind, Set(KIND_PRIVATE.to_string()));
+    }
+
+    #[tokio::test]
+    async fn an_invalidation_during_a_load_is_not_overwritten_by_that_load() {
+        let lock = std::sync::Arc::new(RwLock::new(None));
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+
+        let reader = tokio::spawn({
+            let lock = lock.clone();
+            async move {
+                let load = || async move {
+                    started_tx.send(()).unwrap();
+                    release_rx.await.unwrap();
+                    Ok(vec![location("old")])
+                };
+                read_through(&lock, load, |rows| rows.len()).await
+            }
+        });
+        started_rx.await.unwrap();
+
+        // The write committed after the load read the table, and now invalidates.
+        let invalidate = tokio::spawn({
+            let lock = lock.clone();
+            async move { *lock.write().await = None }
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(
+            !invalidate.is_finished(),
+            "invalidation must wait for the load"
+        );
+
+        release_tx.send(()).unwrap();
+        assert_eq!(reader.await.unwrap().unwrap(), 1);
+        invalidate.await.unwrap();
+        assert!(
+            lock.read().await.is_none(),
+            "the stale load overwrote the invalidation"
+        );
+
+        let ids = read_through(
+            &lock,
+            || async { Ok(vec![location("old"), location("new")]) },
+            |rows| rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(ids, ["old", "new"]);
+    }
+
+    fn location(id: &str) -> SyntheticsLocationRecord {
+        SyntheticsLocationRecord {
+            id: id.to_string(),
+            org_id: None,
+            kind: KIND_PUBLIC.to_string(),
+            provider: "aws".to_string(),
+            region: id.to_string(),
+            label: id.to_string(),
+            pool: format!("pool-{id}"),
+            enabled: true,
+            created_at: 1,
+            updated_at: 1,
+        }
     }
 }
