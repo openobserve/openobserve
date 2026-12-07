@@ -223,7 +223,13 @@ watch(
             @update:model-value="updateCondition({ expression: $event })"
           />
         </OSettingRow>
+      </Teleport>
 
+      <!-- Inside section 2's Optional Settings group, like Must Last and the other optional rows. -->
+      <Teleport
+        :to="sectionTargets?.compositeOptional"
+        :disabled="!sectionTargets?.compositeOptional"
+      >
         <AlertTierPlace id="compositeWarningCounts">
           <OSettingRow
             v-if="tierShows('compositeWarningCounts')"

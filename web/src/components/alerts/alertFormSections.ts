@@ -51,6 +51,7 @@ export type AlertSectionSlot =
   | "anomalyConditionMore"
   | "anomalySchedule"
   | "compositeCondition"
+  | "compositeOptional"
   | "previewRange"
   | "compositePreview"
   | "anomalyDetails"

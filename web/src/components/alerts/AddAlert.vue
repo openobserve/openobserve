@@ -683,6 +683,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   @toggle="tiers.toggle('condition')"
                 >
                   <div
+                    v-show="isCompositeMode"
+                    :ref="(el) => setSectionTarget('compositeOptional', el)"
+                    class="empty:hidden"
+                    data-snap-stop
+                  />
+                  <div
                     v-show="!isAnomalyMode"
                     :ref="(el) => setSectionTarget('settingsHold', el)"
                     class="empty:hidden"
