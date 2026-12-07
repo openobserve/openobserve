@@ -13,7 +13,6 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use chrono::{DateTime, Datelike, TimeZone, Utc};
 use config::{
     meta::{
         search::{self, Response},
@@ -37,7 +36,10 @@ use o2_enterprise::enterprise::{
 };
 use tokio::sync::mpsc;
 
-use crate::grpc_search::{JobOutput, grpc_search_job};
+use crate::{
+    grpc_search::{JobOutput, grpc_search_job},
+    grpc_server::generate_result_path,
+};
 
 /// Why a running job stopped before its search finished.
 #[derive(Debug, PartialEq)]
@@ -127,7 +129,6 @@ async fn search_job(job: &Job) -> Result<JobOutput, anyhow::Error> {
         StreamType::from(job.stream_type.as_str()),
         Some(job.user_id.clone()),
         &req,
-        &generate_result_path(job.created_at, &job.trace_id, None),
     )
     .await?)
 }
@@ -190,27 +191,6 @@ fn job_request(job: &Job) -> Result<search::Request, anyhow::Error> {
     Ok(req)
 }
 
-fn generate_result_path(
-    created_at: i64,           // the job's created_at
-    trace_id: &str,            // the job's trace_id
-    partition_id: Option<i64>, // None means it is the final result
-) -> String {
-    let datetime: DateTime<Utc> = Utc.timestamp_nanos(created_at * 1000);
-
-    format!(
-        "result/{year}/{month}/{day}/{trace_id}/{partition_id}.result.json",
-        year = datetime.year(),
-        month = datetime.month(),
-        day = datetime.day(),
-        trace_id = trace_id,
-        partition_id = if let Some(partition_id) = partition_id {
-            partition_id.to_string()
-        } else {
-            "final".to_string()
-        }
-    )
-}
-
 async fn delete_job_data(job: &Job) -> Result<(), anyhow::Error> {
     let retries = get_job_result(&job.id).await?;
     let deleted_files = job_result_files(job, &retries);
@@ -250,6 +230,16 @@ fn job_pause_reason() -> Option<String> {
             o2_enterprise::enterprise::license::current_license_id().as_deref(),
         )
     })
+}
+
+/// Only search-job result files under `result/` may be read back from object storage.
+pub fn is_search_job_result_path(path: &str) -> bool {
+    use std::path::{Component, Path};
+    path.starts_with("result/")
+        && path.ends_with(".result.json")
+        && Path::new(path)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
 }
 
 /// Tries every job of the org and returns the first storage error.
@@ -378,6 +368,22 @@ pub async fn delete_result(paths: Vec<String>) -> Result<(), anyhow::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_is_search_job_result_path() {
+        assert!(is_search_job_result_path(
+            "result/2026/09/29/abc123/final.result.json"
+        ));
+        assert!(is_search_job_result_path(
+            "result/2026/09/29/abc123/0.result.json"
+        ));
+        assert!(!is_search_job_result_path("files/otherorg/logs/x.parquet"));
+        assert!(!is_search_job_result_path(
+            "result/../files/otherorg/secret.result.json"
+        ));
+        assert!(!is_search_job_result_path("/result/x.result.json"));
+        assert!(!is_search_job_result_path("result/x.parquet"));
+    }
 
     #[tokio::test]
     async fn job_pause_reason_follows_the_installation_gate() {

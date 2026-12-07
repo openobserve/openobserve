@@ -38,7 +38,7 @@ use crate::server_internal_error;
 pub enum JobOutput {
     /// The querier wrote the result to this path.
     Stored(String),
-    /// An older querier ignores the path and returns the result inline.
+    /// An older querier returns the result inline.
     Inline(Box<search::Response>),
 }
 
@@ -76,7 +76,6 @@ pub async fn grpc_search_job(
     stream_type: StreamType,
     user_id: Option<String>,
     in_req: &search::Request,
-    result_path: &str,
 ) -> Result<JobOutput, Error> {
     let group = Some(RoleGroup::Background);
     let nodes = online_queriers(trace_id, group).await?;
@@ -94,7 +93,6 @@ pub async fn grpc_search_job(
         in_req,
         node,
         timeout,
-        Some(result_path.to_string()),
     )
     .await?;
     job_output(response)
@@ -145,7 +143,6 @@ pub async fn grpc_search_multi(
                 user_id: user_id.clone(),
                 request: req,
                 raw_streams: Vec::new(),
-                result_path: None,
             });
             let node = Arc::new(node) as _;
             let timeout = in_req.timeout as u64;
@@ -226,7 +223,6 @@ async fn search_on_node(
         in_req,
         node,
         timeout,
-        None,
     )
     .await?;
     Ok(json::from_slice::<search::Response>(&response.response)?)
@@ -241,7 +237,6 @@ fn job_output(response: proto::cluster_rpc::SearchResponse) -> Result<JobOutput,
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn send_search(
     trace_id: &str,
     org_id: &str,
@@ -250,7 +245,6 @@ async fn send_search(
     in_req: &search::Request,
     node: Node,
     timeout: u64,
-    result_path: Option<String>,
 ) -> Result<proto::cluster_rpc::SearchResponse, Error> {
     // make cluster request
     let node_addr = node.grpc_addr.clone();
@@ -274,7 +268,6 @@ async fn send_search(
             user_id: user_id.clone(),
             request: req,
             raw_streams: raw_streams_of(in_req.raw_streams.as_ref()),
-            result_path,
         });
         let node = Arc::new(node) as _;
         let mut client = make_grpc_search_client(&trace_id, &mut request, &node, timeout).await?;

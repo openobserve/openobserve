@@ -1117,9 +1117,6 @@ pub struct SearchRequest {
     pub request: ::prost::alloc::vec::Vec<u8>,
     #[prost(string, repeated, tag = "6")]
     pub raw_streams: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
-    /// a search job's querier writes the result here instead of returning it
-    #[prost(string, optional, tag = "7")]
-    pub result_path: ::core::option::Option<::prost::alloc::string::String>,
 }
 #[derive(serde::Serialize)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
