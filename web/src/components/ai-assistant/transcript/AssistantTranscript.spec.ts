@@ -18,7 +18,7 @@ import { join } from "node:path";
 
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { computed, reactive } from "vue";
+import { computed, nextTick, reactive } from "vue";
 
 import { createWalkthroughHost } from "@/composables/assistant";
 import {
@@ -397,6 +397,28 @@ describe("AssistantTranscript", () => {
       "retry",
       expect.objectContaining({ code: "stream_dropped" }),
     );
+  });
+
+  it("explains why Continue is unavailable until the current answer ends", async () => {
+    const session = liveSession(
+      [
+        prompt("first", "t1"),
+        reply("partial", [{ type: "turn_outcome", outcome: { kind: "stopped" } }]),
+        prompt("next", "t2"),
+      ],
+      { state: "responding.thinking" },
+    );
+    const { wrapper, host } = mountLive(session);
+    const action = wrapper.get('[data-test="assistant-turn-outcome-action"]');
+    expect(action.attributes("aria-disabled")).toBe("true");
+    expect(wrapper.text()).toContain("Wait for this answer to finish, or stop it.");
+    await action.trigger("click");
+    expect(host.outcomeAction).not.toHaveBeenCalled();
+
+    session.turn = { state: "done", saved: "server" };
+    await nextTick();
+    await action.trigger("click");
+    expect(host.outcomeAction).toHaveBeenCalledWith("s1", "continue", expect.anything());
   });
 
   it("marks a compacted turn with a divider above its prompt, from the stored record", () => {
@@ -895,7 +917,7 @@ describe("AssistantTranscript: agents (MULTI-AGENT-03, 04, 05)", () => {
       /, answer to first$/,
     );
     expect(wrapper.get('[data-test="assistant-answer-t2"]').attributes("aria-label")).toBe(
-      `${brandNames.autobotInvestigate}, answer to look deeper`,
+      `${brandNames.autoInvestigate}, answer to look deeper`,
     );
   });
 
@@ -916,7 +938,7 @@ describe("AssistantTranscript: agents (MULTI-AGENT-03, 04, 05)", () => {
       "1 questions, 1 answers",
     );
     expect(turn.get('[data-test="assistant-message-meta"]').text()).toBe(
-      `To ${brandNames.autobotInvestigate}`,
+      `To ${brandNames.autoInvestigate}`,
     );
   });
 
@@ -937,7 +959,7 @@ describe("AssistantTranscript: agents (MULTI-AGENT-03, 04, 05)", () => {
     const { wrapper } = mountLive(session);
     expect(wrapper.find('[data-test="assistant-handoff-marker"]').exists()).toBe(false);
     const row = wrapper.get('[data-code="handoff_failed"]');
-    expect(row.text()).toContain(`Couldn't hand this chat to ${brandNames.autobotInvestigate}.`);
+    expect(row.text()).toContain(`Couldn't hand this chat to ${brandNames.autoInvestigate}.`);
     expect(row.get('[data-test="assistant-turn-outcome-action"]').attributes("aria-label")).toBe(
       "Try again",
     );

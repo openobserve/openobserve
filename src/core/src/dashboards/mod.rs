@@ -124,6 +124,9 @@ pub enum DashboardError {
     #[error("missing source or destination folder for dashboard move")]
     MoveMissingFolderParam,
 
+    #[error("dashboard is no longer in the requested source folder")]
+    MoveSourceFolderChanged,
+
     /// Error that occurs when trying to move a dashboard but either the source
     /// or destination folder is not specified.
     #[error("error deleting the dashboard {0} from old folder {1} : {2}")]
@@ -727,6 +730,7 @@ pub async fn delete_by_org(org_id: &str) -> Result<(), DashboardError> {
 pub async fn move_dashboard(
     org_id: &str,
     dashboard_id: &str,
+    from_folder: Option<&str>,
     to_folder: &str,
     _user_id: &str,
     _check_openfga: bool,
@@ -738,6 +742,10 @@ pub async fn move_dashboard(
     let (curr_folder, dashboard) = table::dashboards::get_by_id_primary(org_id, dashboard_id)
         .await?
         .ok_or(DashboardError::DashboardNotFound)?;
+
+    if from_folder.is_some_and(|from| from != curr_folder.folder_id) {
+        return Err(DashboardError::MoveSourceFolderChanged);
+    }
 
     #[cfg(feature = "enterprise")]
     if _check_openfga && get_openfga_config().enabled {
@@ -831,7 +839,7 @@ pub async fn move_dashboards(
 
     let futs = distinct_ids(dashboard_ids)
         .into_iter()
-        .map(|d_id| move_dashboard(org_id, d_id, to_folder, user_id, check_openfga));
+        .map(|d_id| move_dashboard(org_id, d_id, None, to_folder, user_id, check_openfga));
     let _ = join_all(futs)
         .await
         .into_iter()

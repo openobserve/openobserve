@@ -55,7 +55,7 @@ describe("mcpOAuthFailure", () => {
       "session",
       null,
       undefined,
-      "You signed in with a different account. Start again from your app.",
+      "Your sign-in changed after this page opened. Sign in again, then start again from your app.",
       false,
     ],
     [

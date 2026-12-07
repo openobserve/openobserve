@@ -47,7 +47,7 @@ const TAB_HANDOFF_KEY = "o2.assistant.fullTabHandoff";
 const TAB_HANDOFF_MS = 60_000;
 
 /** Routes that draw a thread at Full density on their own page; `/assistant` redirects to the one mounted. */
-const THREAD_HOSTS: ReadonlySet<unknown> = new Set(["home", "autobotInvestigate"]);
+const THREAD_HOSTS: ReadonlySet<unknown> = new Set(["home", "autoInvestigate"]);
 
 /** The route a Full density thread opens on: Home, unless a page that hosts its own is mounted. */
 export const threadHost = /* @__PURE__ */ shallowRef<string>("home");

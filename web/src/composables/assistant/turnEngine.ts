@@ -131,6 +131,8 @@ const PAGE_CONTEXT_FIELDS = [
   "currentVRLQuery",
   "currentQuery",
   "dashboardId",
+  "dashboardFolderId",
+  "activeFolder",
   "panelId",
   "alertId",
   "alertName",

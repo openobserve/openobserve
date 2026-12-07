@@ -50,6 +50,10 @@ const PAUSE_TIME_FIELDS = new Set(["minutes", "ends_at"]);
 const NAME_KEYS = ["title", "name", "label"];
 
 const DECISION_TYPES: ReadonlySet<ContentBlock["type"]> = new Set(["approval", "approval_result"]);
+const CHILD_TARGET_ARGS: Readonly<Record<string, string>> = {
+  backfill_job: "job_id",
+  dataset_item: "item_id",
+};
 
 // Their diff never draws an old side, so the object's state now is said once, in its own row.
 const STATE_VERBS: ReadonlySet<ApprovalVerb> = new Set(["delete", "pause", "resume"]);
@@ -96,7 +100,12 @@ export function panelTabId(card: NamedCard): string | null {
 }
 
 // A name equal to the target's own id is still its name (a stream's id is its name); only the tool or another object's id is a stand-in.
-function placeholderName(card: NamedCard, target: { type: string; name: string }): boolean {
+function placeholderName(
+  card: NamedCard,
+  target: { type: string; name: string; id?: string },
+): boolean {
+  const childArg = CHILD_TARGET_ARGS[target.type];
+  if (childArg && target.name === target.id && card.args?.[childArg] === target.id) return false;
   const name = compact(target.name);
   if (isBareId(target.name)) return true;
   if ([card.tool, card.tool.replace(/^[^_]+_/, "")].some((id) => compact(id) === name)) return true;

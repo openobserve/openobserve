@@ -14,7 +14,9 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { flushPromises, mount } from "@vue/test-utils";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
+import { markFullConfigLoaded } from "@/composables/useFullConfigLoad";
+import { createStore } from "vuex";
 
 import { assistantWalkthroughKey } from "@/composables/assistant/pure";
 import { createWalkthroughHost } from "@/composables/assistant/walkthrough";
@@ -65,6 +67,8 @@ const message = (blocks: ContentBlock[]): ChatMessage => ({
   contentBlocks: blocks,
 });
 
+beforeEach(() => markFullConfigLoaded("default"));
+
 describe("AssistantQueriesGroup", () => {
   afterEach(() => (document.body.innerHTML = ""));
 
@@ -73,9 +77,8 @@ describe("AssistantQueriesGroup", () => {
     props: Record<string, unknown> = {},
     annotate?: (evidence: ReturnType<typeof fakeEvidence>) => void,
     turn: Record<string, unknown> = {},
-    isAdmin?: boolean,
   ) => {
-    const evidence = fakeEvidence({ isAdmin });
+    const evidence = fakeEvidence();
     annotate?.(evidence);
     const wrapper = mount(AssistantQueriesGroup, {
       props: { message: message(blocks), turn: evidence.turn(turn), ...props },
@@ -186,7 +189,11 @@ describe("AssistantQueriesGroup", () => {
       resultMessage: "Saved to org memory · rev 4",
     };
     const blank = { render: () => null };
-    const mountWith = (routes: { path: string; name: string }[], readonly = false) => {
+    const mountWith = (
+      routes: { path: string; name: string }[],
+      readonly = false,
+      isOrgAdmin = true,
+    ) => {
       const evidence = fakeEvidence();
       return mount(AssistantQueriesGroup, {
         props: {
@@ -195,7 +202,15 @@ describe("AssistantQueriesGroup", () => {
           readonly,
         },
         global: {
-          plugins: [fakeRouter(routes.map((route) => ({ ...route, component: blank })))],
+          plugins: [
+            fakeRouter(routes.map((route) => ({ ...route, component: blank }))),
+            createStore({
+              state: {
+                selectedOrganization: { identifier: "default" },
+                zoConfig: { is_org_admin: isOrgAdmin },
+              },
+            }),
+          ],
           provide: evidence.provide,
         },
       });
@@ -213,6 +228,12 @@ describe("AssistantQueriesGroup", () => {
     const readonly = mountWith([{ path: "/ai_memory", name: "aiMemory" }], true);
     await readonly.get('[data-test="assistant-queries-line"]').trigger("click");
     expect(readonly.find('[data-test="assistant-queries-memory-link-m1"]').exists()).toBe(false);
+    const member = mountWith([{ path: "/ai_memory", name: "aiMemory" }], false, false);
+    await member.get('[data-test="assistant-queries-line"]').trigger("click");
+    expect(member.get('[data-test="assistant-queries-row-m1"]').text()).toContain(
+      "Saved to org memory · rev 4",
+    );
+    expect(member.find('[data-test="assistant-queries-memory-link-m1"]').exists()).toBe(false);
   });
 
   it("opens to numbered rows that read each query from its start, with the row count and the table only when it differs", async () => {

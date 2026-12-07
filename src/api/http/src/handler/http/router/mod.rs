@@ -171,9 +171,22 @@ pub fn cors_layer() -> CorsLayer {
             // MCP OAuth consent and Connected apps calls carry it, and the server refuses them
             // without.
             header::HeaderName::from_static("x-o2-csrf"),
+            // Browser MCP clients send these. Mcp-Param-* is a prefix tower-http can't list, and
+            // no O2 tool declares a header-mirrored param, so no client sends one.
+            header::HeaderName::from_static("mcp-session-id"),
+            header::HeaderName::from_static("mcp-protocol-version"),
+            header::HeaderName::from_static("mcp-method"),
+            header::HeaderName::from_static("mcp-name"),
         ])
-        // Its validator, poll hint and clock source, unreadable cross-origin unless exposed.
-        .expose_headers([header::ETAG, header::RETRY_AFTER, header::DATE])
+        // Unreadable cross-origin unless exposed; a browser MCP client finds the OAuth metadata
+        // only through the 401's www-authenticate.
+        .expose_headers([
+            header::ETAG,
+            header::RETRY_AFTER,
+            header::DATE,
+            header::WWW_AUTHENTICATE,
+            header::HeaderName::from_static("mcp-session-id"),
+        ])
         // Restrict CORS to the configured web_url origin, plus any extra origins in
         // ZO_CORS_ALLOWED_ORIGINS (comma-separated).  mirror_request() + allow_credentials(true)
         // allows any origin to make credentialed requests — effectively disabling same-origin
@@ -4167,6 +4180,7 @@ mod tests {
     use axum::{body::Body, http::Request};
     use serde_json::Value;
     use tower::ServiceExt;
+    use utoipa::OpenApi;
 
     use super::*;
 
@@ -6566,7 +6580,13 @@ mod tests {
             .to_str()
             .unwrap()
             .to_lowercase();
-        for name in ["etag", "retry-after", "date"] {
+        for name in [
+            "etag",
+            "retry-after",
+            "date",
+            "www-authenticate",
+            "mcp-session-id",
+        ] {
             assert!(exposed.contains(name), "{exposed}");
         }
         let credentials = header::ACCESS_CONTROL_ALLOW_CREDENTIALS;
@@ -6730,7 +6750,8 @@ mod tests {
             .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
             .header(
                 header::ACCESS_CONTROL_REQUEST_HEADERS,
-                "content-type,traceparent,x-o2-assistant-session-id,x-o2-assistant-turn-id,last-event-id",
+                "content-type,traceparent,x-o2-assistant-session-id,x-o2-assistant-turn-id,\
+                 last-event-id,mcp-session-id,mcp-protocol-version,mcp-method,mcp-name",
             )
             .body(Body::empty())
             .unwrap();
@@ -6748,6 +6769,10 @@ mod tests {
             X_O2_ASSISTANT_SESSION_ID.as_str(),
             X_O2_ASSISTANT_TURN_ID.as_str(),
             "last-event-id",
+            "mcp-session-id",
+            "mcp-protocol-version",
+            "mcp-method",
+            "mcp-name",
         ] {
             assert!(
                 allowed.split(',').any(|h| h.trim() == name),

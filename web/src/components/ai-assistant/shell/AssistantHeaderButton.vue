@@ -531,7 +531,7 @@ function closeDialog(): void {
 }
 
 function onGateAction(cta: GateCta): void {
-  if (cta === "close" || cta === "see_plans" || cta === "open_settings") closeDialog();
+  if (cta === "close" || cta === "see_plans") closeDialog();
   if (cta !== "learn_more" || dialogGate.value === "not_entitled") return;
   // Focus stays put, so the closing sheet never hands it to the button and dismisses the dialog opening after it.
   dialogGate.value = null;
@@ -545,7 +545,7 @@ function onLockedOpen(open: boolean): void {
 
 // Ask an admin opens its own popover from the gate, so only the actions that leave close it.
 function onLockedAction(cta: GateCta): void {
-  if (cta === "learn_more" || cta === "open_settings") onLockedOpen(false);
+  if (cta === "learn_more") onLockedOpen(false);
 }
 
 function closeLearn(): void {

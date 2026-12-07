@@ -20,6 +20,7 @@ use std::sync::OnceLock;
 
 use config::utils::{
     delegation::{self, CLIENT_ID_FAMILY, Keys},
+    json,
     rand::random_hex,
 };
 use infra::mcp_oauth::grant::AppClass;
@@ -86,6 +87,12 @@ impl RegisterError {
             Self::InvalidClientMetadata => "invalid_client_metadata",
         }
     }
+}
+
+/// RFC 7591 metadata is a JSON object; the derived parser would also fill fields from an array.
+pub fn parse_request(body: &[u8]) -> Option<RegisterRequest> {
+    let value: json::Value = json::from_slice(body).ok()?;
+    value.is_object().then(|| json::from_value(value).ok())?
 }
 
 /// `now` is Unix seconds, the RFC 7591 unit of `client_id_issued_at`.
@@ -254,6 +261,11 @@ mod tests {
             ),
             ("no name", with(|r| r.client_name = None), Some(BadMeta)),
         ];
+        let array = br#"[["http://localhost/cb"],"Cursor"]"#;
+        assert!(
+            parse_request(array).is_none(),
+            "a JSON array body is refused"
+        );
         let keys = keys();
         for (name, req, want) in cases {
             let got = register(&keys, &req, 1_800_000_000);

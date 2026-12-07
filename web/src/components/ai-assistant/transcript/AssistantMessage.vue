@@ -316,13 +316,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OTruncatedText as="p" :tooltip="false">{{ liveNarration }}</OTruncatedText>
     </OText>
     <slot name="after" />
-    <AssistantAnswerEnd
-      v-if="!live"
-      :message="message"
-      :readonly="readonly"
-      :turn="turn"
-      :unavailable="unavailableClaims"
-    >
+    <AssistantAnswerEnd v-if="!live" :message="message" :readonly="readonly" :turn="turn">
       <div
         :class="[
           'flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 empty:hidden',
@@ -360,6 +354,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <slot name="actions" />
       </div>
     </AssistantAnswerEnd>
+    <OText
+      v-if="!live && unavailableClaims"
+      as="p"
+      variant="meta"
+      data-test="assistant-citations-unavailable"
+    >
+      {{ t("assistant.evidence.noAccessPlain", { n: unavailableClaims }, unavailableClaims) }}
+    </OText>
   </div>
 </template>
 

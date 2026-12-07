@@ -200,9 +200,9 @@ pub async fn update_dashboard(
         ("x-o2-mcp" = json!({
             "enabled": true,
             "readOnlyHint": true,
-            "description": "List all dashboards in organization",
+            "description": "List dashboards in a folder, or search by title across folders. Without a folder or title, lists the Default folder. Use each result's dashboard_id and folder_id for follow-up operations.",
             "category": "dashboards",
-            "summary_fields": ["dashboard_id", "title", "description", "owner", "folder_name"]
+            "summary_fields": ["dashboard_id", "title", "description", "owner", "folder_id", "folder_name"]
         }))
     )
 )]
@@ -413,6 +413,7 @@ pub async fn delete_dashboard_bulk(
         (status = StatusCode::OK, description = "Dashboard Moved", body = MetaHttpResponse),
         (status = StatusCode::FORBIDDEN, description = "Forbidden", body = ()),
         (status = StatusCode::NOT_FOUND, description = "Dashboard not found", body = ()),
+        (status = StatusCode::CONFLICT, description = "Dashboard source folder has changed", body = MetaHttpResponse),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Dashboards", "operation": "update"})),
@@ -432,6 +433,7 @@ pub async fn move_dashboard(
     match dashboards::move_dashboard(
         &org_id,
         &dashboard_id,
+        Some(&req_body.from),
         &req_body.to,
         &user_email.user_id,
         false,
@@ -896,6 +898,14 @@ mod tests {
     fn test_update_conflicting_hash_is_conflict() {
         assert_eq!(
             status(DashboardError::UpdateConflictingHash),
+            StatusCode::CONFLICT
+        );
+    }
+
+    #[test]
+    fn test_move_from_stale_source_is_conflict() {
+        assert_eq!(
+            status(DashboardError::MoveSourceFolderChanged),
             StatusCode::CONFLICT
         );
     }

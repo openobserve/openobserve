@@ -154,11 +154,14 @@ vi.mock("@/services/assistantAnalytics", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/assistantAnalytics")>()),
   trackAssistant: vi.fn(),
 }));
+const toolsets = vi.hoisted(() => ({ state: "enabled" as "enabled" | "locked" | "hidden" }));
+
 // The memory panel ships with toolsets, an enterprise feature.
 vi.mock("@/utils/enterpriseFeatures", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/utils/enterpriseFeatures")>();
   return {
     ...actual,
+    aiToolsetsState: () => toolsets.state,
     checkFeatureAccess: (key: Parameters<typeof actual.checkFeatureAccess>[0], ctx: any) =>
       key === "aiToolsets"
         ? { ...actual.checkFeatureAccess(key, ctx), allowed: true }
@@ -447,6 +450,21 @@ describe("AssistantShell states", () => {
     expect(document.activeElement).toBe(elsewhere);
     elsewhere.remove();
   });
+
+  it.each(["locked", "hidden"] as const)(
+    "leaves memory out while the toolsets license is %s, so an empty chat has no More menu",
+    async (state) => {
+      toolsets.state = state;
+      try {
+        const { wrapper } = setup({ placement: "docked" });
+        await flushPromises();
+        expect(wrapper.find('[data-test="assistant-thread-more"]').exists()).toBe(false);
+        expect(document.body.querySelector('[data-test="assistant-shell-memory"]')).toBeNull();
+      } finally {
+        toolsets.state = "enabled";
+      }
+    },
+  );
 
   it("renders the transcript slot once messages exist", async () => {
     const { wrapper, store } = setup();

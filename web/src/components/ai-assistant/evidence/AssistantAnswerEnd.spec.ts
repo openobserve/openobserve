@@ -47,9 +47,8 @@ describe("AssistantAnswerEnd", () => {
     blocks: ContentBlock[],
     props: Record<string, unknown> = {},
     annotate?: (evidence: ReturnType<typeof fakeEvidence>) => void,
-    isAdmin?: boolean,
   ) => {
-    const evidence = fakeEvidence({ isAdmin });
+    const evidence = fakeEvidence();
     annotate?.(evidence);
     const wrapper = mount(AssistantAnswerEnd, {
       props: { message: message(blocks), turn: evidence.turn(), ...props },
@@ -85,26 +84,5 @@ describe("AssistantAnswerEnd", () => {
     expect(host.dispatch).not.toHaveBeenCalled();
     await offer.trigger("click");
     expect(host.dispatch).toHaveBeenCalledWith(sid, { kind: "rerun_wider", turnId: "t1" });
-  });
-
-  it("explains unavailable citations under the facts, naming the stream the answer read", () => {
-    const { wrapper } = mountEnd([query("a", "app_logs")], { unavailable: 2, readonly: true });
-    expect(wrapper.get('[data-test="assistant-queries-no-access"]').text()).toContain(
-      "2 citations unavailable: no access to app_logs",
-    );
-    expect(
-      mountEnd([query("a", "app_logs")])
-        .wrapper.find('[data-test="assistant-queries-no-access"]')
-        .exists(),
-    ).toBe(false);
-  });
-
-  it("offers Ask an admin to a member, never to an admin", () => {
-    const member = mountEnd([query("a", "app_logs")], { unavailable: 1 }, undefined, false);
-    const line = (wrapper: typeof member.wrapper) =>
-      wrapper.get('[data-test="assistant-queries-no-access"]').text();
-    expect(line(member.wrapper)).toContain("·");
-    const admin = mountEnd([query("a", "app_logs")], { unavailable: 1 });
-    expect(line(admin.wrapper)).toBe("1 citation unavailable: no access to app_logs");
   });
 });

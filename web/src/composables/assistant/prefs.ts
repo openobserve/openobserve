@@ -86,6 +86,7 @@ const OUTCOME_STATES: ReadonlySet<unknown> = new Set<ApprovalOutcome["state"]>([
   "done",
   "partial",
   "failed",
+  "skipped",
   "declined",
   "new_chat",
   "stopped",
@@ -617,6 +618,9 @@ function keptOutcome(value: any): ApprovalOutcome | null {
     ...(isNumber(value.httpStatus) && { httpStatus: value.httpStatus }),
     ...(typeof value.by === "string" && { by: value.by.slice(0, 200) }),
     ...(typeof value.reason === "string" && value.reason && { reason: value.reason.slice(0, 500) }),
+    ...((value.skipCode === "changed_since" || value.skipCode === "recheck_failed") && {
+      skipCode: value.skipCode,
+    }),
   };
 }
 
@@ -639,7 +643,7 @@ function keptDecision(value: any): ApprovalDecision | null {
 function keptResult(value: any): ApprovalResult | null {
   const status = value?.status;
   if (
-    (status !== "done" && status !== "partial" && status !== "failed") ||
+    (status !== "done" && status !== "partial" && status !== "failed" && status !== "skipped") ||
     !isNumber(value.resolvedAt)
   )
     return null;
@@ -651,9 +655,9 @@ function keptResult(value: any): ApprovalResult | null {
             {
               type: item.type.slice(0, 40),
               name: item.name.slice(0, 200),
-              status: item.status === "done" ? "done" : "failed",
+              status: item.status === "done" || item.status === "skipped" ? item.status : "failed",
               ...(typeof item.id === "string" && { id: item.id.slice(0, 200) }),
-              ...(typeof item.code === "string" && { code: item.code.slice(0, 10) }),
+              ...(typeof item.code === "string" && { code: item.code.slice(0, 40) }),
               ...(typeof item.ledgerId === "string" &&
                 item.undoable === true && {
                   undoable: true,

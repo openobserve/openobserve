@@ -163,6 +163,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :role="isAdmin ? 'admin' : 'member'"
                   :readonly="closed"
                   :retry-snapshot-available="turn.isLast && canRetry"
+                  :answer-running="running"
                   :at="outcome.record.at"
                   :partial="turn.partial"
                   :elsewhere="outcome.record.elsewhere"

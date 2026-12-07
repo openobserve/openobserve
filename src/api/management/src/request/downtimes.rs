@@ -95,7 +95,7 @@ pub async fn list_downtimes(
         (status = 403, description = "Forbidden or not enabled", content_type = "application/json", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Create a downtime. Use the top-level folder argument for the downtime's own folder; targets identify which alerts or checks to mute."})),
         ("x-o2-ratelimit" = json!({"module": "Downtimes", "operation": "create"}))
     )
 )]

@@ -286,7 +286,7 @@ describe("AiMemoryEditor", () => {
       expect(kept.find('[data-test="ai-memory-saved-at"]').exists()).toBe(true);
     });
 
-    it("hides the revision and counter while empty, keeps Save as an outline button", async () => {
+    it("hides the revision and counter while empty, enables Save only once the note changes", async () => {
       vi.mocked(aiMemory.get).mockResolvedValue({
         data: memory({ scope: "user", content: "", rev: 0 }),
       } as any);

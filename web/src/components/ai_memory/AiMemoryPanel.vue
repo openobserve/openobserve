@@ -47,7 +47,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <AiMemoryEditor :target="{ scope: 'user' }" :title="t('aiMemory.yourNotes')" compact />
       <OSeparator />
       <AiMemoryEditor :target="{ scope: 'org' }" :title="t('aiMemory.orgMemory')" readonly compact>
-        <template #actions>
+        <template v-if="isAdmin" #actions>
           <OButton
             variant="ghost"
             size="icon-xs-sq"
@@ -56,7 +56,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             data-test="ai-memory-panel-link"
             @click="openPage"
           >
-            <OTooltip :content="t('aiMemory.editInSettings')" />
+            <OTooltip :content="t('aiMemory.editInSettings')" side="bottom" />
           </OButton>
         </template>
       </AiMemoryEditor>
@@ -67,8 +67,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed, getCurrentInstance, ref } from "vue";
 import { useStore } from "vuex";
-import { buildFeatureGateContext, checkFeatureAccess } from "@/utils/enterpriseFeatures";
-import { featureState } from "@/utils/featureGate";
+import { aiToolsetsState } from "@/utils/enterpriseFeatures";
+import { isOrgAdmin } from "@/utils/orgAdmin";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
@@ -98,12 +98,10 @@ const { t } = useI18nTyped();
 const body = ref<HTMLElement | null>(null);
 const store = useStore();
 const org = computed(() => store.state.selectedOrganization?.identifier);
-// Memory and its settings tab ship with toolsets: the same edition gate and `ai_toolsets` license.
-const available = computed(
-  () =>
-    checkFeatureAccess("aiToolsets", buildFeatureGateContext(store.state.zoConfig)).allowed &&
-    featureState(store.state.zoConfig?.features, "ai_toolsets") === "enabled",
-);
+// Memory and its settings page ship with toolsets: the same edition gate and `ai_toolsets` license.
+const available = computed(() => aiToolsetsState(store.state.zoConfig) === "enabled");
+// The settings page is admin only; members keep their own notes and read org memory here.
+const isAdmin = computed(() => isOrgAdmin(store.state));
 const router = getCurrentInstance()?.proxy?.$router;
 
 // While the notes load, the first control is the settings link, whose tooltip would take the first Escape.

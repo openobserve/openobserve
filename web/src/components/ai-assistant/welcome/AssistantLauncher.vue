@@ -253,7 +253,7 @@ import {
   useAssistantName,
   useAssistantStore,
 } from "@/composables/assistant";
-import { agentReason } from "@/composables/assistant/pure";
+import { agentName, agentReason } from "@/composables/assistant/pure";
 import { onOverviewFocusRequest } from "@/composables/goto/goToRequests";
 import useBreakpoint from "@/composables/useBreakpoint";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -430,6 +430,13 @@ const notice = computed<ComposerNotice | null>(() => {
       sentence: voice.firstUse.value ? raw(`${ask} ${privacy}`) : ask,
       links: [{ action: "voiceCancel", label: t("common.cancel") }],
     };
+  }
+  if (fixedOff.value && props.fixedAgent) {
+    const sentence = t("assistant.welcome.launcher.fixedOff", {
+      agent: agentName(props.fixedAgent, t),
+      reason: fixedOff.value,
+    });
+    return { id: "blocked", tone: "warning", title: sentence, sentence, links: [] };
   }
   const line = voice.helperLine.value;
   if (!line) return lengthNotice.value;
@@ -798,6 +805,8 @@ function askFull(draft: NonNullable<ReturnType<typeof takeDraft>>): void {
 }
 
 defineExpose({
+  /** The agent picked in the pill, so the cards under the box can follow it. */
+  agent,
   /** Focus on arrival; skipped when the field is gated or the user is elsewhere. */
   focusAsk: () => focusWhenReady(() => input.value?.textarea),
   /** Puts an example prompt in the field, with the agent it is for when that one can answer, and focuses it. */

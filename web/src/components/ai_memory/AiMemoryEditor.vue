@@ -288,16 +288,16 @@ const modeOptions = computed(() => [
   { label: t("aiMemory.off"), value: "off" },
 ]);
 
-const schema = makeAiMemorySchema(t);
+const schema = makeAiMemorySchema(t, () => props.target.scope);
 const form = useOForm<AiMemoryForm>({
   defaultValues: aiMemoryDefaults(),
   schema,
   onSubmit: (values) => save(values),
 });
-const formValues = form.useStore((s: any) => s.values as AiMemoryForm);
-const draft = computed(() => formValues.value.content);
+const draft = form.useStore((s: any) => s.values.content as string);
 const mode = form.useStore((s: any) => s.values.agent_memory_writes as string);
 
+const values = form.useStore((s: any) => s.values as AiMemoryForm);
 const maxKib = form.useStore((s: any) => s.values.max_kib as string);
 // Follows the limit typed below, so the hint matches what Save will apply.
 const shownMax = computed(() => {
@@ -385,7 +385,7 @@ const changes = (v: AiMemoryForm, m: Memory): MemoryUpdate => {
 
 // Save stays off until the form would send something, as a pristine save is a no-op.
 const dirty = computed(
-  () => !!memory.value && Object.keys(changes(formValues.value, memory.value)).length > 0,
+  () => !!memory.value && Object.keys(changes(values.value, memory.value)).length > 0,
 );
 
 const save = async (values: AiMemoryForm) => {
@@ -425,5 +425,5 @@ const takeCurrent = () => {
   conflict.value = null;
 };
 
-defineExpose({ load, formId, saveLabel, canEdit, overLimit });
+defineExpose({ load, formId, saveLabel, canEdit, overLimit, dirty });
 </script>

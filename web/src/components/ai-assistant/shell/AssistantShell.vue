@@ -806,6 +806,7 @@ import { refreshSession } from "@/services/http";
 import type { ChatMessage, TurnOutcomeRecord } from "@/ts/interfaces/chat";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { copyToClipboard } from "@/utils/clipboard";
+import { aiToolsetsState } from "@/utils/enterpriseFeatures";
 import { formatCount, formatOrgIsoDay, formatOrgTime } from "@/utils/formatters";
 
 import AssistantModeButtons from "./AssistantModeButtons.vue";
@@ -910,7 +911,9 @@ const isTerminalBody = computed(
 );
 const showTitle = computed(() => state.value !== "gate" && !isTerminalBody.value);
 // Memory is read and noted outside any one chat, so it is offered before a chat exists too.
-const memoryShown = computed(() => capability.value.canChat !== "no");
+const memoryShown = computed(
+  () => capability.value.canChat !== "no" && aiToolsetsState(vuex.state.zoConfig) === "enabled",
+);
 const b06 = computed(() => capability.value.source === "capabilities");
 const signedOutElsewhere = useSignedOutElsewhere();
 const otherAccount = useOtherAccountSignedIn();

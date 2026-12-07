@@ -15,24 +15,14 @@
 
 import { mutationOptions, queryOptions } from "@tanstack/vue-query";
 
-import {
-  LIVE_STALE_TIME,
-  MEDIUM_STALE_TIME,
-  NORMAL_STALE_TIME,
-} from "@/composables/query/cachePolicy";
+import { LIVE_STALE_TIME, MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
 import { orgKey } from "@/composables/query/keys";
 
-import assistant from "./assistant";
 import { assistantKeys, assistantSettingsKeys } from "./assistant.querykeys";
 import aiToolsets, { type ToolsetCreateRequest, type ToolsetUpdateRequest } from "./ai_toolsets";
 import { aiToolsetKeys } from "./ai_toolsets.querykeys";
-import assistantSettings, {
-  parseTestResult,
-  type AssistantActivityFilter,
-  type OrgAiSettingsUpdate,
-} from "./assistant_settings";
+import assistantSettings, { type OrgAiSettingsUpdate } from "./assistant_settings";
 import BillingService, { type AiUsage } from "./billings";
-import { getResourcePermission, getRoles } from "./iam";
 
 /** Org policy; `null` is the degraded path where every control shows the deployment value. */
 export const assistantSettingsQuery = (org: string) =>
@@ -53,15 +43,6 @@ export const assistantGrantsQuery = (org: string) =>
     enabled: !!org,
   });
 
-export const assistantActivityQuery = (org: string, filter: AssistantActivityFilter) =>
-  queryOptions({
-    queryKey: assistantSettingsKeys.activity(org, filter),
-    queryFn: () => assistantSettings.activity(org, filter),
-    staleTime: LIVE_STALE_TIME,
-    retry: false,
-    enabled: !!org,
-  });
-
 /** The PUT takes the whole policy, so the edited keys go on top of a fresh read, never a cached one. */
 export const updateAssistantSettingsMutation = (org: string) =>
   mutationOptions({
@@ -70,17 +51,10 @@ export const updateAssistantSettingsMutation = (org: string) =>
       if (!fresh) throw new Error("Organization settings are not available on this server.");
       return assistantSettings.update(org, { ...fresh, ...changes });
     },
-    // The gate folds `enabled` into `off_for_org`, so a save also refetches capabilities.
+    // The gate reads the policy too, so a save also refetches capabilities.
     meta: {
       invalidates: [assistantSettingsKeys.org(org), assistantKeys.capabilities(org)],
     },
-  });
-
-/** Test never opens a chat or spends a credit; a successful test refetches the stored health. */
-export const testCapabilitiesMutation = (org: string) =>
-  mutationOptions({
-    mutationFn: async () => parseTestResult(await assistant.testCapabilities(org)),
-    meta: { invalidates: [assistantKeys.capabilities(org)], silentError: true },
   });
 
 export const setToolsetEnabledMutation = (org: string) =>
@@ -100,12 +74,6 @@ export const revokeGrantMutation = (org: string) =>
   mutationOptions({
     mutationFn: (id: string) => assistantSettings.revokeGrant(org, id),
     meta: { invalidates: [assistantSettingsKeys.grants(org)] },
-  });
-
-export const undoActivityMutation = (org: string) =>
-  mutationOptions({
-    mutationFn: (id: string) => assistantSettings.undoActivity(org, id),
-    meta: { invalidates: [assistantSettingsKeys.activityAll(org)] },
   });
 
 /** Another org's AI credit usage, as an operator reads it beside that org's allowance. */
@@ -131,76 +99,6 @@ export function belowUsageOf(err: unknown): { used: number; limit: number } | nu
   const used = typeof inner.used === "number" ? inner.used : NaN;
   const limit = typeof inner.limit === "number" ? inner.limit : NaN;
   return Number.isFinite(used) && Number.isFinite(limit) ? { used, limit } : null;
-}
-
-export interface RoleChatAccess {
-  role: string;
-  /** `null` when this role's grants could not be read. */
-  chat: boolean | null;
-}
-
-export interface RoleChatAccessList {
-  roles: RoleChatAccess[];
-  /** Every role in the org, also those past the cap. */
-  total: number;
-}
-
-/** More roles than this and the panel lists the first ones; the full list stays in IAM › Roles. */
-export const MAX_ROLES = 50;
-
-/** Role reads in flight at once, so a large org does not fan out fifty requests. */
-const ROLE_READS = 6;
-
-const GRANTS_CHAT: ReadonlySet<string> = new Set(["AllowAll", "AllowPut"]);
-
-/** Chat is a PUT on `ai`, alone or through AllowAll; anything else on the module grants no chat. */
-export function grantsChat(permissions: unknown): boolean {
-  if (!Array.isArray(permissions)) return false;
-  return permissions.some(
-    (entry) =>
-      !!entry &&
-      typeof entry === "object" &&
-      String((entry as Record<string, unknown>).object ?? "").startsWith("ai:") &&
-      GRANTS_CHAT.has(String((entry as Record<string, unknown>).permission ?? "")),
-  );
-}
-
-export const roleChatAccessQuery = (org: string) =>
-  queryOptions({
-    queryKey: [...assistantKeys.settings(org), "roleChatAccess"] as const,
-    queryFn: async (): Promise<RoleChatAccessList> => {
-      const res = await getRoles(org);
-      const all = (Array.isArray(res.data) ? res.data : []).filter(
-        (role: unknown): role is string => typeof role === "string" && role.length <= 256,
-      );
-      const roles = all.slice(0, MAX_ROLES);
-      const out: RoleChatAccess[] = new Array(roles.length);
-      let next = 0;
-      const worker = async () => {
-        while (next < roles.length) {
-          const i = next++;
-          out[i] = await chatAccessOf(org, roles[i]);
-        }
-      };
-      await Promise.all(Array.from({ length: Math.min(ROLE_READS, roles.length) }, worker));
-      return { roles: out, total: all.length };
-    },
-    staleTime: NORMAL_STALE_TIME,
-    retry: false,
-    enabled: !!org,
-  });
-
-async function chatAccessOf(org: string, role: string): Promise<RoleChatAccess> {
-  try {
-    const perms = await getResourcePermission({
-      role_name: role,
-      org_identifier: org,
-      resource: "ai",
-    });
-    return { role, chat: grantsChat(perms.data) };
-  } catch {
-    return { role, chat: null };
-  }
 }
 
 /** One record for the edit form; never cached across opens, since its secrets are masked anyway. */

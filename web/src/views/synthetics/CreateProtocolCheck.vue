@@ -26,6 +26,7 @@ import { destinationsQuery } from "@/services/alert_destination.queries";
 import { queryClient } from "@/composables/query/queryClient";
 import { computed, onMounted, provide, ref, watch, type Component } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import { useActiveFolderContext } from "@/composables/contextProviders/activeFolder";
 import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 import type {
@@ -136,6 +137,7 @@ function makeDefaultCheck(type: ProtocolCheckType): ProtocolCheck {
 
 const synthPrefill = useSyntheticPrefill({ checkType: props.checkType, editId: props.editId });
 const check = ref<ProtocolCheck>(synthPrefill.apply(makeDefaultCheck(props.checkType)));
+useActiveFolderContext("synthetics", () => check.value.folder);
 /** The check as the server returned it, kept unmodified so its draft hash is stable. */
 let serverCheck: ProtocolCheck | null = null;
 const isLoadingEdit = ref(false);
