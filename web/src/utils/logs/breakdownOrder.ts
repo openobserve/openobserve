@@ -13,27 +13,27 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-/** Stack rank of histogram breakdown values: least severe at the bottom; unknown values rank 100. */
-const BREAKDOWN_SEVERITY_ORDER: Record<string, number> = {
-  trace: 0,
-  debug: 1,
-  info: 2,
-  success: 3,
-  pending: 4,
-  cancelled: 5,
-  warn: 6,
-  warning: 6,
-  timeout: 7,
-  failure: 8,
-  error: 9,
-  critical: 10,
-  fatal: 11,
-};
+/** Stack rank of breakdown values, least severe first; a Map so `constructor` is not an inherited rank. */
+const BREAKDOWN_SEVERITY_ORDER = new Map<string, number>([
+  ["trace", 0],
+  ["debug", 1],
+  ["info", 2],
+  ["success", 3],
+  ["pending", 4],
+  ["cancelled", 5],
+  ["warn", 6],
+  ["warning", 6],
+  ["timeout", 7],
+  ["failure", 8],
+  ["error", 9],
+  ["critical", 10],
+  ["fatal", 11],
+]);
 
 /** Series order of the Logs histogram breakdown; colours follow it, so every chart must sort alike. */
 export const compareBreakdownCategories = (a: string, b: string): number => {
-  const aRank = BREAKDOWN_SEVERITY_ORDER[a.toLowerCase()] ?? 100;
-  const bRank = BREAKDOWN_SEVERITY_ORDER[b.toLowerCase()] ?? 100;
+  const aRank = BREAKDOWN_SEVERITY_ORDER.get(a.toLowerCase()) ?? 100;
+  const bRank = BREAKDOWN_SEVERITY_ORDER.get(b.toLowerCase()) ?? 100;
   if (aRank !== bRank) return aRank - bRank;
   return a.localeCompare(b);
 };
