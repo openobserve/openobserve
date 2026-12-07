@@ -195,6 +195,16 @@ describe("Logs Index — first landing and URL loads (item 2)", { timeout: 30000
     expect(wrapper.vm.searchObj.data.stream.streamType).toBe(type);
   });
 
+  it("#17289: a stream_type in the URL applies to that visit only and is not remembered", async () => {
+    const aqe = { auto_query_enabled: true, query_on_stream_selection: true };
+    await land({ stream_type: "traces" }, aqe);
+    expect(wrapper.vm.searchObj.data.stream.streamType).toBe("traces");
+    expect(localStorage.getItem(`oo_logs_stream_type_${org}`)).toBeNull();
+    wrapper.unmount();
+    await land({}, aqe);
+    expect(wrapper.vm.searchObj.data.stream.streamType).toBe("logs");
+  });
+
   it("AQE=false: no restore and no preselect, as today", async () => {
     localStorage.setItem(`oo_logs_selected_stream_logs_${org}`, '["k8s_json"]');
     const logs = await land(
