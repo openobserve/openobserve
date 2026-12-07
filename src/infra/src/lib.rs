@@ -18,6 +18,7 @@
 pub mod bloom;
 pub mod cache;
 pub mod client;
+pub mod cloud_auth;
 pub mod cluster;
 pub mod coordinator;
 pub mod db;
