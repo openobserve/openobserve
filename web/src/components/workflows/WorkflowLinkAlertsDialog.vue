@@ -150,6 +150,7 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 
 import alertsService from "@/services/alerts";
 import { saveAlertMutation } from "@/services/alerts.queries";
+import { editVersionOf } from "@/utils/alerts/alertPayload";
 import { useMutation } from "@tanstack/vue-query";
 
 const props = defineProps<{ workflowId: string; workflowName: string }>();
@@ -286,7 +287,12 @@ const linkSelected = async () => {
       const wfs: string[] = Array.isArray(alert.workflows) ? alert.workflows : [];
       if (!wfs.includes(props.workflowId)) wfs.push(props.workflowId);
       alert.workflows = wfs;
-      await linkAlert.mutateAsync({ payload: alert, folderId: byId.get(alertId)?.folder_id });
+      // A save landing between the GET and this PUT fails the link rather than being undone.
+      await linkAlert.mutateAsync({
+        payload: alert,
+        folderId: byId.get(alertId)?.folder_id,
+        version: editVersionOf(alert),
+      });
       ok += 1;
     } catch (e) {
       failed += 1;

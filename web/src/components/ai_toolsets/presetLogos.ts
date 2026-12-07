@@ -29,6 +29,7 @@ const PRESET_LOGOS: Record<string, string> = {
   slack: "slack",
   pagerduty: "pagerduty",
   servicenow: "servicenow",
+  kubernetes: "kubernetes",
 };
 
 const PRESET_LOGOS_INVERT_IN_DARK = new Set(["github"]);

@@ -325,7 +325,8 @@ mod tests {
                 "argocd",
                 "slack",
                 "pagerduty",
-                "servicenow"
+                "servicenow",
+                "kubernetes"
             ]
         );
         assert_eq!(loaded.revision, 5);

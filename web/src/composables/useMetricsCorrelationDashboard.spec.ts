@@ -1,6 +1,7 @@
 // Copyright 2026 OpenObserve Inc.
 import { describe, it, expect, beforeEach } from "vitest";
 import {
+  metricWhereConditions,
   useMetricsCorrelationDashboard,
   type MetricsCorrelationConfig,
 } from "./useMetricsCorrelationDashboard";
@@ -32,7 +33,6 @@ describe("useMetricsCorrelationDashboard", () => {
 
       const config: MetricsCorrelationConfig = {
         serviceName: "api-server",
-        matchedDimensions: { service: "api", environment: "prod" },
         metricStreams: [],
         orgIdentifier: "test-org",
         timeRange: {
@@ -61,7 +61,6 @@ describe("useMetricsCorrelationDashboard", () => {
 
       const config: MetricsCorrelationConfig = {
         serviceName: "api-server",
-        matchedDimensions: { service: "api" },
         metricStreams: [],
         orgIdentifier: "test-org",
         timeRange: {
@@ -89,7 +88,6 @@ describe("useMetricsCorrelationDashboard", () => {
       };
       const config: MetricsCorrelationConfig = {
         serviceName: "checkout",
-        matchedDimensions: {},
         metricStreams: [],
         orgIdentifier: "test-org",
         timeRange: { startTime: 1000000000000000, endTime: 1000000900000000 },
@@ -113,7 +111,6 @@ describe("useMetricsCorrelationDashboard", () => {
 
       const config: MetricsCorrelationConfig = {
         serviceName: "test",
-        matchedDimensions: {},
         metricStreams: [],
         orgIdentifier: "test-org",
         timeRange: {
@@ -137,7 +134,6 @@ describe("useMetricsCorrelationDashboard", () => {
 
       const config: MetricsCorrelationConfig = {
         serviceName: "test",
-        matchedDimensions: {},
         metricStreams: [],
         orgIdentifier: "test-org",
         timeRange: {
@@ -169,7 +165,6 @@ describe("useMetricsCorrelationDashboard", () => {
 
       const config: MetricsCorrelationConfig = {
         serviceName: "test",
-        matchedDimensions: {},
         metricStreams: [],
         orgIdentifier: "test-org",
         timeRange: { startTime: 1000000000000000, endTime: 1000000900000000 },
@@ -203,7 +198,6 @@ describe("useMetricsCorrelationDashboard", () => {
 
       const config: MetricsCorrelationConfig = {
         serviceName: "test",
-        matchedDimensions: {},
         metricStreams: [],
         orgIdentifier: "test-org",
         timeRange: { startTime: 1000000000000000, endTime: 1000000900000000 },
@@ -245,7 +239,6 @@ describe("useMetricsCorrelationDashboard", () => {
     const config = (displayServiceName?: string): MetricsCorrelationConfig => ({
       serviceName: row.service_name,
       displayServiceName,
-      matchedDimensions: { service: row.service_name },
       metricStreams: [],
       orgIdentifier: "test-org",
       timeRange: { startTime: 1000000000000000, endTime: 1000000900000000 },
@@ -276,7 +269,6 @@ describe("useMetricsCorrelationDashboard", () => {
 
       const config: MetricsCorrelationConfig = {
         serviceName: "api-server",
-        matchedDimensions: { service: "api" },
         metricStreams: [],
         orgIdentifier: "test-org",
         timeRange: {
@@ -303,7 +295,6 @@ describe("useMetricsCorrelationDashboard", () => {
 
       const config: MetricsCorrelationConfig = {
         serviceName: "api-server",
-        matchedDimensions: { service: "api", environment: "prod" },
         metricStreams: [],
         orgIdentifier: "test-org",
         timeRange: {
@@ -342,7 +333,6 @@ describe("useMetricsCorrelationDashboard", () => {
 
       const config: MetricsCorrelationConfig = {
         serviceName: "api-server",
-        matchedDimensions: { service: "api" },
         metricStreams: [],
         orgIdentifier: "test-org",
         timeRange: {
@@ -362,7 +352,6 @@ describe("useMetricsCorrelationDashboard", () => {
     it("should return null when no log streams available", () => {
       const config: MetricsCorrelationConfig = {
         serviceName: "api-server",
-        matchedDimensions: { service: "api" },
         metricStreams: [],
         orgIdentifier: "test-org",
         timeRange: {
@@ -391,7 +380,6 @@ describe("useMetricsCorrelationDashboard", () => {
 
       const config: MetricsCorrelationConfig = {
         serviceName: "api-server",
-        matchedDimensions: { service: "api" },
         metricStreams: [],
         orgIdentifier: "test-org",
         timeRange: {
@@ -427,7 +415,6 @@ describe("useMetricsCorrelationDashboard", () => {
 
       const config: MetricsCorrelationConfig = {
         serviceName: "api-server",
-        matchedDimensions: {},
         metricStreams: [],
         orgIdentifier: "test-org",
         timeRange: {
@@ -452,7 +439,6 @@ describe("useMetricsCorrelationDashboard", () => {
 
       const config: MetricsCorrelationConfig = {
         serviceName: "api-server",
-        matchedDimensions: {},
         metricStreams: [],
         orgIdentifier: "test-org",
         timeRange: {
@@ -472,7 +458,6 @@ describe("useMetricsCorrelationDashboard", () => {
 
       const config: MetricsCorrelationConfig = {
         serviceName: "api-server",
-        matchedDimensions: {},
         metricStreams: [],
         orgIdentifier: "test-org",
         timeRange: { startTime: 1000000000000000, endTime: 1000000900000000 },
@@ -494,7 +479,6 @@ describe("useMetricsCorrelationDashboard", () => {
 
       const config: MetricsCorrelationConfig = {
         serviceName: "api-server",
-        matchedDimensions: {},
         metricStreams: [],
         orgIdentifier: "test-org",
         timeRange: { startTime: 1000000000000000, endTime: 1000000900000000 },
@@ -522,7 +506,6 @@ describe("useMetricsCorrelationDashboard", () => {
     it("should handle empty matched dimensions", () => {
       const config: MetricsCorrelationConfig = {
         serviceName: "test",
-        matchedDimensions: {},
         metricStreams: [],
         orgIdentifier: "test-org",
         timeRange: {
@@ -547,7 +530,6 @@ describe("useMetricsCorrelationDashboard", () => {
 
       const config: MetricsCorrelationConfig = {
         serviceName: "test",
-        matchedDimensions: {},
         metricStreams: [],
         orgIdentifier: "test-org",
         timeRange: {
@@ -568,7 +550,6 @@ describe("useMetricsCorrelationDashboard", () => {
 
       const config: MetricsCorrelationConfig = {
         serviceName: "test",
-        matchedDimensions: {},
         metricStreams: [],
         orgIdentifier: "test-org",
         timeRange: {
@@ -584,7 +565,7 @@ describe("useMetricsCorrelationDashboard", () => {
     });
   });
 
-  describe("subject overrides (F31)", () => {
+  describe("user edits", () => {
     const semanticGroups = [
       {
         id: "k8s-namespace",
@@ -596,7 +577,7 @@ describe("useMetricsCorrelationDashboard", () => {
       overrides: Partial<MetricsCorrelationConfig>,
     ): MetricsCorrelationConfig => ({
       serviceName: "api",
-      matchedDimensions: { "k8s-namespace": "staging" },
+      userEdits: { "k8s-namespace": "staging" },
       metricStreams: [],
       orgIdentifier: "test-org",
       timeRange: { startTime: 1000000000000000, endTime: 1000000900000000 },
@@ -623,17 +604,33 @@ describe("useMetricsCorrelationDashboard", () => {
       expect(query).not.toContain("service_k8s_namespace_name");
     });
 
+    it.each([
+      { name: "only the server's filters before any edit", userEdits: {}, where: "'prod'" },
+      {
+        name: "an edit made under another stream's field name",
+        userEdits: { k8s_namespace_name: "dev" },
+        where: "'dev'",
+      },
+      { name: "no filter once the user picks All", userEdits: { "k8s-namespace": "_o2_all_" } },
+    ])("applies $name", ({ userEdits, where }) => {
+      const stream: StreamInfo = {
+        stream_name: "cpu",
+        stream_type: "metrics",
+        filters: { service_k8s_namespace_name: "prod" },
+      };
+      expect(metricWhereConditions(stream, { userEdits, semanticGroups })).toBe(
+        where ? `"service_k8s_namespace_name" = ${where}` : "",
+      );
+    });
+
     it("does not guess a field name when the stream schema is unavailable", () => {
-      const metricStreams: StreamInfo[] = [
-        { stream_name: "cpu", filters: { service_k8s_namespace_name: "prod" } },
-      ];
+      const metricStreams: StreamInfo[] = [{ stream_name: "cpu", filters: {} }];
 
       // No metricSchemas entry -> schema unknown. Guessing an alias here used to
       // emit a WHERE on a nonexistent column and kill the panel.
       const dashboard = composable.generateDashboard(metricStreams, buildConfig({}));
 
       const query = dashboard.tabs[0].panels[0].queries[0].query;
-      expect(query).toContain(`"service_k8s_namespace_name" = 'prod'`);
       expect(query).not.toContain("'staging'");
     });
   });

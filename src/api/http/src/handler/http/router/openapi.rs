@@ -571,6 +571,7 @@ struct FolderOrgSchemas;
     config::meta::service_streams::DimensionAnalyticsSummary,
     config::meta::service_streams::CardinalityClass,
     config::meta::service_streams::RelatedStreams,
+    config::meta::service_streams::SkippedStream,
     config::meta::service_streams::StreamInfo,
     config::meta::correlation::IdentitySet,
     config::meta::correlation::ServiceIdentityConfig,

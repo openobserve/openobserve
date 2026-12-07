@@ -3192,7 +3192,8 @@ mod tests {
                 "argocd",
                 "slack",
                 "pagerduty",
-                "servicenow"
+                "servicenow",
+                "kubernetes"
             ]
         );
         assert_eq!(body["presets"][1]["tool_classes"][0]["tool"], "execute-dql");

@@ -250,6 +250,9 @@ struct ConfigResponse<'a> {
     ai_enabled: bool,
     /// AI conversations are stored server-side (`/ai/chats`); IndexedDB is then only a cache.
     ai_chat_persistence_enabled: bool,
+    /// Persisted AI chats may be shared in the org; public links also need
+    /// `public_ai_chat_enabled`.
+    ai_chat_sharing_enabled: bool,
     /// Persisted AI chats may be shared through public links.
     public_ai_chat_enabled: bool,
     /// Longest expiry, in days, a public AI chat link may have.
@@ -624,6 +627,7 @@ pub async fn zo_config(
     );
     let ai_chat_persistence_enabled =
         enterprise_value!(false, ai_enabled && o2cfg.ai.chat_persistence_enabled);
+    let ai_chat_sharing_enabled = ai_chat_persistence_enabled && cfg.ai_chat_sharing.enabled;
     let incidents_enabled = enterprise_value!(
         false,
         o2cfg.incidents.enabled && check_features(&[Feature::Incidents])
@@ -839,9 +843,10 @@ pub async fn zo_config(
         ingest_allowed_in_future: cfg.limit.ingest_allowed_in_future,
         ai_enabled,
         ai_chat_persistence_enabled,
-        public_ai_chat_enabled: ai_chat_persistence_enabled && cfg.public_ai_chat.enabled,
+        ai_chat_sharing_enabled,
+        public_ai_chat_enabled: ai_chat_sharing_enabled && cfg.public_ai_chat.enabled,
         public_ai_chat_max_expiry_days: cfg.public_ai_chat.expiry_limit_days(),
-        ai_share_redact_attachments: ai_chat_persistence_enabled,
+        ai_share_redact_attachments: ai_chat_sharing_enabled,
         is_org_admin,
         org_deletion_grace_period_days: openobserve_core::org_cleanup::grace_period_days(),
         dashboard_placeholder: cfg.common.dashboard_placeholder.to_string(),

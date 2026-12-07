@@ -294,6 +294,23 @@ pub async fn get_by_id<C: ConnectionTrait>(
     }
 }
 
+/// [`get_by_id`] with the `updated_at` of the same row, so the body and its version always agree.
+pub async fn get_versioned_by_id<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    alert_id: Ksuid,
+) -> Result<Option<(MetaFolder, MetaAlert, Option<i64>)>, errors::Error> {
+    let Some((folder_model, alert_model)) = get_model_by_id(conn, org_id, alert_id).await? else {
+        return Ok(None);
+    };
+    let version = alert_model.updated_at;
+    Ok(Some((
+        folder_model.into(),
+        alert_model.try_into()?,
+        version,
+    )))
+}
+
 /// Gets an alert by its name.
 pub async fn get_by_name<C: ConnectionTrait>(
     conn: &C,
@@ -611,6 +628,30 @@ pub async fn list_fully_decoded<C: ConnectionTrait>(
         |(_, a)| alert_row_key(a),
         |(f, a)| MetaAlert::try_from(a).map(|a| (MetaFolder::from(f), a)),
     )
+}
+
+/// The public folder id of each of the org's alerts among `ids`; other ids are skipped.
+pub async fn folder_ids_by_ids<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    ids: &[&str],
+) -> Result<HashMap<String, String>, errors::Error> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    Ok(alerts::Entity::find()
+        .select_only()
+        .column(alerts::Column::Id)
+        .column(folders::Column::FolderId)
+        .join(JoinType::InnerJoin, alerts::Relation::Folders.def())
+        .filter(folders::Column::Type.eq::<i16>(folder_type_into_i16(FolderType::Alerts)))
+        .filter(folders::Column::Org.eq(org_id))
+        .filter(alerts::Column::Id.is_in(ids.iter().copied()))
+        .into_tuple::<(String, String)>()
+        .all(conn)
+        .await?
+        .into_iter()
+        .collect())
 }
 
 /// Lists every alert in the org as [`AlertSummaryRow`], selecting only the columns it needs.
@@ -1523,8 +1564,9 @@ pub(super) mod tests {
         use super::make_model;
         use crate::table::{
             alerts::{
-                KvFence, WriteGuard, get_by_id, intermediate, last_written_us, list_models,
-                list_names_by_oncall_team, list_slo_burn_window_pairs, update, update_where,
+                KvFence, WriteGuard, get_by_id, get_versioned_by_id, intermediate, last_written_us,
+                list_models, list_names_by_oncall_team, list_slo_burn_window_pairs, update,
+                update_where,
             },
             entity::{alerts, folders, kv_store},
             folders::folder_type_into_i16,
@@ -2797,6 +2839,33 @@ pub(super) mod tests {
             assert_eq!(saved.unwrap().unwrap().pending_period_sec, 120);
             let written = last_written_us(db, ORG, &id).await.unwrap();
             assert_eq!(written, Some(stamp), "the save wrote the caller's time");
+        }
+
+        #[tokio::test]
+        async fn a_versioned_read_returns_the_body_and_version_of_one_row() {
+            let db = db_with_folder().await;
+            let id = alert_id();
+            insert_alert(&db, AlertSpec::plain(&id, "a1")).await;
+            let ksuid = Ksuid::from_str(&id).unwrap();
+            let (_, mut alert) = get_by_id(&db, ORG, ksuid).await.unwrap().unwrap();
+            let read = last_written_us(&db, ORG, &id).await.unwrap();
+            alert.pending_period_sec = 300;
+            let stamp = WriteGuard {
+                writes_us: Some(1_765_000_000_000_042),
+                ..guard(read)
+            };
+            update_where(&db, ORG, None, alert, Some(stamp))
+                .await
+                .unwrap();
+            let (_, body, version) = get_versioned_by_id(&db, ORG, ksuid).await.unwrap().unwrap();
+            assert_eq!(body.pending_period_sec, 300);
+            assert_eq!(version, Some(1_765_000_000_000_042));
+            assert!(
+                get_versioned_by_id(&db, ORG, Ksuid::new(None, None))
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
         }
 
         #[tokio::test]

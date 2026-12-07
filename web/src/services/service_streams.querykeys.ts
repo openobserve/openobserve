@@ -22,6 +22,9 @@ export const serviceStreamKeys = {
   identityConfig: (org: string) => orgKey(org, "serviceStreams", "identityConfig"),
   servicesList: (org: string) => orgKey(org, "serviceStreams", "servicesList"),
   dimensionAnalytics: (org: string) => orgKey(org, "serviceStreams", "dimensionAnalytics"),
+  correlations: (org: string) => orgKey(org, "serviceStreams", "correlation"),
+  correlation: (org: string, request: unknown) =>
+    orgKey(org, "serviceStreams", "correlation", request),
 };
 
 /** Org-scoped keys cannot be swept for every org at once, so the all-org clear has to be a predicate. */

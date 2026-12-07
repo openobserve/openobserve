@@ -36,7 +36,8 @@ use tracing::{Instrument, Span};
 use utoipa::ToSchema;
 
 use super::history::{
-    alert_ids_predicate, parse_alert_ids, restrict_to_permitted, validate_history_range,
+    alert_ids_predicate, parse_alert_ids, readable_alert_ids, restrict_to_permitted,
+    validate_history_range,
 };
 use crate::common::{
     meta::http::HttpResponse as MetaHttpResponse, utils::http::get_or_create_trace_id,
@@ -129,7 +130,7 @@ pub async fn get_alert_history_summary(
         })
     };
 
-    let permitted = match permitted_alert_ids(&org_id, &user_email.user_id).await {
+    let permitted = match readable_alert_ids(&org_id, &user_email.user_id).await {
         Ok(permitted) => permitted,
         Err(resp) => return resp,
     };
@@ -260,43 +261,6 @@ fn validate_interval(interval: Option<i64>) -> Result<(), &'static str> {
         }
         _ => Ok(()),
     }
-}
-
-/// Alert ids the user may read; `None` means all of them.
-async fn permitted_alert_ids(org_id: &str, user_id: &str) -> Result<Option<Vec<String>>, Response> {
-    if db::user::is_root_user(user_id) || !o2_openfga::config::get_config().enabled {
-        return Ok(None);
-    }
-    if openobserve_core::users::get_user(Some(org_id), user_id)
-        .await
-        .is_none()
-    {
-        return Err(MetaHttpResponse::forbidden("User not found"));
-    }
-    let object_type = o2_openfga::meta::mapping::OFGA_MODELS
-        .get("alerts")
-        .map_or("alerts", |model| model.key);
-    let permitted = openobserve_api_common::auth::validator::list_objects_for_user(
-        org_id,
-        user_id,
-        "GET",
-        object_type,
-    )
-    .await
-    .map_err(|e| MetaHttpResponse::forbidden(e.to_string()))?;
-    let Some(permitted) = permitted else {
-        return Ok(None);
-    };
-    if permitted.contains(&format!("{object_type}:_all_{org_id}")) {
-        return Ok(None);
-    }
-    Ok(Some(
-        permitted
-            .iter()
-            .filter(|perm| !perm.contains("_all_"))
-            .filter_map(|perm| perm.split(':').nth(1).map(str::to_string))
-            .collect(),
-    ))
 }
 
 #[cfg(test)]

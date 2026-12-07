@@ -154,7 +154,7 @@
           "scope": "repo"
         }
       ],
-      "help": "Enter the Authorization value as Bearer <token>. Use a fine-grained personal access token from a dedicated bot account, limited to the repositories Autobot should see: Contents, Metadata, Commit statuses, Checks and Pull requests read, Issues and Pull requests write. For GitHub Enterprise Cloud with data residency, set the host to copilot-api.<subdomain>.ghe.com. GitHub Enterprise Server has no hosted MCP endpoint. Copilot Business and Enterprise organizations must enable the \"MCP servers in Copilot\" policy. To connect with OAuth instead, register an OAuth App in GitHub (Settings, Developer settings) with the callback URL https://<your OpenObserve host>/web/ai/toolsets/oauth/callback (add your base path if OpenObserve is served under one), paste its client ID and secret, then Connect as a dedicated bot account. The URLs are for github.com; GHE.com customers should use the token method. The scope is repo, because OAuth Apps have no narrower scope for private repositories, so use the fine-grained token above to limit the repositories. Turn on expiring user tokens for the app: an access token then lasts 8 hours and OpenObserve renews it, and the refresh token lasts 6 months. If GitHub rejects the refresh token, the toolset shows \"Reconnect required\". Organizations that restrict OAuth Apps must approve it first.",
+      "help": "Enter the Authorization value as Bearer <token>. Use a fine-grained personal access token from a dedicated bot account, limited to the repositories Autobot should see: Contents, Metadata, Commit statuses, Checks, Actions and Pull requests read, Issues and Pull requests write. For GitHub Enterprise Cloud with data residency, set the host to copilot-api.<subdomain>.ghe.com. GitHub Enterprise Server has no hosted MCP endpoint. Copilot Business and Enterprise organizations must enable the \"MCP servers in Copilot\" policy. To connect with OAuth instead, register an OAuth App in GitHub (Settings, Developer settings) with the callback URL https://<your OpenObserve host>/web/ai/toolsets/oauth/callback (add your base path if OpenObserve is served under one), paste its client ID and secret, then Connect as a dedicated bot account. The URLs are for github.com; GHE.com customers should use the token method. The scope is repo, because OAuth Apps have no narrower scope for private repositories, so use the fine-grained token above to limit the repositories. Turn on expiring user tokens for the app: an access token then lasts 8 hours and OpenObserve renews it, and the refresh token lasts 6 months. If GitHub rejects the refresh token, the toolset shows \"Reconnect required\". Organizations that restrict OAuth Apps must approve it first.",
       "allowed_tools": [
         "get_file_contents",
         "get_commit",
@@ -166,6 +166,9 @@
         "list_releases",
         "get_latest_release",
         "get_release_by_tag",
+        "actions_list",
+        "actions_get",
+        "get_job_logs",
         "issue_read",
         "list_issues",
         "search_issues",
@@ -198,6 +201,8 @@
         {"tool": "list_releases", "class": "change"},
         {"tool": "get_latest_release", "class": "change"},
         {"tool": "get_release_by_tag", "class": "change"},
+        {"tool": "actions_*", "class": "change"},
+        {"tool": "get_job_logs", "class": "change"},
         {"tool": "pull_request_read", "class": "change"},
         {"tool": "list_pull_requests", "class": "change"},
         {"tool": "search_pull_requests", "class": "change"},
@@ -603,6 +608,55 @@
         {"tool": "incident_summarization", "class": "context"},
         {"tool": "lookup_case_records", "class": "context"},
         {"tool": "case_summarization", "class": "context"}
+      ]
+    },
+    {
+      "id": "kubernetes",
+      "kind": "mcp",
+      "label": "Kubernetes",
+      "revision": 1,
+      "description": "Kubernetes: pod and node logs, resource usage, events, workloads and Helm releases.",
+      "auth_options": [
+        {
+          "type": "headers",
+          "headers": [
+            {"name": "Authorization", "placeholder": "Bearer <ServiceAccount token bound to the view ClusterRole>"}
+          ]
+        }
+      ],
+      "help": "Enter your kubernetes-mcp-server endpoint, e.g. http://kubernetes-mcp-server.<namespace>.svc:8080/mcp. Run it with read_only = true and require_oauth = true (plus skip_jwt_verification = true for ServiceAccount tokens), so a request without a token is refused instead of using the server's own credentials. Paste the token of a ServiceAccount bound to the built-in view ClusterRole; it is passed through, so its RBAC limits what the AI can read.",
+      "allowed_tools": [
+        "pods_log",
+        "nodes_log",
+        "pods_top",
+        "nodes_top",
+        "nodes_stats_summary",
+        "events_list",
+        "pods_list",
+        "pods_list_in_namespace",
+        "pods_get",
+        "namespaces_list",
+        "resources_list",
+        "resources_get",
+        "api_resources_list",
+        "helm_list"
+      ],
+      "write_tools": [],
+      "tool_classes": [
+        {"tool": "pods_log", "class": "logs"},
+        {"tool": "nodes_log", "class": "logs"},
+        {"tool": "pods_top", "class": "metrics"},
+        {"tool": "nodes_top", "class": "metrics"},
+        {"tool": "nodes_stats_summary", "class": "metrics"},
+        {"tool": "events_list", "class": "infra"},
+        {"tool": "pods_list", "class": "infra"},
+        {"tool": "pods_list_in_namespace", "class": "infra"},
+        {"tool": "pods_get", "class": "infra"},
+        {"tool": "resources_list", "class": "infra"},
+        {"tool": "resources_get", "class": "infra"},
+        {"tool": "helm_list", "class": "change"},
+        {"tool": "namespaces_list", "class": "context"},
+        {"tool": "api_resources_list", "class": "context"}
       ]
     }
   ]
