@@ -178,11 +178,14 @@ pub async fn values_http2_stream(
     let stream_name = values_req.stream_name.clone();
     let first_field = super::prepare_values(&ctx, values_req)
         .await
-        .and_then(|reqs| {
-            let first = reqs.into_iter().next();
+        .and_then(|(reqs, from)| {
+            let first = reqs
+                .into_iter()
+                .next()
+                .map(|(input, field)| (input, field, from));
             first.ok_or_else(|| Refusal::bad_request("No valid fields to process"))
         });
-    let (mut input, field) = match first_field {
+    let (mut input, field, from) = match first_field {
         Ok(v) => v,
         Err(refusal) => return ctx.refuse(refusal).await,
     };
@@ -197,7 +200,7 @@ pub async fn values_http2_stream(
 
     let run = |tx| stream_search(input, tx).map(Some);
     serve_stream_search(ctx, run, http_span, move |results| {
-        reshape_values_page(results, &field);
+        reshape_values_page(results, &field, from);
         if let Some(vrl) = &query_fn {
             apply_result_array_vrl(results, vrl, &org_id, &stream_name, &trace_id);
         }
@@ -283,13 +286,14 @@ fn stream_error_event(err: &infra::errors::Error) -> StreamResponses {
     }
 }
 
-/// Reshapes a `_values` page's GROUP BY rows into the `[{field, values}]` hit clients read.
-fn reshape_values_page(res: &mut SearchResponse, field: &str) {
+/// Reshapes a `_values` page's GROUP BY rows past `from` into the `[{field, values}]` hit clients
+/// read; every streaming aggs page holds all rows so far, so each one skips `from` again.
+fn reshape_values_page(res: &mut SearchResponse, field: &str, from: usize) {
     // The range-clamp notice follows the data and has no rows; reshaped, it would clear the values.
     if res.is_partial && res.hits.is_empty() {
         return;
     }
-    let hit = super::values_hit(field, &res.hits);
+    let hit = super::values_hit(field, &res.hits, from);
     res.total = hit["values"].as_array().map_or(0, Vec::len);
     res.hits = vec![hit];
 }
@@ -392,6 +396,28 @@ mod tests {
     }
 
     #[test]
+    fn reshape_values_page_skips_from_on_every_page() {
+        use serde_json::json;
+
+        let page = || Response {
+            hits: vec![
+                json!({"zo_sql_key": "a", "zo_sql_num": 3}),
+                json!({"zo_sql_key": "b", "zo_sql_num": 2}),
+                json!({"zo_sql_key": "c", "zo_sql_num": 1}),
+            ],
+            ..Default::default()
+        };
+
+        for _ in 0..2 {
+            let mut res = page();
+            super::reshape_values_page(&mut res, "level", 1);
+            let values = &res.hits[0]["values"];
+            assert_eq!(values[0]["zo_sql_key"], "b");
+            assert_eq!(res.total, 2);
+        }
+    }
+
+    #[test]
     fn reshape_values_page_nests_group_by_rows_under_the_field() {
         use serde_json::json;
 
@@ -404,7 +430,7 @@ mod tests {
             total: 99,
             ..Default::default()
         };
-        super::reshape_values_page(&mut res, "level");
+        super::reshape_values_page(&mut res, "level", 0);
         let values = json!([
             {"zo_sql_key": "a", "zo_sql_num": 10},
             {"zo_sql_key": "7", "zo_sql_num": 0},
@@ -414,7 +440,7 @@ mod tests {
         assert_eq!(res.total, 3);
 
         let mut empty = Response::default();
-        super::reshape_values_page(&mut empty, "level");
+        super::reshape_values_page(&mut empty, "level", 0);
         assert_eq!(empty.hits, vec![json!({"field": "level", "values": []})]);
         assert_eq!(empty.total, 0);
 
@@ -422,7 +448,7 @@ mod tests {
             is_partial: true,
             ..Default::default()
         };
-        super::reshape_values_page(&mut notice, "level");
+        super::reshape_values_page(&mut notice, "level", 0);
         assert!(notice.hits.is_empty());
     }
 

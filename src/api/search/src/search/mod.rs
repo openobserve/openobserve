@@ -24,7 +24,7 @@ use axum::{
 };
 use chrono::Utc;
 use config::{
-    META_ORG_ID, get_config,
+    META_ORG_ID, TIMESTAMP_COL_NAME, get_config,
     meta::{
         agent_format,
         function::decode_query_fn,
@@ -431,7 +431,7 @@ pub async fn values(
         Ok(values_req) => prepare_values(&ctx, values_req).await,
         Err(refusal) => Err(refusal),
     };
-    let field_reqs = match field_reqs {
+    let (field_reqs, from) = match field_reqs {
         Ok(v) => v,
         Err(refusal) => return refusal.response,
     };
@@ -456,7 +456,7 @@ pub async fn values(
             }
         };
 
-        resp.hits.push(values_hit(&field, &ret.hits));
+        resp.hits.push(values_hit(&field, &ret.hits, from));
         resp.scan_size = std::cmp::max(resp.scan_size, ret.scan_size);
         resp.scan_records = std::cmp::max(resp.scan_records, ret.scan_records);
         resp.cached_ratio = std::cmp::max(resp.cached_ratio, ret.cached_ratio);
@@ -513,15 +513,16 @@ pub async fn values(
     Json(resp).into_response()
 }
 
-/// One GROUP BY search per requested field the stream has, with that field's name; `no_count`
-/// drops the counts and sorts the values alphabetically instead.
+/// The fields' shared request, whose SQL keeps their FROM and WHERE, and one GROUP BY search per
+/// requested field the stream has; `no_count` drops the counts and sorts values alphabetically.
 #[tracing::instrument(name = "handler:search:build_search_request_per_field", skip_all)]
 async fn build_search_request_per_field(
     req: &ValuesRequest,
     org_id: &str,
     stream_type: StreamType,
     keyword: &str,
-) -> Result<Vec<(config::meta::search::Request, String)>, Error> {
+    from: i64,
+) -> Result<(Request, Vec<(Request, String)>), Error> {
     let stream_name = req.stream_name.as_str();
     let schema = infra::schema::get(org_id, stream_name, stream_type)
         .await
@@ -590,19 +591,22 @@ async fn build_search_request_per_field(
         ..Default::default()
     };
 
-    let size = req.query.size;
+    // The handlers drop the first `from` rows, since an explicit LIMIT makes the engine ignore it.
+    let limit = req.query.size + from;
     let stream = quote_identifier(stream_name);
+    let mut base = req.clone();
+    base.query.sql = format!("SELECT {TIMESTAMP_COL_NAME} FROM {stream} {sql_where}");
     let mut requests = Vec::new();
     for field in fields {
         let column = quote_identifier(&field);
         let sql_where = values_field_where(&sql_where, &column, keyword);
         let sql = if no_count {
             format!(
-                "SELECT {column} AS zo_sql_key FROM {stream} {sql_where} GROUP BY zo_sql_key order by zo_sql_key asc limit {size}"
+                "SELECT {column} AS zo_sql_key FROM {stream} {sql_where} GROUP BY zo_sql_key order by zo_sql_key asc limit {limit}"
             )
         } else {
             format!(
-                "SELECT {column} AS zo_sql_key, COUNT(*) AS zo_sql_num FROM {stream} {sql_where} GROUP BY zo_sql_key order by zo_sql_num desc, zo_sql_key asc limit {size}"
+                "SELECT {column} AS zo_sql_key, COUNT(*) AS zo_sql_num FROM {stream} {sql_where} GROUP BY zo_sql_key order by zo_sql_num desc, zo_sql_key asc limit {limit}"
             )
         };
 
@@ -611,14 +615,15 @@ async fn build_search_request_per_field(
         requests.push((req, field));
     }
 
-    Ok(requests)
+    Ok((base, requests))
 }
 
-/// Parses a values request into one search per field the stream has; authorizes them first.
+/// Parses a values request into one search per field the stream has, authorized first, and the
+/// rows `from` skips at the front of each field's result.
 pub(crate) async fn prepare_values(
     ctx: &SearchCtx,
     mut values_req: ValuesRequest,
-) -> Result<Vec<(SearchInput, String)>, Refusal> {
+) -> Result<(Vec<(SearchInput, String)>, usize), Refusal> {
     if let Some(refusal) = protected_values_refusal(&values_req.stream_name, &ctx.trace_id) {
         return Err(refusal);
     }
@@ -629,44 +634,46 @@ pub(crate) async fn prepare_values(
         keyword => keyword,
     }
     .to_string();
-    let reqs = build_search_request_per_field(&values_req, &ctx.org_id, ctx.stream_type, &keyword)
-        .await
-        .map_err(|e| Refusal::bad_request(&e.to_string()))?;
+    let from = values_req.from.unwrap_or(0).max(0);
+    let (base, reqs) =
+        build_search_request_per_field(&values_req, &ctx.org_id, ctx.stream_type, &keyword, from)
+            .await
+            .map_err(|e| Refusal::bad_request(&e.to_string()))?;
 
-    // Every field's SQL shares the caller's FROM and WHERE, so checking one covers them all.
-    if let Some((req, ..)) = reqs.first() {
-        let clear_cache = req
-            .clear_cache
-            .then_some(std::slice::from_ref(&values_req.stream_name));
-        let query_fn = values_req.vrl_fn.as_deref();
-        let resource = StreamPermissionResourceType::Search;
-        context::authorize(
-            ctx,
-            resource,
-            &req.query.sql,
-            query_fn.as_slice(),
-            clear_cache,
-        )
-        .await?;
+    // Checked on the fields' shared FROM and WHERE, also when the stream has none of the fields.
+    let clear_cache = base
+        .clear_cache
+        .then_some(std::slice::from_ref(&values_req.stream_name));
+    let query_fn = values_req.vrl_fn.as_deref();
+    let resource = StreamPermissionResourceType::Search;
+    context::authorize(
+        ctx,
+        resource,
+        &base.query.sql,
+        query_fn.as_slice(),
+        clear_cache,
+    )
+    .await?;
 
-        if req.query.start_time == 0 {
-            return Err(Refusal::bad_request("start_time is empty"));
-        }
-        if req.query.end_time == 0 {
-            return Err(Refusal::bad_request("end_time is empty"));
-        }
+    if base.query.start_time == 0 {
+        return Err(Refusal::bad_request("start_time is empty"));
+    }
+    if base.query.end_time == 0 {
+        return Err(Refusal::bad_request("end_time is empty"));
     }
 
-    Ok(reqs
+    let searches = reqs
         .into_iter()
         .map(|(req, field)| (ctx.search_input(req), field))
-        .collect())
+        .collect();
+    Ok((searches, from as usize))
 }
 
-/// The `{field, values}` hit a values response carries for one field's GROUP BY rows.
-pub(crate) fn values_hit(field: &str, rows: &[json::Value]) -> json::Value {
+/// The `{field, values}` hit a values response carries for one field's GROUP BY rows past `from`.
+pub(crate) fn values_hit(field: &str, rows: &[json::Value], from: usize) -> json::Value {
     let values = rows
         .iter()
+        .skip(from)
         .map(|row| {
             let key = row.get("zo_sql_key").map(json::get_string_value);
             let num = row.get("zo_sql_num").and_then(json::Value::as_i64);
@@ -1612,6 +1619,33 @@ mod tests {
             .find("build_search_request_per_field(")
             .unwrap_or(usize::MAX);
         assert!(refusal < schema.min(per_field));
+    }
+
+    // Enterprise `authorize` checks real grants, which the test account has none of.
+    #[cfg(not(feature = "enterprise"))]
+    #[tokio::test]
+    async fn prepare_values_checks_the_time_when_the_stream_has_none_of_the_fields() {
+        let user = UserEmail {
+            user_id: "user@example.com".to_string(),
+        };
+        let span = tracing::Span::none();
+        let ctx = SearchCtx::from_request(
+            "org".to_string(),
+            user,
+            &HeaderMap::new(),
+            &span,
+            HashMap::new(),
+        )
+        .await
+        .ok()
+        .unwrap();
+        let url = HashMap::from([("fields".to_string(), "missing".to_string())]);
+        let values_req = values_request_from_url(&url, "logs", StreamType::Logs)
+            .ok()
+            .unwrap();
+
+        let refusal = prepare_values(&ctx, values_req).await.err().unwrap();
+        assert_eq!(refusal.response.status(), StatusCode::BAD_REQUEST);
     }
 
     #[test]

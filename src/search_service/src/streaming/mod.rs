@@ -240,7 +240,7 @@ impl<'a> PartitionedSearch<'a> {
 
         // Sorted first, so the skipped and cut rows are the ones the chunk order puts last.
         sort_unordered_chunk(res, self.input.fallback_order_by_col.as_deref());
-        self.pagination.skip(res);
+        self.pagination.skip(res, streaming_aggs);
         if !streaming_aggs {
             self.pagination.take(res);
         }

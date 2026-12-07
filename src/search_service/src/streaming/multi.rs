@@ -336,7 +336,7 @@ fn run_post_vrl(
         Err(err) => {
             log::error!("[trace_id {trace_id}] search_multi_stream->vrl: compile err: {err:?}");
             for res in &mut responses {
-                res.function_error = vec![err.clone()];
+                res.function_error.push(err.clone());
             }
             return responses;
         }
@@ -501,6 +501,16 @@ mod tests {
         let mut res = Response::new(0, 10);
         res.hits = hits;
         Some(res)
+    }
+
+    #[test]
+    fn a_post_vrl_compile_error_keeps_the_query_s_own_errors() {
+        let mut first = chunk(vec![json::json!({"a": 1})]);
+        first.as_mut().unwrap().function_error = vec!["clamped".to_string()];
+
+        let responses = run_post_vrl("t", "", "#ResultArray#\n. = [", vec![first]);
+        assert_eq!(responses[0].function_error.len(), 2);
+        assert_eq!(responses[0].function_error[0], "clamped");
     }
 
     /// Test that a valid #ResultArray# VRL function is applied to the combined 2D array

@@ -27,6 +27,8 @@ pub(crate) struct Pagination {
     curr_res_size: i64,
     /// Pagination restarts at the first partition and skips `from` rows across partitions.
     hits_to_skip: i64,
+    /// Every streaming aggs chunk holds all rows so far, so each one skips `from` again.
+    from: i64,
 }
 
 impl Pagination {
@@ -42,12 +44,17 @@ impl Pagination {
             fetch_size: req.query.size,
             curr_res_size: 0,
             hits_to_skip: req.query.from,
+            from: req.query.from,
         }
     }
 
     /// Rows a partition still has to fetch: the requested ones plus those still to skip.
     pub(crate) fn rows_to_fetch(&self, streaming_aggs: bool) -> i64 {
-        let left = if self.req_size != -1 && !streaming_aggs {
+        if streaming_aggs {
+            return self.fetch_size + self.from;
+        }
+
+        let left = if self.req_size != -1 {
             self.fetch_size - self.curr_res_size
         } else {
             self.fetch_size
@@ -56,12 +63,21 @@ impl Pagination {
     }
 
     /// Drops the rows `from` still skips off the front of a partition result.
-    pub(crate) fn skip(&mut self, res: &mut Response) {
-        let skip = self.hits_to_skip.min(res.total as i64);
-        if skip > 0 {
-            res.hits.drain(..skip as usize);
-            res.total = res.hits.len();
-            res.size = res.total as i64;
+    pub(crate) fn skip(&mut self, res: &mut Response, streaming_aggs: bool) {
+        let to_skip = if streaming_aggs {
+            self.from
+        } else {
+            self.hits_to_skip
+        };
+        let skip = to_skip.min(res.hits.len() as i64);
+        if skip <= 0 {
+            return;
+        }
+
+        res.hits.drain(..skip as usize);
+        res.total = res.hits.len();
+        res.size = res.total as i64;
+        if !streaming_aggs {
             self.hits_to_skip -= skip;
         }
     }
@@ -125,11 +141,24 @@ mod tests {
         let mut page = page(2, 3);
         assert_eq!(page.rows_to_fetch(false), 5);
         let mut first = rows(2);
-        page.skip(&mut first);
+        page.skip(&mut first, false);
         assert!(first.hits.is_empty());
         let mut second = rows(4);
-        page.skip(&mut second);
+        page.skip(&mut second, false);
         assert_eq!(second.hits[0]["i"], 1);
         assert_eq!(page.rows_to_fetch(false), 2);
+    }
+
+    #[test]
+    fn every_streaming_aggs_chunk_skips_from_again() {
+        let mut page = page(2, 3);
+
+        for _ in 0..2 {
+            assert_eq!(page.rows_to_fetch(true), 5);
+            let mut chunk = rows(5);
+            page.skip(&mut chunk, true);
+            assert_eq!(chunk.hits[0]["i"], 3);
+            assert_eq!((chunk.hits.len(), chunk.total), (2, 2));
+        }
     }
 }
