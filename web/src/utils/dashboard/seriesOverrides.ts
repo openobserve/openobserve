@@ -478,21 +478,28 @@ export const matchesSeriesOverride = (seriesName: string, override: SeriesOverri
 };
 
 // A name rule outranks a regex rule wherever it sits in the list, so regex rules are merged first.
-const byPrecedence = (overrides: SeriesOverride[]): SeriesOverride[] => [
-  ...overrides.filter((o) => o.matchBy === "regex"),
-  ...overrides.filter((o) => o.matchBy !== "regex"),
+// Name rules for the first name are merged last, so they beat rules saved for a fallback name.
+const matchingByPrecedence = (overrides: SeriesOverride[], names: string[]): SeriesOverride[] => [
+  ...overrides.filter(
+    (o) => o.matchBy === "regex" && names.some((name) => matchesSeriesOverride(name, o)),
+  ),
+  ...[...names]
+    .reverse()
+    .flatMap((name) =>
+      overrides.filter((o) => o.matchBy !== "regex" && matchesSeriesOverride(name, o)),
+    ),
 ];
 
-/** Merges every override matching the series: name rules beat regex rules, and within a kind the later wins per setting; null when none matches or none sets anything. */
+/** Merges every override matching the series, or any of its names: name rules beat regex rules, and within a kind the later wins per setting; null when none matches or none sets anything. */
 export const resolveSeriesOverride = (
   config: any,
-  seriesName: string,
+  seriesName: string | string[],
 ): ResolvedSeriesOverride | null => {
   const overrides = getSeriesOverrides(config);
   if (overrides.length === 0) return null;
+  const names = Array.isArray(seriesName) ? seriesName : [seriesName];
   const resolved: ResolvedSeriesOverride = {};
-  for (const override of byPrecedence(overrides)) {
-    if (!matchesSeriesOverride(seriesName, override)) continue;
+  for (const override of matchingByPrecedence(overrides, names)) {
     if (isSetText(override.displayName)) resolved.displayName = override.displayName;
     if (isSetText(override.unit)) resolved.unit = override.unit;
     if (isSetText(override.unitCustom)) resolved.unitCustom = override.unitCustom;
@@ -524,15 +531,10 @@ export const createSeriesOverrideLookup = (
   drawnSeries?: () => readonly any[] | undefined,
 ): SeriesOverrideLookup => {
   const active = getSeriesOverrides(config).length > 0;
-  // Callers pass the drawn name; a query-numbered series falls back to the name it had.
+  // Callers pass the drawn name; a query-numbered series also takes the rules saved for the name it had.
   const resolve = (name: string): ResolvedSeriesOverride | null => {
     const series = drawnSeries?.()?.find((item: any) => item?.name === name);
-    const names = series ? seriesSettingNames(series) : [name];
-    for (const candidate of names) {
-      const resolved = resolveSeriesOverride(config, candidate);
-      if (resolved) return resolved;
-    }
-    return null;
+    return resolveSeriesOverride(config, series ? seriesSettingNames(series) : name);
   };
   const base: SeriesUnitArgs = {
     unit: config?.unit,
