@@ -33,6 +33,7 @@ import {
   buildBinsSql,
   buildCountSql,
   buildHistogramSql,
+  histogramRowLimit,
   buildNumericStatsCompareSql,
   buildNumericStatsSql,
   buildPatternsSql,
@@ -659,6 +660,7 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
               c.input.streamName,
               c.input.timestampColumn,
               c.sides,
+              c.input.range,
               breakdown?.field ?? null,
             ),
             c.input.range,
@@ -671,16 +673,19 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
       const interval = parseHistogramInterval(data);
       c.histogramField = breakdown?.field ?? null;
       state.value.histogramInterval = interval;
+      const hits = hitsOf(data);
+      // A full LIMIT may have cut rows, so its sum is no total and a count query gives it instead.
+      const cut = hits.length >= histogramRowLimit(c.input.range, breakdown !== null);
       if (breakdown) {
-        const parsed = parseBreakdownHistogram(hitsOf(data));
+        const parsed = parseBreakdownHistogram(hits);
         state.value.histogramSeries = parsed.series;
         state.value.histogram = fillHistogram(parsed.buckets, c.input.range, interval);
-        settleHistogram(c, parsed.buckets);
+        settleHistogram(c, cut ? null : parsed.buckets);
       } else {
-        const buckets = parseHistogram(hitsOf(data));
+        const buckets = parseHistogram(hits);
         state.value.histogramSeries = undefined;
         state.value.histogram = fillHistogram(buckets, c.input.range, interval);
-        settleHistogram(c, buckets);
+        settleHistogram(c, cut ? null : buckets);
       }
     } catch (err) {
       if (latest()) {
@@ -1057,15 +1062,16 @@ export function useDrilldownAnalysis(): DrillDownAnalysis {
     const slowField = detectSlowField(input.fields);
     const pendingSlow = sides.mode === "none" && needsSlowThreshold(input);
     const windowed = sides.mode === "brush" || sides.mode === "custom";
+    // The chip names the windows the queries scan, which stop at the page range.
+    const scanned = selectionInRange(input.selection, input.range);
     const before =
       windowed && input.baselineMode === "before"
-        ? beforeWindow(input.selection ?? input.range, input.range)
+        ? beforeWindow(scanned ?? input.range, input.range)
         : null;
     return describeRules({
       mode: pendingSlow ? "slow" : sides.mode,
       range: input.range,
-      // The chip names the window the queries scan, which stops at the page range.
-      selection: selectionInRange(input.selection, input.range),
+      selection: scanned,
       recentMid: recentSplit(input.range).mid,
       baseFilter: input.baseFilter,
       errorText: detectErrorRule(input.fields, input.streamType)?.text ?? null,

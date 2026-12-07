@@ -91,6 +91,7 @@ const useDrilldownAnalysis = () => {
   return engine;
 };
 import { PATTERNS_FIELD } from "./drilldownScoring";
+import { histogramRowLimit } from "./drilldownSql";
 import type { DrillDownAnalysisInput, DrillDownPageHistogram } from "./types";
 import { useFieldChartOverrides } from "@/utils/fieldChartKind";
 
@@ -2027,6 +2028,28 @@ describe("useDrilldownAnalysis queries aligned with main", () => {
     const { state, run } = useDrilldownAnalysis();
     run(input({ selection: null }));
     await flushPromises();
+    expect(sqls().filter(isSideCount)).toHaveLength(1);
+    expect(state.value.selectionTotal).toBe(100);
+  });
+
+  it("counts the rows when the breakdown histogram fills its row limit, so shares never pass 100%", async () => {
+    const limit = histogramRowLimit({ start: 1_000, end: 9_000 }, true);
+    searchMock.mockImplementation(((args: SearchArgs) => {
+      const sql = args.query.query.sql;
+      if (sql.includes("AS k,")) {
+        const hits = Array.from({ length: limit }, (_, i) => ({
+          t: new Date(Date.UTC(2026, 10, 30) + i * 1000).toISOString().slice(0, 19),
+          k: `v${i % 100}`,
+          c: 0,
+        }));
+        return Promise.resolve({ data: { hits } });
+      }
+      return Promise.resolve({ data: { hits: respond(sql) } });
+    }) as never);
+    const { state, run } = useDrilldownAnalysis();
+    run(input({ selection: null, histogramBreakdown: { field: "level" } }));
+    await flushPromises();
+    expect(sqls().find((s) => s.includes("AS k,"))).toMatch(new RegExp(` LIMIT ${limit}$`));
     expect(sqls().filter(isSideCount)).toHaveLength(1);
     expect(state.value.selectionTotal).toBe(100);
   });

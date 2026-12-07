@@ -25,6 +25,7 @@ import {
   buildValuesSql,
   buildBinsSql,
   buildHistogramSql,
+  histogramRowLimit,
   buildSides,
   buildSlowThresholdSql,
   buildTogetherCompareSql,
@@ -492,8 +493,10 @@ describe("query builders", () => {
   });
 
   it("builds the histogram on the common filter only, leaving the interval to the server as Search does", () => {
-    expect(buildHistogramSql("app", "_timestamp", brushSides)).toBe(
-      `SELECT histogram("_timestamp") AS t, count(*) AS c FROM "app" WHERE (level = 'x') GROUP BY t ORDER BY t`,
+    expect(
+      buildHistogramSql("app", "_timestamp", brushSides, { start: 0, end: 3_600_000_000 }),
+    ).toBe(
+      `SELECT histogram("_timestamp") AS t, count(*) AS c FROM "app" WHERE (level = 'x') GROUP BY t ORDER BY t LIMIT 361`,
     );
   });
 
@@ -651,10 +654,19 @@ describe("custom selections and the before baseline", () => {
     const sides = buildSides(
       input({ selection: { start: 4000, end: 5000 }, baselineMode: "before" }),
     );
-    expect(sides.baseline).toBe('("_timestamp" >= 3000 AND "_timestamp" < 4000)');
+    expect(sides.baseline).toBe('("_timestamp" >= 2999 AND "_timestamp" < 4000)');
     expect(beforeWindow({ start: 1500, end: 5000 }, { start: 1000, end: 9000 })).toEqual({
       start: 1000,
       end: 1500,
+    });
+  });
+
+  it("before: as long as the inclusive selection, so a bucket's first event is kept", () => {
+    const step = 60_000_000;
+    const snapped = { start: 10 * step, end: 11 * step - 1 };
+    expect(beforeWindow(snapped, { start: 0, end: 20 * step })).toEqual({
+      start: 9 * step,
+      end: 10 * step,
     });
   });
 
@@ -666,7 +678,7 @@ describe("custom selections and the before baseline", () => {
         baselineMode: "before",
       }),
     );
-    expect(sides.baseline).toBe(`(${box.sql}) AND ("_timestamp" >= 3000 AND "_timestamp" < 4000)`);
+    expect(sides.baseline).toBe(`(${box.sql}) AND ("_timestamp" >= 2999 AND "_timestamp" < 4000)`);
   });
 
   it("before: a window ahead of the range is empty by construction", () => {
@@ -822,13 +834,27 @@ describe("integer bin specs", () => {
 describe("histogram breakdown", () => {
   const sides: DrillDownSides = { mode: "none", common: "a = 1", selection: "", baseline: "" };
 
+  const range = { start: 0, end: 3_600_000_000 };
+  const day = 86_400_000_000;
+
   it("groups by time and the field only when a breakdown is set", () => {
-    expect(buildHistogramSql("app", "_timestamp", sides)).toBe(
-      'SELECT histogram("_timestamp") AS t, count(*) AS c FROM "app" WHERE (a = 1) GROUP BY t ORDER BY t',
+    expect(buildHistogramSql("app", "_timestamp", sides, range)).toBe(
+      'SELECT histogram("_timestamp") AS t, count(*) AS c FROM "app" WHERE (a = 1) GROUP BY t ORDER BY t LIMIT 361',
     );
-    expect(buildHistogramSql("app", "_timestamp", sides, "level")).toBe(
-      'SELECT histogram("_timestamp") AS t, "level" AS k, count(*) AS c FROM "app" WHERE (a = 1) GROUP BY t, k ORDER BY t',
+    expect(buildHistogramSql("app", "_timestamp", sides, range, "level")).toBe(
+      'SELECT histogram("_timestamp") AS t, "level" AS k, count(*) AS c FROM "app" WHERE (a = 1) GROUP BY t, k ORDER BY t LIMIT 36100',
     );
+  });
+
+  it("asks for every bucket of every series, past the server's default row cap", () => {
+    expect(histogramRowLimit(range, false)).toBe(361);
+    expect(histogramRowLimit(range, true)).toBeGreaterThan(1000);
+    // Past 60 days the server draws one bucket a day, so a long range needs more rows.
+    expect(histogramRowLimit({ start: 0, end: 400 * day }, false)).toBe(402);
+    expect(histogramRowLimit({ start: 0, end: 400 * day }, true)).toBe(40200);
+    expect(
+      buildHistogramSql("app", "_timestamp", sides, { start: 0, end: 400 * day }, "level"),
+    ).toMatch(/ LIMIT 40200$/);
   });
 });
 
@@ -916,7 +942,7 @@ describe("traces count + sample", () => {
       baselineMode: "before",
     });
     const pops = sidePopulations(input, buildSides(input));
-    expect(pops.baseline).toMatchObject({ start: 9 * hour, end: 10 * hour });
+    expect(pops.baseline).toMatchObject({ start: 9 * hour - 1, end: 10 * hour });
     expect(pops.capped).toBe(false);
   });
 
@@ -997,7 +1023,7 @@ describe("traces count + sample", () => {
       const pops = sidePopulations(input, buildSides(input));
       expect(pops.selection).toMatchObject({ start: 19 * hour, end: 20 * hour });
       // The cut window is one hour of inclusive µs, so the before window is one hour too.
-      expect(pops.baseline).toMatchObject({ start: 18 * hour + 1, end: 19 * hour });
+      expect(pops.baseline).toMatchObject({ start: 18 * hour, end: 19 * hour });
     });
 
     it("analyses as if nothing were selected when the window lies wholly outside", () => {

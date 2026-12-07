@@ -243,7 +243,8 @@ export const beforeWindow = (
   selection: DrillDownRange,
   range: DrillDownRange,
 ): DrillDownRange | null => {
-  const start = Math.max(range.start, selection.start - (selection.end - selection.start));
+  // A selection end is inclusive, so it spans end − start + 1 µs.
+  const start = Math.max(range.start, selection.start - (selection.end - selection.start + 1));
   return start < selection.start ? { start, end: selection.start } : null;
 };
 
@@ -872,18 +873,32 @@ export const buildTogetherCompareSql = (
     .map((side) => togetherSideSql(stream, pairs, sides, side, seriesColumn(side)))
     .join(" UNION ALL ");
 
+const DAY_US = 86_400_000_000;
+// The server's auto interval keeps a range within 360 buckets, save one-day buckets past 60 days.
+const HISTOGRAM_MAX_BUCKETS = 361;
+/** Breakdown values the strip can stack per bucket before its histogram rows are cut. */
+const BREAKDOWN_SERIES_LIMIT = 100;
+
+/** Rows a histogram over `range` can return; an explicit LIMIT lifts the server's default row cap. */
+export const histogramRowLimit = (range: DrillDownRange, breakdown: boolean): number => {
+  const days = Math.ceil(Math.max(0, range.end - range.start) / DAY_US);
+  const buckets = Math.max(HISTOGRAM_MAX_BUCKETS, days + 2);
+  return breakdown ? buckets * BREAKDOWN_SERIES_LIMIT : buckets;
+};
+
 export const buildHistogramSql = (
   stream: string,
   timestampColumn: string,
   sides: DrillDownSides,
+  range: DrillDownRange,
   breakdownField: string | null = null,
 ): string => {
   const ts = `histogram(${quoteIdent(timestampColumn || "_timestamp")}) AS t`;
   const from = `FROM ${quoteIdent(stream)}${whereClause(sides.common)}`;
   if (breakdownField === null || breakdownField === "") {
-    return `SELECT ${ts}, count(*) AS c ${from} GROUP BY t ORDER BY t`;
+    return `SELECT ${ts}, count(*) AS c ${from} GROUP BY t ORDER BY t LIMIT ${histogramRowLimit(range, false)}`;
   }
-  return `SELECT ${ts}, ${quoteIdent(breakdownField)} AS k, count(*) AS c ${from} GROUP BY t, k ORDER BY t`;
+  return `SELECT ${ts}, ${quoteIdent(breakdownField)} AS k, count(*) AS c ${from} GROUP BY t, k ORDER BY t LIMIT ${histogramRowLimit(range, true)}`;
 };
 
 export const buildPatternsSql = (
