@@ -2326,10 +2326,13 @@ export default defineComponent({
     // Each node, window or place pick is a new call; only the latest one writes its answer.
     let metricsCall = 0;
 
-    // Fetch correlated metric streams for the Metrics tab
-    const fetchMetricsCorrelation = async (force = false, asked: PlaceChoice = {}) => {
-      if (!props.selectedNode || correlationLocked.value) return;
-      if (!force && metricsCorrelationLoaded.value) return;
+    // Resolves false when a newer node, window or pick replaced this call, so its caller stays silent.
+    const fetchMetricsCorrelation = async (
+      force = false,
+      asked: PlaceChoice = {},
+    ): Promise<boolean> => {
+      if (!props.selectedNode || correlationLocked.value) return true;
+      if (!force && metricsCorrelationLoaded.value) return true;
       const call = ++metricsCall;
 
       // A pick shows the loading state; one that comes back empty keeps the view it was picked from.
@@ -2342,11 +2345,11 @@ export default defineComponent({
       try {
         const correlate = nodeCorrelation();
         const data = await correlate(asked.chosen, true);
-        if (call !== metricsCall) return;
+        if (call !== metricsCall) return false;
         if (!data) {
           if (asked.from) keepLeft(null);
           else metricsCorrelationData.value = null;
-          return;
+          return true;
         }
         const scope: PlaceScope | null = placeScope(data, asked, (chosen) =>
           fetchMetricsCorrelation(true, { chosen, from: scope ?? undefined }),
@@ -2368,7 +2371,7 @@ export default defineComponent({
               ?.metrics ?? [],
         };
       } catch (err: any) {
-        if (call !== metricsCall) return;
+        if (call !== metricsCall) return false;
         const failure =
           err.response?.status === 403
             ? t("traces.serviceGraphNodeSidePanel.enterpriseFeature")
@@ -2377,7 +2380,7 @@ export default defineComponent({
               });
         if (asked.from) {
           keepLeft(failure);
-          return;
+          return true;
         }
         metricsCorrelationError.value = failure;
         metricsCorrelationData.value = null;
@@ -2387,6 +2390,7 @@ export default defineComponent({
           metricsCorrelationLoaded.value = true;
         }
       }
+      return true;
     };
 
     // Reload RED charts when node, time range, stream, visibility — or the
@@ -3322,6 +3326,7 @@ export default defineComponent({
       () => [props.timeRange.startTime, props.timeRange.endTime],
       () => {
         metricsCall += 1;
+        metricsCorrelationLoading.value = false;
         metricsCorrelationLoaded.value = false;
         if (props.visible && props.streamFilter !== "all" && activeTab.value === "metrics")
           fetchMetricsCorrelation();
@@ -3348,6 +3353,7 @@ export default defineComponent({
         schemaFailed.value = false;
         streamFieldSet.value = new Set();
         metricsCall += 1;
+        metricsCorrelationLoading.value = false;
         metricsCorrelationData.value = null;
         metricsCorrelationError.value = null;
         metricsCorrelationLoaded.value = false;
@@ -3492,6 +3498,9 @@ export default defineComponent({
       return (streams.find((stream) => stream.name === source) ?? streams[0])?.name ?? null;
     };
 
+    // Each click or place pick is a new call; only the latest one may open Logs.
+    let relatedLogsCall = 0;
+
     // Related logs open on the matched streams, else, when nothing matched, on the service's name.
     const viewRelatedLogs = async () => {
       const serviceName = buildServiceName();
@@ -3503,6 +3512,7 @@ export default defineComponent({
       const correlate = nodeCorrelation();
 
       const open = async (asked: PlaceChoice = {}): Promise<void> => {
+        const call = ++relatedLogsCall;
         let data: CorrelationResponse | null;
         let fallback: string | null = null;
         try {
@@ -3510,12 +3520,14 @@ export default defineComponent({
           const listed = data?.related_streams?.logs ?? [];
           if (!listed.length && !asked.chosen) fallback = await logStreamLike(org, source);
         } catch (err: any) {
+          if (call !== relatedLogsCall) return;
           // A failed lookup is no answer: it stays here and says what failed.
           const reason = err.response?.data?.message || err.message || "";
           const failure = t("traces.serviceGraphNodeSidePanel.relatedLogsFailed", { reason });
           toast(placeMissToast(t, failure, asked.from, asked.chosen, orgSemanticGroups.value));
           return;
         }
+        if (call !== relatedLogsCall) return;
         const found = data?.related_streams?.logs ?? [];
         const first = found.find((s) => s.stream_name === source) ?? found[0];
         if (asked.chosen && !first) {
@@ -3581,7 +3593,7 @@ export default defineComponent({
 
     // The dialog shows the Metrics tab's own answer, so the two never disagree.
     const handleShowTelemetry = async () => {
-      await fetchMetricsCorrelation();
+      if (!(await fetchMetricsCorrelation())) return;
       if (metricsCorrelationData.value) {
         showTelemetryDialog.value = true;
       } else if (metricsCorrelationError.value) {

@@ -44,8 +44,8 @@ export interface PlaceScope {
   chosen: ServicePlace | null;
   /** Changes with the choice, so a view keyed by it starts over on the new answer. */
   key: string;
-  /** Asks again for one place, or for all of them. */
-  choose: (place: ServicePlace | null) => void;
+  /** Asks again for one place, or for all of them; settles once the host has its answer. */
+  choose: (place: ServicePlace | null) => void | Promise<unknown>;
 }
 
 /** The place a lookup asks for, and the scope it was chosen from. */

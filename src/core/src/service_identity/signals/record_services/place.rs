@@ -31,6 +31,7 @@ use config::{
         sql::{quote_identifier, quote_sql_string},
     },
 };
+use sha2::{Digest, Sha256};
 
 use super::{
     Answer, Fields, Lookups, MAX_SERVICES, Record, SERVICE_DIMENSION, StreamSource, alias_value,
@@ -201,7 +202,16 @@ pub(super) async fn place_for_record(
             place.streams.retain(|stream| readable.contains(stream));
         }
     }
-    resolve_place(&CACHE, &Live(org_id), org_id, dims, &places, window, groups).await
+    resolve_place(
+        &CACHE,
+        &Live::new(org_id),
+        org_id,
+        dims,
+        &places,
+        window,
+        groups,
+    )
+    .await
 }
 
 /// Those of `streams` the user may read, checked in one batch; `None` when the check fails.
@@ -260,7 +270,6 @@ pub(super) async fn resolve_place(
             .map(|(kind, name)| format!("{kind}/{name}"))
             .collect()
     };
-    let streams: BTreeSet<String> = places.iter().flat_map(listed).collect();
     let mapping = groups
         .iter()
         .filter(|g| {
@@ -271,18 +280,16 @@ pub(super) async fn resolve_place(
         })
         .map(|g| (g.id.clone(), g.fields.clone()))
         .collect();
-    // Which place lists which stream decides the answer, not only the streams read.
+    // Which place lists which stream decides the answer; a digest keeps long listings small.
+    let mut listing = Sha256::new();
+    for place in places {
+        listing.update(format!("{:?} {:?}\n", place.dims, listed(place)));
+    }
     let key = (
         org.to_string(),
         record.cache_entries(),
-        std::iter::once(service_key(service))
-            .chain(
-                places
-                    .iter()
-                    .map(|p| format!("{:?} {:?}", p.dims, listed(p))),
-            )
-            .collect(),
-        streams.into_iter().collect(),
+        vec![service_key(service), format!("{:x}", listing.finalize())],
+        vec![],
         Some(window),
         [mapping, vec![], vec![]],
         vec![],

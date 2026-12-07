@@ -258,8 +258,38 @@ trait StreamSource {
     ) -> anyhow::Result<Vec<json::Value>>;
 }
 
-/// The org's own streams, read in process across every region.
-struct Live<'a>(&'a str);
+/// The org's own streams, read in process across every region until the lookup's hold ends.
+struct Live<'a>(&'a str, Instant);
+
+impl<'a> Live<'a> {
+    fn new(org: &'a str) -> Self {
+        Self(org, Instant::now() + TIMEOUT)
+    }
+
+    /// A search the engine itself stops once the hold has given up, in whole seconds.
+    fn request(
+        &self,
+        sql: String,
+        (start_time, end_time): (i64, i64),
+        now: Instant,
+    ) -> search::Request {
+        let left = self.1.saturating_duration_since(now);
+        search::Request {
+            query: search::Query {
+                sql,
+                start_time,
+                end_time,
+                size: MAX_SERVICES as i64 + 1,
+                ..Default::default()
+            },
+            timeout: left.as_millis().div_ceil(1000).max(1) as i64,
+            use_cache: false,
+            regions: vec![],
+            clusters: vec![],
+            ..Default::default()
+        }
+    }
+}
 
 impl StreamSource for Live<'_> {
     async fn schemas(
@@ -285,26 +315,42 @@ impl StreamSource for Live<'_> {
         stream_type: StreamType,
         _stream: &str,
         sql: String,
-        (start_time, end_time): (i64, i64),
+        window: (i64, i64),
     ) -> anyhow::Result<Vec<json::Value>> {
-        let request = search::Request {
-            query: search::Query {
-                sql,
-                start_time,
-                end_time,
-                size: MAX_SERVICES as i64 + 1,
-                ..Default::default()
-            },
-            use_cache: false,
-            regions: vec![],
-            clusters: vec![],
-            ..Default::default()
+        let request = self.request(sql, window, Instant::now());
+        let mut pending = Pending {
+            org: self.0,
+            trace_id: config::ider::generate_trace_id(),
+            answered: false,
         };
-        let trace_id = config::ider::generate_trace_id();
         let response =
-            crate::search::search(&trace_id, self.0, stream_type, None, &request).await?;
+            crate::search::search(&pending.trace_id, self.0, stream_type, None, &request).await;
+        pending.answered = true;
+        let response = response?;
         anyhow::ensure!(!response.is_partial, "partial record search");
         Ok(response.hits)
+    }
+}
+
+/// A search the engine runs in its own task; dropped before it answers, it is cancelled.
+struct Pending<'a> {
+    org: &'a str,
+    trace_id: String,
+    answered: bool,
+}
+
+impl Drop for Pending<'_> {
+    fn drop(&mut self) {
+        if self.answered {
+            return;
+        }
+        let (org_id, trace_id) = (self.org.to_string(), std::mem::take(&mut self.trace_id));
+        tokio::spawn(async move {
+            #[cfg(feature = "enterprise")]
+            let _ = crate::search::cancel_query(&org_id, &trace_id).await;
+            #[cfg(not(feature = "enterprise"))]
+            crate::search::abort_trace_family(&org_id, &trace_id).await;
+        });
     }
 }
 
@@ -334,7 +380,15 @@ pub async fn service_for_record(
     candidates: &[String],
 ) -> Option<String> {
     let record = Record::of(dims, identity, groups);
-    vote(&CACHE, &Live(scope.org), scope, &record, candidates, groups).await
+    vote(
+        &CACHE,
+        &Live::new(scope.org),
+        scope,
+        &record,
+        candidates,
+        groups,
+    )
+    .await
 }
 
 /// `correlate` at `location` as the service the `record` names, else the one its spans single out;
@@ -349,6 +403,27 @@ pub async fn correlate_from_source(
     identity: &ServiceIdentityConfig,
     groups: &[FieldAlias],
 ) -> anyhow::Result<Option<config::meta::service_streams::CorrelationResponse>> {
+    let answer =
+        correlate_with_places(org_id, reader, location, record, spans, identity, groups).await?;
+    Ok(answer.map(|(response, _)| response))
+}
+
+/// [`correlate_from_source`] with the places its answer's `ambiguous_locations` list.
+#[cfg(feature = "enterprise")]
+pub async fn correlate_with_places(
+    org_id: &str,
+    reader: Reader<'_>,
+    location: &HashMap<String, String>,
+    record: &HashMap<String, String>,
+    spans: Spans,
+    identity: &ServiceIdentityConfig,
+    groups: &[FieldAlias],
+) -> anyhow::Result<
+    Option<(
+        config::meta::service_streams::CorrelationResponse,
+        Vec<o2_enterprise::enterprise::service_streams::ServicePlace>,
+    )>,
+> {
     use o2_enterprise::enterprise::service_streams::{
         SourceIdentity,
         storage::{correlate_location, location_candidates, match_location, named_service_places},
@@ -422,18 +497,17 @@ pub async fn correlate_from_source(
     };
     if !is_named
         && let Some((found, mut source)) =
-            placed(response.service_name.clone(), places, source).await?
+            placed(response.service_name.clone(), places.clone(), source).await?
     {
         // The place came from this service's own rows, so a neighbour found only there cannot win.
         source.candidate_services = vec![response.service_name.clone()];
         let key = service_key(&response.service_name);
         let answer = correlate_location(org_id, &found, identity, groups, Some(&source)).await;
-        let answer = answer.map(|(placed, _)| placed);
         return Ok(answer
-            .filter(|placed| service_key(&placed.service_name) == key)
-            .or(Some(response)));
+            .filter(|(placed, _)| service_key(&placed.service_name) == key)
+            .or(Some((response, places))));
     }
-    Ok(Some(response))
+    Ok(Some((response, places)))
 }
 
 /// The location's service that the spans `reader` may read vote for; a failure gives none.
@@ -1539,6 +1613,21 @@ mod tests {
             resolve_place(&cache, &fake, "org", &dims, &places, window, &groups()).await;
             assert!(!fake.searched.into_inner().unwrap().is_empty(), "{lists:?}");
         }
+        // The key holds a digest of the place listing, so a long listing keeps it as small.
+        let many: Vec<String> = (0..200).map(|i| format!("metric_{i}")).collect();
+        let mut sizes = Vec::new();
+        for extra in [&many[..0], &many[..]] {
+            let cache = Mutex::new(Lookups(LruCache::new(CACHE_SIZE)));
+            let mut places = [place("c1", shared), place("c2", shared)];
+            let extra = extra.iter().map(|s| (StreamType::Metrics, s.clone()));
+            places[1].streams.extend(extra);
+            let fake = Fake::new(false);
+            resolve_place(&cache, &fake, "org", &dims, &places, window, &groups()).await;
+            let held = cache.lock().unwrap();
+            sizes.extend(held.0.iter().map(|(key, _)| format!("{key:?}").len()));
+        }
+        assert_eq!(sizes.len(), 2, "both lookups are kept");
+        assert_eq!(sizes[0], sizes[1], "the key does not grow with the listing");
     }
 
     /// A record whose pod places its service in one of two clusters is correlated there, as the
@@ -1639,6 +1728,18 @@ mod tests {
             (None, Some(20), (4 * hour, 5 * hour)),
         ] {
             assert_eq!(window(start, end, 5 * hour), want, "{start:?}..{end:?}");
+        }
+    }
+
+    #[test]
+    fn a_search_ends_when_the_lookups_hold_does() {
+        let t0 = Instant::now();
+        let live = Live("org", t0 + TIMEOUT);
+        // (milliseconds left of the hold, the search's own timeout in whole seconds)
+        for (left, want) in [(5_000, 5), (1_200, 2), (0, 1)] {
+            let now = t0 + TIMEOUT - Duration::from_millis(left);
+            let request = live.request(String::new(), (0, 1), now);
+            assert_eq!(request.timeout, want, "{left} ms left");
         }
     }
 

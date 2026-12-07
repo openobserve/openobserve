@@ -1575,8 +1575,8 @@ export default defineComponent({
       error: serviceCorrelationError,
     } = useServiceCorrelation();
 
-    // Flag to prevent duplicate correlation API calls
-    const correlationFetchInProgress = ref(false);
+    // Each lookup and each row change is a new request; an older answer, error or cleanup is dropped.
+    let correlationRequest = 0;
     const { locked: correlationLicenseLocked } = useLicenseLock("correlation");
 
     const shouldShowInlineDialog = computed(() => {
@@ -1950,13 +1950,10 @@ export default defineComponent({
     };
 
     const openCorrelationFromLog = async (logData: any, asked: PlaceChoice = {}) => {
-      // Prevent duplicate calls - if a fetch is already in progress, skip
-      if (correlationFetchInProgress.value || correlationLicenseLocked.value) {
-        return;
-      }
+      if (correlationLicenseLocked.value) return;
+      const call = ++correlationRequest;
 
       try {
-        correlationFetchInProgress.value = true;
         correlationLoading.value = true;
         correlationError.value = null; // Clear any previous error
 
@@ -1990,6 +1987,7 @@ export default defineComponent({
           { start: startTimeMicros, end: endTimeMicros },
           lookup,
         );
+        if (call !== correlationRequest) return;
 
         // A place pick that comes back empty keeps the view it was picked from.
         if (!result && asked.from) {
@@ -2106,6 +2104,7 @@ export default defineComponent({
           showCorrelation.value = true;
         }
       } catch (err: any) {
+        if (call !== correlationRequest) return;
         console.error("[SearchResult] Error in openCorrelationFromLog:", err);
         const failure = t("logs.searchResult.correlationError", { error: err.message || err });
         if (asked.from) {
@@ -2115,12 +2114,12 @@ export default defineComponent({
         correlationError.value = failure;
         correlationDashboardProps.value = null;
       } finally {
-        correlationLoading.value = false;
-        correlationFetchInProgress.value = false;
+        if (call === correlationRequest) correlationLoading.value = false;
       }
     };
 
     const clearCorrelationState = () => {
+      correlationRequest += 1;
       correlationDashboardProps.value = null;
       correlationLoading.value = false;
       correlationError.value = null;
@@ -2832,9 +2831,7 @@ export default defineComponent({
       searchObj.meta.showDetailTab = false;
       endSharedDetail();
       // Clear correlation data when closing sidebar so it doesn't persist to next "row"
-      correlationDashboardProps.value = null;
-      correlationLoading.value = false;
-      correlationError.value = null;
+      clearCorrelationState();
     };
 
     // Search Job Inspector functions
@@ -2976,9 +2973,7 @@ export default defineComponent({
       (isOpen, wasOpen) => {
         // When sidebar closes, clear correlation data
         if (wasOpen && !isOpen) {
-          correlationDashboardProps.value = null;
-          correlationLoading.value = false;
-          correlationError.value = null;
+          clearCorrelationState();
           if (navigation().pendingPageSelection) resetRowSelection(searchObj);
         }
       },

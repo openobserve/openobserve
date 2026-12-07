@@ -23,7 +23,7 @@ import {
 export interface MetricDataCheckInput {
   streams: StreamInfo[];
   /** Resolves true when the stream has at least one row in scope; rejects when the probe fails. */
-  probe: (stream: StreamInfo) => Promise<boolean>;
+  probe: (stream: StreamInfo, signal: AbortSignal) => Promise<boolean>;
   concurrency?: number;
   signal?: AbortSignal;
 }
@@ -36,6 +36,8 @@ export interface MetricProbeTarget {
 type WhereScope = Pick<MetricsCorrelationConfig, "userEdits" | "semanticGroups" | "metricSchemas">;
 
 const DEFAULT_CONCURRENCY = 4;
+/** The server's own data-check budget (`has_data.rs` BUDGET); the client re-check waits no longer. */
+export const DATA_CHECK_BUDGET_MS = 2500;
 
 /** Pairs each stream with its chart's WHERE; the server judged `has_data` on its own filters, so an edited one is probed. */
 export function metricProbeTargets(streams: StreamInfo[], scope: WhereScope): MetricProbeTarget[] {
@@ -77,21 +79,33 @@ export async function findNoDataMetricStreams(
   }
   if (toProbe.length === 0) return noData;
 
+  // One deadline for every probe; one still running when it passes is cancelled and stays unknown.
+  const stop = new AbortController();
+  const end = () => stop.abort();
+  const stopped = new Promise<void>((resolve) =>
+    stop.signal.addEventListener("abort", () => resolve()),
+  );
+  input.signal?.addEventListener("abort", end);
+  const deadline = setTimeout(end, DATA_CHECK_BUDGET_MS);
+
   let failed = 0;
   let next = 0;
   const worker = async () => {
-    while (next < toProbe.length) {
-      if (input.signal?.aborted) return;
+    while (next < toProbe.length && !stop.signal.aborted && !input.signal?.aborted) {
       const stream = toProbe[next++];
       try {
-        if (!(await input.probe(stream))) noData.add(stream.stream_name);
+        const hasData = await input.probe(stream, stop.signal);
+        if (!hasData && !stop.signal.aborted) noData.add(stream.stream_name);
       } catch {
         failed++;
       }
     }
   };
   const lanes = Math.max(1, Math.min(input.concurrency ?? DEFAULT_CONCURRENCY, toProbe.length));
-  await Promise.all(Array.from({ length: lanes }, worker));
+  await Promise.race([Promise.all(Array.from({ length: lanes }, worker)), stopped]);
+  clearTimeout(deadline);
+  input.signal?.removeEventListener("abort", end);
+  end();
   if (input.signal?.aborted) return null;
   return failed === toProbe.length && noData.size === 0 ? null : noData;
 }

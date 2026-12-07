@@ -14,11 +14,10 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 //! The opt-in `has_data` answer of `_correlate`: one bounded existence query per metric stream,
-//! under the WHERE the UI's Metrics tab no-data check (`runNoDataCheck`) would run itself, sent
-//! in batches of [`BATCH`] streams.
+//! batched [`BATCH`] at a time, under the WHERE of the UI's no-data check (`runNoDataCheck`).
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     future::Future,
     sync::Mutex,
     time::Duration,
@@ -54,6 +53,8 @@ const SELECT_ALL_VALUE: &str = "_o2_all_";
 
 /// A stream to check: its index in the response, its name and its predicate.
 type Job = (usize, String, Predicate);
+/// A place the service runs at, with the streams its rows list there.
+pub(crate) type PlaceStreams = (BTreeMap<String, String>, Vec<(StreamType, String)>);
 
 /// The WHERE clause of one stream's check, and every field that clause reads.
 #[derive(Clone, Debug, PartialEq)]
@@ -203,11 +204,12 @@ impl LiveProbe<'_> {
     }
 }
 
-/// Drops the streams the caller cannot read, then answers `has_data` on what is left, so
-/// an unreadable stream is never queried.
+/// Drops the streams and places the caller cannot read, then answers `has_data` on what is left,
+/// so an unreadable stream is never queried.
 pub(crate) async fn filter_then_annotate<F, Fut, E>(
     req: &CorrelationRequest,
     response: &mut CorrelationResponse,
+    places: &[PlaceStreams],
     readable: F,
     probe: &dyn Probe,
     now: i64,
@@ -244,6 +246,7 @@ where
             .saturating_sub(response.skipped_streams.len()),
     );
     response.related_streams = kept;
+    keep_readable_places(response, places);
     if !req.check_data {
         return Ok(());
     }
@@ -260,6 +263,13 @@ where
     Ok(())
 }
 
+/// Why the request is refused: more `check_streams` than a service lists streams of one type.
+pub(crate) fn check_streams_error(req: &CorrelationRequest, cap: usize) -> Option<String> {
+    let asked = req.check_streams.as_ref()?.len();
+    (asked > cap)
+        .then(|| format!("check_streams lists {asked} streams; at most {cap} can be checked"))
+}
+
 /// Sets `has_data` on the `only` streams, else all, only from a query that finished; errors and
 /// timeouts leave it `None`.
 pub(crate) async fn annotate(
@@ -269,10 +279,11 @@ pub(crate) async fn annotate(
     probe: &dyn Probe,
     budget: Duration,
 ) {
+    let only: Option<HashSet<&str>> = only.map(|only| only.iter().map(String::as_str).collect());
     let jobs: Vec<Job> = metrics
         .iter()
         .enumerate()
-        .filter(|(_, s)| only.is_none_or(|only| only.contains(&s.stream_name)))
+        .filter(|(_, s)| (only.as_ref()).is_none_or(|only| only.contains(s.stream_name.as_str())))
         .filter_map(|(i, s)| Some((i, s.stream_name.clone(), metric_predicate(s)?)))
         .collect();
     let in_flight = Mutex::new(HashSet::new());
@@ -372,6 +383,30 @@ pub(crate) fn existence_sql(stream: &str, predicate: &Predicate) -> String {
             quote_identifier(stream)
         ),
     }
+}
+
+/// Keeps the `ambiguous_locations` of the `places` holding a stream the response still lists.
+fn keep_readable_places(response: &mut CorrelationResponse, places: &[PlaceStreams]) {
+    let related = &response.related_streams;
+    let readable: HashSet<(StreamType, &str)> = [
+        (StreamType::Logs, &related.logs),
+        (StreamType::Traces, &related.traces),
+        (StreamType::Metrics, &related.metrics),
+    ]
+    .into_iter()
+    .flat_map(|(kind, streams)| streams.iter().map(move |s| (kind, s.stream_name.as_str())))
+    .chain((response.skipped_streams.iter()).map(|s| (StreamType::Logs, s.stream_name.as_str())))
+    .collect();
+    let shown: Vec<&BTreeMap<String, String>> = places
+        .iter()
+        .filter(|(_, streams)| {
+            (streams.iter()).any(|(kind, name)| readable.contains(&(*kind, name.as_str())))
+        })
+        .map(|(location, _)| location)
+        .collect();
+    response
+        .ambiguous_locations
+        .retain(|location| shown.contains(&location));
 }
 
 /// Adds the batch's answers by stream index to `answered`: one query for the streams whose schema
@@ -760,7 +795,7 @@ mod tests {
     async fn check_data_false_runs_no_query_and_sets_no_field() {
         let probe = FakeProbe::default().with("cpu", &["service"], Some(true));
         let mut r = response(vec![metric("cpu", &[("service", "api")])]);
-        filter_then_annotate(&request(false), &mut r, keep_all, &probe, 0, BUDGET)
+        filter_then_annotate(&request(false), &mut r, &[], keep_all, &probe, 0, BUDGET)
             .await
             .unwrap();
         assert!(probe.queried().is_empty());
@@ -828,7 +863,7 @@ mod tests {
             if broken.is_some() {
                 req.check_streams = Some(vec!["full".into(), "empty".into(), "logs1".into()]);
             }
-            filter_then_annotate(&req, &mut r, keep_all, &probe, 0, BUDGET)
+            filter_then_annotate(&req, &mut r, &[], keep_all, &probe, 0, BUDGET)
                 .await
                 .unwrap();
             let got: Vec<_> = r
@@ -866,6 +901,29 @@ mod tests {
                 service_name: "cart".into(),
             })
             .to_vec();
+        let at = |cluster: &str| BTreeMap::from([("k8s-cluster".to_string(), cluster.to_string())]);
+        r.ambiguous_locations = vec![at("c1"), at("c2"), at("c3")];
+        let places = [
+            ("c1", vec![(StreamType::Metrics, "readable")]),
+            (
+                "c2",
+                vec![
+                    (StreamType::Metrics, "secret"),
+                    (StreamType::Logs, "secret_logs"),
+                ],
+            ),
+            (
+                "c3",
+                vec![
+                    (StreamType::Metrics, "secret"),
+                    (StreamType::Logs, "app_logs"),
+                ],
+            ),
+        ]
+        .map(|(cluster, streams)| {
+            let streams = streams.into_iter().map(|(kind, s)| (kind, s.to_string()));
+            (at(cluster), streams.collect())
+        });
         let probe_ref = &probe;
         let readable = |mut streams: RelatedStreams| async move {
             assert!(probe_ref.queried().is_empty(), "the read filter runs first");
@@ -873,7 +931,7 @@ mod tests {
             streams.logs.retain(|s| s.stream_name != "secret_logs");
             Ok::<_, ()>(streams)
         };
-        filter_then_annotate(&request(true), &mut r, readable, &probe, 0, BUDGET)
+        filter_then_annotate(&request(true), &mut r, &places, readable, &probe, 0, BUDGET)
             .await
             .unwrap();
         let queried = probe.queried();
@@ -887,6 +945,17 @@ mod tests {
             .map(|s| s.stream_name.as_str())
             .collect();
         assert_eq!(skipped, ["app_logs", "cart_logs"]);
+        // A place none of whose streams the caller may read is not named.
+        assert_eq!(r.ambiguous_locations, [at("c1"), at("c3")]);
+    }
+
+    #[test]
+    fn more_check_streams_than_the_stream_cap_are_refused() {
+        for (count, refused) in [(2, false), (3, true)] {
+            let mut req = request(true);
+            req.check_streams = Some((0..count).map(|i| format!("m{i}")).collect());
+            assert_eq!(check_streams_error(&req, 2).is_some(), refused, "{count}");
+        }
     }
 
     #[tokio::test]

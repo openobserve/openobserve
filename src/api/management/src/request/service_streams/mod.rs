@@ -327,6 +327,12 @@ pub async fn correlate_streams(
         {
             return MetaHttpResponse::forbidden("Unauthorized Access");
         }
+        let cap = o2_enterprise::enterprise::common::config::get_config()
+            .service_streams
+            .max_streams_per_type;
+        if let Some(e) = has_data::check_streams_error(&req, cap) {
+            return MetaHttpResponse::bad_request(e);
+        }
         let identity_config = db::system_settings::get_service_identity_config(&org_id).await;
         log::debug!(
             "[correlation] Loaded service_identity config for org {}: sets={}, tracked_alias_ids={:?}",
@@ -363,7 +369,7 @@ pub async fn correlate_streams(
         )
         .await
         {
-            Ok(Some(mut response)) => {
+            Ok(Some((mut response, places))) => {
                 log::debug!(
                     "[correlation] success: found match for org_id={}, source_stream={}",
                     org_id,
@@ -392,6 +398,7 @@ pub async fn correlate_streams(
                 if let Err(e) = has_data::filter_then_annotate(
                     &req,
                     &mut response,
+                    &places,
                     readable,
                     &probe,
                     config::utils::time::now_micros(),
@@ -830,17 +837,36 @@ async fn correlate_record(
     req: &CorrelationRequest,
     identity_config: &config::meta::correlation::ServiceIdentityConfig,
     semantic_groups: &[config::meta::correlation::FieldAlias],
-) -> anyhow::Result<Option<config::meta::service_streams::CorrelationResponse>> {
-    use o2_enterprise::enterprise::service_streams::storage::correlate;
+) -> anyhow::Result<
+    Option<(
+        config::meta::service_streams::CorrelationResponse,
+        Vec<has_data::PlaceStreams>,
+    )>,
+> {
+    use config::meta::service_streams::CorrelationResponse;
+    use o2_enterprise::enterprise::service_streams::{
+        ServicePlace,
+        storage::{correlate_location, match_location},
+    };
     use openobserve_core::service_identity::signals::record_services::{
-        Reader, Spans, correlate_from_source, window,
+        Reader, Spans, correlate_with_places, window,
+    };
+    let streams_of = |(response, places): (CorrelationResponse, Vec<ServicePlace>)| {
+        let places = places.into_iter().map(|p| (p.location, p.streams));
+        (response, places.collect::<Vec<has_data::PlaceStreams>>())
     };
     let dims = &req.available_dimensions;
     if !req.resolve_from_source {
-        return correlate(org_id, dims, identity_config, semantic_groups, None).await;
+        let Some(found) =
+            match_location(org_id, dims, identity_config, semantic_groups, None).await?
+        else {
+            return Ok(None);
+        };
+        let answer = correlate_location(org_id, &found, identity_config, semantic_groups, None);
+        return Ok(answer.await.map(streams_of));
     }
     let now = config::utils::time::now_micros();
-    correlate_from_source(
+    let answer = correlate_with_places(
         org_id,
         Reader::User(user_id),
         dims,
@@ -849,7 +875,8 @@ async fn correlate_record(
         identity_config,
         semantic_groups,
     )
-    .await
+    .await?;
+    Ok(answer.map(streams_of))
 }
 
 #[cfg(test)]

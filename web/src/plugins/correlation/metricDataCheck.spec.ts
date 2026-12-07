@@ -15,6 +15,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import {
+  DATA_CHECK_BUDGET_MS,
   findNoDataMetricStreams,
   metricExistenceSql,
   metricProbeTargets,
@@ -95,6 +96,25 @@ describe("findNoDataMetricStreams", () => {
       },
     });
     expect(peak).toBe(3);
+  });
+
+  it("stops at the check budget, keeping the answers so far and leaving the rest unknown", async () => {
+    vi.useFakeTimers();
+    const late: AbortSignal[] = [];
+    const result = findNoDataMetricStreams({
+      streams: [stream("a"), stream("b")],
+      probe: (s, signal) => {
+        if (s.stream_name === "a") return Promise.resolve(false);
+        late.push(signal);
+        return new Promise((resolve) => setTimeout(() => resolve(false), DATA_CHECK_BUDGET_MS * 2));
+      },
+    });
+    await vi.advanceTimersByTimeAsync(DATA_CHECK_BUDGET_MS);
+    const found = await result;
+    await vi.runAllTimersAsync();
+    vi.useRealTimers();
+    expect([...(found ?? [])]).toEqual(["a"]);
+    expect(late[0].aborted).toBe(true);
   });
 
   it("returns null once aborted", async () => {

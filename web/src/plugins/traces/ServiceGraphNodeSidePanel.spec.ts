@@ -677,6 +677,22 @@ describe("ServiceGraphNodeSidePanel", () => {
       });
     });
 
+    it("drops a Show Telemetry fetch that a window change replaced, without a toast", async () => {
+      let answerOld = (_: unknown) => {};
+      vi.mocked(correlateStreams).mockImplementationOnce(
+        () => new Promise((resolve) => (answerOld = resolve)),
+      );
+      const shown = (wrapper.vm as any).handleShowTelemetry();
+      await flushPromises();
+      await wrapper.setProps({ timeRange: { startTime: NOW, endTime: NOW + 3_600_000_000 } });
+      answerOld({ data: null });
+      await shown;
+      await flushPromises();
+
+      expect(toastMock).not.toHaveBeenCalled();
+      expect((wrapper.vm as any).metricsCorrelationLoading).toBe(false);
+    });
+
     it("opens Show Telemetry on the Metrics tab's own answer, scoped and checked the same way", async () => {
       await (wrapper.vm as any).handleShowTelemetry();
       await flushPromises();
@@ -1149,6 +1165,33 @@ describe("ServiceGraphNodeSidePanel", () => {
       });
       expect(b64DecodeUnicode(routerPushMock.mock.lastCall![0].query.query)).toContain("prod-us");
       expect(relatedLogsNote.value).toBeNull();
+    });
+
+    it("opens Logs only for the latest place pick, whatever order the answers land in", async () => {
+      const places = [{ "k8s-cluster": "prod-eu" }, { "k8s-cluster": "prod-us" }];
+      const logs = (filters = {}) => [
+        { stream_name: "otel_demo", filters: { service_name: "frontend", ...filters } },
+      ];
+      vi.mocked(correlateStreams).mockResolvedValueOnce(
+        answer(logs(), { ambiguous_locations: places }),
+      );
+      wrapper = mountPanel({ streamFilter: "otel_demo" });
+      await clickViewRelatedLogs(wrapper);
+      const { scope } = relatedLogsNote.value!;
+      routerPushMock.mockClear();
+
+      let answerEu = (_: unknown) => {};
+      vi.mocked(correlateStreams)
+        .mockImplementationOnce(() => new Promise((resolve) => (answerEu = resolve)))
+        .mockResolvedValueOnce(answer(logs({ k8s_cluster: "prod-us" })));
+      scope.choose(places[0]);
+      scope.choose(places[1]);
+      await flushPromises();
+      answerEu(answer(logs({ k8s_cluster: "prod-eu" })));
+      await flushPromises();
+
+      expect(routerPushMock).toHaveBeenCalledTimes(1);
+      expect(b64DecodeUnicode(routerPushMock.mock.lastCall![0].query.query)).toContain("prod-us");
     });
 
     it("keeps the bare service name for an agent node, whose span is its caller's", async () => {

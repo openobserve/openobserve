@@ -1346,18 +1346,22 @@ describe("TelemetryCorrelationDashboard.vue", () => {
       expect(wrapper.vm.selectedMetricStreams.length).toBeGreaterThan(0);
     });
 
-    it("probes streams without has_data over the streaming endpoint", async () => {
+    it("probes only the streams on screen without has_data, over the streaming endpoint", async () => {
+      answerProbes(() => "empty");
       wrapper = createWrapper({
-        externalActiveTab: "metrics",
-        metricStreams: withData([true, undefined, true]),
+        externalActiveTab: "traces",
+        metricStreams: withData([true, undefined, undefined]),
       });
       await flushPromises();
+      wrapper.vm.selectedMetricStreams = mockMetricStreams.slice(0, 2);
+      await wrapper.setProps({ externalActiveTab: "metrics" });
+      await flushPromises();
 
-      const sqls = mockFetchQueryDataWithHttpStream.mock.calls.map(
-        (c: any[]) => c[0]?.queryReq?.query?.sql,
-      );
-      expect(sqls).toContain('SELECT _timestamp FROM "memory_usage" LIMIT 1');
-      expect(sqls.some((q: string) => q?.includes('"cpu_usage" LIMIT 1'))).toBe(false);
+      const probed = mockFetchQueryDataWithHttpStream.mock.calls
+        .map((c: any[]) => c[0]?.queryReq?.query?.sql)
+        .filter((q: string) => q?.startsWith("SELECT _timestamp"));
+      expect(probed).toEqual(['SELECT _timestamp FROM "memory_usage" LIMIT 1']);
+      expect([...wrapper.vm.noDataStreamNames]).toEqual(["memory_usage"]);
       const probe = mockFetchQueryDataWithHttpStream.mock.calls.find((c: any[]) =>
         c[0]?.queryReq?.query?.sql?.includes("memory_usage"),
       );
@@ -1377,6 +1381,24 @@ describe("TelemetryCorrelationDashboard.vue", () => {
       });
     const selectedNames = () =>
       wrapper.vm.selectedMetricStreams.map((s: any) => s.stream_name).sort();
+
+    it("asks again when a picked place finds nothing and the old answer stays", async () => {
+      const checkMetricData = vi.fn(async () => withData([true, true, true]));
+      const places = [{ "k8s-cluster": "c1" }, { "k8s-cluster": "c2" }];
+      const choose = vi.fn(async () => {});
+      wrapper = createWrapper({
+        externalActiveTab: "metrics",
+        checkMetricData,
+        placeScope: { service: "svc", places, chosen: null, key: "", choose },
+      });
+      await flushPromises();
+      const asked = checkMetricData.mock.calls.length;
+
+      await wrapper.findComponent(CorrelationEventHeader).props("placeScope").choose(places[0]);
+      await flushPromises();
+      expect(choose).toHaveBeenCalledWith(places[0]);
+      expect(checkMetricData.mock.calls.length).toBeGreaterThan(asked);
+    });
 
     it("counts only listed streams in the footer total", async () => {
       wrapper = createWrapper({

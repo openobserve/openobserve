@@ -2585,9 +2585,15 @@ const stopDataCheck = () => {
 const headerPlaceScope = computed<PlaceScope | null>(() => {
   const scope = props.placeScope;
   if (!scope) return null;
-  const choose = (place: ServicePlace | null) => {
+  const choose = async (place: ServicePlace | null) => {
     stopDataCheck();
-    scope.choose(place);
+    const run = noDataCheckRun;
+    try {
+      await scope.choose(place);
+    } finally {
+      // A new answer or leaving the view starts its own run; a pick that kept this answer asks again.
+      if (run === noDataCheckRun) void runNoDataCheck();
+    }
   };
   return { ...scope, choose };
 });
@@ -2650,11 +2656,16 @@ const checkMetricStreams = async (run: number, streams: StreamInfo[]) => {
   }
   const [metricSchemas, checked] = await Promise.all([schemas, server?.all ?? []]);
   if (run !== noDataCheckRun) return;
+  // Streams the check took off screen count as on screen, so a repeat run asks the same probes.
+  const onScreen = new Set([
+    ...selectedMetricStreams.value.map((s) => s.stream_name),
+    ...autoHiddenStreams.keys(),
+  ]);
   const targets = metricProbeTargets(withServerDataCheck(streams, checked), {
     userEdits: userEdits.value,
     semanticGroups: semanticGroups.value,
     metricSchemas,
-  });
+  }).filter((t) => t.stream.has_data !== undefined || onScreen.has(t.stream.stream_name));
   const key = JSON.stringify([
     targets.map((t) => [t.stream.stream_name, t.where, t.stream.has_data]),
     props.timeRange,
@@ -2670,14 +2681,14 @@ const checkMetricStreams = async (run: number, streams: StreamInfo[]) => {
     streams: targets.map((t) => t.stream),
     signal: controller.signal,
     // A partial answer rejects, so a timed-out probe counts as unknown and the stream stays listed.
-    probe: async (stream) => {
+    probe: async (stream, signal) => {
       const rows = await streamTraceRows({
         org: currentOrgIdentifier.value,
         sql: metricExistenceSql(stream.stream_name, whereByName.get(stream.stream_name) ?? ""),
         startTime: props.timeRange.startTime,
         endTime: props.timeRange.endTime,
         size: 1,
-        signal: controller.signal,
+        signal,
         streamType: "metrics",
       });
       return rows.length > 0;

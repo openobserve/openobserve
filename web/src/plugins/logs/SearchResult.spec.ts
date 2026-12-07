@@ -1823,6 +1823,31 @@ describe("SearchResult Component", () => {
       ]);
     });
 
+    it("runs the latest lookup while an older one is in flight, and ignores the older answer", async () => {
+      const related = (service: string) => ({
+        correlationData: {
+          service_name: service,
+          matched_dimensions: {},
+          related_streams: { logs: [], metrics: [], traces: [], profiles: [] },
+        },
+      });
+      let answerOld = (_: unknown) => {};
+      findRelatedTelemetry
+        .mockImplementationOnce(() => new Promise((resolve) => (answerOld = resolve)))
+        .mockResolvedValueOnce(related("payments"));
+      wrapper.vm.searchObj.meta.showDetailTab = true;
+      const old = wrapper.vm.openCorrelationFromLog({
+        _timestamp: 1_000_000_000,
+        service: "checkout",
+      });
+      await wrapper.vm.openCorrelationFromLog({ _timestamp: 1_000_000_000, service: "payments" });
+      answerOld(related("checkout"));
+      await old;
+      expect(findRelatedTelemetry).toHaveBeenCalledTimes(2);
+      expect(wrapper.vm.correlationDashboardProps.serviceName).toBe("payments");
+      expect(wrapper.vm.correlationLoading).toBe(false);
+    });
+
     it("keeps the view a place was picked from, with a warning, when that place has nothing", async () => {
       const places = [{ "k8s-cluster": "c1" }, { "k8s-cluster": "c2" }];
       findRelatedTelemetry.mockResolvedValueOnce({
