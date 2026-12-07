@@ -4181,7 +4181,7 @@
           "note": "有效率地追蹤與管理事件"
         },
         "sre_agent": {
-          "name": "SRE 代理",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "自動化 SRE 作業與洞察"
         },
         "ai_assistant": {
@@ -14403,6 +14403,8 @@
       "sqlValidationRequestFailed": "驗證 SQL 查詢時發生錯誤。請檢查查詢後重試。",
       "alertUpdated": "警示已成功更新。",
       "alertUpdatedNoDestination": "警示已更新，但未設定目標。",
+      "editConflict": "此警示自上一個開啟後已遭到變更。請重新載入以查看最新版本；您在此處尚未儲存的編輯將會遺失。",
+      "reloadAlert": "重新載入",
       "alertSaved": "警示已成功儲存。",
       "alertSavedNoDestination": "警示已儲存，但未設定目標。",
       "cloneAnomalyFailed": "複製異常偵測失敗",
@@ -36345,6 +36347,7 @@
   "autoInvestigate": {
     "greeting": "我們要調查什麼？",
     "greetingNamed": "{name}，我們要調查什麼？",
+    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
     "placeholder": "描述發生了什麼問題，或貼上警示或事件連結",
     "cards": {
       "whyAlertFired": {
@@ -38506,6 +38509,7 @@
     "welcome": {
       "lastRange": "過去 {period}",
       "launcher": {
+        "fixedOff": "{agent}：{reason}",
         "ask": "提問",
         "inputName": "向 {product} 提問",
         "recentThreads": "最近的對話",

@@ -4181,7 +4181,7 @@
           "note": "Эффективное отслеживание и управление инцидентами"
         },
         "sre_agent": {
-          "name": "Агент SRE",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "Автоматизированные операции и аналитика SRE"
         },
         "ai_assistant": {
@@ -14408,6 +14408,8 @@
       "sqlValidationRequestFailed": "Ошибка при проверке SQL-запроса. Проверьте запрос и попробуйте снова.",
       "alertUpdated": "Оповещение успешно обновлено.",
       "alertUpdatedNoDestination": "Оповещение обновлено без получателя.",
+      "editConflict": "Это оповещение было изменено после того, как вы его открыли. Перезагрузите, чтобы увидеть последнюю версию; ваши несохранённые изменения здесь будут потеряны.",
+      "reloadAlert": "Перезагрузить",
       "alertSaved": "Оповещение успешно сохранено.",
       "alertSavedNoDestination": "Оповещение сохранено без получателя.",
       "cloneAnomalyFailed": "Не удалось клонировать обнаружение аномалий",
@@ -36350,6 +36352,7 @@
   "autoInvestigate": {
     "greeting": "Что нужно расследовать?",
     "greetingNamed": "Что нужно расследовать, {name}?",
+    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
     "placeholder": "Опишите, что пошло не так, или вставьте ссылку на оповещение или инцидент",
     "cards": {
       "whyAlertFired": {
@@ -38511,6 +38514,7 @@
     "welcome": {
       "lastRange": "за последние {period}",
       "launcher": {
+        "fixedOff": "{agent}: {reason}",
         "ask": "Спросить",
         "inputName": "Спросить {product}",
         "recentThreads": "Недавние чаты",

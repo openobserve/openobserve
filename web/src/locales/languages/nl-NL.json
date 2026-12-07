@@ -4181,7 +4181,7 @@
           "note": "Incidenten efficiënt volgen en beheren"
         },
         "sre_agent": {
-          "name": "SRE-agent",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "Geautomatiseerde SRE-activiteiten en -inzichten"
         },
         "ai_assistant": {
@@ -14408,6 +14408,8 @@
       "sqlValidationRequestFailed": "Fout bij het valideren van de SQL-query. Controleer de query en probeer het opnieuw.",
       "alertUpdated": "Melding succesvol bijgewerkt.",
       "alertUpdatedNoDestination": "Alarm bijgewerkt zonder bestemming.",
+      "editConflict": "Dit alarm is gewijzigd sinds je het hebt geopend. Herlaad om de nieuwste versie te zien; je niet-opgeslagen wijzigingen hier gaan verloren.",
+      "reloadAlert": "Herladen",
       "alertSaved": "Melding succesvol opgeslagen.",
       "alertSavedNoDestination": "Alarm opgeslagen zonder bestemming.",
       "cloneAnomalyFailed": "Kan anomaliedetectie niet klonen",
@@ -36350,6 +36352,7 @@
   "autoInvestigate": {
     "greeting": "Wat moeten we onderzoeken?",
     "greetingNamed": "Wat moeten we onderzoeken, {name}?",
+    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
     "placeholder": "Beschrijf wat er misging, of plak een link naar een alarm of incident",
     "cards": {
       "whyAlertFired": {
@@ -38511,6 +38514,7 @@
     "welcome": {
       "lastRange": "afgelopen {period}",
       "launcher": {
+        "fixedOff": "{agent}: {reason}",
         "ask": "Vraag",
         "inputName": "Vraag {product}",
         "recentThreads": "Recente chats",

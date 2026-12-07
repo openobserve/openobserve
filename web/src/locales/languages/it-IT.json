@@ -4181,7 +4181,7 @@
           "note": "Monitora e gestisci gli incidenti in modo efficiente"
         },
         "sre_agent": {
-          "name": "Agente SRE",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "Operazioni e approfondimenti SRE automatizzati"
         },
         "ai_assistant": {
@@ -14408,6 +14408,8 @@
       "sqlValidationRequestFailed": "Errore durante la validazione della query SQL. Controlla la query e riprova.",
       "alertUpdated": "Avviso aggiornato con successo.",
       "alertUpdatedNoDestination": "Avviso aggiornato senza una destinazione.",
+      "editConflict": "Questo avviso è stato modificato dopo la sua apertura. Ricarica per vedere la versione più recente; le modifiche non salvate andranno perse.",
+      "reloadAlert": "Ricarica",
       "alertSaved": "Avviso salvato con successo.",
       "alertSavedNoDestination": "Avviso salvato senza una destinazione.",
       "cloneAnomalyFailed": "Impossibile clonare il rilevamento anomalie",
@@ -36350,6 +36352,7 @@
   "autoInvestigate": {
     "greeting": "Cosa dovremmo analizzare?",
     "greetingNamed": "Cosa dovremmo analizzare, {name}?",
+    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
     "placeholder": "Descrivi cosa è andato storto oppure incolla un link a un avviso o a un incidente",
     "cards": {
       "whyAlertFired": {
@@ -38511,6 +38514,7 @@
     "welcome": {
       "lastRange": "ultimi {period}",
       "launcher": {
+        "fixedOff": "{agent}: {reason}",
         "ask": "Chiedi",
         "inputName": "Chiedi a {product}",
         "recentThreads": "Chat recenti",

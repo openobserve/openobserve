@@ -4181,7 +4181,7 @@
           "note": "تتبع وإدارة الحوادث بكفاءة"
         },
         "sre_agent": {
-          "name": "وكيل SRE",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "عمليات SRE الآلية والرؤى"
         },
         "ai_assistant": {
@@ -14408,6 +14408,8 @@
       "sqlValidationRequestFailed": "حدث خطأ أثناء التحقق من صحة استعلام SQL. يرجى التحقق من الاستعلام والمحاولة مرة أخرى.",
       "alertUpdated": "تم تحديث التنبيه بنجاح.",
       "alertUpdatedNoDestination": "تم تحديث التنبيه بدون وجهة.",
+      "editConflict": "تم تغيير هذا التنبيه منذ أن فتحته. أعد التحميل لعرض أحدث إصدار؛ ستفقد تعديلاتك غير المحفوظة هنا.",
+      "reloadAlert": "إعادة التحميل",
       "alertSaved": "تم حفظ التنبيه بنجاح.",
       "alertSavedNoDestination": "تم حفظ التنبيه بدون وجهة.",
       "cloneAnomalyFailed": "فشل استنساخ كشف الشذوذ.",
@@ -36350,6 +36352,7 @@
   "autoInvestigate": {
     "greeting": "ما الذي يجب أن نحقّق فيه؟",
     "greetingNamed": "ما الذي يجب أن نحقّق فيه، {name}؟",
+    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
     "placeholder": "صِف ما حدث من خلل، أو الصق رابط تنبيه أو حادث.",
     "cards": {
       "whyAlertFired": {
@@ -38511,6 +38514,7 @@
     "welcome": {
       "lastRange": "آخر {period}",
       "launcher": {
+        "fixedOff": "{agent}: {reason}",
         "ask": "اسأل",
         "inputName": "اسأل {product}",
         "recentThreads": "المحادثات الأخيرة",

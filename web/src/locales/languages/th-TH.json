@@ -4181,7 +4181,7 @@
           "note": "Track and manage incidents efficiently"
         },
         "sre_agent": {
-          "name": "SRE Agent",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "Automated SRE operations and insights"
         },
         "ai_assistant": {
@@ -14406,6 +14406,8 @@
       "sqlValidationRequestFailed": "Error while validating sql query. Please check the query and try again.",
       "alertUpdated": "Alert updated successfully.",
       "alertUpdatedNoDestination": "Alert updated without a destination.",
+      "editConflict": "การแจ้งเตือนนี้ถูกเปลี่ยนแปลงตั้งแต่คุณเปิดมัน โปรดโหลดใหม่เพื่อดูเวอร์ชันล่าสุด การแก้ไขที่ยังไม่ได้บันทึกของคุณจะสูญหาย",
+      "reloadAlert": "โหลดใหม่",
       "alertSaved": "Alert saved successfully.",
       "alertSavedNoDestination": "Alert saved without a destination.",
       "cloneAnomalyFailed": "Failed to clone anomaly detection",
@@ -36348,6 +36350,7 @@
   "autoInvestigate": {
     "greeting": "เราควรตรวจสอบอะไรดี",
     "greetingNamed": "เราควรตรวจสอบอะไรดี {name}?",
+    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
     "placeholder": "อธิบายสิ่งที่ผิดพลาด หรือวางลิงก์การแจ้งเตือนหรือเหตุการณ์ขัดข้อง",
     "cards": {
       "whyAlertFired": {
@@ -38509,6 +38512,7 @@
     "welcome": {
       "lastRange": "{period} ที่ผ่านมา",
       "launcher": {
+        "fixedOff": "{agent}: {reason}",
         "ask": "ถาม",
         "inputName": "ถาม {product}",
         "recentThreads": "แชตล่าสุด",

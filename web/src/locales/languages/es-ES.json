@@ -4181,7 +4181,7 @@
           "note": "Realice un seguimiento y gestione los incidentes de manera eficiente"
         },
         "sre_agent": {
-          "name": "Agente SRE",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "Operaciones e información automatizadas de SRE"
         },
         "ai_assistant": {
@@ -14408,6 +14408,8 @@
       "sqlValidationRequestFailed": "Error al validar la consulta SQL. Verifique la consulta e intente de nuevo.",
       "alertUpdated": "Alerta actualizada exitosamente.",
       "alertUpdatedNoDestination": "Alerta actualizada sin un destino.",
+      "editConflict": "Esta alerta ha cambiado desde que la abriste. Recarga para ver la versión más reciente; tus cambios sin guardar se perderán.",
+      "reloadAlert": "Recargar",
       "alertSaved": "Alerta guardada exitosamente.",
       "alertSavedNoDestination": "Alerta guardada sin un destino.",
       "cloneAnomalyFailed": "No se pudo clonar la detección de anomalías",
@@ -36350,6 +36352,7 @@
   "autoInvestigate": {
     "greeting": "¿Qué deberíamos investigar?",
     "greetingNamed": "¿Qué deberíamos investigar, {name}?",
+    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
     "placeholder": "Describe qué falló o pega un enlace de alerta o incidente",
     "cards": {
       "whyAlertFired": {
@@ -38511,6 +38514,7 @@
     "welcome": {
       "lastRange": "últimos {period}",
       "launcher": {
+        "fixedOff": "{agent}: {reason}",
         "ask": "Preguntar",
         "inputName": "Pregunta a {product}",
         "recentThreads": "Chats recientes",

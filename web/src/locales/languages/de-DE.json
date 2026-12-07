@@ -4181,7 +4181,7 @@
           "note": "Verfolgen und verwalten Sie Vorfälle effizient"
         },
         "sre_agent": {
-          "name": "SRE-Agent",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "Automatisierte SRE-Operationen und Einblicke"
         },
         "ai_assistant": {
@@ -14408,6 +14408,8 @@
       "sqlValidationRequestFailed": "Fehler bei der Validierung der SQL-Abfrage. Bitte überprüfen Sie die Abfrage und versuchen Sie es erneut.",
       "alertUpdated": "Benachrichtigung erfolgreich aktualisiert.",
       "alertUpdatedNoDestination": "Alarm ohne Ziel aktualisiert.",
+      "editConflict": "Dieser Alarm wurde geändert, seit Sie ihn geöffnet haben. Laden Sie neu, um die neueste Version zu sehen; Ihre hier nicht gespeicherten Änderungen gehen verloren.",
+      "reloadAlert": "Neu laden",
       "alertSaved": "Benachrichtigung erfolgreich gespeichert.",
       "alertSavedNoDestination": "Alarm ohne Ziel gespeichert.",
       "cloneAnomalyFailed": "Fehler beim Klonen der Anomalieerkennung",
@@ -36350,6 +36352,7 @@
   "autoInvestigate": {
     "greeting": "Was sollen wir untersuchen?",
     "greetingNamed": "Was sollen wir untersuchen, {name}?",
+    "tagline": "@:{'brand.autoInvestigate'} verfolgt einen Alarm, einen Vorfall oder eine Fehlerspitze über Ihre Logs, Traces und Metriken bis zu ihrer Ursache zurück.",
     "placeholder": "Beschreiben Sie, was schiefgelaufen ist, oder fügen Sie einen Alarm- oder Vorfall-Link ein",
     "cards": {
       "whyAlertFired": {
@@ -38511,6 +38514,7 @@
     "welcome": {
       "lastRange": "letzte {period}",
       "launcher": {
+        "fixedOff": "{agent}: {reason}",
         "ask": "Fragen",
         "inputName": "{product} fragen",
         "recentThreads": "Letzte Chats",

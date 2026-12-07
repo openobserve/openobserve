@@ -4181,7 +4181,7 @@
           "note": "高效跟踪和管理事件"
         },
         "sre_agent": {
-          "name": "SRE 智能体",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "自动化 SRE 操作和见解"
         },
         "ai_assistant": {
@@ -14408,6 +14408,8 @@
       "sqlValidationRequestFailed": "验证 SQL 查询时出错。请检查查询并重试。",
       "alertUpdated": "告警更新成功。",
       "alertUpdatedNoDestination": "告警已更新，但未设置目标。",
+      "editConflict": "此告警在您打开后已被修改。请重新加载以查看最新版本；您在此处未保存的编辑将丢失。",
+      "reloadAlert": "重新加载",
       "alertSaved": "告警保存成功。",
       "alertSavedNoDestination": "告警已保存，但未设置目标。",
       "cloneAnomalyFailed": "克隆异常检测失败",
@@ -36350,6 +36352,7 @@
   "autoInvestigate": {
     "greeting": "我们要调查什么？",
     "greetingNamed": "我们要调查什么，{name}？",
+    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
     "placeholder": "描述出了什么问题，或粘贴告警或事件链接",
     "cards": {
       "whyAlertFired": {
@@ -38511,6 +38514,7 @@
     "welcome": {
       "lastRange": "最近 {period}",
       "launcher": {
+        "fixedOff": "{agent}：{reason}",
         "ask": "提问",
         "inputName": "向 {product} 提问",
         "recentThreads": "最近对话",

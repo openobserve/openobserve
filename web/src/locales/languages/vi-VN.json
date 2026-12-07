@@ -4181,7 +4181,7 @@
           "note": "Theo dõi và quản lý sự cố hiệu quả"
         },
         "sre_agent": {
-          "name": "Tác nhân SRE",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "Vận hành và phân tích SRE tự động"
         },
         "ai_assistant": {
@@ -14408,6 +14408,8 @@
       "sqlValidationRequestFailed": "Lỗi khi xác thực truy vấn SQL. Vui lòng kiểm tra truy vấn và thử lại.",
       "alertUpdated": "Cảnh báo đã được cập nhật thành công.",
       "alertUpdatedNoDestination": "Đã cập nhật cảnh báo mà không có đích.",
+      "editConflict": "Cảnh báo này đã bị thay đổi kể từ khi bạn mở nó. Tải lại để xem phiên bản mới nhất; các chỉnh sửa chưa lưu của bạn ở đây sẽ bị mất.",
+      "reloadAlert": "Tải lại",
       "alertSaved": "Cảnh báo đã được lưu thành công.",
       "alertSavedNoDestination": "Đã lưu cảnh báo mà không có đích.",
       "cloneAnomalyFailed": "Không thể sao chép phát hiện bất thường",
@@ -36350,6 +36352,7 @@
   "autoInvestigate": {
     "greeting": "Chúng ta nên điều tra gì?",
     "greetingNamed": "Chúng ta nên điều tra gì, {name}?",
+    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
     "placeholder": "Mô tả điều gì đã xảy ra, hoặc dán liên kết cảnh báo hoặc sự cố",
     "cards": {
       "whyAlertFired": {
@@ -38511,6 +38514,7 @@
     "welcome": {
       "lastRange": "{period} qua",
       "launcher": {
+        "fixedOff": "{agent}: {reason}",
         "ask": "Hỏi",
         "inputName": "Hỏi {product}",
         "recentThreads": "Cuộc trò chuyện gần đây",
