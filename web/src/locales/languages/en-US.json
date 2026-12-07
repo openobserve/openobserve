@@ -7698,6 +7698,7 @@
       "startIngestingTestForMetrics": "start ingesting, then test for metrics",
       "startIngestingTestForSpans": "start ingesting, then test for spans",
       "streamNameError": "Use letters, numbers and _ only.",
+      "hostingTabsLabel": "Where does your database run?",
       "streamNameLabel": "Stream Name",
       "stuck": "Stuck?",
       "taglineDatabricks": "Ship Databricks notebook logs to OpenObserve over the logs API.",

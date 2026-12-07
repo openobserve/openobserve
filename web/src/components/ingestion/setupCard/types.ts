@@ -94,6 +94,28 @@ export interface RichCardSetupMode {
   labelKey?: I18nKey;
 }
 
+/**
+ * One tab of the card's hosting selector (see RichCardContent.hostings): where
+ * the monitored system runs (self-hosted, RDS, Cloud SQL…), which decides the
+ * step list. Steps carry `hostings` to belong to a subset of tabs.
+ */
+export interface RichCardHosting {
+  /** Stable id (also the tab's data-test suffix and the `hosting` deep-link value). */
+  id: string;
+  /** Tab label. Omit when `labelKey` is set. */
+  label?: I18nText;
+  /** i18n key for the tab label, translated by the renderer. */
+  labelKey?: I18nKey;
+  /** Optional resolved icon URL shown before the label (e.g. a cloud logo). */
+  icon?: string;
+  /** Invert the icon in dark mode — for monochrome black glyphs. */
+  iconInvertDark?: boolean;
+  /** One line under the tab bar explaining what this hosting changes. Omit when `descriptionKey` is set. */
+  description?: I18nText;
+  /** i18n key for that line, translated by the renderer. */
+  descriptionKey?: I18nKey;
+}
+
 export interface RichCardChip {
   kind: StepChipKind;
   /** Already-resolved chip text. Omit when `labelKey` is set. */
@@ -236,6 +258,11 @@ export interface RichCardStep {
    * Untagged steps render in every mode; ignored when the card has no `setupModes`.
    */
   mode?: SetupMode;
+  /**
+   * Render this step only while one of these hosting tabs is selected. Untagged
+   * steps render in every tab; ignored when the card has no `hostings`.
+   */
+  hostings?: string[];
   /** Optional step whose body starts folded; the user opens it from its heading. */
   collapsed?: boolean;
   /** The card's data check does not prove this step: tracing, on a card that checks for logs. */
@@ -296,6 +323,8 @@ export interface RichCardExtras {
     /** i18n KEY for that paragraph, translated by the renderer. */
     descriptionKey?: I18nKey;
     code: RichCardCode;
+    /** Show the section only while one of these hosting tabs is selected (cards with `hostings`). */
+    hostings?: string[];
   };
   /**
    * How to remove what the install step added. Rendered as the last collapsed
@@ -315,6 +344,8 @@ export interface RichCardExtras {
     code: RichCardCode;
     /** Show the section only in this setup mode (cards with `setupModes`). */
     mode?: SetupMode;
+    /** Show the section only while one of these hosting tabs is selected (cards with `hostings`). */
+    hostings?: string[];
   };
   troubleshooting?: { q: I18nText; a: I18nText }[];
 }
@@ -409,6 +440,13 @@ export interface RichCardContent {
    * completion and the active step only consider the visible steps.
    */
   setupModes?: RichCardSetupMode[];
+  /**
+   * Hosting tabs rendered above the setup-mode toggle (the first is selected
+   * initially, or the one a `hosting` route query names). Steps carry
+   * `hostings` to belong to a subset; visibility, completion and the active
+   * step consider only the steps of the selected tab.
+   */
+  hostings?: RichCardHosting[];
   /** Omitted by cards with nothing to ingest (e.g. MCP) — no `detectionAnchor` then. */
   detect?: RichCardDetect;
   /** When set, the card shows a stream-name input (see RichCardStreamInput). */

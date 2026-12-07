@@ -1309,6 +1309,183 @@ describe("SetupCardRenderer — setup modes", () => {
   });
 });
 
+describe("SetupCardRenderer — hosting tabs", () => {
+  let wrapper: VueWrapper<any>;
+
+  afterEach(async () => {
+    if (wrapper) wrapper.unmount();
+    await router.push({ path: "/", query: {} });
+  });
+
+  const HOSTED: RichCardContent = {
+    provider: { id: "demo-pg", name: "Demo PG", tagline: "A demo.", logo: "", tone: "#000" },
+    hostings: [
+      { id: "self", label: "Self-hosted", description: "You own the server." },
+      { id: "rds", label: "Amazon RDS", icon: "/rds.png", description: "No log file to tail." },
+    ],
+    setupModes: [
+      { id: "auto", label: "Automatic" },
+      { id: "manual", label: "Manual" },
+    ],
+    steps: [
+      {
+        id: "grant",
+        title: "Grant",
+        completeOn: "copy",
+        code: { lang: "sql", raw: "GRANT pg_monitor TO o2" },
+      },
+      {
+        id: "logging",
+        hostings: ["self"],
+        title: "Logging",
+        completeOn: "copy",
+        code: { lang: "ini", raw: "logging_collector = on" },
+      },
+      {
+        id: "param-group",
+        hostings: ["rds"],
+        title: "Parameter group",
+        completeOn: "copy",
+        code: { lang: "bash", raw: "aws rds modify-db-parameter-group" },
+      },
+      {
+        id: "quick",
+        mode: "auto",
+        title: "Quick install",
+        completeOn: "copy",
+        variants: [
+          { id: "linux", label: "Linux", code: { lang: "bash", raw: "install --linux" } },
+          { id: "docker", label: "Docker", code: { lang: "bash", raw: "docker run" } },
+        ],
+        variantGroup: "os",
+      },
+      {
+        id: "run",
+        mode: "manual",
+        title: "Run",
+        completeOn: "copy",
+        code: { lang: "bash", raw: "run" },
+      },
+      { id: "verify", title: "Verify", completeOn: "detect", detectionAnchor: true },
+    ],
+    detect: { streamType: "metrics", match: "keyword", streamName: "demo", filter: "" },
+    extras: {
+      advanced: { label: "Helm", hostings: ["self"], code: { lang: "bash", raw: "helm install" } },
+      uninstall: { label: "Uninstall", hostings: ["rds"], code: { lang: "bash", raw: "rm" } },
+    },
+  };
+
+  const stepIds = () =>
+    wrapper
+      .findAllComponents(OStep)
+      .map((s) => String(s.vm.$attrs["data-test"]).replace("ai-step-", ""));
+  const pickHosting = async (id: string) => {
+    await wrapper
+      .find(`[data-test="setup-card-hosting-${id}"]`)
+      .trigger("mousedown", { button: 0 });
+    await flushPromises();
+  };
+  const pickMode = async (id: string) => {
+    wrapper
+      .find('[data-test="ai-setup-mode-tabs"]')
+      .findComponent(OToggleGroup)
+      .vm.$emit("update:modelValue", id);
+    await flushPromises();
+  };
+  const copyStep = async (id: string) => {
+    wrapper.find(`[data-test="ai-step-${id}"]`).findComponent(OCodeBlock).vm.$emit("copy", {});
+    await flushPromises();
+  };
+  const activeStep = () => wrapper.findComponent(OStepper).props("modelValue");
+  const description = () => wrapper.find('[data-test="setup-card-hosting-desc"]');
+
+  it("renders no tab bar and ignores step hostings on a card without hostings", () => {
+    wrapper = mountCard({ ...HOSTED, hostings: undefined });
+    expect(wrapper.find('[data-test="setup-card-hosting-tabs"]').exists()).toBe(false);
+    expect(stepIds()).toEqual(["grant", "logging", "param-group", "quick", "verify"]);
+  });
+
+  it("opens on the first tab, shows its description, and filters steps by hosting and mode", async () => {
+    wrapper = mountCard(HOSTED);
+    const bar = wrapper.find('[data-test="setup-card-hosting-tabs"]');
+    expect(bar.text()).toContain("Where does your database run?");
+    expect(bar.find('[data-test="setup-card-hosting-rds"] img').attributes("src")).toBe("/rds.png");
+    expect(description().text()).toBe("You own the server.");
+    expect(stepIds()).toEqual(["grant", "logging", "quick", "verify"]);
+
+    await pickHosting("rds");
+    expect(description().text()).toBe("No log file to tail.");
+    expect(stepIds()).toEqual(["grant", "param-group", "quick", "verify"]);
+    await pickMode("manual");
+    expect(stepIds()).toEqual(["grant", "param-group", "run", "verify"]);
+  });
+
+  it("counts only the selected tab's steps toward completion and the active step", async () => {
+    wrapper = mountCard(HOSTED);
+    await copyStep("grant");
+    await copyStep("logging");
+    expect(activeStep()).toBe(3);
+    // The RDS tab has its own second step, still undone; the copied grant step stays done.
+    await pickHosting("rds");
+    expect(activeStep()).toBe(2);
+    await copyStep("param-group");
+    await copyStep("quick");
+    expect(activeStep()).toBe(4);
+  });
+
+  it("keeps the chosen variant across tabs", async () => {
+    wrapper = mountCard(HOSTED);
+    const quick = () => wrapper.find('[data-test="ai-step-quick"]');
+    quick().findComponent(OToggleGroup).vm.$emit("update:modelValue", "docker");
+    await flushPromises();
+    expect(quick().findComponent(OCodeBlock).props("code")).toBe("docker run");
+    await pickHosting("rds");
+    expect(quick().findComponent(OCodeBlock).props("code")).toBe("docker run");
+  });
+
+  it("scopes the advanced and uninstall sections to their hostings", async () => {
+    wrapper = mountCard(HOSTED);
+    expect(wrapper.find('[data-test="ai-advanced-accordion"]').exists()).toBe(true);
+    expect(wrapper.find('[data-test="ai-uninstall-accordion"]').exists()).toBe(false);
+    await pickHosting("rds");
+    expect(wrapper.find('[data-test="ai-advanced-accordion"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="ai-uninstall-accordion"]').exists()).toBe(true);
+  });
+
+  it("emits hosting-change with the tab id, once per switch", async () => {
+    wrapper = mountCard(HOSTED);
+    await pickHosting("rds");
+    await pickHosting("rds");
+    expect(wrapper.emitted("hosting-change")).toEqual([["rds"]]);
+  });
+
+  it("hides the mode toggle and shows the manual path on a tab with no automatic step", async () => {
+    wrapper = mountCard({
+      ...HOSTED,
+      steps: HOSTED.steps.map((s) => (s.id === "quick" ? { ...s, hostings: ["self"] } : s)),
+    });
+    expect(wrapper.find('[data-test="ai-setup-mode-tabs"]').exists()).toBe(true);
+    await pickHosting("rds");
+    expect(wrapper.find('[data-test="ai-setup-mode-tabs"]').exists()).toBe(false);
+    expect(stepIds()).toEqual(["grant", "param-group", "run", "verify"]);
+    // Back on a tab with an installer, the user's earlier choice (automatic) is restored.
+    await pickHosting("self");
+    expect(wrapper.find('[data-test="ai-setup-mode-tabs"]').exists()).toBe(true);
+    expect(stepIds()).toEqual(["grant", "logging", "quick", "verify"]);
+  });
+
+  it("opens the tab a ?hosting= query names, and the first tab for an unknown one", async () => {
+    await router.push({ path: "/", query: { hosting: "rds" } });
+    wrapper = mountCard(HOSTED);
+    expect(stepIds()).toContain("param-group");
+    wrapper.unmount();
+
+    await router.push({ path: "/", query: { hosting: "nope" } });
+    wrapper = mountCard(HOSTED);
+    expect(stepIds()).toContain("logging");
+  });
+});
+
 describe("SetupCardRenderer — Kubernetes card in onboarding", () => {
   let wrapper: VueWrapper<any>;
 

@@ -42,6 +42,8 @@ import OStepper from "@/lib/navigation/Stepper/OStepper.vue";
 import OStep from "@/lib/navigation/Stepper/OStep.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
+import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
+import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
@@ -62,6 +64,7 @@ import {
   type IngestTokenState,
   type RichCardCode,
   type RichCardContent,
+  type RichCardHosting,
   type RichCardInput,
   type RichCardSetupMode,
   type RichCardStep,
@@ -109,6 +112,8 @@ const emit = defineEmits<{
   (e: "state", state: FirstEventState): void;
   /** The bar found the first record; carries its stream, count and time range. */
   (e: "received", result: FirstEventResult): void;
+  /** The user picked another hosting tab; carries RichCardHosting.id so the page can own `?hosting=`. */
+  (e: "hosting-change", hostingId: string): void;
 }>();
 
 const route = useRoute();
@@ -156,14 +161,43 @@ const watchedStream = computed(() =>
     ? streamName.value.trim() || props.content.streamInput.default || "default"
     : props.content.detect?.streamName || "default",
 );
-// ── setup mode (optional) ────────────────────────────────────────────────────
-// Completion and the active step read visibleSteps, so a hidden mode's steps never block progress.
-const setupMode = ref<SetupMode | undefined>(props.content.setupModes?.[0]?.id);
-const visibleSteps = computed(() =>
-  props.content.setupModes?.length
-    ? props.content.steps.filter((s) => !s.mode || s.mode === setupMode.value)
-    : props.content.steps,
+// ── hosting tabs (optional) ──────────────────────────────────────────────────
+// A `?hosting=<id>` link opens its tab, so a doc or a DBM page can land the user on the right path.
+const hostings = computed(() => props.content.hostings ?? []);
+const queryHosting = String(route?.query?.hosting ?? "");
+const hosting = ref<string | undefined>(
+  hostings.value.find((hs) => hs.id === queryHosting)?.id ?? hostings.value[0]?.id,
 );
+const selectedHosting = computed(() => hostings.value.find((hs) => hs.id === hosting.value));
+// Variant selections are left alone on purpose: the OS picked for one hosting is the OS for all.
+const selectHosting = (id: unknown) => {
+  if (String(id) === hosting.value) return;
+  hosting.value = String(id);
+  emit("hosting-change", hosting.value);
+};
+const inHosting = (section: { hostings?: string[] }) =>
+  !hostings.value.length || !section.hostings || section.hostings.includes(hosting.value ?? "");
+const hostingLabel = (hs: RichCardHosting): I18nText =>
+  hs.labelKey ? t(hs.labelKey) : (hs.label ?? raw(""));
+const hostingDescription = (hs?: RichCardHosting): I18nText =>
+  hs?.descriptionKey ? t(hs.descriptionKey) : (hs?.description ?? raw(""));
+
+// ── setup mode (optional) ────────────────────────────────────────────────────
+// Completion and the active step read visibleSteps, so a hidden mode's or hosting's steps never block progress.
+const setupMode = ref<SetupMode | undefined>(props.content.setupModes?.[0]?.id);
+// A tab with no automatic step (a managed cloud the installer cannot run on) has only the manual path.
+const hasAutoPath = computed(() =>
+  props.content.steps.some((s) => s.mode === "auto" && inHosting(s)),
+);
+const showModeToggle = computed(() => !!props.content.setupModes?.length && hasAutoPath.value);
+const effectiveMode = computed<SetupMode | undefined>(() =>
+  !hasAutoPath.value && props.content.setupModes?.some((m) => m.id === "manual")
+    ? "manual"
+    : setupMode.value,
+);
+const inMode = (step: RichCardStep) =>
+  !props.content.setupModes?.length || !step.mode || step.mode === effectiveMode.value;
+const visibleSteps = computed(() => props.content.steps.filter((s) => inMode(s) && inHosting(s)));
 const selectSetupMode = (id: unknown) => {
   setupMode.value = String(id) as SetupMode;
 };
@@ -540,8 +574,13 @@ const codeChrome = (step: RichCardStep): "terminal" | "editor" =>
 const extras = computed(() => props.content.extras ?? {});
 const uninstallSection = computed(() => {
   const section = extras.value.uninstall;
-  if (!section?.mode || !props.content.setupModes?.length) return section;
-  return section.mode === setupMode.value ? section : undefined;
+  if (!section || !inHosting(section)) return undefined;
+  if (!section.mode || !props.content.setupModes?.length) return section;
+  return section.mode === effectiveMode.value ? section : undefined;
+});
+const advancedSection = computed(() => {
+  const section = extras.value.advanced;
+  return section && inHosting(section) ? section : undefined;
 });
 const hasInstallerAccordion = computed(
   () => !!(extras.value.installs?.length || extras.value.envVars?.length),
@@ -696,13 +735,47 @@ function fireConfetti() {
         />
       </div>
 
+      <!-- Hosting tabs — the step list differs per hosting, so this comes before every other choice -->
+      <div v-if="hostings.length" class="mb-5" data-test="setup-card-hosting-tabs">
+        <p class="text-text-secondary mb-2 text-xs">
+          {{ t("ingestion.setupCard.hostingTabsLabel") }}
+        </p>
+        <OTabs :model-value="hosting ?? ''" dense bordered @update:model-value="selectHosting">
+          <OTab
+            v-for="hs in hostings"
+            :key="hs.id"
+            :name="hs.id"
+            :label="hostingLabel(hs)"
+            :icon="hs.icon ? `img:${hs.icon}` : undefined"
+            :data-test="`setup-card-hosting-${hs.id}`"
+          >
+            <template v-if="hs.icon" #icon>
+              <img
+                :src="hs.icon"
+                alt=""
+                aria-hidden="true"
+                class="variant-icon"
+                :class="{ 'variant-icon-invert': hs.iconInvertDark }"
+              />
+            </template>
+          </OTab>
+        </OTabs>
+        <p
+          v-if="hostingDescription(selectedHosting)"
+          class="text-text-secondary mt-2 text-sm"
+          data-test="setup-card-hosting-desc"
+        >
+          {{ hostingDescription(selectedHosting) }}
+        </p>
+      </div>
+
       <div
-        v-if="content.setupModes?.length"
+        v-if="showModeToggle"
         ref="setupModeTabs"
         class="variant-tabs setup-modes"
         data-test="ai-setup-mode-tabs"
       >
-        <OToggleGroup :model-value="setupMode" @update:model-value="selectSetupMode">
+        <OToggleGroup :model-value="effectiveMode" @update:model-value="selectSetupMode">
           <OToggleGroupItem
             v-for="m in content.setupModes"
             :key="m.id"
@@ -1027,7 +1100,7 @@ function fireConfetti() {
       <div
         v-if="
           hasInstallerAccordion ||
-          extras.advanced ||
+          advancedSection ||
           extras.troubleshooting?.length ||
           uninstallSection
         "
@@ -1036,37 +1109,37 @@ function fireConfetti() {
         <!-- Alternative manual path (e.g. the raw Helm sequence) — collapsed, so
              the stepped primary path above stays the obvious default. -->
         <OCollapsible
-          v-if="extras.advanced"
+          v-if="advancedSection"
           ref="advancedRef"
           v-model="advancedOpen"
-          :label="sectionLabel(extras.advanced)"
+          :label="sectionLabel(advancedSection)"
           icon="settings"
           class="acc-item"
           data-test="ai-advanced-accordion"
         >
           <div class="acc-body">
             <p
-              v-if="sectionDescription(extras.advanced)"
+              v-if="sectionDescription(advancedSection)"
               class="step-desc"
-              v-html="inlineMd(sectionDescription(extras.advanced))"
+              v-html="inlineMd(sectionDescription(advancedSection))"
             ></p>
             <OSkeleton
-              v-if="tokenLoading(extras.advanced.code)"
+              v-if="tokenLoading(advancedSection.code)"
               type="rect"
               class="my-3 h-20"
               data-test="ai-advanced-code-loading"
             />
             <OCodeBlock
-              v-else-if="!tokenWithheld(extras.advanced.code)"
-              :lang="extras.advanced.code.lang"
-              :chrome="extras.advanced.code.filename ? 'editor' : 'terminal'"
-              :filename="extras.advanced.code.filename"
-              :code="subStream(extras.advanced.code.raw) || ''"
-              :code-masked="subStream(extras.advanced.code.masked)"
+              v-else-if="!tokenWithheld(advancedSection.code)"
+              :lang="advancedSection.code.lang"
+              :chrome="advancedSection.code.filename ? 'editor' : 'terminal'"
+              :filename="advancedSection.code.filename"
+              :code="subStream(advancedSection.code.raw) || ''"
+              :code-masked="subStream(advancedSection.code.masked)"
               data-test="ai-advanced-code"
               :reveal-tooltip="t('ingestion.setupCard.revealToken')"
               :hide-tooltip="t('ingestion.setupCard.hideToken')"
-              :token-name="extras.advanced.code.masked ? tokenName : undefined"
+              :token-name="advancedSection.code.masked ? tokenName : undefined"
               @token-click="openTokenPicker?.()"
             />
           </div>
