@@ -238,8 +238,9 @@ test.describe('Alerts — Choose Query Mode on save', {
     const id = await seed(page, builderEmptyWithSql(name));
 
     await pm.alertSaveQueryModePage.openEditor(id);
-    // A blank threshold is restored on blur, so 0 is the value that stays invalid.
-    await pm.alertSaveQueryModePage.setThreshold('0');
+    // A blank threshold is restored on blur, and 0 is a valid threshold, so a
+    // fraction is the value that stays invalid.
+    await pm.alertSaveQueryModePage.setThreshold('1.5');
 
     await pm.alertSaveQueryModePage.clickSave();
     // The form's own validation wins: no point asking which query to run when
