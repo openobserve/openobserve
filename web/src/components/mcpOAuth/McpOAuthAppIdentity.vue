@@ -48,11 +48,10 @@ const local = computed(() => props.client.label !== "domain_verified");
     <div class="flex min-w-0 flex-col">
       <OTruncatedText
         :lines="compact ? 1 : 2"
-        :class="
-          compact
-            ? 'text-text-heading text-sm font-medium'
-            : 'text-text-heading text-lg font-semibold'
-        "
+        :class="[
+          compact ? 'text-sm font-medium' : 'text-lg font-semibold',
+          local && !compact ? 'text-status-warning-text' : 'text-text-heading',
+        ]"
         data-test="mcp-oauth-app-title"
       >
         {{ title }}

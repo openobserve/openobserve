@@ -42,7 +42,7 @@ pub struct BlockedDomains {
     pub domains: Vec<String>,
 }
 
-/// A connection's new access; only `read` is accepted, as a connection is never widened here.
+/// The new access: `read`, or `role` from an admin to lift a read-only limit.
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct AccessChange {
     pub access: String,
@@ -279,17 +279,17 @@ pub async fn revoke_grant(
     security(("Authorization" = [])),
     tag = "MCP",
     operation_id = "McpOauthNarrowGrant",
-    summary = "Make one connection read-only",
-    description = "Limits one person's MCP connection in this region to read-only tools from its next call. Org admins only; a connection is never widened here.",
+    summary = "Make all of one person's apps read-only, or allow them full access again",
+    description = "`read` limits every app the connection's owner has connected to this organization, or connects later, to read-only tools, from the next call. `role` lifts that limit, and each app gets back the access its owner approved. Org admins only.",
     params(
         ("org_id" = String, Path, description = "Organization name"),
         ("user_id" = String, Path, description = "The person's user id"),
         ("grant_id" = String, Path, description = "Connection id"),
     ),
-    request_body(content = AccessChange, description = "`{\"access\": \"read\"}`", content_type = "application/json"),
+    request_body(content = AccessChange, description = "`{\"access\": \"read\"}` or `{\"access\": \"role\"}`", content_type = "application/json"),
     responses(
-        (status = 200, description = "Read-only", content_type = "application/json", body = MetaHttpResponse),
-        (status = 400, description = "The access is not `read`"),
+        (status = 200, description = "Limited, or the limit lifted", content_type = "application/json", body = MetaHttpResponse),
+        (status = 400, description = "The access is neither `read` nor `role`"),
         (status = 401, description = "No console session"),
         (status = 403, description = "Not an admin of this organization"),
         (status = 404, description = "No such connection"),
@@ -307,13 +307,13 @@ pub async fn narrow_grant(
     if let Err(refused) = org_admin(&org_id, &headers).await {
         return refused;
     }
-    if change.access != "read" {
-        return MetaHttpResponse::bad_request("access can only be set to read");
-    }
-    answer(
-        admin::narrow_one(&org_id, &user_id, &grant_id, "admin").await,
-        "read only",
-    )
+    let (on, message) = match change.access.as_str() {
+        "read" => (true, "read only"),
+        "role" => (false, "full access allowed"),
+        _ => return MetaHttpResponse::bad_request("access can only be set to read or role"),
+    };
+    let limited = admin::limit_person(&org_id, &user_id, &grant_id, on, now_micros());
+    answer(limited.await, message)
 }
 
 /// McpOauthRevokeUserGrants

@@ -342,8 +342,8 @@ enum Step {
     Settle,
 }
 
-/// Where a domain's authority is read: node caches on a plain sign-in, the primary for a writer
-/// holding the domain's lock, since another node's cache may not have its binding yet.
+/// Where a domain's authority or a request's binding is read: node caches, or the primary for a
+/// decision that must see what another node just wrote.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AuthorityRead {
     Cached,
@@ -475,17 +475,27 @@ pub fn refused_note(outcome: &anyhow::Result<()>) -> RefusedNote {
     }
 }
 
-/// The per-request check, from this node's caches; it reads the users row only on a users-cache
-/// miss for an account its bindings name. A Dex `sub` naming no connector refuses.
+/// The per-request check; with cached bindings it reads the users row only on a users-cache miss
+/// for an account they name. A Dex `sub` naming no connector refuses.
 #[cfg(feature = "enterprise")]
 pub async fn check_request(
     email: &str,
     subject: Option<&DexSubject>,
     iat: Option<i64>,
     token: &str,
+    read: AuthorityRead,
 ) -> Result<(), SsoRefusal> {
     let connector = subject.map(|s| s.connector.as_str());
-    let cached = account_bindings(email);
+    let cached = match read {
+        AuthorityRead::Cached => account_bindings(email),
+        AuthorityRead::Primary => {
+            let held = db::sso_binding::load(email).await.map_err(|e| {
+                log::error!("[SSO] reading the bindings of {email} failed: {e}");
+                SsoRefusal::BindingStoreFailed
+            })?;
+            of_current_account(held)
+        }
+    };
     let named = cached.account_id.is_some();
     let created_at = account_created_at(email, connector, named, "request").await?;
     check_token_age(
@@ -2078,12 +2088,16 @@ fn check_token_age(
 /// none without a row.
 #[cfg(feature = "enterprise")]
 fn account_bindings(email: &str) -> CachedBindings {
-    let cached = db::sso_binding::cached(email).unwrap_or_default();
-    match cached.account_id.clone() {
-        Some(id) => for_account(cached, &id),
+    of_current_account(db::sso_binding::cached(email).unwrap_or_default())
+}
+
+#[cfg(feature = "enterprise")]
+fn of_current_account(held: CachedBindings) -> CachedBindings {
+    match held.account_id.clone() {
+        Some(id) => for_account(held, &id),
         None => CachedBindings {
             bindings: Vec::new(),
-            ..cached
+            ..held
         },
     }
 }

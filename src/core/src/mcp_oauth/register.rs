@@ -16,8 +16,11 @@
 //! Open registration (`POST /oauth/register`): loopback clients only, answered with a signed,
 //! stateless `o2dc.` client ID that nothing stores.
 
+use std::sync::OnceLock;
+
 use config::utils::{
     delegation::{self, CLIENT_ID_FAMILY, Keys},
+    json,
     rand::random_hex,
 };
 use infra::mcp_oauth::grant::AppClass;
@@ -29,9 +32,13 @@ use super::{
 };
 
 pub const MAX_REDIRECTS: usize = 5;
+pub const MAX_REDIRECT_BYTES: usize = 2 * 1024;
 const CLIENT_ID_VERSION: u8 = 1;
 const GRANT_TYPES: [&str; 2] = ["authorization_code", "refresh_token"];
 const NONCE_BYTES: usize = 16;
+
+/// Keys that once signed client IDs and verify nothing else, loaded with the signing keys.
+static RETIRED_KEYS: OnceLock<Vec<Keys>> = OnceLock::new();
 
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct RegisterRequest {
@@ -82,16 +89,21 @@ impl RegisterError {
     }
 }
 
+/// RFC 7591 metadata is a JSON object; the derived parser would also fill fields from an array.
+pub fn parse_request(body: &[u8]) -> Option<RegisterRequest> {
+    let value: json::Value = json::from_slice(body).ok()?;
+    value.is_object().then(|| json::from_value(value).ok())?
+}
+
 /// `now` is Unix seconds, the RFC 7591 unit of `client_id_issued_at`.
 pub fn register(
     keys: &Keys,
     request: &RegisterRequest,
     now: i64,
 ) -> Result<Registered, RegisterError> {
-    let count = request.redirect_uris.len();
     let set = redirect::parse_set(&request.redirect_uris)
         .filter(|set| {
-            (1..=MAX_REDIRECTS).contains(&count) && set.iter().all(|r| r.class() == AppClass::Local)
+            redirects_fit(&request.redirect_uris) && loopback_set(&request.redirect_uris, set)
         })
         .ok_or(RegisterError::InvalidRedirectUri)?;
     let grant_types = match &request.grant_types {
@@ -133,14 +145,44 @@ pub fn register(
     })
 }
 
-/// The claims of a client ID this region signed, with its redirects re-checked.
+/// Checked on new input only: a client ID already issued keeps working whatever its length.
+pub fn redirects_fit(uris: &[String]) -> bool {
+    uris.iter().all(|uri| uri.len() <= MAX_REDIRECT_BYTES)
+}
+
+/// The claims of a client ID this region signed, with its redirects re-checked. A leaked retired
+/// key could sign anything, so its IDs must pass the name and loopback rules every ID always met.
 pub fn open_client_id(keys: &Keys, client_id: &str) -> Option<(ClientIdClaims, Vec<Redirect>)> {
-    let claims: ClientIdClaims = delegation::open(&CLIENT_ID_FAMILY, keys, client_id).ok()?;
+    let retired = RETIRED_KEYS.get().map_or(&[][..], Vec::as_slice);
+    open_with(keys, retired, client_id)
+}
+
+/// Set once: a node reads its keys from the environment, so new ones need a restart.
+pub fn set_retired_keys(retired: Vec<Keys>) {
+    let _ = RETIRED_KEYS.set(retired);
+}
+
+fn open_with(
+    keys: &Keys,
+    retired: &[Keys],
+    client_id: &str,
+) -> Option<(ClientIdClaims, Vec<Redirect>)> {
+    let open = |keys| delegation::open::<ClientIdClaims>(&CLIENT_ID_FAMILY, keys, client_id).ok();
+    let claims = open(keys).or_else(|| {
+        let claims = retired.iter().find_map(open)?;
+        let set = redirect::parse_set(&claims.redirect_uris)?;
+        (names::check(&claims.client_name).is_some() && loopback_set(&claims.redirect_uris, &set))
+            .then_some(claims)
+    })?;
     if claims.v != CLIENT_ID_VERSION {
         return None;
     }
     let set = redirect::parse_set(&claims.redirect_uris)?;
     Some((claims, set))
+}
+
+fn loopback_set(uris: &[String], set: &[Redirect]) -> bool {
+    (1..=MAX_REDIRECTS).contains(&uris.len()) && set.iter().all(|r| r.class() == AppClass::Local)
 }
 
 #[cfg(test)]
@@ -162,6 +204,7 @@ mod tests {
         let six: Vec<String> = (0..6)
             .map(|port| format!("http://127.0.0.1:{port}/cb"))
             .collect();
+        let long = format!("http://localhost/{}", "a".repeat(2048));
         let with = |change: fn(&mut RegisterRequest)| {
             let mut req = request(&["http://localhost/cb"]);
             change(&mut req);
@@ -184,6 +227,7 @@ mod tests {
                 Some(BadRedirect),
             ),
             ("none", request(&[]), Some(BadRedirect)),
+            ("over 2 KiB", request(&[&long]), Some(BadRedirect)),
             (
                 "six",
                 RegisterRequest {
@@ -217,6 +261,11 @@ mod tests {
             ),
             ("no name", with(|r| r.client_name = None), Some(BadMeta)),
         ];
+        let array = br#"[["http://localhost/cb"],"Cursor"]"#;
+        assert!(
+            parse_request(array).is_none(),
+            "a JSON array body is refused"
+        );
         let keys = keys();
         for (name, req, want) in cases {
             let got = register(&keys, &req, 1_800_000_000);
@@ -236,12 +285,47 @@ mod tests {
             current: vec![8u8; 32],
             previous: None,
         };
+        let retired = [other.clone(), keys.clone()];
         let id = register(&keys, &request(&["http://localhost/cb"]), 1)
             .unwrap()
             .client_id;
-        assert!(
-            open_client_id(&other, &id).is_none(),
-            "another region's key"
-        );
+        let claims = open_client_id(&keys, &id).unwrap().0;
+        let forge = |change: fn(&mut ClientIdClaims)| {
+            let mut claims = claims.clone();
+            change(&mut claims);
+            delegation::seal(&CLIENT_ID_FAMILY, &keys, &claims)
+        };
+        let reserved = forge(|c| c.client_name = "OpenObserve".into());
+        let web = forge(|c| c.redirect_uris = vec!["https://app.example.com/cb".into()]);
+        let oversized =
+            forge(|c| c.redirect_uris = vec![format!("http://localhost/{}", "a".repeat(2048))]);
+        for (name, current, retired, id, opens) in [
+            ("another region's key", &other, &[][..], &id, false),
+            ("a retired key", &other, &retired, &id, true),
+            (
+                "a reserved name under it",
+                &other,
+                &retired,
+                &reserved,
+                false,
+            ),
+            ("a web redirect under it", &other, &retired, &web, false),
+            (
+                "a redirect over 2 KiB under it",
+                &other,
+                &retired,
+                &oversized,
+                true,
+            ),
+            (
+                "a web redirect under the current key",
+                &keys,
+                &[][..],
+                &web,
+                true,
+            ),
+        ] {
+            assert_eq!(open_with(current, retired, id).is_some(), opens, "{name}");
+        }
     }
 }

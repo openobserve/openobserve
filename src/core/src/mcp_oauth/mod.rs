@@ -52,6 +52,7 @@ use infra::{
         cache::CACHE_REVALIDATE_MICROS,
         grant::{self, AppClass, Grant},
         policy::{self, OrgPolicy, Switch},
+        refresh::{self, RefreshRecord},
     },
     table::users::UserRecord,
 };
@@ -160,6 +161,8 @@ pub struct Admitted {
 pub enum Usable {
     Live {
         grant: Box<Grant>,
+        /// The lower of the grant's access and an admin's limit on the person.
+        access: u8,
         revision: u64,
         email: String,
         role: UserRole,
@@ -252,7 +255,10 @@ where
     if !permitted(org.to_string(), user.email.clone(), role.clone()).await {
         return Ok(Err(Refusal::NoMcpAccess));
     }
-    let policy = policy::user_policy_by(org, user_id, &user.email, reads).await?;
+    let mut policy = policy::user_policy_by(org, user_id, &user.email, reads).await?;
+    policy.signed_in_after = policy
+        .signed_in_after
+        .max(user.password_updated_at.unwrap_or_default());
     if !policy.switch(Switch::Mcp) {
         return Ok(Err(Refusal::McpDisabled));
     }
@@ -517,8 +523,14 @@ pub(crate) async fn usable_by(
     if !grant::is_live(&grant, &admitted.policy, &admitted.email, now) {
         return Ok(Usable::Refused(Refusal::GrantGone));
     }
+    let access = if admitted.policy.is_read_only(&admitted.email) {
+        grant.access.min(ACCESS_READ)
+    } else {
+        grant.access
+    };
     Ok(Usable::Live {
         grant: Box::new(grant),
+        access,
         revision,
         email: admitted.email,
         role: admitted.role,
@@ -631,11 +643,17 @@ pub fn grant_parts(key: &str) -> Option<(&str, &str, &str)> {
 
 /// Revokes only the `grant_at` generation, so an old credential cannot end a re-consented grant;
 /// the revision-checked write leaves a replacement made after the read untouched.
-pub async fn revoke_grant(key: &str, grant_at: i64, now: i64, reason: &str) -> anyhow::Result<()> {
+pub async fn revoke_grant(
+    call: audit::Call<'_>,
+    key: &str,
+    grant_at: i64,
+    now: i64,
+    reason: &str,
+) -> anyhow::Result<()> {
     end_generation(key, grant_at, now).await?;
     if let Some((org, user_id, grant_id)) = grant_parts(key) {
         let detail = format!("grant={grant_id} reason={reason}");
-        audit::record("mcp_grant_revoked", org, user_id, &detail).await;
+        audit::record(call, "mcp_grant_revoked", org, user_id, &detail).await;
     }
     Ok(())
 }
@@ -664,12 +682,32 @@ pub(crate) async fn narrow_generation(key: &str, grant_at: i64) -> anyhow::Resul
 
 /// The revoke a detected replay or reuse owes, on its own task so a disconnect cannot cancel
 /// it; the caller waits only for its first try, and a store error is retried after that.
-pub async fn revoke_detached(key: &str, grant_at: i64, now: i64, reason: &'static str) {
+pub async fn revoke_detached(
+    key: &str,
+    grant_at: i64,
+    reused: Option<RefreshRecord>,
+    now: i64,
+    reason: &'static str,
+) {
     let key = key.to_string();
     let (first, tried) = tokio::sync::oneshot::channel();
     let _task = retry_detached(REVOKE_ATTEMPTS, REVOKE_FIRST_BACKOFF, first, move || {
-        let key = key.clone();
-        async move { revoke_grant(&key, grant_at, now, reason).await }
+        let (key, reused) = (key.clone(), reused.clone());
+        async move {
+            // A reuse ends only the device holding the token it was rotated into.
+            if let Some(used) = &reused
+                && refresh::end_successor(used, now).await?
+            {
+                return Ok(());
+            }
+            let call = audit::Call {
+                path: "/oauth/token",
+                code: 400,
+                ip: None,
+                user_agent: None,
+            };
+            revoke_grant(call, &key, grant_at, now, reason).await
+        }
     });
     #[cfg(test)]
     DETACHED.lock().push(_task);
@@ -777,6 +815,7 @@ pub mod test_support {
             issuer: ISSUER,
             region: "r1",
             now: now_micros(),
+            user_agent: Some("test-agent"),
         }
     }
 
@@ -799,6 +838,8 @@ pub mod test_support {
             mode,
             user_id: user_id.to_string(),
             session_hash: session_hash("sess"),
+            signed_in_at: now_micros(),
+            browser_hash: session_hash("browser"),
             region: "r1".to_string(),
             exp: now_micros() / 1_000_000 + 60,
             grant_seen: None,

@@ -3604,6 +3604,45 @@ export class TracesPage {
     await this.page.locator('[data-test="panel-explore-create-alert"]').click();
   }
 
+  /** The panel's assistant menu shows only while the gate is open, so the env's AI setup and licence are pinned open. */
+  async pinAssistantAvailable() {
+    await this.page.route(/\/api\/[^/]+\/config(\?.*)?$/, async (route) => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const response = await route.fetch();
+      const body = await response.json().catch(() => ({}));
+      await route.fulfill({ response, json: { ...body, ai_enabled: true } });
+    });
+    await this.page.route(/\/api\/[^/]+\/ai\/capabilities(\?.*)?$/, async (route) => {
+      if (route.request().method() !== 'GET') return route.continue();
+      await route.fulfill({ json: { gate: 'available', can_chat: true } });
+    });
+  }
+
+  async expectSinglePanelMenuTrigger(title) {
+    const panel = this.metricsPanelLocator(title);
+    await expect(panel.locator('[data-test="panel-explore-actions-btn"]'), `${title}: one explore menu`)
+      .toHaveCount(1, { timeout: 15000 });
+    await expect(panel.locator('[data-test$="-ai-menu"]'), `${title}: no second assistant menu`)
+      .toHaveCount(0);
+  }
+
+  async expectPanelMenuItems(title) {
+    const actionsBtn = this.metricsPanelLocator(title).locator('[data-test="panel-explore-actions-btn"]');
+    await actionsBtn.hover();
+    await actionsBtn.click();
+    // The assistant items prove the gate was open, so a passing count is not a vacuous one.
+    for (const item of [
+      'ai-entry-panel-explain',
+      'ai-entry-panel-add',
+      'panel-explore-create-alert',
+      'panel-explore-add-to-dashboard',
+    ]) {
+      await expect(this.page.locator(`[data-test="${item}"]`), `${title} menu: ${item}`).toBeVisible();
+    }
+    await this.page.keyboard.press('Escape');
+    await expect(this.page.locator('[data-test="panel-explore-create-alert"]')).toBeHidden();
+  }
+
   async expectAddToDashboardPanels(count) {
     const dialog = this.page.locator('[data-test="add-to-dashboard-dialog"]');
     await expect(dialog).toBeVisible({ timeout: 15000 });

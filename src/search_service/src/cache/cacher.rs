@@ -19,6 +19,7 @@ use ::search::{
 };
 use bytes::Bytes;
 use config::{
+    TIMESTAMP_COL_NAME,
     meta::{search::Response, sql::OrderBy, stream::StreamType},
     utils::json,
 };
@@ -325,66 +326,28 @@ pub async fn get_results(file_path: &str, file_name: &str) -> std::io::Result<St
     }
 }
 
-pub fn get_ts_col_order_by(
-    parsed_sql: &Sql,
-    _ts_col: &str,
-    _is_aggregate: bool,
-) -> Option<(String, bool)> {
-    let mut is_descending = true;
-    let order_by = &parsed_sql.order_by;
-    let result_ts_col = {
-        #[cfg(not(feature = "enterprise"))]
-        {
-            let mut ts_col = String::new();
-            for (original, alias) in &parsed_sql.aliases {
-                if original == _ts_col || is_histogram_call(original) {
-                    ts_col = alias.clone();
-                }
-            }
-            // an alias of _timestamp is the only time column the hits carry
-            let ts_alias = parsed_sql
-                .aliases
-                .iter()
-                .find(|(original, _)| original == _ts_col)
-                .map(|(_, alias)| alias.clone());
-            if !_is_aggregate && let Some(alias) = ts_alias {
-                ts_col = alias;
-            } else if !_is_aggregate
-                && (parsed_sql
-                    .columns
-                    .iter()
-                    .any(|(_, v)| v.contains(&_ts_col.to_owned()))
-                    || parsed_sql.order_by.iter().any(|v| v.0.eq(&_ts_col)))
-            {
-                ts_col = _ts_col.to_string();
-            }
-            ts_col
-        }
-
-        #[cfg(feature = "enterprise")]
-        {
-            match o2_enterprise::enterprise::search::cache_ts_util::get_timestamp_column_name(
-                &parsed_sql.sql,
-            ) {
-                Some(result) => result,
-                None => "".to_string(),
-            }
-        }
+/// The time column the hits carry, and whether rows are ordered newest first.
+pub fn get_ts_col_order_by(sql: &Sql) -> Option<(String, bool)> {
+    let alias_of = |is_time: fn(&str) -> bool| {
+        sql.aliases
+            .iter()
+            .rev()
+            .find(|(original, _)| is_time(original))
+            .map(|(_, alias)| alias.clone())
     };
-
-    if !order_by.is_empty() && !result_ts_col.is_empty() {
-        for (field, order) in order_by {
-            if is_ts_order_field(field, &result_ts_col, &parsed_sql.aliases) {
-                is_descending = order == &OrderBy::Desc;
-                break;
-            }
-        }
-    };
-    if result_ts_col.is_empty() {
-        None
+    let ts_col = if sql.is_complex {
+        alias_of(|e| e == TIMESTAMP_COL_NAME || is_histogram_call(e))?
     } else {
-        Some((result_ts_col, is_descending))
-    }
+        // `Sql::new` adds `_timestamp` to a non-complex projection that never mentions it; one that
+        // only wraps it (`f(_timestamp) AS t`) yields hits without it, a known gap.
+        alias_of(|e| e == TIMESTAMP_COL_NAME).unwrap_or_else(|| TIMESTAMP_COL_NAME.to_string())
+    };
+    let is_descending = sql
+        .order_by
+        .iter()
+        .find(|(field, _)| is_ts_order_field(field, &ts_col, &sql.aliases))
+        .is_none_or(|(_, order)| *order == OrderBy::Desc);
+    Some((ts_col, is_descending))
 }
 
 enum DeletionCriteria {
@@ -511,7 +474,6 @@ pub async fn delete_cache(
 }
 
 /// Only a `histogram(...)` call itself names a time bucket, not an expression containing one.
-#[cfg(not(feature = "enterprise"))]
 fn is_histogram_call(expr: &str) -> bool {
     expr.get(..10)
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("histogram("))
@@ -522,12 +484,9 @@ mod tests {
     use std::sync::Arc;
 
     use arrow_schema::{Field, Schema};
-    use config::{
-        TIMESTAMP_COL_NAME,
-        meta::{
-            search::{Query, Request, RequestEncoding, Response, SearchEventType},
-            sql::OrderBy,
-        },
+    use config::meta::{
+        search::{Query, Request, RequestEncoding, Response, SearchEventType},
+        sql::OrderBy,
     };
     use datafusion::common::TableReference;
     use infra::schema::{STREAM_SCHEMAS_LATEST, SchemaCache};
@@ -636,7 +595,7 @@ mod tests {
             raw_streams: Default::default(),
         };
 
-        let result = get_ts_col_order_by(&sql, "_timestamp", false);
+        let result = get_ts_col_order_by(&sql);
         assert!(result.is_some());
         let (ts_col, is_descending) = result.unwrap();
         assert_eq!(ts_col, "_timestamp");
@@ -644,7 +603,6 @@ mod tests {
     }
 
     // #16175: the hits carry only the alias, so the alias is the time column
-    #[cfg(not(feature = "enterprise"))]
     #[test]
     fn test_get_ts_col_order_by_prefers_timestamp_alias() {
         let sql = Sql {
@@ -684,9 +642,54 @@ mod tests {
             raw_streams: Default::default(),
         };
 
-        let (ts_col, is_descending) = get_ts_col_order_by(&sql, "_timestamp", false).unwrap();
+        let (ts_col, is_descending) = get_ts_col_order_by(&sql).unwrap();
         assert_eq!(ts_col, "ts");
         assert!(!is_descending);
+    }
+
+    #[tokio::test]
+    async fn test_ts_col_is_the_column_the_hits_carry() {
+        let schema = Schema::new(vec![
+            Field::new("_timestamp", arrow_schema::DataType::Int64, false),
+            Field::new("code", arrow_schema::DataType::Int64, true),
+        ]);
+        STREAM_SCHEMAS_LATEST
+            .write()
+            .await
+            .insert("ts_col_org/logs/t".to_string(), SchemaCache::new(schema));
+        let cases = [
+            ("SELECT * FROM t", Some(("_timestamp", true))),
+            ("SELECT code FROM t", Some(("_timestamp", true))),
+            (
+                "SELECT code FROM t ORDER BY _timestamp ASC",
+                Some(("_timestamp", false)),
+            ),
+            (
+                "SELECT _timestamp AS ts, code FROM t ORDER BY ts ASC",
+                Some(("ts", false)),
+            ),
+            (
+                "SELECT histogram(_timestamp) AS k, count(*) AS c FROM t GROUP BY k ORDER BY k ASC",
+                Some(("k", false)),
+            ),
+            ("SELECT code, count(*) AS c FROM t GROUP BY code", None),
+        ];
+        for (sql, want) in cases {
+            let query: SearchQuery = Query {
+                sql: sql.to_string(),
+                start_time: 1_640_995_200_000_000,
+                end_time: 1_641_081_600_000_000,
+                ..Default::default()
+            }
+            .try_into()
+            .unwrap();
+            let sql_ctx = Sql::new(&query, "ts_col_org", StreamType::Logs, None)
+                .await
+                .unwrap();
+            let got = get_ts_col_order_by(&sql_ctx);
+            let got = got.as_ref().map(|(col, desc)| (col.as_str(), *desc));
+            assert_eq!(got, want, "{sql}");
+        }
     }
 
     #[test]
@@ -802,7 +805,6 @@ mod tests {
             raw_streams: None,
         };
         let file_path = "test_org/logs/test_stream".to_string();
-        let is_aggregate = false;
         let mut should_exec_query = true;
 
         // Parse SQL to get metadata (new signature requires this)
@@ -810,8 +812,7 @@ mod tests {
         let sql = Sql::new(&query, org_id, stream_type, req.search_type)
             .await
             .unwrap();
-        let (result_ts_col, is_descending) =
-            get_ts_col_order_by(&sql, TIMESTAMP_COL_NAME, is_aggregate).unwrap_or_default();
+        let (result_ts_col, is_descending) = get_ts_col_order_by(&sql).unwrap_or_default();
 
         let result = check_cache(
             trace_id,
