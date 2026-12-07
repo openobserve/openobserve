@@ -595,6 +595,7 @@ tracing-subscriber = { version = "0.3.22", features = [
     "json",
     "registry",
 ] }
+unicode-normalization = "0.1.25"
 url = "2.5"
 urlencoding = "2.1"
 utoipa = { version = "5.4", features = ["axum_extras", "openapi_extensions"] }

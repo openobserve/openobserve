@@ -819,7 +819,9 @@
       "spans": "スパン",
       "traces": "トレース",
       "logs": "ログ",
-      "charts": "チャート"
+      "charts": "チャート",
+      "rows": "行",
+      "groups": "グループ"
     },
     "dismiss": "閉じる",
     "exitFullscreen": "全画面表示を終了",
@@ -2137,7 +2139,7 @@
     "synthetic": "合成モニタリング",
     "experience": "エクスペリエンス",
     "slos": "SLOs",
-    "autobotInvestigate": "@:{'brand.autobotInvestigate'}",
+    "autoInvestigate": "@:{'brand.autoInvestigate'}",
     "reliability": "信頼性",
     "onCall": "オンコール",
     "response": "対応",
@@ -4179,7 +4181,7 @@
           "note": "インシデントの効率的な追跡と管理"
         },
         "sre_agent": {
-          "name": "SRE エージェント",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "自動化されたSRE運用と洞察"
         },
         "ai_assistant": {
@@ -4294,7 +4296,9 @@
       "body": "{email} に6桁のコードを送信しました。コードを入力してメールアドレスを確認し、サインアップを完了してください。",
       "footnote": "メールが届かない場合は、迷惑メールフォルダーを確認するか、新しいコードを送信してください。",
       "successTitle": "メールアドレスを確認しました",
-      "successBody": "続行してサインアップを完了してください。"
+      "successBody": "続行して、もう一度サインインするとサインアップが完了します。",
+      "pausedTitle": "コードを送信できませんでした",
+      "pausedBody": "現在 {email} にサインアップコードをメール送信できませんでした。数分後に再度サインインしてコードを受け取ってください。"
     },
     "openObserveLogoAlt": "OpenObserveロゴ",
     "getStartedBannerMessage": "より効率的で高性能な可観測性を実現するには、今すぐOpenObserveをお試しください。",
@@ -8080,6 +8084,152 @@
     "gpu": "GPU",
     "gpuExporter": "GPU エクスポーター"
   },
+  "deviceSources": {
+    "snmpTagline": "ルーター、スイッチ、ファイアウォールをはじめ SNMP に対応するあらゆるデバイスから、インターフェースのトラフィック、エラー、ステータス、稼働時間、トラップを Telegraf で収集します。",
+    "snmpRuntime": "Linux、Docker、Kubernetes",
+    "snmpDashboardBadge": "SNMP ダッシュボード",
+    "snmpInstallTitle": "SNMP コレクターをインストール",
+    "snmpInstallDesc": "Telegraf を実行する場所と SNMP バージョンを選択し、デバイスを一覧に追加してから、生成される**単一のコマンド**を実行します。",
+    "snmpDevicesLabel": "デバイス",
+    "snmpDevicesHelp": "カンマ区切りのホストまたは host:port(デフォルトはポート 161)。リストが長い場合は、代わりに「デバイスファイル」オプションを使用してください。",
+    "snmpDevicesFileVariant": "デバイスファイル",
+    "snmpDevicesFileNote": "初回実行時にサンプル付きの `snmp-devices.conf` が作成されて停止します。それを編集してから同じコマンドをもう一度実行し、以降はファイルが変更されるたびに再実行してください。",
+    "snmpDevicesRequired": "コマンドを表示するには、少なくとも 1 台のデバイスを入力してください。",
+    "snmpCommunityLabel": "コミュニティ",
+    "snmpCommunityHelp": "空欄にすると public が使用されます。",
+    "snmpV3UserLabel": "ユーザー名",
+    "snmpV3UserHelp": "SHA と AES による authPriv を使用します。他のプロトコルを使用する場合は、コマンドに --v3-auth-protocol または --v3-priv-protocol を追加してください。",
+    "snmpV3AuthPassLabel": "認証パスワード",
+    "snmpV3PrivPassLabel": "プライバシーパスワード",
+    "snmpV3PassHelp": "8 文字以上。",
+    "snmpLinuxInstallNote": "Telegraf がインストールされていない場合はインストールし、すべてのデバイスをチェックして、`openobserve-snmp` サービスとして実行します。トラップは UDP 162 で受信します(スキップするには `--no-traps` を追加)。",
+    "snmpLinuxInstallNoteV3": "Telegraf がインストールされていない場合はインストールし、すべてのデバイスをチェックして、`openobserve-snmp` サービスとして実行します。トラップは UDP 162 で SNMP v1/v2c のみ受信します(スキップするには `--no-traps` を追加)。",
+    "snmpDockerInstallNote": "デバイスリストを変更するには、コマンドを再実行します。トラップは UDP 162 で受信します(スキップするには `--no-traps` を追加)。Docker は各トラップの送信元 IP をゲートウェイアドレスに置き換えるため、送信元 IP を保持したい場合は、代わりにホスト上で Linux スクリプトを実行してください。",
+    "snmpDockerInstallNoteV3": "デバイスリストを変更するには、コマンドを再実行します。トラップは UDP 162 で SNMP v1/v2c のみ受信します(スキップするには `--no-traps` を追加)。Docker は各トラップの送信元 IP をゲートウェイアドレスに置き換えるため、送信元 IP を保持したい場合は、代わりにホスト上で Linux スクリプトを実行してください。",
+    "snmpK8sInstallNote": "デバイスリストを変更するには、コマンドを再実行します。Secret に格納されると、ローカルの `snmp-telegraf.conf` は削除されます。トラップは、`externalTrafficPolicy: Local` によって各送信元の IP を保持する LoadBalancer Service 経由で UDP 162 に到着します(スキップするには `--no-traps` を追加)。",
+    "snmpK8sInstallNoteV3": "デバイスリストを変更するには、コマンドを再実行します。Secret に格納されると、ローカルの `snmp-telegraf.conf` は削除されます。トラップは SNMP v1/v2c のみ、`externalTrafficPolicy: Local` によって各送信元の IP を保持する LoadBalancer Service 経由で UDP 162 に到着します(スキップするには `--no-traps` を追加)。",
+    "snmpDockerNatNote": "Docker は各トラップの送信元 IP をゲートウェイアドレスに置き換えます。送信元 IP を保持するには、代わりにホスト上で Linux スクリプトを実行してください。",
+    "snmpK8sNatNote": "マニフェストは 1 つの Telegraf Pod と、UDP 162 のトラップ用の LoadBalancer Service を実行します。`externalTrafficPolicy: Local` により、各トラップの送信元 IP が保持されます。",
+    "snmpManualHint": "Telegraf の設定を自分で書きたい場合は、代わりに[手動](#manual)セットアップを使用してください。",
+    "snmpConfigTitle": "Telegraf の設定を記述",
+    "snmpConfigDesc": "これを `snmp-telegraf.conf` として保存します。`agents` にデバイスを列挙し、`community` を設定します。独自の SNMP v3 ユーザーを持つデバイスは 2 つ目のブロックに記述します。コメントを解除して入力してください。",
+    "snmpConfigNote": "数値 OID を使用するため、MIB ファイルは不要です。ブロック内のすべてのデバイスは同じ認証情報を共有するため、認証情報のセットごとに 1 つのブロックを追加してください。",
+    "snmpRunTitle": "Telegraf を実行",
+    "snmpRunDesc": "前の手順の設定で Telegraf を起動します。",
+    "snmpRunLinuxNote": "これは、以前にこの方法で設定したソースも含め、`telegraf.conf` 全体を置き換えます。初回実行時にはパッケージ本来のファイルが `telegraf.conf.orig` として保持されます。既存の設定を保持する場合や、1 つのホストで複数のソースを実行する場合は、別個の `openobserve-snmp` サービスを実行するスクリプトを使用してください。",
+    "snmpVerifyDesc": "ポーリングされたメトリクスは、最初のポーリング後に `snmp_uptime` および `interface_*` ストリームとして格納されます。受信されると、**SNMP デバイス** ダッシュボードがデフォルトフォルダーに追加されます。",
+    "snmpVerifyNote": "トラップは任意です。デバイスがトラップを送信したときにのみ、`snmp_traps` ログストリームに表示されます。",
+    "pillSnmpUptime": "稼働時間",
+    "pillSnmpTraffic": "インターフェーストラフィック",
+    "pillSnmpErrors": "エラー",
+    "pillSnmpStatus": "インターフェースステータス",
+    "pillSnmpTraps": "トラップ",
+    "snmpOpenDashboard": "SNMP ダッシュボードを開く",
+    "snmpFixTitle": "コレクターのログを確認",
+    "snmpFixBody": "ログには、タイムアウトしたデバイスや認証情報を拒否したデバイス、および OpenObserve への送信エラーが記録されます。",
+    "snmpTroubleTimeoutQ": "デバイスがタイムアウトする",
+    "snmpTroubleTimeoutA": "コミュニティが間違っているか、デバイスに到達できません。デバイスがコレクターの IP からの SNMP を許可していること、および間に UDP 161 をブロックするファイアウォールがないことを確認してください。",
+    "snmpTroubleAuthQ": "ログに「incoming packet is not authentic」と記録される",
+    "snmpTroubleAuthA": "SNMP v3 の認証情報が間違っています。ユーザー名、2 つのパスワード、認証プロトコルとプライバシープロトコルをデバイスの設定と照合してください。",
+    "snmpTroubleTrapsQ": "トラップが届かない",
+    "snmpTroubleTrapsA": "デバイスのトラップ送信先を UDP 162 のコレクターの IP に設定し、ファイアウォールでそのポートを許可してください。Docker や Kubernetes では、ホストネットワークまたは `externalTrafficPolicy: Local` を使用しない限り、NAT が送信元 IP を書き換えることがあります。",
+    "snmpUninstallLabel": "SNMP コレクターを削除",
+    "gnmiTagline": "gNMI をサポートするルーター、スイッチ、ファイアウォールからインターフェースのトラフィック、エラー、破棄数、ステータスをストリーミングで取得し、Telegraf で収集します。",
+    "gnmiRuntime": "Linux、Docker、Kubernetes",
+    "gnmiDashboardBadge": "gNMI ダッシュボード",
+    "gnmiInstallTitle": "gNMI コレクターをインストール",
+    "gnmiInstallDesc": "Telegraf を実行する場所と、デバイスが gNMI を保護する方法を選択し、ユーザー名とパスワードを指定してデバイスを一覧に追加し、生成される**単一のコマンド**を実行します。",
+    "gnmiTlsVariant": "TLS",
+    "gnmiSelfSignedVariant": "自己署名証明書",
+    "gnmiNoTlsVariant": "TLS なし",
+    "gnmiDevicesLabel": "デバイス",
+    "gnmiDevicesHelp": "host:port をカンマ区切りで指定します。gNMI のポートはプラットフォームごとに異なるため（例: 6030、9339、57400）、ポートは必須です。一覧が長い場合は、代わりにデバイスファイルオプションを使用してください。",
+    "gnmiUsernameLabel": "ユーザー名",
+    "gnmiPasswordLabel": "パスワード",
+    "gnmiCredentialsHelp": "デバイス上の gNMI ユーザーです。このコマンド内のすべてのデバイスが同じユーザー名とパスワードを共有します。認証情報が異なる場合はデバイスファイルオプションを使用してください。",
+    "gnmiDevicesRequired": "コマンドを表示するには、デバイスを 1 つ以上入力してください。",
+    "gnmiDevicesFileVariant": "デバイスファイル",
+    "gnmiDevicesFileNote": "初回実行時に `gnmi-devices.conf` がサンプル付きで作成されて停止します。これを編集してから同じコマンドを再度実行し、ファイルが変更されるたびに再実行してください。プロファイルでは、デバイスの証明書に署名した CA の PEM ファイルを `tls_ca` に設定できます。",
+    "gnmiTlsNote": "デバイスの証明書はシステムのトラストストアに対して検証されます。プライベート CA の場合は、デバイスファイルオプションで `tls_ca` を指定してください。",
+    "gnmiSelfSignedNote": "接続は暗号化されますが、デバイスの証明書は検証されません。",
+    "gnmiNoTlsNote": "接続は暗号化されないため、ユーザー名とパスワードは平文で送信されます。信頼できるラボネットワークでのみ使用してください。",
+    "gnmiInstallNote": "{platform} {tls}",
+    "gnmiLinuxInstallNote": "Telegraf がインストールされていなければインストールし、すべてのデバイスを確認して、`openobserve-gnmi` サービスとして実行します。",
+    "gnmiDockerInstallNote": "デバイス一覧を変更するには、コマンドを再実行してください。`openobserve-gnmi` コンテナを実行し、ポートは公開しません。",
+    "gnmiK8sInstallNote": "デバイス一覧を変更するには、コマンドを再実行してください。設定は一時ディレクトリで構築され、Secret に格納されると削除されます。",
+    "gnmiManualHint": "Telegraf の設定を自分で書きたい場合は、代わりに[手動](#manual)セットアップを使用してください。",
+    "gnmiConfigTitle": "Telegraf の設定を記述する",
+    "gnmiConfigDesc": "これを `gnmi-telegraf.conf` として保存します。`addresses` にデバイスを列挙し、`username` と `password` を設定します。プライベート CA または自己署名証明書の場合は、`tls_ca` または `insecure_skip_verify` のコメントを解除してください。",
+    "gnmiConfigNote": "ブロック内のすべてのデバイスは同じ認証情報を共有するため、認証情報のセットごとにブロックを追加してください。status プロセッサは残してください。OpenConfig のステータス名を数値に変換します。",
+    "gnmiRunTitle": "Telegraf を実行する",
+    "gnmiRunDesc": "前の手順の設定で Telegraf を起動します。",
+    "gnmiRunLinuxNote": "これは、以前にこの方法で設定したソースを含め、`telegraf.conf` 全体を置き換えます。初回実行時にはパッケージの元のファイルが `telegraf.conf.orig` として保持されます。既存の設定を保持する場合や、1 台のホストで複数のソースを実行する場合は、別個の `openobserve-gnmi` サービスを実行するスクリプトを使用してください。",
+    "gnmiRunDockerNote": "`tls_ca` を設定した場合は、両方の `docker run` コマンドに `-v` オプションを追加し、設定に記述したパスに CA ファイルをマウントしてください。",
+    "gnmiRunK8sNote": "マニフェストは 1 つの Telegraf Pod を実行します。`tls_ca` を設定した場合は、CA を `gnmi-telegraf.conf` と同じ場所に `ca.pem` として保存してください。コマンドがそれを Secret に追加し、マニフェストが `/etc/openobserve-gnmi` にマウントします。",
+    "gnmiVerifyDesc": "サンプルは 1〜2 分以内に `gnmi_interface_*` ストリームとして届きます。到着すると、**gNMI デバイス**ダッシュボードがデフォルトフォルダに追加されます。",
+    "gnmiVerifyNote": "`source` ラベルは、入力したデバイスアドレスからポートを除いたものです。",
+    "pillGnmiTraffic": "インターフェイストラフィック",
+    "pillGnmiErrors": "エラーと破棄",
+    "pillGnmiStatus": "インターフェイスステータス",
+    "gnmiOpenDashboard": "gNMI ダッシュボードを開く",
+    "gnmiFixTitle": "コレクターのログを確認する",
+    "gnmiFixBody": "ログには、認証情報を拒否したデバイスや到達できなかったデバイス、および OpenObserve への送信エラーが表示されます。",
+    "gnmiTroubleMissingQ": "デバイスが表示されない",
+    "gnmiTroubleMissingA": "デバイスで gNMI が有効になっており、コレクターがその gNMI ポートに到達できる必要があります。ポートはプラットフォームごとに異なります（例: 6030、9339、57400）。ログに dial エラーがある場合は、ポートに到達できていません。",
+    "gnmiTroubleAuthQ": "ログに「Unauthenticated」と表示される",
+    "gnmiTroubleAuthA": "ユーザー名またはパスワードが間違っているか、そのユーザーが gNMI を使用できない可能性があります。デバイス上で確認してください。",
+    "gnmiTroubleTlsQ": "ログに「certificate signed by unknown authority」と表示される",
+    "gnmiTroubleTlsA": "デバイスが自己署名証明書、またはプライベート CA の証明書を使用しています。自己署名証明書オプションを使用するか、デバイスファイルオプションで `tls_ca` に CA ファイルを設定してください。",
+    "gnmiUninstallLabel": "gNMI コレクターを削除",
+    "redfishTagline": "Redfish に対応したサーバー管理コントローラー（BMC）から、温度、ファン回転数、消費電力、コンポーネントの健全性を Telegraf で収集します。",
+    "redfishRuntime": "Linux、Docker、Kubernetes",
+    "redfishDashboardBadge": "Redfish ダッシュボード",
+    "redfishInstallTitle": "Redfish コレクターをインストール",
+    "redfishInstallDesc": "Telegraf を実行する場所を選択し、BMC とそのログイン情報を入力してから、生成される**単一のコマンド**を実行します。",
+    "redfishDevicesLabel": "BMC",
+    "redfishDevicesHelp": "カンマ区切りのホストまたは host:port（デフォルトはポート 443）。HTTPS で接続します。リストが長い場合やログイン情報が異なる場合は、代わりにデバイスファイルのオプションを使用してください。",
+    "redfishUsernameLabel": "ユーザー名",
+    "redfishUsernameHelp": "インストールスクリプトに必要です。読み取りアクセス権を持つ BMC ユーザーを指定します。ここに記載するすべての BMC で同じログイン情報が使用されます。",
+    "redfishPasswordLabel": "パスワード",
+    "redfishPasswordHelp": "インストールスクリプトに必要です。",
+    "redfishSystemIdLabel": "システム ID",
+    "redfishSystemIdHelp": "インストールスクリプトに必要です。BMC の /redfish/v1/Systems/ パスの末尾に付く ID で、例えば 1 や System.Embedded.1 です。次のコマンドで一覧を取得できます: curl -sk -u <user> https://<bmc>/redfish/v1/Systems",
+    "redfishVerifiedVariant": "信頼された証明書",
+    "redfishSelfSignedVariant": "自己署名証明書",
+    "redfishDevicesFileVariant": "デバイスファイル",
+    "redfishDevicesFileNote": "初回実行時にサンプル入りの `redfish-devices.conf` が作成されて停止します。これを編集してから同じコマンドをもう一度実行し、ファイルが変更されるたびに再実行してください。各プロファイルにはログイン情報、システム ID、TLS の選択が含まれます。",
+    "redfishDevicesRequired": "コマンドを表示するには、少なくとも 1 つの BMC を入力してください。",
+    "redfishSelfSignedNote": "BMC の TLS 証明書の検証をスキップするため、ログイン情報はそのアドレスで応答した相手に送られます。信頼できるネットワークでのみ使用してください。",
+    "redfishSelfSignedInstallNote": "{platform} {tls}",
+    "redfishLinuxInstallNote": "Telegraf がインストールされていない場合はインストールし、すべての BMC を確認して、`openobserve-redfish` サービスとして実行します。ほとんどの BMC は自己署名証明書を搭載しているため、そのような BMC では「信頼された証明書」オプションは TLS エラーで失敗します。",
+    "redfishDockerInstallNote": "BMC のリストを変更するには、コマンドを再実行してください。ほとんどの BMC は自己署名証明書を搭載しているため、そのような BMC では「信頼された証明書」オプションは TLS エラーで失敗します。",
+    "redfishK8sInstallNote": "BMC のリストを変更するには、コマンドを再実行してください。シークレットに保存されると、ローカルの `redfish-telegraf.conf` は削除されます。ほとんどの BMC は自己署名証明書を搭載しているため、そのような BMC では「信頼された証明書」オプションは TLS エラーで失敗します。",
+    "redfishManualHint": "Telegraf の設定を自分で書きたい場合は、代わりに[手動](#manual)セットアップを使用してください。",
+    "redfishConfigTitle": "Telegraf の設定を記述する",
+    "redfishConfigDesc": "これを `redfish-telegraf.conf` として保存します。BMC ごとに、アドレス、ログイン情報、システム ID を含む `inputs.redfish` ブロックを 1 つ追加します。",
+    "redfishConfigNote": "証明書はデフォルトで検証されます。自己署名証明書の BMC では `insecure_skip_verify` のコメントを解除してください。プライベート CA の場合は `tls_ca` に CA ファイルを設定してください。ログインの失敗が続くと BMC のアカウントがロックされることがあるため、多数を登録する前に 1 つの BMC でテストしてください。",
+    "redfishRunTitle": "Telegraf を実行する",
+    "redfishRunDesc": "前の手順の設定で Telegraf を起動します。",
+    "redfishRunLinuxNote": "これは `telegraf.conf` 全体を置き換えます（以前にこの方法で設定したソースも含みます）。初回実行時にはパッケージの元のファイルが `telegraf.conf.orig` として保持されます。既存の設定を維持したい場合や、1 つのホストで複数のソースを実行したい場合は、別の `openobserve-redfish` サービスを実行するスクリプトを使用してください。",
+    "redfishVerifyDesc": "ポーリングされたメトリクスは、最初のポーリング後に `redfish_thermal_*` および `redfish_power_*` ストリームとして格納されます。到着すると、**Redfish servers** ダッシュボードがデフォルトフォルダに追加されます。",
+    "redfishVerifyNote": "ファン、電源、電圧のストリームは、BMC が報告するセンサーに対応するものだけが表示されます。",
+    "pillRedfishTemperatures": "温度",
+    "pillRedfishFans": "ファン回転数",
+    "pillRedfishPower": "電力",
+    "pillRedfishHealth": "コンポーネントの状態",
+    "redfishOpenDashboard": "Redfish ダッシュボードを開く",
+    "redfishFixTitle": "コレクターのログを確認する",
+    "redfishFixBody": "ログには、ログインを拒否した BMC、システム ID が不明な BMC、TLS 検証に失敗した BMC、タイムアウトした BMC が記録され、OpenObserve への送信エラーも記録されます。",
+    "redfishTroubleAuthQ": "ログに「received status code 401」と表示される場合",
+    "redfishTroubleAuthA": "ユーザー名またはパスワードが間違っているか、そのユーザーに Redfish データの読み取り権限がありません。失敗が続くと一部の BMC ではアカウントがロックされることがあるため、次のポーリングの前にログイン情報を修正してください。",
+    "redfishTroubleSystemQ": "ログに「received status code 404」と表示される場合",
+    "redfishTroubleSystemA": "その BMC にシステム ID が存在しません。正しい ID は `curl -sk -u USER https://BMC/redfish/v1/Systems` で一覧表示できます。メーカーが異なる BMC では ID も異なるため、デバイスファイルでモデルごとに個別のプロファイルを設定してください。",
+    "redfishTroubleCertQ": "ログに「certificate signed by unknown authority」と表示される場合",
+    "redfishTroubleCertA": "BMC が自己署名証明書を使用しています。自己署名証明書オプション（またはデバイスファイルの insecure_skip_verify）を指定して再実行するか、BMC の CA をコレクターのトラストストアに追加してください。",
+    "redfishTroubleTimeoutQ": "BMC がタイムアウトするか、接続を拒否する場合",
+    "redfishTroubleTimeoutA": "コレクターから BMC のアドレスに到達できること、および両者間で HTTPS（別のポートを設定していない限り 443 番）が許可されていることを確認してください。",
+    "redfishUninstallLabel": "Redfish コレクターを削除する"
+  },
   "dashboard": {
     "panelDraft": {
       "restoreTitle": "未保存のパネル下書き",
@@ -11207,7 +11357,7 @@
     "aiExhaustedMessage": "AI を使い続けるにはサブスクライブしてください。以降の使用量はこの組織の請求書に請求されます。",
     "aiContractExhaustedMessage": "AIクレジットを追加するには、アカウントマネージャーにお問い合わせください",
     "aiPayerSubscribeMessage": "この組織の請求は {payer} が管理しています。サブスクライブするには {payer} の管理者に依頼してください。以降の使用量はその請求書に請求されます。",
-    "aiUsedByFeature": "@:{'brand.autobot'} とクエリ生成: {chat} · @:{'brand.autobotInvestigate'}: {incident} · 再分析: {reanalysis}",
+    "aiUsedByFeature": "@:{'brand.autobot'} とクエリ生成: {chat} · @:{'brand.autoInvestigate'}: {incident} · 再分析: {reanalysis}",
     "aiPaygMessage": "無料クレジットを使い切りました — 使用量はサブスクリプションに請求されます",
     "billingGroup": {
       "tabLabel": "請求グループ",
@@ -12818,14 +12968,14 @@
       "eventsAndCommentsAppearHere": "イベントとコメントがここに表示されます",
       "scrollToTop": "先頭にスクロール",
       "scrollToBottom": "末尾にスクロール",
-      "aiSreBadge": "@:{'brand.autobotInvestigate'}",
+      "aiSreBadge": "@:{'brand.autoInvestigate'}",
       "aiAnalysis": {
         "column": "AI 分析",
         "analyze": "分析",
-        "analyzeTooltip": "このインシデントの @:{'brand.autobotInvestigate'} 分析を開始",
-        "rcaDisabled": "@:{'brand.autobotInvestigate'} 無効",
-        "rcaOff": "@:{'brand.autobotInvestigate'} オフ",
-        "noAiSreFor": "{severity} の @:{'brand.autobotInvestigate'} はありません",
+        "analyzeTooltip": "このインシデントの @:{'brand.autoInvestigate'} 分析を開始",
+        "rcaDisabled": "@:{'brand.autoInvestigate'} 無効",
+        "rcaOff": "@:{'brand.autoInvestigate'} オフ",
+        "noAiSreFor": "{severity} の @:{'brand.autoInvestigate'} はありません",
         "investigating": "調査中",
         "rerunElapsed": "再実行 · {elapsed}",
         "noUpdateFor": "{elapsed} 更新なし",
@@ -12945,7 +13095,7 @@
       "rcaCancelFailed": "分析のキャンセルに失敗しました",
       "rcaFailed": "AI 分析に失敗しました",
       "rcaBlocked": "AI 分析は実行されませんでした",
-      "rcaFailedGeneric": "@:{'brand.autobotInvestigate'} 分析を実行できませんでした",
+      "rcaFailedGeneric": "@:{'brand.autoInvestigate'} 分析を実行できませんでした",
       "rcaRetry": "分析を再試行",
       "rcaCopy": "レポートをコピー",
       "rcaCopied": "レポートをクリップボードにコピーしました",
@@ -13062,7 +13212,7 @@
         "openAnalysisTab": "インシデント分析を開く",
         "reportAfterRun": "レポートは実行後に表示されます。",
         "noAnalysisTitle": "分析はまだありません",
-        "noAnalysisText": "@:{'brand.autobotInvestigate'} はこのインシデントのアラート、トポロジー、最近の変更、トレース、ログ、メトリクスをチェックし、レポートを作成します。実行中は調査スレッドで作業を追跡できます。",
+        "noAnalysisText": "@:{'brand.autoInvestigate'} はこのインシデントのアラート、トポロジー、最近の変更、トレース、ログ、メトリクスをチェックし、レポートを作成します。実行中は調査スレッドで作業を追跡できます。",
         "stageOf": "ステージ {index}/{count} · {stage}",
         "cancelRun": "実行をキャンセル",
         "followInThread": "スレッドでフォロー",
@@ -13591,7 +13741,10 @@
           "percentile": "{field} の {percentile}"
         }
       },
-      "liveQuietSome": "{total} 件中 {quiet} 件のアラートが現在静穏です | {total} 件中 {quiet} 件のアラートが現在静穏です"
+      "liveQuietSome": "{total} 件中 {quiet} 件のアラートが現在静穏です | {total} 件中 {quiet} 件のアラートが現在静穏です",
+      "linkedCase": "リンクされたケース | {n} 件のリンクされたケース",
+      "linkedCaseUnavailable": "ケースは利用できません",
+      "linkedCaseTip": "{n} 件のセキュリティケースからエスカレーションされました"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -14255,6 +14408,8 @@
       "sqlValidationRequestFailed": "SQLクエリの検証中にエラーが発生しました。クエリを確認して再試行してください。",
       "alertUpdated": "アラートが正常に更新されました。",
       "alertUpdatedNoDestination": "宛先なしでアラートを更新しました。",
+      "editConflict": "このアラートは開いた後に変更されました。最新バージョンを表示するには再読み込みしてください。ここでの未保存の編集内容は失われます。",
+      "reloadAlert": "再読み込み",
       "alertSaved": "アラートが正常に保存されました。",
       "alertSavedNoDestination": "宛先なしでアラートを保存しました。",
       "cloneAnomalyFailed": "異常検知のクローンに失敗しました",
@@ -15517,7 +15672,7 @@
       "finish": "完了",
       "interrupted": "セットアップが中断されました · {total} 件中 {made} 件完了",
       "installError": "セットアップが完了しませんでした。もう一度お試しください。",
-      "comeBack": "{total} 件中 {made} 件作成済み · この画面を閉じて作業を続けられます。ヘッダーのスターターパックから再度開けます。",
+      "comeBack": "{made} / {total} を作成済み · このダイアログを閉じて、このタブで作業を続けられます。ヘッダーのスターターパックから再度開けます。",
       "alertsOnTo": "作成中 · オン、{destination} に送信中",
       "emailMe": "{email} にメールを送信",
       "creatingOn": "作成中 · オン"
@@ -15640,7 +15795,7 @@
       "emptyText": "OpenObserve が認識しているソース（Kubernetes、ホスト、Docker、PostgreSQL、AWS など）からのデータを検出すると、パックが表示されます。データを送信してから、再確認してください。",
       "back": "戻る",
       "backToPacks": "パックに戻る",
-      "keepsGoing": "これは閉じてもかまいません。セットアップは続行されます。"
+      "keepsGoing": "このダイアログは閉じてかまいません。セットアップが終わるまで、このブラウザタブを開いたままにしてください。"
     },
     "viewPack": {
       "open": "開く",
@@ -17732,7 +17887,8 @@
       "sectionDesc": "誰がどのように SSO でサインインしているかを確認し、退職したユーザーの認証方法を取り消し、失敗したサインインを修正します。",
       "droppedAttempts": "{count} 件の古い試行は表示されていません（上限 {limit}） | {count} 件の古い試行は表示されていません（上限 {limit}）",
       "verifiedByDns": "DNS レコードで確認済み"
-    }
+    },
+    "autobotDesc": "権限、チャット共有、モデルが参照できる内容"
   },
   "reports": {
     "history": {
@@ -18071,7 +18227,7 @@
         "didYouMean": "もしかして {field} ですか?",
         "didYouMeanDesc": "クエリ内の {field} を置き換えてから実行します",
         "outOfMemoryTitle": "このクエリはメモリ不足になりました",
-        "outOfMemoryDesc": "長期間のクエリは、サーバーが許容する以上のメモリを使用する可能性があります。",
+        "outOfMemoryAdvice": "クエリにサーバーが許可する以上のメモリが必要でした。選択するフィールドを減らすか、グループ化する列を減らすか、時間範囲を狭めてください。",
         "useLastHour": "直近 1 時間を使用",
         "useLastHourDesc": "時間範囲を絞り込んでからクエリを実行します",
         "missingStreamTitle": "FROM の後にストリーム名がありません",
@@ -18636,6 +18792,7 @@
     },
     "results": {
       "tracesWithMatchingSpan": "{count} 件の一致するスパンを含むトレース | {count} 件の一致するスパンを含むトレース",
+      "countUnavailable": "合計件数を取得できません",
       "spansColumnTooltip": "トレース内のスパン総数",
       "fieldValueCountsCaption": "件数は現在の範囲でこの値を持つスパンの数です",
       "errorColumn": "エラー",
@@ -18684,6 +18841,24 @@
       "streamNotFound": "ストリームが見つかりません"
     },
     "serviceGraphNodeSidePanel": {
+      "dependencies": "依存関係",
+      "callers": "{count} 呼び出し元 | ← {count} 呼び出し元",
+      "callees": "{count} 呼び出し先 → | {count} 呼び出し先 →",
+      "callerNamed": "← {name}",
+      "calleeNamed": "{name} →",
+      "callersAria": "{count} 呼び出し元: {names} | {count} 呼び出し元: {names}",
+      "calleesAria": "{count} 呼び出し先: {names} | {count} 呼び出し先: {names}",
+      "peerNamesMore": "{names}、ほか {count} 件",
+      "failedOf": "{arrow} {peer} · {total} 件中 {failed} 件が失敗",
+      "failedTooltip": "{source} → {target}: この時間範囲で {total} 件中 {failed} 件のリクエストが失敗 ({rate})",
+      "pickStream": "{text} · 全リストを表示するにはストリームを選択してください",
+      "noDependencies": "この時間範囲に依存関係はありません",
+      "noDependenciesTitle": "依存関係がありません",
+      "noDependenciesDescription": "No calls to or from {service} were seen in this time range. Try a wider time range.",
+      "calledBy": "呼び出し元 · {count}",
+      "calls": "呼び出し · {count}",
+      "service": "サービス",
+      "requests": "リクエスト",
       "viewRelated": "関連を表示",
       "logs": "ログ",
       "traces": "トレース",
@@ -18702,6 +18877,8 @@
       "durationRange": "期間: {start} – {end}",
       "statusError": "ステータス: エラー",
       "noCorrelatedStreams": "関連するストリームは見つかりませんでした。",
+      "serviceIdentityMissing": "選択した時間範囲にスパンがなく、このサービスの検出されたロケーションもないため、関連データが見つかりません。",
+      "latestSpanFailed": "このサービスの最新スパンを読み取れませんでした。",
       "enterpriseFeature": "サービスディスカバリーはエンタープライズ機能です。",
       "failedToLoadStreams": "サービスストリームの読み込みに失敗しました。",
       "errors": "エラー",
@@ -18992,7 +19169,7 @@
     "header": "AI ツールセット",
     "name": "名前",
     "nameRequired": "名前が必要です",
-    "nameInvalid": "小文字、数字、単一のハイフンを使用し、先頭と末尾には置かないでください（例: datadog-prod）",
+    "nameInvalid": "小文字、数字、単一のハイフンのみ使用できます。先頭と末尾には使用できません（例: search-prod）",
     "nameTooLong": "名前は64文字以内で入力してください",
     "kind": "タイプ",
     "kindRequired": "タイプは必須です",
@@ -19124,7 +19301,8 @@
       "automationAudit": "自動化を実行するたびに {event} 監査イベントが書き込まれます。",
       "automationNeedsManage": "このツールセット内のすべてのシークレットに対する manage 権限が必要です (不足: {names})。",
       "headerPicker": "ヘッダー {index} にシークレットを挿入"
-    }
+    },
+    "mcpUrlInvalid": "エンドポイント URL は有効な http:// または https:// の URL である必要があります"
   },
   "cipherKey": {
     "configuration": "構成",
@@ -22887,6 +23065,10 @@
     "openCalibrationDesc": "アクセス可能な実行と検出結果を表示します",
     "protectedStreamInternal": "内部レコードはここでは検索できません",
     "protectedStreamInternalDesc": "このストリームには OpenObserve が独自用途で保持するレコードが含まれるため、検索の対象外となります。",
+    "protectedStreamAutoResolve": "AutoResolve の実行はここでは検索できません",
+    "protectedStreamAutoResolveDesc": "AutoResolve の権限を持つユーザーには、AutoResolve Runs ページに表示されます。",
+    "openAutoResolveRuns": "AutoResolve の実行を開く",
+    "openAutoResolveRunsDesc": "実行、その計画、加えた変更を確認できます",
     "generic": "クエリエラー",
     "genericDesc": "クエリの処理中にエラーが発生しました。",
     "configureResource": "ストリームを設定",
@@ -24956,6 +25138,7 @@
       "actions": "アクション",
       "llmProviders": "LLM プロバイダー",
       "aiToolsets": "AI ツールセット",
+      "aiMemory": "AI メモリ",
       "orgManagement": "組織管理",
       "userManagement": "ユーザー管理",
       "rumErrors": "RUM — エラートラッキング",
@@ -25077,6 +25260,7 @@
       "actionsRefresh": "リストを更新",
       "llmProvidersRefresh": "リストを更新",
       "aiToolsetsRefresh": "リストを更新",
+      "aiMemoryRefresh": "リストを更新",
       "orgManagementRefresh": "リストを更新",
       "userManagementRefresh": "リストを更新",
       "rumErrorsRefresh": "リストを更新",
@@ -26687,7 +26871,10 @@
     "aiMonitoring": "AI モニタリング",
     "slackLink": "Slack アカウントをリンク",
     "slackLinkCallback": "Slack アカウントをリンク中",
-    "slackConnectCallback": "Slack でサインイン中"
+    "slackConnectCallback": "Slack でサインイン中",
+    "mcpOAuthConsent": "アプリを接続",
+    "mcpOAuthError": "アプリを接続",
+    "connectedApps": "接続済みアプリ"
   },
   "sqlEditor": {
     "completion": {
@@ -29420,7 +29607,7 @@
     "l0MaxLevelsOption": "最大 {count} レベル | 最大 {count} レベル",
     "l0ParallelSentence": "直ちに呼び出され、エージェントが並行して調査します",
     "l0OnlySentence": "エージェントが調査します。この優先度で呼び出しが行われるのは、レベル設定で指定されている場合のみです",
-    "l0OffSentence": "@:{'brand.autobotInvestigate'} は実行されません。呼び出しは AI トリアージなしの場合とまったく同じように動作します",
+    "l0OffSentence": "@:{'brand.autoInvestigate'} は実行されません。呼び出しは AI トリアージなしの場合とまったく同じように動作します",
     "l0BudgetRange": "30〜600秒の範囲です。この範囲外の値は、クランプせずサーバーが拒否します。",
     "l0BudgetInvalidNotSaved": "The hold budget must be between 30 and 600 seconds.",
     "l0AllowSuppress": "呼び出しを抑制する",
@@ -29447,7 +29634,7 @@
     "eventKind_page": "呼び出し",
     "eventKind_ack": "確認",
     "eventKind_note": "メモ",
-    "eventKind_rca": "@:{'brand.autobotInvestigate'}",
+    "eventKind_rca": "@:{'brand.autoInvestigate'}",
     "eventKind_handoff": "引き継ぎ",
     "eventKind_recovery": "復旧",
     "eventKind_state": "状態",
@@ -30110,7 +30297,7 @@
     "ladderAddStep": "ステップを追加",
     "ladderRightNow": "現在の担当は",
     "ladderSameLadder": "同じラダー",
-    "ladderL0Off": "@:{'brand.autobotInvestigate'} なし",
+    "ladderL0Off": "@:{'brand.autoInvestigate'} なし",
     "ladderStaleDefaultTag": "ローテーション未反映",
     "ladderStaleDefaultHint": "すべてのレベルがチーム全体を呼び出しますが、このチームにはローテーションがあります。このラダーはローテーションが存在する前に作成されました。メンバーを追加/削除するとデフォルトが再実行されるか、ラダーを一度手動で編集してください。",
     "reachShortNoSmtp": "メールのみ・SMTPトランスポートなし",
@@ -32411,6 +32598,8 @@
       "loadFailed": "ユーザーを読み込めませんでした",
       "noStream": "LLM トレースはまだありません",
       "noStreamHint": "この組織に LLM アプリからトレースを送信すると、ここにそのユーザーが表示されます。",
+      "noLlmSpans": "この期間の {stream} に LLM スパンはありません",
+      "noLlmSpansHint": "ユーザーを表示するには、期間を広げるか別のストリームを選択してください。",
       "sessionsNoTenant": "セッションにはテナントフィルターがありません。このユーザーのすべてのセッションが一覧表示されます。"
     }
   },
@@ -35756,6 +35945,8 @@
       "connectionsLabel": "この実行で使用できる MCP"
     },
     "connectionPicker": {
+      "whatIsMcp": "MCP は、AutoResolve をクラスターやコードホストなどのシステムに接続するツールセットで、そのシステムを読み取ったり変更したりできます。",
+      "docs": "ツールセットの仕組み",
       "chooseOne": "MCP を少なくとも 1 つ選択してください。",
       "upTo": "最大 {mcps}",
       "noneYouCanUse": "使用できる MCP がありません。管理者に IAM › ロール でのアクセスを依頼してください。",
@@ -35851,7 +36042,10 @@
         "endedAt": "{time} に終了",
         "error": "実行がエラーを報告しました: {reason}",
         "refusedReason": "前回のプランが拒否された理由: {reason}",
-        "causeFound": "エージェントが特定した原因: {cause}"
+        "causeFound": "エージェントが特定した原因: {cause}",
+        "unreachableNext": "次:",
+        "checkToolsets": "AI ツールセットで MCP を確認",
+        "startNew": "新しい実行を開始"
       },
       "timeline": {
         "title": "タイムライン",
@@ -35881,7 +36075,9 @@
         "connectionAddedRun": "{name} がこの実行に {mcp} を追加し、新しい計画を要求しました",
         "triggerOff": "アラートトリガーは、誰かが再承認するまでオフです。",
         "planningAgain": "再計画中",
-        "markedFixed": "{name} が修正済みとしてマークしました"
+        "markedFixed": "{name} が修正済みとしてマークしました",
+        "declined": "{name} により却下",
+        "replanned": "{name} が別の計画を求めました"
       },
       "facts": {
         "title": "この実行",
@@ -35891,6 +36087,7 @@
         "canApprove": "承認可能",
         "option": "オプション",
         "approval": "承認",
+        "declinedBy": "却下したユーザー",
         "check": "チェック",
         "outcome": "結果",
         "notChosen": "まだ選択されていません",
@@ -35926,7 +36123,9 @@
       "omittedNoReason": "{count} 個の他のオプションは除外されました。 | {count} 個の他のオプションは除外されました。",
       "missingCapability": "この実行の MCP のいずれも、これを行うことはできません: {capability}",
       "inFull": "{title} 全体",
-      "changes": "{mcps} の変更を承認しています。",
+      "changes": "実行を承認すると、{mcps} 経由で {count} 件の変更が行われます。 | 実行を承認すると、{mcps} 経由で {count} 件の変更が行われます。",
+      "changesProduction": "本番環境を変更: {mcps} 経由で {tools}",
+      "aiWritten": "AI が作成しました。承認する前に、根拠と正確な呼び出し内容を確認してください。",
       "canApprove": "承認可能: {names}",
       "lapsesAt": "{time} に失効",
       "lapsesOn": "{time} に失効",
@@ -35956,7 +36155,9 @@
       "declined": "このリクエストは拒否されました。何も変更されませんでした。",
       "correctPlan": "この計画を修正",
       "partialFix": "部分的な修正",
-      "partialFixLeaves": "未完了: {text}"
+      "partialFixLeaves": "未完了: {text}",
+      "makesWorse": "状況を悪化させる",
+      "makesWorseExpected": "状況を悪化させると予想されます: {text}"
     },
     "step": {
       "runningFor": "{elapsed} 間実行中",
@@ -36148,9 +36349,10 @@
       "empty": "このインシデントでは AutoResolve は実行されておらず、そのアラートに対しても保存されていません。"
     }
   },
-  "autobotInvestigate": {
+  "autoInvestigate": {
     "greeting": "何を調査しましょうか？",
     "greetingNamed": "{name} さん、何を調査しましょうか？",
+    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
     "placeholder": "何が問題だったかを説明するか、アラートやインシデントのリンクを貼り付けてください",
     "cards": {
       "whyAlertFired": {
@@ -36199,46 +36401,6 @@
       "undoing": "元に戻しています…",
       "undone": "元に戻しました · {name} を復元しました",
       "you": "あなた"
-    },
-    "activity": {
-      "actor": "ユーザーでフィルター",
-      "approved": "承認済み",
-      "approvedBy": "{user} が承認",
-      "columns": {
-        "action": "アクション",
-        "actions": "アクション",
-        "actor": "代理",
-        "approval": "承認済み",
-        "result": "結果",
-        "target": "対象",
-        "when": "日時"
-      },
-      "done": "完了",
-      "empty": "No @:{'brand.autobot'} actions in this period.",
-      "emptyDescription": "時間範囲を広げるかフィルターをクリアすると、過去のアクションを表示できます。",
-      "failed": "失敗: {cause}",
-      "failedPlain": "失敗",
-      "loadFailed": "アクティビティを読み込めませんでした。",
-      "next": "次へ",
-      "noApproval": "承認は不要",
-      "openAudit": "ログで監査ストリームを開く",
-      "openChat": "チャットを開く",
-      "previous": "前へ",
-      "rangeLabel": "時間範囲",
-      "ranges": {
-        "day": "過去24時間",
-        "month": "過去30日間",
-        "week": "過去7日間"
-      },
-      "search": "アクティビティを検索",
-      "standing": "常設承認",
-      "undo": "元に戻す",
-      "undoDone": "元に戻しました: {action}",
-      "undoMessage": "保存されたコピーから {target} の「{action}」を元に戻します。送信済みの通知は元に戻せません。",
-      "undoNamed": "{action} を元に戻す",
-      "undoTitle": "この操作を元に戻しますか？",
-      "undoneState": "取り消し済み",
-      "unsupported": "アクティビティ履歴には新しいサーバーバージョンが必要です。"
     },
     "announce": {
       "approval": "承認待ち: {title}。",
@@ -36313,6 +36475,16 @@
       "noDecision": "このリクエストへの回答は記録されていません",
       "nothingSelected": "何も選択されていません",
       "open": "未処理",
+      "refusal": {
+        "expired": "この承認は OpenObserve に届く前に期限切れになりました。新しいカードを再度リクエストしてください。",
+        "forbidden": "お使いのロールではこの変更を行えません。管理者にアクセス権をリクエストしてください。",
+        "grantRevoked": "この承認は無効になったため、変更は行われていません。",
+        "notAttempted": "未実行: 承認されたバッチは時間切れになりました。残りを再度リクエストしてください。",
+        "notConfigured": "Changes by @:{'brand.autobot'} aren't turned on for this server, so nothing was changed. Ask an admin to turn them on.",
+        "replayed": "この変更はすでに行われている可能性があります。再度リクエストする前に確認してください。",
+        "unknown": "この変更を行えませんでした。",
+        "unverified": "OpenObserve が承認を検証できなかったため、変更は行われていません。"
+      },
       "reason": {
         "conflict": "すでに存在するか、すでにその状態です",
         "forbidden": "権限がありません",
@@ -36348,6 +36520,7 @@
         "failedCredits": "この組織の AI クレジットは使い果たされています。",
         "failedForbidden": "この変更を行う権限がありません。",
         "failedItem": "{name} が失敗しました: {reason}",
+        "failedRows": "変更はありませんでした。",
         "itemsName": "各項目の結果",
         "narrowed": "@:{'brand.autobot'} will propose these {count} again for your approval",
         "open": "{name} を開く（新しいタブで開きます）",
@@ -36409,13 +36582,15 @@
         "youAt": "あなた · {time}"
       },
       "onDashboard": "ダッシュボード {name} 上",
+      "dashboardDestination": "フォルダ · {to}",
+      "dashboardMoveFolders": "{from} から {to} へ移動",
       "alwaysFor": "{action}を常に許可",
       "alwaysAllowed": "常に許可: {action}",
       "revoke": "取り消す",
       "changedSince": "依頼後に変更あり",
       "recheckFailed": "変更を確認できなかったため、何も書き込まれませんでした",
       "more": "その他のアクション",
-      "revokeFailed": "取り消せませんでした。設定から再試行してください。",
+      "revokeFailed": "取り消せませんでした。再試行してください。",
       "grantNotStored": "Approved once. @:{'brand.autobot'} will ask next time.",
       "actionPhrase": {
         "create": "{entity} の作成",
@@ -36437,11 +36612,11 @@
         "access": "こんにちは、{product} へのアクセス権を OpenObserve ({whereToGrant}、チャット) で私に付与していただけますか（対象組織: {org}）？",
         "consent": "{org} の有料 AI 利用を有効にしていただけますか？請求 › 有料利用: {link}",
         "credits": "{org} の有料 AI 利用を有効にしていただけますか？請求 › 有料利用: {link}",
-        "enable": "Could you turn {product} on for {org}? Settings › @:{'brand.autobot'} › Access: {link}",
-        "settings": "Could you change the {product} settings for {org} in Settings › @:{'brand.autobot'}?",
+        "enable": "{org} で {product} を有効にしていただけますか？",
         "share_read": "チャット共有のアクセス権を私に付与していただけますか（{whereToGrant}、チャット共有、{org}）？",
-        "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'} in Settings › @:{'brand.autobot'} › Permissions?",
-        "agent_access": "Could you let me use {agent} in {product} for {org}? Settings › @:{'brand.autobot'} › Agents: {link}"
+        "tool_policy": "@:{'brand.autobot'} wasn't allowed to run {tool} in {org}. Could you review the permissions of @:{'brand.autobot'}?",
+        "agent_access": "{org} の {product} で {agent} を使用できるようにしていただけますか？",
+        "settings": "{org} の {product} 設定を変更していただけますか？"
       },
       "messageLabel": "メッセージ",
       "subject": {
@@ -36449,10 +36624,10 @@
         "consent": "{org} の有料 AI 利用",
         "credits": "{org} の有料 AI 利用",
         "enable": "{product} を有効化（{org} 用）",
-        "settings": "{product} 設定（{org} 用）",
         "share_read": "{org} のチャット共有アクセス",
         "tool_policy": "{product} 権限（{org} 用）",
-        "agent_access": "{agent} アクセス（{org} 用）"
+        "agent_access": "{agent} アクセス（{org} 用）",
+        "settings": "{product} settings for {org}"
       },
       "title": "管理者に依頼",
       "withPrompt": "{message} 質問の冒頭: \"{prompt}\""
@@ -36569,9 +36744,7 @@
       "attachImage": "写真",
       "plus": "メッセージに追加",
       "connectors": {
-        "label": "コネクタ",
         "on": "{count} 件オン",
-        "heading": "コネクタ",
         "empty": "この組織ではツールセットが有効になっていません。",
         "failed": "ツールセットを読み込めませんでした。",
         "add": "ツールセットを追加",
@@ -36627,6 +36800,8 @@
       "queue": {
         "waiting": "キュー済み · この回答の完了後に送信",
         "held": "保留中 · 回答を停止しました",
+        "heldRefused": "保留 · このメッセージは送信されませんでした",
+        "heldFailed": "保留 · 回答が完了しませんでした",
         "send": "{count} 件を送信",
         "count": "キューに追加済み · {count}",
         "heldCount": "保留中 · {count}",
@@ -37087,6 +37262,17 @@
         "action": "チャットを再読み込み",
         "title": "このチャットはサーバーでリセットされました。続けるには再読み込みしてください。"
       },
+      "resume_refused": {
+        "title": "This approval result was already sent to @:{'brand.autobot'}."
+      },
+      "service_account": {
+        "title": "@:{'brand.autobot'} isn't available while you're acting as a service account."
+      },
+      "caller_invalid": {
+        "title": "@:{'brand.autobot'} couldn't confirm who sent this request.",
+        "body": "An admin can find the reason in the @:{'brand.autobot'} logs.",
+        "action": "管理者に問い合わせる"
+      },
       "session_expired": {
         "action": "サインイン",
         "body": "サインインは新しいタブで開きます。送信するにはここに戻ってください。",
@@ -37155,7 +37341,7 @@
       },
       "agent_not_permitted": {
         "title": "お使いのロールでは {agent} を使用できません。メッセージは送信されませんでした。",
-        "body": "An admin can grant it in Settings › @:{'brand.autobot'} › Agents.",
+        "body": "管理者が付与できます。",
         "action": "管理者に問い合わせる"
       },
       "agent_unreachable": {
@@ -37316,10 +37502,9 @@
         "tooltip": "{product} は OpenObserve Enterprise および Cloud の一部です"
       },
       "offForOrg": {
-        "body": "Past chats stay readable. An admin can turn it on in Settings › @:{'brand.autobot'}.",
+        "body": "過去のチャットは引き続き閲覧できます。",
         "title": "{product} はこの組織では無効になっています"
       },
-      "openAccessSettings": "アクセス設定を開く",
       "tryAgain": "再試行",
       "unhealthy": {
         "body": "The @:{'brand.autobot'} service isn't responding. Try again in a few minutes.",
@@ -37330,27 +37515,8 @@
       "whereToGrant": "{iam} › {roles} › {group}"
     },
     "grants": {
-      "always": "常に",
-      "browserEmpty": "このブラウザには常設の承認はありません。",
-      "columns": {
-        "actions": "操作",
-        "grantedAt": "許可日時",
-        "grantedBy": "許可者",
-        "scope": "スコープ",
-        "tool": "ツールまたは操作"
-      },
-      "empty": "保存された承認はありません",
-      "emptyDescription": "チャットで「常に許可…」で承認したツールがここに表示されます。削除、請求、IAM、保持期間は常に確認されます。",
-      "loadFailed": "常設の承認を読み込めませんでした。",
-      "openChat": "チャットを開く",
       "revoke": "取り消す",
-      "revokeNamed": "{tool} の常時許可を取り消す",
-      "revoked": "Approval revoked. @:{'brand.autobot'} will ask next time.",
-      "thisChat": "このチャット",
-      "title": "常設の承認",
-      "unsupported": "組織全体の承認には新しいサーバーバージョンが必要です。",
-      "yours": "あなたの承認",
-      "yoursInBrowser": "このブラウザでのあなたの承認"
+      "revoked": "Approval revoked. @:{'brand.autobot'} will ask next time."
     },
     "header": {
       "announceFailed": "回答に失敗しました: {title}。",
@@ -37367,7 +37533,6 @@
       "needsYouCountNameOpen": "{product}、対応が必要、{count} 件待機中、開いています",
       "needsYouName": "{product}、対応が必要",
       "needsYouNameOpen": "{product}、対応が必要、開いています",
-      "offName": "{product}、未設定",
       "open": "開く",
       "readyName": "{product}、回答の準備ができました",
       "stateDone": "回答の準備ができました: {title}",
@@ -37615,7 +37780,7 @@
       "parityLine": "エージェントは {product} と同じツールと権限を利用できます。{product} 自体が使用できるツールは {link} で設定します。",
       "replaceToken": "{token} は、上で生成したトークン、またはサービスアカウントの email:token の Base64 に置き換えてください。",
       "skillsHint": "{brand} でのクエリ、アラート、ダッシュボード作成の方法をエージェントに教えます。",
-      "toolsetsPath": "Settings › @:{'brand.autobot'} › Toolsets"
+      "toolsetsPath": "Settings › @:{'aiToolset.header'}"
     },
     "message": {
       "actionsName": "メッセージの操作",
@@ -37710,7 +37875,7 @@
     "policy": {
       "autoDeclined": "Declined by @:{'brand.autobot'} safety settings",
       "denied": "ポリシーによりブロックされました: {tool}。{detail}",
-      "deniedAdmin": "An admin can allow it in Settings › @:{'brand.autobot'} › Permissions.",
+      "deniedAdmin": "管理者が許可できます。",
       "deniedPlain": "ポリシーによりブロックされました: {tool}。",
       "unreviewed": "@:{'brand.autobot'} changed {count} {entity} without a review step.",
       "unreviewedAction": "変更内容を確認",
@@ -37742,190 +37907,55 @@
       "jumpToLatestName": "最新へジャンプ、新着 {count} 件"
     },
     "settings": {
-      "access": {
-        "builtInAdmin": "チャット、共有、ツールセット",
-        "builtInEditor": "チャット、ツールセット",
-        "builtInViewer": "アクセスなし",
-        "cancel": "キャンセル",
-        "enabled": "@:{'brand.autobot'} enabled for this organization",
-        "enabledLine": "メンバーは過去のチャットを保持します。",
-        "grantedPerRole": "アクセスは {whereToGrant} でロールごとに付与されます",
-        "noRole": "ロールのないサインイン済みユーザー（SSO の既定）はアクセスできません。",
-        "notice": "組織ごとの制御には新しいサーバーバージョンが必要です。",
-        "orgSharing": "共有アクセスを持つメンバーはこの組織でチャットを共有できます",
-        "publicOff": {
-          "confirm": "公開リンクをオフにする",
-          "message": "既存のリンク {count} 件が機能しなくなります。 | 既存のリンク {count} 件が機能しなくなります。",
-          "title": "公開リンクをオフにしますか？"
-        },
-        "publicSharing": "公開リンクを許可",
-        "publicSharingDeploymentOff": "このデプロイでは公開リンクはオフです（ZO_PUBLIC_AI_CHAT_ENABLED）。",
-        "publicSharingLine": "共有ダイアログから公開リンクのオプションが消えます。",
-        "rbacOff": "Role-based access is off, so every user can use @:{'brand.autobot'}.",
-        "roles": {
-          "allRoles": "IAM › ロール",
-          "capped": "{total} 件中 {shown} 件のロールを表示しています。すべてのロールは {link} で確認できます。",
-          "chat": "チャット可能",
-          "grant": "チャットを許可",
-          "grantNamed": "{role} にチャットを許可",
-          "loadFailed": "ロールを読み込めませんでした。",
-          "noChat": "チャット不可",
-          "title": "この組織のロール",
-          "unknown": "不明"
-        },
-        "save": "保存",
-        "saved": "@:{'brand.autobot'} settings saved",
-        "sharing": "共有",
-        "tier": "既定の権限階層",
-        "tierAct": "承認を得て実行",
-        "tierActLine": "メンバーはチャットごとまたは常にツールを承認します。削除は常に確認を求めます。",
-        "tierNeedsAgent": "適用には新しいエージェントバージョンが必要です",
-        "tierPropose": "変更を提案",
-        "tierProposeLine": "すべての変更にはメンバーの承認が必要です。",
-        "tierRead": "読み取りとクエリ",
-        "tierReadLine": "クエリのみ実行します。何も変更しません。",
-        "tierStored": "保存された階層: {tier}。エージェントが適用できるようになると有効になります。",
-        "offInOrg": "この組織ではオフ",
-        "onInOrg": "この組織ではオン",
-        "turnOff": {
-          "confirm": "オフにする",
-          "done": "{org} で {product} をオフにしました",
-          "message": "{org} で {product} をオフにしますか？実行中の回答は停止されます。メンバーはチャット履歴を保持します。",
-          "pending": "確認するとオフになります",
-          "title": "{product} をオフにしますか？"
-        },
-        "valueOff": "オフ",
-        "valueOn": "オン",
-        "whoCanUse": "使用できるユーザー",
-        "you": "あなた: {access}",
-        "youChat": "チャット",
-        "youChatShare": "チャット、共有",
-        "youNone": "アクセスなし",
-        "youUnknown": "まだ不明"
-      },
-      "adminOnly": "これらの設定を変更できるのは組織の管理者だけです。",
       "data": {
-        "about": "データ共有について",
+        "level": "モデルが参照できる内容",
+        "levelAggregates": "スキーマと集計値",
+        "levelRaw": "スキーマ、集計値、生データ行",
+        "levelRawDefault": "アクセス可能なすべてのデータ（デフォルト）",
+        "levelSchema": "スキーマのみ",
+        "levelStructureOnly": "ストリーム構造のみ",
+        "levelStructureAndSummaries": "構造とサマリー",
+        "title": "モデルに送信されるデータ",
+        "description": "各メンバーがアクセスできるデータのうち、モデルが参照できる範囲を選択します。",
         "aboutProvider": "回答は {provider} によって生成されます。",
         "aboutRedaction": "機密データのマスキングルールが先に適用されます。",
-        "level": "モデルと共有するデータ",
-        "levelAggregates": "スキーマと集計値",
-        "levelAggregatesLine": "件数、パーセンタイル、ヒストグラム。個々の行は含みません。",
-        "levelRaw": "スキーマ、集計値、生データ行",
-        "levelRawLine": "ログ行、スパン属性、サンプル値を送信できます。",
-        "levelSchema": "スキーマのみ",
-        "levelSchemaLine": "ストリーム名とフィールド名のみ。値は含みません。",
-        "notice": "データ共有レベルには、より新しいサーバーとエージェントのバージョンが必要です。"
+        "levelSchemaLine": "ストリーム名とフィールド名のみ。",
+        "levelAggregatesLine": "件数とパーセンタイルを含みます。",
+        "levelRawLine": "ログ行とスパン属性を含みます。",
+        "notice": "エージェントが他のオプションに対応するよう更新されるまで、モデルは個々のレコードを参照できます。",
+        "aboutProviderRedaction": "回答は {provider} によって生成されます。機密データのマスキングルールが先に適用されます。"
       },
-      "env": {
-        "help": "デプロイメントによって設定",
-        "notReported": "このサーバーバージョンでは報告されません",
-        "setBy": "{env} によって設定"
-      },
-      "forbidden": "この設定へのアクセス権がありません。",
-      "history": {
-        "browserBody": "デバイス間で共有されません。メンバーごとに最大 100 件のチャットを保存し、ブラウザデータの消去で削除されます。",
-        "browserTitle": "各メンバーのブラウザにのみ保存",
-        "deleteLine": "チャットを削除するとすべての場所から削除され、そのリンクも無効になります。",
-        "off": "オフ",
-        "on": "オン",
-        "persistence": "サーバー履歴",
-        "persistenceHelp": "デプロイメントで有効にすると、チャットがサーバーに保存されます。",
-        "publicLinks": "公開リンク",
-        "publicLinksOff": "オフ",
-        "publicLinksOn": "オン、最大 {days} 日 | オン、最大 {days} 日",
-        "retention": "保持期間",
-        "retentionDays": "{days} 日 | {days} 日",
-        "retentionForever": "削除されるまで",
-        "serverTitle": "サーバーに保存"
-      },
-      "leaveName": "the @:{'brand.autobot'} settings of {org}",
       "offInDeployment": "@:{'brand.autobot'} is off in this deployment.",
-      "pageTitle": "@:{'brand.autobot'}",
-      "railDesc": "ステータス、アクセス、データ、履歴、使用状況、ツールセット、権限、アクティビティ",
-      "subtitle": "アクセス、データ、ツール、メモリ",
-      "status": {
-        "agentEnabled": "@:{'brand.autobot'} enabled",
-        "agentHa": "高可用性",
-        "agentUrl": "エージェントアドレス",
-        "agentVersion": "エージェントバージョン",
-        "approvals": "Changes by @:{'brand.autobot'}",
-        "approvalsNotEnforced": "拒否されました: O2_AI_INTERNAL_SECRET が設定されていないため、承認済みの変更を適用できません。",
-        "checked": "確認済み",
-        "clientError": "エージェントが応答しません · このブラウザでの最終確認",
-        "configured": "設定済み",
-        "dataShared": "共有データ",
-        "healthUnsupported": "ヘルスチェックには、より新しいサーバーバージョンが必要です。",
-        "lastError": "最後のエラー",
-        "lastErrorNone": "なし",
-        "model": "モデル",
-        "notSetUp": "未設定",
-        "notSetUpMember": "@:{'brand.autobot'} isn't set up for this deployment. Ask an administrator.",
-        "offBody": "{actor} が {date} にオフにしました。メンバーは過去のチャットを引き続き開けます。",
-        "offBodyUnknown": "この組織ではオフになっています。メンバーは過去のチャットを引き続き開けます。",
-        "offForOrg": "この組織ではオフ",
-        "openAccess": "アクセス設定を開く",
-        "reachable": "到達可能",
-        "unreachable": "到達不可",
-        "unreachableBody": "Members see @:{'brand.autobot'} as unavailable.",
-        "notEntitled": "ライセンスに含まれていません",
-        "notEntitledBody": "Your license doesn't include @:{'brand.autobot'}. Contact your account team."
-      },
-      "tabs": {
-        "access": "アクセス",
-        "activity": "アクティビティ",
-        "data": "データ",
-        "history": "履歴",
-        "memory": "AI メモリ",
-        "permissions": "権限",
-        "status": "ステータス",
-        "toolsets": "ツールセット",
-        "usage": "使用量"
-      },
-      "test": {
-        "button": "テスト",
-        "failed": "テスト失敗: {cause}",
-        "failedRow": "失敗 · {cause} · {when}",
-        "lastTest": "最終テスト",
-        "passed": "テストは {duration} で成功しました",
-        "passedRow": "成功 {duration} · {when}",
-        "running": "テスト中…",
-        "unknownCause": "理由は不明"
-      },
-      "title": "@:{'brand.autobot'}",
-      "usage": {
-        "allowance": "クレジット許容量",
-        "answered": "回答済み",
-        "caps": "上限",
-        "capsLine": "追加の回答はブロックされ、課金されません。",
-        "consentLine": "有料利用は有効になっていません。メンバーは次の回答時に同意を求められます。",
-        "exhaustedLine": "メンバーには「{org} の AI クレジットが使い果たされました」と表示されます。",
-        "failed": "失敗",
-        "longest": "最長の回答",
-        "managePaid": "有料利用を管理",
-        "notMetered": "このデプロイは従量課金の対象ではありません。",
-        "perMember": "メンバーあたりのアクティブな回答数",
-        "perNode": "ノードあたりのアクティブな回答数",
-        "perOrg": "組織あたりのアクティブな回答数",
-        "period": "今回の請求期間",
-        "stopped": "停止",
-        "turns": "ターン"
-      },
-      "voice": {
-        "browser": "ブラウザー内",
-        "browserHelp": "ほとんどのブラウザーは音声をベンダーの音声認識サービスに送信します。",
-        "help": "メンバーは送信前に音声入力してテキストを編集できます。",
-        "localOnly": "このブラウザーに保存され、あなただけが利用できます。",
-        "off": "オフ",
-        "offHelp": "このブラウザーでは誰も音声入力できません。",
-        "readOnly": "サーバー音声テキスト変換には、より新しいサーバーバージョンが必要です。",
-        "title": "音声入力"
+      "forbidden": "これらの設定へのアクセス権がありません。",
+      "unsupported": "Per-organization @:{'brand.autobot'} settings need a newer server version.",
+      "saved": "@:{'brand.autobot'} settings saved",
+      "policy": {
+        "title": "権限とチャット共有",
+        "description": "Choose what @:{'brand.autobot'} can do and how members can share chats.",
+        "tier": "権限モード",
+        "tierRead": "読み取り専用",
+        "tierReadLine": "@:{'brand.autobot'} can inspect data and run queries. Changes are blocked.",
+        "tierPropose": "プランモード",
+        "tierProposeLine": "@:{'brand.autobot'} can suggest changes. You apply them yourself.",
+        "tierAct": "承認を求める（デフォルト）",
+        "tierActLine": "ツールを1回だけ、このチャットのみ、または今後のチャットに対して承認できます。削除操作は常に承認が必要です。",
+        "tierNeedsAgent": "エージェントが他のオプションに対応するよう更新されるまで、デフォルトモードが適用されます。",
+        "orgSharing": "この組織内でチャットを共有",
+        "orgSharingLine": "共有アクセス権を持つメンバーは、この組織内の他のメンバーとチャットを共有できます。",
+        "publicSharing": "公開チャットリンク",
+        "publicSharingLine": "共有アクセス権を持つメンバーは、サインインせずにチャットを開けるリンクを作成できます。",
+        "publicSharingDeploymentOff": "このデプロイメントでは公開リンクは無効です。",
+        "publicOff": {
+          "title": "公開リンクを無効にしますか？",
+          "message": "{count} 件の既存リンクが機能しなくなります。 | {count} 件の既存リンクが機能しなくなります。",
+          "confirm": "公開リンクを無効にする"
+        }
       }
     },
     "runs": {
       "agent": {
         "general": "{product}",
-        "investigator": "@:{'brand.autobotInvestigate'}",
+        "investigator": "@:{'brand.autoInvestigate'}",
         "queryBuilder": "クエリビルダー"
       },
       "chatInOrg": "{org} でのチャット",
@@ -38053,6 +38083,7 @@
       "copyMarkdown": "Markdown としてコピー",
       "goToApp": "OpenObserve へ移動",
       "goToChats": "自分のチャットへ移動",
+      "hiddenSummary": "一部のコンテンツは非表示です",
       "live": "ライブ · 最終変更 {time}",
       "loadFailed": "この共有チャットを読み込めませんでした",
       "markdownYou": "あなた",
@@ -38284,6 +38315,9 @@
       "titleName": "{title}、チャットとチャット操作",
       "titleNameNeeds": "{title}、チャットとチャット操作、他 {count} 件のチャットが対応を待っています | {title}、チャットとチャット操作、他 {count} 件のチャットが対応を待っています",
       "titleNameAnswering": "{title}、チャットとチャット操作、他 {count} 件のチャットが回答中 | {title}、チャットとチャット操作、他 {count} 件のチャットが回答中",
+      "titleChats": "{title}、チャット",
+      "titleChatsNeeds": "{title}、チャット、他 {count} 件のチャットが対応を待っています | {title}、チャット、他 {count} 件のチャットが対応を待っています",
+      "titleChatsAnswering": "{title}、チャット、他 {count} 件のチャットが回答中 | {title}、チャット、他 {count} 件のチャットが回答中",
       "titleTooltip": "{title} · {summary}",
       "toolbar": {
         "more": "その他の操作",
@@ -38343,7 +38377,6 @@
         "skill": "スキル"
       },
       "loadFailed": "ツールセットを読み込めませんでした。",
-      "notSetUp": "Toolsets take effect once @:{'brand.autobot'} is set up.",
       "search": "ツールセットを検索",
       "secret": {
         "hide": "値を非表示",
@@ -38481,6 +38514,7 @@
     "welcome": {
       "lastRange": "過去 {period}",
       "launcher": {
+        "fixedOff": "{agent}: {reason}",
         "ask": "質問",
         "inputName": "{product} に質問",
         "recentThreads": "最近のチャット",
@@ -38594,7 +38628,7 @@
         "purpose": "質問に答え、タスクを支援します"
       },
       "investigator": {
-        "name": "@:{'brand.autobotInvestigate'}",
+        "name": "@:{'brand.autoInvestigate'}",
         "purpose": "原因を特定します"
       },
       "queryBuilder": {
@@ -38819,10 +38853,6 @@
     "none": "—",
     "noMemories": "メモリはまだありません",
     "noMemoriesHint": "組織メモリと各 MCP ツールセットのメモリがここに表示されます。",
-    "noAccess": "You can't read these memories",
-    "noAccessHint": "Your role doesn't allow reading org memory or toolset memory.",
-    "noAccessPendingHint": "Your role doesn't allow reading org memory or toolset memory. You can still review changes the AI proposed with Review pending.",
-    "someHidden": "Some memories are hidden because your role can't read them.",
     "noPendingHint": "AI が提案した変更は、レビュー用にここに表示されます。",
     "noHistory": "履歴はまだありません",
     "noHistoryHint": "このメモリに対する保存済みの変更と提案された変更がここに表示されます。",
@@ -38842,6 +38872,7 @@
     "sizeLimit": "サイズ上限 (KiB)",
     "sizeLimitUser": "ユーザーごとのサイズ上限 (KiB)",
     "sizeInvalid": "0 より大きいサイズを入力してください",
+    "sizeOutOfRange": "{min}～{max} KiB のサイズを入力してください",
     "sizeHint": "{size} / {max} 使用中",
     "placeholder": "まだ何も保存されていません。AI が毎回のチャットで読むノートを記述してください。",
     "placeholderCleared": "Notes are empty. Write notes the AI should read in every chat.",
@@ -38852,7 +38883,9 @@
       "auto": "AI が承認なしで変更をすぐに保存します。",
       "off": "AI はこのメモリを変更できません。"
     },
-    "notesHint": "AI は、ツールセットを使用しない場合でも、すべてのチャットで組織メモリと各ツールセットのメモリを読み取ります。"
+    "notesHint": "AI は、ツールセットを使用しない場合でも、すべてのチャットで組織メモリと各ツールセットのメモリを読み取ります。",
+    "about": "メモリについて",
+    "authorAgent": "AI エージェント"
   },
   "aiFactory": {
     "title": "AI Factory",
@@ -39690,6 +39723,154 @@
       "rotateHint": "このトークンは、エージェントトークンが管理者専用になる前に作成されました。エージェントトークンでローテーションし、新しいトークンをエージェントにインストールしてください。",
       "rotateBanner": "{count} 個のエージェントトークンが、エージェントトークンが管理者専用になる前に作成されました。シークレットを有効にすると、それを使用するエージェントはシークレットや書き込み専用の認証情報を使用するチェックを実行できません。各トークンをローテーションし、対象のエージェントを更新してください。 | {count} 個のエージェントトークンが、エージェントトークンが管理者専用になる前に作成されました。シークレットを有効にすると、それを使用するエージェントはシークレットや書き込み専用の認証情報を使用するチェックを実行できません。各トークンをローテーションし、対象のエージェントを更新してください。",
       "viewFailed": "トークンを表示できませんでした"
+    }
+  },
+  "mcpOAuth": {
+    "thisOrganization": "この組織",
+    "app": {
+      "unverifiedLocal": "このコンピューター上の未検証アプリ",
+      "unverified": "未検証アプリ",
+      "callsItself": "{name}と自称しています",
+      "callsItselfAfterDot": "· {name}と自称しています"
+    },
+    "consent": {
+      "pageTitle": "アプリを接続",
+      "wantsToConnect": "{org}に接続しようとしています",
+      "signedInAs": "{email} でサインインしています",
+      "accessLabel": "アクセス",
+      "accessReadLabel": "読み取り専用",
+      "accessReadHint": "検索と読み取りのみ可能で、変更はできません",
+      "accessRoleLabel": "ロールで許可されている範囲",
+      "accessRoleHint": "{org} でロールが許可する変更も実行できます",
+      "accessRoleReadOnly": "読み取り専用(あなたのロール)",
+      "accessAdminReadOnly": "管理者が、この組織内のあなたのアプリを読み取り専用に制限しました。",
+      "lastsLabel": "有効期間",
+      "lasts": "取り消すまで、または90日間使用されない場合（最長180日）",
+      "returnsToLabel": "戻り先",
+      "redirectLoopback": "結果はこのコンピューター上のアプリに送信されます。開いたアドレスをチャット、メール、ウェブサイトに貼り付けないでください。",
+      "hostedWarning": "このリクエストを開始した {domain} 上のアカウントにあなたの組織を接続します。ここで開始した場合にのみ続行してください。",
+      "hostedWarningOtherHost": "このリクエストを開始した {domain} 上のアカウントにあなたの組織を接続し、結果を {host} に送信します。ここで開始した場合にのみ続行してください。",
+      "sharedGrant": "別のデバイスで再度サインインすると、そのデバイスがこの接続に追加されます。",
+      "remoteMachine": "別のマシン",
+      "remoteMachineHint": "別のコンピューターでサインインを完了します。",
+      "remoteMachineWarning": "自分で SSH セッションまたは Codespace からサインインを開始した場合にのみ選択してください。アドレスを送った相手は誰でもアクセスできます。",
+      "remoteMachineSeen": "前回、このアプリは別のマシンでサインインを完了しました。SSH セッションまたは Codespace を使用している場合は「別のマシン」を選択してください。",
+      "allow": "許可",
+      "pickOrgTitle": "組織を選択",
+      "orgSearch": "組織を検索",
+      "noOrgMatch": "検索に一致する組織はありません。",
+      "continue": "続行",
+      "framed": "このページは他のサイト内では開けません。",
+      "loading": "このリクエストを読み込み中…"
+    },
+    "continue": {
+      "as": "{email} として続行",
+      "switchAccount": "別のアカウントですか?アカウントを切り替え",
+      "changeAccess": "変更"
+    },
+    "error": {
+      "client": "このアプリは登録されていません。",
+      "redirect": "このアプリの戻り先アドレスは許可されていません。",
+      "request": "このリクエストは無効です。アプリからやり直してください。",
+      "expired": "このリクエストは期限切れです。アプリからやり直してください。",
+      "session": "このページを開いた後にサインインが変更されました。再度サインインしてから、アプリからやり直してください。",
+      "notAllowedLocal": "組織はユーザーのコンピューター上のアプリを無効にしています。",
+      "notAllowedWeb": "組織はウェブアプリを無効にしています。",
+      "notAllowedBlocked": "このアプリはこのサーバーでブロックされています。",
+      "noMcpAccess": "この組織では MCP へのアクセス権がありません。管理者にアクセス権の付与を依頼してください。",
+      "notAllowed": "この組織にアプリを接続することはできません。",
+      "accountNotAllowed": "このアカウントではアプリを接続できません。自分のアカウントでサインインしてください。",
+      "accessChanged": "この組織へのアクセス権が最近変更されました。{count} 分後に再試行してください。 | この組織へのアクセス権が最近変更されました。{count} 分後に再試行してください。",
+      "httpsRequired": "アプリの接続には安全な (https) アドレスが必要です。",
+      "unknown": "このリクエストで問題が発生しました。アプリからやり直してください。",
+      "tooMany": "リクエストが多すぎます。1分待ってから再試行してください。",
+      "unavailable": "現在、アプリの接続はご利用いただけません。しばらくしてから再試行してください。",
+      "unreadable": "このアプリの登録情報を読み取れませんでした。アプリからやり直してください。"
+    },
+    "appClass": {
+      "local": "コンピューター上",
+      "web": "Web アプリ"
+    },
+    "access": {
+      "read": "読み取り専用",
+      "role": "あなたのロール",
+      "setByAdmin": "管理者が設定"
+    },
+    "makeReadOnly": "読み取り専用にする",
+    "makeReadOnlyFailed": "{app} の接続を読み取り専用にできませんでした。再試行してください。",
+    "columns": {
+      "app": "アプリ",
+      "type": "種類",
+      "connected": "接続済み",
+      "lastUsed": "最終使用",
+      "access": "アクセス",
+      "person": "ユーザー"
+    },
+    "never": "なし",
+    "revoke": "取り消す",
+    "tryAgain": "再試行",
+    "switchAccount": "アカウントを切り替え",
+    "loadMore": "さらに読み込む",
+    "loadFailed": "接続済みアプリを読み込めませんでした。",
+    "revokeFailed": "{app} の接続を取り消せませんでした。再試行してください。",
+    "revokeAll": "すべての接続を取り消す",
+    "revokeAllOk": "すべて取り消す",
+    "revokeAllConfirm": "{org} のすべての MCP 接続を取り消しますか？引き続き使用するには、ユーザーがアプリを再度接続する必要があります。これはすべてのリージョンに適用されます。",
+    "revokeAllHint": "{org} 内のすべてのアプリを、すべてのリージョンで切断します。アクセストークンとユーザー自身のサインイン済みセッションは引き続き機能します。",
+    "revokeAllFailed": "接続を取り消せませんでした。再試行してください。",
+    "myApps": {
+      "menuItem": "接続済みアプリ",
+      "title": "接続済みアプリ",
+      "subtitle": "{org} に接続したアプリ",
+      "emptyTitle": "接続済みアプリはありません",
+      "emptyDetail": "MCP 経由で {org} に接続したアプリがここに表示されます。",
+      "confirmTitle": "接続を取り消す",
+      "confirmMessage": "{app} の {org} への接続を取り消しますか？再度接続するまで、アプリは動作しなくなります。",
+      "alreadyGone": "その接続はすでに存在しません。取り消されたか、期限切れです。",
+      "notHere": "この接続は {org} にありません。ヘッダーで組織を切り替えて探すか、すでに取り消されています。",
+      "lookupFailed": "メールアドレスから接続を検索できませんでした。"
+    },
+    "regionNote": "{region} で行われた接続を表示しています。{others} で行われた接続はそちらに表示されます。",
+    "otherRegions": "他 {count} リージョン",
+    "otherRegionsLabel": "その他のリージョン",
+    "admin": {
+      "tabSetup": "セットアップ",
+      "tabConnected": "接続済みアプリ",
+      "tabPolicy": "ポリシー",
+      "search": "ユーザーまたはアプリを検索",
+      "connections": "{count} 件の接続 | {count} 件の接続",
+      "showMore": "{count} 件をさらに表示",
+      "rowRevokePerson": "{person} のすべての接続を取り消す",
+      "confirmOneTitle": "接続を取り消す",
+      "confirmOne": "{person} に対する {app} の接続を取り消しますか？そのユーザーはアプリを再び接続できます。",
+      "confirmPerson": "{person} が {org} で行ったすべての MCP 接続を取り消しますか？これはすべてのリージョンに適用されます。",
+      "revokePersonFailed": "{person} の接続を取り消せませんでした。もう一度お試しください。",
+      "rowMakeReadOnly": "{person} のすべてのアプリを読み取り専用にする",
+      "rowAllowFull": "{person} のアプリにフルアクセスを許可する",
+      "allowFull": "フルアクセスを許可",
+      "confirmAllowFull": "これは {person} が {org} に接続したすべてのアプリが対象です。各アプリには、そのアプリに対して承認されたアクセスが再び付与されます。",
+      "allowFullFailed": "{person} のアプリにフルアクセスを許可できませんでした。もう一度お試しください。",
+      "confirmReadOnly": "これは {person} が {org} に接続済みのアプリ、および今後接続するすべてのアプリが対象です。管理者がフルアクセスを許可するまで、いずれのアプリも変更を加えることはできません。",
+      "makeReadOnlyFailed": "{person} のアプリを読み取り専用にできませんでした。もう一度お試しください。",
+      "showingFirst": "最初の {count} 件の接続を表示しています",
+      "emptyTitle": "接続済みのアプリはまだありません",
+      "emptyDetail": "ユーザーが MCP アプリを {org} に接続すると、ここに表示されます。",
+      "forbiddenTitle": "アクセス権がありません",
+      "forbiddenDetail": "{org} の管理者に MCP 接続へのアクセスを依頼してください。"
+    },
+    "policy": {
+      "mcpAccess": "MCP アクセス",
+      "mcpAccessOff": "オフ: この組織では、接続済みのアプリとアクセストークンが MCP で機能しなくなります。ユーザー自身のサインイン済みセッションは引き続き機能します。",
+      "mcpAccessIsOff": "この組織では MCP がオフになっています。",
+      "localApps": "ユーザーのコンピューター上のアプリ",
+      "localAppsOff": "オフ: コーディングエージェントなど、ユーザーのコンピューター上で動作するアプリは接続できません。",
+      "localAppsIsOff": "この組織ではユーザーのコンピューター上のアプリがオフになっています。",
+      "webApps": "Web アプリ",
+      "webAppsOff": "オフ: ホスト型アプリは接続できません。",
+      "webAppsIsOff": "この組織では Web アプリがオフになっています。",
+      "offTail": "再度オンにすると既存の接続は復元されます。接続を終了するには「すべての接続を取り消す」を使用してください。",
+      "toggleOnFailed": "{switch} をオンにできませんでした。もう一度お試しください。",
+      "toggleOffFailed": "{switch} をオフにできませんでした。もう一度お試しください。"
     }
   }
 }

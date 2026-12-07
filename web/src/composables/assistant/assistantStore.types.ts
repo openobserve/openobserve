@@ -369,6 +369,8 @@ export interface ApprovalTarget {
   type: string;
   id?: string;
   name: string;
+  sourceFolder?: { id: string; name?: string };
+  destinationFolder?: { id: string; name?: string };
   /** In-app route. */
   link?: string;
   /** A multi-target card's own change for this target, redacted and bounded. */
@@ -433,7 +435,7 @@ export interface ApprovalResultItem {
   type: string;
   name: string;
   status: "done" | "failed" | "skipped";
-  /** An HTTP status for a failed item; an `ApprovalSkipCode` for a skipped one. */
+  /** An HTTP status or approval refusal for a failed item; an `ApprovalSkipCode` for a skipped one. */
   code?: string;
   message?: string;
   link?: string;
@@ -486,6 +488,7 @@ export interface ApprovalOutcome {
   by?: string;
   /** Why a decision came to nothing, in the server's words from `detail`. */
   reason?: string;
+  skipCode?: ApprovalSkipCode;
   /** The server refused or failed to store the grant an approve asked for. */
   grant?: { stored: false; reason?: string };
 }
@@ -550,6 +553,8 @@ export interface HistoryRow {
   pendingApproval: boolean;
   /** How the server says the last turn ended; survives a reload, unlike the tab's session. */
   lastTurnEnd?: "done" | "stopped" | "failed" | null;
+  /** Ms the last turn ended, when the list payload says; the row's time falls back to `updatedAt`. */
+  lastTurnEndedAt?: number | null;
   share: ShareSummary | null;
   local: boolean;
   ephemeral: boolean;
@@ -679,7 +684,10 @@ export type AssistantErrorCode =
   | "agent_not_permitted"
   | "agent_unreachable"
   | "handoff_failed"
-  | "prompt_too_large";
+  | "prompt_too_large"
+  | "resume_refused"
+  | "service_account"
+  | "caller_invalid";
 
 /** The one action a terminal block offers (`80` §1.3); `none` renders Details only. */
 export type AssistantErrorAction =
@@ -831,7 +839,18 @@ export type AssistantHint =
       expiresAt?: number;
       at: number;
     }
-  | { v: 1; type: "approval_resolved"; sid: string; callId?: string; approved: boolean; at: number }
+  | {
+      v: 1;
+      type: "approval_resolved";
+      sid: string;
+      callId?: string;
+      approved: boolean;
+      /** How an approve ended; absent from decision-only hints. */
+      outcome?: "approved" | "partial" | "failed" | "skipped";
+      items?: { key: string; status: ApprovalResultItem["status"] }[];
+      detail?: string;
+      at: number;
+    }
   /** Stop from a tab waiting on another tab's card: the holder declines it and stops the turn. */
   | { v: 1; type: "approval_stop"; sid: string; at: number }
   | { v: 1; type: "signed_out"; at: number }

@@ -16,6 +16,13 @@
 use std::str::FromStr;
 
 use anyhow::{Result, anyhow};
+use config::{
+    meta::{
+        agent_format,
+        search::{OutputFormat, Response as SearchResponse},
+    },
+    utils::{mcp_marker, secret_redact},
+};
 use rmcp_openapi::error::{NetworkErrorCategory, ToolCallError, ToolCallExecutionError};
 use serde_json::{Value, json};
 
@@ -23,7 +30,6 @@ use super::{
     approval,
     ledger::{self, Origin},
     response_filter::filter_response,
-    streaming::StreamedCall,
     tools::{
         get_pinned_tools, get_shared_http_client, get_tool_metadata, is_read_only,
         requires_confirmation, tool_search,
@@ -34,9 +40,11 @@ use super::{
 /// Answer given to tool calls when the MCP tool registry was never built.
 const MCP_DISABLED_MESSAGE: &str = "MCP is disabled on this node (ZO_MCP_ENABLED=false)";
 const READ_ONLY_REFUSAL: &str = "OpenObserve changes are not available to AutoResolve.";
+const ROLE_READ_REFUSAL: &str = "This tool changes data, and your role can only read through MCP.";
+const GRANT_READ_REFUSAL: &str = "This connection is read-only. To make changes, reconnect the app and choose What your role allows, or ask an admin of your organization if you can't choose it.";
 
 /// Largest upstream text a tool result carries; more would swamp most models' context windows.
-const MAX_TOOL_RESULT_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_TOOL_RESULT_BYTES: usize = 1024 * 1024;
 
 /// A failed request, carrying the JSON-RPC code the client should see.
 struct RpcError {
@@ -134,7 +142,7 @@ pub async fn route_request(
         MCPMethod::Ping => handle_ping().map_err(RpcError::from),
         MCPMethod::ToolsList if !mcp_enabled => Ok(json!({ "tools": [] })),
         MCPMethod::ToolsCall if !mcp_enabled => Err(anyhow!(MCP_DISABLED_MESSAGE).into()),
-        MCPMethod::ToolsList => handle_tools_list().map_err(RpcError::from),
+        MCPMethod::ToolsList => handle_tools_list(access).map_err(RpcError::from),
         MCPMethod::ToolsCall => {
             handle_tools_call(org_id, request.params, auth_token, origin, access).await
         }
@@ -242,7 +250,7 @@ fn handle_ping() -> Result<Value> {
 
 /// Handle tools/list request
 /// Returns tool_search + tools_call (2-step pattern)
-fn handle_tools_list() -> Result<Value> {
+fn handle_tools_list(access: ToolAccess) -> Result<Value> {
     let mut tools = vec![
         MCPTool {
             name: "tool_search".to_string(),
@@ -307,7 +315,7 @@ fn handle_tools_list() -> Result<Value> {
     ];
 
     // Append pinned tools so LLMs can call common tools without a tool_search round-trip
-    tools.extend_from_slice(get_pinned_tools());
+    tools.extend(visible(access, get_pinned_tools().iter().cloned()));
 
     let result = ToolsListResult { tools };
     Ok(serde_json::to_value(&result)?)
@@ -318,9 +326,9 @@ const DEFAULT_SEARCH_LIMIT: usize = 3;
 const MAX_SEARCH_LIMIT: usize = 20;
 
 /// Handle tool_search - search for tools by query
-fn handle_tool_search(query: &str, limit: Option<usize>) -> Result<Value> {
+fn handle_tool_search(query: &str, limit: Option<usize>, access: ToolAccess) -> Result<Value> {
     let limit = limit.unwrap_or(DEFAULT_SEARCH_LIMIT).min(MAX_SEARCH_LIMIT);
-    let results = tool_search(query, limit);
+    let results = tool_search(query, limit, access);
 
     // Return tools with full schemas so the LLM can call them immediately
     let tool_summaries: Vec<ToolSummary> = results
@@ -368,9 +376,7 @@ async fn handle_direct_call(
     origin: Option<&Origin>,
     access: ToolAccess,
 ) -> Result<Value, RpcError> {
-    // Find the tool metadata for execution
-    let tool_metadata = get_tool_metadata(tool_name)
-        .ok_or_else(|| RpcError::invalid_params(format!("Unknown tool: {tool_name}")))?;
+    let tool_metadata = callable(access, tool_name)?;
     refuse_change(access, &tool_metadata)?;
     approval::check(
         org_id,
@@ -381,9 +387,8 @@ async fn handle_direct_call(
     )
     .await?;
 
-    let client = authorized_client(auth_token.clone());
     let result = execute_tool(
-        &client,
+        get_shared_http_client(),
         org_id,
         &tool_metadata,
         args,
@@ -393,6 +398,33 @@ async fn handle_direct_call(
     )
     .await;
     Ok(serde_json::to_value(result)?)
+}
+
+/// The tools of `tools` that `access` may see, in order.
+fn visible(access: ToolAccess, tools: impl IntoIterator<Item = MCPTool>) -> Vec<MCPTool> {
+    tools
+        .into_iter()
+        .filter(|tool| access.allows(&tool.name))
+        .collect()
+}
+
+/// A person whose role or connection only reads is told which one refuses a write tool.
+fn callable(access: ToolAccess, tool_name: &str) -> Result<rmcp_openapi::ToolMetadata, RpcError> {
+    let metadata = get_tool_metadata(tool_name)
+        .ok_or_else(|| RpcError::invalid_params(format!("Unknown tool: {tool_name}")))?;
+    if access.allows(tool_name) {
+        return Ok(metadata);
+    }
+    let message = if access == ToolAccess::GrantReadOnly {
+        GRANT_READ_REFUSAL
+    } else {
+        ROLE_READ_REFUSAL
+    };
+    Err(RpcError {
+        code: MCPErrorCode::InvalidRequest,
+        message: message.to_string(),
+        data: None,
+    })
 }
 
 /// Handle tools/call request
@@ -414,7 +446,7 @@ async fn handle_tools_call(
                 serde_json::from_value(call_params.arguments).map_err(|e| {
                     RpcError::invalid_params(format!("Invalid arguments for tool_search: {e}"))
                 })?;
-            let result = handle_tool_search(&args.query, args.limit)?;
+            let result = handle_tool_search(&args.query, args.limit, access)?;
             Ok(json!({
                 "content": [{"type": "text", "text": serde_json::to_string(&result)?}]
             }))
@@ -573,6 +605,45 @@ fn encode_path_segment(value: &str) -> String {
     encoded
 }
 
+/// Default MCP `SearchSQL` calls to partitioned execution unless the caller sets a mode; a table
+/// output format is taken out and returned, as MCP renders it after redacting the rows.
+fn apply_search_defaults(tool_name: &str, arguments: &mut Value) -> Option<OutputFormat> {
+    if tool_name != "SearchSQL" {
+        return None;
+    }
+    let body = arguments
+        .get_mut("request_body")
+        .and_then(Value::as_object_mut)?;
+    let opts = body.entry("agent_options").or_insert_with(|| json!({}));
+    if opts.is_null() {
+        *opts = json!({});
+    }
+    let opts_obj = opts.as_object_mut()?;
+    if opts_obj.get("mode").is_none_or(Value::is_null) {
+        opts_obj.insert("mode".to_string(), json!("partition"));
+    }
+    let format = opts_obj
+        .get("output_format")
+        .and_then(|format| serde_json::from_value::<OutputFormat>(format.clone()).ok())
+        .filter(|format| *format != OutputFormat::Json)?;
+    opts_obj.remove("output_format");
+    Some(format)
+}
+
+/// `body`'s rows as the table `format` names, redacted first, as the table text drops the field
+/// names the rule reads; a body that is no search response is kept.
+fn rendered_table(body: &str, format: OutputFormat) -> String {
+    let Ok(mut response) = serde_json::from_str::<SearchResponse>(body) else {
+        return body.to_string();
+    };
+    response
+        .hits
+        .iter_mut()
+        .for_each(secret_redact::redact_value);
+    agent_format::apply_output_format(&mut response, format);
+    serde_json::to_string(&response).unwrap_or_else(|_| body.to_string())
+}
+
 fn structured_content(content_text: &str) -> Option<Value> {
     // The spec types structuredContent as an object; arrays and scalars stay text-only
     serde_json::from_str::<Value>(content_text)
@@ -580,13 +651,55 @@ fn structured_content(content_text: &str) -> Option<Value> {
         .filter(Value::is_object)
 }
 
-/// The shared HTTP client, carrying the caller's own credentials when it sent any.
-fn authorized_client(auth_token: Option<String>) -> rmcp_openapi::HttpClient {
-    let shared_client = get_shared_http_client();
-    match auth_token {
-        Some(token) => shared_client.with_authorization(&token),
-        None => shared_client.clone(),
+/// A clone of `client` carrying the caller's own credential and this call's loopback marker.
+fn signed_client(
+    client: &rmcp_openapi::HttpClient,
+    auth_token: Option<&str>,
+    org_id: &str,
+    metadata: &rmcp_openapi::ToolMetadata,
+    arguments: &Value,
+) -> rmcp_openapi::HttpClient {
+    use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
+
+    let mut headers = HeaderMap::new();
+    if let Some(Ok(value)) = auth_token.map(HeaderValue::from_str) {
+        headers.insert(AUTHORIZATION, value);
     }
+    let method = metadata.method.to_uppercase();
+    let now = config::utils::time::now_micros() / 1_000_000;
+    let credential = auth_token.unwrap_or_default();
+    let marker = sent_path(metadata, arguments)
+        .map(|path| mcp_marker::sign(org_id, &metadata.name, &method, &path, credential, now))
+        .and_then(|marker| HeaderValue::from_str(&marker).ok());
+    match marker {
+        Some(mut value) => {
+            value.set_sensitive(true);
+            headers.insert(mcp_marker::HEADER, value);
+        }
+        // Only an MCP OAuth caller needs the marker; its REST call is then refused.
+        None => log::debug!("MCP tool {} sent without a loopback marker", metadata.name),
+    }
+    client.clone().with_default_headers(headers)
+}
+
+/// The path rmcp-openapi's `build_url` will send, below `/api` and from the org on.
+fn sent_path(metadata: &rmcp_openapi::ToolMetadata, arguments: &Value) -> Option<String> {
+    let mut path = metadata.path.clone();
+    for (name, mapping) in &metadata.parameter_mappings {
+        let Some(value) = arguments.get(name).filter(|_| mapping.location == "path") else {
+            continue;
+        };
+        let value = match value {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        };
+        path = path.replace(&format!("{{{}}}", mapping.original_name), &value);
+    }
+    let url = url::Url::parse("http://loopback/")
+        .ok()?
+        .join(path.trim_start_matches('/'))
+        .ok()?;
+    url.path().strip_prefix("/api/").map(str::to_string)
 }
 
 /// What a client may be told of a failed API request; the cause stays in the server log.
@@ -630,6 +743,40 @@ fn clipped(text: String) -> String {
     format!("{}… [truncated]", &text[..end])
 }
 
+/// `body` with its credentials redacted: JSON by every rule, other text by token and URL shape.
+fn redacted(body: &str) -> String {
+    match serde_json::from_str::<Value>(body) {
+        Ok(mut value) => {
+            secret_redact::redact_value(&mut value);
+            value.to_string()
+        }
+        Err(_) => secret_redact::redact_text(body).into_owned(),
+    }
+}
+
+/// A failed call's body as the model may see it; one too long to redact is withheld.
+pub(crate) fn shown_error_body(body: &str) -> String {
+    if body.len() > MAX_TOOL_RESULT_BYTES {
+        return withheld_error_body();
+    }
+    clipped(redacted(body))
+}
+
+/// Shown in place of an error body over `MAX_TOOL_RESULT_BYTES`, which is never redacted.
+pub(crate) fn withheld_error_body() -> String {
+    format!("the response body is over the {MAX_TOOL_RESULT_BYTES}-byte limit and is not shown")
+}
+
+/// The filtered, redacted text of a successful `body`, or its length when over the limit.
+fn redacted_content(tool: &str, body: &str, detail: &DetailLevel) -> Result<String, usize> {
+    // Redacted before the filter, which can drop the keys that mark a value secret.
+    let text = filter_response(tool, &redacted(body), detail);
+    if text.len() > MAX_TOOL_RESULT_BYTES {
+        return Err(text.len());
+    }
+    Ok(text)
+}
+
 fn error_result(text: String) -> ToolsCallResult {
     ToolsCallResult {
         content: vec![ToolContent::Text { text }],
@@ -660,14 +807,15 @@ async fn execute_tool(
     if let Err(e) = encode_path_parameters(metadata, &mut arguments) {
         return error_result(format!("Tool execution failed: {e}"));
     }
-    let streamed = StreamedCall::prepare(&metadata.name, &mut arguments);
-    let started = std::time::Instant::now();
+    let table = apply_search_defaults(&metadata.name, &mut arguments);
 
     let before = match &ledger_plan {
         Some(plan) => plan.before(auth_token).await,
         None => None,
     };
 
+    // Signed only now, so the ledger pre-read does not age the marker toward its 30 s window.
+    let client = signed_client(client, auth_token, org_id, metadata, &arguments);
     let http_response = match client.execute_tool_call(metadata, &arguments).await {
         Ok(response) => response,
         Err(ToolCallError::Validation(e)) => {
@@ -695,26 +843,24 @@ async fn execute_tool(
         return error_result(format!(
             "Error {}: {}",
             http_response.status_code,
-            clipped(http_response.body)
+            shown_error_body(&http_response.body)
         ));
     }
 
-    let body = match streamed
-        .map(|call| call.finish(&http_response.body, started.elapsed().as_millis() as usize))
-    {
-        Some(Ok(body)) => body,
-        Some(Err(text)) => return error_result(clipped(text)),
+    let body = match table {
+        Some(format) => rendered_table(&http_response.body, format),
         None => http_response.body,
     };
-    let content_text = filter_response(&metadata.name, &body, detail);
-    if content_text.len() > MAX_TOOL_RESULT_BYTES {
-        return error_result(format!(
-            "Result too large: {} bytes exceeds the {MAX_TOOL_RESULT_BYTES}-byte limit. Retry \
-             with a narrower request (smaller `size` or `limit`, a shorter time range, fewer \
-             fields).",
-            content_text.len()
-        ));
-    }
+    let content_text = match redacted_content(&metadata.name, &body, detail) {
+        Ok(text) => text,
+        Err(len) => {
+            return error_result(format!(
+                "Result too large: {len} bytes exceeds the {MAX_TOOL_RESULT_BYTES}-byte limit. \
+                 Retry with a narrower request (smaller `size` or `limit`, a shorter time range, \
+                 fewer fields)."
+            ));
+        }
+    };
 
     ToolsCallResult {
         structured_content: structured_content(&content_text),
@@ -890,13 +1036,14 @@ mod tests {
     async fn loopback_request_line(dashboard_id: &str) -> String {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+        config::cache_stored_grpc_token("instance");
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = url::Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
         let server = tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut buf = Vec::new();
             let mut chunk = [0u8; 1024];
-            while !buf.windows(2).any(|w| w == b"\r\n") {
+            while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
                 let n = socket.read(&mut chunk).await.unwrap();
                 if n == 0 {
                     break;
@@ -907,23 +1054,33 @@ mod tests {
                 .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}")
                 .await
                 .unwrap();
-            String::from_utf8_lossy(&buf)
-                .lines()
-                .next()
-                .unwrap()
-                .to_string()
+            String::from_utf8_lossy(&buf).to_string()
         });
 
         let metadata = dashboard_tool();
         let mut arguments = json!({"org_id": "acme", "dashboard_id": dashboard_id});
         encode_path_parameters(&metadata, &mut arguments).unwrap();
-        rmcp_openapi::HttpClient::new()
-            .with_base_url(base)
-            .unwrap()
+        let client = rmcp_openapi::HttpClient::new().with_base_url(base).unwrap();
+        signed_client(&client, None, "acme", &metadata, &arguments)
             .execute_tool_call(&metadata, &arguments)
             .await
             .unwrap();
-        server.await.unwrap()
+        let head = server.await.unwrap();
+        let request_line = head.lines().next().unwrap().to_string();
+        let markers: Vec<&str> = head
+            .lines()
+            .filter_map(|line| line.strip_prefix("x-o2-mcp: "))
+            .collect();
+        let path = request_line.split(' ').nth(1).unwrap();
+        let routed = path.strip_prefix("/api/").unwrap();
+        let now = config::utils::time::now_micros() / 1_000_000;
+        assert_eq!(markers.len(), 1, "{head}");
+        assert_eq!(
+            mcp_marker::verify(markers[0], "acme", "GET", routed, "", now).as_deref(),
+            Some("GetDashboard"),
+            "{request_line}"
+        );
+        request_line
     }
 
     #[test]
@@ -1206,7 +1363,7 @@ mod tests {
         // Initialize MCP tools before testing
         tools::init_test_tools().await;
 
-        let result = handle_tools_list();
+        let result = handle_tools_list(ToolAccess::Any);
         assert!(result.is_ok());
 
         let value = result.unwrap();
@@ -1285,7 +1442,7 @@ mod tests {
         // Initialize MCP tools before testing
         tools::init_test_tools().await;
 
-        let result = handle_tool_search("some query", None);
+        let result = handle_tool_search("some query", None, ToolAccess::Any);
         assert!(result.is_ok());
 
         let value = result.unwrap();
@@ -1339,6 +1496,72 @@ mod tests {
         let error = response.error.unwrap();
         assert_eq!(error.code, -32602);
         assert_eq!(error.message, "Unknown tool: unknown_tool");
+    }
+
+    #[tokio::test]
+    async fn read_only_access_reaches_only_read_tools() {
+        tools::init_test_tools().await;
+        let tool = |name: &str| MCPTool {
+            name: name.to_string(),
+            title: None,
+            description: Some(format!("{name} widgets")),
+            input_schema: json!({"type": "object"}),
+            output_schema: None,
+            annotations: None,
+            meta: None,
+            http_method: "GET".to_string(),
+            http_path: "/api/{org_id}/test".to_string(),
+            category: None,
+            requires_confirmation: false,
+            pinned: true,
+        };
+        let names = ["TestReadTool", "TestUntaggedTool", "TestWriteTool"];
+        let index = tools::build_index(&names.map(|name| std::sync::Arc::new(tool(name)))).unwrap();
+        for (access, sees, refusal) in [
+            (ToolAccess::Any, [true, true, true], ""),
+            (
+                ToolAccess::RoleReadOnly,
+                [true, false, false],
+                ROLE_READ_REFUSAL,
+            ),
+            (
+                ToolAccess::GrantReadOnly,
+                [true, false, false],
+                GRANT_READ_REFUSAL,
+            ),
+        ] {
+            let listed: Vec<String> = visible(access, names.map(tool))
+                .into_iter()
+                .map(|t| t.name)
+                .collect();
+            let mut found: Vec<String> = tools::search_in(&index, "widgets", 3, access)
+                .into_iter()
+                .map(|t| t.name)
+                .collect();
+            found.sort();
+            for (name, sees) in names.into_iter().zip(sees) {
+                assert_eq!(
+                    listed.iter().any(|listed| listed == name),
+                    sees,
+                    "{access:?} lists {name}"
+                );
+                assert_eq!(
+                    found.iter().any(|found| found == name),
+                    sees,
+                    "{access:?} finds {name}"
+                );
+                match callable(access, name) {
+                    Ok(metadata) => {
+                        assert!(sees && metadata.name == name, "{access:?} runs {name}")
+                    }
+                    Err(e) => {
+                        assert!(!sees, "{access:?} must run {name}");
+                        assert_eq!(e.code, MCPErrorCode::InvalidRequest);
+                        assert_eq!(e.message, refusal);
+                    }
+                }
+            }
+        }
     }
 
     #[tokio::test]
@@ -1432,6 +1655,7 @@ mod tests {
     }
 
     async fn run(client: &rmcp_openapi::HttpClient, arguments: Value) -> ToolsCallResult {
+        config::cache_stored_grpc_token("instance");
         execute_tool(
             client,
             "acme",
@@ -1545,20 +1769,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_oversized_error_body_keeps_its_status_and_is_clipped() {
-        let body = json_body_of(2 * MAX_TOOL_RESULT_BYTES);
-        let client = client_answering("500 Internal Server Error", body).await;
-        let result = run(&client, json!({ "dashboard_id": "d1" })).await;
-
+    async fn an_oversized_error_body_keeps_its_status_and_is_withheld() {
+        let http = client_answering(
+            "500 Internal Server Error",
+            json_body_of(2 * MAX_TOOL_RESULT_BYTES),
+        )
+        .await;
+        let result = run(&http, json!({"dashboard_id": "d1"})).await;
         assert_eq!(result.is_error, Some(true));
         let text = text_of(&result);
-        assert!(
-            text.starts_with(r#"Error 500: {"pad":"x"#),
+        assert_eq!(
+            text,
+            format!(
+                "Error 500: the response body is over the {MAX_TOOL_RESULT_BYTES}-byte limit and \
+                 is not shown"
+            ),
             "{}",
-            &text[..40]
+            &text[..text.len().min(120)]
         );
-        assert!(text.ends_with("… [truncated]"));
-        assert!(text.len() < MAX_TOOL_RESULT_BYTES + 64, "{}", text.len());
     }
 
     #[test]
@@ -1681,18 +1909,14 @@ mod tests {
     #[tokio::test]
     async fn a_read_only_caller_runs_only_reads() {
         use ToolAccess::{Any, ReadOnly};
-        let search = crate::streaming::route_through_streams(vec![
-            operation("SearchSQL", "POST", "/api/{org_id}/_search"),
-            operation("SearchStreamHttp2", "POST", "/api/{org_id}/_search_stream"),
-        ])
-        .unwrap()
-        .remove(0);
+        let search = operation("SearchSQL", "POST", "/api/{org_id}/_search");
+        assert!(is_read_only(&search));
         let change = operation("CreateDashboard", "POST", "/api/{org_id}/dashboards");
         let list = operation("StreamList", "GET", "/api/{org_id}/streams");
         let cases = [
             ("run token, change", ReadOnly, &change, false),
             ("run token, GET read", ReadOnly, &list, true),
-            ("run token, streamed search", ReadOnly, &search, true),
+            ("run token, search", ReadOnly, &search, true),
             ("person, change", Any, &change, true),
         ];
         for (case, access, tool, runs) in cases {
@@ -1707,10 +1931,14 @@ mod tests {
         }
     }
 
-    /// Answers an SSE `body` on a streaming route and 404 on any other; yields the request seen.
-    async fn client_streaming(
-        body: String,
-    ) -> (rmcp_openapi::HttpClient, tokio::task::JoinHandle<String>) {
+    /// Captures one HTTP request and returns a JSON `200 OK` only on `expected_target`.
+    async fn client_capturing_request(
+        expected_target: &'static str,
+        response_body: &'static str,
+    ) -> (
+        rmcp_openapi::HttpClient,
+        tokio::task::JoinHandle<(String, Value)>,
+    ) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let (listener, base) = loopback_listener().await;
@@ -1739,18 +1967,21 @@ mod tests {
                 request.extend_from_slice(&chunk[..n]);
             }
             let request = String::from_utf8_lossy(&request).to_string();
-            let (status, body) = if request.lines().next().unwrap().contains("_stream") {
-                ("200 OK", body)
+            let (head, body_str) = request.split_once("\r\n\r\n").unwrap();
+            let request_line = head.lines().next().unwrap().to_string();
+            let (status, body) = if request_line.starts_with(expected_target) {
+                ("200 OK", response_body)
             } else {
-                ("404 Not Found", "{}".to_string())
+                ("404 Not Found", "{}")
             };
-            let head = format!(
-                "HTTP/1.1 {status}\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\n\r\n",
+            let resp_head = format!(
+                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n",
                 body.len()
             );
-            let _ = socket.write_all(head.as_bytes()).await;
+            let _ = socket.write_all(resp_head.as_bytes()).await;
             let _ = socket.write_all(body.as_bytes()).await;
-            request
+            let sent_json = serde_json::from_str(body_str).unwrap_or(Value::Null);
+            (request_line, sent_json)
         });
         (
             rmcp_openapi::HttpClient::new().with_base_url(base).unwrap(),
@@ -1759,125 +1990,241 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn streamed_tools_fold_the_stream_into_their_one_shot_shape() {
-        use config::meta::search::{Response, StreamResponses, TimeOffset};
+    async fn search_sql_uses_search_route_and_defaults_to_partition_mode() {
+        use config::meta::{agent_format::apply_output_format, search::Response};
 
-        let tools = crate::streaming::route_through_streams(vec![
-            operation("SearchSQL", "POST", "/api/{org_id}/_search"),
-            operation("SearchStreamHttp2", "POST", "/api/{org_id}/_search_stream"),
-        ])
-        .unwrap();
-        let tool = tools.iter().find(|t| t.name == "SearchSQL").unwrap();
-        let rows = |n: usize| (0..n).map(|i| json!({"i": i})).collect::<Vec<_>>();
-        let page = |hits: Vec<Value>| StreamResponses::SearchResponse {
-            results: Response {
-                hits,
-                trace_id: "t1".to_string(),
-                ..Default::default()
-            },
-            streaming_aggs: false,
-            streaming_id: None,
-            time_offset: TimeOffset {
-                start_time: 0,
-                end_time: 1,
-            },
-        };
-        let search = |query: Value| json!({"request_body": {"query": query}});
+        const HITS: &str = r#"{"took":1,"hits":[{"passcode":"huntertwo","msg":"ok"}],"total":1,"from":0,"size":10,"cached_ratio":0,"scan_size":0,"idx_scan_size":0,"scan_records":0}"#;
+        config::cache_stored_grpc_token("instance");
+        let tool = operation("SearchSQL", "POST", "/api/{org_id}/_search");
+        assert!(is_read_only(&tool));
         let query = json!({"sql": "SELECT * FROM t", "start_time": 1, "end_time": 2, "size": 10});
-        let default_limit = config::get_config().limit.query_default_limit as usize;
-        let error = StreamResponses::Error {
-            code: 400,
-            message: "unknown field 'x'".to_string(),
-            error_detail: None,
-            hint: None,
-            suggestions: Some(vec!["xy".to_string()]),
-            trace_id: Some("t1".to_string()),
-            error_code: Some(20004),
-        };
-        // (case, arguments, events, expected fields of the result, or the error text)
-        type Case = (
-            &'static str,
-            Value,
-            Vec<StreamResponses>,
-            Result<Value, &'static str>,
-        );
-        let cases: Vec<Case> = vec![
+
+        // MCP renders table formats itself, after redacting rows by field name.
+        let cases = [
             (
-                "pages and hits chunks fold in order",
-                search(query.clone()),
-                vec![
-                    page(rows(2)),
-                    StreamResponses::SearchResponseHits {
-                        hits: vec![json!({"i": 2})],
-                    },
-                    page(vec![json!({"i": 3})]),
-                    StreamResponses::Done,
-                ],
-                Ok(json!({"hits": rows(4), "total": 4, "is_partial": false})),
+                "missing agent_options defaults mode to partition",
+                json!({"request_body": {"query": query.clone()}}),
+                json!({"mode": "partition"}),
+                None,
             ),
             (
-                "a default-limit result is cut and flagged as `_search` does",
-                search(
-                    json!({"sql": "SELECT * FROM t", "start_time": 1, "end_time": 2, "size": 0}),
-                ),
-                vec![page(rows(default_limit + 1)), StreamResponses::Done],
-                Ok(
-                    json!({"total": default_limit, "is_partial": true, "function_error": [config::meta::search::CAPPED_RESULTS_MSG]}),
-                ),
+                "null agent_options defaults mode to partition",
+                json!({"request_body": {"query": query.clone(), "agent_options": null}}),
+                json!({"mode": "partition"}),
+                None,
             ),
             (
-                "a stream cut before it ends is partial",
-                search(query.clone()),
-                vec![page(rows(1))],
-                Ok(json!({"total": 1, "is_partial": true})),
-            ),
-            (
-                "the output format applies to the folded rows",
+                "csv is rendered here when mode defaults to partition",
                 json!({"request_body": {"query": query.clone(), "agent_options": {"output_format": "csv"}}}),
-                vec![page(rows(2)), StreamResponses::Done],
-                Ok(json!({"format": "csv", "data": "i\n0\n1"})),
+                json!({"mode": "partition"}),
+                Some("csv"),
             ),
             (
-                "an error mid-stream is a tool error with its suggestions",
-                search(query.clone()),
-                vec![page(rows(1)), error, StreamResponses::Done],
-                Err(
-                    r#"Error 400: {"code":20004,"message":"unknown field 'x'","suggestions":["xy"],"trace_id":"t1"}"#,
-                ),
+                "explicit mode is kept and md_table is rendered here",
+                json!({"request_body": {"query": query.clone(), "agent_options": {"mode": "default", "output_format": "md_table"}}}),
+                json!({"mode": "default"}),
+                Some("md_table"),
+            ),
+            (
+                "explicit partition mode is kept",
+                json!({"request_body": {"query": query.clone(), "agent_options": {"mode": "partition"}}}),
+                json!({"mode": "partition"}),
+                None,
             ),
         ];
-        for (case, arguments, events, expected) in cases {
-            let sse: String = events
-                .iter()
-                .flat_map(|e| e.to_chunks())
-                .map(|c| String::from_utf8(c.unwrap().to_vec()).unwrap())
-                .collect();
-            let (client, server) = client_streaming(sse).await;
+
+        for (case, arguments, expected_agent_options, table) in cases {
+            let (client, server) = client_capturing_request("POST /api/acme/_search ", HITS).await;
             let result = execute_tool(
                 &client,
                 "acme",
-                tool,
+                &tool,
                 arguments,
                 &DetailLevel::Summary,
                 None,
                 None,
             )
             .await;
-            let request = server.await.unwrap();
-            match expected {
-                Ok(fields) => {
-                    assert_eq!(result.is_error, None, "{case}: {}", text_of(&result));
-                    let body = result.structured_content.unwrap();
-                    for (key, value) in fields.as_object().unwrap() {
-                        assert_eq!(&body[key], value, "{case}: {key}");
-                    }
-                }
-                Err(text) => assert_eq!(text_of(&result), text, "{case}"),
-            }
-            if case.contains("default-limit") {
+            assert_eq!(result.is_error, None, "{case}: {}", text_of(&result));
+            let (request_line, sent_body) = server.await.unwrap();
+            assert!(
+                request_line.starts_with("POST /api/acme/_search "),
+                "{case}: {request_line}"
+            );
+            assert_eq!(
+                sent_body["agent_options"], expected_agent_options,
+                "{case}: {sent_body}"
+            );
+            let shown = text_of(&result);
+            assert!(!shown.contains("huntertwo"), "{case}: {shown}");
+            if let Some(format) = table {
+                let body = result.structured_content.unwrap();
+                assert_eq!(body["format"], format, "{case}");
                 assert!(
-                    request.contains(&format!("\"size\":{}", default_limit + 1)),
-                    "{request}"
+                    body["data"].as_str().unwrap().contains("[REDACTED]"),
+                    "{case}"
+                );
+            }
+        }
+        // The assistant reads `_search` itself, whose table text stays as the rows hold it.
+        let mut assistant: Response = serde_json::from_str(HITS).unwrap();
+        apply_output_format(&mut assistant, config::meta::search::OutputFormat::Csv);
+        assert!(assistant.data.unwrap_or_default().contains("huntertwo"));
+    }
+
+    /// The header lines `execute_tool` sends for a call with `auth_token`, names lowercased.
+    async fn headers_sent_with(
+        auth_token: Option<&str>,
+    ) -> std::collections::HashMap<String, String> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        config::cache_stored_grpc_token("instance");
+        let (listener, base) = loopback_listener().await;
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (mut request, mut chunk) = (Vec::new(), [0u8; 4096]);
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = socket.read(&mut chunk).await.unwrap();
+                if n == 0 {
+                    break;
+                }
+                request.extend_from_slice(&chunk[..n]);
+            }
+            let _ = socket
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}")
+                .await;
+            String::from_utf8_lossy(&request).to_string()
+        });
+        let client = rmcp_openapi::HttpClient::new().with_base_url(base).unwrap();
+        let arguments = json!({"org_id": "acme", "dashboard_id": "d1"});
+        let result = execute_tool(
+            &client,
+            "acme",
+            &dashboard_tool(),
+            arguments,
+            &DetailLevel::Summary,
+            auth_token,
+            None,
+        )
+        .await;
+        assert_eq!(result.is_error, None, "{}", text_of(&result));
+        let request = server.await.unwrap();
+        request
+            .lines()
+            .skip(1)
+            .filter_map(|line| line.split_once(':'))
+            .map(|(name, value)| (name.to_ascii_lowercase(), value.trim().to_string()))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_tool_call_carries_a_marker_bound_to_the_callers_credential() {
+        let (path, now) = (
+            "acme/dashboards/d1",
+            config::utils::time::now_micros() / 1_000_000,
+        );
+        let auth = "Bearer caller-token";
+        let sent = headers_sent_with(Some(auth)).await;
+        assert_eq!(sent.get("authorization").map(String::as_str), Some(auth));
+        let marker = sent.get("x-o2-mcp").expect("a marker");
+        let verify = |cred| mcp_marker::verify(marker, "acme", "GET", path, cred, now);
+        assert_eq!(verify(auth).as_deref(), Some("GetDashboard"));
+        assert_eq!(verify("Bearer another-token"), None);
+
+        let sent = headers_sent_with(None).await;
+        assert!(!sent.contains_key("authorization"), "{sent:?}");
+        let marker = sent.get("x-o2-mcp").expect("a marker");
+        let verify = |cred| mcp_marker::verify(marker, "acme", "GET", path, cred, now);
+        assert_eq!(verify("").as_deref(), Some("GetDashboard"));
+        assert_eq!(verify(auth), None);
+    }
+
+    #[test]
+    fn apply_search_defaults_ignores_other_tools() {
+        let mut args = json!({"request_body": {"query": {"sql": "SELECT 1"}}});
+        let original = args.clone();
+        apply_search_defaults("CreateDashboard", &mut args);
+        assert_eq!(args, original);
+    }
+
+    #[tokio::test]
+    async fn webhook_urls_and_bearer_tokens_never_reach_the_model() {
+        config::cache_stored_grpc_token("instance");
+        let (hook, bearer) = (
+            "https://hooks.slack.com/services/T0/B0/hookpath",
+            "Bearer Zx81kQ",
+        );
+        crate::tools::init_test_tools().await;
+        let secrets = ["hookpath", "Zx81kQ", "huntertwo", "shapelesssecret"];
+        let json_body = json!({"url": hook, "note": format!("sent {bearer}")}).to_string();
+        let text_body = format!("rejected {bearer} for {hook}");
+        let (lookup, mut around, mut header_sets) = (lookup_tool(), lookup_tool(), lookup_tool());
+        around.name = "SearchAround".to_string();
+        header_sets.name = "ListHeaderSets".to_string();
+        let oversized_cookies = json!({
+            "set-cookie": ["shapelesssecret"],
+            "pad": "x".repeat(MAX_TOOL_RESULT_BYTES),
+        })
+        .to_string();
+        let oversized = json!({
+            "took": 1,
+            "hits": [{"passcode": "huntertwo"}],
+            "pad": "x".repeat(MAX_TOOL_RESULT_BYTES),
+        })
+        .to_string();
+        // Over the limit only until its password is redacted.
+        let oversized_password = json!({
+            "password": "x".repeat(MAX_TOOL_RESULT_BYTES),
+            "note": format!("sent {bearer}"),
+        })
+        .to_string();
+        let dashboard = json!({"dashboard_id": "d1"});
+        for detail in [DetailLevel::Summary, DetailLevel::Full] {
+            let mut calls = vec![
+                (
+                    "oversized password, under the limit once redacted",
+                    client_answering("200 OK", oversized_password.clone().into_bytes()).await,
+                    &lookup,
+                    dashboard.clone(),
+                    None,
+                ),
+                (
+                    "200 OK",
+                    client_answering("200 OK", json_body.clone().into_bytes()).await,
+                    &lookup,
+                    dashboard.clone(),
+                    None,
+                ),
+                (
+                    "403",
+                    client_answering("403 Forbidden", text_body.clone().into_bytes()).await,
+                    &lookup,
+                    dashboard.clone(),
+                    Some(true),
+                ),
+            ];
+            // Over-limit bodies the filter cuts; list normalization drops the `set-cookie` key
+            // itself.
+            let (case, tool, body) = if detail == DetailLevel::Summary {
+                ("oversized search, cut by the filter", &around, &oversized)
+            } else {
+                (
+                    "oversized set-cookie, unwrapped into items",
+                    &header_sets,
+                    &oversized_cookies,
+                )
+            };
+            let client = client_answering("200 OK", body.clone().into_bytes()).await;
+            calls.push((case, client, tool, dashboard.clone(), None));
+            for (case, client, tool, arguments, failed) in calls {
+                let result =
+                    execute_tool(&client, "acme", tool, arguments, &detail, None, None).await;
+                let text = text_of(&result);
+                assert_eq!(result.is_error, failed, "{case} {detail}: {text}");
+                assert!(text.contains("[REDACTED]"), "{case} {detail}: {text}");
+                assert!(
+                    !secrets.iter().any(|secret| text.contains(secret)),
+                    "{case} {detail}: {text}"
                 );
             }
         }

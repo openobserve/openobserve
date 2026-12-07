@@ -397,7 +397,7 @@ impl FolderWrites for LiveFolderWrites<'_> {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "AutoObserve", "operation": "list"})),
-        ("x-o2-mcp" = json!({"description": "List the AutoObserve entity types, analyzers and marks", "category": "autoobserve"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List the AutoObserve entity types, analyzers and marks", "category": "autoobserve"}))
     )
 )]
 pub async fn entity_types(Path(_org_id): Path<String>) -> Response {
@@ -428,7 +428,7 @@ pub async fn entity_types(Path(_org_id): Path<String>) -> Response {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "AutoObserve", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get the AutoObserve monitoring coverage matrix", "category": "autoobserve"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get the AutoObserve monitoring coverage matrix", "category": "autoobserve"}))
     )
 )]
 pub async fn coverage(
@@ -479,7 +479,7 @@ pub async fn coverage(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "AutoObserve", "operation": "list"})),
-        ("x-o2-mcp" = json!({"description": "Get daily AutoObserve coverage snapshots", "category": "autoobserve"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get daily AutoObserve coverage snapshots", "category": "autoobserve"}))
     )
 )]
 pub async fn coverage_history(
@@ -574,7 +574,7 @@ pub async fn writable_folders(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "AutoObserve", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get AutoObserve stream volume series with their usual level", "category": "autoobserve"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get AutoObserve stream volume series with their usual level", "category": "autoobserve"}))
     )
 )]
 pub async fn stream_volume(
@@ -630,7 +630,7 @@ pub async fn stream_volume(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "AutoObserve", "operation": "list"})),
-        ("x-o2-mcp" = json!({"description": "List AutoObserve suggestions", "category": "autoobserve"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List AutoObserve suggestions", "category": "autoobserve"}))
     )
 )]
 pub async fn suggestions(
@@ -693,7 +693,7 @@ pub async fn suggestions(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "AutoObserve", "operation": "list"})),
-        ("x-o2-mcp" = json!({"description": "List AutoObserve marks such as protected alerts", "category": "autoobserve"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List AutoObserve marks such as protected alerts", "category": "autoobserve"}))
     )
 )]
 pub async fn list_marks(
@@ -747,7 +747,7 @@ pub async fn list_marks(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "AutoObserve", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Protect an alert group from AutoObserve investigation skips", "category": "autoobserve"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Protect an alert group from AutoObserve investigation skips", "category": "autoobserve"}))
     )
 )]
 pub async fn put_mark(
@@ -812,7 +812,7 @@ pub async fn put_mark(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "AutoObserve", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"description": "Remove an AutoObserve mark from an alert group", "category": "autoobserve", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Remove an AutoObserve mark from an alert group", "category": "autoobserve", "requires_confirmation": true}))
     )
 )]
 pub async fn delete_mark(

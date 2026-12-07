@@ -305,6 +305,12 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
   },
   {
     fg: "--color-timeline-dot-fg",
+    bg: "--color-timeline-dot-warning",
+    category: "text",
+    why: "a timeline label pill draws its time inside the dot",
+  },
+  {
+    fg: "--color-timeline-dot-fg",
     bg: "--color-timeline-dot-info",
     category: "text",
     why: "a timeline label pill draws its time inside the dot",

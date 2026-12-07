@@ -73,7 +73,7 @@ struct ServiceRow {
         ("Authorization" = [])
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Service Streams", "operation": "list"}))
     )
 )]
@@ -139,7 +139,7 @@ pub async fn get_dimension_analytics(
     ),
     security(("Authorization" = [])),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Service Streams", "operation": "list"}))
     )
 )]
@@ -492,7 +492,7 @@ impl CorrelationRequest {
     ),
     security(("Authorization" = [])),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Service Streams", "operation": "list"}))
     )
 )]
@@ -540,7 +540,7 @@ pub async fn get_identity_config(
     ),
     security(("Authorization" = [])),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Service Streams", "operation": "update"}))
     )
 )]

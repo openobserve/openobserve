@@ -26,6 +26,12 @@ export const RUN_STALE_US = 5 * 60 * 1_000_000;
 // A live run on a fast clock must not be taken over; a stamp further ahead would lock the pack.
 const MAX_CLOCK_SKEW_US = 5 * 60 * 1_000_000;
 
+const ENDED_RUNS_KEY = "starter_pack.ended_runs";
+
+// Runs this page started; a run lives in its page, so a reload ends every one of them.
+const startedHere = new Set<string>();
+let tabListenersAttached = false;
+
 const keyPrefix = (packId: string) => `starter_pack.${packId}.`;
 
 const recordKey = (packId: string, installId: string) => `${keyPrefix(packId)}${installId}`;
@@ -35,6 +41,43 @@ export const isRunning = (record: PackInstallRecord, nowUs: number): boolean => 
   const quietUs = nowUs - (record.updatedAt ?? record.installedAt ?? 0);
   return record.status === "installing" && quietUs < RUN_STALE_US && quietUs >= -MAX_CLOCK_SKEW_US;
 };
+
+const readEndedRuns = (): string[] => {
+  try {
+    const ids = JSON.parse(sessionStorage.getItem(ENDED_RUNS_KEY) ?? "[]");
+    return Array.isArray(ids) ? ids : [];
+  } catch {
+    return [];
+  }
+};
+
+const writeEndedRuns = (ids: string[]) => {
+  try {
+    sessionStorage.setItem(ENDED_RUNS_KEY, JSON.stringify(ids));
+  } catch {
+    // Without session storage a reloaded tab waits out the quiet window, as other tabs do.
+  }
+};
+
+// A page kept for back/forward resumes its runs, and a duplicated tab copies session storage.
+const attachTabListeners = () => {
+  if (tabListenersAttached || typeof window === "undefined") return;
+  tabListenersAttached = true;
+  window.addEventListener("pagehide", (event) => {
+    if (event.persisted || !startedHere.size) return;
+    writeEndedRuns([...new Set([...readEndedRuns(), ...startedHere])]);
+  });
+};
+
+/** Notes a run this page started, so this tab reads it as stopped once the page unloads. */
+export const markRunStartedHere = (runId: string) => {
+  attachTabListeners();
+  startedHere.add(runId);
+};
+
+/** A run counts as live unless this tab's earlier page started it, since that page took it down. */
+export const isLiveRun = (record: PackInstallRecord, nowUs: number): boolean =>
+  isRunning(record, nowUs) && !(record.runId && readEndedRuns().includes(record.runId));
 
 const stamp = (value: unknown) => (Number.isFinite(value) ? (value as number) : undefined);
 

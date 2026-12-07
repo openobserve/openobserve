@@ -45,6 +45,9 @@ import macos from "./content/macos";
 import gcp from "./content/gcp";
 import otlpTraces from "./content/otlpTraces";
 import nvidiaDcgm from "./content/nvidiaDcgm";
+import snmp from "./content/snmp";
+import gnmi from "./content/gnmi";
+import redfish from "./content/redfish";
 
 /**
  * Given per-org substitutions and the caller's `t`, returns a data source's
@@ -79,6 +82,9 @@ const registry: Record<string, DataSourceCardBuilder> = {
   gcp,
   otlpTraces,
   nvidiaDcgm,
+  snmp,
+  gnmi,
+  redfish,
 };
 
 /** Whether a data source slug has an in-repo rich setup card. */

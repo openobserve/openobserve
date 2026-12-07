@@ -32,7 +32,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       class="text-text-body m-0 text-sm wrap-anywhere whitespace-pre-wrap"
       data-test="autoresolve-outcome-summary"
     >
-      {{ outcome.system_summary }}
+      {{ unreachable ?? outcome.system_summary }}
     </p>
     <OText
       v-if="plansRefused && cause"
@@ -59,7 +59,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       />
     </template>
     <OInlineNotice
-      v-if="error"
+      v-if="error && !unreachable"
       variant="error"
       wrap
       class="self-start"
@@ -140,6 +140,10 @@ const endedLine = computed(() => {
 });
 
 const needs = computed(() => needsText(props.outcome.explanation, t));
+// Which MCP did not answer is what happened; the agent's words below are the detail.
+const unreachable = computed(
+  () => (props.outcome.mcp_unreachable && props.outcome.error?.trim()) || null,
+);
 
 const verdictLabel = computed(() => {
   if (props.cantFix) return t("autoresolve.state.cantFix");

@@ -13,9 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::mem::size_of;
-
-use config::meta::resources::{MAX_QUERY_CHARS, MatchTier, ResourceRoute, ResourceSummary};
+use config::meta::resources::{MAX_QUERY_CHARS, MatchTier, ResourceSummary};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 use super::SearchError;
@@ -45,13 +43,6 @@ impl IndexedRecord {
             normalized_name,
             word_starts,
         }
-    }
-
-    pub fn allocated_bytes(&self) -> usize {
-        summary_heap(&self.summary)
-            + self.normalized_name.capacity()
-            + optional_capacity(&self.normalized_email)
-            + self.word_starts.capacity() * size_of::<usize>()
     }
 }
 
@@ -118,46 +109,8 @@ pub fn normalize(value: &str) -> String {
         .join(" ")
 }
 
-pub(super) fn summary_heap(summary: &ResourceSummary) -> usize {
-    summary.id.capacity()
-        + summary.name.capacity()
-        + optional_capacity(&summary.folder_id)
-        + optional_capacity(&summary.folder_name)
-        + optional_capacity(&summary.email)
-        + route_bytes(&summary.route_ref)
-}
-
 fn is_word_separator(ch: char) -> bool {
     ch.is_whitespace() || matches!(ch, '-' | '_' | '.' | '/')
-}
-
-fn optional_capacity(value: &Option<String>) -> usize {
-    value.as_ref().map_or(0, String::capacity)
-}
-
-fn route_bytes(route: &ResourceRoute) -> usize {
-    match route {
-        ResourceRoute::Dashboard {
-            dashboard_id,
-            folder_id,
-        } => dashboard_id.capacity() + folder_id.capacity(),
-        ResourceRoute::Alert {
-            alert_id,
-            folder_id,
-            ..
-        } => alert_id.capacity() + folder_id.capacity(),
-        ResourceRoute::Stream {
-            stream_type,
-            stream_name,
-        } => stream_type.capacity() + stream_name.capacity(),
-        ResourceRoute::Function { function_name } => function_name.capacity(),
-        ResourceRoute::Pipeline { pipeline_id } => pipeline_id.capacity(),
-        ResourceRoute::Synthetic {
-            check_id,
-            folder_id,
-        } => check_id.capacity() + folder_id.capacity(),
-        ResourceRoute::User { email } => email.capacity(),
-    }
 }
 
 #[cfg(test)]

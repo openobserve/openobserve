@@ -114,7 +114,7 @@ struct StreamScope {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
     )
 )]
 #[cfg(feature = "enterprise")]
@@ -289,7 +289,7 @@ pub async fn get_edge_history(
         (status = 403, description = "Forbidden - Enterprise feature"),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Traces", "operation": "list"}))
     )
 )]

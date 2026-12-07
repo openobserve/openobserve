@@ -24,8 +24,9 @@ vi.mock("@/components/ai-assistant/entry/AiEntryButton.vue", async () => {
   return {
     __esModule: true,
     default: defineComponent({
-      props: { dataTest: String },
-      setup: (props) => () => h("button", { "data-test": props.dataTest }),
+      name: "AiEntryButton",
+      props: { dataTest: String, label: String, build: Function },
+      setup: (props) => () => h("button", { "data-test": props.dataTest }, props.label),
     }),
   };
 });
@@ -53,6 +54,9 @@ const mockSearchObj = reactive({
     },
   },
 });
+
+const buildTracingQueryPrompt = vi.hoisted(() => vi.fn((input: unknown) => input));
+vi.mock("@/utils/assistant/prompts", () => ({ buildTracingQueryPrompt }));
 
 // vi.mock() is hoisted by Vitest — the component receives the mock before
 // the real useTraces module is ever imported.
@@ -314,6 +318,49 @@ describe("TracesNoEventsState", () => {
       );
 
       localWrapper.unmount();
+    });
+  });
+
+  describe("query execution warning", () => {
+    it("shows the Logs warning banner with the server text above the empty state", () => {
+      const local = mountComponentWithStore({
+        functionError: "Arrow error: Divide by zero error",
+      });
+      const banner = local.find('[data-test="traces-no-events-query-error"]');
+      expect(banner.exists()).toBe(true);
+      expect(banner.text()).toContain(i18n.global.t("logs.noEvents.queryWarning"));
+      expect(banner.text()).toContain("Divide by zero");
+      expect(local.find('[data-test="o-empty-state"]').text()).toContain(
+        i18n.global.t("traces.noEvents.title"),
+      );
+      local.unmount();
+    });
+
+    it("troubleshoots the function error under the banner, even with a jump to data", async () => {
+      const local = mountComponentWithStore({
+        functionError: "Arrow error: Divide by zero error",
+        streamDocTimeRange: { min: 1_000_000, max: 10_000_000 },
+        queryWindowUs: { start: 100_000_000, end: 200_000_000 },
+      });
+      for (let i = 0; i < 3; i++) {
+        await vi.dynamicImportSettled();
+        await flushPromises();
+      }
+      const door = local.find('[data-test="ai-entry-query-error-troubleshoot"]');
+      expect(door.text()).toBe(i18n.global.t("assistant.entry.troubleshootQuery"));
+      expect(local.find('[data-test="ai-entry-empty-result-troubleshoot"]').exists()).toBe(false);
+      await local.findComponent({ name: "AiEntryButton" }).props("build")();
+      expect(buildTracingQueryPrompt).toHaveBeenLastCalledWith(
+        expect.objectContaining({ error: "Arrow error: Divide by zero error" }),
+      );
+      local.unmount();
+    });
+
+    it("shows no banner without a function error", () => {
+      expect(wrapper.find('[data-test="traces-no-events-query-error"]').exists()).toBe(false);
+      const local = mountComponentWithStore({ functionError: "" });
+      expect(local.find('[data-test="traces-no-events-query-error"]').exists()).toBe(false);
+      local.unmount();
     });
   });
 });

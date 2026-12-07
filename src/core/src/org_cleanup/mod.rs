@@ -1621,9 +1621,7 @@ async fn step_delete_db_resources(org_id: &str) -> Result<(), anyhow::Error> {
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/org_telephony: {e}"))?;
     delete_org_fleet_resources(org_id).await?;
-    crate::db::kv::delete_by_org(org_id)
-        .await
-        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/kv_store: {e}"))?;
+    delete_org_kv_resources(org_id).await?;
     rum_pa::delete_by_org(org_id)
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/rum_pa: {e}"))?;
@@ -1770,6 +1768,15 @@ async fn delete_org_service_rows(org_id: &str) -> Result<(), anyhow::Error> {
         .await
         .map_err(|e| anyhow::anyhow!("step_delete_db_resources/service_where_summary: {e}"))?;
     Ok(())
+}
+
+async fn delete_org_kv_resources(org_id: &str) -> Result<(), anyhow::Error> {
+    crate::db::kv::delete_by_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/kv_store: {e}"))?;
+    infra::mcp_oauth::grant::delete_org(org_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("step_delete_db_resources/mcp_oauth: {e}"))
 }
 
 async fn step_delete_scheduler_triggers(org_id: &str) -> Result<(), anyhow::Error> {
@@ -5284,6 +5291,7 @@ mod tests {
             rows: Default::default(),
             first: false,
             moved_to: None,
+            retired_at: None,
             created_at: 1,
             updated_at: 1,
         }

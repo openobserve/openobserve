@@ -358,7 +358,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OTooltip :content="refreshTooltip" />
         </OButton>
         <ODropdown
-          v-if="(viewOnly || simplifiedPanelView) && aiMenuShown"
+          v-if="assistantMenuItemsShown || exploreMenuItemsShown"
           side="bottom"
           align="end"
         >
@@ -366,14 +366,41 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OButton
               variant="ghost"
               size="icon"
-              :aria-label="t('assistant.entry.panelActions')"
-              :data-test="`dashboard-panel-${props.data.title}-ai-menu`"
+              :aria-label="
+                exploreMenuItemsShown
+                  ? t('dashboard.moreActions')
+                  : t('assistant.entry.panelActions')
+              "
+              :data-test="
+                exploreMenuItemsShown
+                  ? 'panel-explore-actions-btn'
+                  : `dashboard-panel-${props.data.title}-ai-menu`
+              "
             >
               <OIcon name="more-vert" size="sm" />
             </OButton>
           </template>
-          <AiEntryButton v-bind="panelDoor('explain')" appearance="menu-item" />
-          <AiEntryButton v-bind="panelDoor('add_to_chat')" appearance="menu-item" />
+          <template v-if="assistantMenuItemsShown">
+            <AiEntryButton v-bind="panelDoor('explain')" appearance="menu-item" />
+            <AiEntryButton v-bind="panelDoor('add_to_chat')" appearance="menu-item" />
+          </template>
+          <ODropdownSeparator v-if="assistantMenuItemsShown && exploreMenuItemsShown" />
+          <template v-if="exploreMenuItemsShown">
+            <ODropdownItem
+              data-test="panel-explore-create-alert"
+              icon-left="shield-alert-outline"
+              @select="$emit('exploreCreateAlert', props.data)"
+            >
+              {{ t("dashboard.panelContainer.exploreCreateAlert") }}
+            </ODropdownItem>
+            <ODropdownItem
+              data-test="panel-explore-add-to-dashboard"
+              icon-left="dashboard"
+              @select="$emit('exploreAddToDashboard', props.data)"
+            >
+              {{ t("dashboard.panelContainer.exploreAddToDashboard") }}
+            </ODropdownItem>
+          </template>
         </ODropdown>
         <!-- simplifiedPanelView panels are ephemeral (Insights / Drill down): delete without a confirm -->
         <OButton
@@ -388,33 +415,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <OTooltip side="bottom" :content="t('panel.deletePanel')" />
         </OButton>
 
-        <!-- Only in viewOnly, so it can never sit beside the panel's own Create alert. -->
-        <ODropdown v-if="viewOnly && exploreActions" side="bottom" align="end">
-          <template #trigger>
-            <OButton
-              :aria-label="t('dashboard.moreActions')"
-              variant="ghost"
-              size="icon"
-              data-test="panel-explore-actions-btn"
-            >
-              <OIcon name="more-vert" size="sm" />
-            </OButton>
-          </template>
-          <ODropdownItem
-            data-test="panel-explore-create-alert"
-            icon-left="shield-alert-outline"
-            @select="$emit('exploreCreateAlert', props.data)"
-          >
-            {{ t("dashboard.panelContainer.exploreCreateAlert") }}
-          </ODropdownItem>
-          <ODropdownItem
-            data-test="panel-explore-add-to-dashboard"
-            icon-left="dashboard"
-            @select="$emit('exploreAddToDashboard', props.data)"
-          >
-            {{ t("dashboard.panelContainer.exploreAddToDashboard") }}
-          </ODropdownItem>
-        </ODropdown>
         <!-- Dropdown menu (shown when simplifiedPanelView is false) -->
         <ODropdown side="bottom" align="end" v-if="!viewOnly && !simplifiedPanelView">
           <template #trigger>
@@ -776,6 +776,7 @@ import OBadge from "@/lib/core/Badge/OBadge.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
+import ODropdownSeparator from "@/lib/overlay/Dropdown/ODropdownSeparator.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { isEqual } from "lodash-es";
@@ -887,6 +888,7 @@ export default defineComponent({
     OIcon,
     ODropdown,
     ODropdownItem,
+    ODropdownSeparator,
     OTooltip,
     OTruncatedText,
     CreateAlertAction,
@@ -1211,11 +1213,16 @@ export default defineComponent({
       if (isCurrentlyHoveredPanel.value || isMobile.value) return narrowHide;
       return `invisible pointer-events-none ${narrowHide}`.trim();
     });
-    // The view-only menu holds only assistant items, so it goes when the doors would hide.
+    // Assistant items leave the view-only menu when the doors would hide.
     const assistantGate = useAssistantGate();
     const aiMenuShown = computed(
       () => !["loading", "not_entitled", "not_configured"].includes(assistantGate.value),
     );
+    const assistantMenuItemsShown = computed(
+      () => (props.viewOnly || props.simplifiedPanelView) && aiMenuShown.value,
+    );
+    // Only in viewOnly, so it can never sit beside the panel's own Create alert.
+    const exploreMenuItemsShown = computed(() => props.viewOnly && props.exploreActions);
 
     //for edit panel
     const onEditPanel = (data: any, focus?: PanelEditorFocusTarget) => {
@@ -1691,7 +1698,8 @@ export default defineComponent({
 
     return {
       panelDoor,
-      aiMenuShown,
+      assistantMenuItemsShown,
+      exploreMenuItemsShown,
       props,
       goToLogsLocked,
       goToLogsLockedReason,

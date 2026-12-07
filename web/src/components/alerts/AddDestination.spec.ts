@@ -19,6 +19,7 @@
 // prebuilt coupling (child form @submit → composable save).
 
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
+import { markFullConfigLoaded } from "@/composables/useFullConfigLoad";
 import { mount, flushPromises } from "@vue/test-utils";
 import { nextTick } from "vue";
 import i18n from "@/locales";
@@ -169,6 +170,8 @@ async function toCustomHttp(w: any) {
   await nextTick();
   return form;
 }
+
+beforeEach(() => markFullConfigLoaded("default"));
 
 describe("AddDestination - rendering", () => {
   it("renders the title (create mode)", () => {

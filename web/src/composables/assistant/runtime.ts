@@ -283,6 +283,8 @@ function buildRuntime(): AssistantRuntime {
       (sids) => pruneQueryRuns(new Set(sids)),
     );
     const capability = createAssistantCapability(capabilityDeps(context));
+    // Live sync reads the history, so the list learns of it only after both exist.
+    const liveSyncRef = shallowRef<LiveSync | null>(null);
     const history = createAssistantHistory({
       ...historyDeps(
         context,
@@ -291,6 +293,7 @@ function buildRuntime(): AssistantRuntime {
         deps,
       ),
       approvals: () => approvals,
+      polls: (org) => liveSyncRef.value?.polls(org) ?? false,
     });
     deps.history = history;
     const hosts = createHostRegistry();
@@ -322,6 +325,7 @@ function buildRuntime(): AssistantRuntime {
       refreshUsage(hint.org);
     });
     const liveSync = createLiveSync(liveSyncDeps(context, capability, hints, history));
+    liveSyncRef.value = liveSync;
     const runs = createRuns(
       runsDeps(
         context,
@@ -446,7 +450,10 @@ function watchActiveChats(
     lapse = undefined;
     const ms = assistantService.activeListValidFor(org);
     if (live.polls(org) || ms === undefined) return;
-    lapse = setTimeout(() => void observer.refetch(), Math.min(ms, 2 ** 31 - 1));
+    lapse = setTimeout(
+      () => void observer.refetch({ cancelRefetch: false }),
+      Math.min(ms, 2 ** 31 - 1),
+    );
   };
   const report = (result: QueryObserverResult<ChatsPage, Error>) => {
     if ((result.isFetched || result.isError) && result.data) onChats(result.data.chats);
@@ -491,7 +498,11 @@ function liveSyncDeps(
     protocol: () => apiProtocol(baseUrl()),
     visible: () => typeof document === "undefined" || document.visibilityState !== "hidden",
     onLifecycle: domLifecycle,
-    read: (org) => queryClient.invalidateQueries({ queryKey: assistantKeys.activeChats(org) }),
+    read: (org) =>
+      queryClient.invalidateQueries(
+        { queryKey: assistantKeys.activeChats(org) },
+        { cancelRefetch: false },
+      ),
     // The active list has its own coalesced read; this one refreshes the history pages only.
     readHistory: (org) =>
       void queryClient.invalidateQueries({
@@ -526,7 +537,10 @@ function runsDeps(
     serverMode: () => capability().capability.value.persistence,
     watchActive: (org, onChats) => watchActiveChats(org, onChats, liveSync),
     invalidateActive: (org) =>
-      void queryClient.invalidateQueries({ queryKey: assistantKeys.activeChats(org) }),
+      void queryClient.invalidateQueries(
+        { queryKey: assistantKeys.activeChats(org) },
+        { cancelRefetch: false },
+      ),
     reveal: (invoker) =>
       getAssistantRuntime().openAssistant({
         entryKind: "header_button",
@@ -592,6 +606,11 @@ function historyDeps(
       if (typeof document === "undefined") return () => undefined;
       document.addEventListener("visibilitychange", cb);
       return () => document.removeEventListener("visibilitychange", cb);
+    },
+    onFocus(cb) {
+      if (typeof window === "undefined") return () => undefined;
+      window.addEventListener("focus", cb);
+      return () => window.removeEventListener("focus", cb);
     },
     toast: (options) => void toast(options),
     userHash: () => (deps.hints as AssistantHintChannel).userHash(),

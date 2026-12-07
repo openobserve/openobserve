@@ -892,6 +892,7 @@ export default defineComponent({
       editorDraft: alertEditorDraft,
       modelValue: () => props.modelValue,
     });
+    alertForm.onBeforeConflictReload(() => alertEditorDraft.draft.discard());
     onFormSaved = (folderId) => {
       void calibrationHandoff.recordSaved();
       alertEditorDraft.handleSaved(folderId);

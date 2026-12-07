@@ -18,7 +18,10 @@ use std::{collections::HashMap as StdHashMap, str::FromStr};
 use axum::{
     Json,
     extract::{OriginalUri, Path, Query},
-    http::StatusCode,
+    http::{
+        HeaderMap, HeaderValue, StatusCode,
+        header::{ETAG, IF_MATCH},
+    },
     response::{IntoResponse, Response},
 };
 use axum_extra::extract::Query as ExtraQuery;
@@ -395,7 +398,7 @@ fn strip_anomaly_runtime_state(obj: &mut serde_json::Map<String, serde_json::Val
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "create"})),
-        ("x-o2-mcp" = json!({"description": "Create a new alert rule with flexible query options. IMPORTANT: Keep a name the user gave exactly as written (it may not contain spaces, /, :, #, ?, &, % or quotes); use snake_case only for a name you pick yourself. Destinations must name existing destinations and may be empty. QueryCondition supports 3 query types: (1) Custom - uses conditions, aggregation, vrl_function, search_event_type, multi_time_range; (2) SQL - uses sql, vrl_function, search_event_type; (3) PromQL - uses promql, promql_condition, multi_time_range", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Create a new alert rule with flexible query options. Set the top-level folder argument to the destination alert folder ID. IMPORTANT: Keep a name the user gave exactly as written (it may not contain spaces, /, :, #, ?, &, % or quotes); use snake_case only for a name you pick yourself. Destinations must name existing destinations and may be empty. QueryCondition supports 3 query types: (1) Custom - uses conditions, aggregation, vrl_function, search_event_type, multi_time_range; (2) SQL - uses sql, vrl_function, search_event_type; (3) PromQL - uses promql, promql_condition, multi_time_range", "category": "alerts"}))
     )
 )]
 pub async fn create_alert(
@@ -1168,7 +1171,7 @@ fn composite_field_error(
     request_body(content = inline(ValidateCompositeRequestBody), content_type = "application/json"),
     responses((status = 200, body = crate::models::alerts::responses::CompositeValidationResponse)),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "create"}))
     )
 )]
@@ -1361,7 +1364,7 @@ pub async fn validate_composite_alert(
     ),
     responses((status = 200, body = crate::models::alerts::responses::CompositeReferencesResponse)),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "list"}))
     )
 )]
@@ -1494,7 +1497,7 @@ const COMPOSITE_TIMELINE_DEFAULT_WINDOW_MICROS: i64 = 14_400_000_000;
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Composite alert per-child status timeline", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Composite alert per-child status timeline", "category": "alerts"}))
     )
 )]
 pub async fn get_composite_timeline(
@@ -2061,7 +2064,7 @@ pub async fn list_alert_group_transitions(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get alert details by ID", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get alert details by ID", "category": "alerts"}))
     )
 )]
 pub async fn get_alert(
@@ -2080,8 +2083,9 @@ pub async fn get_alert(
         }
     };
     let client = get_orm_client_rw().await;
-    match alert::get_by_id(client, &org_id, alert_id).await {
-        Ok((_, alert)) => {
+    // The cache can lag a save, so the body and its version come from the same row.
+    match alert::get_for_edit(client, &org_id, alert_id).await {
+        Ok((_, alert, version)) => {
             #[cfg(feature = "enterprise")]
             if let Err(resp) = security::guard_siem(
                 &org_id,
@@ -2101,6 +2105,7 @@ pub async fn get_alert(
                 locked_target_names(&org_id, &alert.workflows, alert.oncall_team.as_deref()).await;
             let mut resp_body: GetAlertResponseBody = (alert, scheduled_job).into();
             resp_body.locked_target_names = locked_names;
+            resp_body.version = Some(version);
             MetaHttpResponse::json(resp_body)
         }
         Err(AlertError::AlertNotFound) => {
@@ -2162,7 +2167,7 @@ pub async fn get_alert(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Export alert as JSON", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Export alert as JSON", "category": "alerts"}))
     )
 )]
 pub async fn export_alert(
@@ -2261,7 +2266,7 @@ pub async fn export_alert(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 pub async fn clone_alert(
@@ -2526,7 +2531,7 @@ pub async fn clone_alert(
     tag = "Alerts",
     operation_id = "UpdateAlert",
     summary = "Update alert configuration",
-    description = "Updates an existing alert's configuration including conditions, queries, thresholds, notification destinations, and scheduling. Allows users to modify alert behavior and settings as monitoring requirements change.",
+    description = "Updates an existing alert's configuration including conditions, queries, thresholds, notification destinations, and scheduling. Allows users to modify alert behavior and settings as monitoring requirements change. Send the `version` from GetAlert as `If-Match` to save only if nobody changed the alert since: a stale version returns 409 with error_detail \"alert_edit_conflict\", and a conditional save returns the new version as `ETag`. Without `If-Match` the save is unconditional. Composite and anomaly detection alerts have no version and ignore `If-Match`.",
     security(
         ("Authorization"= [])
     ),
@@ -2534,21 +2539,24 @@ pub async fn clone_alert(
         ("org_id" = String, Path, description = "Organization name"),
         ("alert_id" = String, Path, description = "Alert ID"),
         ("folder" = Option<String>, Query, description = "Folder ID (Required if RBAC enabled)"),
+        ("If-Match" = Option<String>, Header, description = "The alert's `version` from GetAlert; the save fails with 409 once another save landed"),
       ),
     request_body(content = inline(UpdateAlertRequestBody), description = "Alert data", content_type = "application/json"),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = MetaHttpResponse),
         (status = 400, description = "Error",   content_type = "application/json", body = ()),
         (status = 403, description = "Forbidden", content_type = "application/json", body = ()),
+        (status = 409, description = "The alert changed since the If-Match version was read", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Update an existing alert", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Update an existing alert", "category": "alerts"}))
     )
 )]
 pub async fn update_alert(
     Path((org_id, alert_id)): Path<(String, String)>,
     Headers(user_email): Headers<UserEmail>,
+    headers: HeaderMap,
     Json(req_body): Json<UpdateAlertRequestBody>,
 ) -> Response {
     let alert_id_str = alert_id.clone();
@@ -2557,6 +2565,10 @@ pub async fn update_alert(
         Err(_) => {
             return MetaHttpResponse::not_found(format!("invalid alert id {alert_id}"));
         }
+    };
+    let expected_us = match if_match_version(&headers) {
+        Ok(expected_us) => expected_us,
+        Err(resp) => return resp,
     };
 
     // Explicit anomaly detection path (enterprise only).
@@ -2640,11 +2652,22 @@ pub async fn update_alert(
     }
 
     let client = get_orm_client_rw().await;
-    match alert::update(client, &org_id, None, alert).await {
-        Ok(v) => MetaHttpResponse::json(
-            MetaHttpResponse::message(StatusCode::OK, "Alert Updated").with_warnings(
-                save_warnings(&org_id, &v, workflows_locked(), oncall_locked()).await,
+    let saved = match expected_us {
+        Some(us) => alert::update_if_unchanged(client, &org_id, alert, us)
+            .await
+            .map(|(v, version)| (v, Some(version))),
+        None => alert::update(client, &org_id, None, alert)
+            .await
+            .map(|v| (v, None)),
+    };
+    match saved {
+        Ok((v, version)) => with_etag(
+            MetaHttpResponse::json(
+                MetaHttpResponse::message(StatusCode::OK, "Alert Updated").with_warnings(
+                    save_warnings(&org_id, &v, workflows_locked(), oncall_locked()).await,
+                ),
             ),
+            version,
         ),
         Err(AlertError::AlertNotFound) => {
             #[cfg(not(feature = "enterprise"))]
@@ -2680,6 +2703,13 @@ async fn build_and_run_anomaly_update(
 
     if let Some(resp) = crate::request::anomaly_detection::disabled_response() {
         return resp;
+    }
+    // Neither an alert nor an anomaly config of this org: the same 404 the OSS path gives,
+    // not the 500 a later "Config not found" would map to (o2-enterprise#3566).
+    match openobserve_core::anomaly_detection::get_config(org_id, anomaly_id).await {
+        Ok(Some(_)) => {}
+        Ok(None) => return MetaHttpResponse::not_found(format!("alert {anomaly_id} not found")),
+        Err(e) => return MetaHttpResponse::internal_error(e.to_string()),
     }
     // A folder_id on the update is a move, and the route gate only covers `?folder=`.
     if let Some(folder) = fields.folder_id.as_deref().filter(|f| !f.is_empty())
@@ -2746,6 +2776,32 @@ async fn build_and_run_anomaly_update(
     }
 }
 
+/// The version an `If-Match` names; `*` and no header mean an unconditional save.
+fn if_match_version(headers: &HeaderMap) -> Result<Option<i64>, Response> {
+    let Some(value) = headers.get(IF_MATCH) else {
+        return Ok(None);
+    };
+    let tag = value.to_str().unwrap_or_default().trim();
+    if tag == "*" {
+        return Ok(None);
+    }
+    let tag = tag.strip_prefix("W/").unwrap_or(tag);
+    let tag = tag
+        .strip_prefix('"')
+        .and_then(|t| t.strip_suffix('"'))
+        .unwrap_or(tag);
+    tag.parse::<i64>().map(Some).map_err(|_| {
+        MetaHttpResponse::bad_request("If-Match must be the alert's version from GetAlert")
+    })
+}
+
+fn with_etag(mut resp: Response, version: Option<i64>) -> Response {
+    if let Some(value) = version.and_then(|v| HeaderValue::from_str(&format!("\"{v}\"")).ok()) {
+        resp.headers_mut().insert(ETAG, value);
+    }
+    resp
+}
+
 /// DeleteAlert
 #[utoipa::path(
     delete,
@@ -2770,7 +2826,7 @@ async fn build_and_run_anomaly_update(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"description": "Delete an alert by ID", "category": "alerts", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete an alert by ID", "category": "alerts", "requires_confirmation": true}))
     )
 )]
 pub async fn delete_alert(
@@ -3149,7 +3205,7 @@ pub struct AlertTagCount {
         (status = 403, description = "Forbidden", content_type = "application/json"),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "list"}))
     )
 )]
@@ -3283,9 +3339,11 @@ pub async fn list_alert_tags(
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "list"})),
         ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": true,
             "description": "List all alerts",
             "category": "alerts",
-            "summary_fields": ["name", "stream_name", "stream_type", "enabled", "is_real_time", "folder_id", "folder_name"]
+            "summary_fields": ["alert_id", "name", "stream_name", "stream_type", "enabled", "is_real_time", "folder_id", "folder_name"]
         }))
     )
 )]
@@ -4125,7 +4183,7 @@ async fn enrich_with_incidents(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Enable or disable an alert", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Enable or disable an alert", "category": "alerts"}))
     )
 )]
 pub async fn enable_alert(
@@ -4436,7 +4494,7 @@ pub async fn enable_alert_bulk(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Manually trigger an alert", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Manually trigger an alert", "category": "alerts"}))
     )
 )]
 pub async fn trigger_alert(
@@ -4594,7 +4652,7 @@ pub async fn trigger_alert(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 pub async fn retrain_alert(
@@ -4682,7 +4740,7 @@ async fn retrain_anomaly_alert(org_id: &str, alert_id: String, user_id: &str) ->
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Move alerts to another folder", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Move alerts to another folder", "category": "alerts"}))
     )
 )]
 pub async fn move_alerts(
@@ -4885,7 +4943,7 @@ async fn check_anomaly_move(org_id: &str, user_id: &str, id: &str) -> Result<(),
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "create"})),
-        ("x-o2-mcp" = json!({"description": "Generate SQL from natural language", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Generate SQL from natural language", "category": "alerts"}))
     )
 )]
 pub async fn generate_sql(
@@ -6151,5 +6209,70 @@ mod tests {
                 "{signature} must refuse a change to a detection's Sigma-compiled query"
             );
         }
+    }
+
+    fn if_match(value: &str) -> axum::http::HeaderMap {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(axum::http::header::IF_MATCH, value.parse().unwrap());
+        headers
+    }
+
+    #[test]
+    fn an_if_match_names_the_version_the_editor_read() {
+        let none = axum::http::HeaderMap::new();
+        assert_eq!(super::if_match_version(&none).ok(), Some(None));
+        assert_eq!(super::if_match_version(&if_match("*")).ok(), Some(None));
+        for tag in [
+            "1765000000123456",
+            "\"1765000000123456\"",
+            "W/\"1765000000123456\"",
+        ] {
+            let version = super::if_match_version(&if_match(tag)).ok();
+            assert_eq!(version, Some(Some(1_765_000_000_123_456)), "{tag}");
+        }
+        let bad = super::if_match_version(&if_match("\"abc\"")).unwrap_err();
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn a_conditional_save_hands_back_its_version() {
+        let resp = super::with_etag(Response::default(), Some(42));
+        assert_eq!(resp.headers()[axum::http::header::ETAG], "\"42\"");
+        let unconditional = super::with_etag(Response::default(), None);
+        assert!(
+            !unconditional
+                .headers()
+                .contains_key(axum::http::header::ETAG)
+        );
+    }
+
+    async fn json_of(resp: Response) -> serde_json::Value {
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_lost_save_is_a_conflict_the_editor_can_tell_apart() {
+        let resp: Response = AlertError::EditConflict.into();
+        assert_eq!(resp.status(), StatusCode::CONFLICT);
+        let other: Response = AlertError::CreateAlreadyExists.into();
+        assert_eq!(other.status(), StatusCode::CONFLICT);
+        assert_eq!(
+            json_of(resp).await["error_detail"],
+            openobserve_core::alerts::alert::EDIT_CONFLICT_DETAIL
+        );
+        assert!(json_of(other).await.get("error_detail").is_none());
+    }
+
+    #[test]
+    fn the_user_save_checks_the_version_it_was_sent() {
+        let text = include_str!("mod.rs");
+        let start = text.find("pub async fn update_alert(").expect("handler");
+        let body = &text[start..];
+        let body = &body[..body.find("\n}\n").expect("handler end")];
+        assert!(body.contains("if_match_version(&headers)"));
+        assert!(body.contains("alert::update_if_unchanged(client, &org_id, alert, us)"));
     }
 }

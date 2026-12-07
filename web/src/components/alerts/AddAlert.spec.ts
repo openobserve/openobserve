@@ -921,6 +921,147 @@ describe("AddAlert (OForm owner)", () => {
     });
   });
 
+  // Two tabs on one alert: the second save must not silently undo the first.
+  describe("edit conflicts", () => {
+    const stored = (overrides: Record<string, any> = {}) => ({
+      id: "alert-1",
+      version: 1765000000000001,
+      name: "existing_alert",
+      stream_type: "logs",
+      stream_name: "_rundata",
+      is_real_time: "false",
+      query_condition: {
+        type: "custom",
+        conditions: { filterType: "group", logicalOperator: "AND", groupId: "g1", conditions: [] },
+        sql: "",
+        promql: "",
+        aggregation: null,
+        promql_condition: null,
+        vrl_function: null,
+        multi_time_range: [],
+      },
+      trigger_condition: {
+        period: 10,
+        operator: ">=",
+        frequency: 10,
+        cron: "",
+        threshold: 5,
+        silence: 17,
+        frequency_type: "minutes",
+        timezone: "UTC",
+      },
+      destinations: ["email"],
+      context_attributes: {},
+      enabled: true,
+      description: "",
+      row_template: "",
+      row_template_type: "String",
+      ...overrides,
+    });
+    const conflict = {
+      response: {
+        status: 409,
+        data: {
+          code: 409,
+          message: "This alert was changed since you opened it.",
+          error_detail: "alert_edit_conflict",
+        },
+      },
+    };
+
+    it("sends the version it opened as If-Match and keeps it out of the form and payload", async () => {
+      wrapper = mountAlert({
+        isUpdated: true,
+        modelValue: stored(),
+        destinations: [{ name: "email" }],
+      });
+      await flushPromises();
+
+      expect(wrapper.vm.form.state.values.version).toBeUndefined();
+      expect(wrapper.vm.jsonEditorData.version).toBeUndefined();
+      await wrapper.vm.form.handleSubmit();
+      await flushPromises();
+
+      const [, payload, , version] = (alertsService.update_by_alert_id as any).mock.calls[0];
+      expect(version).toBe('"1765000000000001"');
+      expect(payload.version).toBeUndefined();
+    });
+
+    it("takes the version a save wrote, so a second save from this tab does not conflict", async () => {
+      (alertsService.update_by_alert_id as any).mockResolvedValueOnce({
+        data: { code: 200 },
+        headers: { etag: '"1765000000000002"' },
+      });
+      wrapper = mountAlert({
+        isUpdated: true,
+        modelValue: stored(),
+        destinations: [{ name: "email" }],
+      });
+      await flushPromises();
+
+      await wrapper.vm.form.handleSubmit();
+      await flushPromises();
+
+      expect(wrapper.vm.editVersion).toBe('"1765000000000002"');
+    });
+
+    it("on a conflict offers a reload that reopens the editor from the stored alert", async () => {
+      (alertsService.update_by_alert_id as any).mockRejectedValueOnce(conflict);
+      const reload = vi.fn();
+      const location = window.location;
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: { ...location, reload },
+      });
+      wrapper = mountAlert({
+        isUpdated: true,
+        modelValue: stored(),
+        destinations: [{ name: "email" }],
+      });
+      await flushPromises();
+      const discard = vi.spyOn(wrapper.vm.alertDraft, "discard");
+      wrapper.vm.form.setFieldValue("trigger_condition.threshold", 999);
+
+      await wrapper.vm.form.handleSubmit();
+      await flushPromises();
+
+      const shown = (toast as any).mock.calls.find(
+        ([options]: any[]) => options.message === i18n.global.t("alerts.messages.editConflict"),
+      )?.[0];
+      expect(shown).toEqual(expect.objectContaining({ variant: "error", timeout: 0 }));
+      expect(wrapper.vm.editVersion).toBe('"1765000000000001"');
+      expect(reload).not.toHaveBeenCalled();
+
+      shown.action.handler();
+
+      expect(discard).toHaveBeenCalled();
+      expect(reload).toHaveBeenCalledTimes(1);
+      Object.defineProperty(window, "location", { configurable: true, value: location });
+    });
+
+    it("keeps the plain error toast for a conflict that is not an edit conflict", async () => {
+      (alertsService.update_by_alert_id as any).mockRejectedValueOnce({
+        response: { status: 409, data: { code: 409, message: "Alert is the source of SLOs" } },
+      });
+      wrapper = mountAlert({
+        isUpdated: true,
+        modelValue: stored(),
+        destinations: [{ name: "email" }],
+      });
+      await flushPromises();
+
+      await wrapper.vm.form.handleSubmit();
+      await flushPromises();
+
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ variant: "error", message: "Alert is the source of SLOs" }),
+      );
+      expect(toast).not.toHaveBeenCalledWith(
+        expect.objectContaining({ message: i18n.global.t("alerts.messages.editConflict") }),
+      );
+    });
+  });
+
   // The right rail's Preview card holds the DATA preview for every non-composite
   // alert type; anomaly used to put its generated SQL there instead.
   describe("right-rail Preview card", () => {
@@ -1375,6 +1516,7 @@ describe("AddAlert (OForm owner)", () => {
           composite_condition: compositeCondition,
         }),
         expect.anything(),
+        null,
       );
     });
   });
