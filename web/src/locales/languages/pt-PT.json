@@ -4181,7 +4181,7 @@
           "note": "Acompanhe e gira incidentes com eficiência"
         },
         "sre_agent": {
-          "name": "Agente SRE",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "Operações e insights automatizados de SRE"
         },
         "ai_assistant": {
@@ -36350,6 +36350,7 @@
   "autoInvestigate": {
     "greeting": "O que devemos investigar?",
     "greetingNamed": "O que devemos investigar, {name}?",
+    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
     "placeholder": "Descreva o que correu mal ou cole uma ligação de alerta ou incidente",
     "cards": {
       "whyAlertFired": {
@@ -38511,6 +38512,7 @@
     "welcome": {
       "lastRange": "últimos {period}",
       "launcher": {
+        "fixedOff": "{agent}: {reason}",
         "ask": "Perguntar",
         "inputName": "Pergunte ao {product}",
         "recentThreads": "Conversas recentes",
@@ -39769,7 +39771,7 @@
       "redirect": "O endereço de regresso desta aplicação não é permitido.",
       "request": "Este pedido não é válido. Comece novamente a partir da sua aplicação.",
       "expired": "Este pedido expirou. Comece novamente a partir da sua aplicação.",
-      "session": "Iniciou sessão com uma conta diferente. Comece novamente a partir da sua aplicação.",
+      "session": "A sua sessão de início de sessão mudou depois de esta página ter sido aberta. Inicie sessão novamente e, em seguida, comece de novo a partir da sua aplicação.",
       "notAllowedLocal": "A sua organização desativou as aplicações nos computadores das pessoas.",
       "notAllowedWeb": "A sua organização desativou as aplicações web.",
       "notAllowedBlocked": "Esta aplicação está bloqueada neste servidor.",

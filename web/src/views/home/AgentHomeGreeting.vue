@@ -65,7 +65,8 @@ const props = defineProps<{
   investigate?: boolean;
 }>();
 
-const HEADING_CLASS = "text-text-heading text-3xl leading-tight font-semibold max-md:text-2xl";
+const HEADING_CLASS =
+  "text-text-heading text-3xl leading-tight font-semibold text-balance max-md:text-2xl";
 
 const { t } = useI18nTyped();
 const vuex = useStore();

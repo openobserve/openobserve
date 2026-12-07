@@ -4181,7 +4181,7 @@
           "note": "Track and manage incidents efficiently"
         },
         "sre_agent": {
-          "name": "SRE Agent",
+          "name": "@:{'brand.autoInvestigate'}",
           "note": "Automated SRE operations and insights"
         },
         "ai_assistant": {
@@ -36351,6 +36351,7 @@
   "autoInvestigate": {
     "greeting": "What should we investigate?",
     "greetingNamed": "What should we investigate, {name}?",
+    "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
     "placeholder": "Describe what went wrong, or paste an alert or incident link",
     "cards": {
       "whyAlertFired": {
@@ -38512,6 +38513,7 @@
     "welcome": {
       "lastRange": "last {period}",
       "launcher": {
+        "fixedOff": "{agent}: {reason}",
         "ask": "Ask",
         "inputName": "Ask {product}",
         "recentThreads": "Recent chats",
@@ -39775,7 +39777,7 @@
       "redirect": "This app's return address isn't allowed.",
       "request": "This request isn't valid. Start again from your app.",
       "expired": "This request expired. Start again from your app.",
-      "session": "You signed in with a different account. Start again from your app.",
+      "session": "Your sign-in changed after this page opened. Sign in again, then start again from your app.",
       "notAllowedLocal": "Your organization has turned off apps on people's computers.",
       "notAllowedWeb": "Your organization has turned off web apps.",
       "notAllowedBlocked": "This app is blocked on this server.",
