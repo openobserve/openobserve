@@ -506,6 +506,22 @@ describe("SecretsPage", () => {
       principal_arn: "arn:aws:iam::210987654321:role/openobserve-node",
     });
 
+    it("flags a mapped backend without a role as a warning badge", async () => {
+      const attached = backendItem({
+        ...mapped,
+        id: "b10",
+        name: "attached",
+        config: { region: "us-east-1", role_arn: ROLE },
+      });
+      const wrapper = await render(undefined, ok({ backends: [mapped, attached] }));
+      (wrapper.vm as any).tab = "backends";
+      await flushPromises();
+      expect(text("secret-backends-row-roles-role-not-attached")).toBe(
+        i18n.global.t("secrets.backends.roleNotAttached"),
+      );
+      expect(q("secret-backends-row-attached-role-not-attached")).toBeNull();
+    });
+
     it("reopens a new mapped backend on its external ID and trust policy", async () => {
       const wrapper = await render();
       (wrapper.vm as any).openBackend(null);

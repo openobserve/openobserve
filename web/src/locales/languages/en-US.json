@@ -39559,7 +39559,7 @@
         "writeOnly": "Write-only.",
         "regionInvalid": "Use a region such as us-east-1.",
         "externalId": "External ID",
-        "externalIdHelp": "Created by OpenObserve for this backend. Can't be changed.",
+        "externalIdHelp": "Created by OpenObserve for this external vault. Can't be changed.",
         "trustPolicy": "Trust policy",
         "trustPolicyHelp": "Add this to the role in AWS before you attach it. OpenObserve can then assume the role only with this external ID.",
         "principalUnknown": "OpenObserve couldn't read its own AWS identity. Replace the placeholder with the ARN it runs as.",

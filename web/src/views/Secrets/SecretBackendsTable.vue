@@ -107,7 +107,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </template>
 
     <template #cell-configuration="{ row }">
-      <span :class="row.provider === 'gcp' ? 'text-text-muted' : 'text-text-secondary'">{{
+      <OBadge
+        v-if="!roleAttached(row)"
+        variant="warning-soft"
+        :data-test="`secret-backends-row-${row.name}-role-not-attached`"
+        >{{ backendConfiguration(t, row) }}</OBadge
+      >
+      <span v-else :class="row.provider === 'gcp' ? 'text-text-muted' : 'text-text-secondary'">{{
         backendConfiguration(t, row)
       }}</span>
     </template>
@@ -131,6 +137,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed, h, ref } from "vue";
 import { useStore } from "vuex";
 
+import OBadge from "@/lib/core/Badge/OBadge.vue";
 import EmptyStateActionCard from "@/lib/core/EmptyState/EmptyStateActionCard.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
