@@ -21,6 +21,7 @@ import {
   groupByUser,
   runningSeconds,
   scopeRows,
+  shortDuration,
   sourceDetail,
   toRow,
 } from "./queryRows";
@@ -79,6 +80,16 @@ describe("queryRows", () => {
     expect(ageTone(59)).toBeNull();
     expect(ageTone(60)).toBe("warning");
     expect(ageTone(300)).toBe("error");
+  });
+
+  it("shortens a duration to its two largest units", () => {
+    const month = 30 * 86_400;
+    expect(shortDuration(month + 7 * 86_400 + 12 * 3_600 + 11 * 60 + 12)).toBe("37d 12h");
+    expect(shortDuration(86_400 + 5 * 60)).toBe("1d");
+    expect(shortDuration(2 * 3_600 + 30 * 60 + 9)).toBe("2h 30m");
+    expect(shortDuration(15 * 60)).toBe("15m");
+    expect(shortDuration(42)).toBe("42s");
+    expect(shortDuration(0)).toBe("0s");
   });
 
   it("searches user, org, trace id, SQL and source, case-insensitively", () => {

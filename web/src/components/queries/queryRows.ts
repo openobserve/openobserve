@@ -15,6 +15,7 @@
 
 import type { CancelTarget, RunningQueryStatus } from "@/services/query_manager.queries";
 import { matchesAnyKey } from "@/utils/filterKeys";
+import { timestampToTimezoneDate } from "@/utils/timezone";
 
 /** Backend `SearchEventType` values, with `_values` renamed and anything unknown folded into `other`. */
 export const QUERY_SOURCES = [
@@ -35,6 +36,13 @@ export const QUERY_SOURCES = [
 export type QuerySource = (typeof QUERY_SOURCES)[number];
 export type QueryStateKey = "processing" | "waiting";
 export type AgeTone = "error" | "warning" | null;
+
+const DURATION_UNITS = [
+  ["d", 86_400],
+  ["h", 3_600],
+  ["m", 60],
+  ["s", 1],
+] as const;
 
 export const SLOW_SECONDS = 60;
 export const VERY_SLOW_SECONDS = 300;
@@ -123,6 +131,32 @@ export const toRow = (status: RunningQueryStatus): RunningQueryRow => {
 /** Seconds since the query was created; `created_at` is in microseconds. */
 export const runningSeconds = (createdAt: number, nowMs: number): number =>
   Math.max(0, Math.floor((nowMs * 1000 - createdAt) / 1_000_000));
+
+/** The largest unit and the one right after it, e.g. `37d 12h`; a zero second unit is dropped. */
+export const shortDuration = (seconds: number): string => {
+  let rest = Math.max(0, Math.floor(seconds));
+  const counts = DURATION_UNITS.map(([unit, size]) => {
+    const count = Math.floor(rest / size);
+    rest %= size;
+    return { unit, count };
+  });
+
+  const first = counts.findIndex(({ count }) => count > 0);
+  if (first === -1) return "0s";
+
+  return counts
+    .slice(first, first + 2)
+    .filter(({ count }) => count > 0)
+    .map(({ unit, count }) => `${count}${unit}`)
+    .join(" ");
+};
+
+/** The searched window as `start → end tz`; query times are in microseconds. */
+export const queryWindow = (row: RunningQueryRow, timezone?: string): string => {
+  const format = (micros: number) =>
+    timestampToTimezoneDate(micros / 1000, timezone, "yyyy-MM-dd HH:mm");
+  return `${format(row.start_time)} → ${format(row.end_time)} ${timezone ?? ""}`.trim();
+};
 
 export const ageTone = (seconds: number): AgeTone => {
   if (seconds >= VERY_SLOW_SECONDS) return "error";

@@ -65,9 +65,8 @@ import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
 import OStatStrip from "@/lib/data/StatStrip/OStatStrip.vue";
 import type { StatItem } from "@/lib/data/StatStrip/OStatStrip.types";
 import { durationFormatter, formatSizeFromMB } from "@/utils/formatters";
-import { timestampToTimezoneDate } from "@/utils/timezone";
 import RunningDuration from "./RunningDuration.vue";
-import type { RunningQueryRow } from "./queryRows";
+import { queryWindow, type RunningQueryRow } from "./queryRows";
 import { useQuerySourceLabel } from "./useQuerySourceLabel";
 
 const props = defineProps<{
@@ -87,14 +86,7 @@ const sourceText = computed(() => {
   return props.query.source_detail ? `${label} · ${props.query.source_detail}` : label;
 });
 
-const formatTime = (micros: number) =>
-  timestampToTimezoneDate(micros / 1000, store.state.timezone, "yyyy-MM-dd HH:mm");
-
-const timeRange = computed(() =>
-  raw(
-    `${formatTime(props.query.start_time)} → ${formatTime(props.query.end_time)} ${store.state.timezone ?? ""}`.trim(),
-  ),
-);
+const timeRange = computed(() => raw(queryWindow(props.query, store.state.timezone)));
 
 const countValue = (value: number | null) => value ?? EMPTY;
 const sizeValue = (value: number | null) => (value == null ? EMPTY : formatSizeFromMB(value));

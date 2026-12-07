@@ -76,7 +76,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <RunningDuration :created-at="row.created_at" :now="now" />
     </template>
     <template #cell-query_range="{ row }">
-      {{ durationFormatter(row.query_range) }}
+      <span class="tabular-nums">
+        {{ shortDuration(row.query_range) }}
+        <OTooltip :content="rangeTooltip(row)" />
+      </span>
     </template>
     <template #cell-status="{ row }">
       <OTag type="queryStatus" :value="row.status" />
@@ -107,9 +110,17 @@ import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import type { OTableColumnDef, OTableRowAction } from "@/lib/core/Table/OTable.types";
 import { COL } from "@/lib/core/Table/OTable.types";
 import type { ForbiddenState } from "@/utils/featureGate";
+import { useStore } from "vuex";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { durationFormatter } from "@/utils/formatters";
 import RunningDuration from "./RunningDuration.vue";
-import { ageTone, runningSeconds, type RunningQueryRow } from "./queryRows";
+import {
+  ageTone,
+  queryWindow,
+  runningSeconds,
+  shortDuration,
+  type RunningQueryRow,
+} from "./queryRows";
 import { useQuerySourceLabel } from "./useQuerySourceLabel";
 
 const props = defineProps<{
@@ -133,7 +144,11 @@ const emit = defineEmits<{
 
 const { t } = useI18nTyped();
 
+const store = useStore();
 const sourceLabel = useQuerySourceLabel();
+
+const rangeTooltip = (row: RunningQueryRow) =>
+  raw(`${durationFormatter(row.query_range)} · ${queryWindow(row, store.state.timezone)}`);
 
 const defaultColumnVisibility = {
   org_id: false,
