@@ -39769,7 +39769,7 @@
       "redirect": "Het retourneringsadres van deze app is niet toegestaan.",
       "request": "Dit verzoek is ongeldig. Begin opnieuw vanuit je app.",
       "expired": "Dit verzoek is verlopen. Begin opnieuw vanuit je app.",
-      "session": "Je bent met een ander account aangemeld. Begin opnieuw vanuit je app.",
+      "session": "Je aanmelding is gewijzigd sinds deze pagina is geopend. Meld je opnieuw aan en start daarna opnieuw vanuit je app.",
       "notAllowedLocal": "Je organisatie heeft apps op computers van gebruikers uitgeschakeld.",
       "notAllowedWeb": "Je organisatie heeft webapps uitgeschakeld.",
       "notAllowedBlocked": "Deze app is geblokkeerd op deze server.",

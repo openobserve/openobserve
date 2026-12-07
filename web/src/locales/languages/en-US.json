@@ -39772,7 +39772,7 @@
       "redirect": "This app's return address isn't allowed.",
       "request": "This request isn't valid. Start again from your app.",
       "expired": "This request expired. Start again from your app.",
-      "session": "You signed in with a different account. Start again from your app.",
+      "session": "Your sign-in changed after this page opened. Sign in again, then start again from your app.",
       "notAllowedLocal": "Your organization has turned off apps on people's computers.",
       "notAllowedWeb": "Your organization has turned off web apps.",
       "notAllowedBlocked": "This app is blocked on this server.",

@@ -39769,7 +39769,7 @@
       "redirect": "L'adresse de retour de cette application n'est pas autorisée.",
       "request": "Cette demande n'est pas valide. Recommencez depuis votre application.",
       "expired": "Cette demande a expiré. Recommencez depuis votre application.",
-      "session": "Vous vous êtes connecté avec un autre compte. Recommencez depuis votre application.",
+      "session": "Votre authentification a changé après l'ouverture de cette page. Reconnectez-vous, puis recommencez depuis votre application.",
       "notAllowedLocal": "Votre organisation a désactivé les applications sur les ordinateurs des utilisateurs.",
       "notAllowedWeb": "Votre organisation a désactivé les applications web.",
       "notAllowedBlocked": "Cette application est bloquée sur ce serveur.",

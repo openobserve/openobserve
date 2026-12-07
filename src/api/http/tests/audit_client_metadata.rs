@@ -19,11 +19,15 @@
 // macOS ld cannot encode compact-unwind offsets for a binary this size; harmless here.
 #![allow(linker_messages)]
 
-use std::sync::{Arc, Mutex};
+use std::{
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+};
 
 use axum::{
     Router,
     body::Body,
+    extract::ConnectInfo,
     http::{Request, StatusCode},
     middleware,
     routing::get,
@@ -90,6 +94,7 @@ async fn the_audit_middleware_records_client_metadata_and_403s_but_not_401s() {
         Request::get("/default/things")
             .header("x-real-ip", "198.51.100.7")
             .header("user-agent", "AuditTest/1.0")
+            .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 4000))))
             .body(Body::empty())
             .unwrap(),
     )
