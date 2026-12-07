@@ -232,11 +232,8 @@ describe("AlertTargetsSelect", () => {
         workflowOptions: null as any,
         workflowsEnabled: true,
       });
-      // headers still render, both groups empty
-      expect(select(wrapper).props("options")).toEqual([
-        { header: true, label: "Destinations" },
-        { header: true, label: "Workflows" },
-      ]);
+      // no destinations means no Destinations header; Workflows keeps its header
+      expect(select(wrapper).props("options")).toEqual([{ header: true, label: "Workflows" }]);
     });
   });
 
@@ -464,10 +461,9 @@ describe("AlertTargetsSelect", () => {
       expect(row(wrapper, "wf:wf2")).toMatchObject({ label: "Locked workflow", badge: "Locked" });
     });
 
-    it("puts them under the Workflows header, after the destinations", () => {
+    it("puts them under the Workflows header (no Destinations header when none are listed)", () => {
       const options = select(createWrapper(lockedProps)).props("options");
       expect(options.map((option: any) => option.label)).toEqual([
-        "Destinations",
         "Workflows",
         "Locked workflow",
         "Locked workflow",

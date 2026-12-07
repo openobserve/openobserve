@@ -395,8 +395,8 @@ describe("testRunDay", () => {
     expect([day.refires, day.singleCheckSpikes]).toEqual([1, 1]);
     expect(day.hours.map((h, i) => (h ? i : -1)).filter((i) => i >= 0)).toEqual([23]);
     // The firing hour is shaded by how many of its checks fired, so busy hours stand apart.
-    expect(day.hourShares[23]).toBeCloseTo(3 / 6);
-    expect(day.hourShares[0]).toBe(0);
+    expect(day.hourTallies[23]).toMatchObject({ checks: 6, fired: 3 });
+    expect(day.hourTallies[0]).toMatchObject({ checks: 0, fired: 0 });
     expect(day.events).toBeUndefined();
     expect(day.untestedHours).toBe(0);
   });

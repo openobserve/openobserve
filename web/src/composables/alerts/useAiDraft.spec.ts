@@ -139,7 +139,7 @@ describe("useAiDraft", () => {
     ]);
 
     await ai.approve();
-    expect([ai.phase.value, answers(), ai.createdRoute.value?.query.alert_id]).toEqual([
+    expect([ai.phase.value, answers(), ai.createdRoute.value?.params?.alert_id]).toEqual([
       "created",
       [true],
       "a1",
@@ -199,7 +199,7 @@ describe("useAiDraft", () => {
     );
     const ai = run();
     await ai.start("nginx 5xx above 5%");
-    expect([ai.phase.value, ai.result.value, ai.createdRoute.value?.query.alert_id]).toEqual([
+    expect([ai.phase.value, ai.result.value, ai.createdRoute.value?.params?.alert_id]).toEqual([
       "saved",
       null,
       "a1",

@@ -19,12 +19,12 @@ vi.mock("@/composables/useStreamingSearch", () => ({
 vi.mock("@/composables/useStreams", () => ({ default: () => ({ getStream }) }));
 
 const event = { _timestamp: 1_700_000_000_000_000, message: "payment failed" };
-// Answers the label-count search with one row and the samples search with the given hits.
-const answer = (samples: unknown[] | null) =>
+// Answers the label-count and 24 h count searches with one row (n events) and the samples search with the given hits.
+const answer = (samples: unknown[] | null, n = 5) =>
   stream.mockImplementation((req: { queryReq: { query: { size: number } } }, h: Handlers) => {
     const counting = req.queryReq.query.size === 1;
-    if (samples === null && !counting) return h.error();
-    const hits = counting ? [{ host: 3, mode: 2 }] : samples;
+    if (samples === null) return h.error();
+    const hits = counting ? [{ host: 3, mode: 2, n }] : samples;
     h.data({}, { type: "search_response_hits", content: { results: { hits } } });
     h.complete();
   });
@@ -50,27 +50,32 @@ const mountLine = (streamType: string) =>
 
 describe("AlertStreamContents", () => {
   it.each([
-    ["metrics", [event, event], "What's in this stream: 2 labels · 2 recent samples", false],
-    ["logs", [event], "What's in this stream: 1 recent event", false],
-    ["logs", [], "What's in this stream: nothing in the last hour", false],
-    ["logs", null, "What's in this stream: recent events couldn't load", true],
-  ])("counts a %s stream's contents on the closed line", async (type, samples, line, failed) => {
-    getStream.mockResolvedValue({
-      schema: [
-        { name: "_timestamp", type: "Int64" },
-        { name: "value", type: "Float64" },
-        { name: "host", type: "Utf8" },
-        { name: "mode", type: "Utf8" },
-      ],
-    });
-    answer(samples);
-    const w = mountLine(type);
-    await flushPromises();
-    const toggle = w.find('[data-test="add-alert-stream-contents-toggle"]');
-    expect(toggle.text().replace(/\s+/g, " ")).toBe(`${line}Show`);
-    expect(w.find(".text-status-error-text").exists()).toBe(failed);
-    expect(w.find('[data-test="add-alert-sample-events"]').exists()).toBe(false);
-  });
+    ["metrics", [event, event], 5, ["Last event", "5 in 24 h", "2 labels"], false],
+    ["logs", [event], 5, ["Last event", "5 in 24 h"], false],
+    ["logs", [], 0, ["No data yet"], false],
+    ["logs", null, 5, ["24 h count couldn't load"], true],
+  ])(
+    "counts a %s stream's contents on the closed line",
+    async (type, samples, n, parts, failed) => {
+      getStream.mockResolvedValue({
+        schema: [
+          { name: "_timestamp", type: "Int64" },
+          { name: "value", type: "Float64" },
+          { name: "host", type: "Utf8" },
+          { name: "mode", type: "Utf8" },
+        ],
+      });
+      answer(samples, n);
+      const w = mountLine(type);
+      await flushPromises();
+      const line = w.get('[data-test="add-alert-stream-contents-line"]').text();
+      parts.forEach((part) => expect(line).toContain(part));
+      // With no data there is nothing to open.
+      expect(w.find('[data-test="add-alert-stream-contents-toggle"]').exists()).toBe(n !== 0);
+      expect(w.find(".text-status-error-text").exists()).toBe(failed);
+      expect(w.find('[data-test="add-alert-sample-events"]').exists()).toBe(false);
+    },
+  );
 
   it("opens to the labels and events it already loaded, without searching again", async () => {
     getStream.mockResolvedValue({
@@ -86,7 +91,7 @@ describe("AlertStreamContents", () => {
     await w.find('[data-test="add-alert-stream-contents-toggle"]').trigger("click");
     await flushPromises();
     expect(w.find('[data-test="add-alert-metric-label-host"]').exists()).toBe(true);
-    expect(w.findAll('[data-test="add-alert-sample-event"]')).toHaveLength(1);
+    expect(w.findAll('tr[data-test^="o2-table-row-"]')).toHaveLength(1);
     expect(stream.mock.calls.length).toBe(searches);
   });
 });

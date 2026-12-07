@@ -6,7 +6,6 @@ import {
   alertTierContext,
   isTierVisible,
   OPTIONAL_NOTIFY_ITEMS,
-  sectionPlacementOrder,
   sectionTierView,
   tierApplies,
   tierAvailable,
@@ -31,78 +30,52 @@ const state = (c: AlertTierContext, over: Partial<AlertTierState> = {}): AlertTi
   available: (id) => tierAvailable(id, c),
   isSet: () => false,
   revealed: new Set<AlertSettingId>(),
-  showAll: false,
   expanded: () => false,
   ...over,
 });
 
 const ALL_ON = { incidentsEnabled: true, oncallEnabled: true, suppressRepeatsEnabled: true };
-const SECTIONS: AlertSectionId[] = ["watch", "condition", "notify"];
 
 describe("sectionTierView: the More options line per mockup screen", () => {
   it.each<[string, AlertSectionId, Partial<AlertTierContext>, AlertSettingId[]]>([
-    ["A2 filters, total events too", "condition", {}, ["holdFor", "generatedSql"]],
-    ["B0/B1 SQL", "condition", { shape: "sql" }, ["holdFor", "compareWithPast", "vrl"]],
-    ["DRY-C2 PromQL", "condition", { shape: "promql" }, ["holdFor", "ruleExpression"]],
+    [
+      "A2 filters, total events too",
+      "condition",
+      {},
+      ["holdFor", "groupBy", "cooldown", "keepFiring"],
+    ],
+    ["B0/B1 SQL", "condition", { shape: "sql" }, ["holdFor", "cooldown", "keepFiring"]],
+    ["DRY-C2 PromQL", "condition", { shape: "promql" }, ["holdFor", "cooldown", "keepFiring"]],
     [
       "A3 notify: recovery after the toggles, so its inserted destination row moves none of them",
       "notify",
       ALL_ON,
-      ["keepFiring", "suppressRepeats", "recovery", "oncall", "tags", "priority"],
+      ["recovery", "warningDestinations", "createsIncident"],
     ],
-    [
-      "E1 anomaly",
-      "condition",
-      { kind: "anomaly", shape: "anomaly" },
-      ["anomalyWindow", "anomalySqlPreview"],
-    ],
+    ["E1 anomaly", "condition", { kind: "anomaly", shape: "anomaly" }, []],
     [
       "E1b anomaly notify",
       "notify",
       { kind: "anomaly", shape: "anomaly", ...ALL_ON },
-      ["anomalyRecordOnly", "anomalyTags", "anomalyPriority"],
+      ["anomalyRecordOnly"],
     ],
     [
       "E2 composite",
       "condition",
       { kind: "composite", shape: "composite" },
-      ["compositeWarningCounts", "compositeStalePolicy", "holdFor"],
+      ["cooldown", "holdFor"],
     ],
-    ["real-time condition", "condition", { kind: "realtime" }, ["generatedSql"]],
+    ["real-time condition", "condition", { kind: "realtime" }, ["cooldown"]],
   ])("%s", (_name, section, over, expected) => {
     expect(sectionTierView(section, state(ctx(over))).more.map((d) => d.id)).toEqual(expected);
   });
 
   it("lists every unset setting on the line, never cutting it (Review Focus 4)", () => {
-    expect(sectionTierView("notify", state(ctx(ALL_ON))).more).toHaveLength(6);
+    expect(sectionTierView("notify", state(ctx(ALL_ON))).more).toHaveLength(3);
   });
 });
 
 describe("tier rules", () => {
-  it("offers Show generated SQL only for Filters", () => {
-    for (const shape of ["sql", "promql", "anomaly", "composite"] as const) {
-      expect(tierAvailable("generatedSql", ctx({ shape }))).toBe(false);
-    }
-    expect(tierAvailable("generatedSql", ctx())).toBe(true);
-  });
-
-  it("with Show all, no section has links and every available setting shows", () => {
-    for (const over of [
-      {},
-      { shape: "sql" as const },
-      { kind: "anomaly" as const, shape: "anomaly" as const },
-    ]) {
-      const c = ctx({ ...over, ...ALL_ON });
-      const s = state(c, { showAll: true });
-      for (const section of SECTIONS) {
-        expect(sectionTierView(section, s)).toEqual({ addLinks: [], more: [], expanded: true });
-      }
-      for (const d of ALERT_SETTING_TIERS.filter((x) => tierAvailable(x.id, c))) {
-        expect(isTierVisible(d.id, s)).toBe(true);
-      }
-    }
-  });
-
   it("a set or revealed setting shows and leaves its link and the line", () => {
     for (const over of [
       { isSet: (id: AlertSettingId) => id === "holdFor" },
@@ -116,11 +89,10 @@ describe("tier rules", () => {
     expect(isTierVisible("holdFor", state(ctx()))).toBe(false);
   });
 
-  it("an expanded section shows its rare settings but keeps its + links", () => {
+  it("an expanded section shows its rare settings, not its inline + settings", () => {
     const s = state(ctx(), { expanded: (section) => section === "condition" });
     expect(isTierVisible("holdFor", s)).toBe(true);
     expect(isTierVisible("warning", s)).toBe(false);
-    expect(sectionTierView("condition", s).addLinks.map((d) => d.id)).toContain("warning");
   });
 
   it.each<[AlertSettingId, Partial<AlertTierContext>, AlertTierValues]>([
@@ -128,11 +100,6 @@ describe("tier rules", () => {
       "ruleExpression",
       { shape: "promql" },
       { form: { _ui: { forecast: { U: "up" } } }, anomaly: null },
-    ],
-    [
-      "anomalySqlPreview",
-      { kind: "anomaly", shape: "anomaly" },
-      { form: {}, anomaly: { query_mode: "custom_sql" } },
     ],
     [
       "anomalyTemplate",
@@ -145,31 +112,9 @@ describe("tier rules", () => {
     expect(tierApplies(id, c, values)).toBe(false);
   });
 
-  it.each<AlertSettingId>(["generatedSql", "groupBy"])(
-    "lists %s only once a stream gives the builder a query",
-    (id) => {
-      expect(tierAvailable(id, ctx({ generatedSql: false }))).toBe(false);
-    },
-  );
-
-  it.each<[string, Partial<AlertTierContext>, AlertSectionId]>([
-    ["filters", {}, "condition"],
-    ["composite", { kind: "composite", shape: "composite" }, "condition"],
-    ["notify", ALL_ON, "notify"],
-  ])(
-    "rows brought below the %s line take the More options order, then the + rows",
-    (_n, over, section) => {
-      const s = state(ctx({ ...over, ...ALL_ON }));
-      const more = sectionTierView(section, s).more.map((d) => d.id);
-      const order = sectionPlacementOrder(section, s);
-      expect(order.slice(0, more.length)).toEqual(more);
-      expect(
-        order
-          .slice(more.length)
-          .every((id) => ALERT_SETTING_TIERS.find((d) => d.id === id)?.tier === "add"),
-      ).toBe(true);
-    },
-  );
+  it("lists groupBy only once a stream gives the builder a query", () => {
+    expect(tierAvailable("groupBy", ctx({ generatedSql: false }))).toBe(false);
+  });
 
   it("every smart setting has a name for the More options line", () => {
     for (const d of ALERT_SETTING_TIERS.filter((x) => x.tier === "smart")) {
@@ -202,8 +147,8 @@ describe("tierIsSet", () => {
     ["variables", v({ context_attributes: [{ key: "team", value: "infra" }] }), true],
     ["holdFor", v({ pending_period_sec: 0 }), false],
     ["keepFiring", v({ keep_firing_for: 45 }), true],
-    ["cron", v({ trigger_condition: { frequency_type: "cron" } }), true],
-    ["cron", v({ trigger_condition: { frequency_type: "minutes" } }), false],
+    ["cooldown", v({ trigger_condition: { silence: 30 } }), true],
+    ["cooldown", v({ trigger_condition: { silence: 10 } }), false],
     ["vrl", v({ query_condition: { vrl_function: "LiAuCg==" } }), true],
     ["anomalyRecordOnly", v({}, { alert_enabled: false }), true],
     ["anomalyRecordOnly", v({}, null), false],

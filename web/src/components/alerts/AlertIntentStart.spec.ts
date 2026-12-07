@@ -98,6 +98,7 @@ const mountStep = (stream: "metrics" | "logs" = "metrics") => {
               metricStreams: [{ name: "m", metrics_meta: { metric_type: "gauge" } }],
               periodMinutes: 10,
               anomalyAvailable: false,
+              sentence: true,
               showLibrary: false,
               active: active.value,
               applied: applied.value,

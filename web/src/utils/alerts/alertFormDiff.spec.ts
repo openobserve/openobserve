@@ -139,9 +139,11 @@ describe("diff helpers", () => {
     const sections = changedSections([
       { path: "trigger_condition.threshold", before: 1, after: 2 },
       { path: "trigger_condition.period", before: 1, after: 2 },
+      { path: "trigger_condition.silence", before: 10, after: 30 },
       { path: "destinations", before: [], after: ["x"] },
       { path: "stream_name", before: "a", after: "b" },
     ]);
+    // The count threshold and period sit in Watch; the silence is an Alert Rules setting.
     expect([...sections].sort()).toEqual(["condition", "notify", "watch"]);
   });
 });

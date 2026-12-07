@@ -31,21 +31,32 @@ describe("ALERT_FIND_ENTRIES", () => {
     }
   });
 
+  // These live where the user edits them (the watch sentence, or the Optional Settings group),
+  // not in the section the tier line names them under.
+  const PLACED_ELSEWHERE: Record<string, [string, string]> = {
+    groupBy: ["watch", "shown"],
+    vrl: ["watch", "more"],
+    anomalySql: ["watch", "add"],
+    cooldown: ["condition", "shown"],
+  };
+
   it("covers every tiered setting with the same section and tier", () => {
     for (const def of ALERT_SETTING_TIERS) {
       const entry = ALERT_FIND_ENTRIES.find((e) => e.id === def.id);
       expect(entry, def.id).toBeDefined();
-      expect([entry?.section, entry?.tier], def.id).toEqual([def.section, def.tier]);
+      expect([entry?.section, entry?.tier], def.id).toEqual(
+        PLACED_ELSEWHERE[def.id] ?? [def.section, def.tier],
+      );
       expect(isTieredSetting(def.id)).toBe(true);
     }
     expect(isTieredSetting("threshold")).toBe(false);
   });
 
-  it("Remind at most every is found by cooldown and lives in Who to tell", () => {
+  it("Remind at most every is found by cooldown and lives in Alert Rules", () => {
     const hit = searchAlertSettings("cooldown", t, all)[0]?.entry;
     expect([hit?.id, hit?.section, hit?.labelKey]).toEqual([
       "cooldown",
-      "notify",
+      "condition",
       "alerts.form.remind.label",
     ]);
   });

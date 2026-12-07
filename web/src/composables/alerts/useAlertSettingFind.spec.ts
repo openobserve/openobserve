@@ -4,7 +4,11 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { nextTick, reactive } from "vue";
 import i18n from "@/locales";
 import type { TranslateFn } from "@/types/i18n";
-import type { AlertSettingId } from "@/components/alerts/alertSettingTiers";
+import {
+  ALERT_SETTING_TIERS,
+  isAdvancedHome,
+  type AlertSettingId,
+} from "@/components/alerts/alertSettingTiers";
 import type { AlertSettingTiers } from "./useAlertSettingTiers";
 import { findControl, focusControl, LANDED_MS, useAlertSettingFind } from "./useAlertSettingFind";
 import { ALERT_FIND_ENTRIES } from "@/components/alerts/alertSettingFind";
@@ -26,7 +30,15 @@ const fakeTiers = (onShow: (id: AlertSettingId) => void) => {
   const state = reactive({ revealed: new Set<string>() });
   const tiers: AlertSettingTiers = {
     isVisible: (id) => ["description", "rowTemplate"].includes(id) || state.revealed.has(id),
-    view: () => ({ addLinks: [], more: [], expanded: false }),
+    view: () => ({ more: [], expanded: false }),
+    advancedRows: () => [],
+    isRevealed: (id) => state.revealed.has(id),
+    inAdvanced: (id) => {
+      const def = ALERT_SETTING_TIERS.find((d) => d.id === id);
+      return !!def && isAdvancedHome(def);
+    },
+    setAdvancedSlot: vi.fn(),
+    advancedSlotFor: () => null,
     reveal: vi.fn((id: AlertSettingId) => {
       state.revealed.add(id);
       onShow(id);
@@ -46,8 +58,16 @@ const setup = () => {
   });
   const goToSection = vi.fn();
   const reveal = vi.fn();
-  const find = useAlertSettingFind({ t, available: () => true, tiers, goToSection, reveal });
-  return { find, tiers, goToSection, reveal, shown };
+  const showTab = vi.fn();
+  const find = useAlertSettingFind({
+    t,
+    available: () => true,
+    tiers,
+    goToSection,
+    showTab,
+    reveal,
+  });
+  return { find, tiers, goToSection, showTab, reveal, shown };
 };
 
 describe("useAlertSettingFind", () => {
@@ -60,8 +80,8 @@ describe("useAlertSettingFind", () => {
     find.query.value = "flapping";
     expect(find.items.value[0]).toEqual({
       id: "keepFiring",
-      label: "Keep firing for",
-      context: ["Who to tell", "More options"],
+      label: "Keep Firing For",
+      context: ["When to alert", "More options"],
     });
     find.query.value = "recovery destination";
     expect(find.items.value[0]?.context).toEqual([
@@ -108,8 +128,8 @@ describe("useAlertSettingFind", () => {
 
   it("does not touch the tiers for an always-shown control", async () => {
     const { find, tiers, reveal } = setup();
-    const control = mountControl("alert-settings-silence-duration-input");
-    await find.select("cooldown");
+    const control = mountControl("alert-check-every-input");
+    await find.select("checkEvery");
     expect(tiers.reveal).not.toHaveBeenCalled();
     expect(reveal).toHaveBeenCalledWith(control);
   });
@@ -130,6 +150,7 @@ describe("useAlertSettingFind", () => {
       available: (id) => id !== "compareWithPast" && id !== "forecast",
       tiers,
       goToSection: vi.fn(),
+      showTab: vi.fn(),
       reveal,
     });
     const tab = mountControl("query-mode-sql", "");

@@ -15,7 +15,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
-import { reactive, ref } from "vue";
+import { reactive } from "vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 
@@ -218,8 +218,8 @@ describe("AnomalyAlerting - template override", () => {
 describe("AnomalyAlerting - setting rows", () => {
   const rowTests = [
     "anomaly-destination-row",
-    "anomaly-template-row",
     "anomaly-notifications-row",
+    "anomaly-template-row",
     "anomaly-alert-direction-row",
     "anomaly-window-share-row",
     "anomaly-priority-row",
@@ -304,7 +304,6 @@ describe("AnomalyAlerting - in the sectioned editor", () => {
     const tiers = useAlertSettingTiers({
       available: (id) => tierAvailable(id, anomalyCtx),
       isSet: (id) => tierIsSet(id, { form: {}, anomaly: config }),
-      showAll: ref(false),
     });
     const w = await mountComp(
       { config, sectionTargets: targets },
@@ -317,14 +316,14 @@ describe("AnomalyAlerting - in the sectioned editor", () => {
     ["anomalyWindow", "anomaly-window-share-row", "anomalyConditionMore"],
     ["anomalyPriority", "anomaly-priority-row", "anomalyDetails"],
     ["anomalyTags", "anomaly-tags-row", "anomalyDetails"],
-  ])("%s renders in its own section only after More options", async (id, row, slot) => {
-    const { w, targets, tiers } = await mountSectioned();
-    expect(targets[slot].querySelector(`[data-test="${row}"]`)).toBeNull();
-    tiers.reveal(id);
-    await flushPromises();
-    expect(targets[slot].querySelector(`[data-test="${row}"]`)).not.toBeNull();
-    expect(w.find(`[data-test="${row}"]`).exists()).toBe(false);
-  });
+  ])(
+    "%s sits on the Advanced tab, rendered into its own section target",
+    async (_id, row, slot) => {
+      const { w, targets } = await mountSectioned();
+      expect(targets[slot].querySelector(`[data-test="${row}"]`)).not.toBeNull();
+      expect(w.find(`[data-test="${row}"]`).exists()).toBe(false);
+    },
+  );
 
   it("shows Direction on the main rows, without More options", async () => {
     const { targets } = await mountSectioned();
@@ -334,10 +333,8 @@ describe("AnomalyAlerting - in the sectioned editor", () => {
   });
 
   it("record only replaces the destination rows, and Remove brings them back", async () => {
-    const { w, config, tiers } = await mountSectioned();
-    expect(w.find('[data-test="anomaly-notifications-row"]').exists()).toBe(false);
-    tiers.reveal("anomalyRecordOnly");
-    await flushPromises();
+    const { w, config } = await mountSectioned();
+    expect(w.find('[data-test="anomaly-notifications-row"]').exists()).toBe(true);
     const toggle = w.find('[data-test="anomaly-notifications-row"] [role="switch"]');
     expect(toggle.attributes("aria-label")).toBe(
       i18n.global.t("alerts.tiers.names.anomalyRecordOnly"),
@@ -352,14 +349,13 @@ describe("AnomalyAlerting - in the sectioned editor", () => {
     await flushPromises();
     expect(config.alert_enabled).toBe(true);
     expect(w.find('[data-test="anomaly-destination-row"]').exists()).toBe(true);
-    expect(tiers.isVisible("anomalyRecordOnly")).toBe(false);
   });
 
-  it("shows the template row only once its message link added it", async () => {
-    const { w, tiers } = await mountSectioned();
-    expect(w.find('[data-test="anomaly-template-row"]').exists()).toBe(false);
-    tiers.reveal("anomalyTemplate");
-    await flushPromises();
+  it("shows the template row on the Advanced tab, until record only replaces it", async () => {
+    const { w } = await mountSectioned();
     expect(w.find('[data-test="anomaly-template-row"]').exists()).toBe(true);
+    await w.find('[data-test="anomaly-notifications-row"] [role="switch"]').trigger("click");
+    await flushPromises();
+    expect(w.find('[data-test="anomaly-template-row"]').exists()).toBe(false);
   });
 });

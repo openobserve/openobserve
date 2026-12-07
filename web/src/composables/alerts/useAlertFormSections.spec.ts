@@ -10,11 +10,7 @@ import {
   reviewLineText,
   type FieldMetaMap,
 } from "./useAlertFormSections";
-import {
-  AGGREGATION_ENABLED_FIELD,
-  conditionPresetFor,
-  sectionOfField,
-} from "@/components/alerts/alertFormSections";
+import { AGGREGATION_ENABLED_FIELD, sectionOfField } from "@/components/alerts/alertFormSections";
 import config from "@/aws-exports";
 import { compareFunction } from "@/utils/alerts/alertIntents";
 
@@ -323,12 +319,14 @@ describe("useAlertFormSections", () => {
     expect(byId(items.value, "condition").summary).toBe(phrase);
   });
 
-  it("counts invalid fields per section from the form's field meta; the schedule counts against its step", () => {
+  it("counts invalid fields per section from the form's field meta; the period counts against Watch and the silence against Alert Rules", () => {
     const { items, errorCounts } = setup(scheduled({ stream_name: "k8s_logs", name: "x" }), {
       "trigger_condition.period": { errors: ["Required"] },
       "trigger_condition.silence": { errors: ["Required"] },
+      destinations: { errors: ["Required"] },
       "trigger_condition.threshold": { errors: [] },
     });
+    expect(errorCounts.value.watch).toBe(1);
     expect(errorCounts.value.condition).toBe(1);
     expect(errorCounts.value.notify).toBe(1);
     expect(byId(items.value, "condition")).toMatchObject({
@@ -608,7 +606,10 @@ describe("useAlertFormSections", () => {
         "Tells O2K8SAlerts (Slack webhook), notifying at most every 30 minutes.",
         "Checks every minute, looking at the last 1 minute.",
       ],
-      nav: ["> 90 % · One per k8s_node_name · Must last 5 min · Warning > 80 %", "O2K8SAlerts"],
+      nav: [
+        "> 90 % · One per k8s_node_name · Must Last 5 min · Warning Level > 80 %",
+        "O2K8SAlerts",
+      ],
     },
     {
       scenario: "MEM: PromQL rule per pod with recovery and suppress",
@@ -636,7 +637,7 @@ describe("useAlertFormSections", () => {
         "Checks every minute, looking at the last 2 minutes.",
       ],
       nav: [
-        "> 0.85 · One per k8s_cluster, k8s_namespace_name, and k8s_pod_name · Must last 10 min",
+        "> 0.85 · One per k8s_cluster, k8s_namespace_name, and k8s_pod_name · Must Last 10 min",
         "O2K8SAlerts",
       ],
     },
@@ -795,7 +796,7 @@ describe("useAlertFormSections", () => {
         "Checks every 15 minutes, looking at the last 15 minutes.",
       ],
       nav: [
-        "p95 of duration > 500 ms · One alert when at least 1 service_name group matches · Warning > 300 ms",
+        "p95 of duration > 500 ms · One alert when at least 1 service_name group matches · Warning Level > 300 ms",
         "No one yet",
       ],
     },
@@ -821,7 +822,7 @@ describe("useAlertFormSections", () => {
         "Checks every 5 minutes, looking at the last 5 minutes.",
       ],
       nav: [
-        "1+ rows · Keep firing for 10 min · Warning 2 · Compare with 1 week · Function",
+        "1+ rows · Keep Firing For 10 min · Warning Level 2 · Compare With 1 week · Function",
         "O2K8SAlerts, StandardAlert, oncall-mail, and 2 more",
       ],
     },
@@ -922,35 +923,22 @@ describe("checkEveryLabel", () => {
   });
 });
 
-describe("conditionPresetFor", () => {
-  it.each([
-    [">=", 5, "few"],
-    [">=", 7, "custom"],
-    [">=", -5, undefined],
-    [">=", 2.5, undefined],
-    [">=", "", undefined],
-    [">", 5, undefined],
-  ])("picks the card for %s %s", (operator, threshold, card) => {
-    expect(conditionPresetFor({ operator, threshold })).toBe(card);
-  });
-});
-
 describe("sectionOfField", () => {
   it("maps form paths to the section that shows them", () => {
     expect(sectionOfField("stream_name")).toBe("watch");
-    expect(sectionOfField("query_condition.conditions.conditions[0].value")).toBe("condition");
+    expect(sectionOfField("query_condition.conditions.conditions[0].value")).toBe("watch");
     expect(sectionOfField("is_real_time")).toBe("watch");
-    expect(sectionOfField("children")).toBe("condition");
-    expect(sectionOfField("query_condition.aggregation.having.value")).toBe("condition");
+    expect(sectionOfField("children")).toBe("watch");
+    expect(sectionOfField("query_condition.aggregation.having.value")).toBe("watch");
     expect(sectionOfField("query_condition.promql_warning_value")).toBe("condition");
     expect(sectionOfField("trigger_condition.warning_threshold")).toBe("condition");
     expect(sectionOfField("pending_period_sec")).toBe("condition");
     expect(sectionOfField("destinations")).toBe("notify");
-    expect(sectionOfField(AGGREGATION_ENABLED_FIELD)).toBe("condition");
+    expect(sectionOfField(AGGREGATION_ENABLED_FIELD)).toBe("watch");
     expect(sectionOfField("trigger_condition.frequency")).toBe("condition");
     expect(sectionOfField("name")).toBe("notify");
     expect(sectionOfField("row_template_type")).toBe("notify");
-    expect(sectionOfField("trigger_condition.silence")).toBe("notify");
+    expect(sectionOfField("trigger_condition.silence")).toBe("condition");
   });
   it("in edit mode mutes saved sections and words the changed ones", () => {
     const { items } = useAlertFormSections({

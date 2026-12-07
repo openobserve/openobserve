@@ -19,7 +19,6 @@ import {
   aggsFor,
   buildEventFill,
   buildMetricFill,
-  cardsFolded,
   carriedThreshold,
   compareFactor,
   compareFunction,
@@ -66,9 +65,9 @@ describe("alertIntents", () => {
   it.each([
     ["logs", true, ["countWhere", "percentile", "anyEvent", "unusualVolume", "compareLastWeek"]],
     ["traces", false, ["countWhere", "percentile", "anyEvent", "compareLastWeek"]],
-    ["metrics", true, ["metricAbove", "percentile", "ratio", "unusualChange", "promql"]],
-    ["metrics", false, ["metricAbove", "percentile", "ratio", "promql"]],
-    ["metrics", true, ["percentile", "metricAbove", "ratio", "unusualChange", "promql"], true],
+    ["metrics", true, ["metricAbove", "percentile", "ratio", "unusualChange"]],
+    ["metrics", false, ["metricAbove", "percentile", "ratio"]],
+    ["metrics", true, ["percentile", "metricAbove", "ratio", "unusualChange"], true],
   ] as const)(
     "offers %s intents (anomaly %s): %j, histogram buckets %s",
     (type, anomaly, ids, bucket) => {
@@ -545,8 +544,6 @@ describe("alertIntents", () => {
       promql: "sum by (host, dc) (rate(m[10m]))",
     },
     { intent: "metricAbove", counter: true, groups: undefined, promql: "rate(m[10m])" },
-    { intent: "promql", counter: true, groups: undefined, promql: "rate(m[10m])" },
-    { intent: "promql", counter: false, groups: undefined, promql: "m" },
     {
       intent: "percentile",
       counter: true,
@@ -743,7 +740,6 @@ describe("alertIntents", () => {
     ["as it happens", ev("anyEvent", {}), null],
     ["compare with last week", ev("compareLastWeek", {}), null],
     ["unusual volume", ev("unusualVolume", {}), null],
-    ["written PromQL", mt("promql", {}), null],
   ])("the %s sentence types its threshold at %j", (_, fill, paths) => {
     const got = thresholdPaths(fill);
     expect(got ? [got.operator, got.value] : null).toEqual(paths);
@@ -823,14 +819,6 @@ describe("alertIntents", () => {
       service: [100, 4, { a: 30, b: 30, c: 40 }],
     });
     expect(rankGroup(names, shapes, orgUse.set("service", 1)).fit[0]).toBe("service");
-  });
-
-  it.each([
-    [undefined, false],
-    [9, false],
-    [10, true],
-  ])("folds the cards for an org with %s alerts: %s", (count, folded) => {
-    expect(cardsFolded(count)).toBe(folded);
   });
 });
 

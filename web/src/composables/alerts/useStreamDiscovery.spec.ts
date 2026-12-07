@@ -2,7 +2,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/locales";
-import type { TranslateFn } from "@/types/i18n";
+import { raw, type TranslateFn } from "@/types/i18n";
 import {
   DAY_US,
   HOUR_US,
@@ -68,7 +68,6 @@ describe("streamOptions", () => {
         row("nginx", 12_000_000),
         row("never", null),
       ],
-      recent: [],
       expected: [
         ["Receiving data", undefined],
         ["nginx", "Active in the last hour · 22K/h"],
@@ -79,12 +78,12 @@ describe("streamOptions", () => {
       ],
     },
     {
-      name: "a remembered stream leads under Recent; one group needs no heading",
+      name: "a suggested stream leads with its reason; one group needs no heading",
       streams: [row("a", 5 * HOUR_US), row("b", 60_000_000)],
-      recent: ["b"],
+      suggested: [{ value: "b", reason: raw("Used by 2 alerts") }],
       expected: [
-        ["Recent", undefined],
-        ["b", "Active in the last hour · 22K/h"],
+        ["Suggested", undefined],
+        ["b", "Used by 2 alerts · Active in the last hour · 22K/h"],
         ["Receiving data", undefined],
         ["a", "Last event 5 h ago · 22K/h"],
       ],
@@ -92,14 +91,13 @@ describe("streamOptions", () => {
     {
       name: "all streams in one group read as a plain list",
       streams: [row("a", 60_000_000), row("b", 60_000_000)],
-      recent: [],
       expected: [
         ["a", "Active in the last hour · 22K/h"],
         ["b", "Active in the last hour · 22K/h"],
       ],
     },
-  ])("$name", ({ streams, recent, expected }) => {
-    const options = streamOptions(streams, { t, nowUs: NOW, recent });
+  ])("$name", ({ streams, suggested, expected }) => {
+    const options = streamOptions(streams, { t, nowUs: NOW, suggested });
     expect(options.map((o) => [String(o.label), o.subLabel && String(o.subLabel)])).toEqual(
       expected,
     );

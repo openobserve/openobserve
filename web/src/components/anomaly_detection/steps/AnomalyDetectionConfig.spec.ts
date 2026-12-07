@@ -1084,42 +1084,12 @@ describe("AnomalyDetectionConfig", () => {
       expect(wrapper.find('[data-test="anomaly-threshold-range-label"]').exists()).toBe(false);
     });
 
-    // The chart moved to AnomalyDataPreview in the right-hand Preview card; this
-    // step now shows the generated SQL in its place.
-    it("shows the SQL preview row and no data-preview chart", async () => {
+    it("shows no data-preview chart and drops the score-range framing", async () => {
       wrapper = mountConfig();
       await flushPromises();
 
-      expect(wrapper.find('[data-test="anomaly-sql-preview"]').exists()).toBe(true);
       expect(wrapper.find('[data-test="anomaly-data-preview-load-btn"]').exists()).toBe(false);
       expect(wrapper.find('[data-test="anomaly-data-preview-empty"]').exists()).toBe(false);
-    });
-
-    // In custom_sql mode the user's own editor is on this form already, so a
-    // read-only copy of the same query below it is noise.
-    it("hides the SQL preview row in custom_sql mode", async () => {
-      wrapper = mountConfig({ query_mode: "custom_sql", custom_sql: VALID_CUSTOM_SQL });
-      await flushPromises();
-
-      expect(wrapper.find('[data-test="anomaly-sql-preview"]').exists()).toBe(false);
-    });
-
-    it("renders the previewSql prop the parent passes down", async () => {
-      const sql = 'SELECT 1 AS value FROM "my_stream"';
-      wrapper = mount(AnomalyDetectionConfig, {
-        ...mountOptions,
-        props: { config: buildConfig(), previewSql: sql },
-      });
-      await flushPromises();
-
-      expect(wrapper.find('[data-test="anomaly-sql-preview"]').attributes("query")).toBe(sql);
-    });
-
-    it("labels the preview row and drops the score-range framing", async () => {
-      wrapper = mountConfig();
-      await flushPromises();
-
-      expect(wrapper.text()).toContain(i18n.global.t("alerts.tiers.names.generatedSql"));
       expect(wrapper.text()).not.toContain("Anomaly Score Range");
     });
 
@@ -1666,15 +1636,6 @@ describe("AnomalyDetectionConfig — section 2 in the sectioned editor (E1)", ()
       expect(w.find(`[data-test="${link}"]`).exists()).toBe(false);
     },
   );
-
-  it("keeps the generated SQL behind More options", async () => {
-    const { w, tiers } = mountSectioned();
-    await flushPromises();
-    expect(w.find('[data-test="anomaly-sql-preview-row"]').exists()).toBe(false);
-    tiers.reveal("anomalySqlPreview");
-    await flushPromises();
-    expect(w.find('[data-test="anomaly-sql-preview-row"]').exists()).toBe(true);
-  });
 });
 
 describe("data readiness statuses", () => {
