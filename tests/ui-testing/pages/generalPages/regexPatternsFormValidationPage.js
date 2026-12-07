@@ -29,6 +29,7 @@ export class RegexPatternsFormValidationPage {
         // data-test="add-regex-pattern-input" on OFormTextarea
         this.patternInput           = '[data-test="add-regex-pattern-input-field"]';
         this.patternError           = '[data-test="add-regex-pattern-input-error"]';
+        this.testStringInput        = '[data-test="add-regex-test-string-input"] textarea, textarea[data-test="add-regex-test-string-input"]';
 
         // ── ODrawer built-in action buttons scoped to drawer ─────────────────
         this.saveButton             = '[data-test="regex-pattern-list-add-regex-pattern-drawer"] [data-test="o-drawer-primary-btn"]';
@@ -118,4 +119,5 @@ export class RegexPatternsFormValidationPage {
     getCancelButtonLocator(){ return this.page.locator(this.cancelButton); }
     getToastMessageLocator(){ return this.page.locator(this.toastMessage); }
     getToastErrorLocator()  { return this.page.locator(this.toastError); }
+    getTestStringInputLocator() { return this.page.locator(this.testStringInput).first(); }
 }

@@ -22,6 +22,7 @@ import serviceStreamsApi, {
 } from "@/services/service_streams";
 import metricsService from "@/services/metrics";
 import { displayFieldsOf, type ServiceDisplayFields } from "@/types/serviceRef";
+import type { ServicePlace } from "@/plugins/correlation/correlationHeader";
 import {
   availability as availabilityOf,
   buildLogsRoute,
@@ -57,6 +58,8 @@ export type DrilldownMenu =
       kind: "streams";
       /** The service key; requests and stream filters use it, never the display name. */
       service: string;
+      /** The places the streams cover when the metric fits the service in several. */
+      places: ServicePlace[];
       logs: DrilldownStream[];
       traces: DrilldownStream[];
     } & ServiceDisplayFields);
@@ -205,6 +208,7 @@ export function useMetricDrilldown(deps: UseMetricDrilldownDeps) {
         kind: "streams",
         service: data.service_name,
         ...displayFieldsOf(data),
+        places: data.ambiguous_locations ?? [],
         logs: listed(data.related_streams?.logs),
         traces: listed(data.related_streams?.traces),
       };
@@ -320,5 +324,13 @@ export function useMetricDrilldown(deps: UseMetricDrilldownDeps) {
     }
   };
 
-  return { availability, menu, open, pickService, retry, openStream };
+  return {
+    availability,
+    menu,
+    open,
+    pickService,
+    retry,
+    openStream,
+    groups: () => semanticGroups,
+  };
 }

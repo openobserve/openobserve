@@ -1113,7 +1113,8 @@ describe("SearchBar", () => {
   });
 
   // -------------------------------------------------------------------------
-  describe("Drill down button", () => {
+  describe("Drill down tab", () => {
+    const tab = () => wrapper.find('[data-test="traces-search-mode-drilldown-btn"]');
     const applySearch = () => {
       searchObjInstance.searchApplied = true;
       searchObjInstance.data.errorMsg = "";
@@ -1121,34 +1122,57 @@ describe("SearchBar", () => {
     };
 
     it.each(["spans", "traces"] as const)(
-      "should render right after the tab group in %s mode once a search is applied",
+      "is the last tab of the view group in %s mode, with the Logs Drill down icon and label",
       async (mode) => {
         searchObjInstance.meta.searchMode = mode;
         applySearch();
         wrapper = mountSearchBar();
         await flushPromises();
 
-        const btn = wrapper.find('[data-test="insights-button"]');
-        expect(btn.exists()).toBe(true);
-        expect(btn.text().includes("traces.drillDown")).toBe(
-          !(wrapper.vm as any).shouldHideToolbarButtonText,
-        );
-        const toggleGroup = wrapper.find(".o-toggle-group-stub").element;
-        expect(toggleGroup.nextElementSibling).toBe(
-          wrapper.find('[data-test="insights-button-wrap"]').element,
-        );
+        const items = wrapper.findAll(".o-toggle-group-item-stub");
+        expect(items.at(-1)!.attributes("data-test")).toBe("traces-search-mode-drilldown-btn");
+        expect(tab().attributes("aria-label")).toBe("search.drillDown");
+        expect(tab().findComponent({ name: "OIcon" }).props("name")).toBe("query-stats");
+        expect(tab().attributes("data-state")).toBe("off");
       },
     );
 
+    it("emits drill-down when picked, and never a search mode", async () => {
+      applySearch();
+      wrapper = mountSearchBar();
+      await flushPromises();
+
+      await tab().trigger("click");
+      expect(wrapper.emitted("drill-down")).toHaveLength(1);
+      expect(wrapper.emitted("update:searchMode")).toBeUndefined();
+    });
+
+    it("is the selected tab while Drill down is shown, and another tab leaves it", async () => {
+      searchObjInstance.meta.searchMode = "spans";
+      applySearch();
+      wrapper = mountSearchBar({ drillDownActive: true });
+      await flushPromises();
+
+      expect(tab().attributes("data-state")).toBe("on");
+      expect(
+        wrapper.find('[data-test="traces-search-mode-spans-btn"]').attributes("data-state"),
+      ).toBe("off");
+      await wrapper.find('[data-test="traces-search-mode-spans-btn"]').trigger("click");
+      expect(wrapper.emitted("update:searchMode")).toEqual([["spans"]]);
+    });
+
     it.each(["service-graph", "services-catalog"] as const)(
-      "should be hidden in %s mode",
+      "stays available in %s mode, where the page runs the Spans search first",
       async (mode) => {
         searchObjInstance.meta.searchMode = mode;
         applySearch();
+        searchObjInstance.searchApplied = false;
         wrapper = mountSearchBar();
         await flushPromises();
 
-        expect(wrapper.find('[data-test="insights-button"]').exists()).toBe(false);
+        expect(tab().attributes("disabled")).toBeUndefined();
+        await tab().trigger("click");
+        expect(wrapper.emitted("drill-down")).toHaveLength(1);
       },
     );
 
@@ -1160,156 +1184,49 @@ describe("SearchBar", () => {
         "no stream is selected",
         () => (searchObjInstance.data.stream.selectedStream = { label: "", value: "" }),
       ],
-    ])("shows disabled, in place, with a run-a-query reason when %s", async (_, set) => {
+    ])("is disabled with a run-a-query reason when %s", async (_, set) => {
       applySearch();
       set();
       wrapper = mountSearchBar();
       await flushPromises();
 
-      const btn = wrapper.find('[data-test="insights-button"]');
-      expect(btn.exists()).toBe(true);
-      expect(btn.attributes("disabled")).toBeDefined();
-      await btn.trigger("click");
-      expect(wrapper.emitted("drill-down")).toBeUndefined();
-      const wrap = wrapper.find('[data-test="insights-button-wrap"]');
-      expect(wrap.findComponent({ name: "OTooltip" }).props("content")).toBe(
-        "search.drillDownRunTitle",
+      expect(tab().attributes("disabled")).toBeDefined();
+      expect(tab().attributes("tooltip")).toBe("search.drillDownRunTitle");
+      (wrapper.vm as unknown as { onSearchModeChange: (value: string) => void }).onSearchModeChange(
+        "drilldown",
       );
-      expect(wrap.element.firstElementChild).not.toBe(btn.element);
-      const toggleGroup = wrapper.find(".o-toggle-group-stub").element;
-      expect(toggleGroup.nextElementSibling).toBe(wrap.element);
-    });
-
-    it("stays in place, aria-disabled and inert to clicks, while a search is loading", async () => {
-      applySearch();
-      searchObjInstance.loading = true;
-      wrapper = mountSearchBar();
-      await flushPromises();
-
-      const btn = wrapper.find('[data-test="insights-button"]');
-      expect(btn.exists()).toBe(true);
-      expect(btn.attributes("aria-disabled")).toBe("true");
-      expect(btn.attributes("disabled")).toBeUndefined();
-      await btn.trigger("click");
       expect(wrapper.emitted("drill-down")).toBeUndefined();
-
-      searchObjInstance.loading = false;
-      await flushPromises();
-      expect(btn.attributes("aria-disabled")).toBeUndefined();
-      await btn.trigger("click");
-      expect(wrapper.emitted("drill-down")).toHaveLength(1);
     });
 
-    it("is aria-disabled and inert to clicks when the search found nothing", async () => {
-      applySearch();
-      const hits = searchObjInstance.data.queryResults.hits;
-      searchObjInstance.data.queryResults.hits = [];
-      wrapper = mountSearchBar();
-      await flushPromises();
-
-      const btn = wrapper.find('[data-test="insights-button"]');
-      expect(btn.attributes("aria-disabled")).toBe("true");
-      await btn.trigger("click");
-      expect(wrapper.emitted("drill-down")).toBeUndefined();
-      searchObjInstance.data.queryResults.hits = hits;
-    });
-
-    it("stays available on an empty page when the search total has matches", async () => {
-      applySearch();
-      const { hits, total } = searchObjInstance.data.queryResults;
-      searchObjInstance.data.queryResults.hits = [];
-      searchObjInstance.data.queryResults.total = 1200;
-      wrapper = mountSearchBar();
-      await flushPromises();
-
-      expect(
-        wrapper.find('[data-test="insights-button"]').attributes("aria-disabled"),
-      ).toBeUndefined();
-      searchObjInstance.data.queryResults.hits = hits;
-      searchObjInstance.data.queryResults.total = total;
-    });
-
-    it("should be hidden when the org has no trace streams", async () => {
-      applySearch();
-      searchObjInstance.data.stream.streamLists = [];
-      wrapper = mountSearchBar();
-      await flushPromises();
-
-      expect(wrapper.find('[data-test="insights-button"]').exists()).toBe(false);
-    });
-
-    it("shows disabled in SQL mode, with the reason on its wrapper", async () => {
+    it("is disabled in SQL mode, with the reason as its tooltip", async () => {
       applySearch();
       searchObjInstance.meta.sqlMode = true;
       wrapper = mountSearchBar();
       await flushPromises();
 
-      const btn = wrapper.find('[data-test="insights-button"]');
-      expect(btn.exists()).toBe(true);
-      expect(btn.attributes("disabled")).toBeDefined();
-      await btn.trigger("click");
-      expect(wrapper.emitted("drill-down")).toBeUndefined();
-      const wrap = wrapper.find('[data-test="insights-button-wrap"]');
-      const tooltip = wrap.findComponent({ name: "OTooltip" });
-      expect(tooltip.props("content")).toBe("traces.sqlMode.drillDownDisabled");
-      expect(wrap.element.firstElementChild).not.toBe(btn.element);
+      expect(tab().attributes("disabled")).toBeDefined();
+      expect(tab().attributes("tooltip")).toBe("search.drillDownUnavailableInSqlMode");
       searchObjInstance.meta.sqlMode = false;
     });
 
-    it("should emit drill-down when clicked", async () => {
+    it("is not rendered when the org has no trace streams", async () => {
       applySearch();
+      searchObjInstance.data.stream.streamLists = [];
       wrapper = mountSearchBar();
       await flushPromises();
 
-      await wrapper.find('[data-test="insights-button"]').trigger("click");
-      expect(wrapper.emitted("drill-down")).toHaveLength(1);
+      expect(tab().exists()).toBe(false);
+      expect((wrapper.vm as unknown as { drillDownSlot: boolean }).drillDownSlot).toBe(false);
     });
 
-    describe("steady slot while results load (200% zoom shift)", () => {
-      it("is not rendered when the org has no trace streams", async () => {
-        applySearch();
-        searchObjInstance.data.stream.streamLists = [];
-        wrapper = mountSearchBar();
-        await flushPromises();
-        expect(wrapper.find('[data-test="insights-button-wrap"]').exists()).toBe(false);
-        expect((wrapper.vm as any).drillDownSlot).toBe(false);
-      });
+    it("offers Cancel while Drill down analyses, and cancels only the analysis", async () => {
+      applySearch();
+      wrapper = mountSearchBar({ drillDownAnalyzing: true });
+      await flushPromises();
 
-      it.each(["service-graph", "services-catalog"] as const)(
-        "is not rendered in %s mode",
-        async (mode) => {
-          searchObjInstance.meta.searchMode = mode;
-          applySearch();
-          searchObjInstance.loading = true;
-          wrapper = mountSearchBar();
-          await flushPromises();
-
-          expect(wrapper.find('[data-test="insights-button-wrap"]').exists()).toBe(false);
-        },
-      );
-
-      it("budgets the toolbar the same while loading as once the button is enabled", async () => {
-        const widthSpy = mockToolbarWidth(714);
-        try {
-          applySearch();
-          wrapper = mountSearchBar();
-          await flushPromises();
-          const shown = (wrapper.vm as any).shouldHideToolbarButtonText;
-          wrapper.unmount();
-
-          applySearch();
-          searchObjInstance.loadingStream = true;
-          wrapper = mountSearchBar();
-          await flushPromises();
-
-          expect((wrapper.vm as any).shouldHideToolbarButtonText).toBe(shown);
-          expect(
-            wrapper.find('[data-test="insights-button"]').text().includes("traces.drillDown"),
-          ).toBe(!shown);
-        } finally {
-          widthSpy.mockRestore();
-        }
-      });
+      await wrapper.find('[data-test="traces-search-bar-cancel-btn"]').trigger("click");
+      expect(wrapper.emitted("cancel-drill-down")).toHaveLength(1);
+      expect(wrapper.emitted("cancel-query")).toBeUndefined();
     });
   });
 
@@ -1713,7 +1630,7 @@ describe("SearchBar", () => {
     const spansBtn = () => wrapper.find('[data-test="traces-search-mode-spans-btn"]');
     const resetBtn = () => wrapper.find('[data-test="traces-search-bar-reset-filters-btn"]');
     const menuReset = () => wrapper.find('[data-test="traces-search-bar-menu-reset-filters-btn"]');
-    const drillDown = () => wrapper.find('[data-test="insights-button"]');
+    const drillDown = () => wrapper.find('[data-test="traces-search-mode-drilldown-btn"]');
     // The bar reports `width`; the left section gets width minus the 14px bar padding.
     const mountAt = async (width: number) => {
       widthSpy = mockToolbarWidth(width + 14);
@@ -1739,7 +1656,7 @@ describe("SearchBar", () => {
     it("keeps every label at full width", async () => {
       await mountAt(1200);
       expect(spansBtn().text()).toContain("traces.spansTab");
-      expect(drillDown().text()).toContain("traces.drillDown");
+      expect(drillDown().text()).toContain("search.drillDown");
       expect(resetBtn().text()).toContain("common.reset");
       expect(menuReset().exists()).toBe(false);
     });
@@ -1747,7 +1664,7 @@ describe("SearchBar", () => {
     it("drops the button labels first and keeps the view toggle labels", async () => {
       await mountAt(700);
       expect(spansBtn().text()).toContain("traces.spansTab");
-      expect(drillDown().text()).not.toContain("traces.drillDown");
+      expect(drillDown().text()).toContain("search.drillDown");
       expect(resetBtn().text()).not.toContain("common.reset");
     });
 
@@ -1755,6 +1672,29 @@ describe("SearchBar", () => {
       await mountAt(500);
       expect(spansBtn().text()).not.toContain("traces.spansTab");
       expect(resetBtn().exists()).toBe(true);
+    });
+
+    it("names every icon-only tab for screen readers and on hover, a locked Service Graph included", async () => {
+      config.isEnterprise = "false";
+      try {
+        await mountAt(500);
+        const graph = wrapper.find('[data-test="traces-service-graph-toggle"]');
+        expect(graph.attributes("icon-right")).toBe("lock");
+        for (const [id, name] of [
+          ["traces-search-mode-spans-btn", "traces.spansTab"],
+          ["traces-search-mode-traces-btn", "traces.tracesTab"],
+          ["traces-service-graph-toggle", "traces.serviceGraphTab"],
+          ["traces-search-mode-services-catalog-btn", "traces.servicesCatalog.tabLabel"],
+          ["traces-search-mode-drilldown-btn", "search.drillDown"],
+        ]) {
+          const tab = wrapper.find(`[data-test="${id}"]`);
+          expect(tab.text()).not.toContain(name);
+          expect(tab.attributes("aria-label")).toBe(name);
+          expect(tab.attributes("tooltip")).toBe(name);
+        }
+      } finally {
+        config.isEnterprise = "true";
+      }
     });
 
     it("finally moves Reset into More, where it still resets", async () => {
@@ -2755,17 +2695,17 @@ describe("SearchBar", () => {
 
   // -------------------------------------------------------------------------
   describe("tooltips on icon-only buttons", () => {
-    it("should have the analysis tooltip inside the Drill down button", async () => {
+    it("names the Drill down tab in a tooltip once the tabs show as icons", async () => {
       searchObjInstance.searchApplied = true;
       searchObjInstance.data.stream.streamLists = [{ label: "default", value: "default" }] as any;
+      breakpointState.lgUp = false;
       wrapper = mountSearchBar();
       await flushPromises();
 
-      const tooltip = wrapper
-        .find('[data-test="insights-button"]')
-        .findComponent({ name: "OTooltip" });
-      expect(tooltip.exists()).toBe(true);
-      expect(tooltip.props("content")).toBe("volumeInsights.analyzeTooltipTraces");
+      expect(
+        wrapper.find('[data-test="traces-search-mode-drilldown-btn"]').attributes("tooltip"),
+      ).toBe("search.drillDown");
+      breakpointState.lgUp = true;
     });
   });
 

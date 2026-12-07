@@ -485,6 +485,28 @@ pub async fn get(job_id: &str, org_id: &str) -> Result<Model, errors::Error> {
     }
 }
 
+/// A running job's `(status, trace_id)` from the primary, `None` once its row is gone.
+pub async fn get_run_state(
+    job_id: &str,
+    org_id: &str,
+) -> Result<Option<(i64, String)>, errors::Error> {
+    let client = get_orm_client_rw().await;
+    let res = Entity::find()
+        .select_only()
+        .column(Column::Status)
+        .column(Column::TraceId)
+        .filter(Column::Id.eq(job_id))
+        .filter(Column::OrgId.eq(org_id))
+        .into_tuple::<(i64, String)>()
+        .one(client)
+        .await;
+
+    match res {
+        Ok(state) => Ok(state),
+        Err(e) => orm_err!(format!("get run state of job_id: {job_id} error: {e}")),
+    }
+}
+
 pub async fn list_status_by_org_id(org_id: &str) -> Result<Vec<Model>, errors::Error> {
     let client = get_orm_client_ro().await;
     let res = Entity::find()
