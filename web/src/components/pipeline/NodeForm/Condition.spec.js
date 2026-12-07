@@ -21,7 +21,7 @@
 // node exercises through the very same component. Here we drive the builder via
 // a stub and assert only this drawer's own responsibilities.
 
-import { flushPromises, mount } from "@vue/test-utils";
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { ref } from "vue";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import store from "@/test/unit/helpers/store";
@@ -92,13 +92,9 @@ const ODrawerStub = {
   `,
 };
 
-// Real overlays portal into document.body, outside the wrapper: unmount them even when
-// an assertion fails, or they stay open over the next test.
-let attached = null;
-afterEach(() => {
-  attached?.unmount();
-  attached = null;
-});
+// Real overlays portal into document.body, and a wrapper left mounted can open real
+// dialogs in a later test: unmount every wrapper, even when an assertion fails.
+enableAutoUnmount(afterEach);
 
 function createWrapper(
   pipelineObjOverrides = {},
@@ -120,7 +116,7 @@ function createWrapper(
     deletePipelineNode: mockDeletePipelineNode,
   }));
 
-  const wrapper = mount(Condition, {
+  return mount(Condition, {
     props: { open: true },
     attachTo: realOverlays ? document.body : undefined,
     global: {
@@ -131,8 +127,6 @@ function createWrapper(
       },
     },
   });
-  if (realOverlays) attached = wrapper;
-  return wrapper;
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -296,6 +290,71 @@ describe("Condition.vue (drawer chrome)", () => {
     expect(document.querySelector('[data-test="o-dialog-overlay"]').classList).not.toContain(
       "bg-dialog-overlay",
     );
+  });
+
+  describe("Escape and outside clicks with the discard prompt inside the drawer", () => {
+    const drawerOpen = () => !!document.querySelector("[data-o2-drawer] .condition-builder-stub");
+    const promptOpen = () => !!document.querySelector('[data-test="o-dialog-overlay"]');
+    const pressEscape = async () => {
+      (document.activeElement ?? document.body).dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+      await flushPromises();
+    };
+    const pointerDownOn = async (selector) => {
+      document
+        .querySelector(selector)
+        .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+      await flushPromises();
+    };
+    const openEdited = async () => {
+      const wrapper = createWrapper({}, { realOverlays: true });
+      await flushPromises();
+      await tick(); // reka binds its outside-pointer listener a tick after opening
+      builderGroup.value = { filterType: "group", conditions: [{ column: "changed" }] };
+      return wrapper;
+    };
+    const cancelFromDrawer = async () => {
+      document.querySelector('[data-test="o-drawer-secondary-btn"]').click();
+      await flushPromises();
+      await tick();
+    };
+
+    it("never closes the edited drawer on its own", async () => {
+      const wrapper = await openEdited();
+      await pressEscape();
+      expect(drawerOpen()).toBe(true);
+      await pointerDownOn('[data-test="o-drawer-overlay"]');
+      expect(drawerOpen()).toBe(true);
+      expect(promptOpen()).toBe(false);
+      expect(wrapper.emitted("cancel:hideform")).toBeFalsy();
+    });
+
+    it("closes only the prompt, keeping the drawer and the edit", async () => {
+      const wrapper = await openEdited();
+      await cancelFromDrawer();
+      expect(promptOpen()).toBe(true);
+      await pressEscape();
+      expect(promptOpen()).toBe(false);
+      expect(drawerOpen()).toBe(true);
+
+      await cancelFromDrawer();
+      await pointerDownOn('[data-test="o-dialog-overlay"]');
+      expect(promptOpen()).toBe(false);
+      expect(drawerOpen()).toBe(true);
+      expect(wrapper.vm.dialog.show).toBe(false);
+      expect(wrapper.emitted("cancel:hideform")).toBeFalsy();
+    });
+
+    it("closes through Discard and hands the form back, so the node opens again", async () => {
+      const wrapper = await openEdited();
+      await cancelFromDrawer();
+      document.querySelector('[data-test="o-dialog-primary-btn"]').click();
+      await new Promise((r) => setTimeout(r, 350));
+      await flushPromises();
+      expect(drawerOpen()).toBe(false);
+      expect(wrapper.emitted("cancel:hideform")).toHaveLength(1);
+    });
   });
 
   it("clears the selected/clicked node when closing", () => {
