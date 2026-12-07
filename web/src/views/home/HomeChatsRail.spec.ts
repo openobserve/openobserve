@@ -23,7 +23,7 @@ import {
   fakeVuex,
   historyStubs,
 } from "@/components/ai-assistant/__tests__/fakeAssistant";
-import { SEARCH_DEBOUNCE_MS } from "@/components/ai-assistant/history/AssistantChatSearch.vue";
+import { SEARCH_DEBOUNCE_MS } from "@/components/ai-assistant/history/useChatSearch";
 import type { AssistantHistory } from "@/composables/assistant";
 import type { LocalRecord } from "@/composables/assistant/historyDb";
 import { onOverviewFocusRequest } from "@/composables/goto/goToRequests";
@@ -101,10 +101,10 @@ async function setup({
 const rows = (wrapper: Awaited<ReturnType<typeof setup>>["wrapper"]) =>
   wrapper.findAll('[data-test="assistant-history-row"]');
 
+const SEARCH_INPUT = '[data-test="assistant-history-search"] input';
+
 async function search(wrapper: Awaited<ReturnType<typeof setup>>["wrapper"], q: string) {
-  await wrapper.get('[data-test="assistant-history-search-open"]').trigger("click");
-  await flushPromises();
-  await wrapper.get('[data-test="assistant-chat-search-input"] input').setValue(q);
+  await wrapper.get(SEARCH_INPUT).setValue(q);
   await new Promise((resolve) => setTimeout(resolve, SEARCH_DEBOUNCE_MS + 50));
   await flushPromises();
   return wrapper.findAll('[data-test="assistant-chat-search-result"]');
@@ -126,7 +126,7 @@ afterEach(() => {
 });
 
 describe("HomeChatsRail", () => {
-  it("heads the shared chat list with Chats, search and New chat, groups the chats by day with no time per row, from one list read", async () => {
+  it("heads the shared chat list with Chats, search and New chat, groups the chats by day with each row's time, from one list read", async () => {
     const listChats = vi.spyOn(assistant, "listChats").mockResolvedValue({
       chats: [
         chat(1, NOW - HOUR, { title: "Waiting on approval", pending_approval: true }),
@@ -140,9 +140,7 @@ describe("HomeChatsRail", () => {
       "New chat",
     );
     expect(wrapper.get('[data-test="assistant-history"]').attributes("data-mode")).toBe("rail");
-    expect(
-      wrapper.get('[data-test="assistant-history-search-open"]').attributes("aria-label"),
-    ).toBe("Search chats");
+    expect(wrapper.get(SEARCH_INPUT).attributes("placeholder")).toBe("Search chats");
     const groups = wrapper.findAll('[data-test="assistant-history-group"]');
     expect(groups.map((group) => group.attributes("data-group"))).toEqual([
       "needs_you",
@@ -151,7 +149,8 @@ describe("HomeChatsRail", () => {
     ]);
     expect(groups[0].get('[data-test="assistant-history-row-state"]').text()).toBe("Needs you");
     expect(groups[1].text()).toContain("Checkout errors");
-    expect(wrapper.find('[data-test="assistant-history-row-time"]').exists()).toBe(false);
+    expect(groups[1].get('[data-test="assistant-history-row-time"]').text()).toMatch(/\d{2}:\d{2}/);
+    expect(groups[2].get('[data-test="assistant-history-row-time"]').exists()).toBe(true);
     expect(groups[2].text()).toContain("Slow login");
     expect(listChats).toHaveBeenCalledTimes(1);
   });
@@ -165,7 +164,7 @@ describe("HomeChatsRail", () => {
     const tools = wrapper.get('[data-test="assistant-history-tools"]').classes();
     expect(tools).not.toContain("border-b");
     expect(tools).not.toContain("border-border-default");
-    expect(wrapper.find('[data-test="assistant-history-search"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="assistant-chat-search"]').exists()).toBe(false);
     const menu = wrapper.get('[data-test="assistant-history-list-menu"]').classes();
     expect(menu).toEqual(
       expect.arrayContaining([
@@ -175,10 +174,8 @@ describe("HomeChatsRail", () => {
         "pointer-coarse:opacity-100",
       ]),
     );
-    expect(list).toEqual(expect.arrayContaining(["px-3"]));
-    expect(wrapper.get('[data-test="assistant-history-item"]').classes()).toEqual(
-      expect.arrayContaining(["-mx-3", "px-3"]),
-    );
+    expect(list).not.toContain("px-3");
+    expect(wrapper.get('[data-test="assistant-history-item"]').classes()).not.toContain("-mx-3");
     expect(wrapper.find('[data-test="assistant-history-views"]').exists()).toBe(false);
   });
 
@@ -193,10 +190,12 @@ describe("HomeChatsRail", () => {
     const lights = wrapper.findAll('[data-test="assistant-history-row-light"]');
     expect(lights.map((light) => light.attributes("data-signal"))).toEqual(["attention"]);
     for (const row of rows(wrapper)) {
-      expect(row.classes()).toContain("min-h-9");
+      expect(row.classes()).toContain("min-h-8");
       expect(row.get('[data-test="o-truncated-text"]').classes()).toContain("truncate");
     }
-    expect(wrapper.find('[data-test="assistant-history-row-time"]').exists()).toBe(false);
+    const times = wrapper.findAll('[data-test="assistant-history-row-time"]');
+    expect(times).toHaveLength(2);
+    for (const time of times) expect(time.classes()).toEqual(expect.arrayContaining(["text-end"]));
     const state = wrapper.get('[data-test="assistant-history-row-state"]');
     expect(state.classes()).toEqual(["sr-only"]);
     expect(state.text()).toBe("Needs you");
@@ -245,14 +244,14 @@ describe("HomeChatsRail", () => {
     off();
   });
 
-  it("searches the chats in a dialog, highlights the match and opens the chosen chat with Enter", async () => {
+  it("searches the chats in place, highlights the match and opens the chosen chat with Enter", async () => {
     const { wrapper, router } = await setup({ seed: [record(1, "Alpha"), record(2, "Gamma")] });
     expect(rows(wrapper)).toHaveLength(2);
     const results = await search(wrapper, "gamma");
     expect(results.map((row) => row.text())).toEqual([expect.stringContaining("Gamma")]);
     expect(results[0].get("mark").text()).toBe("Gamma");
     expect(results[0].attributes("aria-selected")).toBe("true");
-    await wrapper.get('[data-test="assistant-chat-search-input"] input').trigger("keydown", {
+    await wrapper.get(SEARCH_INPUT).trigger("keydown", {
       key: "Enter",
     });
     await flushPromises();
@@ -261,7 +260,7 @@ describe("HomeChatsRail", () => {
     expect(fake.current!.history.filter.value).toMatchObject({ kind: "all" });
   });
 
-  it("asks the server with q when it searches, shows only its answer and leaves the list behind alone", async () => {
+  it("asks the server with q when it searches, shows only its answer in place of the rows and leaves the stored filter alone", async () => {
     const listChats = vi
       .spyOn(assistant, "listChats")
       .mockImplementation(async (_org, params = {}) =>
@@ -282,8 +281,10 @@ describe("HomeChatsRail", () => {
         wrapper.findAll('[data-test="assistant-chat-search-result"]').map((row) => row.text()),
       ).toEqual([expect.stringContaining("Older nginx parser")]),
     );
-    expect(rows(wrapper)).toHaveLength(2);
+    expect(rows(wrapper)).toHaveLength(0);
     expect(fake.current!.history.filter.value).toMatchObject({ kind: "all" });
+    await search(wrapper, "");
+    expect(rows(wrapper)).toHaveLength(2);
   });
 
   it("reads a server match whose stored title hides the hit, and shows the matched prompt as its snippet", async () => {
@@ -332,7 +333,7 @@ describe("HomeChatsRail", () => {
     expect(results[0].find('[data-test="assistant-chat-search-title"] mark').exists()).toBe(false);
     const all = await search(wrapper, "a");
     expect(all.length).toBe(2);
-    const input = wrapper.get('[data-test="assistant-chat-search-input"] input');
+    const input = wrapper.get(SEARCH_INPUT);
     await input.trigger("keydown", { key: "ArrowDown" });
     const now = wrapper.findAll('[data-test="assistant-chat-search-result"]');
     expect(now.map((row) => row.attributes("aria-selected"))).toEqual(["false", "true"]);
@@ -362,9 +363,7 @@ describe("HomeChatsRail", () => {
     await vi.waitFor(() =>
       expect(wrapper.findAll('[data-test="assistant-chat-search-result"]')).toHaveLength(2),
     );
-    await wrapper
-      .get('[data-test="assistant-chat-search-input"] input')
-      .trigger("keydown", { key: "ArrowDown" });
+    await wrapper.get(SEARCH_INPUT).trigger("keydown", { key: "ArrowDown" });
     release();
     await vi.waitFor(() =>
       expect(wrapper.find('[data-test="assistant-chat-search-snippet"]').exists()).toBe(true),
@@ -376,7 +375,7 @@ describe("HomeChatsRail", () => {
   it("opens the chat matching what was typed when Enter beats the search debounce", async () => {
     const { wrapper, router } = await setup({ seed: [record(1, "Alpha"), record(2, "Gamma")] });
     expect(await search(wrapper, "a")).toHaveLength(2);
-    const input = wrapper.get('[data-test="assistant-chat-search-input"] input');
+    const input = wrapper.get(SEARCH_INPUT);
     await input.setValue("gamma");
     await input.trigger("keydown", { key: "Enter" });
     await flushPromises();
@@ -433,9 +432,7 @@ describe("HomeChatsRail", () => {
     const history = fake.current!.history;
     const stored = { ...history.filter.value };
     expect(wrapper.get('[data-test="assistant-history-heading"]').text()).toBe("Investigations");
-    expect(
-      wrapper.get('[data-test="assistant-history-search-open"]').attributes("aria-label"),
-    ).toBe("Search investigations");
+    expect(wrapper.get(SEARCH_INPUT).attributes("placeholder")).toBe("Search investigations");
     expect(wrapper.find('[data-test="assistant-history-list-menu"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="assistant-history-filter"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="assistant-history-filter-active"]').exists()).toBe(false);

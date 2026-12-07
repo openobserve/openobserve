@@ -74,3 +74,46 @@ impl o2_enterprise::enterprise::common::auditor::AuditRowEnricher for CoreAuditG
         audit_reporting::add_geo_info(rows).await;
     }
 }
+
+#[cfg(all(test, feature = "cloud"))]
+mod tests {
+    use o2_enterprise::enterprise::metering::billing_exempt::BILLING_EXEMPT_STREAMS;
+
+    use crate::{
+        db_monitoring::rollup::O2_DB_STATS_STREAM,
+        service_identity::signals::aggregator::VERDICTS,
+        traces::service_graph::v4::{
+            PROCESSED_TIMESTAMP_STREAM,
+            writer::{
+                M_AGENT_INSTANCES, M_CLIENT_SECONDS, M_REQUEST_FAILED_TOTAL, M_REQUEST_TOTAL,
+                M_SERVER_FAILED_TOTAL, M_SERVER_SECONDS, M_UNRESOLVED_TOTAL,
+            },
+        },
+    };
+
+    #[test]
+    fn billing_exempt_streams_cover_o2_writer_streams() {
+        let histograms = [M_CLIENT_SECONDS, M_SERVER_SECONDS]
+            .into_iter()
+            .flat_map(|metric| ["bucket", "sum", "count"].map(|part| format!("{metric}_{part}")));
+        let streams = [
+            M_REQUEST_TOTAL,
+            M_REQUEST_FAILED_TOTAL,
+            M_SERVER_FAILED_TOTAL,
+            M_UNRESOLVED_TOTAL,
+            M_AGENT_INSTANCES,
+            PROCESSED_TIMESTAMP_STREAM,
+            O2_DB_STATS_STREAM,
+            VERDICTS,
+        ]
+        .map(str::to_string)
+        .into_iter()
+        .chain(histograms);
+        for stream in streams {
+            assert!(
+                BILLING_EXEMPT_STREAMS.contains(&stream.as_str()),
+                "{stream}"
+            );
+        }
+    }
+}

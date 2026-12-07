@@ -1305,7 +1305,7 @@ describe("MetricsExplorer wiring", () => {
           );
         });
 
-        it("holds only the seed a link brought", () => {
+        it("marks only the seed a link brought, so it runs on arrival", () => {
           routerState.query = {
             mode: "visualize",
             type: "ai_chat_query",
@@ -1314,11 +1314,11 @@ describe("MetricsExplorer wiring", () => {
             ),
           };
           const vm = mountExplorer().vm as any;
-          expect(vm.visualizeSeedHeld).toBe(true);
+          expect(vm.visualizeSeedFromLink).toBe(true);
 
           vm.onVisualizeSeedConsumed();
           expect(vm.visualizeSeed).toBeNull();
-          expect(vm.visualizeSeedHeld).toBe(false);
+          expect(vm.visualizeSeedFromLink).toBe(false);
         });
 
         describe("once the link has landed", () => {
@@ -1346,7 +1346,7 @@ describe("MetricsExplorer wiring", () => {
             grid.selectedTypes.value = new Set();
           });
 
-          it("keeps the marker through a state sync, so a reload stays held", async () => {
+          it("keeps the marker through a state sync, so a reload keeps the link's handling", async () => {
             const vm = open();
 
             vm.refreshInterval = 60;
@@ -1381,7 +1381,7 @@ describe("MetricsExplorer wiring", () => {
             expect(vm.visualizeSeed).toBeNull();
           });
 
-          it("opens a repeat link with the same chart and another range held", () => {
+          it("opens a repeat link with the same chart and another range", () => {
             visualizePanel = {
               data: { type: "line", queries: [{ query: "up", fields: {} }] },
             };
@@ -1392,12 +1392,12 @@ describe("MetricsExplorer wiring", () => {
             vm.onRouteQueryChange();
 
             expect(vm.visualizeMount).toBe(mounted + 1);
-            expect(vm.visualizeSeedHeld).toBe(true);
+            expect(vm.visualizeSeedFromLink).toBe(true);
             expect(vm.visualizeSeed?.queries?.[0]?.query).toBe("up");
             expect(vm.selectedDate).toMatchObject({ relativeTimePeriod: "6h" });
           });
 
-          it("lands a repeat link's new range without querying anything", () => {
+          it("lands a repeat link's new range without querying the grid", () => {
             visualizePanel = {
               data: { type: "line", queries: [{ query: "up", fields: {} }] },
             };

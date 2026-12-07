@@ -20,17 +20,26 @@ export const REDACTED = "[redacted]";
 const SECRET_KEY =
   /token|secret|passw(or)?d|pwd|authorization|api[-_]?key|cookie|credential|private[-_]?key/i;
 
+// A header value is opaque: it runs to its closing quote (JSON-escaped too) or the end of the line.
+const OPAQUE_HEADER =
+  /(\b(?:authorization|cookie)(?:\\*["'])?[ \t]*[:=][ \t]*)(?:\\+"(?:[^"\\\r\n]|\\+[^"\\\r\n]|\\{2,}")*(?:\\+")?|"(?:[^"\\]|\\[\s\S]|"")*"|'(?:[^'\\]|\\[\s\S]|'')*'|(?:[= \t]\\+"(?:[^"\\\r\n]|\\+[^"\\\r\n])*\\+"|[= \t]"[^"\r\n]*"|[= \t]'[^'\r\n]*'|[^\r\n"'\\])+)/gi;
+
 // Each pattern keeps its label in group 1 and replaces only the value after it.
 const SECRET_TEXT: readonly RegExp[] = [
-  /(\bauthorization\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+(?:\s+[^\s,;]+)?)/gi,
   // A scheme word followed by prose ("Basic authentication failed") is not a credential: it needs a digit or symbol.
   /(\b(?:bearer|basic)\s+)(?=[a-z0-9._~+/=-]*[0-9._~+/=-])[a-z0-9._~+/=-]{8,}/gi,
-  /(\b[a-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[-_]?key|access[-_]?key)[a-z0-9_.-]*["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s&,;"']+)/gi,
+  // The bounded label tail keeps a run of repeated labels with no assignment linear.
+  /((?:password|passwd|pwd|secret|token|api[-_]?key|access[-_]?key)[a-z0-9_.-]{0,64}(?:\\*["'])?\s*[:=]\s*)(?:\\+"(?:[^"\\\r\n]|\\+[^"\\\r\n]|\\{2,}")*(?:\\+")?|"(?:[^"\\]|\\[\s\S]|"")*"|'(?:[^'\\]|\\[\s\S]|'')*'|[^\s&,;"']+)/gi,
   /()\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
   /()\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|glpat-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35})/g,
-  /()\beyJ[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}/gi,
+  // Only a run's first `eyJ` may start a JWT, so a long run of near-misses is scanned once.
+  /()(?<![A-Za-z0-9_-])eyJ[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}/gi,
   /(:\/\/[^:/@\s]+:)[^@/\s]+(?=@)/g,
 ];
+
+// A preview keeps the prose after an Authorization value; its own shapes mask cookie headers.
+const PREVIEW_AUTHORIZATION =
+  /(\bauthorization\s*[:=]\s*)(?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|[^\s,;]+(?:\s+[^\s,;]+)?)/gi;
 
 // A letters-only Basic credential still decodes to "user:pass", which prose after the word never does.
 const BASIC_WORD = /(\bbasic\s+)([a-z0-9+/]{8,}={0,2})(?![a-z0-9+/=])/gi;
@@ -42,10 +51,12 @@ export function isSecretKey(key: string): boolean {
 
 /** The text with every secret shape replaced by `[redacted]`: headers, bearer tokens, `password=`, AWS keys, JWTs, URL passwords. */
 export function redactText(text: string): string {
-  const shaped = SECRET_TEXT.reduce((out, pattern) => out.replace(pattern, `$1${REDACTED}`), text);
-  return shaped.replace(BASIC_WORD, (whole, label: string, value: string) =>
-    isBasicCredential(value) ? `${label}${REDACTED}` : whole,
-  );
+  return redactWith([OPAQUE_HEADER, ...SECRET_TEXT], text);
+}
+
+/** {@link redactText} for a tool-result preview, which bounds an Authorization value to two words. */
+export function redactPreviewText(text: string): string {
+  return redactWith([PREVIEW_AUTHORIZATION, ...SECRET_TEXT], text);
 }
 
 /** A deep copy with secret-named keys and secret-shaped strings redacted; nothing else changes. */
@@ -84,4 +95,11 @@ function isBasicCredential(value: string): boolean {
   } catch {
     return false;
   }
+}
+
+function redactWith(patterns: readonly RegExp[], text: string): string {
+  const shaped = patterns.reduce((out, pattern) => out.replace(pattern, `$1${REDACTED}`), text);
+  return shaped.replace(BASIC_WORD, (whole, label: string, value: string) =>
+    isBasicCredential(value) ? `${label}${REDACTED}` : whole,
+  );
 }

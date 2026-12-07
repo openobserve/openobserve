@@ -28,6 +28,9 @@ const routes = [
   { path: "/traces", name: "traces", component: { render: () => null } },
   { path: "/ingestion", name: "ingestion", component: { render: () => null } },
   { path: "/logs", name: "logs", component: { render: () => null } },
+  { path: "/incidents/:id", name: "incidentDetail", component: { render: () => null } },
+  { path: "/alerts/detail/:alert_id", name: "alertDetail", component: { render: () => null } },
+  { path: "/traces/trace-details", name: "traceDetails", component: { render: () => null } },
 ];
 
 const logs = buildNavigationRoute(
@@ -84,7 +87,8 @@ describe("AssistantLinkCard", () => {
       expect.any(String),
       expect.objectContaining({ kind: "navigate", newTab: false, target: logs!.route }),
     );
-    expect(wrapper.get('[data-test="assistant-link-card-outcome"]').text()).toMatch(/^Opened · /);
+    expect(host.markOpened).toHaveBeenCalled();
+    expect(wrapper.text()).not.toMatch(/Opened/);
   });
 
   it("titles an object from the template with its name as data, never the agent's label", () => {
@@ -111,7 +115,7 @@ describe("AssistantLinkCard", () => {
     expect(wrapper.get('[data-test="assistant-link-card-title"]').text()).toBe(title);
   });
 
-  it("names Open by its target without the query, and shows the id beside a model-given name", () => {
+  it("names Open by its target without the query, and never shows an id", () => {
     const explorer = mountCard({ link: logs });
     const open = explorer.wrapper.get('[data-test="assistant-link-card-open"]');
     expect(open.attributes("aria-label")).toMatch(/^Open in Logs, default, .+–.+$/);
@@ -120,7 +124,22 @@ describe("AssistantLinkCard", () => {
     );
     expect(open.attributes("aria-label")).not.toContain("SELECT");
     const named = mountCard({ link: dashboard });
-    expect(named.wrapper.get('[data-test="assistant-link-card-id"]').text()).toBe("ID d1");
+    expect(named.wrapper.text()).not.toContain("d1");
+  });
+
+  it.each([
+    ["dashboard", { dashboard_id: "7497551696176881664" }, "Open dashboard"],
+    ["incident", { incident_id: "3MBdLq3gDXRonp" }, "Open incident"],
+    ["alert", { alert_id: "3MBd1se5sKRg" }, "Open alert"],
+    ["trace", { trace_id: "3b44ad2e78a81d70" }, "Open trace"],
+  ])("titles a %s known only by its id with the plain label", (type, target, title) => {
+    const link = buildNavigationRoute(
+      { resource_type: type, action: "navigate_direct", target },
+      "default",
+    );
+    const { wrapper } = mountCard({ link });
+    expect(wrapper.get('[data-test="assistant-link-card-title"]').text()).toBe(title);
+    expect(wrapper.text()).not.toContain(Object.values(target)[0]);
   });
 
   it("puts the new tab on Open itself from a docked or dirty container", async () => {
@@ -144,7 +163,7 @@ describe("AssistantLinkCard", () => {
       expect.any(String),
       expect.stringMatching(/^This query belongs to .+\. Switch organization to run it\.$/),
     );
-    expect(wrapper.find('[data-test="assistant-link-card-outcome"]').exists()).toBe(false);
+    expect(host.markOpened).not.toHaveBeenCalled();
   });
 
   it("disables Open with the reason and offers Copy query for an unroutable target", () => {
@@ -200,7 +219,7 @@ describe("AssistantLinkCard", () => {
         component: { render: () => null },
       },
     ];
-    const mountWith = (state: string) => {
+    const mountWith = (state: string, routes = lockedRoutes) => {
       const evidence = fakeEvidence();
       evidence.host.currentOrg.mockReturnValue("default");
       const store = {
@@ -215,7 +234,7 @@ describe("AssistantLinkCard", () => {
         props: { source: "navigation", blockId: "b1", sid: evidence.sid, link: dashboard },
         attachTo: document.body,
         global: {
-          plugins: [fakeRouter(lockedRoutes)],
+          plugins: [fakeRouter(routes)],
           provide: { ...evidence.provide, store },
         },
       });
@@ -230,6 +249,14 @@ describe("AssistantLinkCard", () => {
       await button.trigger("click");
       await flushPromises();
       expect(host.dispatch).not.toHaveBeenCalled();
+    });
+
+    it("disables Open when the page's second license key is locked", () => {
+      const meta = { licenseFeature: "ai_toolsets", alsoLicenseFeature: "dashboards" };
+      const { wrapper } = mountWith("locked", [{ ...lockedRoutes[0], meta }]);
+      expect(wrapper.get('[data-test="assistant-link-card-locked"]').text()).toContain(
+        "Locked: needs Dashboards",
+      );
     });
 
     it("opens a page the license includes", () => {

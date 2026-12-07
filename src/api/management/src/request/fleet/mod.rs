@@ -32,7 +32,10 @@ use config::meta::fleet::{
     ValidateRequest,
 };
 #[cfg(feature = "enterprise")]
-use config::meta::folder::{Folder, FolderType};
+use config::meta::{
+    fleet::{Fleet, FleetList},
+    folder::{Folder, FolderType},
+};
 #[cfg(feature = "enterprise")]
 use o2_enterprise::enterprise::common::auditor::AuditTarget;
 #[cfg(feature = "enterprise")]
@@ -68,7 +71,7 @@ const FLEET_CHECK_CONCURRENCY: usize = 16;
         (status = 403, description = "Forbidden", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "list"}))
     )
 )]
@@ -132,7 +135,7 @@ pub async fn list_collectors(
         (status = 404, description = "Not found", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "get"}))
     )
 )]
@@ -180,7 +183,7 @@ pub async fn get_collector(
         (status = 404, description = "Not found", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "update"}))
     )
 )]
@@ -236,7 +239,7 @@ pub async fn rename_collector(
         (status = 404, description = "Not found", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "requires_confirmation": true})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "delete"}))
     )
 )]
@@ -284,7 +287,7 @@ pub async fn delete_collector(
         (status = 409, description = "The collector is offline or does not accept restart commands", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "create"}))
     )
 )]
@@ -332,7 +335,7 @@ pub async fn restart_collector(
         (status = 409, description = "Nothing assigned", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "create"}))
     )
 )]
@@ -375,7 +378,7 @@ pub async fn redeliver_collector(
         (status = 403, description = "Forbidden", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "list"}))
     )
 )]
@@ -386,8 +389,6 @@ pub async fn list_fleets(
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        use config::meta::fleet::FleetList;
-
         let user_id = &user_email.user_id;
         if let Some(failed) = ensure_default_fleet(&org_id).await {
             return failed;
@@ -402,20 +403,7 @@ pub async fn list_fleets(
             Ok(states) => states,
             Err(e) => return to_response(e),
         };
-        let mut fleets = Vec::with_capacity(listed.len());
-        for folder in listed {
-            let readable = fleet_read(&org_id, user_id, &folder.folder_id)
-                .await
-                .is_none();
-            let mut item = fleet_item(folder, &states);
-            if !readable {
-                item.state = None;
-                item.settings = FleetSettings::default();
-            }
-            fleets.push(item);
-        }
-        let (total, items) = page.page(fleets);
-        MetaHttpResponse::json(FleetList { total, items })
+        MetaHttpResponse::json(fleet_page(&org_id, user_id, page, listed, &states).await)
     }
     #[cfg(not(feature = "enterprise"))]
     {
@@ -441,7 +429,7 @@ pub async fn list_fleets(
         (status = 409, description = "Name exists", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "create"}))
     )
 )]
@@ -506,7 +494,7 @@ pub async fn create_fleet(
         (status = 404, description = "Not found", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "get"}))
     )
 )]
@@ -560,7 +548,7 @@ pub async fn get_fleet(
         (status = 409, description = "Name exists", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "update"}))
     )
 )]
@@ -634,7 +622,7 @@ pub async fn rename_fleet(
         (status = 409, description = "Still referenced, with the counts in `references`; the default fleet; or changing", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "requires_confirmation": true})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "delete"}))
     )
 )]
@@ -684,7 +672,7 @@ pub async fn delete_fleet(
         (status = 404, description = "Not found", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "list"}))
     )
 )]
@@ -791,7 +779,7 @@ pub async fn put_fleet_settings(
         (status = 409, description = "A cluster upgrade is in progress, or desired keeps changing", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "update"}))
     )
 )]
@@ -844,7 +832,7 @@ pub async fn set_desired(
         (status = 404, description = "Fleet not found", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "create"}))
     )
 )]
@@ -888,7 +876,7 @@ pub async fn preview_desired(
         (status = 403, description = "Forbidden", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "list"}))
     )
 )]
@@ -938,7 +926,7 @@ pub async fn list_tokens(
         (status = 409, description = "Name exists", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "create"}))
     )
 )]
@@ -998,7 +986,7 @@ pub async fn create_token(
         (status = 404, description = "Not found", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "destructiveHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "create"}))
     )
 )]
@@ -1050,7 +1038,7 @@ pub async fn revoke_token(
         (status = 403, description = "Forbidden", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "list"}))
     )
 )]
@@ -1101,7 +1089,7 @@ pub async fn list_configs(
         (status = 409, description = "Id exists", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "create"}))
     )
 )]
@@ -1153,7 +1141,7 @@ pub async fn create_config(
         (status = 404, description = "Not found", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "get"}))
     )
 )]
@@ -1209,7 +1197,7 @@ pub async fn get_config(
         (status = 409, description = "Referenced; the body's `references` holds the counts", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "requires_confirmation": true})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "delete"}))
     )
 )]
@@ -1255,7 +1243,7 @@ pub async fn delete_config(
         (status = 404, description = "Not found", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "update"}))
     )
 )]
@@ -1311,7 +1299,7 @@ pub async fn save_config_draft(
         (status = 422, description = "Validation errors", content_type = "application/json", body = config::meta::fleet::ValidationFailed),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "create"}))
     )
 )]
@@ -1365,7 +1353,7 @@ pub async fn publish_config_version(
         (status = 404, description = "Not found", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "get"}))
     )
 )]
@@ -1410,7 +1398,7 @@ pub async fn get_config_version(
         (status = 403, description = "Forbidden", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "create"}))
     )
 )]
@@ -1451,7 +1439,7 @@ pub async fn validate_config(
         (status = 403, description = "Forbidden", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "list"}))
     )
 )]
@@ -1517,7 +1505,7 @@ pub async fn list_rollouts(
         (status = 404, description = "Not found", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "get"}))
     )
 )]
@@ -1562,7 +1550,7 @@ pub async fn get_rollout(
         (status = 409, description = "Not halted, or the halt does not offer this exit", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "create"}))
     )
 )]
@@ -1613,7 +1601,7 @@ pub async fn resume_rollout(
         (status = 409, description = "Not halted, or the halt does not offer this exit", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "create"}))
     )
 )]
@@ -1670,7 +1658,7 @@ pub async fn skip_rollout(
         (status = 409, description = "Not halted, or the halt does not offer this exit", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "create"}))
     )
 )]
@@ -1714,7 +1702,7 @@ pub async fn rollback_rollout(
         (status = 403, description = "Forbidden", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "list"}))
     )
 )]
@@ -1759,7 +1747,7 @@ pub async fn summary(
         (status = 403, description = "Forbidden", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "list"}))
     )
 )]
@@ -1812,7 +1800,7 @@ pub async fn get_pipelines(
         (status = 403, description = "Forbidden", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "list"}))
     )
 )]
@@ -1861,7 +1849,7 @@ pub async fn list_audit(
         (status = 403, description = "Forbidden", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Fleet", "operation": "list"}))
     )
 )]
@@ -1975,6 +1963,31 @@ async fn fleet_write(org_id: &str, user_id: &str, fleet: &str, verb: &str) -> Op
 #[cfg(feature = "enterprise")]
 async fn fleet_read(org_id: &str, user_id: &str, fleet: &str) -> Option<Response> {
     fleet_write(org_id, user_id, fleet, "GET").await
+}
+
+#[cfg(feature = "enterprise")]
+async fn fleet_page(
+    org_id: &str,
+    user_id: &str,
+    page: PageQuery,
+    listed: Vec<Folder>,
+    states: &[Fleet],
+) -> FleetList {
+    // GET controls detail visibility only, so it cannot change page membership or total.
+    let (total, folders) = page.page(listed);
+    let mut items = Vec::with_capacity(folders.len());
+    for folder in folders {
+        let readable = fleet_read(org_id, user_id, &folder.folder_id)
+            .await
+            .is_none();
+        let mut item = fleet_item(folder, states);
+        if !readable {
+            item.state = None;
+            item.settings = FleetSettings::default();
+        }
+        items.push(item);
+    }
+    FleetList { total, items }
 }
 
 /// Lifted RBAC passes every item read in `check_permissions`, so no list is bounded either.
@@ -2669,6 +2682,50 @@ mod tests {
             );
         }
         forget(custom, ORG);
+    }
+
+    #[tokio::test]
+    async fn fleet_page_checks_only_returned_fleets_and_redacts_denied_details() {
+        let user = "page-reader@fleet-fleets-handlers.test";
+        let page = PageQuery {
+            offset: Some(1),
+            limit: Some(2),
+        };
+        let settings = FleetSettings::builtin();
+        let states = ["f1", "f2"].map(|id| Fleet {
+            id: id.to_string(),
+            name: id.to_string(),
+            state: Some(Default::default()),
+            settings,
+        });
+        for total in [4, 2_000] {
+            openfga_on(&[("fleets:f1", "GET"), ("fleets:f3", "GET")], None);
+            let folders = (0..total)
+                .map(|i| Folder {
+                    folder_id: format!("f{i}"),
+                    name: format!("Fleet {i}"),
+                    description: String::new(),
+                    icon: None,
+                })
+                .collect();
+            let result = fleet_page(ORG, user, page, folders, &states).await;
+            assert_eq!(result.total, total);
+            assert_eq!(result.items.len(), 2);
+            assert_eq!(result.items[0].id, "f1");
+            assert!(result.items[0].state.is_some());
+            assert_eq!(result.items[0].settings, settings);
+            assert_eq!(result.items[1].id, "f2");
+            assert!(result.items[1].state.is_none());
+            assert_eq!(result.items[1].settings, FleetSettings::default());
+            assert_eq!(
+                asked(),
+                [
+                    ("fleets:f1".to_string(), "GET".to_string()),
+                    ("fleets:f2".to_string(), "GET".to_string()),
+                ],
+            );
+            openfga_off();
+        }
     }
 
     #[tokio::test]

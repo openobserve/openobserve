@@ -349,9 +349,53 @@ describe("CellActions in-place copy", () => {
     await wrapper.find(COPY_BTN).trigger("click");
     await flushPromises();
 
-    expect(clipboardMock).toHaveBeenCalledWith('"200"', expect.any(Function));
+    expect(clipboardMock).toHaveBeenCalledWith("200", expect.any(Function));
     expect(wrapper.emitted("copy")).toBeUndefined();
     expect(wrapper.find(COPY_BTN).attributes("aria-label")).not.toBe(copiedLabel());
+  });
+
+  it("copies text values without surrounding quotes", async () => {
+    clipboardMock.mockResolvedValue(true);
+    const wrapper = mountComponent({
+      copyInPlace: true,
+      column: { id: "qh" },
+      row: { qh: "slackb.com" },
+    });
+
+    await wrapper.find(COPY_BTN).trigger("click");
+    await flushPromises();
+
+    expect(clipboardMock).toHaveBeenCalledWith("slackb.com", expect.any(Function));
+  });
+
+  it("copies the source column's JSON text as is, not escaped again", async () => {
+    clipboardMock.mockResolvedValue(true);
+    const wrapper = mountComponent({
+      copyInPlace: true,
+      column: { id: "source" },
+      row: { status: "200" },
+      value: '{"status":"200"}',
+      selectedStreamFields: [],
+    });
+
+    await wrapper.find(COPY_BTN).trigger("click");
+    await flushPromises();
+
+    expect(clipboardMock).toHaveBeenCalledWith('{"status":"200"}', expect.any(Function));
+  });
+
+  it("copies non-text values as JSON", async () => {
+    clipboardMock.mockResolvedValue(true);
+    const wrapper = mountComponent({
+      copyInPlace: true,
+      column: { id: "tags" },
+      row: { tags: { env: "prod" } },
+    });
+
+    await wrapper.find(COPY_BTN).trigger("click");
+    await flushPromises();
+
+    expect(clipboardMock).toHaveBeenCalledWith('{"env":"prod"}', expect.any(Function));
   });
 
   it("keeps the copy label when the clipboard refuses", async () => {

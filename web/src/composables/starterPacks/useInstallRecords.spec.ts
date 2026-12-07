@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { PackInstallRecord } from "./types";
 
@@ -27,7 +27,7 @@ vi.mock("@/services/kv.queries", () => ({
 }));
 vi.mock("@/composables/query/readQuery", () => ({ readQuery: async () => kv.value }));
 
-import { isRunning, useInstallRecords } from "./useInstallRecords";
+import { isLiveRun, isRunning, markRunStartedHere, useInstallRecords } from "./useInstallRecords";
 
 const MINUTE_US = 60 * 1_000_000;
 const NOW = 1_900_000_000_000_000;
@@ -58,6 +58,48 @@ describe("isRunning", () => {
     expect(isRunning(installing({ updatedAt: NOW - MINUTE_US }), NOW)).toBe(true);
     expect(isRunning(installing({ updatedAt: NOW - 10 * MINUTE_US }), NOW)).toBe(false);
     expect(isRunning(installing({}), NOW)).toBe(false);
+  });
+});
+
+describe("isLiveRun", () => {
+  const live = (runId?: string) => installing({ updatedAt: NOW - MINUTE_US, runId });
+  const pagehide = (persisted: boolean) =>
+    window.dispatchEvent(Object.assign(new Event("pagehide"), { persisted }));
+
+  afterEach(() => sessionStorage.clear());
+
+  it("reads a run this tab started as stopped once its page unloads", () => {
+    markRunStartedHere("unloaded");
+    expect(isLiveRun(live("unloaded"), NOW)).toBe(true);
+    window.dispatchEvent(new Event("pagehide"));
+    expect(isLiveRun(live("unloaded"), NOW)).toBe(false);
+  });
+
+  it("still reads a run another tab started as live", () => {
+    markRunStartedHere("mine");
+    window.dispatchEvent(new Event("pagehide"));
+    expect(isLiveRun(live("theirs"), NOW)).toBe(true);
+    expect(isLiveRun(live(), NOW)).toBe(true);
+  });
+
+  it("still reads the run as live when its page is only kept for back/forward", () => {
+    markRunStartedHere("cached");
+    pagehide(true);
+    expect(isLiveRun(live("cached"), NOW)).toBe(true);
+    pagehide(false);
+    expect(isLiveRun(live("cached"), NOW)).toBe(false);
+  });
+
+  it("keeps the quiet window for a run that ended here", () => {
+    markRunStartedHere("quiet");
+    expect(isLiveRun(installing({ updatedAt: NOW - 10 * MINUTE_US, runId: "quiet" }), NOW)).toBe(
+      false,
+    );
+  });
+
+  it("ignores an unreadable ended-runs list", () => {
+    sessionStorage.setItem("starter_pack.ended_runs", "{not json");
+    expect(isLiveRun(live("any"), NOW)).toBe(true);
   });
 });
 

@@ -370,6 +370,10 @@ pub struct OptionInput {
     /// evidence supports.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confidence: Option<Confidence>,
+    /// What was measured and what this option is expected to do to the goal's symptom; set
+    /// only when it is expected to make things worse. Such an option is never recommended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub makes_worse: Option<String>,
 }
 
 /// One accepted plan as `autoresolve_runs.plan_history` keeps it: what the run's timeline shows.
@@ -387,6 +391,9 @@ pub struct PlanRevision {
     /// What happened to this plan, kept when a replan clears it from the run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempt: Option<PlanAttempt>,
+    /// Who asked for a different plan without a correction, and when; the replan that left it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replan: Option<PlanReplan>,
 }
 
 /// The approval and the agent's check of one plan, as the run held them before a replan.
@@ -406,6 +413,13 @@ pub struct PlanAttempt {
     pub explanation: Option<String>,
     #[serde(default)]
     pub ended_at_us: Option<i64>,
+}
+
+/// A replan sent without a correction: the person who asked for a different plan, and when.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct PlanReplan {
+    pub by: String,
+    pub at_us: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -437,6 +451,7 @@ impl PlanRevision {
                 })
                 .collect(),
             attempt: None,
+            replan: None,
         }
     }
 }
@@ -483,6 +498,10 @@ pub enum ConsumeResponse {
         step_id: String,
         arguments: Value,
         headers: HashMap<String, String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        allowed_hosts: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        follow_redirects: Option<bool>,
     },
     Refuse {
         message: String,
@@ -499,6 +518,8 @@ impl std::fmt::Debug for ConsumeResponse {
                 step_id,
                 arguments,
                 headers,
+                allowed_hosts,
+                follow_redirects,
             } => {
                 let mut names: Vec<&String> = headers.keys().collect();
                 names.sort();
@@ -506,6 +527,8 @@ impl std::fmt::Debug for ConsumeResponse {
                     .field("step_id", step_id)
                     .field("arguments", arguments)
                     .field("header_names", &names)
+                    .field("allowed_hosts", allowed_hosts)
+                    .field("follow_redirects", follow_redirects)
                     .finish()
             }
             Self::Refuse { message } => f.debug_struct("Refuse").field("message", message).finish(),
@@ -672,6 +695,16 @@ pub fn mcp_noun(count: usize) -> String {
 
 pub fn mcp_count(count: usize) -> String {
     format!("{count} {}", mcp_noun(count))
+}
+
+/// o2-ai's `missing_capability` for a run whose plans OpenObserve refused until it gave up
+/// (o2-ai `autoresolve_plan._given_up_plan`).
+const PLANS_REFUSED_MARK: &str = "did not pass OpenObserve's checks";
+
+/// Whether a no-option plan's `missing_capability` says its plans were refused, not that no MCP
+/// of the run can make the fix.
+pub fn plans_refused_text(missing: &str) -> bool {
+    missing.contains(PLANS_REFUSED_MARK)
 }
 
 pub fn named_mcp(name: &str) -> String {
@@ -1074,6 +1107,7 @@ mod tests {
 
         let wire = [
             json!({"decision":"run","step_id":"s1","arguments":{"sha":"abc"},"headers":{"Authorization":"W"}}),
+            json!({"decision":"run","step_id":"s1","arguments":{"sha":"abc"},"headers":{"Authorization":"W"},"allowed_hosts":["https://github.example:443"],"follow_redirects":false}),
             json!({"decision":"refuse","message":"Run step 1 first."}),
             json!({"decision":"hold","message":"Waiting for review."}),
         ];
@@ -1084,6 +1118,22 @@ mod tests {
         let result = json!({"ok":true,"unknown":false,"result":{"n":1},"error":null});
         let parsed: StepResultInput = serde_json::from_value(result.clone()).unwrap();
         assert_eq!(serde_json::to_value(parsed).unwrap(), result);
+    }
+
+    #[test]
+    fn consume_response_debug_hides_header_values_and_shows_pins() {
+        let response = ConsumeResponse::Run {
+            step_id: "s1".into(),
+            arguments: json!({}),
+            headers: HashMap::from([("Authorization".into(), "write-secret".into())]),
+            allowed_hosts: vec!["https://github.example:443".into()],
+            follow_redirects: Some(false),
+        };
+        let debug = format!("{response:?}");
+        assert!(debug.contains("Authorization"));
+        assert!(!debug.contains("write-secret"));
+        assert!(debug.contains("https://github.example:443"));
+        assert!(debug.contains("follow_redirects: Some(false)"));
     }
 
     #[test]
@@ -1114,6 +1164,60 @@ mod tests {
         for (from, to, ok) in cases {
             assert_eq!(from.can_move_to(to), ok, "{from:?} -> {to:?}");
         }
+    }
+
+    #[test]
+    fn a_plan_without_makes_worse_keeps_its_fingerprint_and_old_json_parses() {
+        let stored = json!({
+            "options": [{
+                "title": "Restart",
+                "recommended": true,
+                "changes_production_directly": true,
+                "tradeoffs": "Rolls the pods.",
+                "reason": "stuck",
+                "steps": [],
+            }],
+            "omitted_count": 0,
+            "omitted_reason": null,
+            "missing_capability": null,
+        });
+        let plan: PlanInput = serde_json::from_value(stored.clone()).unwrap();
+        assert_eq!(plan.options[0].makes_worse, None);
+        assert_eq!(serde_json::to_value(&plan).unwrap(), stored);
+        let pinned = sha256_hex(&canonical_json(&json!([3, stored])));
+        assert_eq!(plan_fingerprint(&plan, 3), pinned);
+
+        let mut flagged = plan.clone();
+        flagged.options[0].makes_worse = Some("peak 310 MB, limit 128 MB".into());
+        let flagged_json = serde_json::to_value(&flagged).unwrap();
+        assert_eq!(
+            flagged_json["options"][0]["makes_worse"],
+            "peak 310 MB, limit 128 MB"
+        );
+        assert_ne!(plan_fingerprint(&flagged, 3), pinned);
+
+        let revision: PlanRevision = serde_json::from_value(json!({
+            "revision": 1,
+            "planned_at_us": 5,
+            "options": [{"title": "Restart", "recommended": true}],
+        }))
+        .unwrap();
+        assert_eq!(revision.replan, None);
+        assert_eq!(revision.attempt, None);
+        let written = serde_json::to_value(&revision).unwrap();
+        assert!(written.get("replan").is_none());
+        let replanned = PlanRevision {
+            replan: Some(PlanReplan {
+                by: "ada@example.com".into(),
+                at_us: 9,
+            }),
+            ..revision
+        };
+        let written = serde_json::to_value(&replanned).unwrap();
+        assert_eq!(
+            written["replan"],
+            json!({"by": "ada@example.com", "at_us": 9})
+        );
     }
 
     #[test]

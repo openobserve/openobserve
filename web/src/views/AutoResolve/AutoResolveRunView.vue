@@ -60,6 +60,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OEmptyState
         v-if="errorStatus === 403"
         preset="no-access"
+        :description="error"
         data-test="autoresolve-run-forbidden"
       />
       <OEmptyState
@@ -136,8 +137,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :error="outcomeCardError"
             :hide-explanation="!!missingConnection"
             :cant-fix="shownState === 'cant_fix'"
+            :plans-refused="run.plans_refused"
+            :cause="run.plan?.cause ?? null"
             :not-needed="shownState === 'not_needed'"
-          />
+          >
+            <AutoResolveUnreachableNext v-if="run.outcome.mcp_unreachable" :goal="run.goal" />
+          </AutoResolveOutcome>
           <AutoResolveVerdictCheck
             v-if="verdictRow && run.outcome?.verdict"
             :run="run"
@@ -166,13 +171,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               {{ t("autoresolve.run.proceedingNote") }}
             </p>
           </template>
-          <OInlineNotice
-            v-else-if="stateNotice"
-            :variant="stateNotice.variant"
-            :text="stateNotice.text"
-            :data-test="`autoresolve-run-notice-${run.state}`"
-            class="self-start"
-          />
+          <template v-else-if="stateNotice">
+            <OInlineNotice
+              :variant="stateNotice.variant"
+              :text="stateNotice.text"
+              :data-test="`autoresolve-run-notice-${run.state}`"
+              class="self-start"
+            />
+            <AutoResolveUnreachableNext
+              v-if="!run.outcome?.verdict && run.outcome?.mcp_unreachable"
+              :goal="run.goal"
+            />
+          </template>
           <AutoResolveVerdictCheck
             v-if="verdictRow && !run.outcome?.verdict"
             :run="run"
@@ -367,6 +377,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <OUserCell :value="approvedFact.by" />
                     <OTimeCell :value="approvedFact.atUs" unit="us" :timezone="timezone" />
                   </span>
+                  <span
+                    v-else-if="declinedFact"
+                    class="flex min-w-0 flex-col items-start gap-0.5"
+                    data-test="autoresolve-run-declined-fact"
+                  >
+                    <span>{{ t("autoresolve.run.facts.declinedBy") }}</span>
+                    <OUserCell :value="declinedFact.by" />
+                    <OTimeCell :value="declinedFact.atUs" unit="us" :timezone="timezone" />
+                  </span>
                   <template v-else>{{ approvalFact }}</template>
                 </ODescriptionItem>
                 <ODescriptionItem :label="t('autoresolve.run.facts.check')">
@@ -470,6 +489,7 @@ import RcaThreadStep from "@/components/alerts/rca/RcaThreadStep.vue";
 import AutoResolveApprovalRequest from "@/components/autoresolve/AutoResolveApprovalRequest.vue";
 import AutoResolveMissingConnection from "@/components/autoresolve/AutoResolveMissingConnection.vue";
 import AutoResolveOutcome from "@/components/autoresolve/AutoResolveOutcome.vue";
+import AutoResolveUnreachableNext from "@/components/autoresolve/AutoResolveUnreachableNext.vue";
 import AutoResolveRemovedConnection from "@/components/autoresolve/AutoResolveRemovedConnection.vue";
 import AutoResolveStepList from "@/components/autoresolve/AutoResolveStepList.vue";
 import AutoResolveTurnLine from "@/components/autoresolve/AutoResolveTurnLine.vue";
@@ -875,6 +895,14 @@ const approvedFact = computed(() => {
   return { by: current.approved_by, atUs: current.approved_at_us };
 });
 
+const declinedFact = computed(() => {
+  const current = run.value;
+  if (current?.state !== "declined" || !current.declined_by || !current.declined_at_us) {
+    return null;
+  }
+  return { by: current.declined_by, atUs: current.declined_at_us };
+});
+
 const checkFact = computed(() => {
   const current = run.value;
   if (current?.state === "no_change" && checkRan(current)) {
@@ -1013,7 +1041,9 @@ const planEntry = (plan: AutoResolvePlanRevision): TimelineEntry => {
     key: `plan-${plan.revision}`,
     kind: "plan",
     at: plan.planned_at_us,
-    title: t("autoresolve.run.timeline.planned"),
+    title: options.length
+      ? t("autoresolve.run.timeline.planned")
+      : t("autoresolve.run.timeline.plannedNoOption"),
     time: raw(evidenceTime(plan.planned_at_us)),
     details,
     variant: "primary",
@@ -1060,6 +1090,22 @@ const attemptEntries = (plan: AutoResolvePlanRevision): TimelineEntry[] => {
     });
   }
   return items;
+};
+
+// A replan sent without a correction: who asked for it, on the plan it replaced.
+const replanEntries = (plan: AutoResolvePlanRevision): TimelineEntry[] => {
+  const replan = plan.replan;
+  if (!replan) return [];
+  return [
+    {
+      key: `replan-${plan.revision}`,
+      kind: "replan",
+      at: replan.at_us,
+      title: t("autoresolve.run.evidence.replanned", { name: raw(replan.by) }),
+      time: raw(evidenceTime(replan.at_us)),
+      variant: "info",
+    },
+  ];
 };
 
 // A replan's live list holds only its own turn; the turns before it sit in "Investigated" above.
@@ -1119,6 +1165,7 @@ const timeline = computed<TimelineEntry[]>(() => {
     })),
     ...(current.plan_history ?? []).map(planEntry),
     ...(current.plan_history ?? []).flatMap(attemptEntries),
+    ...(current.plan_history ?? []).flatMap(replanEntries),
   ];
   if (current.approved_at_us) {
     items.push({
@@ -1145,6 +1192,17 @@ const timeline = computed<TimelineEntry[]>(() => {
       title: t("autoresolve.run.evidence.markedFixed", { name: raw(fixed.by) }),
       time: raw(evidenceTime(fixed.at_us)),
       variant: "info",
+    });
+  }
+  const declined = declinedFact.value;
+  if (declined) {
+    items.push({
+      key: "declined",
+      kind: "declined",
+      at: declined.atUs,
+      title: t("autoresolve.run.evidence.declined", { name: raw(declined.by) }),
+      time: raw(evidenceTime(declined.atUs)),
+      variant: "muted",
     });
   }
   if (current.ended_at_us && isTerminalRunState(current.state)) {

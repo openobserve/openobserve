@@ -333,7 +333,7 @@ async fn validate_table(
 ) -> Result<(), anyhow::Error> {
     // Check target table exists
     let target_tables = target.list_tables().await?;
-    if !target_tables.contains(&table.to_string()) {
+    if !target_tables.iter().any(|i: &String| i == table) {
         return Err(anyhow::anyhow!(
             "Table '{}' does not exist in target database.\n\
             Please initialize the target database first by running:\n\
@@ -484,19 +484,19 @@ mod tests {
         let result = filter_tables(&all_tables, MigrationMode::Meta, &config);
 
         // Should include non-file-list, non-system tables
-        assert!(result.contains(&"users".to_string()));
-        assert!(result.contains(&"orders".to_string()));
-        assert!(result.contains(&"config".to_string()));
+        assert!(result.iter().any(|i| i == "users"));
+        assert!(result.iter().any(|i| i == "orders"));
+        assert!(result.iter().any(|i| i == "config"));
 
         // Should exclude file_list tables
-        assert!(!result.contains(&"file_list".to_string()));
-        assert!(!result.contains(&"file_list_deleted".to_string()));
-        assert!(!result.contains(&"file_list_history".to_string()));
-        assert!(!result.contains(&"file_list_dump_stats".to_string()));
-        assert!(!result.contains(&"file_list_jobs".to_string()));
+        assert!(!result.iter().any(|i| i == "file_list"));
+        assert!(!result.iter().any(|i| i == "file_list_deleted"));
+        assert!(!result.iter().any(|i| i == "file_list_history"));
+        assert!(!result.iter().any(|i| i == "file_list_dump_stats"));
+        assert!(!result.iter().any(|i| i == "file_list_jobs"));
 
         // Should exclude system tables
-        assert!(!result.contains(&"sqlite_sequence".to_string()));
+        assert!(!result.iter().any(|i| i == "sqlite_sequence"));
     }
 
     #[test]
@@ -507,19 +507,19 @@ mod tests {
         let result = filter_tables(&all_tables, MigrationMode::FileList, &config);
 
         // Should include file_list tables
-        assert!(result.contains(&"file_list".to_string()));
-        assert!(result.contains(&"file_list_deleted".to_string()));
-        assert!(result.contains(&"file_list_history".to_string()));
-        assert!(result.contains(&"file_list_dump_stats".to_string()));
-        assert!(result.contains(&"file_list_jobs".to_string()));
+        assert!(result.iter().any(|i| i == "file_list"));
+        assert!(result.iter().any(|i| i == "file_list_deleted"));
+        assert!(result.iter().any(|i| i == "file_list_history"));
+        assert!(result.iter().any(|i| i == "file_list_dump_stats"));
+        assert!(result.iter().any(|i| i == "file_list_jobs"));
 
         // Should exclude non-file-list tables
-        assert!(!result.contains(&"users".to_string()));
-        assert!(!result.contains(&"orders".to_string()));
-        assert!(!result.contains(&"config".to_string()));
+        assert!(!result.iter().any(|i| i == "users"));
+        assert!(!result.iter().any(|i| i == "orders"));
+        assert!(!result.iter().any(|i| i == "config"));
 
         // Should exclude system tables
-        assert!(!result.contains(&"sqlite_sequence".to_string()));
+        assert!(!result.iter().any(|i| i == "sqlite_sequence"));
     }
 
     #[test]
@@ -530,9 +530,9 @@ mod tests {
 
         let result = filter_tables(&all_tables, MigrationMode::Meta, &config);
 
-        assert!(result.contains(&"users".to_string()));
-        assert!(result.contains(&"config".to_string()));
-        assert!(!result.contains(&"orders".to_string()));
+        assert!(result.iter().any(|i| i == "users"));
+        assert!(result.iter().any(|i| i == "config"));
+        assert!(!result.iter().any(|i| i == "orders"));
     }
 
     #[test]
@@ -543,9 +543,9 @@ mod tests {
 
         let result = filter_tables(&all_tables, MigrationMode::Meta, &config);
 
-        assert!(!result.contains(&"users".to_string()));
-        assert!(result.contains(&"orders".to_string()));
-        assert!(result.contains(&"config".to_string()));
+        assert!(!result.iter().any(|i| i == "users"));
+        assert!(result.iter().any(|i| i == "orders"));
+        assert!(result.iter().any(|i| i == "config"));
     }
 
     #[test]
@@ -565,13 +565,13 @@ mod tests {
         let result = get_excluded_tables(&all_tables, MigrationMode::Meta);
 
         // In Meta mode, file_list tables and system tables are excluded
-        assert!(result.contains(&"file_list".to_string()));
-        assert!(result.contains(&"file_list_deleted".to_string()));
-        assert!(result.contains(&"sqlite_sequence".to_string()));
+        assert!(result.iter().any(|i| i == "file_list"));
+        assert!(result.iter().any(|i| i == "file_list_deleted"));
+        assert!(result.iter().any(|i| i == "sqlite_sequence"));
 
         // Regular tables should not be in excluded list
-        assert!(!result.contains(&"users".to_string()));
-        assert!(!result.contains(&"orders".to_string()));
+        assert!(!result.iter().any(|i| i == "users"));
+        assert!(!result.iter().any(|i| i == "orders"));
     }
 
     #[test]
@@ -581,14 +581,14 @@ mod tests {
         let result = get_excluded_tables(&all_tables, MigrationMode::FileList);
 
         // In FileList mode, non-file-list tables and system tables are excluded
-        assert!(result.contains(&"users".to_string()));
-        assert!(result.contains(&"orders".to_string()));
-        assert!(result.contains(&"config".to_string()));
-        assert!(result.contains(&"sqlite_sequence".to_string()));
+        assert!(result.iter().any(|i| i == "users"));
+        assert!(result.iter().any(|i| i == "orders"));
+        assert!(result.iter().any(|i| i == "config"));
+        assert!(result.iter().any(|i| i == "sqlite_sequence"));
 
         // file_list tables should not be in excluded list
-        assert!(!result.contains(&"file_list".to_string()));
-        assert!(!result.contains(&"file_list_deleted".to_string()));
+        assert!(!result.iter().any(|i| i == "file_list"));
+        assert!(!result.iter().any(|i| i == "file_list_deleted"));
     }
 
     #[test]

@@ -69,7 +69,7 @@ use crate::{
             get_clear_cache_from_request, get_dashboard_info_from_request,
             get_fallback_order_by_col_from_request, get_or_create_trace_id,
             get_search_event_context_from_request, get_search_type_from_request,
-            get_stream_type_from_request, get_use_cache_from_request,
+            get_stream_type_from_request,
         },
     },
     search::{error_utils::map_error_to_http_response, utils::SearchStreamGuard},
@@ -384,11 +384,6 @@ pub async fn search_multi(
         // add search type to request
         req.search_type = search_type;
         req.search_event_context = search_event_context.clone();
-        if let Ok(sql) =
-            config::utils::query_select_utils::replace_o2_custom_patterns(&req.query.sql)
-        {
-            req.query.sql = sql;
-        }
 
         let trace_id = trace_id.clone();
         // do search
@@ -1119,18 +1114,15 @@ fn parse_simple_multi_stream_request(
         size: simple_req.query.size,
         start_time: simple_req.query.start_time,
         end_time: simple_req.query.end_time,
-        sort_by: None,
         quick_mode: simple_req.query.quick_mode,
         track_total_hits: simple_req.query.track_total_hits,
         uses_zo_fn: simple_req.query.query_fn.is_some(),
         query_fn: simple_req.query.query_fn,
-        skip_wal: false,
         use_index: simple_req.use_index,
         regions: vec![],
         clusters: vec![],
         search_type: None,
         search_event_context: None,
-        index_type: "".to_string(),
         per_query_response: false,
     })
 }
@@ -1406,18 +1398,13 @@ pub async fn search_multi_stream(
         }
     }
 
-    // Set each of the sql queries with use_cache from query params
     let clear_cache = get_clear_cache_from_request(&query);
-    #[allow(unused_assignments)]
-    let mut use_cache = get_use_cache_from_request(&query) && !clear_cache;
-    // Disable cache temporarily for `multi_stream_search`
-    // TODO: fix cache
-    use_cache = false;
 
     // Before making any requests, first check the sql expressions can be decoded correctly
     for req in queries.iter_mut() {
-        // Update `use_cache` & `clear_cache` from query params
-        req.use_cache = use_cache;
+        // Multi-stream search never reads the result cache (#9249); `clear_cache` still refreshes
+        // it.
+        req.use_cache = false;
         req.clear_cache = clear_cache;
 
         // VRL propagation:
@@ -1746,18 +1733,15 @@ mod tests {
             size: 10,
             start_time: Utc::now().timestamp_micros() - 3_600_000_000,
             end_time: Utc::now().timestamp_micros(),
-            sort_by: None,
             quick_mode: false,
             track_total_hits: false,
             uses_zo_fn: false,
             query_fn: None,
-            skip_wal: false,
             use_index: true,
             regions: vec![],
             clusters: vec![],
             search_type: None,
             search_event_context: None,
-            index_type: "".to_string(),
             per_query_response: false,
         };
 
@@ -1800,18 +1784,15 @@ mod tests {
             size: 10,
             start_time: Utc::now().timestamp_micros(),
             end_time: Utc::now().timestamp_micros() - 3_600_000_000,
-            sort_by: None,
             quick_mode: false,
             track_total_hits: false,
             uses_zo_fn: false,
             query_fn: None,
-            skip_wal: false,
             use_index: true,
             regions: vec![],
             clusters: vec![],
             search_type: None,
             search_event_context: None,
-            index_type: "".to_string(),
             per_query_response: false,
         };
 
@@ -1829,18 +1810,15 @@ mod tests {
             size: 10,
             start_time: Utc::now().timestamp_micros() - 3_600_000_000,
             end_time: Utc::now().timestamp_micros(),
-            sort_by: None,
             quick_mode: false,
             track_total_hits: false,
             uses_zo_fn: false,
             query_fn: None,
-            skip_wal: false,
             use_index: true,
             regions: vec![],
             clusters: vec![],
             search_type: None,
             search_event_context: None,
-            index_type: "".to_string(),
             per_query_response: false,
         };
 
@@ -1863,18 +1841,15 @@ mod tests {
             size: 10,
             start_time: Utc::now().timestamp_micros() - 3_600_000_000,
             end_time: Utc::now().timestamp_micros(),
-            sort_by: None,
             quick_mode: false,
             track_total_hits: false,
             uses_zo_fn: false,
             query_fn: Some("base64_encoded_vrl_function".to_string()),
-            skip_wal: false,
             use_index: true,
             regions: vec![],
             clusters: vec![],
             search_type: None,
             search_event_context: None,
-            index_type: "".to_string(),
             per_query_response: false,
         };
 
@@ -1898,18 +1873,15 @@ mod tests {
             size: 10,
             start_time: Utc::now().timestamp_micros() - 3_600_000_000,
             end_time: Utc::now().timestamp_micros(),
-            sort_by: None,
             quick_mode: false,
             track_total_hits: false,
             uses_zo_fn: false,
             query_fn: None,
-            skip_wal: false,
             use_index: true,
             regions: vec![],
             clusters: vec![],
             search_type: None,
             search_event_context: None,
-            index_type: "".to_string(),
             per_query_response: true,
         };
 
@@ -1941,18 +1913,15 @@ mod tests {
             size: 10,
             start_time: Utc::now().timestamp_micros() - 3_600_000_000,
             end_time: Utc::now().timestamp_micros(),
-            sort_by: None,
             quick_mode: false,
             track_total_hits: false,
             uses_zo_fn: false,
             query_fn: None,
-            skip_wal: false,
             use_index: true,
             regions: vec![],
             clusters: vec![],
             search_type: None,
             search_event_context: None,
-            index_type: "".to_string(),
             per_query_response: false,
         };
 
@@ -1977,18 +1946,15 @@ mod tests {
             size: 10000,
             start_time: Utc::now().timestamp_micros() - 3_600_000_000,
             end_time: Utc::now().timestamp_micros(),
-            sort_by: None,
             quick_mode: false,
             track_total_hits: false,
             uses_zo_fn: false,
             query_fn: None,
-            skip_wal: false,
             use_index: true,
             regions: vec![],
             clusters: vec![],
             search_type: None,
             search_event_context: None,
-            index_type: "".to_string(),
             per_query_response: false,
         };
 
@@ -2044,18 +2010,15 @@ mod tests {
             size: 10,
             start_time: 1000,
             end_time: 4000,
-            sort_by: None,
             quick_mode: false,
             track_total_hits: false,
             uses_zo_fn: false,
             query_fn: Some("dG9wX2xldmVsX3ZybA==".to_string()), // "top_level_vrl" base64
-            skip_wal: false,
             use_index: true,
             regions: vec![],
             clusters: vec![],
             search_type: None,
             search_event_context: None,
-            index_type: "".to_string(),
             per_query_response: false,
         };
 
@@ -2086,18 +2049,15 @@ mod tests {
             size: 10,
             start_time: 1000,
             end_time: 2000,
-            sort_by: None,
             quick_mode: false,
             track_total_hits: false,
             uses_zo_fn: false,
             query_fn: Some("dG9wX2xldmVsX3ZybA==".to_string()), // "top_level_vrl"
-            skip_wal: false,
             use_index: true,
             regions: vec![],
             clusters: vec![],
             search_type: None,
             search_event_context: None,
-            index_type: "".to_string(),
             per_query_response: false,
         };
 
@@ -2150,18 +2110,15 @@ mod tests {
             size: 10,
             start_time: 1000,
             end_time: 2000,
-            sort_by: None,
             quick_mode: false,
             track_total_hits: false,
             uses_zo_fn: false,
             query_fn: Some(encoded),
-            skip_wal: false,
             use_index: true,
             regions: vec![],
             clusters: vec![],
             search_type: None,
             search_event_context: None,
-            index_type: "".to_string(),
             per_query_response: true,
         };
 
@@ -2216,18 +2173,15 @@ mod tests {
             size: 10,
             start_time: 1000,
             end_time: 2000,
-            sort_by: None,
             quick_mode: false,
             track_total_hits: false,
             uses_zo_fn: false,
             query_fn: Some(encoded),
-            skip_wal: false,
             use_index: true,
             regions: vec![],
             clusters: vec![],
             search_type: None,
             search_event_context: None,
-            index_type: "".to_string(),
             per_query_response: true,
         };
 
@@ -2290,18 +2244,15 @@ mod tests {
             size: 10,
             start_time: 1000,
             end_time: 2000,
-            sort_by: None,
             quick_mode: false,
             track_total_hits: false,
             uses_zo_fn: false,
             query_fn: Some(encoded),
-            skip_wal: false,
             use_index: true,
             regions: vec![],
             clusters: vec![],
             search_type: None,
             search_event_context: None,
-            index_type: "".to_string(),
             per_query_response: false, // false
         };
 

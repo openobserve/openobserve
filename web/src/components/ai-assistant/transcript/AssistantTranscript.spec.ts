@@ -18,11 +18,13 @@ import { join } from "node:path";
 
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { computed, reactive } from "vue";
+import { computed, nextTick, reactive } from "vue";
 
+import { createWalkthroughHost } from "@/composables/assistant";
 import {
   assistantSessionSourceKey,
   assistantTranscriptHostKey,
+  assistantWalkthroughKey,
   projectRecord,
   type AssistantSession,
   type AssistantTranscriptHost,
@@ -105,7 +107,11 @@ function liveSession(
   }) as unknown as AssistantSession;
 }
 
-function mountLive(session: AssistantSession, over: Partial<AssistantTranscriptHost> = {}) {
+function mountLive(
+  session: AssistantSession,
+  over: Partial<AssistantTranscriptHost> = {},
+  extra: Record<symbol, unknown> = {},
+) {
   const host: AssistantTranscriptHost = {
     session: () => session,
     setFollow: vi.fn(),
@@ -116,7 +122,6 @@ function mountLive(session: AssistantSession, over: Partial<AssistantTranscriptH
     persistence: () => true,
     online: () => true,
     focusComposer: vi.fn(),
-    stageFollowUp: vi.fn(),
     canRetry: () => true,
     ...over,
   };
@@ -126,6 +131,7 @@ function mountLive(session: AssistantSession, over: Partial<AssistantTranscriptH
       provide: {
         [assistantSessionSourceKey as symbol]: () => computed(() => session.messages),
         [assistantTranscriptHostKey as symbol]: host,
+        ...extra,
       },
     },
     attachTo: document.body,
@@ -391,6 +397,28 @@ describe("AssistantTranscript", () => {
     );
   });
 
+  it("explains why Continue is unavailable until the current answer ends", async () => {
+    const session = liveSession(
+      [
+        prompt("first", "t1"),
+        reply("partial", [{ type: "turn_outcome", outcome: { kind: "stopped" } }]),
+        prompt("next", "t2"),
+      ],
+      { state: "responding.thinking" },
+    );
+    const { wrapper, host } = mountLive(session);
+    const action = wrapper.get('[data-test="assistant-turn-outcome-action"]');
+    expect(action.attributes("aria-disabled")).toBe("true");
+    expect(wrapper.text()).toContain("Wait for this answer to finish, or stop it.");
+    await action.trigger("click");
+    expect(host.outcomeAction).not.toHaveBeenCalled();
+
+    session.turn = { state: "done", saved: "server" };
+    await nextTick();
+    await action.trigger("click");
+    expect(host.outcomeAction).toHaveBeenCalledWith("s1", "continue", expect.anything());
+  });
+
   it("marks a compacted turn with a divider above its prompt, from the stored record", () => {
     const record = JSON.parse(readFileSync(COMPACTED, "utf8"));
     const messages = projectRecord(record.turns, "owner", { timezone: "UTC" });
@@ -588,6 +616,141 @@ describe("AssistantTranscript", () => {
     );
   });
 
+  it("puts one steps control below each finished answer with steps in the full page, opening the pane", async () => {
+    const step = {
+      type: "tool_call" as const,
+      tool: "StreamList",
+      call_id: "c1",
+      stepState: "done" as const,
+    };
+    const session = liveSession([
+      prompt("q", "t1"),
+      reply("a", [step, { type: "text", text: "Found 3 streams." }]),
+      prompt("q2", "t2"),
+      reply("b"),
+    ]);
+    const walkthrough = createWalkthroughHost({
+      sid: () => "s1" as never,
+      userOrgKey: () => "u:o",
+    });
+    const { wrapper } = mountLive(
+      session,
+      {},
+      { [assistantWalkthroughKey as symbol]: walkthrough },
+    );
+    await flushPromises();
+    expect(wrapper.find('[data-test="assistant-walkthrough-chip"]').exists()).toBe(false);
+    const controls = wrapper.findAll('[data-test="assistant-queries-line"]');
+    expect(controls).toHaveLength(1);
+    const answer = wrapper.get('[data-test="assistant-message-assistant"]');
+    const text = answer.get('[data-test="assistant-block-text"]').element;
+    expect(
+      text.compareDocumentPosition(controls[0].element) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    await controls[0].trigger("click");
+    expect(walkthrough.turnId.value).toBe("t1");
+    expect(walkthrough.entry.value?.message.contentBlocks?.[1]).toMatchObject({ call_id: "c1" });
+    expect(controls[0].attributes("aria-expanded")).toBe("true");
+    expect(controls[0].text()).toContain("1 step");
+  });
+
+  it("carries a running turn's status in its chip instead of a second status line", async () => {
+    const running: TurnState = {
+      state: "running_tool",
+      tool: "StreamList",
+      target: null,
+      callId: "c1",
+    };
+    const step = {
+      type: "tool_call" as const,
+      tool: "StreamList",
+      call_id: "c1",
+      stepState: "running" as const,
+    };
+    const session = liveSession([prompt("q", "t1"), reply("", [step])], running);
+    const walkthrough = createWalkthroughHost({
+      sid: () => "s1" as never,
+      userOrgKey: () => null,
+    });
+    const { wrapper } = mountLive(
+      session,
+      {},
+      { [assistantWalkthroughKey as symbol]: walkthrough },
+    );
+    await flushPromises();
+    const chip = wrapper.get('[data-test="assistant-walkthrough-chip"]');
+    expect(chip.find('[data-test="assistant-turn-status"]').exists()).toBe(true);
+    expect(wrapper.findAll('[data-test="assistant-turn-status"]')).toHaveLength(1);
+    // Its accessible name is its text: the action, then the step and elapsed time it shows.
+    expect(chip.attributes("aria-label")).toBeUndefined();
+    const line = chip.get('[data-test="assistant-turn-status-text"]').text();
+    expect(line).not.toBe("");
+    expect(chip.text().startsWith("Show agent walkthrough")).toBe(true);
+    expect(chip.text()).toContain(line);
+  });
+
+  it.each([
+    ["an approval is pending", { pendingApproval: { id: "q1" } }],
+    ["another tab owns the turn", { turnMeta: { ownedByThisTab: false } }],
+  ])("keeps a running turn's chip with its steps while %s", async (_name, over) => {
+    const running: TurnState = {
+      state: "running_tool",
+      tool: "GetAlert",
+      target: null,
+      callId: "c2",
+    };
+    const step = {
+      type: "tool_call" as const,
+      tool: "StreamList",
+      call_id: "c1",
+      stepState: "done" as const,
+    };
+    const session = liveSession([prompt("q", "t1"), reply("", [step])], running);
+    session.turnMeta.turnId = "t1";
+    const { turnMeta, ...rest } = over as { turnMeta?: object };
+    Object.assign(session, rest);
+    if (turnMeta) Object.assign(session.turnMeta, turnMeta);
+    const walkthrough = createWalkthroughHost({ sid: () => "s1" as never, userOrgKey: () => null });
+    const { wrapper } = mountLive(
+      session,
+      {},
+      { [assistantWalkthroughKey as symbol]: walkthrough },
+    );
+    await flushPromises();
+    const chip = wrapper.get('[data-test="assistant-walkthrough-chip"]');
+    expect(chip.find('[data-test="assistant-turn-status"]').exists()).toBe(false);
+    await chip.trigger("click");
+    expect(walkthrough.turnId.value).toBe("t1");
+  });
+
+  it("hands the pane a new entry only when its turn, message or state changes, not on each delta", async () => {
+    const running: TurnState = { state: "responding.writing" };
+    const step = {
+      type: "tool_call" as const,
+      tool: "StreamList",
+      call_id: "c1",
+      stepState: "done" as const,
+    };
+    const session = liveSession([prompt("q", "t1"), reply("a", [step])], running);
+    session.turnMeta.turnId = "t1";
+    const walkthrough = createWalkthroughHost({ sid: () => "s1" as never, userOrgKey: () => null });
+    walkthrough.toggle("t1");
+    mountLive(session, {}, { [assistantWalkthroughKey as symbol]: walkthrough });
+    await flushPromises();
+    const first = walkthrough.entry.value;
+    expect(first?.live).toBe(true);
+    const answer = session.messages[1];
+    answer.content = raw("a and more");
+    const text = answer.contentBlocks?.find((block) => block.type === "text");
+    if (text) text.text = "a and more";
+    await flushPromises();
+    expect(walkthrough.entry.value).toBe(first);
+    Object.assign(session, { turn: { state: "done", saved: "server" } });
+    await flushPromises();
+    expect(walkthrough.entry.value).not.toBe(first);
+    expect(walkthrough.entry.value?.live).toBe(false);
+  });
+
   it("offers Jump to latest only while the reader has scrolled up, and jumps through the scroll model", async () => {
     const session = liveSession([prompt("q", "t1"), reply("a")]);
     const { wrapper, host } = mountLive(session);
@@ -670,7 +833,7 @@ describe("AssistantTranscript: agents (MULTI-AGENT-03, 04, 05)", () => {
       /, answer to first$/,
     );
     expect(wrapper.get('[data-test="assistant-answer-t2"]').attributes("aria-label")).toBe(
-      `${brandNames.autobotInvestigate}, answer to look deeper`,
+      `${brandNames.autoInvestigate}, answer to look deeper`,
     );
   });
 
@@ -691,7 +854,7 @@ describe("AssistantTranscript: agents (MULTI-AGENT-03, 04, 05)", () => {
       "1 questions, 1 answers",
     );
     expect(turn.get('[data-test="assistant-message-meta"]').text()).toBe(
-      `To ${brandNames.autobotInvestigate}`,
+      `To ${brandNames.autoInvestigate}`,
     );
   });
 
@@ -712,7 +875,7 @@ describe("AssistantTranscript: agents (MULTI-AGENT-03, 04, 05)", () => {
     const { wrapper } = mountLive(session);
     expect(wrapper.find('[data-test="assistant-handoff-marker"]').exists()).toBe(false);
     const row = wrapper.get('[data-code="handoff_failed"]');
-    expect(row.text()).toContain(`Couldn't hand this chat to ${brandNames.autobotInvestigate}.`);
+    expect(row.text()).toContain(`Couldn't hand this chat to ${brandNames.autoInvestigate}.`);
     expect(row.get('[data-test="assistant-turn-outcome-action"]').attributes("aria-label")).toBe(
       "Try again",
     );
@@ -746,7 +909,7 @@ describe("AssistantTranscript: agents (MULTI-AGENT-03, 04, 05)", () => {
     expect(readonly.find('[data-test="assistant-handoff-suggestion"]').exists()).toBe(false);
   });
 
-  it("puts the last answer's follow-ups below a pending approval card, and back in the answer once decided", async () => {
+  it("puts the last answer's follow-ups after the answer and any pending card, outside the answer", async () => {
     const answer = reply("Here is the plan.", [
       { type: "follow_ups", followUps: ["Show db errors"] } as never,
     ]);
@@ -762,7 +925,6 @@ describe("AssistantTranscript: agents (MULTI-AGENT-03, 04, 05)", () => {
       persistence: () => true,
       online: () => true,
       focusComposer: vi.fn(),
-      stageFollowUp: vi.fn(),
       canRetry: () => true,
     } as AssistantTranscriptHost;
     const wrapper = mount(AssistantTranscript, {
@@ -781,7 +943,6 @@ describe("AssistantTranscript: agents (MULTI-AGENT-03, 04, 05)", () => {
     const logEl = log(wrapper).element;
     const card = logEl.querySelector('[data-test="card-stub"]');
     const followUps = logEl.querySelector('[data-test="assistant-follow-ups"]');
-    expect(card).not.toBeNull();
     expect(followUps).not.toBeNull();
     expect(
       card!.compareDocumentPosition(followUps!) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -789,12 +950,9 @@ describe("AssistantTranscript: agents (MULTI-AGENT-03, 04, 05)", () => {
     expect(
       wrapper.find('[data-test="assistant-answer-t1"] [data-test="assistant-follow-ups"]').exists(),
     ).toBe(false);
-    Object.assign(session, { pendingApproval: null });
-    await flushPromises();
-    expect(
-      wrapper.find('[data-test="assistant-answer-t1"] [data-test="assistant-follow-ups"]').exists(),
-    ).toBe(true);
-    expect(wrapper.findAll('[data-test="assistant-follow-ups"]')).toHaveLength(1);
+    expect(wrapper.findAll('[data-test="assistant-follow-up"]').map((b) => b.text())).toEqual([
+      "Show db errors",
+    ]);
   });
 });
 

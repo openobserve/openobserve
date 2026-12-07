@@ -34,9 +34,8 @@ use config::{
         },
     },
     router::{
-        extract_path_without_query, is_fixed_querier_route, is_mcp_endpoint,
-        is_public_dashboard_slug, is_querier_route, is_querier_route_by_body,
-        public_dashboard_slug,
+        extract_path_without_query, is_fixed_querier_route, is_public_dashboard_slug,
+        is_querier_route, is_querier_route_by_body, public_dashboard_slug,
     },
     utils::{json, rand::get_rand_element},
 };
@@ -152,36 +151,10 @@ async fn route(req: Request, path: String, public_slug: Option<String>) -> Respo
         let group = Some(RoleGroup::Interactive);
         let payload = QuerierPayload::Empty;
         proxy_by_key(full_path, nodes, &slug, group, &headers, &payload, start).await
-    } else if let Some(org) = resource_search_org(&path, &cfg.common.base_uri)
-        && req.method() == Method::GET
-    {
-        let headers = req.headers().clone();
-        proxy_by_key(
-            full_path,
-            nodes,
-            org,
-            Some(RoleGroup::Interactive),
-            &headers,
-            &QuerierPayload::Empty,
-            start,
-        )
-        .await
     } else if cfg.common.result_cache_enabled && is_querier_route_by_body(&path) {
         proxy_with_body_routing(req, full_path, nodes, start).await
     } else {
         proxy_request(req, full_path, nodes, start).await
-    }
-}
-
-fn resource_search_org<'a>(path: &'a str, base_uri: &str) -> Option<&'a str> {
-    let path = path.strip_prefix(base_uri).unwrap_or(path);
-    let parts = extract_path_without_query(path)
-        .trim_start_matches('/')
-        .split('/')
-        .collect::<Vec<_>>();
-    match parts.as_slice() {
-        ["api", org, "resources", "_search"] if !org.is_empty() => Some(org),
-        _ => None,
     }
 }
 
@@ -284,7 +257,7 @@ async fn proxy_request(
 
     // Extract method and headers before consuming the request
     let method = req.method().clone();
-    let is_streaming = is_streaming_request(&method, query_path);
+    let is_streaming = is_streaming_request(query_path);
     let headers = build_request_headers(req.headers(), is_streaming);
 
     // Read the request body once and keep it buffered so it can be re-sent on
@@ -793,6 +766,7 @@ const SKIP_REQUEST_HEADERS: &[&str] = &[
     "transfer-encoding",
     "host",
     "content-length",
+    // `x-o2-mcp` passes on purpose: only a cluster node can sign one, and it binds a single call.
 ];
 
 /// Headers to skip when forwarding responses (streaming).
@@ -886,14 +860,37 @@ const STREAMING_ENDPOINTS: &[&str] = &[
     "/prometheus/api/v1/query_range",
 ];
 
+/// Streaming routes with path parameters; `{}` matches exactly one non-empty segment.
+const STREAMING_ROUTE_TEMPLATES: &[&str] = &[
+    "/api/{}/ai/chats/{}/turns/{}/stream",
+    "/api/v2/{}/autoresolve/runs/{}/live_stream",
+    "/api/{}/{}/traces/latest_stream",
+];
+
 /// Checks if the request path is for a streaming endpoint.
 fn is_streaming_endpoint(path: &str) -> bool {
     STREAMING_ENDPOINTS.iter().any(|&ep| path.ends_with(ep))
+        || STREAMING_ROUTE_TEMPLATES
+            .iter()
+            .any(|template| matches_route_template(path, template))
 }
 
-/// Whether the response must be streamed; `GET /mcp` is an endless SSE stream, its POSTs are not.
-fn is_streaming_request(method: &Method, path: &str) -> bool {
-    is_streaming_endpoint(path) || (method == Method::GET && is_mcp_endpoint(path))
+/// Whether the path ends with the template's segments; a base URI may precede `/api`.
+fn matches_route_template(path: &str, template: &str) -> bool {
+    let mut segments = path.rsplit('/');
+    template
+        .trim_start_matches('/')
+        .rsplit('/')
+        .all(|expected| match segments.next() {
+            Some(segment) if expected == "{}" => !segment.is_empty(),
+            Some(segment) => segment == expected,
+            None => false,
+        })
+}
+
+/// Whether the response must be relayed as a stream.
+fn is_streaming_request(path: &str) -> bool {
+    is_streaming_endpoint(path) || matches_route_template(path, "/api/{}/ai/events")
 }
 
 /// Reads payload bytes with error handling.
@@ -961,30 +958,10 @@ mod tests {
     }
 
     #[test]
-    fn resource_search_affinity_uses_only_the_exact_endpoint_organization() {
-        assert_eq!(
-            resource_search_org("/api/acme/resources/_search?q=payment", ""),
-            Some("acme")
-        );
-        assert_eq!(
-            resource_search_org("/o2/api/acme/resources/_search", "/o2"),
-            Some("acme")
-        );
-        assert_eq!(
-            resource_search_org("/api/acme/resources/_search_extra", ""),
-            None
-        );
-        assert_eq!(
-            resource_search_org("/api/acme/streams/resources/_search", ""),
-            None
-        );
-        assert!(is_querier_route("/api/acme/resources/_search?q=payment"));
-        assert!(!is_querier_route("/api/acme/resources/_search_extra"));
-    }
-
-    #[test]
     fn test_is_querier_route() {
         assert!(is_querier_route("/api/default/_search"));
+        assert!(is_querier_route("/api/acme/resources/_search?q=payment"));
+        assert!(!is_querier_route("/api/acme/resources/_search_extra"));
         assert!(is_querier_route("/api/default/default/_around"));
         assert!(is_querier_route("/config"));
         assert!(is_querier_route(
@@ -1013,16 +990,21 @@ mod tests {
     }
 
     #[test]
-    fn test_build_request_headers_skips_hop_by_hop() {
+    fn test_build_request_headers_skips_hop_by_hop_and_forwards_the_mcp_marker() {
         let mut headers = HeaderMap::new();
         headers.insert("connection", "keep-alive".parse().unwrap());
         headers.insert("host", "example.com".parse().unwrap());
         headers.insert("content-length", "100".parse().unwrap());
         headers.insert("transfer-encoding", "chunked".parse().unwrap());
         headers.insert("authorization", "Bearer token123".parse().unwrap());
+        headers.insert("x-o2-mcp", "v1.default.StreamList.1.mac".parse().unwrap());
 
         let result = build_request_headers(&headers, false);
 
+        assert_eq!(
+            result.get("x-o2-mcp").unwrap(),
+            "v1.default.StreamList.1.mac"
+        );
         assert!(!result.contains_key("connection"));
         assert!(!result.contains_key("host"));
         assert!(!result.contains_key("content-length"));
@@ -1070,6 +1052,22 @@ mod tests {
     }
 
     #[test]
+    fn the_ai_events_stream_matches_only_its_own_route() {
+        for path in ["/api/org/ai/events", "/base/api/org/ai/events"] {
+            assert!(is_streaming_request(path), "{path}");
+        }
+        for path in [
+            "/api/org/x/ai/events",
+            "/api/ai/events",
+            "/api//ai/events",
+            "/api/org/ai/events/extra",
+            "/api/org/ai/chats",
+        ] {
+            assert!(!is_streaming_request(path), "{path}");
+        }
+    }
+
+    #[test]
     fn test_is_streaming_endpoint() {
         assert!(is_streaming_endpoint("/api/org/_search_stream"));
         assert!(is_streaming_endpoint("/api/org/_values_stream"));
@@ -1086,17 +1084,37 @@ mod tests {
     }
 
     #[test]
+    fn streaming_route_templates_match_only_the_registered_path_shape() {
+        for path in [
+            "/api/org/ai/chats/s1/turns/t1/stream",
+            "/base/api/org/ai/chats/s1/turns/t1/stream",
+            "/api/v2/org/autoresolve/runs/r1/live_stream",
+            "/api/org/logs/traces/latest_stream",
+        ] {
+            assert!(is_streaming_endpoint(path), "{path}");
+        }
+        for path in [
+            "/api/org/ai/chats/s1/turns/t1",
+            "/api/org/ai/chats/s1/turns/t1/stream/extra",
+            "/api/org/ai/chats/s1/stream",
+            "/api/org/ai/chats//turns/t1/stream",
+            "/api/org/ai/sessions/s1/turns/t1/stream",
+            "/api/org/autoresolve/runs/r1/live_stream",
+            "/api/v2/org/autoresolve/runs/live_stream",
+            "/api/v2/org/other/runs/r1/live_stream",
+            "/api/org/traces/latest_stream",
+            "/api/org/logs/traces/latest",
+        ] {
+            assert!(!is_streaming_endpoint(path), "{path}");
+        }
+    }
+
+    #[test]
     fn test_is_streaming_request() {
-        assert!(is_streaming_request(&Method::GET, "/api/org/mcp"));
-        assert!(is_streaming_request(&Method::GET, "/base/api/org/mcp"));
-        // MCP's POSTs and DELETE are ordinary calls; only its GET never ends
-        assert!(!is_streaming_request(&Method::POST, "/api/org/mcp"));
-        assert!(!is_streaming_request(&Method::DELETE, "/api/org/mcp"));
-        assert!(!is_streaming_request(&Method::GET, "/api/org/streams/mcp"));
-        assert!(is_streaming_request(
-            &Method::POST,
-            "/api/org/_search_stream"
-        ));
+        assert!(is_streaming_request("/api/org/_search_stream"));
+        // A router serves `/api/{org}/mcp` itself, so only look-alikes reach dispatch.
+        assert!(!is_streaming_request("/api/org/mcp/"));
+        assert!(!is_streaming_request("/api/org/streams/mcp"));
     }
 
     #[tokio::test]
@@ -1479,5 +1497,99 @@ mod tests {
         assert_eq!(frames[0].as_ref().unwrap(), ": connected\n\n");
         let event = frames[1].as_ref().unwrap();
         assert!(event.starts_with(b"data: {"), "{event:?}");
+    }
+
+    /// An SSE upstream that holds its last event until the client has read the first one.
+    async fn gated_sse_upstream(release: std::sync::Arc<tokio::sync::Notify>) -> u16 {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let upstream = axum::Router::new().fallback(move || {
+            let release = release.clone();
+            async move {
+                let last = async move {
+                    // A buffering router never shows the first event, so the gate gives up.
+                    let wait = std::time::Duration::from_secs(2);
+                    let _ = tokio::time::timeout(wait, release.notified()).await;
+                    Ok::<_, std::io::Error>(Bytes::from_static(b"id: 1\ndata: last\n\n"))
+                };
+                let first = async { Ok(Bytes::from_static(b"id: 0\ndata: first\n\n")) };
+                let body = futures::stream::once(first).chain(futures::stream::once(last));
+                Response::builder()
+                    .header(header::CONTENT_TYPE, "text/event-stream")
+                    .body(Body::from_stream(body))
+                    .unwrap()
+            }
+        });
+        tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+        port
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn sse_routes_reach_the_client_before_the_upstream_ends() {
+        let _ring = RING.lock().await;
+        let release = std::sync::Arc::new(tokio::sync::Notify::new());
+        let port = gated_sse_upstream(release.clone()).await;
+        let mut node = test_node(9200);
+        node.name = format!("sse-upstream-{port}");
+        node.uuid = format!("sse-upstream-{port}");
+        node.http_addr = format!("http://127.0.0.1:{port}");
+        node.role = vec![Role::Querier, Role::Ingester];
+        cluster::add_node_to_cache(node.clone()).await;
+        cluster::add_node_to_consistent_hash(&node, &Role::Querier, Some(RoleGroup::Interactive))
+            .await;
+        cluster::add_node_to_consistent_hash(&node, &Role::Ingester, None).await;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let router_port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(listener, create_router_routes()).await.unwrap() });
+
+        let cases = [
+            (Method::POST, "/api/default/ai/chat_stream", true),
+            (
+                Method::GET,
+                "/api/default/ai/chats/s1/turns/t1/stream",
+                true,
+            ),
+            (
+                Method::GET,
+                "/api/default/ai/chats/s1/turns/t1/stream?after=3",
+                true,
+            ),
+            (
+                Method::GET,
+                "/api/v2/default/autoresolve/runs/r1/live_stream",
+                true,
+            ),
+            (Method::GET, "/api/default/logs/traces/latest_stream", true),
+            (Method::GET, "/api/default/ai/chats/s1/turns/t1", false),
+        ];
+        let client = reqwest::Client::new();
+        let mut outcomes = Vec::new();
+        for (method, path, want_streamed) in cases {
+            let url = format!("http://127.0.0.1:{router_port}{path}");
+            let resp = client.request(method, url).send().await.unwrap();
+            let mut body = resp.bytes_stream();
+            let first = body.next().await.unwrap().unwrap();
+            let streamed = !first.windows(5).any(|w| w == b"id: 1");
+            if streamed {
+                release.notify_one();
+            }
+            while body.next().await.is_some() {}
+            outcomes.push((path, want_streamed, streamed));
+        }
+
+        cluster::remove_node_from_consistent_hash(
+            &node,
+            &Role::Querier,
+            Some(RoleGroup::Interactive),
+        )
+        .await;
+        cluster::remove_node_from_consistent_hash(&node, &Role::Ingester, None).await;
+        node.status = config::meta::cluster::NodeStatus::Offline;
+        cluster::add_node_to_cache(node).await;
+
+        for (path, want_streamed, streamed) in outcomes {
+            assert_eq!(streamed, want_streamed, "{path}");
+        }
     }
 }

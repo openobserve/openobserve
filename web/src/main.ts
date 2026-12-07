@@ -42,8 +42,11 @@ import { bootstrapTheme } from "@/utils/themeManager";
 import { raw } from "@/types/i18n";
 import { bindAccess } from "@/composables/useAccessStore";
 import { installFetchLicenseReceiver } from "@/services/licenseDenialReceiver";
+import { captureInviteProof } from "@/utils/inviteProof";
 
 installFetchLicenseReceiver();
+// Before the router, whose sign-in redirect saves the current URL.
+captureInviteProof();
 
 // Apply the resolved theme synchronously before the app mounts so the first
 // paint already uses the correct colors (no flash of the base stylesheet theme).

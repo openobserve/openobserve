@@ -172,7 +172,12 @@ mod tests {
         settings.index_fields.push("kind".to_string());
 
         assert!(add_index_fields(&mut settings, 7));
-        assert!(settings.index_fields.contains(&"pattern_hash".to_string()));
+        assert!(
+            settings
+                .index_fields
+                .iter()
+                .any(|i: &String| i == "pattern_hash")
+        );
         assert_eq!(settings.index_fields_updated_at.get("kind"), None);
     }
 

@@ -259,31 +259,31 @@ mod tests {
         let field_names = config::meta::self_reporting::usage::TriggerData::get_field_names();
 
         // Verify all expected fields are present
-        assert!(field_names.contains(&"_timestamp".to_string()));
-        assert!(field_names.contains(&"org".to_string()));
-        assert!(field_names.contains(&"module".to_string()));
-        assert!(field_names.contains(&"key".to_string()));
-        assert!(field_names.contains(&"error".to_string()));
-        assert!(field_names.contains(&"status".to_string()));
-        assert!(field_names.contains(&"next_run_at".to_string()));
+        assert!(field_names.iter().any(|i| i == "_timestamp"));
+        assert!(field_names.iter().any(|i| i == "org"));
+        assert!(field_names.iter().any(|i| i == "module"));
+        assert!(field_names.iter().any(|i| i == "key"));
+        assert!(field_names.iter().any(|i| i == "error"));
+        assert!(field_names.iter().any(|i| i == "status"));
+        assert!(field_names.iter().any(|i| i == "next_run_at"));
 
         // Value context (T-9, alerts_2.md §7.5) — these must be in the
         // reflection sample or orgs created after the change get a triggers
         // stream schema without them.
-        assert!(field_names.contains(&"actual_value".to_string()));
-        assert!(field_names.contains(&"rule_value".to_string()));
-        assert!(field_names.contains(&"threshold_value".to_string()));
-        assert!(field_names.contains(&"threshold_operator".to_string()));
-        assert!(field_names.contains(&"level".to_string()));
-        assert!(field_names.contains(&"group_label".to_string()));
-        assert!(field_names.contains(&"value_is_lower_bound".to_string()));
+        assert!(field_names.iter().any(|i| i == "actual_value"));
+        assert!(field_names.iter().any(|i| i == "rule_value"));
+        assert!(field_names.iter().any(|i| i == "threshold_value"));
+        assert!(field_names.iter().any(|i| i == "threshold_operator"));
+        assert!(field_names.iter().any(|i| i == "level"));
+        assert!(field_names.iter().any(|i| i == "group_label"));
+        assert!(field_names.iter().any(|i| i == "value_is_lower_bound"));
 
         // A synthetics slot the step gate skips is dead-lettered as a trigger row, and the alert
         // rule filters on these two — absent from the reflection sample, the stream schema never
         // learns the columns and the filter matches nothing.
-        assert!(field_names.contains(&"synthetics_error_source".to_string()));
-        assert!(field_names.contains(&"synthetics_location".to_string()));
-        assert!(field_names.contains(&"delivery_attempted".to_string()));
+        assert!(field_names.iter().any(|i| i == "synthetics_error_source"));
+        assert!(field_names.iter().any(|i| i == "synthetics_location"));
+        assert!(field_names.iter().any(|i| i == "delivery_attempted"));
         for f in [
             "trigger_source",
             "triggered_by",
@@ -292,15 +292,15 @@ mod tests {
             "dashboard_count",
             "scheduled_for",
         ] {
-            assert!(field_names.contains(&f.to_string()), "missing {f}");
+            assert!(field_names.iter().any(|i| i == f), "missing {f}");
         }
 
         // The history filter and the Suppressed tab of a downtime read this column.
-        assert!(field_names.contains(&"downtime_id".to_string()));
+        assert!(field_names.iter().any(|i| i == "downtime_id"));
 
         // Alert history shows who acked a run and the ack events themselves from these columns.
         for f in ["acked_by", "ack_action", "ack_source", "taken_over_from"] {
-            assert!(field_names.contains(&f.to_string()), "missing {f}");
+            assert!(field_names.iter().any(|i| i == f), "missing {f}");
         }
 
         // Verify count matches struct fields
@@ -316,7 +316,7 @@ mod tests {
         assert_eq!(field_names.len(), 44 + enterprise_only);
         for f in siem_columns {
             assert_eq!(
-                field_names.contains(&f.to_string()),
+                field_names.iter().any(|i| i == f),
                 cfg!(feature = "enterprise"),
                 "{f} is in the reflection sample exactly when enterprise is on"
             );

@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::{cmp::max, num::NonZero, str::FromStr, sync::Arc};
+use std::{cmp::max, fmt, num::NonZero, str::FromStr, sync::Arc};
 
 use arrow_schema::Field;
 use config::{
@@ -42,7 +42,7 @@ use datafusion::{
         runtime_env::{RuntimeEnv, RuntimeEnvBuilder},
         session_state::SessionStateBuilder,
     },
-    logical_expr::{AggregateUDF, Documentation, WindowUDF},
+    logical_expr::{AggregateUDF, WindowUDF},
     optimizer::{AnalyzerRule, OptimizerRule},
     physical_expr_adapter::DefaultPhysicalExprAdapterFactory,
     physical_optimizer::PhysicalOptimizerRule,
@@ -73,12 +73,6 @@ pub(crate) fn create_session_config(
     target_partitions: usize,
 ) -> Result<SessionConfig> {
     let cfg = get_config();
-    let target_partitions = if target_partitions == 0 {
-        cfg.limit.cpu_num
-    } else {
-        target_partitions
-    };
-    let target_partitions = max(cfg.limit.datafusion_min_partition_num, target_partitions);
     let mut config = SessionConfig::from_env()?
         .with_batch_size(get_batch_size())
         .with_target_partitions(target_partitions)
@@ -265,19 +259,8 @@ impl<'a> DataFusionContextBuilder<'a> {
 
     pub async fn build(self, target_partitions: usize) -> Result<SessionContext, DataFusionError> {
         let cfg = get_config();
-        let (target_partitions, memory_size) = (
-            target_partitions,
-            memory_budget().quota(MemoryConsumer::DataFusionPool),
-        );
-        #[cfg(feature = "enterprise")]
-        let (target_partitions, memory_size) = get_cpu_and_mem_limit(
-            self.trace_id,
-            self.work_group.clone(),
-            target_partitions,
-            memory_size,
-        )
-        .await?;
-
+        let (target_partitions, memory_size) =
+            resolve_resources(self.trace_id, self.work_group.clone(), target_partitions).await?;
         let session_config = create_session_config(self.sort_order, target_partitions)?;
         let runtime_env = Arc::new(create_runtime_env(self.trace_id, memory_size).await?);
         let mut builder = SessionStateBuilder::new()
@@ -375,158 +358,6 @@ pub fn register_builtin_udfs(ctx: &SessionContext) {
     }
 }
 
-/// Names of every function usable in O2 SQL: the DataFusion built-ins plus
-/// the built-in O2 UDFs (per-org VRL functions excluded). Snapshotted once —
-/// the registry is static for the process lifetime. Used for did-you-mean
-/// suggestions on "Invalid function" errors.
-pub fn registered_function_names() -> &'static [String] {
-    static NAMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-    NAMES.get_or_init(|| {
-        let mut ctx = SessionContext::new();
-        register_builtin_udfs(&ctx);
-        // Production contexts register these separately (see flight.rs); without
-        // the same call here the whole json_* family is missing from the catalog.
-        let _ = datafusion_functions_json::register_all(&mut ctx);
-        let state = ctx.state();
-        let mut names: Vec<String> = state.scalar_functions().keys().cloned().collect();
-        names.extend(state.aggregate_functions().keys().cloned());
-        names.extend(state.window_functions().keys().cloned());
-        names.sort();
-        names.dedup();
-        names
-    })
-}
-
-/// One entry of the SQL function catalog served to the query editor.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, utoipa::ToSchema)]
-pub struct CatalogFunction {
-    pub name: String,
-    /// Argument list, e.g. "(field, k)". Drives the editor's `detail` column.
-    pub signature: String,
-    /// Prose for the editor's documentation panel. May be empty for upstream
-    /// DataFusion functions that carry no documentation of their own.
-    pub doc: String,
-    /// "udf" | "scalar" | "aggregate" | "window" | "vrl"
-    pub kind: String,
-    pub deprecated: bool,
-}
-
-/// Argument list and prose for a registry function.
-///
-/// `Signature` has no Display and describes accepted TYPES, not argument names,
-/// so DataFusion's own documentation is the only source of a readable argument
-/// list: prefer its named arguments, fall back to the paren group of its syntax
-/// example, and finally to an opaque placeholder.
-fn describe_registry_fn(doc: Option<&Documentation>) -> (String, String) {
-    let Some(d) = doc else {
-        return ("(...)".to_string(), String::new());
-    };
-    if let Some(args) = &d.arguments
-        && !args.is_empty()
-    {
-        let names: Vec<&str> = args.iter().map(|(n, _)| n.as_str()).collect();
-        return (format!("({})", names.join(", ")), d.description.clone());
-    }
-    let sig = d
-        .syntax_example
-        .find('(')
-        .map(|i| d.syntax_example[i..].to_string())
-        .unwrap_or_else(|| "(...)".to_string());
-    (sig, d.description.clone())
-}
-
-/// The org-INDEPENDENT half of the catalog: the DataFusion registry (including
-/// the JSON family) plus the SQL-rewriter aliases.
-///
-/// Snapshotted once. Building it means standing up a SessionContext and
-/// registering ~350 functions, which is far too much to repeat per HTTP
-/// request; `registered_function_names` above caches for the same reason.
-fn base_catalog_functions() -> &'static [CatalogFunction] {
-    static BASE: std::sync::OnceLock<Vec<CatalogFunction>> = std::sync::OnceLock::new();
-    BASE.get_or_init(|| {
-        let mut ctx = SessionContext::new();
-        register_builtin_udfs(&ctx);
-        let _ = datafusion_functions_json::register_all(&mut ctx);
-        let state = ctx.state();
-
-        let mut out: Vec<CatalogFunction> = Vec::new();
-        let mut push = |name: String, signature: String, doc: String, kind: &str, deprecated| {
-            out.push(CatalogFunction {
-                name,
-                signature,
-                doc,
-                kind: kind.to_string(),
-                deprecated,
-            });
-        };
-
-        for (name, udf) in state.scalar_functions() {
-            let (sig, doc) = describe_registry_fn(udf.documentation());
-            push(name.clone(), sig, doc, "scalar", false);
-        }
-        for (name, udf) in state.aggregate_functions() {
-            let (sig, doc) = describe_registry_fn(udf.documentation());
-            push(name.clone(), sig, doc, "aggregate", false);
-        }
-        for (name, udf) in state.window_functions() {
-            let (sig, doc) = describe_registry_fn(udf.documentation());
-            push(name.clone(), sig, doc, "window", false);
-        }
-
-        // Valid SQL that appears in no registry: a rewriter desugars these
-        // before planning.
-        for alias in crate::sql::rewriter::REWRITER_FUNCTION_ALIASES {
-            let target = crate::sql::rewriter::rewriter_alias_target(alias).unwrap_or("match_all");
-            push(
-                (*alias).to_string(),
-                "(term)".to_string(),
-                format!("Deprecated alias for `{target}` — rewritten before planning."),
-                "udf",
-                true,
-            );
-        }
-
-        out
-    })
-}
-
-/// Every function this org can call: the shared registry above plus the org's
-/// own VRL transforms.
-pub fn catalog_functions(org_id: &str) -> Vec<CatalogFunction> {
-    // Keyed by name so the result is sorted and deduplicated for free, and so a
-    // later insert wins — which is what makes the org's VRL transforms override
-    // a same-named builtin, exactly as register_udf does at query time.
-    let mut by_name: std::collections::BTreeMap<String, CatalogFunction> = base_catalog_functions()
-        .iter()
-        .map(|f| (f.name.clone(), f.clone()))
-        .collect();
-
-    let org_prefix = format!("{org_id}/");
-    for transform in transform::QUERY_FUNCTIONS.iter() {
-        if !transform.key().starts_with(&org_prefix) {
-            continue;
-        }
-        let args: Vec<String> = (1..=transform.num_args)
-            .map(|i| format!("arg{i}"))
-            .collect();
-        by_name.insert(
-            transform.name.clone(),
-            CatalogFunction {
-                name: transform.name.clone(),
-                signature: format!("({})", args.join(", ")),
-                doc: format!(
-                    "Organisation VRL function `{}` ({} argument(s)).",
-                    transform.name, transform.num_args
-                ),
-                kind: "vrl".to_string(),
-                deprecated: false,
-            },
-        );
-    }
-
-    by_name.into_values().collect()
-}
-
 /// Builds the session for a metrics scan whose files carry `sort_order`.
 pub async fn metrics_session_context(
     session: &SearchSession,
@@ -563,7 +394,6 @@ pub struct TableBuilder {
     sort_order: FileSortOrder,
     file_stat_cache: Option<Arc<FileStatisticsCache>>,
     index_condition: Option<IndexCondition>,
-    fst_fields: Vec<String>,
     timestamp_filter: Option<(i64, i64)>,
 }
 
@@ -579,7 +409,6 @@ impl TableBuilder {
             sort_order: FileSortOrder::None,
             file_stat_cache: None,
             index_condition: None,
-            fst_fields: vec![],
             timestamp_filter: None,
         }
     }
@@ -596,17 +425,13 @@ impl TableBuilder {
         self
     }
 
+    /// Filters rows by the index condition in the files the index did not decide exactly.
     pub fn index_condition(mut self, index_condition: Option<IndexCondition>) -> Self {
         self.index_condition = index_condition;
         self
     }
 
-    pub fn fst_fields(mut self, fst_fields: Vec<String>) -> Self {
-        self.fst_fields = fst_fields;
-        self
-    }
-
-    /// apply timestamp filter to the table
+    /// Filters rows to `[start, end)` in the files whose time range reaches outside it.
     pub fn timestamp_filter(mut self, timestamp_filter: (i64, i64)) -> Self {
         self.timestamp_filter = Some(timestamp_filter);
         self
@@ -618,83 +443,70 @@ impl TableBuilder {
         files: Vec<FileKey>,
         schema: Arc<Schema>,
     ) -> Result<Vec<Arc<dyn TableProvider>>> {
-        let cfg = get_config();
-        let target_partitions = if session.target_partitions == 0 {
-            cfg.limit.cpu_num
-        } else {
-            session.target_partitions
-        };
-        let target_partitions = max(cfg.limit.datafusion_min_partition_num, target_partitions);
-
-        #[cfg(feature = "enterprise")]
-        let (target_partitions, _) = get_cpu_and_mem_limit(
+        let (target_partitions, _) = resolve_resources(
             &session.id,
             session.work_group.clone(),
-            target_partitions,
-            memory_budget().quota(MemoryConsumer::DataFusionPool),
+            session.target_partitions,
         )
         .await?;
-
-        // Group files by format
-        let mut parquet_files = Vec::new();
-        let mut vortex_files = Vec::new();
-
-        for file in files {
-            match FileFormat::from_extension(&file.key) {
-                Some(FileFormat::Vortex) => vortex_files.push(file),
-                _ => parquet_files.push(file), // Default to parquet
-            }
-        }
-
-        log::info!(
-            "[trace_id: {}] parquet_files numbers: {}, vortex_files numbers: {}",
-            session.id,
-            parquet_files.len(),
-            vortex_files.len()
-        );
-
-        // Build table providers for each format
-        let mut tables: Vec<Arc<dyn TableProvider>> = Vec::new();
-
-        if !parquet_files.is_empty() {
+        let parts = self.split_files(files);
+        let mut tables: Vec<Arc<dyn TableProvider>> = Vec::with_capacity(parts.len());
+        for part in parts {
+            log::info!(
+                "[trace_id: {}] scan part {}, files: {}",
+                session.id,
+                part.key,
+                part.files.len(),
+            );
             let table = self
-                .build_table_for_format(
-                    session.clone(),
-                    parquet_files,
-                    schema.clone(),
-                    FileFormat::Parquet,
-                    target_partitions,
-                )
+                .build_table(&session, part, schema.clone(), target_partitions)
                 .await?;
             tables.push(table);
         }
-
-        if !vortex_files.is_empty() {
-            let table = self
-                .build_table_for_format(
-                    session.clone(),
-                    vortex_files,
-                    schema.clone(),
-                    FileFormat::Vortex,
-                    target_partitions,
-                )
-                .await?;
-            tables.push(table);
-        }
-
         Ok(tables)
     }
 
-    async fn build_table_for_format(
+    /// How `file` is read: its format, and the filters its rows still need.
+    fn scan_key(&self, file: &FileKey) -> ScanKey {
+        let format = match FileFormat::from_extension(&file.key) {
+            Some(FileFormat::Vortex) => FileFormat::Vortex,
+            _ => FileFormat::Parquet,
+        };
+        let timestamp_filter = self
+            .timestamp_filter
+            .filter(|(start, end)| file.meta.min_ts < *start || file.meta.max_ts >= *end);
+        ScanKey {
+            format,
+            timestamp_filter,
+            index_filter: self.index_condition.is_some() && !file.index_exact(),
+        }
+    }
+
+    /// Groups the files by their `ScanKey`, keeping the first-seen order.
+    fn split_files(&self, files: Vec<FileKey>) -> Vec<ScanPart> {
+        let mut parts: Vec<ScanPart> = Vec::new();
+        for file in files {
+            let key = self.scan_key(&file);
+            match parts.iter_mut().find(|part| part.key == key) {
+                Some(part) => part.files.push(file),
+                None => parts.push(ScanPart {
+                    key,
+                    files: vec![file],
+                }),
+            }
+        }
+        parts
+    }
+
+    async fn build_table(
         &self,
-        session: SearchSession,
-        files: Vec<FileKey>,
+        session: &SearchSession,
+        part: ScanPart,
         schema: Arc<Schema>,
-        format: FileFormat,
         target_partitions: usize,
     ) -> Result<Arc<dyn TableProvider>> {
-        // Configure listing options with the appropriate file format
-        let file_format: Arc<dyn DataFusionFileFormat> = match format {
+        let ScanPart { key, files } = part;
+        let file_format: Arc<dyn DataFusionFileFormat> = match key.format {
             FileFormat::Parquet => Arc::new(ParquetFormat::default()),
             FileFormat::Vortex => {
                 let vortex_session = VortexSession::default().with_tokio();
@@ -717,20 +529,14 @@ impl TableBuilder {
                 listing_options.with_file_sort_order(vec![self.sort_order.logical_sort_exprs()]);
         }
 
-        let schema_key = schema.hash_key();
-        let format = format.extension();
-        let trace_id = &session.id;
-        let prefix = match session.storage_type {
-            StorageType::Memory => {
-                file_list::set(trace_id, &schema_key, format, files).await;
-                format!("memory:///{trace_id}/schema={schema_key}/format={format}/",)
-            }
-            StorageType::Wal => {
-                file_list::set(trace_id, &schema_key, format, files).await;
-                format!("wal:///{trace_id}/schema={schema_key}/format={format}/",)
-            }
+        // the file statistics cache keys files from `schema=` on, so the part name goes before it
+        let file_list_key = format!("{}/{key}/schema={}", session.id, schema.hash_key());
+        file_list::set(&file_list_key, files).await;
+        let scheme = match session.storage_type {
+            StorageType::Memory => "memory",
+            StorageType::Wal => "wal",
         };
-        let prefix = match ListingTableUrl::parse(prefix) {
+        let prefix = match ListingTableUrl::parse(format!("{scheme}:///{file_list_key}/")) {
             Ok(url) => url,
             Err(e) => {
                 return Err(DataFusionError::Execution(format!(
@@ -763,13 +569,13 @@ impl TableBuilder {
         };
         config = config.with_schema(schema);
         config = config.with_expr_adapter_factory(Arc::new(DefaultPhysicalExprAdapterFactory {}));
+        let index_condition = self.index_condition.clone().filter(|_| key.index_filter);
         let mut table = ListingTableAdapter::try_new(
             config,
             session.id.clone(),
             self.sort_order,
-            self.index_condition.clone(),
-            self.fst_fields.clone(),
-            self.timestamp_filter,
+            index_condition,
+            key.timestamp_filter,
             target_partitions,
         )?;
         if self.file_stat_cache.is_some() {
@@ -777,6 +583,59 @@ impl TableBuilder {
         }
         Ok(Arc::new(table))
     }
+}
+
+/// Files that are read the same way.
+struct ScanPart {
+    key: ScanKey,
+    files: Vec<FileKey>,
+}
+
+/// How a file is read: its format, and the filters its rows still need.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ScanKey {
+    format: FileFormat,
+    timestamp_filter: Option<(i64, i64)>,
+    index_filter: bool,
+}
+
+impl fmt::Display for ScanKey {
+    /// A short name such as `parquet`, `parquet-ts` or `vortex-ts-idx`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.format)?;
+        if self.timestamp_filter.is_some() {
+            f.write_str("-ts")?;
+        }
+        if self.index_filter {
+            f.write_str("-idx")?;
+        }
+        Ok(())
+    }
+}
+
+/// The partitions and memory a query session gets: 0 partitions means `cpu_num`, the work group
+/// may shrink both, and partitions never fall below `DATAFUSION_MIN_PARTITIONS`.
+async fn resolve_resources(
+    trace_id: &str,
+    work_group: Option<String>,
+    target_partitions: usize,
+) -> Result<(usize, usize)> {
+    let cfg = get_config();
+    let target_partitions = if target_partitions == 0 {
+        cfg.limit.cpu_num
+    } else {
+        target_partitions
+    };
+    let memory_size = memory_budget().quota(MemoryConsumer::DataFusionPool);
+    #[cfg(feature = "enterprise")]
+    let (target_partitions, memory_size) =
+        get_cpu_and_mem_limit(trace_id, work_group, target_partitions, memory_size).await?;
+    #[cfg(not(feature = "enterprise"))]
+    let _ = (trace_id, work_group);
+    Ok((
+        max(config::DATAFUSION_MIN_PARTITIONS, target_partitions),
+        memory_size,
+    ))
 }
 
 #[cfg(feature = "enterprise")]
@@ -797,10 +656,6 @@ async fn get_cpu_and_mem_limit(
     } else {
         (target_partitions, memory_size)
     };
-    let target_partitions = std::cmp::max(
-        get_config().limit.datafusion_min_partition_num,
-        target_partitions,
-    );
 
     log::info!(
         "[trace_id: {trace_id}] work_group: {work_group:?}, target_partitions: {target_partitions}, memory_size: {memory_size}"
@@ -815,6 +670,7 @@ mod tests {
 
     use arrow_schema::{DataType, Field, Schema};
     use config::get_config;
+    use itertools::Itertools;
 
     use super::*;
 
@@ -828,16 +684,9 @@ mod tests {
 
     #[tokio::test]
     async fn test_create_session_config_default() -> Result<()> {
-        let config = create_session_config(FileSortOrder::None, 0)?;
+        let config = create_session_config(FileSortOrder::None, 3)?;
 
-        // Test default configurations
-        assert_eq!(
-            config.options().execution.target_partitions,
-            get_config()
-                .limit
-                .cpu_num
-                .max(get_config().limit.datafusion_min_partition_num)
-        );
+        assert_eq!(config.options().execution.target_partitions, 3);
         assert_eq!(
             config.options().execution.batch_size.get(),
             get_batch_size()
@@ -864,19 +713,23 @@ mod tests {
 
     #[tokio::test]
     async fn test_create_session_config_with_partitions() -> Result<()> {
-        let target_partitions = 8;
-        let config = create_session_config(FileSortOrder::TimestampDesc, target_partitions)?;
-
-        let expected_partitions = std::cmp::max(
-            get_config().limit.datafusion_min_partition_num,
-            target_partitions,
-        );
-
-        assert_eq!(
-            config.options().execution.target_partitions,
-            expected_partitions
-        );
+        let config = create_session_config(FileSortOrder::TimestampDesc, 8)?;
+        assert_eq!(config.options().execution.target_partitions, 8);
         assert!(config.options().execution.split_file_groups_by_statistics);
+
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_resolve_resources_partitions() -> Result<()> {
+        let cfg = get_config();
+        let min = config::DATAFUSION_MIN_PARTITIONS;
+        let (zero, _) = resolve_resources("test", None, 0).await?;
+        assert_eq!(zero, cfg.limit.cpu_num.max(min));
+        let (one, _) = resolve_resources("test", None, 1).await?;
+        assert_eq!(one, min);
+        let (big, _) = resolve_resources("test", None, min + 7).await?;
+        assert_eq!(big, min + 7);
 
         Ok(())
     }
@@ -982,398 +835,25 @@ mod tests {
         Ok(())
     }
 
-    // ── tmp/code.md B4 — the function catalog served to the query editor ─────
-    //
-    // registered_function_names() is the authoritative list. Two gaps were
-    // found reviewing it: JSON functions are registered by a SEPARATE call that
-    // the snapshot context never made, and functions provided by SQL rewriters
-    // never appear in any registry at all.
-
-    #[test]
-    fn registered_function_names_includes_o2_udfs() {
-        let names = registered_function_names();
-        for expected in [
-            "str_match",
-            "match_all",
-            "histogram",
-            "spath",
-            "arrcount",
-            "re_match",
-            "cast_to_timestamp",
-            "ip_cidr_contains",
-            "ip_subnet",
-            "is_ipv4",
-            "is_ipv6",
-            "is_private_ip",
-        ] {
-            assert!(
-                names.iter().any(|n| n == expected),
-                "registry is missing the O2 UDF `{expected}`"
-            );
-        }
-    }
-
-    #[test]
-    fn default_functions_are_all_registered() {
-        let names = registered_function_names();
-        for function in crate::datafusion::udf::DEFAULT_FUNCTIONS {
-            assert!(
-                names.iter().any(|n| n == function.name),
-                "DEFAULT_FUNCTIONS lists `{}`, which is not registered",
-                function.name
-            );
-        }
-    }
-
-    #[test]
-    fn registered_function_names_includes_datafusion_builtins() {
-        let names = registered_function_names();
-        for expected in ["date_trunc", "coalesce", "concat", "regexp_replace", "abs"] {
-            assert!(
-                names.iter().any(|n| n == expected),
-                "registry is missing the DataFusion builtin `{expected}`"
-            );
-        }
-    }
-
-    #[test]
-    fn registered_function_names_includes_json_functions() {
-        // Production contexts call datafusion_functions_json::register_all
-        // separately (see flight.rs). Without that call here the whole json_*
-        // family is absent from the catalog the editor is served.
-        let names = registered_function_names();
-        for expected in ["json_get", "json_get_str", "json_length"] {
-            assert!(
-                names.iter().any(|n| n == expected),
-                "registry is missing the JSON function `{expected}` — is                  datafusion_functions_json::register_all wired into the snapshot context?"
-            );
-        }
-    }
-
-    #[test]
-    fn registered_function_names_is_sorted_and_deduped() {
-        let names = registered_function_names();
-        assert!(!names.is_empty());
-        let mut sorted = names.to_vec();
-        sorted.sort();
-        sorted.dedup();
-        assert_eq!(
-            names,
-            sorted.as_slice(),
-            "names must be sorted and deduplicated"
-        );
-    }
-
-    #[test]
-    fn rewriter_aliases_are_exposed_for_the_catalog() {
-        // match_all_raw / match_all_raw_ignore_case are valid user-facing SQL
-        // (sql/rewriter/match_all_raw.rs rewrites them to match_all before
-        // planning) but appear in NO registry. A catalog built only from the
-        // registry would silently drop two functions users rely on today.
-        let aliases = crate::sql::rewriter::REWRITER_FUNCTION_ALIASES;
-        for expected in ["match_all_raw", "match_all_raw_ignore_case"] {
-            assert!(
-                aliases.contains(&expected),
-                "rewriter alias `{expected}` is not exported for the catalog"
-            );
-        }
-    }
-
-    #[test]
-    fn catalog_functions_unions_registry_rewriter_and_json() {
-        let catalog = catalog_functions("default");
-        let names: Vec<&str> = catalog.iter().map(|f| f.name.as_str()).collect();
-        assert!(names.contains(&"match_all"), "registry entry missing");
-        assert!(
-            names.contains(&"match_all_raw"),
-            "rewriter alias missing from the catalog union"
-        );
-        assert!(names.contains(&"json_get"), "json function missing");
-        assert!(names.contains(&"date_trunc"), "datafusion builtin missing");
-    }
-
-    #[test]
-    fn catalog_functions_returns_structured_entries() {
-        // The editor needs more than names: `detail` and `documentation` in the
-        // suggest widget come from signature/doc, and the icon from kind.
-        let catalog = catalog_functions("default");
-        let match_all = catalog
-            .iter()
-            .find(|f| f.name == "match_all")
-            .expect("match_all should be in the catalog");
-        assert!(
-            !match_all.signature.is_empty(),
-            "signature must be populated"
-        );
-        assert!(!match_all.kind.is_empty(), "kind must be populated");
-    }
-
-    #[test]
-    fn catalog_functions_flags_rewriter_aliases_deprecated() {
-        let catalog = catalog_functions("default");
-        let raw = catalog
-            .iter()
-            .find(|f| f.name == "match_all_raw")
-            .expect("match_all_raw should be in the catalog");
-        assert!(
-            raw.deprecated,
-            "rewriter aliases must be flagged deprecated"
-        );
-        let canonical = catalog.iter().find(|f| f.name == "match_all").unwrap();
-        assert!(!canonical.deprecated, "match_all itself is not deprecated");
-    }
-
-    #[test]
-    fn catalog_functions_serialize_with_every_field_the_editor_needs() {
-        // Asserting on the Rust struct does not prove the HTTP body carries the
-        // fields: a rename or a skip_serializing_if would pass the struct tests
-        // and still ship an empty docs panel.
-        let catalog = catalog_functions("default");
-        let json = serde_json::to_value(&catalog).expect("catalog must serialize");
-        let arr = json.as_array().expect("catalog serializes to an array");
-
-        for entry in arr {
-            for field in ["name", "signature", "kind", "deprecated"] {
-                assert!(
-                    entry.get(field).is_some(),
-                    "serialized entry {entry} is missing `{field}`"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn every_catalog_entry_has_a_name_kind_and_signature() {
-        // Sweeps the WHOLE catalog: a single spot check on match_all would let
-        // every DataFusion, JSON, alias or VRL entry ship blank metadata.
-        for f in catalog_functions("default") {
-            assert!(!f.name.is_empty(), "entry with an empty name");
-            assert!(!f.kind.is_empty(), "`{}` has no kind", f.name);
-            assert!(!f.signature.is_empty(), "`{}` has no signature", f.name);
-        }
-    }
-
-    #[test]
-    fn catalog_functions_documents_what_only_the_server_can_supply() {
-        // Deliberately NOT asserting docs for the O2 UDFs. The frontend catalog
-        // carries its own prose for those and wins on merge (it also owns which
-        // arguments are columns), so a server-side doc for `match_all` would
-        // never be displayed — dead data dressed up as coverage.
-        //
-        // What the server IS the only source for: the rewriter aliases and the
-        // org's VRL transforms.
-        let catalog = catalog_functions("default");
-        for alias in crate::sql::rewriter::REWRITER_FUNCTION_ALIASES {
-            let entry = catalog
-                .iter()
-                .find(|f| &f.name == alias)
-                .unwrap_or_else(|| panic!("`{alias}` missing from the catalog"));
-            assert!(
-                !entry.doc.is_empty(),
-                "rewriter alias `{alias}` must be documented"
-            );
-            assert!(
-                entry.deprecated,
-                "rewriter alias `{alias}` must be flagged deprecated"
-            );
-        }
-    }
-
-    #[test]
-    fn catalog_functions_surfaces_upstream_documentation_where_it_exists() {
-        // Guards the describe() fallback: if it silently returned "(...)" and an
-        // empty doc for everything, every other assertion here would still pass.
-        let catalog = catalog_functions("default");
-        let documented = catalog.iter().filter(|f| !f.doc.is_empty()).count();
-        let with_named_args = catalog
-            .iter()
-            .filter(|f| f.signature != "(...)" && f.signature != "()")
-            .count();
-        assert!(
-            documented > 20,
-            "only {documented} entries carry documentation — is describe() reading upstream docs?"
-        );
-        assert!(
-            with_named_args > 20,
-            "only {with_named_args} entries have a named argument list"
-        );
-    }
-
-    #[test]
-    fn org_vrl_transforms_are_documented_and_signed() {
-        use config::meta::function::Transform;
-        transform::QUERY_FUNCTIONS.insert(
-            "doc_org/documented_fn".to_string(),
-            Transform {
-                function: ".".to_string(),
-                name: "documented_fn".to_string(),
-                params: "row".to_string(),
-                num_args: 1,
-                trans_type: Some(0),
-                streams: None,
-            },
-        );
-        let catalog = catalog_functions("doc_org");
-        let entry = catalog
-            .iter()
-            .find(|f| f.name == "documented_fn")
-            .expect("org transform missing");
-        assert!(!entry.doc.is_empty(), "org VRL transforms must carry a doc");
-        assert!(
-            !entry.signature.is_empty(),
-            "org VRL transforms must carry a signature"
-        );
-        transform::QUERY_FUNCTIONS.remove("doc_org/documented_fn");
-    }
-
-    #[test]
-    fn org_vrl_transform_overrides_a_same_named_builtin() {
-        // register_udf lets an org's VRL transform shadow a builtin at query
-        // time, so the catalog must report the one that would actually run.
-        use config::meta::function::Transform;
-        transform::QUERY_FUNCTIONS.insert(
-            "shadow_org/concat".to_string(),
-            Transform {
-                function: ".".to_string(),
-                name: "concat".to_string(),
-                params: "row".to_string(),
-                num_args: 1,
-                trans_type: Some(0),
-                streams: None,
-            },
-        );
-
-        let catalog = catalog_functions("shadow_org");
-        let entries: Vec<&CatalogFunction> =
-            catalog.iter().filter(|f| f.name == "concat").collect();
-        assert_eq!(entries.len(), 1, "a shadowed builtin must not appear twice");
-        assert_eq!(
-            entries[0].kind, "vrl",
-            "the org transform is what actually runs, so it is what the catalog must report"
-        );
-
-        // Another org still sees the builtin.
-        let other = catalog_functions("unrelated_org");
-        let builtin = other.iter().find(|f| f.name == "concat").unwrap();
-        assert_eq!(builtin.kind, "scalar");
-
-        transform::QUERY_FUNCTIONS.remove("shadow_org/concat");
-    }
-
-    #[test]
-    fn catalog_functions_is_sorted_and_deduped() {
-        let catalog = catalog_functions("default");
-        let names: Vec<String> = catalog.iter().map(|f| f.name.clone()).collect();
-        let mut sorted = names.clone();
-        sorted.sort();
-        sorted.dedup();
-        assert_eq!(names, sorted, "catalog must be sorted and deduplicated");
-    }
-
-    #[test]
-    fn catalog_functions_scopes_vrl_transforms_to_their_own_org() {
-        // Org IDs deliberately OVERLAP as substrings. get_all_transform matches
-        // with `key().contains(org_id)`, so a fixture like org_alpha/org_beta
-        // passes even though "acme" matches the key "acme-prod/...". A prefix
-        // match on "{org}/" is what isolation actually requires.
-        use config::meta::function::Transform;
-        let mk = |name: &str| Transform {
-            function: ".".to_string(),
-            name: name.to_string(),
-            params: "row".to_string(),
-            num_args: 1,
-            trans_type: Some(0),
-            streams: None,
-        };
-        transform::QUERY_FUNCTIONS.insert("acme/acme_only_fn".to_string(), mk("acme_only_fn"));
-        transform::QUERY_FUNCTIONS.insert("acme-prod/prod_only_fn".to_string(), mk("prod_only_fn"));
-
-        let acme: Vec<String> = catalog_functions("acme")
-            .iter()
-            .map(|f| f.name.clone())
-            .collect();
-        let prod: Vec<String> = catalog_functions("acme-prod")
-            .iter()
-            .map(|f| f.name.clone())
-            .collect();
-
-        assert!(
-            acme.contains(&"acme_only_fn".to_string()),
-            "own transform missing"
-        );
-        assert!(
-            !acme.contains(&"prod_only_fn".to_string()),
-            "LEAKED acme-prod's VRL transform into acme — substring org matching"
-        );
-        assert!(
-            prod.contains(&"prod_only_fn".to_string()),
-            "own transform missing"
-        );
-        assert!(
-            !prod.contains(&"acme_only_fn".to_string()),
-            "LEAKED acme's VRL transform into acme-prod"
-        );
-
-        // Built-ins are org-independent and must appear for both.
-        assert!(acme.contains(&"match_all".to_string()));
-        assert!(prod.contains(&"match_all".to_string()));
-
-        transform::QUERY_FUNCTIONS.remove("acme/acme_only_fn");
-        transform::QUERY_FUNCTIONS.remove("acme-prod/prod_only_fn");
-    }
-
-    #[test]
-    fn catalog_functions_marks_vrl_transforms_with_their_own_kind() {
-        use config::meta::function::Transform;
-        transform::QUERY_FUNCTIONS.insert(
-            "org_gamma/gamma_fn".to_string(),
-            Transform {
-                function: ".".to_string(),
-                name: "gamma_fn".to_string(),
-                params: "row".to_string(),
-                num_args: 2,
-                trans_type: Some(0),
-                streams: None,
-            },
-        );
-        let catalog = catalog_functions("org_gamma");
-        let gamma = catalog
-            .iter()
-            .find(|f| f.name == "gamma_fn")
-            .expect("org transform should be in the catalog");
-        assert_eq!(
-            gamma.kind, "vrl",
-            "org transforms must be distinguishable from builtins"
-        );
-        // Count the placeholders rather than sniffing for a digit: the previous
-        // `contains("2") || !is_empty()` reduced to "non-empty", so even "()"
-        // passed for a two-argument transform.
-        assert_eq!(
-            gamma.signature.matches("arg").count(),
-            2,
-            "signature must expose one placeholder per declared argument, got {}",
-            gamma.signature
-        );
-        transform::QUERY_FUNCTIONS.remove("org_gamma/gamma_fn");
-    }
-
     #[test]
     fn test_table_builder_new() {
         let builder = TableBuilder::new();
         assert_eq!(builder.sort_order, FileSortOrder::None);
         assert!(builder.file_stat_cache.is_none());
         assert!(builder.index_condition.is_none());
-        assert!(builder.fst_fields.is_empty());
     }
 
     #[test]
     fn test_table_builder_with_options() {
         let builder = TableBuilder::new()
             .sort_order(FileSortOrder::TimestampDesc)
-            .fst_fields(vec!["field1".to_string()]);
+            .index_condition(Some(IndexCondition::new(vec!["field1".to_string()])));
 
         assert_eq!(builder.sort_order, FileSortOrder::TimestampDesc);
-        assert_eq!(builder.fst_fields, vec!["field1".to_string()]);
+        assert_eq!(
+            builder.index_condition.unwrap().fts_fields,
+            vec!["field1".to_string()]
+        );
     }
 
     #[test]
@@ -1392,6 +872,162 @@ mod tests {
     fn test_table_builder_timestamp_filter() {
         let builder = TableBuilder::new().timestamp_filter((100, 200));
         assert_eq!(builder.timestamp_filter, Some((100, 200)));
+    }
+
+    fn file_in(key: &str, min_ts: i64, max_ts: i64) -> FileKey {
+        let mut file = FileKey::from_file_name(key);
+        file.meta.min_ts = min_ts;
+        file.meta.max_ts = max_ts;
+        file
+    }
+
+    fn part_summary(parts: &[ScanPart]) -> Vec<(FileFormat, bool, Vec<&str>)> {
+        parts
+            .iter()
+            .map(|p| {
+                (
+                    p.key.format,
+                    p.key.timestamp_filter.is_some(),
+                    p.files.iter().map(|f| f.key.as_str()).collect(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn test_split_files_by_format_and_time_range() {
+        let files = vec![
+            file_in("inside.parquet", 100, 199),
+            file_in("starts_early.parquet", 99, 150),
+            file_in("inside.vortex", 120, 180),
+            file_in("ends_late.vortex", 150, 200),
+            file_in("inside2.parquet", 150, 160),
+        ];
+        let builder = TableBuilder::new().timestamp_filter((100, 200));
+        let parts = builder.split_files(files.clone());
+        assert_eq!(
+            part_summary(&parts),
+            vec![
+                (
+                    FileFormat::Parquet,
+                    false,
+                    vec!["inside.parquet", "inside2.parquet"]
+                ),
+                (FileFormat::Parquet, true, vec!["starts_early.parquet"]),
+                (FileFormat::Vortex, false, vec!["inside.vortex"]),
+                (FileFormat::Vortex, true, vec!["ends_late.vortex"]),
+            ]
+        );
+        assert!(
+            parts
+                .iter()
+                .filter_map(|p| p.key.timestamp_filter)
+                .all(|range| range == (100, 200))
+        );
+
+        let parts = TableBuilder::new().split_files(files);
+        assert_eq!(
+            part_summary(&parts),
+            vec![
+                (
+                    FileFormat::Parquet,
+                    false,
+                    vec!["inside.parquet", "starts_early.parquet", "inside2.parquet"]
+                ),
+                (
+                    FileFormat::Vortex,
+                    false,
+                    vec!["inside.vortex", "ends_late.vortex"]
+                ),
+            ]
+        );
+    }
+
+    fn index_exact(mut file: FileKey) -> FileKey {
+        file.with_selection(config::meta::stream::FileSelection::Rows {
+            rows: Arc::new(arrow::buffer::BooleanBuffer::new_set(1)),
+            exact: true,
+        });
+        file
+    }
+
+    #[test]
+    fn test_split_files_by_index_filter() {
+        let files = vec![
+            index_exact(file_in("exact.parquet", 100, 199)),
+            file_in("skipped.parquet", 100, 199),
+            index_exact(file_in("exact.vortex", 100, 199)),
+        ];
+        let summary = |builder: TableBuilder| {
+            builder
+                .split_files(files.clone())
+                .iter()
+                .map(|p| {
+                    (
+                        p.key.format,
+                        p.key.index_filter,
+                        p.files.iter().map(|f| f.key.as_str()).join(","),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            summary(TableBuilder::new().index_condition(Some(IndexCondition::default()))),
+            vec![
+                (FileFormat::Parquet, false, "exact.parquet".to_string()),
+                (FileFormat::Parquet, true, "skipped.parquet".to_string()),
+                (FileFormat::Vortex, false, "exact.vortex".to_string()),
+            ]
+        );
+        assert_eq!(
+            summary(TableBuilder::new()),
+            vec![
+                (
+                    FileFormat::Parquet,
+                    false,
+                    "exact.parquet,skipped.parquet".to_string()
+                ),
+                (FileFormat::Vortex, false, "exact.vortex".to_string()),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn test_build_registers_each_part_under_its_own_key() -> Result<()> {
+        let session = SearchSession {
+            id: "test-build-parts".to_string(),
+            storage_type: StorageType::Memory,
+            target_partitions: 8,
+            work_group: None,
+        };
+        let schema = create_test_schema();
+        let files = vec![
+            index_exact(file_in("a.parquet", 100, 199)),
+            index_exact(file_in("b.parquet", 50, 150)),
+            index_exact(file_in("c.parquet", 120, 130)),
+            file_in("d.parquet", 120, 130),
+            file_in("e.parquet", 50, 130),
+        ];
+        let tables = TableBuilder::new()
+            .timestamp_filter((100, 200))
+            .index_condition(Some(IndexCondition::default()))
+            .build(session, files, schema.clone())
+            .await?;
+        assert_eq!(tables.len(), 4);
+
+        let schema_key = schema.hash_key();
+        let listed = |part: &str| {
+            file_list::get(&format!("test-build-parts/{part}/schema={schema_key}"))
+                .unwrap()
+                .len()
+        };
+        assert_eq!(listed("parquet"), 2);
+        assert_eq!(listed("parquet-ts"), 1);
+        assert_eq!(listed("parquet-idx"), 1);
+        assert_eq!(listed("parquet-ts-idx"), 1);
+        file_list::clear("test-build-parts");
+        Ok(())
     }
 
     #[tokio::test]
@@ -1529,12 +1165,10 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn test_session_config_partition_bounds() -> Result<()> {
-            // Test minimum partition enforcement
-            let config = create_session_config(FileSortOrder::None, 1)?; // Very small number
-
-            let actual_partitions = config.options().execution.target_partitions;
-            assert!(actual_partitions >= get_config().limit.datafusion_min_partition_num);
+        async fn test_context_partition_bounds() -> Result<()> {
+            let ctx = DataFusionContextBuilder::new().build(1).await?;
+            let actual_partitions = ctx.state().config().target_partitions();
+            assert!(actual_partitions >= config::DATAFUSION_MIN_PARTITIONS);
 
             Ok(())
         }

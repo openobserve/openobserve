@@ -21,10 +21,11 @@
 use std::collections::HashMap;
 
 use config::{
-    DEFAULT_ORG,
+    META_ORG_ID,
     meta::{
         alerts::{content_spec::ContentSpec, notification_kind::NotificationKind},
         destinations::{Template, TemplateKind, TemplateType},
+        secret_store::{SecretErrorCode, grammar::check_template_text},
     },
 };
 use db::{
@@ -55,19 +56,6 @@ pub(crate) fn resolve_kind(
         Some(k) => k,
         None if create => TemplateKind::Custom,
         None => existing.unwrap_or(TemplateKind::Custom),
-    }
-}
-
-// Only root may reach a shared `default` template through another org's path.
-pub(crate) fn write_org(
-    path_org: &str,
-    existing_org: &str,
-    is_root: bool,
-) -> Result<String, TemplateError> {
-    if existing_org == path_org || is_root {
-        Ok(existing_org.to_string())
-    } else {
-        Err(TemplateError::NotFound)
     }
 }
 
@@ -121,10 +109,17 @@ pub async fn save(
     requested_kind: Option<TemplateKind>,
     requested_applies_to: Option<Vec<NotificationKind>>,
     create: bool,
-    is_root: bool,
 ) -> Result<Template, TemplateError> {
     if template.body.is_empty() {
         return Err(TemplateError::EmptyBody);
+    }
+    // With refs off nothing resolves a ref, so the text stays a literal as before the store.
+    let refs_on = config::get_config().common.secret_store_refs_enabled;
+    if refs_on {
+        refuse_template_refs(&template.body)?;
+        if let TemplateType::Email { title } = &template.template_type {
+            refuse_template_refs(title)?;
+        }
     }
     if !name.is_empty() {
         template.name = name.to_owned();
@@ -142,35 +137,23 @@ pub async fn save(
         return Err(TemplateError::NameTooLong(NAME_MAX_CHARS));
     }
 
+    // System rows are read only for every caller, root included: the seeder rewrites them from
+    // code, and other orgs' destinations hold their ids.
     if is_reserved_template_name(&template.name) {
-        if create {
-            // Nobody may create a new template with a reserved name — it would
-            // shadow or conflict with the system-managed record.
-            return Err(TemplateError::ReservedName(template.name.clone()));
-        }
-        // Updates are allowed for root (internal ops / self-hosted admins);
-        // all other callers get a 403. The `prebuilt_default` row mirrors code
-        // and stay read only for root too: the seeder owns them.
-        if !is_root || is_compiled_default_name(&template.name) {
-            return Err(TemplateError::PrebuiltReadOnly(template.name.clone()));
-        }
+        return Err(if create {
+            TemplateError::ReservedName(template.name.clone())
+        } else {
+            TemplateError::PrebuiltReadOnly(template.name.clone())
+        });
     }
 
-    let existing = match db::alerts::templates::get(&template.org_id, &template.name).await {
-        Ok(existing) => {
-            if create {
-                return Err(TemplateError::AlreadyExists);
-            }
-            template.org_id = write_org(&template.org_id, &existing.org_id, is_root)?;
-            Some(existing)
-        }
-        Err(_) => {
-            if !create {
-                return Err(TemplateError::NotFound);
-            }
-            None
-        }
-    };
+    // A write reaches only the path org's own row; a shared system row is edited from `default`.
+    let existing = db::alerts::templates::own_row(&template.org_id, &template.name).await?;
+    match (&existing, create) {
+        (Some(_), true) => return Err(TemplateError::AlreadyExists),
+        (None, false) => return Err(TemplateError::NotFound),
+        _ => {}
+    }
 
     let existing_kind = existing.as_ref().map(|e| e.kind);
     template.kind = resolve_kind(requested_kind, existing_kind, create);
@@ -181,18 +164,22 @@ pub async fn save(
         template.kind == TemplateKind::Content,
     )?;
     template.applies_to = match &existing {
-        // Reserved rows are read only; root edits keep the stored list.
-        Some(e) if is_reserved_template_name(&e.name) => e.applies_to.clone(),
         Some(e) => requested_applies_to.unwrap_or_else(|| e.applies_to.clone()),
         None => requested_applies_to.unwrap_or_default(),
     };
     if let Some(existing) = &existing {
-        check_narrowing(existing, &template.applies_to, is_root).await?;
+        check_narrowing(existing, &template.applies_to).await?;
     }
 
     if template.kind == TemplateKind::Content {
         let spec = ContentSpec::parse(&template.body)
             .map_err(|e| TemplateError::InvalidContentSpec(e.to_string()))?;
+        // JSON escapes can hide a template expression until the content spec is decoded.
+        if refs_on && template.body.contains(r"\u") {
+            let decoded = serde_json::to_string(&spec)
+                .map_err(|e| TemplateError::InvalidContentSpec(e.to_string()))?;
+            refuse_template_refs(&decoded)?;
+        }
         // Reject an unsupported link scheme HERE rather than neutralizing it
         // on every send: the author gets a fixable error instead of a
         // template whose link silently never works (#13742).
@@ -209,7 +196,8 @@ pub async fn save(
         return Err(TemplateError::EmptyTitle);
     }
 
-    template.is_default = template.org_id.eq(DEFAULT_ORG);
+    // Marks a user row in the seeds' org, so the boot rename tells it from a seed.
+    template.is_default = template.org_id.eq(META_ORG_ID);
     let saved = db::alerts::templates::set(template).await?;
     if name.is_empty() {
         let (owner, object) = ownership_of(&saved);
@@ -218,10 +206,17 @@ pub async fn save(
     Ok(saved)
 }
 
-/// The seeded `prebuilt_default` row and its reserved prefix: read only for every caller, root
-/// included.
-fn is_compiled_default_name(name: &str) -> bool {
-    infra::table::templates::is_reserved_default_name(name)
+fn refuse_template_refs(text: &str) -> Result<(), TemplateError> {
+    // Near misses are literal text outside ref slots. One must not mask a later valid token.
+    for expression in text.split_inclusive("}}") {
+        if let Some(start) = expression.rfind("{{")
+            && check_template_text(&expression[start..])
+                == Err(SecretErrorCode::RefNotAllowedInField)
+        {
+            return Err(TemplateError::RefNotAllowedInField);
+        }
+    }
+    Ok(())
 }
 
 pub async fn get(org_id: &str, name: &str) -> Result<Template, TemplateError> {
@@ -250,18 +245,22 @@ pub async fn list(
         .collect())
 }
 
-pub async fn delete(org_id: &str, name: &str, is_root: bool) -> Result<(), TemplateError> {
-    if (!is_root && is_reserved_template_name(name)) || is_compiled_default_name(name) {
+pub async fn delete(org_id: &str, name: &str) -> Result<(), TemplateError> {
+    if is_reserved_template_name(name) {
         return Err(TemplateError::PrebuiltReadOnly(name.to_string()));
     }
-    let existing = db::alerts::templates::get(org_id, name).await?;
-    let owner = write_org(org_id, &existing.org_id, is_root)?;
-    let used = used_by(&owner, name).await?;
-    if let Some(by) = used.bindings_outside_caches(&owner, is_root) {
+    if db::alerts::templates::own_row(org_id, name)
+        .await?
+        .is_none()
+    {
+        return Err(TemplateError::NotFound);
+    }
+    let used = used_by(org_id, name).await?;
+    if let Some(by) = used.bindings_outside_caches() {
         return Err(TemplateError::DeleteWithBinding(by));
     }
-    let owners = owners_to_disown(&owner, name).await?;
-    db::alerts::templates::delete_as(&owner, name, is_root).await?;
+    let owners = owners_to_disown(org_id, name).await?;
+    db::alerts::templates::delete(org_id, name).await?;
     for owner in owners {
         remove_ownership(&owner, "templates", Authz::new(name)).await;
     }
@@ -299,112 +298,64 @@ pub(crate) fn dropped_kinds(
 async fn check_narrowing(
     existing: &Template,
     applies_to: &[NotificationKind],
-    is_root: bool,
 ) -> Result<(), TemplateError> {
     for kind in dropped_kinds(&existing.applies_to, applies_to) {
         let by = bindings_for(&existing.org_id, &existing.name, kind).await?;
         if !by.is_empty() {
             return Err(TemplateError::InUseForKind {
                 kind: kind.as_str().to_string(),
-                by: describe_bindings(&by, &existing.org_id, is_root),
+                by: by.join(", "),
             });
         }
     }
     Ok(())
 }
 
-/// One reference to a template: the org that holds it and how an error names it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Binding {
-    pub(crate) org: String,
-    pub(crate) label: String,
-}
-
-impl Binding {
-    fn new(org: String, label: String) -> Self {
-        Self { org, label }
-    }
-}
-
-/// Error text for `bindings`. A `default` template is shared, so its bindings can sit in other
-/// orgs. Only root, or a caller in the binding's own org, sees the name; the rest is a count.
-/// A non-root caller only reaches a template of its own org (`write_org`), so `caller_org` is
-/// the template's org.
-pub(crate) fn describe_bindings(bindings: &[Binding], caller_org: &str, is_root: bool) -> String {
-    let (shown, hidden): (Vec<&Binding>, Vec<&Binding>) = bindings
-        .iter()
-        .partition(|b| is_root || b.org == caller_org);
-    let mut parts: Vec<String> = shown.into_iter().map(|b| b.label.clone()).collect();
-    if !hidden.is_empty() {
-        parts.push(format!("{} in another organization", hidden.len()));
-    }
-    parts.join(", ")
-}
-
-/// A `default` template is shared, so its bindings are looked up in every org.
-fn binding_scope(org_id: &str) -> Option<&str> {
-    (org_id != DEFAULT_ORG).then_some(org_id)
-}
-
-/// Level 1 overrides of `kind` that name the template.
+/// Level 1 overrides of `kind` that name the template, as the error names them.
 pub(crate) async fn bindings_for(
     org_id: &str,
     name: &str,
     kind: NotificationKind,
-) -> Result<Vec<Binding>, TemplateError> {
+) -> Result<Vec<String>, TemplateError> {
     let mut by = Vec::new();
     match kind {
         NotificationKind::Anomaly => {
             let db_conn = infra::db::get_orm_client_ro().await;
-            for (org, config) in infra::table::anomaly_detection::config::names_using_template(
+            for (_, config) in infra::table::anomaly_detection::config::names_using_template(
                 db_conn,
-                binding_scope(org_id),
+                Some(org_id),
                 name,
             )
             .await?
             {
-                by.push(Binding::new(org, format!("anomaly config '{config}'")));
+                by.push(format!("anomaly config '{config}'"));
             }
         }
         NotificationKind::Synthetics => {
             let db_conn = infra::db::get_orm_client_ro().await;
-            for (org, check) in infra::table::synthetics_checks::names_using_template(
-                db_conn,
-                binding_scope(org_id),
-                name,
-            )
-            .await?
+            for (_, check) in
+                infra::table::synthetics_checks::names_using_template(db_conn, Some(org_id), name)
+                    .await?
             {
-                by.push(Binding::new(org, format!("synthetics check '{check}'")));
+                by.push(format!("synthetics check '{check}'"));
             }
         }
         NotificationKind::OnCall => {
-            for (org, team) in
-                infra::table::oncall_policies::teams_using_template(binding_scope(org_id), name)
-                    .await?
+            for (_, team) in
+                infra::table::oncall_policies::teams_using_template(Some(org_id), name).await?
             {
-                by.push(Binding::new(
-                    org,
-                    format!("on-call policy of team '{team}'"),
-                ));
+                by.push(format!("on-call policy of team '{team}'"));
             }
         }
         NotificationKind::Alert => {
             let (_, alerts) = db::alerts::templates::cached_references(org_id, name).await;
-            by.extend(
-                alerts
-                    .into_iter()
-                    .map(|(org, a)| Binding::new(org, format!("alert '{a}'"))),
-            );
+            by.extend(alerts.into_iter().map(|(_, a)| format!("alert '{a}'")));
             let db_conn = infra::db::get_orm_client_ro().await;
-            for (org, composite) in infra::table::alert_composites::names_using_template(
-                db_conn,
-                binding_scope(org_id),
-                name,
-            )
-            .await?
+            for (_, composite) in
+                infra::table::alert_composites::names_using_template(db_conn, Some(org_id), name)
+                    .await?
             {
-                by.push(Binding::new(org, format!("composite alert '{composite}'")));
+                by.push(format!("composite alert '{composite}'"));
             }
         }
         _ => {}
@@ -422,52 +373,50 @@ pub struct UsedBy {
     pub on_call: usize,
     pub composites: usize,
     #[serde(skip)]
-    binding_names: Vec<Binding>,
+    binding_names: Vec<String>,
 }
 
 impl UsedBy {
     /// The references the cached delete guard does not see, as one message for the caller.
-    fn bindings_outside_caches(&self, caller_org: &str, is_root: bool) -> Option<String> {
-        (!self.binding_names.is_empty())
-            .then(|| describe_bindings(&self.binding_names, caller_org, is_root))
+    fn bindings_outside_caches(&self) -> Option<String> {
+        (!self.binding_names.is_empty()).then(|| self.binding_names.join(", "))
     }
 }
 
 pub async fn used_by(org_id: &str, name: &str) -> Result<UsedBy, TemplateError> {
     let (destinations, alerts) = db::alerts::templates::cached_references(org_id, name).await;
-    let anomaly_names: Vec<Binding> =
-        infra::table::anomaly_detection::config::names_using_template(
-            infra::db::get_orm_client_ro().await,
-            binding_scope(org_id),
-            name,
-        )
-        .await?
-        .into_iter()
-        .map(|(org, config)| Binding::new(org, format!("anomaly config '{config}'")))
-        .collect();
-    let synthetics_names: Vec<Binding> = infra::table::synthetics_checks::names_using_template(
+    let anomaly_names: Vec<String> = infra::table::anomaly_detection::config::names_using_template(
         infra::db::get_orm_client_ro().await,
-        binding_scope(org_id),
+        Some(org_id),
         name,
     )
     .await?
     .into_iter()
-    .map(|(org, check)| Binding::new(org, format!("synthetics check '{check}'")))
+    .map(|(_, config)| format!("anomaly config '{config}'"))
     .collect();
-    let on_call_names: Vec<Binding> =
-        infra::table::oncall_policies::teams_using_template(binding_scope(org_id), name)
+    let synthetics_names: Vec<String> = infra::table::synthetics_checks::names_using_template(
+        infra::db::get_orm_client_ro().await,
+        Some(org_id),
+        name,
+    )
+    .await?
+    .into_iter()
+    .map(|(_, check)| format!("synthetics check '{check}'"))
+    .collect();
+    let on_call_names: Vec<String> =
+        infra::table::oncall_policies::teams_using_template(Some(org_id), name)
             .await?
             .into_iter()
-            .map(|(org, team)| Binding::new(org, format!("on-call policy of team '{team}'")))
+            .map(|(_, team)| format!("on-call policy of team '{team}'"))
             .collect();
-    let composite_names: Vec<Binding> = infra::table::alert_composites::names_using_template(
+    let composite_names: Vec<String> = infra::table::alert_composites::names_using_template(
         infra::db::get_orm_client_ro().await,
-        binding_scope(org_id),
+        Some(org_id),
         name,
     )
     .await?
     .into_iter()
-    .map(|(org, composite)| Binding::new(org, format!("composite alert '{composite}'")))
+    .map(|(_, composite)| format!("composite alert '{composite}'"))
     .collect();
     Ok(UsedBy {
         destinations: destinations.len(),
@@ -488,7 +437,7 @@ pub async fn used_by(org_id: &str, name: &str) -> Result<UsedBy, TemplateError> 
 /// `used_by` for every template name of the org, aggregated once for the list (no query per row).
 /// Names without references are absent. `binding_names` stays empty: the list carries counts only.
 pub async fn all_used_by(org_id: &str) -> Result<HashMap<String, UsedBy>, TemplateError> {
-    let scope = binding_scope(org_id);
+    let scope = Some(org_id);
     let (destinations, alerts) = db::alerts::templates::cached_reference_counts(org_id).await;
     let db_conn = infra::db::get_orm_client_ro().await;
     let anomaly = infra::table::anomaly_detection::config::templates_in_use(db_conn, scope).await?;
@@ -502,20 +451,16 @@ pub async fn all_used_by(org_id: &str) -> Result<HashMap<String, UsedBy>, Templa
     ))
 }
 
-/// `used_by` for each listed template, in order. One aggregate per owner org, usually one or two.
+/// `used_by` for each listed template, in order, counted in the org of the request.
 pub async fn list_used_by(
     request_org: &str,
     templates: &[Template],
 ) -> Result<Vec<UsedBy>, TemplateError> {
-    let mut by_owner: HashMap<String, HashMap<String, UsedBy>> = HashMap::new();
-    for t in templates {
-        let owner = usage_owner(request_org, &t.org_id);
-        if !by_owner.contains_key(owner) {
-            let usage = all_used_by(owner).await?;
-            by_owner.insert(owner.to_string(), usage);
-        }
-    }
-    Ok(pick_used_by(request_org, templates, &by_owner))
+    let by_name = all_used_by(request_org).await?;
+    Ok(templates
+        .iter()
+        .map(|t| by_name.get(&t.name).cloned().unwrap_or_default())
+        .collect())
 }
 
 /// A level 1 or level 3 binding must name a user template that applies to `kind`.
@@ -598,9 +543,7 @@ pub(crate) fn should_apply_prebuilt(shipped: u32, applied: u32, drifted: bool) -
     shipped > applied || (shipped == applied && drifted)
 }
 
-/// Ensures system prebuilt templates exist in the database.
-/// Creates templates in DEFAULT_ORG if they don't exist.
-/// Uses distributed lock to prevent race conditions in distributed mode.
+/// Ensures the system prebuilt templates exist in the `_meta` org, under a distributed lock.
 pub async fn ensure_system_templates() -> Result<(), anyhow::Error> {
     use config::{
         meta::system_settings::{SettingScope, SystemSetting},
@@ -660,11 +603,10 @@ pub async fn ensure_system_templates() -> Result<(), anyhow::Error> {
 
     let prebuilt = prebuilt_types.into_iter().filter_map(get_prebuilt_template);
     for mut template in prebuilt {
-        // Set org_id to DEFAULT_ORG for global visibility
-        template.org_id = DEFAULT_ORG.to_string();
+        template.org_id = META_ORG_ID.to_string();
 
         // Check if template already exists
-        match db::alerts::templates::get(DEFAULT_ORG, &template.name).await {
+        match db::alerts::templates::get(META_ORG_ID, &template.name).await {
             Ok(existing) => {
                 // System templates are protected from user edits, so the
                 // prebuilt definition is the source of truth. Refresh the
@@ -689,14 +631,14 @@ pub async fn ensure_system_templates() -> Result<(), anyhow::Error> {
                             log::info!(
                                 "[TEMPLATES] Updated system template '{}' in {}",
                                 template.name,
-                                DEFAULT_ORG
+                                META_ORG_ID
                             );
                         }
                         Err(e) => {
                             log::error!(
                                 "[TEMPLATES] Failed to update system template '{}' in {}: {}",
                                 template.name,
-                                DEFAULT_ORG,
+                                META_ORG_ID,
                                 e
                             );
                         }
@@ -706,7 +648,7 @@ pub async fn ensure_system_templates() -> Result<(), anyhow::Error> {
                     log::debug!(
                         "[TEMPLATES] System template '{}' already up to date in {}",
                         template.name,
-                        DEFAULT_ORG
+                        META_ORG_ID
                     );
                 }
             }
@@ -718,14 +660,14 @@ pub async fn ensure_system_templates() -> Result<(), anyhow::Error> {
                         log::info!(
                             "[TEMPLATES] Created system template '{}' in {}",
                             template.name,
-                            DEFAULT_ORG
+                            META_ORG_ID
                         );
                     }
                     Err(e) => {
                         log::error!(
                             "[TEMPLATES] Failed to create system template '{}' in {}: {}",
                             template.name,
-                            DEFAULT_ORG,
+                            META_ORG_ID,
                             e
                         );
                     }
@@ -735,7 +677,7 @@ pub async fn ensure_system_templates() -> Result<(), anyhow::Error> {
                 log::error!(
                     "[TEMPLATES] Error checking system template '{}' in {}: {}",
                     template.name,
-                    DEFAULT_ORG,
+                    META_ORG_ID,
                     e
                 );
             }
@@ -838,37 +780,121 @@ fn fold_used_by(
     by_name
 }
 
-/// The org whose references count for a listed template: its owner, as GET template uses.
-/// A default-org template listed in another org counts references in every org.
-fn usage_owner<'a>(request_org: &'a str, template_org: &'a str) -> &'a str {
-    if template_org.is_empty() {
-        request_org
-    } else {
-        template_org
-    }
-}
-
-/// Each template's counts from its owner org's aggregate; a name with no references is zero.
-fn pick_used_by(
-    request_org: &str,
-    templates: &[Template],
-    by_owner: &HashMap<String, HashMap<String, UsedBy>>,
-) -> Vec<UsedBy> {
-    templates
-        .iter()
-        .map(|t| {
-            by_owner
-                .get(usage_owner(request_org, &t.org_id))
-                .and_then(|by_name| by_name.get(&t.name))
-                .cloned()
-                .unwrap_or_default()
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn template_save_refuses_store_refs_in_bodies_and_titles() {
+        crate::ssrf_test_support::isolated(
+            concat!(
+                module_path!(),
+                "::template_save_refuses_store_refs_in_bodies_and_titles"
+            ),
+            &[("O2_SECRET_STORE_REFS_ENABLED", "true")],
+            refuses_store_refs_in_bodies_and_titles,
+        );
+    }
+
+    #[tokio::test]
+    async fn refs_off_template_text_is_literal() {
+        if !meta_store().await {
+            return;
+        }
+        assert!(!config::get_config().common.secret_store_refs_enabled);
+        let org = config::ider::ksuid();
+        for (name, body, title) in [
+            ("literal_body", "{{secrets.PD}}", "subject"),
+            ("literal_title", "body", "{{vars.HOST}}"),
+        ] {
+            let template = Template {
+                org_id: org.clone(),
+                name: name.into(),
+                body: body.into(),
+                template_type: TemplateType::Email {
+                    title: title.into(),
+                },
+                ..Default::default()
+            };
+            save(name, template, None, None, true).await.unwrap();
+        }
+        infra::table::templates::delete_by_org(&org).await.unwrap();
+    }
+
+    async fn refuses_store_refs_in_bodies_and_titles() {
+        for create in [true, false] {
+            for token in ["{{secrets.PD}}", "{{vars.HOST}}"] {
+                for (body, title) in [(token, "subject"), ("body", token)] {
+                    let template = Template {
+                        org_id: "template_refs".into(),
+                        name: "ref_test".into(),
+                        body: body.into(),
+                        template_type: TemplateType::Email {
+                            title: title.into(),
+                        },
+                        ..Default::default()
+                    };
+                    let error = save("ref_test", template, None, None, create)
+                        .await
+                        .unwrap_err();
+                    assert!(matches!(&error, TemplateError::RefNotAllowedInField));
+                    assert_eq!(
+                        crate::http::template_error_response(error).status(),
+                        axum::http::StatusCode::BAD_REQUEST
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn near_misses_in_template_text_are_literal_and_cannot_hide_refs() {
+        assert!(refuse_template_refs("{{secret.X}}").is_ok());
+        for text in ["{{secret.X}} {{vars.X}}", "{{secret.X {{secrets.X}}"] {
+            assert!(refuse_template_refs(text).is_err());
+        }
+    }
+
+    #[test]
+    fn content_template_refusal_checks_decoded_text() {
+        crate::ssrf_test_support::isolated(
+            concat!(
+                module_path!(),
+                "::content_template_refusal_checks_decoded_text"
+            ),
+            &[("O2_SECRET_STORE_REFS_ENABLED", "true")],
+            refusal_checks_decoded_text,
+        );
+    }
+
+    async fn refusal_checks_decoded_text() {
+        if !meta_store().await {
+            return;
+        }
+        let mut template = Template {
+            org_id: config::ider::ksuid(),
+            name: "escaped".into(),
+            body: r#"{"title":"summary","body":"hello"}"#.into(),
+            kind: TemplateKind::Content,
+            ..Default::default()
+        };
+        let stored = infra::table::templates::put(template.clone())
+            .await
+            .unwrap();
+        template.body = r#"{"title":"\u007b\u007bvars.HOST}}","body":"hello"}"#.into();
+        let error = save("escaped", template, None, None, false)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, TemplateError::RefNotAllowedInField));
+        let read = infra::table::templates::get(&stored.org_id, "escaped")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(read.body, stored.body);
+        infra::table::templates::delete_by_org(&stored.org_id)
+            .await
+            .unwrap();
+    }
 
     #[test]
     fn fold_used_by_counts_every_reference_kind_per_name() {
@@ -900,59 +926,6 @@ mod tests {
         assert_eq!(get("c"), (0, 0, 1, 2, 0, 0));
         assert_eq!(by_name.len(), 3);
         assert!(fold_used_by(HashMap::new(), HashMap::new(), Default::default()).is_empty());
-    }
-
-    #[test]
-    fn pick_used_by_reads_each_template_from_its_owner_org() {
-        let tpl = |org: &str, name: &str| Template {
-            org_id: org.to_string(),
-            name: name.to_string(),
-            ..Default::default()
-        };
-        let used = |anomaly: usize| UsedBy {
-            anomaly,
-            ..Default::default()
-        };
-        let by_owner = HashMap::from([
-            (
-                "org1".to_string(),
-                HashMap::from([
-                    ("shared".to_string(), used(1)),
-                    ("own".to_string(), used(2)),
-                ]),
-            ),
-            (
-                DEFAULT_ORG.to_string(),
-                HashMap::from([("shared".to_string(), used(7))]),
-            ),
-        ]);
-        let picked = pick_used_by(
-            "org1",
-            &[
-                tpl(DEFAULT_ORG, "shared"),
-                tpl("org1", "own"),
-                tpl("org1", "unused"),
-                tpl("", "own"),
-            ],
-            &by_owner,
-        );
-        // The default-org template takes the every-org count, not org1's.
-        assert_eq!(
-            picked.iter().map(|u| u.anomaly).collect::<Vec<_>>(),
-            vec![7, 2, 0, 2]
-        );
-        assert!(pick_used_by("org1", &[], &by_owner).is_empty());
-    }
-
-    #[test]
-    fn usage_owner_is_the_template_org_as_get_template_uses() {
-        // A default-org template listed in org1 counts references in every org, as GET does.
-        assert_eq!(usage_owner("org1", DEFAULT_ORG), DEFAULT_ORG);
-        assert_eq!(usage_owner("org1", "org1"), "org1");
-        // A row with no stored org falls back to the org of the request.
-        assert_eq!(usage_owner("org1", ""), "org1");
-        assert_eq!(binding_scope(DEFAULT_ORG), None);
-        assert_eq!(binding_scope("org1"), Some("org1"));
     }
 
     fn user(name: &str, kind: TemplateKind, applies_to: Vec<NotificationKind>) -> Template {
@@ -1047,9 +1020,7 @@ mod tests {
                 body: "{}".to_string(),
                 ..Default::default()
             };
-            let err = save(name, template, None, None, true, false)
-                .await
-                .unwrap_err();
+            let err = save(name, template, None, None, true).await.unwrap_err();
             assert!(
                 matches!(err, TemplateError::ReservedName(ref n) if n == name),
                 "{name}: {err}"
@@ -1058,22 +1029,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn root_cannot_update_or_delete_a_seeded_default_row() {
+    async fn root_cannot_update_or_delete_a_seeded_meta_row() {
         let template = Template {
-            org_id: DEFAULT_ORG.to_string(),
+            org_id: META_ORG_ID.to_string(),
             body: "{}".to_string(),
             ..Default::default()
         };
-        let err = save("prebuilt_default", template, None, None, false, true)
+        let err = save("prebuilt_default", template, None, None, false)
             .await
             .unwrap_err();
         assert!(
             matches!(err, TemplateError::PrebuiltReadOnly(ref n) if n == "prebuilt_default"),
             "{err}"
         );
-        let err = delete(DEFAULT_ORG, "prebuilt_default", true)
-            .await
-            .unwrap_err();
+        let err = delete(META_ORG_ID, "prebuilt_default").await.unwrap_err();
         assert!(
             matches!(err, TemplateError::PrebuiltReadOnly(ref n) if n == "prebuilt_default"),
             "{err}"
@@ -1146,7 +1115,7 @@ mod tests {
         .await
         .unwrap();
 
-        let refused = delete(&org, &name, false).await;
+        let refused = delete(&org, &name).await;
         assert!(
             matches!(&refused, Err(TemplateError::DeleteWithBinding(by)) if by.contains("the composite")),
             "{refused:?}"
@@ -1155,54 +1124,13 @@ mod tests {
         let bound = bindings_for(&org, &name, NotificationKind::Alert)
             .await
             .unwrap();
-        assert_eq!(
-            bound,
-            vec![Binding::new(
-                org.clone(),
-                "composite alert 'the composite'".to_string()
-            )]
-        );
+        assert_eq!(bound, vec!["composite alert 'the composite'".to_string()]);
     }
 
-    #[test]
-    fn describe_bindings_names_only_what_the_caller_may_see() {
-        let labels = [
-            "anomaly config 'a'",
-            "synthetics check 'c'",
-            "on-call policy of team 't'",
-            "composite alert 'x'",
-            "alert 'y'",
-        ];
-        for label in labels {
-            let own = vec![Binding::new(DEFAULT_ORG.to_string(), label.to_string())];
-            let other = vec![Binding::new("acme".to_string(), label.to_string())];
-            // Same org and root see the name.
-            assert_eq!(describe_bindings(&own, DEFAULT_ORG, false), label);
-            assert_eq!(describe_bindings(&other, DEFAULT_ORG, true), label);
-            // A non-root caller of another org gets a count only.
-            assert_eq!(
-                describe_bindings(&other, DEFAULT_ORG, false),
-                "1 in another organization"
-            );
-        }
-        let mixed = vec![
-            Binding::new(DEFAULT_ORG.to_string(), "alert 'mine'".to_string()),
-            Binding::new("acme".to_string(), "alert 'theirs'".to_string()),
-            Binding::new("beta".to_string(), "alert 'more'".to_string()),
-        ];
-        assert_eq!(
-            describe_bindings(&mixed, DEFAULT_ORG, false),
-            "alert 'mine', 2 in another organization"
-        );
-        assert_eq!(
-            describe_bindings(&mixed, DEFAULT_ORG, true),
-            "alert 'mine', alert 'theirs', alert 'more'"
-        );
-    }
-
-    /// A non-root `default` admin must not read another org's binding names (B41).
+    /// Bindings are org exact: another org's composite naming a `_meta` template is not one of
+    /// its bindings, so narrowing and deleting it go through.
     #[tokio::test]
-    async fn test_a_shared_template_hides_another_orgs_binding_names() {
+    async fn test_a_meta_template_is_not_bound_from_another_org() {
         use infra::table::entity::alert_composites;
         use sea_orm::ActiveValue::Set;
 
@@ -1212,7 +1140,7 @@ mod tests {
         let suffix = config::utils::time::now_micros();
         let (other, name) = (format!("t_b41_org_{suffix}"), format!("t_b41_{suffix}"));
         let template = Template {
-            org_id: DEFAULT_ORG.to_string(),
+            org_id: META_ORG_ID.to_string(),
             name: name.clone(),
             body: "{}".to_string(),
             is_default: true,
@@ -1225,7 +1153,7 @@ mod tests {
             id: Set(format!("t_b41_id_{suffix}")),
             org: Set(other.clone()),
             folder_id: Set("default".to_string()),
-            name: Set("secret composite".to_string()),
+            name: Set("other composite".to_string()),
             description: Set(None),
             expression: Set("true".to_string()),
             warning_counts_as_firing: Set(false),
@@ -1254,31 +1182,17 @@ mod tests {
         .await
         .unwrap();
 
-        // Single and bulk delete both run `delete`.
-        let refused = delete(DEFAULT_ORG, &name, false).await;
         assert!(
-            matches!(&refused, Err(TemplateError::DeleteWithBinding(by)) if by == "1 in another organization"),
-            "{refused:?}"
+            bindings_for(META_ORG_ID, &name, NotificationKind::Alert)
+                .await
+                .unwrap()
+                .is_empty()
         );
-        let refused = delete(DEFAULT_ORG, &name, true).await;
-        assert!(
-            matches!(&refused, Err(TemplateError::DeleteWithBinding(by)) if by.contains("secret composite")),
-            "{refused:?}"
-        );
-
-        // Narrowing `applies_to` off `alert`.
-        let narrowed = save(
-            &name,
-            template.clone(),
-            None,
-            Some(vec![NotificationKind::Incident]),
-            false,
-            false,
-        )
-        .await;
-        assert!(
-            matches!(&narrowed, Err(TemplateError::InUseForKind { by, .. }) if by == "1 in another organization"),
-            "{narrowed:?}"
+        assert_eq!(
+            bindings_for(&other, &name, NotificationKind::Alert)
+                .await
+                .unwrap(),
+            vec!["composite alert 'other composite'".to_string()]
         );
         let narrowed = save(
             &name,
@@ -1286,13 +1200,11 @@ mod tests {
             None,
             Some(vec![NotificationKind::Incident]),
             false,
-            true,
         )
         .await;
-        assert!(
-            matches!(&narrowed, Err(TemplateError::InUseForKind { by, .. }) if by.contains("secret composite")),
-            "{narrowed:?}"
-        );
+        assert!(narrowed.is_ok(), "{narrowed:?}");
+        let deleted = delete(META_ORG_ID, &name).await;
+        assert!(deleted.is_ok(), "{deleted:?}");
     }
 
     #[tokio::test]
@@ -1374,27 +1286,56 @@ mod tests {
         assert!(!should_apply_prebuilt(1, 2, true));
     }
 
-    #[test]
-    fn test_write_org_keeps_the_path_org_for_non_root() {
-        assert_eq!(write_org("acme", "acme", false).unwrap(), "acme");
-        assert!(matches!(
-            write_org("acme", DEFAULT_ORG, false),
-            Err(TemplateError::NotFound)
-        ));
-        assert_eq!(write_org("acme", DEFAULT_ORG, true).unwrap(), DEFAULT_ORG);
+    /// System rows are read only for every caller and through every org path; reads still work.
+    #[tokio::test]
+    async fn test_system_templates_are_read_only_for_every_caller() {
+        let mut shared = config::prebuilt_loader::get_prebuilt_template("slack").unwrap();
+        shared.org_id = META_ORG_ID.to_string();
+        common::infra::config::ALERTS_TEMPLATES
+            .entry(format!("{META_ORG_ID}/prebuilt_slack"))
+            .or_insert(shared.clone());
+        for name in ["prebuilt_slack", "o2_default_content", "prebuilt_downtime"] {
+            for org in [META_ORG_ID, "tpl_root_acme"] {
+                let mut template = shared.clone();
+                template.org_id = org.to_string();
+                let err = save(name, template.clone(), None, None, false)
+                    .await
+                    .unwrap_err();
+                assert!(
+                    matches!(err, TemplateError::PrebuiltReadOnly(ref n) if n == name),
+                    "{org}/{name}: {err}"
+                );
+                let err = save(name, template, None, None, true).await.unwrap_err();
+                assert!(
+                    matches!(err, TemplateError::ReservedName(ref n) if n == name),
+                    "{org}/{name}: {err}"
+                );
+                let err = delete(org, name).await.unwrap_err();
+                assert!(
+                    matches!(err, TemplateError::PrebuiltReadOnly(ref n) if n == name),
+                    "{org}/{name}: {err}"
+                );
+            }
+        }
+        assert!(
+            db::alerts::templates::get("tpl_root_acme", "prebuilt_slack")
+                .await
+                .is_ok(),
+            "reads still resolve the shared row"
+        );
     }
 
     #[tokio::test]
-    async fn test_save_non_root_update_of_a_default_template_is_not_found() {
+    async fn test_save_non_root_update_of_a_meta_template_is_not_found() {
         let name = "tpl_scope_shared";
         let shared = Template {
-            org_id: DEFAULT_ORG.to_string(),
+            org_id: META_ORG_ID.to_string(),
             name: name.to_string(),
             body: "shared".to_string(),
             template_type: TemplateType::Http,
             ..Default::default()
         };
-        common::infra::config::ALERTS_TEMPLATES.insert(format!("{DEFAULT_ORG}/{name}"), shared);
+        common::infra::config::ALERTS_TEMPLATES.insert(format!("{META_ORG_ID}/{name}"), shared);
         let mut mine = Template {
             org_id: "tpl_scope_acme".to_string(),
             name: name.to_string(),
@@ -1402,27 +1343,27 @@ mod tests {
             template_type: TemplateType::Http,
             ..Default::default()
         };
-        let err = save(name, mine.clone(), None, None, false, false)
+        let err = save(name, mine.clone(), None, None, false)
             .await
             .unwrap_err();
         assert!(matches!(err, TemplateError::NotFound), "{err}");
-        mine.org_id = DEFAULT_ORG.to_string();
-        let err = save(name, mine, None, None, true, false).await.unwrap_err();
+        mine.org_id = META_ORG_ID.to_string();
+        let err = save(name, mine, None, None, true).await.unwrap_err();
         assert!(matches!(err, TemplateError::AlreadyExists), "{err}");
     }
 
     #[tokio::test]
-    async fn test_delete_non_root_of_a_default_template_is_not_found() {
+    async fn test_delete_non_root_of_a_meta_template_is_not_found() {
         let name = "tpl_scope_shared_delete";
         let shared = Template {
-            org_id: DEFAULT_ORG.to_string(),
+            org_id: META_ORG_ID.to_string(),
             name: name.to_string(),
             body: "shared".to_string(),
             template_type: TemplateType::Http,
             ..Default::default()
         };
-        common::infra::config::ALERTS_TEMPLATES.insert(format!("{DEFAULT_ORG}/{name}"), shared);
-        let err = delete("tpl_scope_acme", name, false).await.unwrap_err();
+        common::infra::config::ALERTS_TEMPLATES.insert(format!("{META_ORG_ID}/{name}"), shared);
+        let err = delete("tpl_scope_acme", name).await.unwrap_err();
         assert!(matches!(err, TemplateError::NotFound), "{err}");
     }
 
@@ -1434,7 +1375,7 @@ mod tests {
             template_type: TemplateType::Http,
             ..Default::default()
         };
-        let err = save(&"é".repeat(257), template, None, None, true, false)
+        let err = save(&"é".repeat(257), template, None, None, true)
             .await
             .unwrap_err();
         assert!(matches!(err, TemplateError::NameTooLong(256)), "{err}");
@@ -1457,7 +1398,6 @@ mod tests {
                 Some(TemplateKind::Content),
                 None,
                 true,
-                false,
             )
             .await
             .unwrap_err();
@@ -1596,7 +1536,6 @@ mod tests {
             None,
             None,
             true,
-            false,
         )
         .await;
         assert!(
@@ -1610,37 +1549,22 @@ mod tests {
             .await
             .unwrap();
         // Unchanged body, changed title: saves.
-        let renamed = save(
-            &old,
-            template(&old, &over, "new title"),
-            None,
-            None,
-            false,
-            false,
-        )
-        .await
-        .unwrap();
+        let renamed = save(&old, template(&old, &over, "new title"), None, None, false)
+            .await
+            .unwrap();
         assert!(
             matches!(&renamed.template_type, TemplateType::Email { title } if title == "new title")
         );
         // Changed body still over the limit: refused.
         let changed = format!("{over}y");
-        let refused = save(
-            &old,
-            template(&old, &changed, "t"),
-            None,
-            None,
-            false,
-            false,
-        )
-        .await;
+        let refused = save(&old, template(&old, &changed, "t"), None, None, false).await;
         assert!(
             matches!(refused, Err(TemplateError::BodyTooLarge { .. })),
             "{refused:?}"
         );
         // Changed body under the limit: saves.
         assert!(
-            save(&old, template(&old, "small", "t"), None, None, false, false)
+            save(&old, template(&old, "small", "t"), None, None, false)
                 .await
                 .is_ok()
         );

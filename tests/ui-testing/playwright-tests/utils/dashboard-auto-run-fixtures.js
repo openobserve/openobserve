@@ -192,6 +192,7 @@ module.exports = {
   trackDashboard,
   pinAutoQuery,
   trackPanelRuns,
+  decodeSql,
   decodeUrlSafeBase64,
   inListValues,
   readHomePin,

@@ -582,6 +582,23 @@ pub async fn resolve_alert_ids_by_tags(org_id: &str, filter_tags: &[String]) -> 
         .collect()
 }
 
+/// Ids of the org's cached alerts that `keep` accepts, given each one's id.
+pub async fn cached_alert_ids(org_id: &str, keep: impl Fn(&str, &Alert) -> bool) -> Vec<String> {
+    cached_alerts(org_id, |id, alert| keep(id, alert).then(|| id.to_string())).await
+}
+
+/// What `pick` takes from each of the org's cached alerts, given its id, under one read lock.
+pub async fn cached_alerts<T>(org_id: &str, pick: impl Fn(&str, &Alert) -> Option<T>) -> Vec<T> {
+    let prefix = format!("{org_id}/");
+    let alerts_cacher = ALERTS.read().await;
+    alerts_cacher
+        .iter()
+        .filter(|(key, _)| key.starts_with(&prefix))
+        .filter_map(|(_, (_, alert))| alert.id.map(|id| (id.to_string(), alert)))
+        .filter_map(|(id, alert)| pick(&id, alert))
+        .collect()
+}
+
 /// Ids of the org's SIEM detections (`context_attributes.siem == "true"`), from the alert cache.
 #[cfg(feature = "enterprise")]
 pub async fn resolve_siem_alert_ids(org_id: &str) -> Vec<String> {
@@ -593,6 +610,27 @@ pub async fn resolve_siem_alert_ids(org_id: &str) -> Vec<String> {
         .filter(|(_, (_, alert))| is_siem_detection(alert.context_attributes.as_ref()))
         .filter_map(|(_, (_, alert))| alert.id.map(|id| id.to_string()))
         .collect()
+}
+
+/// The org's cached SIEM detections among `alert_ids`, and the ids the alert cache does not hold.
+#[cfg(feature = "enterprise")]
+pub async fn cached_siem_alerts_among<'a>(
+    org_id: &str,
+    alert_ids: &[&'a str],
+) -> (std::collections::HashSet<String>, Vec<&'a str>) {
+    let alerts_cacher = ALERTS.read().await;
+    let mut siem = std::collections::HashSet::new();
+    let mut uncached = Vec::new();
+    for &id in alert_ids {
+        match alerts_cacher.get(&cache_alert_key(org_id, id)) {
+            Some((_, alert)) if is_siem_detection(alert.context_attributes.as_ref()) => {
+                siem.insert(id.to_string());
+            }
+            Some(_) => {}
+            None => uncached.push(id),
+        }
+    }
+    (siem, uncached)
 }
 
 /// Whether any of `alert_ids` is a cached SIEM detection of the org, by keyed lookup.
@@ -657,7 +695,8 @@ pub fn scheduler_key(alert_id: Option<Ksuid>) -> String {
     alert_id.map_or_else(|| DEFAULT_FOLDER.to_string(), |id| id.to_string())
 }
 
-async fn announce_update(
+/// Tells the cluster and the scheduler about an alert already written to the table.
+pub async fn announce_update(
     org_id: &str,
     folder_id: Option<&str>,
     alert: Alert,
@@ -825,6 +864,7 @@ mod tests {
             pending_period_sec: 0,
             notify_on_recovery: None,
             recovery_destinations: None,
+            warning_destinations: None,
             keep_firing_for_seconds: None,
             suppress_repeats: None,
         }

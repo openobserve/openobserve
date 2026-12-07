@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import type { I18nKey, useI18nTyped } from "@/types/i18n";
+import { getIntlLocale } from "@/locales";
 
 /** The notification kinds a template can apply to, in the editor's chip order. */
 export const NOTIFICATION_KINDS = [
@@ -44,37 +45,32 @@ const LABEL_KEYS = {
 
 export const kindLabelKey = (kind: NotificationKind) => LABEL_KEYS[kind];
 
-// Variables only one kind fills; a body that uses one is meant for that kind.
-// Anomaly and synthetics list the exact names the server sends (ANOMALY_VARIABLES and
-// SYNTHETICS_VARIABLES in src/core/src/alerts/notifications/examples.rs). The server's
-// bare `score`, `threshold`, `window_start` and `window_end` are left out: they are common
-// stream field names, and a normal alert template that uses one must still apply to alerts.
-const KIND_VARIABLES: [NotificationKind, RegExp][] = [
-  [
-    "anomaly",
-    /^(anomaly_.*|max_deviation_percent|deviation_kind|worst_actual_value|worst_expected)$/,
-  ],
-  ["incident", /^incident_.*/],
-  [
-    "synthetics",
-    /^check_(id|name|type|target|status|status_label|status_reason|locations_line|location_count|consecutive_failures|flaky|degraded|run_id|url|error|environments|checked_at|title)$/,
-  ],
-  ["downtime", /^downtime_.*/],
-  ["on_call", /^(oncall_.*|runbook_url)$/],
-];
-
-/** The kinds a body's `{variable}` tokens point at, in chip order; [] means all kinds. */
-export function inferAppliesTo(body: string): NotificationKind[] {
-  const found = new Set<NotificationKind>();
-  // A token may carry a length (`{name:30}`) or modifiers (`{name|humanize}`), as the server allows.
-  for (const match of body.matchAll(/\{([A-Za-z_][\w.]*)(?::\d+)?(?:\|[^}]*)?\}/g)) {
-    const name = match[1];
-    for (const [kind, pattern] of KIND_VARIABLES) {
-      if (pattern.test(name)) found.add(kind);
-    }
-  }
-  return NOTIFICATION_KINDS.filter((k) => found.has(k));
+/** The kinds of a stored list that limits a template; [] when it is empty or holds all six. */
+export function limitedKinds(appliesTo?: string[] | null): NotificationKind[] {
+  const kinds = NOTIFICATION_KINDS.filter((k) => appliesTo?.includes(k));
+  return kinds.length < NOTIFICATION_KINDS.length ? kinds : [];
 }
+
+/** Kinds whose destination sends skip a limited template; alerts always use it. */
+export const kindsSkippingLimited = (kinds: NotificationKind[]): NotificationKind[] =>
+  kinds.length ? NOTIFICATION_KINDS.filter((k) => k !== "alert" && !kinds.includes(k)) : [];
+
+/** The limited note of the editor, also the tooltip of the list chip. */
+export function limitedNoteText(
+  kinds: NotificationKind[],
+  t: ReturnType<typeof useI18nTyped>["t"],
+): string {
+  const list = new Intl.ListFormat(getIntlLocale(), { type: "conjunction" });
+  const names = (ks: NotificationKind[]) => list.format(ks.map((k) => String(t(kindLabelKey(k)))));
+  const skipped = kindsSkippingLimited(kinds);
+  return skipped.length
+    ? String(t("alert_templates.limitedNote", { kinds: names(kinds), skipped: names(skipped) }))
+    : String(t("alert_templates.limitedNoteAlertOnly", { kinds: names(kinds) }));
+}
+
+/** Parses a route query value as a kind; anything else is undefined. */
+export const asNotificationKind = (value: unknown): NotificationKind | undefined =>
+  NOTIFICATION_KINDS.includes(value as NotificationKind) ? (value as NotificationKind) : undefined;
 
 /** A Custom template's type (http, email, sns) fits only destinations of the same transport. */
 export function templateFitsTransport(templateType?: string, destinationType?: string): boolean {

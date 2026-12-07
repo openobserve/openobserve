@@ -13,7 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi, beforeEach } from "vitest";
+import { markFullConfigLoaded } from "@/composables/useFullConfigLoad";
 import { mount, type VueWrapper } from "@vue/test-utils";
 import type * as VueRouter from "vue-router";
 import type * as Vuex from "vuex";
@@ -22,7 +23,10 @@ const { pushMock, storeState } = vi.hoisted(() => ({
   pushMock: vi.fn(),
   storeState: {
     selectedOrganization: { identifier: "acme" },
-    zoConfig: {} as { features?: Record<string, string> },
+    zoConfig: { is_org_admin: true } as {
+      features?: Record<string, string>;
+      is_org_admin?: boolean;
+    },
   },
 }));
 vi.mock("vue-router", async (importOriginal) => ({
@@ -78,6 +82,8 @@ const buttonTexts = (wrapper: VueWrapper, bannerId: string) =>
   byTest(wrapper, bannerId)
     .findAll("button")
     .map((button) => button.text());
+
+beforeEach(() => markFullConfigLoaded("acme"));
 
 describe("RcaVerdictCard", () => {
   describe("state pill and headline", () => {
@@ -829,6 +835,19 @@ describe("RcaVerdictCard", () => {
 
       const without = mountCard({ ...PAUSED, summary: rcaRunSummaryLive({ blind_spots: [] }) });
       expect(byTest(without, "rca-paused-connect-btn").exists()).toBe(false);
+    });
+
+    it("'Connect AI Toolset' is not offered to a member, since AI Toolsets is admin only", () => {
+      storeState.zoConfig.is_org_admin = false;
+      try {
+        const member = mountCard({
+          ...PAUSED,
+          summary: rcaRunSummaryLive({ blind_spots: [rcaBlindSpot()] }),
+        });
+        expect(byTest(member, "rca-paused-connect-btn").exists()).toBe(false);
+      } finally {
+        storeState.zoConfig.is_org_admin = true;
+      }
     });
 
     it("'Connect AI Toolset' is disabled with a lock while ai_toolsets is license-locked", async () => {
