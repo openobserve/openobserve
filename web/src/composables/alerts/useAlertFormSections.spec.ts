@@ -561,7 +561,6 @@ describe("useAlertFormSections", () => {
 
   it.each([
     ["a SQL alert with no query", { type: "sql", sql: "" }, 3, "alerts.saveModeDialog.noQuery"],
-    ["a negative limit", { type: "custom" }, -5, "alerts.sections.condition.fixLimit"],
     ["a fractional limit", { type: "custom" }, 2.5, "alerts.sections.condition.fixLimit"],
     ["an emptied limit", { type: "sql", sql: SQL }, "", "alerts.sections.condition.fixLimit"],
     ["a SQL query that fails", { type: "sql", sql: SQL }, 3, FIX_QUERY, true],

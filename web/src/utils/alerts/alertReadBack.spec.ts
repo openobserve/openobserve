@@ -143,7 +143,6 @@ describe("describeAlertInPlainWords", () => {
   });
   it.each([
     ["a SQL alert with no query", { query_condition: { type: "sql", sql: " " } }, "noQuery"],
-    ["a negative limit", limit(-5), "fixLimit"],
     ["a fractional limit", limit(2.5), "fixLimit"],
     ["an emptied limit", limit(""), "fixLimit"],
     [

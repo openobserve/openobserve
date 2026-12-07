@@ -2741,10 +2741,13 @@ export function useAlertForm(
   const sqlUnchangedSinceLoad = () =>
     loadedSqlCheckInput !== null && sqlCheckInput() === loadedSqlCheckInput;
 
+  const formSql = () => (form.state.values as unknown as AlertFormData).query_condition?.sql;
+
   // Save must judge the SQL being saved, not the verdict of the last blur-triggered check.
-  const validateSqlBeforeSave = async (): Promise<"passed" | "blocked" | "unchecked"> => {
-    const qc = formData.value.query_condition;
-    if (formData.value.is_real_time !== "false" || qc?.type !== "sql") return "passed";
+  const checkSqlBeforeSave = async (): Promise<"passed" | "blocked" | "unchecked"> => {
+    const values = form.state.values as unknown as AlertFormData;
+    const qc = values.query_condition;
+    if (values.is_real_time !== "false" || qc?.type !== "sql") return "passed";
     if (!String(qc.sql ?? "").trim()) return "passed";
     const blockOnQuery = (message?: I18nText) => {
       activeTab.value = "condition";
@@ -2763,6 +2766,17 @@ export function useAlertForm(
     // The validator already toasted the VRL error.
     if (verdict === "function_error") return blockOnQuery();
     return verdict === "request_failed" ? "unchecked" : "passed";
+  };
+
+  // The SQL can change while its check is in flight, so check until the checked text is the text saved.
+  const validateSqlBeforeSave = async (): Promise<"passed" | "blocked" | "unchecked"> => {
+    let checked: unknown;
+    let verdict: Awaited<ReturnType<typeof checkSqlBeforeSave>>;
+    do {
+      checked = formSql();
+      verdict = await checkSqlBeforeSave();
+    } while (verdict !== "blocked" && formSql() !== checked);
+    return verdict;
   };
 
   const warnIfSqlUnchecked = (sqlCheck: string) => {

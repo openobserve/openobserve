@@ -33,7 +33,6 @@ import searchService from "@/services/search";
 import alertsService from "@/services/alerts";
 import { prepareAndSaveAlert } from "./alertPayload";
 import {
-  runSqlQueryValidation,
   saveAlertJson,
   validateSqlQuery,
   type AlertFormData,
@@ -146,36 +145,48 @@ describe("validateSqlQuery verdicts", () => {
   });
 });
 
-describe("runSqlQueryValidation (the save path's check)", () => {
+describe("validateSqlQuery on save (the save path's check)", () => {
   afterEach(() => vi.clearAllMocks());
 
-  it("sets the promise synchronously, for the SQL it was given", async () => {
+  it("checks the SQL it was given at once", async () => {
     vi.mocked(searchService.search).mockReturnValue(
-      Promise.reject({ response: { data: { message: "bad sql" } } }) as any,
+      Promise.reject({ response: { status: 400, data: { message: "bad sql" } } }) as any,
     );
     const context = makeContext();
-    const stale = Promise.resolve("old");
-    context.validateSqlQueryPromise.value = stale;
     const sql = 'SELECT count(*) FROM "logs" WHERE';
 
-    const result = runSqlQueryValidation(
+    const result = validateSqlQuery(
       { ...formData, query_condition: { sql, vrl_function: "" } } as AlertFormData,
       context,
+      "save",
     );
 
-    expect(context.validateSqlQueryPromise.value).toBe(result);
-    expect(context.validateSqlQueryPromise.value).not.toBe(stale);
+    await expect(result).resolves.toBe("sql_error");
     expect(vi.mocked(searchService.search).mock.calls[0][0].query.query.sql).toBe(sql);
-    await expect(result).rejects.toBe("sql_error");
     expect(context.sqlQueryErrorMsg.value).toBe("bad sql");
   });
 
-  it("replaces the promise with a rejection when the local parser refuses the SQL", async () => {
-    const context = { ...makeContext(), getParser: () => false };
-    context.validateSqlQueryPromise.value = Promise.resolve("");
+  it("base64-encodes the SQL when the request is marked base64", async () => {
+    vi.mocked(searchService.search).mockResolvedValue({ data: {} } as any);
+    const context = {
+      ...makeContext(),
+      buildQueryPayload: () => ({
+        query: { start_time: 0, sql: "" },
+        aggs: {},
+        encoding: "base64",
+      }),
+    };
 
-    await expect(runSqlQueryValidation(formData, context)).rejects.toBe("sql_error");
-    await expect(context.validateSqlQueryPromise.value).rejects.toBe("sql_error");
+    await expect(validateSqlQuery(formData, context, "save")).resolves.toBe("valid");
+    expect(vi.mocked(searchService.search).mock.calls[0][0].query.query.sql).toBe(
+      btoa("SELECT * FROM logs"),
+    );
+  });
+
+  it("sends nothing when the local parser refuses the SQL", async () => {
+    const context = { ...makeContext(), getParser: () => false };
+
+    await expect(validateSqlQuery(formData, context, "save")).resolves.toBe("skipped");
     expect(searchService.search).not.toHaveBeenCalled();
   });
 
@@ -184,11 +195,12 @@ describe("runSqlQueryValidation (the save path's check)", () => {
     context.sqlQueryErrorMsg.value = "old error";
 
     await expect(
-      runSqlQueryValidation(
+      validateSqlQuery(
         { ...formData, query_condition: { sql: "  ", vrl_function: "" } } as AlertFormData,
         context,
+        "save",
       ),
-    ).resolves.toBe("");
+    ).resolves.toBe("skipped");
     expect(context.sqlQueryErrorMsg.value).toBe("");
   });
 });

@@ -2837,7 +2837,7 @@ describe("QueryConfig.vue", () => {
     });
 
     it.each([
-      ["limit", "alert-trigger-threshold-input", "alert-if-row-logs-error", ["-5", "2.5", "3"]],
+      ["limit", "alert-trigger-threshold-input", "alert-if-row-logs-error", ["2.5", "1.5", "-3"]],
       ["check every", "alert-check-every-input", "alert-check-every-error", ["0", "-1", "5"]],
       ["cron", "alert-cron-input", "alert-cron-error", ["0 9 * * 1-5", "", "0 0 9 * * 1-5"]],
     ])(

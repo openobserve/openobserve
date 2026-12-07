@@ -441,7 +441,7 @@ describe("PreviewAlert - refreshData method", () => {
 
   it.each([
     ["a new limit", { threshold: 8 }, {}, [expect.objectContaining({ value: "8" })]],
-    ["a limit that needs fixing", { threshold: -5 }, {}, []],
+    ["a limit that needs fixing", { threshold: 2.5 }, {}, []],
     ["a real-time alert", {}, { is_real_time: "true" }, []],
   ])("redraws the limit line at once for %s", async (_, tc, top, lines) => {
     const w = await mountComp({ query: "SELECT * FROM logs", selectedTab: "custom" });
@@ -460,7 +460,7 @@ describe("PreviewAlert - refreshData method", () => {
     (w.vm as any).evaluateAndSetStatus(3);
     const next = baseFormData();
     await w.setProps({
-      formData: { ...next, trigger_condition: { ...next.trigger_condition, threshold: -5 } },
+      formData: { ...next, trigger_condition: { ...next.trigger_condition, threshold: 2.5 } },
     });
     expect((w.vm.$.exposed as any).evaluationStatus.value).toBeNull();
     w.unmount();

@@ -776,7 +776,7 @@ describe("AddAlert (OForm owner)", () => {
       // An implementation, not queued once-values: an unused one would leak into later tests.
       vi.mocked(searchService.search).mockImplementation((({ query }: any) =>
         query.query.sql.endsWith("WHERE")
-          ? Promise.reject({ response: { data: { message: "Invalid syntax" } } })
+          ? Promise.reject({ response: { status: 400, data: { message: "Invalid syntax" } } })
           : new Promise((resolve) => (answerFirst = resolve))) as any);
       onTestFinished(() => {
         vi.mocked(searchService.search).mockImplementation((() =>
