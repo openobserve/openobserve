@@ -496,7 +496,11 @@ import {
 } from "@/composables/dashboard/usePanelActions";
 import { usePanelDrilldown } from "@/composables/dashboard/usePanelDrilldown";
 import { useServiceCorrelation } from "@/composables/useServiceCorrelation";
-import { type FieldFilter, type ExplorerMode } from "@/utils/dashboard/chartPointExplore";
+import {
+  logsDrawerAccepts,
+  type FieldFilter,
+  type ExplorerMode,
+} from "@/utils/dashboard/chartPointExplore";
 import { alertableQueryIndexes } from "@/utils/alerts/prefill/fromPanel";
 import { overlayNewDataOnOldOptions, isOverlayEligible } from "@/utils/dashboard/streaming";
 import { usePanelExemplars } from "@/composables/dashboard/usePanelExemplars";
@@ -2174,8 +2178,7 @@ export default defineComponent({
       const stype = String(query.cell_stype ?? "logs");
       const t0 = Number(query.cell_t0 ?? 0);
       const t1 = Number(query.cell_t1 ?? 0);
-      const SQL_IDENT = /^[A-Za-z_][A-Za-z0-9_.]*$/;
-      if (!SQL_IDENT.test(field) || !SQL_IDENT.test(stream) || !t0 || !t1) return;
+      if (!logsDrawerAccepts(stream, [{ field, value }]) || !t0 || !t1) return;
       cellDrawer.value = {
         open: true,
         field,
@@ -2562,6 +2565,7 @@ export default defineComponent({
       drilldownArray,
       pointExplore,
       explorePoint,
+      clearPointExplore,
       onChartClick,
       openDrilldown,
       drilldownLockedReason,
@@ -2665,7 +2669,7 @@ export default defineComponent({
       const point = pointMenuAllowed.value ? event?.point : null;
       // No point to explore: the alert menu opens at once, exactly as before.
       if (!point) {
-        pointExplore.value = null;
+        clearPointExplore();
         openContextMenu(event, payload, false);
         return;
       }
@@ -3039,7 +3043,7 @@ export default defineComponent({
       hideContextMenu();
       if (!explore || explore.logs.state !== "enabled") return;
       const { target } = explore;
-      await ensureDrilldownSchema(target.queryIndex, true);
+      await ensureDrilldownSchema(target.queryIndex, true, target.resultIndex);
       cellDrawer.value = {
         open: true,
         field: "",

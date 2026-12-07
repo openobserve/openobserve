@@ -15,6 +15,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises } from "@vue/test-utils";
+import { ref } from "vue";
 import { gt } from "@/types/i18n";
 import { usePanelDrilldown } from "./usePanelDrilldown";
 import { filtersWhere } from "@/utils/dashboard/chartPointExplore";
@@ -35,6 +36,26 @@ vi.mock("@/utils/query/sqlUtils", async (importOriginal) => {
   const actual: any = await importOriginal();
   sqlUtils.extractFields = vi.fn((...args: any[]) => actual.extractFields(...args));
   return { ...actual, extractFields: (...args: any[]) => sqlUtils.extractFields(...args) };
+});
+
+// A builder panel's click must never load or run the parser; custom SQL tests still need the real one.
+const sqlParse = vi.hoisted(() => ({ loads: 0, parses: 0 }));
+vi.mock("@/composables/useParser", async (importOriginal) => {
+  const actual: any = await importOriginal();
+  return {
+    default: () => ({
+      sqlParser: async () => {
+        sqlParse.loads += 1;
+        const parser = await actual.default().sqlParser();
+        const astify = parser.astify.bind(parser);
+        parser.astify = (...args: any[]) => {
+          sqlParse.parses += 1;
+          return astify(...args);
+        };
+        return parser;
+      },
+    }),
+  };
 });
 
 const field = (alias: string, name: string, extra: Record<string, unknown> = {}) => ({
@@ -160,6 +181,7 @@ describe("usePanelDrilldown point menu", () => {
       expect(api.drilldownArray.value).toEqual([]);
       expect(api.pointExplore.value?.target).toEqual({
         queryIndex: 0,
+        resultIndex: 0,
         stream: "app",
         streamType: "logs",
         startTime: BUCKET * 1000,
@@ -184,6 +206,36 @@ describe("usePanelDrilldown point menu", () => {
         endTime: BUCKET * 1000 + 300_000_000,
         timeSlice: "bucket",
       });
+    });
+
+    it("time h-bar: a time-shifted bar explores its own shifted bucket", async () => {
+      const deps = makeDeps({ type: "h-bar" });
+      const dayMs = 86_400_000;
+      deps.panelData.value = {
+        options: {
+          series: [
+            { originalSeriesName: "cart", _queryIndex: 0 },
+            { originalSeriesName: "cart", _queryIndex: 1 },
+          ],
+        },
+        extras: {},
+      };
+      deps.metadata.value = {
+        queries: [
+          { query: "q", panelQueryIndex: 0, timeRangeGap: { seconds: 0 } },
+          { query: "q", panelQueryIndex: 0, timeRangeGap: { seconds: dayMs } },
+        ],
+      } as any;
+      const api = (lastApi = usePanelDrilldown(deps as any));
+      const bar = { ...lineClick, name: "2026-03-18T00:05:00", value: 4 };
+      await api.explorePoint({ ...bar, seriesIndex: 1 });
+      expect(api.pointExplore.value?.target).toMatchObject({
+        startTime: (BUCKET - dayMs) * 1000,
+        endTime: (BUCKET - dayMs) * 1000 + 300_000_000,
+        timeSlice: "bucket",
+      });
+      await api.explorePoint({ ...bar, seriesIndex: 0 });
+      expect(api.pointExplore.value?.target.startTime).toBe(BUCKET * 1000);
     });
 
     it("category chart: the whole panel range and the clicked slice", async () => {
@@ -444,6 +496,23 @@ describe("usePanelDrilldown point menu", () => {
 
       expect(api.pointExplore.value?.target.stream).toBe("up");
       expect(api.pointExplore.value?.target.filters).toEqual([{ field: "job", value: "api" }]);
+    });
+
+    it.each([
+      [
+        "a group-by field starting with a digit",
+        { breakdown: [field("breakdown_1", "5xx_count")] },
+      ],
+      ["a stream name with a dash", { stream: "app-logs" }],
+    ])("%s, which the logs drawer refuses, hides View logs", async (_name, fields) => {
+      appConfig.isEnterprise = "true";
+      const deps = makeDeps({ fields });
+      deps.findRelatedTelemetry.mockImplementation(() => new Promise(() => undefined));
+      const api = (lastApi = usePanelDrilldown(deps as any));
+      await api.explorePoint(lineClick);
+
+      expect(api.pointExplore.value?.logs.state).toBe("hidden");
+      expect(api.pointExplore.value?.traces.state).toBe("pending");
     });
 
     it("a SQL chart on a metrics stream opens View metrics at once on that stream", async () => {
@@ -710,6 +779,7 @@ describe("usePanelDrilldown point menu", () => {
       const deps = joinDeps();
       const sql =
         'SELECT histogram(a._timestamp) AS x_axis_1, b.service AS breakdown_1 FROM "app" a JOIN "users" b ON a.uid = b.id GROUP BY x_axis_1, breakdown_1';
+      (deps.panelSchema.value.queries[0] as any).customQuery = true;
       deps.panelSchema.value.queries[0].query = sql;
       deps.metadata.value = { queries: [{ query: sql }] } as any;
       const api = (lastApi = usePanelDrilldown(deps as any));
@@ -735,6 +805,26 @@ describe("usePanelDrilldown point menu", () => {
 
       expect(api.pointExplore.value?.logs.state).toBe("enabled");
     });
+
+    it.each([
+      ["logs", undefined],
+      ["metrics", { where: "env = 'prod'", applied: true }],
+      ["traces", { where: "env = 'prod'", applied: true }],
+    ])(
+      "a builder panel on a %s stream reads its join settings and never loads or runs the SQL parser",
+      async (streamType, panelWhere) => {
+        const deps = makeDeps({ streamType });
+        (deps.metadata.value.queries[0] as any).query =
+          `SELECT histogram(_timestamp) AS x_axis_1, service AS breakdown_1 FROM "app" WHERE env = 'prod' GROUP BY x_axis_1, breakdown_1`;
+        sqlParse.loads = 0;
+        sqlParse.parses = 0;
+        const api = (lastApi = usePanelDrilldown(deps as any));
+        await api.explorePoint(lineClick);
+
+        expect(api.pointExplore.value?.target.panelWhere).toEqual(panelWhere);
+        expect(sqlParse).toEqual({ loads: 0, parses: 0 });
+      },
+    );
   });
 
   describe("multi-query funnel", () => {
@@ -881,6 +971,44 @@ describe("usePanelDrilldown point menu", () => {
       expect(api.pointExplore.value?.target.startTime).toBe(BUCKET * 1000);
     });
 
+    it("a time-shifted query before it: a custom SQL point reads its own query's aliases", async () => {
+      const deps = makeDeps({
+        fields: { x: [{ alias: "x_axis_1" }], breakdown: [{ alias: "svc" }] },
+      });
+      const sqlOf = (column: string) =>
+        `SELECT histogram(_timestamp) AS x_axis_1, ${column} AS svc, count(*) AS c FROM "app" GROUP BY x_axis_1, svc`;
+      const q = deps.panelSchema.value.queries[0];
+      deps.panelSchema.value.queries = [
+        {
+          ...q,
+          customQuery: true,
+          query: sqlOf("service"),
+          config: { time_shift: [{ offSet: "1d" }] },
+        },
+        { ...q, customQuery: true, query: sqlOf("region") },
+      ];
+      deps.metadata.value = {
+        queries: [
+          { query: sqlOf("service"), panelQueryIndex: 0, timeRangeGap: { seconds: 0 } },
+          { query: sqlOf("service"), panelQueryIndex: 0, timeRangeGap: { seconds: 86_400_000 } },
+          { query: sqlOf("region"), panelQueryIndex: 1, timeRangeGap: { seconds: 0 } },
+        ],
+      } as any;
+      deps.panelData.value.options.series = [
+        { originalSeriesName: "cart", _queryIndex: 0 },
+        { originalSeriesName: "cart", _queryIndex: 1 },
+        { originalSeriesName: "eu-west", _queryIndex: 2 },
+      ];
+      const api = (lastApi = usePanelDrilldown(deps as any));
+      await api.explorePoint({ ...lineClick, seriesIndex: 2 });
+
+      expect(api.pointExplore.value?.target).toMatchObject({
+        queryIndex: 1,
+        resultIndex: 2,
+        filters: [{ field: "region", value: "eu-west" }],
+      });
+    });
+
     it("a category chart explores its query's own range from the metadata", async () => {
       const deps = makeDeps({
         type: "pie",
@@ -966,6 +1094,32 @@ describe("usePanelDrilldown point menu", () => {
       expect(parsesOfThisQuery).toHaveLength(1);
     });
 
+    it("a refresh clears the custom SQL column cache with the schema cache", async () => {
+      const deps = makeDeps({
+        fields: { x: [{ alias: "x_axis_1" }], breakdown: [{ alias: "svc" }] },
+      });
+      deps.panelSchema.value.queries[0].customQuery = true;
+      const sql =
+        'SELECT histogram(_timestamp) AS x_axis_1, service AS svc, count(*) AS c FROM "app" GROUP BY x_axis_1, svc';
+      const metadata = ref<any>({ queries: [{ query: sql }] });
+      (deps as any).metadata = metadata;
+      sqlUtils.extractFields.mockClear();
+      const api = (lastApi = usePanelDrilldown(deps as any));
+      const parsesOfThisQuery = () =>
+        sqlUtils.extractFields.mock.calls.filter((c: any[]) =>
+          JSON.stringify(c[0]).includes('"svc"'),
+        ).length;
+      await api.explorePoint(lineClick);
+      expect(parsesOfThisQuery()).toBe(1);
+
+      // Every refresh replaces the executed queries, so nothing stays cached across refreshes.
+      metadata.value = { queries: [{ query: sql }] };
+      await flushPromises();
+      await api.explorePoint(lineClick);
+      expect(parsesOfThisQuery()).toBe(2);
+      expect(api.pointExplore.value?.target.filters).toEqual([{ field: "service", value: "cart" }]);
+    });
+
     it("enterprise: a traces-stream chart enables View traces at once; only View metrics correlates", async () => {
       appConfig.isEnterprise = "true";
       const deps = makeDeps({ streamType: "traces" });
@@ -1011,6 +1165,8 @@ describe("usePanelDrilldown point menu", () => {
 
     it("a WHERE that cannot be carried is said on the row, never silently dropped", async () => {
       const deps = makeDeps({ streamType: "metrics" });
+      // A builder query never reads from a subquery; only custom SQL can.
+      (deps.panelSchema.value.queries[0] as any).customQuery = true;
       (deps.metadata.value.queries[0] as any).query =
         `SELECT service AS breakdown_1 FROM (SELECT * FROM "app") WHERE env = 'prod' GROUP BY breakdown_1`;
       const api = (lastApi = usePanelDrilldown(deps as any));
