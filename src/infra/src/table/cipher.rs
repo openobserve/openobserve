@@ -417,8 +417,6 @@ pub async fn get_or_create_dek(org: &str) -> Result<Vec<u8>, errors::Error> {
     }
 }
 
-/// Returns the per-org DEK, using an in-memory cache with a 5-minute TTL to
-/// avoid a database round-trip on every encryption/decryption operation.
 /// The org's system DEK, from the cache or the system row; never creates one.
 pub async fn get_existing_dek(org: &str) -> Result<Option<Vec<u8>>, errors::Error> {
     if let Some(dek) = DEK_CACHE.get(org) {
@@ -427,14 +425,9 @@ pub async fn get_existing_dek(org: &str) -> Result<Option<Vec<u8>>, errors::Erro
     get_existing_dek_in(get_orm_client_rw().await, org).await
 }
 
-/// The org's system DEK when this node has it cached; never reads the store.
-pub fn cached_existing_dek(org: &str) -> Option<Zeroizing<Vec<u8>>> {
-    DEK_CACHE.get(org)
-}
-
 /// Reads the row through the caller's connection, never the cache: a peer that deleted and
 /// re-created the org leaves this node's cached key stale, and a seal must use the live row.
-pub async fn get_existing_dek_in<C: ConnectionTrait>(
+async fn get_existing_dek_in<C: ConnectionTrait>(
     conn: &C,
     org: &str,
 ) -> Result<Option<Vec<u8>>, errors::Error> {
@@ -445,8 +438,13 @@ pub async fn get_existing_dek_in<C: ConnectionTrait>(
     Ok(Some(dek))
 }
 
-/// Always the live row, never the cache, so nothing is sealed under a key a re-created org lost.
+/// Returns the per-org DEK, using an in-memory cache with a 5-minute TTL to
+/// avoid a database round-trip on every encryption/decryption operation.
 pub async fn get_dek(org: &str) -> Result<Vec<u8>, errors::Error> {
+    if let Some(cached) = DEK_CACHE.get(org) {
+        return Ok(cached.to_vec());
+    }
+
     let dek = get_or_create_dek(org).await?;
     cache_dek(org, &dek);
     Ok(dek)
@@ -1514,7 +1512,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_stale_cached_dek_is_never_used_to_seal() {
+    async fn existing_dek_in_reads_the_live_row_not_the_cache() {
         if !booted_meta_store().await {
             return;
         }
@@ -1522,8 +1520,6 @@ mod tests {
         let live = get_or_create_dek(&org).await.unwrap();
         let stale = random_bytes(64);
         assert_ne!(stale, live);
-        DEK_CACHE.insert(org.clone(), Zeroizing::new(stale.clone()));
-        assert_eq!(get_dek(&org).await.unwrap(), live);
         DEK_CACHE.insert(org.clone(), Zeroizing::new(stale.clone()));
         let conn = get_orm_client_rw().await;
         assert_eq!(get_existing_dek_in(conn, &org).await.unwrap(), Some(live));

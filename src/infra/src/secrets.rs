@@ -38,24 +38,6 @@ pub const CURRENT: &str = "current";
 pub const CANDIDATE: &str = "candidate";
 const RETIRED: &str = "retired";
 
-pub type SecretValue = zeroize::Zeroizing<String>;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SecretKind {
-    Secret,
-    Variable,
-}
-
-impl SecretKind {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Secret => "secret",
-            Self::Variable => "variable",
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SecretOwnerKind {
@@ -719,16 +701,6 @@ pub async fn resolve_record(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn secret_kind_keeps_the_stored_spelling() {
-        let kinds = [SecretKind::Secret, SecretKind::Variable];
-        assert_eq!(kinds.map(SecretKind::as_str), ["secret", "variable"]);
-        let json = serde_json::to_string(&kinds).unwrap();
-        assert_eq!(json, r#"["secret","variable"]"#);
-        let value: SecretValue = SecretValue::new("v".to_string());
-        assert_eq!(value.as_str(), "v");
-    }
 
     #[test]
     fn material_debug_is_redacted() {

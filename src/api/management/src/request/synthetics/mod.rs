@@ -205,34 +205,8 @@ fn env_forbidden(name: &str) -> Response {
     ))
 }
 
-/// Agent tokens act org-wide, so folder rights alone never reveal or manage one.
-async fn is_org_admin(org_id: &str, user_id: &str) -> bool {
-    if db::user::is_root_user(user_id) {
-        return true;
-    }
-    openobserve_core::users::get_user(Some(org_id), user_id)
-        .await
-        .is_some_and(|user| {
-            matches!(
-                user.role,
-                config::meta::user::UserRole::Admin | config::meta::user::UserRole::Root
-            )
-        })
-}
-
-async fn require_org_admin(org_id: &str, user_id: &str) -> Result<(), Response> {
-    if is_org_admin(org_id, user_id).await {
-        Ok(())
-    } else {
-        Err(MetaHttpResponse::forbidden("Admin or Root role required"))
-    }
-}
-
-/// The install command embeds an `o2syn_` token: org admin plus default-folder PUT.
+/// The install command embeds an `o2syn_` token, gated like `agent-setup`: default-folder PUT.
 async fn can_deploy_agents(org_id: &str, user_id: &str) -> bool {
-    if !is_org_admin(org_id, user_id).await {
-        return false;
-    }
     #[cfg(feature = "enterprise")]
     {
         check_permissions(
@@ -1725,7 +1699,7 @@ pub async fn get_referenced_by(
         (status = 500, description = "Error", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn job_resolve(
@@ -2179,10 +2153,9 @@ async fn authorize_job_caller(
             lease_sha256: lease.lease_sha256,
         }));
     }
-    let token_id = authorize_probe(headers, org_id).await?;
+    authorize_probe(headers, org_id).await?;
     Ok(JobCaller::Probe {
         org: org_id.to_owned(),
-        token_id: Some(token_id),
     })
 }
 
@@ -2445,7 +2418,6 @@ pub async fn create_location(
     params(("org_id" = String, Path, description = "Organization name")),
     responses(
         (status = 200, description = "Success", content_type = "application/json", body = o2_enterprise::enterprise::synthetics::service::AgentSetupResponse),
-        (status = 403, description = "Admin or Root role required"),
         (status = 500, description = "Error", content_type = "application/json", body = Object),
     ),
     extensions(
@@ -2453,13 +2425,7 @@ pub async fn create_location(
         ("x-o2-mcp" = json!({"enabled": false}))
     )
 ))]
-pub async fn agent_setup(
-    Path(org_id): Path<String>,
-    Headers(user_email): Headers<UserEmail>,
-) -> Response {
-    if let Err(resp) = require_org_admin(&org_id, &user_email.user_id).await {
-        return resp;
-    }
+pub async fn agent_setup(Path(org_id): Path<String>) -> Response {
     #[cfg(feature = "enterprise")]
     {
         match o2_enterprise::enterprise::synthetics::service::agent_setup(&org_id).await {
@@ -2520,13 +2486,7 @@ pub struct SetAgentTokenEnabledRequest {
         ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
-pub async fn list_agent_tokens(
-    Path(org_id): Path<String>,
-    Headers(user_email): Headers<UserEmail>,
-) -> Response {
-    if let Err(resp) = require_org_admin(&org_id, &user_email.user_id).await {
-        return resp;
-    }
+pub async fn list_agent_tokens(Path(org_id): Path<String>) -> Response {
     match openobserve_synthetics::service::list_agent_tokens(&org_id).await {
         Ok(tokens) => MetaHttpResponse::json(serde_json::json!({ "tokens": tokens })),
         Err(e) => {
@@ -2562,9 +2522,6 @@ pub async fn create_agent_token(
     Headers(user_email): Headers<UserEmail>,
     Json(body): Json<CreateAgentTokenRequest>,
 ) -> Response {
-    if let Err(resp) = require_org_admin(&org_id, &user_email.user_id).await {
-        return resp;
-    }
     match openobserve_synthetics::service::create_agent_token(
         &org_id,
         &body.name,
@@ -2612,9 +2569,6 @@ pub async fn rotate_agent_token(
     Headers(user_email): Headers<UserEmail>,
     Json(body): Json<RotateAgentTokenRequest>,
 ) -> Response {
-    if let Err(resp) = require_org_admin(&org_id, &user_email.user_id).await {
-        return resp;
-    }
     match openobserve_synthetics::service::rotate_agent_token(
         &org_id,
         body.name,
@@ -2660,12 +2614,8 @@ pub async fn rotate_agent_token(
 )]
 pub async fn set_agent_token_enabled(
     Path((org_id, name)): Path<(String, String)>,
-    Headers(user_email): Headers<UserEmail>,
     Json(body): Json<SetAgentTokenEnabledRequest>,
 ) -> Response {
-    if let Err(resp) = require_org_admin(&org_id, &user_email.user_id).await {
-        return resp;
-    }
     match openobserve_synthetics::service::set_agent_token_enabled(&org_id, &name, body.enabled)
         .await
     {
@@ -3320,97 +3270,5 @@ mod tests {
             references[1]["undefined_placeholders"],
             serde_json::json!(["PROMO_CODE"])
         );
-    }
-
-    #[cfg(not(feature = "enterprise"))]
-    #[tokio::test]
-    async fn agent_tokens_need_an_org_admin_of_the_path_org() {
-        use axum::extract::Path;
-        use common::infra::config::{ORG_USERS, USERS};
-        use config::meta::user::{UserRole, UserType};
-        use openobserve_api_common::extractors::Headers;
-
-        let email = "agent-token-gate@org-gate.test";
-        USERS.insert(
-            email.to_string(),
-            infra::table::users::UserRecord {
-                email: email.to_string(),
-                first_name: String::new(),
-                last_name: String::new(),
-                password: String::new(),
-                salt: String::new(),
-                is_root: false,
-                password_ext: None,
-                user_type: UserType::Internal,
-                created_at: 0,
-                updated_at: 0,
-                must_reset_password: false,
-                password_reset_reason: None,
-                flagged_at: None,
-                password_updated_at: None,
-            },
-        );
-        for (org_id, role) in [
-            ("agent-token-gate-admin-org", UserRole::Admin),
-            ("agent-token-gate-member-org", UserRole::Editor),
-        ] {
-            ORG_USERS.insert(
-                format!("{org_id}/{email}"),
-                infra::table::org_users::OrgUserRecord {
-                    email: email.to_string(),
-                    org_id: org_id.to_string(),
-                    role,
-                    token: String::new(),
-                    rum_token: None,
-                    created_at: 0,
-                    allow_static_token: false,
-                },
-            );
-        }
-        let caller = || {
-            Headers(crate::service::auth::UserEmail {
-                user_id: email.to_string(),
-            })
-        };
-
-        assert!(super::is_org_admin("agent-token-gate-admin-org", email).await);
-        assert!(!super::is_org_admin("agent-token-gate-member-org", email).await);
-        assert!(!super::is_org_admin("agent-token-gate-other-org", email).await);
-        assert!(!super::can_deploy_agents("agent-token-gate-member-org", email).await);
-
-        let member = "agent-token-gate-member-org".to_string();
-        let list = super::list_agent_tokens(Path(member.clone()), caller()).await;
-        assert_eq!(list.status(), axum::http::StatusCode::FORBIDDEN);
-        let body = axum::body::to_bytes(list.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        assert!(!String::from_utf8_lossy(&body).contains("o2syn_"));
-        let setup = super::agent_setup(Path(member.clone()), caller()).await;
-        assert_eq!(setup.status(), axum::http::StatusCode::FORBIDDEN);
-        let create = super::create_agent_token(
-            Path(member.clone()),
-            caller(),
-            axum::Json(super::CreateAgentTokenRequest { name: "x".into() }),
-        )
-        .await;
-        assert_eq!(create.status(), axum::http::StatusCode::FORBIDDEN);
-        let rotate = super::rotate_agent_token(
-            Path(member.clone()),
-            caller(),
-            axum::Json(super::RotateAgentTokenRequest::default()),
-        )
-        .await;
-        assert_eq!(rotate.status(), axum::http::StatusCode::FORBIDDEN);
-        let toggle = super::set_agent_token_enabled(
-            Path((member, "default".to_string())),
-            caller(),
-            axum::Json(super::SetAgentTokenEnabledRequest { enabled: false }),
-        )
-        .await;
-        assert_eq!(toggle.status(), axum::http::StatusCode::FORBIDDEN);
-
-        USERS.remove(email);
-        ORG_USERS.remove(&format!("agent-token-gate-admin-org/{email}"));
-        ORG_USERS.remove(&format!("agent-token-gate-member-org/{email}"));
     }
 }

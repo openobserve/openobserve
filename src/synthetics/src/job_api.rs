@@ -561,18 +561,14 @@ impl fmt::Debug for LeasePrincipal {
 /// A probe's o2syn_ token belongs to the path org. A dispatcher lease grants one job attempt.
 #[derive(Debug)]
 pub enum JobCaller {
-    /// `token_id` names the o2syn_ token the probe authenticated with; None only in-process.
-    Probe {
-        org: String,
-        token_id: Option<String>,
-    },
+    Probe { org: String },
     Lease(LeasePrincipal),
 }
 
 impl JobCaller {
     pub fn org(&self) -> &str {
         match self {
-            Self::Probe { org, .. } => org,
+            Self::Probe { org } => org,
             Self::Lease(principal) => &principal.org,
         }
     }
@@ -3096,10 +3092,7 @@ mod tests {
             job.browser_devices = Set(Some(BROWSER_DEVICES.into()));
             job.update(&db).await.unwrap();
             let lease = JobCaller::Lease(principal(&token));
-            let probe = JobCaller::Probe {
-                org: "org".into(),
-                token_id: None,
-            };
+            let probe = JobCaller::Probe { org: "org".into() };
             let key = "synthetics/org/check/1970/01/01/run/E/d2/file";
             for (caller, presented) in [(&lease, None), (&probe, Some(&token))] {
                 assert_eq!(
@@ -3145,10 +3138,7 @@ mod tests {
         async fn tokenless_upload_requires_a_legacy_claim_even_after_completion() {
             let db = jobs_db().await;
             let mut job = insert_job(&db, Some(token_sha256("current"))).await;
-            let probe = JobCaller::Probe {
-                org: "org".into(),
-                token_id: None,
-            };
+            let probe = JobCaller::Probe { org: "org".into() };
             let key = "synthetics/org/check/1970/01/01/run/job/file";
             let upload = || authorize_upload_in(&db, &probe, None, key, NOW);
             assert_eq!(upload().await, Err(AttemptError::LeaseRequired));
@@ -3200,10 +3190,7 @@ mod tests {
             let db = jobs_db().await;
             let token = PresentedLease::new("agent-token".into());
             let mut row = insert_job(&db, Some(token.sha256())).await;
-            let probe = JobCaller::Probe {
-                org: "org".into(),
-                token_id: None,
-            };
+            let probe = JobCaller::Probe { org: "org".into() };
             let bind = |proof, policy| bind_attempt(&db, &probe, proof, "job", NOW, policy);
             let valid = bind(Some(&token), Tokenless::RefuseLeased).await.unwrap();
             assert_eq!(valid.attempt, 2);
@@ -3238,7 +3225,6 @@ mod tests {
             insert_job(&db, None).await;
             let caller = JobCaller::Probe {
                 org: "other".into(),
-                token_id: None,
             };
             let bind = |job| bind_attempt(&db, &caller, None, job, NOW, Tokenless::Allow);
             assert_eq!(bind("job").await.err(), Some(AttemptError::NotFound));

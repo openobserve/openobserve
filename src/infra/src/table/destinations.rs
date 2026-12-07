@@ -17,9 +17,8 @@ use std::str::FromStr;
 
 use config::{META_ORG_ID, ider, meta::destinations, utils::json};
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::NotSet, ColumnTrait, ConnectionTrait, DatabaseBackend,
-    DatabaseConnection, DatabaseTransaction, EntityTrait, ModelTrait, QueryFilter, QueryOrder,
-    QuerySelect, Set, TryIntoModel,
+    ActiveModelTrait, ActiveValue::NotSet, ColumnTrait, ConnectionTrait, DatabaseConnection,
+    EntityTrait, ModelTrait, QueryFilter, QueryOrder, QuerySelect, Set, TryIntoModel,
 };
 
 use crate::{
@@ -202,27 +201,6 @@ pub async fn delete(org_id: &str, name: &str) -> Result<(), Error> {
     }
 
     Ok(())
-}
-
-/// Locks and deletes the row, returning its consumer id and module even if this binary cannot
-/// decode it.
-pub async fn delete_in(
-    txn: &DatabaseTransaction,
-    org_id: &str,
-    name: &str,
-) -> Result<Option<(String, String)>, Error> {
-    let mut query = Entity::find()
-        .filter(Column::Org.eq(org_id))
-        .filter(Column::Name.eq(name));
-    if txn.get_database_backend() == DatabaseBackend::Postgres {
-        query = query.lock_exclusive();
-    }
-    let Some(model) = query.one(txn).await? else {
-        return Ok(None);
-    };
-    let found = (model.id.clone(), model.module.clone());
-    model.delete(txn).await?;
-    Ok(Some(found))
 }
 
 /// Deletes all destinations of the org and returns their names.

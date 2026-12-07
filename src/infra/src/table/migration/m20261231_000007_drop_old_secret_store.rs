@@ -45,9 +45,10 @@ const STORE_TABLES: [&str; 11] = [
     "secret_identity_jobs",
     "synthetics_env_retired",
 ];
-const STORE_COLUMNS: [(&str, &str); 4] = [
+const STORE_COLUMNS: [(&str, &str); 5] = [
     ("synthetics_environments", "incarnation"),
     ("synthetics_jobs", "env_incarnation"),
+    ("synthetics_agents", "last_tokenless_credential_resolve_at"),
     ("autoresolve_steps", "sent_values"),
     ("organizations", "org_incarnation"),
 ];
@@ -159,20 +160,22 @@ async fn restore_probe_token_uniqueness(txn: &DatabaseTransaction) -> Result<(),
     Ok(())
 }
 
-/// A blanked token cannot take part in `UNIQUE(token)`; the operator re-issues it first.
+/// A blanked token cannot take part in `UNIQUE(token)` and no probe can present it.
 async fn reject_blank_tokens(txn: &DatabaseTransaction) -> Result<(), DbErr> {
-    let blank = txn
+    let row = txn
         .query_one(Statement::from_string(
             txn.get_database_backend(),
-            format!("SELECT 1 FROM {PROBE_TOKENS} WHERE token = '' LIMIT 1"),
+            format!("SELECT COUNT(*) FROM {PROBE_TOKENS} WHERE token = ''"),
         ))
         .await?;
-    if blank.is_some() {
-        return Err(DbErr::Migration(
-            "cannot restore probe-token uniqueness while rows with an empty token exist; \
-             re-issue those probe tokens and restart"
-                .into(),
-        ));
+    let blank = row.map_or(Ok(0), |r| r.try_get_by_index::<i64>(0))?;
+    if blank > 0 {
+        return Err(DbErr::Migration(format!(
+            "cannot restore UNIQUE(token) on {PROBE_TOKENS}: {blank} row(s) have an empty \
+             value in column `token`, and no probe can authenticate with them. Delete them \
+             with `DELETE FROM {PROBE_TOKENS} WHERE token = ''`, create new agent tokens for \
+             the affected orgs, update those probes, and restart"
+        )));
     }
     Ok(())
 }
@@ -400,7 +403,8 @@ mod tests {
         run(
             db,
             "INSERT INTO kv_store (org_id, key, value, created_at, updated_at) VALUES \
-             ('acme', 'secret-store/job/prescan', 'v', 1, 1), ('acme', 'theme', 'v', 1, 1)",
+             ('acme', 'secret-store/job/prescan', 'v', 1, 1), ('acme', 'theme', 'v', 1, 1), \
+             ('acme', 'my-secret-store/x', 'v', 1, 1)",
         )
         .await;
         credentials
@@ -448,7 +452,14 @@ mod tests {
             .await,
             0
         );
-        assert_eq!(count(db, "SELECT COUNT(*) FROM kv_store").await, 1);
+        assert_eq!(
+            count(
+                db,
+                "SELECT COUNT(*) FROM kv_store WHERE key IN ('theme', 'my-secret-store/x')"
+            )
+            .await,
+            2
+        );
 
         assert_eq!(
             count(db, "SELECT COUNT(*) FROM synthetics_probe_tokens").await,
@@ -495,6 +506,12 @@ mod tests {
 
     async fn every_state(db: &DatabaseConnection) {
         let manager = SchemaManager::new(db);
+        for (table, name) in STORE_COLUMNS {
+            assert!(
+                column(db, table, name).await,
+                "{table}.{name} was never added"
+            );
+        }
         Migration.up(&manager).await.unwrap();
         assert_torn_down(db).await;
         production_queries_work(db).await;
@@ -581,7 +598,12 @@ mod tests {
             )
             .await;
             let error = Migration.up(&SchemaManager::new(&db)).await.unwrap_err();
-            assert!(error.to_string().contains("empty token"), "{error}");
+            assert!(
+                error
+                    .to_string()
+                    .contains("DELETE FROM synthetics_probe_tokens WHERE token = ''"),
+                "{error}"
+            );
             assert_eq!(relation(&db, "org_secrets").await.as_deref(), Some(TABLE));
             assert!(column(&db, PROBE_TOKENS, "token_sha256").await);
         }
@@ -599,7 +621,12 @@ mod tests {
             )
             .await;
             let error = Migration.up(&manager).await.unwrap_err();
-            assert!(error.to_string().contains("empty token"), "{error}");
+            assert!(
+                error
+                    .to_string()
+                    .contains("DELETE FROM synthetics_probe_tokens WHERE token = ''"),
+                "{error}"
+            );
         }
     }
 
