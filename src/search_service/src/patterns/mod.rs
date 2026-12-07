@@ -82,12 +82,11 @@ pub async fn extract(
         config::utils::query_range::clamp_start_time(requested.0, requested.1, max_query_range)
     {
         req.query.start_time = clamped;
-        log::info!(
-            "[PATTERNS trace_id {trace_id}] Query duration is modified due to query range restriction of {max_query_range} hours, new start_time: {clamped}"
-        );
         range_error = format!(
-            "Query duration is modified due to query range restriction of {max_query_range} hours"
+            "Query duration is modified due to query range restriction of {}",
+            config::utils::query_range::format_hours(max_query_range)
         );
+        log::info!("[PATTERNS trace_id {trace_id}] {range_error}, new start_time: {clamped}");
     }
 
     let search = SliceSearch {
