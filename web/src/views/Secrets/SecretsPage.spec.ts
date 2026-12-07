@@ -1,0 +1,254 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import i18n from "@/locales";
+import { toast } from "@/lib/feedback/Toast/useToast";
+import secrets from "@/services/secrets";
+import { withQueryClient } from "@/test/unit/helpers/queryClient";
+import store from "@/test/unit/helpers/store";
+import SecretBackendDrawer from "./SecretBackendDrawer.vue";
+import SecretDeleteDialog from "./SecretDeleteDialog.vue";
+import SecretDrawer from "./SecretDrawer.vue";
+import SecretsPage from "./SecretsPage.vue";
+import { backendItem, secretItem } from "./secretStore.fixtures";
+
+vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast: vi.fn() }));
+vi.mock("@/services/secrets", () => ({
+  default: {
+    list: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    remove: vi.fn(),
+    listBackends: vi.fn(),
+    createBackend: vi.fn(),
+    updateBackend: vi.fn(),
+    removeBackend: vi.fn(),
+    testBackend: vi.fn(),
+  },
+}));
+
+const api = vi.mocked(secrets);
+const failure = (status: number, data: unknown = {}) => ({ response: { status, data } });
+const ok = <T>(data: T) => ({ data }) as never;
+
+const q = (id: string) => document.querySelector<HTMLElement>(`[data-test="${id}"]`);
+const text = (id: string) => q(id)?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+
+async function render(
+  list: unknown = ok({ secrets: [secretItem()] }),
+  backends: unknown = ok({ backends: [backendItem()] }),
+) {
+  if ((list as { response?: unknown }).response) api.list.mockRejectedValue(list);
+  else api.list.mockResolvedValue(list as never);
+  if ((backends as { response?: unknown }).response) api.listBackends.mockRejectedValue(backends);
+  else api.listBackends.mockResolvedValue(backends as never);
+  const wrapper = mount(SecretsPage, {
+    global: { plugins: [i18n, store, withQueryClient()] },
+    attachTo: document.body,
+  });
+  await flushPromises();
+  return wrapper;
+}
+
+async function openDrawer(wrapper: VueWrapper, row: ReturnType<typeof secretItem> | null) {
+  (wrapper.vm as any).openSecret(row);
+  await flushPromises();
+  return wrapper.findComponent(SecretDrawer).vm as any;
+}
+
+describe("SecretsPage", () => {
+  beforeEach(() => vi.clearAllMocks());
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  describe("page states", () => {
+    it("lists secrets with source, hosts and an add button", async () => {
+      await render();
+      expect(text("secrets-row-pagerduty_routing_key")).toBe("pagerduty_routing_key");
+      expect(text("secrets-row-pagerduty_routing_key-source")).toBe("Local");
+      expect(q("secrets-add-btn")).not.toBeNull();
+    });
+
+    it("replaces the whole page when the store is disabled", async () => {
+      await render(failure(403, { code: "store_disabled", message: "" }));
+      expect(q("secrets-store-disabled")).not.toBeNull();
+      expect(q("secrets-tabs")).toBeNull();
+      expect(q("secrets-add-btn")).toBeNull();
+    });
+
+    it("shows the empty state with no secrets", async () => {
+      await render(ok({ secrets: [] }));
+      expect(q("secrets-empty-state")).not.toBeNull();
+    });
+
+    it("hides Add backend and shows no-access when backends are refused", async () => {
+      const wrapper = await render(undefined, failure(403, ""));
+      (wrapper.vm as any).tab = "backends";
+      await flushPromises();
+      expect(q("secret-backends-add-btn")).toBeNull();
+      expect(q("secret-backends-forbidden")).not.toBeNull();
+    });
+
+    it("tests a backend from its row and reports the result", async () => {
+      const wrapper = await render();
+      api.testBackend.mockResolvedValue(ok({ ok: false, error_class: "denied" }));
+      await (wrapper.vm as any).testFromRow(backendItem());
+      expect(api.testBackend).toHaveBeenCalledWith(expect.any(String), "b1");
+      expect(vi.mocked(toast).mock.calls[0][0]).toMatchObject({ variant: "error" });
+    });
+  });
+
+  describe("secret drawer", () => {
+    it("creates a local secret with the value only in the request", async () => {
+      const wrapper = await render();
+      const drawer = await openDrawer(wrapper, null);
+      api.create.mockResolvedValue(ok({}));
+      drawer.form.setFieldValue("name", "slack_token");
+      drawer.form.setFieldValue("value", "xoxb-1234");
+      drawer.form.setFieldValue("allowed_hosts", ["hooks.slack.com"]);
+      await drawer.form.handleSubmit();
+      await flushPromises();
+      expect(api.create).toHaveBeenCalledWith(expect.any(String), {
+        name: "slack_token",
+        description: "",
+        allowed_hosts: ["hooks.slack.com"],
+        local: { value: "xoxb-1234" },
+      });
+      expect(vi.mocked(toast).mock.calls[0][0]).toMatchObject({ variant: "success" });
+    });
+
+    it("blocks Cloud secret without backend-manage", async () => {
+      const wrapper = await render(undefined, failure(403, ""));
+      await openDrawer(wrapper, null);
+      const item = q("secret-drawer-source-pointer");
+      expect(item).not.toBeNull();
+      expect(item!.hasAttribute("data-disabled") || item!.hasAttribute("disabled")).toBe(true);
+      expect(document.body.textContent).toContain(
+        i18n.global.t("secrets.drawer.sourceNoManageHelp"),
+      );
+    });
+
+    it("edits only the changed keys and never pre-fills the value", async () => {
+      const s = secretItem();
+      const wrapper = await render(ok({ secrets: [s] }));
+      const drawer = await openDrawer(wrapper, s);
+      expect(drawer.form.state.values.value).toBeNull();
+      api.update.mockResolvedValue(ok({}));
+      drawer.form.setFieldValue("description", "Rotated");
+      await drawer.form.handleSubmit();
+      await flushPromises();
+      expect(api.update).toHaveBeenCalledWith(expect.any(String), "s1", {
+        description: "Rotated",
+      });
+    });
+
+    it("asks for the value when a host is added to a local secret", async () => {
+      const s = secretItem();
+      const wrapper = await render(ok({ secrets: [s] }));
+      const drawer = await openDrawer(wrapper, s);
+      drawer.form.setFieldValue("allowed_hosts", [...s.allowed_hosts, "other.example.com"]);
+      await flushPromises();
+      expect(drawer.valueState).toBe("replacing");
+      await drawer.form.handleSubmit();
+      await flushPromises();
+      expect(api.update).not.toHaveBeenCalled();
+    });
+
+    it("shows a 403 on save as a banner, not a field error", async () => {
+      const wrapper = await render();
+      const drawer = await openDrawer(wrapper, null);
+      api.create.mockRejectedValue(failure(403, ""));
+      drawer.form.setFieldValue("name", "slack_token");
+      drawer.form.setFieldValue("value", "xoxb-1234");
+      drawer.form.setFieldValue("allowed_hosts", ["hooks.slack.com"]);
+      await drawer.form.handleSubmit();
+      await flushPromises();
+      expect(text("secret-drawer-error")).toContain(i18n.global.t("secrets.errors.forbiddenLead"));
+    });
+
+    it("puts a taken name on the name field", async () => {
+      const wrapper = await render();
+      const drawer = await openDrawer(wrapper, null);
+      api.create.mockRejectedValue(failure(409, { code: "secret_name_taken", message: "" }));
+      drawer.form.setFieldValue("name", "slack_token");
+      drawer.form.setFieldValue("value", "xoxb-1234");
+      drawer.form.setFieldValue("allowed_hosts", ["hooks.slack.com"]);
+      await drawer.form.handleSubmit();
+      await flushPromises();
+      expect(document.body.textContent).toContain(i18n.global.t("secrets.errors.nameTaken"));
+    });
+  });
+
+  describe("backend drawer", () => {
+    it("replaces the whole AWS credential together", async () => {
+      const b = backendItem();
+      const wrapper = await render();
+      (wrapper.vm as any).openBackend(b);
+      await flushPromises();
+      const drawer = wrapper.findComponent(SecretBackendDrawer).vm as any;
+      api.updateBackend.mockResolvedValue(ok({}));
+      drawer.credentialState = "replacing";
+      drawer.form.setFieldValue("access_key_id", "AKIA1");
+      drawer.form.setFieldValue("secret_access_key", "SECRET1");
+      await drawer.form.handleSubmit();
+      await flushPromises();
+      expect(api.updateBackend).toHaveBeenCalledWith(expect.any(String), "b1", {
+        credential: { access_key_id: "AKIA1", secret_access_key: "SECRET1" },
+      });
+    });
+
+    it("shows a provider refusal on save without the provider body", async () => {
+      const wrapper = await render();
+      (wrapper.vm as any).openBackend(null);
+      await flushPromises();
+      const drawer = wrapper.findComponent(SecretBackendDrawer).vm as any;
+      api.createBackend.mockRejectedValue(
+        failure(502, { code: "fetch_failed:denied", message: "AccessDenied: raw body" }),
+      );
+      drawer.form.setFieldValue("name", "prod");
+      drawer.form.setFieldValue("region", "us-east-1");
+      drawer.form.setFieldValue("access_key_id", "AK");
+      drawer.form.setFieldValue("secret_access_key", "SK");
+      await drawer.form.handleSubmit();
+      await flushPromises();
+      expect(q("backend-drawer-error")).not.toBeNull();
+      expect(text("backend-drawer-error")).not.toContain("raw body");
+    });
+  });
+
+  describe("delete", () => {
+    it("lists who still uses a secret after a 409", async () => {
+      const s = secretItem();
+      const wrapper = await render(ok({ secrets: [s] }));
+      (wrapper.vm as any).$.setupState.deletingSecret = s;
+      await flushPromises();
+      api.remove.mockRejectedValue(
+        failure(409, {
+          code: "secret_in_use",
+          message: "",
+          used_by: { names: ["cpu_alert"], others: 2 },
+        }),
+      );
+      await (wrapper.findComponent(SecretDeleteDialog).vm as any).confirm();
+      await flushPromises();
+      expect(text("secret-delete-used-by")).toBe("cpu_alert");
+      expect(q("secret-delete-used-by-others")).not.toBeNull();
+    });
+  });
+});

@@ -54,6 +54,14 @@ describe("OSecretInput", () => {
     expect(w.text()).not.toContain("***");
   });
 
+  it("revealable false never offers the eye toggle", () => {
+    const w = mountSecret("new", { revealable: false });
+    expect(w.find("input").exists()).toBe(true);
+    expect(w.find('[data-test="secret-visibility"]').exists()).toBe(false);
+    w.unmount();
+    expect(mountSecret("new").find('[data-test="secret-visibility"]').exists()).toBe(true);
+  });
+
   it("describes Replace by the unchanged chip", () => {
     const w = mountSecret("unchanged");
     const chipId = w.find('[data-test="secret-unchanged"]').attributes("id");

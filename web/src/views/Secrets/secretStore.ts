@@ -1,0 +1,149 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+import { raw, type I18nText, type TranslateFn } from "@/types/i18n";
+import type {
+  AzureCloud,
+  BackendProvider,
+  SecretBackend,
+  SecretErrorBody,
+  SecretItem,
+} from "@/services/secrets";
+
+export const PROVIDERS: readonly BackendProvider[] = ["aws", "gcp", "azure"];
+export const AZURE_CLOUDS: readonly AzureCloud[] = ["public", "usgov", "china"];
+
+// Lifted from the server grammar `[A-Za-z_][A-Za-z0-9_]{0,127}` (design §6).
+export const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+
+// Product names are the same in every language, so none of these enter the catalogue.
+const SHORT: Record<BackendProvider, string> = { aws: "AWS", gcp: "GCP", azure: "Azure" };
+const PRODUCT: Record<BackendProvider, string> = {
+  aws: "AWS Secrets Manager",
+  gcp: "GCP Secret Manager",
+  azure: "Azure Key Vault",
+};
+const VENDOR: Record<BackendProvider, string> = { aws: "AWS", gcp: "Google", azure: "Azure" };
+
+export const providerShort = (p: BackendProvider): I18nText => raw(SHORT[p] ?? p);
+export const providerProduct = (p: BackendProvider): I18nText => raw(PRODUCT[p] ?? p);
+export const providerVendor = (p: BackendProvider): I18nText => raw(VENDOR[p] ?? p);
+
+export const cloudLabel = (t: TranslateFn, cloud: string): I18nText =>
+  cloud === "usgov"
+    ? t("secrets.backends.cloudUsgov")
+    : cloud === "china"
+      ? t("secrets.backends.cloudChina")
+      : t("secrets.backends.cloudPublic");
+
+/** One line of a backend's non-secret settings, or `—` when it has none (GCP). */
+export const backendConfiguration = (t: TranslateFn, b: SecretBackend): I18nText => {
+  if (b.provider === "aws") return raw(b.config.region || "—");
+  if (b.provider === "azure")
+    return t("secrets.backends.azureConfig", {
+      cloud: cloudLabel(t, b.config.cloud),
+      tenant: raw(b.config.tenant_id),
+    });
+  return raw("—");
+};
+
+/** `Local`, `{provider} · {backend}`, or `Cloud secret` when the backend list is not readable. */
+export const sourceLabel = (
+  t: TranslateFn,
+  s: SecretItem,
+  backends: SecretBackend[] | null,
+): I18nText => {
+  if (s.source === "local") return t("secrets.sourceLocal");
+  const b = backends?.find((x) => x.id === s.backend_id);
+  if (!b) return t("secrets.sourceCloud");
+  return t("secrets.sourceCell", { provider: providerShort(b.provider), backend: raw(b.name) });
+};
+
+export const usedByCount = (s: SecretItem): number =>
+  (s.used_by?.names?.length ?? 0) + (s.used_by?.others ?? 0);
+
+// A host pattern never carries a scheme, path, query or whitespace; the server owns the rest.
+export const hostLooksValid = (host: string): boolean =>
+  host.length > 0 && !/[\s/?#@]/.test(host) && !host.includes("://");
+
+export interface StoreFailure {
+  status: number;
+  code: string;
+  message: string;
+  usedBy?: SecretErrorBody["used_by"];
+}
+
+export const storeFailure = (err: unknown): StoreFailure => {
+  const response = (err as { response?: { status?: number; data?: unknown } })?.response;
+  const data = response?.data;
+  const body = data && typeof data === "object" ? (data as Partial<SecretErrorBody>) : undefined;
+  return {
+    status: response?.status ?? 0,
+    code: body?.code ?? "",
+    message: typeof data === "string" ? data : (body?.message ?? ""),
+    usedBy: body?.used_by,
+  };
+};
+
+export const isStoreDisabled = (err: unknown): boolean => {
+  const f = storeFailure(err);
+  return f.status === 403 && f.code === "store_disabled";
+};
+
+export const isForbidden = (err: unknown): boolean => {
+  const f = storeFailure(err);
+  return f.status === 403 && f.code !== "store_disabled";
+};
+
+export interface ProviderRefusal {
+  lead: I18nText;
+  detail?: I18nText;
+}
+
+/** Copy for a provider failure class (`denied`, `missing`, …); provider bodies are never shown. */
+export const providerRefusal = (
+  t: TranslateFn,
+  provider: BackendProvider,
+  failureClass: string,
+): ProviderRefusal => {
+  const vendor = providerVendor(provider);
+  switch (failureClass) {
+    case "denied":
+      return {
+        lead: t("secrets.backends.fetch.denied", { provider: vendor }),
+        detail: t("secrets.backends.fetch.deniedDetail", {
+          credential: t(`secrets.backends.credentialNoun.${provider}`),
+        }),
+      };
+    case "missing":
+      return { lead: t("secrets.backends.fetch.missing", { provider: vendor }) };
+    case "throttled":
+      return {
+        lead: t("secrets.backends.fetch.throttled", { provider: vendor }),
+        detail: t("secrets.backends.fetch.throttledDetail"),
+      };
+    case "unavailable":
+      return {
+        lead: t("secrets.backends.fetch.unavailable", { provider: vendor }),
+        detail: t("secrets.backends.fetch.unavailableDetail"),
+      };
+    default:
+      return { lead: t("secrets.backends.fetch.failed", { provider: vendor }) };
+  }
+};
+
+/** The failure class of a `fetch_failed:{class}` code, else null. */
+export const fetchFailureClass = (code: string): string | null =>
+  code.startsWith("fetch_failed:") ? code.slice("fetch_failed:".length) : null;

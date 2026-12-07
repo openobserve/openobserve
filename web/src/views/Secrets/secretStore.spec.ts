@@ -1,0 +1,179 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+import { describe, expect, it } from "vitest";
+
+import type { SecretBackend, SecretItem } from "@/services/secrets";
+import {
+  backendCreateBody,
+  backendDefaults,
+  backendUpdateBody,
+  makeBackendSchema,
+} from "./SecretBackendDrawer.schema";
+import {
+  addedHosts,
+  makeSecretSchema,
+  secretDefaults,
+  secretUpdateBody,
+} from "./SecretDrawer.schema";
+import {
+  backendConfiguration,
+  fetchFailureClass,
+  hostLooksValid,
+  isForbidden,
+  isStoreDisabled,
+  providerRefusal,
+  sourceLabel,
+  storeFailure,
+  usedByCount,
+} from "./secretStore";
+import { backendItem, secretItem, t } from "./secretStore.fixtures";
+
+const failure = (status: number, data: unknown) => ({ response: { status, data } });
+
+describe("secretStore helpers", () => {
+  it("reads code, message and used_by from an error body", () => {
+    const used = { names: ["alert_a"], others: 2 };
+    expect(
+      storeFailure(failure(409, { code: "secret_in_use", message: "m", used_by: used })),
+    ).toEqual({ status: 409, code: "secret_in_use", message: "m", usedBy: used });
+    expect(storeFailure(failure(400, "bad host")).message).toBe("bad host");
+    expect(storeFailure(new Error("net")).status).toBe(0);
+  });
+
+  it("tells store_disabled apart from a plain 403", () => {
+    const disabled = failure(403, { code: "store_disabled", message: "" });
+    expect(isStoreDisabled(disabled)).toBe(true);
+    expect(isForbidden(disabled)).toBe(false);
+    expect(isForbidden(failure(403, ""))).toBe(true);
+    expect(isForbidden(failure(500, ""))).toBe(false);
+  });
+
+  it("labels the source by backend, or generically when backends are unreadable", () => {
+    const pointer = secretItem({ source: "pointer", backend_id: "b1" });
+    expect(sourceLabel(t, secretItem(), null)).toBe("Local");
+    expect(sourceLabel(t, pointer, [backendItem()])).toBe("AWS · prod_aws");
+    expect(sourceLabel(t, pointer, null)).toBe(t("secrets.sourceCloud"));
+  });
+
+  it("counts named and other users", () => {
+    expect(usedByCount(secretItem({ used_by: { names: ["a", "b"], others: 3 } }))).toBe(5);
+  });
+
+  it("describes each provider's configuration", () => {
+    expect(backendConfiguration(t, backendItem())).toBe("us-east-1");
+    expect(backendConfiguration(t, backendItem({ provider: "gcp", config: {} }))).toBe("—");
+    const azure = backendItem({ provider: "azure", config: { cloud: "usgov", tenant_id: "T1" } });
+    expect(backendConfiguration(t, azure)).toContain("T1");
+  });
+
+  it("accepts host patterns and rejects URLs", () => {
+    expect(hostLooksValid("*.example.com")).toBe(true);
+    expect(hostLooksValid("api.example.com:8443")).toBe(true);
+    for (const bad of ["https://x.com", "x.com/path", "a b", "u@x.com", ""])
+      expect(hostLooksValid(bad)).toBe(false);
+  });
+
+  it("maps fetch failure classes to copy without provider bodies", () => {
+    expect(fetchFailureClass("fetch_failed:denied")).toBe("denied");
+    expect(fetchFailureClass("secret_in_use")).toBeNull();
+    const denied = providerRefusal(t, "aws", "denied");
+    expect(denied.lead).toBeTruthy();
+    expect(denied.detail).toBeTruthy();
+    expect(providerRefusal(t, "gcp", "weird").detail).toBeUndefined();
+  });
+});
+
+describe("secret form", () => {
+  const parse = (v: object, secret?: SecretItem, state = "new", manage = true) =>
+    makeSecretSchema(t, {
+      secret,
+      valueState: () => state as never,
+      backendManage: manage,
+    }).safeParse({ ...secretDefaults(secret), ...v });
+
+  const messages = (r: ReturnType<typeof parse>) =>
+    r.success ? {} : Object.fromEntries(r.error.issues.map((i) => [i.path[0], i.message]));
+
+  it("validates name, value and hosts on create", () => {
+    const r = parse({ name: "1bad", value: "abc", allowed_hosts: [] });
+    expect(Object.keys(messages(r)).sort()).toEqual(["allowed_hosts", "name", "value"]);
+    expect(
+      parse({ name: "ok_name", value: "abcd", allowed_hosts: ["x.example.com"] }).success,
+    ).toBe(true);
+  });
+
+  it("asks for the value again when a host is added to a kept local secret", () => {
+    const s = secretItem();
+    const r = parse({ allowed_hosts: [...s.allowed_hosts, "new.example.com"] }, s, "replacing");
+    expect(messages(r).value).toBe(t("secrets.errors.valueRequired"));
+    expect(addedHosts(["A.com"], ["a.com", "b.com"])).toEqual(["b.com"]);
+  });
+
+  it("does not check pointer fields the caller may not change", () => {
+    const s = secretItem({ source: "pointer", backend_id: "b1", locator: "", allowed_hosts: [] });
+    expect(parse({}, s, "unchanged", false).success).toBe(true);
+    expect(parse({}, s, "unchanged", true).success).toBe(false);
+  });
+
+  it("sends only the keys that changed", () => {
+    const s = secretItem();
+    expect(secretUpdateBody(s, secretDefaults(s), true)).toEqual({});
+    expect(
+      secretUpdateBody(s, { ...secretDefaults(s), description: "New", value: "abcd" }, true),
+    ).toEqual({ description: "New", value: "abcd" });
+    const p = secretItem({ source: "pointer", backend_id: "b1", locator: "arn:x" });
+    const edited = { ...secretDefaults(p), version: "v2", allowed_hosts: ["h.com"] };
+    expect(secretUpdateBody(p, edited, true)).toEqual({ version: "v2", allowed_hosts: ["h.com"] });
+    expect(secretUpdateBody(p, edited, false)).toEqual({});
+  });
+});
+
+describe("backend form", () => {
+  it("builds the create body with exactly the provider's keys", () => {
+    const v = { ...backendDefaults(), name: " gcp_main ", provider: "gcp" as const };
+    v.service_account_key = "{}";
+    v.region = "ignored";
+    expect(backendCreateBody(v)).toEqual({
+      name: "gcp_main",
+      provider: "gcp",
+      auth_mode: "static",
+      config: {},
+      credential: { service_account_key: "{}" },
+    });
+  });
+
+  it("sends the whole credential only when it is replaced", () => {
+    const b = backendItem();
+    const v = { ...backendDefaults(b), access_key_id: "AK", secret_access_key: "SK" };
+    expect(backendUpdateBody(b, backendDefaults(b), "unchanged")).toEqual({});
+    expect(backendUpdateBody(b, v, "replacing")).toEqual({
+      credential: { access_key_id: "AK", secret_access_key: "SK" },
+    });
+    expect(backendUpdateBody(b, { ...v, region: "eu-west-1" }, "unchanged")).toEqual({
+      config: { region: "eu-west-1" },
+    });
+  });
+
+  it("requires config and, unless kept, every credential key", () => {
+    const schema = (state: string, b?: SecretBackend) =>
+      makeBackendSchema(t, { backend: b, credentialState: () => state as never });
+    const created = schema("new").safeParse({ ...backendDefaults(), name: "n", region: "US EAST" });
+    expect(created.success).toBe(false);
+    const b = backendItem();
+    expect(schema("unchanged", b).safeParse(backendDefaults(b)).success).toBe(true);
+    expect(schema("replacing", b).safeParse(backendDefaults(b)).success).toBe(false);
+  });
+});

@@ -15,6 +15,11 @@ const props = withDefaults(defineProps<SecretInputProps>(), {
   error: false,
   errorMessage: undefined,
   keepable: true,
+  revealable: true,
+  showLabel: undefined,
+  hideLabel: undefined,
+  placeholder: undefined,
+  helpText: undefined,
 });
 const emit = defineEmits<SecretInputEmits>();
 
@@ -129,6 +134,8 @@ function onKeydown(event: KeyboardEvent) {
         :disabled="disabled"
         :error="error"
         :error-message="errorMessage"
+        :placeholder="placeholder"
+        :help-text="helpText"
         autocomplete="new-password"
         :data-test="`${dataTest}-input`"
         :input-attrs="{
@@ -140,7 +147,7 @@ function onKeydown(event: KeyboardEvent) {
         @update:model-value="onInput"
         @blur="emit('blur')"
       >
-        <template #icon-right>
+        <template v-if="revealable" #icon-right>
           <OButton
             variant="ghost"
             size="icon-sm"
