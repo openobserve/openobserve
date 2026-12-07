@@ -32,11 +32,8 @@ const FUNNEL_CONFIG_KEYS = ["funnel_sort", "funnel_orient", "funnel_show_percent
 const LABEL_CHAR_WIDTH = 7;
 const LABEL_LINE_HEIGHT = 16;
 const LABEL_LINE_LENGTH = 20;
-// Clearance a label keeps around its text, its two sides together.
 const LABEL_PADDING = 8;
-// An inside label keeps 6 px clear of each slanted side of a vertical stage.
 const INSIDE_LABEL_PADDING = 12;
-// A label centred against edges, a horizontal stage's or the panel's, keeps 2 px clear of each.
 const LABEL_EDGE_GAP = 4;
 // Below half the plot, stage widths are squeezed until the funnel stops reading as one.
 const LABEL_COLUMN_MAX_SHARE = 0.5;
