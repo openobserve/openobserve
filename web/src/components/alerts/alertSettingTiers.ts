@@ -34,7 +34,6 @@ export type AlertSettingId =
   | "anomalyRetrain"
   | "anomalyDirection"
   | "anomalyWindow"
-  | "compositeExpression"
   | "compositeWarningCounts"
   | "compositeStalePolicy"
   | "createsIncident"
@@ -161,9 +160,6 @@ export const ALERT_SETTING_TIERS: readonly AlertSettingTierDef[] = [
   tierDef("forecast", "condition", "add", "alerts.tiers.add.forecast", { inline: true }),
   tierDef("anomalySql", "condition", "add", "alerts.tiers.add.anomalySql", { inline: true }),
   tierDef("anomalyRetrain", "condition", "add", "alerts.tiers.add.anomalyRetrain", {
-    inline: true,
-  }),
-  tierDef("compositeExpression", "condition", "add", "alerts.tiers.add.compositeExpression", {
     inline: true,
   }),
   tierDef("cooldown", "condition", "more", "alerts.form.remind.label", { rules: true }),
@@ -322,7 +318,6 @@ export function tierAvailable(id: AlertSettingId, ctx: AlertTierContext): boolea
     case "anomalyTags":
     case "anomalyPriority":
       return ctx.kind === "anomaly";
-    case "compositeExpression":
     case "compositeWarningCounts":
     case "compositeStalePolicy":
       return ctx.kind === "composite";
@@ -480,7 +475,7 @@ function inMoreOrder(
   defs: AlertSettingTierDef[],
   state: Pick<AlertTierState, "available">,
 ): AlertSettingTierDef[] {
-  if (!state.available("compositeExpression")) return defs;
+  if (!state.available("compositeWarningCounts")) return defs;
   const rank = (d: AlertSettingTierDef) => COMPOSITE_MORE_ORDER.indexOf(d.id);
   return [...defs].sort((a, b) => rank(a) - rank(b));
 }

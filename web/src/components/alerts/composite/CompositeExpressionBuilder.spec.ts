@@ -10,11 +10,6 @@ import { describe, expect, it, vi } from "vitest";
 
 import CompositeExpressionBuilder from "./CompositeExpressionBuilder.vue";
 import i18n from "@/locales";
-import { ref } from "vue";
-import {
-  ALERT_SETTING_TIERS_KEY,
-  useAlertSettingTiers,
-} from "@/composables/alerts/useAlertSettingTiers";
 
 type SelectedChild = {
   alert_id: string;
@@ -142,21 +137,18 @@ describe("CompositeExpressionBuilder", () => {
     expect(wrapper.find('[data-test="alerts-composite-expression-error"]').exists()).toBe(false);
   });
 
-  it("opens the raw expression in place from its Write the expression yourself link", async () => {
-    const tiers = useAlertSettingTiers({
-      available: (id) => id === "compositeExpression",
-      isSet: () => false,
-      showAll: ref(false),
-    });
+  it("shows and hides the raw expression with its toggle", async () => {
     const wrapper = mount(CompositeExpressionBuilder, {
       props: { modelValue: "{id-a} && {id-b}", selectedChildren: selectedChildren.slice(0, 2) },
-      global: { plugins: [i18n], provide: { [ALERT_SETTING_TIERS_KEY]: tiers } },
+      global: { plugins: [i18n] },
     });
     const raw = () => wrapper.find('[data-test="alerts-composite-expression-advanced"]');
+    const toggle = () => wrapper.find('[data-test="alerts-composite-expression-advanced-toggle"]');
     expect(raw().exists()).toBe(false);
-    await wrapper.find('[data-test="add-alert-add-compositeExpression"]').trigger("click");
+    expect(toggle().attributes("aria-expanded")).toBe("false");
+    await toggle().trigger("click");
     expect(raw().exists()).toBe(true);
-    expect(wrapper.find('[data-test="add-alert-add-compositeExpression"]').exists()).toBe(false);
+    expect(toggle().attributes("aria-expanded")).toBe("true");
     // A focused textarea below the scroller's edge brings itself back into view.
     const field = raw().find("textarea");
     const reveal = vi.fn();
@@ -164,5 +156,8 @@ describe("CompositeExpressionBuilder", () => {
     await field.trigger("focusin");
     await flushPromises();
     expect(reveal).toHaveBeenCalledWith({ block: "nearest" });
+    await toggle().trigger("click");
+    expect(raw().exists()).toBe(false);
+    expect(toggle().attributes("aria-expanded")).toBe("false");
   });
 });

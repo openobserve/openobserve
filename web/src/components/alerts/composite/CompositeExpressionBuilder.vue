@@ -1,16 +1,12 @@
 <!-- Copyright 2026 OpenObserve Inc. -->
 
 <script setup lang="ts">
-import { computed, inject, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 
 import OButton from "@/lib/core/Button/OButton.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OTextarea from "@/lib/forms/Input/OTextarea.vue";
 import CompositeExpressionPills from "./CompositeExpressionPills.vue";
-import {
-  ALERT_SETTING_TIERS_KEY,
-  useTierVisibility,
-} from "@/composables/alerts/useAlertSettingTiers";
 import { raw, useI18nTyped } from "@/types/i18n";
 import {
   type CompositeChildOption,
@@ -48,8 +44,7 @@ const revealFocused = async (event: FocusEvent) => {
 
 const { t } = useI18nTyped();
 let autoExpressionApplied = false;
-const tierShows = useTierVisibility();
-const tiers = inject(ALERT_SETTING_TIERS_KEY, null);
+const advancedOpen = ref(false);
 
 const effectiveExpression = computed(() =>
   props.modelValue.trim() || props.selectedChildren.length !== 2
@@ -221,22 +216,24 @@ onMounted(maybeApplyDefault);
       {{ t("alerts.composite.invalidExpression") }}
     </div>
 
-    <OButton
-      v-if="!tierShows('compositeExpression')"
-      variant="ghost-primary"
-      size="sm"
-      icon-left="add"
-      class="-ms-3.5 self-start max-[85.5rem]:-ms-3"
-      data-test="add-alert-add-compositeExpression"
-      @click="tiers?.reveal('compositeExpression')"
-    >
-      {{ t("alerts.tiers.add.compositeExpression") }}
-    </OButton>
-    <div v-else class="flex flex-col gap-2">
+    <!-- Advanced: the raw `{id}` form, hidden behind a toggle. -->
+    <div class="border-border-default flex flex-col gap-2 border-t pt-2">
+      <OButton
+        variant="ghost-muted"
+        size="xs"
+        icon-left="code"
+        data-test="alerts-composite-expression-advanced-toggle"
+        :aria-expanded="advancedOpen"
+        @click="advancedOpen = !advancedOpen"
+      >
+        {{ t("alerts.composite.advancedExpression") }}
+      </OButton>
       <OTextarea
+        v-if="advancedOpen"
         :model-value="modelValue"
         :aria-label="t('alerts.composite.advancedExpression')"
         data-test="alerts-composite-expression-advanced"
+        :help-text="t('alerts.composite.advancedExpressionHelp')"
         :rows="3"
         class="font-mono"
         @focusin="revealFocused"

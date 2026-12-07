@@ -480,15 +480,6 @@ export const ALERT_FIND_ENTRIES: readonly AlertFindEntry[] = [
     targets: ["add-alert-add-anomalySql", "anomaly-custom-sql", "anomaly-query-tabs"],
   },
   {
-    id: "compositeExpression",
-    labelKey: "alerts.tiers.add.compositeExpression",
-    aliases: ["expression", "advanced expression", "fire when"],
-    section: "condition",
-    tier: "add",
-    groupKey: "alerts.find.groups.condition",
-    targets: ["add-alert-add-compositeExpression", "alerts-composite-expression-advanced"],
-  },
-  {
     id: "compositeWarningCounts",
     labelKey: "alerts.tiers.names.compositeWarningCounts",
     aliases: ["warning counts", "warning as firing"],

@@ -15681,7 +15681,6 @@
         "forecast": "Forecast Instead",
         "anomalySql": "Write SQL instead",
         "anomalyRetrain": "Retrain every",
-        "compositeExpression": "Write the expression yourself",
         "createsIncident": "Open an incident",
         "template": "Message template",
         "anomalyTemplate": "Message template",
