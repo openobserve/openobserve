@@ -22,20 +22,22 @@ export interface MarkPart {
 /** The text cut into runs, each case-insensitive match of a term marked; the longest term wins where two overlap. */
 export function markParts(text: string, terms: readonly string[]): MarkPart[] {
   let parts: MarkPart[] = [{ text, hit: false }];
-  const needles = [...new Set(terms.map((term) => term.trim().toLowerCase()).filter(Boolean))];
+  const needles = [...new Set(terms.map((term) => term.trim()).filter(Boolean))];
   for (const needle of needles.sort((a, b) => b.length - a.length))
     parts = parts.flatMap((part) => (part.hit ? [part] : split(part.text, needle)));
   return parts;
 }
 
+// Matched on the text as written: lowercasing it can change its length (`İ` becomes two units) and shift every offset.
 function split(text: string, needle: string): MarkPart[] {
-  const lower = text.toLowerCase();
+  const pattern = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
   const parts: MarkPart[] = [];
   let from = 0;
-  for (let at = lower.indexOf(needle); at >= 0; at = lower.indexOf(needle, at + needle.length)) {
+  for (const match of text.matchAll(pattern)) {
+    const at = match.index;
     if (at > from) parts.push({ text: text.slice(from, at), hit: false });
-    parts.push({ text: text.slice(at, at + needle.length), hit: true });
-    from = at + needle.length;
+    parts.push({ text: match[0], hit: true });
+    from = at + match[0].length;
   }
   if (from < text.length) parts.push({ text: text.slice(from), hit: false });
   return parts.length ? parts : [{ text, hit: false }];
