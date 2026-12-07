@@ -784,6 +784,20 @@ describe("AssistantMessage", () => {
     expect(new Set(blocks.map((block) => block.attributes("data-block-id"))).size).toBe(2);
   });
 
+  it("#17506-3: shows no third card when the server's query frame repeats a whole two-statement fence", () => {
+    const first = 'SELECT service, count(*) AS n FROM "default" GROUP BY service';
+    const second = "SELECT msg FROM \"default\" WHERE level = 'error'";
+    const whole = `${first};\n\n${second};`;
+    const wrapper = mountMessage(
+      answer([
+        { type: "text", text: `\`\`\`sql\n${whole}\n\`\`\`` },
+        { type: "query", query: { language: "sql", text: whole } },
+        { type: "query", query: { language: "sql", text: `${first};\n${second}` } },
+      ] as never),
+    );
+    expect(wrapper.findAll('[data-test="assistant-query-block"]')).toHaveLength(2);
+  });
+
   it("#17506-3: drops a navigation link to a whole two-statement fence as well as one to a statement", () => {
     const first = 'SELECT service, count(*) AS n FROM "default" GROUP BY service';
     const second = "SELECT msg FROM \"default\" WHERE level = 'error'";

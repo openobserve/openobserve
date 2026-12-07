@@ -795,8 +795,12 @@ function withoutRepeatedQueries(items: Rendered[]): Rendered[] {
   const shown = new Set<string>();
   for (const item of items)
     if (item.kind === "markdown")
-      for (const part of item.parts)
-        for (const fence of fenceBlocks(item.key, part)) shown.add(queryKey(fence.query.text));
+      for (const part of item.parts) {
+        const blocks = fenceBlocks(item.key, part);
+        for (const fence of blocks) shown.add(queryKey(fence.query.text));
+        // A frame of the whole fence would run every statement at once, past its per-statement cards.
+        if (blocks.length && part.kind === "code") shown.add(queryKey(part.code));
+      }
   return items.filter((item) => {
     if (item.kind !== "query") return true;
     const key = queryKey(item.block.query.text);
