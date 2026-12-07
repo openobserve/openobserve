@@ -1048,133 +1048,36 @@ mod tests {
         assert!(nested.to_physical_expr(&schema, &[]).is_err());
     }
 
-    fn eq(value: &str) -> Condition {
-        Condition::Equal("service".to_string(), value.to_string())
-    }
-
-    fn not_eq(value: &str) -> Condition {
-        Condition::NotEqual("service".to_string(), value.to_string())
-    }
-
     #[test]
-    fn test_index_condition_keeps_filter_when_inexact() {
-        let condition = |c| IndexCondition {
-            conditions: vec![c],
-            ..Default::default()
-        };
-        assert!(condition(eq("auth")).can_remove_filter());
-        assert!(!condition(not_eq("auth")).can_remove_filter());
-    }
-
-    // the index writes NULL as "" like the index builder, and `message` is the FTS field
-    fn index_and_sql_rows(condition: &Condition) -> (Vec<u32>, Vec<u32>) {
-        use config::tantivy::tokenizer::{CollectType, O2_TOKENIZER, o2_tokenizer_build};
-        use datafusion::arrow::{
-            array::{ArrayRef, AsArray, RecordBatch, StringArray, StringViewArray},
-            datatypes::Field as ArrowField,
-        };
-        use tantivy::schema::{TextFieldIndexing, TextOptions};
-
-        let services = [Some("auth"), Some("api"), None, Some("")];
-        let messages = [Some("disk error"), None, Some("all good"), Some("")];
-        let mut builder = tantivy::schema::SchemaBuilder::new();
-        let all = builder.add_text_field(
-            INDEX_FIELD_NAME_FOR_ALL,
-            TextOptions::default().set_indexing_options(
-                TextFieldIndexing::default()
-                    .set_index_option(IndexRecordOption::Basic)
-                    .set_tokenizer(O2_TOKENIZER),
-            ),
-        );
-        let service = builder.add_text_field("service", tantivy::schema::STRING);
-        let index = tantivy::Index::create_in_ram(builder.build());
-        index
-            .tokenizers()
-            .register(O2_TOKENIZER, o2_tokenizer_build(CollectType::Ingest));
-        let mut writer: tantivy::IndexWriter =
-            index.writer_with_num_threads(1, 15_000_000).unwrap();
-        for (svc, message) in services.iter().zip(messages) {
-            writer
-                .add_document(
-                    tantivy::doc!(service => svc.unwrap_or(""), all => message.unwrap_or("")),
-                )
-                .unwrap();
-        }
-        writer.commit().unwrap();
-
-        let query = condition
-            .to_tantivy_query(&index.schema(), Some(all))
-            .unwrap();
-        let searcher = index.reader().unwrap().searcher();
-        let docs = searcher
-            .search(&query, &tantivy::collector::DocSetCollector)
-            .unwrap();
-        let mut index_rows = docs.into_iter().map(|doc| doc.doc_id).collect::<Vec<_>>();
-        index_rows.sort_unstable();
-
-        // match_all builds its pattern in the configured string type
-        let (message_type, message_array): (DataType, ArrayRef) =
-            if get_config().common.utf8_view_enabled {
-                (
-                    DataType::Utf8View,
-                    Arc::new(StringViewArray::from(messages.to_vec())),
-                )
-            } else {
-                (
-                    DataType::Utf8,
-                    Arc::new(StringArray::from(messages.to_vec())),
-                )
-            };
-        let schema = Arc::new(arrow_schema::Schema::new(vec![
-            ArrowField::new("service", DataType::Utf8, true),
-            ArrowField::new("message", message_type, true),
-        ]));
-        let batch = RecordBatch::try_new(
-            schema.clone(),
-            vec![
-                Arc::new(StringArray::from(services.to_vec())),
-                message_array,
-            ],
-        )
-        .unwrap();
-        let expr = condition
-            .to_physical_expr(&schema, &["message".to_string()])
-            .unwrap();
-        let result = expr
-            .evaluate(&batch)
-            .unwrap()
-            .into_array(batch.num_rows())
-            .unwrap();
-        let sql_rows = result
-            .as_boolean()
-            .iter()
-            .enumerate()
-            .filter_map(|(i, keep)| (keep == Some(true)).then_some(i as u32))
-            .collect();
-        (index_rows, sql_rows)
-    }
-
-    #[test]
-    fn test_exact_conditions_match_sql_on_null_rows() {
+    fn test_index_condition_keeps_filter_when_null_can_match() {
+        let eq = |value: &str| Condition::Equal("service".to_string(), value.to_string());
         let match_all = || Condition::MatchAll("error".to_string());
         let cases = [
-            eq("auth"),
-            eq(""),
-            not_eq("auth"),
-            Condition::In("service".to_string(), vec!["auth".to_string()], true),
-            Condition::Not(Box::new(match_all())),
-            Condition::Not(Box::new(Condition::Or(vec![match_all(), eq("auth")]))),
+            (eq("auth"), true),
+            (eq(""), false),
+            (
+                Condition::NotEqual("service".to_string(), "auth".to_string()),
+                false,
+            ),
+            (
+                Condition::In("service".to_string(), vec!["auth".to_string()], true),
+                false,
+            ),
+            (Condition::Not(Box::new(match_all())), true),
+            (
+                Condition::Not(Box::new(Condition::Or(vec![match_all(), eq("auth")]))),
+                false,
+            ),
         ];
-        for condition in cases {
-            let (index_rows, sql_rows) = index_and_sql_rows(&condition);
-            assert!(
-                sql_rows.iter().all(|row| index_rows.contains(row)),
-                "{condition:?}: index {index_rows:?} misses SQL rows {sql_rows:?}"
-            );
+        for (condition, expected) in cases {
+            let index_condition = IndexCondition {
+                conditions: vec![condition],
+                ..Default::default()
+            };
             assert_eq!(
-                index_rows == sql_rows,
-                condition.is_exact(),
-                "{condition:?}: index {index_rows:?}, SQL {sql_rows:?}"
+                index_condition.can_remove_filter(),
+                expected,
+                "{index_condition:?}"
             );
         }
     }

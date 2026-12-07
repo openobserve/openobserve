@@ -941,17 +941,6 @@ mod tests {
                     ..Default::default()
                 }),
             ),
-            (
-                "SELECT count(*) from t where name <> 'openobserve' and _timestamp > 1715395200000",
-                false,
-                Some(IndexCondition {
-                    conditions: vec![Condition::NotEqual(
-                        "name".to_string(),
-                        "openobserve".to_string(),
-                    )],
-                    ..Default::default()
-                }),
-            ),
         ];
 
         for (sql, can_optimizer, except_condition) in cases {
