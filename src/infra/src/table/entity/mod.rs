@@ -119,6 +119,7 @@ pub mod providers;
 pub mod public_dashboard_org_settings;
 pub mod public_dashboard_outbox;
 pub mod public_dashboards;
+pub mod push_relay_registration;
 pub mod query_history;
 pub mod rate_limit_rules;
 pub mod rca_runs;
