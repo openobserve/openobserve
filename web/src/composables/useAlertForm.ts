@@ -2424,7 +2424,10 @@ export function useAlertForm(
 
     if (Object.values(anomalyWindowShareErrors(anomalyConfig.value)).some((e) => e !== null)) {
       activeTab.value = "anomaly-alerting";
-      hooks.showSection?.("notify");
+      // The Alert Window lives on the Advanced tab; landing anywhere else hides the red field.
+      if (hooks.showTab) hooks.showTab("advanced");
+      else hooks.showSection?.("notify");
+      focusOnFirstError();
       toast({
         variant: "error",
         message: t("alerts.messages.fixHighlightedFields"),

@@ -309,7 +309,7 @@ describe("AddAlert — editing an anomaly seeds its stream", () => {
 });
 
 describe("AddAlert — anomaly save gates", () => {
-  it("brings the notify section into view when a window share is out of range", async () => {
+  it("opens the Advanced tab, where the Alert Window lives, when a window share is out of range", async () => {
     wrapper = await mountAnomalyEdit();
     wrapper.vm.anomalyStep2Ref = { validate: async () => true };
     wrapper.vm.anomalyConfig.alert_window_fire_pct = 150;
@@ -318,7 +318,8 @@ describe("AddAlert — anomaly save gates", () => {
 
     await wrapper.vm.saveAnomalyDetection();
 
-    expect(scrollToSection).toHaveBeenCalledWith("notify");
+    expect(wrapper.vm.formTab).toBe("advanced");
+    expect(scrollToSection).not.toHaveBeenCalled();
     expect(anomalyService.update).not.toHaveBeenCalled();
   });
 });
