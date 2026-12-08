@@ -44,11 +44,13 @@ pub enum MemoryConsumer {
     MemoryQueue,
     #[cfg(feature = "enterprise")]
     McpClientMetadataCache,
+    #[cfg(feature = "enterprise")]
+    TelemetryAdvisorSample,
 }
 
 impl MemoryConsumer {
     /// In declaration order, so `consumer as usize` indexes it.
-    pub const ALL: [MemoryConsumer; 12 + cfg!(feature = "enterprise") as usize] = [
+    pub const ALL: [MemoryConsumer; 12 + 2 * cfg!(feature = "enterprise") as usize] = [
         MemoryConsumer::MemTable,
         MemoryConsumer::DataFusionPool,
         MemoryConsumer::FileMemoryCache,
@@ -63,6 +65,8 @@ impl MemoryConsumer {
         MemoryConsumer::MemoryQueue,
         #[cfg(feature = "enterprise")]
         MemoryConsumer::McpClientMetadataCache,
+        #[cfg(feature = "enterprise")]
+        MemoryConsumer::TelemetryAdvisorSample,
     ];
 
     pub fn spec(self) -> ConsumerSpec {
@@ -155,6 +159,14 @@ impl MemoryConsumer {
                 name: "mcp_client_metadata_cache",
                 enabled_on: EnabledOn::AnyNode,
                 ratio_env: "ZO_MEMORY_RATIO_MCP_CLIENT_METADATA_CACHE",
+                ..spec
+            },
+            // Scheduled runs sample on scheduler nodes, Analyse on the node that serves it.
+            #[cfg(feature = "enterprise")]
+            MemoryConsumer::TelemetryAdvisorSample => ConsumerSpec {
+                name: "telemetry_advisor_sample",
+                enabled_on: EnabledOn::QuerierOrScheduler,
+                ratio_env: "ZO_MEMORY_RATIO_TELEMETRY_ADVISOR_SAMPLE",
                 ..spec
             },
         }
@@ -856,6 +868,9 @@ mod tests {
         #[cfg(feature = "enterprise")]
         let cases = cases.map(|(role, mut expected)| {
             expected.push(McpClientMetadataCache);
+            if expected.contains(&MetricsResultCache) {
+                expected.push(TelemetryAdvisorSample);
+            }
             (role, expected)
         });
         for (node_role, expected) in cases {
@@ -1099,6 +1114,8 @@ mod tests {
             (MemoryQueue, 0, 0, Scope::Process, false, ""),
             #[cfg(feature = "enterprise")]
             (McpClientMetadataCache, 0, 0, Scope::Process, false, ""),
+            #[cfg(feature = "enterprise")]
+            (TelemetryAdvisorSample, 0, 0, Scope::Process, false, ""),
         ];
         assert_eq!(cases.len(), MemoryConsumer::ALL.len());
         for ((consumer, on_querier, on_ingester, scope, required, legacy_env), listed) in

@@ -20,8 +20,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use config::meta::{
     stream::StreamType,
     telemetry_advisor::{
-        ANALYSED_STREAM_TYPES, Finding, FindingKind, ObjectRef, RefRole, RowHead, StreamVolume,
-        finding_key, is_product_owned_stream,
+        ANALYSED_STREAM_TYPES, FieldStats, Finding, FindingKind, ObjectRef, RefRole, RowHead,
+        SensitiveHits, StreamSample, StreamVolume, finding_key, is_product_owned_stream,
     },
 };
 use infra::table::entity::advisor_ignores::Model as Ignore;
@@ -172,7 +172,8 @@ pub struct UsageView {
     pub not_checked: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+/// A field's use over the window and, once the stream is sampled, what the sample measured.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, utoipa::ToSchema)]
 pub struct FieldView {
     pub name: String,
     pub data_type: String,
@@ -180,14 +181,61 @@ pub struct FieldView {
     pub filtered: u64,
     pub grouped: u64,
     pub selected: u64,
+    /// Estimates from the sampled files; absent until sampled or when sizes are not available.
+    pub compressed_bytes: Option<u64>,
+    pub share: Option<f64>,
+    /// Sampled rows where the field is null, missing or empty.
+    pub empty_ratio: Option<f64>,
+    pub avg_value_bytes: Option<f64>,
+    pub distinct_in_sample: Option<u64>,
+    /// The last run judged it unused or sensitive, and nobody ignored that.
+    pub unused: bool,
+    pub sensitive: bool,
+    /// Patterns its sampled values matched often enough to count.
+    pub patterns: Vec<SensitiveHits>,
 }
 
-/// No sample is taken yet, so a field has its use but no size.
+/// The field table; the sample's figures come from the stream's latest sample, if any.
 #[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
 pub struct FieldsView {
     pub sampled: bool,
+    pub sample: Option<StreamSample>,
     pub window_days: i32,
+    /// The run whose judgments set `unused` and `sensitive`; a newer sample waits for the next.
+    pub judged_at: Option<i64>,
     pub fields: Page<FieldView>,
+}
+
+/// Fields with few values in the latest sample, the candidates for the value distribution.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, utoipa::ToSchema)]
+pub struct ValueFieldsView {
+    pub sampled: bool,
+    pub sample: Option<StreamSample>,
+    pub fields: Vec<FieldStats>,
+}
+
+/// An Analyse request that was accepted; the sample is written when it finishes.
+#[derive(Clone, Debug, PartialEq, Serialize, utoipa::ToSchema)]
+pub struct AnalyseView {
+    pub status: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldFlag {
+    #[default]
+    All,
+    Unused,
+    Sensitive,
+}
+
+/// Size first once sampled; until then, how often searches use the field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldSort {
+    Size,
+    Name,
+    Queries,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, utoipa::IntoParams)]
@@ -195,6 +243,10 @@ pub struct FieldsView {
 pub struct FieldParams {
     /// Part of the field name.
     pub q: Option<String>,
+    #[param(inline)]
+    pub flag: FieldFlag,
+    #[param(inline)]
+    pub sort: Option<FieldSort>,
     pub page: Option<usize>,
     pub page_size: Option<usize>,
 }
@@ -208,6 +260,68 @@ impl FieldParams {
     }
 }
 
+/// One stream's latest sample, as its rows read back.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LatestSample {
+    pub sample: StreamSample,
+    pub fields: HashMap<String, FieldStats>,
+    pub hits: Vec<SensitiveHits>,
+}
+
+impl LatestSample {
+    /// `None` when the rows hold no sample row, so a stream is never shown as sampled by mistake.
+    pub fn from_rows(rows: &[Value]) -> Option<Self> {
+        let mut latest = Self::default();
+        let mut found = false;
+        for row in rows {
+            match row["kind"].as_str() {
+                Some("stream_sample") => {
+                    latest.sample = serde_json::from_value(row.clone()).ok()?;
+                    found = true;
+                }
+                Some("field_stats") => {
+                    if let Ok(stats) = serde_json::from_value::<FieldStats>(row.clone()) {
+                        latest.fields.insert(stats.field.clone(), stats);
+                    }
+                }
+                Some("sensitive_hits") => {
+                    latest
+                        .hits
+                        .extend(serde_json::from_value::<SensitiveHits>(row.clone()));
+                }
+                _ => {}
+            }
+        }
+        found.then_some(latest)
+    }
+}
+
+/// The open `unused_field` and `sensitive_field` judgments of one stream.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FieldFlags {
+    pub unused: HashSet<String>,
+    pub sensitive: HashSet<String>,
+}
+
+impl FieldFlags {
+    pub fn from_findings(views: &[FindingView]) -> Self {
+        let mut flags = Self::default();
+        for view in views.iter().filter(|v| v.ignore.is_none()) {
+            let field = view.finding.field.clone();
+            match view.finding.kind {
+                FindingKind::UnusedField => {
+                    flags.unused.insert(field);
+                }
+                FindingKind::SensitiveField => {
+                    flags.sensitive.insert(field);
+                }
+                _ => {}
+            }
+        }
+        flags
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, utoipa::ToSchema)]
 pub struct SummaryView {
     pub last_run: Option<LastRun>,
@@ -216,8 +330,8 @@ pub struct SummaryView {
     pub history_from: Option<i64>,
     pub history_to: Option<i64>,
     pub open_by_kind: BTreeMap<String, usize>,
-    /// Sampling comes later, so no stream is sampled yet.
-    pub streams_sampled: u64,
+    /// Streams with a sample from the last 7 days, by stream type.
+    pub streams_sampled: BTreeMap<String, u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
@@ -241,6 +355,9 @@ pub enum ReadError {
     NotFound(String),
     #[error("{0}")]
     Conflict(String),
+    /// The deployment's sampling budget is spent for now.
+    #[error("{0}")]
+    Busy(String),
     #[cfg(feature = "enterprise")]
     #[error(transparent)]
     Authz(#[from] crate::authz::list::AuthzUnavailable),
@@ -262,9 +379,10 @@ pub fn validate_ignore(org: &str, request: &IgnoreRequest) -> Result<(), ReadErr
     {
         return invalid("the Advisor does not judge this stream");
     }
-    let wants_field = request.kind == FindingKind::IndexRemove;
-    if wants_field == request.field.is_empty() {
-        return invalid("index_remove names a field; the other judgments name none");
+    if request.kind.names_field() == request.field.is_empty() {
+        return invalid(
+            "unused_stream and field_count name no field; the other judgments name one",
+        );
     }
     if request
         .reason
@@ -436,11 +554,13 @@ pub fn visible_objects(
     (shown, hidden)
 }
 
-/// Sums per field the window's searches, the internal columns left out.
+/// Sums per field the window's searches and adds the sample's figures; internal columns left out.
 pub fn field_views(
     fields: &[(String, String)],
     index_kinds: &HashMap<String, Vec<String>>,
     refs: &[(String, RefRole, i64, u64)],
+    sample: Option<&LatestSample>,
+    flags: &FieldFlags,
     params: &FieldParams,
 ) -> Page<FieldView> {
     let mut by_field: HashMap<&str, [u64; 3]> = HashMap::new();
@@ -465,6 +585,7 @@ pub fn field_views(
         .map(|(name, data_type)| {
             let [filtered, grouped, selected] =
                 by_field.get(name.as_str()).copied().unwrap_or_default();
+            let stats = sample.and_then(|s| s.fields.get(name));
             FieldView {
                 name: name.clone(),
                 data_type: data_type.clone(),
@@ -472,15 +593,60 @@ pub fn field_views(
                 filtered,
                 grouped,
                 selected,
+                compressed_bytes: stats.and_then(|s| s.compressed_bytes),
+                share: stats.and_then(|s| s.share),
+                empty_ratio: stats.map(|s| s.null_ratio),
+                avg_value_bytes: stats.map(|s| s.avg_value_bytes),
+                distinct_in_sample: stats.map(|s| s.distinct_in_sample),
+                unused: flags.unused.contains(name),
+                sensitive: flags.sensitive.contains(name),
+                patterns: sample
+                    .map(|s| {
+                        s.hits
+                            .iter()
+                            .filter(|h| h.field == *name && h.is_finding())
+                            .cloned()
+                            .collect()
+                    })
+                    .unwrap_or_default(),
             }
         })
+        .filter(|view| match params.flag {
+            FieldFlag::All => true,
+            FieldFlag::Unused => view.unused,
+            FieldFlag::Sensitive => view.sensitive,
+        })
         .collect();
+    let queries = |v: &FieldView| v.filtered + v.grouped + v.selected;
+    let sort = params.sort.unwrap_or(if sample.is_some() {
+        FieldSort::Size
+    } else {
+        FieldSort::Queries
+    });
     views.sort_by(|a, b| {
-        (b.filtered + b.grouped + b.selected)
-            .cmp(&(a.filtered + a.grouped + a.selected))
-            .then_with(|| a.name.cmp(&b.name))
+        let first = match sort {
+            FieldSort::Size => b
+                .compressed_bytes
+                .unwrap_or(0)
+                .cmp(&a.compressed_bytes.unwrap_or(0)),
+            FieldSort::Queries => queries(b).cmp(&queries(a)),
+            FieldSort::Name => std::cmp::Ordering::Equal,
+        };
+        first.then_with(|| a.name.cmp(&b.name))
     });
     paged(views, &params.paging())
+}
+
+/// The fields with few values, by name.
+pub fn value_fields(sample: &LatestSample) -> Vec<FieldStats> {
+    let mut fields: Vec<FieldStats> = sample
+        .fields
+        .values()
+        .filter(|f| f.low_cardinality)
+        .cloned()
+        .collect();
+    fields.sort_by(|a, b| a.field.cmp(&b.field));
+    fields
 }
 
 /// Searches per day, and those whose text did not parse.
@@ -543,6 +709,9 @@ mod tests {
             not_checked: "anomaly_detection".into(),
             unparsed_objects: 0,
             measured_at: 1,
+            pattern_name: String::new(),
+            pattern_id: String::new(),
+            pattern_regex: String::new(),
         };
         stored_row(&head(stream), None, &body)
     }
@@ -683,8 +852,12 @@ mod tests {
         };
         assert!(validate_ignore("acme", &request(FindingKind::IndexRemove, "app", "host")).is_ok());
         assert!(validate_ignore("acme", &request(FindingKind::UnusedStream, "app", "")).is_ok());
+        assert!(
+            validate_ignore("acme", &request(FindingKind::SensitiveField, "app", "msg")).is_ok()
+        );
         for bad in [
             request(FindingKind::IndexRemove, "app", ""),
+            request(FindingKind::UnusedField, "app", ""),
             request(FindingKind::FieldCount, "app", "host"),
             request(FindingKind::UnusedStream, "_o2_advisor_facts", ""),
             request(FindingKind::UnusedStream, "", ""),
@@ -719,8 +892,16 @@ mod tests {
             (String::new(), RefRole::Stream, 1, 9),
             (String::new(), RefRole::Unparsed, 2, 2),
         ];
-        let page = field_views(&fields, &kinds, &refs, &FieldParams::default());
+        let page = field_views(
+            &fields,
+            &kinds,
+            &refs,
+            None,
+            &FieldFlags::default(),
+            &FieldParams::default(),
+        );
         assert_eq!(page.total, 2);
+        assert!(page.items.iter().all(|f| f.share.is_none()));
         assert_eq!(
             (page.items[0].name.as_str(), page.items[0].filtered),
             ("level", 7)
@@ -729,5 +910,99 @@ mod tests {
         let (days, unparsed) = day_queries(&refs);
         assert_eq!(days, vec![DayQueries { day: 1, queries: 9 }]);
         assert_eq!(unparsed, 2);
+    }
+
+    #[test]
+    fn a_sampled_stream_shows_sizes_sorts_by_them_and_filters_by_flag() {
+        let head = head("app");
+        let sample = StreamSample {
+            measured_at: 5,
+            files_sampled: 28,
+            rows_sampled: 28_000,
+            sizes_available: true,
+            ..Default::default()
+        };
+        let stats = |field: &str, bytes: u64, distinct: u64| FieldStats {
+            field: field.into(),
+            field_type: "Utf8".into(),
+            compressed_bytes: Some(bytes),
+            share: Some(bytes as f64 / 100.0),
+            null_ratio: 0.1,
+            avg_value_bytes: 9.0,
+            distinct_in_sample: distinct,
+            low_cardinality: distinct <= 50,
+        };
+        let hit = SensitiveHits {
+            field: "msg".into(),
+            pattern_name: "Email Address".into(),
+            sampled: 100,
+            hits: 40,
+            ..Default::default()
+        };
+        let rows = vec![
+            stored_row(&head, Some(FactKind::StreamSample), &sample),
+            stored_row(&head, Some(FactKind::FieldStats), &stats("level", 5, 3)),
+            stored_row(&head, Some(FactKind::FieldStats), &stats("msg", 60, 900)),
+            stored_row(&head, Some(FactKind::SensitiveHits), &hit),
+        ];
+        let latest = LatestSample::from_rows(&rows).unwrap();
+        assert_eq!(latest.sample, sample);
+        assert!(LatestSample::from_rows(&rows[1..]).is_none());
+        let fields = vec![
+            ("level".to_string(), "Utf8".to_string()),
+            ("msg".to_string(), "Utf8".to_string()),
+            ("new".to_string(), "Utf8".to_string()),
+        ];
+        let refs = vec![("level".to_string(), RefRole::Filter, 1, 9)];
+        let flags = FieldFlags {
+            sensitive: HashSet::from(["msg".to_string()]),
+            ..Default::default()
+        };
+        let all = FieldParams::default();
+        let page = field_views(&fields, &HashMap::new(), &refs, Some(&latest), &flags, &all);
+        let names: Vec<&str> = page.items.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, vec!["msg", "level", "new"]);
+        let msg = &page.items[0];
+        assert_eq!(
+            (msg.share, msg.distinct_in_sample, msg.sensitive),
+            (Some(0.6), Some(900), true)
+        );
+        assert_eq!(msg.patterns.len(), 1);
+        assert_eq!(page.items[2].compressed_bytes, None);
+        let sensitive = FieldParams {
+            flag: FieldFlag::Sensitive,
+            ..Default::default()
+        };
+        assert_eq!(
+            field_views(
+                &fields,
+                &HashMap::new(),
+                &refs,
+                Some(&latest),
+                &flags,
+                &sensitive
+            )
+            .total,
+            1
+        );
+        let by_queries = FieldParams {
+            sort: Some(FieldSort::Queries),
+            ..Default::default()
+        };
+        assert_eq!(
+            field_views(
+                &fields,
+                &HashMap::new(),
+                &refs,
+                Some(&latest),
+                &flags,
+                &by_queries
+            )
+            .items[0]
+                .name,
+            "level"
+        );
+        let few: Vec<String> = value_fields(&latest).into_iter().map(|f| f.field).collect();
+        assert_eq!(few, vec!["level"]);
     }
 }

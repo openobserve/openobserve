@@ -15,20 +15,30 @@
 
 //! The enterprise run's reads and writes, which need search, the writer and the saved objects.
 
+use std::sync::{
+    Arc, LazyLock,
+    atomic::{AtomicU64, Ordering},
+};
+
 use config::{
     META_ORG_ID,
+    memory::{MemoryConsumer, memory_budget},
     meta::{
         search::SearchEventType,
         self_reporting::usage::USAGE_STREAM,
-        stream::StreamType,
+        stream::{PartitionTimeLevel, StreamType},
         telemetry_advisor::{ANALYSED_STREAM_TYPES, SELF_SEARCH_FILTER, is_product_owned_stream},
     },
 };
+use datafusion::parquet::file::metadata::ParquetMetaData;
 use o2_enterprise::enterprise::telemetry_advisor::{
-    AdvisorPort, HistoryChunk, HistoryRow, Inventory, SavedObject, SavedQuery, StreamEntry,
+    AdvisorPort, HistoryChunk, HistoryRow, Inventory, PatternSpec, RowWindow, SampledRows,
+    SavedObject, SavedQuery, StoredFile, StreamEntry,
 };
 use serde_json::Value;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+use super::{sample_io, sensitive_patterns::sensitive_patterns};
 use crate::{
     ingestion::feature_writer::{self, GrpcTransport, WriterToken},
     metrics::usage::{SavedObjectQuery, org_object_queries},
@@ -37,6 +47,12 @@ use crate::{
 
 /// A chunk keeps this many distinct texts; the searches past it are counted, not parsed.
 const HISTORY_TEXTS_PER_CHUNK: usize = 10_000;
+
+/// Sampled rows held on this node, in bytes, bounded by the consumer's quota.
+static SAMPLE_MEMORY: LazyLock<(Arc<Semaphore>, usize)> = LazyLock::new(|| {
+    let quota = memory_budget().quota(MemoryConsumer::TelemetryAdvisorSample);
+    (Arc::new(Semaphore::new(quota)), quota)
+});
 
 pub struct CoreAdvisorPort {
     token: WriterToken,
@@ -162,6 +178,120 @@ impl AdvisorPort for CoreAdvisorPort {
         infra::table::advisor_configs::set_history(conn, org, from, to).await?;
         Ok(())
     }
+
+    async fn files(
+        &self,
+        org: &str,
+        stream_type: StreamType,
+        stream: &str,
+        start: i64,
+        end: i64,
+    ) -> Result<Vec<StoredFile>, anyhow::Error> {
+        let trace_id = config::ider::generate_trace_id();
+        let files = search_service::file_list::query(
+            &trace_id,
+            org,
+            stream_type,
+            stream,
+            PartitionTimeLevel::Unset,
+            start,
+            end,
+        )
+        .await?;
+        Ok(files
+            .into_iter()
+            .filter(|file| !file.deleted)
+            .map(|file| StoredFile {
+                account: file.account,
+                key: file.key,
+                min_ts: file.meta.min_ts,
+                size: u64::try_from(file.meta.compressed_size).unwrap_or(0),
+            })
+            .collect())
+    }
+
+    async fn read_footer(
+        &self,
+        file: &StoredFile,
+    ) -> Result<(Arc<ParquetMetaData>, u64), anyhow::Error> {
+        // The file list's size is not trusted to locate the footer; the object's own size is.
+        let size = infra::storage::head(&file.account, &file.key).await?.size;
+        let mut reader = sample_io::StoredFile {
+            size,
+            ..stored(file)
+        };
+        let metadata = sample_io::read_footer(&mut reader).await?;
+        Ok((metadata, reader.fetched.load(Ordering::Relaxed)))
+    }
+
+    async fn read_window(
+        &self,
+        file: &StoredFile,
+        metadata: Arc<ParquetMetaData>,
+        window: RowWindow,
+        estimate: usize,
+    ) -> Result<SampledRows, anyhow::Error> {
+        let reservation = reserve_sample_memory(estimate).await?;
+        let reader = stored(file);
+        let fetched = reader.fetched.clone();
+        let batch = sample_io::read_window(
+            reader,
+            metadata,
+            window.row_group,
+            window.offset,
+            window.len,
+        )
+        .await?;
+        Ok(SampledRows {
+            batch,
+            bytes_read: fetched.load(Ordering::Relaxed),
+            reservation: Some(reservation),
+        })
+    }
+
+    async fn patterns(&self, org: &str) -> Result<Vec<PatternSpec>, anyhow::Error> {
+        let own = infra::table::re_pattern::list_by_org(org).await?;
+        Ok(own
+            .into_iter()
+            .map(|p| PatternSpec {
+                id: p.id,
+                name: p.name,
+                regex: p.pattern,
+            })
+            .chain(sensitive_patterns().iter().map(|p| PatternSpec {
+                id: String::new(),
+                name: p.name.clone(),
+                regex: p.regex.clone(),
+            }))
+            .collect())
+    }
+}
+
+/// Bytes of sampled rows this node holds now, for the memory budget's gauge.
+pub fn sample_bytes_held() -> usize {
+    let (semaphore, quota) = &*SAMPLE_MEMORY;
+    quota.saturating_sub(semaphore.available_permits())
+}
+
+/// Waits for room in the node's sample memory; a window larger than the quota waits for all of it.
+async fn reserve_sample_memory(bytes: usize) -> Result<OwnedSemaphorePermit, anyhow::Error> {
+    let (semaphore, quota) = &*SAMPLE_MEMORY;
+    if *quota == 0 {
+        anyhow::bail!(
+            "sampling is off on this node: ZO_MEMORY_RATIO_TELEMETRY_ADVISOR_SAMPLE is 0"
+        );
+    }
+    let permits = u32::try_from(bytes.clamp(1, *quota)).unwrap_or(u32::MAX);
+    Ok(semaphore.clone().acquire_many_owned(permits).await?)
+}
+
+fn stored(file: &StoredFile) -> sample_io::StoredFile {
+    sample_io::StoredFile {
+        account: file.account.clone(),
+        key: file.key.clone(),
+        size: file.size,
+        fetched: Arc::new(AtomicU64::new(0)),
+    }
 }
 
 async fn inventory(
@@ -205,9 +335,11 @@ fn saved_query(query: SavedObjectQuery) -> SavedQuery {
         SavedObjectQuery::Stream {
             stream_type,
             stream,
+            fields,
         } => SavedQuery::Stream {
             stream_type: StreamType::from(stream_type.as_str()),
             stream,
+            fields,
         },
     }
 }

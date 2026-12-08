@@ -41,6 +41,16 @@ pub const ANALYSED_STREAM_TYPES: [StreamType; 3] =
     [StreamType::Logs, StreamType::Metrics, StreamType::Traces];
 /// Kinds of saved object no extractor reads, named in every judgment that rests on saved objects.
 pub const NOT_CHECKED_OBJECT_KINDS: [&str; 2] = ["anomaly_detection", "saved_views"];
+/// Stream types the scheduled sample and Analyse read files of.
+pub const SAMPLED_STREAM_TYPES: [StreamType; 2] = [StreamType::Logs, StreamType::Metrics];
+/// A field holding at least this share of a stream's bytes can be judged unused.
+pub const UNUSED_FIELD_MIN_SHARE: f64 = 0.05;
+/// More distinct values than this in the sample make a filtered field worth an index.
+pub const LOW_CARDINALITY_MAX_DISTINCT: u64 = 50;
+pub const LOW_CARDINALITY_MAX_EMPTY: f64 = 0.5;
+/// A sensitive judgment needs this many matching values and this share of the scanned ones.
+pub const SENSITIVE_MIN_HITS: u64 = 5;
+pub const SENSITIVE_MIN_RATIO: f64 = 0.01;
 
 /// A partial config update: an absent field keeps its stored value, and a typo is refused.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, utoipa::ToSchema)]
@@ -73,6 +83,9 @@ pub enum FactKind {
     StreamVolume,
     FieldRefs,
     ObjectRefs,
+    StreamSample,
+    FieldStats,
+    SensitiveHits,
 }
 
 /// One per run, written last, so its absence means the run did not finish.
@@ -159,6 +172,71 @@ pub struct ObjectRef {
     pub fields: String,
     /// False when only an unparsed query names the stream.
     pub parsed: bool,
+    /// A builder query whose fields were not read, so any field of the stream may be in use.
+    #[serde(default)]
+    pub stream_only: bool,
+}
+
+/// One sample of a stream; its `field_stats` and `sensitive_hits` rows share its `_timestamp`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct StreamSample {
+    pub measured_at: i64,
+    pub files_sampled: u64,
+    pub rows_sampled: u64,
+    pub bytes_read: u64,
+    /// False when no sampled file had per-column sizes, as with Vortex files.
+    pub sizes_available: bool,
+    /// Files picked but not read: a format without row access, or a failed read.
+    pub files_skipped: u64,
+    /// Started by Analyse rather than by the scheduled run.
+    pub manual: bool,
+}
+
+/// A field or label as one sample saw it; sizes are ratios of the sampled files, so estimates.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct FieldStats {
+    pub field: String,
+    pub field_type: String,
+    /// Absent when the sampled files had no per-column sizes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compressed_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share: Option<f64>,
+    /// Sampled rows where the field is null, missing or an empty string.
+    pub null_ratio: f64,
+    pub avg_value_bytes: f64,
+    /// Counting stops at a cap, so a field with many values shows a floor.
+    pub distinct_in_sample: u64,
+    pub low_cardinality: bool,
+}
+
+impl FieldStats {
+    /// At most 50 distinct values and at most half of the rows empty, decided by data alone.
+    pub fn is_low_cardinality(distinct: u64, null_ratio: f64) -> bool {
+        distinct > 0
+            && distinct <= LOW_CARDINALITY_MAX_DISTINCT
+            && null_ratio <= LOW_CARDINALITY_MAX_EMPTY
+    }
+}
+
+/// How many scanned values of one field matched one pattern; never a value.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct SensitiveHits {
+    pub field: String,
+    pub pattern_name: String,
+    /// The org's own pattern; empty for one from the Advisor's list.
+    pub pattern_id: String,
+    pub pattern_regex: String,
+    /// Non-empty values of the field that were scanned.
+    pub sampled: u64,
+    pub hits: u64,
+}
+
+impl SensitiveHits {
+    pub fn is_finding(&self) -> bool {
+        self.hits >= SENSITIVE_MIN_HITS
+            && self.hits as f64 >= SENSITIVE_MIN_RATIO * self.sampled as f64
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
@@ -167,6 +245,9 @@ pub enum FindingKind {
     UnusedStream,
     IndexRemove,
     FieldCount,
+    UnusedField,
+    IndexAdd,
+    SensitiveField,
 }
 
 impl FindingKind {
@@ -175,7 +256,15 @@ impl FindingKind {
             Self::UnusedStream => "unused_stream",
             Self::IndexRemove => "index_remove",
             Self::FieldCount => "field_count",
+            Self::UnusedField => "unused_field",
+            Self::IndexAdd => "index_add",
+            Self::SensitiveField => "sensitive_field",
         }
+    }
+
+    /// Whether the judgment is about one field rather than the whole stream.
+    pub fn names_field(self) -> bool {
+        !matches!(self, Self::UnusedStream | Self::FieldCount)
     }
 }
 
@@ -187,6 +276,9 @@ impl std::str::FromStr for FindingKind {
             "unused_stream" => Ok(Self::UnusedStream),
             "index_remove" => Ok(Self::IndexRemove),
             "field_count" => Ok(Self::FieldCount),
+            "unused_field" => Ok(Self::UnusedField),
+            "index_add" => Ok(Self::IndexAdd),
+            "sensitive_field" => Ok(Self::SensitiveField),
             other => Err(format!("unknown finding kind {other}")),
         }
     }
@@ -209,7 +301,15 @@ pub struct Finding {
     pub not_checked: String,
     /// Saved-object queries in the org that could not be parsed.
     pub unparsed_objects: u64,
+    /// For a judgment from a sample, the sample's time.
     pub measured_at: i64,
+    /// The pattern a `sensitive_field` matched; an empty id means the Advisor's own list.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pattern_name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pattern_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pattern_regex: String,
 }
 
 pub fn finding_key(
@@ -371,6 +471,39 @@ mod tests {
         for stream in ["default", "k8s_logs", "o2_app", "_my_logs", "advisor_facts"] {
             assert!(!is_product_owned_stream("acme", stream), "{stream}");
         }
+    }
+
+    #[test]
+    fn finding_kinds_round_trip_and_say_whether_they_name_a_field() {
+        for kind in [
+            FindingKind::UnusedStream,
+            FindingKind::IndexRemove,
+            FindingKind::FieldCount,
+            FindingKind::UnusedField,
+            FindingKind::IndexAdd,
+            FindingKind::SensitiveField,
+        ] {
+            assert_eq!(kind.as_str().parse::<FindingKind>(), Ok(kind));
+            assert_eq!(serde_json::to_value(kind).unwrap(), kind.as_str());
+        }
+        assert!(!FindingKind::UnusedStream.names_field());
+        assert!(FindingKind::SensitiveField.names_field());
+    }
+
+    #[test]
+    fn few_values_and_sensitive_hits_follow_their_fixed_thresholds() {
+        assert!(FieldStats::is_low_cardinality(50, 0.5));
+        assert!(!FieldStats::is_low_cardinality(51, 0.0));
+        assert!(!FieldStats::is_low_cardinality(3, 0.51));
+        assert!(!FieldStats::is_low_cardinality(0, 0.0));
+        let hits = |hits, sampled| SensitiveHits {
+            hits,
+            sampled,
+            ..Default::default()
+        };
+        assert!(hits(5, 500).is_finding());
+        assert!(!hits(4, 10).is_finding());
+        assert!(!hits(5, 501).is_finding());
     }
 
     #[test]

@@ -18,6 +18,7 @@
 #[cfg(feature = "enterprise")]
 pub mod port;
 pub mod read;
+pub mod sample_io;
 pub mod sensitive_patterns;
 #[cfg(feature = "enterprise")]
 pub mod service;
