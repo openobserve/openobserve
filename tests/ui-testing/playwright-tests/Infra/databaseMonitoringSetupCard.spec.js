@@ -1,0 +1,105 @@
+// databaseMonitoringSetupCard.spec.js
+// E2E tests for the hosting-aware Postgres setup card
+// (Data sources -> Databases -> Postgres), the DBM onboarding entry point.
+//
+// WHAT THESE COVER, AND WHY THESE
+// -------------------------------
+//   P0 tabs       One tab per hosting, the first selected. A card that opens on
+//                 nothing, or drops a tab, sends every user down the wrong path.
+//   P0 log steps  Deadlock and auto_explain capture read the server log file.
+//                 Managed hostings (RDS, Aurora, Cloud SQL, AlloyDB, Azure)
+//                 expose no file, so those steps MUST NOT render there — a user
+//                 who follows them gets a collector that reports healthy and
+//                 ingests nothing. Self-hosted must still show them.
+//   P0 installer  Kubernetes-hosted Postgres has no one-command path (the
+//                 installer cannot run in a cluster), so the Auto/Manual toggle
+//                 hides and the manual steps are what the user sees.
+//   P1 deep link  `?hosting=<id>` pre-selects a tab, so docs and support can
+//                 link straight to a hosting.
+//   P1 inputs     The endpoint typed on a managed tab flows into the psql
+//                 command; a stale command is the most-copied wrong thing.
+//
+// DATA DEPENDENCY: none. The card is static content; nothing is ingested.
+
+const { test, expect } = require('../utils/enhanced-baseFixtures.js');
+const testLogger = require('../utils/test-logger.js');
+const PageManager = require('../../pages/page-manager.js');
+const { PG_HOSTINGS } = require('../../pages/dbmPages/dbmSetupCardPage.js');
+
+test.describe('Database Monitoring — Postgres setup card', () => {
+  test.describe.configure({ mode: 'parallel' });
+  let pm;
+  let card;
+
+  test.beforeEach(async ({ page }, testInfo) => {
+    testLogger.testStart(testInfo.title, testInfo.file);
+    pm = new PageManager(page);
+    card = pm.dbmSetupCardPage;
+  });
+
+  test.afterEach(async ({}, testInfo) => {
+    testLogger.testEnd(testInfo.title, testInfo.status);
+  });
+
+  test('P0: renders one tab per hosting, with the first selected and described', {
+    tag: ['@dbm', '@ingestion', '@smoke', '@P0', '@all'],
+  }, async () => {
+    await card.navigate();
+    for (const id of PG_HOSTINGS) {
+      await expect(card.hostingTab(id)).toBeVisible();
+    }
+    await card.expectHostingSelected(PG_HOSTINGS[0]);
+    await expect(card.hostingDesc).not.toBeEmpty();
+  });
+
+  test('P0: self-hosted shows the log-file steps and the Auto/Manual toggle', {
+    tag: ['@dbm', '@ingestion', '@P0', '@all'],
+  }, async () => {
+    await card.navigate();
+    await card.expectHostingSelected('self-hosted');
+    await expect(card.modeToggle).toBeVisible();
+    await expect(card.autoExplainStep).toBeVisible();
+    await expect(card.checkLogsStep).toBeVisible();
+    await expect(card.checkStep).toHaveCount(0);
+  });
+
+  test('P0: RDS hides the log-file steps and says why', {
+    tag: ['@dbm', '@ingestion', '@P0', '@all'],
+  }, async () => {
+    await card.navigate();
+    await card.selectHosting('rds');
+    await expect(card.autoExplainStep).toHaveCount(0);
+    await expect(card.checkLogsStep).toHaveCount(0);
+    await expect(card.checkStep).toBeVisible();
+    await expect(card.hostingDesc).toContainText('log file');
+  });
+
+  test('P0: Kubernetes has no installer path, so the mode toggle is hidden', {
+    tag: ['@dbm', '@ingestion', '@P0', '@all'],
+  }, async () => {
+    await card.navigate();
+    await card.selectHosting('kubernetes');
+    await expect(card.modeToggle).toHaveCount(0);
+    await expect(card.step('kubernetes', 'quick-install')).toHaveCount(0);
+    await expect(card.step('kubernetes', 'install')).toBeVisible();
+  });
+
+  test('P1: ?hosting= opens the card on that tab', {
+    tag: ['@dbm', '@ingestion', '@P1', '@all'],
+  }, async () => {
+    await card.navigate({ query: { hosting: 'rds' } });
+    await card.expectHostingSelected('rds');
+    await expect(card.checkStep).toBeVisible();
+  });
+
+  test('P1: the RDS endpoint typed into the role step flows into its psql command', {
+    tag: ['@dbm', '@ingestion', '@P1', '@all'],
+  }, async () => {
+    await card.navigate({ query: { hosting: 'rds' } });
+    const endpoint = 'orders.abc123.eu-west-1.rds.amazonaws.com';
+    await card.inputField('rds', 'prepare', 'rdsHost').fill(endpoint);
+    const code = card.stepCode('rds', 'prepare');
+    await expect(code).toContainText(`host=${endpoint}`);
+    await expect(code).toContainText('sslmode=require');
+  });
+});
