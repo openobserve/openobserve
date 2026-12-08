@@ -257,6 +257,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <template #expansion="{ row }">
               <JsonPreview
                 :value="row"
+                class="px-2 py-1.5"
                 mode="expanded"
                 :stream-name="jsonPreviewStreamName"
                 :highlight-query="highlightQuery"
