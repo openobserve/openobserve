@@ -273,6 +273,63 @@ describe("OTime", () => {
       expect(wrapper.find('[role="alert"]').exists()).toBe(false);
     });
 
+    it("emits a full time as it is typed when commitWhileTyping is set", async () => {
+      wrapper = mount(OTime, {
+        attachTo: document.body,
+        props: {
+          format24: true,
+          withSeconds: true,
+          commitWhileTyping: true,
+          modelValue: "09:00:00",
+        },
+      });
+      const input = wrapper.find('input[type="text"]');
+      (input.element as HTMLInputElement).value = "14:0";
+      await input.trigger("input");
+      expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+
+      (input.element as HTMLInputElement).value = "14:00:00";
+      await input.trigger("input");
+      expect(wrapper.emitted("update:modelValue")?.at(-1)).toEqual(["14:00:00"]);
+      expect(wrapper.emitted("change")?.at(-1)).toEqual(["14:00:00"]);
+      expect((input.element as HTMLInputElement).value).toBe("14:00:00");
+    });
+
+    it("waits for the commit before emitting a typed time by default", async () => {
+      wrapper = mount(OTime, {
+        attachTo: document.body,
+        props: { format24: true, withSeconds: true, modelValue: "09:00:00" },
+      });
+      const input = wrapper.find('input[type="text"]');
+      (input.element as HTMLInputElement).value = "14:00:00";
+      await input.trigger("input");
+      expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+
+      await input.trigger("change");
+      expect(wrapper.emitted("update:modelValue")?.at(-1)).toEqual(["14:00:00"]);
+    });
+
+    it("shows a clock pick over refused text when the pick equals the value", async () => {
+      wrapper = mount(OTime, {
+        attachTo: document.body,
+        props: { format24: true, modelValue: "14:00" },
+      });
+      const input = wrapper.find('input[type="text"]');
+      (input.element as HTMLInputElement).value = "99:99";
+      await input.trigger("change");
+      await openPopup(wrapper);
+      const face = document.body.querySelector('[data-test="otime-clock-face"]')!;
+      const hour = Array.from(face.querySelectorAll('g[role="button"]')).find(
+        (g) => g.querySelector("text")?.textContent?.trim() === "14",
+      )!;
+      hour.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await flushPromises();
+
+      expect(wrapper.emitted("update:modelValue")?.at(-1)).toEqual(["14:00"]);
+      expect((input.element as HTMLInputElement).value).toBe("14:00");
+      expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    });
+
     it("links a caller's error message to the input", () => {
       wrapper = mount(OTime, {
         attachTo: document.body,

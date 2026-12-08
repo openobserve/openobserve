@@ -32,6 +32,7 @@ const props = withDefaults(defineProps<TimeProps>(), {
   clearable: false,
   withSeconds: false,
   format24: false,
+  commitWhileTyping: false,
 });
 
 const emit = defineEmits<TimeEmits>();
@@ -232,6 +233,8 @@ function emitCurrentValue() {
   const str = props.withSeconds
     ? `${h}:${m}:${String(internalSecond.value).padStart(2, "0")}`
     : `${h}:${m}`;
+  // The model watcher skips a pick equal to the value, which would leave refused text showing.
+  text24.value = str;
   emit("update:modelValue", str);
   emit("change", str);
 }
@@ -297,6 +300,22 @@ function handleText24Change(e: Event) {
   text24.value = str;
   emit("update:modelValue", str);
   emit("change", str);
+}
+
+// Only a full time emits, so the model equals the text and the field is not rewritten mid-typing.
+function handleText24Input(e: Event) {
+  if (!props.commitWhileTyping) return;
+  const val = (e.target as HTMLInputElement).value;
+  const full = props.withSeconds ? /^\d{2}:\d{2}:\d{2}$/ : /^\d{2}:\d{2}$/;
+  const parsed = full.test(val) ? parseTyped(val) : null;
+  if (!parsed) return;
+  typedError.value = null;
+  internalHour.value = parsed.h;
+  internalMinute.value = parsed.min;
+  internalSecond.value = parsed.s;
+  text24.value = val;
+  emit("update:modelValue", val);
+  emit("change", val);
 }
 
 // ── Native time input handler ───────────────────────────────
@@ -404,6 +423,7 @@ const fieldClasses = computed(() => [
             'text-datepicker-text min-w-0 flex-1 bg-transparent ps-2 outline-none',
             clearable ? 'pe-2' : 'pe-3',
           ]"
+          @input="handleText24Input"
           @change="handleText24Change"
           @focus="emit('focus', $event)"
           @blur="emit('blur', $event)"
