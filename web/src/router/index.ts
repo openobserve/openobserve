@@ -155,7 +155,11 @@ export default function (store: any) {
 
   // Route names keep RUM view names low-cardinality; paths embed entity ids.
   router.afterEach((to: any, from: any, failure: any) => {
-    if (!failure && to.name) callRum((rum) => rum.setViewName(String(to.name)));
+    if (!failure && to.name) {
+      // Only the name is captured, so a queued call does not keep the route object alive.
+      const viewName = String(to.name);
+      callRum((rum) => rum.setViewName(viewName));
+    }
     if (failure) return;
     noteNavigation(to, from);
     const organizations = store.state.organizations ?? [];
