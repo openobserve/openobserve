@@ -394,7 +394,18 @@ function holdReasonOf(turn: string, blocked: boolean): QueueHoldReason | null {
 function joined(items: QueuedMessage[]): ComposerSnapshot {
   const [first] = items;
   const chips = new Map<string, ComposerSnapshot["chips"][number]>();
-  for (const item of items) for (const chip of item.snapshot.chips) chips.set(chip.id, chip);
+  // Each text loses its leading blanks and follows the ones before it, so its tokens move by as much.
+  let at = 0;
+  for (const item of items) {
+    const { text } = item.snapshot;
+    const shift = at - (text.length - text.trimStart().length);
+    for (const chip of item.snapshot.chips)
+      chips.set(
+        chip.id,
+        typeof chip.tokenAt === "number" ? { ...chip, tokenAt: chip.tokenAt + shift } : chip,
+      );
+    at += text.trim().length + 2;
+  }
   const removed = new Set(items.flatMap((item) => item.snapshot.removedPageKeys ?? []));
   // Each part names its steer, so the server drops a copy of one that already reached the agent.
   const queuedParts = items.flatMap(

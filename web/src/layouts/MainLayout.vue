@@ -185,12 +185,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <div
               v-else
               data-test="main-content-pending"
-              aria-busy="true"
               class="flex h-full flex-1 flex-col gap-3 overflow-hidden p-4"
             >
-              <OSkeleton type="text" class="h-6 w-48" />
-              <OSkeleton class="h-8 w-full" />
-              <OSkeleton v-for="n in 8" :key="n" class="h-9 w-full" />
+              <span role="status" class="sr-only">{{ t("components.skeleton.loading") }}</span>
+              <OSkeleton type="text" class="h-6 w-48" aria-hidden="true" />
+              <OSkeleton class="h-8 w-full" aria-hidden="true" />
+              <OSkeleton v-for="n in 8" :key="n" class="h-9 w-full" aria-hidden="true" />
             </div>
           </div>
         </main>
@@ -292,6 +292,7 @@ import { setLanguage } from "../utils/cookies";
 import { getLocale, loadSecurityMessages, securityMessagesRevision } from "../locales";
 
 import { assistantSignOut } from "@/utils/assistant/assistantSignOut";
+import { askOrigin } from "@/composables/assistant/pure";
 import MainLayoutOpenSourceMixin from "@/mixins/mainLayout.mixin";
 import MainLayoutCloudMixin from "@/enterprise/mixins/mainLayout.mixin";
 
@@ -1834,10 +1835,13 @@ export default defineComponent({
     };
 
     // A page's `sendToAiChat` payload goes through the one door as chips and text.
-    const relayToChat = (value: unknown, _append = true, autoSend = false) =>
+    const relayToChat = (value: unknown, _append = true, autoSend = false) => {
+      // Read at the click: the user may leave the page while the assistant chunk loads.
+      const origin = askOrigin(router.currentRoute.value);
       void import("@/composables/assistant").then((m) =>
-        m.openAssistant(m.legacyRelayArgs(value, autoSend)),
+        m.openAssistant(m.legacyRelayArgs(value, autoSend, origin)),
       );
+    };
 
     const mainPanelClasses = computed(() => [
       "min-w-0 flex-1 outline-none",

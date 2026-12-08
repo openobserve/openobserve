@@ -51,6 +51,7 @@ import type {
   Sid,
 } from "./assistantStore.types";
 import { timeWindowOf } from "./context/contextChips";
+import { chipsLeftBehind } from "./context/legacyPayloadToChips";
 import type { TurnLockReason } from "./lifecycle";
 import { projectRecord, type StoredTurn } from "./record";
 import { getAssistantRuntime } from "./runtime";
@@ -120,6 +121,8 @@ export type OpenAssistantCall = (
 ) & {
   /** The `userOrgKey` the payload was built under; a stale tab's payload is refused. */
   userOrgKey?: string;
+  /** The navigation count at an Ask's click; any navigation since refuses it. */
+  navigation?: number;
   /** A finished answer the door hands over; the new chat shows it and the server stores it. */
   seed?: StoredTurn[];
 };
@@ -133,6 +136,10 @@ export interface OpenAssistantEnv {
   pushRoute(to: RouteLocationRaw): void;
   /** The current route's query, so the full view keeps `org_identifier` and Home's other keys. */
   routeQuery?(): LocationQuery;
+  /** The current route's path; an Ask bound to another page is refused. */
+  routePath?(): string | undefined;
+  /** The navigation count now, against an Ask's count at its click. */
+  navigation?(): number;
   lgUp(): boolean;
   currentOrg(): string | null;
   now(): number;
@@ -197,6 +204,11 @@ function runDoor(env: OpenAssistantEnv, args: OpenAssistantCall): OpenAssistantR
     trackAssistant("ai_entry_clicked", entryProps(args, null, gate));
     notify(env, "assistant.entry.orgChanged");
     return { ok: false, reason: "org_changed" };
+  }
+  // The page an Ask was clicked on was left while the assistant loaded, even if the user came back.
+  if (leftItsPage(env, args)) {
+    trackAssistant("ai_entry_clicked", entryProps(args, null, gate));
+    return { ok: false, reason: "page_left" };
   }
   // A host that cannot give the dock its minimum beside the editor opens the sidebar instead.
   const narrow = !!args.dockHost && args.container !== "sidebar" && !dockFits(env, args.dockHost);
@@ -556,6 +568,13 @@ function isForeignPayload(env: OpenAssistantEnv, args: OpenAssistantCall): boole
   return (args.payload?.chips ?? []).some((chip) => !!chip.ref?.org && chip.ref.org !== org);
 }
 
+function leftItsPage(env: OpenAssistantEnv, args: OpenAssistantCall): boolean {
+  const now = env.navigation?.();
+  if (args.navigation !== undefined && now !== undefined && now !== args.navigation) return true;
+  const path = env.routePath?.();
+  return path !== undefined && chipsLeftBehind(args.payload?.chips ?? [], path).length > 0;
+}
+
 function isGateReason(gate: GateCode): gate is Extract<GateCode, GateReason> {
   return REPORTED_GATES.has(gate);
 }
@@ -603,6 +622,7 @@ function doorKey(env: OpenAssistantEnv, args: OpenAssistantCall): string {
     args.dockHost ?? null,
     args.payload?.text ?? null,
     args.payload?.title ?? null,
+    args.navigation ?? null,
     chips,
   ]);
 }

@@ -8217,7 +8217,7 @@
       "keepDraft": "Taslağı sakla",
       "addPanelDot": "Panel ekle · kaydedilmemiş taslak",
       "panelDot": "Bu tarayıcıda kaydedilmemiş değişiklikler var",
-      "panelActionsDot": "Panel işlemleri · kaydedilmemiş taslak",
+      "panelActionsDot": "{title} için işlemler · kaydedilmemiş taslak",
       "keepFailed": "Bu tarayıcının depolama alanı dolu veya kullanılamıyor olduğundan taslak saklanamadı. Paneli kaydedin veya değişikliklerinizi atın.",
       "panelMissingOnSave": "Bu panel artık panoda yok. Panoyu yeniden yükleyin ve paneli tekrar ekleyin."
     },
@@ -10102,7 +10102,9 @@
       "exitAnnotationsMode": "Açıklama Modundan Çık",
       "addAnnotations": "Açıklama Ekle",
       "dependentAdhocVariableWarning": "Bazı dinamik değişkenler uygulanmadı çünkü alan sorgunun akışında mevcut değil. Bu paneli oluşturmak için çalıştırılan değişkenler ve sorguların tüm ayrıntılarını görmek için Sorgu Denetçisi'ni açın.",
-      "refreshCacheReload": "Önbelleği Yenile ve Yeniden Yükle",
+      "refreshCacheReload": "Önbelleği yenile ve yeniden yükle",
+      "editPanel": "Paneli düzenle",
+      "actionsFor": "{title} için işlemler",
       "exploreCreateAlert": "Uyarı oluştur",
       "exploreAddToDashboard": "Gösterge panosuna ekle",
       "redirectingToLogs": "Günlük sayfasına yönlendiriliyor",
@@ -10725,14 +10727,14 @@
     "refreshPanel": "Paneli Yenile",
     "refreshToApplyVariables": "En son değişken değişikliklerini uygulamak için yenileyin",
     "refresh": "Yenile",
-    "editLayout": "Düzeni Düzenle",
+    "editLayout": "Düzeni düzenle",
     "duplicate": "Çoğalt",
-    "deletePanel": "Paneli Sil",
-    "queryInspector": "Sorgu Denetçisi",
+    "deletePanel": "Paneli sil",
+    "queryInspector": "Sorgu denetçisi",
     "downloadAsCSV": "CSV olarak indir",
     "downloadAsJSON": "JSON olarak indir",
-    "goToLogs": "Günlüklere Git",
-    "moveToAnotherTab": "Başka Sekmeye Taşı",
+    "goToLogs": "Günlüklere git",
+    "moveToAnotherTab": "Başka bir sekmeye taşı",
     "deletePanelTitle": "Paneli Sil",
     "deletePanelMessage": "{name} panelini silmek istediğinizden emin misiniz?",
     "movePanelTitle": "Paneli Başka Bir Sekmeye Taşı",
@@ -10953,8 +10955,7 @@
       "openAlert": "Uyarıyı aç",
       "creditsUsedUp": "Yapay zeka kredileri tükendi, bu nedenle hiçbir şey gönderilmedi",
       "firstRun": {
-        "title": "Henüz veri yok · ilk günlüklerinizi, metriklerinizi veya izlerinizi gönderin",
-        "note": "Ana Sayfa, bir hizmet veri gönderdiğinde kendiliğinden dolar: Şimdi ve uyarı olmayan Sorunlar. Bunu oluşturmak yapay zeka gerektirmez."
+        "title": "Henüz veri yok · ilk günlüklerinizi, metriklerinizi veya izlerinizi gönderin"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },
@@ -11218,22 +11219,22 @@
     "capabilities": {
       "query": {
         "title": "Sorgu yaz",
-        "description": "Günlükler, izler, RUM için SQL veya metrikler için PromQL.",
+        "description": "Günlükler, izler veya metrikler için SQL ya da PromQL.",
         "prompt": "Bir sorgu yazmama yardım et"
       },
       "incident": {
         "title": "Sorunları araştır",
-        "description": "Günlükler, izler ve uyarılar arasında kök neden analizi — ör. \"gateway-5xx neden tetiklendi?\"",
+        "description": "Günlükler ve izler genelinde kök neden uyarıları.",
         "prompt": "Bir vakayı araştırmama yardım et"
       },
       "dashboard": {
         "title": "Gösterge panosu oluştur",
-        "description": "Bir konudan — örn. “K8s düğüm durumu: CPU, bellek, yeniden başlatmalar”. Ayrıca paneller oluşturur.",
+        "description": "Bir konudan gösterge panoları ve paneller.",
         "prompt": "Bir gösterge panosu veya panel oluşturmama yardım et"
       },
       "alert": {
         "title": "Uyarı oluştur",
-        "description": "Eşik veya zamanlanmış uyarılar ve alım zamanı VRL işlem hatları.",
+        "description": "Uyarılar ve alım zamanı VRL işlem hatları.",
         "prompt": "Uyarı veya işlem hattı oluşturmama yardım et"
       }
     },
@@ -11785,7 +11786,7 @@
       }
     },
     "dismiss": {
-      "button": "Yoksay…",
+      "button": "Yoksay",
       "title": "{alert} için bulguyu yoksay",
       "alertFallback": "bu uyarı",
       "scopeUntil": "{org} içindeki herkes için {date} tarihine kadar gizlenir, ardından hâlâ başarısız olursa yeniden gösterilir. Adınız ve gerekçenizle kaydedilir. Yoksayılanlar bölümünden geri alabilirsiniz.",
@@ -12958,6 +12959,8 @@
       "loadingCorrelatedTraces": "İlişkili izler yükleniyor...",
       "disambiguationChangedMessage": "Bu vaka oluşturulduktan sonra hizmet keşfi yapılandırması (belirsizlik giderme alanları) değiştirildi.",
       "noActivityYet": "Henüz etkinlik yok",
+      "noActiveDescription": "Bu kuruluştaki tüm vakalar çözüldü. Görmek için Çözüldü veya Tümü'nü seçin.",
+      "noActiveLoadedDescription": "En son {count} vakanın tümü çözüldü. Görmek için Çözüldü veya Tümü'nü seçin.",
       "eventsAndCommentsAppearHere": "Olaylar ve yorumlar burada görünecek",
       "scrollToTop": "En üste kaydır",
       "scrollToBottom": "En alta kaydır",
@@ -13077,9 +13080,9 @@
       "rawPayloadError": "Bu uyarı için ham veri yüklenemedi",
       "externalSourceTooltip": "Harici uyarı kaynakları tarafından tetiklendi",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "Boyutlar",
-      "correlatedBySemanticGroups": "Boyutlar",
-      "correlatedByAlertId": "Uyarı ID",
+      "correlatedByServiceDiscovery": "Aynı hizmet",
+      "correlatedBySemanticGroups": "Ortak etiketler",
+      "correlatedByAlertId": "Aynı uyarı",
       "errorLoading": "Vakalar yüklenemedi",
       "statusUpdated": "Vaka durumu güncellendi",
       "statusUpdateFailed": "Vaka durumu güncellenemedi",
@@ -13443,7 +13446,14 @@
         "justNow": "az önce",
         "minuteAgo": "{count} dakika önce | {count} dakika önce",
         "hourAgo": "{count} saat önce | {count} saat önce",
-        "dayAgo": "{count} gün önce | {count} gün önce"
+        "dayAgo": "{count} gün önce | {count} gün önce",
+        "runSteps": "{badge} · {count} adım | {badge} · {count} adım",
+        "runAnalyzed": "Vaka analiz edildi",
+        "runAnalyzedAgain": "Vaka yeniden analiz edildi",
+        "runAnalyzing": "Vaka analiz ediliyor",
+        "runReplaced": "Daha yeni bir analizle değiştirildi",
+        "showSteps": "Adımları göster",
+        "hideSteps": "Adımları gizle"
       },
       "byAssistant": "Vaka analizi · {product} tarafından",
       "rcaLight": {
@@ -13738,7 +13748,12 @@
       "liveQuietSome": "{total} uyarıdan {quiet} tanesi şu anda sessiz | {total} uyarıdan {quiet} tanesi şu anda sessiz",
       "linkedCase": "Bağlı vaka | {n} bağlı vaka",
       "linkedCaseUnavailable": "Vaka kullanılamıyor",
-      "linkedCaseTip": "{n} güvenlik vakasından eskalasyonla aktarıldı"
+      "linkedCaseTip": "{n} güvenlik vakasından eskalasyonla aktarıldı",
+      "correlatedByFinding": "AutoObserve bulgusu",
+      "triggerLabel": "{key}: {value}",
+      "triggerLabelKey": "{key}:",
+      "findingStreamType": "Akış türü",
+      "findingStreamName": "Akış adı"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -15398,7 +15413,12 @@
     "siemDetection": {
       "notice": "Bu uyarı bir Security algılamasıdır. Sorgusu Sigma kuralından derlenir; bu nedenle kural, akış ve zamanlama, kuralı ve sorguyu uyumlu tutan Security bölümünde düzenlenir.",
       "open": "Security'de düzenle"
-    }
+    },
+    "noAlertsThisFolder": "Bu klasörde uyarı yok",
+    "noAlertsThisFolderDescription": "Bu klasörde henüz uyarı yok. Tüm klasörlerde arayın veya buraya bir uyarı eklemek için filtreyi temizleyin.",
+    "noAlertsThisFolderAddDescription": "Bu klasörde henüz uyarı yok. Tüm klasörlerde arayın veya buraya bir uyarı ekleyin.",
+    "searchAllFoldersAction": "Tüm klasörlerde ara",
+    "tileNoAlerts": "Burada sayılacak uyarı yok"
   },
   "alert_dependencies": {
     "actionOpen": "Aç",
@@ -31202,7 +31222,9 @@
         "analyzed": "Analiz tamamlandı",
         "analysisFailed": "Analiz durdu",
         "by": "{user} tarafından",
-        "now": "Şimdi"
+        "now": "Şimdi",
+        "analyzedRuns": "Analiz tamamlandı · {count} çalıştırma | Analiz tamamlandı · {count} çalıştırma",
+        "runsFirstLast": "ilk: {first}, son: {last}"
       },
       "unfold": {
         "back": "Tekrar veri gönderiyor",
@@ -31242,7 +31264,8 @@
         "irregular": "{stream}, olağan bir düzey için fazla düzensiz.",
         "noData": "AutoObserve'un {stream} için henüz geçmişi yok, bu yüzden olağan bir düzeyi yok.",
         "approximate": "Olağan düzey yaklaşıktır: geçmişinin bir kısmı eksik."
-      }
+      },
+      "copyId": "ID'yi kopyala"
     }
   },
   "autoobserveLive": {
@@ -31412,7 +31435,8 @@
         "alertNotifyFailedNoCounts": "{monitor} tetiklendi ve bildirimleri başarısız oldu.",
         "alertStreamGone": "{monitor} sürekli başarısız oluyor çünkü akışı mevcut değil",
         "alertFieldGone": "{monitor} sürekli başarısız oluyor çünkü kullandığı bir alan mevcut değil",
-        "other": "Bu sayfanın henüz gösteremediği bir şey buldum"
+        "other": "Bu sayfanın henüz gösteremediği bir şey buldum",
+        "quotedName": "“{name}”"
       },
       "detail": {
         "cell": "{check}: {state}",
@@ -31427,7 +31451,7 @@
       "neverFired": "Hiç tetiklenmedi",
       "lastFired": "Son tetiklenme: {time}",
       "accept": "Kabul et",
-      "dismiss": "Yoksay…",
+      "dismiss": "Yoksay",
       "accepted": "Bu önizlemede kabul edildi; hiçbir şey gönderilmedi",
       "dismissed": "Bu önizlemede yoksayıldı; hiçbir şey gönderilmedi",
       "loading": "Öneriler yükleniyor",
@@ -34420,7 +34444,7 @@
     "actions": {
       "openInLogs": "Günlükler'de Aç",
       "openInCalibration": "Uyarı Kalibrasyonu'nda Aç",
-      "dismiss": "Yoksay…"
+      "dismiss": "Yoksay"
     },
     "note": {
       "reviewQuery": "Uyarı düzenleyicisini sorguda açar. Kaydedene kadar hiçbir şey kaydedilmez.",
@@ -34720,7 +34744,7 @@
       "openInCalibration": "Uyarı Kalibrasyonu'nda aç",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "Yöneticilere sor",
-      "dismiss": "Yoksay…",
+      "dismiss": "Yoksay",
       "markIntendedReport": "Amaçlanan rapor olarak işaretle",
       "reviewAndMarkIntendedReports": "İncele ve amaçlanan raporlar olarak işaretle",
       "undo": "Geri al",
@@ -35773,6 +35797,7 @@
     "offline": "Çevrimdışısınız. Son ziyaretler kullanılabilir.",
     "sourceUnavailable": "Bu kaynak türü şu anda kullanılamıyor",
     "emptyHelp": "Kaynak aramak için ad veya kimlik girin",
+    "askAutobot": "@:{'brand.autobot'} ürününe sor: {question}",
     "globalShortcut": "Genel aramayı aç",
     "trigger": "Ara veya git…",
     "allTypes": "Tümü",
@@ -35853,6 +35878,7 @@
       "worked": "İşe yaradı",
       "noChange": "Değişiklik yok",
       "cantFix": "Bu MCP'lerle düzeltilemez",
+      "plansRefused": "Planlar OpenObserve'nin kontrollerinde başarısız oldu",
       "notNeeded": "Artık gerekmiyor",
       "worse": "Daha kötü",
       "declined": "Reddedildi",
@@ -35866,8 +35892,7 @@
       "done": "Tamamlandı",
       "held": "Beklemede",
       "notRun": "Çalıştırılmadı",
-      "superseded": "Geçersiz kılındı",
-      "plansRefused": "Planlar OpenObserve'nin kontrollerinde başarısız oldu"
+      "superseded": "Geçersiz kılındı"
     },
     "subtitle": "Yapılmasını istediğinizi yazın. İnceler, herhangi bir değişiklikten önce sorar, ilerler ve kontrol eder.",
     "tabs": {
@@ -35897,6 +35922,7 @@
     "connectionPicker": {
       "whatIsMcp": "MCP, AutoResolve'u bir küme veya kod barındırıcısı gibi bir sisteme bağlayan araç kümesidir; böylece onu okuyabilir ve değişiklik yapabilir.",
       "docs": "Araç kümeleri nasıl çalışır",
+      "addToolset": "Araç seti ekle",
       "chooseOne": "En az bir MCP seçin.",
       "upTo": "En fazla {mcps}",
       "noneYouCanUse": "Kullanabileceğiniz MCP yok. Erişim için IAM › Roller bölümünden bir yöneticiye başvurun.",
@@ -36000,11 +36026,11 @@
       "timeline": {
         "title": "Zaman çizelgesi",
         "planned": "Ajan bir plan önerdi",
+        "plannedNoOption": "Ajan herhangi bir değişiklik önermedi",
         "optionBand": "{title} ({band})",
         "correctionOn": "{name} tarafından {option} üzerine düzeltme gönderildi: {kind}",
         "notFixedOn": "{option} sorunu çözmedi: {note}",
-        "attemptEnded": "Sona erdi: {result}",
-        "plannedNoOption": "Ajan herhangi bir değişiklik önermedi"
+        "attemptEnded": "Sona erdi: {result}"
       },
       "evidence": {
         "started": "{name} tarafından başlatıldı",
@@ -36350,6 +36376,8 @@
       "undoUnconfirmed": "Geri alma gönderildi ancak sonucu doğrulanamadı.",
       "undoing": "Geri alınıyor…",
       "undone": "Geri alındı · {name} geri yüklendi",
+      "undoneCreate": "Geri alındı · {name} silindi",
+      "undoneMark": "Geri alındı",
       "you": "siz"
     },
     "announce": {
@@ -36366,7 +36394,7 @@
       "closedRunning": "{product} kapatıldı. Arka planda yanıtlamaya devam ediyor.",
       "floated": "{title} artık yüzen bir pencere.",
       "madeRoom": "{title} yer açmak için tepsiye taşındı.",
-      "minimised": "{title} tepsiye küçültüldü.",
+      "minimised": "{title} sistem tepsisine küçültüldü.",
       "moveCancelled": "Taşıma iptal edildi.",
       "moveStarted": "{title} taşınıyor. Ok tuşları taşır. Enter yerleştirir, Escape eski yerine koyar.",
       "narrower": "Daha dar.",
@@ -36500,8 +36528,19 @@
         "tool": "{tool} için her zaman"
       },
       "seconds": "{count} saniye | {count} saniye",
+      "summary": {
+        "after": "Sonra",
+        "disabled": "Devre dışı",
+        "enabled": "Etkin",
+        "gone": "{org} içindeki herkes için silinir; geri alınamaz",
+        "goneNoOrg": "Herkes için silinir; geri alınamaz",
+        "now": "Şimdi",
+        "object": "{entity} {name}",
+        "what": "Ne"
+      },
       "verb": {
         "create": "{entity} oluştur",
+        "delete": "{entity} öğesini sil",
         "pause": "{entity} öğesini duraklat",
         "resume": "{entity} öğesini devam ettir",
         "update": "{entity} öğesini güncelle"
@@ -36638,9 +36677,10 @@
     },
     "claim": {
       "name": "Kanıt {n}, {step}",
-      "notAvailable": "Kanıt bu görünümde kullanılamıyor",
-      "citation": "Atıf {n}, sorgu {n}, {rows}",
-      "range": "{from} ile {to} arasındaki atıflar"
+      "sourceName": "Kaynak {n}: {title}",
+      "sourceRange": "Kaynaklar {from}–{to}",
+      "sources": "Kaynaklar",
+      "sourcesCount": "Kaynaklar ({count})"
     },
     "client": {
       "copyManually": "Kopyalanamadı. Metni seçip kopyalayın.",
@@ -36669,7 +36709,9 @@
           "dashboards": "Gösterge panoları",
           "pipelines": "İşlem hatları",
           "streams": "Akışlar",
-          "agents": "Ajanlar"
+          "agents": "Ajanlar",
+          "page": "Bu sayfada",
+          "recent": "Son kullanılanlar"
         },
         "kind": {
           "alerts": "uyarılar",
@@ -36722,6 +36764,8 @@
       "followUpAt": "Takip sorusu sorun · bağlam eklemek için {'@'}",
       "queued": "{count} sırada",
       "promptCap": "Mesaj sınırına ulaşıldı · {max} karakter",
+      "promptCount": "{count} / {max} karakter",
+      "promptOver": "{over} karakter fazla. Göndermek için kısaltın. | {over} karakter fazla. Göndermek için kısaltın.",
       "queuedEdit": "Düzenle",
       "steerPlaceholder": "Bu çalıştırmayı yönlendir",
       "strip": {
@@ -36742,8 +36786,11 @@
         "busyFor": "Meşgul · {s} sn sonra tekrar gönderin",
         "pasteInline": "İletiye yapıştır",
         "runningQueues": "Yanıt sürüyor · Enter kuyruğa alır",
-        "escToStop": "Durdurmak için Esc tuşuna tekrar basın"
+        "escToStop": "Durdurmak için Esc tuşuna tekrar basın",
+        "editing": "{n}. mesaj düzenleniyor"
       },
+      "editHelper": "{n}. mesaj düzenleniyor. Gönder onu yeni bir mesaj olarak ekler, İptal ise taslağınızı geri getirir.",
+      "queueLabel": "Mesajı kuyruğa al",
       "queuedSentence": "Sonraki mesajınız bu yanıt bitince gönderilir.",
       "queuedAlreadySentence": "Bir mesaj zaten kuyrukta.",
       "queue": {
@@ -36977,6 +37024,7 @@
       "addLogRow": "Sohbete günlük satırı ekle",
       "addPanel": "Sohbete panel ekle",
       "addPreviewRow": "Sohbete önizleme satırı ekle",
+      "addQuery": "Sohbete sorgu ekle",
       "addRecord": "Sohbete günlük satırı ekle",
       "addSeries": "Sohbete seri ekle",
       "addSpan": "Sohbete span ekle",
@@ -37029,6 +37077,7 @@
       "title": {
         "dependency": "Bağımlılık · {name}",
         "emptyResult": "Boş sonuçlar · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "Veri alımını kur",
         "setUpTracing": "İzlemeyi kur"
       },
@@ -37471,7 +37520,7 @@
       "announceFailed": "Yanıt başarısız: {title}.",
       "announceNeedsYou": "{product} size ihtiyaç duyuyor: {title}.",
       "announceReady": "Yanıt hazır: {title}.",
-      "announceWorkingElsewhere": "Başka bir sekmede yanıtlanıyor: {title}.",
+      "announceWorkingElsewhere": "Başka bir oturumda yanıtlanıyor: {title}.",
       "answeringName": "{product}, yanıtlıyor",
       "answeringNameOpen": "{product}, yanıtlıyor, açık",
       "enterpriseName": "{product}, Enterprise ve Cloud özelliği",
@@ -37548,7 +37597,7 @@
       "deleted": "Sohbet silindi",
       "details": "Ayrıntılar",
       "download": "İndir",
-      "exportMarkdown": "Markdown olarak dışa aktar",
+      "downloadAs": "{format} indir",
       "downloadAll": "Tümünü indir",
       "downloadFailed": "İndirme oluşturulamadı",
       "downloaded": "İndirildi",
@@ -37748,6 +37797,7 @@
       "firstVersion": "Bu ilk sürüm",
       "imageRemoved": "Harici bir sitedeki görsel kaldırıldı",
       "latestVersion": "Bu en son sürüm",
+      "loadingAnswer": "Yanıt yükleniyor",
       "meta": "{who} · {time}",
       "more": "Diğer işlemler",
       "nextVersion": "Sonraki sürüm",
@@ -37755,6 +37805,8 @@
       "openImage": "{name} görselini aç",
       "previousVersion": "Önceki sürüm",
       "regenerate": "Yeniden oluştur",
+      "showLess": "Daha az göster",
+      "showMore": "Daha fazla göster",
       "tableName": "Tablo",
       "versionName": "Sürüm {n} / {count}",
       "versionOf": "{n} / {count}",
@@ -37771,7 +37823,18 @@
       "branchTitle": "{title} sohbetinin dalı",
       "branchedFrom": "Dallandırıldığı sohbet",
       "branchFailed": "Bu sohbet dallandırılamadı",
-      "newTag": "Yeni"
+      "newTag": "Yeni",
+      "helpful": "Faydalı",
+      "notHelpful": "Faydalı değil",
+      "notHelpfulBecause": "Faydalı değil: {reason}",
+      "whatWentWrong": "Sorun neydi?",
+      "feedbackFailed": "Geri bildiriminiz kaydedilemedi. Tekrar deneyin.",
+      "feedbackReason": {
+        "wrongData": "Yanlış veri",
+        "wrongQuery": "Yanlış sorgu",
+        "tooSlow": "Çok yavaş",
+        "other": "Diğer"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37844,7 +37907,8 @@
       "run": "Çalıştır",
       "running": "Çalışıyor… · {n} sn",
       "stop": "Durdur",
-      "openAll": "Tümü için {explorer} içinde aç: {count}"
+      "openAll": "Tümü için {explorer} içinde aç: {count}",
+      "openRange": "{explorer} içinde aç · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -37922,6 +37986,7 @@
       "managerTitle": "Paylaşılan bağlantılar",
       "never": "Hiçbir zaman",
       "noStoredMessages": "Bu sohbetin henüz kaydedilmiş iletisi yok, bu nedenle paylaşılamaz.",
+      "turnedOffForOrg": "Kuruluşunuz bu tür bağlantıyı kapattı.",
       "notSavedBlocked": "Bu sohbetin son yanıtı kaydedilmediği için henüz paylaşılamaz.",
       "nothingToShare": "Önce bir mesaj gönderin",
       "offline": "Çevrimdışısınız",
@@ -38024,8 +38089,8 @@
       "updated": "Yeni mesajlarla güncellendi"
     },
     "shell": {
-      "answeringElsewhere": "Başka bir sekmede yanıtlıyor",
-      "answeringElsewherePolling": "Hâlâ başka bir sekmede yanıtlıyor",
+      "answeringElsewhere": "Başka bir oturumda yanıtlanıyor",
+      "answeringElsewherePolling": "Hâlâ başka bir oturumda yanıtlanıyor",
       "answeringHerePolling": "Hâlâ yanıtlıyor",
       "approvalElsewhere": "Başka bir sekmede onayınız bekleniyor",
       "approvalNotAnswerableHere": "Başka bir sekmede onayınız bekleniyor",
@@ -38186,7 +38251,17 @@
       "streams": "{count} akış | {count} akış",
       "summary": "{count} adım | {count} adım",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · {total} satırdan {shown} tanesi gösteriliyor"
+      "windowShowing": "{from} → {to} · {total} satırdan {shown} tanesi gösteriliyor",
+      "work": {
+        "listed": "akışlar listelendi",
+        "schema": "{stream} için şema okundu",
+        "schemas": "{count} şema okundu | {count} şema okundu",
+        "queries": "{count} sorgu çalıştırıldı | {count} sorgu çalıştırıldı",
+        "commands": "{count} komut çalıştırıldı | {count} komut çalıştırıldı",
+        "changes": "{count} değişiklik yapıldı | {count} değişiklik yapıldı",
+        "tools": "{count} araç kullanıldı | {count} araç kullanıldı",
+        "failed": "{count} adım başarısız oldu | {count} adım başarısız oldu"
+      }
     },
     "strip": {
       "review": "İnceleme isteği",
@@ -38194,7 +38269,6 @@
       "reviewLabel": "İncele"
     },
     "thread": {
-      "delete": "Sohbeti sil",
       "download": "İndir",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38202,13 +38276,14 @@
       "historyUnavailable": "Geçmiş kullanılamıyor",
       "keepsAnswering": "“{title}” yanıt vermeye devam ediyor",
       "loadToContinue": "Devam etmek için sohbeti yükleyin",
+      "autoresolveRun": "Bu sohbet bir AutoResolve çalıştırmasıdır. Çalıştırma sayfasından takip edin veya yanıtlayın.",
+      "openAutoresolveRun": "Çalıştırmayı aç",
       "newAnnounce": "Yeni sohbet",
       "newChat": "Yeni sohbet",
       "alreadyNew": "Bu sohbet zaten yeni",
       "windowsFull": "Yeni bir sohbet başlatmak için bir sohbeti kapatın",
       "newChatTitle": "Yeni sohbet",
       "notSaved": "Kaydedilmedi",
-      "pin": "Sabitle",
       "rename": "Yeniden adlandır",
       "renameFailed": "Sohbet yeniden adlandırılamadı",
       "renameLabel": "Sohbet başlığı",
@@ -38217,7 +38292,6 @@
       "thisChat": "Bu sohbet",
       "renaming": "Yeniden adlandırılıyor…",
       "titleCounter": "{count}/200",
-      "unpin": "Sabitlemeyi kaldır",
       "allChats": "Tüm sohbetler",
       "moreChats": "{count} tane daha",
       "noOtherChats": "Henüz başka sohbet yok",
@@ -38234,8 +38308,6 @@
         "newChat": "Yeni sohbet",
         "openAs": "Şu şekilde aç"
       },
-      "autoresolveRun": "Bu sohbet bir AutoResolve çalıştırmasıdır. Çalıştırma sayfasından takip edin veya yanıtlayın.",
-      "openAutoresolveRun": "Çalıştırmayı aç",
       "copyForAgent": "Kodlama ajanı için kopyala",
       "copyForAgentBusy": "Yanıtın bitmesini bekleyin"
     },
@@ -38338,7 +38410,7 @@
       "done": "Tamamlandı",
       "elapsedMinutes": "{m} dk {s} sn",
       "elapsedSeconds": "{n} sn",
-      "elsewhere": "Başka bir sekmede yanıtlanıyor",
+      "elsewhere": "Başka bir oturumda yanıtlanıyor",
       "messageRestored": "Mesajınız geri yüklendi",
       "moreRunning": "{label} ve {count} tane daha",
       "noResponse": "{n} sn boyunca yanıt yok",
@@ -38376,7 +38448,8 @@
       "dataAge": "{age} önceki veri",
       "rerun": "Yeniden çalıştır",
       "stoppedAfter": "{n} adımdan sonra durduruldu, tamamlanmadı | {n} adımdan sonra durduruldu, tamamlanmadı",
-      "stoppedIncomplete": "Durduruldu, tamamlanmadı"
+      "stoppedIncomplete": "Durduruldu, tamamlanmadı",
+      "stoppedElsewhere": "Başka bir oturumdan durduruldu"
     },
     "voice": {
       "allowTitle": "Mikrofona izin ver",
@@ -38430,6 +38503,7 @@
         "ask": "Sor",
         "inputName": "{product} ürününe sor",
         "recentThreads": "Son sohbetler",
+        "recentChatName": "{title}, {detail}",
         "askEmpty": "Soru yazın veya sormak için bir görsel ekleyin.",
         "askInWindow": "Yüzen pencerede sor"
       },
@@ -38634,6 +38708,7 @@
       "summary": "Özet istemi",
       "full": "Tüm konuşma",
       "generating": "Özet oluşturuluyor…",
+      "preparing": "Sohbet hazırlanıyor…",
       "partial": "{total} turdan son {used} tanesi özetlendi",
       "partialCut": "En yeni turun bir kısmı özetlendi; tamamını eklemek için çok uzun",
       "disclaimer": "Deneysel. Yapıştırmadan önce metni kontrol edin. Gizli bilgiler [redacted] olarak görünür.",
@@ -38662,7 +38737,8 @@
       "incident": "Olay",
       "details": "Ayrıntılar",
       "repeated": "×{count}",
-      "repeatedName": "{count} kez üst üste"
+      "repeatedName": "{count} kez üst üste",
+      "noSteps": "Bu yanıt için adım yok"
     }
   },
   "llmObservability": {
@@ -39364,7 +39440,7 @@
     "revokeAll": "Tüm bağlantıları iptal et",
     "revokeAllOk": "Tümünü iptal et",
     "revokeAllConfirm": "{org} içindeki tüm MCP bağlantıları iptal edilsin mi? Kişilerin uygulamalarını kullanmaya devam edebilmesi için yeniden bağlanmaları gerekir. Bu, her bölgede geçerlidir.",
-    "revokeAllHint": "{org} içindeki tüm uygulamaların bağlantısını her bölgede keser. Erişim token'ları ve kişilerin kendi oturum açmış oturumları çalışmaya devam eder.",
+    "revokeAllHint": "Her bölgede {org} içindeki her uygulamanın bağlantısını keser. Uygulamaların token'ları anında çalışmayı durdurur; hizmet hesabı token'ları ve kişilerin kendi açtıkları oturumlar çalışmaya devam eder.",
     "revokeAllFailed": "Bağlantılar iptal edilemedi. Tekrar deneyin.",
     "myApps": {
       "menuItem": "Bağlı uygulamalar",
@@ -39408,7 +39484,7 @@
     },
     "policy": {
       "mcpAccess": "MCP erişimi",
-      "mcpAccessOff": "Kapalı: bağlı uygulamalar ve erişim token'ları bu kuruluşta MCP ile çalışmayı durdurur. Kişilerin kendi oturum açmış oturumları çalışmaya devam eder.",
+      "mcpAccessOff": "Kapalı: bağlı uygulamalar ve hizmet hesabı token'ları bu kuruluşta MCP ile çalışmayı durdurur. Kişilerin kendi açtıkları oturumlar çalışmaya devam eder.",
       "mcpAccessIsOff": "Bu kuruluş için MCP kapalı.",
       "localApps": "Kişilerin bilgisayarlarındaki uygulamalar",
       "localAppsOff": "Kapalı: kişilerin bilgisayarlarında çalışan kodlama ajanları gibi uygulamalar bağlanamaz.",

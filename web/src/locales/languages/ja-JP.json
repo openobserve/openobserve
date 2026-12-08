@@ -8217,7 +8217,7 @@
       "keepDraft": "下書きを残す",
       "addPanelDot": "パネルを追加 · 未保存の下書き",
       "panelDot": "このブラウザーに未保存の変更があります",
-      "panelActionsDot": "パネルの操作 · 未保存の下書き",
+      "panelActionsDot": "{title} の操作 · 未保存の下書き",
       "keepFailed": "このブラウザーのストレージがいっぱいか利用できないため、下書きを残せませんでした。パネルを保存するか、変更を破棄してください。",
       "panelMissingOnSave": "このパネルはダッシュボードに存在しなくなりました。ダッシュボードを再読み込みして、もう一度追加してください。"
     },
@@ -10103,6 +10103,8 @@
       "addAnnotations": "注釈を追加",
       "dependentAdhocVariableWarning": "一部の動的変数が適用されていません。フィールドがクエリのストリームに存在しないためです。このパネルをレンダリングするために実行された変数とクエリの詳細は、クエリインスペクタを開いて確認してください。",
       "refreshCacheReload": "キャッシュを更新して再読み込み",
+      "editPanel": "パネルを編集",
+      "actionsFor": "{title} の操作",
       "exploreCreateAlert": "アラートを作成",
       "exploreAddToDashboard": "ダッシュボードに追加",
       "redirectingToLogs": "ログページにリダイレクト中",
@@ -10728,11 +10730,11 @@
     "editLayout": "レイアウトを編集",
     "duplicate": "複製",
     "deletePanel": "パネルを削除",
-    "queryInspector": "クエリ・インスペクター",
+    "queryInspector": "クエリインスペクター",
     "downloadAsCSV": "CSV としてダウンロード",
     "downloadAsJSON": "JSON としてダウンロード",
-    "goToLogs": "ログに移動",
-    "moveToAnotherTab": "別のタブに移動",
+    "goToLogs": "ログへ移動",
+    "moveToAnotherTab": "別のタブへ移動",
     "deletePanelTitle": "パネルを削除",
     "deletePanelMessage": "{name} パネルを削除してもよろしいですか？",
     "movePanelTitle": "パネルを別のタブに移動",
@@ -10953,8 +10955,7 @@
       "openAlert": "アラートを開く",
       "creditsUsedUp": "AI クレジットを使い切ったため、何も送信されませんでした",
       "firstRun": {
-        "title": "データがまだありません · 最初のログ、メトリクス、トレースを送信しましょう",
-        "note": "サービスがデータを送信すると、ホームは自動的に埋まります。「現在」と、アラートのない「問題」です。表示の構築に AI は使用しません。"
+        "title": "データがまだありません · 最初のログ、メトリクス、トレースを送信しましょう"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },
@@ -11218,22 +11219,22 @@
     "capabilities": {
       "query": {
         "title": "クエリを作成",
-        "description": "ログ、トレース、RUM向けのSQL、またはメトリクス向けのPromQL。",
+        "description": "ログ、トレース、メトリクス向けの SQL または PromQL。",
         "prompt": "クエリの作成を手伝ってください"
       },
       "incident": {
         "title": "問題を調査",
-        "description": "ログ、トレース、アラートにわたる根本原因分析 — 例: 「gateway-5xx が発火したのはなぜ?」",
+        "description": "ログとトレースを横断してアラートの根本原因を特定。",
         "prompt": "インシデントの調査を手伝ってください"
       },
       "dashboard": {
         "title": "ダッシュボードを作成",
-        "description": "トピックから — 例:「K8s ノードの状態:CPU、メモリ、再起動」パネルも作成します。",
+        "description": "トピックからダッシュボードとパネルを生成。",
         "prompt": "ダッシュボードまたはパネルの作成を手伝ってください"
       },
       "alert": {
         "title": "アラートを作成",
-        "description": "しきい値またはスケジュールされたアラート、および取り込み時間の VRL パイプライン。",
+        "description": "アラートと取り込み時の VRL パイプライン。",
         "prompt": "アラートまたはパイプラインの作成を手伝ってください"
       }
     },
@@ -11785,7 +11786,7 @@
       }
     },
     "dismiss": {
-      "button": "非表示にする…",
+      "button": "閉じる",
       "title": "{alert} の検出結果を非表示にする",
       "alertFallback": "このアラート",
       "scopeUntil": "{org} の全員に対して {date} まで非表示になります。その後、まだ失敗している場合は再び表示されます。あなたの名前と理由が記録されます。非表示済みから元に戻せます。",
@@ -12958,6 +12959,8 @@
       "loadingCorrelatedTraces": "関連トレースを読み込み中...",
       "disambiguationChangedMessage": "このインシデントの作成後に、サービスディスカバリ設定（曖昧性解消フィールド）が変更されました。",
       "noActivityYet": "まだアクティビティがありません",
+      "noActiveDescription": "この組織のインシデントはすべて解決済みです。表示するには「解決済み」または「すべて」を選択してください。",
+      "noActiveLoadedDescription": "最新の {count} 件のインシデントはすべて解決済みです。表示するには「解決済み」または「すべて」を選択してください。",
       "eventsAndCommentsAppearHere": "イベントとコメントがここに表示されます",
       "scrollToTop": "先頭にスクロール",
       "scrollToBottom": "末尾にスクロール",
@@ -13077,9 +13080,9 @@
       "rawPayloadError": "このアラートの生ペイロードを読み込めませんでした",
       "externalSourceTooltip": "外部アラートソースによってトリガーされました",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "ディメンション",
-      "correlatedBySemanticGroups": "ディメンション",
-      "correlatedByAlertId": "アラートID",
+      "correlatedByServiceDiscovery": "同じサービス",
+      "correlatedBySemanticGroups": "共有ラベル",
+      "correlatedByAlertId": "同じアラート",
       "errorLoading": "インシデントを読み込めませんでした",
       "statusUpdated": "インシデントステータスが更新されました",
       "statusUpdateFailed": "インシデントステータスの更新に失敗しました",
@@ -13443,7 +13446,14 @@
         "justNow": "たった今",
         "minuteAgo": "{count}分前 | {count}分前",
         "hourAgo": "{count}時間前 | {count}時間前",
-        "dayAgo": "{count}日前 | {count}日前"
+        "dayAgo": "{count}日前 | {count}日前",
+        "runSteps": "{badge} · {count} ステップ | {badge} · {count} ステップ",
+        "runAnalyzed": "インシデントを分析しました",
+        "runAnalyzedAgain": "インシデントを再分析しました",
+        "runAnalyzing": "インシデントを分析中",
+        "runReplaced": "新しい分析に置き換えられました",
+        "showSteps": "ステップを表示",
+        "hideSteps": "ステップを非表示"
       },
       "byAssistant": "インシデント分析 · {product} による",
       "rcaLight": {
@@ -13738,7 +13748,12 @@
       "liveQuietSome": "{total} 件中 {quiet} 件のアラートが現在静穏です | {total} 件中 {quiet} 件のアラートが現在静穏です",
       "linkedCase": "リンクされたケース | {n} 件のリンクされたケース",
       "linkedCaseUnavailable": "ケースは利用できません",
-      "linkedCaseTip": "{n} 件のセキュリティケースからエスカレーションされました"
+      "linkedCaseTip": "{n} 件のセキュリティケースからエスカレーションされました",
+      "correlatedByFinding": "AutoObserve の検出結果",
+      "triggerLabel": "{key}: {value}",
+      "triggerLabelKey": "{key}:",
+      "findingStreamType": "ストリームタイプ",
+      "findingStreamName": "ストリーム名"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -15398,7 +15413,12 @@
     "siemDetection": {
       "notice": "このアラートはセキュリティの検知です。クエリは Sigma ルールからコンパイルされるため、ルール、ストリーム、スケジュールはセキュリティで編集します。これによりルールとクエリが常に一致します。",
       "open": "セキュリティで編集"
-    }
+    },
+    "noAlertsThisFolder": "このフォルダーにアラートはありません",
+    "noAlertsThisFolderDescription": "このフォルダーにはまだアラートがありません。すべてのフォルダーを検索するか、フィルターをクリアしてここにアラートを追加してください。",
+    "noAlertsThisFolderAddDescription": "このフォルダーにはまだアラートがありません。すべてのフォルダーを検索するか、ここにアラートを追加してください。",
+    "searchAllFoldersAction": "すべてのフォルダーを検索",
+    "tileNoAlerts": "ここにはカウントするアラートがありません"
   },
   "alert_dependencies": {
     "actionOpen": "開く",
@@ -31202,7 +31222,9 @@
         "analyzed": "分析完了",
         "analysisFailed": "分析停止",
         "by": "{user} による",
-        "now": "現在"
+        "now": "現在",
+        "analyzedRuns": "分析完了 · {count} 回の実行 | 分析完了 · {count} 回の実行",
+        "runsFirstLast": "最初: {first}、最後: {last}"
       },
       "unfold": {
         "back": "データを再送信中",
@@ -31242,7 +31264,8 @@
         "irregular": "{stream} は変動が大きすぎて通常の水準を定められません。",
         "noData": "AutoObserve には {stream} の履歴がまだないため、通常の水準はありません。",
         "approximate": "通常の水準は概算です。履歴の一部が欠けています。"
-      }
+      },
+      "copyId": "ID をコピー"
     }
   },
   "autoobserveLive": {
@@ -31412,7 +31435,8 @@
         "alertNotifyFailedNoCounts": "{monitor} が発火し、通知が失敗しました。",
         "alertStreamGone": "{monitor} はストリームが存在しないため失敗し続けています",
         "alertFieldGone": "{monitor} は使用するフィールドが存在しないため失敗し続けています",
-        "other": "このページではまだ表示できないものを検出しました"
+        "other": "このページではまだ表示できないものを検出しました",
+        "quotedName": "“{name}”"
       },
       "detail": {
         "cell": "{check}: {state}",
@@ -31427,7 +31451,7 @@
       "neverFired": "未発火",
       "lastFired": "最終発火 {time}",
       "accept": "採用",
-      "dismiss": "却下…",
+      "dismiss": "閉じる",
       "accepted": "このプレビューで採用しました。何も送信されていません",
       "dismissed": "このプレビューで却下しました。何も送信されていません",
       "loading": "提案を読み込み中",
@@ -34420,7 +34444,7 @@
     "actions": {
       "openInLogs": "ログで開く",
       "openInCalibration": "アラートキャリブレーションで開く",
-      "dismiss": "非表示…"
+      "dismiss": "閉じる"
     },
     "note": {
       "reviewQuery": "アラートエディターをクエリの箇所で開きます。保存するまで何も保存されません。",
@@ -34720,7 +34744,7 @@
       "openInCalibration": "アラートキャリブレーションで開く",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "管理者に問い合わせる",
-      "dismiss": "非表示…",
+      "dismiss": "閉じる",
       "markIntendedReport": "意図したレポートとしてマーク",
       "reviewAndMarkIntendedReports": "レポートを確認して意図したものとしてマーク",
       "undo": "元に戻す",
@@ -35773,6 +35797,7 @@
     "offline": "オフラインです。最近のアクセスは表示できます。",
     "sourceUnavailable": "この種類は現在利用できません",
     "emptyHelp": "名前または ID でリソースを検索",
+    "askAutobot": "@:{'brand.autobot'} に質問: {question}",
     "globalShortcut": "グローバル検索を開く",
     "trigger": "検索またはジャンプ…",
     "allTypes": "すべて",
@@ -35853,6 +35878,7 @@
       "worked": "成功",
       "noChange": "変更なし",
       "cantFix": "これらの MCP では修正できません",
+      "plansRefused": "プランは OpenObserve のチェックに失敗しました",
       "notNeeded": "不要",
       "worse": "悪化",
       "declined": "拒否",
@@ -35866,8 +35892,7 @@
       "done": "完了",
       "held": "保留",
       "notRun": "未実行",
-      "superseded": "置き換え済み",
-      "plansRefused": "プランは OpenObserve のチェックに失敗しました"
+      "superseded": "置き換え済み"
     },
     "subtitle": "やりたいことを入力してください。調査し、変更前に承認を求め、実行してチェックします。",
     "tabs": {
@@ -35897,6 +35922,7 @@
     "connectionPicker": {
       "whatIsMcp": "MCP は、AutoResolve をクラスターやコードホストなどのシステムに接続するツールセットで、そのシステムを読み取ったり変更したりできます。",
       "docs": "ツールセットの仕組み",
+      "addToolset": "ツールセットを追加",
       "chooseOne": "MCP を少なくとも 1 つ選択してください。",
       "upTo": "最大 {mcps}",
       "noneYouCanUse": "使用できる MCP がありません。管理者に IAM › ロール でのアクセスを依頼してください。",
@@ -36000,11 +36026,11 @@
       "timeline": {
         "title": "タイムライン",
         "planned": "エージェントが計画を提案しました",
+        "plannedNoOption": "エージェントは変更を提案しませんでした",
         "optionBand": "{title} ({band})",
         "correctionOn": "{name} が {option} について送信した修正: {kind}",
         "notFixedOn": "{option} では修正できませんでした: {note}",
-        "attemptEnded": "終了: {result}",
-        "plannedNoOption": "エージェントは変更を提案しませんでした"
+        "attemptEnded": "終了: {result}"
       },
       "evidence": {
         "started": "{name} が開始",
@@ -36350,6 +36376,8 @@
       "undoUnconfirmed": "元に戻す操作は送信されましたが、結果を確認できませんでした。",
       "undoing": "元に戻しています…",
       "undone": "元に戻しました · {name} を復元しました",
+      "undoneCreate": "元に戻しました · {name} を削除しました",
+      "undoneMark": "元に戻しました",
       "you": "あなた"
     },
     "announce": {
@@ -36500,8 +36528,19 @@
         "tool": "{tool} では常に"
       },
       "seconds": "{count} 秒 | {count} 秒",
+      "summary": {
+        "after": "実行後",
+        "disabled": "無効",
+        "enabled": "有効",
+        "gone": "{org} の全員から削除されます。元に戻せません",
+        "goneNoOrg": "全員から削除されます。元に戻せません",
+        "now": "現在",
+        "object": "{entity} {name}",
+        "what": "対象"
+      },
       "verb": {
         "create": "{entity} を作成",
+        "delete": "{entity} を削除",
         "pause": "{entity} を一時停止",
         "resume": "{entity} を再開",
         "update": "{entity} を更新"
@@ -36638,9 +36677,10 @@
     },
     "claim": {
       "name": "根拠 {n}、{step}",
-      "notAvailable": "このビューでは根拠を利用できません",
-      "citation": "引用 {n}、クエリ {n}、{rows}",
-      "range": "引用 {from} から {to}"
+      "sourceName": "出典 {n}: {title}",
+      "sourceRange": "出典 {from}〜{to}",
+      "sources": "出典",
+      "sourcesCount": "出典（{count}）"
     },
     "client": {
       "copyManually": "コピーできませんでした。テキストを選択してコピーしてください。",
@@ -36669,7 +36709,9 @@
           "dashboards": "ダッシュボード",
           "pipelines": "パイプライン",
           "streams": "ストリーム",
-          "agents": "エージェント"
+          "agents": "エージェント",
+          "page": "このページ",
+          "recent": "最近"
         },
         "kind": {
           "alerts": "アラート",
@@ -36722,6 +36764,8 @@
       "followUpAt": "追加で質問 · {'@'} でコンテキストを追加",
       "queued": "{count} 件キュー済み",
       "promptCap": "メッセージの上限に達しました · {max} 文字",
+      "promptCount": "{count} / {max} 文字",
+      "promptOver": "{over} 文字超過しています。短くしてから送信してください。 | {over} 文字超過しています。短くしてから送信してください。",
       "queuedEdit": "編集",
       "steerPlaceholder": "この実行を誘導",
       "strip": {
@@ -36742,8 +36786,11 @@
         "busyFor": "混雑中 · {s} 秒後に再送信",
         "pasteInline": "メッセージに貼り付け",
         "runningQueues": "回答を実行中 · Enter でキューに追加",
-        "escToStop": "停止するには Esc を再度押してください"
+        "escToStop": "停止するには Esc を再度押してください",
+        "editing": "メッセージ {n} を編集中"
       },
+      "editHelper": "メッセージ {n} を編集中です。送信すると新しいメッセージとして追加され、キャンセルすると下書きに戻ります。",
+      "queueLabel": "メッセージをキューに追加",
       "queuedSentence": "次のメッセージはこの回答の完了後に送信されます。",
       "queuedAlreadySentence": "1 件のメッセージが既にキューにあります。",
       "queue": {
@@ -36977,6 +37024,7 @@
       "addLogRow": "ログ行をチャットに追加",
       "addPanel": "パネルをチャットに追加",
       "addPreviewRow": "プレビュー行をチャットに追加",
+      "addQuery": "クエリをチャットに追加",
       "addRecord": "ログ行をチャットに追加",
       "addSeries": "シリーズをチャットに追加",
       "addSpan": "スパンをチャットに追加",
@@ -37029,6 +37077,7 @@
       "title": {
         "dependency": "依存関係 · {name}",
         "emptyResult": "結果なし · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "取り込みを設定",
         "setUpTracing": "トレースを設定"
       },
@@ -37471,7 +37520,7 @@
       "announceFailed": "回答に失敗しました: {title}。",
       "announceNeedsYou": "{product} が対応を求めています: {title}。",
       "announceReady": "回答の準備ができました: {title}。",
-      "announceWorkingElsewhere": "別のタブで回答中: {title}。",
+      "announceWorkingElsewhere": "別のセッションで回答中: {title}。",
       "answeringName": "{product}、回答中",
       "answeringNameOpen": "{product}、回答中、開いています",
       "enterpriseName": "{product}、Enterprise および Cloud の機能",
@@ -37548,7 +37597,7 @@
       "deleted": "チャットを削除しました",
       "details": "詳細",
       "download": "ダウンロード",
-      "exportMarkdown": "Markdown をエクスポート",
+      "downloadAs": "{format} をダウンロード",
       "downloadAll": "すべてをダウンロード",
       "downloadFailed": "ダウンロードを作成できませんでした",
       "downloaded": "ダウンロードしました",
@@ -37748,6 +37797,7 @@
       "firstVersion": "これは最初のバージョンです",
       "imageRemoved": "外部サイトの画像は削除されました",
       "latestVersion": "これは最新バージョンです",
+      "loadingAnswer": "回答を読み込み中",
       "meta": "{who} · {time}",
       "more": "その他の操作",
       "nextVersion": "次のバージョン",
@@ -37755,6 +37805,8 @@
       "openImage": "画像 {name} を開く",
       "previousVersion": "前のバージョン",
       "regenerate": "再生成",
+      "showLess": "表示を減らす",
+      "showMore": "さらに表示",
       "tableName": "テーブル",
       "versionName": "バージョン {n} / {count}",
       "versionOf": "{n} / {count}",
@@ -37771,7 +37823,18 @@
       "branchTitle": "{title} の分岐",
       "branchedFrom": "分岐元",
       "branchFailed": "このチャットを分岐できませんでした",
-      "newTag": "新規"
+      "newTag": "新規",
+      "helpful": "役に立った",
+      "notHelpful": "役に立たなかった",
+      "notHelpfulBecause": "役に立たなかった: {reason}",
+      "whatWentWrong": "何が問題でしたか?",
+      "feedbackFailed": "フィードバックを保存できませんでした。もう一度お試しください。",
+      "feedbackReason": {
+        "wrongData": "データが間違っている",
+        "wrongQuery": "クエリが間違っている",
+        "tooSlow": "遅すぎる",
+        "other": "その他"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37844,7 +37907,8 @@
       "run": "実行",
       "running": "実行中… · {n} 秒",
       "stop": "停止",
-      "openAll": "{explorer} で {count} 件すべてを開く"
+      "openAll": "{explorer} で {count} 件すべてを開く",
+      "openRange": "{explorer} で開く · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -37922,6 +37986,7 @@
       "managerTitle": "共有リンク",
       "never": "なし",
       "noStoredMessages": "このチャットには保存されたメッセージがないため、共有できません。",
+      "turnedOffForOrg": "組織でこの種類のリンクがオフになっています。",
       "notSavedBlocked": "このチャットの最新の回答が保存されていないため、まだ共有できません。",
       "nothingToShare": "先にメッセージを送信してください",
       "offline": "オフラインです",
@@ -38024,8 +38089,8 @@
       "updated": "新しいメッセージで更新されました"
     },
     "shell": {
-      "answeringElsewhere": "別のタブで回答中",
-      "answeringElsewherePolling": "別のタブで引き続き回答中",
+      "answeringElsewhere": "別のセッションで回答中",
+      "answeringElsewherePolling": "引き続き別のセッションで回答中",
       "answeringHerePolling": "引き続き回答中",
       "approvalElsewhere": "別のタブで承認を待っています",
       "approvalNotAnswerableHere": "別のタブで承認を待っています",
@@ -38186,7 +38251,17 @@
       "streams": "{count} ストリーム | {count} ストリーム",
       "summary": "{count} ステップ | {count} ステップ",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · {total} 行中 {shown} 行を表示中"
+      "windowShowing": "{from} → {to} · {total} 行中 {shown} 行を表示中",
+      "work": {
+        "listed": "ストリームを一覧表示",
+        "schema": "{stream} のスキーマを読み取り",
+        "schemas": "{count} 件のスキーマを読み取り | {count} 件のスキーマを読み取り",
+        "queries": "{count} 件のクエリを実行 | {count} 件のクエリを実行",
+        "commands": "{count} 件のコマンドを実行 | {count} 件のコマンドを実行",
+        "changes": "{count} 件の変更を適用 | {count} 件の変更を適用",
+        "tools": "{count} 個のツールを使用 | {count} 個のツールを使用",
+        "failed": "{count} ステップが失敗 | {count} ステップが失敗"
+      }
     },
     "strip": {
       "review": "レビューリクエスト",
@@ -38194,7 +38269,6 @@
       "reviewLabel": "レビュー"
     },
     "thread": {
-      "delete": "チャットを削除",
       "download": "ダウンロード",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38202,13 +38276,14 @@
       "historyUnavailable": "履歴を利用できません",
       "keepsAnswering": "「{title}」は応答を続けています",
       "loadToContinue": "続行するにはチャットを読み込んでください",
+      "autoresolveRun": "このチャットは AutoResolve の実行です。実行ページでフォローするか回答してください。",
+      "openAutoresolveRun": "実行を開く",
       "newAnnounce": "新しいチャット",
       "newChat": "新規チャット",
       "alreadyNew": "このチャットはすでに新規です",
       "windowsFull": "新しいチャットを開始するにはチャットを閉じてください",
       "newChatTitle": "新規チャット",
       "notSaved": "未保存",
-      "pin": "ピン留め",
       "rename": "名前を変更",
       "renameFailed": "チャットの名前を変更できませんでした",
       "renameLabel": "チャットタイトル",
@@ -38217,7 +38292,6 @@
       "thisChat": "このチャット",
       "renaming": "名前を変更中…",
       "titleCounter": "{count}/200",
-      "unpin": "ピン留めを解除",
       "allChats": "すべてのチャット",
       "moreChats": "他 {count} 件",
       "noOtherChats": "他のチャットはまだありません",
@@ -38234,8 +38308,6 @@
         "newChat": "新しいチャット",
         "openAs": "開く形式"
       },
-      "autoresolveRun": "このチャットは AutoResolve の実行です。実行ページでフォローするか回答してください。",
-      "openAutoresolveRun": "実行を開く",
       "copyForAgent": "コーディングエージェント用にコピー",
       "copyForAgentBusy": "回答が終わるまでお待ちください"
     },
@@ -38338,7 +38410,7 @@
       "done": "完了",
       "elapsedMinutes": "{m} 分 {s} 秒",
       "elapsedSeconds": "{n} 秒",
-      "elsewhere": "別のタブで回答中",
+      "elsewhere": "別のセッションで回答中",
       "messageRestored": "メッセージを復元しました",
       "moreRunning": "{label} と他 {count} 件",
       "noResponse": "{n} 秒間応答がありません",
@@ -38376,7 +38448,8 @@
       "dataAge": "{age}前のデータ",
       "rerun": "再実行",
       "stoppedAfter": "{n} ステップで停止、不完全 | {n} ステップで停止、不完全",
-      "stoppedIncomplete": "停止、不完全"
+      "stoppedIncomplete": "停止、不完全",
+      "stoppedElsewhere": "別のセッションで停止"
     },
     "voice": {
       "allowTitle": "マイクを許可",
@@ -38430,6 +38503,7 @@
         "ask": "質問",
         "inputName": "{product} に質問",
         "recentThreads": "最近のチャット",
+        "recentChatName": "{title}、{detail}",
         "askEmpty": "質問を入力するか、画像を添付して質問してください",
         "askInWindow": "フローティングウィンドウで質問"
       },
@@ -38634,6 +38708,7 @@
       "summary": "要約プロンプト",
       "full": "会話全体",
       "generating": "要約を生成中…",
+      "preparing": "会話を準備中…",
       "partial": "{total} 件中最新 {used} 件のターンを要約しました",
       "partialCut": "最新のターンの一部を要約しました。全体を含めるには長すぎます",
       "disclaimer": "試験的な機能です。貼り付ける前にテキストを確認してください。シークレットは [redacted] と表示されます。",
@@ -38662,7 +38737,8 @@
       "incident": "インシデント",
       "details": "詳細",
       "repeated": "×{count}",
-      "repeatedName": "{count} 回連続"
+      "repeatedName": "{count} 回連続",
+      "noSteps": "この回答にはステップがありません"
     }
   },
   "llmObservability": {
@@ -39364,7 +39440,7 @@
     "revokeAll": "すべての接続を取り消す",
     "revokeAllOk": "すべて取り消す",
     "revokeAllConfirm": "{org} のすべての MCP 接続を取り消しますか？引き続き使用するには、ユーザーがアプリを再度接続する必要があります。これはすべてのリージョンに適用されます。",
-    "revokeAllHint": "{org} 内のすべてのアプリを、すべてのリージョンで切断します。アクセストークンとユーザー自身のサインイン済みセッションは引き続き機能します。",
+    "revokeAllHint": "{org} 内のすべてのアプリを、すべてのリージョンで切断します。アプリのトークンは即座に使用できなくなりますが、サービスアカウントのトークンとユーザー自身のサインインセッションは引き続き有効です。",
     "revokeAllFailed": "接続を取り消せませんでした。再試行してください。",
     "myApps": {
       "menuItem": "接続済みアプリ",
@@ -39408,7 +39484,7 @@
     },
     "policy": {
       "mcpAccess": "MCP アクセス",
-      "mcpAccessOff": "オフ: この組織では、接続済みのアプリとアクセストークンが MCP で機能しなくなります。ユーザー自身のサインイン済みセッションは引き続き機能します。",
+      "mcpAccessOff": "オフ: この組織では、接続済みアプリとサービスアカウントのトークンが MCP で使用できなくなります。ユーザー自身のサインインセッションは引き続き有効です。",
       "mcpAccessIsOff": "この組織では MCP がオフになっています。",
       "localApps": "ユーザーのコンピューター上のアプリ",
       "localAppsOff": "オフ: コーディングエージェントなど、ユーザーのコンピューター上で動作するアプリは接続できません。",

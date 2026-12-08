@@ -8217,7 +8217,7 @@
       "keepDraft": "초안 보관",
       "addPanelDot": "패널 추가 · 저장되지 않은 초안",
       "panelDot": "이 브라우저에 저장되지 않은 변경 사항이 있습니다",
-      "panelActionsDot": "패널 작업 · 저장되지 않은 초안",
+      "panelActionsDot": "{title}에 대한 작업 · 저장되지 않은 초안",
       "keepFailed": "이 브라우저의 저장 공간이 가득 찼거나 사용할 수 없어 초안을 보관하지 못했습니다. 패널을 저장하거나 변경 사항을 삭제하세요.",
       "panelMissingOnSave": "이 패널이 더 이상 대시보드에 없습니다. 대시보드를 다시 불러온 후 다시 추가하세요."
     },
@@ -10102,7 +10102,9 @@
       "exitAnnotationsMode": "주석 모드 종료",
       "addAnnotations": "주석 추가",
       "dependentAdhocVariableWarning": "일부 동적 변수가 적용되지 않았습니다. 필드가 쿼리의 스트림에 없기 때문입니다. 이 패널을 렌더링하기 위해 실행된 변수 및 쿼리의 모든 세부 정보를 보려면 쿼리 검사기를 여십시오.",
-      "refreshCacheReload": "캐시 새로고침 및 다시 로드",
+      "refreshCacheReload": "캐시 새로 고침 및 다시 로드",
+      "editPanel": "패널 편집",
+      "actionsFor": "{title}에 대한 작업",
       "exploreCreateAlert": "알림 생성",
       "exploreAddToDashboard": "대시보드에 추가",
       "redirectingToLogs": "로그 페이지로 리디렉션 중",
@@ -10728,7 +10730,7 @@
     "editLayout": "레이아웃 편집",
     "duplicate": "복제",
     "deletePanel": "패널 삭제",
-    "queryInspector": "쿼리 인스펙터",
+    "queryInspector": "쿼리 검사기",
     "downloadAsCSV": "CSV로 다운로드",
     "downloadAsJSON": "JSON으로 다운로드",
     "goToLogs": "로그로 이동",
@@ -10953,8 +10955,7 @@
       "openAlert": "알림 열기",
       "creditsUsedUp": "AI 크레딧을 모두 사용해서 아무것도 전송되지 않았습니다",
       "firstRun": {
-        "title": "아직 데이터가 없습니다 · 첫 로그, 메트릭 또는 트레이스를 보내세요",
-        "note": "서비스가 데이터를 보내기 시작하면 홈이 자동으로 채워집니다: 현재, 그리고 알림이 없는 문제입니다. 이 화면을 구성하는 데 AI는 사용되지 않습니다."
+        "title": "아직 데이터가 없습니다 · 첫 로그, 메트릭 또는 트레이스를 보내세요"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },
@@ -11218,22 +11219,22 @@
     "capabilities": {
       "query": {
         "title": "쿼리 작성하기",
-        "description": "로그, 트레이스, RUM용 SQL 또는 메트릭용 PromQL.",
+        "description": "로그, 트레이스, 메트릭을 위한 SQL 또는 PromQL.",
         "prompt": "쿼리 작성을 도와주세요"
       },
       "incident": {
         "title": "문제 조사하기",
-        "description": "로그, 트레이스, 알림 전반의 근본 원인 분석 — 예: \"gateway-5xx가 왜 발생했나?\"",
+        "description": "로그와 트레이스 전반의 근본 원인 알림.",
         "prompt": "인시던트 조사를 도와주세요"
       },
       "dashboard": {
         "title": "대시보드 만들기",
-        "description": "주제 (예: “K8s 노드 상태: CPU, 메모리, 재시작”)또한 패널을 생성합니다.",
+        "description": "주제로부터 대시보드와 패널.",
         "prompt": "대시보드 또는 패널 구축을 도와주세요"
       },
       "alert": {
         "title": "알림 만들기",
-        "description": "임계값 또는 예약된 알림, 수집 시점 VRL 파이프라인.",
+        "description": "알림 및 수집 시점 VRL 파이프라인.",
         "prompt": "알림 또는 파이프라인 생성을 도와주세요"
       }
     },
@@ -11785,7 +11786,7 @@
       }
     },
     "dismiss": {
-      "button": "숨기기…",
+      "button": "닫기",
       "title": "{alert}의 발견 사항 숨기기",
       "alertFallback": "이 알림",
       "scopeUntil": "{org}의 모든 사용자에게 {date}까지 숨겨지며, 이후에도 계속 실패하면 다시 표시됩니다. 이름과 사유가 기록됩니다. 숨김에서 되돌릴 수 있습니다.",
@@ -12958,6 +12959,8 @@
       "loadingCorrelatedTraces": "연관된 트레이스 로드 중...",
       "disambiguationChangedMessage": "이 인시던트가 생성된 후 서비스 검색 구성(식별 필드)이 변경되었습니다.",
       "noActivityYet": "아직 활동이 없습니다",
+      "noActiveDescription": "이 조직의 모든 인시던트가 해결되었습니다. 확인하려면 해결됨 또는 전체를 선택하세요.",
+      "noActiveLoadedDescription": "최근 {count}개 인시던트가 모두 해결되었습니다. 확인하려면 해결됨 또는 전체를 선택하세요.",
       "eventsAndCommentsAppearHere": "이벤트와 댓글이 여기에 표시됩니다",
       "scrollToTop": "맨 위로 스크롤",
       "scrollToBottom": "맨 아래로 스크롤",
@@ -13077,9 +13080,9 @@
       "rawPayloadError": "이 알림의 원시 페이로드를 불러오지 못했습니다",
       "externalSourceTooltip": "외부 알림 소스에 의해 트리거됨",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "차원",
-      "correlatedBySemanticGroups": "차원",
-      "correlatedByAlertId": "알림 ID",
+      "correlatedByServiceDiscovery": "동일 서비스",
+      "correlatedBySemanticGroups": "공유 레이블",
+      "correlatedByAlertId": "동일 알림",
       "errorLoading": "인시던트 로드 실패",
       "statusUpdated": "인시던트 상태가 업데이트되었습니다",
       "statusUpdateFailed": "인시던트 상태를 업데이트하지 못했습니다.",
@@ -13443,7 +13446,14 @@
         "justNow": "방금",
         "minuteAgo": "{count}분 전 | {count}분 전",
         "hourAgo": "{count}시간 전 | {count}시간 전",
-        "dayAgo": "{count}일 전 | {count}일 전"
+        "dayAgo": "{count}일 전 | {count}일 전",
+        "runSteps": "{badge} · {count}단계 | {badge} · {count}단계",
+        "runAnalyzed": "인시던트를 분석했습니다",
+        "runAnalyzedAgain": "인시던트를 다시 분석했습니다",
+        "runAnalyzing": "인시던트 분석 중",
+        "runReplaced": "최신 분석으로 대체됨",
+        "showSteps": "단계 표시",
+        "hideSteps": "단계 숨기기"
       },
       "byAssistant": "인시던트 분석 · {product} 제공",
       "rcaLight": {
@@ -13738,7 +13748,12 @@
       "liveQuietSome": "{total}개 알림 중 {quiet}개가 현재 조용함 | {total}개 알림 중 {quiet}개가 현재 조용함",
       "linkedCase": "연결된 케이스 | 연결된 케이스 {n}개",
       "linkedCaseUnavailable": "케이스 사용 불가",
-      "linkedCaseTip": "보안 케이스 {n}개에서 에스컬레이션됨"
+      "linkedCaseTip": "보안 케이스 {n}개에서 에스컬레이션됨",
+      "correlatedByFinding": "AutoObserve 발견 사항",
+      "triggerLabel": "{key}: {value}",
+      "triggerLabelKey": "{key}:",
+      "findingStreamType": "스트림 유형",
+      "findingStreamName": "스트림 이름"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -15398,7 +15413,12 @@
     "siemDetection": {
       "notice": "이 알림은 보안 탐지입니다. 쿼리는 Sigma 규칙에서 컴파일되므로 규칙, 스트림, 일정은 보안에서 편집하며, 이를 통해 규칙과 쿼리가 항상 일치하도록 유지됩니다.",
       "open": "보안에서 편집"
-    }
+    },
+    "noAlertsThisFolder": "이 폴더에 알림이 없습니다",
+    "noAlertsThisFolderDescription": "이 폴더에는 아직 알림이 없습니다. 모든 폴더를 검색하거나 필터를 지우고 여기에 추가하세요.",
+    "noAlertsThisFolderAddDescription": "이 폴더에는 아직 알림이 없습니다. 모든 폴더를 검색하거나 여기에 추가하세요.",
+    "searchAllFoldersAction": "모든 폴더 검색",
+    "tileNoAlerts": "여기에 집계할 알림이 없습니다"
   },
   "alert_dependencies": {
     "actionOpen": "열기",
@@ -31202,7 +31222,9 @@
         "analyzed": "분석 완료",
         "analysisFailed": "분석 중단됨",
         "by": "{user}에 의해",
-        "now": "지금"
+        "now": "지금",
+        "analyzedRuns": "분석 완료 · {count}회 실행 | 분석 완료 · {count}회 실행",
+        "runsFirstLast": "처음 {first}, 마지막 {last}"
       },
       "unfold": {
         "back": "데이터 다시 전송 중",
@@ -31242,7 +31264,8 @@
         "irregular": "{stream}은(는) 평소 수준을 정하기에 너무 불규칙합니다.",
         "noData": "AutoObserve에 아직 {stream}의 이력이 없어 평소 수준이 없습니다.",
         "approximate": "평소 수준은 근사치입니다: 일부 이력이 누락되었습니다."
-      }
+      },
+      "copyId": "ID 복사"
     }
   },
   "autoobserveLive": {
@@ -31412,7 +31435,8 @@
         "alertNotifyFailedNoCounts": "{monitor}이(가) 발생했고 알림이 실패했습니다.",
         "alertStreamGone": "{monitor}이(가) 해당 스트림이 존재하지 않아 계속 실패합니다",
         "alertFieldGone": "{monitor}이(가) 사용하는 필드가 존재하지 않아 계속 실패합니다",
-        "other": "이 페이지에서 아직 표시할 수 없는 항목을 발견했습니다"
+        "other": "이 페이지에서 아직 표시할 수 없는 항목을 발견했습니다",
+        "quotedName": "“{name}”"
       },
       "detail": {
         "cell": "{check}: {state}",
@@ -31427,7 +31451,7 @@
       "neverFired": "발생한 적 없음",
       "lastFired": "마지막 발생: {time}",
       "accept": "수락",
-      "dismiss": "무시…",
+      "dismiss": "닫기",
       "accepted": "이 미리보기에서 수락되었으며 아무것도 전송되지 않았습니다",
       "dismissed": "이 미리보기에서 무시되었으며 아무것도 전송되지 않았습니다",
       "loading": "제안 불러오는 중",
@@ -34420,7 +34444,7 @@
     "actions": {
       "openInLogs": "로그에서 열기",
       "openInCalibration": "알림 캘리브레이션에서 열기",
-      "dismiss": "무시…"
+      "dismiss": "닫기"
     },
     "note": {
       "reviewQuery": "쿼리 위치에서 알림 편집기를 엽니다. 저장하기 전까지는 변경 사항이 저장되지 않습니다.",
@@ -34720,7 +34744,7 @@
       "openInCalibration": "알림 캘리브레이션에서 열기",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "관리자에게 문의",
-      "dismiss": "무시…",
+      "dismiss": "닫기",
       "markIntendedReport": "의도된 보고서로 표시",
       "reviewAndMarkIntendedReports": "검토 후 의도된 보고서로 표시",
       "undo": "실행 취소",
@@ -35773,6 +35797,7 @@
     "offline": "오프라인입니다. 최근 방문은 계속 볼 수 있습니다.",
     "sourceUnavailable": "현재 이 리소스 유형을 사용할 수 없습니다",
     "emptyHelp": "이름 또는 ID로 리소스 검색",
+    "askAutobot": "@:{'brand.autobot'}에게 질문하기: {question}",
     "globalShortcut": "전체 검색 열기",
     "trigger": "검색하거나 이동…",
     "allTypes": "전체",
@@ -35897,6 +35922,7 @@
     "connectionPicker": {
       "whatIsMcp": "MCP는 AutoResolve를 클러스터나 코드 호스트 같은 시스템에 연결하는 도구 세트로, AutoResolve가 해당 시스템을 읽고 변경할 수 있게 합니다.",
       "docs": "도구 세트 작동 방식",
+      "addToolset": "툴셋 추가",
       "chooseOne": "MCP를 하나 이상 선택하세요.",
       "upTo": "최대 {mcps}",
       "noneYouCanUse": "사용할 수 있는 MCP가 없습니다. IAM › 역할에서 관리자에게 액세스를 요청하세요.",
@@ -36350,6 +36376,8 @@
       "undoUnconfirmed": "실행 취소가 전송되었지만 결과를 확인하지 못했습니다.",
       "undoing": "실행 취소 중…",
       "undone": "실행 취소됨 · {name} 복원됨",
+      "undoneCreate": "실행 취소됨 · {name} 삭제됨",
+      "undoneMark": "실행 취소됨",
       "you": "나"
     },
     "announce": {
@@ -36500,8 +36528,19 @@
         "tool": "{tool}에 대해 항상"
       },
       "seconds": "{count}초 | {count}초",
+      "summary": {
+        "after": "이후",
+        "disabled": "비활성화됨",
+        "enabled": "활성화됨",
+        "gone": "{org}의 모든 사용자에게서 사라지며 되돌릴 수 없음",
+        "goneNoOrg": "모든 사용자에게서 사라지며 되돌릴 수 없음",
+        "now": "현재",
+        "object": "{entity} {name}",
+        "what": "대상"
+      },
       "verb": {
         "create": "{entity} 생성",
+        "delete": "{entity} 삭제",
         "pause": "{entity} 일시중지",
         "resume": "{entity} 재개",
         "update": "{entity} 업데이트"
@@ -36638,9 +36677,10 @@
     },
     "claim": {
       "name": "근거 {n}, {step}",
-      "notAvailable": "이 보기에서는 근거를 사용할 수 없습니다",
-      "citation": "인용 {n}, 쿼리 {n}, {rows}",
-      "range": "인용 {from} ~ {to}"
+      "sourceName": "출처 {n}: {title}",
+      "sourceRange": "출처 {from}~{to}",
+      "sources": "출처",
+      "sourcesCount": "출처 ({count})"
     },
     "client": {
       "copyManually": "복사하지 못했습니다. 텍스트를 선택하여 복사하세요.",
@@ -36669,7 +36709,9 @@
           "dashboards": "대시보드",
           "pipelines": "파이프라인",
           "streams": "스트림",
-          "agents": "에이전트"
+          "agents": "에이전트",
+          "page": "이 페이지",
+          "recent": "최근"
         },
         "kind": {
           "alerts": "알림",
@@ -36722,6 +36764,8 @@
       "followUpAt": "후속 질문하기 · 컨텍스트를 추가하려면 {'@'}",
       "queued": "{count}개 대기 중",
       "promptCap": "메시지 한도에 도달했습니다 · {max}자",
+      "promptCount": "{count} / {max}자",
+      "promptOver": "{over}자 초과했습니다. 줄여서 보내세요. | {over}자 초과했습니다. 줄여서 보내세요.",
       "queuedEdit": "편집",
       "steerPlaceholder": "이 실행 방향 조정",
       "strip": {
@@ -36742,8 +36786,11 @@
         "busyFor": "사용 중 · {s}초 후 다시 전송",
         "pasteInline": "메시지에 붙여넣기",
         "runningQueues": "답변 실행 중 · Enter로 대기열에 추가",
-        "escToStop": "중지하려면 Esc를 다시 누르세요"
+        "escToStop": "중지하려면 Esc를 다시 누르세요",
+        "editing": "메시지 {n} 편집 중"
       },
+      "editHelper": "메시지 {n} 편집 중입니다. 전송하면 새 메시지로 추가되고, 취소하면 초안이 복원됩니다.",
+      "queueLabel": "메시지 대기열에 추가",
       "queuedSentence": "이 답변이 끝나면 다음 메시지가 전송됩니다.",
       "queuedAlreadySentence": "이미 한 개의 메시지가 대기 중입니다.",
       "queue": {
@@ -36977,6 +37024,7 @@
       "addLogRow": "채팅에 로그 행 추가",
       "addPanel": "채팅에 패널 추가",
       "addPreviewRow": "채팅에 미리보기 행 추가",
+      "addQuery": "채팅에 쿼리 추가",
       "addRecord": "채팅에 로그 행 추가",
       "addSeries": "채팅에 시리즈 추가",
       "addSpan": "채팅에 스팬 추가",
@@ -37029,6 +37077,7 @@
       "title": {
         "dependency": "종속성 · {name}",
         "emptyResult": "빈 결과 · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "수집 설정",
         "setUpTracing": "트레이싱 설정"
       },
@@ -37471,7 +37520,7 @@
       "announceFailed": "답변 실패: {title}.",
       "announceNeedsYou": "{product} 확인 필요: {title}.",
       "announceReady": "답변 준비됨: {title}.",
-      "announceWorkingElsewhere": "다른 탭에서 답변 중: {title}.",
+      "announceWorkingElsewhere": "다른 세션에서 응답 중: {title}.",
       "answeringName": "{product}, 답변 중",
       "answeringNameOpen": "{product}, 답변 중, 열림",
       "enterpriseName": "{product}, Enterprise 및 Cloud 기능",
@@ -37548,7 +37597,7 @@
       "deleted": "채팅이 삭제되었습니다",
       "details": "세부 정보",
       "download": "다운로드",
-      "exportMarkdown": "Markdown 내보내기",
+      "downloadAs": "{format} 다운로드",
       "downloadAll": "모두 다운로드",
       "downloadFailed": "다운로드 파일을 생성할 수 없습니다",
       "downloaded": "다운로드됨",
@@ -37748,6 +37797,7 @@
       "firstVersion": "첫 번째 버전입니다",
       "imageRemoved": "외부 사이트의 이미지가 제거되었습니다",
       "latestVersion": "최신 버전입니다",
+      "loadingAnswer": "답변 로드 중",
       "meta": "{who} · {time}",
       "more": "추가 작업",
       "nextVersion": "다음 버전",
@@ -37755,6 +37805,8 @@
       "openImage": "이미지 {name} 열기",
       "previousVersion": "이전 버전",
       "regenerate": "다시 생성",
+      "showLess": "간단히 보기",
+      "showMore": "더 보기",
       "tableName": "테이블",
       "versionName": "버전 {n} / {count}",
       "versionOf": "{n} / {count}",
@@ -37771,7 +37823,18 @@
       "branchTitle": "{title}의 분기",
       "branchedFrom": "분기 출처",
       "branchFailed": "이 채팅을 분기할 수 없습니다",
-      "newTag": "신규"
+      "newTag": "신규",
+      "helpful": "도움이 됨",
+      "notHelpful": "도움이 안 됨",
+      "notHelpfulBecause": "도움이 안 됨: {reason}",
+      "whatWentWrong": "무엇이 문제였나요?",
+      "feedbackFailed": "피드백을 저장할 수 없습니다. 다시 시도하세요.",
+      "feedbackReason": {
+        "wrongData": "잘못된 데이터",
+        "wrongQuery": "잘못된 쿼리",
+        "tooSlow": "너무 느림",
+        "other": "기타"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37844,7 +37907,8 @@
       "run": "실행",
       "running": "실행 중… · {n}초",
       "stop": "중지",
-      "openAll": "{explorer}에서 {count}개 모두 열기"
+      "openAll": "{explorer}에서 {count}개 모두 열기",
+      "openRange": "{explorer}에서 열기 · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -37922,6 +37986,7 @@
       "managerTitle": "공유 링크",
       "never": "안 함",
       "noStoredMessages": "이 채팅에는 아직 저장된 메시지가 없어 공유할 수 없습니다.",
+      "turnedOffForOrg": "조직에서 이 유형의 링크를 사용 중지했습니다.",
       "notSavedBlocked": "이 채팅의 최신 답변이 저장되지 않아 아직 공유할 수 없습니다.",
       "nothingToShare": "먼저 메시지를 보내세요",
       "offline": "오프라인 상태입니다",
@@ -38024,8 +38089,8 @@
       "updated": "새 메시지로 업데이트됨"
     },
     "shell": {
-      "answeringElsewhere": "다른 탭에서 답변 중",
-      "answeringElsewherePolling": "다른 탭에서 계속 답변 중",
+      "answeringElsewhere": "다른 세션에서 응답 중",
+      "answeringElsewherePolling": "여전히 다른 세션에서 응답 중",
       "answeringHerePolling": "계속 답변 중",
       "approvalElsewhere": "다른 탭에서 승인을 기다리는 중",
       "approvalNotAnswerableHere": "다른 탭에서 승인을 기다리는 중",
@@ -38186,7 +38251,17 @@
       "streams": "{count}개 스트림 | {count}개 스트림",
       "summary": "{count}단계 | {count}단계",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · 전체 {total}개 행 중 {shown}개 표시"
+      "windowShowing": "{from} → {to} · 전체 {total}개 행 중 {shown}개 표시",
+      "work": {
+        "listed": "스트림 목록 조회",
+        "schema": "{stream} 스키마 읽음",
+        "schemas": "스키마 {count}개 읽음 | 스키마 {count}개 읽음",
+        "queries": "쿼리 {count}개 실행 | 쿼리 {count}개 실행",
+        "commands": "명령 {count}개 실행 | 명령 {count}개 실행",
+        "changes": "변경 {count}건 적용 | 변경 {count}건 적용",
+        "tools": "도구 {count}개 사용 | 도구 {count}개 사용",
+        "failed": "{count}단계 실패 | {count}단계 실패"
+      }
     },
     "strip": {
       "review": "검토 요청",
@@ -38194,7 +38269,6 @@
       "reviewLabel": "검토"
     },
     "thread": {
-      "delete": "채팅 삭제",
       "download": "다운로드",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38210,7 +38284,6 @@
       "windowsFull": "새 채팅을 시작하려면 채팅을 닫으세요",
       "newChatTitle": "새 채팅",
       "notSaved": "저장되지 않음",
-      "pin": "고정",
       "rename": "이름 변경",
       "renameFailed": "채팅 이름을 변경하지 못했습니다",
       "renameLabel": "채팅 제목",
@@ -38219,7 +38292,6 @@
       "thisChat": "이 채팅",
       "renaming": "이름 변경 중…",
       "titleCounter": "{count}/200",
-      "unpin": "고정 해제",
       "allChats": "모든 채팅",
       "moreChats": "{count}개 더",
       "noOtherChats": "아직 다른 채팅이 없습니다",
@@ -38338,7 +38410,7 @@
       "done": "완료",
       "elapsedMinutes": "{m}분 {s}초",
       "elapsedSeconds": "{n}초",
-      "elsewhere": "다른 탭에서 답변 중",
+      "elsewhere": "다른 세션에서 응답 중",
       "messageRestored": "메시지가 복원되었습니다",
       "moreRunning": "{label} 외 {count}개",
       "noResponse": "{n}초 동안 응답 없음",
@@ -38376,7 +38448,8 @@
       "dataAge": "{age} 전 데이터",
       "rerun": "다시 실행",
       "stoppedAfter": "{n}단계 후 중지됨, 미완료 | {n}단계 후 중지됨, 미완료",
-      "stoppedIncomplete": "중지됨, 미완료"
+      "stoppedIncomplete": "중지됨, 미완료",
+      "stoppedElsewhere": "다른 세션에서 중지됨"
     },
     "voice": {
       "allowTitle": "마이크 허용",
@@ -38430,6 +38503,7 @@
         "ask": "질문하기",
         "inputName": "{product}에 질문하기",
         "recentThreads": "최근 채팅",
+        "recentChatName": "{title}, {detail}",
         "askEmpty": "질문을 입력하거나 이미지를 첨부하여 질문하세요",
         "askInWindow": "플로팅 창에서 질문하기"
       },
@@ -38634,6 +38708,7 @@
       "summary": "요약 프롬프트",
       "full": "전체 대화",
       "generating": "요약 생성 중…",
+      "preparing": "대화를 준비하는 중…",
       "partial": "전체 {total}개 중 최근 {used}개 턴을 요약했습니다",
       "partialCut": "최신 턴의 일부를 요약했습니다. 전체를 포함하기에는 너무 깁니다",
       "disclaimer": "실험적 기능입니다. 붙여넣기 전에 텍스트를 확인하세요. 비밀 값은 [redacted]로 표시됩니다.",
@@ -38662,7 +38737,8 @@
       "incident": "인시던트",
       "details": "세부 정보",
       "repeated": "×{count}",
-      "repeatedName": "{count}회 연속"
+      "repeatedName": "{count}회 연속",
+      "noSteps": "이 답변에는 단계가 없습니다"
     }
   },
   "llmObservability": {
@@ -39364,7 +39440,7 @@
     "revokeAll": "모든 연결 해지",
     "revokeAllOk": "모두 해지",
     "revokeAllConfirm": "{org}의 모든 MCP 연결을 해지할까요? 계속 사용하려면 사용자가 앱을 다시 연결해야 합니다. 모든 지역에 적용됩니다.",
-    "revokeAllHint": "모든 리전에서 {org}의 모든 앱 연결을 해제합니다. 액세스 토큰과 사용자 자신의 로그인 세션은 계속 작동합니다.",
+    "revokeAllHint": "{org}의 모든 리전에서 모든 앱의 연결을 해제합니다. 앱의 토큰은 즉시 작동을 중지하지만, 서비스 계정 토큰과 사용자 본인의 로그인 세션은 계속 작동합니다.",
     "revokeAllFailed": "연결을 해지하지 못했습니다. 다시 시도하세요.",
     "myApps": {
       "menuItem": "연결된 앱",
@@ -39408,7 +39484,7 @@
     },
     "policy": {
       "mcpAccess": "MCP 액세스",
-      "mcpAccessOff": "끔: 이 조직에서 연결된 앱과 액세스 토큰이 MCP와 함께 작동하지 않습니다. 사용자 자신의 로그인 세션은 계속 작동합니다.",
+      "mcpAccessOff": "사용 안 함: 이 조직에서 MCP를 사용하는 연결된 앱과 서비스 계정 토큰이 작동을 중지합니다. 사용자 본인의 로그인 세션은 계속 작동합니다.",
       "mcpAccessIsOff": "이 조직에서는 MCP가 꺼져 있습니다.",
       "localApps": "사용자 컴퓨터의 앱",
       "localAppsOff": "꺼짐: 코딩 에이전트처럼 사용자 컴퓨터에서 실행되는 앱은 연결할 수 없습니다.",

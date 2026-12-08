@@ -205,6 +205,11 @@ impl ChatStore for StreamChatStore {
                  when it ended as {status}"
             );
         }
+        // Only the call that closed the record indexes, so a turn's text is added once.
+        if finished && let (Some(start_seq), Some(end_seq)) = (start_seq, end_seq) {
+            let chat = (org_id.to_string(), session_id.to_string());
+            tokio::spawn(index_turn_text(chat, (start_seq, end_seq)));
+        }
         Ok(())
     }
 
@@ -745,6 +750,32 @@ pub async fn org_settings(org_id: &str) -> Result<OrgAiSettings, infra::errors::
     Ok(db::organization::get_org_ai_settings(org_id)
         .await?
         .unwrap_or_default())
+}
+
+/// Best effort: a finished turn's steers and answer join what chat search matches.
+async fn index_turn_text((org_id, session_id): (String, String), (start_seq, end_seq): (i64, i64)) {
+    // A replica can still hold the watermark before this turn's last batch, and nothing re-indexes.
+    let primary = infra::db::get_orm_client_rw().await;
+    let mut row = match ai_chat_sessions::get_with(primary, &org_id, &session_id).await {
+        Ok(Some(row)) if row.status == STATUS_ACTIVE => row,
+        Ok(_) => return,
+        Err(e) => {
+            log::warn!("[AI-CHAT] cannot index the answer of {org_id}/{session_id}: {e}");
+            return;
+        }
+    };
+    // A later turn's events may not be searchable yet, and waiting on them fails the whole read.
+    row.last_committed_seq = row.last_committed_seq.min(end_seq);
+    // Logged and counted by the reader; search then misses only this answer.
+    let Ok(turn) = read_committed_events(&row, start_seq - 1).await else {
+        return;
+    };
+    let projected = projection::project(&turn, &session_id, &Default::default());
+    let turns = projected["turns"].as_array().map(Vec::as_slice);
+    let text = projection::search_text(turns.unwrap_or_default());
+    if let Err(e) = ai_chat_sessions::append_turn_search_text(&org_id, &session_id, &text).await {
+        log::warn!("[AI-CHAT] cannot index the answer of {org_id}/{session_id}: {e}");
+    }
 }
 
 /// The user message a 1.x `message.updated` or a 2.x `message.updated.2` event records.

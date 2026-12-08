@@ -105,16 +105,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <span v-if="item.action === 'more' || item.action === 'retry'" class="shrink-0">{{
             item.label
           }}</span>
-          <OTruncatedText v-else :class="['min-w-0 flex-1', item.code ? 'font-mono' : '']">{{
-            item.label
-          }}</OTruncatedText>
+          <OTruncatedText
+            v-else
+            truncate="middle"
+            :text="String(item.label)"
+            :focusable="false"
+            :marks="item.chip || item.agent ? terms : []"
+            :mark-class="MATCH_CLASS"
+            :class="['min-w-0 flex-1', item.code ? 'font-mono' : '']"
+            data-test="assistant-mention-label"
+          />
           <OTruncatedText
             v-if="item.secondary && !item.agent"
             :class="[
               'text-xs',
-              item.action ? 'min-w-0 flex-1 text-end' : 'shrink-0',
+              item.action ? 'min-w-0 flex-1 text-end' : 'max-w-1/2 shrink-0',
               item.id === activeOptionId ? '' : 'text-text-secondary',
             ]"
+            data-test="assistant-mention-secondary"
             >{{ item.secondary }}</OTruncatedText
           >
           <OTooltip v-if="item.disabled && item.secondary" :content="item.secondary" side="right" />
@@ -132,7 +140,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
-import type { AgentId, ChipKind, ContextChip, Sid } from "@/composables/assistant";
+import type { AgentId, ChipKind, ContextChip, RouteTarget, Sid } from "@/composables/assistant";
+import type { PageContext } from "@/composables/contextProviders/types";
 import type { IconName } from "@/lib/core/Icon/OIcon.types";
 import type { I18nText } from "@/types/i18n";
 
@@ -167,6 +176,8 @@ export interface AssistantMentionMenuProps {
   sid: Sid | null;
   /** Lists context only; Home picks the agent with its own chip. */
   hideAgents?: boolean;
+  /** The page the composer reads; its streams lead the menu. */
+  page?: Pick<PageContext, "selectedStreams" | "streamType"> | null;
 }
 
 /** At most this many options per group before "Show all", with no query typed. */
@@ -177,6 +188,10 @@ export const MENTION_SEARCH_LIMIT = 8;
 
 /** The longest query the resources search accepts; a longer one cannot match a name. */
 export const MAX_MENTION_QUERY = 256;
+
+const MATCH_CLASS = "text-text-heading bg-transparent font-semibold";
+
+const STREAM_TYPES = ["logs", "metrics", "traces"] as const;
 </script>
 
 <script setup lang="ts">
@@ -186,7 +201,12 @@ import { useStore } from "vuex";
 import { agentGlyph, chipGlyph } from "@/components/ai-assistant/common/glyphs";
 import { sharedAgentPolicy } from "@/components/ai-assistant/agents/agentClause";
 import { announceComposer } from "@/components/ai-assistant/composer/composerUi";
-import { shortLabelFor, useAssistantCapability, useAssistantStore } from "@/composables/assistant";
+import {
+  readRecentMentions,
+  shortLabelFor,
+  useAssistantCapability,
+  useAssistantStore,
+} from "@/composables/assistant";
 import {
   agentMatches,
   agentName,
@@ -218,6 +238,8 @@ interface Group {
   more?: boolean;
   /** What every row shares, said once in the header in place of the count. */
   note?: I18nText;
+  /** The closest match to a typed query, which orders the groups. */
+  best?: MentionOption;
 }
 
 const props = defineProps<AssistantMentionMenuProps>();
@@ -231,7 +253,10 @@ const { t } = useI18nTyped();
 const store = useAssistantStore();
 const capability = useAssistantCapability();
 const active = ref(0);
+// Set once the arrows move the highlight; until then each answer highlights its first, closest row.
+let chosen = false;
 const expanded = reactive(new Set<string>());
+const recentChips = ref<ContextChip[]>([]);
 const vuex = useStore();
 
 const MENTION_KINDS: ResourceKind[] = ["stream", "dashboard", "alert", "pipeline"];
@@ -254,9 +279,47 @@ watch(
   () => [props.open, props.query],
   () => {
     active.value = 0;
+    chosen = false;
     if (!props.open) expanded.clear();
   },
 );
+
+// Read on every open, so a pick made in another chat or tab is listed.
+watch(
+  () => props.open,
+  (open) => {
+    const key = store.state.userOrgKey;
+    if (open) recentChips.value = key ? readRecentMentions(key) : [];
+  },
+  { immediate: true },
+);
+
+// Every typed term must occur somewhere in the name, so `digests` and `cart err` find mid-name matches (BUG-015).
+const terms = computed(() =>
+  props.query
+    .trim()
+    .toLowerCase()
+    .split(/[\s_.-]+/)
+    .filter(Boolean),
+);
+// A stream's type is part of its name; a dashboard's folder or an alert's stream beside a name never matches.
+const matches = (option: MentionOption) => {
+  const hay =
+    `${option.label} ${option.kind === "stream" ? (option.secondary ?? "") : ""}`.toLowerCase();
+  return terms.value.every((term) => hay.includes(term));
+};
+const typed = computed(() => props.query.trim().toLowerCase());
+// Only the name ranks: a match on the secondary alone (a stream's type, an alert's folder) comes last.
+const rankOf = (option: MentionOption): number => {
+  const name = String(option.label).toLowerCase();
+  if (name === typed.value) return 0;
+  if (name.startsWith(typed.value)) return 1;
+  if (name.includes(typed.value)) return 2;
+  return terms.value.every((term) => name.includes(term)) ? 3 : 4;
+};
+// Within a rank the shorter name is the closer match; a stable sort keeps the source order after that.
+const closer = (a: MentionOption, b: MentionOption): number =>
+  rankOf(a) - rankOf(b) || String(a.label).length - String(b.label).length;
 
 // Between keystrokes the last answer stays up, narrowed to the new text, so the list never empties and refills.
 const held = ref<ResourceSearchResponse | null>(null);
@@ -294,6 +357,33 @@ const optionsOf = (kind: ResourceKind): MentionOption[] => {
     hit.type === kind && (!narrow || nameMatches(hit.name, words.value)) ? optionOf(hit) : [],
   );
 };
+
+// The search lists the first hits only, so the page's streams are built from their names, internal ones left out.
+const pageOptions = computed<MentionOption[]>(() => {
+  const type = STREAM_TYPES.find((known) => known === (props.page?.streamType ?? "logs"));
+  if (!type) return [];
+  return (props.page?.selectedStreams ?? []).flatMap((name) => {
+    if (!isUserDataStreamName(props.org, name, type)) return [];
+    const ref = { id: name, stream: name, streamType: type };
+    const item = option("stream", `${type}:${name}`, raw(name), raw(type), ref, name);
+    return [{ ...item, id: `page:${item.id}` }];
+  });
+});
+
+// A pick listed under On this page shows there only.
+const recentOptions = computed<MentionOption[]>(() => {
+  const onPage = new Set(pageOptions.value.map((item) => item.chip?.id));
+  return recentChips.value
+    .filter((chip) => !onPage.has(chip.id))
+    .map((chip) => ({
+      id: `recent:${chip.id}`,
+      kind: chip.kind,
+      label: chip.label,
+      ...(chip.secondary && { secondary: chip.secondary }),
+      chip,
+      code: chip.kind === "stream",
+    }));
+});
 
 // The menu's own filter, not `group()`'s: a purpose line must never match (MULTI-AGENT-02 AC 2).
 const agentGroup = computed<Group[]>(() => {
@@ -334,31 +424,39 @@ const agentGroup = computed<Group[]>(() => {
 
 const groups = computed<Group[]>(() =>
   [
+    ...byClosest([
+      listGroup("page", t("assistant.composer.mention.group.page"), pageOptions.value),
+      listGroup(
+        "recent",
+        t("assistant.composer.mention.group.recent"),
+        terms.value.length ? [] : recentOptions.value,
+      ),
+      group(
+        "streams",
+        "stream",
+        t("assistant.composer.mention.group.streams"),
+        t("assistant.composer.mention.kind.streams"),
+      ),
+      group(
+        "dashboards",
+        "dashboard",
+        t("assistant.composer.mention.group.dashboards"),
+        t("assistant.composer.mention.kind.dashboards"),
+      ),
+      group(
+        "alerts",
+        "alert",
+        t("assistant.composer.mention.group.alerts"),
+        t("assistant.composer.mention.kind.alerts"),
+      ),
+      group(
+        "pipelines",
+        "pipeline",
+        t("assistant.composer.mention.group.pipelines"),
+        t("assistant.composer.mention.kind.pipelines"),
+      ),
+    ]),
     ...agentGroup.value,
-    group(
-      "streams",
-      "stream",
-      t("assistant.composer.mention.group.streams"),
-      t("assistant.composer.mention.kind.streams"),
-    ),
-    group(
-      "dashboards",
-      "dashboard",
-      t("assistant.composer.mention.group.dashboards"),
-      t("assistant.composer.mention.kind.dashboards"),
-    ),
-    group(
-      "alerts",
-      "alert",
-      t("assistant.composer.mention.group.alerts"),
-      t("assistant.composer.mention.kind.alerts"),
-    ),
-    group(
-      "pipelines",
-      "pipeline",
-      t("assistant.composer.mention.group.pipelines"),
-      t("assistant.composer.mention.kind.pipelines"),
-    ),
   ].filter(
     (g) =>
       (g.state !== "ready" || g.items.length > 0) && (g.id !== "pipelines" || !!words.value.length),
@@ -380,6 +478,15 @@ const empty = computed(
     !loading.value && groups.value.every((group) => group.state !== "error") && results.value === 0,
 );
 
+// A space no longer ends a mention, so words that match nothing end it here; one word says "Nothing matches".
+watch(
+  () => props.open && /\s/.test(props.query) && empty.value,
+  (unmatched) => {
+    if (unmatched) emit("close");
+  },
+  { immediate: true },
+);
+
 // Show all and Retry act in place; an option is handed to the composer.
 function choose(item: MentionOption): void {
   if (item.action === "agent") return chooseAgent(item);
@@ -396,9 +503,9 @@ function choose(item: MentionOption): void {
 }
 const activeOptionId = computed(() => flat.value[active.value]?.id ?? null);
 
-// A re-ranked answer keeps the highlighted row; one that drops it falls back to the first row.
+// A re-ranked answer keeps a row the arrows picked; one that drops it falls back to the first row.
 watch(flat, (items, previous) => {
-  const id = previous?.[active.value]?.id;
+  const id = chosen ? previous?.[active.value]?.id : undefined;
   const index = items.findIndex((item) => item.id === id);
   active.value = index >= 0 ? index : 0;
 });
@@ -431,6 +538,7 @@ function chooseAgent(item: MentionOption): void {
 
 function group(id: string, resource: ResourceKind, title: I18nText, kind: I18nText): Group {
   const found = optionsOf(resource);
+  if (terms.value.length > 0) found.sort(closer);
   const state = stateOf(resource, found.length);
   const limit = words.value.length > 0 ? MENTION_SEARCH_LIMIT : MENTION_GROUP_LIMIT;
   const shown = expanded.has(id) ? found : found.slice(0, limit);
@@ -454,6 +562,7 @@ function group(id: string, resource: ResourceKind, title: I18nText, kind: I18nTe
         ? [extra("retry", t("assistant.composer.mention.retry", { kind }))]
         : [];
   const retry = () => void (search.error.value ? search.refetch() : search.retryFailed([resource]));
+  const ready = state === "ready";
   return {
     id,
     title,
@@ -461,9 +570,26 @@ function group(id: string, resource: ResourceKind, title: I18nText, kind: I18nTe
     state,
     items,
     retry,
-    total: state === "ready" ? found.length : 0,
+    total: ready ? found.length : 0,
     more,
+    best: ready ? found[0] : undefined,
   };
+}
+
+// A typed query leads with the group of the closest match; a group with no match yet stays after the rest.
+function byClosest(list: Group[]): Group[] {
+  if (terms.value.length === 0) return list;
+  const has = (g: Group) => (g.best ? 0 : 1);
+  return [...list].sort(
+    (a, b) => has(a) - has(b) || (a.best && b.best ? closer(a.best, b.best) : 0),
+  );
+}
+
+// On this page and Recent hold a few rows each, so they show whole, never behind Show all.
+function listGroup(id: string, title: I18nText, all: MentionOption[]): Group {
+  const items = all.filter(matches);
+  if (terms.value.length > 0) items.sort(closer);
+  return { id, title, kind: title, state: "ready", items, total: items.length, best: items[0] };
 }
 
 // A kind the user may not read lists nothing; one that answered incompletely offers Retry.
@@ -488,12 +614,23 @@ function optionOf(hit: ResourceHit): MentionOption[] {
     }
     case "dashboard": {
       const id = hit.route_ref.dashboard_id;
-      const ref = { id, type: "dashboard" };
-      return [option("panel", id, raw(nameOf(hit) ?? id), undefined, ref, nameOf(hit))];
+      const folder = hit.route_ref.folder_id || hit.folder_id;
+      const ref = { id, type: "dashboard", ...(folder && { folder }) };
+      return [option("panel", id, raw(nameOf(hit) ?? id), folderOf(hit), ref, nameOf(hit))];
     }
+    // Alerts of one name differ only by folder, so the folder is shown and the route opens the right one.
     case "alert": {
       const id = hit.route_ref.alert_id;
-      return [option("alert", id, raw(nameOf(hit) ?? id), undefined, { id }, nameOf(hit))];
+      const route: RouteTarget = {
+        name: "alertDetail",
+        params: { alert_id: id },
+        query: {
+          org_identifier: props.org,
+          folder: hit.route_ref.folder_id || hit.folder_id || "default",
+        },
+      };
+      const ref = { id, route };
+      return [option("alert", id, raw(nameOf(hit) ?? id), folderOf(hit), ref, nameOf(hit))];
     }
     case "pipeline": {
       const id = hit.route_ref.pipeline_id;
@@ -509,7 +646,14 @@ function option(
   key: string,
   label: I18nText,
   secondary: I18nText | undefined,
-  ref: { id: string; type?: string; stream?: string; streamType?: string },
+  ref: {
+    id: string;
+    type?: string;
+    stream?: string;
+    streamType?: string;
+    folder?: string;
+    route?: RouteTarget;
+  },
   name: string | null,
 ): MentionOption {
   const short = shortLabelFor(kind, name);
@@ -530,7 +674,7 @@ function option(
     label,
     ...(secondary && { secondary }),
     chip,
-    code: kind === "stream" || kind === "alert",
+    code: kind === "stream",
   };
 }
 
@@ -557,6 +701,10 @@ function normalizeName(value: string): string {
 
 function nameOf(hit: ResourceHit): string | null {
   return hit.name.trim() ? hit.name : null;
+}
+
+function folderOf(hit: ResourceHit): I18nText | undefined {
+  return hit.folder_name?.trim() ? raw(hit.folder_name) : undefined;
 }
 
 function countOf(group: Group): string {
@@ -619,10 +767,12 @@ defineExpose({
   move(delta: number) {
     const count = flat.value.length;
     if (count > 0) active.value = (active.value + delta + count) % count;
+    chosen = count > 0;
   },
   /** Home/End from the textbox: the first or last option, as in a listbox. */
   edge(to: "first" | "last") {
     if (flat.value.length > 0) active.value = to === "first" ? 0 : flat.value.length - 1;
+    chosen = flat.value.length > 0;
   },
   /** The option Enter picks; `null` when nothing matches, so Enter inserts nothing (CT-05 AC 5). */
   current: () => flat.value[active.value] ?? null,

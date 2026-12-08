@@ -8217,7 +8217,7 @@
       "keepDraft": "Keep draft",
       "addPanelDot": "Add panel · unsaved draft",
       "panelDot": "Unsaved changes in this browser",
-      "panelActionsDot": "Panel actions · unsaved draft",
+      "panelActionsDot": "Actions for {title} · unsaved draft",
       "keepFailed": "The draft could not be kept because this browser's storage is full or unavailable. Save the panel or discard your changes.",
       "panelMissingOnSave": "This panel no longer exists on the dashboard. Reload the dashboard and add it again.",
       "tabMissingOnSave": "This tab no longer exists on the dashboard. Pick another tab and try again."
@@ -10101,7 +10101,9 @@
       "exitAnnotationsMode": "Exit Annotations Mode",
       "addAnnotations": "Add Annotations",
       "dependentAdhocVariableWarning": "Some dynamic variables are not applied because the field is not present in the query's stream. Open Query Inspector to see all the details of the variables and queries executed to render this panel",
-      "refreshCacheReload": "Refresh Cache & Reload",
+      "refreshCacheReload": "Refresh cache & reload",
+      "editPanel": "Edit panel",
+      "actionsFor": "Actions for {title}",
       "exploreCreateAlert": "Create alert",
       "exploreAddToDashboard": "Add to dashboard",
       "redirectingToLogs": "Redirecting to logs page",
@@ -10724,14 +10726,14 @@
     "refreshPanel": "Refresh Panel",
     "refreshToApplyVariables": "Refresh to apply latest variable changes",
     "refresh": "Refresh",
-    "editLayout": "Edit Layout",
+    "editLayout": "Edit layout",
     "duplicate": "Duplicate",
-    "deletePanel": "Delete Panel",
-    "queryInspector": "Query Inspector",
+    "deletePanel": "Delete panel",
+    "queryInspector": "Query inspector",
     "downloadAsCSV": "Download as CSV",
     "downloadAsJSON": "Download as JSON",
-    "goToLogs": "Go To Logs",
-    "moveToAnotherTab": "Move To Another Tab",
+    "goToLogs": "Go to logs",
+    "moveToAnotherTab": "Move to another tab",
     "deletePanelTitle": "Delete Panel",
     "deletePanelMessage": "Are you sure you want to delete the {name} panel?",
     "movePanelTitle": "Move Panel to Another Tab",
@@ -10952,8 +10954,7 @@
       "openAlert": "Open alert",
       "creditsUsedUp": "AI credits are used up, so nothing was sent",
       "firstRun": {
-        "title": "No data yet · send your first logs, metrics or traces",
-        "note": "Home fills in by itself once a service sends data: Now and Problems with no alert. Building it uses no AI."
+        "title": "No data yet · send your first logs, metrics or traces"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },
@@ -11217,22 +11218,22 @@
     "capabilities": {
       "query": {
         "title": "Write a query",
-        "description": "SQL for logs, traces, RUM, or PromQL for metrics.",
+        "description": "SQL or PromQL for logs, traces or metrics.",
         "prompt": "Help me write a query"
       },
       "incident": {
         "title": "Investigate issues",
-        "description": "Root-cause across logs, traces, alerts — e.g. \"Why did gateway-5xx fire?\"",
+        "description": "Root-cause alerts across logs and traces.",
         "prompt": "Help me investigate an incident"
       },
       "dashboard": {
         "title": "Build a dashboard",
-        "description": "From a topic — e.g. \"K8s node health: CPU, memory, restarts\". Also creates panels.",
+        "description": "Dashboards and panels from a topic.",
         "prompt": "Help me build a dashboard or panel"
       },
       "alert": {
         "title": "Create an alert",
-        "description": "Threshold or scheduled alerts, and ingest-time VRL pipelines.",
+        "description": "Alerts and ingest-time VRL pipelines.",
         "prompt": "Help me create an alert or pipeline"
       }
     },
@@ -11784,7 +11785,7 @@
       }
     },
     "dismiss": {
-      "button": "Dismiss…",
+      "button": "Dismiss",
       "title": "Dismiss finding on {alert}",
       "alertFallback": "this alert",
       "scopeUntil": "Hidden for everyone in {org} until {date}, then shown again if it still fails. Recorded with your name and reason. Undo from Dismissed.",
@@ -12957,6 +12958,8 @@
       "loadingCorrelatedTraces": "Loading correlated traces...",
       "disambiguationChangedMessage": "The service discovery configuration (disambiguation fields) was changed after this incident was created.",
       "noActivityYet": "No activity yet",
+      "noActiveDescription": "Every incident in this organization is resolved. Choose Resolved or All to see them.",
+      "noActiveLoadedDescription": "The latest {count} incidents are all resolved. Choose Resolved or All to see them.",
       "eventsAndCommentsAppearHere": "Events and comments will appear here",
       "scrollToTop": "Scroll to top",
       "scrollToBottom": "Scroll to bottom",
@@ -13076,9 +13079,9 @@
       "rawPayloadError": "Failed to load the raw payload for this alert",
       "externalSourceTooltip": "Triggered by external alert source(s)",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "Dimensions",
-      "correlatedBySemanticGroups": "Dimensions",
-      "correlatedByAlertId": "Alert ID",
+      "correlatedByServiceDiscovery": "Same service",
+      "correlatedBySemanticGroups": "Shared labels",
+      "correlatedByAlertId": "Same alert",
       "errorLoading": "Failed to load incidents",
       "statusUpdated": "Incident status updated",
       "statusUpdateFailed": "Failed to update incident status",
@@ -13442,7 +13445,14 @@
         "justNow": "just now",
         "minuteAgo": "{count} minute ago | {count} minutes ago",
         "hourAgo": "{count} hour ago | {count} hours ago",
-        "dayAgo": "{count} day ago | {count} days ago"
+        "dayAgo": "{count} day ago | {count} days ago",
+        "runSteps": "{badge} · {count} step | {badge} · {count} steps",
+        "runAnalyzed": "Analyzed the incident",
+        "runAnalyzedAgain": "Analyzed the incident again",
+        "runAnalyzing": "Analyzing the incident",
+        "runReplaced": "Replaced by a newer analysis",
+        "showSteps": "Show steps",
+        "hideSteps": "Hide steps"
       },
       "byAssistant": "Incident analysis · by {product}",
       "rcaLight": {
@@ -13737,7 +13747,12 @@
       "liveQuietSome": "{quiet} of {total} alert quiet now | {quiet} of {total} alerts quiet now",
       "linkedCase": "Linked case | {n} linked cases",
       "linkedCaseUnavailable": "Case unavailable",
-      "linkedCaseTip": "Escalated from {n} security cases"
+      "linkedCaseTip": "Escalated from {n} security cases",
+      "correlatedByFinding": "AutoObserve finding",
+      "triggerLabel": "{key}: {value}",
+      "triggerLabelKey": "{key}:",
+      "findingStreamType": "Stream type",
+      "findingStreamName": "Stream name"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -15397,7 +15412,12 @@
     "siemDetection": {
       "notice": "This alert is a Security detection. Its query is compiled from its Sigma rule, so the rule, stream and schedule are edited in Security, which keeps the rule and the query in step.",
       "open": "Edit in Security"
-    }
+    },
+    "noAlertsThisFolder": "No alerts in this folder",
+    "noAlertsThisFolderDescription": "This folder has no alerts yet. Search all folders, or clear the filter to add one here.",
+    "noAlertsThisFolderAddDescription": "This folder has no alerts yet. Search all folders, or add one here.",
+    "searchAllFoldersAction": "Search all folders",
+    "tileNoAlerts": "No alerts to count here"
   },
   "alert_dependencies": {
     "actionOpen": "Open",
@@ -31202,7 +31222,9 @@
         "analyzed": "Analysis finished",
         "analysisFailed": "Analysis stopped",
         "by": "by {user}",
-        "now": "Now"
+        "now": "Now",
+        "analyzedRuns": "Analysis finished · {count} run | Analysis finished · {count} runs",
+        "runsFirstLast": "first at {first}, last at {last}"
       },
       "unfold": {
         "back": "Sending data again",
@@ -31242,7 +31264,8 @@
         "irregular": "{stream} is too irregular for a usual level.",
         "noData": "AutoObserve has no history for {stream} yet, so it has no usual level.",
         "approximate": "The usual level is approximate: some of its history is missing."
-      }
+      },
+      "copyId": "Copy ID"
     }
   },
   "autoobserveLive": {
@@ -31412,7 +31435,8 @@
         "alertNotifyFailedNoCounts": "{monitor} fired, and its notifications failed.",
         "alertStreamGone": "{monitor} keeps failing because its stream doesn't exist",
         "alertFieldGone": "{monitor} keeps failing because a field it uses doesn't exist",
-        "other": "I found something this page can't show yet"
+        "other": "I found something this page can't show yet",
+        "quotedName": "“{name}”"
       },
       "detail": {
         "cell": "{check}: {state}",
@@ -31427,7 +31451,7 @@
       "neverFired": "Never fired",
       "lastFired": "Last fired {time}",
       "accept": "Accept",
-      "dismiss": "Dismiss…",
+      "dismiss": "Dismiss",
       "accepted": "Accepted in this preview; nothing was sent",
       "dismissed": "Dismissed in this preview; nothing was sent",
       "loading": "Loading suggestions",
@@ -34420,7 +34444,7 @@
     "actions": {
       "openInLogs": "Open in Logs",
       "openInCalibration": "Open in Alert calibration",
-      "dismiss": "Dismiss…"
+      "dismiss": "Dismiss"
     },
     "note": {
       "reviewQuery": "Opens the alert editor at the query. Nothing is saved until you save.",
@@ -34720,7 +34744,7 @@
       "openInCalibration": "Open in Alert calibration",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "Ask admins",
-      "dismiss": "Dismiss…",
+      "dismiss": "Dismiss",
       "markIntendedReport": "Mark as intended report",
       "reviewAndMarkIntendedReports": "Review and mark as intended reports",
       "undo": "Undo",
@@ -35773,6 +35797,7 @@
     "offline": "You are offline. Recent visits are still available.",
     "sourceUnavailable": "This resource type is currently unavailable",
     "emptyHelp": "Enter a name or ID to search resources",
+    "askAutobot": "Ask @:{'brand.autobot'}: {question}",
     "globalShortcut": "Open global search",
     "trigger": "Search or jump to…",
     "allTypes": "All",
@@ -35897,6 +35922,7 @@
     "connectionPicker": {
       "whatIsMcp": "An MCP is a toolset that connects AutoResolve to a system, such as a cluster or a code host, so it can read it and make changes.",
       "docs": "How toolsets work",
+      "addToolset": "Add a toolset",
       "chooseOne": "Choose at least one MCP.",
       "upTo": "Up to {mcps}",
       "noneYouCanUse": "No MCPs you can use. Ask an admin for access in IAM › Roles.",
@@ -36350,6 +36376,8 @@
       "undoUnconfirmed": "Undo was sent, but its result couldn't be confirmed.",
       "undoing": "Undoing…",
       "undone": "Undone · {name} restored",
+      "undoneCreate": "Undone · {name} deleted",
+      "undoneMark": "Undone",
       "you": "you"
     },
     "announce": {
@@ -36366,7 +36394,7 @@
       "closedRunning": "{product} closed. Still answering in the background.",
       "floated": "{title} is now a floating window.",
       "madeRoom": "{title} moved to the tray to make room.",
-      "minimised": "{title} minimised to the tray.",
+      "minimised": "{title} minimized to the tray.",
       "moveCancelled": "Move cancelled.",
       "moveStarted": "Moving {title}. Arrow keys move it. Enter places it, Escape puts it back.",
       "narrower": "Narrower.",
@@ -36500,8 +36528,19 @@
         "tool": "Always for {tool}"
       },
       "seconds": "{count} second | {count} seconds",
+      "summary": {
+        "after": "After",
+        "disabled": "Disabled",
+        "enabled": "Enabled",
+        "gone": "Gone for everyone in {org}; cannot be undone",
+        "goneNoOrg": "Gone for everyone; cannot be undone",
+        "now": "Now",
+        "object": "{entity} {name}",
+        "what": "What"
+      },
       "verb": {
         "create": "Create {entity}",
+        "delete": "Delete {entity}",
         "pause": "Pause {entity}",
         "resume": "Resume {entity}",
         "update": "Update {entity}"
@@ -36638,9 +36677,10 @@
     },
     "claim": {
       "name": "Evidence {n}, {step}",
-      "notAvailable": "Evidence not available in this view",
-      "citation": "Citation {n}, query {n}, {rows}",
-      "range": "Citations {from} to {to}"
+      "sourceName": "Source {n}: {title}",
+      "sourceRange": "Sources {from} to {to}",
+      "sources": "Sources",
+      "sourcesCount": "Sources ({count})"
     },
     "client": {
       "copyManually": "Couldn't copy. Select the text and copy it.",
@@ -36669,7 +36709,9 @@
           "dashboards": "Dashboards",
           "pipelines": "Pipelines",
           "streams": "Streams",
-          "agents": "Agents"
+          "agents": "Agents",
+          "page": "On this page",
+          "recent": "Recent"
         },
         "kind": {
           "alerts": "alerts",
@@ -36722,6 +36764,8 @@
       "followUpAt": "Ask a follow-up · {'@'} to add context",
       "queued": "{count} queued",
       "promptCap": "Message limit reached · {max} characters",
+      "promptCount": "{count} of {max} characters",
+      "promptOver": "{over} character too long. Shorten it to send. | {over} characters too long. Shorten it to send.",
       "queuedEdit": "Edit",
       "steerPlaceholder": "Steer this run",
       "strip": {
@@ -36742,8 +36786,11 @@
         "busyFor": "Busy · send again in {s} s",
         "pasteInline": "Paste into the message",
         "runningQueues": "Answer running · Enter queues",
-        "escToStop": "Press Esc again to stop"
+        "escToStop": "Press Esc again to stop",
+        "editing": "Editing message {n}"
       },
+      "editHelper": "Editing message {n}. Send adds it as a new message, and Cancel brings your draft back.",
+      "queueLabel": "Queue message",
       "queuedSentence": "Your next message is sent when this answer finishes.",
       "queuedAlreadySentence": "One message is already queued.",
       "queue": {
@@ -36977,6 +37024,7 @@
       "addLogRow": "Add log row to chat",
       "addPanel": "Add panel to chat",
       "addPreviewRow": "Add preview row to chat",
+      "addQuery": "Add query to chat",
       "addRecord": "Add log row to chat",
       "addSeries": "Add series to chat",
       "addSpan": "Add span to chat",
@@ -37029,6 +37077,7 @@
       "title": {
         "dependency": "Dependency · {name}",
         "emptyResult": "Empty results · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "Set up ingestion",
         "setUpTracing": "Set up tracing"
       },
@@ -37471,7 +37520,7 @@
       "announceFailed": "Answer failed: {title}.",
       "announceNeedsYou": "{product} needs you: {title}.",
       "announceReady": "Answer ready: {title}.",
-      "announceWorkingElsewhere": "Answering in another tab: {title}.",
+      "announceWorkingElsewhere": "Answering in another session: {title}.",
       "answeringName": "{product}, answering",
       "answeringNameOpen": "{product}, answering, open",
       "enterpriseName": "{product}, Enterprise and Cloud feature",
@@ -37548,7 +37597,7 @@
       "deleted": "Chat deleted",
       "details": "Details",
       "download": "Download",
-      "exportMarkdown": "Export Markdown",
+      "downloadAs": "Download {format}",
       "downloadAll": "Download all",
       "downloadFailed": "Couldn't build the download",
       "downloaded": "Downloaded",
@@ -37748,6 +37797,7 @@
       "firstVersion": "This is the first version",
       "imageRemoved": "Image from an external site removed",
       "latestVersion": "This is the latest version",
+      "loadingAnswer": "Loading answer",
       "meta": "{who} · {time}",
       "more": "More actions",
       "nextVersion": "Next version",
@@ -37755,6 +37805,8 @@
       "openImage": "Open image {name}",
       "previousVersion": "Previous version",
       "regenerate": "Regenerate",
+      "showLess": "Show less",
+      "showMore": "Show more",
       "tableName": "Table",
       "versionName": "Version {n} of {count}",
       "versionOf": "{n} of {count}",
@@ -37771,7 +37823,18 @@
       "branchTitle": "Branch of {title}",
       "branchedFrom": "Branched from",
       "branchFailed": "Couldn't branch this chat",
-      "newTag": "New"
+      "newTag": "New",
+      "helpful": "Helpful",
+      "notHelpful": "Not helpful",
+      "notHelpfulBecause": "Not helpful: {reason}",
+      "whatWentWrong": "What went wrong?",
+      "feedbackFailed": "Couldn't save your feedback. Try again.",
+      "feedbackReason": {
+        "wrongData": "Wrong data",
+        "wrongQuery": "Wrong query",
+        "tooSlow": "Too slow",
+        "other": "Other"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37844,7 +37907,8 @@
       "run": "Run",
       "running": "Running… · {n} s",
       "stop": "Stop",
-      "openAll": "Open in {explorer} for all {count}"
+      "openAll": "Open in {explorer} for all {count}",
+      "openRange": "Open in {explorer} · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -37922,6 +37986,7 @@
       "managerTitle": "Shared links",
       "never": "Never",
       "noStoredMessages": "This chat has no saved messages yet, so it can't be shared.",
+      "turnedOffForOrg": "Your organization has turned off this kind of link.",
       "notSavedBlocked": "This chat's latest answer isn't saved, so it can't be shared yet.",
       "nothingToShare": "Send a message first",
       "offline": "You're offline",
@@ -38024,8 +38089,8 @@
       "updated": "Updated with new messages"
     },
     "shell": {
-      "answeringElsewhere": "Answering in another tab",
-      "answeringElsewherePolling": "Still answering in another tab",
+      "answeringElsewhere": "Answering in another session",
+      "answeringElsewherePolling": "Still answering in another session",
       "answeringHerePolling": "Still answering",
       "approvalElsewhere": "Waiting for your approval in another tab",
       "approvalNotAnswerableHere": "Waiting for your approval in another tab",
@@ -38096,10 +38161,10 @@
     },
     "window": {
       "dropSidebar": "Pin as sidebar",
-      "dropTray": "Minimise",
+      "dropTray": "Minimize",
       "gripMove": "Move or resize {title}",
       "gripResize": "Resize {title}",
-      "minimise": "Minimise to tray",
+      "minimise": "Minimize to tray",
       "moveKeyboard": "Move with keyboard",
       "moveModeHint": "Arrows move · Shift+arrows resize · Enter place · Esc cancel",
       "name": "{product}, {title}",
@@ -38186,7 +38251,17 @@
       "streams": "{count} stream | {count} streams",
       "summary": "{count} step | {count} steps",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · Showing {shown} of {total} rows"
+      "windowShowing": "{from} → {to} · Showing {shown} of {total} rows",
+      "work": {
+        "listed": "listed streams",
+        "schema": "read the {stream} schema",
+        "schemas": "read {count} schema | read {count} schemas",
+        "queries": "ran {count} query | ran {count} queries",
+        "commands": "ran {count} command | ran {count} commands",
+        "changes": "made {count} change | made {count} changes",
+        "tools": "used {count} tool | used {count} tools",
+        "failed": "{count} step failed | {count} steps failed"
+      }
     },
     "strip": {
       "review": "Review request",
@@ -38194,7 +38269,6 @@
       "reviewLabel": "Review"
     },
     "thread": {
-      "delete": "Delete chat",
       "download": "Download",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38210,7 +38284,6 @@
       "windowsFull": "Close a chat to start a new one",
       "newChatTitle": "New chat",
       "notSaved": "Not saved",
-      "pin": "Pin",
       "rename": "Rename",
       "renameFailed": "Couldn't rename the chat",
       "renameLabel": "Chat title",
@@ -38219,7 +38292,6 @@
       "thisChat": "This chat",
       "renaming": "Renaming…",
       "titleCounter": "{count}/200",
-      "unpin": "Unpin",
       "allChats": "All chats",
       "moreChats": "{count} more",
       "noOtherChats": "No other chats yet",
@@ -38338,7 +38410,7 @@
       "done": "Done",
       "elapsedMinutes": "{m} min {s} s",
       "elapsedSeconds": "{n} s",
-      "elsewhere": "Answering in another tab",
+      "elsewhere": "Answering in another session",
       "messageRestored": "Your message was restored",
       "moreRunning": "{label} and {count} more",
       "noResponse": "No response for {n} s",
@@ -38376,7 +38448,8 @@
       "dataAge": "Data from {age} ago",
       "rerun": "Re-run",
       "stoppedAfter": "Stopped after {n} step, incomplete | Stopped after {n} steps, incomplete",
-      "stoppedIncomplete": "Stopped, incomplete"
+      "stoppedIncomplete": "Stopped, incomplete",
+      "stoppedElsewhere": "Stopped from another session"
     },
     "voice": {
       "allowTitle": "Allow the microphone",
@@ -38430,6 +38503,7 @@
         "ask": "Ask",
         "inputName": "Ask {product}",
         "recentThreads": "Recent chats",
+        "recentChatName": "{title}, {detail}",
         "askEmpty": "Type a question or attach an image to ask",
         "askInWindow": "Ask in a floating window"
       },
@@ -38634,6 +38708,7 @@
       "summary": "Summary prompt",
       "full": "Full conversation",
       "generating": "Generating summary…",
+      "preparing": "Preparing the conversation…",
       "partial": "Summarised the last {used} of {total} turns",
       "partialCut": "Summarised part of the newest turn; it is too long to include whole",
       "disclaimer": "Experimental. Check the text before you paste it. Secrets show as [redacted].",
@@ -38662,7 +38737,8 @@
       "incident": "Incident",
       "details": "Details",
       "repeated": "×{count}",
-      "repeatedName": "{count} times in a row"
+      "repeatedName": "{count} times in a row",
+      "noSteps": "No steps for this answer"
     }
   },
   "llmObservability": {
@@ -39369,7 +39445,7 @@
     "revokeAll": "Revoke all connections",
     "revokeAllOk": "Revoke all",
     "revokeAllConfirm": "Revoke every MCP connection in {org}? People connect their apps again to keep using them. This applies in every region.",
-    "revokeAllHint": "Disconnects every app in {org}, in every region. Access tokens and people's own signed-in sessions keep working.",
+    "revokeAllHint": "Disconnects every app in {org}, in every region. Apps' tokens stop working at once; service-account tokens and people's own signed-in sessions keep working.",
     "revokeAllFailed": "Couldn't revoke the connections. Try again.",
     "myApps": {
       "menuItem": "Connected apps",
@@ -39413,7 +39489,7 @@
     },
     "policy": {
       "mcpAccess": "MCP access",
-      "mcpAccessOff": "Off: connected apps and access tokens stop working with MCP in this organization. People's own signed-in sessions keep working.",
+      "mcpAccessOff": "Off: connected apps and service-account tokens stop working with MCP in this organization. People's own signed-in sessions keep working.",
       "mcpAccessIsOff": "MCP is turned off for this organization.",
       "localApps": "Apps on people's computers",
       "localAppsOff": "Off: apps running on people's computers, such as coding agents, can't connect.",

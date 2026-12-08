@@ -291,6 +291,17 @@ test("ENT smoke overlay: adds folders, replaces core, dies without it", () => {
   assert.deepStrictEqual(runEnt().sort(), ["W", "X"]);
 });
 
+test("ENT overlay disabled drops a shared base spec from that shard", () => {
+  const dir = path.join(TMP, "ent-disabled");
+  fs.mkdirSync(dir, { recursive: true });
+  const base = path.join(dir, "ci_matrix.json");
+  fs.writeFileSync(base, JSON.stringify([{ testfolder: "X", actual_folder: "X", run_files: ["a.spec.js", "b.spec.js"] }]));
+  const overlay = path.join(dir, "ci_matrix.ent.json");
+  fs.writeFileSync(overlay, JSON.stringify({ disabled: { X: [{ file: "b.spec.js", reason: "OSS-only UI" }] } }));
+  const out = JSON.parse(execFileSync("node", [SCRIPT, base, overlay], { encoding: "utf8" }));
+  assert.deepStrictEqual(out.include.map((s) => [s.testfolder, s.run_files]), [["X", ["a.spec.js"]]]);
+});
+
 test("every selection glob matches at least one tracked file", () => {
   const tracked = execFileSync("git", ["-C", REPO, "ls-files"], { encoding: "utf8" })
     .split("\n")
