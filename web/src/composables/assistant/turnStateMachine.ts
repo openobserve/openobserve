@@ -635,10 +635,11 @@ function onFrame(turn: TurnState, frame: AssistantFrame, ctx: TurnReducerCtx): S
   }
 }
 
-// B-02 names who stopped it: a sign-out or the server ends it; a user's Stop in another tab or login is a stop.
+// B-02 names who stopped it: only the user's Stop in another tab or login is a stop. A rebuilt terminal
+// frame names no one, and also ends a deleted chat's turn, so it stays a failure.
 function onCancelledElsewhere(by: string | undefined, ctx: TurnReducerCtx): Step {
   if (by === "signed_out") return end(failure("signed_out", "post_admission"), ctx);
-  if (by === "server") return end(failure("cancelled_elsewhere", "post_admission"), ctx);
+  if (by !== "user") return end(failure("cancelled_elsewhere", "post_admission"), ctx);
   const steps = ctx.steps ?? 0;
   return end({ state: "stopped", steps, partial: ctx.partial ?? false, elsewhere: true }, ctx);
 }

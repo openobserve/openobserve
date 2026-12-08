@@ -286,12 +286,12 @@ const TABLE: [
     ["track_stop"],
   ],
   [
-    "a cancelled frame nobody here caused is a stop from another session",
+    "a cancelled frame nobody here caused",
     S.writing,
     { type: "cancelled" },
-    { steps: 2, partial: true },
-    { state: "stopped", steps: 2, partial: true, elsewhere: true },
-    ["track_ended", "save", "announce"],
+    {},
+    { state: "failed" },
+    ["track_ended"],
   ],
   [
     "complete is done",
