@@ -219,7 +219,6 @@ async fn get_wal_batches(
             use_cache: false,
             histogram_interval: 0, // not needed for wal
             is_analyze: false,     // not needed for wal
-            sampling_config: None, // not needed for wal
             clear_cache: false,    // not needed for wal
         },
         index_info: IndexInfo::default(), // not needed for wal

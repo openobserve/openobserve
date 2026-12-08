@@ -69,5 +69,7 @@ export const saveMonitorMutation = (org: string) =>
       vars.id
         ? syntheticsService.update(org, vars.id, vars.payload, vars.folderId)
         : syntheticsService.create(org, vars.payload, vars.folderId),
+    // The payload holds check credentials; do not keep it once the editor lets go.
+    gcTime: 0,
     meta: { invalidates: [syntheticsKeys.monitorsAll(org)], silentError: true },
   });

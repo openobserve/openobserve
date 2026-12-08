@@ -13,6 +13,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+#[cfg(feature = "enterprise")]
+pub mod sso_link;
+
 use std::sync::Arc;
 
 use axum::{
@@ -29,7 +32,7 @@ use config::{
     Config, META_ORG_ID, QUICK_MODEL_FIELDS, SQL_FULL_TEXT_SEARCH_FIELDS,
     SQL_SECONDARY_INDEX_SEARCH_FIELDS, TIMESTAMP_COL_NAME,
     cluster::LOCAL_NODE,
-    get_config, get_instance_id,
+    get_config,
     meta::{
         cluster::{NodeStatus, Role, RoleGroup},
         feature::{Feature, FeatureState},
@@ -66,11 +69,13 @@ use utoipa::ToSchema;
 use {
     audit::audit,
     axum::{Extension, http::HeaderMap},
-    common::utils::jwt::verify_decode_token,
-    config::{axum::middlewares::RealIp, ider, utils::time::now_micros},
+    common::utils::jwt::{TokenPurpose, verify_dex_token},
+    config::{axum::middlewares::RealIp, utils::time::now_micros},
+    db::sso_invite_proof::CarriedProof,
     o2_dex::{
         config::{get_config as get_dex_config, refresh_config as refresh_dex_config},
-        service::auth::{exchange_code, get_dex_jwks, get_dex_login, refresh_token},
+        meta::auth::PreLoginData,
+        service::auth::{exchange_code, get_dex_login, refresh_token},
     },
     o2_enterprise::enterprise::common::{
         auditor::{AuditMessage, Protocol, ResponseMeta},
@@ -86,8 +91,13 @@ use {
     },
     openobserve_api_common::auth::{
         jwt::process_token,
-        validator::{ID_TOKEN_HEADER, PKCE_STATE_ORG, get_user_email_from_auth_str},
+        sso_binding,
+        sso_identity::{
+            SSO_LOGIN_FAILED, SsoRefusal, binding_subject, check_sso_account, dex_sub_connector,
+        },
+        validator::{ID_TOKEN_HEADER, PKCE_STATE_ORG},
     },
+    openobserve_core::session::Standing,
 };
 
 use crate::common::meta::{
@@ -98,7 +108,7 @@ use crate::common::meta::{
 /// Macro to conditionally select a value based on the "enterprise" feature flag.
 ///
 /// # Usage
-/// ```rust
+/// ```ignore
 /// let value = enterprise_value!(default_expr, enterprise_expr);
 /// ```
 ///
@@ -130,14 +140,33 @@ macro_rules! enterprise_value {
 
 #[cfg(feature = "enterprise")]
 const LOGIN_STATE_COOKIE: &str = "o2_login_state";
+/// Browsers take this name only on a Secure host-only cookie at `/`, so a sibling host cannot
+/// plant a login state.
+#[cfg(feature = "enterprise")]
+const LOGIN_STATE_HOST_COOKIE: &str = "__Host-o2_login_state";
 #[cfg(feature = "enterprise")]
 const LOGIN_STATE_MAX_AGE_SECS: i64 = 600;
+/// The header a browser starting a sign-in sends its invitation email's proof in.
+pub const INVITE_PROOF_HEADER: &str = "o2-invite-proof";
+// Bounds the IdP exchange of a refresh; nothing in the database is held while it runs.
+#[cfg(feature = "enterprise")]
+const RENEWAL_EXCHANGE_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[cfg(feature = "enterprise")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LoginStateFailure {
     Invalid { clear_cookie: bool },
     StoreFailure,
+}
+
+/// What a Dex sign-in stores under its `state` until `/config/redirect` takes it, once.
+#[cfg(feature = "enterprise")]
+#[derive(Debug, Serialize, serde::Deserialize)]
+struct LoginState {
+    verifier: String,
+    expires_at_us: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    invite: Option<CarriedProof>,
 }
 
 #[derive(Serialize, serde::Deserialize, ToSchema)]
@@ -175,6 +204,10 @@ struct ConfigResponse<'a> {
     sample_data_onboarding_enabled: bool,
     sso_enabled: bool,
     native_login_enabled: bool,
+    /// How long an emailed SSO code works, so the page says it expired after it.
+    sso_link_lifetime_minutes: u32,
+    /// MCP clients may sign in through O2's own OAuth server with the browser session.
+    mcp_oauth_enabled: bool,
     service_account_enabled: bool,
     rbac_enabled: bool,
     super_cluster_enabled: bool,
@@ -217,10 +250,15 @@ struct ConfigResponse<'a> {
     ai_enabled: bool,
     /// AI conversations are stored server-side (`/ai/chats`); IndexedDB is then only a cache.
     ai_chat_persistence_enabled: bool,
+    /// Persisted AI chats may be shared in the org; public links also need
+    /// `public_ai_chat_enabled`.
+    ai_chat_sharing_enabled: bool,
     /// Persisted AI chats may be shared through public links.
     public_ai_chat_enabled: bool,
     /// Longest expiry, in days, a public AI chat link may have.
     public_ai_chat_max_expiry_days: u64,
+    /// AI chat shares accept `hide_attachments` (CT-B2); clients send it only when this is true.
+    ai_share_redact_attachments: bool,
     /// The caller is root or an admin of the URL org (may list and revoke every AI chat share).
     is_org_admin: bool,
     /// Days a soft-deleted org stays recoverable; `0` (every OSS build) means none.
@@ -237,9 +275,12 @@ struct ConfigResponse<'a> {
     alert_preview_timerange_minutes: i64,
     incidents_enabled: bool,
     incidents_rca_enabled: bool,
+    /// Incident analysis can run: incidents, RCA and AI are on and o2-ai has a target.
+    rca_enabled: bool,
     downtimes_enabled: bool,
     fleet_enabled: bool,
     alert_calibration_enabled: bool,
+    autoresolve_enabled: bool,
     service_streams_enabled: bool,
     model_pricing_enabled: bool,
     online_evals_enabled: bool,
@@ -255,6 +296,8 @@ struct ConfigResponse<'a> {
     /// The clamped operator refresh floor; the share form shows each range's floor from it.
     public_dashboard_min_refresh_secs: u32,
     oncall_enabled: bool,
+    /// Not `SMTP_CLIENT.is_some()`: same value, and building it here panics on a bad host.
+    smtp_enabled: bool,
     /// Per org: an incident-only alert reaches a person, so on-call is on and the org has a team.
     incidents_page_oncall: bool,
     slack_enabled: bool,
@@ -291,6 +334,7 @@ struct ConfigResponse<'a> {
     #[cfg(feature = "enterprise")]
     workflows_enabled: bool,
     workflow_hooks_enabled: bool,
+    cipher_keys_enabled: bool,
     #[cfg(feature = "enterprise")]
     feature_revision: u32,
     features: HashMap<Feature, FeatureState>,
@@ -343,6 +387,8 @@ struct ConfigBootstrapResponse {
     telemetry_enabled: bool,
     sso_enabled: bool,
     native_login_enabled: bool,
+    /// How long an emailed SSO code works, so the page says it expired after it.
+    sso_link_lifetime_minutes: u32,
     custom_logo_text: String,
     custom_logo_img: Option<String>,
     custom_logo_dark_img: Option<String>,
@@ -488,6 +534,9 @@ pub async fn zo_config_bootstrap() -> impl IntoResponse {
         telemetry_enabled: cfg.common.telemetry_enabled,
         sso_enabled,
         native_login_enabled,
+        sso_link_lifetime_minutes: config::meta::sso::link_lifetime_minutes(
+            cfg.common.sso_link_lifetime_minutes,
+        ),
         custom_logo_text,
         custom_logo_img,
         custom_logo_dark_img,
@@ -546,6 +595,11 @@ pub async fn zo_config(
     let sso_enabled = enterprise_value!(false, dex_cfg.dex_enabled, block_features);
     let native_login_enabled = enterprise_value!(true, dex_cfg.native_login_enabled);
     let service_account_enabled = cfg.auth.service_account_enabled;
+    let mcp_oauth_enabled = enterprise_value!(
+        false,
+        openobserve_core::mcp_oauth::o2_oauth_on(),
+        block_features
+    );
     let rbac_enabled = enterprise_value!(false, openfga_cfg.enabled);
     let super_cluster_enabled = enterprise_value!(false, o2cfg.super_cluster.enabled);
 
@@ -573,6 +627,7 @@ pub async fn zo_config(
     );
     let ai_chat_persistence_enabled =
         enterprise_value!(false, ai_enabled && o2cfg.ai.chat_persistence_enabled);
+    let ai_chat_sharing_enabled = ai_chat_persistence_enabled && cfg.ai_chat_sharing.enabled;
     let incidents_enabled = enterprise_value!(
         false,
         o2cfg.incidents.enabled && check_features(&[Feature::Incidents])
@@ -592,7 +647,18 @@ pub async fn zo_config(
             && o2cfg.incidents.rca_enabled
             && openobserve_core::alerts::incidents::rca_agent_available()
     );
+    let rca_enabled = enterprise_value!(
+        false,
+        rca_enabled_for(
+            incidents_enabled,
+            o2cfg.incidents.rca_enabled,
+            o2cfg.ai.enabled,
+            o2cfg.ai.has_agent_target()
+        )
+    );
     let fleet_enabled = enterprise_value!(false, openobserve_core::fleet::enabled());
+    let autoresolve_enabled =
+        enterprise_value!(false, openobserve_core::autoresolve::autoresolve_on());
     let service_streams_enabled = enterprise_value!(false, o2cfg.service_streams.enabled);
     // Enterprise builds have it unless O2_ANOMALY_DETECTION_DISABLED turns it off.
     let anomaly_detection_enabled = enterprise_value!(false, !o2cfg.anomaly_detection.disabled);
@@ -652,6 +718,7 @@ pub async fn zo_config(
     let workflow_hooks_enabled = openobserve_core::workflows::http_trigger::hooks_enabled();
     #[cfg(not(feature = "enterprise"))]
     let workflow_hooks_enabled = false;
+    let cipher_keys_enabled = enterprise_value!(false, o2cfg.common.cipher_keys_enabled);
 
     #[cfg(feature = "enterprise")]
     let featuremap: HashMap<Feature, FeatureState> = Feature::all()
@@ -733,6 +800,10 @@ pub async fn zo_config(
         sample_data_onboarding_enabled: cfg.common.sample_data_onboarding_enabled,
         sso_enabled,
         native_login_enabled,
+        sso_link_lifetime_minutes: config::meta::sso::link_lifetime_minutes(
+            cfg.common.sso_link_lifetime_minutes,
+        ),
+        mcp_oauth_enabled,
         service_account_enabled,
         rbac_enabled,
         super_cluster_enabled,
@@ -772,8 +843,10 @@ pub async fn zo_config(
         ingest_allowed_in_future: cfg.limit.ingest_allowed_in_future,
         ai_enabled,
         ai_chat_persistence_enabled,
-        public_ai_chat_enabled: ai_chat_persistence_enabled && cfg.public_ai_chat.enabled,
+        ai_chat_sharing_enabled,
+        public_ai_chat_enabled: ai_chat_sharing_enabled && cfg.public_ai_chat.enabled,
         public_ai_chat_max_expiry_days: cfg.public_ai_chat.expiry_limit_days(),
+        ai_share_redact_attachments: ai_chat_sharing_enabled,
         is_org_admin,
         org_deletion_grace_period_days: openobserve_core::org_cleanup::grace_period_days(),
         dashboard_placeholder: cfg.common.dashboard_placeholder.to_string(),
@@ -787,9 +860,11 @@ pub async fn zo_config(
         alert_preview_timerange_minutes: cfg.limit.alert_preview_timerange_minutes,
         incidents_enabled,
         incidents_rca_enabled,
+        rca_enabled,
         downtimes_enabled,
         fleet_enabled,
         alert_calibration_enabled,
+        autoresolve_enabled,
         service_streams_enabled,
         model_pricing_enabled: cfg.common.model_pricing_enabled,
         online_evals_enabled,
@@ -801,6 +876,7 @@ pub async fn zo_config(
         public_dashboards_enabled: cfg.public_dashboards.enabled,
         public_dashboard_min_refresh_secs: cfg.public_dashboards.min_refresh_secs,
         oncall_enabled,
+        smtp_enabled: cfg.smtp.smtp_enabled,
         incidents_page_oncall,
         slack_enabled: slack_disabled_reason.is_none(),
         slack_disabled_reason,
@@ -828,6 +904,7 @@ pub async fn zo_config(
         #[cfg(feature = "enterprise")]
         workflows_enabled,
         workflow_hooks_enabled,
+        cipher_keys_enabled,
         #[cfg(feature = "enterprise")]
         feature_revision: runtime_definition().feature_revision,
         features: featuremap,
@@ -903,6 +980,17 @@ async fn search_inspector_permitted(org_id: &str, user_id: &str) -> bool {
         user.is_external,
     )
     .await
+}
+
+#[cfg(any(feature = "enterprise", test))]
+// The RCA trigger takes the agent client `init_agent_client` leaves unset while AI is off.
+fn rca_enabled_for(
+    incidents_enabled: bool,
+    rca_enabled: bool,
+    ai_enabled: bool,
+    has_agent_target: bool,
+) -> bool {
+    incidents_enabled && rca_enabled && ai_enabled && has_agent_target
 }
 
 /// The search inspector is enterprise-only, so OSS never offers it even to root.
@@ -1218,7 +1306,11 @@ pub async fn cache_status() -> impl IntoResponse {
     axum::Json(stats)
 }
 
-pub async fn config_reload(Headers(user_email): Headers<UserEmail>) -> impl IntoResponse {
+pub async fn config_reload(
+    Headers(user_email): Headers<UserEmail>,
+    #[cfg(feature = "enterprise")] headers: HeaderMap,
+    #[cfg(feature = "enterprise")] real_ip: Option<Extension<RealIp>>,
+) -> impl IntoResponse {
     let user_id = user_email.user_id.as_str();
     if !is_root_user(user_id) {
         return (
@@ -1243,8 +1335,8 @@ pub async fn config_reload(Headers(user_email): Headers<UserEmail>) -> impl Into
     // Audit this event
     #[cfg(feature = "enterprise")]
     audit(AuditMessage {
-        login_ip: None,
-        user_agent: None,
+        login_ip: real_ip.map(|Extension(ip)| ip.0.to_string()),
+        user_agent: crate::request::audit_user_agent(&headers),
         user_email: user_id.to_string(),
         org_id: "".to_string(),
         _timestamp: now_micros(),
@@ -1266,75 +1358,6 @@ pub async fn config_reload(Headers(user_email): Headers<UserEmail>) -> impl Into
     (
         StatusCode::OK,
         axum::Json(serde_json::json!({"status": status})),
-    )
-}
-
-/// Recursively walk through a JSON object and redact sensitive values
-fn hide_sensitive_fields(value: &mut serde_json::Value) {
-    if let Some(obj) = value.as_object_mut() {
-        for (key, val) in obj.iter_mut() {
-            let key_lower = key.to_lowercase();
-
-            // Simple rule: contains any of these sensitive keywords
-            // Also hide header values that might contain credentials
-            let is_sensitive = key_lower.contains("password")
-                || key_lower.contains("secret")
-                || key_lower.contains("key")
-                || key_lower.contains("auth")
-                || key_lower.contains("token")
-                || key_lower.contains("credential")
-                || (key_lower.contains("header") && key_lower.contains("value"));
-
-            if is_sensitive && let Some(s) = val.as_str() {
-                *val = if s.is_empty() {
-                    serde_json::json!("[not set]")
-                } else {
-                    serde_json::json!("[hidden]")
-                };
-            }
-
-            if val.is_object() {
-                hide_sensitive_fields(val);
-            }
-        }
-    }
-}
-
-pub async fn config_runtime() -> impl IntoResponse {
-    let cfg = get_config();
-    let mut config_value = match serde_json::to_value(cfg.as_ref()) {
-        Ok(v) => v,
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                axum::Json(
-                    serde_json::json!({"error": format!("Failed to serialize config: {e}")}),
-                ),
-            );
-        }
-    };
-
-    hide_sensitive_fields(&mut config_value);
-
-    const METADATA_KEY: &str = "_metadata";
-    let metadata_response = json::json!({
-        "version": config::VERSION,
-        "commit_hash": config::COMMIT_HASH,
-        "build_date": config::BUILD_DATE,
-        "instance_id": get_instance_id(),
-    });
-
-    let mut final_response = if let serde_json::Value::Object(o) = config_value {
-        o
-    } else {
-        serde_json::Map::new()
-    };
-
-    final_response.insert(METADATA_KEY.to_string(), metadata_response);
-
-    (
-        StatusCode::OK,
-        axum::Json(serde_json::Value::Object(final_response)),
     )
 }
 
@@ -1362,7 +1385,7 @@ pub async fn redirect(
 
     let mut audit_message = AuditMessage {
         login_ip: real_ip.map(|Extension(ip)| ip.0.to_string()),
-        user_agent: super::users::login_user_agent(&headers),
+        user_agent: crate::request::audit_user_agent(&headers),
         user_email: "".to_string(),
         org_id: "".to_string(),
         _timestamp: now_micros(),
@@ -1381,9 +1404,11 @@ pub async fn redirect(
         target: None,
     };
 
-    let state_cookie = cookies.get(LOGIN_STATE_COOKIE).map(|c| c.value());
-    let state = match validate_login_state(query.get("state"), state_cookie).await {
-        Ok(state) => state,
+    let state_cookie = cookies
+        .get(login_state_cookie_name(&get_config()))
+        .map(|c| c.value());
+    let (verifier, invite) = match validate_login_state(query.get("state"), state_cookie).await {
+        Ok(taken) => taken,
         Err(failure) => {
             let response = login_state_failure_response(failure, &get_config());
             let reason = match failure {
@@ -1397,69 +1422,68 @@ pub async fn redirect(
     let code = match query.get("code") {
         Some(code) => code,
         None => {
-            return Response::builder()
-                .status(StatusCode::BAD_REQUEST)
-                .body(Body::from("no code in request"))
-                .unwrap();
+            log::warn!("[SSO] the IdP answered /config/redirect with no code");
+            return failed_sign_in(audit_message, LoginFailure::TokenExchangeFailed).await;
         }
     };
-    let _ = openobserve_core::kv::delete(PKCE_STATE_ORG, state).await;
 
-    match exchange_code(code).await {
+    match exchange_code(code, &verifier).await {
         Ok(login_data) => {
             let access_token = login_data.access_token;
-            let keys = get_dex_jwks().await;
-            let token_ver = verify_decode_token(
-                &access_token,
-                &keys,
-                &get_dex_config().client_id,
-                true,
-                true,
-            );
+            let token_ver = verify_dex_token(&access_token, TokenPurpose::Login, true).await;
             let id_token;
             let login_url = match token_ver {
                 Ok(res) => {
                     audit_message.user_email = res.0.user_email.clone();
-                    // check for service accounts , do not to allow login
+                    let connector = res
+                        .1
+                        .as_ref()
+                        .and_then(|token| token.claims.get("sub"))
+                        .and_then(json::Value::as_str)
+                        .and_then(dex_sub_connector)
+                        .unwrap_or_default();
+                    // Service accounts never sign in interactively; the refusal looks like any
+                    // other.
                     if let Some(db_user) = db::user::get_user_by_email(&res.0.user_email).await
                         && db_user
                             .organizations
                             .iter()
                             .any(|org| org.role.eq(&UserRole::ServiceAccount))
                     {
-                        return Response::builder()
-                            .status(StatusCode::UNAUTHORIZED)
-                            .header(header::CONTENT_TYPE, "application/json")
-                            .body(Body::from("\"Service accounts are not allowed to login\""))
-                            .unwrap();
+                        log::warn!(
+                            "[SSO] refused {} via connector {connector} at /config/redirect: SSO identity names a service account",
+                            res.0.user_email,
+                        );
+                        let refusal = SsoRefusal::NativeUser;
+                        return sso_link::refusal_response(
+                            audit_message,
+                            refusal,
+                            &cookies,
+                            &connector,
+                        )
+                        .await;
                     }
 
-                    // Check if email is allowed by domain management system
-                    match o2_enterprise::enterprise::domain_management::is_email_allowed(
+                    let allowed = o2_enterprise::enterprise::domain_management::is_email_allowed(
                         &res.0.user_email,
                     )
-                    .await
-                    {
-                        Ok(allowed) => {
-                            if !allowed {
-                                audit_login_failure(
-                                    audit_message,
-                                    LoginFailure::LoginPolicyDenied,
-                                    StatusCode::UNAUTHORIZED,
-                                )
-                                .await;
-                                return Response::builder()
-                                    .status(StatusCode::UNAUTHORIZED)
-                                    .header(header::CONTENT_TYPE, "application/json")
-                                    .body(Body::from("\"Unauthorized\""))
-                                    .unwrap();
-                            }
-                        }
-                        Err(e) => {
-                            log::error!("Failed to check domain management: {e}");
-                            // Fail open - allow access if domain management check fails
-                            // This prevents system lockouts due to configuration errors
-                        }
+                    .await;
+                    // A failed check lets the sign-in go on, so a config error cannot lock everyone
+                    // out.
+                    if let Err(e) = &allowed {
+                        log::error!("Failed to check domain management: {e}");
+                    }
+                    if domain_policy_denies(&allowed) {
+                        log::warn!(
+                            "[SSO] refused {} at /config/redirect: domain management denies the email",
+                            res.0.user_email
+                        );
+                        return sso_link::policy_denied_response(
+                            audit_message,
+                            &cookies,
+                            &connector,
+                        )
+                        .await;
                     }
 
                     id_token = json::to_string(&json::json!({
@@ -1470,16 +1494,41 @@ pub async fn redirect(
                         "is_valid": res.0.is_valid,
                     }))
                     .unwrap();
-                    let url_params = match process_token(res).await {
+                    let url_params = match process_token(
+                        res,
+                        &access_token,
+                        "/config/redirect",
+                        invite.as_ref(),
+                    )
+                    .await
+                    {
                         Ok(v) => v.map(|(new_user, pending_invites)| {
                             format!("&new_user_login={new_user}&pending_invites={pending_invites}")
                         }),
                         Err(e) => {
-                            return Response::builder()
-                                .status(StatusCode::UNAUTHORIZED)
-                                .header(header::CONTENT_TYPE, "application/json")
-                                .body(Body::from(e.to_string()))
-                                .unwrap();
+                            let e = match e.downcast::<sso_binding::LinkRequired>() {
+                                Ok(required) => {
+                                    return sso_link::link_pending_response(
+                                        audit_message,
+                                        &required,
+                                        &cookies,
+                                    )
+                                    .await;
+                                }
+                                Err(e) => e,
+                            };
+                            if let Some(conflict) = e.downcast_ref::<sso_binding::BindingConflict>()
+                            {
+                                audit_message.target = Some(conflict.audit_detail());
+                            }
+                            let refusal = provisioning_refusal(e, &audit_message.user_email);
+                            return sso_link::refusal_response(
+                                audit_message,
+                                refusal,
+                                &cookies,
+                                &connector,
+                            )
+                            .await;
                         }
                     };
                     format!(
@@ -1491,53 +1540,32 @@ pub async fn redirect(
                     )
                 }
                 Err(e) => {
-                    audit_login_failure(
-                        audit_message,
-                        LoginFailure::TokenValidationFailed,
-                        StatusCode::UNAUTHORIZED,
-                    )
-                    .await;
-                    return Response::builder()
-                        .status(StatusCode::UNAUTHORIZED)
-                        .header(header::CONTENT_TYPE, "application/json")
-                        .body(Body::from(format!("\"{e}\"")))
-                        .unwrap();
+                    log::warn!("[SSO] refused the sign-in token at /config/redirect: {e}");
+                    return failed_sign_in(audit_message, LoginFailure::TokenValidationFailed)
+                        .await;
                 }
             };
 
-            // generate new UUID for access token & store token in DB
-            let session_id = ider::uuid();
-
             if access_token.is_empty() {
-                audit_login_failure(
-                    audit_message,
-                    LoginFailure::TokenValidationFailed,
-                    StatusCode::UNAUTHORIZED,
-                )
-                .await;
-                return Response::builder()
-                    .status(StatusCode::UNAUTHORIZED)
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .body(Body::from("\"access token is empty\""))
-                    .unwrap();
+                log::warn!("[SSO] Dex returned an empty access token at /config/redirect");
+                return failed_sign_in(audit_message, LoginFailure::TokenValidationFailed).await;
             }
 
-            // store session_id in cluster co-ordinator
-            if openobserve_core::session::set_session(&session_id, &access_token)
-                .await
-                .is_none()
-            {
-                log::error!(
-                    "Failed to store session {} in cluster coordinator",
-                    session_id
-                );
-            }
-
+            let Some(session_id) = mint_dex_session(&access_token, &login_data.refresh_token).await
+            else {
+                return failed_sign_in(audit_message, LoginFailure::SessionStoreFailed).await;
+            };
+            let login_id = crate::request::ai::chats::bound_login_id(
+                &config::ider::ksuid(),
+                &session_id,
+                &login_data.refresh_token,
+            );
             let access_token = format!("session {session_id}");
 
             let tokens = json::to_string(&AuthTokens {
                 access_token,
                 refresh_token: login_data.refresh_token,
+                login_id: Some(login_id),
             })
             .unwrap();
             let cfg = get_config();
@@ -1572,35 +1600,45 @@ pub async fn redirect(
                 .unwrap()
         }
         Err(e) => {
-            audit_login_failure(
-                audit_message,
-                LoginFailure::TokenExchangeFailed,
-                StatusCode::UNAUTHORIZED,
-            )
-            .await;
-            Response::builder()
-                .status(StatusCode::UNAUTHORIZED)
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(format!("\"{e}\"")))
-                .unwrap()
+            log::warn!("[SSO] Dex code exchange failed at /config/redirect: {e}");
+            failed_sign_in(audit_message, LoginFailure::TokenExchangeFailed).await
         }
     }
 }
 
 #[cfg(feature = "enterprise")]
-pub async fn dex_login() -> impl IntoResponse {
-    use o2_dex::meta::auth::PreLoginData;
-
+pub async fn dex_login(headers: HeaderMap) -> impl IntoResponse {
     if block_feature_for_report_failure().await {
         return common::meta::http::HttpResponse::internal_error(
             "feature blocked due to usage reporting failure",
         );
     }
 
-    let login_data: PreLoginData = get_dex_login();
-    let state = login_data.state.clone();
-    let saved = openobserve_core::kv::set(PKCE_STATE_ORG, &state, state.clone().into()).await;
-    dex_login_saved_response(&login_data.url, &state, saved)
+    dex_login_saved_response(start_dex_login(carried_invite(&headers)).await)
+}
+
+/// Starts a Dex sign-in: its PKCE verifier, and the invitation email's proof when the browser
+/// sent one, are stored under the login `state` for 600 s.
+#[cfg(feature = "enterprise")]
+pub async fn start_dex_login(invite: Option<CarriedProof>) -> Result<PreLoginData, anyhow::Error> {
+    let login = get_dex_login();
+    let saved = json::to_string(&LoginState {
+        verifier: login.code_verifier.clone(),
+        expires_at_us: now_micros() + LOGIN_STATE_MAX_AGE_SECS * 1_000_000,
+        invite,
+    })?;
+    openobserve_core::kv::set(PKCE_STATE_ORG, &login.state, saved.into()).await?;
+    Ok(login)
+}
+
+/// The answer when a sign-in cannot be started because its state was not saved.
+#[cfg(feature = "enterprise")]
+pub fn login_state_unavailable(error: &anyhow::Error) -> Response {
+    log::error!("failed to save login state: {error}");
+    Response::builder()
+        .status(StatusCode::SERVICE_UNAVAILABLE)
+        .body(Body::from("login state unavailable"))
+        .unwrap()
 }
 
 /// Binds the login `state` to this browser so `/config/redirect` rejects a code started elsewhere.
@@ -1619,10 +1657,10 @@ pub fn with_login_state_cookie(mut resp: Response, state: &str) -> Response {
 #[cfg(feature = "enterprise")]
 pub async fn refresh_token_with_dex(
     cookies: CookieJar,
+    headers: HeaderMap,
+    real_ip: Option<Extension<RealIp>>,
     Query(query): Query<std::collections::HashMap<String, String>>,
 ) -> Response {
-    use axum_extra::extract::cookie::{Cookie, SameSite};
-
     if block_feature_for_report_failure().await {
         return Response::builder()
             .status(StatusCode::FORBIDDEN)
@@ -1635,9 +1673,9 @@ pub async fn refresh_token_with_dex(
         .map(|(k, v)| format!("{}={}", k, v))
         .collect::<Vec<_>>()
         .join("&");
-    let mut audit_message = AuditMessage {
-        login_ip: None,
-        user_agent: None,
+    let audit_message = AuditMessage {
+        login_ip: real_ip.map(|Extension(ip)| ip.0.to_string()),
+        user_agent: crate::request::audit_user_agent(&headers),
         user_email: "".to_string(),
         org_id: "".to_string(),
         _timestamp: now_micros(),
@@ -1656,34 +1694,51 @@ pub async fn refresh_token_with_dex(
         target: None,
     };
 
-    let token = if let Some(cookie) = cookies.get("auth_tokens") {
-        let decoded_cookie = config::utils::base64::decode(cookie.value()).unwrap_or_default();
-        let auth_tokens: AuthTokens = json::from_str(&decoded_cookie).unwrap_or_default();
-
-        // remove old session id from cluster co-ordinator
-        let access_token = auth_tokens.access_token;
-        if access_token.starts_with("session") {
-            openobserve_core::session::remove_session(
-                access_token.strip_prefix("session ").unwrap(),
-            )
-            .await;
-        }
-
-        auth_tokens.refresh_token
-    } else {
+    let Some(cookie) = cookies.get("auth_tokens") else {
         return Response::builder()
             .status(StatusCode::UNAUTHORIZED)
             .body(Body::empty())
             .unwrap();
     };
+    // Detached, so a browser that leaves mid-refresh cannot stop it between spending the refresh
+    // token at the IdP and writing the renewal it bought.
+    tokio::spawn(refresh_session(cookie.value().to_string(), audit_message))
+        .await
+        .unwrap_or_else(|e| {
+            log::error!("[SESSION] refresh task failed: {e}");
+            sign_in_failed()
+        })
+}
 
-    // Exchange the refresh token for a new access token
-    match refresh_token(&token).await {
+/// The rest of [`refresh_token_with_dex`]; no database connection is held while the IdP answers.
+#[cfg(feature = "enterprise")]
+async fn refresh_session(cookie: String, mut audit_message: AuditMessage) -> Response {
+    // Only a live SSO session renews, and only with the refresh token it was minted with.
+    let (old_session, old_token, token) = match renewable_dex_session(&cookie).await {
+        Ok(renewable) => renewable,
+        Err(response) => {
+            audit_message.response_meta.http_response_code = response.status().as_u16();
+            if !response.status().is_success() {
+                audit_message.response_meta.error_msg =
+                    Some("session revoked or expired".to_string());
+            }
+            audit_message._timestamp = now_micros();
+            audit(audit_message).await;
+            return response;
+        }
+    };
+
+    let exchanged = tokio::time::timeout(RENEWAL_EXCHANGE_LIMIT, refresh_token(&token))
+        .await
+        .unwrap_or_else(|_| {
+            Err(anyhow::anyhow!(
+                "no answer within {RENEWAL_EXCHANGE_LIMIT:?}"
+            ))
+        });
+    match exchanged {
         Ok((access_token, refresh_token_str)) => {
-            // generate new UUID for access token & store token in DB
-            let session_id = ider::uuid();
-
             if access_token.is_empty() {
+                discard_session(&old_session).await;
                 audit_message.response_meta.http_response_code = 400;
                 audit_message._timestamp = now_micros();
                 audit(audit_message).await;
@@ -1699,123 +1754,97 @@ pub async fn refresh_token_with_dex(
             // the auth cookie, so the FE's 401 → /dex_refresh → retry loop terminates
             // at the login page.
             {
-                let keys = get_dex_jwks().await;
-                let refreshed_email = verify_decode_token(
-                    &access_token,
-                    &keys,
-                    &get_dex_config().client_id,
-                    false,
-                    true,
-                )
-                .ok()
-                .map(|ver| ver.0.user_email);
-                let blocked = match &refreshed_email {
-                    Some(email) => matches!(
-                        o2_enterprise::enterprise::domain_management::evaluate_cached(email).await,
-                        o2_enterprise::enterprise::domain_management::meta::AccessDecision::Deny
-                    ),
-                    None => false,
+                let refreshed = verify_dex_token(&access_token, TokenPurpose::Login, true)
+                    .await
+                    .ok();
+                let refused = match &refreshed {
+                    Some((ver, token)) => {
+                        let email = &ver.user_email;
+                        let blocked = matches!(
+                            o2_enterprise::enterprise::domain_management::evaluate_cached(email)
+                                .await,
+                            o2_enterprise::enterprise::domain_management::meta::AccessDecision::Deny
+                        );
+                        if blocked {
+                            log::warn!(
+                                "Blocked external identity denied at token refresh: {email}"
+                            );
+                        }
+                        let claim = |name| token.as_ref().and_then(|token| token.claims.get(name));
+                        let sub = claim("sub").and_then(serde_json::Value::as_str);
+                        let iat = claim("iat").and_then(serde_json::Value::as_i64);
+                        let login_at = openobserve_core::session::login_at(&old_session).await;
+                        let refusal =
+                            match check_sso_account(email, sub, "/config/dex_refresh").await {
+                                Err(refusal) => Some(refusal),
+                                Ok(()) => refresh_binding_refusal(email, sub, iat, login_at).await,
+                            };
+                        audit_message.response_meta.error_msg =
+                            refusal.map(|refusal| refusal.audit_reason().to_string());
+                        blocked || refusal.is_some()
+                    }
+                    // A token that does not verify cannot be checked, and every request would
+                    // refuse it.
+                    None => {
+                        log::warn!(
+                            "[SSO] refused /config/dex_refresh: the refreshed token does not verify"
+                        );
+                        true
+                    }
                 };
-                if blocked {
-                    let email = refreshed_email.unwrap_or_default();
-                    log::warn!("Blocked external identity denied at token refresh: {email}");
+                if refused {
+                    discard_session(&old_session).await;
                     audit_message.response_meta.http_response_code = 401;
                     audit_message._timestamp = now_micros();
                     audit(audit_message).await;
-
-                    let conf = get_config();
-                    let cleared = base64::encode(&json::to_string(&AuthTokens::default()).unwrap());
-                    let mut auth_cookie = Cookie::new("auth_tokens", cleared);
-                    auth_cookie.set_expires(
-                        time::OffsetDateTime::now_utc()
-                            + time::Duration::seconds(
-                                db::password_policy::cookie_max_age_secs().await,
-                            ),
-                    );
-                    auth_cookie.set_http_only(true);
-                    auth_cookie.set_secure(conf.auth.cookie_secure_only);
-                    auth_cookie.set_path("/");
-                    if conf.auth.cookie_same_site_lax {
-                        auth_cookie.set_same_site(SameSite::Lax);
-                    } else {
-                        auth_cookie.set_same_site(SameSite::None);
-                    }
-                    return Response::builder()
-                        .status(StatusCode::UNAUTHORIZED)
-                        .header(header::SET_COOKIE, auth_cookie.to_string())
-                        .body(Body::empty())
-                        .unwrap();
+                    return refresh_refused().await;
                 }
             }
 
-            // store session_id in cluster co-ordinator
-            if openobserve_core::session::set_session(&session_id, &access_token)
-                .await
-                .is_none()
+            let session_id = match replace_dex_session(
+                &old_session,
+                &old_token,
+                &access_token,
+                &refresh_token_str,
+            )
+            .await
             {
-                log::error!(
-                    "Failed to store session {} in cluster coordinator",
-                    session_id
-                );
-            }
-
-            let access_token = format!("session {session_id}");
-
-            let tokens = json::to_string(&AuthTokens {
-                access_token,
-                refresh_token: refresh_token_str,
-            })
-            .unwrap();
-            let conf = get_config();
-            let tokens = base64::encode(&tokens);
-
-            let mut auth_cookie = Cookie::new("auth_tokens", tokens);
-            auth_cookie.set_expires(
-                time::OffsetDateTime::now_utc()
-                    + time::Duration::seconds(db::password_policy::cookie_max_age_secs().await),
-            );
-            auth_cookie.set_http_only(true);
-            auth_cookie.set_secure(conf.auth.cookie_secure_only);
-            auth_cookie.set_path("/");
-            if conf.auth.cookie_same_site_lax {
-                auth_cookie.set_same_site(SameSite::Lax);
-            } else {
-                auth_cookie.set_same_site(SameSite::None);
-            }
-
-            Response::builder()
-                .status(StatusCode::OK)
-                .header(header::SET_COOKIE, auth_cookie.to_string())
-                .body(Body::empty())
-                .unwrap()
+                Ok(session_id) => session_id,
+                Err(response) => {
+                    audit_message.response_meta.http_response_code = response.status().as_u16();
+                    audit_message.response_meta.error_msg =
+                        Some("session ended or renewed by another refresh".to_string());
+                    audit_message._timestamp = now_micros();
+                    audit(audit_message).await;
+                    return response;
+                }
+            };
+            renewed_session_response(&session_id, &refresh_token_str, &refreshed_login(&cookie))
+                .await
         }
-        Err(_) => {
-            let conf = get_config();
-            let tokens = json::to_string(&AuthTokens::default()).unwrap();
-            let tokens = base64::encode(&tokens);
-
-            let mut auth_cookie = Cookie::new("auth_tokens", tokens);
-            auth_cookie.set_expires(
-                time::OffsetDateTime::now_utc()
-                    + time::Duration::seconds(db::password_policy::cookie_max_age_secs().await),
-            );
-            auth_cookie.set_http_only(true);
-            auth_cookie.set_secure(conf.auth.cookie_secure_only);
-            auth_cookie.set_path("/");
-            if conf.auth.cookie_same_site_lax {
-                auth_cookie.set_same_site(SameSite::Lax);
-            } else {
-                auth_cookie.set_same_site(SameSite::None);
-            }
-
-            Response::builder()
-                .status(StatusCode::UNAUTHORIZED)
-                .header(header::LOCATION, "/")
-                .header(header::SET_COOKIE, auth_cookie.to_string())
-                .body(Body::empty())
-                .unwrap()
+        // A refresh that already won spent the token at the IdP; only an ended session clears.
+        Err(e) => {
+            log::warn!("[SESSION] refresh of {old_session} failed at the IdP: {e}");
+            refresh_settled(openobserve_core::session::session_standing(&old_session).await).await
         }
     }
+}
+
+/// Ends a signed-out session and every refresh of it; a sign-in not yet ended first stops its
+/// login's assistant turns.
+async fn sign_out_session(tokens: &AuthTokens, session_id: &str) -> anyhow::Result<bool> {
+    #[cfg(feature = "enterprise")]
+    if let Some(login) = crate::request::ai::chats::cookie_login(tokens, true)
+        && !matches!(
+            openobserve_core::session::session_standing(session_id).await,
+            Ok(Standing::Ended)
+        )
+    {
+        o2_enterprise::enterprise::ai::chat::lease::cancel_auth_session(&login).await;
+    }
+    #[cfg(not(feature = "enterprise"))]
+    let _ = tokens;
+    openobserve_core::session::remove_session(session_id).await
 }
 
 /// `max_age_secs` is passed in rather than read here: the policy read is async and this is not, and
@@ -1842,8 +1871,195 @@ fn prepare_empty_cookie<'a, T: Serialize + ?Sized>(
 }
 
 #[cfg(feature = "enterprise")]
+async fn cleared_auth_cookie(conf: &Arc<Config>) -> Cookie<'static> {
+    let max_age_secs = db::password_policy::cookie_max_age_secs().await;
+    prepare_empty_cookie("auth_tokens", &AuthTokens::default(), conf, max_age_secs)
+}
+
+/// The row lives as long as the cookie, so a refresh can find it; the JWT keeps its own expiry.
+#[cfg(feature = "enterprise")]
+async fn mint_dex_session(access_token: &str, refresh_token: &str) -> Option<String> {
+    openobserve_core::session::create_dex_session(
+        access_token,
+        refresh_token,
+        now_micros(),
+        dex_session_expiry().await,
+    )
+    .await
+    .inspect_err(|e| log::error!("Failed to store an SSO session: {e}"))
+    .ok()
+}
+
+#[cfg(feature = "enterprise")]
+async fn dex_session_expiry() -> i64 {
+    let max_age_micros = db::password_policy::cookie_max_age_secs()
+        .await
+        .saturating_mul(1_000_000);
+    now_micros().saturating_add(max_age_micros)
+}
+
+/// Mints the renewed session in place of the old one; when a sign-out, revoke or another refresh
+/// got to the old one first, nothing is written and the answer follows what became of it.
+#[cfg(feature = "enterprise")]
+async fn replace_dex_session(
+    old_session: &str,
+    old_token: &str,
+    access_token: &str,
+    refresh_token: &str,
+) -> Result<String, Response> {
+    let renewed = openobserve_core::session::renew_dex_session(
+        old_session,
+        old_token,
+        access_token,
+        refresh_token,
+        dex_session_expiry().await,
+    )
+    .await;
+    match renewed {
+        Ok(Ok(session_id)) => Ok(session_id),
+        Ok(Err(standing)) => Err(refresh_settled(Ok(standing)).await),
+        Err(e) => {
+            log::error!("[SESSION] refresh could not replace session {old_session}: {e}");
+            Err(sign_in_failed())
+        }
+    }
+}
+
+/// Answers a refresh that renewed nothing by what became of the cookie's session: a cleared
+/// cookie once it ended, else a 401 that leaves the cookie, which another refresh may have renewed.
+#[cfg(feature = "enterprise")]
+async fn refresh_settled(standing: anyhow::Result<Standing>) -> Response {
+    match standing {
+        Ok(Standing::Ended) => refresh_refused().await,
+        Ok(Standing::Live(_) | Standing::Superseded) => refresh_kept(),
+        Err(e) => {
+            log::error!("[SESSION] refresh could not read its session: {e}");
+            refresh_kept()
+        }
+    }
+}
+
+/// A refused refresh that sets no cookie, so a browser keeps whatever a winning refresh set.
+#[cfg(feature = "enterprise")]
+fn refresh_kept() -> Response {
+    Response::builder()
+        .status(StatusCode::UNAUTHORIZED)
+        .body(Body::empty())
+        .unwrap()
+}
+
+/// The refresh answer that sets the cookie naming `session_id`.
+#[cfg(feature = "enterprise")]
+async fn renewed_session_response(session_id: &str, refresh_token: &str, login: &str) -> Response {
+    let tokens = json::to_string(&AuthTokens {
+        access_token: format!("session {session_id}"),
+        refresh_token: refresh_token.to_string(),
+        login_id: Some(crate::request::ai::chats::bound_login_id(
+            login,
+            session_id,
+            refresh_token,
+        )),
+    })
+    .unwrap();
+    let conf = get_config();
+    let mut auth_cookie = Cookie::new("auth_tokens", base64::encode(&tokens));
+    auth_cookie.set_expires(
+        time::OffsetDateTime::now_utc()
+            + time::Duration::seconds(db::password_policy::cookie_max_age_secs().await),
+    );
+    auth_cookie.set_http_only(true);
+    auth_cookie.set_secure(conf.auth.cookie_secure_only);
+    auth_cookie.set_path("/");
+    if conf.auth.cookie_same_site_lax {
+        auth_cookie.set_same_site(SameSite::Lax);
+    } else {
+        auth_cookie.set_same_site(SameSite::None);
+    }
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::SET_COOKIE, auth_cookie.to_string())
+        .body(Body::empty())
+        .unwrap()
+}
+
+/// Ends a session on a path that already refuses the request, so a failure only needs a log.
+#[cfg(feature = "enterprise")]
+async fn discard_session(session_id: &str) {
+    if let Err(e) = openobserve_core::session::remove_session(session_id).await {
+        log::error!("[SESSION] could not end session {session_id}: {e}");
+    }
+}
+
+#[cfg(feature = "enterprise")]
+async fn refresh_refused() -> Response {
+    Response::builder()
+        .status(StatusCode::UNAUTHORIZED)
+        .header(
+            header::SET_COOKIE,
+            cleared_auth_cookie(&get_config()).await.to_string(),
+        )
+        .body(Body::empty())
+        .unwrap()
+}
+
+#[cfg(feature = "enterprise")]
+fn sign_in_failed() -> Response {
+    Response::builder()
+        .status(StatusCode::INTERNAL_SERVER_ERROR)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            "\"Sign-in failed. Contact your administrator.\"",
+        ))
+        .unwrap()
+}
+
+/// The live SSO session of an `auth_tokens` cookie, the IdP token its row holds and the refresh
+/// token it was minted with; else the answer to the refresh.
+#[cfg(feature = "enterprise")]
+async fn renewable_dex_session(cookie: &str) -> Result<(String, String, String), Response> {
+    let decoded_cookie = config::utils::base64::decode(cookie).unwrap_or_default();
+    let auth_tokens: AuthTokens = json::from_str(&decoded_cookie).unwrap_or_default();
+    let Some(session_id) = auth_tokens
+        .access_token
+        .strip_prefix("session ")
+        .filter(|id| openobserve_core::session::renews(id, &auth_tokens.refresh_token))
+    else {
+        return Err(refresh_refused().await);
+    };
+    let token = match openobserve_core::session::session_standing(session_id).await {
+        Ok(Standing::Live(token)) => token,
+        standing => return Err(refresh_settled(standing).await),
+    };
+    // Native and assumed rows hold a scheme; an SSO row holds the bare IdP token.
+    let sso = !token.starts_with(openobserve_core::session::NATIVE_SESSION_PREFIX)
+        && !token.starts_with("Basic ")
+        && !token.starts_with("Bearer ");
+    if !sso {
+        return Err(refresh_refused().await);
+    }
+    Ok((session_id.to_string(), token, auth_tokens.refresh_token))
+}
+
+/// The login a renewed cookie keeps naming, so its assistant turns stay bound across refreshes.
+#[cfg(feature = "enterprise")]
+fn refreshed_login(cookie: &str) -> String {
+    let decoded_cookie = config::utils::base64::decode(cookie).unwrap_or_default();
+    let auth_tokens: AuthTokens = json::from_str(&decoded_cookie).unwrap_or_default();
+    crate::request::ai::chats::cookie_login(&auth_tokens, true).unwrap_or_else(config::ider::ksuid)
+}
+
+#[cfg(feature = "enterprise")]
+fn login_state_cookie_name(conf: &Config) -> &'static str {
+    if conf.auth.cookie_secure_only {
+        LOGIN_STATE_HOST_COOKIE
+    } else {
+        LOGIN_STATE_COOKIE
+    }
+}
+
+#[cfg(feature = "enterprise")]
 fn login_state_cookie(state: &str, max_age_secs: i64, conf: &Config) -> Cookie<'static> {
-    let mut cookie = Cookie::new(LOGIN_STATE_COOKIE, state.to_string());
+    let mut cookie = Cookie::new(login_state_cookie_name(conf), state.to_string());
     cookie.set_max_age(time::Duration::seconds(max_age_secs));
     cookie.set_http_only(true);
     cookie.set_secure(conf.auth.cookie_secure_only);
@@ -1877,7 +2093,8 @@ fn classify_login_state(
     state: Option<&str>,
     cookie: Option<&str>,
     saved: Result<Option<&[u8]>, ()>,
-) -> Result<(), LoginStateFailure> {
+    now_us: i64,
+) -> Result<(String, Option<CarriedProof>), LoginStateFailure> {
     let Some(state) = state else {
         return Err(LoginStateFailure::Invalid {
             clear_cookie: false,
@@ -1889,113 +2106,222 @@ fn classify_login_state(
         });
     }
     match saved {
-        Ok(Some(value)) if value == state.as_bytes() => Ok(()),
+        Ok(Some(value)) => match json::from_slice::<LoginState>(value) {
+            Ok(saved) if !saved.verifier.is_empty() && saved.expires_at_us > now_us => {
+                Ok((saved.verifier, saved.invite))
+            }
+            // Expired, verifier-less and pre-PKCE plain-state rows are never usable.
+            _ => Err(LoginStateFailure::Invalid { clear_cookie: true }),
+        },
         Ok(None) => Err(LoginStateFailure::Invalid { clear_cookie: true }),
-        Ok(Some(_)) => Err(LoginStateFailure::Invalid {
-            clear_cookie: false,
-        }),
         Err(()) => Err(LoginStateFailure::StoreFailure),
     }
 }
 
+/// Only a state this browser started clears its cookie: another login may still be using it.
 #[cfg(feature = "enterprise")]
 fn login_state_failure_response(failure: LoginStateFailure, conf: &Config) -> Response {
-    match failure {
-        LoginStateFailure::Invalid { clear_cookie } => {
-            let location = format!(
-                "{}{}/web/login",
-                conf.common.web_url.trim_end_matches('/'),
-                conf.common.base_uri.trim_end_matches('/')
-            );
-            let mut response = Response::builder()
-                .status(StatusCode::FOUND)
-                .header(header::LOCATION, location);
-            if clear_cookie {
-                response = response.header(
-                    header::SET_COOKIE,
-                    login_state_cookie("", 0, conf).to_string(),
-                );
-            }
-            response.body(Body::empty()).unwrap()
-        }
-        LoginStateFailure::StoreFailure => Response::builder()
-            .status(StatusCode::SERVICE_UNAVAILABLE)
-            .body(Body::from("login state unavailable"))
-            .unwrap(),
+    let clear_state = matches!(failure, LoginStateFailure::Invalid { clear_cookie: true });
+    sign_in_failed_redirect(conf, clear_state)
+}
+
+/// The one answer every failed `/config/redirect` gives, whatever the reason.
+#[cfg(feature = "enterprise")]
+fn sign_in_failed_redirect(conf: &Config, clear_state: bool) -> Response {
+    let mut response = Response::builder()
+        .status(StatusCode::FOUND)
+        .header(header::LOCATION, sign_in_failed_url(conf));
+    if clear_state {
+        response = response.header(
+            header::SET_COOKIE,
+            login_state_cookie("", 0, conf).to_string(),
+        );
     }
+    response.body(Body::empty()).unwrap()
+}
+
+/// Only a domain management denial refuses; a failed check lets the sign-in go on.
+#[cfg(feature = "enterprise")]
+fn domain_policy_denies<E>(allowed: &Result<bool, E>) -> bool {
+    matches!(allowed, Ok(false))
+}
+
+/// Fails a sign-in with the generic redirect; `failure` goes only to the audit record.
+#[cfg(feature = "enterprise")]
+async fn failed_sign_in(
+    audit_message: AuditMessage,
+    failure: crate::request::LoginFailure,
+) -> Response {
+    let response = sign_in_failed_redirect(&get_config(), true);
+    crate::request::audit_login_failure(audit_message, failure, response.status()).await;
+    response
 }
 
 #[cfg(feature = "enterprise")]
-fn dex_login_saved_response(url: &str, state: &str, saved: Result<(), anyhow::Error>) -> Response {
-    match saved {
-        Ok(()) => with_login_state_cookie(common::meta::http::HttpResponse::json(url), state),
-        Err(error) => {
-            log::error!("failed to save login state: {error}");
-            Response::builder()
-                .status(StatusCode::SERVICE_UNAVAILABLE)
-                .body(Body::from("login state unavailable"))
-                .unwrap()
-        }
+fn login_page_url(conf: &Config) -> String {
+    format!(
+        "{}{}/web/login",
+        conf.common.web_url.trim_end_matches('/'),
+        conf.common.base_uri.trim_end_matches('/')
+    )
+}
+
+/// The login page with the one `sso_error` code every failed SSO sign-in carries.
+#[cfg(feature = "enterprise")]
+fn sign_in_failed_url(conf: &Config) -> String {
+    format!("{}?sso_error={SSO_LOGIN_FAILED}", login_page_url(conf))
+}
+
+/// A provisioning error that is not an SSO refusal fails the sign-in like a refused identity; its
+/// text goes only to the log.
+#[cfg(feature = "enterprise")]
+fn provisioning_refusal(error: anyhow::Error, email: &str) -> SsoRefusal {
+    error.downcast::<SsoRefusal>().unwrap_or_else(|error| {
+        log::error!("[SSO] provisioning {email} failed at /config/redirect: {error}");
+        SsoRefusal::Unclassified
+    })
+}
+
+/// A refresh is held to the binding like a sign-in, but never sends a link.
+#[cfg(feature = "enterprise")]
+async fn refresh_binding_refusal(
+    email: &str,
+    sub: Option<&str>,
+    iat: Option<i64>,
+    login_at: Option<i64>,
+) -> Option<SsoRefusal> {
+    let subject = sub.and_then(binding_subject);
+    // The refreshed token is new, so only the sign-in it renews shows a revoke since then.
+    if let Err(refusal) =
+        sso_binding::check_session_start(email, subject.as_ref(), login_at, "/config/dex_refresh")
+    {
+        return Some(refusal);
     }
+    let entry = subject.as_ref().and_then(|s| {
+        o2_dex::config::connector_policy()
+            .get(&s.connector)
+            .cloned()
+    });
+    let error = sso_binding::bind_or_check(
+        email,
+        subject.as_ref(),
+        iat,
+        None,
+        entry.as_ref(),
+        "/config/dex_refresh",
+    )
+    .await
+    .err()?;
+    Some(
+        error
+            .downcast::<SsoRefusal>()
+            .unwrap_or(SsoRefusal::LinkPending),
+    )
 }
 
 #[cfg(feature = "enterprise")]
-async fn validate_login_state<'a>(
-    state: Option<&'a String>,
+fn dex_login_saved_response(login: Result<PreLoginData, anyhow::Error>) -> Response {
+    match login {
+        Ok(login) => with_login_state_cookie(
+            common::meta::http::HttpResponse::json(&login.url),
+            &login.state,
+        ),
+        Err(error) => login_state_unavailable(&error),
+    }
+}
+
+/// The invitation email's proof a browser sends as `invite:secret` when it starts a sign-in;
+/// anything malformed is dropped, so that sign-in proves its email the usual way.
+#[cfg(feature = "enterprise")]
+fn carried_invite(headers: &HeaderMap) -> Option<CarriedProof> {
+    let value = headers.get(INVITE_PROOF_HEADER)?.to_str().ok()?;
+    let (invite_token, secret) = value.split_once(':')?;
+    let alnum = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric());
+    (alnum(invite_token) && invite_token.len() <= 64 && alnum(secret) && secret.len() == 43).then(
+        || CarriedProof {
+            invite_token: invite_token.to_string(),
+            secret: secret.to_string(),
+        },
+    )
+}
+
+#[cfg(feature = "enterprise")]
+async fn validate_login_state(
+    state: Option<&String>,
     cookie: Option<&str>,
-) -> Result<&'a str, LoginStateFailure> {
+) -> Result<(String, Option<CarriedProof>), LoginStateFailure> {
     let Some(state) = state else {
         return Err(LoginStateFailure::Invalid {
             clear_cookie: false,
         });
     };
     if !login_state_matches(cookie, state) {
+        let why = if cookie.is_none_or(str::is_empty) {
+            "no login-state cookie; the login may have started on an older node or another browser"
+        } else {
+            "its login-state cookie does not match"
+        };
+        log::warn!("[SSO] login callback refused: {why}");
         return Err(LoginStateFailure::Invalid {
             clear_cookie: false,
         });
     }
-    let saved = openobserve_core::kv::get_optional(PKCE_STATE_ORG, state)
-        .await
-        .map_err(|error| {
+    let saved = match openobserve_core::kv::get_optional(PKCE_STATE_ORG, state).await {
+        Ok(saved) => saved,
+        Err(error) => {
             log::error!("failed to load login state: {error}");
-        });
-    classify_login_state(
-        Some(state),
-        cookie,
-        saved.as_ref().map(|value| value.as_deref()).map_err(|_| ()),
-    )?;
-    Ok(state)
+            return Err(LoginStateFailure::StoreFailure);
+        }
+    };
+    let taken = classify_login_state(Some(state), cookie, Ok(saved.as_deref()), now_micros())
+        .inspect_err(|_| {
+            log::warn!(
+                "[SSO] login callback refused: its saved login state is missing, expired or from an older version"
+            );
+        })?;
+    // Only the callback whose delete removes the row goes on, so a replayed state is refused.
+    let removed = openobserve_core::kv::compare_and_delete(
+        PKCE_STATE_ORG,
+        state,
+        saved.as_deref().unwrap_or_default(),
+    )
+    .await;
+    match removed {
+        Ok(true) => Ok(taken),
+        Ok(false) => Err(LoginStateFailure::Invalid { clear_cookie: true }),
+        Err(error) => {
+            log::error!("failed to take login state: {error}");
+            Err(LoginStateFailure::StoreFailure)
+        }
+    }
 }
 
 pub async fn logout(
     cookies: CookieJar,
     #[cfg(feature = "enterprise")] headers: axum::http::HeaderMap,
+    #[cfg(feature = "enterprise")] real_ip: Option<Extension<RealIp>>,
 ) -> Response {
     // remove the session
     let conf = get_config();
 
+    // Read before the session row goes, since a session cookie names the user only through it.
     #[cfg(feature = "enterprise")]
-    let auth_str = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_string();
+    let auth_str = openobserve_core::auth::extract_auth_str_from_headers(&headers).await;
 
-    // Only get the user email from the auth_str, no need to check for permissions and others
+    // An unverified Basic header would let anyone write an audit entry as any user.
     #[cfg(feature = "enterprise")]
-    let user_email = get_user_email_from_auth_str(&auth_str).await;
+    let user_email = openobserve_core::auth::verified_user_email_from_auth_str(&auth_str).await;
 
     if let Some(cookie) = cookies.get("auth_tokens") {
         let val = config::utils::base64::decode_raw(cookie.value()).unwrap_or_default();
         let auth_tokens: AuthTokens =
             json::from_str(std::str::from_utf8(&val).unwrap_or_default()).unwrap_or_default();
-        let access_token = auth_tokens.access_token;
-
-        if access_token.starts_with("session") {
-            openobserve_core::session::remove_session(
-                access_token.strip_prefix("session ").unwrap(),
-            )
-            .await;
+        if let Some(session_id) = auth_tokens.session_id()
+            && let Err(e) = sign_out_session(&auth_tokens, session_id).await
+        {
+            log::error!("[SESSION] sign-out could not end the session: {e}");
+            // The cookie stays, so a retried sign-out can still name the session it must end.
+            return MetaHttpResponse::internal_error("Sign-out failed. Try again.");
         }
     };
     let max_age_secs = db::password_policy::cookie_max_age_secs().await;
@@ -2007,8 +2333,8 @@ pub async fn logout(
     #[cfg(feature = "enterprise")]
     if let Some(user_email) = user_email {
         audit(AuditMessage {
-            login_ip: None,
-            user_agent: None,
+            login_ip: real_ip.map(|Extension(ip)| ip.0.to_string()),
+            user_agent: crate::request::audit_user_agent(&headers),
             user_email,
             org_id: "".to_string(),
             _timestamp: now_micros(),
@@ -2183,6 +2509,7 @@ const CACHE_MODULES: &[&str] = &[
     "realtime_triggers",
     "org_users",
     "compact_retention",
+    "sso_binding",
     "downtimes",
 ];
 
@@ -2203,6 +2530,7 @@ async fn reload_module_cache(module: &str) -> Result<(), anyhow::Error> {
         "org_users" => db::org_users::cache().await,
         "org_ingestion_tokens" => db::org_ingestion_tokens::cache().await,
         "compact_retention" => db::compact::retention::cache().await,
+        "sso_binding" => db::sso_binding::cache().await,
         "downtimes" => {
             reload_downtimes(enterprise_value!(false, get_o2_config().downtimes.enabled)).await
         }
@@ -2341,6 +2669,15 @@ mod tests {
             .unwrap();
         reload_downtimes(false).await.unwrap();
         assert!(db::downtimes::list_cached(&org).is_empty());
+    }
+
+    #[test]
+    fn rca_is_enabled_only_with_incidents_rca_ai_and_an_agent_target() {
+        let on: Vec<_> = (0..16u8)
+            .map(|bits| (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 != 0))
+            .filter(|&(incidents, rca, ai, target)| rca_enabled_for(incidents, rca, ai, target))
+            .collect();
+        assert_eq!(on, vec![(true, true, true, true)]);
     }
 
     #[test]
@@ -2795,7 +3132,7 @@ mod tests {
         conf.auth.cookie_secure_only = true;
         conf.auth.cookie_same_site_lax = true;
         let cookie = login_state_cookie("abc", LOGIN_STATE_MAX_AGE_SECS, &conf);
-        assert_eq!(cookie.name(), LOGIN_STATE_COOKIE);
+        assert_eq!(cookie.name(), LOGIN_STATE_HOST_COOKIE);
         assert_eq!(cookie.value(), "abc");
         assert_eq!(cookie.http_only(), Some(true));
         assert_eq!(cookie.secure(), Some(true));
@@ -2806,6 +3143,7 @@ mod tests {
         conf.auth.cookie_secure_only = false;
         conf.auth.cookie_same_site_lax = false;
         let cleared = login_state_cookie("", 0, &conf);
+        assert_eq!(cleared.name(), LOGIN_STATE_COOKIE);
         assert_eq!(cleared.secure(), Some(false));
         assert_eq!(cleared.same_site(), Some(SameSite::None));
         assert_eq!(cleared.max_age(), Some(time::Duration::ZERO));
@@ -2840,6 +3178,24 @@ mod tests {
     #[test]
     fn test_login_state_decisions() {
         let state = "callback-state";
+        let now = 1_000_000;
+        let row = |verifier: &str, expires_at_us: i64| {
+            format!(r#"{{"verifier":"{verifier}","expires_at_us":{expires_at_us}}}"#)
+        };
+        let (live, expired) = (row("v", now + 1), row("v", now));
+        let no_verifier = format!(r#"{{"expires_at_us":{}}}"#, now + 1);
+        let empty_verifier = row("", now + 1);
+        let carried = CarriedProof {
+            invite_token: "tok".into(),
+            secret: "s".repeat(43),
+        };
+        let with_invite = json::to_string(&LoginState {
+            verifier: "v".into(),
+            expires_at_us: now + 1,
+            invite: Some(carried.clone()),
+        })
+        .unwrap();
+        let unusable = || Err(LoginStateFailure::Invalid { clear_cookie: true });
         for (callback, cookie, saved, expected) in [
             (
                 None,
@@ -2874,12 +3230,39 @@ mod tests {
             (
                 Some(state),
                 Some(state),
-                Ok(Some(b"other".as_slice())),
-                Err(LoginStateFailure::Invalid {
-                    clear_cookie: false,
-                }),
+                Ok(Some(state.as_bytes())),
+                unusable(),
             ),
-            (Some(state), Some(state), Ok(Some(state.as_bytes())), Ok(())),
+            (
+                Some(state),
+                Some(state),
+                Ok(Some(expired.as_bytes())),
+                unusable(),
+            ),
+            (
+                Some(state),
+                Some(state),
+                Ok(Some(no_verifier.as_bytes())),
+                unusable(),
+            ),
+            (
+                Some(state),
+                Some(state),
+                Ok(Some(empty_verifier.as_bytes())),
+                unusable(),
+            ),
+            (
+                Some(state),
+                Some(state),
+                Ok(Some(live.as_bytes())),
+                Ok(("v".to_string(), None)),
+            ),
+            (
+                Some(state),
+                Some(state),
+                Ok(Some(with_invite.as_bytes())),
+                Ok(("v".to_string(), Some(carried.clone()))),
+            ),
             (
                 Some(state),
                 Some(state),
@@ -2887,7 +3270,39 @@ mod tests {
                 Err(LoginStateFailure::StoreFailure),
             ),
         ] {
-            assert_eq!(classify_login_state(callback, cookie, saved), expected);
+            assert_eq!(classify_login_state(callback, cookie, saved, now), expected);
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_refused_sign_in_leaves_the_code_page_only_for_a_domain_rule_or_a_server_failure() {
+        use openobserve_api_common::auth::sso_identity::email_check_refusal;
+
+        use crate::request::LoginFailure::{
+            LoginPolicyDenied, SsoIdentityRefused as Refused, TokenValidationFailed,
+        };
+        let named = Some(openobserve_api_common::auth::sso_identity::SSO_EMAIL_DOMAIN_NOT_ACCEPTED);
+        let generic = Some(SSO_LOGIN_FAILED);
+        let provisioned = |error| Refused(provisioning_refusal(error, "a@x.io"));
+        let checked =
+            |refused| provisioned(email_check_refusal(anyhow::anyhow!("x"), refused, "a@x.io"));
+        #[rustfmt::skip]
+        let rows = [
+            (provisioned(SsoRefusal::NativeUser.into()), Refused(SsoRefusal::NativeUser), None),
+            (provisioned(SsoRefusal::ForeignDomain.into()), Refused(SsoRefusal::ForeignDomain), None),
+            (provisioned(SsoRefusal::BindingMismatch.into()), Refused(SsoRefusal::BindingMismatch), None),
+            (provisioned(SsoRefusal::EmailDomainNotAccepted.into()), Refused(SsoRefusal::EmailDomainNotAccepted), named),
+            (provisioned(SsoRefusal::ProvisioningFailed.into()), Refused(SsoRefusal::ProvisioningFailed), generic),
+            (provisioned(anyhow::anyhow!("Email Domain not allowed")), Refused(SsoRefusal::Unclassified), None),
+            (provisioned(anyhow::anyhow!("User is blocked")), Refused(SsoRefusal::Unclassified), None),
+            (checked(true), Refused(SsoRefusal::EmailDomainNotAccepted), named),
+            (checked(false), Refused(SsoRefusal::Unclassified), None),
+            (LoginPolicyDenied, LoginPolicyDenied, named),
+            (TokenValidationFailed, TokenValidationFailed, None),
+        ];
+        for (failure, want, page) in rows {
+            assert_eq!((failure, failure.named_page()), (want, page));
         }
     }
 
@@ -2899,39 +3314,41 @@ mod tests {
         conf.common.base_uri = "/o2".to_string();
         conf.auth.cookie_secure_only = true;
         conf.auth.cookie_same_site_lax = true;
-        for (decision, status, cleared) in [
+        let state = |failure| Some(login_state_failure_response(failure, &conf));
+        for (name, response, cleared) in [
             (
-                LoginStateFailure::Invalid {
+                "another login's state",
+                state(LoginStateFailure::Invalid {
                     clear_cookie: false,
-                },
-                StatusCode::FOUND,
+                }),
                 false,
             ),
             (
-                LoginStateFailure::Invalid { clear_cookie: true },
-                StatusCode::FOUND,
+                "this browser's bad state",
+                state(LoginStateFailure::Invalid { clear_cookie: true }),
                 true,
             ),
             (
-                LoginStateFailure::StoreFailure,
-                StatusCode::SERVICE_UNAVAILABLE,
+                "state store down",
+                state(LoginStateFailure::StoreFailure),
                 false,
             ),
         ] {
-            let response = login_state_failure_response(decision, &conf);
-            assert_eq!(response.status(), status);
+            let response = response.expect(name);
+            assert_eq!(response.status(), StatusCode::FOUND, "{name}");
             assert_eq!(
                 response
                     .headers()
                     .get(header::LOCATION)
                     .map(|v| v.to_str().unwrap()),
-                (status == StatusCode::FOUND).then_some("https://observe.example/o2/web/login")
+                Some("https://observe.example/o2/web/login?sso_error=sign_in_failed"),
+                "{name}"
             );
             let cookie = response
                 .headers()
                 .get(header::SET_COOKIE)
                 .map(|v| v.to_str().unwrap());
-            assert_eq!(cookie.is_some(), cleared);
+            assert_eq!(cookie.is_some(), cleared, "{name}");
             if let Some(cookie) = cookie {
                 assert!(cookie.contains("Max-Age=0"));
                 assert!(cookie.contains("Path=/"));
@@ -2939,22 +3356,27 @@ mod tests {
                 assert!(cookie.contains("SameSite=Lax"));
             }
         }
+        for (allowed, denies) in [(Ok(false), true), (Ok(true), false), (Err(()), false)] {
+            assert_eq!(domain_policy_denies(&allowed), denies, "{allowed:?}");
+        }
     }
 
     #[cfg(feature = "enterprise")]
     #[tokio::test]
     async fn test_failed_state_save_has_no_dex_url_or_cookie() {
-        let state = "state";
         let url = "https://dex.example/login";
-        let failed =
-            dex_login_saved_response(url, state, Err(anyhow::anyhow!("store unavailable")));
+        let failed = dex_login_saved_response(Err(anyhow::anyhow!("store unavailable")));
         assert_eq!(failed.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert!(failed.headers().get(header::SET_COOKIE).is_none());
         let body = axum::body::to_bytes(failed.into_body(), usize::MAX)
             .await
             .unwrap();
         assert!(!String::from_utf8_lossy(&body).contains(url));
-        let saved = dex_login_saved_response(url, state, Ok(()));
+        let saved = dex_login_saved_response(Ok(PreLoginData {
+            url: url.to_string(),
+            state: "state".to_string(),
+            code_verifier: "verifier".to_string(),
+        }));
         assert_eq!(saved.status(), StatusCode::OK);
         assert!(saved.headers().get(header::SET_COOKIE).is_some());
     }
@@ -3100,6 +3522,19 @@ mod tests {
         assert_eq!(json["alert_transitions_retention_days"], served);
     }
 
+    #[tokio::test]
+    async fn test_zo_config_serves_smtp_enabled_and_no_other_smtp_detail() {
+        let json = zo_config_json().await;
+        assert_eq!(json["smtp_enabled"], get_config().smtp.smtp_enabled);
+        let smtp_keys: Vec<&String> = json
+            .as_object()
+            .unwrap()
+            .keys()
+            .filter(|k| k.contains("smtp"))
+            .collect();
+        assert_eq!(smtp_keys, vec!["smtp_enabled"]);
+    }
+
     async fn zo_config_json() -> serde_json::Value {
         let response = zo_config(Path("default".to_string()), None)
             .await
@@ -3108,6 +3543,18 @@ mod tests {
             .await
             .unwrap();
         serde_json::from_slice(&body).unwrap()
+    }
+
+    #[tokio::test]
+    async fn test_zo_config_serves_cipher_keys_enabled() {
+        let json = zo_config_json().await;
+        let served = json["cipher_keys_enabled"]
+            .as_bool()
+            .expect("cipher_keys_enabled must be a bool");
+        assert_eq!(
+            served,
+            enterprise_value!(false, get_o2_config().common.cipher_keys_enabled)
+        );
     }
 
     #[cfg(feature = "enterprise")]
@@ -3276,9 +3723,13 @@ mod tests {
                 config["sso_enabled"],
                 get_dex_config().dex_enabled && active
             );
-            let denied =
-                refresh_token_with_dex(CookieJar::new(), Query(std::collections::HashMap::new()))
-                    .await;
+            let denied = refresh_token_with_dex(
+                CookieJar::new(),
+                HeaderMap::new(),
+                None,
+                Query(std::collections::HashMap::new()),
+            )
+            .await;
             assert_eq!(
                 denied.status(),
                 if active {
@@ -3290,5 +3741,99 @@ mod tests {
         }
         replace_license_for_tests(&held, previous).await;
         set_last_reported_timestamp_for_tests(&held, previous_ts);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn only_a_live_sso_session_refreshes() {
+        crate::request::security::tests::meta_store().await;
+        let live = now_micros() + 3_600_000_000;
+        let refresh = "refresh-1";
+        let bound = |family: &str| {
+            openobserve_core::session::bound_session_id(&format!("{family:0>14}"), refresh)
+        };
+        let (dex, native, assumed, revoked) = (
+            bound("dex"),
+            bound("native"),
+            bound("assumed"),
+            bound("revoked"),
+        );
+        for (id, token) in [
+            (dex.as_str(), "eyJdex.jwt.sig"),
+            (native.as_str(), "Native refresh@example.com"),
+            (assumed.as_str(), "Basic c2E6dG9rZW4="),
+        ] {
+            db::session::set_with_expiry(id, token, 1, live)
+                .await
+                .unwrap();
+        }
+        let cookie = |session_id: &str, refresh_token: &str| {
+            base64::encode(&format!(
+                r#"{{"access_token":"session {session_id}","refresh_token":"{refresh_token}"}}"#
+            ))
+        };
+        let cases = [
+            (cookie(&dex, refresh), true),
+            (cookie(&dex, "another-users-refresh"), false),
+            (cookie(&native, refresh), false),
+            (cookie(&assumed, refresh), false),
+            (cookie(&revoked, refresh), false),
+            (
+                base64::encode(r#"{"access_token":"","refresh_token":"refresh-1"}"#),
+                false,
+            ),
+        ];
+        for (cookie, refreshes) in cases {
+            assert_eq!(
+                renewable_dex_session(&cookie).await.is_ok(),
+                refreshes,
+                "{cookie}"
+            );
+        }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_refresh_that_lost_the_race_keeps_the_cookie() {
+        use openobserve_core::session::{create_dex_session, get_session, remove_session};
+        crate::request::security::tests::meta_store().await;
+        let live = now_micros() + 3_600_000_000;
+        let sets_cookie = |response: &Response| response.headers().contains_key(header::SET_COOKIE);
+        let cookie_for = |session_id: &str, refresh_token: &str| {
+            base64::encode(&format!(
+                r#"{{"access_token":"session {session_id}","refresh_token":"{refresh_token}"}}"#
+            ))
+        };
+
+        // Two refreshes both find the session live; the second to write gets 401 and no cookie,
+        // and so does a refresh that starts after the winner.
+        let old = create_dex_session("eyJold.a.sig", "refresh-a", 1, live)
+            .await
+            .unwrap();
+        let cookie = cookie_for(&old, "refresh-a");
+        let (id, token, _) = renewable_dex_session(&cookie).await.unwrap();
+        let (_, racing_token, _) = renewable_dex_session(&cookie).await.unwrap();
+        let new = replace_dex_session(&id, &token, "eyJnew.a.sig", "refresh-a2")
+            .await
+            .unwrap();
+        let lost = replace_dex_session(&id, &racing_token, "eyJnew.b.sig", "refresh-b")
+            .await
+            .unwrap_err();
+        let late = renewable_dex_session(&cookie).await.unwrap_err();
+        for response in [&lost, &late] {
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+            assert!(!sets_cookie(response), "the winner's cookie stays");
+        }
+        assert_eq!(get_session(&new).await.as_deref(), Some("eyJnew.a.sig"));
+
+        // A sign-out with the replaced cookie ends the renewal too, and then the cookie is cleared.
+        assert!(remove_session(&old).await.unwrap());
+        assert!(get_session(&new).await.is_none());
+        let refused = renewable_dex_session(&cookie).await.unwrap_err();
+        assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+        assert!(
+            sets_cookie(&refused),
+            "an ended session's cookie is cleared"
+        );
     }
 }

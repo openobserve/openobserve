@@ -117,7 +117,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts" setup>
-import { computed, ref, watch } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { useRouter } from "vue-router";
 import { useStore } from "vuex";
@@ -150,7 +150,6 @@ import {
   type AttributionTotals,
 } from "./llmAttribution";
 import { FILTER_COLUMNS, type FilterDim } from "./llmInsightsDrill";
-import { PARENT_SPAN_FIELD } from "./config/llmInsightsPanels";
 
 const props = defineProps<{
   stream: string;
@@ -174,6 +173,8 @@ const store = useStore();
 const org = () => store.state.selectedOrganization?.identifier ?? "";
 const { getStream } = useStreams(t);
 const { executeQuery, cancelAll } = useLLMStreamQuery();
+// The dashboard unmounts this panel mid-query when a load is cancelled.
+onUnmounted(cancelAll);
 
 const dim = ref<FilterDim>("model");
 const schemaColumns = ref<Set<string>>(new Set());
@@ -327,10 +328,7 @@ async function loadSchema() {
 
 async function load() {
   const column = FILTER_COLUMNS[dim.value];
-  const cols = {
-    hasCostStatus: schemaColumns.value.has("gen_ai_usage_cost_status"),
-    hasParentSpan: schemaColumns.value.has(PARENT_SPAN_FIELD),
-  };
+  const cols = { hasCostStatus: schemaColumns.value.has("gen_ai_usage_cost_status") };
   // Bump first, so a query still in flight for the previous dimension cannot land.
   const mine = ++seq;
   if (!props.stream || !schemaColumns.value.has(column)) {

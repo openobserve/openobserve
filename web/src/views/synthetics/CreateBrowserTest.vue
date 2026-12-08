@@ -24,6 +24,7 @@ import { queryClient } from "@/composables/query/queryClient";
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from "vue";
 import { cloneDeep } from "lodash-es";
 import { useRouter, useRoute, onBeforeRouteLeave, onBeforeRouteUpdate } from "vue-router";
+import { useActiveFolderContext } from "@/composables/contextProviders/activeFolder";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { useStore } from "vuex";
 import type {
@@ -92,6 +93,7 @@ import {
   makeBrowserCheckSaveSchema,
 } from "@/components/synthetics/CreateBrowserTest.schema";
 import { CHROME_UI_LABELS, SETUP_QUERY_PARAM } from "@/constants/synthetics";
+import { loggableError } from "@/utils/loggableError";
 import { getFoldersListByType } from "@/utils/commons";
 import { selectSyntheticsFolder, withCheckFolder } from "@/utils/synthetics/selectFolder";
 import { syntheticsEditRoute, syntheticsListRoute } from "@/utils/synthetics/routes";
@@ -636,6 +638,7 @@ const check = ref<BrowserCheck>({
   capture: { screenshot: "on-fail" as const, trace: "on-fail" as const },
   variables: [],
 });
+useActiveFolderContext("synthetics", () => check.value.folder);
 
 // A template refusal is about the stored pick; a new pick clears it.
 watch(
@@ -1145,10 +1148,12 @@ async function persist(after: "stay" | "exit" | "leaveDialog"): Promise<boolean>
       variant: "error",
       message: err?.response?.data?.message || t("synthetics.newCheck.saveFailed"),
     });
-    console.error("[synthetics] save failed", err);
+    console.error("[synthetics] save failed", loggableError(err));
     return false;
   } finally {
     isSaving.value = false;
+    // The editor stays mounted, so its observer would keep the submitted check credentials.
+    saveMonitor.reset();
   }
 }
 
@@ -1324,6 +1329,8 @@ async function onExtractSubmit(values: ExtractForm) {
     id = res.data.id;
   } catch (err) {
     throw extractCreateError(err, values.folder);
+  } finally {
+    saveMonitor.reset();
   }
   childrenCache.value.set(id, {
     id,

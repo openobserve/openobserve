@@ -68,63 +68,6 @@ static LOCATIONS_CACHE: LazyLock<RwLock<CachedLocations>> = LazyLock::new(|| RwL
 
 const LOCATIONS_CACHE_TTL: Duration = Duration::from_secs(30);
 
-/// Drops the cached table. Called by every write path in this module so a
-/// change made on *this* node is visible immediately rather than after the TTL.
-pub async fn invalidate_cache() {
-    *LOCATIONS_CACHE.write().await = None;
-}
-
-/// Invalidates locally **and** tells every other node. Write paths call this;
-/// the coordinator watcher calls [`invalidate_cache`] so events do not echo.
-async fn invalidate_and_publish() {
-    invalidate_cache().await;
-    if let Err(e) = crate::coordinator::synthetics::emit_locations_changed().await {
-        log::error!("[synthetics] emit location cache event failed: {e}");
-    }
-}
-
-/// Refreshes the cached table if it is missing or past its TTL.
-///
-/// Two callers racing a cold cache will both query and the second write wins —
-/// harmless for an idempotent read, and cheaper than holding the write lock
-/// across a DB round trip.
-async fn ensure_fresh() -> Result<(), errors::Error> {
-    if let Some((_, loaded_at)) = LOCATIONS_CACHE.read().await.as_ref()
-        && loaded_at.elapsed() < LOCATIONS_CACHE_TTL
-    {
-        return Ok(());
-    }
-
-    let client = get_orm_client_ro().await;
-    let rows: Vec<SyntheticsLocationRecord> = Entity::find()
-        .order_by_asc(Column::Kind)
-        .order_by_asc(Column::Label)
-        .all(client)
-        .await
-        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?
-        .into_iter()
-        .map(Into::into)
-        .collect();
-
-    *LOCATIONS_CACHE.write().await = Some((rows, Instant::now()));
-    Ok(())
-}
-
-/// Runs `f` over the cached rows, refreshing first if stale.
-///
-/// Callers project what they need under the read lock instead of cloning the
-/// whole table — `get`/`find_by_pool` run on every scheduler tick and every
-/// probe lease, so cloning ~20 records per call to return one would be the bulk
-/// of the work this cache exists to avoid.
-async fn with_cached<T>(
-    f: impl FnOnce(&[SyntheticsLocationRecord]) -> T,
-) -> Result<T, errors::Error> {
-    ensure_fresh().await?;
-    let guard = LOCATIONS_CACHE.read().await;
-    let rows = guard.as_ref().map(|(r, _)| r.as_slice()).unwrap_or(&[]);
-    Ok(f(rows))
-}
-
 #[derive(Debug, Clone, serde::Serialize, utoipa::ToSchema)]
 pub struct SyntheticsLocationRecord {
     pub id: String,
@@ -154,6 +97,69 @@ impl From<Model> for SyntheticsLocationRecord {
             updated_at: m.updated_at,
         }
     }
+}
+
+/// Drops the cached table. Called by every write path in this module so a
+/// change made on *this* node is visible immediately rather than after the TTL.
+pub async fn invalidate_cache() {
+    *LOCATIONS_CACHE.write().await = None;
+}
+
+/// Invalidates locally **and** tells every other node. Write paths call this;
+/// the coordinator watcher calls [`invalidate_cache`] so events do not echo.
+async fn invalidate_and_publish() {
+    invalidate_cache().await;
+    if let Err(e) = crate::coordinator::synthetics::emit_locations_changed().await {
+        log::error!("[synthetics] emit location cache event failed: {e}");
+    }
+}
+
+/// Runs `f` over the cached rows, reloading them first if missing or past the TTL.
+/// `f` borrows the rows under the read lock, so hot callers never clone the whole table.
+async fn with_cached<T, Fut>(
+    lock: &RwLock<CachedLocations>,
+    load: impl FnOnce() -> Fut,
+    f: impl FnOnce(&[SyntheticsLocationRecord]) -> T,
+) -> Result<T, errors::Error>
+where
+    Fut: Future<Output = Result<Vec<SyntheticsLocationRecord>, errors::Error>>,
+{
+    let guard = lock.read().await;
+    if let Some(rows) = fresh_rows(&guard) {
+        return Ok(f(rows));
+    }
+    drop(guard);
+
+    // Held across the load so `invalidate_cache` waits for it; a load that read
+    // the table before a write must not store over that write's invalidation.
+    let mut cache = lock.write().await;
+    if fresh_rows(&cache).is_none() {
+        *cache = Some((load().await?, Instant::now()));
+    }
+
+    let guard = cache.downgrade();
+    let rows = guard.as_ref().map(|(r, _)| r.as_slice()).unwrap_or(&[]);
+    Ok(f(rows))
+}
+
+fn fresh_rows(cache: &CachedLocations) -> Option<&[SyntheticsLocationRecord]> {
+    cache
+        .as_ref()
+        .filter(|(_, loaded_at)| loaded_at.elapsed() < LOCATIONS_CACHE_TTL)
+        .map(|(rows, _)| rows.as_slice())
+}
+
+async fn load_all() -> Result<Vec<SyntheticsLocationRecord>, errors::Error> {
+    // Primary, not replica: a reload right after a write's invalidation must see
+    // that write, or a lagging replica re-caches the old rows for the whole TTL.
+    let client = get_orm_client_rw().await;
+    let rows = Entity::find()
+        .order_by_asc(Column::Kind)
+        .order_by_asc(Column::Label)
+        .all(client)
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+    Ok(rows.into_iter().map(Into::into).collect())
 }
 
 /// Insert a new location row.
@@ -187,7 +193,7 @@ pub async fn add(record: &SyntheticsLocationRecord) -> Result<(), errors::Error>
 /// `list_visible("")` matches public rows only, which is how `dispatcher_pools()`
 /// enumerates the public net pools.
 pub async fn list_visible(org_id: &str) -> Result<Vec<SyntheticsLocationRecord>, errors::Error> {
-    with_cached(|rows| {
+    with_cached(&LOCATIONS_CACHE, load_all, |rows| {
         rows.iter()
             .filter(|r| match &r.org_id {
                 None => true,
@@ -212,12 +218,18 @@ pub async fn list_private() -> Result<Vec<SyntheticsLocationRecord>, errors::Err
 
 /// Find one location by id. Served from the whole-table cache.
 pub async fn get(id: &str) -> Result<Option<SyntheticsLocationRecord>, errors::Error> {
-    with_cached(|rows| rows.iter().find(|r| r.id == id).cloned()).await
+    with_cached(&LOCATIONS_CACHE, load_all, |rows| {
+        rows.iter().find(|r| r.id == id).cloned()
+    })
+    .await
 }
 
 /// Find one location by its pool routing key. Served from the whole-table cache.
 pub async fn find_by_pool(pool: &str) -> Result<Option<SyntheticsLocationRecord>, errors::Error> {
-    with_cached(|rows| rows.iter().find(|r| r.pool == pool).cloned()).await
+    with_cached(&LOCATIONS_CACHE, load_all, |rows| {
+        rows.iter().find(|r| r.pool == pool).cloned()
+    })
+    .await
 }
 
 /// Builds the `UPDATE` a location edit issues.
@@ -405,5 +417,68 @@ mod tests {
         // would be handed to every org.
         assert_eq!(model.org_id, Set(Some("org1".to_string())));
         assert_eq!(model.kind, Set(KIND_PRIVATE.to_string()));
+    }
+
+    #[tokio::test]
+    async fn an_invalidation_during_a_load_is_not_overwritten_by_that_load() {
+        let lock = std::sync::Arc::new(RwLock::new(None));
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+
+        let reader = tokio::spawn({
+            let lock = lock.clone();
+            async move {
+                let load = || async move {
+                    started_tx.send(()).unwrap();
+                    release_rx.await.unwrap();
+                    Ok(vec![location("old")])
+                };
+                with_cached(&lock, load, |rows| rows.len()).await
+            }
+        });
+        started_rx.await.unwrap();
+
+        // The write committed after the load read the table, and now invalidates.
+        let invalidate = tokio::spawn({
+            let lock = lock.clone();
+            async move { *lock.write().await = None }
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(
+            !invalidate.is_finished(),
+            "invalidation must wait for the load"
+        );
+
+        release_tx.send(()).unwrap();
+        assert_eq!(reader.await.unwrap().unwrap(), 1);
+        invalidate.await.unwrap();
+        assert!(
+            lock.read().await.is_none(),
+            "the stale load overwrote the invalidation"
+        );
+
+        let ids = with_cached(
+            &lock,
+            || async { Ok(vec![location("old"), location("new")]) },
+            |rows| rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(ids, ["old", "new"]);
+    }
+
+    fn location(id: &str) -> SyntheticsLocationRecord {
+        SyntheticsLocationRecord {
+            id: id.to_string(),
+            org_id: None,
+            kind: KIND_PUBLIC.to_string(),
+            provider: "aws".to_string(),
+            region: id.to_string(),
+            label: id.to_string(),
+            pool: format!("pool-{id}"),
+            enabled: true,
+            created_at: 1,
+            updated_at: 1,
+        }
     }
 }

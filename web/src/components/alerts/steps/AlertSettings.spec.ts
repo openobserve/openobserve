@@ -267,6 +267,18 @@ describe("AlertSettings — descendant (binds into ancestor OForm) mode", () => 
     expect(trigger.timezone).toBeTruthy();
   });
 
+  it("period with no even cron step: emits an empty cron", () => {
+    const host = mountDescendant("false");
+    const step = host.findComponent(AlertSettings);
+
+    (step.vm as any).handlePeriodChange("300");
+
+    const events = step.emitted("update:trigger") as any[];
+    const trigger = events[events.length - 1][0];
+    expect(trigger.silence).toBe(300);
+    expect(trigger.cron).toBe("");
+  });
+
   it("period cleared: emits update:trigger without cascading", () => {
     const host = mountDescendant("false");
     const step = host.findComponent(AlertSettings);
@@ -614,6 +626,15 @@ describe("AlertSettings — combined destinations + workflows target control", (
     expect(host.find('[data-test="alert-destinations-select"]').exists()).toBe(true);
     expect(host.find('[data-test="alert-settings-refresh-destinations-btn"]').exists()).toBe(true);
     expect(host.find('[data-test="create-destination-btn"]').exists()).toBe(true);
+  });
+
+  it("gives the warning picker its own data-test hooks so e2e locators stay unique", () => {
+    const host = mountDescendant("false");
+    for (const hook of ["alert-settings-refresh-destinations-btn", "create-destination-btn"]) {
+      expect(host.findAll(`[data-test="${hook}"]`)).toHaveLength(1);
+      expect(host.findAll(`[data-test="warning-${hook}"]`)).toHaveLength(1);
+    }
+    expect(host.find('[data-test="warning-alert-destinations-select"]').exists()).toBe(true);
   });
 
   it("forwards the destinations + workflows props down to the control", () => {

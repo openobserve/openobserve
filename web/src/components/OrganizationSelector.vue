@@ -279,7 +279,7 @@ const focusSearch = () => {
   searchWrapRef.value?.querySelector("input")?.focus();
 };
 
-// The first tabbable in the panel is "+", so focus is sent to the search instead.
+// The gear is the panel's first tabbable, so opening must redirect focus to search.
 const onOpenAutoFocus = (e: Event) => {
   e.preventDefault();
   focusSearch();
@@ -437,6 +437,16 @@ useShortcuts([
           <OButton
             variant="ghost"
             size="icon-xs-sq"
+            icon-left="settings"
+            :aria-label="t('organization.manageOrganizations')"
+            data-test="organization-menu-manage-btn"
+            @click="openManage"
+          >
+            <OTooltip :content="t('organization.manageOrganizations')" />
+          </OButton>
+          <OButton
+            variant="ghost"
+            size="icon-xs-sq"
             icon-left="add"
             :aria-label="t('organization.add')"
             data-test="organization-menu-create-btn"
@@ -505,20 +515,18 @@ useShortcuts([
                 @click="select(v.row.org)"
                 @mousemove="onRowHover(v.index)"
               >
-                <!-- The ID appears only when it adds information and yields to keep the name readable. -->
+                <!-- The ID shows only when it adds information; it gives up width to the name only down to its basis. -->
                 <div
                   :id="cellId(v.index, 'name')"
                   role="gridcell"
                   class="flex min-w-0 flex-1 items-baseline gap-2"
                 >
-                  <OTruncatedText
-                    class="text-compact max-w-full flex-none leading-tight font-medium"
-                  >
+                  <OTruncatedText class="text-compact leading-tight font-medium">
                     {{ v.row.org.label }}
                   </OTruncatedText>
                   <OTruncatedText
                     v-if="v.row.org.identifier && v.row.org.identifier !== v.row.org.label"
-                    class="text-2xs text-text-secondary shrink font-mono leading-tight"
+                    class="text-2xs text-text-secondary max-w-max shrink-0 grow basis-20 font-mono leading-tight"
                   >
                     {{ v.row.org.identifier }}
                   </OTruncatedText>
@@ -585,17 +593,6 @@ useShortcuts([
           class="text-compact text-text-secondary w-full py-7 text-center"
         >
           {{ t("organization.noOrganizationsFound") }}
-        </div>
-
-        <div class="border-select-content-border flex border-t px-3 py-2">
-          <OButton
-            variant="link"
-            size="xs"
-            data-test="organization-menu-manage-link"
-            @click="openManage"
-          >
-            {{ t("organization.manageOrganizations") }}
-          </OButton>
         </div>
       </div>
     </OPopover>

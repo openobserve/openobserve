@@ -219,7 +219,7 @@ impl Access for LiveAccess<'_> {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "AutoObserve", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Preview what an AutoObserve decision would change", "category": "autoobserve"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Preview what an AutoObserve decision would change", "category": "autoobserve"}))
     )
 )]
 pub async fn preview_decision(
@@ -270,7 +270,7 @@ pub async fn preview_decision(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "AutoObserve", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Dismiss or accept AutoObserve suggestions and alert calibration findings", "category": "autoobserve", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Dismiss or accept AutoObserve suggestions and alert calibration findings", "category": "autoobserve", "requires_confirmation": true}))
     )
 )]
 pub async fn decide(
@@ -340,7 +340,7 @@ pub async fn decide(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "AutoObserve", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Undo an AutoObserve decision", "category": "autoobserve", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Undo an AutoObserve decision", "category": "autoobserve", "requires_confirmation": true}))
     )
 )]
 pub async fn undo_decision(
@@ -396,7 +396,7 @@ pub async fn undo_decision(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "AutoObserve", "operation": "list"})),
-        ("x-o2-mcp" = json!({"description": "List AutoObserve decisions in force, such as dismissed suggestions", "category": "autoobserve"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List AutoObserve decisions in force, such as dismissed suggestions", "category": "autoobserve"}))
     )
 )]
 pub async fn list_decisions(
@@ -1212,6 +1212,7 @@ mod tests {
                     folder: Some("ops".into()),
                     destinations: vec!["ops".into()],
                     pending_period_secs: self.of(alert_id),
+                    keep_firing_for_secs: 0,
                 }))
             }
 
@@ -1385,7 +1386,7 @@ mod tests {
 
         #[tokio::test]
         async fn detection_apply_needs_the_security_permission_the_editor_save_needs() {
-            let org = format!("aec_{}", config::ider::uuid());
+            let org = format!("aec_{}", config::ider::ksuid());
             let (alert_id, user) = stored_alert(&org).await;
             mark(&org, &alert_id, true).await;
             grant(&user, &[]);
@@ -1422,7 +1423,7 @@ mod tests {
 
         #[tokio::test]
         async fn detection_undo_needs_the_security_permission_the_editor_save_needs() {
-            let org = format!("aec_{}", config::ider::uuid());
+            let org = format!("aec_{}", config::ider::ksuid());
             let (alert_id, user) = stored_alert(&org).await;
             grant(&user, &[]);
             let (deps, alerts) = (deps(), Pending::default());

@@ -197,7 +197,7 @@ pub async fn download(
     size: Option<usize>,
 ) -> Result<usize, anyhow::Error> {
     let cfg = config::get_config();
-    if cfg.memory_cache.enabled {
+    if cfg.memory.file_cache.enabled {
         memory::download(account, file, size).await
     } else if cfg.disk_cache.enabled {
         disk::download(account, file, size).await
@@ -354,7 +354,7 @@ async fn download_from_storage(
 pub async fn set(key: &str, data: bytes::Bytes) -> Result<(), anyhow::Error> {
     let cfg = config::get_config();
     // set the data to the memory cache
-    if cfg.memory_cache.enabled {
+    if cfg.memory.file_cache.enabled {
         memory::set(key, data).await
     } else if cfg.disk_cache.enabled {
         disk::set(key, data).await
@@ -383,7 +383,7 @@ pub async fn get_opts(
 ) -> object_store::Result<GetResult> {
     let cfg = config::get_config();
     // get from memory cache
-    if cfg.memory_cache.enabled
+    if cfg.memory.file_cache.enabled
         && let Ok(ret) = memory::get_opts(file, options.clone()).await
     {
         return Ok(ret);
@@ -417,7 +417,7 @@ pub async fn get_size(account: &str, file: &str) -> object_store::Result<usize> 
 pub async fn get_size_opts(account: &str, file: &str, remote: bool) -> object_store::Result<usize> {
     let cfg = config::get_config();
     // get from memory cache
-    if cfg.memory_cache.enabled
+    if cfg.memory.file_cache.enabled
         && let Some(v) = memory::get_size(file).await
     {
         return Ok(v);
@@ -450,7 +450,7 @@ pub async fn get_ranges_opts(
 ) -> object_store::Result<Vec<Bytes>> {
     let cfg = config::get_config();
     crate::storage::get_ranges_opt(ranges, |fetched_ranges| async move {
-        if cfg.memory_cache.enabled
+        if cfg.memory.file_cache.enabled
             && let Some(v) = memory::get_ranges(file, &fetched_ranges).await
         {
             return Ok(v);
@@ -478,7 +478,7 @@ pub async fn get_ranges_opts(
 /// v2_17caf18281f2a17c76a803a9cd59a207_1744091424000000_1744091426789749_1744089728661252.pb
 /// log_cache:
 /// results/default/logs/default/16042959487540176184_30_zo_sql_key/
-/// 1744081170000000_1744081170000000_1_0.json
+/// 1744081170000000_1744081170000000_0_0.json
 /// parquet_cache:
 /// files/default/logs/disk/2025/04/08/06/7315292721030106704.parquet
 /// aggregation cache:
@@ -598,7 +598,7 @@ mod tests {
         let time = get_file_time(file);
         assert_eq!(time, Some(2025040806));
 
-        let file = "results/default/logs/default/16042959487540176184_30_zo_sql_key/1744081170000000_1744081170000000_1_0.json";
+        let file = "results/default/logs/default/16042959487540176184_30_zo_sql_key/1744081170000000_1744081170000000_0_0.json";
         let time = get_file_time(file);
         assert_eq!(time, Some(2025040802));
 

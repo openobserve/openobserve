@@ -889,6 +889,112 @@ describe("panel records for Visualize and Build (J7)", () => {
     expect(run().persistReason("visualize", "add-to-dashboard")).toBeNull();
   });
 
+  it.each(["visualize", "build"] as const)(
+    "%s: a chart-type redraw of the run's scope keeps Add To Dashboard enabled",
+    (mode) => {
+      run().setPanelConfigReader(() => ({ type: "bar" }));
+      fakeSearchObj.value.meta.logsVisualizeToggle = mode;
+      fakeSearchObj.value.data.datetime = { type: "relative", relativeTimePeriod: "15m" };
+      run().markPanelDispatched(run().openPanelRun());
+      run().endPanelRun(true);
+      run().setPanelConfigReader(() => ({ type: "pie" }));
+      expect(run().persistReason(mode, "add-to-dashboard")).toBeTruthy();
+      run().panelLoadingChanged(true, false);
+      run().panelLoadingChanged(false, false);
+      expect(run().persistReason(mode, "add-to-dashboard")).toBeNull();
+    },
+  );
+
+  it("a chart-type redraw after a time change still needs a run", () => {
+    run().setPanelConfigReader(() => ({ type: "bar" }));
+    fakeSearchObj.value.meta.logsVisualizeToggle = "visualize";
+    fakeSearchObj.value.data.datetime = { type: "relative", relativeTimePeriod: "15m" };
+    run().markPanelDispatched(run().openPanelRun());
+    run().endPanelRun(true);
+    fakeSearchObj.value.data.datetime = { type: "relative", relativeTimePeriod: "1h" };
+    run().setPanelConfigReader(() => ({ type: "pie" }));
+    run().panelLoadingChanged(true, false);
+    run().panelLoadingChanged(false, false);
+    expect(run().persistReason("visualize", "add-to-dashboard")).toBeTruthy();
+  });
+
+  it("a redraw of a query the chart never ran does not borrow the earlier run", () => {
+    run().setPanelConfigReader(() => ({ type: "bar" }));
+    fakeSearchObj.value.meta.logsVisualizeToggle = "visualize";
+    fakeSearchObj.value.data.query = "level = 'info'";
+    run().markPanelDispatched(run().openPanelRun());
+    run().endPanelRun(true);
+    fakeSearchObj.value.data.query = "level = 'error'";
+    run().notePanelScopeApplied();
+    run().setPanelConfigReader(() => ({ type: "pie" }));
+    run().panelLoadingChanged(true, false);
+    run().panelLoadingChanged(false, false);
+    expect(run().persistReason("visualize", "add-to-dashboard")).toBeTruthy();
+  });
+
+  it("a redraw certifies the config the chart holds, not an unapplied editor change", () => {
+    run().setPanelConfigReader(() => ({ type: "bar" }));
+    fakeSearchObj.value.meta.logsVisualizeToggle = "build";
+    fakeSearchObj.value.data.datetime = { type: "relative", relativeTimePeriod: "15m" };
+    run().markPanelDispatched(run().openPanelRun());
+    run().endPanelRun(true);
+    run().setPanelConfigReader((_surface, drawn) =>
+      drawn ? { type: "pie" } : { type: "pie", y: "avg" },
+    );
+    run().panelLoadingChanged(true, false);
+    run().panelLoadingChanged(false, false);
+    expect(run().persistReason("build", "add-to-dashboard")).toBeTruthy();
+    run().setPanelConfigReader(() => ({ type: "pie" }));
+    expect(run().persistReason("build", "add-to-dashboard")).toBeNull();
+  });
+
+  it("Build accepts a redraw after its generated SQL rewrote the search bar", () => {
+    run().setPanelConfigReader(() => ({ type: "bar" }));
+    fakeSearchObj.value.meta.logsVisualizeToggle = "build";
+    fakeSearchObj.value.data.datetime = { type: "relative", relativeTimePeriod: "15m" };
+    fakeSearchObj.value.data.query = 'SELECT count(*) FROM "app"';
+    run().markPanelDispatched(run().openPanelRun());
+    run().endPanelRun(true);
+    fakeSearchObj.value.meta.sqlMode = true;
+    fakeSearchObj.value.data.query = 'SELECT histogram(_timestamp), count(*) FROM "app"';
+    run().setPanelConfigReader(() => ({ type: "pie" }));
+    run().panelLoadingChanged(true, false);
+    run().panelLoadingChanged(false, false);
+    expect(run().persistReason("build", "add-to-dashboard")).toBeNull();
+  });
+
+  it("a redraw on the other surface leaves both surfaces' records alone", () => {
+    run().setPanelConfigReader(() => ({ type: "bar" }));
+    fakeSearchObj.value.meta.logsVisualizeToggle = "visualize";
+    fakeSearchObj.value.data.datetime = { type: "relative", relativeTimePeriod: "15m" };
+    run().markPanelDispatched(run().openPanelRun());
+    run().endPanelRun(true);
+    const visualizeRecord = { ...fakeSearchObj.value.meta.executedPanel };
+    fakeSearchObj.value.meta.logsVisualizeToggle = "build";
+    run().notePanelScopeApplied();
+    run().setPanelConfigReader(() => ({ type: "pie" }));
+    run().panelLoadingChanged(true, false);
+    run().panelLoadingChanged(false, false);
+    expect(run().persistReason("build", "add-to-dashboard")).toBeTruthy();
+    expect(fakeSearchObj.value.meta.executedPanel).toEqual(visualizeRecord);
+  });
+
+  it("a redraw that fails, or one with no completed run, records nothing", () => {
+    run().setPanelConfigReader(() => ({ type: "bar" }));
+    fakeSearchObj.value.meta.logsVisualizeToggle = "visualize";
+    fakeSearchObj.value.data.datetime = { type: "relative", relativeTimePeriod: "15m" };
+    run().notePanelScopeApplied();
+    run().panelLoadingChanged(true, false);
+    run().panelLoadingChanged(false, false);
+    expect(fakeSearchObj.value.meta.executedPanel ?? null).toBeNull();
+    run().markPanelDispatched(run().openPanelRun());
+    run().endPanelRun(true);
+    run().setPanelConfigReader(() => ({ type: "pie" }));
+    run().panelLoadingChanged(true, false);
+    run().panelLoadingChanged(false, true);
+    expect(run().persistReason("visualize", "add-to-dashboard")).toBeTruthy();
+  });
+
   it("never publishes a failed or cancelled panel run", () => {
     run().setPanelConfigReader(() => ({ type: "bar" }));
     fakeSearchObj.value.meta.logsVisualizeToggle = "build";
@@ -968,6 +1074,41 @@ describe("panel records for Visualize and Build (J7)", () => {
     run().panelLoadingChanged(true, false);
     run().panelLoadingChanged(false, false);
     expect(fakeSearchObj.value.meta.executedPanel).toBeUndefined();
+  });
+
+  it("a chart built from the finished Logs run enables Add to dashboard without a new run", () => {
+    let type = "bar";
+    run().setPanelConfigReader(() => ({ type }));
+    fakeSearchObj.value.meta.logsVisualizeToggle = "visualize";
+    fakeSearchObj.value.meta.executed = {
+      generation: 3,
+      signature: run().readSignature(),
+      req: {},
+      complete: true,
+    };
+    expect(run().persistReason("visualize", "add-to-dashboard")).toBeTruthy();
+    const events: any[] = [];
+    run().engine.onExecutedRecorded((event) => events.push(event));
+
+    run().noteReusedPanelResult();
+
+    expect(run().persistReason("visualize", "add-to-dashboard")).toBeNull();
+    expect(events).toHaveLength(0);
+    type = "line";
+    expect(run().persistReason("visualize", "add-to-dashboard")).toBeTruthy();
+  });
+
+  it("does not certify a chart when the Logs run it reuses never completed", () => {
+    run().setPanelConfigReader(() => ({ type: "bar" }));
+    fakeSearchObj.value.meta.logsVisualizeToggle = "visualize";
+    fakeSearchObj.value.meta.executed = {
+      generation: 3,
+      signature: run().readSignature(),
+      req: {},
+      complete: false,
+    };
+    run().noteReusedPanelResult();
+    expect(run().persistReason("visualize", "add-to-dashboard")).toBeTruthy();
   });
 
   it("a Visualize toggle that loads the chart records the live query once the load ends", () => {

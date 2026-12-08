@@ -50,7 +50,7 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 use crate::{
     common::meta::http::HttpResponse as MetaHttpResponse,
     request::{
-        public_rate_limit::client_ip,
+        public_rate_limit::{client_ip, ip_key},
         workflows::hook_limits::{self, BUSY_RETRY_AFTER_SECS, LIMITERS, MINUTE},
     },
 };
@@ -85,6 +85,8 @@ struct HookCall {
     org_id: String,
     trigger_id: String,
     caller_ip: String,
+    login_ip: Option<String>,
+    user_agent: Option<String>,
     path: String,
     query: Option<String>,
     now_us: i64,
@@ -108,11 +110,25 @@ impl HookCall {
             org_id,
             trigger_id,
             caller_ip: client_ip(ip),
+            login_ip: ip.map(|ip| ip.0.to_string()),
+            user_agent: crate::request::audit_user_agent(req.headers()),
             path: uri.path().to_string(),
             query: uri.query().map(str::to_string),
             now_us: now_micros(),
             poll,
         }
+    }
+
+    fn audit_message(
+        &self,
+        code: u16,
+        body: serde_json::Value,
+    ) -> o2_enterprise::enterprise::common::auditor::AuditMessage {
+        let mut message =
+            enqueue::hook_audit_message(&self.org_id, &self.trigger_id, &self.path, code, body);
+        message.login_ip = self.login_ip.clone();
+        message.user_agent = self.user_agent.clone();
+        message
     }
 }
 
@@ -325,7 +341,7 @@ async fn accept(
     if over_limits(call, &auth) {
         return Err((HookReason::RateLimited, Some(RATE_RETRY_AFTER_SECS)));
     }
-    let run_id = config::ider::uuid();
+    let run_id = config::ider::ksuid();
     let input = payload::build_input(
         &call.trigger_id,
         &run_id,
@@ -401,10 +417,7 @@ fn over_limits(call: &HookCall, auth: &Authenticated) -> bool {
 
 async fn dry_run(call: &HookCall, auth: &Authenticated, input: HookInput) -> Response {
     enqueue::write_audit(|| {
-        enqueue::hook_audit_message(
-            &call.org_id,
-            &call.trigger_id,
-            &call.path,
+        call.audit_message(
             StatusCode::OK.as_u16(),
             enqueue::dry_run_audit_body(&auth.credential_prefix, &call.caller_ip),
         )
@@ -460,10 +473,7 @@ async fn answer(call: &HookCall, auth: &Authenticated, outcome: EnqueueOutcome) 
     };
     let status_url = enqueue::status_url(&call.org_id, &call.trigger_id, run_id);
     enqueue::write_audit(|| {
-        enqueue::hook_audit_message(
-            &call.org_id,
-            &call.trigger_id,
-            &call.path,
+        call.audit_message(
             status.as_u16(),
             enqueue::accepted_audit_body(run_id, &auth.credential_prefix, &call.caller_ip, replay),
         )
@@ -523,10 +533,7 @@ fn preauth(ip: Option<RealIp>) -> Result<Vec<SemaphorePermit<'static>>, Response
     match ip {
         Some(RealIp(addr)) => {
             let rpm = config::get_config().limit.workflow_hook_ip_rpm;
-            if LIMITERS
-                .ip
-                .over_budget(&hook_limits::ip_key(addr), MINUTE, rpm)
-            {
+            if LIMITERS.ip.over_budget(&ip_key(addr), MINUTE, rpm) {
                 return Err(reject(HookReason::RateLimited, Some(RATE_RETRY_AFTER_SECS)));
             }
         }
@@ -618,10 +625,7 @@ async fn note_rejection(call: &HookCall, reason: HookReason) {
         return;
     }
     enqueue::write_audit(|| {
-        enqueue::hook_audit_message(
-            &call.org_id,
-            &call.trigger_id,
-            &call.path,
+        call.audit_message(
             reason.status(),
             serde_json::json!({"rejected": reason.code(), "caller_ip": call.caller_ip}),
         )

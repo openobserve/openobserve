@@ -23,6 +23,7 @@ use std::{
     time::Duration,
 };
 
+use common::meta::organization::{AiDataSharingLevel, OrgAiSettings};
 use config::{
     meta::{
         alerts::{
@@ -63,8 +64,14 @@ use o2_enterprise::enterprise::{
             lease::{self, LeaseError, TurnLease},
             spawn_headless_turn,
         },
-        client::{QueryRequest, RCA_AGENT_TYPE, SESSION_ID_HEADER, get_agent_client},
-        toolsets::{McpEntry, SkillEntry, push::load_agent_tools},
+        client::{
+            AiCaller, HealthResponse, POLICY_CONTEXT_KEY, QueryRequest, RCA_AGENT_TYPE,
+            SESSION_ID_HEADER, get_agent_client,
+        },
+        toolsets::{
+            McpEntry, SkillEntry,
+            push::{AgentTools, TurnMemory, load_agent_tools, load_turn_memory},
+        },
     },
     alerts::rca_service,
     common::config::get_config as get_o2_config,
@@ -88,11 +95,11 @@ use crate::ai_chat::{
     admission::{self, AdmitError, AdmittedTurn},
     cancel::cancel_chat_turn,
     fork,
-    rca_ledger::{RunTranscript, TranscriptQuestion, decode_run},
-    rca_thread::{
-        SUBMIT_REPORT, ThreadPart, ThreadStats, ToolPart, project_rca_thread, updated_part,
-    },
+    projection::Folded,
+    rca_ledger::{RunTranscript, TranscriptQuestion, decode_run_with, run_tool_classes},
+    rca_thread::{SUBMIT_REPORT, ThreadPart, ThreadStats, ToolPart, project_rca_thread},
     read_committed_events,
+    record_v2::{event_parts, record_message},
 };
 
 /// The user text of the one continuation turn.
@@ -317,13 +324,7 @@ impl RcaTurnError {
 
     /// A turn that never started may legitimately have no session row.
     pub fn is_start_code(code: &str) -> bool {
-        [
-            admission::TURN_LIMIT,
-            ERROR_CREDENTIALS,
-            ERROR_AGENT_UNAVAILABLE,
-            ERROR_BUSY,
-        ]
-        .contains(&code)
+        config::meta::alerts::rca_runs::is_refusal_code(code)
     }
 }
 
@@ -375,9 +376,12 @@ async fn start_turn(
     fork: Option<ForkedSession>,
 ) -> Result<TurnStarted, RcaTurnError> {
     // A cancel may have ended the run since the decision to continue it.
+    let mut recorded_context = None;
     if run.session_id.is_some() {
         match runs_table::get_rw(&run.org_id, &run.run_id).await {
-            Ok(Some(row)) if runs_table::to_item(&row).state == RunState::Running => {}
+            Ok(Some(row)) if runs_table::to_item(&row).state == RunState::Running => {
+                recorded_context = runs_table::decode(row.context_used.as_deref());
+            }
             Ok(_) => {
                 return Err(RcaTurnError::Other(format!(
                     "run {} is no longer running",
@@ -388,13 +392,23 @@ async fn start_turn(
         }
     }
     let prompt = prompt.render();
-    let (mcps, skills) = load_agent_tools(&run.org_id).await;
+    let AgentTools {
+        mut mcps,
+        skills,
+        unavailable,
+    } = load_agent_tools(&run.org_id).await;
+    let toolsets = mcps.iter().map(|m| m.name.clone()).collect();
+    // No person is behind an RCA turn, so it gets no user memory.
+    let memory = load_turn_memory(&run.org_id, None, false, true, &mut mcps).await;
 
     let session_id = match run.session_id.clone() {
-        Some(session_id) => session_id,
+        Some(session_id) => {
+            record_continuation_memory(&run, recorded_context, &memory, &mcps).await;
+            session_id
+        }
         None => {
             let mut patch = RunUpdate {
-                context_used: Some(context_used(&run.context, &mcps, &skills)),
+                context_used: Some(context_used(&run.context, &mcps, &skills, &memory)),
                 ..Default::default()
             };
             let session_id = match fork {
@@ -442,12 +456,16 @@ async fn start_turn(
     let (email, token) = crate::organization::get_sre_agent_credentials(&run.org_id)
         .await
         .map_err(|e| RcaTurnError::Credentials(format!("{e:#}")))?;
-    let auth_header = crate::auth::build_basic_auth_header(&email, &token);
+    let caller = AiCaller::system(
+        &run.org_id,
+        &email,
+        crate::auth::build_basic_auth_header(&email, &token),
+    );
     let client = get_agent_client().ok_or_else(|| {
         RcaTurnError::AgentUnavailable("the agent client is not initialized".to_string())
     })?;
     // A refused or slow health check fails the run `agent_unavailable` before admission.
-    probe_health(client.health(&auth_header)).await?;
+    probe_health(client.health(&caller)).await?;
 
     // All RCA turns of an org are SysRcaAgent's, so `per_user` caps the org's runs.
     let caps = TurnCaps {
@@ -467,17 +485,19 @@ async fn start_turn(
     )
     .await?;
 
-    // The turn ends at `rca_timeout_secs`; o2-ai warns the agent before it, so a long
-    // investigation submits what it found instead of failing `timeout` with no report.
-    let mut context = run.context.clone();
-    if let Some(fields) = context.as_object_mut() {
-        fields.insert(
-            TURN_SECONDS_FIELD.to_string(),
-            serde_json::Value::from(get_o2_config().incidents.rca_timeout_secs),
-        );
-    }
-    let mut request = QueryRequest::new(prompt, context);
+    let settings = crate::ai_chat::org_settings(&run.org_id)
+        .await
+        .inspect_err(|e| {
+            log::warn!(
+                "[RCA] org {} assistant settings unreadable: {e}",
+                run.org_id
+            );
+        })
+        .ok();
+    let mut request = rca_request(prompt, &run.context, settings.as_ref());
+    request.org_memory = memory.org;
     request.mcps = (!mcps.is_empty()).then_some(mcps);
+    request.unavailable_toolsets = (!unavailable.is_empty()).then_some(unavailable);
     request.skills = (!skills.is_empty()).then_some(skills);
     admission::apply_admission(&mut request, &admitted);
     let AdmittedTurn {
@@ -500,6 +520,7 @@ async fn start_turn(
         run.org_id.clone(),
         run.run_id.clone(),
         row.session_id.clone(),
+        row.last_committed_seq,
     );
     let identity = TurnIdentity {
         org_id: run.org_id.clone(),
@@ -520,7 +541,7 @@ async fn start_turn(
     let spec = TurnSpec {
         identity,
         request,
-        auth_header,
+        caller,
         forward_headers: Some(forward_headers),
         client,
         store,
@@ -531,17 +552,29 @@ async fn start_turn(
         })),
         on_commit: Some(on_commit),
     };
+    let spec = TurnSpec {
+        on_commit: Some(crate::ai_chat::toolset_calls::with_toolset_calls(
+            &spec.identity,
+            &email,
+            toolsets,
+            spec.on_commit,
+        )),
+        ..spec
+    };
     // No reader; the turn forwards no frames and goes on to its end.
     spawn_headless_turn(spec, settings);
     Ok(started)
 }
 
 /// Bound the agent health probe independently of the streaming timeout.
-async fn probe_health<T, E: std::fmt::Display>(
-    probe: impl Future<Output = Result<T, E>>,
+async fn probe_health<E: std::fmt::Display>(
+    probe: impl Future<Output = Result<HealthResponse, E>>,
 ) -> Result<(), RcaTurnError> {
     match tokio::time::timeout(HEALTH_CHECK_TIMEOUT, probe).await {
-        Ok(Ok(_)) => Ok(()),
+        Ok(Ok(health)) if health.is_healthy() => Ok(()),
+        Ok(Ok(_)) => Err(RcaTurnError::AgentUnavailable(
+            "health check answered but the agent is not healthy".to_string(),
+        )),
         Ok(Err(e)) => Err(RcaTurnError::AgentUnavailable(format!("{e:#}"))),
         Err(_) => Err(RcaTurnError::AgentUnavailable(
             "health check timed out".to_string(),
@@ -549,8 +582,35 @@ async fn probe_health<T, E: std::fmt::Display>(
     }
 }
 
+/// The agent request of an RCA turn, bound to the org's data and permission levels.
+fn rca_request(prompt: String, context: &Value, settings: Option<&OrgAiSettings>) -> QueryRequest {
+    // The turn ends at `rca_timeout_secs`; o2-ai warns the agent before it, so a long
+    // investigation submits what it found instead of failing `timeout` with no report.
+    let mut context = context.clone();
+    if let Some(fields) = context.as_object_mut() {
+        fields.insert(
+            TURN_SECONDS_FIELD.to_string(),
+            serde_json::Value::from(get_o2_config().incidents.rca_timeout_secs),
+        );
+        fields.insert(POLICY_CONTEXT_KEY.to_string(), rca_policy(settings));
+    }
+    QueryRequest::new(prompt, context)
+}
+
+/// The org's data level only (strictest if unreadable); without a tier o2-ai keeps RCA's signed
+/// writes.
+fn rca_policy(settings: Option<&OrgAiSettings>) -> Value {
+    let level = settings.map_or(AiDataSharingLevel::Schema, |s| s.data_sharing_level);
+    json!({ "data_sharing_level": level.as_str() })
+}
+
 /// Expose only the context actually provided to this run.
-fn context_used(context: &Value, mcps: &[McpEntry], skills: &[SkillEntry]) -> Value {
+fn context_used(
+    context: &Value,
+    mcps: &[McpEntry],
+    skills: &[SkillEntry],
+    memory: &TurnMemory,
+) -> Value {
     let past_causes: Vec<Value> = context
         .get("past_causes")
         .and_then(Value::as_array)
@@ -561,7 +621,71 @@ fn context_used(context: &Value, mcps: &[McpEntry], skills: &[SkillEntry]) -> Va
         .collect();
     let skills: Vec<&str> = skills.iter().map(|s| s.name.as_str()).collect();
     let toolsets: Vec<&str> = mcps.iter().map(|m| m.name.as_str()).collect();
-    json!({ "past_causes": past_causes, "skills": skills, "toolsets": toolsets })
+    json!({
+        "past_causes": past_causes,
+        "skills": skills,
+        "toolsets": toolsets,
+        "memory": memory_used(memory, mcps),
+    })
+}
+
+/// A continuation adds the revisions it delivers to the run's record; a failure only logs.
+async fn record_continuation_memory(
+    run: &RcaTurnRun,
+    recorded: Option<Value>,
+    memory: &TurnMemory,
+    mcps: &[McpEntry],
+) {
+    let Some(context_used) = with_memory_used(recorded, memory_used(memory, mcps)) else {
+        return;
+    };
+    let patch = RunUpdate {
+        context_used: Some(context_used),
+        ..Default::default()
+    };
+    if let Err(e) = rca_runs::update_run(&run.org_id, &run.run_id, patch).await {
+        log::warn!(
+            "[RCA_TURN] cannot record the memory run {} read: {e:#}",
+            run.run_id
+        );
+    }
+}
+
+/// `recorded` with the delivered entries it lacks appended; `None` when there is nothing new.
+fn with_memory_used(recorded: Option<Value>, delivered: Vec<Value>) -> Option<Value> {
+    let mut context = recorded.unwrap_or_else(|| json!({}));
+    let fields = context.as_object_mut()?;
+    let used = fields
+        .entry("memory")
+        .or_insert_with(|| json!([]))
+        .as_array_mut()?;
+    let before = used.len();
+    for entry in delivered {
+        if !used.contains(&entry) {
+            used.push(entry);
+        }
+    }
+    (used.len() > before).then_some(context)
+}
+
+/// Loaded memory blocks by op id, since two regions can reach the same rev with different text.
+fn memory_used(memory: &TurnMemory, mcps: &[McpEntry]) -> Vec<Value> {
+    let mut blocks = vec![];
+    if let Some(org) = &memory.org {
+        blocks.push(("org", "", org));
+    }
+    for mcp in mcps {
+        if let Some(block) = &mcp.memory {
+            blocks.push(("toolset", mcp.name.as_str(), block));
+        }
+    }
+    let mut used = vec![];
+    for (scope, scope_key, block) in blocks {
+        if let (false, Some(op_id)) = (block.not_loaded, &block.op_id) {
+            used.push(json!({ "scope": scope, "scope_key": scope_key, "op_id": op_id }));
+        }
+    }
+    used
 }
 
 /// One `[past:<cause>] <summary>` context line as `{id: "past:<cause>", summary}`.
@@ -638,12 +762,15 @@ async fn finalize(
         return false;
     }
 
+    let classes = run_tool_classes(&run).await;
     let ending = RunEnd {
         thread: events
             .as_deref()
             .map(|events| project_rca_thread(events, &turns, false, false).stats),
         reusable_steps: events.as_deref().and_then(fork::reusable_steps),
-        transcript: events.as_deref().map(decode_run),
+        transcript: events
+            .as_deref()
+            .map(|events| decode_run_with(events, &classes)),
         turn_error: turns
             .iter()
             .rev()
@@ -1568,16 +1695,17 @@ struct RunUsage {
 impl RunUsage {
     fn of(events: &[DurableEvent]) -> Self {
         // A part is updated many times; its last update holds the step's cost.
-        let mut costs: HashMap<&str, Option<f64>> = HashMap::new();
+        let mut costs: HashMap<String, Option<f64>> = HashMap::new();
         let mut model = None;
         for event in events {
-            if let Some(part) = updated_part(event) {
+            for part in event_parts(event) {
                 if part.get("type").and_then(Value::as_str) == Some("step-finish")
                     && let Some(id) = part.get("id").and_then(Value::as_str)
                 {
-                    costs.insert(id, part.get("cost").and_then(Value::as_f64));
+                    costs.insert(id.to_string(), part.get("cost").and_then(Value::as_f64));
                 }
-            } else if event.event_type.starts_with("message.updated") {
+            }
+            if event.event_type.starts_with("message.updated") {
                 let info = &event.data["info"];
                 let text = |k: &str| info[k].as_str().filter(|v| !v.is_empty());
                 if text("role") == Some("assistant")
@@ -1603,29 +1731,41 @@ impl RunUsage {
 struct Progress {
     parts: Vec<(String, ThreadPart)>,
     tokens: Vec<(String, Tokens)>,
+    /// The message of each part id a 2.x record carries.
+    recorded_in: HashMap<String, String>,
 }
 
 impl Progress {
     fn of(events: &[DurableEvent]) -> Self {
         let mut progress = Self::default();
-        for part in events.iter().filter_map(updated_part) {
-            let Some(id) = part.get("id").and_then(Value::as_str) else {
-                continue;
-            };
-            if part.get("type").and_then(Value::as_str) == Some("step-finish") {
-                if let Some(tokens) = Tokens::of(part) {
-                    progress.tokens.push((id.to_string(), tokens));
-                }
-                continue;
-            }
-            if let Some(call) = ToolPart::of(part) {
-                let kind = call.kind();
-                if kind != ThreadPart::Hidden {
-                    progress.parts.push((id.to_string(), kind));
-                }
+        for event in events {
+            let message = record_message(event).and_then(|m| m.get("id")?.as_str());
+            for part in event_parts(event) {
+                progress.add(&part, message);
             }
         }
         progress
+    }
+
+    fn add(&mut self, part: &Map<String, Value>, message: Option<&str>) {
+        let Some(id) = part.get("id").and_then(Value::as_str) else {
+            return;
+        };
+        if let Some(message) = message {
+            self.recorded_in.insert(id.to_string(), message.to_string());
+        }
+        if part.get("type").and_then(Value::as_str) == Some("step-finish") {
+            if let Some(tokens) = Tokens::of(part) {
+                self.tokens.push((id.to_string(), tokens));
+            }
+            return;
+        }
+        if let Some(call) = ToolPart::of(part) {
+            let kind = call.kind();
+            if kind != ThreadPart::Hidden {
+                self.parts.push((id.to_string(), kind));
+            }
+        }
     }
 
     fn is_empty(&self) -> bool {
@@ -1646,6 +1786,8 @@ struct Tally {
     tool_calls: HashSet<String>,
     tokens: HashMap<String, Tokens>,
     stage: Option<&'static str>,
+    /// Messages committed before the turn: o2-ai re-records a changed one whole, already counted.
+    held: HashSet<String>,
 }
 
 impl Tally {
@@ -1672,7 +1814,24 @@ impl Tally {
     /// Adds a batch; returns whether any count changed and whether the stage changed.
     fn apply(&mut self, progress: Progress) -> (bool, bool) {
         let (mut changed, mut stage_changed) = (false, false);
-        for (id, kind) in progress.parts {
+        // A held message's parts are dropped whole; the finalizer's recount restores any it gained.
+        let held = |id: &str| {
+            progress
+                .recorded_in
+                .get(id)
+                .is_some_and(|message| self.held.contains(message))
+        };
+        let parts: Vec<_> = progress
+            .parts
+            .into_iter()
+            .filter(|(id, _)| !held(id))
+            .collect();
+        let tokens: Vec<_> = progress
+            .tokens
+            .into_iter()
+            .filter(|(id, _)| !held(id))
+            .collect();
+        for (id, kind) in parts {
             match kind {
                 ThreadPart::Step(stage) => {
                     let latest = if self.steps.insert(id.clone()) {
@@ -1710,7 +1869,7 @@ impl Tally {
                 ThreadPart::Hidden => {}
             }
         }
-        for (id, tokens) in progress.tokens {
+        for (id, tokens) in tokens {
             changed |= self.tokens.insert(id, tokens) != Some(tokens);
         }
         (changed, stage_changed)
@@ -1742,9 +1901,9 @@ impl Tally {
     }
 }
 
-pub fn observer(org_id: String, run_id: String, session_id: String) -> OnCommit {
+pub fn observer(org_id: String, run_id: String, session_id: String, held_seq: i64) -> OnCommit {
     let (tx, rx) = mpsc::unbounded_channel();
-    tokio::spawn(watch_progress(org_id, run_id, session_id, rx));
+    tokio::spawn(watch_progress(org_id, run_id, session_id, held_seq, rx));
     Arc::new(move |events: &[DurableEvent]| {
         let progress = Progress::of(events);
         if !progress.is_empty() {
@@ -1758,9 +1917,10 @@ async fn watch_progress(
     org_id: String,
     run_id: String,
     session_id: String,
+    held_seq: i64,
     rx: mpsc::UnboundedReceiver<Progress>,
 ) {
-    let tally = match runs_table::get_rw(&org_id, &run_id).await {
+    let mut tally = match runs_table::get_rw(&org_id, &run_id).await {
         Ok(Some(run)) => Tally::resumed(&run),
         Ok(None) => return,
         Err(e) => {
@@ -1768,6 +1928,14 @@ async fn watch_progress(
             Tally::default()
         }
     };
+    if held_seq >= 0 {
+        match read_session(&org_id, Some(&session_id)).await {
+            Ok((events, _)) => tally.held = held_messages(&events, held_seq),
+            Err(e) => {
+                log::warn!("[RCA_TURN] cannot read session {session_id} of run {run_id}: {e}")
+            }
+        }
+    }
     let refused = write_progress(tally, rx, &run_id, |patch| {
         rca_runs::update_run(&org_id, &run_id, patch)
     })
@@ -1775,6 +1943,12 @@ async fn watch_progress(
     if refused {
         stop_turn(&org_id, &session_id).await;
     }
+}
+
+/// The messages of the events up to `seq`.
+fn held_messages(events: &[DurableEvent], seq: i64) -> HashSet<String> {
+    let end = events.partition_point(|event| event.seq <= seq);
+    Folded::fold(&events[..end]).infos.keys().cloned().collect()
 }
 
 /// The loop of [watch_progress]; `write` is the run's progress write.
@@ -1886,7 +2060,7 @@ where
     }
     // What the transcript shows read stays read; every other row is not read.
     let transcript = match read_session(org_id, run.session_id.as_deref()).await {
-        Ok((events, _)) => Some(decode_run(&events)),
+        Ok((events, _)) => Some(decode_run_with(&events, &run_tool_classes(&run).await)),
         Err(e) => {
             log::warn!("[RCA_TURN] cannot read the transcript of cancelled run {run_id}: {e:#}");
             None
@@ -1962,17 +2136,20 @@ pub(crate) fn count_question_end(org_id: &str, result: &str, run: &RunRow) {
 
 /// Ask o2-ai to end the run's turn; a failure only leaves the turn to its deadline.
 async fn stop_turn(org_id: &str, session_id: &str) {
-    let auth = match crate::organization::get_sre_agent_credentials(org_id).await {
-        Ok((email, token)) => crate::auth::build_basic_auth_header(&email, &token),
+    let caller = match crate::organization::get_sre_agent_credentials(org_id).await {
+        Ok((email, token)) => {
+            let auth = crate::auth::build_basic_auth_header(&email, &token);
+            AiCaller::system(org_id, email, auth)
+        }
         Err(e) => {
             // o2-ai still accepts the internal secret the client attaches.
             log::warn!(
                 "[RCA_TURN] no SysRcaAgent credentials to cancel {org_id}/{session_id}: {e}"
             );
-            String::new()
+            AiCaller::system(org_id, "", "")
         }
     };
-    match cancel_chat_turn(org_id, session_id, &auth).await {
+    match cancel_chat_turn(org_id, session_id, &caller).await {
         Ok(outcome) => log::info!(
             "[RCA_TURN] cancel of {org_id}/{session_id}: cancelled={}, active={}",
             outcome.cancelled,
@@ -2084,7 +2261,7 @@ async fn end_at_deadline(org_id: &str, run_id: &str) -> bool {
     let ending = RunEnd {
         org_id: org_id.to_string(),
         thread: Some(project_rca_thread(&events, &turns, false, false).stats),
-        transcript: Some(decode_run(&events)),
+        transcript: Some(decode_run_with(&events, &run_tool_classes(&run).await)),
         reusable_steps: fork::reusable_steps(&events),
         turn_error: None,
         turn_message: None,
@@ -2303,9 +2480,66 @@ mod tests {
     use sea_orm::{ActiveModelTrait, EntityTrait};
 
     use super::*;
+
+    #[test]
+    fn a_continuation_appends_newly_delivered_revisions_and_keeps_the_rest() {
+        let org = |op: &str| json!({"scope": "org", "scope_key": "", "op_id": op});
+        let recorded =
+            json!({"toolsets": ["datadog"], "resumed_from": "s0", "memory": [org("op1")]});
+        let merged =
+            with_memory_used(Some(recorded.clone()), vec![org("op1"), org("op2")]).unwrap();
+        assert_eq!(merged["memory"], json!([org("op1"), org("op2")]));
+        assert_eq!(merged["toolsets"], recorded["toolsets"]);
+        assert_eq!(merged["resumed_from"], "s0");
+        assert!(with_memory_used(Some(recorded), vec![org("op1")]).is_none());
+        let fresh = with_memory_used(None, vec![org("op3")]).unwrap();
+        assert_eq!(fresh, json!({"memory": [org("op3")]}));
+    }
+
+    #[test]
+    fn context_used_lists_the_op_ids_of_loaded_memory_only() {
+        use config::meta::ai::memory::MemoryBlock;
+        let block = |op_id: Option<&str>, not_loaded: bool| MemoryBlock {
+            rev: 1,
+            op_id: op_id.map(str::to_string),
+            not_loaded,
+            ..Default::default()
+        };
+        let mcp = |name: &str, memory: MemoryBlock| McpEntry {
+            name: name.to_string(),
+            memory: Some(memory),
+            ..Default::default()
+        };
+        let mcps = [
+            mcp("loaded", block(Some("op-t1"), false)),
+            mcp("skipped", block(Some("op-s1"), true)),
+            mcp("never-written", block(None, false)),
+        ];
+        let memory = TurnMemory {
+            org: Some(block(Some("op-o1"), false)),
+            user: None,
+        };
+        let used = context_used(&json!({}), &mcps, &[], &memory);
+        assert_eq!(
+            used["memory"],
+            json!([
+                {"scope": "org", "scope_key": "", "op_id": "op-o1"},
+                {"scope": "toolset", "scope_key": "loaded", "op_id": "op-t1"},
+            ])
+        );
+        assert_eq!(
+            used["toolsets"],
+            json!(["loaded", "skipped", "never-written"])
+        );
+        let none = context_used(&json!({}), &[], &[], &TurnMemory::default());
+        assert_eq!(none["memory"], json!([]));
+    }
     use crate::{
         ai_chat::{
-            rca_ledger::tests::{H1, H2, hypothesis, ledger_session, submit, verdict},
+            rca_ledger::{
+                decode_run,
+                tests::{H1, H2, hypothesis, ledger_session, submit, verdict},
+            },
             rca_thread::tests::{
                 SECOND_REPORT, Session, T, VISIBLE_TOOL_CALLS, hits, rca_session, search_sql,
                 without_report,
@@ -2316,6 +2550,27 @@ mod tests {
             incident_row, new_incident, start, stored, timeline,
         },
     };
+
+    #[test]
+    fn an_rca_turn_carries_the_orgs_data_level_and_no_write_tier() {
+        let settings = OrgAiSettings {
+            permission_tier: common::meta::organization::AiPermissionTier::Propose,
+            data_sharing_level: AiDataSharingLevel::Aggregates,
+            ..Default::default()
+        };
+        let request = rca_request("p".into(), &json!({"run_id": "r1"}), Some(&settings));
+        // A tier or grants would make o2-ai card RCA's writes on a session nobody watches.
+        assert_eq!(
+            request.context["policy"],
+            json!({"data_sharing_level": "aggregates"})
+        );
+        assert_eq!(request.context["run_id"], "r1");
+        let unread = rca_request("p".into(), &json!({}), None);
+        assert_eq!(
+            unread.context["policy"],
+            json!({"data_sharing_level": "schema"})
+        );
+    }
 
     // ---- the prompt ----
 
@@ -2855,7 +3110,7 @@ mod tests {
             json!({
                 "markdown": SECOND_REPORT,
                 "verdict": verdict,
-                "timeline": [{"at": 1, "text": "Errors began", "status": "confirmed", "evidence_ids": ["e1"]}],
+                "timeline": [{"at": 1_784_600_004_000_000_i64, "text": "Errors began", "status": "confirmed", "evidence_ids": ["e1"]}],
             }),
             4_000,
         );
@@ -3431,7 +3686,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_health_probe_that_never_answers_is_agent_unavailable() {
         let began = Instant::now();
-        let result = probe_health(std::future::pending::<anyhow::Result<()>>()).await;
+        let result = probe_health(std::future::pending::<anyhow::Result<HealthResponse>>()).await;
         assert_eq!(began.elapsed(), HEALTH_CHECK_TIMEOUT);
         assert_eq!(
             result,
@@ -3443,8 +3698,9 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_health_probe_answer_decides_before_the_deadline() {
-        let refused =
-            probe_health(async { Err::<(), _>(anyhow::anyhow!("503 Service Unavailable")) });
+        let refused = probe_health(async {
+            Err::<HealthResponse, _>(anyhow::anyhow!("503 Service Unavailable"))
+        });
         assert_eq!(
             refused.await,
             Err(RcaTurnError::AgentUnavailable(
@@ -3454,10 +3710,27 @@ mod tests {
         let began = Instant::now();
         let late_ok = probe_health(async {
             tokio::time::sleep(HEALTH_CHECK_TIMEOUT - Duration::from_millis(1)).await;
-            Ok::<_, anyhow::Error>(())
+            Ok::<_, anyhow::Error>(health("healthy"))
         });
         assert_eq!(late_ok.await, Ok(()));
         assert!(began.elapsed() < HEALTH_CHECK_TIMEOUT);
+    }
+
+    fn health(status: &str) -> HealthResponse {
+        serde_json::from_value(json!({ "status": status })).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_200_health_answer_that_reports_unhealthy_is_agent_unavailable() {
+        let unhealthy = probe_health(async { Ok::<_, anyhow::Error>(health("unhealthy")) });
+        assert_eq!(
+            unhealthy.await,
+            Err(RcaTurnError::AgentUnavailable(
+                "health check answered but the agent is not healthy".to_string()
+            ))
+        );
+        let ok = probe_health(async { Ok::<_, anyhow::Error>(health("ok")) });
+        assert_eq!(ok.await, Ok(()));
     }
 
     // ---- the continuation's start retries ----
@@ -3715,6 +3988,28 @@ mod tests {
             let summary = patch.summary.unwrap();
             assert_eq!(summary.tool_calls, Some(VISIBLE_TOOL_CALLS));
         }
+    }
+
+    /// o2-ai re-records a changed message whole; one committed before the turn is counted already.
+    #[test]
+    fn the_observer_skips_re_records_of_held_messages() {
+        let events = rca_session();
+        let copies = crate::ai_chat::record_v2::tests::to_v2(&events);
+        let mut fresh = Tally::default();
+        fresh.apply(Progress::of(&copies));
+        assert_eq!(
+            fresh.patch().stats.unwrap().tool_calls,
+            Some(VISIBLE_TOOL_CALLS)
+        );
+
+        assert!(held_messages(&events, -1).is_empty());
+        let mut resumed = Tally {
+            held: held_messages(&events, events.last().unwrap().seq),
+            ..Default::default()
+        };
+        assert_eq!(resumed.apply(Progress::of(&copies)), (false, false));
+        let stats = resumed.patch().stats.unwrap();
+        assert_eq!((stats.steps, stats.tool_calls), (Some(0), Some(0)));
     }
 
     fn step_counts(events: &[DurableEvent]) -> (Option<u32>, Option<u32>, u32) {
@@ -4091,6 +4386,11 @@ mod tests {
             end_seq: None,
             started_at,
             ended_at,
+            first_event_at: None,
+            version_of: None,
+            decisions: None,
+            agent_type: None,
+            handoff_from: None,
         }
     }
 

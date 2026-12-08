@@ -37,8 +37,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   the OAuth (auth=null → no header) and token variants can never drift.
 -->
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, useId } from "vue";
 import { raw, useI18nTyped, type I18nKey } from "@/types/i18n";
+import { useAssistantName } from "@/composables/assistant";
+import { copyToClipboard } from "@/utils/clipboard";
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import type { CardSubstitutions } from "./content/renderMarkdown";
@@ -54,6 +56,8 @@ import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { useLicenseLock } from "@/composables/useFeatureLock";
+import { aiToolsetsState } from "@/utils/enterpriseFeatures";
+import { isOrgAdmin } from "@/utils/orgAdmin";
 import SetupCardRenderer from "@/components/ingestion/setupCard/SetupCardRenderer.vue";
 import type { RichCardContent } from "@/components/ingestion/setupCard/types";
 
@@ -66,15 +70,24 @@ const { t } = useI18nTyped();
 const store = useStore();
 const router = useRouter();
 const { generate, generating, error: genError, credential } = useMcpCredential();
+const assistantName = useAssistantName();
+const deepLinkNoteId = useId();
 const { locked: mcpLocked, lockedReason: mcpLockedReason } = useLicenseLock("mcp");
+// Pure Cloud builds register no AI Toolsets page, and it is admin only, so others get the path without a link.
+const toolsetsLinked = computed(
+  () =>
+    router.hasRoute("aiToolsets") &&
+    aiToolsetsState(store.state.zoConfig) !== "hidden" &&
+    isOrgAdmin(store.state),
+);
 
 const endpoint = computed(() => `${props.subs.url}/api/${props.subs.org}/mcp`);
 
-// OAuth discovery 404s on OSS builds and whenever SSO (Dex) is off, so it needs both.
+// OAuth discovery 404s on OSS builds and unless O2's own MCP OAuth server or SSO (Dex) is on.
 const oauthAvailable = computed(
   () =>
     (config.isEnterprise == "true" || config.isCloud == "true") &&
-    !!store.state.zoConfig?.sso_enabled,
+    (!!store.state.zoConfig?.mcp_oauth_enabled || !!store.state.zoConfig?.sso_enabled),
 );
 
 // "oauth" (default, recommended where available) | "token".
@@ -90,7 +103,7 @@ const authSettled = computed(() => authMode.value === "oauth" || !!credential.va
 
 // Not [BASIC_PASSCODE]: CopyContent expands it to the user's real credential, which
 // then renders in cleartext because maskText is a no-op.
-const TOKEN_PLACEHOLDER = "Basic <base64 of service-account-email:token>";
+const YOUR_TOKEN = "<your-token>";
 const MASKED_AUTH = "Basic ••••••••••••••••";
 
 const SKILLS_REPO_URL = "https://www.npmjs.com/package/@openobserve/skills";
@@ -103,7 +116,7 @@ const SKILLS_INSTALL_CMD = "npx @openobserve/skills add --all";
 const tokenAuthValue = computed(() =>
   credential.value
     ? `Basic ${b64EncodeStandard(`${credential.value.email}:${credential.value.token}`)}`
-    : TOKEN_PLACEHOLDER,
+    : `Basic ${YOUR_TOKEN}`,
 );
 const authValue = computed(() => (authMode.value === "oauth" ? null : tokenAuthValue.value));
 
@@ -413,7 +426,7 @@ const content = computed<RichCardContent>(() => ({
     {
       id: "skills",
       title: t("ingestion.mcp.skillsLabel", { brand: raw("OpenObserve") }),
-      description: t("ingestion.mcp.skillsHint", { brand: raw("OpenObserve") }),
+      description: t("assistant.mcp.skillsHint", { brand: raw("OpenObserve") }),
       chip: { kind: "terminal", labelKey: "ingestion.setupCard.chipTerminal" },
       code: {
         lang: "bash",
@@ -441,6 +454,10 @@ const openDeepLink = () => {
     window.location.href = link;
   }
 };
+
+// The JSON snippet is the safe default in token mode; the deep link carries the token into an OS handler.
+const copyFirst = computed(() => authMode.value === "token" && !!activeDeepLink.value);
+const copyConfiguration = () => copyToClipboard(activeConfig.value, t);
 
 const onGenerate = () => generate();
 
@@ -646,6 +663,27 @@ const openSkillsRepo = () => {
     <!-- The client picker drives the snippet below it, so it renders above it. -->
     <template #step-configure-controls>
       <div class="flex flex-col gap-3">
+        <i18n-t
+          keypath="assistant.mcp.parityLine"
+          tag="p"
+          class="text-text-body text-sm"
+          data-test="mcp-server-assistant-parity"
+        >
+          <template #product>{{ assistantName.product }}</template>
+          <template #link>
+            <router-link
+              v-if="toolsetsLinked"
+              class="text-text-link hover:text-text-link-hover underline"
+              data-test="mcp-server-assistant-toolsets-link"
+              :to="{
+                name: 'aiToolsets',
+                query: { org_identifier: store.state.selectedOrganization?.identifier },
+              }"
+              >{{ t("assistant.mcp.toolsetsPath") }}</router-link
+            >
+            <template v-else>{{ t("assistant.mcp.toolsetsPath") }}</template>
+          </template>
+        </i18n-t>
         <OTabs v-model="selectedClient" dense>
           <OTab
             v-for="c in CLIENTS"
@@ -656,8 +694,36 @@ const openSkillsRepo = () => {
           />
         </OTabs>
 
+        <div v-if="copyFirst" class="flex flex-col items-start gap-2">
+          <OButton
+            variant="primary"
+            size="sm-action"
+            data-test="ai-integrations-mcp-copy-config-btn"
+            @click="copyConfiguration"
+          >
+            {{ t("assistant.mcp.copyConfiguration") }}
+          </OButton>
+          <OButton
+            variant="outline"
+            size="sm-action"
+            icon-left="open-in-new"
+            :aria-describedby="deepLinkNoteId"
+            data-test="ai-integrations-mcp-install-btn"
+            @click="openDeepLink"
+          >
+            {{ t("ingestion.mcp.installOneClick", { client: t(activeClient.labelKey) }) }}
+          </OButton>
+          <OText
+            :id="deepLinkNoteId"
+            variant="meta"
+            as="p"
+            data-test="ai-integrations-mcp-deeplink-token-note"
+          >
+            {{ t("assistant.mcp.deepLinkTokenNote") }}
+          </OText>
+        </div>
         <OButton
-          v-if="activeDeepLink"
+          v-else-if="activeDeepLink"
           variant="primary"
           size="sm-action"
           icon-left="open-in-new"
@@ -668,6 +734,12 @@ const openSkillsRepo = () => {
           {{ t("ingestion.mcp.installOneClick", { client: t(activeClient.labelKey) }) }}
         </OButton>
       </div>
+    </template>
+
+    <template v-if="authMode === 'token' && !credential" #step-configure>
+      <OText variant="meta" as="p" data-test="ai-integrations-mcp-token-placeholder-note">
+        {{ t("assistant.mcp.replaceToken", { token: raw(YOUR_TOKEN) }) }}
+      </OText>
     </template>
 
     <template #step-skills>

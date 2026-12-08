@@ -15,6 +15,7 @@
 
 import config from "@/aws-exports";
 import { gt, raw, type I18nKey, type I18nText } from "@/types/i18n";
+import { featureState, type FeatureState, type FeatureStates } from "@/utils/featureGate";
 
 /**
  * The ONE registry of enterprise/cloud-only features in the app — every
@@ -463,4 +464,22 @@ export function withFeatureGate(
     }
     guard(to, from, next);
   };
+}
+
+/** Cipher keys management is opt-in: the edition allows it and `/config` reports `cipher_keys_enabled`. */
+export function cipherKeysEnabled(
+  zoConfig?: { rbac_enabled?: boolean; cipher_keys_enabled?: boolean } | null,
+): boolean {
+  return (
+    checkFeatureAccess("cipherKeys", buildFeatureGateContext(zoConfig)).allowed &&
+    zoConfig?.cipher_keys_enabled === true
+  );
+}
+
+/** Toolsets and AI memory share one gate: the `aiToolsets` edition check, then the `ai_toolsets` license state. */
+export function aiToolsetsState(
+  zoConfig?: { rbac_enabled?: boolean; features?: FeatureStates } | null,
+): FeatureState {
+  if (!checkFeatureAccess("aiToolsets", buildFeatureGateContext(zoConfig)).allowed) return "hidden";
+  return featureState(zoConfig?.features, "ai_toolsets");
 }

@@ -206,6 +206,7 @@ const emit = defineEmits<{
   "update:sort": [sort: GroupsSort];
   "open-group": [term: string];
   "update:count": [count: number | null];
+  "update:loading": [loading: boolean];
 }>();
 
 const { t } = useI18nTyped();
@@ -213,8 +214,9 @@ const { searchObj } = useTraces();
 const { executeQuery, cancelAll } = useLLMStreamQuery();
 
 const PERCENTILES = ["p50", "p95", "p99"] as const;
-// Matches the span list's context menu: a right-click outside a data cell opens no menu.
+// Outside a data cell only a focused row's keyboard menu opens, so a right-click on empty space shows no empty menu.
 const DATA_CELL_SELECTOR = "td[data-test^='o2-table-cell-']";
+const ROW_SELECTOR = "tr[data-test^='o2-table-row-']";
 // Error % turns red from here; lower rates stay neutral so a red cell means something.
 const ERROR_PCT_ALERT = 5;
 
@@ -223,6 +225,7 @@ const loading = ref(false);
 const error = ref<{ code: number; message: string; detail: string } | null>(null);
 const sparks = shallowRef(new Map<GroupValue, number[]>());
 const distinct = ref<number | null>(null);
+const counting = ref(false);
 const contextRow = ref<GroupRow | null>(null);
 
 let loadSeq = 0;
@@ -260,12 +263,15 @@ const loadSparklines = async (seq: number, cancelled: Promise<never>) => {
 };
 
 const loadDistinct = async (seq: number, cancelled: Promise<never>) => {
+  counting.value = true;
   try {
     const hits = await search(buildGroupsDistinctSql(props.request), cancelled);
     const n = Number(hits[0]?.n);
     if (seq === loadSeq && Number.isFinite(n)) distinct.value = n;
   } catch (e) {
     if (seq === loadSeq) console.warn("Failed to count group values", e);
+  } finally {
+    if (seq === loadSeq) counting.value = false;
   }
 };
 
@@ -279,6 +285,7 @@ const load = async () => {
   rows.value = [];
   sparks.value = new Map();
   distinct.value = null;
+  counting.value = false;
   error.value = null;
   loading.value = true;
   try {
@@ -309,16 +316,28 @@ watch(
   (count) => emit("update:count", count),
   { immediate: true },
 );
+// The page announces the count once, so it waits for the distinct total past the row limit.
+watch(
+  () => loading.value || counting.value,
+  (busy) => emit("update:loading", busy),
+  { immediate: true },
+);
 
 onBeforeUnmount(() => {
   loadSeq++;
   cancel();
+  emit("update:loading", false);
 });
 
 const apply = (value: GroupValue, action: "include" | "exclude", toList: boolean) => {
   const term = groupTerm(props.request.key, value, action, !!props.request.textKey);
-  if (toList) emit("open-group", term);
-  else searchObj.data.stream.addToFilter = term;
+  if (toList) {
+    emit("open-group", term);
+    return;
+  }
+  // Group actions add a condition; only field-list ticks replace the field's whole condition.
+  searchObj.data.stream.addToFilterMode = "append";
+  searchObj.data.stream.addToFilter = term;
 };
 
 // The group key is filterable by construction, so Include/Exclude show as the context menu does, whatever the schema list holds.
@@ -339,7 +358,13 @@ const onSortChange = (params: { column: string; order: "asc" | "desc" }) => {
 const onTableContextMenu = (event: MouseEvent) => {
   contextRow.value = null;
   const target = event.target;
-  if (!(target instanceof Element) || !target.closest?.(DATA_CELL_SELECTOR)) event.preventDefault();
+  if (!(target instanceof Element)) return event.preventDefault();
+  if (target.closest(DATA_CELL_SELECTOR)) return;
+  // Shift+F10 fires on the focused <tr>, not a cell; its test id holds the row's index in `rows`.
+  const rowTestId = target.closest(ROW_SELECTOR)?.getAttribute("data-test") ?? "";
+  const row = rows.value[Number(rowTestId.slice("o2-table-row-".length))];
+  if (rowTestId && row) contextRow.value = row;
+  else event.preventDefault();
 };
 
 const onContextMenuOpenChange = (open: boolean) => {

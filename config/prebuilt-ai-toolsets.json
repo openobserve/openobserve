@@ -1,0 +1,207 @@
+{
+  "revision": 3,
+  "presets": [
+    {
+      "id": "datadog",
+      "kind": "mcp",
+      "label": "Datadog",
+      "revision": 1,
+      "description": "Datadog: metrics, logs, spans and APM, monitors, events and incidents.",
+      "url_template": "https://mcp.{site}/v1/mcp?toolsets=core,apm",
+      "params": [
+        {
+          "name": "site",
+          "label": "Datadog site",
+          "options": ["datadoghq.com", "us3.datadoghq.com", "us5.datadoghq.com", "datadoghq.eu", "ap1.datadoghq.com", "ddog-gov.com"],
+          "default": "datadoghq.com"
+        }
+      ],
+      "headers": [
+        {"name": "DD_API_KEY", "placeholder": "API key"},
+        {"name": "DD_APPLICATION_KEY", "placeholder": "Application key"}
+      ],
+      "help": "Leave Datadog's \"MCP Write Access\" off; the AI only needs read access.",
+      "allowed_tools": [
+        "get_datadog_metric",
+        "search_datadog_metrics",
+        "search_datadog_logs",
+        "search_datadog_spans",
+        "get_datadog_trace",
+        "search_datadog_monitors",
+        "search_datadog_events",
+        "search_datadog_incidents",
+        "get_datadog_incident",
+        "search_datadog_entities",
+        "apm_*"
+      ],
+      "write_tools": [],
+      "tool_classes": [
+        {"tool": "*_datadog_metric*", "class": "metrics"},
+        {"tool": "search_datadog_logs", "class": "logs"},
+        {"tool": "search_datadog_spans", "class": "traces"},
+        {"tool": "get_datadog_trace", "class": "traces"},
+        {"tool": "apm_*", "class": "traces"},
+        {"tool": "search_datadog_events", "class": "change"},
+        {"tool": "*_datadog_monitors", "class": "context"},
+        {"tool": "*_datadog_incident*", "class": "context"},
+        {"tool": "search_datadog_entities", "class": "context"}
+      ]
+    },
+    {
+      "id": "dynatrace",
+      "kind": "mcp",
+      "label": "Dynatrace",
+      "revision": 2,
+      "description": "Dynatrace: DQL over logs, metrics, spans and Smartscape, problems and entities.",
+      "url_template": "https://{environment}.apps.dynatrace.com/platform-reserved/mcp-gateway/v0.1/servers/dynatrace-mcp/mcp",
+      "params": [
+        {"name": "environment", "label": "Environment ID", "placeholder": "abc12345"}
+      ],
+      "headers": [
+        {"name": "Authorization", "placeholder": "Bearer <platform token with read scopes only>"}
+      ],
+      "auth": {
+        "type": "oauth_client_credentials",
+        "token_url": "https://sso.dynatrace.com/sso/oauth2/token"
+      },
+      "help": "A platform token needs mcp-gateway:servers:invoke and mcp-gateway:servers:read plus the storage read scopes; without invoke the server answers 403. With an OAuth client, give the client the same scopes and leave the scope field empty to get all of them: a token with only the two mcp-gateway scopes lists tools but its queries fail.",
+      "allowed_tools": [
+        "execute-dql",
+        "query-problems",
+        "get-problem-by-id",
+        "get-entity-*",
+        "get-events-for-kubernetes-cluster"
+      ],
+      "write_tools": [],
+      "tool_classes": [
+        {"tool": "execute-dql", "class": "logs", "args": {"query": "^\\s*fetch\\s+logs\\b"}},
+        {"tool": "execute-dql", "class": "traces", "args": {"query": "^\\s*fetch\\s+spans\\b"}},
+        {"tool": "execute-dql", "class": "metrics", "args": {"query": "^\\s*(timeseries|fetch\\s+metrics)\\b"}},
+        {"tool": "execute-dql", "class": "context", "args": {"query": "smartscapeEdges"}},
+        {"tool": "get-events-for-kubernetes-cluster", "class": "infra"},
+        {"tool": "query-problems", "class": "context"},
+        {"tool": "get-problem-by-id", "class": "context"},
+        {"tool": "get-entity-*", "class": "context"}
+      ]
+    },
+    {
+      "id": "github",
+      "kind": "mcp",
+      "label": "GitHub",
+      "revision": 1,
+      "description": "GitHub: commits, pull requests, releases, Actions runs and job logs, issues and code.",
+      "url_template": "https://api.githubcopilot.com/mcp/",
+      "headers": [
+        {"name": "Authorization", "placeholder": "Bearer <fine-grained token with read-only access>"}
+      ],
+      "help": "Use a fine-grained personal access token with read-only Contents, Pull requests, Issues, Actions and Metadata on the repositories the AI should see.",
+      "allowed_tools": [
+        "list_commits",
+        "get_commit",
+        "search_commits",
+        "list_pull_requests",
+        "search_pull_requests",
+        "pull_request_read",
+        "list_releases",
+        "get_latest_release",
+        "get_release_by_tag",
+        "list_tags",
+        "get_tag",
+        "actions_list",
+        "actions_get",
+        "get_job_logs",
+        "list_issues",
+        "search_issues",
+        "issue_read",
+        "search_code",
+        "get_file_contents"
+      ],
+      "write_tools": [],
+      "tool_classes": [
+        {"tool": "*_commit*", "class": "change"},
+        {"tool": "*pull_request*", "class": "change"},
+        {"tool": "*release*", "class": "change"},
+        {"tool": "*_tag*", "class": "change"},
+        {"tool": "actions_*", "class": "change"},
+        {"tool": "get_job_logs", "class": "change"},
+        {"tool": "*issue*", "class": "context"},
+        {"tool": "search_code", "class": "context"},
+        {"tool": "get_file_contents", "class": "context"}
+      ]
+    },
+    {
+      "id": "grafana",
+      "kind": "mcp",
+      "label": "Grafana",
+      "revision": 1,
+      "description": "Grafana: Prometheus and Loki queries, Tempo traces, alert groups and annotations.",
+      "url_template": "{url}",
+      "params": [
+        {"name": "url", "label": "mcp-grafana URL", "placeholder": "https://mcp-grafana.example.com/mcp"}
+      ],
+      "headers": [
+        {"name": "X-Grafana-Service-Account-Token", "placeholder": "Service account token"}
+      ],
+      "help": "Start mcp-grafana with --disable-write.",
+      "allowed_tools": [
+        "query_prometheus*",
+        "query_loki_*",
+        "*tempo*",
+        "list_alert_groups",
+        "get_annotations"
+      ],
+      "write_tools": [],
+      "tool_classes": [
+        {"tool": "query_prometheus*", "class": "metrics"},
+        {"tool": "query_loki_*", "class": "logs"},
+        {"tool": "*tempo*", "class": "traces"},
+        {"tool": "list_alert_groups", "class": "context"},
+        {"tool": "get_annotations", "class": "change"}
+      ]
+    },
+    {
+      "id": "kubernetes",
+      "kind": "mcp",
+      "label": "Kubernetes",
+      "revision": 1,
+      "description": "Kubernetes: pod and node logs, resource usage, events, workloads and Helm releases.",
+      "headers": [
+        {"name": "Authorization", "placeholder": "Bearer <ServiceAccount token bound to the view ClusterRole>"}
+      ],
+      "help": "Enter your kubernetes-mcp-server endpoint, e.g. http://kubernetes-mcp-server.<namespace>.svc:8080/mcp. Run it with read_only = true and require_oauth = true (plus skip_jwt_verification = true for ServiceAccount tokens), so a request without a token is refused instead of using the server's own credentials. Paste the token of a ServiceAccount bound to the built-in view ClusterRole; it is passed through, so its RBAC limits what the AI can read.",
+      "allowed_tools": [
+        "pods_log",
+        "nodes_log",
+        "pods_top",
+        "nodes_top",
+        "nodes_stats_summary",
+        "events_list",
+        "pods_list",
+        "pods_list_in_namespace",
+        "pods_get",
+        "namespaces_list",
+        "resources_list",
+        "resources_get",
+        "api_resources_list",
+        "helm_list"
+      ],
+      "write_tools": [],
+      "tool_classes": [
+        {"tool": "pods_log", "class": "logs"},
+        {"tool": "nodes_log", "class": "logs"},
+        {"tool": "pods_top", "class": "metrics"},
+        {"tool": "nodes_top", "class": "metrics"},
+        {"tool": "nodes_stats_summary", "class": "metrics"},
+        {"tool": "events_list", "class": "infra"},
+        {"tool": "pods_list", "class": "infra"},
+        {"tool": "pods_list_in_namespace", "class": "infra"},
+        {"tool": "pods_get", "class": "infra"},
+        {"tool": "resources_list", "class": "infra"},
+        {"tool": "resources_get", "class": "infra"},
+        {"tool": "helm_list", "class": "change"},
+        {"tool": "namespaces_list", "class": "context"},
+        {"tool": "api_resources_list", "class": "context"}
+      ]
+    }
+  ]
+}

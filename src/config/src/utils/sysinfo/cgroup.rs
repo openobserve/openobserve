@@ -81,7 +81,7 @@ fn cpu_quota_from(root: &Path, proc_cgroup: &Path) -> Option<f64> {
             .filter_map(|dir| {
                 let quota = read_number(&dir.join("cpu.cfs_quota_us"))?;
                 let period = read_number(&dir.join("cpu.cfs_period_us"))?;
-                (quota > 0 && period > 0).then(|| quota as f64 / period as f64)
+                (quota > 0 && period > 0).then_some(quota as f64 / period as f64)
             })
             .collect()
     };
@@ -165,7 +165,7 @@ fn read_cpu_max(path: &Path) -> Option<f64> {
     let mut parts = text.split_whitespace();
     let quota = parts.next()?.parse::<usize>().ok()?;
     let period = parts.next()?.parse::<usize>().ok()?;
-    (quota > 0 && period > 0).then(|| quota as f64 / period as f64)
+    (quota > 0 && period > 0).then_some(quota as f64 / period as f64)
 }
 
 #[cfg(test)]
@@ -374,6 +374,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::disallowed_methods, reason = "tests the function itself")]
     fn test_get_memory_limit_positive() {
         let limit = get_memory_limit();
         assert!(limit > 0, "memory limit should be positive");

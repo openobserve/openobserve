@@ -52,6 +52,13 @@ fn default_limit() -> u64 {
     50
 }
 
+/// The SQL binders take `i64`, and a larger page value panics the request.
+#[cfg(any(feature = "enterprise", test))]
+fn bounded_page(limit: u64, offset: u64) -> (u64, u64) {
+    let max = i64::MAX as u64;
+    (limit.min(max), offset.min(max))
+}
+
 /// Severity values for incident updates
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub enum IncidentSeverity {
@@ -202,7 +209,7 @@ pub async fn create_incident(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "list"})),
-        ("x-o2-mcp" = json!({"description": "List all incidents", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List all incidents", "category": "alerts"}))
     )
 )]
 pub async fn list_incidents(
@@ -218,14 +225,16 @@ pub async fn list_incidents(
         }
         infra::table::alert_incidents::CaseFilter::OnlyCases
     } else {
-        security::visible_cases(&org_id, &user_email.user_id).await
+        // Cases live on the Security pages only, whoever may also read them there.
+        infra::table::alert_incidents::CaseFilter::NoCases
     };
+    let (limit, offset) = bounded_page(query.limit, query.offset);
     match openobserve_core::alerts::incidents::list_incidents_filtered(
         &org_id,
         query.status.as_deref(),
         cases,
-        query.limit,
-        query.offset,
+        limit,
+        offset,
     )
     .await
     {
@@ -257,7 +266,7 @@ pub async fn list_incidents(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get an incident's details", "category": "alerts", "pinned": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get an incident's details", "category": "alerts", "pinned": true}))
     )
 )]
 pub async fn get_incident(
@@ -310,7 +319,7 @@ pub async fn get_incident(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Update an incident's title or severity. Status changes (resolve, acknowledge, reopen) are NOT supported via this tool — they must be performed by a human in the UI.", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Update an incident's title or severity. Status changes (resolve, acknowledge, reopen) are NOT supported via this tool — they must be performed by a human in the UI.", "category": "alerts"}))
     )
 )]
 pub async fn update_incident(
@@ -525,26 +534,19 @@ pub async fn get_external_alert_payload(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get incident statistics", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get incident statistics", "category": "alerts"}))
     )
 )]
-pub async fn get_incident_stats(
-    Path(org_id): Path<String>,
-    Headers(user_email): Headers<UserEmail>,
-) -> Response {
-    use infra::table::alert_incidents::{CaseFilter, count_filtered, count_open};
+pub async fn get_incident_stats(Path(org_id): Path<String>) -> Response {
+    use infra::table::alert_incidents::{CaseFilter, count_filtered};
 
-    // Security cases count only for users who may see them, as in the list.
-    let cases = security::visible_cases(&org_id, &user_email.user_id).await;
-    let open_count = if cases == CaseFilter::All {
-        count_open(&org_id).await
-    } else {
-        match count_filtered(&org_id, None, cases).await {
-            Ok(all) => count_filtered(&org_id, Some("resolved"), cases)
-                .await
-                .map(|resolved| all.saturating_sub(resolved)),
-            Err(e) => Err(e),
-        }
+    // Counts what the list without `siem` shows: incidents, never security cases.
+    let cases = CaseFilter::NoCases;
+    let open_count = match count_filtered(&org_id, None, cases).await {
+        Ok(all) => count_filtered(&org_id, Some("resolved"), cases)
+            .await
+            .map(|resolved| all.saturating_sub(resolved)),
+        Err(e) => Err(e),
     };
     let open_count = match open_count {
         Ok(c) => c as i64,
@@ -1062,7 +1064,7 @@ pub async fn cancel_incident_rca(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true, "description": "List past incident RCA runs", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List past incident RCA runs", "category": "alerts"}))
     )
 )]
 pub async fn list_incident_rca_runs(
@@ -1163,7 +1165,11 @@ pub async fn get_incident_rca_run(
     }
     match infra::table::rca_runs::get(&org_id, &run_id).await {
         Ok(Some(run)) if run.incident_id.as_deref() == Some(incident_id.as_str()) => {
-            MetaHttpResponse::json(infra::table::rca_runs::to_run(run))
+            let mut run = infra::table::rca_runs::to_run(run);
+            if let Some(result) = run.result.as_mut() {
+                config::meta::oncall::rca_run::result_timeline_in_micros(result);
+            }
+            MetaHttpResponse::json(run)
         }
         Ok(_) => MetaHttpResponse::not_found("Run not found"),
         Err(e) => MetaHttpResponse::internal_error(e),
@@ -2169,7 +2175,7 @@ pub async fn trigger_incident_rca(_path: Path<(String, String)>) -> Response {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "list"})),
-        ("x-o2-mcp" = json!({"description": "List all incidents", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List all incidents", "category": "alerts"}))
     )
 )]
 pub async fn list_incidents(_path: Path<String>, _query: Query<ListIncidentsQuery>) -> Response {
@@ -2200,7 +2206,7 @@ pub async fn list_incidents(_path: Path<String>, _query: Query<ListIncidentsQuer
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get an incident's details", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get an incident's details", "category": "alerts"}))
     )
 )]
 pub async fn get_incident(_path: Path<(String, String)>) -> Response {
@@ -2253,7 +2259,7 @@ pub async fn get_external_alert_payload(_path: Path<(String, String)>) -> Respon
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get incident statistics", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get incident statistics", "category": "alerts"}))
     )
 )]
 pub async fn get_incident_stats(_path: Path<String>) -> Response {
@@ -2281,7 +2287,7 @@ pub async fn get_incident_stats(_path: Path<String>) -> Response {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Update an incident's title, severity, or status", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Update an incident's title, severity, or status", "category": "alerts"}))
     )
 )]
 pub async fn update_incident(_path: Path<(String, String)>) -> Response {
@@ -2337,7 +2343,7 @@ pub async fn cancel_incident_rca(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true, "description": "List past incident RCA runs", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "List past incident RCA runs", "category": "alerts"}))
     )
 )]
 pub async fn list_incident_rca_runs(_path: Path<(String, String)>) -> Response {
@@ -2558,6 +2564,13 @@ mod tests {
     }
 
     #[test]
+    fn a_page_larger_than_i64_is_clamped_for_the_sql_binder() {
+        let max = i64::MAX as u64;
+        assert_eq!(bounded_page(50, 0), (50, 0));
+        assert_eq!(bounded_page(max + 1, u64::MAX), (max, max));
+    }
+
+    #[test]
     fn test_list_incidents_query_defaults() {
         let query = ListIncidentsQuery {
             status: None,
@@ -2624,6 +2637,10 @@ mod tests {
             historical: false,
             group_values_display: None,
             last_detection_at: None,
+            linked_ids: vec![],
+            linked_case_ids: None,
+            origin: None,
+            detection_gone: None,
         };
 
         let response = ListIncidentsResponse {
@@ -2930,6 +2947,10 @@ mod tests {
             historical: false,
             group_values_display: None,
             last_detection_at: None,
+            linked_ids: vec![],
+            linked_case_ids: None,
+            origin: None,
+            detection_gone: None,
         };
         let json = serde_json::to_value(&incident).unwrap();
         assert!(json.as_object().unwrap().contains_key("rca"));
@@ -3032,6 +3053,7 @@ mod tests {
             schema.create_table_from_entity(rca_runs::Entity),
             schema.create_table_from_entity(ai_chat_sessions::Entity),
             schema.create_table_from_entity(alert_incidents::Entity),
+            schema.create_table_from_entity(infra::table::entity::ai_chat_user_versions::Entity),
         ] {
             conn.execute(backend.build(table.if_not_exists()))
                 .await
@@ -3140,6 +3162,13 @@ mod tests {
             forked_from_share: None,
             fork_seed_seq: None,
             replica_purged_at: None,
+            pinned: false,
+            pinned_at: None,
+            seed: None,
+            search_text: None,
+            branched_from: None,
+            import_client_id: None,
+            seen_turn_id: None,
         };
         ai_chat_sessions::Entity::insert(ai_chat_sessions::ActiveModel::from(session).reset_all())
             .exec(conn)
@@ -3279,6 +3308,7 @@ mod tests {
             signal: signal_class("SearchSQL", &input),
             target: evidence_target("SearchSQL", &input),
             observed: None,
+            change_rows: None,
             result_summary,
         }];
         let submit = parse_submit(&json!({
@@ -3290,7 +3320,7 @@ mod tests {
                 "page_recommendation": {"action": "page", "reason": "r"},
                 "report_ref": "report",
             },
-            "timeline": [{"at": 500, "text": "Errors began", "status": "confirmed", "evidence_ids": ["e1"]}],
+            "timeline": [{"at": 1_784_600_004_000_000_i64, "text": "Errors began", "status": "confirmed", "evidence_ids": ["e1"]}],
         }))
         .unwrap();
         let end = record_run_end(&RunEndInput {
@@ -3369,6 +3399,13 @@ mod tests {
             forked_from_share: None,
             fork_seed_seq: None,
             replica_purged_at: None,
+            pinned: false,
+            pinned_at: None,
+            seed: None,
+            search_text: None,
+            branched_from: None,
+            import_client_id: None,
+            seen_turn_id: None,
         };
         ai_chat_sessions::Entity::insert(ai_chat_sessions::ActiveModel::from(session).reset_all())
             .exec(conn)
@@ -3417,7 +3454,7 @@ mod tests {
         assert!(card["leading"].is_null() && card["verdict_so_far"].is_null());
         assert_eq!(
             body["timeline"],
-            json!([{"at": 500, "text": "Errors began", "status": "confirmed", "evidence_numbers": [1]}])
+            json!([{"at": 1_784_600_004_000_000_i64, "text": "Errors began", "status": "confirmed", "evidence_numbers": [1]}])
         );
         let h1 = &body["hypotheses"][0];
         assert_eq!(h1["id"], "h1");
@@ -3559,6 +3596,13 @@ mod tests {
             forked_from_share: None,
             fork_seed_seq: None,
             replica_purged_at: None,
+            pinned: false,
+            pinned_at: None,
+            seed: None,
+            search_text: None,
+            branched_from: None,
+            import_client_id: None,
+            seen_turn_id: None,
         };
         ai_chat_sessions::Entity::insert(ai_chat_sessions::ActiveModel::from(session).reset_all())
             .exec(conn)
@@ -3766,7 +3810,7 @@ mod tests {
                 2,
                 None,
                 ResponderRole::Owner,
-                None,
+                infra::table::oncall_responses::Provenance::default(),
             )
             .await
             .unwrap();
@@ -4688,6 +4732,13 @@ mod tests {
             forked_from_share: None,
             fork_seed_seq: None,
             replica_purged_at: None,
+            pinned: false,
+            pinned_at: None,
+            seed: None,
+            search_text: None,
+            branched_from: None,
+            import_client_id: None,
+            seen_turn_id: None,
         }
     }
 
@@ -5484,5 +5535,110 @@ mod tests {
 
         let ops = get_incident_events(Path((org.clone(), sid(&org, "ops"))), stranger()).await;
         assert_eq!(ops.status(), StatusCode::OK);
+
+        let admin = format!("admin-{org}");
+        crate::request::security::tests::grant(&admin, &["GET", "PUT", "DELETE"]);
+        for (siem, listed) in [(false, "ops"), (true, "case")] {
+            let query = ListIncidentsQuery {
+                status: None,
+                limit: 10,
+                offset: 0,
+                siem,
+            };
+            let user = Headers(UserEmail {
+                user_id: admin.clone(),
+            });
+            let resp = list_incidents(Path(org.clone()), Query(query), user).await;
+            assert_eq!(resp.status(), StatusCode::OK);
+            let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let page: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            let ids: Vec<&str> = page["incidents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|i| i["id"].as_str())
+                .collect();
+            assert_eq!(ids, [sid(&org, listed)], "siem={siem}");
+            assert_eq!(page["total"], 1, "siem={siem}");
+        }
+    }
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_the_org_run_list_hides_a_case_run_without_the_security_grant() {
+        use super::super::rca_runs_org::{OrgRcaRunsQuery, list_org_rca_runs};
+
+        const ANALYST: &str = "analyst@steering.incidents.test";
+        let conn = steering_tables().await;
+        let org = steering_org("caseruns");
+        steering_incident(conn, &org, "case", None).await;
+        steering_incident(conn, &org, "ops", None).await;
+        infra::table::alert_incidents::mark_security_case(&org, &sid(&org, "case"))
+            .await
+            .unwrap();
+        steering_run(conn, &org, "case_run", "case", "completed").await;
+        steering_run(conn, &org, "ops_run", "ops", "completed").await;
+        for member in [STEER_READER, ANALYST] {
+            common::infra::config::USERS.insert(
+                member.to_string(),
+                infra::table::users::UserRecord {
+                    email: member.to_string(),
+                    first_name: String::new(),
+                    last_name: String::new(),
+                    password: String::new(),
+                    salt: String::new(),
+                    is_root: false,
+                    password_ext: None,
+                    user_type: config::meta::user::UserType::Internal,
+                    created_at: 0,
+                    updated_at: 0,
+                    must_reset_password: false,
+                    password_reset_reason: None,
+                    flagged_at: None,
+                    password_updated_at: None,
+                },
+            );
+            common::infra::config::ORG_USERS.insert(
+                format!("{org}/{member}"),
+                infra::table::org_users::OrgUserRecord::new(
+                    &org,
+                    member,
+                    config::meta::user::UserRole::Editor,
+                    "token",
+                    None,
+                ),
+            );
+        }
+        crate::request::security::tests::grant(STEER_READER, &[]);
+        crate::request::security::tests::grant(ANALYST, &["GET"]);
+        let listed = |user: &'static str| {
+            let org = org.clone();
+            async move {
+                let response = list_org_rca_runs(
+                    Path(org),
+                    Headers(UserEmail {
+                        user_id: user.to_string(),
+                    }),
+                    Query(OrgRcaRunsQuery::default()),
+                )
+                .await;
+                assert_eq!(response.status(), axum::http::StatusCode::OK);
+                let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                body["runs"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|run| run["incident_id"].as_str().unwrap().to_string())
+                    .collect::<Vec<_>>()
+            }
+        };
+        assert_eq!(listed(STEER_READER).await, [sid(&org, "ops")]);
+        let mut seen = listed(ANALYST).await;
+        seen.sort();
+        assert_eq!(seen, [sid(&org, "case"), sid(&org, "ops")]);
     }
 }

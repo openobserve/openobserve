@@ -327,6 +327,7 @@
           <OTabPanel v-if="isMultiAlert" name="groups" stretch>
             <AlertGroupsTable
               :groups="groupData?.list || []"
+              :alert="alert ?? undefined"
               :loading="loadingGroups"
               :load-error="groupsLoadError"
               :alert-id="alertId"
@@ -517,6 +518,12 @@ import {
   sloIdOf,
 } from "@/utils/alerts/sloAlertRouting";
 import { toast } from "@/lib/feedback/Toast/useToast";
+import { contextRegistry } from "@/composables/contextProviders/registry";
+import { useActiveFolderContext } from "@/composables/contextProviders/activeFolder";
+import {
+  ALERT_DETAIL_CONTEXT_KEY,
+  createAlertDetailContextProvider,
+} from "@/composables/contextProviders/alertDetailContextProvider";
 import type {
   AckView,
   AlertGroup,
@@ -537,7 +544,7 @@ const { locked: anomalyLocked, lockedReason: anomalyLockedReason } =
 
 const alertId = computed(() => String(route.params.alert_id || ""));
 const orgId = computed(() => store.state.selectedOrganization?.identifier);
-// The GET carries no folder; entries navigate here with it, else the alert's list row names it.
+// The alert GET sends this folder so folder-scoped grants match; entries navigate here with it.
 const routeFolderId = computed(() => String(route.query.folder || ""));
 const downtimesEnabled = useDowntimesEnabled();
 
@@ -805,6 +812,7 @@ const listRow = computed<AlertListRow | null>(
 );
 
 const folderId = computed(() => routeFolderId.value || listRow.value?.folder_id || "");
+useActiveFolderContext("alerts", () => folderId.value);
 // The notice is rewritten by each run, so the summary's scheduled refresh re-reads it here.
 const noticeQuery = useQuery(() =>
   Object.assign(anomalyConfigQuery(orgId.value, alertId.value), {
@@ -983,7 +991,11 @@ const fetchAlert = async () => {
   const recentId = request.id;
   const recentFolder = String(route.query.folder ?? "default");
   try {
-    const res = await alertsService.get_by_alert_id(request.org, request.id);
+    const res = await alertsService.get_by_alert_id(
+      request.org,
+      request.id,
+      request.folder || undefined,
+    );
     if (!isCurrentDetailRequest(request)) return;
     alert.value = res.data;
     loadFailure.value = res.data ? null : "not-found";
@@ -1118,6 +1130,30 @@ const editAlert = () => {
     },
   });
 };
+
+const assistantAlertState = computed(() => {
+  if (!listRow.value) return "";
+  if (listRow.value.enabled === false) return "disabled";
+  return isFiringNow.value ? "firing" : "ok";
+});
+
+contextRegistry.register(
+  ALERT_DETAIL_CONTEXT_KEY,
+  createAlertDetailContextProvider(
+    () => ({
+      alertId: alertId.value,
+      alert: unavailable.value ? null : alert.value,
+      state: assistantAlertState.value,
+    }),
+    store,
+  ),
+);
+contextRegistry.setActive(ALERT_DETAIL_CONTEXT_KEY);
+
+onBeforeUnmount(() => {
+  contextRegistry.unregister(ALERT_DETAIL_CONTEXT_KEY);
+  contextRegistry.setActive("");
+});
 
 // Mount, route changes and Retry share it, so a recovered page loads what the first load skipped.
 const loadPage = async () => {

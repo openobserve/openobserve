@@ -15,6 +15,7 @@
 
 use std::{sync::OnceLock, time::Duration};
 
+use aes_siv::{KeyInit, siv::Aes256Siv};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use config::utils::{
     encryption::{Algorithm, SECRET_PREFIX, decode_encryption_key},
@@ -26,6 +27,7 @@ use sea_orm::{
     SqlErr, sea_query::Expr,
 };
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use super::{entity::cipher_keys::*, ttl_cache::TtlCache};
 use crate::{
@@ -33,33 +35,33 @@ use crate::{
     errors,
 };
 
+pub const CIPHER_KEY_PREFIX: &str = "/cipher_keys/";
+pub const DEFAULT_DEK_NAME: &str = "__default__";
+pub const WRAP_V2_PREFIX: &str = "o2w2:";
+
+const DEK_CACHE_TTL: Duration = Duration::from_secs(300);
+const DEK_SWEEP_PERIOD: Duration = Duration::from_secs(30);
+static DEK_CACHE: TtlCache<Zeroizing<Vec<u8>>> = TtlCache::new(DEK_CACHE_TTL);
+static MASTER_KEY: OnceLock<KeyState> = OnceLock::new();
+
+const NO_KEY_WARNING: &str = "O2_MASTER_ENCRYPTION_KEY is not set: cipher keys are stored base64-encoded only, readable by anyone with database access";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EntryKind {
     CipherKey,
 }
 
-// DBKey to set cipher keys
-pub const CIPHER_KEY_PREFIX: &str = "/cipher_keys/";
-
-/// Name used for the auto-provisioned per-org DEK (Data Encryption Key).
-/// This entry is stored with `is_system = true` and is never exposed via the
-/// public API.
-pub const DEFAULT_DEK_NAME: &str = "__default__";
-
-/// In-memory DEK cache: org → raw key bytes.
-static DEK_CACHE: TtlCache<Vec<u8>> = TtlCache::new(DEK_CACHE_TTL);
-const DEK_CACHE_TTL: Duration = Duration::from_secs(300);
-
-/// Key state, installed once by [`boot`] from `src/main.rs` and `tests/integration_test.rs`.
-static MASTER_KEY: OnceLock<KeyState> = OnceLock::new();
-
-const NO_KEY_WARNING: &str = "O2_MASTER_ENCRYPTION_KEY is not set: cipher keys are stored base64-encoded only, readable by anyone with database access";
+impl EntryKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::CipherKey => "cipher_key",
+        }
+    }
+}
 
 impl std::fmt::Display for EntryKind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::CipherKey => write!(f, "cipher_key"),
-        }
+        f.write_str(self.as_str())
     }
 }
 
@@ -150,6 +152,53 @@ impl std::fmt::Display for KeyProblem {
 /// The process's installed key state: a mode, or a problem that turns stored secrets off.
 pub type KeyState = Result<MasterKeyMode, KeyProblem>;
 
+/// The identity an `o2w2:` row was sealed under; written rows are never re-sealed this way.
+struct WrapId<'a> {
+    org: &'a str,
+    kind: &'a str,
+    name: &'a str,
+    is_system: bool,
+}
+
+impl WrapId<'_> {
+    fn ad(&self) -> Vec<u8> {
+        let parts: [&[u8]; 4] = [
+            self.org.as_bytes(),
+            self.kind.as_bytes(),
+            self.name.as_bytes(),
+            if self.is_system { b"true" } else { b"false" },
+        ];
+        let mut out = Vec::with_capacity(parts.iter().map(|p| p.len() + 4).sum());
+        for part in parts {
+            out.extend_from_slice(&(part.len() as u32).to_be_bytes());
+            out.extend_from_slice(part);
+        }
+        out
+    }
+}
+
+impl<'a> From<&'a Model> for WrapId<'a> {
+    fn from(row: &'a Model) -> Self {
+        Self {
+            org: &row.org,
+            kind: &row.kind,
+            name: &row.name,
+            is_system: row.is_system,
+        }
+    }
+}
+
+impl<'a> From<&'a CipherEntry> for WrapId<'a> {
+    fn from(entry: &'a CipherEntry) -> Self {
+        Self {
+            org: &entry.org,
+            kind: entry.kind.as_str(),
+            name: &entry.name,
+            is_system: entry.is_system,
+        }
+    }
+}
+
 /// What the boot step found and did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BootReport {
@@ -215,30 +264,32 @@ pub async fn add(entry: CipherEntry) -> Result<(), errors::Error> {
     Ok(())
 }
 
+/// Updates a user key; a row with `is_system = true` is never matched, whatever the entry says.
 pub async fn update(entry: CipherEntry) -> Result<(), errors::Error> {
     let encrypted = wrap(master_key()?, &entry.data)?;
-    let record = ActiveModel {
-        org: Set(entry.org),
-        created_by: Set(entry.created_by),
-        created_at: Set(entry.created_at),
-        name: Set(entry.name),
-        kind: Set(entry.kind.to_string()),
-        data: Set(encrypted),
-        is_system: Set(entry.is_system),
-    };
-
     let client = get_orm_client_rw().await;
-    Entity::update(record).exec(client).await?;
+    Entity::update_many()
+        .col_expr(Column::CreatedBy, Expr::value(entry.created_by))
+        .col_expr(Column::CreatedAt, Expr::value(entry.created_at))
+        .col_expr(Column::Data, Expr::value(encrypted))
+        .filter(Column::Org.eq(entry.org))
+        .filter(Column::Kind.eq(entry.kind.to_string()))
+        .filter(Column::Name.eq(entry.name))
+        .filter(Column::IsSystem.eq(false))
+        .exec(client)
+        .await?;
 
     Ok(())
 }
 
+/// Deletes a user key; the org DEK is a system row and only org teardown removes it.
 pub async fn remove(org: &str, kind: EntryKind, name: &str) -> Result<(), errors::Error> {
     let client = get_orm_client_rw().await;
     Entity::delete_many()
         .filter(Column::Org.eq(org))
         .filter(Column::Kind.eq(kind.to_string()))
         .filter(Column::Name.eq(name))
+        .filter(Column::IsSystem.eq(false))
         .exec(client)
         .await?;
 
@@ -253,20 +304,8 @@ pub async fn get_data(
     let mode = master_key()?;
     get(org, kind, name)
         .await?
-        .map(|m| unwrap(mode, org, name, &m.data))
+        .map(|m| unwrap(mode, &WrapId::from(&m), &m.data))
         .transpose()
-}
-
-async fn get(org: &str, kind: EntryKind, name: &str) -> Result<Option<Model>, errors::DbError> {
-    let client = get_orm_client_ro().await;
-    Entity::find()
-        .filter(Column::Org.eq(org))
-        .filter(Column::Name.eq(name))
-        .filter(Column::Kind.eq(kind.to_string()))
-        .into_model::<Model>()
-        .one(client)
-        .await
-        .map_err(|e| errors::DbError::SeaORMError(e.to_string()))
 }
 
 pub async fn list_all(limit: Option<i64>) -> Result<Vec<CipherEntry>, errors::Error> {
@@ -278,17 +317,9 @@ pub async fn list_all(limit: Option<i64>) -> Result<Vec<CipherEntry>, errors::Er
     }
     let records = res.into_model::<Model>().all(client).await?;
 
-    let records: Vec<CipherEntry> = records
-        .into_iter()
-        .map(<Model as TryInto<CipherEntry>>::try_into)
-        .collect::<Result<Vec<_>, _>>()?;
-
     records
         .into_iter()
-        .map(|mut c: CipherEntry| {
-            c.data = unwrap(mode, &c.org, &c.name, &c.data)?;
-            Ok(c)
-        })
+        .map(|row| unwrap_entry(mode, row))
         .collect()
 }
 
@@ -314,17 +345,9 @@ pub async fn list_filtered(
     }
     let records = res.into_model::<Model>().all(client).await?;
 
-    let records: Vec<CipherEntry> = records
-        .into_iter()
-        .map(<Model as TryInto<CipherEntry>>::try_into)
-        .collect::<Result<Vec<_>, _>>()?;
-
     records
         .into_iter()
-        .map(|mut c: CipherEntry| {
-            c.data = unwrap(mode, &c.org, &c.name, &c.data)?;
-            Ok(c)
-        })
+        .map(|row| unwrap_entry(mode, row))
         .collect()
 }
 
@@ -355,12 +378,10 @@ pub async fn clear() -> Result<(), errors::Error> {
 /// (`is_system = true`, `name = DEFAULT_DEK_NAME`). It is itself encrypted at
 /// rest by the master key via the normal `add()` path.
 pub async fn get_or_create_dek(org: &str) -> Result<Vec<u8>, errors::Error> {
-    // Attempt to load an existing DEK from the database.
-    if let Some(b64) = get_data(org, EntryKind::CipherKey, DEFAULT_DEK_NAME).await? {
-        return BASE64_STANDARD.decode(b64).map_err(|e| {
-            errors::Error::Message(format!("failed to decode DEK for org {org}: {e}"))
-        });
+    if let Some(dek) = get_dek_row(org).await? {
+        return Ok(dek);
     }
+    refuse_user_row_named_dek(org).await?;
 
     // No DEK yet — generate a new 512-bit key (AES-256-SIV requires 64 bytes).
     let dek = random_bytes(64);
@@ -380,16 +401,15 @@ pub async fn get_or_create_dek(org: &str) -> Result<Vec<u8>, errors::Error> {
         // Another concurrent caller won the race and already inserted the DEK.
         // Retrieve the winner's key rather than returning an error.
         Err(errors::Error::DbError(errors::DbError::UniqueViolation)) => {
-            get_data(org, EntryKind::CipherKey, DEFAULT_DEK_NAME)
-                .await?
-                .ok_or_else(|| {
-                    errors::Error::Message(format!("DEK for org {org} missing after race"))
-                })
-                .and_then(|b64| {
-                    BASE64_STANDARD.decode(b64).map_err(|e| {
-                        errors::Error::Message(format!("failed to decode DEK for org {org}: {e}"))
-                    })
-                })
+            match get_dek_row(org).await? {
+                Some(dek) => Ok(dek),
+                None => {
+                    refuse_user_row_named_dek(org).await?;
+                    Err(errors::Error::Message(format!(
+                        "DEK for org {org} missing after race"
+                    )))
+                }
+            }
         }
         Err(e) => Err(errors::Error::Message(format!(
             "failed to persist DEK for org {org}: {e}"
@@ -397,15 +417,36 @@ pub async fn get_or_create_dek(org: &str) -> Result<Vec<u8>, errors::Error> {
     }
 }
 
+/// The org's system DEK, from the cache or the system row; never creates one.
+pub async fn get_existing_dek(org: &str) -> Result<Option<Vec<u8>>, errors::Error> {
+    if let Some(dek) = DEK_CACHE.get(org) {
+        return Ok(Some(dek.to_vec()));
+    }
+    get_existing_dek_in(get_orm_client_rw().await, org).await
+}
+
+/// Reads the row through the caller's connection, never the cache: a peer that deleted and
+/// re-created the org leaves this node's cached key stale, and a seal must use the live row.
+async fn get_existing_dek_in<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+) -> Result<Option<Vec<u8>>, errors::Error> {
+    let Some(dek) = get_dek_row_in(conn, org).await? else {
+        return Ok(None);
+    };
+    cache_dek(org, &dek);
+    Ok(Some(dek))
+}
+
 /// Returns the per-org DEK, using an in-memory cache with a 5-minute TTL to
 /// avoid a database round-trip on every encryption/decryption operation.
 pub async fn get_dek(org: &str) -> Result<Vec<u8>, errors::Error> {
     if let Some(cached) = DEK_CACHE.get(org) {
-        return Ok(cached);
+        return Ok(cached.to_vec());
     }
 
     let dek = get_or_create_dek(org).await?;
-    DEK_CACHE.insert(org.to_string(), dek.clone());
+    cache_dek(org, &dek);
     Ok(dek)
 }
 
@@ -418,7 +459,7 @@ pub async fn encrypt_for_org(org: &str, plaintext: &str) -> Result<String, error
 
 /// Decrypts existing org data without provisioning a missing encryption key.
 pub async fn decrypt_for_org(org: &str, ciphertext: &str) -> Result<String, errors::Error> {
-    let key = find_dek(org)
+    let key = get_existing_dek(org)
         .await?
         .ok_or_else(|| errors::Error::Message("the org has no encryption key".to_string()))?;
     Algorithm::Aes256Siv
@@ -427,7 +468,7 @@ pub async fn decrypt_for_org(org: &str, ciphertext: &str) -> Result<String, erro
 }
 
 pub async fn has_org_key(org: &str) -> Result<bool, errors::Error> {
-    Ok(find_dek(org).await?.is_some())
+    Ok(get_existing_dek(org).await?.is_some())
 }
 
 /// Deletes all cipher key entries belonging to the given org, the system DEK included.
@@ -466,7 +507,6 @@ pub fn is_encrypting() -> bool {
     encrypting(MASTER_KEY.get())
 }
 
-/// Installs the mode and re-wraps, or turns secrets off. [weak: as `apply_rewraps`; else no write]
 pub async fn boot(key_b64: Option<&str>) -> Result<(), errors::Error> {
     let mode = mode_from_setting(key_b64)?;
     if let Some(warning) = missing_key_warning(key_b64) {
@@ -479,18 +519,86 @@ pub async fn boot(key_b64: Option<&str>) -> Result<(), errors::Error> {
     Ok(())
 }
 
-async fn find_dek(org: &str) -> Result<Option<Vec<u8>>, errors::Error> {
-    if let Some(dek) = DEK_CACHE.get(org) {
-        return Ok(Some(dek));
-    }
-    let Some(b64) = get_data(org, EntryKind::CipherKey, DEFAULT_DEK_NAME).await? else {
+async fn get(org: &str, kind: EntryKind, name: &str) -> Result<Option<Model>, errors::DbError> {
+    let client = get_orm_client_ro().await;
+    Entity::find()
+        .filter(Column::Org.eq(org))
+        .filter(Column::Name.eq(name))
+        .filter(Column::Kind.eq(kind.to_string()))
+        .into_model::<Model>()
+        .one(client)
+        .await
+        .map_err(|e| errors::DbError::SeaORMError(e.to_string()))
+}
+
+fn unwrap_entry(mode: &MasterKeyMode, mut row: Model) -> Result<CipherEntry, errors::Error> {
+    row.data = unwrap(mode, &WrapId::from(&row), &row.data)?;
+    row.try_into()
+}
+
+async fn get_dek_row(org: &str) -> Result<Option<Vec<u8>>, errors::Error> {
+    get_dek_row_in(get_orm_client_rw().await, org).await
+}
+
+/// Reads `__default__` only as a system row, so a user key never acts as a DEK.
+async fn get_dek_row_in<C: ConnectionTrait>(
+    conn: &C,
+    org: &str,
+) -> Result<Option<Vec<u8>>, errors::Error> {
+    let mode = master_key()?;
+    let row = Entity::find()
+        .filter(Column::Org.eq(org))
+        .filter(Column::Kind.eq(EntryKind::CipherKey.to_string()))
+        .filter(Column::Name.eq(DEFAULT_DEK_NAME))
+        .filter(Column::IsSystem.eq(true))
+        .into_model::<Model>()
+        .one(conn)
+        .await?;
+    let Some(row) = row else {
         return Ok(None);
     };
-    let dek = BASE64_STANDARD
+    let b64 = unwrap(mode, &WrapId::from(&row), &row.data)?;
+    BASE64_STANDARD
         .decode(b64)
-        .map_err(|e| errors::Error::Message(format!("failed to decode DEK for org {org}: {e}")))?;
-    DEK_CACHE.insert(org.to_string(), dek.clone());
-    Ok(Some(dek))
+        .map(Some)
+        .map_err(|e| errors::Error::Message(format!("failed to decode DEK for org {org}: {e}")))
+}
+
+fn cache_dek(org: &str, dek: &[u8]) {
+    DEK_CACHE.sweep_in_background(DEK_SWEEP_PERIOD);
+    DEK_CACHE.insert(org.to_string(), Zeroizing::new(dek.to_vec()));
+}
+
+#[cfg(test)]
+pub(crate) fn forget_cached_dek(org: &str) {
+    DEK_CACHE.remove(org);
+}
+
+#[cfg(test)]
+pub(crate) fn cache_dek_for_tests(org: &str, dek: Vec<u8>) {
+    cache_dek(org, &dek);
+}
+
+/// A user row holding the DEK's name blocks the DEK's insert; minting would loop on the conflict.
+async fn refuse_user_row_named_dek(org: &str) -> Result<(), errors::Error> {
+    let client = get_orm_client_rw().await;
+    let taken = Entity::find()
+        .filter(Column::Org.eq(org))
+        .filter(Column::Kind.eq(EntryKind::CipherKey.to_string()))
+        .filter(Column::Name.eq(DEFAULT_DEK_NAME))
+        .filter(Column::IsSystem.eq(false))
+        .one(client)
+        .await?
+        .is_some();
+    if taken {
+        log::error!(
+            "[CRITICAL] cipher: org {org} has a user key named {DEFAULT_DEK_NAME}, so no DEK can be created; rename that key"
+        );
+        return Err(errors::Error::Message(format!(
+            "org {org} has a user key named {DEFAULT_DEK_NAME}"
+        )));
+    }
+    Ok(())
 }
 
 /// Builds the mode from the master-key setting; absent or empty means no key. [pure]
@@ -523,37 +631,54 @@ fn wrap(mode: &MasterKeyMode, plaintext: &str) -> Result<String, errors::Error> 
     stored.map_err(|e| errors::Error::Message(e.to_string()))
 }
 
+fn open_v2(key: &[u8], id: &WrapId<'_>, body: &str) -> Result<String, errors::Error> {
+    let refused = || {
+        errors::Error::Message(format!(
+            "cipher key '{}' (org={}) failed o2w2 authentication",
+            id.name, id.org
+        ))
+    };
+    let sealed = BASE64_STANDARD.decode(body).map_err(|_| refused())?;
+    let mut cipher = Aes256Siv::new_from_slice(key).map_err(|_| refused())?;
+    let plaintext = cipher.decrypt([id.ad()], &sealed).map_err(|_| refused())?;
+    String::from_utf8(plaintext).map_err(|_| refused())
+}
+
 /// Turns stored text back into the plaintext key, naming the row on failure. [pure]
-fn unwrap(
-    mode: &MasterKeyMode,
-    org: &str,
-    name: &str,
-    stored: &str,
-) -> Result<String, errors::Error> {
-    // The marker is checked here because the shared secret helper silently accepts unmarked input.
-    let Some(sealed) = stored.strip_prefix(SECRET_PREFIX) else {
+fn unwrap(mode: &MasterKeyMode, id: &WrapId<'_>, stored: &str) -> Result<String, errors::Error> {
+    let org = id.org;
+    let name = id.name;
+    let bound = stored.strip_prefix(WRAP_V2_PREFIX);
+    let Some(body) = bound.or_else(|| stored.strip_prefix(SECRET_PREFIX)) else {
         return Algorithm::None.decrypt(&[], stored).map_err(|e| {
             errors::Error::Message(format!(
                 "cipher key '{name}' (org={org}) is unreadable: {e}"
             ))
         });
     };
-    match mode {
-        MasterKeyMode::Aes(key) => Algorithm::Aes256Siv.decrypt(key, sealed).map_err(|e| {
-            errors::Error::Message(format!(
-                "cipher key '{name}' (org={org}) does not unwrap with the master key: {e}"
-            ))
-        }),
-        MasterKeyMode::None => Err(errors::Error::Message(format!(
+    let MasterKeyMode::Aes(key) = mode else {
+        return Err(errors::Error::Message(format!(
             "cipher key '{name}' (org={org}): row wrapped by a master key but O2_MASTER_ENCRYPTION_KEY is unset"
-        ))),
+        )));
+    };
+    if bound.is_some() {
+        return open_v2(key, id, body);
     }
+    Algorithm::Aes256Siv.decrypt(key, body).map_err(|e| {
+        errors::Error::Message(format!(
+            "cipher key '{name}' (org={org}) does not unwrap with the master key: {e}"
+        ))
+    })
+}
+
+fn is_wrapped(data: &str) -> bool {
+    data.starts_with(SECRET_PREFIX) || data.starts_with(WRAP_V2_PREFIX)
 }
 
 /// Decides which legacy rows to re-wrap, or which key problem turns secrets off. [pure]
 fn plan_boot(mode: &MasterKeyMode, rows: &[Model]) -> Result<BootPlan, KeyProblem> {
     let (wrapped, legacy): (Vec<&Model>, Vec<&Model>) =
-        rows.iter().partition(|r| r.data.starts_with(SECRET_PREFIX));
+        rows.iter().partition(|r| is_wrapped(&r.data));
     match mode {
         MasterKeyMode::None if wrapped.is_empty() => Ok(BootPlan::default()),
         MasterKeyMode::None => Err(KeyProblem::WrappedRowsButNoKey {
@@ -570,7 +695,7 @@ fn plan_aes_boot(
 ) -> Result<BootPlan, KeyProblem> {
     if let Some(bad) = wrapped
         .iter()
-        .find(|r| unwrap(mode, &r.org, &r.name, &r.data).is_err())
+        .find(|r| unwrap(mode, &WrapId::from(**r), &r.data).is_err())
     {
         return Err(KeyProblem::WrongKey {
             org: bad.org.clone(),
@@ -582,7 +707,9 @@ fn plan_aes_boot(
         ..Default::default()
     };
     for r in legacy {
-        match unwrap(mode, &r.org, &r.name, &r.data).and_then(|plain| wrap(mode, &plain)) {
+        let rewrapped = unwrap(mode, &WrapId::from(*r), &r.data)
+            .and_then(|plain| wrap(mode, &Zeroizing::new(plain)));
+        match rewrapped {
             Ok(new) => plan.rewraps.push(Rewrap {
                 org: r.org.clone(),
                 name: r.name.clone(),
@@ -654,6 +781,132 @@ mod tests {
     use sea_orm::{ActiveModelTrait, ConnectOptions, Database, DatabaseConnection, Schema};
 
     use super::*;
+
+    #[test]
+    fn caching_a_dek_starts_the_expiry_sweep() {
+        cache_dek_for_tests("sweep", vec![9; 32]);
+        assert!(DEK_CACHE.is_sweeping());
+        forget_cached_dek("sweep");
+    }
+
+    fn read(
+        mode: &MasterKeyMode,
+        org: &str,
+        name: &str,
+        stored: &str,
+    ) -> Result<String, errors::Error> {
+        let id = WrapId {
+            org,
+            kind: "cipher_key",
+            name,
+            is_system: name == DEFAULT_DEK_NAME,
+        };
+        unwrap(mode, &id, stored)
+    }
+
+    fn seal_v2(key: &[u8], row: &Model, plaintext: &str) -> String {
+        let mut cipher = Aes256Siv::new_from_slice(key).unwrap();
+        let sealed = cipher
+            .encrypt([WrapId::from(row).ad()], plaintext.as_bytes())
+            .unwrap();
+        format!("{WRAP_V2_PREFIX}{}", BASE64_STANDARD.encode(sealed))
+    }
+
+    fn bound_row(org: &str, name: &str, plaintext: &str) -> Model {
+        let mut row = row(org, name, String::new());
+        row.data = seal_v2(&[1u8; 64], &row, plaintext);
+        row
+    }
+
+    #[test]
+    fn an_o2w2_row_still_reads_and_pins_its_stored_format() {
+        let bound = bound_row("org", DEFAULT_DEK_NAME, "dek");
+        // An independent OpenSSL vector pins the stored format across releases.
+        assert_eq!(bound.data, "o2w2:eGFjaDClYt8CPD5I7A6FtRLNjA==");
+        assert_eq!(
+            read(&aes(1), "org", DEFAULT_DEK_NAME, &bound.data).unwrap(),
+            "dek"
+        );
+        assert_eq!(wrap(&aes(1), "dek").unwrap(), sealed(&aes(1), "dek"));
+    }
+
+    #[test]
+    fn o2w2_authenticates_each_identity_field() {
+        let original = bound_row("alpha", DEFAULT_DEK_NAME, "dek");
+        for changed in [
+            Model {
+                org: "beta".into(),
+                ..original.clone()
+            },
+            Model {
+                name: "user".into(),
+                ..original.clone()
+            },
+            Model {
+                kind: "another_kind".into(),
+                ..original.clone()
+            },
+            Model {
+                is_system: false,
+                ..original.clone()
+            },
+        ] {
+            assert!(unwrap(&aes(1), &WrapId::from(&changed), &changed.data).is_err());
+        }
+    }
+
+    #[test]
+    fn both_wraps_refuse_reads_without_a_master_key() {
+        for row in [
+            bound_row("alpha", DEFAULT_DEK_NAME, "dek"),
+            row("alpha", DEFAULT_DEK_NAME, sealed(&aes(1), "dek")),
+        ] {
+            let err = unwrap(&MasterKeyMode::None, &WrapId::from(&row), &row.data)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("O2_MASTER_ENCRYPTION_KEY is unset"), "{err}");
+        }
+    }
+
+    #[tokio::test]
+    async fn boot_keeps_o2w2_rows_and_rewraps_only_legacy_ones() {
+        let db = db().await;
+        let bound = bound_row("o", DEFAULT_DEK_NAME, "dek");
+        seed(&db, vec![bound.clone(), row("o", "user", legacy("key"))]).await;
+        let report = boot_db(&db, aes(1)).await.0.unwrap().unwrap();
+        assert_eq!((report.already_wrapped, report.rewrapped), (1, 1));
+        let rows = stored(&db).await;
+        assert_eq!(rows[0].2, bound.data);
+        assert!(rows[1].2.starts_with(SECRET_PREFIX));
+        assert_eq!(read(&aes(1), "o", "user", &rows[1].2).unwrap(), "key");
+    }
+
+    #[tokio::test]
+    async fn a_wrong_key_or_moved_o2w2_row_writes_nothing() {
+        let bound = bound_row("alpha", "user", "value");
+        for (mode, bad) in [
+            (aes(2), bound.clone()),
+            (
+                aes(1),
+                Model {
+                    name: "moved".into(),
+                    ..bound.clone()
+                },
+            ),
+        ] {
+            let db = db().await;
+            let problem = KeyProblem::WrongKey {
+                org: bad.org.clone(),
+                name: bad.name.clone(),
+            };
+            seed(&db, vec![row("alpha", "legacy", legacy("key")), bad]).await;
+            let before = stored(&db).await;
+            let (outcome, installed) = boot_db(&db, mode).await;
+            assert_eq!(outcome.unwrap(), Err(problem.clone()));
+            assert_eq!(installed, Some(Err(problem)));
+            assert_eq!(stored(&db).await, before);
+        }
+    }
 
     fn aes(byte: u8) -> MasterKeyMode {
         MasterKeyMode::Aes(vec![byte; 64])
@@ -815,7 +1068,7 @@ mod tests {
             Algorithm::Aes256Siv.encrypt(&[1u8; 64], "dek").unwrap()
         );
         assert_eq!(wrapped, expected);
-        assert_eq!(unwrap(&key, "o", "n", &wrapped).unwrap(), "dek");
+        assert_eq!(read(&key, "o", "n", &wrapped).unwrap(), "dek");
         assert_eq!(
             wrap(&MasterKeyMode::None, "dek").unwrap(),
             BASE64_STANDARD.encode("dek"),
@@ -839,7 +1092,7 @@ mod tests {
             (MasterKeyMode::None, &unmarked, Ok("dek")),
         ];
         for (mode, stored, expected) in cases {
-            match (unwrap(&mode, "org1", "name1", stored), expected) {
+            match (read(&mode, "org1", "name1", stored), expected) {
                 (Ok(got), Ok(want)) => assert_eq!(got, want),
                 (Err(got), Err(want)) => assert!(got.to_string().contains(want), "{got}"),
                 (got, want) => panic!(
@@ -895,8 +1148,8 @@ mod tests {
                     let before = rows.iter().find(|m| m.name == r.name).unwrap();
                     assert_eq!(r.old, before.data);
                     assert_eq!(
-                        unwrap(mode, &r.org, &r.name, &r.new).unwrap(),
-                        unwrap(mode, &r.org, &r.name, &r.old).unwrap()
+                        read(mode, &r.org, &r.name, &r.new).unwrap(),
+                        read(mode, &r.org, &r.name, &r.old).unwrap()
                     );
                 }
                 let names: Vec<&str> = p.rewraps.iter().map(|r| r.name.as_str()).collect();
@@ -1004,7 +1257,7 @@ mod tests {
             ],
         )
         .await;
-        DEK_CACHE.insert(org.to_string(), vec![9u8]);
+        DEK_CACHE.insert(org.to_string(), Zeroizing::new(vec![9u8]));
 
         let (first, installed) = boot_db(&db, aes(1)).await;
         assert_eq!(installed, Some(Ok("AES")));
@@ -1029,7 +1282,8 @@ mod tests {
                 .iter()
                 .all(|r| r.2.starts_with(SECRET_PREFIX))
         );
-        assert_eq!(DEK_CACHE.get(org).unwrap(), vec![9u8]);
+        assert_eq!(DEK_CACHE.get(org).unwrap().to_vec(), vec![9u8]);
+        DEK_CACHE.remove(org);
 
         let before = stored(&db).await;
         let second = boot_db(&db, aes(1)).await.0.unwrap().unwrap();
@@ -1056,7 +1310,7 @@ mod tests {
         boot_db(&db, aes(1)).await.0.unwrap().unwrap();
         let data = &stored(&db).await[0].2;
         let after = BASE64_STANDARD
-            .decode(unwrap(&k, "o", DEFAULT_DEK_NAME, data).unwrap())
+            .decode(read(&k, "o", DEFAULT_DEK_NAME, data).unwrap())
             .unwrap();
         assert_eq!(after, dek);
         assert_eq!(
@@ -1065,6 +1319,7 @@ mod tests {
         );
     }
 
+    // -----------------------------------------------------------------------
     // -----------------------------------------------------------------------
     // Constants
     // -----------------------------------------------------------------------
@@ -1213,5 +1468,162 @@ mod tests {
             other_kept.is_some(),
             "another org's key went with this org's"
         );
+    }
+
+    fn user_entry(org: &str, name: &str, data: &str, is_system: bool) -> CipherEntry {
+        CipherEntry {
+            org: org.to_string(),
+            created_at: 1,
+            created_by: "t".to_string(),
+            name: name.to_string(),
+            data: data.to_string(),
+            kind: EntryKind::CipherKey,
+            is_system,
+        }
+    }
+
+    async fn booted_meta_store() -> bool {
+        if !crate::table::testing::meta_store().await {
+            return false;
+        }
+        if master_key().is_err() {
+            boot(None).await.expect("cipher");
+        }
+        true
+    }
+
+    #[tokio::test]
+    async fn test_existing_dek_lookup_never_creates_a_key() {
+        if !booted_meta_store().await {
+            return;
+        }
+        let org = crate::table::testing::unique("t_cipher_existing");
+        assert!(get_existing_dek(&org).await.unwrap().is_none());
+        assert!(
+            get(&org, EntryKind::CipherKey, DEFAULT_DEK_NAME)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let dek = get_or_create_dek(&org).await.unwrap();
+        DEK_CACHE.remove(&org);
+        assert_eq!(get_existing_dek(&org).await.unwrap(), Some(dek));
+        delete_by_org(&org).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn existing_dek_in_reads_the_live_row_not_the_cache() {
+        if !booted_meta_store().await {
+            return;
+        }
+        let org = crate::table::testing::unique("t_cipher_recreated");
+        let live = get_or_create_dek(&org).await.unwrap();
+        let stale = random_bytes(64);
+        assert_ne!(stale, live);
+        DEK_CACHE.insert(org.clone(), Zeroizing::new(stale.clone()));
+        let conn = get_orm_client_rw().await;
+        assert_eq!(get_existing_dek_in(conn, &org).await.unwrap(), Some(live));
+        delete_by_org(&org).await.unwrap();
+        DEK_CACHE.insert(org.clone(), Zeroizing::new(stale));
+        assert_eq!(get_existing_dek_in(conn, &org).await.unwrap(), None);
+        DEK_CACHE.remove(&org);
+    }
+
+    #[tokio::test]
+    async fn test_a_user_row_named_like_the_dek_is_never_a_dek() {
+        if !booted_meta_store().await {
+            return;
+        }
+        let org = crate::table::testing::unique("t_cipher_planted");
+        add(user_entry(&org, DEFAULT_DEK_NAME, "cGxhbnRlZA==", false))
+            .await
+            .unwrap();
+        let existing = get_existing_dek(&org).await.unwrap();
+        let created = get_or_create_dek(&org).await;
+        delete_by_org(&org).await.unwrap();
+        assert!(existing.is_none());
+        assert!(created.unwrap_err().to_string().contains("user key named"));
+    }
+
+    #[tokio::test]
+    async fn test_user_key_writes_never_touch_the_dek() {
+        if !booted_meta_store().await {
+            return;
+        }
+        let org = crate::table::testing::unique("t_cipher_user_writes");
+        let dek = get_or_create_dek(&org).await.unwrap();
+        add(user_entry(&org, "user_a", "a1", false)).await.unwrap();
+        remove(&org, EntryKind::CipherKey, DEFAULT_DEK_NAME)
+            .await
+            .unwrap();
+        for is_system in [false, true] {
+            update(user_entry(
+                &org,
+                DEFAULT_DEK_NAME,
+                "b3ZlcndyaXR0ZW4=",
+                is_system,
+            ))
+            .await
+            .unwrap();
+        }
+        update(user_entry(&org, "user_a", "a2", false))
+            .await
+            .unwrap();
+        DEK_CACHE.remove(&org);
+        let dek_after = get_existing_dek(&org).await.unwrap();
+        let user_after = get_data(&org, EntryKind::CipherKey, "user_a")
+            .await
+            .unwrap();
+        remove(&org, EntryKind::CipherKey, "user_a").await.unwrap();
+        let user_gone = get_data(&org, EntryKind::CipherKey, "user_a")
+            .await
+            .unwrap();
+        delete_by_org(&org).await.unwrap();
+        let dek_gone = get(&org, EntryKind::CipherKey, DEFAULT_DEK_NAME)
+            .await
+            .unwrap();
+
+        assert_eq!(dek_after, Some(dek));
+        assert_eq!(user_after.as_deref(), Some("a2"));
+        assert!(user_gone.is_none());
+        assert!(dek_gone.is_none(), "org teardown keeps removing the DEK");
+    }
+
+    #[test]
+    fn dek_unwrap_refusals_never_echo_key_material() {
+        let dek = "dek-canary-6f1c2a";
+        let bound = bound_row("alpha", DEFAULT_DEK_NAME, dek);
+        let user = row("alpha", "user", sealed(&aes(1), dek));
+        let moved = Model {
+            org: "beta".into(),
+            ..bound.clone()
+        };
+        let mut tampered = BASE64_STANDARD
+            .decode(bound.data.strip_prefix(WRAP_V2_PREFIX).unwrap())
+            .unwrap();
+        tampered[0] ^= 1;
+        let tampered = format!("{WRAP_V2_PREFIX}{}", BASE64_STANDARD.encode(tampered));
+        let failures = [
+            unwrap(&aes(2), &WrapId::from(&bound), &bound.data),
+            unwrap(&aes(2), &WrapId::from(&user), &user.data),
+            unwrap(&aes(1), &WrapId::from(&bound), &tampered),
+            unwrap(&aes(1), &WrapId::from(&moved), &moved.data),
+            unwrap(&MasterKeyMode::None, &WrapId::from(&bound), &bound.data),
+        ];
+        let forbidden = [
+            dek.to_string(),
+            BASE64_STANDARD.encode(dek),
+            BASE64_STANDARD.encode([1u8; 64]),
+            BASE64_STANDARD.encode([2u8; 64]),
+            bound.data.clone(),
+            bound.data[WRAP_V2_PREFIX.len()..].to_string(),
+            user.data[SECRET_PREFIX.len()..].to_string(),
+        ];
+        for failure in failures {
+            let text = failure.unwrap_err().to_string();
+            for material in &forbidden {
+                assert!(!text.contains(material.as_str()), "{text}");
+            }
+        }
     }
 }

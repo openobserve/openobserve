@@ -40,7 +40,10 @@ use config::{
         sql::resolve_stream_names,
         stream::{FileKey, StreamParams, StreamPartition, StreamType},
     },
-    utils::{base64, json, schema::filter_source_by_partition_key, time::now_micros},
+    utils::{
+        base64, json, schema::filter_source_by_partition_key, sql::is_eligible_for_histogram,
+        time::now_micros,
+    },
 };
 use hashbrown::HashMap;
 use infra::errors::{Error, ErrorCodes};
@@ -61,9 +64,11 @@ use {
 use crate::{
     inspector::{SearchInspectorFieldsBuilder, search_inspector_fields},
     partition::{
-        aggregate::prepare_streaming_aggregate, cpu_cores::estimated_secs, generate_partitions,
-        settings::calculate_partition_settings, sql_context::PartitionSqlContext,
+        aggregate::{prepare_streaming_aggregate, run_agg_without_cache},
+        cpu_cores::estimated_secs,
+        sql_context::{PartitionMode, PartitionSqlContext},
         stream_files::collect_stream_files,
+        time_partitions,
     },
 };
 
@@ -76,6 +81,8 @@ pub mod grpc;
 pub mod grpc_search;
 pub mod grpc_server;
 pub mod partition;
+#[cfg(feature = "enterprise")]
+pub mod patterns;
 pub mod query_range;
 pub mod raw_streams;
 #[cfg(feature = "enterprise")]
@@ -106,15 +113,65 @@ type SearchResult = (Vec<RecordBatch>, search::ScanStats, usize, bool, String);
 // search manager
 pub static SEARCH_SERVER: Lazy<Searcher> = Lazy::new(Searcher::new);
 
+/// Whether one `search` call writes its own Search usage row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UsageReport {
+    /// Only for search types that no outer caller reports.
+    ByType,
+    Always,
+    /// The caller writes the row, for example `cache::search` for its deltas.
+    Never,
+}
+
+impl UsageReport {
+    fn reports(self, search_type: Option<search::SearchEventType>) -> bool {
+        match self {
+            Self::Never => false,
+            Self::Always => true,
+            Self::ByType => search_type.is_some_and(|t| {
+                !matches!(
+                    t,
+                    search::SearchEventType::UI
+                        | search::SearchEventType::Dashboards
+                        | search::SearchEventType::Values
+                        | search::SearchEventType::Other
+                        | search::SearchEventType::Alerts
+                        | search::SearchEventType::DerivedStream
+                        | search::SearchEventType::PublicDashboard
+                )
+            }),
+        }
+    }
+}
+
 // Please note: `query_fn` which is the vrl needs to be base64::decoded
 // when using this search
-#[tracing::instrument(name = "service:search:enter", skip_all)]
 pub async fn search(
     trace_id: &str,
     org_id: &str,
     stream_type: StreamType,
     user_id: Option<String>,
     in_req: &search::Request,
+) -> Result<search::Response, Error> {
+    search_with_usage(
+        trace_id,
+        org_id,
+        stream_type,
+        user_id,
+        in_req,
+        UsageReport::ByType,
+    )
+    .await
+}
+
+#[tracing::instrument(name = "service:search:enter", skip_all)]
+pub async fn search_with_usage(
+    trace_id: &str,
+    org_id: &str,
+    stream_type: StreamType,
+    user_id: Option<String>,
+    in_req: &search::Request,
+    usage: UsageReport,
 ) -> Result<search::Response, Error> {
     let start = std::time::Instant::now();
     let started_at = now_micros();
@@ -165,6 +222,7 @@ pub async fn search(
     );
     if in_req.query.streaming_output && !in_req.query.track_total_hits {
         request.set_streaming_output(true, in_req.query.streaming_id.clone());
+        request.streaming_slice_only = in_req.query.streaming_slice_only;
     }
     if let Some(v) = in_req.local_mode {
         request.set_local_mode(Some(v));
@@ -261,31 +319,7 @@ pub async fn search(
             }
             res.set_work_group(_work_group.clone());
             let time = start.elapsed().as_secs_f64();
-            let (report_usage, search_type, search_event_context) = match in_req.search_type {
-                Some(search_type) => {
-                    if matches!(
-                        search_type,
-                        search::SearchEventType::UI
-                            | search::SearchEventType::Dashboards
-                            | search::SearchEventType::Values
-                            | search::SearchEventType::Other
-                            | search::SearchEventType::Alerts
-                            | search::SearchEventType::DerivedStream
-                            | search::SearchEventType::PublicDashboard
-                    ) {
-                        (false, None, None)
-                    } else {
-                        (
-                            true,
-                            in_req.search_type,
-                            in_req.search_event_context.clone(),
-                        )
-                    }
-                }
-                None => (false, None, None),
-            };
-
-            if report_usage {
+            if usage.reports(in_req.search_type) {
                 let stream_name = match resolve_stream_names(&req_query.sql) {
                     Ok(v) => v.join(","),
                     Err(e) => {
@@ -295,7 +329,7 @@ pub async fn search(
                 };
                 let req_stats = RequestStats {
                     records: res.hits.len() as i64,
-                    response_time: time,
+                    response_time: time * 1000.0,
                     size: res.scan_size as f64,
                     scan_files: if res.scan_files > 0 {
                         Some(res.scan_files as i64)
@@ -312,8 +346,8 @@ pub async fn search(
                     min_ts: Some(req_query.start_time),
                     max_ts: Some(req_query.end_time),
                     cached_ratio: Some(res.cached_ratio),
-                    search_type,
-                    search_event_context,
+                    search_type: in_req.search_type,
+                    search_event_context: in_req.search_event_context.clone(),
                     trace_id: Some(trace_id),
                     took_wait_in_queue: Some(res.took_detail.wait_in_queue),
                     work_group: _work_group,
@@ -416,12 +450,22 @@ pub async fn search_multi(
         }
 
         req.raw_streams = raw_streams.clone();
-        let res = search(&trace_id, org_id, stream_type, user_id.clone(), &req).await;
+        // Multi-period alerts reach here; no outer caller writes their Search usage.
+        let res = search_with_usage(
+            &trace_id,
+            org_id,
+            stream_type,
+            user_id.clone(),
+            &req,
+            UsageReport::Always,
+        )
+        .await;
 
         match res {
             Ok(res) => {
                 index += 1;
                 multi_res.took += res.took;
+                multi_res.took_detail.add(&res.took_detail);
 
                 if res.total > multi_res.total {
                     multi_res.total = res.total;
@@ -523,7 +567,7 @@ pub async fn search_multi(
                         .into_iter()
                         .filter_map(|hit| {
                             let rows = hit.as_array().map_or(1, |a| a.len());
-                            let (ret_val, err) = transform::apply_vrl_fn_checked(
+                            let (ret_val, err) = transform::apply_vrl_row_checked(
                                 &mut runtime,
                                 &config::meta::function::VRLResultResolver {
                                     program: program.program.clone(),
@@ -566,7 +610,7 @@ pub async fn search_multi(
         let req_stats = RequestStats {
             // For functions, records = records * num_function, in this case num_function = 1
             records: multi_res.total as i64,
-            response_time: time,
+            response_time: time * 1000.0,
             size: multi_res.scan_size as f64,
             request_body: Some(json::to_string(&sqls).unwrap()),
             user_email: None,
@@ -607,7 +651,7 @@ pub async fn search_partition(
 
     let role_group = req.search_type.map(RoleGroup::from);
 
-    let ctx = PartitionSqlContext::new(req, org_id, stream_type).await?;
+    let ctx = PartitionSqlContext::new(trace_id, req, org_id, stream_type).await?;
     let raw_streams = match &req.raw_streams {
         Some(raw_streams) => raw_streams.clone(),
         None => crate::raw_streams::resolve(org_id, stream_type, &req.sql, user_id).await,
@@ -623,61 +667,61 @@ pub async fn search_partition(
         compressed_size: 0, // there is no compressed size in file list
         max_query_range: stream_files.max_query_range_in_hour,
         histogram_interval: ctx.sql.histogram_interval,
-        partitions: vec![],
+        partitions: vec![[req.start_time, req.end_time]],
         order_by: ctx.sql_order_by,
         limit: ctx.sql.limit,
         streaming_output: false,
         streaming_aggs: false,
         streaming_id: None,
-        is_histogram_eligible: ctx.is_histogram_eligible,
+        is_histogram_eligible: is_eligible_for_histogram(&req.sql, false).unwrap_or(false),
+    };
+
+    let fields = match &ctx.mode {
+        PartitionMode::Single => {
+            log::info!("[trace_id {trace_id}] search_partition: return single partition");
+            return Ok(resp);
+        }
+        PartitionMode::ByTime => None,
+        PartitionMode::AggCache(fields) => Some(fields),
     };
 
     let total_secs = estimated_secs(trace_id, &ctx, role_group, resp.original_size).await?;
+    let Some(fields) = fields else {
+        let max_query_range = if skip_max_query_range {
+            0
+        } else {
+            stream_files.max_query_range
+        };
+        resp.partitions = time_partitions(trace_id, &ctx, total_secs, max_query_range);
+        return Ok(resp);
+    };
 
-    if ctx.use_single_partition
-        || (ctx.is_streaming_aggregate && total_secs <= cfg.limit.aggs_min_num_partition_secs)
-    {
+    if run_agg_without_cache(
+        req.start_time,
+        req.end_time,
+        total_secs,
+        cfg.limit.aggs_min_num_partition_secs,
+    ) {
         log::info!(
-            "[trace_id {trace_id}] search_partition: return single partition because (using single partition {}) or (total_secs ({total_secs}) <= aggs_min_num_partition_secs ({})) is true",
-            ctx.use_single_partition,
+            "[trace_id {trace_id}] search_partition: return single partition because the aggregation is small: total_secs ({total_secs}) <= aggs_min_num_partition_secs ({}) and range <= 2 days",
             cfg.limit.aggs_min_num_partition_secs
         );
-        resp.partitions = vec![[req.start_time, req.end_time]];
         return Ok(resp);
     }
 
-    let (streaming_aggs, streaming_id, cache_strategy) =
-        prepare_streaming_aggregate(trace_id, req, &ctx, &raw_streams, use_cache).await?;
-    if let Some(id) = streaming_id.as_deref() {
-        streaming_aggs_exec::registry::set_owner(id, user_id.map(str::to_string));
-    }
-    resp.streaming_output = streaming_aggs;
-    resp.streaming_aggs = streaming_aggs;
-    resp.streaming_id = streaming_id;
-
-    // The agg cache can still decline a ranked histogram, e.g. on huge cardinality.
-    if ctx.is_ranked_by_non_ts && !streaming_aggs {
+    let Some((streaming_id, strategy)) =
+        prepare_streaming_aggregate(trace_id, req, &ctx, fields, &raw_streams, use_cache).await?
+    else {
         log::info!(
-            "[trace_id {trace_id}] search_partition: return single partition because the leading ORDER BY is not the time column"
+            "[trace_id {trace_id}] search_partition: return single partition because the aggregation cache declined the query"
         );
-        resp.partitions = vec![[req.start_time, req.end_time]];
         return Ok(resp);
-    }
-
-    if let Some(strategy) = cache_strategy {
-        resp.partitions = strategy.to_time_partitions(ctx.sql_order_by);
-        return Ok(resp);
-    }
-
-    let partition_settings = calculate_partition_settings(
-        trace_id,
-        total_secs,
-        &ctx,
-        skip_max_query_range,
-        stream_files.max_query_range,
-    );
-
-    resp.partitions = generate_partitions(&ctx, &partition_settings);
+    };
+    streaming_aggs_exec::registry::set_owner(&streaming_id, user_id.map(str::to_string));
+    resp.streaming_output = true;
+    resp.streaming_aggs = true;
+    resp.streaming_id = Some(streaming_id);
+    resp.partitions = strategy.to_time_partitions(ctx.sql_order_by);
     Ok(resp)
 }
 
@@ -1028,7 +1072,6 @@ pub async fn search_partition_multi(
                 query_fn: req.query_fn.clone(),
                 streaming_output: req.streaming_output,
                 histogram_interval: req.histogram_interval,
-                sampling_ratio: None,
                 search_type: None,
                 timezone: None,
                 raw_streams: None,
@@ -1225,6 +1268,19 @@ mod tests {
     use hashbrown::HashMap;
 
     use super::*;
+
+    #[test]
+    fn test_usage_report_by_type_skips_types_an_outer_caller_reports() {
+        use config::meta::search::SearchEventType as T;
+        assert!(UsageReport::ByType.reports(Some(T::SearchJob)));
+        assert!(UsageReport::ByType.reports(Some(T::RUM)));
+        assert!(!UsageReport::ByType.reports(Some(T::UI)));
+        assert!(!UsageReport::ByType.reports(Some(T::Alerts)));
+        assert!(!UsageReport::ByType.reports(None));
+        assert!(!UsageReport::Never.reports(Some(T::SearchJob)));
+        assert!(UsageReport::Always.reports(Some(T::Alerts)));
+        assert!(UsageReport::Always.reports(None));
+    }
 
     #[test]
     fn test_result_array_output_that_is_not_an_array_is_an_error() {

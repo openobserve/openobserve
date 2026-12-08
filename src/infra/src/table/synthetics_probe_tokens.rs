@@ -120,6 +120,12 @@ pub fn generate_token() -> String {
     )
 }
 
+/// Lower-case hex SHA-256 of a whole token; lease auth stores and compares this form.
+pub fn token_sha256(token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(token.as_bytes()))
+}
+
 /// Insert a new probe token row. Fails with a clear message if a token with the
 /// same `(org_id, name)` already exists (the unique constraint).
 pub async fn add(record: &SyntheticsProbeTokenRecord) -> Result<(), errors::Error> {
@@ -164,7 +170,9 @@ pub async fn add(record: &SyntheticsProbeTokenRecord) -> Result<(), errors::Erro
 /// path (the tenant boundary). Matches ANY enabled token, so old + new tokens
 /// coexist during a rotation overlap window.
 pub async fn find_global(token: &str) -> Result<Option<SyntheticsProbeTokenRecord>, errors::Error> {
-    if let Some(cached) = TOKEN_CACHE.get(token) {
+    // Keyed by digest: a miss caches attacker-supplied input, so its size must not follow it.
+    let key = token_sha256(token);
+    if let Some(cached) = TOKEN_CACHE.get(&key) {
         return Ok(cached);
     }
 
@@ -177,7 +185,7 @@ pub async fn find_global(token: &str) -> Result<Option<SyntheticsProbeTokenRecor
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?
         .map(SyntheticsProbeTokenRecord::from);
 
-    TOKEN_CACHE.insert(token.to_string(), record.clone());
+    TOKEN_CACHE.insert(key, record.clone());
     Ok(record)
 }
 

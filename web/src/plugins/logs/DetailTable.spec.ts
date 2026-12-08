@@ -13,8 +13,8 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, expect, it, beforeEach, vi, afterEach, Mock } from "vitest";
-import { mount, flushPromises } from "@vue/test-utils";
+import { describe, expect, it, beforeEach, vi, afterEach, Mock, onTestFinished } from "vitest";
+import { mount, flushPromises, type DOMWrapper } from "@vue/test-utils";
 import { copyToClipboard } from "@/utils/clipboard";
 import { nextTick } from "vue";
 
@@ -23,6 +23,25 @@ import config from "@/aws-exports";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
+import EqualIcon from "@/components/icons/EqualIcon.vue";
+import NotEqualIcon from "@/components/icons/NotEqualIcon.vue";
+
+const assistantEnv = await vi.hoisted(async () => ({
+  gate: (await import("vue")).ref("available"),
+  add: (await import("vitest")).vi.fn(),
+}));
+vi.mock("@/composables/assistant/pure", async (importOriginal) => {
+  const { computed } = await import("vue");
+  return {
+    ...(await importOriginal<typeof import("@/composables/assistant/pure")>()),
+    runtimeHandle: () => ({ value: { store: { state: { userOrgKey: "u|org-a" } } } }),
+    useAssistantGate: () => computed(() => assistantEnv.gate.value),
+  };
+});
+vi.mock("@/plugins/logs/logsDoors", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/plugins/logs/logsDoors")>()),
+  addDoorToChat: assistantEnv.add,
+}));
 
 // A plain (non-reactive) object, so tests that change it remount the component.
 const mockStreams = vi.hoisted(() => ({ selected: ["stream1"] }));
@@ -101,22 +120,7 @@ vi.mock("./JsonPreview.vue", () => ({
       hideViewTrace: { type: Boolean, default: false },
       copyInPlace: { type: Boolean, default: false },
     },
-    emits: [
-      "copy",
-      "add-field-to-table",
-      "add-search-term",
-      "view-trace",
-      "send-to-ai-chat",
-      "closeTable",
-    ],
-  },
-}));
-
-vi.mock("@/components/common/O2AIContextAddBtn.vue", () => ({
-  default: {
-    name: "O2AIContextAddBtn",
-    template: "<div data-test='o2ai-context-btn'><slot /></div>",
-    emits: ["sendToAiChat"],
+    emits: ["copy", "add-field-to-table", "add-search-term", "view-trace", "closeTable"],
   },
 }));
 
@@ -226,11 +230,6 @@ describe("DetailTable Component", () => {
       OChunkedContent: true,
       OTelemetryCorrelationDashboard: true,
       OCorrelatedLogsTable: true,
-      O2AIContextAddBtn: {
-        template:
-          '<div data-test="o2ai-context-btn" @click="$emit(\'sendToAiChat\')"><slot /></div>',
-        emits: ["sendToAiChat"],
-      },
     },
   };
 
@@ -465,20 +464,96 @@ describe("DetailTable Component", () => {
     expect(mockCopyToClipboard).not.toHaveBeenCalled();
   });
 
+  it("names the value actions with the field list's words and icons (U7)", async () => {
+    wrapper.unmount();
+    wrapper = mount(DetailTable, {
+      attachTo: "#app",
+      props: defaultProps,
+      global: {
+        ...globalMountOptions,
+        stubs: {
+          ...globalMountOptions.stubs,
+          ODropdown: { template: '<div><slot name="trigger" /><slot /></div>' },
+          ODropdownItem: {
+            template:
+              '<div class="menu-item" :data-test="$attrs[\'data-test\']" :data-icon="$attrs[\'icon-left\']"><slot name="icon-left" /><slot /></div>',
+          },
+        },
+      },
+    });
+    await flushPromises();
+    const items = wrapper.findAll(".menu-item").map((item: DOMWrapper<Element>) => ({
+      text: item.text(),
+      icon: item.attributes("data-icon"),
+    }));
+    expect(items.length).toBeGreaterThan(0);
+    expect(items).toEqual(
+      expect.arrayContaining([
+        { text: "Include", icon: undefined },
+        { text: "Exclude", icon: undefined },
+        { text: "Add field to the table", icon: "visibility" },
+      ]),
+    );
+    const include = wrapper.find('[data-test="log-details-include-field-btn"]');
+    const exclude = wrapper.find('[data-test="log-details-exclude-field-btn"]');
+    expect(include.findComponent(EqualIcon).exists()).toBe(true);
+    expect(exclude.findComponent(NotEqualIcon).exists()).toBe(true);
+  });
+
+  it("offers include, exclude and the column eye at the row's end, revealed like the field list's strip (X6)", async () => {
+    await flushPromises();
+    const field = "kubernetes_container_name";
+    const strip = wrapper.find(`[data-test="log-details-row-actions-${field}"]`);
+    expect(strip.classes()).toEqual(
+      expect.arrayContaining([
+        "max-w-0",
+        "opacity-0",
+        "group-hover/detail-row:max-w-none",
+        "group-hover/detail-row:opacity-100",
+        "group-has-[:focus-visible]/detail-row:max-w-none",
+        "group-has-[:focus-visible]/detail-row:opacity-100",
+      ]),
+    );
+    expect(strip.classes()).not.toContain("hidden");
+    await wrapper.find(`[data-test="log-details-row-include-${field}"]`).trigger("click");
+    await wrapper.find(`[data-test="log-details-row-exclude-${field}"]`).trigger("click");
+    await wrapper.find(`[data-test="log-details-row-column-${field}"]`).trigger("click");
+    expect(wrapper.emitted()["add:searchterm"]).toEqual([
+      [field, "ziox", "include"],
+      [field, "ziox", "exclude"],
+    ]);
+    expect(wrapper.emitted()["add:table"]).toEqual([[field]]);
+    expect(wrapper.find('[data-test="log-details-row-column-_timestamp"]').exists()).toBe(false);
+  });
+
+  it.each([false, true])(
+    "keeps the row actions beside the value instead of over it, wrap=%s",
+    async (wrap) => {
+      wrapper.vm.shouldWrapValues = wrap;
+      await flushPromises();
+      const field = "kubernetes_container_name";
+      const strip = wrapper.find(`[data-test="log-details-row-actions-${field}"]`);
+      const value = wrapper.find(`[data-test="log-detail-${field}-value"]`);
+      expect(strip.element.parentElement).toBe(value.element.parentElement);
+      expect(value.element.nextElementSibling).toBe(strip.element);
+      expect(strip.classes()).toContain("shrink-0");
+      expect(strip.classes()).not.toContain("absolute");
+      expect(value.classes()).toEqual(expect.arrayContaining(["min-w-0", "flex-1"]));
+      expect(value.classes()).toContain(wrap ? "whitespace-pre-wrap" : "text-ellipsis");
+    },
+  );
+
+  it("leaves small screens to the row menu, which holds the same actions", async () => {
+    await flushPromises();
+    const strip = wrapper.find('[data-test="log-details-row-actions-kubernetes_container_name"]');
+    expect(strip.classes()).toContain("max-md:hidden");
+  });
+
   it("should emit add:table when addFieldToTable called", () => {
     wrapper.vm.addFieldToTable("test_field");
 
     expect(wrapper.emitted()["add:table"]).toBeTruthy();
     expect(wrapper.emitted()["add:table"][0]).toEqual(["test_field"]);
-  });
-
-  it("should emit sendToAiChat and closeTable when sendToAiChat called", () => {
-    const testValue = "test message";
-    wrapper.vm.sendToAiChat(testValue);
-
-    expect(wrapper.emitted().sendToAiChat).toBeTruthy();
-    expect(wrapper.emitted().sendToAiChat[0]).toEqual([testValue, true]); // includes append parameter
-    expect(wrapper.emitted().closeTable).toBeTruthy();
   });
 
   // Test 46-50: Computed Properties and Reactive Behavior
@@ -506,6 +581,94 @@ describe("DetailTable Component", () => {
   // Test 56-60: Component Props Validation
 
   // Test 61-70: Cross-Linking Functionality
+  describe("AI doors in the drawer (as on main: add to chat only)", () => {
+    const slotted = { template: "<div><slot /></div>" };
+    const doorStub = {
+      props: ["dataTest"],
+      emits: ["added", "opened"],
+      template: '<i :data-test="dataTest" />',
+    };
+    const sparkleStub = {
+      emits: ["sendToAiChat"],
+      template: "<button @click=\"$emit('sendToAiChat')\" />",
+    };
+    const mountTable = async () => {
+      const w = mount(DetailTable, {
+        attachTo: "#app",
+        props: { ...defaultProps, initialTab: "table" },
+        global: {
+          ...globalMountOptions,
+          stubs: {
+            ...globalMountOptions.stubs,
+            ODropdown: slotted,
+            ODropdownItem: slotted,
+            AiEntryButton: doorStub,
+            O2AIContextAddBtn: sparkleStub,
+          },
+        },
+      });
+      await flushPromises();
+      return w;
+    };
+
+    beforeEach(() => {
+      assistantEnv.add.mockReset();
+      assistantEnv.gate.value = "available";
+    });
+    const headerBtn = '[data-test="logs-detail-ai-context-btn"]';
+
+    it("has main's sparkle once in the header and no explain door", async () => {
+      const w = await mountTable();
+      expect(w.findAll(headerBtn)).toHaveLength(1);
+      expect(w.find('[data-test="ai-entry-log-record-explain"]').exists()).toBe(false);
+      w.unmount();
+    });
+
+    it("adds the record with the key captured at mount, closing the drawer only when ok", async () => {
+      const w = await mountTable();
+      assistantEnv.add.mockResolvedValueOnce({ ok: false, reason: "org_changed" });
+      await w.get(headerBtn).trigger("click");
+      await flushPromises();
+      expect(assistantEnv.add).toHaveBeenCalledWith(
+        expect.objectContaining({ objectKind: "log_row" }),
+        "u|org-a",
+      );
+      expect(w.emitted("closeTable")).toBeUndefined();
+      assistantEnv.add.mockResolvedValueOnce({ ok: true });
+      await w.get(headerBtn).trigger("click");
+      await flushPromises();
+      expect(w.emitted("closeTable")).toHaveLength(1);
+      w.unmount();
+    });
+
+    it("closes the drawer on a field add only when ok", async () => {
+      const w = await mountTable();
+      const field = w.findComponent('[data-test="ai-entry-log-field-add"]');
+      await field.vm.$emit("opened", { ok: false });
+      expect(w.emitted("closeTable")).toBeUndefined();
+      await field.vm.$emit("opened", { ok: true });
+      expect(w.emitted("closeTable")).toHaveLength(1);
+      w.unmount();
+    });
+
+    it("hides the header sparkle while the assistant is loading", async () => {
+      assistantEnv.gate.value = "loading";
+      const w = await mountTable();
+      expect(w.find(headerBtn).exists()).toBe(false);
+      w.unmount();
+    });
+
+    it("has one add-to-chat item per field menu, no explain item, and keeps Create regex pattern", async () => {
+      const w = await mountTable();
+      const fieldMenus = w.findAll('[data-test="ai-entry-regex-field-ask"]').length;
+      expect(fieldMenus).toBeGreaterThan(0);
+      expect(w.findAll('[data-test="ai-entry-log-field-add"]')).toHaveLength(fieldMenus);
+      expect(w.find('[data-test="ai-entry-log-field-explain"]').exists()).toBe(false);
+      expect(w.find('[data-test="ai-entry-regex-field-ask"]').exists()).toBe(true);
+      w.unmount();
+    });
+  });
+
   describe("Cross-Linking Functionality", () => {
     const mockCrossLinks = {
       stream_links: [
@@ -1032,7 +1195,7 @@ describe("DetailTable Component", () => {
   describe("J/K footer and page crossing (4a §3.3)", () => {
     const dashboardStub = {
       name: "TelemetryCorrelationDashboard",
-      props: ["externalActiveTab", "shortcutsActive"],
+      props: ["externalActiveTab", "shortcutsActive", "checkMetricData", "shown"],
       template: "<div />",
     };
 
@@ -1139,16 +1302,52 @@ describe("DetailTable Component", () => {
         expect(wrapper.emitted("update:tab")?.at(-1)).toEqual(["table"]);
       });
 
-      it("lets only the visible correlated-traces tab own the trace shortcuts (AC1.8)", async () => {
-        await mountFooter({ correlationProps: { serviceName: "svc" }, initialTab: "json" });
-        const traces = () =>
+      it("a host can leave out a built-in tab; by default every correlated tab shows", async () => {
+        const names = () => wrapper.vm.tabOrder.map((t: any) => t.name);
+        await mountFooter({ initialTab: "json" });
+        expect(names()).toEqual(
+          expect.arrayContaining(["correlated-logs", "correlated-metrics", "correlated-traces"]),
+        );
+        await mountFooter({ initialTab: "json", hiddenTabs: ["correlated-metrics"] });
+        expect(names()).toEqual(
+          expect.arrayContaining(["json", "table", "correlated-logs", "correlated-traces"]),
+        );
+        expect(names()).not.toContain("correlated-metrics");
+      });
+
+      it("lets only the visible correlated-traces tab own the trace shortcuts (AC1.8) and the Metrics tab the data check", async () => {
+        const checkMetricData = vi.fn();
+        await mountFooter({
+          correlationProps: { serviceName: "svc", checkMetricData },
+          initialTab: "json",
+        });
+        const dashboard = (of: string) =>
           wrapper
             .findAllComponents(dashboardStub)
-            .find((c: any) => c.props("externalActiveTab") === "traces");
+            .find((c: any) => c.props("externalActiveTab") === of);
+        const traces = () => dashboard("traces");
+        expect(dashboard("metrics")?.props("checkMetricData")).toBe(checkMetricData);
+        // Kept alive, the Metrics tab mounts hidden; it checks data only once shown.
+        expect(dashboard("metrics")?.props("shown")).toBe(false);
         expect(traces()?.props("shortcutsActive")).toBe(false);
         wrapper.vm.tab = "correlated-traces";
         await flushPromises();
         expect(traces()?.props("shortcutsActive")).toBe(true);
+        wrapper.vm.tab = "correlated-metrics";
+        await flushPromises();
+        expect(dashboard("metrics")?.props("shown")).toBe(true);
+      });
+
+      it("shows the loading state, not the last answer, while a place pick loads", async () => {
+        await mountFooter({
+          correlationProps: { serviceName: "svc" },
+          correlationLoading: true,
+          initialTab: "correlated-metrics",
+        });
+        expect(wrapper.findComponent(dashboardStub).exists()).toBe(false);
+        expect(wrapper.find('[data-test="logs-correlation-loading-indicator"]').exists()).toBe(
+          true,
+        );
       });
 
       describe("when the license locks correlation", () => {
@@ -1175,6 +1374,12 @@ describe("DetailTable Component", () => {
     });
 
     it("never emits a locked correlated tab and bounces back from one", async () => {
+      // Correlation is locked by edition, so pin the build this test is about instead of reading .env.
+      const originalIsEnterprise = config.isEnterprise;
+      (config as any).isEnterprise = "false";
+      onTestFinished(() => {
+        (config as any).isEnterprise = originalIsEnterprise;
+      });
       await mountFooter({ initialTab: "json" });
       wrapper.vm.tab = "correlated-logs";
       await flushPromises();

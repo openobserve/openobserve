@@ -114,7 +114,7 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
     why: "SC 1.4.11 decorative: a container hairline, not information required to identify a component or its state",
   },
   {
-    fg: "--color-chat-bubble-user-border",
+    fg: "--color-trace-thread-user-border",
     category: "exempt",
     why: "SC 1.4.11 decorative: a container hairline, not information required to identify a component or its state",
   },
@@ -300,6 +300,12 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
   {
     fg: "--color-timeline-dot-fg",
     bg: "--color-timeline-dot-success",
+    category: "text",
+    why: "a timeline label pill draws its time inside the dot",
+  },
+  {
+    fg: "--color-timeline-dot-fg",
+    bg: "--color-timeline-dot-warning",
     category: "text",
     why: "a timeline label pill draws its time inside the dot",
   },
@@ -1040,6 +1046,13 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
     themes: ["light"],
   },
   {
+    fg: "--color-checkbox-checked-disabled-fg",
+    bg: "--color-checkbox-checked-disabled-bg",
+    category: "text",
+    why: "the tick of a disabled checked box is drawn inside that box's own fill; in dark it aliases the secondary text colour, judged on the page",
+    themes: ["light"],
+  },
+  {
     fg: "--color-copy-confirm-text",
     bg: "--color-copy-confirm-bg",
     category: "text",
@@ -1226,6 +1239,13 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
     why: "an icon chip's glyph is painted on the chip's fill",
   },
   {
+    fg: "--color-icon-chip-purple-text",
+    bg: "--color-icon-chip-purple-bg",
+    under: ["--color-surface-base"],
+    category: "text",
+    why: "an icon chip's glyph is painted on the chip's fill",
+  },
+  {
     fg: "--color-icon-chip-primary-text",
     bg: "--color-icon-chip-primary-bg",
     under: ["--color-surface-base"],
@@ -1405,5 +1425,17 @@ export const CONTRAST_PAIRS: readonly ContrastPair[] = [
     bg: "--color-onboarding-choice-active-bg",
     category: "text",
     why: "onboarding text sits on the brand panel top and the brand-filled option; the option fill is as light as or lighter than the panel top in both themes. Panel text stays in the top part; the lighter end stop carries only the example screen",
+  },
+  {
+    fg: "--color-toast-action-fg",
+    bg: "--color-toast-action-bg",
+    category: "text",
+    why: "the toast action button paints its label on its own solid fill, never on the page",
+  },
+  {
+    fg: "--color-assistant-mark-fg",
+    bg: "--color-assistant-mark-bg",
+    category: "non-text",
+    why: "the assistant mark is a glyph drawn on its own tinted tile, never on the page",
   },
 ];

@@ -35,23 +35,15 @@ const STATE_CLOSED: &str = "7";
 /// Bounded: unlimited would fall back to the instance row cap and PATCH thousands.
 const LOOKUP_LIMIT: usize = 100;
 
+/// The prefix of a resolve answer that found no open record for the key.
+pub const NOTHING_TO_CLOSE: &str = "nothing to close";
+
 /// A destination whose resolve protocol we know well enough to speak ourselves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Platform {
     PagerDuty,
     Opsgenie,
     ServiceNow,
-}
-
-/// Read off the destination, never the template — the author may have attached
-/// any message body to a PagerDuty destination and it is still PagerDuty.
-pub fn platform_of(dest_type: &DestinationType) -> Option<Platform> {
-    match derive_channel_format(dest_type) {
-        ChannelFormat::PagerDuty => Some(Platform::PagerDuty),
-        ChannelFormat::Opsgenie => Some(Platform::Opsgenie),
-        ChannelFormat::ServiceNow => Some(Platform::ServiceNow),
-        _ => None,
-    }
 }
 
 impl Platform {
@@ -62,6 +54,25 @@ impl Platform {
             Platform::Opsgenie => "alias",
             Platform::ServiceNow => "correlation_id",
         }
+    }
+}
+
+/// A non 2xx platform answer; the text is what the alert recovery logged before.
+#[derive(Debug, thiserror::Error)]
+#[error("status {status}{}", body.as_deref().map(|b| format!(": {b}")).unwrap_or_default())]
+pub struct PlatformRejected {
+    pub status: reqwest::StatusCode,
+    pub body: Option<String>,
+}
+
+/// Read off the destination, never the template — the author may have attached
+/// any message body to a PagerDuty destination and it is still PagerDuty.
+pub fn platform_of(dest_type: &DestinationType) -> Option<Platform> {
+    match derive_channel_format(dest_type) {
+        ChannelFormat::PagerDuty => Some(Platform::PagerDuty),
+        ChannelFormat::Opsgenie => Some(Platform::Opsgenie),
+        ChannelFormat::ServiceNow => Some(Platform::ServiceNow),
+        _ => None,
     }
 }
 
@@ -83,17 +94,6 @@ pub fn stamp_key(
         object.insert("routing_key".to_string(), json!(routing_key));
     }
     Ok(value.to_string())
-}
-
-/// The prefix of a resolve answer that found no open record for the key.
-pub const NOTHING_TO_CLOSE: &str = "nothing to close";
-
-/// A non 2xx platform answer; the text is what the alert recovery logged before.
-#[derive(Debug, thiserror::Error)]
-#[error("status {status}{}", body.as_deref().map(|b| format!(": {b}")).unwrap_or_default())]
-pub struct PlatformRejected {
-    pub status: reqwest::StatusCode,
-    pub body: Option<String>,
 }
 
 /// Close whatever the firing opened; ServiceNow needs two, updating only by `sys_id`.

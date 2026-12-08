@@ -362,7 +362,7 @@ fn anomaly_example(resolved: bool) -> NotificationContext {
         format!("a full detection run found no anomalies in window {start}\u{2013}{end}")
     } else {
         format!(
-            "{headline} | Actual 342.00, expected 60.00-136.00, since 09:50 UTC | 3 anomalies in \
+            "{headline} | Actual 342.00, expected 60.00 to 136.00, since 09:50 UTC | 3 anomalies in \
              window {start}\u{2013}{end}"
         )
     };
@@ -788,7 +788,7 @@ mod tests {
             title
                 .as_str()
                 .unwrap()
-                .contains("🔴 error rate on web-logs firing")
+                .contains("|error rate on web-logs firing>")
         );
     }
 
@@ -808,7 +808,7 @@ mod tests {
         assert_eq!(example(NotificationKind::Synthetics), want);
         let flat = crate::alerts::notifications::render::slack::flat_blocks(&want["slack_firing"]);
         let title = &flat["blocks"][0]["text"]["text"];
-        assert!(title.as_str().unwrap().contains("🔴 checkout API failing"));
+        assert!(title.as_str().unwrap().contains("|checkout API failing"));
     }
 
     #[test]
@@ -905,6 +905,25 @@ mod tests {
     }
 
     #[test]
+    fn every_slack_webhook_payload_has_a_plain_push_text() {
+        for kind in [
+            NotificationKind::Alert,
+            NotificationKind::Anomaly,
+            NotificationKind::Incident,
+            NotificationKind::Synthetics,
+            NotificationKind::OnCall,
+            NotificationKind::Downtime,
+        ] {
+            for resolved in [false, true] {
+                let v = rendered(kind, resolved, ChannelFormat::Slack);
+                let text = v["text"].as_str().unwrap_or_default();
+                assert!(!text.trim().is_empty(), "{kind:?} resolved={resolved}: {v}");
+                assert!(!text.contains(['<', '|', '*']), "{kind:?}: {text}");
+            }
+        }
+    }
+
+    #[test]
     fn anomaly_recovery_hides_empty_fields() {
         let ctx = example_context(NotificationKind::Anomaly, true);
         let content = resolve_content(&compiled_default_content(), &ctx, "slack");
@@ -915,10 +934,14 @@ mod tests {
     #[test]
     fn variables_for_lists_the_kind_group_after_the_common_one() {
         let vars = variables_for(NotificationKind::Anomaly);
-        assert!(vars.contains(&"alert_name".to_string()));
-        assert!(vars.contains(&"notification_kind".to_string()));
-        assert!(vars.contains(&"anomaly_count".to_string()));
-        assert!(!variables_for(NotificationKind::Alert).contains(&"anomaly_count".to_string()));
+        assert!(vars.iter().any(|i| i == "alert_name"));
+        assert!(vars.iter().any(|i| i == "notification_kind"));
+        assert!(vars.iter().any(|i| i == "anomaly_count"));
+        assert!(
+            !variables_for(NotificationKind::Alert)
+                .iter()
+                .any(|i| i == "anomaly_count")
+        );
     }
 
     /// Regenerate `render/testdata/examples/`; hand-check every file before committing it.

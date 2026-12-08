@@ -166,6 +166,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <CorrelationEventHeader
       :source-event="props.sourceEvent"
       :context-chips="unifiedChips"
+      :semantic-groups="chipSemanticGroups"
+      :place-scope="placeScope"
       overflow-mode="responsive"
       :overflow-threshold="4"
     >
@@ -228,22 +230,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </template>
 
             <template #cell-hover-actions="{ row, column, active }">
-              <O2AIContextAddBtn
-                v-if="active && column.id === correlatedTimestampCol"
-                class="size-6!"
-                :imageHeight="'14'"
-                :imageWidth="'14'"
-                @send-to-ai-chat="handleSendToAiChat(JSON.stringify(row))"
-              />
+              <template v-if="active && column.id === correlatedTimestampCol">
+                <O2AIContextAddBtn
+                  v-if="assistantDoorsShown"
+                  class="size-6!"
+                  :imageHeight="'14'"
+                  :imageWidth="'14'"
+                  @send-to-ai-chat="addDoorToChat(correlatedRowDoor(row), userOrgKey)"
+                />
+              </template>
               <CellActions
                 v-else-if="active && column.meta?.closable && row[column.id] != null"
                 :column="column"
                 :row="row"
                 :selected-stream-fields="selectedFields"
                 :hide-search-term-actions="hideSearchTermActions"
+                :door-context="() => correlatedDoorBase(row)"
                 @copy="handleCopy"
                 @add-search-term="handleAddSearchTerm"
-                @send-to-ai-chat="handleSendToAiChat"
               />
             </template>
 
@@ -260,7 +264,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 @add-search-term="handleAddSearchTerm"
                 @view-trace="handleViewTrace(row)"
                 @show-correlation="handleNestedCorrelation"
-                @send-to-ai-chat="handleSendToAiChat"
               />
             </template>
           </OTable>
@@ -346,7 +349,7 @@ import {
 } from "@/composables/useMetricSubjectButtons";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { useStore } from "vuex";
-import { useRouter } from "vue-router";
+import { useTraceNavigate } from "@/plugins/traces/composables/useTraceNavigation";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OPagination from "@/lib/navigation/Pagination/OPagination.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
@@ -359,7 +362,15 @@ import { useServiceCorrelation } from "@/composables/useServiceCorrelation";
 import OTable from "@/lib/core/Table/OTable.vue";
 import JsonPreview from "@/plugins/logs/JsonPreview.vue";
 import CellActions from "@/plugins/logs/data-table/CellActions.vue";
+import { useLoadedOrg } from "@/utils/assistant/doorBinding";
 import O2AIContextAddBtn from "@/components/common/O2AIContextAddBtn.vue";
+import {
+  addDoorToChat,
+  currentUserOrgKey,
+  logRowBuild,
+  useAssistantDoorShown,
+  type LogsDoorBase,
+} from "@/plugins/logs/logsDoors";
 import { useLogsHighlighter } from "@/composables/useLogsHighlighter";
 import { resolveLogSeverity, severityIndicatorColor } from "@/utils/logs/statusParser";
 import DimensionFiltersBar from "./DimensionFiltersBar.vue";
@@ -369,6 +380,7 @@ import { copyToClipboard } from "@/utils/clipboard";
 import type { OTableColumnDef } from "@/lib/core/Table/OTable.types";
 import { SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
 import { correlatedByKeys, correlatedByLabel, useLocationDimensions } from "./correlationHeader";
+import { groupsForChips } from "@/services/service_streams";
 import { byString } from "@/utils/json";
 import { searchState } from "@/composables/useLogs/searchState";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
@@ -383,14 +395,14 @@ const props = defineProps<CorrelatedLogsProps>();
 
 // Emits
 const emit = defineEmits<{
-  sendToAiChat: [value: any];
   addSearchTerm: [field: string | number, fieldValue: string | number | boolean, action: string];
 }>();
 
 // Composables
 const { t } = useI18nTyped();
 const store = useStore();
-const router = useRouter();
+// Inside a dashboard explorer the trace opens in a new tab, so the dashboard stays.
+const navigate = useTraceNavigate();
 const { searchObj } = searchState();
 const { loadKeyFields } = useServiceCorrelation();
 
@@ -1008,16 +1020,42 @@ const handleApplyFilters = () => {
 const expandOnRowClick = (): boolean => !window.getSelection()?.toString();
 
 const handleCopy = (log: any, copyAsJson: boolean = true) => {
-  const copyData = copyAsJson ? JSON.stringify(log) : log;
+  // Text is copied as shown; JSON.stringify would wrap it in quotes.
+  const copyData = copyAsJson && typeof log !== "string" ? JSON.stringify(log) : log;
   copyToClipboard(copyData, t, {
     successMessage: t("common.contentCopiedSuccessfully"),
     timeout: 1000,
   });
 };
 
-const handleSendToAiChat = (value: any) => {
-  emit("sendToAiChat", value);
-};
+const loadedOrg = useLoadedOrg(
+  () => pagedResults.value,
+  () => store.state.selectedOrganization?.identifier ?? "",
+);
+const assistantDoorsShown = useAssistantDoorShown();
+const userOrgKey = currentUserOrgKey();
+
+// Correlated rows come from the incident's streams and window, not the Logs search.
+const correlatedDoorBase = (row: Record<string, unknown>): LogsDoorBase => ({
+  org: store.state.selectedOrganization?.identifier ?? "",
+  stream: String(row._stream_name ?? jsonPreviewStreamName.value ?? ""),
+  streamType: "logs",
+  range: {
+    from: Math.round(props.timeRange.startTime / 1000),
+    to: Math.round(props.timeRange.endTime / 1000),
+  },
+  timeZone: store.state.timezone || "UTC",
+  query: "",
+  mode: "filter",
+  timestampField: correlatedTimestampCol.value,
+});
+
+const correlatedRowDoor = (row: Record<string, unknown>) => ({
+  entryKind: "object_verb" as const,
+  boundOrg: loadedOrg.value,
+  objectKind: "log_row" as const,
+  build: logRowBuild(() => correlatedDoorBase(row), row),
+});
 
 const handleAddSearchTerm = (
   field: string | number,
@@ -1266,7 +1304,7 @@ const handleViewTrace = (log: any) => {
 
   query["span_id"] = log[store.state.organizationData.organizationSettings.span_id_field_name];
 
-  router.push(query);
+  navigate(query);
 };
 
 const handleNestedCorrelation = () => {
@@ -1369,19 +1407,20 @@ const subjectSemanticIds = computed<Set<string>>(() => {
 const locationIds = useLocationDimensions(
   computed(() => store.state.selectedOrganization.identifier),
 );
+const chipSemanticGroups = computed(() =>
+  groupsForChips(props.semanticGroups ?? [], props.chipGroups),
+);
 const unifiedChips = computed<DimensionChip[]>(() =>
   correlatedByKeys(
     Object.keys(chipDimensionSource.value).filter((key) => !subjectSemanticIds.value.has(key)),
     props.logStreams,
-    props.semanticGroups ?? [],
+    chipSemanticGroups.value,
     locationIds.value,
   ).map(
     (key) =>
       ({
         key,
-        label: raw(
-          correlatedByLabel(key, props.semanticGroups ?? []) ?? dimensionDisplayLabel(key),
-        ),
+        label: raw(correlatedByLabel(key, chipSemanticGroups.value) ?? dimensionDisplayLabel(key)),
         value: chipDimensionSource.value[key],
         kind: "context" as DimensionChip["kind"],
       }) as DimensionChip,

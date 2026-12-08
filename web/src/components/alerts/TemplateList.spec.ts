@@ -27,6 +27,7 @@ import i18n from "@/locales";
 import { queryClient } from "@/composables/query/queryClient";
 import { templateKeys } from "@/services/alert_templates.querykeys";
 import type { Template } from "@/ts/interfaces";
+import { limitedNoteText } from "@/utils/alerts/notificationKinds";
 import { resetListViewState, useListViewState } from "@/composables/useListViewState";
 import {
   readEditorDraft,
@@ -83,53 +84,73 @@ describe("Alert List", async () => {
     vi.clearAllMocks();
   });
 
-  // B27: other kinds skip a prebuilt channel template, so its row says Alert; prebuilt_default serves all.
-  it("names Alert for a prebuilt channel row and All kinds for prebuilt_default", () => {
-    const vm = wrapper.vm as any;
-    expect(
-      String(vm.appliesToText({ name: "prebuilt_slack", isPrebuilt: true, applies_to: [] })),
-    ).toBe("Alert");
-    expect(
-      String(vm.appliesToText({ name: "prebuilt_default", isPrebuilt: true, applies_to: [] })),
-    ).toBe("All kinds");
-  });
-
-  it("shows each template's kinds and counts the user templates that apply to every kind", async () => {
-    const vm = wrapper.vm as any;
-    const userAllKinds = vm.templates.filter(
-      (tpl: any) => !tpl.isPrebuilt && !tpl.applies_to?.length,
-    );
-    expect(userAllKinds.length).toBeGreaterThan(0);
-    expect(wrapper.find('[data-test="alert-template-list-Template2-applies-to"]').text()).toBe(
-      "All kinds",
-    );
-    const notice = wrapper.find('[data-test="template-list-all-kinds-notice"]');
-    expect(notice.text()).toContain(`Templates that apply to every kind: ${userAllKinds.length}.`);
-
-    await wrapper.find('[data-test="template-list-all-kinds-review"]').trigger("click");
-    expect(vm.activeTab).toBe("custom");
-    expect(vm.appliesToFilter).toBe("all_kinds");
-
-    await wrapper.find('[data-test="template-list-all-kinds-dismiss"]').trigger("click");
+  it("has no kind banner, kind filter or Applies to column, also in the column chooser", () => {
     expect(wrapper.find('[data-test="template-list-all-kinds-notice"]').exists()).toBe(false);
-    expect(localStorage.getItem(vm.allKindsNoticeKey)).toBe("1");
-    localStorage.removeItem(vm.allKindsNoticeKey);
+    expect(wrapper.find('[data-test="template-list-applies-to-filter"]').exists()).toBe(false);
+    const headers = wrapper
+      .findAll('[data-test="alert-templates-list-table"] th')
+      .map((th: DOMWrapper<Element>) => th.text());
+    expect(headers.some((h: string) => h.includes("Applies to"))).toBe(false);
+    expect(wrapper.find('[data-test="alert-template-list-Template2-applies-to"]').exists()).toBe(
+      false,
+    );
+    const chooserIds = wrapper
+      .findComponent({ name: "OTableColumnToggle" })
+      .props("columns")
+      .map((c: { id: string }) => c.id);
+    expect(chooserIds).not.toContain("applies_to");
   });
 
-  it("filters the rows by the kind they apply to", async () => {
-    const vm = wrapper.vm as any;
-    queryClient.setQueryData(templateKeys.list(store.state.selectedOrganization.identifier), [
+  describe("limited chip and prebuilt badge", () => {
+    const listKey = () => templateKeys.list(store.state.selectedOrganization.identifier);
+    const allSix = ["alert", "incident", "anomaly", "synthetics", "downtime", "on_call"];
+    const rows = [
+      { name: "prebuilt_default", type: "http", body: "", isPrebuilt: true, applies_to: [] },
+      { name: "prebuilt_slack", type: "http", body: "", isPrebuilt: true, applies_to: [] },
+      { name: "prebuilt_narrow", type: "http", body: "", isPrebuilt: true, applies_to: ["alert"] },
+      { name: "limited", type: "http", body: "", applies_to: ["downtime", "synthetics"] },
       { name: "every", type: "http", body: "", applies_to: [] },
-      { name: "anomaly_only", type: "http", body: "", applies_to: ["anomaly"] },
-      { name: "alert_only", type: "http", body: "", applies_to: ["alert"] },
-    ]);
-    await flushPromises();
-    vm.appliesToFilter = "anomaly";
-    await flushPromises();
-    expect(vm.visibleRows.map((r: any) => r.name)).toEqual(["every", "anomaly_only"]);
-    vm.appliesToFilter = "all_kinds";
-    await flushPromises();
-    expect(vm.visibleRows.map((r: any) => r.name)).toEqual(["every"]);
+      { name: "all_six", type: "http", body: "", applies_to: allSix },
+    ];
+    beforeEach(async () => {
+      queryClient.setQueryData(listKey(), rows);
+      await flushPromises();
+    });
+    afterEach(() => {
+      queryClient.removeQueries({ queryKey: listKey() });
+    });
+    const chip = (name: string) =>
+      wrapper.find(`[data-test="alert-template-list-${name}-limited-chip"]`);
+
+    it("shows the Limited chip only on a limited user row, titled with the editor note", () => {
+      expect(chip("limited").text()).toBe("Limited: Synthetics, Downtime");
+      expect(chip("limited").attributes("title")).toBe(
+        limitedNoteText(["synthetics", "downtime"], i18n.global.t as any),
+      );
+      for (const name of [
+        "prebuilt_default",
+        "prebuilt_slack",
+        "prebuilt_narrow",
+        "every",
+        "all_six",
+      ])
+        expect(chip(name).exists(), name).toBe(false);
+    });
+
+    it("tells on a prebuilt channel badge that other kinds use prebuilt_default", () => {
+      const badgeTitle = (name: string) =>
+        wrapper
+          .findAll('[data-test="o2-table-body"] tr')
+          .find((tr: DOMWrapper<Element>) => tr.text().includes(name))!
+          .find('[data-test="alert-template-prebuilt-badge"]')
+          .attributes("title");
+      const hint = String(i18n.global.t("alert_templates.prebuiltBadgeHint"));
+      expect(badgeTitle("prebuilt_slack")).toContain("prebuilt_default");
+      expect(badgeTitle("prebuilt_slack")).toBe(
+        `${i18n.global.t("alert_templates.prebuiltChannelBadgeHint")} ${hint}`,
+      );
+      expect(badgeTitle("prebuilt_default")).toBe(hint);
+    });
   });
 
   it("titles itself with the SECTION, so the peer tabs never move", () => {
@@ -183,13 +204,6 @@ describe("Alert List", async () => {
     expect(dialog.props("okVariant")).toBe("destructive");
   });
 
-  it("keeps the Applies to filter at field width, so the search box has room", () => {
-    const filter = wrapper.find('[data-test="template-list-applies-to-filter"]');
-    expect(filter.classes()).toContain("w-field-width-sm");
-    expect(filter.classes()).toContain("shrink-0");
-    expect(filter.classes()).not.toContain("w-full");
-  });
-
   describe("selection follows the visible rows", () => {
     const rows = [
       { name: "every", type: "http", body: "", applies_to: [] },
@@ -214,7 +228,6 @@ describe("Alert List", async () => {
       const vm = wrapper.vm as any;
       vm.activeTab = "all";
       vm.filterQuery = "";
-      vm.appliesToFilter = "any";
       await flushPromises();
       // Drop these rows, so the next mount fetches the shared fixture.
       global.server.resetHandlers();
@@ -229,17 +242,6 @@ describe("Alert List", async () => {
       await flushPromises();
       expect(vm.selectedTemplateIds).toEqual(rows.map((r) => r.name));
     };
-
-    it("drops a selected row that the Applies to filter hides, and does not bring it back", async () => {
-      const vm = wrapper.vm as any;
-      await selectAll(vm);
-      vm.appliesToFilter = "alert";
-      await flushPromises();
-      expect(vm.selectedTemplateIds).toEqual(["every", "alert_only"]);
-      vm.appliesToFilter = "any";
-      await flushPromises();
-      expect(vm.selectedTemplateIds).toEqual(["every", "alert_only"]);
-    });
 
     it("drops a selected row that the search hides", async () => {
       const vm = wrapper.vm as any;
@@ -307,7 +309,8 @@ describe("Alert List", async () => {
     it("bulk deletes only the visible selection and keeps a failed row selected for retry", async () => {
       const vm = wrapper.vm as any;
       await selectAll(vm);
-      vm.appliesToFilter = "alert";
+      // "e" matches every and alert_only by name, not anomaly_only.
+      vm.filterQuery = "e";
       await flushPromises();
       const bulk = vi.spyOn(templateService, "bulkDelete").mockResolvedValue({
         data: { successful: ["every"], unsuccessful: ["alert_only"] },
@@ -573,7 +576,7 @@ describe("TemplateList pagination persistence", () => {
     expect(pushedQuery.name).toBeUndefined();
   });
 
-  it("toggleTemplateEditor drops applies_to when closing, so the next new template starts on Inferred", async () => {
+  it("toggleTemplateEditor drops applies_to when closing, so the next new template previews as Alert", async () => {
     (router as any).currentRoute.value.query = {};
     wrapper = mountComponent();
     await flushPromises();
@@ -619,28 +622,31 @@ describe("alertTemplates view state restore", () => {
 
   afterEach(() => viewWrapper?.unmount());
 
-  it("restores the Applies to filter after navigation", async () => {
-    (router as any).currentRoute.value.query = {};
-    viewWrapper = mountComponent();
-    (viewWrapper.vm as any).appliesToFilter = "downtime";
-    await flushPromises();
-    viewWrapper.unmount();
-
-    viewWrapper = mountComponent();
-    expect((viewWrapper.vm as any).appliesToFilter).toBe("downtime");
-  });
-
-  it("prefers a valid applies_to in the address over the kept filter, and ignores an invalid one", () => {
-    useListViewState("alertTemplates", { appliesTo: "downtime" });
+  it("ignores applies_to in the address and lists every row", async () => {
+    const org = store.state.selectedOrganization.identifier;
+    global.server.use(
+      http.get(`${store.state.API_ENDPOINT}/api/${org}/alerts/templates`, () =>
+        HttpResponse.json([
+          { name: "alert_only", type: "http", body: "", applies_to: ["alert"] },
+          { name: "every", type: "http", body: "", applies_to: [] },
+        ]),
+      ),
+    );
+    queryClient.removeQueries({ queryKey: templateKeys.list(org), exact: true });
     (router as any).currentRoute.value.query = { applies_to: "anomaly" };
-    viewWrapper = mountComponent();
-    expect((viewWrapper.vm as any).appliesToFilter).toBe("anomaly");
-    viewWrapper.unmount();
-
-    (router as any).currentRoute.value.query = { applies_to: "nonsense" };
-    viewWrapper = mountComponent();
-    expect((viewWrapper.vm as any).appliesToFilter).toBe("downtime");
-    (router as any).currentRoute.value.query = {};
+    try {
+      viewWrapper = mountComponent();
+      await vi.waitFor(() => expect((viewWrapper.vm as any).templates.length).toBe(2));
+      await flushPromises();
+      expect((viewWrapper.vm as any).visibleRows.map((r: any) => r.name)).toEqual([
+        "alert_only",
+        "every",
+      ]);
+    } finally {
+      (router as any).currentRoute.value.query = {};
+      global.server.resetHandlers();
+      queryClient.removeQueries({ queryKey: templateKeys.list(org), exact: true });
+    }
   });
 
   it("says no template matches the filter, and its clear action resets the filter too", async () => {
@@ -651,7 +657,7 @@ describe("alertTemplates view state restore", () => {
       ),
     );
     queryClient.removeQueries({ queryKey: templateKeys.list(org), exact: true });
-    useListViewState("alertTemplates", { appliesTo: "downtime" });
+    useListViewState("alertTemplates", { filterQuery: "nomatch" });
     (router as any).currentRoute.value.query = {};
     try {
       viewWrapper = mountComponent();
@@ -665,11 +671,10 @@ describe("alertTemplates view state restore", () => {
       const empty = viewWrapper.findComponent({ name: "OEmptyState" });
       expect(empty.props("filtered")).toBe(true);
 
-      vm.filterQuery = "x";
       empty.vm.$emit("action", "clear-filters");
       await flushPromises();
-      expect(vm.appliesToFilter).toBe("any");
       expect(vm.filterQuery).toBe("");
+      expect(vm.visibleRows.map((r: any) => r.name)).toEqual(["alert_only"]);
     } finally {
       global.server.resetHandlers();
       queryClient.removeQueries({ queryKey: templateKeys.list(org), exact: true });

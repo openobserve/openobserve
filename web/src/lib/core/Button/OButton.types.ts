@@ -34,6 +34,8 @@ export type ButtonVariant =
   | "filter-exclude"
   // AI-themed gradient — purple→pink gradient background, white text (AI send/generate buttons)
   | "ai-gradient"
+  // Soft AI tint, full AI gradient on hover (AI icon buttons: header AI button, editor AI toggles)
+  | "ai-subtle"
   // Use on dark gradient backgrounds — white background with primary text
   | "on-dark-primary"
   // Use on dark gradient backgrounds — transparent with white border/text
@@ -60,6 +62,8 @@ export type ButtonVariant =
   | "section-chip"
   // Outline with primary color text + border — for "always highlighted" branded badges (e.g. edition indicator)
   | "outline-primary"
+  // A button that opens a search or picker, e.g. the header Ctrl K trigger
+  | "field"
   // Dashed outline "add tile" — transparent bg, dashed muted border + muted icon.
   // For the small "+" add-affordance buttons in the query builder (add join / filter / condition).
   | "dashed"

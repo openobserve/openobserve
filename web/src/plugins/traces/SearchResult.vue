@@ -67,12 +67,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           type="logsResultChip"
           value="neutral"
           class="me-2.5 tabular-nums"
-          :aria-busy="countState.loading ? 'true' : undefined"
+          :aria-busy="sqlRowsLoading ? 'true' : undefined"
         >
-          <span class="transition-opacity" :class="{ 'opacity-60': headerDimmed }">
+          <template v-if="sqlRowsLoading">
+            <OSkeleton
+              type="text"
+              animation="none"
+              class="w-11"
+              data-test="traces-sql-rows-count-skeleton"
+              aria-hidden="true"
+            />
+            <span class="sr-only">{{ t("common.loading") }}</span>
+          </template>
+          <span v-else class="transition-opacity" :class="{ 'opacity-60': headerDimmed }">
             {{ sqlRowsLabel }}
           </span>
         </OTag>
+        <OInlineNotice
+          v-else-if="countUnavailable"
+          variant="warning"
+          class="me-2.5"
+          :text="t('traces.results.countUnavailable')"
+          data-test="traces-count-unavailable-note"
+        />
         <OTag
           v-else
           data-test="traces-count-badge"
@@ -130,7 +147,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           </template>
         </OTag>
         <span
-          v-if="sqlInfo && searchObj.data.queryResults?.is_partial === true"
+          v-if="sqlInfo && searchObj.data.queryResults?.rowLimitCut === true"
           class="text-warning ms-1 inline-flex shrink-0 cursor-help"
           tabindex="0"
           data-test="traces-sql-partial-icon"
@@ -268,6 +285,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @editor-filter-set="onMetricsEditorFilterSet"
           @editor-filter-run="onMetricsEditorFilterRun"
           @send-to-ai-chat="$emit('send-to-ai-chat', $event)"
+          @drill-down-analyzing="$emit('drill-down-analyzing', $event)"
+          @drill-down-active="$emit('drill-down-active', $event)"
+          :drill-down-pending="drillDownPending"
+          @show-spans="$emit('metrics:show-spans', $event)"
+          @group-by="$emit('metrics:group-by', $event)"
+          @request:stream-change="$emit('request:stream-change', $event)"
         />
         <TracesMetricsPlaceholder v-else-if="pending && searchObj.meta.showHistogram" />
 
@@ -280,6 +303,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         >
           {{ t("traces.sqlMode.histogramLossWarning") }}
         </OBanner>
+        <div
+          v-if="!searchObj.loading && searchObj.data.functionError"
+          role="alert"
+          class="bg-status-warning-bg text-status-warning-text sticky start-0 text-xs"
+          data-test="traces-search-result-function-error"
+        >
+          <OCollapsible
+            variant="sidebar"
+            :label="t('search.functionErrorLabel')"
+            data-test="traces-function-error-toggle"
+          >
+            <pre class="px-page-edge m-0 pb-2 break-words whitespace-pre-wrap">{{
+              searchObj.data.functionError
+            }}</pre>
+          </OCollapsible>
+        </div>
         <OEmptyState
           v-if="matchAllFix"
           illustration="trace"
@@ -300,16 +339,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @click="$emit('run-sql', matchAllFix.sql)"
             />
           </template>
-          <template v-if="aiEnabled" #extra>
+          <template v-if="$slots['ai-door']" #extra>
             <div class="flex justify-center">
-              <OButton
-                variant="ghost"
-                size="sm"
-                data-test="traces-sql-match-all-ask-ai-btn"
-                @click="$emit('ask-ai')"
-              >
-                {{ t("queryError.askAi") }}
-              </OButton>
+              <slot name="ai-door" />
             </div>
           </template>
         </OEmptyState>
@@ -338,6 +370,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @update:sort="(sort) => (searchObj.meta.groupsSort = sort)"
           @open-group="(term: string) => $emit('open-group', term)"
           @update:count="(count: number | null) => (groupsCount = count)"
+          @update:loading="(busy: boolean) => (groupsLoading = busy)"
         />
         <TracesSearchResultList
           v-else
@@ -352,11 +385,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :show-header="showHeader"
           :current-page="searchObj.data.resultGrid.currentPage + 1"
           :rows-per-page="searchObj.meta.resultGrid.rowsPerPage"
-          :show-pagination="searchObj.meta.resultGrid.showPagination && !countPending"
+          :show-pagination="
+            (searchObj.meta.resultGrid.showPagination || (countUnavailable && totalPages > 1)) &&
+            !countPending
+          "
+          :page-count="countUnavailable ? totalPages : undefined"
           :sort-by="searchObj.meta.resultGrid.sortBy"
           :sort-order="searchObj.meta.resultGrid.sortOrder"
           :search-mode="searchObj.meta.searchMode"
-          :ai-enabled="aiEnabled"
           :stream-doc-time-range="streamDocTimeRange"
           :query-window-us="queryWindowUs"
           :row-href="traceDetailsHref"
@@ -368,8 +404,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @sort-change="changeSortBy"
           @remove-filter="$emit('remove-filter')"
           @jump-to-stream-data="(from, to) => $emit('jump-to-stream-data', from, to)"
-          @ask-ai="$emit('ask-ai')"
-          @send-to-ai-chat="(v) => $emit('send-to-ai-chat', v)"
         />
       </div>
     </div>
@@ -412,6 +446,7 @@ import {
   isRowQuery,
   matchAllToStrMatch,
   MATCH_ALL_FALLBACK_FIELD,
+  openEndedPageCount,
   resultKeys,
   resultShape,
   type TracesSqlShape,
@@ -427,7 +462,9 @@ import type { SelectModelValue } from "@/lib/forms/Select/OSelect.types";
 import OPagination from "@/lib/navigation/Pagination/OPagination.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import OCollapsible from "@/lib/core/Collapsible/OCollapsible.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
+import OInlineNotice from "@/lib/feedback/InlineNotice/OInlineNotice.vue";
 import TracesMetricsPlaceholder from "./metrics/TracesMetricsPlaceholder.vue";
 import ORegionStatus from "@/lib/feedback/RegionStatus/ORegionStatus.vue";
 import { useRegionLoading } from "@/lib/feedback/RegionStatus/useRegionLoading";
@@ -451,7 +488,9 @@ export default defineComponent({
     OPagination,
     OTag,
     OBanner,
+    OCollapsible,
     OSkeleton,
+    OInlineNotice,
     ORegionStatus,
     TracesSearchResultList,
     TracesSqlResultTable,
@@ -497,6 +536,11 @@ export default defineComponent({
       type: Object as PropType<{ start: number; end: number }>,
       default: undefined,
     },
+    /** Drill down was picked before this view had a search; the dashboard opens it once mounted. */
+    drillDownPending: {
+      type: Boolean,
+      default: false,
+    },
   },
   emits: [
     "update:scroll",
@@ -511,7 +555,6 @@ export default defineComponent({
     "remove-filter",
     "jump-to-stream-data",
     "error-only-toggled",
-    "ask-ai",
     "send-to-ai-chat",
     "open-mobile-fields",
     "add-trace-id",
@@ -519,6 +562,11 @@ export default defineComponent({
     "open-group",
     "update:scope",
     "update:groupBy",
+    "drill-down-analyzing",
+    "drill-down-active",
+    "metrics:show-spans",
+    "metrics:group-by",
+    "request:stream-change",
   ],
   methods: {
     toggleErrorOnly() {
@@ -754,9 +802,15 @@ export default defineComponent({
         ? resultKeys(hits.value, sqlInfo.value.selectNames, sqlInfo.value.selectExplicit)
         : [],
     );
-    const sqlShape = computed<TracesSqlShape>(() =>
-      sqlInfo.value && hits.value.length ? resultShape(sqlKeys.value) : "spans",
-    );
+    const sqlRowsLoading = computed(() => searchObj.loading && !hits.value.length);
+    // Before any hit arrives, the select list decides the table, so span columns do not flash in first.
+    const sqlShape = computed<TracesSqlShape>(() => {
+      const info = sqlInfo.value;
+      if (!info) return "spans";
+      if (hits.value.length) return resultShape(sqlKeys.value, info.selectAll);
+      if (searchObj.loading && !info.selectAll) return resultShape(info.selectNames, false);
+      return "spans";
+    });
     const sqlColumns = computed(() => {
       const hint = t("traces.sqlMode.maybeInAll", {
         column: store.state.zoConfig?.all_fields_name || "_all",
@@ -764,7 +818,7 @@ export default defineComponent({
       const hints = Object.fromEntries(
         allNullColumns(hits.value, sqlKeys.value).map((key) => [key, hint]),
       );
-      return buildResultColumns(sqlKeys.value, hints);
+      return buildResultColumns(sqlKeys.value, hints, sqlInfo.value?.notDurationNames);
     });
     const offerAddTraceId = computed(
       () => sqlShape.value === "rows" && !!sqlInfo.value && canAddTraceId(sqlInfo.value),
@@ -836,6 +890,7 @@ export default defineComponent({
     ]);
 
     const groupsCount = ref<number | null>(null);
+    const groupsLoading = ref(false);
 
     const groupsColumns = computed(() => {
       if (!groupsShown.value) return [];
@@ -847,9 +902,19 @@ export default defineComponent({
     // The count runs after the rows, so until it answers there is no total to show.
     const countPending = computed(() => searchObj.data.queryResults?.countPending === true);
     const regionBusy = computed(() => props.pending || searchObj.loading || countPending.value);
-    const regionNoun = computed<RegionNoun>(() =>
-      searchObj.meta.searchMode === "spans" ? "spans" : "traces",
+    // With no total the pager still pages, up to one page past a full one.
+    const countUnavailable = computed(
+      () => !countPending.value && searchObj.data.queryResults?.countFailed === true,
     );
+    const regionNoun = computed<RegionNoun>(() => {
+      if (groupsShown.value) return "groups";
+      if (sqlRowsOnly.value) return "rows";
+      return searchObj.meta.searchMode === "spans" ? "spans" : "traces";
+    });
+    const regionCount = computed(() => {
+      if (groupsShown.value) return groupsCount.value ?? 0;
+      return sqlRowsOnly.value ? hits.value.length : resultTotal.value;
+    });
 
     // Another stream or mode is another count, so its previous value is never kept.
     // A failed count with nothing kept has no total; the page size is not one.
@@ -870,7 +935,11 @@ export default defineComponent({
     const countState = computed(() => countSettled.state.value);
     const headerDimmed = computed(() => countSettled.dimmed.value);
     const pagerShown = computed(
-      () => searchObj.meta.resultGrid.showPagination || countState.value.loading,
+      () =>
+        (searchObj.meta.resultGrid.showPagination ||
+          countState.value.loading ||
+          (countUnavailable.value && totalPages.value > 1)) &&
+        !sqlRowsOnly.value,
     );
     const pagerInert = computed(() => headerDimmed.value || countState.value.loading);
     const shownTotal = computed(() => {
@@ -901,6 +970,13 @@ export default defineComponent({
       { immediate: true },
     );
     const totalPages = computed(() => {
+      if (countUnavailable.value) {
+        return openEndedPageCount(
+          searchObj.data.resultGrid.currentPage + 1,
+          searchObj.data.queryResults?.hits?.length ?? 0,
+          searchObj.meta.resultGrid.rowsPerPage,
+        );
+      }
       const total = searchObj.data.queryResults?.total ?? settledTotal.value;
       return total && searchObj.meta.resultGrid.rowsPerPage
         ? Math.max(1, Math.ceil(total / searchObj.meta.resultGrid.rowsPerPage))
@@ -911,8 +987,9 @@ export default defineComponent({
     let pageShown = true;
     onDeactivated(() => (pageShown = false));
     onActivated(() => (pageShown = true));
+    // The Groups table loads its own rows after the main run, so the result waits for its count.
     const region = useRegionLoading({
-      busy: () => regionBusy.value,
+      busy: () => regionBusy.value || (groupsShown.value && groupsLoading.value),
       noun: () => regionNoun.value,
       error: () =>
         pageShown && searchObj.meta.refreshFailedAt && searchObj.meta.lastRunAt
@@ -924,7 +1001,9 @@ export default defineComponent({
       result: () =>
         !pageShown || searchObj.data.errorMsg?.trim()?.length || props.pending
           ? null
-          : resultText(t, { count: resultTotal.value, noun: regionNoun.value }),
+          : groupsShown.value && groupsCount.value === null
+            ? null
+            : resultText(t, { count: regionCount.value, noun: regionNoun.value }),
     });
 
     const resetRowSelection = () => {
@@ -967,8 +1046,16 @@ export default defineComponent({
       useLocalWrapTracesContent(searchObj.meta.resultGrid.wrapCells ? "true" : "false");
     }
 
-    function openComparison() {
-      metricsDashboardRef.value?.openComparison();
+    function openDrillDown() {
+      metricsDashboardRef.value?.openDrillDown();
+    }
+
+    function cancelDrillDown() {
+      metricsDashboardRef.value?.cancelDrillDown();
+    }
+
+    function closeDrillDown() {
+      metricsDashboardRef.value?.closeDrillDown();
     }
 
     const toggleFieldList = () => {
@@ -997,6 +1084,7 @@ export default defineComponent({
       histogramLoss,
       sqlInfo,
       sqlRowsOnly,
+      sqlRowsLoading,
       sqlShape,
       sqlColumns,
       matchAllFix,
@@ -1012,6 +1100,7 @@ export default defineComponent({
       searchPerformed,
       showHeader,
       countPending,
+      countUnavailable,
       countState,
       countLabel,
       countNoun,
@@ -1021,6 +1110,7 @@ export default defineComponent({
       shownErrorCount,
       regionBusy,
       regionNoun,
+      regionCount,
       region,
       rememberScrollTop,
       changePage,
@@ -1031,9 +1121,12 @@ export default defineComponent({
       spanControlsShown,
       groupByFields,
       groupsCount,
+      groupsLoading,
       groupsColumns,
       totalPages,
-      openComparison,
+      openDrillDown,
+      cancelDrillDown,
+      closeDrillDown,
       toggleWrapCells,
       toggleFieldList,
       formatLargeNumber,

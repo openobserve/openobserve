@@ -6,6 +6,10 @@ import { oncallRouteGuard } from "./oncallRouteGuard";
 import { slackRouteGuard } from "./slackRouteGuard";
 
 const Settings = () => import("@/components/settings/index.vue");
+const ASSISTANT_TAB_PAGES = new Map([
+  ["toolsets", "aiToolsets"],
+  ["memory", "aiMemory"],
+]);
 
 const useManagementRoutes = () => {
   const routes: any = [
@@ -93,6 +97,17 @@ const useManagementRoutes = () => {
       ],
     },
   ];
+
+  // Old assistant settings links: toolsets and memory have their own pages; pure Cloud registers neither.
+  const selfHosted = config.isEnterprise == "true" || config.isCloud != "true";
+  routes[0].children.push({
+    path: "assistant/:tab?",
+    redirect: (to: any) => ({
+      name: (selfHosted && ASSISTANT_TAB_PAGES.get(to.params.tab)) || "general",
+      params: {},
+      query: to.query,
+    }),
+  });
 
   // Shared stand-in page for any enterprise/cloud-only route this build
   // doesn't unlock — every `withFeatureGate` redirect lands here.
@@ -191,6 +206,18 @@ const useManagementRoutes = () => {
           meta: {
             keepAlive: true,
             titleKey: "aiToolset.header",
+            alsoLicenseFeature: "ai_assistant",
+          },
+          beforeEnter: withFeatureGate("aiToolsets", routeGuard),
+        }),
+        withLicenseFeature("ai_toolsets", {
+          path: "ai_memory",
+          name: "aiMemory",
+          component: () => import("@/components/settings/AiMemory.vue"),
+          meta: {
+            keepAlive: true,
+            titleKey: "aiMemory.header",
+            alsoLicenseFeature: "ai_assistant",
           },
           beforeEnter: withFeatureGate("aiToolsets", routeGuard),
         }),

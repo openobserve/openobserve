@@ -18,6 +18,12 @@ import { raw } from "@/types/i18n";
 import { useLocalWrapContent } from "@/utils/zincutils";
 import { TimePeriodUnit } from "@/ts/interfaces";
 import type { PageLoad, PageRequest, PendingPageSelection } from "@/utils/pageCrossing";
+import type {
+  DrillDownBaselineMode,
+  DrillDownPreset,
+  DrillDownRange,
+} from "@/plugins/logs/drilldown/types";
+import type { StoredDrillDownCustom } from "@/utils/logs/drillDownUrl";
 
 /**
  * Maximum number of search retries before giving up
@@ -108,8 +114,12 @@ export const DEFAULT_LOGS_CONFIG = {
   },
   meta: {
     logsVisualizeToggle: "logs" as const,
-    // Drill down picks; the dashboard remounts on every search and reads them back.
+    // Drill down state lives here so it survives remounts and round-trips the URL; dimensions are the pinned fields.
     drillDownDimensions: null as string[] | null,
+    drillDownSelection: null as DrillDownRange | null,
+    drillDownPreset: null as DrillDownPreset | null,
+    drillDownCustomSelection: null as StoredDrillDownCustom | null,
+    drillDownBaselineMode: "rest" as DrillDownBaselineMode,
     buildModeQueryEditorDisabled: false, // true when in build mode and customQuery is false
     // One-shot hand-off of a saved view's builder chart to BuildQueryPage; not persisted.
     savedBuildConfig: null as any,
@@ -218,14 +228,10 @@ export const DEFAULT_LOGS_CONFIG = {
       streamType: "logs",
       interestingFieldList: [] as string[],
       userDefinedSchema: [] as any[],
-      expandGroupRows: {} as any,
-      expandGroupRowsFieldCount: {} as any,
       filteredField: [] as any[],
       missingStreamMultiStreamFilter: [] as any[],
       pipelineQueryStream: [] as any[],
       selectedInterestingStreamFields: [] as string[],
-      interestingExpandedGroupRows: {} as any,
-      interestingExpandedGroupRowsFieldCount: {} as any,
     },
     resultGrid: {
       currentDateTime: new Date(),

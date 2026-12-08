@@ -13,12 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! Synthetics job API — called by probe agents via `o2syn_` token auth.
-//!
-//! Routes (all `bypass: true` in RBAC — authenticated via `o2syn_` token):
-//!   POST /api/synthetics/jobs/resolve
-//!   POST /api/synthetics/jobs/lease
-//!   POST /api/synthetics/jobs/ack
+//! Probe credentials span one org. Dispatcher credentials authorize one job attempt.
 
 // Step billing. `ack` COMPUTES the usage events and RETURNS them on
 // [`AckResponse`]; it never sends them — this crate has no edge to
@@ -185,6 +180,7 @@ pub(crate) mod billing {
                 hour: self.hour,
                 event_time_hour: self.event_time_hour.clone(),
                 org_id: self.org_id.clone(),
+                org_name: None,
                 // Left EMPTY on purpose — see the type doc above.
                 request_body: String::new(),
                 // The one field that survives aggregation as a SUM.
@@ -480,8 +476,13 @@ pub(crate) mod billing {
     }
 }
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt,
+    time::Duration,
+};
 
+use anyhow::Context;
 use config::meta::{
     self_reporting::usage::UsageData,
     synthetics::{
@@ -493,10 +494,15 @@ use config::meta::{
 use infra::{
     db::{get_orm_client_ro, get_orm_client_rw},
     table::{
-        org_ingestion_tokens, synthetics_checks, synthetics_jobs, synthetics_locations,
+        entity::synthetics_jobs as job_entity,
+        org_ingestion_tokens, synthetics_checks,
+        synthetics_jobs::{self, CompletionProof, complete_attempt},
+        synthetics_locations,
+        synthetics_probe_tokens::token_sha256,
         synthetics_runs,
     },
 };
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -507,6 +513,115 @@ use crate::{RESULTS_STREAM, STEP_RESULTS_STREAM};
 #[derive(Debug, Deserialize)]
 pub struct ResolveRequest {
     pub job_id: String,
+    #[serde(default)]
+    pub lease_token: Option<PresentedLease>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(transparent)]
+pub struct PresentedLease(String);
+
+impl PresentedLease {
+    pub fn new(token: String) -> Self {
+        Self(token)
+    }
+
+    pub fn sha256(&self) -> String {
+        token_sha256(self.expose())
+    }
+
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for PresentedLease {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("PresentedLease(..)")
+    }
+}
+
+pub struct LeasePrincipal {
+    pub org: String,
+    pub job_id: String,
+    pub attempt: i32,
+    pub lease_sha256: String,
+}
+
+impl fmt::Debug for LeasePrincipal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LeasePrincipal")
+            .field("org", &self.org)
+            .field("job_id", &self.job_id)
+            .field("attempt", &self.attempt)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A probe's o2syn_ token belongs to the path org. A dispatcher lease grants one job attempt.
+#[derive(Debug)]
+pub enum JobCaller {
+    Probe { org: String },
+    Lease(LeasePrincipal),
+}
+
+impl JobCaller {
+    pub fn org(&self) -> &str {
+        match self {
+            Self::Probe { org } => org,
+            Self::Lease(principal) => &principal.org,
+        }
+    }
+
+    fn check_job_id(&self, job_id: &str) -> Result<(), AttemptError> {
+        if let Self::Lease(principal) = self
+            && principal.job_id != job_id
+        {
+            return Err(AttemptError::OtherJob);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AttemptError {
+    NotFound,
+    WrongOrg,
+    OtherJob,
+    Superseded,
+    LeaseRequired,
+    KeyOutsideAttempt,
+    Unavailable,
+    BadRequest(String),
+}
+
+impl fmt::Display for AttemptError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::NotFound => "job not found",
+            Self::WrongOrg => "forbidden: job does not belong to this org",
+            Self::OtherJob => "lease is for another job",
+            Self::Superseded => "lease_superseded",
+            Self::LeaseRequired => "forbidden: lease_required",
+            Self::KeyOutsideAttempt => "forbidden: artifact key is outside this attempt",
+            Self::Unavailable => "job lookup failed",
+            Self::BadRequest(message) => message,
+        })
+    }
+}
+
+impl std::error::Error for AttemptError {}
+
+pub(crate) struct BoundAttempt {
+    pub row: job_entity::Model,
+    pub attempt: i32,
+    pub lease_sha256: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tokenless {
+    Allow,
+    RefuseLeased,
 }
 
 /// Viewport dimensions delivered to the probe so it doesn't need hardcoded device tables.
@@ -525,6 +640,13 @@ pub struct BrowserDeviceEntry {
     pub engine: String,
     pub device: String,
     pub viewport: Viewport,
+}
+
+#[derive(Deserialize)]
+struct StoredBrowserDevice {
+    execution_id: String,
+    engine: String,
+    device: String,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -589,14 +711,9 @@ pub struct IngestInfo {
 #[derive(Debug, Deserialize)]
 pub struct AckRequest {
     pub job_id: String,
-    /// The acking probe's agent id — the same value it sent as `claimed_by` on
-    /// lease. The server completes the job only if the row is still leased to it.
-    ///
-    /// `Option` on purpose, and it must stay optional until both probes are
-    /// deployed: a probe built before this field existed acks without it, and
-    /// rejecting those acks would throw away every result in the meantime. An ack
-    /// without it falls back to the status guard alone — exactly the behaviour
-    /// before this change, so an old probe is no worse off than it was.
+    #[serde(default)]
+    pub lease_token: Option<PresentedLease>,
+    /// Older probes omit their agent id, so only check ownership when it is present.
     #[serde(default)]
     pub claimed_by: Option<String>,
     /// Check result status from the probe: "up" | "warning" | "down" | "error"
@@ -676,45 +793,11 @@ pub struct AckBatchRequest {
     pub acks: Vec<AckRequest>,
 }
 
-fn artifact_key(
-    org_id: &str,
-    synthetics_id: &str,
-    run_id: &str,
-    job_id: &str,
-    execution_id: Option<&str>,
-    attempt: u32,
-    name: &str,
-) -> String {
-    let now = chrono::Utc::now();
-    // run_id groups all artifacts of one scheduled slot under one prefix so
-    // per-run listing/cleanup is a prefix op.
-    // Leaf: execution_id for browser checks (one per engine+device combo),
-    // job_id for protocol checks (single execution per job).
-    let id = execution_id.unwrap_or(job_id);
-    // Every attempt of one execution writes the same file names, so a retried
-    // run would silently overwrite the earlier attempt's screenshots. Attempt 0
-    // keeps the historical key so nothing already stored moves.
-    let name = if attempt == 0 {
-        name.to_string()
-    } else {
-        format!("attempt-{attempt}-{name}")
-    };
-    format!(
-        "synthetics/{}/{}/{}/{}/{}/{}/{}/{}",
-        org_id,
-        synthetics_id,
-        now.format("%Y"),
-        now.format("%m"),
-        now.format("%d"),
-        run_id,
-        id,
-        name,
-    )
-}
-
 #[derive(Debug, Deserialize)]
 pub struct ArtifactUrlsRequest {
     pub job_id: String,
+    #[serde(default)]
+    pub lease_token: Option<PresentedLease>,
     /// execution_id for the specific engine+device execution — used as the S3 key namespace.
     /// Required for browser checks; omitted for protocol checks (falls back to job_id).
     pub execution_id: Option<String>,
@@ -755,42 +838,135 @@ pub struct ArtifactUrlsResponse {
     pub evidence: Option<ArtifactUploadRef>,
 }
 
+/// The job's scheduled date keeps every artifact under one prefix across midnight.
+pub(crate) fn artifact_prefix(
+    org_id: &str,
+    synthetics_id: &str,
+    scheduled_ts_us: i64,
+    run_id: &str,
+    leaf: &str,
+    dispatch_attempt: i32,
+) -> String {
+    let date = chrono::DateTime::from_timestamp_micros(scheduled_ts_us)
+        .unwrap_or_else(chrono::Utc::now)
+        .format("%Y/%m/%d");
+    let prefix = format!("synthetics/{org_id}/{synthetics_id}/{date}/{run_id}/{leaf}/");
+    if dispatch_attempt > 0 {
+        format!("{prefix}d{dispatch_attempt}/")
+    } else {
+        prefix
+    }
+}
+
+fn artifact_key(prefix: &str, retry: u32, name: &str) -> String {
+    if retry == 0 {
+        format!("{prefix}{name}")
+    } else {
+        format!("{prefix}attempt-{retry}-{name}")
+    }
+}
+
+fn upload_ttl(
+    deadline: Option<i64>,
+    now_us: i64,
+    signing_time_us: i64,
+) -> Result<Duration, AttemptError> {
+    let max = Duration::from_secs(30 * 60);
+    let Some(deadline) = deadline else {
+        return Ok(max);
+    };
+    let remaining = deadline.saturating_sub(now_us);
+    // The storage signers encode lifetimes in whole seconds.
+    if remaining < 1_000_000 {
+        return Err(AttemptError::Superseded);
+    }
+    let budget = remaining.saturating_sub(signing_time_us).max(1_000_000);
+    Ok(max.min(Duration::from_secs(budget as u64 / 1_000_000)))
+}
+
+async fn presign_upload(key: &str, deadline: Option<i64>) -> anyhow::Result<reqwest::Url> {
+    let mut signing_time_us = 0;
+    for _ in 0..2 {
+        let start = config::utils::time::now_micros();
+        let ttl = upload_ttl(deadline, start, signing_time_us)?;
+        let url = infra::storage::presign_url(key, reqwest::Method::PUT, ttl).await?;
+        let finish = config::utils::time::now_micros();
+        // The signer can fetch credentials before starting the TTL. Its return time bounds
+        // issuance.
+        if ttl <= upload_ttl(deadline, finish, 0)? {
+            return Ok(url);
+        }
+        signing_time_us = finish.saturating_sub(start);
+    }
+    anyhow::bail!("could not sign an upload URL within its lease")
+}
+
+fn stored_devices(row: &job_entity::Model) -> Result<Vec<StoredBrowserDevice>, AttemptError> {
+    match row.browser_devices.as_deref() {
+        None | Some("") => Ok(Vec::new()),
+        Some(json) => serde_json::from_str(json).map_err(|e| {
+            log::error!("[synthetics] browser devices job_id={}: {e}", row.id);
+            AttemptError::Unavailable
+        }),
+    }
+}
+
+fn artifact_leaf(
+    row: &job_entity::Model,
+    execution_id: Option<&str>,
+) -> Result<String, AttemptError> {
+    let devices = stored_devices(row)?;
+    if devices.is_empty() && execution_id.is_none_or(|id| id == row.id) {
+        return Ok(row.id.clone());
+    }
+    if let Some(id) = execution_id
+        && devices.iter().any(|device| device.execution_id == id)
+    {
+        return Ok(id.to_owned());
+    }
+    Err(AttemptError::BadRequest(
+        "invalid execution_id for job".into(),
+    ))
+}
+
 pub async fn artifact_urls(
     req: ArtifactUrlsRequest,
-    token_org: &str,
+    caller: &JobCaller,
 ) -> anyhow::Result<ArtifactUrlsResponse> {
-    let conn = get_orm_client_ro().await;
-
-    let check = synthetics_jobs::get_by_id(conn, &req.job_id)
-        .await
-        .map_err(|e| anyhow::anyhow!(e.to_string()))?
-        .ok_or_else(|| anyhow::anyhow!("job not found: {}", req.job_id))?;
-
-    // Tenant boundary — same as resolve/ack.
-    if check.org_id != token_org {
-        anyhow::bail!(
-            "forbidden: job {:?} does not belong to this org",
-            req.job_id
-        );
-    }
-
+    let conn = get_orm_client_rw().await;
+    let bound = bind_attempt(
+        conn,
+        caller,
+        req.lease_token.as_ref(),
+        &req.job_id,
+        config::utils::time::now_micros(),
+        Tokenless::RefuseLeased,
+    )
+    .await?;
+    let check = &bound.row;
+    let leaf = artifact_leaf(check, req.execution_id.as_deref())?;
+    let prefix = artifact_prefix(
+        &check.org_id,
+        &check.synthetics_id,
+        check.scheduled_ts,
+        &check.run_id,
+        &leaf,
+        bound.attempt,
+    );
     let is_local = config::is_local_disk_storage();
-    let expires = std::time::Duration::from_secs(30 * 60);
-
-    let exec_id = req.execution_id.as_deref();
+    let lease_deadline = if bound.lease_sha256.is_some() {
+        Some(check.lease_expires_at.ok_or(AttemptError::Superseded)?)
+    } else {
+        None
+    };
 
     let mut screenshots = Vec::with_capacity(req.screenshots.len());
     for step_id in &req.screenshots {
         let name = format!("screenshot-{step_id}.png");
-        let key = artifact_key(
-            &check.org_id,
-            &check.synthetics_id,
-            &check.run_id,
-            &req.job_id,
-            exec_id,
-            req.attempt,
-            &name,
-        );
+        if name.contains(['/', '\\']) || name.contains("..") {
+            return Err(AttemptError::BadRequest("invalid screenshot step_id".into()).into());
+        }
+        let key = artifact_key(&prefix, req.attempt, &name);
         if is_local {
             screenshots.push(ArtifactUploadRef {
                 step_id: Some(step_id.clone()),
@@ -803,9 +979,9 @@ pub async fn artifact_urls(
                 key,
             });
         } else {
-            let url = infra::storage::presign_url(&key, reqwest::Method::PUT, expires)
+            let url = presign_upload(&key, lease_deadline)
                 .await
-                .map_err(|e| anyhow::anyhow!("presign screenshot: {e}"))?;
+                .context("presign screenshot")?;
             screenshots.push(ArtifactUploadRef {
                 step_id: Some(step_id.clone()),
                 upload_url: Some(url.to_string()),
@@ -816,15 +992,7 @@ pub async fn artifact_urls(
     }
 
     let trace = if req.trace {
-        let key = artifact_key(
-            &check.org_id,
-            &check.synthetics_id,
-            &check.run_id,
-            &req.job_id,
-            exec_id,
-            req.attempt,
-            "trace.zip",
-        );
+        let key = artifact_key(&prefix, req.attempt, "trace.zip");
         // TODO: trace viewing requires design discussion for the end user UI (embedded viewer vs
         // external)
         if is_local {
@@ -839,9 +1007,9 @@ pub async fn artifact_urls(
                 key,
             })
         } else {
-            let url = infra::storage::presign_url(&key, reqwest::Method::PUT, expires)
+            let url = presign_upload(&key, lease_deadline)
                 .await
-                .map_err(|e| anyhow::anyhow!("presign trace: {e}"))?;
+                .context("presign trace")?;
             Some(ArtifactUploadRef {
                 step_id: None,
                 upload_url: Some(url.to_string()),
@@ -856,15 +1024,7 @@ pub async fn artifact_urls(
     // Same shape as the trace above: NDJSON rather than a zip, and named so the
     // key is self-describing in object storage.
     let evidence = if req.evidence {
-        let key = artifact_key(
-            &check.org_id,
-            &check.synthetics_id,
-            &check.run_id,
-            &req.job_id,
-            exec_id,
-            req.attempt,
-            "evidence.ndjson",
-        );
+        let key = artifact_key(&prefix, req.attempt, "evidence.ndjson");
         if is_local {
             Some(ArtifactUploadRef {
                 step_id: None,
@@ -877,9 +1037,9 @@ pub async fn artifact_urls(
                 key,
             })
         } else {
-            let url = infra::storage::presign_url(&key, reqwest::Method::PUT, expires)
+            let url = presign_upload(&key, lease_deadline)
                 .await
-                .map_err(|e| anyhow::anyhow!("presign evidence: {e}"))?;
+                .context("presign evidence")?;
             Some(ArtifactUploadRef {
                 step_id: None,
                 upload_url: Some(url.to_string()),
@@ -901,6 +1061,122 @@ pub async fn artifact_urls(
         trace,
         evidence,
     })
+}
+
+pub async fn authorize_upload(
+    caller: &JobCaller,
+    presented: Option<&PresentedLease>,
+    key: &str,
+) -> Result<(), AttemptError> {
+    let conn = get_orm_client_rw().await;
+    authorize_upload_in(
+        conn,
+        caller,
+        presented,
+        key,
+        config::utils::time::now_micros(),
+    )
+    .await
+}
+
+pub(crate) async fn authorize_upload_in<C: ConnectionTrait>(
+    conn: &C,
+    caller: &JobCaller,
+    presented: Option<&PresentedLease>,
+    key: &str,
+    now_us: i64,
+) -> Result<(), AttemptError> {
+    use job_entity::Column;
+
+    let invalid_key = || AttemptError::BadRequest("invalid artifact key".into());
+    let parts: Vec<_> = key.split('/').collect();
+    let ["synthetics", org, sid, _, _, _, run, leaf, first, ..] = parts.as_slice() else {
+        return Err(invalid_key());
+    };
+    if *org != caller.org()
+        || first.is_empty()
+        || key.contains("..")
+        || key.contains("//")
+        || key.contains('\\')
+    {
+        return Err(invalid_key());
+    }
+
+    let rows = job_entity::Entity::find()
+        .filter(Column::OrgId.eq(*org))
+        .filter(Column::SyntheticsId.eq(*sid))
+        .filter(Column::RunId.eq(*run))
+        .all(conn)
+        .await
+        .map_err(|e| {
+            log::error!("[synthetics] artifact job lookup run_id={run}: {e}");
+            AttemptError::Unavailable
+        })?;
+    for row in rows {
+        if row.id != *leaf
+            && !stored_devices(&row)?
+                .iter()
+                .any(|device| device.execution_id == *leaf)
+        {
+            continue;
+        }
+        let bound = bind_attempt(
+            conn,
+            caller,
+            presented,
+            &row.id,
+            now_us,
+            Tokenless::RefuseLeased,
+        )
+        .await?;
+        if bound.lease_sha256.is_some() {
+            let prefix =
+                artifact_prefix(org, sid, bound.row.scheduled_ts, run, leaf, bound.attempt);
+            if !key
+                .strip_prefix(&prefix)
+                .is_some_and(|name| !name.is_empty() && name != "." && !name.contains('/'))
+            {
+                return Err(AttemptError::KeyOutsideAttempt);
+            }
+        }
+        return Ok(());
+    }
+    Err(AttemptError::NotFound)
+}
+
+/// A leased resolve answers only while its attempt is still live under the presented lease.
+async fn require_live_lease(
+    conn: &sea_orm::DatabaseConnection,
+    bound: &BoundAttempt,
+    now_us: i64,
+) -> anyhow::Result<()> {
+    if bound.lease_sha256.is_none() {
+        return Ok(());
+    }
+    let row = job_entity::Entity::find_by_id(&bound.row.id)
+        .filter(job_entity::Column::OrgId.eq(&bound.row.org_id))
+        .one(conn)
+        .await?
+        .ok_or(AttemptError::Superseded)?;
+    if !attempt_still_live(&row, bound, now_us) {
+        return Err(AttemptError::Superseded.into());
+    }
+    Ok(())
+}
+
+fn attempt_still_live(row: &job_entity::Model, bound: &BoundAttempt, now_us: i64) -> bool {
+    if row.dispatch_attempts != bound.attempt {
+        return false;
+    }
+    let Some(hash) = &bound.lease_sha256 else {
+        return true;
+    };
+    row.status == 1
+        && row.lease_expires_at.is_some_and(|expiry| expiry > now_us)
+        && row
+            .lease_token_sha256
+            .as_deref()
+            .is_some_and(|s| config::utils::str::constant_time_eq(s.as_bytes(), hash.as_bytes()))
 }
 
 // ── Artifact download: presigned URLs for the UI ─────────────────────────────
@@ -930,11 +1206,8 @@ pub struct PresignArtifactsResponse {
     pub urls: Vec<PresignedArtifact>,
 }
 
-/// Batch-signs download URLs for artifacts of one synthetic.
-///
-/// Every key must live under `synthetics/{org_id}/{synthetics_id}/` — the org
-/// and synthetic come from the authenticated route, so a caller can only sign
-/// keys belonging to that synthetic (no cross-org/bucket access).
+/// Batch-signs artifact URLs; every key must sit under `synthetics/{org_id}/{synthetics_id}/`
+/// from the authenticated route, so a caller never signs another org's keys.
 pub async fn presign_artifacts(
     org_id: &str,
     synthetics_id: &str,
@@ -1004,12 +1277,8 @@ pub struct AckResponse {
     pub location: String,
     pub pool: String,
     pub trigger_type: String,
-    /// Whether this completed run should notify, and with what.
-    ///
-    /// The caller used to notify on every completed run that had a destination,
-    /// which ignored `alert_if_fails` and `cooldown_mins` entirely. The
-    /// decision belongs here because it needs the persisted failure streak,
-    /// which only the ack path holds.
+    /// Whether this run should notify, decided here because it needs the persisted
+    /// failure streak (`alert_if_fails`, `cooldown_mins`) that only the ack path holds.
     pub alert: AlertDecision,
     /// Runs that had failed back to back when `alert` was resolved. 0 unless
     /// firing — a notification that says "failing" is more useful when it also
@@ -1056,6 +1325,13 @@ pub struct AckResponse {
     /// The check's template override; server-side only.
     #[serde(skip)]
     pub template: Option<String>,
+}
+
+/// An ack's answer; `applied` is false when the completion matched no row (stale or duplicate).
+#[derive(Debug)]
+pub struct AckOutcome {
+    pub response: AckResponse,
+    pub applied: bool,
 }
 
 /// The notification a completed run should send, resolved against the check's
@@ -1114,32 +1390,90 @@ struct ComposedJourney {
 
 // ── Service functions (called by OSS handlers) ────────────────────────────────
 
-/// Returns full synthetic config for a pending check so the probe knows what to execute.
-///
-/// Credentials stored AES-encrypted at rest are decrypted here with the org DEK
-/// and returned as plain `env_inject` key-value pairs. This is safe because:
-///   - The job API is only reachable over TLS (required for all O2 deployments).
-///   - The `o2syn_` probe token is scoped to this org only.
-///
-/// `check.auth` is redacted in the response — the probe reads credentials from
-/// `env_inject` only so the encrypted blob never leaves the backend.
-pub async fn resolve(req: ResolveRequest, token_org: &str) -> anyhow::Result<ResolveResponse> {
-    let conn = get_orm_client_rw().await;
+pub(crate) async fn bind_attempt<C: ConnectionTrait>(
+    conn: &C,
+    caller: &JobCaller,
+    presented: Option<&PresentedLease>,
+    job_id: &str,
+    now_us: i64,
+    tokenless: Tokenless,
+) -> Result<BoundAttempt, AttemptError> {
+    caller.check_job_id(job_id)?;
+    // Another org's job reads as absent, so a probe cannot tell it from a missing one.
+    let row = job_entity::Entity::find_by_id(job_id)
+        .filter(job_entity::Column::OrgId.eq(caller.org()))
+        .one(conn)
+        .await
+        .map_err(|e| {
+            log::error!("[synthetics] lease lookup job_id={job_id}: {e}");
+            AttemptError::Unavailable
+        })?
+        .ok_or(AttemptError::NotFound)?;
+    if row.org_id != caller.org() {
+        return Err(AttemptError::WrongOrg);
+    }
 
-    let check = synthetics_jobs::get_by_id(conn, &req.job_id)
+    let lease_sha256 = match caller {
+        JobCaller::Lease(principal) => Some(principal.lease_sha256.clone()),
+        JobCaller::Probe { .. } => presented.map(PresentedLease::sha256),
+    };
+    let bound = BoundAttempt {
+        attempt: row.dispatch_attempts,
+        row,
+        lease_sha256,
+    };
+    if let JobCaller::Lease(principal) = caller
+        && principal.attempt != bound.attempt
+    {
+        return Err(AttemptError::Superseded);
+    }
+    let stored = bound.row.lease_token_sha256.as_deref();
+    if let Some(hash) = &bound.lease_sha256 {
+        if bound.row.status != 1
+            || bound
+                .row
+                .lease_expires_at
+                .is_none_or(|expiry| expiry <= now_us)
+            || !stored.is_some_and(|s| {
+                config::utils::str::constant_time_eq(s.as_bytes(), hash.as_bytes())
+            })
+        {
+            return Err(AttemptError::Superseded);
+        }
+    } else if stored.is_some() && tokenless == Tokenless::RefuseLeased {
+        return Err(AttemptError::LeaseRequired);
+    }
+    Ok(bound)
+}
+
+/// Authorization must precede decryption because the probe receives plaintext credentials in
+/// `env_inject` over TLS.
+pub async fn resolve(req: ResolveRequest, caller: &JobCaller) -> anyhow::Result<ResolveResponse> {
+    resolve_at(req, caller, config::utils::time::now_micros()).await
+}
+
+pub(crate) async fn resolve_at(
+    req: ResolveRequest,
+    caller: &JobCaller,
+    now: i64,
+) -> anyhow::Result<ResolveResponse> {
+    let conn = get_orm_client_rw().await;
+    let started = std::time::Instant::now();
+
+    let bound = bind_attempt(
+        conn,
+        caller,
+        req.lease_token.as_ref(),
+        &req.job_id,
+        now,
+        Tokenless::Allow,
+    )
+    .await
+    .map_err(anyhow::Error::new)?;
+    let check = synthetics_jobs::get_by_id(conn, &bound.row.id)
         .await
         .map_err(|e| anyhow::anyhow!(e.to_string()))?
-        .ok_or_else(|| anyhow::anyhow!("job not found: {}", req.job_id))?;
-
-    // Tenant boundary: the caller's token org must own the job. `job_id` is a
-    // KSUID that leaks into result streams and logs, so without this a valid
-    // token from another org could resolve this job's decrypted secrets.
-    if check.org_id != token_org {
-        anyhow::bail!(
-            "forbidden: job {:?} does not belong to this org",
-            req.job_id
-        );
-    }
+        .ok_or(AttemptError::NotFound)?;
 
     // Definition only (config/secrets/type) — served from the definition cache.
     let mut synthetic = synthetics_checks::get_cached(conn, &check.org_id, &check.synthetics_id)
@@ -1238,15 +1572,7 @@ pub async fn resolve(req: ResolveRequest, token_org: &str) -> anyhow::Result<Res
         c.value = String::new();
     }
 
-    // Deserialise browser_devices from the job row, then enrich each entry with
-    // the viewport dimensions from env config so the probe doesn't need a local
-    // device table.
-    #[derive(Deserialize)]
-    struct StoredBrowserDevice {
-        execution_id: String,
-        engine: String,
-        device: String,
-    }
+    // Viewports come from env config so the probe needs no local device table.
     let raw_devices: Vec<StoredBrowserDevice> = check
         .browser_devices
         .as_deref()
@@ -1309,6 +1635,8 @@ pub async fn resolve(req: ResolveRequest, token_org: &str) -> anyhow::Result<Res
             token: t.token,
         });
 
+    let elapsed = i64::try_from(started.elapsed().as_micros()).unwrap_or(i64::MAX);
+    require_live_lease(conn, &bound, now.saturating_add(elapsed)).await?;
     Ok(ResolveResponse {
         job_id: req.job_id,
         run_id: check.run_id,
@@ -1992,21 +2320,26 @@ pub(crate) async fn publish_check_status(done: &synthetics_runs::RunFinalized) {
 /// Marks the job complete, increments the run counter, and returns context for
 /// notifications. Returns `run_complete = true` when all jobs in the run have
 /// acked.
-pub async fn ack(req: AckRequest, token_org: &str) -> anyhow::Result<AckResponse> {
+pub async fn ack(req: AckRequest, caller: &JobCaller) -> anyhow::Result<AckResponse> {
+    ack_attempt(req, caller)
+        .await
+        .map(|outcome| outcome.response)
+}
+
+/// Like [`ack`], and says whether the completion changed a row: settlement publishes only then.
+pub async fn ack_attempt(req: AckRequest, caller: &JobCaller) -> anyhow::Result<AckOutcome> {
+    caller.check_job_id(&req.job_id)?;
     let conn = get_orm_client_rw().await;
 
     // Fetch the leased row first for context (location, check_id, org_id).
     let check = synthetics_jobs::get_by_id(conn, &req.job_id)
         .await
         .map_err(|e| anyhow::anyhow!(e.to_string()))?
-        .ok_or_else(|| anyhow::anyhow!("job not found: {}", req.job_id))?;
+        .ok_or(AttemptError::NotFound)?;
 
     // Tenant boundary — same as resolve.
-    if check.org_id != token_org {
-        anyhow::bail!(
-            "forbidden: job {:?} does not belong to this org",
-            req.job_id
-        );
+    if check.org_id != caller.org() {
+        return Err(AttemptError::WrongOrg.into());
     }
 
     // Convert probe status string to SyntheticStatus DB integer.
@@ -2035,16 +2368,24 @@ pub async fn ack(req: AckRequest, token_org: &str) -> anyhow::Result<AckResponse
         .to_string()
     });
 
-    // Mark job complete. `None` means the ack did not apply: the job was no longer
-    // Claimed (a duplicate ack), or it is claimed by a different agent now (a late
-    // ack from a holder the reaper already evicted).
-    let acked = synthetics_jobs::ack_complete(
+    let presented_hash;
+    let proof = match caller {
+        JobCaller::Lease(principal) => CompletionProof::Lease(&principal.lease_sha256),
+        JobCaller::Probe { .. } => {
+            presented_hash = req.lease_token.as_ref().map(PresentedLease::sha256);
+            presented_hash
+                .as_deref()
+                .map_or(CompletionProof::Tokenless, CompletionProof::Lease)
+        }
+    };
+    let acked = complete_attempt(
         conn,
         &req.job_id,
         job_status,
         result_json.as_deref(),
         now_us,
         req.claimed_by.as_deref(),
+        proof,
     )
     .await
     .map_err(|e| anyhow::anyhow!(e.to_string()))?;
@@ -2061,7 +2402,10 @@ pub async fn ack(req: AckRequest, token_org: &str) -> anyhow::Result<AckResponse
             claimed_by = req.claimed_by.as_deref().unwrap_or("<not sent>"),
             "[synthetics] stale_lease: ack dropped, job is no longer claimed by this agent"
         );
-        return Ok(stale_lease_response(req.job_id, req.trigger_type, check));
+        return Ok(AckOutcome {
+            response: stale_lease_response(req.job_id, req.trigger_type, check),
+            applied: false,
+        });
     }
 
     // A failure waits for one confirm job from the same location before it counts. The confirm
@@ -2224,33 +2568,36 @@ pub async fn ack(req: AckRequest, token_org: &str) -> anyhow::Result<AckResponse
         Vec::new()
     };
 
-    Ok(AckResponse {
-        run_complete,
-        run_status,
-        job_count,
-        org_id: check.org_id,
-        job_id: req.job_id,
-        run_id: check.run_id,
-        synthetics_id: check.synthetics_id,
-        synthetics_name: synthetic.name,
-        synthetic_type,
-        target: synthetic.target,
-        destinations: synthetic.destinations,
-        location: check.location,
-        pool: check.pool,
-        trigger_type: req.trigger_type,
-        alert,
-        // Echoed straight back so the notification can name the condition.
-        status_reason: merged.map_or(req.status_reason.clone(), |m| m.1.map(str::to_owned)),
-        consecutive_failures,
-        failing_locations,
-        passing_locations,
-        usage_events,
-        failing_environments,
-        suppressed_by,
-        coverage,
-        gap_notice,
-        template: synthetic.template.clone(),
+    Ok(AckOutcome {
+        response: AckResponse {
+            run_complete,
+            run_status,
+            job_count,
+            org_id: check.org_id,
+            job_id: req.job_id,
+            run_id: check.run_id,
+            synthetics_id: check.synthetics_id,
+            synthetics_name: synthetic.name,
+            synthetic_type,
+            target: synthetic.target,
+            destinations: synthetic.destinations,
+            location: check.location,
+            pool: check.pool,
+            trigger_type: req.trigger_type,
+            alert,
+            // Echoed straight back so the notification can name the condition.
+            status_reason: merged.map_or(req.status_reason.clone(), |m| m.1.map(str::to_owned)),
+            consecutive_failures,
+            failing_locations,
+            passing_locations,
+            usage_events,
+            failing_environments,
+            suppressed_by,
+            coverage,
+            gap_notice,
+            template: synthetic.template.clone(),
+        },
+        applied: true,
     })
 }
 
@@ -2542,6 +2889,349 @@ async fn resolve_alert<C: sea_orm::ConnectionTrait>(
 
 #[cfg(test)]
 mod tests {
+    mod attempt_binding {
+        use infra::table::entity::synthetics_jobs::{ActiveModel, Entity};
+        use sea_orm::{
+            ActiveModelTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection,
+            Schema, Set,
+        };
+
+        use super::*;
+
+        const NOW: i64 = 200;
+        const BROWSER_DEVICES: &str =
+            r#"[{"execution_id":"E","engine":"chromium","device":"desktop"}]"#;
+
+        #[test]
+        fn attempt_authorization_never_reads_a_replica() {
+            let source = include_str!("job_api.rs");
+            for signature in [
+                "\npub async fn artifact_urls(",
+                "\npub async fn resolve(",
+                "\npub(crate) async fn bind_attempt<",
+                "\npub async fn authorize_upload(",
+            ] {
+                let (_, function) = source.split_once(signature).expect(signature);
+                let (body, _) = function.split_once("\n}").expect(signature);
+                assert!(!body.contains("get_orm_client_ro"), "{signature}");
+            }
+        }
+
+        async fn jobs_db() -> DatabaseConnection {
+            let mut options = ConnectOptions::new("sqlite::memory:");
+            options.max_connections(1);
+            let db = Database::connect(options).await.unwrap();
+            let backend = db.get_database_backend();
+            let schema = Schema::new(backend);
+            for table in [
+                schema.create_table_from_entity(Entity),
+                schema.create_table_from_entity(infra::table::entity::synthetics_checks::Entity),
+            ] {
+                db.execute(backend.build(&table)).await.unwrap();
+            }
+            db
+        }
+
+        async fn insert_job(db: &DatabaseConnection, hash: Option<String>) -> ActiveModel {
+            ActiveModel {
+                id: Set("job".into()),
+                synthetics_id: Set("check".into()),
+                synthetics_name: Set("check".into()),
+                org_id: Set("org".into()),
+                location: Set("test".into()),
+                pool: Set("pool".into()),
+                scheduled_ts: Set(NOW - 1),
+                valid_until: Set(NOW + 100),
+                status: Set(1),
+                lease_expires_at: Set(Some(NOW + 1)),
+                dispatch_attempts: Set(2),
+                run_id: Set("run".into()),
+                steps_configured: Set(1),
+                metadata: Set("{}".into()),
+                lease_token_sha256: Set(hash),
+                ..Default::default()
+            }
+            .insert(db)
+            .await
+            .unwrap()
+            .into()
+        }
+
+        fn principal(token: &PresentedLease) -> LeasePrincipal {
+            LeasePrincipal {
+                org: "org".into(),
+                job_id: "job".into(),
+                attempt: 2,
+                lease_sha256: token.sha256(),
+            }
+        }
+
+        #[test]
+        fn upload_expiration_accounts_for_time_spent_signing() {
+            let end = Some(5_000_000);
+            let first = upload_ttl(end, 0, 0).unwrap();
+            assert_eq!(first, Duration::from_secs(5));
+            assert!(first > upload_ttl(end, 2_000_000, 0).unwrap());
+            let retry = upload_ttl(end, 2_000_000, 2_000_000).unwrap();
+            assert_eq!(retry, upload_ttl(end, 4_000_000, 0).unwrap());
+            assert_eq!(upload_ttl(end, 4_000_001, 0), Err(AttemptError::Superseded));
+            assert_eq!(upload_ttl(end, 5_000_000, 0), Err(AttemptError::Superseded));
+            for deadline in [None, Some(3_600_000_000)] {
+                assert_eq!(
+                    upload_ttl(deadline, 0, 0).unwrap(),
+                    Duration::from_secs(1_800)
+                );
+            }
+        }
+
+        #[test]
+        fn artifacts_share_the_jobs_scheduled_date_across_midnight() {
+            let scheduled = 1_704_067_199_999_999;
+            let key = |name| {
+                let prefix = artifact_prefix("org", "check", scheduled, "run", "job", 0);
+                artifact_key(&prefix, 0, name)
+            };
+            let prefix = "synthetics/org/check/2023/12/31/run/job/";
+            assert_eq!(key("before.png"), format!("{prefix}before.png"));
+            assert_eq!(key("after.png"), format!("{prefix}after.png"));
+        }
+
+        #[tokio::test]
+        async fn artifact_leaves_belong_to_the_job_and_retries_keep_their_names() {
+            let db = jobs_db().await;
+            let mut job = insert_job(&db, None).await;
+            job.browser_devices = Set(Some(BROWSER_DEVICES.into()));
+            let mut row = job.update(&db).await.unwrap();
+            let leaf = artifact_leaf(&row, Some("E")).unwrap();
+            let prefix = artifact_prefix(
+                &row.org_id,
+                &row.synthetics_id,
+                row.scheduled_ts,
+                &row.run_id,
+                &leaf,
+                row.dispatch_attempts,
+            );
+            assert_eq!(prefix, "synthetics/org/check/1970/01/01/run/E/d2/");
+            assert_eq!(
+                artifact_key(&prefix, 3, "trace.zip"),
+                format!("{prefix}attempt-3-trace.zip")
+            );
+            for execution in [None, Some("J")] {
+                assert!(matches!(
+                    artifact_leaf(&row, execution),
+                    Err(AttemptError::BadRequest(_))
+                ));
+            }
+            for devices in [None, Some("[]".to_owned())] {
+                row.browser_devices = devices;
+                assert_eq!(artifact_leaf(&row, None).unwrap(), "job");
+                assert_eq!(artifact_leaf(&row, Some("job")).unwrap(), "job");
+                assert!(matches!(
+                    artifact_leaf(&row, Some("E")),
+                    Err(AttemptError::BadRequest(_))
+                ));
+            }
+        }
+
+        #[tokio::test]
+        async fn completion_matches_only_the_live_dispatcher_attempt_once() {
+            let db = jobs_db().await;
+            let previous = token_sha256("previous");
+            let current = token_sha256("current");
+            let mut job = insert_job(&db, Some(current.clone())).await;
+            job.claimed_by = Set(Some("dispatcher-node".into()));
+            job.lease_issuer = Set(Some("dispatcher".into()));
+            job.update(&db).await.unwrap();
+
+            let complete =
+                |now, owner, proof| complete_attempt(&db, "job", 3, Some("{}"), now, owner, proof);
+            let owner = Some("dispatcher-node");
+            for (now, claimed_by, proof) in [
+                (NOW, owner, CompletionProof::Lease(&previous)),
+                (NOW, owner, CompletionProof::Tokenless),
+                (NOW + 1, owner, CompletionProof::Lease(&current)),
+                (NOW, Some("other-node"), CompletionProof::Lease(&current)),
+            ] {
+                assert_eq!(complete(now, claimed_by, proof).await.unwrap(), None);
+            }
+            assert_eq!(
+                complete(NOW, owner, CompletionProof::Lease(&current))
+                    .await
+                    .unwrap()
+                    .as_deref(),
+                Some("run")
+            );
+            assert_eq!(
+                complete(NOW, owner, CompletionProof::Lease(&current))
+                    .await
+                    .unwrap(),
+                None
+            );
+            let row = Entity::find_by_id("job").one(&db).await.unwrap().unwrap();
+            assert_eq!(row.status, 3);
+            assert_eq!(row.result.as_deref(), Some("{}"));
+            assert_eq!(row.completed_at, Some(NOW));
+            assert_eq!(row.lease_token_sha256, Some(current));
+        }
+
+        #[tokio::test]
+        async fn tokenless_completion_accepts_a_legacy_claim() {
+            let db = jobs_db().await;
+            insert_job(&db, None).await;
+            let run = complete_attempt(&db, "job", 4, None, NOW, None, CompletionProof::Tokenless)
+                .await
+                .unwrap();
+            assert_eq!(run.as_deref(), Some("run"));
+        }
+
+        #[tokio::test]
+        async fn leased_upload_matches_only_its_execution_attempt_and_filename() {
+            let db = jobs_db().await;
+            let token = PresentedLease::new("current".into());
+            let mut job = insert_job(&db, Some(token.sha256())).await;
+            job.browser_devices = Set(Some(BROWSER_DEVICES.into()));
+            job.update(&db).await.unwrap();
+            let lease = JobCaller::Lease(principal(&token));
+            let probe = JobCaller::Probe { org: "org".into() };
+            let key = "synthetics/org/check/1970/01/01/run/E/d2/file";
+            for (caller, presented) in [(&lease, None), (&probe, Some(&token))] {
+                assert_eq!(
+                    authorize_upload_in(&db, caller, presented, key, NOW).await,
+                    Ok(())
+                );
+            }
+            for wrong in [
+                key.replace("/d2/", "/d1/"),
+                key.replace("/d2/", "/"),
+                key.replace("/01/01/", "/01/02/"),
+                key.trim_end_matches("file").to_owned(),
+                key.replace("file", "nested/file"),
+            ] {
+                assert_eq!(
+                    authorize_upload_in(&db, &lease, None, &wrong, NOW).await,
+                    Err(AttemptError::KeyOutsideAttempt)
+                );
+            }
+            for missing in [
+                key.replace("/E/", "/J/"),
+                key.replace("/run/", "/elsewhere/"),
+            ] {
+                assert_eq!(
+                    authorize_upload_in(&db, &lease, None, &missing, NOW).await,
+                    Err(AttemptError::NotFound)
+                );
+            }
+            for malformed in [
+                key.replace("file", "../file"),
+                key.replace("file", "a//file"),
+                key.replace("file", "a\\file"),
+                key.replace("/org/", "/other/"),
+            ] {
+                assert!(matches!(
+                    authorize_upload_in(&db, &probe, Some(&token), &malformed, NOW).await,
+                    Err(AttemptError::BadRequest(_))
+                ));
+            }
+        }
+
+        #[tokio::test]
+        async fn tokenless_upload_requires_a_legacy_claim_even_after_completion() {
+            let db = jobs_db().await;
+            let mut job = insert_job(&db, Some(token_sha256("current"))).await;
+            let probe = JobCaller::Probe { org: "org".into() };
+            let key = "synthetics/org/check/1970/01/01/run/job/file";
+            let upload = || authorize_upload_in(&db, &probe, None, key, NOW);
+            assert_eq!(upload().await, Err(AttemptError::LeaseRequired));
+            job.status = Set(3);
+            let mut job: ActiveModel = job.update(&db).await.unwrap().into();
+            assert_eq!(upload().await, Err(AttemptError::LeaseRequired));
+            job.lease_token_sha256 = Set(None);
+            job.update(&db).await.unwrap();
+            assert_eq!(upload().await, Ok(()));
+        }
+
+        #[test]
+        fn debug_redacts_lease_credentials() {
+            let token = PresentedLease::new("private-lease-token".into());
+            assert_eq!(format!("{token:?}"), "PresentedLease(..)");
+            let debug = format!("{:?}", principal(&token));
+            assert!(!debug.contains(token.expose()));
+            assert!(!debug.contains(&token.sha256()));
+        }
+
+        #[tokio::test]
+        async fn dispatcher_is_bound_to_one_live_attempt() {
+            let db = jobs_db().await;
+            let token = PresentedLease::new("dispatcher-token".into());
+            let mut row = insert_job(&db, Some(token.sha256())).await;
+            let caller = JobCaller::Lease(principal(&token));
+            let bind = |job, now| bind_attempt(&db, &caller, None, job, now, Tokenless::Allow);
+            let bound = bind("job", NOW).await.unwrap();
+            assert_eq!(bound.row.id, "job");
+            assert_eq!(bound.attempt, 2);
+            assert_eq!(bound.lease_sha256, Some(token.sha256()));
+            assert_eq!(
+                bind("missing", NOW).await.err(),
+                Some(AttemptError::OtherJob)
+            );
+            assert_eq!(
+                bind("job", NOW + 1).await.err(),
+                Some(AttemptError::Superseded)
+            );
+
+            row.dispatch_attempts = Set(3);
+            row.lease_token_sha256 = Set(Some(PresentedLease::new("new-token".into()).sha256()));
+            row.update(&db).await.unwrap();
+            assert_eq!(bind("job", NOW).await.err(), Some(AttemptError::Superseded));
+        }
+
+        #[tokio::test]
+        async fn probe_proof_and_tokenless_policy_follow_the_stored_lease() {
+            let db = jobs_db().await;
+            let token = PresentedLease::new("agent-token".into());
+            let mut row = insert_job(&db, Some(token.sha256())).await;
+            let probe = JobCaller::Probe { org: "org".into() };
+            let bind = |proof, policy| bind_attempt(&db, &probe, proof, "job", NOW, policy);
+            let valid = bind(Some(&token), Tokenless::RefuseLeased).await.unwrap();
+            assert_eq!(valid.attempt, 2);
+            assert_eq!(valid.lease_sha256, Some(token.sha256()));
+            let wrong = PresentedLease::new("wrong-token".into());
+            assert_eq!(
+                bind(Some(&wrong), Tokenless::Allow).await.err(),
+                Some(AttemptError::Superseded)
+            );
+            let tokenless = bind(None, Tokenless::Allow).await.unwrap();
+            assert_eq!(tokenless.attempt, 2);
+            assert_eq!(tokenless.lease_sha256, None);
+            assert_eq!(
+                bind(None, Tokenless::RefuseLeased).await.err(),
+                Some(AttemptError::LeaseRequired)
+            );
+
+            row.lease_token_sha256 = Set(None);
+            row.update(&db).await.unwrap();
+            assert_eq!(
+                bind(None, Tokenless::RefuseLeased)
+                    .await
+                    .unwrap()
+                    .lease_sha256,
+                None
+            );
+        }
+
+        #[tokio::test]
+        async fn probe_must_own_an_existing_job() {
+            let db = jobs_db().await;
+            insert_job(&db, None).await;
+            let caller = JobCaller::Probe {
+                org: "other".into(),
+            };
+            let bind = |job| bind_attempt(&db, &caller, None, job, NOW, Tokenless::Allow);
+            assert_eq!(bind("job").await.err(), Some(AttemptError::NotFound));
+            assert_eq!(bind("missing").await.err(), Some(AttemptError::NotFound));
+        }
+    }
+
     use config::meta::synthetics::{SyntheticCookie, SyntheticVariable};
 
     use super::*;
@@ -3688,6 +4378,7 @@ mod tests {
                 synthetics_name: "checkout journey".to_string(),
                 org_id: "acme".to_string(),
                 location: "us-east-1".to_string(),
+                env: None,
                 pool: "aws-browser".to_string(),
                 scheduled_ts: NOW_US,
                 valid_until: NOW_US + 60_000_000,

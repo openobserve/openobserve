@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { reactive } from "vue";
+import { nextTick, reactive } from "vue";
 import {
   defaultFlameGraphPanelQuery,
   defaultLogsPanelQuery,
@@ -8,6 +8,7 @@ import {
   orderLogsStarter,
   usePanelAggregation,
 } from "./usePanelAggregation";
+import { hasTypedChanges, panelPayloadSignature } from "./usePanelLivePreview";
 
 const DEFAULT_CUSTOM_CHART_TEXT = "option = {};";
 const getDefaultCustomChartText = vi.fn(() => DEFAULT_CUSTOM_CHART_TEXT);
@@ -854,6 +855,21 @@ describe("usePanelAggregation", () => {
         expect(stages.breakdown).toEqual([]);
       });
 
+      it("drops a time bucket from the stage field, keeping a plain one", () => {
+        const bucket = { alias: "x_axis_1", column: "_timestamp", functionName: "histogram" };
+        const plain = { alias: "x_axis_2", functionName: null };
+        const funnel = makePanelData("funnel");
+        const stages = funnel.data.queries[0].fields;
+        stages.x = [bucket];
+        stages.y = [yField("count")];
+        makeAggregation(funnel).resetAggregationFunction();
+        expect(stages.x).toEqual([]);
+
+        stages.x = [bucket, plain];
+        makeAggregation(funnel).resetAggregationFunction();
+        expect(stages.x).toEqual([plain]);
+      });
+
       const funnelSettings = {
         unit: "bytes",
         funnel_sort: "none",
@@ -895,12 +911,104 @@ describe("usePanelAggregation", () => {
         expect(panelData.data.queries).toHaveLength(1);
         expect(panelData.data.queries[0]).toMatchObject({
           customQuery: true,
-          query: 'SELECT stack, sum(samples) AS value FROM "demo_app" GROUP BY stack',
+          query:
+            'SELECT "stack", count(*) AS value FROM "demo_app" GROUP BY "stack" ORDER BY value DESC',
         });
         expect(panelData.data.queries[0].config.time_shift).toEqual([]);
         expect(panelData.data.queryType).toBe("sql");
         expect((panelData.layout as any).showQueryBar).toBe(true);
         expect(defaultFlameGraphPanelQuery("")).toBe("");
+      });
+
+      it("orders the starter's stacks by value, largest first, with no LIMIT to hide the row cap", () => {
+        const sql = defaultFlameGraphPanelQuery("demo_app");
+        expect(sql).toMatch(/ ORDER BY value DESC$/);
+        expect(sql).not.toMatch(/\bLIMIT\b/i);
+      });
+
+      const starterFor = (stack: string, value: string) =>
+        `SELECT "${stack}", ${value} AS value FROM "s" GROUP BY "${stack}" ORDER BY value DESC`;
+
+      it.each([
+        [
+          "a stack-like text column and a value-like number column",
+          [
+            { name: "_timestamp", type: "Int64" },
+            { name: "count", type: "Int64" },
+            { name: "stacktrace", type: "Utf8" },
+          ],
+          starterFor("stacktrace", 'sum("count")'),
+        ],
+        [
+          "the stack placeholder when no text column is named like a stack, as on a logs stream",
+          [
+            { name: "_timestamp", type: "Int64" },
+            { name: "body", type: "Utf8" },
+            { name: "severity", type: "Utf8" },
+            { name: "code", type: "Int64" },
+          ],
+          starterFor("stack", "count(*)"),
+        ],
+        [
+          "a stack-like column rather than an earlier free-text column",
+          [
+            { name: "body", type: "Utf8" },
+            { name: "frames", type: "Utf8" },
+          ],
+          starterFor("frames", "count(*)"),
+        ],
+        [
+          "a row count when the value-like column holds text",
+          [
+            { name: "samples", type: "Utf8" },
+            { name: "stack", type: "Utf8" },
+          ],
+          starterFor("stack", "count(*)"),
+        ],
+        [
+          "text typed as Utf8View or string",
+          [
+            { name: "frames", type: "Utf8View" },
+            { name: "samples", type: "Int64" },
+          ],
+          starterFor("frames", 'sum("samples")'),
+        ],
+        ["a string column", [{ name: "folded", type: "string" }], starterFor("folded", "count(*)")],
+      ])("builds the starter from %s", (_case, schema, expected) => {
+        expect(defaultFlameGraphPanelQuery("s", schema)).toBe(expected);
+      });
+
+      const seededFlame = () => {
+        const panelData: any = makePanelData("flame-graph");
+        panelData.meta = { streamFields: { groupedFields: [] } };
+        makeAggregation(panelData).resetAggregationFunction();
+        return panelData;
+      };
+      const flameSchema = [
+        { name: "samples", type: "Int64" },
+        { name: "stack", type: "Utf8" },
+      ];
+
+      it("reseeds an untouched starter once its own stream's fields load", async () => {
+        const panelData = seededFlame();
+        expect(panelData.data.queries[0].query).toBe(defaultFlameGraphPanelQuery("test_stream"));
+        panelData.meta.streamFields.groupedFields = [{ name: "other", schema: flameSchema }];
+        await nextTick();
+        expect(panelData.data.queries[0].query).toBe(defaultFlameGraphPanelQuery("test_stream"));
+        panelData.meta.streamFields.groupedFields = [{ name: "test_stream", schema: flameSchema }];
+        await nextTick();
+        expect(panelData.data.queries[0].query).toBe(
+          'SELECT "stack", sum("samples") AS value FROM "test_stream" GROUP BY "stack" ORDER BY value DESC',
+        );
+        expect(isPanelStarterQuery(panelData.data.queries[0])).toBe(true);
+      });
+
+      it("never reseeds SQL the user edited when the fields load", async () => {
+        const panelData = seededFlame();
+        panelData.data.queries[0].query = 'SELECT stack, 1 AS value FROM "test_stream"';
+        panelData.meta.streamFields.groupedFields = [{ name: "test_stream", schema: flameSchema }];
+        await nextTick();
+        expect(panelData.data.queries[0].query).toBe('SELECT stack, 1 AS value FROM "test_stream"');
       });
 
       it("keeps hand-written SQL on a switch to flame graph", () => {
@@ -914,6 +1022,49 @@ describe("usePanelAggregation", () => {
           customQuery: true,
           query: 'SELECT stack, count(*) AS value FROM "test_stream" GROUP BY stack',
         });
+      });
+
+      it.each(["flame-graph", "logs"])(
+        "returns an empty SQL tab with no builder fields to the builder on a switch from %s to a line chart",
+        (type) => {
+          const panelData = makePanelData(type);
+          const { resetAggregationFunction } = makeAggregation(panelData);
+          resetAggregationFunction();
+          panelData.data.queries.push(makeDefaultQuery({ customQuery: true, query: "" }));
+          panelData.data.queries.push(
+            makeDefaultQuery({
+              customQuery: true,
+              query: "",
+              fields: { ...makeDefaultQuery().fields, x: [{ alias: "x_axis_1" }] },
+            }),
+          );
+          panelData.data.type = "line";
+          resetAggregationFunction();
+          const [, added, toggled] = panelData.data.queries;
+          expect(added.customQuery).toBe(false);
+          expect(added.fields.y.map((field: any) => field.functionName)).toEqual(["count"]);
+          expect(toggled.customQuery).toBe(true);
+        },
+      );
+
+      it("keeps an empty custom SQL tab in custom mode on a switch from a bar to a line chart", () => {
+        const panelData = makePanelData("bar");
+        Object.assign(panelData.data.queries[0], { customQuery: true, query: "" });
+        const { resetAggregationFunction } = makeAggregation(panelData);
+        panelData.data.type = "line";
+        resetAggregationFunction();
+        expect(panelData.data.queries[0]).toMatchObject({ customQuery: true, query: "" });
+      });
+
+      it("keeps a later empty custom SQL tab in custom mode when the line chart is picked again", () => {
+        const panelData = makePanelData("flame-graph");
+        const { resetAggregationFunction } = makeAggregation(panelData);
+        resetAggregationFunction();
+        panelData.data.type = "line";
+        resetAggregationFunction();
+        panelData.data.queries.push(makeDefaultQuery({ customQuery: true, query: "" }));
+        resetAggregationFunction();
+        expect(panelData.data.queries[1]).toMatchObject({ customQuery: true, query: "" });
       });
 
       it("returns an untouched flame graph starter to the builder on a switch to a line chart", () => {
@@ -1057,6 +1208,62 @@ describe("usePanelAggregation", () => {
         orderLogsStarter(typed, "oldest");
         expect(typed.query).toBe(defaultLogsPanelQuery("s", "_timestamp"));
       });
+    });
+  });
+  describe("stream change on an untouched starter", () => {
+    const seeded = (type: string) => {
+      const panelData = makePanelData(type);
+      makeAggregation(panelData).resetAggregationFunction();
+      return panelData;
+    };
+
+    it("rebuilds the logs starter for the new stream and runs it as a builder edit", async () => {
+      const panelData = seeded("logs");
+      const applied = JSON.parse(JSON.stringify(panelData.data));
+      panelData.data.queries[0].fields.stream = "other_stream";
+      await nextTick();
+
+      const [query] = panelData.data.queries;
+      expect(query.query).toBe(defaultLogsPanelQuery("other_stream", "_timestamp"));
+      expect(isPanelStarterQuery(query)).toBe(true);
+      expect(hasTypedChanges(panelData.data, applied)).toBe(false);
+      expect(panelPayloadSignature(panelData.data)).not.toBe(panelPayloadSignature(applied));
+    });
+
+    it("keeps the stored oldest-first order", async () => {
+      const panelData = seeded("logs");
+      (panelData.data as any).config = { logs_order: "oldest" };
+      panelData.data.queries[0].fields.stream = "other_stream";
+      await nextTick();
+      expect(panelData.data.queries[0].query).toBe(
+        defaultLogsPanelQuery("other_stream", "_timestamp", "oldest"),
+      );
+    });
+
+    it("rebuilds the flame graph starter for the new stream", async () => {
+      const panelData = seeded("flame-graph");
+      panelData.data.queries[0].fields.stream = "profiles";
+      await nextTick();
+      expect(panelData.data.queries[0].query).toBe(defaultFlameGraphPanelQuery("profiles"));
+    });
+
+    it("never touches SQL the user edited", async () => {
+      const panelData = seeded("logs");
+      const typed = 'SELECT message FROM "test_stream" LIMIT 10';
+      panelData.data.queries[0].query = typed;
+      panelData.data.queries[0].fields.stream = "other_stream";
+      await nextTick();
+      expect(panelData.data.queries[0].query).toBe(typed);
+    });
+
+    it("leaves builder queries alone", async () => {
+      const panelData = makePanelData("bar");
+      makeAggregation(panelData);
+      panelData.data.queries[0].query = 'SELECT * FROM "test_stream"';
+      markPanelStarterQuery(panelData.data.queries[0]);
+      panelData.data.queries[0].fields.stream = "other_stream";
+      await nextTick();
+      expect(panelData.data.queries[0].query).toBe('SELECT * FROM "test_stream"');
     });
   });
 });

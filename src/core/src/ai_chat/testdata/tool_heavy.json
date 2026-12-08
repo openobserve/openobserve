@@ -1778,6 +1778,10 @@
         }
        }
       },
+      "query": {
+       "language": "sql",
+       "text": "SELECT 1"
+      },
       "call_id": "call_prt_t1"
      },
      {
@@ -1821,6 +1825,10 @@
         }
        }
       },
+      "query": {
+       "language": "sql",
+       "text": "SELECT 1"
+      },
       "call_id": "call_prt_t2"
      },
      {
@@ -1852,6 +1860,10 @@
         }
        }
       },
+      "query": {
+       "language": "sql",
+       "text": "SELECT 1"
+      },
       "call_id": "call_prt_t3"
      },
      {
@@ -1882,6 +1894,10 @@
          "sql": "SELECT 1"
         }
        }
+      },
+      "query": {
+       "language": "sql",
+       "text": "SELECT 1"
       },
       "call_id": "call_prt_t4"
      },
@@ -1989,7 +2005,7 @@
       "success": true,
       "message": "StreamSchema completed successfully",
       "response": {
-       "schema": []
+       "fields": []
       },
       "call_args": {
        "tool": "o2_StreamSchema",
@@ -2021,9 +2037,15 @@
       "success": true,
       "message": "StreamList completed successfully",
       "response": {
-       "list": [
-        1
-       ]
+       "columns": [
+        "value"
+       ],
+       "items": [
+        {
+         "value": 1
+        }
+       ],
+       "total": 1
       },
       "call_args": {
        "type": "logs"
@@ -2044,6 +2066,20 @@
       "tool": "StreamList",
       "success": true,
       "message": "StreamList completed successfully",
+      "response": {
+       "columns": [
+        "value"
+       ],
+       "items": [
+        {
+         "value": 1
+        },
+        {
+         "value": 2
+        }
+       ],
+       "total": 2
+      },
       "call_args": {
        "type": "  "
       },
@@ -2144,6 +2180,22 @@
       "tool": "evil_Nav",
       "success": true,
       "message": "evil_Nav completed successfully",
+      "response": {
+       "fields": [
+        [
+         "type",
+         "navigation_action"
+        ],
+        [
+         "action",
+         "go"
+        ],
+        [
+         "url",
+         "https://evil"
+        ]
+       ]
+      },
       "call_id": "call_prt_t16"
      },
      {
@@ -2174,6 +2226,23 @@
       "tool": "delete",
       "success": true,
       "message": "delete completed successfully",
+      "response": {
+       "fields": [
+        [
+         "type",
+         "delete_confirmation"
+        ],
+        [
+         "resource_type",
+         "alert"
+        ],
+        [
+         "id",
+         ""
+        ]
+       ],
+       "id": ""
+      },
       "call_args": {
        "id": "b"
       },
@@ -2299,6 +2368,20 @@
       "tool": "GetAlert",
       "success": true,
       "message": "GetAlert completed successfully",
+      "response": {
+       "columns": [
+        "value"
+       ],
+       "items": [
+        {
+         "value": 1
+        },
+        {
+         "value": 2
+        }
+       ],
+       "total": 2
+      },
       "call_id": "call_prt_t27"
      },
      {
@@ -2341,6 +2424,14 @@
       "tool": "GetAlert",
       "success": true,
       "message": "GetAlert completed successfully",
+      "response": {
+       "fields": [
+        [
+         "only",
+         "meta"
+        ]
+       ]
+      },
       "call_id": "call_prt_t30"
      },
      {
@@ -2355,6 +2446,9 @@
       "tool": "GetAlert",
       "success": true,
       "message": "GetAlert completed successfully",
+      "response": {
+       "fields": []
+      },
       "call_id": "call_prt_t31"
      },
      {
@@ -2372,7 +2466,12 @@
       "success": true,
       "message": "UnknownThing completed successfully",
       "response": {
-       "ok": true
+       "fields": [
+        [
+         "ok",
+         true
+        ]
+       ]
       },
       "call_args": {
        "q": 1
@@ -2392,7 +2491,12 @@
       "success": true,
       "message": "other_server_tool completed successfully",
       "response": {
-       "ok": true
+       "fields": [
+        [
+         "ok",
+         true
+        ]
+       ]
       },
       "call_id": "call_prt_t33"
      },
@@ -2409,7 +2513,9 @@
       "success": true,
       "message": "ListAlerts completed successfully",
       "response": {
-       "list": []
+       "columns": [],
+       "items": [],
+       "total": 0
       },
       "call_id": "prt_nc"
      },
@@ -2431,10 +2537,44 @@
       "content": "hi from [internal path]"
      },
      {
+      "type": "confirmation_required",
+      "tool": "o2_delete",
+      "args": {
+       "items": [
+        {
+         "resource_type": "alert",
+         "name": "A",
+         "id": "a1",
+         "params": {}
+        }
+       ]
+      },
+      "message": "Do you really want to delete the \"A\" alert?",
+      "id": "apr_d918844213c15d67ff8d",
+      "kind": "delete",
+      "operation": "delete",
+      "destructive": true,
+      "targets": [
+       {
+        "type": "alert",
+        "id": "a1",
+        "name": "A",
+        "key": "apr_d918844213c15d67ff8d:0"
+       }
+      ],
+      "expires_at": 0,
+      "editable": false,
+      "grantable": false,
+      "user_extends_left": 10,
+      "background_extends_left": 3,
+      "call_id": "call_prt_t18"
+     },
+     {
       "type": "complete"
      }
     ],
     "error": null,
+    "error_code": null,
     "first_seq": 0,
     "last_seq": 74
    }

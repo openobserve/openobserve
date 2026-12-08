@@ -107,6 +107,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-else-if="panelSchema.type == 'alert-list'"
           :config="panelSchema.config"
           :refresh-signal="selectedTimeObj"
+          :empty-text="customNoDataText ? noDataTitle : null"
         />
         <FlameGraphPanelRenderer
           v-else-if="panelSchema.type == 'flame-graph'"
@@ -145,6 +146,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @contextmenu="(event) => !store.state.kioskMode && onChartContextMenu(event)"
           @domcontextmenu="(event) => !store.state.kioskMode && onChartDomContextMenu(event)"
           :find-line-on-context-menu="findsLineOnContextMenu"
+          :context-menu-alert="!store.state.kioskMode && !!allowAlertCreation"
+          :context-menu-points="pointMenuAllowed"
           @mouseover="onChartMouseOver"
           @mouseout="onChartMouseOut"
           @finished="onChartFinished"
@@ -344,19 +347,79 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :unit-custom="panelSchema?.config?.unit_custom"
         :locked="alertsLocked"
         :locked-reason="alertsLockedReason"
+        :show-alert="contextMenuShowsAlert"
+        :content-key="pointMenuKey"
         @select="handleCreateAlert"
         @close="hideContextMenu"
-      />
+      >
+        <template v-if="pointExploreItems.length" #points>
+          <template v-for="item in pointExploreItems" :key="item.id">
+            <div
+              v-if="item.state !== 'enabled'"
+              class="text-dropdown-item-disabled rounded-default flex cursor-not-allowed items-center gap-2 px-3 py-1.5 text-sm"
+              role="menuitem"
+              aria-disabled="true"
+              tabindex="0"
+              :aria-busy="item.state === 'pending' ? 'true' : undefined"
+              :data-test="`point-menu-item-${item.id}`"
+            >
+              <OIcon
+                v-if="item.state === 'locked'"
+                size="sm"
+                class="text-icon-locked shrink-0"
+                name="lock"
+                :data-test="`point-menu-item-${item.id}-lock`"
+              />
+              <OIcon
+                v-else
+                size="sm"
+                class="shrink-0"
+                name="hourglass-empty"
+                :data-test="`point-menu-item-${item.id}-pending`"
+              />
+              <span class="flex min-w-0 flex-col gap-0.5">
+                <span class="select-none">{{ item.label }}</span>
+                <OTruncatedText
+                  :lines="2"
+                  class="text-text-secondary max-w-80 text-xs leading-snug break-words whitespace-normal select-none"
+                  :data-test="`point-menu-item-${item.id}-reason`"
+                  >{{ item.detail }}</OTruncatedText
+                >
+              </span>
+            </div>
+            <div
+              v-else
+              class="text-dropdown-item-text hover:bg-dropdown-item-hover-bg active:bg-dropdown-item-active-bg rounded-default flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm transition-colors duration-200"
+              role="menuitem"
+              :data-test="`point-menu-item-${item.id}`"
+              @click="item.open"
+            >
+              <OIcon size="sm" class="shrink-0" :name="item.icon" />
+              <span class="flex min-w-0 flex-col gap-0.5">
+                <span class="select-none">{{ item.label }}</span>
+                <OTruncatedText
+                  :lines="2"
+                  class="text-text-secondary max-w-80 text-xs leading-snug break-words whitespace-normal select-none"
+                  :data-test="`point-menu-item-${item.id}-detail`"
+                  >{{ item.detail }}</OTruncatedText
+                >
+              </span>
+            </div>
+          </template>
+        </template>
+      </AlertContextMenu>
     </div>
 
     <!-- Cell explorer drawer -->
     <ODrawer
       v-model:open="cellDrawer.open"
+      inset-beside
       side="right"
       :width="85"
       bleed
-      :title="t('panel.logExplorer.title')"
+      :title="cellDrawerTitle"
       data-test="dashboard-cell-explorer-drawer"
+      :close-guard="cellDrawerCloseGuard"
       @update:open="onCellDrawerOpenChange"
     >
       <DashboardLogDrawer
@@ -368,7 +431,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :start-time="cellDrawer.startTime"
         :end-time="cellDrawer.endTime"
         :base-where="cellDrawer.baseWhere"
-        @send-to-ai-chat="onCellSendToAiChat"
+        :filters="cellDrawer.filters"
+        :mode="cellDrawer.mode"
+        :panel-title="panelSchema?.title"
       />
     </ODrawer>
   </div>
@@ -385,6 +450,7 @@ import {
   inject,
   nextTick,
   defineAsyncComponent,
+  provide,
   onMounted,
   onUnmounted,
   toRaw,
@@ -430,11 +496,21 @@ import {
   type TableExport,
 } from "@/composables/dashboard/usePanelActions";
 import { usePanelDrilldown } from "@/composables/dashboard/usePanelDrilldown";
+import { useServiceCorrelation } from "@/composables/useServiceCorrelation";
+import {
+  logsDrawerAccepts,
+  type FieldFilter,
+  type ExplorerMode,
+} from "@/utils/dashboard/chartPointExplore";
 import { alertableQueryIndexes } from "@/utils/alerts/prefill/fromPanel";
 import { overlayNewDataOnOldOptions, isOverlayEligible } from "@/utils/dashboard/streaming";
 import { usePanelExemplars } from "@/composables/dashboard/usePanelExemplars";
 import { usePanelExemplarInteraction } from "@/composables/dashboard/usePanelExemplarInteraction";
 import { useExemplarTraceLookup } from "@/composables/dashboard/useExemplarTraceLookup";
+import {
+  EXPLORER_BACK_KEY,
+  createExplorerBack,
+} from "@/composables/dashboard/useExplorerDetailKeys";
 import {
   applyExemplarSeries,
   seriesValueExtent,
@@ -462,6 +538,8 @@ import type { RegionJoinInfo } from "@/utils/dashboard/convertMapsData";
 import type { SankeyNotice } from "@/utils/dashboard/convertSankeyData";
 import type { TreemapNotice } from "@/utils/dashboard/convertTreemapData";
 import type { FunnelNotice } from "@/utils/dashboard/convertFunnelData";
+import type { FlameGraphNotice } from "@/utils/dashboard/convertFlameGraphPanelData";
+import type { BoxplotNotice } from "@/utils/dashboard/convertBoxplotData";
 
 interface CustomChartVariable {
   name: string;
@@ -526,6 +604,7 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";
+import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import { copyToClipboard } from "@/utils/clipboard";
 import { calculateWidthText } from "@/utils/dashboard/chartDimensionUtils";
 import { resolveNoDataText } from "@/utils/dashboard/noDataText";
@@ -535,6 +614,7 @@ export default defineComponent({
   name: "PanelSchemaRenderer",
   components: {
     OSeparator,
+    OTruncatedText,
     QueryAnnotationTooltip,
     ChartRenderer,
     AlertContextMenu,
@@ -610,6 +690,12 @@ export default defineComponent({
     // Off where the viewer can't follow a drilldown, such as the anonymous public page.
     allowDrilldown: {
       default: true,
+      required: false,
+      type: Boolean,
+    },
+    // Off by default: only a dashboard panel offers View logs / View traces on a point click.
+    allowPointExplore: {
+      default: false,
       required: false,
       type: Boolean,
     },
@@ -725,6 +811,8 @@ export default defineComponent({
     "sankey-notice-update",
     "treemap-notice-update",
     "funnel-notice-update",
+    "flame-graph-notice-update",
+    "boxplot-notice-update",
     "panel-diagnostics-update",
     "sparkline-warning-update",
     "is-partial-data-update",
@@ -732,7 +820,6 @@ export default defineComponent({
     "contextmenu",
     "show-legends",
     "format-column",
-    "sendToAiChat",
     "painted",
     "chart-click",
   ],
@@ -802,6 +889,8 @@ export default defineComponent({
     const sankeyNotice = ref<SankeyNotice | null>(null);
     const treemapNotice = ref<TreemapNotice | null>(null);
     const funnelNotice = ref<FunnelNotice | null>(null);
+    const flameGraphNotice = ref<FlameGraphNotice | null>(null);
+    const boxplotNotice = ref<BoxplotNotice | null>(null);
 
     const chartPanelStyle = ref({
       height: "100%",
@@ -919,6 +1008,7 @@ export default defineComponent({
       allowAnnotationsAPI,
       allowAlertCreation,
       allowDrilldown,
+      allowPointExplore,
       alertSource,
       runId,
       tabId,
@@ -1038,13 +1128,9 @@ export default defineComponent({
       t,
     );
 
-    // Shifted results follow the primaries ([A, B, A', B']), so an array index is not a query index.
+    // A query's time-shifted results sit beside it, so an array index is not a query index.
     const isHiddenAt = (index: number) =>
-      hiddenQueries.value.includes(
-        panelSchema.value?.queryType === "promql"
-          ? (metadata.value?.queries?.[index]?.panelQueryIndex ?? index)
-          : index,
-      );
+      hiddenQueries.value.includes(metadata.value?.queries?.[index]?.panelQueryIndex ?? index);
 
     // SQL buffers hold one row array per query; PromQL buffers hold { result } objects.
     const bufferHasRows = (buffer: any) =>
@@ -1068,18 +1154,38 @@ export default defineComponent({
     // PromQL: metadata.queries and resultMetaData stay index-aligned with filteredData.
     const filtersPromQLMeta = () =>
       panelSchema.value?.queryType === "promql" && hiddenQueries.value?.length > 0;
+    // The panel queries SQL still shows; filteredPanelSchema holds exactly these, in this order.
+    const shownQueryIndexes = computed((): number[] =>
+      (panelSchema.value?.queries ?? [])
+        .map((_: any, i: number) => i)
+        .filter((i: number) => !hiddenQueries.value.includes(i)),
+    );
+    // SQL converts each shown result with its own metadata, whose query index points into the shown queries.
+    const sqlShownMetadata = (queries: any[], kept: number[]) =>
+      kept.map((index: number) => ({
+        ...queries[index],
+        panelQueryIndex: shownQueryIndexes.value.indexOf(queries[index]?.panelQueryIndex ?? index),
+      }));
     const filteredMetadata = computed(() => {
       const queries = metadata.value?.queries;
-      if (!filtersPromQLMeta() || !Array.isArray(queries)) return metadata.value;
-      return {
-        ...metadata.value,
-        queries: queries.filter((_: any, index: number) => !isHiddenAt(index)),
-      };
+      if (!Array.isArray(queries)) return metadata.value;
+      if (filtersPromQLMeta()) {
+        return {
+          ...metadata.value,
+          queries: queries.filter((_: any, index: number) => !isHiddenAt(index)),
+        };
+      }
+      const kept = keptDataIndexes.value;
+      if (panelSchema.value?.queryType === "promql" || kept === null) return metadata.value;
+      return { ...metadata.value, queries: sqlShownMetadata(queries, kept) };
     });
     const filteredResultMetaData = computed(() => {
       const rmd = resultMetaData.value;
-      if (!filtersPromQLMeta() || !Array.isArray(rmd)) return rmd;
-      return rmd.filter((_: any, index: number) => !isHiddenAt(index));
+      if (!Array.isArray(rmd)) return rmd;
+      if (filtersPromQLMeta()) return rmd.filter((_: any, index: number) => !isHiddenAt(index));
+      const kept = keptDataIndexes.value;
+      if (panelSchema.value?.queryType === "promql" || kept === null) return rmd;
+      return kept.map((index: number) => rmd[index]);
     });
 
     // Keep metric sparkline hits index-aligned with filteredData (same filter).
@@ -1101,11 +1207,12 @@ export default defineComponent({
         return panelSchema.value;
       }
 
+      const shown = shownQueryIndexes.value;
       return {
         ...panelSchema.value,
-        queries: panelSchema.value.queries.filter(
-          (_: any, i: number) => !hiddenQueries.value.includes(i),
-        ),
+        queries: shown.map((i: number) => panelSchema.value.queries[i]),
+        // A series is numbered by its query's place in the panel, not among the shown queries.
+        panelQueryIndexes: shown,
       };
     });
 
@@ -1446,15 +1553,18 @@ export default defineComponent({
           (panelSchema.value?.queries?.[alertableQueries.value[0]]?.fields?.y?.length ?? 0) > 1),
     );
     // SQL drops hidden queries' data but not their metadata, so a series' position counts the kept entries only.
-    const sqlPanelQueryIndex = (position: number): number | undefined => {
+    const sqlResultIndex = (position: number): number | undefined => {
       const kept = keptDataIndexes.value;
-      const index = kept === null ? position : kept[position];
+      return kept === null ? position : kept[position];
+    };
+    const sqlPanelQueryIndex = (position: number): number | undefined => {
+      const index = sqlResultIndex(position);
       return index === undefined
         ? undefined
         : (metadata.value?.queries?.[index]?.panelQueryIndex ?? index);
     };
     // ECharts' seriesIndex is the position in the series we rendered, which carry their query.
-    const onChartDomContextMenu = (event: any) => {
+    const alertMenuPayload = (event: any) => {
       const series =
         typeof event?.seriesIndex === "number"
           ? panelData.value?.options?.series?.[event.seriesIndex]
@@ -1463,7 +1573,7 @@ export default defineComponent({
         panelSchema.value?.queryType !== "promql" && typeof series?._queryIndex === "number"
           ? sqlPanelQueryIndex(series._queryIndex)
           : series?._panelQueryIndex;
-      openAlertContextMenu({
+      return {
         ...event,
         // A query plotting several y fields needs to know which one the clicked series drew.
         ...(typeof series?.yAxisGroup === "number" ? { yField: series.yAxisGroup } : {}),
@@ -1472,7 +1582,7 @@ export default defineComponent({
         ...(series?._seriesRole === "forecast"
           ? { forecastPoint: forecastPointOf(series, event.dataIndex) }
           : {}),
-      });
+      };
     };
 
     // hovered series state
@@ -1748,6 +1858,8 @@ export default defineComponent({
           sankeyNotice.value = panelData.value?.extras?.sankeyNotice ?? null;
           treemapNotice.value = panelData.value?.extras?.treemapNotice ?? null;
           funnelNotice.value = panelData.value?.extras?.funnelNotice ?? null;
+          flameGraphNotice.value = panelData.value?.extras?.flameGraphNotice ?? null;
+          boxplotNotice.value = panelData.value?.extras?.boxplotNotice ?? null;
 
           // A new run reports its own outcome; with no run left there is nothing to report it.
           if (!showsCustomChartError.value || !customChartRun.value) {
@@ -1766,6 +1878,8 @@ export default defineComponent({
           sankeyNotice.value = null;
           treemapNotice.value = null;
           funnelNotice.value = null;
+          flameGraphNotice.value = null;
+          boxplotNotice.value = null;
           errorDetail.value = {
             message: error?.message,
             code: error?.code || "",
@@ -1776,6 +1890,8 @@ export default defineComponent({
         sankeyNotice.value = null;
         treemapNotice.value = null;
         funnelNotice.value = null;
+        flameGraphNotice.value = null;
+        boxplotNotice.value = null;
         // if no data is available, then show the default data
         // if there is an error config in the panel schema, then show the default data on error
         // if no default data on error is set, then show the custom error message
@@ -2079,18 +2195,20 @@ export default defineComponent({
       if (props.panelSchema.type !== "table" || props.panelSchema.queryType === "promql") return;
       const field = String(query.cell_field ?? "");
       const rawValue = String(query.cell_value ?? "");
-      const value: string | number =
-        String(query.cell_vtype) === "number" &&
-        rawValue !== "" &&
-        Number.isFinite(Number(rawValue))
-          ? Number(rawValue)
-          : rawValue;
+      // A NULL cell went into the URL as "null" with type "object"; it must filter IS NULL again.
+      const value: string | number | null =
+        String(query.cell_vtype) === "object" && rawValue === "null"
+          ? null
+          : String(query.cell_vtype) === "number" &&
+              rawValue !== "" &&
+              Number.isFinite(Number(rawValue))
+            ? Number(rawValue)
+            : rawValue;
       const stream = String(query.cell_stream ?? "");
       const stype = String(query.cell_stype ?? "logs");
       const t0 = Number(query.cell_t0 ?? 0);
       const t1 = Number(query.cell_t1 ?? 0);
-      const SQL_IDENT = /^[A-Za-z_][A-Za-z0-9_.]*$/;
-      if (!SQL_IDENT.test(field) || !SQL_IDENT.test(stream) || !t0 || !t1) return;
+      if (!logsDrawerAccepts(stream, [{ field, value }]) || !t0 || !t1) return;
       cellDrawer.value = {
         open: true,
         field,
@@ -2167,6 +2285,32 @@ export default defineComponent({
       funnelNotice,
       (value) => {
         emit("funnel-notice-update", value);
+      },
+      { immediate: true },
+    );
+    // Only the drawn query's own row limit cuts a one-query chart's rows; another query hitting it does not.
+    const drawnQueryCapped = (shownIndex: number) =>
+      !!panelDiagnostics?.value?.queries?.[keptDataIndexes.value?.[shownIndex] ?? shownIndex]
+        ?.rowsCapped;
+    const flameGraphNoticeWithCap = computed(() => {
+      const notice = flameGraphNotice.value;
+      return notice ? { ...notice, capped: drawnQueryCapped(notice.queryIndex) } : null;
+    });
+    watch(
+      flameGraphNoticeWithCap,
+      (value) => {
+        emit("flame-graph-notice-update", value);
+      },
+      { immediate: true },
+    );
+    const boxplotNoticeWithCap = computed(() => {
+      const notice = boxplotNotice.value;
+      return notice ? { ...notice, capped: drawnQueryCapped(notice.resultIndex) } : null;
+    });
+    watch(
+      boxplotNoticeWithCap,
+      (value) => {
+        emit("boxplot-notice-update", value);
       },
       { immediate: true },
     );
@@ -2472,8 +2616,12 @@ export default defineComponent({
       return [...new Set(aliases.filter(Boolean))];
     });
 
+    const { findRelatedTelemetry, semanticGroups } = useServiceCorrelation();
     const {
       drilldownArray,
+      pointExplore,
+      explorePoint,
+      clearPointExplore,
       onChartClick,
       openDrilldown,
       drilldownLockedReason,
@@ -2510,6 +2658,95 @@ export default defineComponent({
       t,
       onExemplarClick: exemplarInteraction.onExemplarClick,
       hideChartTooltip: () => chartRendererRef.value?.chart?.dispatchAction?.({ type: "hideTip" }),
+      findRelatedTelemetry,
+      semanticGroups,
+      allowPointExplore,
+      sqlResultIndex: (position: number) => sqlResultIndex(position),
+    });
+
+    const pointExploreItems = computed(() => {
+      const explore = pointExplore.value;
+      if (!explore) return [];
+      return [
+        {
+          id: "view-logs",
+          icon: "search" as const,
+          label: t("panel.pointExplore.viewLogs"),
+          ...explore.logs,
+          open: openPointLogs,
+        },
+        {
+          id: "view-traces",
+          icon: "account-tree" as const,
+          label: t("panel.pointExplore.viewTraces"),
+          ...explore.traces,
+          open: openPointTraces,
+        },
+        {
+          id: "view-metrics",
+          icon: "bar-chart" as const,
+          label: t("panel.pointExplore.viewMetrics"),
+          ...explore.metrics,
+          open: openPointMetrics,
+        },
+      ].filter((item) => item.state !== "hidden");
+    });
+
+    // Right-click opens one menu: the point's View rows, then Create alert. The rows follow the
+    // drilldown switch, so the anonymous public page (drilldowns off) never offers them.
+    const pointMenuAllowed = computed(
+      () => !!allowPointExplore.value && !!allowDrilldown.value && !store.state.kioskMode,
+    );
+    // Create alert shows where alerts can be made and the click read a value to alert on.
+    const contextMenuShowsAlert = ref(false);
+    // The menu is placed again whenever its rows change (a correlated row resolving, say).
+    const pointMenuKey = computed(() =>
+      pointExploreItems.value.map((item) => `${item.id}:${item.state}:${item.detail}`).join("|"),
+    );
+    let contextMenuRequest = 0;
+    const openContextMenu = (event: any, payload: any, hasPoint: boolean) => {
+      contextMenuShowsAlert.value = !!allowAlertCreation.value && event?.alertable !== false;
+      if (contextMenuShowsAlert.value) {
+        openAlertContextMenu(payload);
+        return;
+      }
+      if (!hasPoint) return;
+      // Only the point rows: open the menu here, as the alert path would.
+      chartRendererRef.value?.chart?.dispatchAction?.({ type: "hideTip" });
+      contextMenuPosition.value = { x: event.x, y: event.y };
+      contextMenuValue.value = event.value;
+      contextMenuData.value = payload;
+      contextMenuVisible.value = true;
+    };
+    const onChartDomContextMenu = (event: any): Promise<void> | void => {
+      const request = ++contextMenuRequest;
+      hidePopupsAndOverlays();
+      const payload = alertMenuPayload(event);
+      const point = pointMenuAllowed.value ? event?.point : null;
+      // No point to explore: the alert menu opens at once, exactly as before.
+      if (!point) {
+        clearPointExplore();
+        openContextMenu(event, payload, false);
+        return;
+      }
+      return explorePoint(point).then(
+        (hasPoint) => {
+          // A newer right-click owns the menu.
+          if (request === contextMenuRequest) openContextMenu(event, payload, hasPoint);
+        },
+        () => {
+          // A failed point lookup leaves the menu as if no point were clicked: the alert items stay.
+          if (request !== contextMenuRequest) return;
+          pointExplore.value = null;
+          openContextMenu(event, payload, false);
+        },
+      );
+    };
+    // A correlation miss can empty the rows after the menu opened; with no alert items left, it closes.
+    watch(pointExploreItems, (items) => {
+      if (contextMenuVisible.value && !contextMenuShowsAlert.value && !items.length) {
+        hideContextMenu();
+      }
     });
 
     // A click opens the drilldown menu, so it does nothing where drilldowns are off.
@@ -2662,15 +2899,18 @@ export default defineComponent({
       return { options: { backgroundColor: "transparent" } };
     });
 
+    // Only the assistant's doors need the panel usable beside this drawer; without them it stays the base modal.
     const cellDrawer = ref<{
       open: boolean;
       field: string;
-      value: string | number;
+      value: string | number | null;
       stream: string;
       streamType: string;
       startTime: number;
       endTime: number;
       baseWhere: string;
+      filters?: FieldFilter[];
+      mode?: ExplorerMode;
     }>({
       open: false,
       field: "",
@@ -2761,7 +3001,7 @@ export default defineComponent({
 
     function openCellDrawer(params: {
       field: string;
-      value: string | number;
+      value: string | number | null;
       stream: string;
       streamType: string;
       startTime: number;
@@ -2785,6 +3025,12 @@ export default defineComponent({
       });
     }
 
+    // With an item open (a log event, metric sample or trace), the drawer's ×, Escape and outside
+    // click go back to the list; only from the list do they close the drawer.
+    const explorerBack = createExplorerBack();
+    provide(EXPLORER_BACK_KEY, explorerBack);
+    const cellDrawerCloseGuard = () => !explorerBack.back();
+
     function onCellDrawerOpenChange(open: boolean) {
       cellDrawer.value.open = open;
       if (!open) {
@@ -2806,12 +3052,6 @@ export default defineComponent({
         }
         router.replace({ query: q });
       }
-    }
-
-    // Opening the AI chat: close the cell explorer so the two panels don't overlap.
-    function onCellSendToAiChat(value: unknown, append?: boolean) {
-      onCellDrawerOpenChange(false);
-      emit("sendToAiChat", value, append);
     }
 
     // Called directly by the search icon so it works even with a panel drilldown config.
@@ -2843,7 +3083,7 @@ export default defineComponent({
 
       openCellDrawer({
         field: realField,
-        value: value as string | number,
+        value: (value ?? null) as string | number | null,
         stream,
         streamType,
         startTime: metaStartMicros || selStartMicros,
@@ -2851,6 +3091,75 @@ export default defineComponent({
         baseWhere,
       });
     }
+
+    // Not synced to the URL: the cell_* params can only describe a single table cell.
+    async function openPointLogs() {
+      const explore = pointExplore.value;
+      hidePopupsAndOverlays();
+      hideContextMenu();
+      if (!explore || explore.logs.state !== "enabled") return;
+      const { target } = explore;
+      await ensureDrilldownSchema(target.queryIndex, true, target.resultIndex);
+      cellDrawer.value = {
+        open: true,
+        field: "",
+        value: "",
+        stream: target.stream,
+        streamType: target.streamType,
+        startTime: target.startTime,
+        endTime: target.endTime,
+        baseWhere: panelBaseWhere.value,
+        filters: target.filters,
+        mode: "logs",
+      };
+    }
+
+    function openPointTraces() {
+      const explore = pointExplore.value;
+      hidePopupsAndOverlays();
+      hideContextMenu();
+      if (!explore?.tracesTarget || explore.traces.state !== "enabled") return;
+      const { target, tracesTarget } = explore;
+      cellDrawer.value = {
+        open: true,
+        field: "",
+        value: "",
+        stream: tracesTarget.stream,
+        streamType: "traces",
+        startTime: target.startTime,
+        endTime: target.endTime,
+        baseWhere: tracesTarget.baseWhere ?? "",
+        filters: tracesTarget.filters,
+        mode: "traces",
+      };
+    }
+
+    function openPointMetrics() {
+      const explore = pointExplore.value;
+      hidePopupsAndOverlays();
+      hideContextMenu();
+      if (!explore?.metricsTarget || explore.metrics.state !== "enabled") return;
+      const { target, metricsTarget } = explore;
+      cellDrawer.value = {
+        open: true,
+        field: "",
+        value: "",
+        stream: metricsTarget.stream,
+        streamType: "metrics",
+        startTime: target.startTime,
+        endTime: target.endTime,
+        baseWhere: metricsTarget.baseWhere ?? "",
+        filters: metricsTarget.filters,
+        mode: "metrics",
+      };
+    }
+
+    const EXPLORER_TITLES = {
+      logs: "panel.logExplorer.title",
+      traces: "panel.traceExplorer.title",
+      metrics: "panel.metricsExplorer.title",
+    } as const;
+    const cellDrawerTitle = computed(() => t(EXPLORER_TITLES[cellDrawer.value.mode ?? "logs"]));
 
     return {
       hoveredQueryAnnotation,
@@ -2892,6 +3201,12 @@ export default defineComponent({
       tableRowKeyFields,
       drilldownAllColumns,
       drilldownArray,
+      pointExplore,
+      pointExploreItems,
+      openPointLogs,
+      openPointTraces,
+      openPointMetrics,
+      cellDrawerTitle,
       selectedAnnotationData,
       openDrilldown,
       alertsLocked,
@@ -2942,17 +3257,20 @@ export default defineComponent({
       contextMenuPosition,
       contextMenuValue,
       contextMenuData,
+      contextMenuShowsAlert,
+      pointMenuKey,
+      pointMenuAllowed,
       onChartContextMenu,
       onChartDomContextMenu,
       findsLineOnContextMenu,
       hideContextMenu,
       handleCreateAlert,
       cellDrawer,
-      onCellSendToAiChat,
       exploreCellInLogs,
       ensureDrilldownSchema,
       panelBaseWhere,
       onCellDrawerOpenChange,
+      cellDrawerCloseGuard,
       exemplarsEligible,
       exemplarsEnabled,
       exemplarsStatus,

@@ -331,7 +331,7 @@ async fn send_test_request(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Destinations", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
     )
 )]
 pub async fn jira_setup(
@@ -413,7 +413,7 @@ async fn saved_token_refusal(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Destinations", "operation": "create"})),
-        ("x-o2-mcp" = json!({"description": "Create alert/pipeline destination, alert destination must have a template", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Create alert/pipeline destination, alert destination must have a template", "category": "alerts"}))
     )
 )]
 pub async fn save_destination(
@@ -470,7 +470,7 @@ pub async fn save_destination(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Destinations", "operation": "update"})),
-        ("x-o2-mcp" = json!({"description": "Update alert destination", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Update alert destination", "category": "alerts"}))
     )
 )]
 pub async fn update_destination(
@@ -520,7 +520,7 @@ pub async fn update_destination(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Destinations", "operation": "get"})),
-        ("x-o2-mcp" = json!({"description": "Get destination details", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get destination details", "category": "alerts"}))
     )
 )]
 pub async fn get_destination(
@@ -567,6 +567,8 @@ pub async fn get_destination(
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Destinations", "operation": "list"})),
         ("x-o2-mcp" = json!({
+            "enabled": true,
+            "readOnlyHint": true,
             "description": "List all alert destinations",
             "category": "alerts",
             "summary_fields": ["name", "type", "template"]
@@ -660,7 +662,7 @@ pub async fn list_destinations(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Destinations", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"description": "Delete alert destination", "category": "alerts", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete alert destination", "category": "alerts", "requires_confirmation": true}))
     )
 )]
 pub async fn delete_destination(Path((org_id, name)): Path<(String, String)>) -> Response {

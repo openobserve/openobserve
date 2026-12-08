@@ -3,45 +3,13 @@
 import { expect } from "@playwright/test";
 import { decodedSqlOf } from "./tracesPage.js";
 import { getOrgIdentifier } from "../../playwright-tests/utils/cloud-auth.js";
+import {
+  recordCanvasText,
+  canvasTextBoxes,
+} from "../../playwright-tests/utils/canvas-text-recorder.js";
+import { LogsDrillDownPage } from "../logsPages/logsDrillDownPage.js";
 
 const b64 = (s) => Buffer.from(s).toString("base64");
-
-// Separating-axis test for two convex polygons given as [[x, y], ...].
-function polygonsIntersect(a, b) {
-  for (const poly of [a, b]) {
-    for (let i = 0; i < poly.length; i++) {
-      const [x1, y1] = poly[i];
-      const [x2, y2] = poly[(i + 1) % poly.length];
-      const nx = y2 - y1;
-      const ny = x1 - x2;
-      const project = (p) => p.map(([x, y]) => x * nx + y * ny);
-      const pa = project(a);
-      const pb = project(b);
-      if (
-        Math.max(...pa) <= Math.min(...pb) ||
-        Math.max(...pb) <= Math.min(...pa)
-      )
-        return false;
-    }
-  }
-  return true;
-}
-
-/** For canvasTextBoxes() charts, every "<label> over <legend entry>" where a slanted label overlaps the Baseline/Selected legend. */
-export function slantedLabelLegendOverlaps(charts) {
-  return charts.flatMap((texts) => {
-    const legend = texts.filter(
-      (t) => t.text === "Baseline" || t.text === "Selected",
-    );
-    return texts
-      .filter((t) => t.rotated)
-      .flatMap((label) =>
-        legend
-          .filter((l) => polygonsIntersect(label.corners, l.corners))
-          .map((l) => `${label.text} over ${l.text}`),
-      );
-  });
-}
 
 export class TracesRegressionPage {
   constructor(page) {
@@ -54,6 +22,7 @@ export class TracesRegressionPage {
     this.resultList = '[data-test="traces-search-result-list"]';
     this.resultTable = '[data-test="o2-table"]';
     this.tooltip = '[data-test="o-tooltip-content"]';
+    this.drillDown = new LogsDrillDownPage(page);
   }
 
   baseUrl() {
@@ -161,12 +130,10 @@ export class TracesRegressionPage {
 
   /** The `<=` (or `>=`) button on a duration percentile row such as Max or P25. */
   durationPercentileButton(label, op) {
-    const row = this.page
-      .locator("div")
-      .filter({ has: this.page.getByText(label, { exact: true }) })
-      .filter({ has: this.page.locator(`button[title^="duration ${op}"]`) })
-      .last();
-    return row.locator(`button[title^="duration ${op}"]`);
+    const kind = { "<=": "lte", ">=": "gte" }[op];
+    return this.page.locator(
+      `[data-test="field-panel-duration-${kind}-${label.toLowerCase()}"]`,
+    );
   }
 
   async clickDurationPercentile(label, op) {
@@ -184,6 +151,11 @@ export class TracesRegressionPage {
     );
     await expect(box).toBeVisible({ timeout: 15000 });
     await box.click();
+  }
+
+  /** Ticks the row of spans missing `field`; the text "null" is an ordinary value with its own row. */
+  async clickMissingFieldValue(field) {
+    await this.clickFieldValue(field, "__null__");
   }
 
   /** Reads the badge's own tooltip, which offers to clear the filter only while errors-only is on. */
@@ -343,118 +315,35 @@ export class TracesRegressionPage {
   }
 
   async openDrillDown() {
-    await this.page.locator('[data-test="logs-drilldown-toggle"]').click();
-    await expect(
-      this.page.locator('[data-test="logs-drill-down-page"]'),
-    ).toBeVisible({ timeout: 15000 });
+    await this.drillDown.openDrillDown();
   }
 
   async waitForDrillDownDashboard() {
-    await expect(
-      this.page.locator('[data-test="dimension-selector-sidebar"]'),
-      "the Drill down dimension list must load",
-    ).toBeVisible({ timeout: 30000 });
+    await this.drillDown.waitForDrillDownDashboard();
   }
 
   dimensionCheckbox(field) {
-    return this.page.locator(`[data-test="dimension-checkbox-${field}"]`);
+    return this.drillDown.dimensionCheckbox(field);
   }
 
   async isDimensionSelected(field) {
-    return this.dimensionCheckbox(field).evaluate((el) => {
-      const box = el.matches("[role=checkbox]")
-        ? el
-        : el.querySelector("[role=checkbox]");
-      return box?.getAttribute("aria-checked") === "true";
-    });
+    return this.drillDown.isDimensionSelected(field);
   }
 
-  /** Clicks the dimension's name, not its checkbox. */
   async clickDimensionName(field) {
-    const row = this.page.locator("li.dimension-list-item", {
-      has: this.dimensionCheckbox(field),
-    });
-    await row.locator(".dimension-label").click();
+    await this.drillDown.clickDimensionName(field);
   }
 
   async selectedDimensionNames() {
-    return this.page
-      .locator('[data-test^="dimension-checkbox-"]')
-      .evaluateAll((els) =>
-        els
-          .filter(
-            (el) =>
-              (el.matches("[role=checkbox]")
-                ? el
-                : el.querySelector("[role=checkbox]")
-              )?.getAttribute("aria-checked") === "true",
-          )
-          .map((el) =>
-            el.getAttribute("data-test").replace("dimension-checkbox-", ""),
-          ),
-      );
+    return this.drillDown.selectedDimensionNames();
   }
 
-  /** Records each canvas's last-frame fillText boxes, since chart text is drawn on canvas and has no DOM. Call before navigating. */
   async recordCanvasText() {
-    await this.page.addInitScript(() => {
-      const frames = new Map();
-      window.__e2eCanvasText = frames;
-      const proto = CanvasRenderingContext2D.prototype;
-      const clearRect = proto.clearRect;
-      proto.clearRect = function (x, y, w, h) {
-        if (
-          x <= 0 &&
-          y <= 0 &&
-          w >= this.canvas.width &&
-          h >= this.canvas.height
-        )
-          frames.set(this.canvas, []);
-        return clearRect.apply(this, arguments);
-      };
-      const fillText = proto.fillText;
-      proto.fillText = function (text, x, y) {
-        try {
-          const m = this.getTransform();
-          const t = this.measureText(text);
-          const corners = [
-            [x - t.actualBoundingBoxLeft, y - t.actualBoundingBoxAscent],
-            [x + t.actualBoundingBoxRight, y - t.actualBoundingBoxAscent],
-            [x + t.actualBoundingBoxRight, y + t.actualBoundingBoxDescent],
-            [x - t.actualBoundingBoxLeft, y + t.actualBoundingBoxDescent],
-          ].map(([px, py]) => [
-            m.a * px + m.c * py + m.e,
-            m.b * px + m.d * py + m.f,
-          ]);
-          if (!frames.has(this.canvas)) frames.set(this.canvas, []);
-          frames.get(this.canvas).push({
-            text: String(text),
-            corners,
-            rotated: Math.abs(m.b) > 1e-6,
-          });
-        } catch {
-          // a failed measurement must never break the chart's own drawing
-        }
-        return fillText.apply(this, arguments);
-      };
-    });
+    await recordCanvasText(this.page);
   }
 
-  /** Per visible chart canvas: its drawn texts as page-pixel polygons. */
   async canvasTextBoxes() {
-    return this.page.evaluate(() =>
-      [...(window.__e2eCanvasText?.entries() ?? [])]
-        .filter(([c]) => c.isConnected && c.getBoundingClientRect().width > 0)
-        .map(([c, texts]) => {
-          const r = c.getBoundingClientRect();
-          const sx = r.width / c.width;
-          const sy = r.height / c.height;
-          return texts.map((t) => ({
-            ...t,
-            corners: t.corners.map(([x, y]) => [r.x + x * sx, r.y + y * sy]),
-          }));
-        }),
-    );
+    return canvasTextBoxes(this.page);
   }
 
   /** Drags across the Logs histogram from one fraction of its width to another. */

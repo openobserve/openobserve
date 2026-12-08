@@ -67,11 +67,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       {{ unblockedText }}
     </p>
 
-    <h2
-      v-if="!graded"
-      data-test="rca-verdict-headline"
-      class="text-text-heading m-0 max-w-215 text-base leading-normal font-bold [text-wrap:pretty]"
-    >
+    <h2 v-if="!graded" data-test="rca-verdict-headline" :class="headlineClass">
       <RcaInlineText :text="headline" />
     </h2>
 
@@ -287,7 +283,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <p data-test="rca-reanalyzing-message" class="text-banner-info-text m-0 text-sm font-medium">
         {{ reanalyzingText }}
       </p>
-      <template #actions>
+      <!-- Cancel stops the run for everyone, so with the assistant it lives only behind ⋯ with its confirm -->
+      <template v-if="!inThread" #actions>
         <OButton
           data-test="rca-follow-thread-btn"
           variant="outline"
@@ -295,15 +292,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @click="$emit('follow-thread')"
         >
           {{ t("alerts.incidents.rcaRun.followInThread") }}
-        </OButton>
-        <OButton
-          data-test="rca-banner-cancel-btn"
-          variant="outline"
-          size="sm"
-          :loading="cancelling"
-          @click="$emit('cancel')"
-        >
-          {{ t("alerts.incidents.rcaCancel") }}
         </OButton>
       </template>
     </OBanner>
@@ -434,6 +422,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed, ref, useId, watch } from "vue";
 import { useRouter } from "vue-router";
+import { useStore } from "vuex";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
@@ -459,6 +448,7 @@ import {
 } from "@/utils/incidents/rcaSummary";
 import { formatTimestampInTimezone } from "@/utils/date";
 import { rcaBlindSpotRoute } from "@/utils/incidents/rcaEvidenceLinks";
+import { isOrgAdmin } from "@/utils/orgAdmin";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import type { RcaCardState } from "@/utils/incidents/rcaThread";
 import type { RcaUnblockedLine } from "@/utils/incidents/rcaSteering";
@@ -525,6 +515,8 @@ const props = withDefaults(
     timezone?: string;
     /** Why no new run can start: Retry stays visible, disabled, with this reason. */
     startLockedReason?: I18nText;
+    /** Shown inside the assistant's thread, which is already the thread to follow. */
+    inThread?: boolean;
   }>(),
   {
     waitingInput: false,
@@ -557,6 +549,7 @@ const props = withDefaults(
     alertsNow: null,
     timezone: "UTC",
     startLockedReason: undefined,
+    inThread: false,
   },
 );
 
@@ -579,10 +572,20 @@ defineEmits<{
 const { t } = useI18nTyped();
 const router = useRouter();
 
+// A narrow thread panel reads the verdict as body text; the page keeps its bold heading.
+const headlineClass = computed(() => {
+  if (!props.inThread) {
+    return "text-text-heading m-0 max-w-215 text-base leading-normal font-bold [text-wrap:pretty]";
+  }
+  const box = props.cardState === "analyzed" ? "rounded-surface bg-status-info-bg px-3 py-2.5" : "";
+  return `text-text-heading m-0 text-sm leading-normal font-semibold [text-wrap:pretty] ${box}`;
+});
+
+const store = useStore();
 /** "Connect AI Toolset" when a blind spot of the run asks for one. */
 const connectToolsetRoute = computed(() =>
   props.summary?.blind_spots.some((spot) => spot.fix === "connect_toolset")
-    ? rcaBlindSpotRoute("connect_toolset", props.org)
+    ? rcaBlindSpotRoute("connect_toolset", props.org, isOrgAdmin(store?.state))
     : null,
 );
 const { locked: toolsetsLocked, lockedReason: toolsetsLockedReason } =

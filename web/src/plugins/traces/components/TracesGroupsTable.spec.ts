@@ -15,11 +15,12 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
-import { flushPromises, mount } from "@vue/test-utils";
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import { gt } from "@/types/i18n";
 import { buildGroupsColumns } from "@/plugins/traces/composables/tracesGroupsColumns";
+import { applyFilterTerm } from "@/utils/traces/filterUtils";
 import TracesGroupsTable from "./TracesGroupsTable.vue";
 
 const { mockSearch, mockCancelAll, mockCopy, sharedSearchObj } = vi.hoisted(() => ({
@@ -28,7 +29,7 @@ const { mockSearch, mockCancelAll, mockCopy, sharedSearchObj } = vi.hoisted(() =
   mockCopy: vi.fn(),
   sharedSearchObj: {
     meta: { groupBy: "service_name" },
-    data: { stream: { addToFilter: "" } },
+    data: { stream: { addToFilter: "", addToFilterMode: "replace" } },
   },
 }));
 
@@ -41,6 +42,9 @@ vi.mock("@/utils/clipboard", () => ({ copyToClipboard: mockCopy }));
 vi.mock("@/composables/useTraces", () => ({
   default: () => ({ searchObj: sharedSearchObj }),
 }));
+
+// Every live table shares `hoveredColumn`, so a leaked one renders CellActions on each later hover.
+enableAutoUnmount(afterEach);
 
 const HOUR_US = 3_600_000_000;
 const START = 1_793_640_000_000_000;
@@ -133,6 +137,7 @@ describe("TracesGroupsTable", () => {
     mockSearch.mockReset();
     sharedSearchObj.meta.groupBy = "service_name";
     sharedSearchObj.data.stream.addToFilter = "";
+    sharedSearchObj.data.stream.addToFilterMode = "replace";
     hoveredColumn.value = null;
   });
 
@@ -177,6 +182,29 @@ describe("TracesGroupsTable", () => {
       "Showing 50 of ~1.2K values",
     );
     expect(wrapper.emitted("update:count")!.at(-1)).toEqual([1234]);
+  });
+
+  it("stays loading until the distinct total past the row limit lands", async () => {
+    const fifty = Array.from({ length: 50 }, (_, i) => hit(`svc-${i}`, 100 - i, 0));
+    let landDistinct: (hits: Record<string, unknown>[]) => void = () => {};
+    respond(fifty, []);
+    mockSearch.mockReturnValueOnce(new Promise((resolve) => (landDistinct = resolve)));
+    const wrapper = await mountTable();
+    expect(wrapper.emitted("update:loading")!.at(-1)).toEqual([true]);
+    landDistinct([{ n: 1234 }]);
+    await flushPromises();
+    expect(wrapper.emitted("update:loading")!.at(-1)).toEqual([false]);
+    expect(wrapper.emitted("update:count")!.at(-1)).toEqual([1234]);
+  });
+
+  it("stops reporting loading when it leaves mid-load", async () => {
+    const fifty = Array.from({ length: 50 }, (_, i) => hit(`svc-${i}`, 100 - i, 0));
+    respond(fifty, []);
+    mockSearch.mockReturnValueOnce(new Promise(() => {}));
+    const wrapper = await mountTable();
+    expect(wrapper.emitted("update:loading")!.at(-1)).toEqual([true]);
+    wrapper.unmount();
+    expect(wrapper.emitted("update:loading")!.at(-1)).toEqual([false]);
   });
 
   it("shows no footer when the count is not above 50", async () => {
@@ -344,11 +372,70 @@ describe("TracesGroupsTable", () => {
     return wrapper;
   };
 
+  const keyboardMenuOn = async (wrapper: any, testId: string) => {
+    const tr = document.createElement("tr");
+    tr.setAttribute("data-test", testId);
+    wrapper.find(".contents").element.appendChild(tr);
+    const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    tr.dispatchEvent(event);
+    await flushPromises();
+    return event;
+  };
+
+  it("opens the menu for a focused row from the keyboard (Shift+F10)", async () => {
+    respond([hit("cart", 200, 10), hit("checkout", 100, 0)], []);
+    const wrapper = await mountTable({ request: request({ textKey: true }) });
+    const event = await keyboardMenuOn(wrapper, "o2-table-row-1");
+    expect(event.defaultPrevented).toBe(false);
+    await wrapper.find('[data-test="traces-groups-context-include-term"]').trigger("click");
+    expect(sharedSearchObj.data.stream.addToFilter).toBe("service_name = 'checkout'");
+  });
+
+  it("opens no keyboard menu on a kept row while the groups reload", async () => {
+    respond([hit("cart", 200, 10)], []);
+    const wrapper = await mountTable({ request: request({ textKey: true }) });
+    mockSearch.mockReturnValueOnce(new Promise(() => {}));
+    await wrapper.setProps({ request: request({ textKey: true, runId: 2 }) });
+    const event = await keyboardMenuOn(wrapper, "o2-table-row-0");
+    expect(event.defaultPrevented).toBe(true);
+    expect(wrapper.find('[data-test="traces-groups-context-include-term"]').exists()).toBe(false);
+  });
+
+  it("still suppresses the menu outside a row or a data cell", async () => {
+    respond([hit("cart", 200, 10)], []);
+    const wrapper = await mountTable({ request: request({ textKey: true }) });
+    const event = await keyboardMenuOn(wrapper, "something-else");
+    expect(event.defaultPrevented).toBe(true);
+    expect(wrapper.find('[data-test="traces-groups-context-include-term"]').exists()).toBe(false);
+  });
+
   it("right-click Include term filters and stays in Groups", async () => {
     const wrapper = await openMenu("cart");
     await wrapper.find('[data-test="traces-groups-context-include-term"]').trigger("click");
     expect(sharedSearchObj.data.stream.addToFilter).toBe("service_name = 'cart'");
     expect(sharedSearchObj.meta.groupBy).toBe("service_name");
+  });
+
+  it("writes Include and Exclude in append mode, so they add to the filter", async () => {
+    for (const term of ["include", "exclude"]) {
+      sharedSearchObj.data.stream.addToFilterMode = "replace";
+      const wrapper = await openMenu("cart");
+      await wrapper.find(`[data-test="traces-groups-context-${term}-term"]`).trigger("click");
+      expect(sharedSearchObj.data.stream.addToFilterMode).toBe("append");
+      wrapper.unmount();
+    }
+  });
+
+  it("a second Exclude on the grouped field keeps the first", async () => {
+    let editor = "";
+    for (const value of ["batch-export", "mail-worker"]) {
+      const wrapper = await openMenu(value);
+      await wrapper.find('[data-test="traces-groups-context-exclude-term"]').trigger("click");
+      const { addToFilter, addToFilterMode } = sharedSearchObj.data.stream;
+      editor = applyFilterTerm(addToFilter, editor, addToFilterMode as "replace" | "append");
+      wrapper.unmount();
+    }
+    expect(editor).toBe("service_name != 'batch-export' and service_name != 'mail-worker'");
   });
 
   it("right-click Exclude term filters the value out and stays in Groups", async () => {

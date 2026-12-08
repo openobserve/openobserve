@@ -374,7 +374,7 @@ impl ExecutablePipeline {
         if let Some(refusal) = pipeline.cross_org_refusal() {
             return Err((None, anyhow!("Init error: {refusal}")));
         }
-        let node_map = pipeline
+        let node_map: HashMap<String, ExecutableNode> = pipeline
             .nodes
             .iter()
             .map(|node| {
@@ -394,6 +394,17 @@ impl ExecutablePipeline {
                 )
             })
             .collect();
+        // every batch enters here, and get_source_stream_params reads this node as the source
+        let source_node_id = pipeline.nodes.first().map(|node| node.get_node_id());
+        let Some(source_node_id) = source_node_id.filter(|id| {
+            node_map.get(id).is_some_and(|node| {
+                matches!(node.node_data, NodeData::Stream(_) | NodeData::Query(_))
+            })
+        }) else {
+            let error = "Init error: the first node must be the source, a StreamNode or QueryNode"
+                .to_string();
+            return Err((Some(error.clone()), anyhow!(error)));
+        };
 
         let function_map = pipeline.register_functions().await.map_err(|e| {
             (
@@ -407,7 +418,14 @@ impl ExecutablePipeline {
                 e,
             )
         })?;
-        let source_node_id = sorted_nodes[0].to_owned();
+        let unreachable = pipeline.unreachable_nodes();
+        if !unreachable.is_empty() {
+            log::warn!(
+                "[Pipeline] {}/{}: nodes {unreachable:?} are not reachable from the source node {source_node_id} and get no records",
+                pipeline.org,
+                pipeline.id
+            );
+        }
 
         Ok(Self {
             id: pipeline.id.to_string(),
@@ -636,6 +654,7 @@ impl ExecutablePipeline {
                 status_only_http_errors: false,
                 cancel: None,
                 flatten_records: true, // ingest depends on flattened records
+                ingest_other_types: self.is_realtime,
             };
             let channels = ProcessChannels {
                 receiver: node_receiver,
@@ -804,12 +823,12 @@ impl ExecutablePipeline {
         }
 
         // Report pipeline ingestion usage LAST, with response_time set to the time
-        // spent by the pipeline processing this batch (seconds, f64).
+        // spent by the pipeline processing this batch (milliseconds, f64).
         if source_size > 0.0 {
             let req_stats = config::meta::self_reporting::usage::RequestStats {
                 size: source_size,
                 records: batch_size as i64,
-                response_time: elapsed_secs,
+                response_time: elapsed_secs * 1000.0,
                 ..config::meta::self_reporting::usage::RequestStats::default()
             };
 
@@ -825,8 +844,7 @@ impl ExecutablePipeline {
             .await;
         }
 
-        // Cross-type leaf nodes ingest directly via ingestion_service inside process_node,
-        // so results here only contain same-type records for the caller to handle.
+        // A realtime run's leaf of another stream type ingests its rows inside process_node.
         Ok(results)
     }
 
@@ -929,6 +947,7 @@ impl ExecutablePipeline {
                 cancel: options.cancel.clone(),
                 flatten_records: false,
                 source_stream_name: "system_workflow_trigger".to_string(),
+                ingest_other_types: true,
             };
             let channels = ProcessChannels {
                 receiver: node_receiver,
@@ -1115,13 +1134,13 @@ impl ExecutablePipeline {
         );
 
         // Report pipeline ingestion usage LAST, with response_time set to the time
-        // spent by the pipeline processing this batch (seconds, f64).
+        // spent by the pipeline processing this batch (milliseconds, f64).
         let elapsed_secs = batch_start.elapsed().as_secs_f64();
         if source_size > 0.0 {
             let req_stats = config::meta::self_reporting::usage::RequestStats {
                 size: source_size,
                 records: batch_size as i64,
-                response_time: elapsed_secs,
+                response_time: elapsed_secs * 1000.0,
                 ..config::meta::self_reporting::usage::RequestStats::default()
             };
 
@@ -1198,7 +1217,7 @@ impl ExecutablePipeline {
                 "DerivedStream",
                 derived_stream.stream_type,
             ),
-            _ => unreachable!(), // SourceNode can only be of type Stream of Query
+            _ => unreachable!(), // compile admits only a Stream or Query source node
         }
     }
 }
@@ -1274,6 +1293,9 @@ struct ProcessMetadata {
     /// Ingest flattens so conditions can index a flat row; a workflow's event shape is a
     /// user-facing contract, so it is preserved and columns are resolved against it.
     flatten_records: bool,
+    /// A realtime caller writes only its own stream type; a scheduled caller writes every
+    /// destination with the node's meta (enrichment `append_data`), so it gets all rows back.
+    ingest_other_types: bool,
 }
 
 #[allow(clippy::type_complexity)]
@@ -2674,7 +2696,7 @@ async fn process_stream_node(
         // leaf node: `result_sender` guaranteed to be Some()
         let result_sender = channels.result_sender.unwrap();
         let is_cross_type = stream_params.stream_type != metadata.source_stream_type;
-        // For cross-type destinations, collect records to ingest directly
+        let ingest_here = is_cross_type && metadata.ingest_other_types;
         let mut cross_type_records: Vec<Value> = Vec::new();
 
         while let Some(pipeline_item) = channels.receiver.recv().await {
@@ -2794,11 +2816,9 @@ async fn process_stream_node(
                 continue;
             }
 
-            if is_cross_type {
-                // Cross-type: collect for direct ingestion
+            if ingest_here {
                 cross_type_records.push(record);
             } else {
-                // Same-type: send via result_sender for caller to handle
                 if let Err(send_err) = result_sender.send((idx, destination_stream, record)).await {
                     log::error!(
                         "[Pipeline] {} [inv={inv_id}]: LeafNode errors sending result for collection caused by: {send_err}",
@@ -2812,7 +2832,7 @@ async fn process_stream_node(
 
         // For cross-type destinations, spawn ingestion as background task
         // so it doesn't block the primary pipeline path
-        if is_cross_type && !cross_type_records.is_empty() {
+        if !cross_type_records.is_empty() {
             let record_count = cross_type_records.len();
             let dest_stream_type = stream_params.stream_type.to_string();
             let dest_stream_name = stream_params.stream_name.to_string();
@@ -3425,7 +3445,7 @@ mod tests {
     };
 
     use config::{
-        meta::pipeline::components::{Edge, Node},
+        meta::pipeline::components::{Edge, Node, PipelineSource},
         utils::json,
     };
 
@@ -3530,6 +3550,7 @@ mod tests {
             status_only_http_errors: false,
             cancel: None,
             flatten_records: true,
+            ingest_other_types: true,
         };
         let (input_tx, input_rx) = tokio::sync::mpsc::channel(1);
         let (child_tx, mut child_rx) = tokio::sync::mpsc::channel(1);
@@ -4100,6 +4121,7 @@ mod tests {
             status_only_http_errors: false,
             cancel: None,
             flatten_records: true,
+            ingest_other_types: true,
         }
     }
 
@@ -4463,6 +4485,64 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn test_a_scheduled_run_returns_another_types_rows_to_its_caller() {
+        let table = StreamParams::new("org-1", "lookup", StreamType::EnrichmentTables);
+        let source = NodeData::Query(config::meta::pipeline::components::DerivedStream {
+            org_id: "org-1".to_string(),
+            stream_type: StreamType::Logs,
+            ..Default::default()
+        });
+        let node_map = HashMap::from([
+            (
+                "query".to_string(),
+                ExecutableNode {
+                    id: "query".to_string(),
+                    node_data: source,
+                    children: vec!["table".to_string()],
+                    is_disabled: false,
+                },
+            ),
+            (
+                "table".to_string(),
+                ExecutableNode {
+                    id: "table".to_string(),
+                    node_data: NodeData::Stream(table.clone()),
+                    children: Vec::new(),
+                    is_disabled: false,
+                },
+            ),
+        ]);
+        let pipeline = ExecutablePipeline {
+            id: "pipe-1".to_string(),
+            version: 0,
+            name: "to-table".to_string(),
+            is_realtime: false,
+            source_node_id: "query".to_string(),
+            sorted_nodes: vec!["query".to_string(), "table".to_string()],
+            function_map: HashMap::new(),
+            node_map,
+            handle_children: HashMap::new(),
+            kind: PipelineKind::User,
+        };
+        let records = vec![
+            json::json!({"_timestamp": 1, "user": "a"}),
+            json::json!({"_timestamp": 2, "user": "b"}),
+        ];
+
+        let results = pipeline
+            .process_batch("org-1", records.clone(), None)
+            .await
+            .unwrap();
+
+        // The scheduler writes these with the node's meta, so `append_data` is honoured.
+        let rows: Vec<Value> = results
+            .get(&table)
+            .map(|rows| rows.iter().map(|(_, row)| row.clone()).collect())
+            .unwrap_or_default();
+        assert_eq!(rows, records);
+    }
+
     // --- new_from_workflow trigger-node selection ---
 
     fn test_workflow(nodes: Vec<Node>, edges: Vec<Edge>) -> Workflow {
@@ -4553,6 +4633,147 @@ mod tests {
         assert_eq!(executable.source_node_id, "dest-1");
     }
 
+    // --- pipeline entry node, on stored rows that never went through validate() ---
+
+    fn legacy_stream_node(id: &str, stream_name: &str) -> Node {
+        Node::new(
+            id.to_string(),
+            NodeData::Stream(StreamParams::new("org-1", stream_name, StreamType::Logs)),
+            0.0,
+            0.0,
+            "default".to_string(),
+        )
+    }
+
+    fn legacy_condition_node(id: &str) -> Node {
+        Node::new(
+            id.to_string(),
+            NodeData::Condition(pass_all_condition()),
+            0.0,
+            0.0,
+            "default".to_string(),
+        )
+    }
+
+    fn legacy_pipeline(nodes: Vec<Node>, edges: &[(&str, &str)]) -> Pipeline {
+        Pipeline {
+            id: "legacy-pl".to_string(),
+            version: 1,
+            enabled: true,
+            org: "org-1".to_string(),
+            name: "legacy".to_string(),
+            description: String::new(),
+            source: PipelineSource::Realtime(StreamParams::new("org-1", "src", StreamType::Logs)),
+            kind: PipelineKind::User,
+            nodes,
+            edges: edges
+                .iter()
+                .map(|(source, target)| Edge::new(source.to_string(), target.to_string()))
+                .collect(),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_compile_enters_a_legacy_pipeline_at_its_first_node() {
+        let shapes = [
+            // two roots: the source S and the unconnected U
+            legacy_pipeline(
+                vec![
+                    legacy_stream_node("S", "src"),
+                    legacy_stream_node("D", "dst"),
+                    legacy_stream_node("U", "orphan"),
+                ],
+                &[("S", "D")],
+            ),
+            // the condition X feeding S is the only root
+            legacy_pipeline(
+                vec![
+                    legacy_stream_node("S", "src"),
+                    legacy_stream_node("D", "dst"),
+                    legacy_condition_node("X"),
+                ],
+                &[("S", "D"), ("X", "S")],
+            ),
+        ];
+        for pipeline in shapes {
+            for _ in 0..32 {
+                let executable = ExecutablePipeline::new_unreported(&pipeline).await.unwrap();
+                assert_eq!(executable.source_node_id, "S", "{:?}", pipeline.edges);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_compile_refuses_a_pipeline_whose_first_node_is_not_a_source() {
+        let query = Node::new(
+            "Q".to_string(),
+            NodeData::Query(config::meta::pipeline::components::DerivedStream {
+                org_id: "org-1".to_string(),
+                stream_type: StreamType::Logs,
+                ..Default::default()
+            }),
+            0.0,
+            0.0,
+            "input".to_string(),
+        );
+        let cases = [
+            (legacy_pipeline(vec![], &[]), false),
+            (
+                legacy_pipeline(
+                    vec![legacy_condition_node("X"), legacy_stream_node("D", "dst")],
+                    &[("X", "D")],
+                ),
+                false,
+            ),
+            (
+                legacy_pipeline(vec![query, legacy_stream_node("D", "dst")], &[("Q", "D")]),
+                true,
+            ),
+        ];
+        for (pipeline, compiles) in cases {
+            match ExecutablePipeline::compile(&pipeline).await {
+                Ok(executable) => {
+                    assert!(compiles, "{:?} compiled", pipeline.nodes);
+                    assert_eq!(executable.source_node_id, pipeline.nodes[0].id);
+                }
+                Err((report, e)) => {
+                    let error = e.to_string();
+                    assert!(!compiles, "{:?}: {error}", pipeline.nodes);
+                    assert!(error.starts_with("Init error"), "{error}");
+                    assert_eq!(report.as_deref(), Some(error.as_str()));
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_a_legacy_pipeline_writes_only_along_its_sources_path() {
+        // X feeds S and Y, so X is the only root and neither X nor Y is reachable from S
+        let pipeline = legacy_pipeline(
+            vec![
+                legacy_stream_node("S", "src"),
+                legacy_stream_node("D", "dst"),
+                legacy_stream_node("X", "upstream"),
+                legacy_stream_node("Y", "orphan"),
+            ],
+            &[("S", "D"), ("X", "S"), ("X", "Y")],
+        );
+        let executable = ExecutablePipeline::new_unreported(&pipeline).await.unwrap();
+        let records = vec![json::json!({"n": 1}), json::json!({"n": 2})];
+
+        let results = executable
+            .process_batch("org-1", records.clone(), Some("src".to_string()))
+            .await
+            .unwrap();
+
+        let written: Vec<(&StreamParams, Vec<Value>)> = results
+            .iter()
+            .map(|(stream, rows)| (stream, rows.iter().map(|(_, row)| row.clone()).collect()))
+            .collect();
+        let dst = StreamParams::new("org-1", "dst", StreamType::Logs);
+        assert_eq!(written, vec![(&dst, records)]);
+    }
+
     fn branch_metadata() -> ProcessMetadata {
         ProcessMetadata {
             pipeline_id: "pipeline-1".to_string(),
@@ -4572,6 +4793,7 @@ mod tests {
             status_only_http_errors: false,
             cancel: None,
             flatten_records: false,
+            ingest_other_types: true,
         }
     }
 

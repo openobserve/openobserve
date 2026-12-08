@@ -34,14 +34,19 @@ vi.mock("@/components/dashboards/panels/ChartRenderer.vue", () => ({
   },
 }));
 
-vi.mock("./TracesComparison.vue", () => ({
+vi.mock("./TracesDrillDown.vue", () => ({
   __esModule: true,
   default: {
-    name: "TracesComparison",
-    template: '<div data-test="traces-comparison-stub"></div>',
-    props: ["selection", "streamName", "presetContext"],
-    emits: ["close", "apply-filter"],
+    name: "TracesDrillDown",
+    template: '<div data-test="traces-drill-down-stub"></div>',
+    props: ["streamName", "streams", "range", "baseFilter", "runKey", "samples", "state"],
+    emits: ["close", "update:state", "update:analyzing", "sides", "action", "stream-change"],
   },
+}));
+
+vi.mock("vue-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("vue-router")>()),
+  useRouter: () => ({ currentRoute: { value: { name: "traces", query: {} } }, replace: vi.fn() }),
 }));
 
 const heatmapHits = vi.hoisted(() => ({ value: [] as unknown[] }));
@@ -73,6 +78,7 @@ const searchObj = reactive({
     stream: { selectedStream: { value: "default" }, selectedStreamFields: [] },
   },
   meta: { showHistogram: true, metricsRangeFilters: new Map(), searchMode: "spans" },
+  config: { splitterModel: 20, lastSplitterPosition: 0 },
 });
 
 vi.mock("@/composables/useTraces", () => ({
@@ -101,7 +107,7 @@ let wrapper: VueWrapper<any> | null = null;
 
 beforeAll(async () => {
   await import("@/components/dashboards/panels/ChartRenderer.vue");
-  await import("./TracesComparison.vue");
+  await import("./TracesDrillDown.vue");
 });
 
 beforeEach(() => {
@@ -154,7 +160,7 @@ describe("TracesMetricsDashboard with the real latency heatmap", () => {
     item("drill-down")!.click();
     await settle();
     expect(box().exists()).toBe(true);
-    expect(wrapper.findComponent({ name: "TracesComparison" }).exists()).toBe(true);
+    expect(wrapper.findComponent({ name: "TracesDrillDown" }).exists()).toBe(true);
 
     await reopen();
     item("clear")!.click();
@@ -185,16 +191,13 @@ describe("TracesMetricsDashboard with the real latency heatmap", () => {
 
     expect(box().exists()).toBe(false);
     expect(document.body.querySelector('[role="menu"]')).toBeNull();
-    expect(wrapper.findComponent({ name: "TracesComparison" }).props("selection")).toEqual({
-      kind: "duration",
-      windowStartUs: START + 10 * S,
-      windowEndUs: START + 30 * S,
-      rangeStartUs: START,
-      rangeEndUs: END,
-      durationLoUs: 100_000,
-      durationHiUs: 500_000,
-      filter: "service_name = 'a'",
+    const page = wrapper.findComponent({ name: "TracesDrillDown" });
+    expect(page.props("state")).toMatchObject({
+      selection: { start: START + 10 * S, end: START + 30 * S },
+      duration: { lo: 100_000, hi: 500_000 },
     });
+    expect(page.props("range")).toEqual({ start: START, end: END });
+    expect(page.props("baseFilter")).toBe("service_name = 'a'");
   });
 
   it("renders Drill down inside the page target, not in place", async () => {
@@ -213,8 +216,8 @@ describe("TracesMetricsDashboard with the real latency heatmap", () => {
     item("drill-down")!.click();
     await settle();
 
-    // TracesComparison is stubbed here; it is the root that holds TracesDrillDownPage.
-    const page = document.body.querySelector('[data-test="traces-comparison-stub"]');
+    // TracesDrillDown is stubbed here; the page target hosts it outside the dashboard.
+    const page = document.body.querySelector('[data-test="traces-drill-down-stub"]');
     expect(page).not.toBeNull();
     expect(page!.closest("#traces-drill-down-page")).not.toBeNull();
     expect(wrapper.element.contains(page)).toBe(false);

@@ -23,7 +23,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     v-model:open="isOpen"
     side="right"
     :width="90"
-    :title="t('correlation.correlatedStreamsFor', { service: titleName })"
+    :title="correlatedStreamsTitle(t, titleName)"
     :sub-title="formatTimeRange(timeRange)"
     @update:open="(v) => !v && onClose()"
   >
@@ -93,10 +93,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :source-event="sourceEvent"
       :context-chips="contextChips"
       :subject-chips="isNestedGroupMode ? [] : subjectChips"
-      v-model:active-subject="activeSubject"
-      :semantic-groups="semanticGroups"
+      :active-subject="activeSubject"
+      @update:active-subject="pickSubject"
+      :semantic-groups="chipSemanticGroups"
+      :place-scope="headerPlaceScope"
       overflow-mode="responsive"
       :get-subject-button-label="getSubjectButtonLabel"
+      :dropped-dimensions="droppedTabDimensions"
     />
 
     <!-- Tabs (only in dialog mode, hidden in embedded-tabs mode) -->
@@ -154,14 +157,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
         <!-- Metrics Tab Panel -->
         <OTabPanel name="metrics" layout="flex-col" stretch class="min-h-0">
-          <!-- Two-column body: sidebar + charts (splitter matching TracesAnalysisDashboard style) -->
+          <!-- Two-column body: sidebar + charts -->
           <OSplitter
             v-model="splitterModel"
             class="h-full max-h-full min-h-0 w-full flex-1 overflow-hidden"
           >
             <!-- -- Left sidebar -- -->
             <template #before>
-              <div class="bg-surface-overlay flex h-full min-h-0 flex-col">
+              <div
+                class="bg-surface-overlay @container/metric-sidebar flex h-full min-h-0 flex-col"
+              >
                 <!-- Search -->
                 <div
                   class="dimension-sidebar-search-container border-card-glass-border border-b border-solid px-1.5 py-2"
@@ -256,20 +261,43 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       </template>
                     </template>
                   </template>
-                  <div v-else class="px-2 pt-3 text-center">
+                  <div v-else-if="noDataListedStreams.length === 0" class="px-2 pt-3 text-center">
                     <OIcon name="info" size="sm" class="me-1 align-middle" />
                     {{ t("search.noResult") }}
                   </div>
+                  <CorrelationNoDataGroup
+                    v-model:open="noDataGroupOpen"
+                    :streams="noDataListedStreams"
+                    :selected-names="selectedMetricNames"
+                    @toggle="toggleMetricStream"
+                  />
                 </div>
 
                 <!-- Footer: selected count -->
-                <div class="border-card-glass-border border-t border-solid p-3 text-xs font-normal">
-                  {{
+                <div
+                  v-if="listedMetricCount > 0"
+                  class="border-card-glass-border flex items-center gap-x-2 gap-y-1 border-t border-solid p-3 text-xs font-normal @max-[16rem]/metric-sidebar:flex-col @max-[16rem]/metric-sidebar:items-start"
+                >
+                  <span class="shrink-0">{{
                     t("correlation.streamsSelectedCount", {
-                      selected: selectedMetricStreams.length,
-                      total: uniqueMetricStreams.length,
+                      selected: scopedSelectedCount,
+                      total: scopedListedNames.size,
                     })
-                  }}
+                  }}</span>
+                  <span
+                    class="ms-auto flex min-h-[1lh] max-w-full min-w-0 @max-[16rem]/metric-sidebar:ms-0"
+                  >
+                    <span
+                      v-if="checkingMetricData"
+                      class="text-text-secondary flex min-w-0 items-center gap-1"
+                      data-test="telemetry-correlation-checking-data"
+                    >
+                      <OSpinner size="xs" />
+                      <OTruncatedText class="min-w-0">{{
+                        t("correlation.checkingMetricData")
+                      }}</OTruncatedText>
+                    </span>
+                  </span>
                 </div>
               </div>
             </template>
@@ -287,13 +315,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <!-- Outer Pod/Node tabs — only shown in nested K8s mode -->
                 <OTabs
                   v-if="isNestedGroupMode"
-                  v-model="activeOuterTab"
+                  :model-value="activeOuterTab"
+                  @update:model-value="pickOuterTab"
                   dense
                   align="left"
                   class="px-page-edge border-card-glass-border shrink-0 border-b border-solid"
                 >
                   <OTab v-for="outerGroup in groupDefs" :key="outerGroup.id" :name="outerGroup.id">
-                    <div class="flex min-w-0 flex-col items-start">
+                    <div
+                      class="flex min-w-0"
+                      :class="ownFiltersOnly ? 'items-center gap-2' : 'flex-col items-start'"
+                    >
                       <div class="flex items-center gap-1">
                         <OIcon
                           v-if="typeof outerGroup.icon === 'string'"
@@ -386,12 +418,43 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     searchType="dashboards"
                   />
                   <div
+                    v-else-if="checkingMetricData && selectedMetricStreams.length === 0"
+                    class="flex h-full flex-col items-center justify-center gap-3 py-20"
+                    data-test="telemetry-correlation-checking-metrics"
+                  >
+                    <OSpinner size="sm" />
+                    <div class="text-sm opacity-70">{{ t("correlation.checkingMetricData") }}</div>
+                  </div>
+                  <OEmptyState
+                    v-else-if="allMetricsNoData"
+                    size="inline"
+                    icon="search-off"
+                    class="h-full"
+                    :title="t('correlation.allNoDataTitle')"
+                    :description="allNoDataDescription"
+                    data-test="telemetry-correlation-all-no-data"
+                  >
+                    <template #actions>
+                      <OButton
+                        variant="outline"
+                        size="sm"
+                        data-test="telemetry-correlation-all-no-data-show"
+                        @click="noDataGroupOpen = true"
+                        >{{ t("correlation.allNoDataAction") }}</OButton
+                      >
+                    </template>
+                  </OEmptyState>
+                  <div
                     v-else-if="hasNoMetricStreams"
                     data-test="correlation-no-metric-streams"
                     class="flex h-[calc(100vh-7.5rem)] flex-col items-center justify-center py-20"
                   >
                     <div class="mb-2 text-base font-medium opacity-90">
-                      {{ t("correlation.noMetricStreamsForService", { service: titleName }) }}
+                      {{
+                        titleName
+                          ? t("correlation.noMetricStreamsForService", { service: titleName })
+                          : t("correlation.noMetricStreams")
+                      }}
                     </div>
                     <div class="text-sm opacity-70">
                       {{ t("correlation.noMetricStreamsForServiceDescription") }}
@@ -518,7 +581,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <div class="mb-2 text-base font-medium opacity-90">
                   {{ t("correlation.correlatedTraces") }}
                 </div>
-                <div class="text-sm opacity-70">
+                <div v-if="titleName" class="text-sm opacity-70">
                   {{ t("correlation.correlatedTracesFor", { service: titleName }) }}
                 </div>
               </div>
@@ -549,10 +612,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :source-event="sourceEvent"
       :context-chips="contextChips"
       :subject-chips="isNestedGroupMode ? [] : subjectChips"
-      v-model:active-subject="activeSubject"
-      :semantic-groups="semanticGroups"
+      :active-subject="activeSubject"
+      @update:active-subject="pickSubject"
+      :semantic-groups="chipSemanticGroups"
+      :place-scope="headerPlaceScope"
       overflow-mode="responsive"
       :get-subject-button-label="getSubjectButtonLabel"
+      :dropped-dimensions="droppedTabDimensions"
     />
 
     <!-- Tab Panels (no tabs in embedded mode, controlled by parent) -->
@@ -612,14 +678,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         v-if="activeTab == 'metrics'"
         class="metrics-correlation-dashboard flex h-full min-h-0 flex-col overflow-hidden"
       >
-        <!-- Two-column body: sidebar + charts (splitter matching TracesAnalysisDashboard style) -->
+        <!-- Two-column body: sidebar + charts -->
         <OSplitter
           v-model="splitterModel"
           class="h-full max-h-full min-h-0 w-full flex-1 overflow-hidden"
         >
           <!-- -- Left sidebar -- -->
           <template #before>
-            <div class="bg-surface-overlay flex h-full min-h-0 flex-col">
+            <div class="bg-surface-overlay @container/metric-sidebar flex h-full min-h-0 flex-col">
               <div
                 class="dimension-sidebar-search-container border-card-glass-border border-b border-solid p-2.5"
               >
@@ -711,20 +777,43 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </template>
                   </template>
                 </template>
-                <div v-else class="px-2 pt-3 text-center">
+                <div v-else-if="noDataListedStreams.length === 0" class="px-2 pt-3 text-center">
                   <OIcon name="info" size="sm" class="me-1 align-middle" />
                   {{ t("search.noResult") }}
                 </div>
+                <CorrelationNoDataGroup
+                  v-model:open="noDataGroupOpen"
+                  :streams="noDataListedStreams"
+                  :selected-names="selectedMetricNames"
+                  @toggle="toggleMetricStream"
+                />
               </div>
 
               <!-- Footer: selected count -->
-              <div class="border-card-glass-border border-t border-solid p-3 text-xs font-normal">
-                {{
+              <div
+                v-if="listedMetricCount > 0"
+                class="border-card-glass-border flex items-center gap-x-2 gap-y-1 border-t border-solid p-3 text-xs font-normal @max-[16rem]/metric-sidebar:flex-col @max-[16rem]/metric-sidebar:items-start"
+              >
+                <span class="shrink-0">{{
                   t("correlation.streamsSelectedCount", {
-                    selected: selectedMetricStreams.length,
-                    total: uniqueMetricStreams.length,
+                    selected: scopedSelectedCount,
+                    total: scopedListedNames.size,
                   })
-                }}
+                }}</span>
+                <span
+                  class="ms-auto flex min-h-[1lh] max-w-full min-w-0 @max-[16rem]/metric-sidebar:ms-0"
+                >
+                  <span
+                    v-if="checkingMetricData"
+                    class="text-text-secondary flex min-w-0 items-center gap-1"
+                    data-test="telemetry-correlation-checking-data"
+                  >
+                    <OSpinner size="xs" />
+                    <OTruncatedText class="min-w-0">{{
+                      t("correlation.checkingMetricData")
+                    }}</OTruncatedText>
+                  </span>
+                </span>
               </div>
             </div>
           </template>
@@ -742,13 +831,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <!-- Outer Pod/Node tabs — only shown in nested K8s mode -->
               <OTabs
                 v-if="isNestedGroupMode"
-                v-model="activeOuterTab"
+                :model-value="activeOuterTab"
+                @update:model-value="pickOuterTab"
                 dense
                 align="left"
                 class="border-card-glass-border shrink-0 border-b border-solid"
               >
                 <OTab v-for="outerGroup in groupDefs" :key="outerGroup.id" :name="outerGroup.id">
-                  <div class="flex min-w-0 flex-col items-start">
+                  <div
+                    class="flex min-w-0"
+                    :class="ownFiltersOnly ? 'items-center gap-2' : 'flex-col items-start'"
+                  >
                     <div class="flex items-center gap-1">
                       <OIcon
                         v-if="typeof outerGroup.icon === 'string'"
@@ -841,12 +934,43 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   class="border-none"
                 />
                 <div
+                  v-else-if="checkingMetricData && selectedMetricStreams.length === 0"
+                  class="flex h-full flex-col items-center justify-center gap-3 py-20"
+                  data-test="telemetry-correlation-checking-metrics"
+                >
+                  <OSpinner size="sm" />
+                  <div class="text-sm opacity-70">{{ t("correlation.checkingMetricData") }}</div>
+                </div>
+                <OEmptyState
+                  v-else-if="allMetricsNoData"
+                  size="inline"
+                  icon="search-off"
+                  class="h-full"
+                  :title="t('correlation.allNoDataTitle')"
+                  :description="allNoDataDescription"
+                  data-test="telemetry-correlation-all-no-data"
+                >
+                  <template #actions>
+                    <OButton
+                      variant="outline"
+                      size="sm"
+                      data-test="telemetry-correlation-all-no-data-show"
+                      @click="noDataGroupOpen = true"
+                      >{{ t("correlation.allNoDataAction") }}</OButton
+                    >
+                  </template>
+                </OEmptyState>
+                <div
                   v-else-if="hasNoMetricStreams"
                   data-test="correlation-no-metric-streams"
                   class="flex h-full flex-col items-center justify-center py-20"
                 >
                   <div class="mb-2 text-base font-medium opacity-90">
-                    {{ t("correlation.noMetricStreamsForService", { service: titleName }) }}
+                    {{
+                      titleName
+                        ? t("correlation.noMetricStreamsForService", { service: titleName })
+                        : t("correlation.noMetricStreams")
+                    }}
                   </div>
                   <div class="text-sm opacity-70">
                     {{ t("correlation.noMetricStreamsForServiceDescription") }}
@@ -963,7 +1087,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <div class="text-base">
               {{ t("correlation.correlatedTraces") }}
             </div>
-            <div class="text-text-secondary mt-2 text-sm">
+            <div v-if="titleName" class="text-text-secondary mt-2 text-sm">
               {{ t("correlation.correlatedTracesFor", { service: titleName }) }}
             </div>
           </div>
@@ -1088,18 +1212,14 @@ import {
   NODE_PATTERNS,
   POD_PATTERNS,
 } from "@/utils/metrics/metricGrouping";
-import type { StreamInfo } from "@/services/service_streams";
+import { groupsForChips, type StreamInfo } from "@/services/service_streams";
 import { enrichStreamsWithOverlap } from "@/utils/streamTimeOverlap";
 import { SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
-import {
-  buildStreamFilterCondition,
-  buildFieldToGroupIdMap,
-  applyDimensionEditsToFilters,
-  quoteSqlLiteral,
-} from "@/utils/telemetryCorrelation";
+import { buildStreamFilterCondition, quoteSqlLiteral } from "@/utils/telemetryCorrelation";
 import streamService from "@/services/stream";
 import searchService from "@/services/search";
 import { b64EncodeUnicode, getUUID } from "@/utils/zincutils";
+import { isEqual } from "lodash-es";
 import {
   buildSubjectButtons,
   streamMatchesPatterns,
@@ -1111,6 +1231,14 @@ import { filterByIntent, pickDefaultIntent, type IntentId } from "@/utils/metric
 import useHttpStreaming from "@/composables/useStreamingSearch";
 import DimensionFiltersBar from "./DimensionFiltersBar.vue";
 import CorrelationEventHeader from "./CorrelationEventHeader.vue";
+import CorrelationNoDataGroup from "./CorrelationNoDataGroup.vue";
+import {
+  findNoDataMetricStreams,
+  metricExistenceSql,
+  metricProbeTargets,
+  withServerDataCheck,
+} from "./metricDataCheck";
+import { streamTraceRows } from "./correlationStream";
 import TraceDetails from "@/plugins/traces/TraceDetails.vue";
 import TracesSearchResultList from "@/plugins/traces/components/TracesSearchResultList.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -1143,8 +1271,12 @@ import {
 import {
   correlatedByKeys,
   correlatedByLabel,
+  correlatedStreamsTitle,
+  droppedDimensions,
   repeatsChip,
   useLocationDimensions,
+  type PlaceScope,
+  type ServicePlace,
 } from "./correlationHeader";
 import { qualifiedName, showsDetectedAs, type ServiceDisplayFields } from "@/types/serviceRef";
 
@@ -1165,6 +1297,8 @@ export interface TelemetryCorrelationDashboardProps {
   additionalDimensions?: Record<string, string>; // Unstable dimensions (pod-id, etc.) - shown with _o2_all option
   matchedSetId?: string; // Identity set selected by best-coverage resolution ("k8s", "aws", "gcp", "azure", ...)
   chipDimensions?: Record<string, string>; // Semantic-id keyed dimensions for the chip row
+  /** The semantic group each chipDimensions field belongs to in this answer (`chipDimensionGroups`). */
+  chipGroups?: Record<string, string>;
   sourceEvent?: {
     timestamp?: number | string;
     severity?: string;
@@ -1187,12 +1321,24 @@ export interface TelemetryCorrelationDashboardProps {
   logsPanelWidth?: number; // Override default panel width (grid units) for logs panel
   logsPanelHeight?: number; // Override default panel height (grid units) for logs panel
   shortcutsActive?: boolean;
+  /** Asks the server which of `streams` have data over the window; called once the metrics tab shows. */
+  checkMetricData?: (
+    range: TimeRange,
+    streams: string[],
+    signal?: AbortSignal,
+  ) => Promise<StreamInfo[]>;
+  /** False while a kept-alive host hides this tab; no data check runs until it shows. */
+  shown?: boolean;
+  placeScope?: PlaceScope | null;
+  /** Charts keep to each stream's own filters and the user's edits, not every matched dimension. */
+  ownFiltersOnly?: boolean;
 }
 
 const props = withDefaults(defineProps<TelemetryCorrelationDashboardProps>(), {
   mode: "dialog",
   externalActiveTab: "logs",
   shortcutsActive: true,
+  shown: true,
 });
 
 const emit = defineEmits<{
@@ -1206,6 +1352,7 @@ const { locked: tracesLocked, lockedReason: tracesLockedReason } = useLicenseLoc
 const { t } = useI18nTyped();
 const { generateDashboard, generateLogsDashboard } = useMetricsCorrelationDashboard(t);
 const { semanticGroups, loadSemanticGroups } = useServiceCorrelation();
+const chipSemanticGroups = computed(() => groupsForChips(semanticGroups.value, props.chipGroups));
 const { formatTracesMetaData } = useTraces();
 const { fetchQueryDataWithHttpStream, cancelStreamQueryBasedOnRequestId } = useHttpStreaming();
 
@@ -1214,6 +1361,7 @@ let currentTracesStreamTraceId: string | null = null;
 
 // The in-flight traces stream outlives this component otherwise; cancel it on unmount.
 onUnmounted(() => {
+  stopDataCheck();
   if (currentTracesStreamTraceId) {
     cancelStreamQueryBasedOnRequestId({
       trace_id: currentTracesStreamTraceId,
@@ -1255,9 +1403,11 @@ watch(isNestedGroupMode, (nested) => {
 const resolveChipValue = (semanticId: string): string | undefined => {
   // Try semantic-id key directly (from buildWorkloadChipDimensions)
   const direct = props.chipDimensions?.[semanticId];
-  if (direct && direct !== SELECT_ALL_VALUE) return direct;
+  // A raw chip field spelled like this id but owned by another group is not this group's value.
+  const ownedElsewhere = (props.chipGroups?.[semanticId] ?? semanticId) !== semanticId;
+  if (direct && direct !== SELECT_ALL_VALUE && !ownedElsewhere) return direct;
   // Try raw field names (from buildChipDimensionsFromFilters)
-  const group = semanticGroups.value.find((g) => g.id === semanticId);
+  const group = chipSemanticGroups.value.find((g) => g.id === semanticId);
   if (!group) return undefined;
   for (const field of group.fields) {
     const v = props.chipDimensions?.[field];
@@ -1276,8 +1426,10 @@ const outerTabToSubjectSemanticId: Record<string, string> = {
 const outerTabResourceName = computed<Record<string, string | undefined>>(() =>
   Object.fromEntries(
     Object.entries(outerTabToSubjectSemanticId).map(([tab, semanticId]) => {
+      // It is named only while it narrows the charts.
+      if (props.ownFiltersOnly) return [tab, userEdits.value[semanticId]];
       const value = resolveChipValue(semanticId);
-      const repeated = repeatsChip(contextChips.value, semanticId, value, semanticGroups.value);
+      const repeated = repeatsChip(contextChips.value, semanticId, value, chipSemanticGroups.value);
       return [tab, repeated ? undefined : value];
     }),
   ),
@@ -1411,6 +1563,20 @@ const pendingDimensions = ref<Record<string, string>>({
   ...(props.additionalDimensions || {}),
 });
 
+const servedDimensions = computed<Record<string, string>>(() => ({
+  ...props.matchedDimensions,
+  ...(props.additionalDimensions || {}),
+}));
+const userEdits = computed<Record<string, string>>(() =>
+  props.ownFiltersOnly
+    ? Object.fromEntries(
+        Object.entries(activeDimensions.value).filter(
+          ([key, value]) => servedDimensions.value[key] !== value,
+        ),
+      )
+    : activeDimensions.value,
+);
+
 // Track if there are pending changes that haven't been applied
 const hasPendingChanges = computed(() => {
   const activeKeys = Object.keys(activeDimensions.value);
@@ -1446,82 +1612,9 @@ const getUniqueStreams = (streams: StreamInfo[]) => {
   return unique;
 };
 
-/**
- * Apply SELECT_ALL_VALUE to filters for unstable dimensions
- * This ensures that unstable dimension filters default to wildcard (All values)
- *
- * Strategy: Use semantic groups to map metric field names to dimension IDs.
- * 1. Build a reverse lookup: field_name -> semantic_dimension_id (from semanticGroups)
- * 2. For each filter in the stream, find its semantic dimension ID
- * 3. If that dimension ID is in additionalDimensions (unstable), set filter to SELECT_ALL_VALUE
- *
- * Example:
- * - semanticGroups has: { id: 'k8s-node-id', fields: ['k8s_node_name', 'node_name', ...] }
- * - additionalDimensions has: { 'k8s-node-id': 'node-abc' }
- * - Metric filter has: { k8s_node_name: 'node-xyz' }
- * - k8s_node_name maps to 'k8s-node-id' which is in additionalDimensions -> set to SELECT_ALL_VALUE
- */
-const applyUnstableDimensionDefaults = (streams: StreamInfo[]): StreamInfo[] => {
-  // Collect ALL unstable dimension IDs from:
-  // 1. additionalDimensions (explicitly marked as unstable)
-  // 2. matchedDimensions where value is already SELECT_ALL_VALUE (unstable dims with wildcard)
-  const unstableDimIds = new Set<string>();
-
-  const additionalDims = props.additionalDimensions || {};
-  const matchedDims = props.matchedDimensions || {};
-
-  // Add all keys from additionalDimensions
-  for (const key of Object.keys(additionalDims)) {
-    unstableDimIds.add(key);
-  }
-
-  // Add keys from matchedDimensions that have SELECT_ALL_VALUE (these are unstable)
-  for (const [key, value] of Object.entries(matchedDims)) {
-    if (value === SELECT_ALL_VALUE) {
-      unstableDimIds.add(key);
-    }
-  }
-
-  if (unstableDimIds.size === 0) {
-    return streams;
-  }
-
-  // Reverse lookup: lowercased field_name -> semantic_dimension_id. Use the
-  // shared helper instead of a private case-sensitive map — mixed-case filter
-  // keys would otherwise silently miss (same defect class as F36).
-  const fieldToDimensionId = buildFieldToGroupIdMap(semanticGroups.value);
-
-  const result = streams.map((stream) => {
-    const updatedFilters = { ...(stream.filters ?? {}) };
-    const changedKeys: string[] = [];
-    const notMatchedKeys: string[] = [];
-
-    // For each filter in the stream, check if it maps to an unstable dimension
-    for (const [filterKey, filterValue] of Object.entries(stream.filters ?? {})) {
-      // Look up the semantic dimension ID for this field name
-      const dimensionId = fieldToDimensionId.get(filterKey.toLowerCase());
-
-      if (dimensionId && unstableDimIds.has(dimensionId)) {
-        // This filter's field maps to an unstable dimension - set to wildcard
-        updatedFilters[filterKey] = SELECT_ALL_VALUE;
-        changedKeys.push(`${filterKey} (${dimensionId})=${filterValue}`);
-      } else if (!dimensionId) {
-        notMatchedKeys.push(filterKey);
-      }
-    }
-
-    return {
-      ...stream,
-      filters: updatedFilters,
-    };
-  });
-
-  return result;
-};
-
 const uniqueMetricStreams = computed(() => {
   const base = getUniqueStreams(sortedMetricStreams.value);
-  if (!isNestedGroupMode.value) return base;
+  if (!isNestedGroupMode.value || props.ownFiltersOnly) return base;
 
   // In nested mode (K8s), supplement correlation-returned streams with all
   // node/pod streams from the org catalog. The _correlate API only returns
@@ -1542,16 +1635,32 @@ const uniqueMetricStreams = computed(() => {
   return [...base, ...extra];
 });
 
+// Streams with no rows in the tab's scope; they leave the default selection.
+const noDataStreamNames = ref<Set<string>>(new Set());
+const noDataGroupOpen = ref(false);
+let noDataCheckController: AbortController | null = null;
+let noDataCheckKey = "";
+let noDataCheckRun = 0;
+let noDataProbes: Promise<unknown> = Promise.resolve();
+// True until the latest check has applied every answer; the list may still change meanwhile.
+const checkingMetricData = ref(false);
+// Streams the check took out of the selection, kept so they come back once they have data.
+const autoHiddenStreams = new Map<string, StreamInfo>();
+
+const withoutNoDataStreams = (streams: StreamInfo[]) =>
+  streams.filter((s) => {
+    if (!noDataStreamNames.value.has(s.stream_name)) return true;
+    autoHiddenStreams.set(s.stream_name, s);
+    return false;
+  });
+
 // Selected metric streams — declared before chip/intent block because applyActivePill references it.
 const selectedMetricStreams = ref<StreamInfo[]>(
-  applyUnstableDimensionDefaults(
-    (() => {
-      const unique = getUniqueStreams(sortedMetricStreams.value);
-      const defs = groupDefs.value;
-      const defaults = getDefaultMetricSelections(defs, unique);
-      return defaults.length > 0 ? defaults : unique.slice(0, 6);
-    })(),
-  ),
+  (() => {
+    const unique = getUniqueStreams(sortedMetricStreams.value);
+    const defaults = getDefaultMetricSelections(groupDefs.value, unique);
+    return defaults.length > 0 ? defaults : unique.slice(0, 6);
+  })(),
 );
 
 // ── Chip row & subject/intent logic ───────────────────────────────────────
@@ -1734,7 +1843,7 @@ const unifiedChips = computed<DimensionChip[]>(() =>
         })();
       return {
         key,
-        label: raw(correlatedByLabel(key, semanticGroups.value) ?? dimensionDisplayLabel(key)),
+        label: raw(correlatedByLabel(key, chipSemanticGroups.value) ?? dimensionDisplayLabel(key)),
         value: originalValueForKey(key),
         kind: isSubject ? "subject" : "context",
         active: isSubject ? activeSubject.value === key : contextActive,
@@ -1764,6 +1873,7 @@ const getSubjectButtonLabel = (semanticId: string): string => {
 };
 
 const pinSubject = (newSubject: string | null, previousSubject: string | null) => {
+  if (props.ownFiltersOnly) return false;
   let next = { ...pendingDimensions.value };
   let mutated = false;
   if (previousSubject && next[previousSubject] !== SELECT_ALL_VALUE) {
@@ -1779,6 +1889,30 @@ const pinSubject = (newSubject: string | null, previousSubject: string | null) =
   }
   if (mutated) pendingDimensions.value = next;
   return mutated;
+};
+
+// The view the charts opened on covers the whole service; only another one narrows them.
+let defaultSubject: string | null = null;
+const pickSubject = (subject: string | null) => {
+  const previous = activeSubject.value;
+  defaultSubject ??= previous;
+  if (props.ownFiltersOnly && subject && subject !== previous) {
+    const next = { ...pendingDimensions.value };
+    if (previous) {
+      delete next[previous];
+      if (previous in servedDimensions.value) next[previous] = servedDimensions.value[previous];
+    }
+    const resolved = subject === defaultSubject ? "" : originalValueForKey(subject);
+    if (resolved) next[subject] = resolved;
+    pendingDimensions.value = next;
+  }
+  activeSubject.value = subject;
+};
+
+const pickOuterTab = (tab: string | number) => {
+  const subject = outerTabToSubjectSemanticId[tab];
+  if (subject) pickSubject(subject);
+  activeOuterTab.value = String(tab);
 };
 
 watch(
@@ -1844,7 +1978,7 @@ const contextChips = computed(() => {
   return correlatedByKeys(
     [...chips.keys()],
     tabStreams.value,
-    semanticGroups.value,
+    chipSemanticGroups.value,
     locationIds.value,
   ).flatMap((key) => chips.get(key) ?? []);
 });
@@ -1878,13 +2012,19 @@ const applyScopeFilter = (streams: StreamInfo[]): StreamInfo[] => {
     return streams.filter((s) => streamMatchesPatterns(s.stream_name, NODE_PATTERNS));
   }
   if (activeOuterTab.value === "pods") {
-    return streams.filter((s) => streamMatchesPatterns(s.stream_name, POD_PATTERNS));
+    return streams.filter((s) => !streamMatchesPatterns(s.stream_name, NODE_PATTERNS));
   }
   return streams;
 };
 
+// Pods lists every stream that is not a node stream, but only pod streams start ticked.
+const applyDefaultScopeFilter = (streams: StreamInfo[]): StreamInfo[] =>
+  isNestedGroupMode.value && activeOuterTab.value === "pods"
+    ? streams.filter((s) => streamMatchesPatterns(s.stream_name, POD_PATTERNS))
+    : applyScopeFilter(streams);
+
 const streamsForActivePill = computed<StreamInfo[]>(() => {
-  const scoped = applyScopeFilter(uniqueMetricStreams.value);
+  const scoped = applyDefaultScopeFilter(uniqueMetricStreams.value);
   return filterByIntent(
     scoped,
     activeIntent.value,
@@ -1894,7 +2034,8 @@ const streamsForActivePill = computed<StreamInfo[]>(() => {
 });
 
 const applyActivePill = () => {
-  selectedMetricStreams.value = applyUnstableDimensionDefaults(streamsForActivePill.value);
+  autoHiddenStreams.clear();
+  selectedMetricStreams.value = withoutNoDataStreams(streamsForActivePill.value);
 };
 
 let lastIntentInitKey: string | null = null;
@@ -1929,7 +2070,57 @@ const filteredMetricStreams = computed(() => {
 // Group the filtered metric streams into configured categories
 // In nested mode, also apply scope filter so the sidebar shows only pod/node streams
 const groupedFilteredMetricStreams = computed(() =>
-  groupMetricsByCategory(applyScopeFilter(filteredMetricStreams.value), effectiveGroupDefs.value),
+  groupMetricsByCategory(
+    applyScopeFilter(filteredMetricStreams.value).filter(
+      (s) => !noDataStreamNames.value.has(s.stream_name),
+    ),
+    effectiveGroupDefs.value,
+  ),
+);
+
+const noDataListedStreams = computed(() =>
+  applyScopeFilter(filteredMetricStreams.value).filter((s) =>
+    noDataStreamNames.value.has(s.stream_name),
+  ),
+);
+
+const selectedMetricNames = computed(
+  () => new Set(selectedMetricStreams.value.map((s) => s.stream_name)),
+);
+
+const listedMetricCount = computed(
+  () => uniqueMetricStreams.value.filter((s) => !noDataStreamNames.value.has(s.stream_name)).length,
+);
+const scopedListedNames = computed(
+  () =>
+    new Set(
+      applyScopeFilter(uniqueMetricStreams.value)
+        .filter((s) => !noDataStreamNames.value.has(s.stream_name))
+        .map((s) => s.stream_name),
+    ),
+);
+const scopedSelectedCount = computed(
+  () =>
+    selectedMetricStreams.value.filter((s) => scopedListedNames.value.has(s.stream_name)).length,
+);
+
+const allMetricsNoData = computed(() => {
+  const scoped = applyScopeFilter(uniqueMetricStreams.value);
+  return (
+    selectedMetricStreams.value.length === 0 &&
+    scoped.length > 0 &&
+    scoped.every((s) => noDataStreamNames.value.has(s.stream_name))
+  );
+});
+
+const allNoDataDescription = computed(() => {
+  const range = formatTimeRange(props.timeRange);
+  const scope = contextChips.value.map((chip) => `${chip.label} ${chip.value}`).join(", ");
+  return scope ? t("correlation.allNoDataScope", { scope, window: range }) : range;
+});
+
+const droppedTabDimensions = computed(() =>
+  droppedDimensions(tabStreams.value, semanticGroups.value),
 );
 
 // Group ALL available unique metric streams — drives which tabs are visible
@@ -1984,9 +2175,10 @@ const regenerateGroupDashboards = (config: MetricsCorrelationConfig) => {
   const next: Partial<Record<string, any>> = {};
 
   for (const gId of groupIds.value) {
-    if (grouped.byGroup[gId].length > 0) {
+    const streams = grouped.byGroup[gId] ?? [];
+    if (streams.length > 0) {
       next[gId] = generateDashboard(
-        grouped.byGroup[gId],
+        streams,
         config,
         store.state.theme,
         props.panelWidth,
@@ -2023,10 +2215,7 @@ const selectAllInGroup = (groupId: string) => {
   const alreadySelected = new Set(selectedMetricStreams.value.map((s) => s.stream_name));
   const toAdd = groupStreams.filter((s) => !alreadySelected.has(s.stream_name));
   if (toAdd.length === 0) return;
-  selectedMetricStreams.value = [
-    ...selectedMetricStreams.value,
-    ...applyUnstableDimensionDefaults(toAdd),
-  ];
+  selectedMetricStreams.value = [...selectedMetricStreams.value, ...toAdd];
 };
 
 // Deselect all metrics in a group
@@ -2162,9 +2351,7 @@ watch([versionFilter, () => tracesLoading.value], () => {
 });
 
 const currentTimeObj = computed(() => {
-  // props.timeRange is in microseconds (16 digits), just like TracesAnalysisDashboard
-  // Date constructor expects milliseconds, so we create Date objects with microseconds
-  // (which will be invalid dates, but that's ok - TracesAnalysisDashboard does the same)
+  // props.timeRange is in microseconds; the Dates carry them unconverted (invalid as dates), which the dashboard charts accept.
   const timeObj = {
     __global: {
       start_time: new Date(props.timeRange.startTime),
@@ -2177,6 +2364,7 @@ const currentTimeObj = computed(() => {
 
 // Toggle metric stream selection
 const toggleMetricStream = (stream: StreamInfo) => {
+  autoHiddenStreams.delete(stream.stream_name);
   const index = selectedMetricStreams.value.findIndex((s) => s.stream_name === stream.stream_name);
 
   if (index > -1) {
@@ -2185,9 +2373,7 @@ const toggleMetricStream = (stream: StreamInfo) => {
       (s) => s.stream_name !== stream.stream_name,
     );
   } else {
-    // Add stream - apply SELECT_ALL_VALUE defaults for unstable dimensions
-    const streamsWithDefaults = applyUnstableDimensionDefaults([stream]);
-    selectedMetricStreams.value = [...selectedMetricStreams.value, ...streamsWithDefaults];
+    selectedMetricStreams.value = [...selectedMetricStreams.value, stream];
   }
 };
 
@@ -2296,28 +2482,220 @@ const applyDimensionChanges = () => {
   // Copy pending to active
   activeDimensions.value = { ...pendingDimensions.value };
 
-  // Build field_name -> dimension_id mapping from semantic groups.
-  // Uses the shared builder so lookups are case-insensitive and honour the
-  // backend's declaration-order priority when a field appears in two groups.
-  const fieldToDimensionId = buildFieldToGroupIdMap(semanticGroups.value);
-
-  // Update metric stream filters with new dimension values.
-  // activeDimensions is raw-field-keyed in the dialog path and
-  // semantic-ID-keyed in the drawer path — the helper accepts both (F36).
-  selectedMetricStreams.value = selectedMetricStreams.value.map((stream) => ({
-    ...stream,
-    filters: applyDimensionEditsToFilters(
-      stream.filters ?? {},
-      activeDimensions.value,
-      fieldToDimensionId,
-    ),
-  }));
-
-  // Note: For logs, the filters are built from config.matchedDimensions in the composable
-  // which we're already updating via activeDimensions
-
   // Reload the dashboard with updated filters
   loadDashboard();
+  if (initialLoadCompleted.value) void runNoDataCheck();
+};
+
+watch(uniqueMetricStreams, () => {
+  if (initialLoadCompleted.value) void runNoDataCheck();
+});
+
+watch([activeTab, () => props.shown], () => void runNoDataCheck());
+
+watch(
+  () => props.timeRange,
+  () => {
+    if (initialLoadCompleted.value) void runNoDataCheck();
+  },
+  { deep: true },
+);
+
+const applyNoDataResult = (names: Set<string>) => {
+  noDataStreamNames.value = names;
+  const restored = [...autoHiddenStreams.values()].filter((s) => !names.has(s.stream_name));
+  for (const s of restored) autoHiddenStreams.delete(s.stream_name);
+  const kept = withoutNoDataStreams(selectedMetricStreams.value);
+  const keptNames = new Set(kept.map((s) => s.stream_name));
+  const next = [...kept, ...restored.filter((s) => !keptNames.has(s.stream_name))];
+  if (next.length !== selectedMetricStreams.value.length || restored.length > 0) {
+    selectedMetricStreams.value = next;
+    // The empty state must not wait out the reload debounce behind charts already drawn.
+    if (next.length === 0) clearMetricDashboards();
+  }
+};
+
+interface ServerDataCheck {
+  of: StreamInfo[];
+  range: TimeRange;
+  shown: Promise<StreamInfo[]>;
+  all: Promise<StreamInfo[]>;
+  done: boolean;
+  /** Set once nobody waits for it, so the rest of the list is never asked. */
+  dropped: boolean;
+  /** Cancels the requests already sent; an aborted check leaves its streams unknown. */
+  controller: AbortController;
+}
+let serverDataCheck: ServerDataCheck | null = null;
+// One question per answer set and window, however often an edit re-runs the check; the streams
+// on screen go first so their answer does not wait behind the whole list.
+const serverCheckedStreams = () => {
+  const { checkMetricData: ask, metricStreams: of, timeRange } = props;
+  if (!ask) return null;
+  if (serverDataCheck?.of !== of || !isEqual(serverDataCheck.range, timeRange)) {
+    // The old check ends first, or an equal replacement would be cancelled along with it.
+    dropServerCheck();
+    const range = { ...timeRange };
+    const names = [...new Set(of.map((s) => s.stream_name))];
+    const onScreen = new Set(selectedMetricStreams.value.map((s) => s.stream_name));
+    const controller = new AbortController();
+    const check = (streams: string[]): Promise<StreamInfo[]> =>
+      streams.length === 0
+        ? Promise.resolve([])
+        : ask(range, streams, controller.signal)
+            .then((answer) => answer.filter((s) => typeof s.has_data === "boolean"))
+            .catch(() => []);
+    const shown = check(names.filter((n) => onScreen.has(n)));
+    const entry: ServerDataCheck = {
+      of,
+      range,
+      shown,
+      all: shown,
+      done: false,
+      dropped: false,
+      controller,
+    };
+    entry.all = shown.then(async (first) =>
+      entry.dropped ? first : [...first, ...(await check(names.filter((n) => !onScreen.has(n))))],
+    );
+    void entry.all.then(() => (entry.done = true));
+    serverDataCheck = entry;
+  }
+  return serverDataCheck;
+};
+
+const dropServerCheck = () => {
+  if (!serverDataCheck) return;
+  serverDataCheck.dropped = true;
+  serverDataCheck.controller.abort();
+  serverDataCheck = null;
+};
+
+// Leaving the row, the dialog, the tab or the place ends the check, including requests already sent.
+const stopDataCheck = () => {
+  noDataCheckRun += 1;
+  noDataCheckController?.abort();
+  noDataCheckKey = "";
+  dropServerCheck();
+  checkingMetricData.value = false;
+};
+
+const headerPlaceScope = computed<PlaceScope | null>(() => {
+  const scope = props.placeScope;
+  if (!scope) return null;
+  const choose = async (place: ServicePlace | null) => {
+    stopDataCheck();
+    const run = noDataCheckRun;
+    try {
+      await scope.choose(place);
+    } finally {
+      // A new answer or leaving the view starts its own run; a pick that kept this answer asks again.
+      if (run === noDataCheckRun) void runNoDataCheck();
+    }
+  };
+  return { ...scope, choose };
+});
+
+// Until the rest is answered, a stream off screen keeps its last verdict.
+const applyShownDataCheck = (
+  streams: StreamInfo[],
+  shown: StreamInfo[],
+  metricSchemas: Record<string, any>,
+) => {
+  const answered = new Set(shown.map((s) => s.stream_name));
+  const next = new Set(noDataStreamNames.value);
+  const targets = metricProbeTargets(withServerDataCheck(streams, shown), {
+    userEdits: userEdits.value,
+    semanticGroups: semanticGroups.value,
+    metricSchemas,
+  });
+  for (const { stream } of targets) {
+    if (!answered.has(stream.stream_name) || stream.has_data === undefined) continue;
+    if (stream.has_data) next.delete(stream.stream_name);
+    else next.add(stream.stream_name);
+  }
+  // A probe of the previous answer would overwrite this one, so the full check starts over.
+  noDataCheckController?.abort();
+  noDataCheckKey = "";
+  applyNoDataResult(next);
+};
+
+const runNoDataCheck = async () => {
+  if (activeTab.value !== "metrics" || !props.shown) {
+    // A finished check is kept, so showing the tab again asks nothing.
+    if (checkingMetricData.value) stopDataCheck();
+    return;
+  }
+  const run = ++noDataCheckRun;
+  const streams = uniqueMetricStreams.value;
+  if (streams.length === 0) {
+    noDataCheckController?.abort();
+    noDataCheckKey = "";
+    checkingMetricData.value = false;
+    applyNoDataResult(new Set());
+    return;
+  }
+  checkingMetricData.value = true;
+  try {
+    await checkMetricStreams(run, streams);
+  } finally {
+    if (run === noDataCheckRun) checkingMetricData.value = false;
+  }
+};
+
+const checkMetricStreams = async (run: number, streams: StreamInfo[]) => {
+  const server = serverCheckedStreams();
+  // Subject overrides resolve against the schema, so probing before it loads would test another WHERE.
+  const schemas = fetchMetricSchemas(streams.map((s) => s.stream_name));
+  if (server && !server.done) {
+    const [metricSchemas, shown] = await Promise.all([schemas, server.shown]);
+    if (run !== noDataCheckRun) return;
+    applyShownDataCheck(streams, shown, metricSchemas);
+  }
+  const [metricSchemas, checked] = await Promise.all([schemas, server?.all ?? []]);
+  if (run !== noDataCheckRun) return;
+  // Streams the check took off screen count as on screen, so a repeat run asks the same probes.
+  const onScreen = new Set([
+    ...selectedMetricStreams.value.map((s) => s.stream_name),
+    ...autoHiddenStreams.keys(),
+  ]);
+  const targets = metricProbeTargets(withServerDataCheck(streams, checked), {
+    userEdits: userEdits.value,
+    semanticGroups: semanticGroups.value,
+    metricSchemas,
+  }).filter((t) => t.stream.has_data !== undefined || onScreen.has(t.stream.stream_name));
+  const key = JSON.stringify([
+    targets.map((t) => [t.stream.stream_name, t.where, t.stream.has_data]),
+    props.timeRange,
+  ]);
+  // The same probes are already running; their answer lands as this run's.
+  if (key === noDataCheckKey) return void (await noDataProbes);
+  noDataCheckKey = key;
+  noDataCheckController?.abort();
+  const controller = new AbortController();
+  noDataCheckController = controller;
+  const whereByName = new Map(targets.map((t) => [t.stream.stream_name, t.where]));
+  const probes = findNoDataMetricStreams({
+    streams: targets.map((t) => t.stream),
+    signal: controller.signal,
+    // A partial answer rejects, so a timed-out probe counts as unknown and the stream stays listed.
+    probe: async (stream, signal) => {
+      const rows = await streamTraceRows({
+        org: currentOrgIdentifier.value,
+        sql: metricExistenceSql(stream.stream_name, whereByName.get(stream.stream_name) ?? ""),
+        startTime: props.timeRange.startTime,
+        endTime: props.timeRange.endTime,
+        size: 1,
+        signal,
+        streamType: "metrics",
+      });
+      return rows.length > 0;
+    },
+  });
+  noDataProbes = probes.catch(() => null);
+  const found = await probes;
+  if (noDataCheckController !== controller || controller.signal.aborted) return;
+  applyNoDataResult(found ?? new Set());
 };
 
 const loadDashboard = async () => {
@@ -2335,7 +2713,7 @@ const loadDashboard = async () => {
     const config: MetricsCorrelationConfig = {
       serviceName: props.serviceName,
       displayServiceName: titleName.value,
-      matchedDimensions: activeDimensions.value,
+      userEdits: userEdits.value,
       metricStreams: selectedMetricStreams.value,
       logStreams: sortedLogStreams.value,
       traceStreams: sortedTraceStreams.value,
@@ -2441,7 +2819,7 @@ const addMetricPanels = async (addedStreams: StreamInfo[]) => {
       const config: MetricsCorrelationConfig = {
         serviceName: props.serviceName,
         displayServiceName: titleName.value,
-        matchedDimensions: activeDimensions.value,
+        userEdits: userEdits.value,
         metricStreams: streamsNeedingGeneration,
         logStreams: sortedLogStreams.value,
         traceStreams: sortedTraceStreams.value,
@@ -2515,7 +2893,7 @@ const addMetricPanels = async (addedStreams: StreamInfo[]) => {
     const groupConfig: MetricsCorrelationConfig = {
       serviceName: props.serviceName,
       displayServiceName: titleName.value,
-      matchedDimensions: activeDimensions.value,
+      userEdits: userEdits.value,
       metricStreams: selectedMetricStreams.value,
       logStreams: sortedLogStreams.value,
       traceStreams: sortedTraceStreams.value,
@@ -2554,6 +2932,7 @@ const addMetricPanels = async (addedStreams: StreamInfo[]) => {
 };
 
 const onClose = () => {
+  stopDataCheck();
   if (props.mode === "dialog") {
     isOpen.value = false;
   }
@@ -3115,25 +3494,16 @@ watch(
 );
 
 // Load dashboard when modal opens
-// First load semantic groups (required for metric filter transformation), then load dashboard
+// First load semantic groups (they map an edit to each stream's field), then load dashboard
 watch(
   () => isOpen.value,
   async (newVal) => {
     if (newVal) {
-      // Load semantic groups first (required for applyUnstableDimensionDefaults)
+      // Load semantic groups first: an edit reaches a stream's own field through them
       // Note: pendingDimensions and activeDimensions are now managed by the props watcher below
       await loadSemanticGroups();
 
-      // Re-apply defaults now that semantic groups are loaded
-      // Check if there are ANY unstable dimensions (either in additionalDimensions OR matchedDimensions with _o2_all_)
-      const hasAdditionalDims = Object.keys(props.additionalDimensions || {}).length > 0;
-      const hasUnstableInMatched = Object.values(props.matchedDimensions || {}).some(
-        (v) => v === SELECT_ALL_VALUE,
-      );
-      if (semanticGroups.value.length > 0 && (hasAdditionalDims || hasUnstableInMatched)) {
-        selectedMetricStreams.value = applyUnstableDimensionDefaults(selectedMetricStreams.value);
-      }
-
+      void runNoDataCheck();
       await loadDashboard();
       initialLoadCompleted.value = true;
     }
@@ -3257,64 +3627,6 @@ watch(
     }, STREAM_CHANGE_DEBOUNCE_MS);
   },
   { deep: true },
-);
-
-// Re-apply unstable dimension defaults when additionalDimensions prop changes
-// This handles the case where props are updated AFTER initial component mount
-// Note: NOT immediate - only reacts to changes after initial load
-watch(
-  () => props.additionalDimensions,
-  (newAdditionalDims, oldAdditionalDims) => {
-    // Skip if this is the initial call (no old value) or initial load hasn't completed
-    if (!oldAdditionalDims || !initialLoadCompleted.value) {
-      return;
-    }
-    if (
-      newAdditionalDims &&
-      Object.keys(newAdditionalDims).length > 0 &&
-      semanticGroups.value.length > 0
-    ) {
-      // Update pendingDimensions with new unstable dimension values from current "row"
-      pendingDimensions.value = {
-        ...props.matchedDimensions,
-        ...newAdditionalDims,
-      };
-
-      selectedMetricStreams.value = applyUnstableDimensionDefaults(selectedMetricStreams.value);
-      if (isOpen.value) {
-        loadDashboard();
-      }
-    }
-  },
-);
-
-// Re-apply unstable dimension defaults when matchedDimensions prop changes
-// This handles the case where matchedDimensions contains _o2_all_ values for unstable dims
-// Note: NOT immediate - only reacts to changes after initial load
-watch(
-  () => props.matchedDimensions,
-  (newMatchedDims, oldMatchedDims) => {
-    // Skip if this is the initial call (no old value) or initial load hasn't completed
-    if (!oldMatchedDims || !initialLoadCompleted.value) {
-      return;
-    }
-
-    // Update pendingDimensions with new matched dimension values from current "row"
-    pendingDimensions.value = {
-      ...newMatchedDims,
-      ...(props.additionalDimensions || {}),
-    };
-
-    const hasUnstableInMatched = Object.values(newMatchedDims || {}).some(
-      (v) => v === SELECT_ALL_VALUE,
-    );
-    if (hasUnstableInMatched && semanticGroups.value.length > 0) {
-      selectedMetricStreams.value = applyUnstableDimensionDefaults(selectedMetricStreams.value);
-      if (isOpen.value) {
-        loadDashboard();
-      }
-    }
-  },
 );
 
 // Watch activeSubject changes from OTabs to trigger the same logic as onChipClick

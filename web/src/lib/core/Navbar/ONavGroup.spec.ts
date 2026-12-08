@@ -863,16 +863,20 @@ describe("ONavGroup", () => {
     expect(flyout().find('[data-test="nav-group-item-notARoute"]').exists()).toBe(false);
   });
 
-  it("tags a beta child with the shared Beta badge, and only that child", async () => {
+  it.each([
+    [{ alpha: true }, "alpha-badge"],
+    [{ beta: true }, "beta-badge"],
+    [{}, null],
+  ])("shows Alpha on a child marked alpha and Beta on beta (%o)", async (mark, badge) => {
     wrapper = mountGroup();
-    await wrapper.setProps({
-      children: [children[0], { ...children[1], beta: true }],
-    });
+    await wrapper.setProps({ children: [children[0], { ...children[1], ...mark }] });
     await hoverOpen();
 
     const item = (name: string) => flyout().find(`[data-test="nav-group-item-${name}"]`);
-    expect(item("pipelines").find('[data-test="beta-badge"]').exists()).toBe(true);
-    expect(item("logstreams").find('[data-test="beta-badge"]').exists()).toBe(false);
+    for (const tag of ["alpha-badge", "beta-badge"]) {
+      expect(item("pipelines").find(`[data-test="${tag}"]`).exists()).toBe(tag === badge);
+      expect(item("logstreams").find(`[data-test="${tag}"]`).exists()).toBe(false);
+    }
   });
 
   it("heads a run of children sharing a categoryKey, and TRANSLATES the header", async () => {
@@ -1597,7 +1601,17 @@ describe("ONavGroup", () => {
   // `requires` only tracks its PARENT. Matching custom_hide_menus against the
   // child's own route name is what makes those hideable at all.
   describe("custom_hide_menus names a child directly", () => {
+    const investigate = NAV_GROUPS.find((group) => group.key === "reliability")!.children.find(
+      (child) => child.name === "autoInvestigate",
+    )!;
+
     function mountWithHidden(hidden: string) {
+      const router = makeRouter();
+      router.addRoute({
+        path: "/investigate",
+        name: investigate.name,
+        component: { template: "<div />" },
+      });
       const hiddenStore = createStore({
         state: () => ({
           theme: "light",
@@ -1611,11 +1625,11 @@ describe("ONavGroup", () => {
           groupKey: "data",
           title: "Data",
           icon: "database",
-          children,
+          children: [...children, investigate],
           parentItem: { link: "/streams", title: "Data", icon: "database", name: "logstreams" },
         },
         global: {
-          plugins: [makeRouter(), hiddenStore, i18n],
+          plugins: [router, hiddenStore, i18n],
           stubs: { MenuLink: menuLinkStub, OIcon: oIconStub, teleport: true },
         },
       });
@@ -1640,7 +1654,18 @@ describe("ONavGroup", () => {
       const panel = await openFlyout();
       expect(panel.find('[data-test="nav-group-item-pipelines"]').exists()).toBe(true);
       expect(panel.find('[data-test="nav-group-item-logstreams"]').exists()).toBe(true);
+      expect(panel.find('[data-test="nav-group-item-autoInvestigate"]').exists()).toBe(true);
     });
+
+    it.each(["autoInvestigate", "autobotInvestigate"])(
+      "hides the investigation page with %s",
+      async (name) => {
+        wrapper = mountWithHidden(name);
+        const panel = await openFlyout();
+        expect(panel.find('[data-test="nav-group-item-autoInvestigate"]').exists()).toBe(false);
+        expect(panel.find('[data-test="nav-group-item-logstreams"]').exists()).toBe(true);
+      },
+    );
 
     it("ignores an empty flag rather than hiding an unnamed child", async () => {
       // "".split(",") is [""], so a child whose name is "" would match — none is,

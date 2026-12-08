@@ -118,7 +118,7 @@ test.describe("Traces sidebar filters (#16941)", () => {
     async () => {
       await tr.openSpans(stream);
       await tr.expandField("http_status_code");
-      await tr.clickFieldValue("http_status_code", "null");
+      await tr.clickMissingFieldValue("http_status_code");
       await tr.clickFieldValue("http_status_code", "200");
       await tr.run();
       // 4 spans without the field plus 8 with '200'.

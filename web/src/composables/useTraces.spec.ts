@@ -421,6 +421,65 @@ describe("useTraces", () => {
       }
     });
 
+    describe("Drill down in the share link", () => {
+      const drillDownQuery = {
+        drilldown: "true",
+        drilldown_sel: "1000-2000",
+        drilldown_dur: "500-",
+        drilldown_baseline: "before",
+        drilldown_preset: "errors",
+        drilldown_dims: "service_name",
+      };
+      const withRoute = (
+        route: { name?: string; query: Record<string, unknown> },
+        run: () => void,
+      ) => {
+        const saved = mockCurrentRoute.value;
+        mockCurrentRoute.value = route;
+        try {
+          run();
+        } finally {
+          mockCurrentRoute.value = saved;
+        }
+      };
+
+      it("carries the open Drill down's keys so the link reopens it", () =>
+        withRoute({ name: "traces", query: drillDownQuery }, () => {
+          const { getUrlQueryParams, resetSearchObj } = useTraces();
+          resetSearchObj();
+          expect(getUrlQueryParams(true)).toMatchObject(drillDownQuery);
+        }));
+
+      it("leaves stray keys out when the link does not open Drill down", () =>
+        withRoute({ name: "traces", query: { drilldown_sel: "1000-2000" } }, () => {
+          const { getUrlQueryParams, resetSearchObj } = useTraces();
+          resetSearchObj();
+          expect(getUrlQueryParams(true)).not.toHaveProperty("drilldown_sel");
+        }));
+
+      it("leaves them out of the page's own URL writes", () =>
+        withRoute({ name: "traces", query: drillDownQuery }, () => {
+          const { getUrlQueryParams, resetSearchObj } = useTraces();
+          resetSearchObj();
+          expect(getUrlQueryParams(false)).not.toHaveProperty("drilldown");
+        }));
+
+      it("leaves them out in SQL mode, where Drill down is unavailable", () =>
+        withRoute({ name: "traces", query: drillDownQuery }, () => {
+          const { searchObj, getUrlQueryParams, resetSearchObj } = useTraces();
+          resetSearchObj();
+          searchObj.meta.sqlMode = true;
+          expect(getUrlQueryParams(true)).not.toHaveProperty("drilldown");
+        }));
+
+      it("leaves them out of a link from another route, like trace details", () =>
+        withRoute({ name: "traceDetails", query: drillDownQuery }, () => {
+          const { getUrlQueryParams, resetSearchObj } = useTraces();
+          resetSearchObj();
+          expect(getUrlQueryParams(true)).not.toHaveProperty("drilldown_sel");
+        }));
+    });
+
     it("includes stream from selectedStream.value", () => {
       const { searchObj, getUrlQueryParams, resetSearchObj } = useTraces();
       resetSearchObj();
@@ -2185,6 +2244,28 @@ describe("useTraces", () => {
       expect(searchObj.data.stream.selectedFields).toEqual(["service_name", "http.method"]);
     });
 
+    it("keeps the SQL that ran in the URL while SQL that has not run is in the editor", async () => {
+      const { searchObj, patchUrlViewState } = freshState();
+      searchObj.meta.searchMode = "spans";
+      searchObj.data.stream.selectedStream = { label: "s", value: "s" };
+      searchObj.data.stream.selectedFields = [...DEFAULT_TRACE_COLUMNS.spans];
+      mockCurrentRoute.value = {
+        name: "traces",
+        query: { stream: "s", tab: "spans", query: "b64uni:a = 1" },
+      };
+      searchObj.data.appliedEditorValue = "a = 1";
+      searchObj.meta.sqlMode = true;
+      searchObj.data.editorValue = `SELECT * FROM "s"`;
+      await patchUrlViewState();
+      expect(mockRouterReplace).not.toHaveBeenCalled();
+
+      searchObj.data.appliedEditorValue = `SELECT * FROM "s"`;
+      await patchUrlViewState();
+      expect(mockRouterReplace).toHaveBeenLastCalledWith({
+        query: { stream: "s", tab: "spans", query: `b64uni:SELECT * FROM "s"`, sql_mode: "true" },
+      });
+    });
+
     it("never writes the one-shot run-query flag back into the URL", async () => {
       const { searchObj, patchUrlViewState } = freshState();
       searchObj.data.stream.selectedStream = { label: "s", value: "s" };
@@ -2346,6 +2427,7 @@ describe("useTraces", () => {
 
     it("adds and drops sql_mode as the URL follows the mode", async () => {
       const { searchObj, patchUrlViewState } = sqlState(true, `SELECT * FROM "a"`);
+      searchObj.data.appliedEditorValue = `SELECT * FROM "a"`;
       mockCurrentRoute.value = { name: "traces", query: { stream: "a", tab: "spans" } };
       await patchUrlViewState();
       expect(mockRouterReplace).toHaveBeenLastCalledWith({

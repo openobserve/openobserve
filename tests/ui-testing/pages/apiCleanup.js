@@ -190,6 +190,24 @@ class APICleanup {
         }
     }
 
+    /** Deletes a v2 alert and reports the raw outcome, so a caller can fail on a non-2xx. */
+    async deleteAlertById(alertId, folderId = 'default') {
+        const response = await this._fetch(`${this.baseUrl}/api/v2/${this.org}/alerts/${alertId}?folder=${folderId}`, {
+            method: 'DELETE',
+            headers: { Authorization: this.authHeader },
+        });
+        return { ok: response.ok, status: response.status };
+    }
+
+    /** Reads a v2 alert by id; `body` is null unless the reply was 200. */
+    async getAlertById(alertId) {
+        const response = await this._fetch(`${this.baseUrl}/api/v2/${this.org}/alerts/${alertId}`, {
+            method: 'GET',
+            headers: { Authorization: this.authHeader },
+        });
+        return { status: response.status, body: response.status === 200 ? await response.json() : null };
+    }
+
     /**
      * Delete a folder
      * @param {string} folderId - The folder ID
@@ -849,6 +867,12 @@ class APICleanup {
                 }
             });
 
+            // The by-name endpoint only sees the default folder, so a report moved elsewhere is deleted by id.
+            if (response.status === 404) {
+                const moved = (await this.fetchReports()).find(r => r.name === reportName && r.report_id);
+                if (moved) return await this.deleteReportById(moved.report_id, reportName);
+            }
+
             if (!response.ok) {
                 testLogger.error('Failed to delete report', { reportName, status: response.status });
                 return { code: response.status, message: 'Failed to delete report' };
@@ -1019,6 +1043,17 @@ class APICleanup {
         return groups;
     }
 
+    /** The `enabled` flag of the pipeline named `name`, or undefined when it is not listed. */
+    async pipelineEnabled(name) {
+        return (await this.listPipelinesStrict()).find((p) => p.name === name)?.enabled;
+    }
+
+    /** `{ name: enabled }` for every pipeline whose name starts with `prefix`. */
+    async pipelinesEnabledByPrefix(prefix) {
+        const mine = (await this.listPipelinesStrict()).filter((p) => p.name.startsWith(prefix));
+        return Object.fromEntries(mine.map((p) => [p.name, p.enabled]));
+    }
+
     /**
      * Publish a public link on a dashboard.
      * @param {{expiresAt?: number}} [options] - Expiry in microseconds since epoch
@@ -1106,6 +1141,16 @@ class APICleanup {
             testLogger.error('Failed to fetch functions', { org, error: error.message });
             return [];
         }
+    }
+
+    /** Names of every function in `org`; empty when the listing fails. */
+    async fetchFunctionNames(org = 'default') {
+        return (await this.fetchFunctionsInOrg(org)).map((f) => f.name);
+    }
+
+    /** The stored VRL body of `functionName`, or null when it is not listed. */
+    async fetchFunctionBody(functionName, org = 'default') {
+        return (await this.fetchFunctionsInOrg(org)).find((fn) => fn.name === functionName)?.function ?? null;
     }
 
     /**
@@ -3068,7 +3113,8 @@ class APICleanup {
             'viewer_update_test_',    // RBAC viewer update test alerts (orphaned)
             'editor_create_test_',    // RBAC editor create test alerts (orphaned)
             'editor_delete_test_',    // RBAC editor delete test alerts (orphaned)
-            'pw_lib_'                 // alert-library.spec.js (Alert Library e2e installed alerts)
+            'pw_lib_',                // alert-library.spec.js (Alert Library e2e installed alerts)
+            'e2e_alertlist_'          // dashboard-config-alert-list.spec.js (alert list panel fixtures)
         ];
 
         try {

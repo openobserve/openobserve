@@ -514,7 +514,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <pre
               v-if="isFunctionErrorOpen"
               class="text-status-warning-text mt-1 break-words whitespace-pre-wrap"
-              >{{ searchObj?.data?.functionError }}</pre>
+              >{{ functionErrorText(searchObj?.data?.functionError) }}</pre>
           </div>
 
           <LogsTableSkeleton v-if="showTableSkeleton" />
@@ -529,6 +529,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <OTable
                   v-show="!showTableSkeleton"
                   ref="searchTableRef"
+                  focus-toolbar
                   :columns="tableColumns"
                   :data="tableRows"
                   :wrap="searchObj.meta.toggleSourceWrap"
@@ -537,7 +538,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :streaming="isResultsStreaming || showStaleRows"
                   :data-stale-rows="showStaleRows ? 'true' : undefined"
                   :row-key="logsRowKey"
-                  :row-height="20"
+                  :row-height="logsRowHeight"
                   virtual-scroll
                   skeleton-on-refetch
                   :fill-height="false"
@@ -610,24 +611,50 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
                   <!-- Per-cell hover actions: AI button on the timestamp cell; copy /
                  add-search-term on closable field cells. -->
-                  <template #cell-hover-actions="{ row, column, value, active }">
-                    <O2AIContextAddBtn
-                      v-if="active && !contextMenuOpen && column.id === logsTimestampCol"
-                      data-test="logs-search-result-ai-btn"
-                      @send-to-ai-chat="sendToAiChat(JSON.stringify(row), true)"
-                    />
-                    <CellActions
-                      v-else-if="active && !contextMenuOpen && showLogCellActions(column, row)"
-                      :column="column"
-                      :row="row"
-                      :value="value"
-                      :selected-stream-fields="searchObj.data.stream.selectedStreamFields"
-                      :hide-search-term-actions="false"
-                      :hide-ai="column.id === 'source'"
-                      copy-in-place
-                      @add-search-term="addSearchTerm"
-                      @send-to-ai-chat="sendToAiChat"
-                    />
+                  <template #cell-hover-actions="{ row, column, value, active, menu }">
+                    <ODropdown v-if="menu">
+                      <template #trigger>
+                        <OButton
+                          variant="ghost"
+                          size="icon-sm"
+                          class="max-md:min-h-11 max-md:min-w-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+                          :aria-label="t('assistant.entry.rowActions')"
+                          data-test="logs-search-result-row-menu"
+                        >
+                          <OIcon name="more-vert" size="sm" />
+                        </OButton>
+                      </template>
+                      <ODropdownItem
+                        icon-left="content-copy"
+                        class="max-md:min-h-11 pointer-coarse:min-h-11"
+                        data-test="logs-search-result-row-menu-copy"
+                        @select="copyLogToClipboard(row)"
+                      >
+                        {{ t("logs.cellActions.copy") }}
+                      </ODropdownItem>
+                    </ODropdown>
+                    <template v-else-if="active && !contextMenuOpen">
+                      <template v-if="column.id === logsTimestampCol">
+                        <ToolbarAddToChat
+                          v-if="assistantDoorsShown"
+                          data-test="logs-search-result-ai-btn"
+                          :door="() => logRowDoor(row)"
+                          :user-org-key="userOrgKey"
+                        />
+                      </template>
+                      <CellActions
+                        v-else-if="showLogCellActions(column, row)"
+                        :bound-org="doorBoundOrg"
+                        :column="column"
+                        :row="row"
+                        :value="value"
+                        :selected-stream-fields="searchObj.data.stream.selectedStreamFields"
+                        :hide-search-term-actions="false"
+                        :hide-ai="column.id === 'source'"
+                        copy-in-place
+                        @add-search-term="addSearchTerm"
+                      />
+                    </template>
                   </template>
 
                   <!-- Expanded row → JSON preview -->
@@ -656,6 +683,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </div>
                     <JsonPreview
                       :value="row"
+                      :bound-org="doorBoundOrg"
                       :index="logsRowIndex(row)"
                       class="px-2 py-1.5"
                       mode="expanded"
@@ -666,7 +694,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       @add-search-term="addSearchTerm"
                       @view-trace="redirectToTraces(row)"
                       @show-correlation="openLogDetailsWithCorrelation"
-                      @send-to-ai-chat="sendToAiChat"
                     />
                   </template>
                 </OTable>
@@ -753,22 +780,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </OContextMenuItem>
               </template>
 
-              <template v-if="aiEnabled">
+              <template v-if="assistantDoorsShown">
                 <OContextMenuSeparator />
-                <OContextMenuItem
-                  icon-left="auto-awesome"
-                  data-test="log-context-menu-ai-value"
-                  @select="sendToAiChat(JSON.stringify(contextCell.value))"
-                >
-                  {{ t("logs.cellActions.sendValueToAi") }}
-                </OContextMenuItem>
-                <OContextMenuItem
-                  icon-left="auto-awesome"
-                  data-test="log-context-menu-ai-row"
-                  @select="sendToAiChat(JSON.stringify(contextCell.row), true)"
-                >
-                  {{ t("logs.cellActions.sendRowToAi") }}
-                </OContextMenuItem>
+                <AiEntryButton v-bind="logFieldDoor(contextCell)" appearance="menu-item" />
+                <AiEntryButton v-bind="logRowDoor(contextCell.row)" appearance="menu-item" />
               </template>
             </template>
           </OContextMenu>
@@ -823,6 +838,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <!-- end combined scroll area -->
 
       <ODrawer
+        inset-beside
         bleed
         lazy
         data-test="logs-search-result-detail-dialog"
@@ -837,6 +853,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <DetailTable
           v-if="detailRow"
           :key="'dialog_' + detailOpenSeq"
+          :bound-org="doorBoundOrg"
           :model-value="detailRow"
           :stream-type="searchObj.data.stream.streamType"
           :correlation-props="correlationDashboardProps"
@@ -863,7 +880,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           @add:table="addFieldToTable"
           @close="onDetailUserClose"
           @view-trace="redirectToTraces(detailRow)"
-          @sendToAiChat="sendToAiChat"
           @closeTable="closeTable"
           @load-correlation="openCorrelationFromLog"
         />
@@ -900,7 +916,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <!-- Correlation Dashboard (for inline expanded logs, opens as separate dialog) -->
     <TelemetryCorrelationDashboard
       v-if="shouldShowInlineDialog"
+      :key="correlationDashboardProps.placeScope?.key"
+      :place-scope="correlationDashboardProps.placeScope"
       mode="dialog"
+      own-filters-only
       :service-name="correlationDashboardProps.serviceName"
       :display-service-name="correlationDashboardProps.displayServiceName"
       :service-display="correlationDashboardProps.serviceDisplay"
@@ -908,6 +927,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :additional-dimensions="correlationDashboardProps.additionalDimensions"
       :matched-set-id="correlationDashboardProps.matchedSetId"
       :chip-dimensions="correlationDashboardProps.chipDimensions"
+      :chip-groups="correlationDashboardProps.chipGroups"
       :source-event="correlationDashboardProps.sourceEvent"
       :metric-streams="correlationDashboardProps.metricStreams"
       :log-streams="correlationDashboardProps.logStreams"
@@ -917,6 +937,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :available-dimensions="correlationDashboardProps.availableDimensions"
       :fts-fields="correlationDashboardProps.ftsFields"
       :time-range="correlationDashboardProps.timeRange"
+      :check-metric-data="correlationDashboardProps.checkMetricData"
       @close="showCorrelation = false"
     />
   </div>
@@ -999,15 +1020,31 @@ import { traceDetailsLocation } from "@/composables/useLogs/useViewTraceAction";
 import { matchDetailRow, trustworthyFields } from "@/utils/logs/detailRowMatch";
 import { acceptsPageLoad, type PageLoad, type PendingPageSelection } from "@/utils/pageCrossing";
 import { correlationDisplayProps } from "@/types/serviceRef";
+import {
+  placeMissToast,
+  placeScope,
+  type PlaceChoice,
+} from "@/plugins/correlation/correlationHeader";
 import type { TelemetryContext } from "@/utils/telemetryCorrelation";
 import { useServiceCorrelation } from "@/composables/useServiceCorrelation";
 import { useLicenseLock } from "@/composables/useFeatureLock";
-import { buildChipDimensionsFromFilters } from "@/services/service_streams";
+import { buildChipDimensionsFromFilters, chipDimensionGroups } from "@/services/service_streams";
 import { buildWorkloadChipDimensions } from "@/composables/useMetricSubjectButtons";
 import { extractSeverity } from "@/utils/sourceEventSeverity";
 import config from "@/aws-exports";
+import { useLoadedOrg } from "@/utils/assistant/doorBinding";
+import ToolbarAddToChat from "@/plugins/logs/data-table/ToolbarAddToChat.vue";
+import {
+  currentUserOrgKey,
+  logFieldBuild,
+  logRowBuild,
+  logsDoorBase,
+  rowKeyOf,
+  useAssistantDoorShown,
+} from "@/plugins/logs/logsDoors";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import { functionErrorText } from "@/utils/logs/functionErrorText";
 import { quickModeHiddenFieldCount } from "@/utils/query/quickModeFieldList";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
@@ -1033,7 +1070,6 @@ import {
   noFtsRecoveryTerm as recoveryTerm,
 } from "@/composables/useLogs/freeTextSearch";
 import LogsMissingStreamBanner from "@/plugins/logs/LogsMissingStreamBanner.vue";
-import O2AIContextAddBtn from "@/components/common/O2AIContextAddBtn.vue";
 import { useLogsHighlighter } from "@/composables/useLogsHighlighter";
 import {
   severityFieldTextClass,
@@ -1078,7 +1114,10 @@ export default defineComponent({
     CellActions,
     LogsMissingStreamBanner,
     LogsTableSkeleton,
-    O2AIContextAddBtn,
+    ToolbarAddToChat,
+    AiEntryButton: defineAsyncComponent(
+      () => import("@/components/ai-assistant/entry/AiEntryButton.vue"),
+    ),
     JsonPreview: defineAsyncComponent(() => import("./JsonPreview.vue")),
     TelemetryCorrelationDashboard: defineAsyncComponent(
       () => import("@/plugins/correlation/TelemetryCorrelationDashboard.vue"),
@@ -1104,7 +1143,6 @@ export default defineComponent({
     "expandlog",
     "update:recordsPerPage",
     "update:columnSizes",
-    "sendToAiChat",
     "run-query",
     "jump-to-stream-data",
     "open-mobile-fields",
@@ -1458,7 +1496,6 @@ export default defineComponent({
         streamName: searchObj.data.stream.selectedStream[0],
         window: props.queryWindowUs as { start: number; end: number } | undefined,
         lastQuery: patternsState.value?.lastQuery,
-        allTemplates: (patternsState.value?.patterns?.patterns ?? []).map((p: any) => p.template),
       });
     });
 
@@ -1474,6 +1511,7 @@ export default defineComponent({
     const patternVolumeCache = usePatternVolumeCache(patternVolumeContext);
     provide(PATTERN_VOLUME_CACHE, {
       request: patternVolumeCache.request,
+      retry: patternVolumeCache.retry,
       get: patternVolumeCache.get,
     });
 
@@ -1537,8 +1575,10 @@ export default defineComponent({
       error: serviceCorrelationError,
     } = useServiceCorrelation();
 
-    // Flag to prevent duplicate correlation API calls
-    const correlationFetchInProgress = ref(false);
+    // Each lookup and each row change is a new request; an older answer, error or cleanup is dropped.
+    let correlationRequest = 0;
+    // Aborting the older lookup stops its server-side search, not only its answer.
+    let correlationAbort: AbortController | null = null;
     const { locked: correlationLicenseLocked } = useLicenseLock("correlation");
 
     const shouldShowInlineDialog = computed(() => {
@@ -1911,14 +1951,14 @@ export default defineComponent({
       showCorrelation.value = true;
     };
 
-    const openCorrelationFromLog = async (logData: any) => {
-      // Prevent duplicate calls - if a fetch is already in progress, skip
-      if (correlationFetchInProgress.value || correlationLicenseLocked.value) {
-        return;
-      }
+    const openCorrelationFromLog = async (logData: any, asked: PlaceChoice = {}) => {
+      if (correlationLicenseLocked.value) return;
+      const call = ++correlationRequest;
+      correlationAbort?.abort();
+      const abort = new AbortController();
+      correlationAbort = abort;
 
       try {
-        correlationFetchInProgress.value = true;
         correlationLoading.value = true;
         correlationError.value = null; // Clear any previous error
 
@@ -1930,7 +1970,7 @@ export default defineComponent({
         correlationContext.value = context;
 
         // Calculate time range: ±5 minutes from log timestamp
-        // context.timestamp is in microseconds - pass microseconds directly (like TracesAnalysisDashboard)
+        // context.timestamp is in microseconds - pass microseconds directly
         const timeWindowMicros = 5 * 60 * 1000000; // 5 minutes in microseconds
         const startTimeMicros = context.timestamp - timeWindowMicros;
         let endTimeMicros = context.timestamp + timeWindowMicros;
@@ -1942,15 +1982,26 @@ export default defineComponent({
         }
 
         // Fetch correlation data
+        const sourceStream = searchObj.data.stream.selectedStream[0];
+        const lookup = { place: asked.chosen, orByName: true };
         const result = await findRelatedTelemetry(
           context,
           "logs",
           5, // 5 minute time window
-          searchObj.data.stream.selectedStream[0],
+          sourceStream,
           { start: startTimeMicros, end: endTimeMicros },
+          { ...lookup, signal: abort.signal },
         );
+        if (call !== correlationRequest) return;
 
+        // A place pick that comes back empty keeps the view it was picked from.
+        if (!result && asked.from) {
+          const failure = correlationNoMatch.value ? null : serviceCorrelationError.value;
+          toast(placeMissToast(t, failure, asked.from, asked.chosen, semanticGroups.value));
+          return;
+        }
         if (!result) {
+          correlationDashboardProps.value = null;
           console.warn("[SearchResult] No correlation result returned");
           // F28: only claim "no matching service" when the API actually
           // returned no-match; a genuine failure (403, network, …) keeps its
@@ -1994,12 +2045,22 @@ export default defineComponent({
         correlationDashboardProps.value = {
           serviceName: result.correlationData.service_name,
           ...correlationDisplayProps(result.correlationData),
+          placeScope: placeScope(
+            result.correlationData,
+            { byName: result.byName, ...asked },
+            (chosen) =>
+              openCorrelationFromLog(logData, {
+                chosen,
+                from: correlationDashboardProps.value?.placeScope,
+              }),
+          ),
           matchedDimensions: actualMatchedDimensions,
           additionalDimensions: {},
           matchedSetId: result.correlationData.matched_set_id,
           // Chip dimensions derived from actual per-stream filters returned by
           // _correlate. Only fields that appear in StreamInfo.filters are shown,
           // ensuring every chip corresponds to a real SQL WHERE condition.
+          chipGroups: chipDimensionGroups(result.correlationData, semanticGroups.value),
           chipDimensions: {
             ...buildChipDimensionsFromFilters(result.correlationData, semanticGroups.value),
             // Subject dims (semantic IDs) for metrics tab subject chips (Pod, Node, Host…).
@@ -2026,6 +2087,20 @@ export default defineComponent({
             startTime: startTimeMicros,
             endTime: endTimeMicros,
           },
+          checkMetricData: async (
+            range: { startTime: number; endTime: number },
+            streams: string[],
+            signal?: AbortSignal,
+          ) => {
+            const window = { start: range.startTime, end: range.endTime };
+            const checked = await findRelatedTelemetry(context, "logs", 5, sourceStream, window, {
+              ...lookup,
+              checkData: true,
+              checkStreams: streams,
+              signal,
+            });
+            return checked?.correlationData?.related_streams.metrics ?? [];
+          },
         };
 
         // For inline expanded logs, open the correlation dashboard as a dialog
@@ -2034,18 +2109,24 @@ export default defineComponent({
           showCorrelation.value = true;
         }
       } catch (err: any) {
+        if (call !== correlationRequest) return;
         console.error("[SearchResult] Error in openCorrelationFromLog:", err);
-        correlationError.value = t("logs.searchResult.correlationError", {
-          error: err.message || err,
-        });
+        const failure = t("logs.searchResult.correlationError", { error: err.message || err });
+        if (asked.from) {
+          toast(placeMissToast(t, failure, asked.from, asked.chosen, semanticGroups.value));
+          return;
+        }
+        correlationError.value = failure;
         correlationDashboardProps.value = null;
       } finally {
-        correlationLoading.value = false;
-        correlationFetchInProgress.value = false;
+        if (call === correlationRequest) correlationLoading.value = false;
       }
     };
 
     const clearCorrelationState = () => {
+      correlationRequest += 1;
+      correlationAbort?.abort();
+      correlationAbort = null;
       correlationDashboardProps.value = null;
       correlationLoading.value = false;
       correlationError.value = null;
@@ -2640,7 +2721,8 @@ export default defineComponent({
     }
 
     const copyLogToClipboard = (log: any, copyAsJson: boolean = true) => {
-      const copyData = copyAsJson ? JSON.stringify(log) : log;
+      // Text is copied as shown; JSON.stringify would wrap it in quotes.
+      const copyData = copyAsJson && typeof log !== "string" ? JSON.stringify(log) : log;
       copyToClipboard(copyData, t, {
         successMessage: t("logs.searchResult.contentCopied"),
         timeout: 1000,
@@ -2752,17 +2834,11 @@ export default defineComponent({
       pct: SKELETON_HEIGHTS[i % SKELETON_HEIGHTS.length],
     }));
 
-    const sendToAiChat = (value: any, append: boolean = true) => {
-      emit("sendToAiChat", value, append);
-    };
-
     const closeTable = () => {
       searchObj.meta.showDetailTab = false;
       endSharedDetail();
       // Clear correlation data when closing sidebar so it doesn't persist to next "row"
-      correlationDashboardProps.value = null;
-      correlationLoading.value = false;
-      correlationError.value = null;
+      clearCorrelationState();
     };
 
     // Search Job Inspector functions
@@ -2904,9 +2980,7 @@ export default defineComponent({
       (isOpen, wasOpen) => {
         // When sidebar closes, clear correlation data
         if (wasOpen && !isOpen) {
-          correlationDashboardProps.value = null;
-          correlationLoading.value = false;
-          correlationError.value = null;
+          clearCorrelationState();
           if (navigation().pendingPageSelection) resetRowSelection(searchObj);
         }
       },
@@ -3003,11 +3077,44 @@ export default defineComponent({
       return isFilterableLogField(columnId, searchObj.data.stream.selectedStreamFields);
     });
 
-    // Mirrors O2AIContextAddBtn's own gate — the AI actions only exist on
-    // enterprise builds with AI turned on in the backend config.
-    const aiEnabled = computed(
-      () => config.isEnterprise === "true" && !!store.state.zoConfig.ai_enabled,
+    const loadedOrg = useLoadedOrg(
+      () => searchObj.data.queryResults?.hits,
+      () => store.state.selectedOrganization?.identifier ?? "",
     );
+    const doorBoundOrg = computed(() => loadedOrg.value);
+    const coarsePointer =
+      typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)")?.matches;
+    const logsRowHeight = computed(() => (coarsePointer || isMobile.value ? 44 : 20));
+    const doorBase = (row?: Record<string, unknown>) => () =>
+      logsDoorBase(searchObj, store.state, row);
+
+    const logRowDoor = (row: Record<string, unknown>) => ({
+      verb: "add_to_chat" as const,
+      entryKind: "object_verb" as const,
+      boundOrg: loadedOrg.value,
+      objectKind: "log_row" as const,
+      label: t("assistant.entry.addLogRow"),
+      tooltip: t("assistant.entry.tooltip.add"),
+      dataTest: "ai-entry-log-row-add" as const,
+      build: logRowBuild(doorBase(row), row),
+      objectKey: rowKeyOf(row, logsTimestampCol.value),
+    });
+
+    // The separator goes with the doors: shown ready or locked, hidden otherwise (AiEntryButton's states).
+    const assistantDoorsShown = useAssistantDoorShown();
+    const userOrgKey = currentUserOrgKey();
+
+    const logFieldDoor = (cell: ContextCell) => ({
+      verb: "add_to_chat" as const,
+      entryKind: "object_verb" as const,
+      boundOrg: loadedOrg.value,
+      objectKind: "log_field" as const,
+      label: t("assistant.entry.addField"),
+      tooltip: t("assistant.entry.tooltip.add"),
+      dataTest: "ai-entry-log-field-add" as const,
+      build: logFieldBuild(doorBase(cell.row), cell.columnId, cell.value, cell.row),
+      objectKey: `${rowKeyOf(cell.row, logsTimestampCol.value)}:${cell.columnId}`,
+    });
 
     const toSearchTermValue = (value: unknown): string | number | boolean | null => {
       if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
@@ -3181,6 +3288,12 @@ export default defineComponent({
     const openLogDetailsByRow = (row: any) => openLogDetails(row, logsRowIndex(row));
 
     return {
+      doorBoundOrg,
+      logsRowHeight,
+      logRowDoor,
+      logFieldDoor,
+      assistantDoorsShown,
+      userOrgKey,
       noFtsRecoverySchemas,
       noFtsRecoveryTerm,
       gridLockReason,
@@ -3259,9 +3372,9 @@ export default defineComponent({
       isFunctionErrorOpen,
       patternsWarnings,
       patternsStale,
+      functionErrorText,
       contextCell,
       contextCellIsStreamField,
-      aiEnabled,
       toSearchTermValue,
       handleTableContextMenu,
       handleCellContextMenu,
@@ -3315,7 +3428,6 @@ export default defineComponent({
       refreshPagination,
       refreshJobPagination,
       skeletonBarHeights,
-      sendToAiChat,
       closeTable,
       getPartitionPaginations,
       getSocketPaginations,

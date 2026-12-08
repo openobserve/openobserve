@@ -427,7 +427,6 @@ chromiumoxide = { git = "https://github.com/mattsse/chromiumoxide", features = [
 ], default-features = false, rev = "6f2392f78ae851e2acf33df8e9764cc299d837db" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 chrono-tz = "0.10"
-cityhasher = { version = "0.1", default-features = false }
 collapse = "0.1.2"
 cron = "0.15"
 dashmap = { version = "6.1", features = ["serde"] }
@@ -479,7 +478,6 @@ lettre = { version = "0.11", default-features = false, features = [
 log = "0.4"
 md5 = "0.8.0"
 memchr = "2.7"
-murmur3 = "0.5"
 ordered-float = { version = "5.1.0", features = ["serde"] }
 opentelemetry = "0.32"
 opentelemetry_sdk = { version = "0.32", features = [
@@ -517,6 +515,7 @@ plotters = { version = "0.3.7", default-features = false, features = [
 prometheus = { version = "0.14", features = ["process"] }
 prost = "0.14"
 prost-wkt-types = "0.7"
+psl = "2.1"
 rand = "0.10"
 rayon = "1.10"
 regex = "1.11"
@@ -595,6 +594,7 @@ tracing-subscriber = { version = "0.3.22", features = [
     "json",
     "registry",
 ] }
+unicode-normalization = "0.1.25"
 url = "2.5"
 urlencoding = "2.1"
 utoipa = { version = "5.4", features = ["axum_extras", "openapi_extensions"] }
@@ -607,6 +607,7 @@ vrl = { version = "0.31", features = [
     "compiler",
     "test",
 ] }
+zeroize = { version = "1.9", features = ["serde"] }
 zip = "9.0"
 zstd = "0.13"
 

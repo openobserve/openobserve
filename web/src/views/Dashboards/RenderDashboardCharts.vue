@@ -149,7 +149,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             @update:initial-variable-values="updateInitialVariableValues"
             @onEditLayout="openEditLayout"
             @contextmenu="$emit('chart:contextmenu', $event)"
-            @send-to-ai-chat="(value, append) => $emit('sendToAiChat', value, append)"
             @exploreCreateAlert="$emit('exploreCreateAlert', $event)"
             @exploreAddToDashboard="$emit('exploreAddToDashboard', $event)"
           />
@@ -252,6 +251,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :dashboardName="dashboardName"
                   :folderName="folderName"
                   :allowAlertCreation="allowAlertCreation"
+                  :allowPointExplore="allowPointExplore"
                   :showLegendsButton="showLegendsButton"
                   :simplifiedPanelView="simplifiedPanelView"
                   :injectedPanelData="injectedPanelData?.[item.id]"
@@ -263,7 +263,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   @onEditLayout="openEditLayout"
                   @update:runId="updateRunId"
                   @contextmenu="$emit('chart:contextmenu', $event)"
-                  @send-to-ai-chat="(value, append) => $emit('sendToAiChat', value, append)"
                   @exploreCreateAlert="$emit('exploreCreateAlert', $event)"
                   @exploreAddToDashboard="$emit('exploreAddToDashboard', $event)"
                 >
@@ -339,6 +338,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :initialVariableValues="getMergedVariablesForPanel(viewPanelId)"
             :searchType="searchType"
             :viewOnly="!!viewOnly"
+            :allowPointExplore="allowPointExplore"
             @close-panel="() => (showViewPanel = false)"
             @update:initial-variable-values="updateInitialVariableValues"
           />
@@ -435,7 +435,6 @@ export default defineComponent({
     "panelsValues",
     "searchRequestTraceIds",
     "variablesManagerReady",
-    "sendToAiChat",
     "layoutChange",
     "exploreCreateAlert",
     "exploreAddToDashboard",
@@ -475,6 +474,12 @@ export default defineComponent({
       default: "",
     },
     allowAlertCreation: {
+      type: Boolean,
+      default: false,
+    },
+    /** Offers View logs / traces / metrics on a right-clicked point. Off by default: charts embedded
+     *  in other pages keep the browser's own menu; only the user's own dashboards opt in. */
+    allowPointExplore: {
       type: Boolean,
       default: false,
     },

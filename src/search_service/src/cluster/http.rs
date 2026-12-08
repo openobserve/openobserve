@@ -160,7 +160,7 @@ pub async fn search(
                             .into_iter()
                             .filter(|v| !v.is_empty())
                             .filter_map(|hit| {
-                                let (ret_val, err) = transform::apply_vrl_fn_checked(
+                                let (ret_val, err) = transform::apply_vrl_row_checked(
                                     &mut runtime,
                                     &VRLResultResolver {
                                         program: program.program.clone(),

@@ -110,6 +110,12 @@ pub const TZ_OFFSET_RANGE_MINUTES: std::ops::RangeInclusive<i32> = -1439..=1439;
 pub const WORKFLOWS_UNLICENSED_REASON: &str =
     "workflow not run: Workflows is not included in your license";
 
+/// The version of an alert never stamped since the 2024 migration: `updated_at` is NULL.
+pub const UNSTAMPED_VERSION: i64 = 0;
+
+/// The `error_detail` of the 409 an edit conflict answers, so a client tells it from other 409s.
+pub const EDIT_CONFLICT_DETAIL: &str = "alert_edit_conflict";
+
 /// Errors that can occur when interacting with alerts.
 #[derive(Debug, thiserror::Error)]
 pub enum AlertError {
@@ -198,6 +204,10 @@ pub enum AlertError {
     #[error("Alert not found")]
     AlertNotFound,
 
+    /// A conditional save lost: another save landed after the editor read the alert.
+    #[error("This alert was changed since you opened it. Reload it to see the latest version.")]
+    EditConflict,
+
     #[error("Alert destination {dest} not found")]
     AlertDestinationNotFound { dest: String },
 
@@ -228,6 +238,11 @@ pub enum AlertError {
 
     #[error("Alert with PromQL mode should have a query")]
     PromqlMissingQuery,
+
+    #[error(
+        "Alert with PromQL mode needs query_condition.promql_condition (column, operator, value), unless promql_rule_mode is set"
+    )]
+    PromqlMissingCondition,
 
     /// SQL generation is defined only for the SQL and Custom families; the
     /// others run no SQL, so falling through would emit a bogus `SELECT *`.
@@ -569,8 +584,9 @@ async fn validate_recovery_templates(org_id: &str, alert: &Alert) -> Result<(), 
 
     // A resolve carries the key of the trigger that opened the ticket, so it can only be sent where
     // the firing went; a platform here would be selected and then never used.
+    let fired = alert.firing_destinations(None);
     for dest_name in alert.recovery_destinations.iter() {
-        if alert.destinations.contains(dest_name) {
+        if fired.contains(dest_name) {
             continue;
         }
         if let Ok((destination, _)) = destinations::get_with_template(org_id, dest_name).await
@@ -591,7 +607,7 @@ async fn validate_recovery_templates(org_id: &str, alert: &Alert) -> Result<(), 
         None => None,
     };
 
-    for dest_name in alert.destinations.iter() {
+    for dest_name in fired.iter() {
         let Ok((destination, dest_template)) =
             destinations::get_with_template(org_id, dest_name).await
         else {
@@ -679,6 +695,7 @@ pub(crate) async fn validate_jira_destinations(
         .destinations
         .iter()
         .chain(&alert.recovery_destinations)
+        .chain(&alert.warning_destinations)
     {
         if let Ok(destination) = db::alerts::destinations::get(org_id, dest_name).await
             && let Module::Alert {
@@ -752,6 +769,15 @@ async fn clean_up_opted_out_groups(alert: &Alert) {
 /// Whether this save turns a disabled alert back on.
 pub(crate) fn re_enables(was_enabled: Option<bool>, enabled: bool) -> bool {
     was_enabled == Some(false) && enabled
+}
+
+/// Lands only on `expected_us` and always writes a different version, even when clocks skew.
+pub(crate) fn unchanged_guard(expected_us: i64, now_us: i64) -> infra::table::alerts::WriteGuard {
+    infra::table::alerts::WriteGuard {
+        written_us: (expected_us != UNSTAMPED_VERSION).then_some(expected_us),
+        writes_us: Some(now_us.max(expected_us.saturating_add(1))),
+        ..Default::default()
+    }
 }
 
 /// Drops an alert's run-state rows and its scheduler delivery memory, so it starts like a new
@@ -910,7 +936,7 @@ async fn prepare_alert(
         && !alert.query_condition.promql_rule_mode
         && alert.query_condition.promql_condition.is_none()
     {
-        return Err(AlertError::PromqlMissingQuery);
+        return Err(AlertError::PromqlMissingCondition);
     }
 
     let stream_type = alert.stream_type;
@@ -1017,6 +1043,9 @@ async fn prepare_alert(
 
     validate_template_and_destinations(org_id, alert.template.as_deref(), &alert.destinations)
         .await?;
+
+    // A warning destination that does not exist would fail every warning send; catch it at save.
+    validate_template_and_destinations(org_id, None, &alert.warning_destinations).await?;
 
     #[cfg(feature = "enterprise")]
     for workflow in alert.workflows.iter() {
@@ -1604,18 +1633,45 @@ pub async fn update<C: ConnectionTrait + TransactionTrait>(
     folder_id: Option<(&str, &str)>,
     alert: Alert,
 ) -> Result<Alert, AlertError> {
-    update_where(conn, org_id, folder_id, alert, None)
+    update_where(conn, org_id, folder_id, alert, None, None)
         .await?
         .ok_or(AlertError::AlertNotFound)
 }
 
+/// A user save that lands only while the alert is still at `expected_us`, the version its editor
+/// read; returns the saved alert and the version it wrote.
+pub async fn update_if_unchanged<C: ConnectionTrait + TransactionTrait>(
+    conn: &C,
+    org_id: &str,
+    alert: Alert,
+    expected_us: i64,
+) -> Result<(Alert, i64), AlertError> {
+    let unchanged = unchanged_guard(expected_us, config::utils::time::now_micros());
+    let writes_us = unchanged.writes_us.unwrap_or_default();
+    match update_where(conn, org_id, None, alert, None, Some(unchanged)).await? {
+        Some(alert) => Ok((alert, writes_us)),
+        None => Err(AlertError::EditConflict),
+    }
+}
+
+/// The version an editor passes back to [`update_if_unchanged`]; None for a row never stamped.
+pub async fn edit_version<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    alert_id: Ksuid,
+) -> Result<Option<i64>, AlertError> {
+    Ok(table::alerts::last_written_us(conn, org_id, &alert_id.to_string()).await?)
+}
+
 /// With `guard`, saves only while it holds, as one transaction; None when it did not.
+/// `unchanged` is a user save's version check: it still syncs workflows, unlike `guard`.
 pub async fn update_where<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     org_id: &str,
     folder_id: Option<(&str, &str)>,
     mut alert: Alert,
     guard: Option<infra::table::alerts::WriteGuard>,
+    unchanged: Option<infra::table::alerts::WriteGuard>,
 ) -> Result<Option<Alert>, AlertError> {
     let mut dst_folder_id_info = None;
     let _folder_info = if let Some((curr_folder_id, dst_folder_id)) = folder_id {
@@ -1645,63 +1701,26 @@ pub async fn update_where<C: ConnectionTrait + TransactionTrait>(
             .map(|(_, a)| a.enabled),
         None => None,
     };
+    // Checked before the side effects below too, so a lost save changes nothing.
+    if let (Some(id), Some(expected)) = (alert.id, unchanged.as_ref())
+        && edit_version(conn, org_id, id).await? != expected.written_us
+    {
+        return Ok(None);
+    }
 
     // A guarded patch never edits workflows, and its snapshot can miss one attached since.
     #[cfg(feature = "enterprise")]
-    if let Some(ref id) = alert.id
+    let old_workflows = if let Some(id) = alert.id
         && guard.is_none()
     {
-        let (_, old_alert) = get_by_id(conn, org_id, id.to_owned()).await?;
-        let old_workflows = old_alert.workflows;
-
-        if old_workflows != alert.workflows {
-            let mut removed = Vec::new();
-            let mut added = Vec::new();
-            for w in &old_workflows {
-                if !alert.workflows.contains(w) {
-                    removed.push(w.clone());
-                }
-            }
-            for w in &alert.workflows {
-                if !old_workflows.contains(w) {
-                    added.push(w.clone());
-                }
-            }
-
-            for r in removed {
-                if let Err(e) =
-                    db::workflows::delete_workflow_association(AssociationDeleteEvent::Specific {
-                        org_id: org_id.to_string(),
-                        entity_id: id.to_string(),
-                        workflow_id: r.clone(),
-                    })
-                    .await
-                {
-                    log::error!(
-                        "error updating workflow association for alert update : error removing old workflow association of {org_id}/{r} for alert {} : {e}",
-                        id
-                    );
-                }
-            }
-
-            for a in added {
-                if let Err(e) = db::workflows::associate_workflow(
-                    org_id,
-                    &a,
-                    &id.to_string(),
-                    WorkflowTriggerEntity::Alert.to_string(),
-                    WorkflowTriggerType::AlertFired.to_string(),
-                )
-                .await
-                {
-                    log::error!(
-                        "error updating workflow association for alert update : error adding new workflow association of {org_id}/{a} for alert {} : {e}",
-                        id
-                    );
-                }
-            }
-        }
-    }
+        // From the row, not the cache: a cache another node has not refreshed misses a recent link.
+        let (_, stored) = table::alerts::get_by_id(conn, org_id, id)
+            .await?
+            .ok_or(AlertError::AlertNotFound)?;
+        Some(stored.workflows)
+    } else {
+        None
+    };
 
     // Before the write: once enabled, the scheduler may evaluate against the old state.
     if let Some(id) = alert.id
@@ -1709,10 +1728,63 @@ pub async fn update_where<C: ConnectionTrait + TransactionTrait>(
     {
         reset_run_state(org_id, &id.to_string(), db::scheduler::TriggerModule::Alert).await?;
     }
-    let saved = db::alerts::alert::update_where(conn, org_id, dst_folder_id_info, alert, guard);
+    let guard = guard.or(unchanged);
+    let saved = table::alerts::update_where(conn, org_id, dst_folder_id_info, alert, guard);
     let Some(alert) = saved.await? else {
         return Ok(None);
     };
+    // After the write, so a refused save leaves them alone, and before the announcement can fail.
+    #[cfg(feature = "enterprise")]
+    if let (Some(id), Some(old_workflows)) = (alert.id, old_workflows)
+        && old_workflows != alert.workflows
+    {
+        let mut removed = Vec::new();
+        let mut added = Vec::new();
+        for w in &old_workflows {
+            if !alert.workflows.contains(w) {
+                removed.push(w.clone());
+            }
+        }
+        for w in &alert.workflows {
+            if !old_workflows.contains(w) {
+                added.push(w.clone());
+            }
+        }
+
+        for r in removed {
+            if let Err(e) =
+                db::workflows::delete_workflow_association(AssociationDeleteEvent::Specific {
+                    org_id: org_id.to_string(),
+                    entity_id: id.to_string(),
+                    workflow_id: r.clone(),
+                })
+                .await
+            {
+                log::error!(
+                    "error updating workflow association for alert update : error removing old workflow association of {org_id}/{r} for alert {} : {e}",
+                    id
+                );
+            }
+        }
+
+        for a in added {
+            if let Err(e) = db::workflows::associate_workflow(
+                org_id,
+                &a,
+                &id.to_string(),
+                WorkflowTriggerEntity::Alert.to_string(),
+                WorkflowTriggerType::AlertFired.to_string(),
+            )
+            .await
+            {
+                log::error!(
+                    "error updating workflow association for alert update : error adding new workflow association of {org_id}/{a} for alert {} : {e}",
+                    id
+                );
+            }
+        }
+    }
+    let alert = db::alerts::alert::announce_update(org_id, dst_folder_id_info, alert).await?;
     slo_effect.apply().await;
     clean_up_opted_out_groups(&alert).await;
     if let Some(id) = alert.id
@@ -1760,6 +1832,18 @@ pub async fn get_by_id<C: ConnectionTrait>(
         Some(f_a) => Ok(f_a),
         None => Err(AlertError::AlertNotFound),
     }
+}
+
+/// The alert an editor opens and its version, both from one database row and never the cache.
+pub async fn get_for_edit<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    alert_id: Ksuid,
+) -> Result<(Folder, Alert, i64), AlertError> {
+    let (folder, alert, version) = table::alerts::get_versioned_by_id(conn, org_id, alert_id)
+        .await?
+        .ok_or(AlertError::AlertNotFound)?;
+    Ok((folder, alert, version.unwrap_or(UNSTAMPED_VERSION)))
 }
 
 pub async fn get_by_id_db(org_id: &str, alert_id: Ksuid) -> Result<Alert, AlertError> {
@@ -2548,7 +2632,7 @@ mod slo_source_guard_tests {
                 "update",
                 "pub async fn update<C: ConnectionTrait + TransactionTrait>(",
                 "\n/// Gets the alert by its KSUID primary key.",
-                "db::alerts::alert::update_where(conn, org_id, dst_folder_id_info, alert, guard)",
+                "table::alerts::update_where(conn, org_id, dst_folder_id_info, alert, guard)",
             ),
         ] {
             let body = body_of(from, to);
@@ -2579,6 +2663,30 @@ mod slo_source_guard_tests {
             .find("delete_workflow_association(")
             .expect("update_where still syncs workflow associations");
         assert!(gate < sync, "the gate must come before the sync");
+    }
+
+    /// A user save checks its version but, unlike a guarded patch, still syncs workflows, and only
+    /// once its write landed, so a save refused for a stale version leaves the associations alone.
+    #[test]
+    fn a_version_checked_save_still_syncs_workflows() {
+        let body = body_of(
+            "pub async fn update_where<C: ConnectionTrait + TransactionTrait>(",
+            "\n/// Gets the alert by its KSUID primary key.",
+        );
+        let precheck = body
+            .find("edit_version(conn, org_id, id).await? != expected.written_us")
+            .expect("a stale version is refused before any side effect");
+        let merged = body.find("let guard = guard.or(unchanged);").unwrap();
+        let written = body
+            .find("table::alerts::update_where(conn, org_id, dst_folder_id_info, alert, guard)")
+            .unwrap();
+        let sync = body.find("delete_workflow_association(").unwrap();
+        let announced = body.find("db::alerts::alert::announce_update(").unwrap();
+        assert!(
+            body.contains("table::alerts::get_by_id(conn, org_id, id)"),
+            "the workflows a save diffs against come from the row, not the cache"
+        );
+        assert!(precheck < merged && merged < written && written < sync && sync < announced);
     }
 
     #[test]
@@ -2714,6 +2822,7 @@ pub(crate) fn send_attempted(result: &Result<NotificationOutcome, AlertError>) -
 /// Whether the alert names a destination, or (enterprise) a workflow or on-call team, to notify.
 pub(crate) fn has_delivery_target(alert: &Alert) -> bool {
     !alert.destinations.is_empty()
+        || !alert.warning_destinations.is_empty()
         || (cfg!(feature = "enterprise")
             && (!alert.workflows.is_empty()
                 || alert
@@ -3050,8 +3159,10 @@ impl AlertExt for Alert {
         skip_destinations: &[String],
         episode_id: Option<String>,
     ) -> Result<NotificationOutcome, AlertError> {
+        let active_destinations = self.destinations_for_level(level);
+
         // A deleted alert-level template must not fail a send that has nothing to dispatch.
-        if self.destinations.is_empty()
+        if active_destinations.is_empty()
             && (!cfg!(feature = "enterprise") || self.workflows.is_empty())
         {
             return Ok(NotificationOutcome::default());
@@ -3110,8 +3221,8 @@ impl AlertExt for Alert {
         //      aborts the remaining destinations — which, once an earlier destination had already
         //      sent, made the resulting all-fail return trigger a retry that re-sent it (§6.1).
         let mut snapshot: Vec<(String, Option<(String, DestinationType, Option<Template>)>)> =
-            Vec::with_capacity(self.destinations.len());
-        for dest_name in self.destinations.iter() {
+            Vec::with_capacity(active_destinations.len());
+        for dest_name in active_destinations.iter() {
             // Ledgered destinations already landed on a prior attempt.
             if skip_destinations.contains(dest_name) {
                 no_of_skipped += 1;
@@ -3403,7 +3514,7 @@ impl AlertExt for Alert {
         // workflow branch below, which errors only when the workflows
         // themselves all failed. T11's retry logic keys off this return
         // value, so the change is called out rather than left implicit.
-        let attempted = self.destinations.len() - no_of_skipped;
+        let attempted = active_destinations.len() - no_of_skipped;
         outcome.attempted =
             attempted > 0 || (cfg!(feature = "enterprise") && !self.workflows.is_empty());
         if attempted > 0 && no_of_error == attempted {
@@ -3541,15 +3652,16 @@ pub async fn send_recovery_notification(
         None => None,
     };
 
+    let fired = alert.firing_destinations(event.last_notified_level);
     let message_destinations = if alert.recovery_destinations.is_empty() {
-        &alert.destinations
+        &fired
     } else {
         &alert.recovery_destinations
     };
 
     let mut failures = String::new();
     let mut visited = hashbrown::HashSet::new();
-    for dest_name in alert.destinations.iter().chain(message_destinations) {
+    for dest_name in fired.iter().chain(message_destinations) {
         if !visited.insert(dest_name) {
             continue;
         }
@@ -3580,7 +3692,7 @@ pub async fn send_recovery_notification(
         {
             // Only the firing's own: a resolve quotes the key of the trigger that opened the
             // ticket, so sending one somewhere that never got a trigger closes nothing.
-            if !alert.destinations.contains(dest_name) {
+            if !fired.contains(dest_name) {
                 log::warn!(
                     "[RECOVERY] {}/{} recovery destination {dest_name} is {platform:?}, which has \
                      no ticket from this alert to close",
@@ -5595,6 +5707,7 @@ mod send_path_tests {
         assert!(!with(|_| {}));
         assert!(!with(|a| a.oncall_team = Some("  ".to_string())));
         assert!(with(|a| a.destinations = vec!["slack".to_string()]));
+        assert!(with(|a| a.warning_destinations = vec!["slack".to_string()]));
         assert_eq!(with(|a| a.workflows = vec!["wf".to_string()]), enterprise);
         assert_eq!(
             with(|a| a.oncall_team = Some("sre".to_string())),
@@ -5700,7 +5813,7 @@ mod send_path_tests {
         assert_eq!(outcome.succeeded, vec!["slack".to_string()]);
         assert_eq!(outcome.failed, vec!["pagerduty".to_string()]);
         // A retry must re-send only what failed.
-        assert!(!outcome.failed.contains(&"slack".to_string()));
+        assert!(!outcome.failed.iter().any(|i| i == "slack"));
     }
 
     /// `failed` is NOT in destination-declaration order: snapshot resolution
@@ -5720,9 +5833,9 @@ mod send_path_tests {
         assert_ne!(outcome.failed, vec!["a".to_string(), "b".to_string()]);
         // What the ledger actually relies on: membership, order-independent.
         for name in ["a", "b"] {
-            assert!(outcome.failed.contains(&name.to_string()));
+            assert!(outcome.failed.iter().any(|i| i == name));
         }
-        assert!(!outcome.failed.contains(&"c".to_string()));
+        assert!(!outcome.failed.iter().any(|i| i == "c"));
     }
 
     /// A default outcome is the "nothing attempted" state — no destination is
@@ -5976,7 +6089,7 @@ mod folder_grant_tests {
     fn test_org_wide_folder_grant_becomes_the_all_alerts_grant() {
         let all = strings(&["afolder:_all_o"]);
         let granted = readable_folder_grants("o", all.clone(), &all);
-        assert!(granted.contains(&"alert:_all_o".to_string()));
+        assert!(granted.iter().any(|i| i == "alert:_all_o"));
     }
 
     #[test]
@@ -6163,6 +6276,102 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(history.len(), 2, "the transition log outlives the reset");
+    }
+
+    #[test]
+    fn a_version_checked_save_always_writes_a_new_version() {
+        let guard = unchanged_guard(100, 500);
+        assert_eq!(guard.written_us, Some(100));
+        assert_eq!(guard.writes_us, Some(500));
+        assert_eq!(guard.fence, None);
+        assert_eq!(
+            unchanged_guard(100, 90).writes_us,
+            Some(101),
+            "a lagging clock"
+        );
+        let unstamped = unchanged_guard(UNSTAMPED_VERSION, 500);
+        assert_eq!(unstamped.written_us, None, "matches a NULL updated_at");
+        assert_eq!(unstamped.writes_us, Some(500));
+    }
+
+    #[tokio::test]
+    async fn a_save_from_a_stale_editor_is_refused_and_keeps_the_other_save() {
+        use config::meta::alerts::{QueryCondition, TriggerCondition};
+        use svix_ksuid::KsuidLike;
+
+        if std::env::var("ZO_META_STORE").is_err() {
+            eprintln!("skipped: needs the meta store CI configures through ZO_META_STORE");
+            return;
+        }
+        std::fs::create_dir_all(&config::get_config().common.data_db_dir).expect("db dir");
+        infra::db_init().await.expect("meta store");
+        infra::table::migrate().await.expect("migrations");
+        let org = format!("edit_conflict_{}", config::utils::time::now_micros());
+        create_default_alerts_folder(&org).await.unwrap();
+        let field = arrow_schema::Field::new("level", DataType::Utf8, true);
+        infra::schema::STREAM_SCHEMAS_LATEST.write().await.insert(
+            format!("{org}/logs/checkout"),
+            infra::schema::SchemaCache::new(arrow_schema::Schema::new(vec![field])),
+        );
+        let mut alert = Alert::default();
+        alert.name = "two_tabs".to_string();
+        alert.stream_type = StreamType::Logs;
+        alert.stream_name = "checkout".to_string();
+        alert.id = Some(svix_ksuid::Ksuid::new(None, None));
+        alert.query_condition = QueryCondition {
+            query_type: QueryType::SQL,
+            sql: Some("SELECT count(*) AS n FROM checkout".into()),
+            ..Default::default()
+        };
+        alert.trigger_condition = TriggerCondition {
+            period: 10,
+            frequency: 600,
+            silence: 17,
+            threshold: 1,
+            ..Default::default()
+        };
+        let conn = infra::db::get_orm_client_rw().await;
+        let opened = infra::table::alerts::create(conn, &org, "default", alert, false)
+            .await
+            .unwrap();
+        let id = opened.id.unwrap();
+        // Rows untouched since the 2024 migration hold no `updated_at` at all.
+        {
+            use infra::table::entity::alerts as rows;
+            use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
+            rows::Entity::update_many()
+                .col_expr(rows::Column::UpdatedAt, Expr::value(Option::<i64>::None))
+                .filter(rows::Column::Id.eq(id.to_string()))
+                .exec(conn)
+                .await
+                .unwrap();
+        }
+        let (_, _, read) = get_for_edit(conn, &org, id).await.unwrap();
+        assert_eq!(read, UNSTAMPED_VERSION);
+
+        let mut first = opened.clone();
+        first.trigger_condition.silence = 33;
+        let (_, after_first) = update_if_unchanged(conn, &org, first, read).await.unwrap();
+        let mut second = opened.clone();
+        second.trigger_condition.threshold = 999;
+        let lost = update_if_unchanged(conn, &org, second.clone(), read).await;
+        assert!(matches!(lost, Err(AlertError::EditConflict)), "{lost:?}");
+        let (_, kept) = get_by_id(conn, &org, id).await.unwrap();
+        assert_eq!(
+            kept.trigger_condition.silence, 33,
+            "the first tab's save survives"
+        );
+        assert_eq!(kept.trigger_condition.threshold, 1);
+        assert_eq!(
+            edit_version(conn, &org, id).await.unwrap(),
+            Some(after_first)
+        );
+
+        let (_, after_second) = update_if_unchanged(conn, &org, second, after_first)
+            .await
+            .unwrap();
+        assert!(after_second > after_first, "a reloaded editor saves");
+        update(conn, &org, None, kept).await.unwrap();
     }
 
     #[test]
@@ -8180,6 +8389,10 @@ mod tests {
         assert_eq!(
             AlertError::PromqlMissingQuery.to_string(),
             "Alert with PromQL mode should have a query"
+        );
+        assert_eq!(
+            AlertError::PromqlMissingCondition.to_string(),
+            "Alert with PromQL mode needs query_condition.promql_condition (column, operator, value), unless promql_rule_mode is set"
         );
         assert_eq!(
             AlertError::SqlContainsSelectStar.to_string(),
@@ -10474,7 +10687,7 @@ mod rule_notification_tests {
         }
     }
     #[tokio::test]
-    async fn rule_opt_out_missing_condition_keeps_operator_fallback_error() {
+    async fn rule_opt_out_missing_condition_names_the_missing_field() {
         let mut alert = Alert::default();
         alert.name = "ordinary-promql".into();
         alert.query_condition.query_type = QueryType::PromQL;
@@ -10482,7 +10695,7 @@ mod rule_notification_tests {
         let error = prepare_alert("org", "foo", "ordinary-promql", &mut alert, true, false)
             .await
             .unwrap_err();
-        assert!(matches!(error, AlertError::PromqlMissingQuery));
+        assert!(matches!(error, AlertError::PromqlMissingCondition));
     }
 
     async fn notification_url_for_traces_alert(query_type: QueryType, sql: Option<&str>) -> String {

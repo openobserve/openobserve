@@ -26,7 +26,9 @@ use crate::{
         PushDatasetItemRequestBody, PushDatasetItemResponseBody, UpdateDatasetItemRequestBody,
         UpdateDatasetRequestBody, UpsertDatasetItemsRequestBody, UpsertDatasetItemsResponseBody,
     },
-    request::annotation_queues::ensure_annotation_queue_score_configs_visible,
+    request::annotation_queues::{
+        ensure_annotation_queue_score_configs_visible, ensure_source_stream_readable,
+    },
 };
 
 const MAX_DATASET_IMPORT_BYTES: usize = 10 * 1024 * 1024;
@@ -114,7 +116,7 @@ fn dataset_error_response(value: DatasetError) -> Response {
         (status = 400, description = "Invalid page size", body = ()),
         (status = 404, description = "Dataset not found", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "list"}))),
+    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "list"}))),
 )]
 pub async fn list_dataset_items(
     Path((org_id, dataset_id)): Path<(String, String)>,
@@ -146,7 +148,7 @@ pub async fn list_dataset_items(
         (status = 400, description = "Invalid page size or snapshot version", body = ()),
         (status = 404, description = "Dataset not found", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "list"}))),
+    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "list"}))),
 )]
 pub async fn get_dataset_snapshot_rows(
     Path((org_id, dataset_id)): Path<(String, String)>,
@@ -169,7 +171,7 @@ pub async fn get_dataset_snapshot_rows(
     security(("Authorization" = [])),
     params(("org_id" = String, Path, description = "Organization name")),
     responses((status = 200, body = inline(ListDatasetsResponseBody))),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "list"}))),
+    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "list"}))),
 )]
 pub async fn list_datasets(
     Path(org_id): Path<String>,
@@ -221,7 +223,7 @@ pub async fn list_datasets(
         (status = 400, description = "Bad Request", body = ()),
         (status = 409, description = "Conflict", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "create"}))),
+    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "create"}))),
 )]
 pub async fn create_dataset(
     Path(org_id): Path<String>,
@@ -254,7 +256,7 @@ pub async fn create_dataset(
         (status = 200, body = inline(DatasetResponseBody)),
         (status = 404, description = "Not Found", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "get"}))),
+    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "get"}))),
 )]
 pub async fn get_dataset(Path((org_id, dataset_id)): Path<(String, String)>) -> Response {
     match datasets::get(&org_id, &dataset_id).await {
@@ -283,7 +285,7 @@ pub async fn get_dataset(Path((org_id, dataset_id)): Path<(String, String)>) -> 
         (status = 404, description = "Not Found", body = ()),
         (status = 409, description = "Conflict", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "update"}))),
+    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "update"}))),
 )]
 pub async fn update_dataset(
     Path((org_id, dataset_id)): Path<(String, String)>,
@@ -314,7 +316,7 @@ pub async fn update_dataset(
         (status = 404, description = "Not Found", body = ()),
         (status = 409, description = "Conflict", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "delete"}))),
+    extensions(("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true, "readOnlyHint": false})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "delete"}))),
 )]
 pub async fn delete_dataset(Path((org_id, dataset_id)): Path<(String, String)>) -> Response {
     match datasets::delete(&org_id, &dataset_id).await {
@@ -343,15 +345,27 @@ pub async fn delete_dataset(Path((org_id, dataset_id)): Path<(String, String)>) 
     responses(
         (status = 200, body = inline(PushDatasetItemResponseBody)),
         (status = 400, description = "Bad Request", body = ()),
+        (status = 403, description = "A telemetry item needs read access to its traces stream", body = ()),
         (status = 404, description = "Not Found", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "update"}))),
+    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "update"}))),
 )]
 pub async fn push_dataset_item(
     Path((org_id, dataset_id)): Path<(String, String)>,
     Headers(user): Headers<UserEmail>,
     axum::Json(body): axum::Json<PushDatasetItemRequestBody>,
 ) -> Response {
+    if let PushDatasetItemRequestBody::Telemetry { source_stream, .. } = &body
+        && let Err(response) = ensure_source_stream_readable(
+            &org_id,
+            &user.user_id,
+            source_stream.trim(),
+            "add this trace",
+        )
+        .await
+    {
+        return response;
+    }
     match datasets::push_item(&org_id, &dataset_id, &user.user_id, body.into()).await {
         Ok(result) => MetaHttpResponse::json(PushDatasetItemResponseBody::from(result)),
         Err(err) => dataset_error_response(err),
@@ -383,7 +397,7 @@ pub async fn push_dataset_item(
         (status = 404, description = "Dataset not found", body = ()),
         (status = 409, description = "Stale revision, deleted Case, or idempotency conflict", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "update"}))),
+    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "update"}))),
 )]
 pub async fn upsert_dataset_items(
     Path((org_id, dataset_id)): Path<(String, String)>,
@@ -436,7 +450,7 @@ pub async fn upsert_dataset_items(
         (status = 200, body = inline(DatasetItemVersionsResponseBody)),
         (status = 404, description = "Dataset or Dataset Item not found", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "get"}))),
+    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "get"}))),
 )]
 pub async fn get_dataset_item_versions(
     Path((org_id, dataset_id, item_id)): Path<(String, String, String)>,
@@ -468,7 +482,7 @@ pub async fn get_dataset_item_versions(
         (status = 400, description = "Invalid Dataset Item", body = ()),
         (status = 404, description = "Dataset or Dataset Item not found", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "update"}))),
+    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "update"}))),
 )]
 pub async fn update_dataset_item(
     Path((org_id, dataset_id, item_id)): Path<(String, String, String)>,
@@ -500,7 +514,7 @@ pub async fn update_dataset_item(
         (status = 200, body = inline(DatasetItemResponseBody)),
         (status = 404, description = "Dataset or Dataset Item not found", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "delete"}))),
+    extensions(("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true, "readOnlyHint": false})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "delete"}))),
 )]
 pub async fn delete_dataset_item(
     Path((org_id, dataset_id, item_id)): Path<(String, String, String)>,
@@ -531,7 +545,7 @@ pub async fn delete_dataset_item(
         (status = 400, description = "Bad Request", body = ()),
         (status = 404, description = "Not Found", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "update"}))),
+    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "update"}))),
 )]
 pub async fn import_dataset_items(
     Path((org_id, dataset_id)): Path<(String, String)>,
@@ -600,11 +614,11 @@ pub async fn import_dataset_items(
     responses(
         (status = 200, body = inline(PushDatasetItemResponseBody)),
         (status = 400, description = "Bad Request", body = ()),
-        (status = 403, description = "Forbidden", body = ()),
+        (status = 403, description = "No access to the Dataset or to the item's traces stream", body = ()),
         (status = 404, description = "Not Found", body = ()),
         (status = 409, description = "Conflict", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "update"}))),
+    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})), ("x-o2-ratelimit" = json!({"module": "Datasets", "operation": "update"}))),
 )]
 pub async fn push_annotation_queue_item_to_dataset(
     Path((org_id, queue_id, queue_item_id)): Path<(String, String, String)>,
@@ -639,15 +653,24 @@ pub async fn push_annotation_queue_item_to_dataset(
     ) {
         return MetaHttpResponse::forbidden("Unauthorized Access");
     }
-    match datasets::push_queue_item(
+    let resolved =
+        match datasets::resolve_push_queue_item(&org_id, &queue_id, &queue_item_id, body.into())
+            .await
+        {
+            Ok(resolved) => resolved,
+            Err(err) => return dataset_error_response(err),
+        };
+    if let Err(response) = ensure_source_stream_readable(
         &org_id,
-        &queue_id,
-        &queue_item_id,
         &user.user_id,
-        body.into(),
+        resolved.source_stream(),
+        "push this item",
     )
     .await
     {
+        return response;
+    }
+    match datasets::insert_resolved_queue_item(resolved, &user.user_id).await {
         Ok(result) => MetaHttpResponse::json(PushDatasetItemResponseBody::from(result)),
         Err(err) => dataset_error_response(err),
     }

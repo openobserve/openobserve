@@ -27,7 +27,7 @@ export const ONE_HOUR_US = 3_600_000_000;
 /** The one fix a SQL-mode error card offers. */
 export type TracesSqlErrorFix =
   | { kind: "suggestion"; field: string; suggestion: string }
-  | { kind: "lastHour" }
+  | { kind: "outOfMemory"; lastHour: boolean }
   | { kind: "missingStream" }
   | { kind: "strMatch"; sql: string; call: string };
 
@@ -53,6 +53,12 @@ export function sqlErrorCode(code: unknown, text: string): number {
   const numeric = Number(code) || 0;
   if (numeric >= 10000) return numeric;
   return queryErrorCodeFromText(text) ?? 0;
+}
+
+/** A 200 function_error carries no app code, so an unknown code (0) also counts. */
+export function isOutOfMemoryError(code: unknown, text: string): boolean {
+  const app = sqlErrorCode(code, text);
+  return (app === 20008 || app === 0) && OUT_OF_MEMORY.test(text);
 }
 
 /** The column the server could not find, without a table qualifier. */
@@ -103,11 +109,13 @@ export function tracesSqlErrorFix(input: {
   if (code === 20002) return MISSING_STREAM.test(input.text) ? { kind: "missingStream" } : null;
   if (code === 20004) {
     const field = unknownFieldName(input.text);
-    const suggestion = input.suggestions[0] ?? (field ? closestField(field, input.fields) : null);
+    // The server can suggest the unknown name itself when a CTE or subquery does not project it.
+    const offered = input.suggestions.find((name) => name.toLowerCase() !== field?.toLowerCase());
+    const suggestion = offered ?? (field ? closestField(field, input.fields) : null);
     return field && suggestion ? { kind: "suggestion", field, suggestion } : null;
   }
-  if (code === 20008 && OUT_OF_MEMORY.test(input.text) && input.rangeUs > ONE_HOUR_US) {
-    return { kind: "lastHour" };
+  if (isOutOfMemoryError(input.code, input.text)) {
+    return { kind: "outOfMemory", lastHour: input.rangeUs > ONE_HOUR_US };
   }
   return null;
 }

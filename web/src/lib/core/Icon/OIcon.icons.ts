@@ -82,6 +82,7 @@ import Draft from "~icons/material-symbols/draft-outline";
 import DriveFileMove from "~icons/material-symbols/drive-file-move-outline";
 import ExpandLess from "~icons/material-symbols/expand-less";
 import Inventory2 from "~icons/material-symbols/inventory-2-outline";
+import Package2 from "~icons/material-symbols/package-2";
 import LightMode from "~icons/material-symbols/light-mode-outline";
 import Schema from "~icons/material-symbols/schema-outline";
 import Wifi from "~icons/material-symbols/wifi";
@@ -123,6 +124,8 @@ import Tune from "~icons/material-symbols/tune";
 import Visibility from "~icons/material-symbols/visibility-outline";
 import VisibilityOff from "~icons/material-symbols/visibility-off-outline";
 import Warning from "~icons/material-symbols/warning-outline";
+import WarningFilled from "~icons/material-symbols/warning";
+import PrecisionManufacturing from "~icons/material-symbols/precision-manufacturing-outline";
 import Workspaces from "~icons/material-symbols/workspaces-outline";
 import WorkspacePremium from "~icons/material-symbols/workspace-premium-outline";
 import UnfoldLess from "~icons/material-symbols/unfold-less";
@@ -156,6 +159,7 @@ import Dns from "~icons/material-symbols/dns-outline";
 import ForkRight from "~icons/material-symbols/fork-right";
 import FullscreenExit from "~icons/material-symbols/fullscreen-exit";
 import FitScreen from "~icons/material-symbols/fit-screen";
+import CenterFocusWeak from "~icons/material-symbols/center-focus-weak-outline";
 import Group from "~icons/material-symbols/group-outline";
 import HourglassEmpty from "~icons/material-symbols/hourglass-empty";
 import Label from "~icons/material-symbols/label-outline";
@@ -165,6 +169,8 @@ import Mail from "~icons/material-symbols/mail-outline";
 import MarkEmailUnread from "~icons/material-symbols/mark-email-unread-outline";
 import ManageSearch from "~icons/material-symbols/manage-search";
 import Merge from "~icons/material-symbols/merge";
+import Mic from "~icons/material-symbols/mic-outline";
+import MicOff from "~icons/material-symbols/mic-off-outline";
 import MoreHoriz from "~icons/material-symbols/more-horiz";
 import NavigationIcon from "~icons/material-symbols/navigation-outline";
 import Notifications from "~icons/material-symbols/notifications-outline";
@@ -191,6 +197,7 @@ import VerifiedUser from "~icons/material-symbols/verified-user-outline";
 import Webhook from "~icons/material-symbols/webhook";
 import MenuBook from "~icons/material-symbols/menu-book-outline";
 
+import PictureInPicture from "~icons/material-symbols/picture-in-picture-alt-outline";
 import OpenInBrowser from "~icons/material-symbols/open-in-browser";
 import StackedLineChart from "~icons/material-symbols/stacked-line-chart";
 import Keyboard from "~icons/material-symbols/keyboard";
@@ -234,6 +241,7 @@ import DashboardCustomizeIcon from "~icons/material-symbols/dashboard-customize-
 import DataUsageIcon from "~icons/material-symbols/data-usage";
 import DeleteSweepIcon from "~icons/material-symbols/delete-sweep-outline";
 import DevicesIcon from "~icons/material-symbols/devices-outline";
+import DockToRightIcon from "~icons/material-symbols/dock-to-right";
 import DragIndicatorIcon from "~icons/material-symbols/drag-indicator";
 import EventNoteIcon from "~icons/material-symbols/event-note-outline";
 import ExitToAppIcon from "~icons/material-symbols/exit-to-app";
@@ -287,8 +295,16 @@ import SaveIcon from "~icons/material-symbols/save-outline";
 import SavedSearchIcon from "~icons/material-symbols/saved-search";
 import SearchOffIcon from "~icons/material-symbols/search-off";
 import SensorsOff from "~icons/material-symbols/sensors-off-outline";
+import Sensors from "~icons/material-symbols/sensors";
+import NotificationsOff from "~icons/material-symbols/notifications-off-outline";
 import NotificationsPaused from "~icons/material-symbols/notifications-paused-outline";
 import RepeatIcon from "~icons/material-symbols/repeat";
+import AddCommentIcon from "~icons/material-symbols/add-comment-outline";
+import AutoFixHighIcon from "~icons/material-symbols/auto-fix-high";
+import RemoveCircleOutlineIcon from "~icons/material-symbols/do-not-disturb-on-outline";
+import PushPinIcon from "~icons/material-symbols/push-pin-outline";
+import PushPinFilledIcon from "~icons/material-symbols/push-pin";
+import UnpinIcon from "~icons/material-symbols/keep-off-outline";
 import SecurityIcon from "~icons/material-symbols/shield-outline";
 import SentimentVeryDissatisfiedIcon from "~icons/material-symbols/mood-bad-outline";
 import AddReactionIcon from "~icons/material-symbols/add-reaction-outline";
@@ -354,6 +370,7 @@ import TouchApp from "~icons/material-symbols/touch-app";
 import NetworkCheck from "~icons/material-symbols/network-check";
 import CloudDownload from "~icons/material-symbols/cloud-download";
 import CallMade from "~icons/material-symbols/call-made";
+import SubdirectoryArrowRight from "~icons/material-symbols/subdirectory-arrow-right";
 import CallReceived from "~icons/material-symbols/call-received";
 import Inbox from "~icons/material-symbols/inbox-outline";
 import StarRate from "~icons/material-symbols/star-rate-outline";
@@ -380,6 +397,7 @@ import SupportAgentIcon from "~icons/material-symbols/support-agent";
 import CloudSyncIcon from "~icons/material-symbols/cloud-sync-outline";
 
 // Brand marks (not Material Symbols) — local inline SVG components using currentColor.
+import AssistantSparkGlyph from "./AssistantSparkGlyph.vue";
 import McpLogo from "./McpLogo.vue";
 import SlackLogo from "./SlackLogo.vue";
 
@@ -388,6 +406,7 @@ import type { Component } from "vue";
 export const iconRegistry = {
   alarm: Alarm,
   add: Add,
+  "assistant-spark": AssistantSparkGlyph,
   mcp: McpLogo,
   slack: SlackLogo,
   "arrow-back": ArrowBack,
@@ -458,6 +477,7 @@ export const iconRegistry = {
   "drive-file-move": DriveFileMove,
   "expand-less": ExpandLess,
   "inventory-2": Inventory2,
+  "package-2": Package2,
   "light-mode": LightMode,
   schema: Schema,
   wifi: Wifi,
@@ -500,6 +520,8 @@ export const iconRegistry = {
   visibility: Visibility,
   "visibility-off": VisibilityOff,
   warning: Warning,
+  "warning-filled": WarningFilled,
+  "precision-manufacturing": PrecisionManufacturing,
   workspaces: Workspaces,
   "workspace-premium": WorkspacePremium,
   "unfold-less": UnfoldLess,
@@ -564,6 +586,7 @@ export const iconRegistry = {
   "navigate-next": ChevronRight,
   "fullscreen-exit": FullscreenExit,
   "fit-screen": FitScreen,
+  "center-focus-weak": CenterFocusWeak,
   group: Group,
   "hourglass-empty": HourglassEmpty,
   label: Label,
@@ -573,6 +596,8 @@ export const iconRegistry = {
   "mark-email-unread": MarkEmailUnread,
   "manage-search": ManageSearch,
   merge: Merge,
+  mic: Mic,
+  "mic-off": MicOff,
   "more-horiz": MoreHoriz,
   navigation: NavigationIcon,
   notifications: Notifications,
@@ -639,6 +664,7 @@ export const iconRegistry = {
   "delete-outline": Delete,
   "delete-sweep": DeleteSweepIcon,
   devices: DevicesIcon,
+  "dock-to-right": DockToRightIcon,
   "drag-indicator": DragIndicatorIcon,
   "event-note": EventNoteIcon,
   "exit-to-app": ExitToAppIcon,
@@ -729,6 +755,7 @@ export const iconRegistry = {
   "network-check": NetworkCheck,
   "cloud-download": CloudDownload,
   "call-made": CallMade,
+  "subdirectory-arrow-right": SubdirectoryArrowRight,
   "call-received": CallReceived,
   inbox: Inbox,
   "star-rate": StarRate,
@@ -747,6 +774,7 @@ export const iconRegistry = {
   // Batch 3: Synthetics / browser-check icons (2026-06-22)
   // (duplicate "person-pin-circle" from batch 2 removed — keep the first entry at line 624)
   "open-in-browser": OpenInBrowser,
+  "picture-in-picture": PictureInPicture,
   "stacked-line-chart": StackedLineChart,
   keyboard: Keyboard,
   checklist: Checklist,
@@ -769,6 +797,16 @@ export const iconRegistry = {
   router: RouterIcon,
   "support-agent": SupportAgentIcon,
   "cloud-sync": CloudSyncIcon,
+
+  // Batch 7: O2 Assistant glyphs (2026-10-16); Material Symbols has no remove-circle-outline, do-not-disturb-on-outline is its glyph.
+  "add-comment": AddCommentIcon,
+  "auto-fix-high": AutoFixHighIcon,
+  "remove-circle-outline": RemoveCircleOutlineIcon,
+  "push-pin": PushPinIcon,
+  "push-pin-filled": PushPinFilledIcon,
+  unpin: UnpinIcon,
+  sensors: Sensors,
+  "notifications-off": NotificationsOff,
 } as const satisfies Record<string, Component>;
 
 export type IconName = keyof typeof iconRegistry;

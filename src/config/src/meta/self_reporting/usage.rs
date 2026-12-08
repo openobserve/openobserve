@@ -87,9 +87,12 @@ pub fn is_internal_stream(stream_name: &str) -> bool {
 /// Streams only a feature writer fills, so no ingestion credential may write them over OTLP.
 pub fn is_feature_writer_stream(stream_name: &str) -> bool {
     stream_name == crate::meta::alerts::alert_calibration::DIGEST_STREAM
+        || stream_name == crate::meta::autoresolve::AUTORESOLVE_RUNS_STREAM
         || stream_name.starts_with(crate::meta::autoobserve::AUTOOBSERVE_STREAM_PREFIX)
         || stream_name.starts_with(crate::meta::service_identity::SERVICE_SIGNALS_STREAM_PREFIX)
         || stream_name == SESSION_REPLAY_RESOURCES_STREAM
+        || crate::meta::ai_factory::is_ai_factory_stream(stream_name)
+        || crate::meta::telemetry_advisor::is_advisor_stream(stream_name)
 }
 
 /// Outcome of a single scheduled evaluation — "did it fire?".
@@ -285,6 +288,8 @@ pub enum TriggerDataType {
     CompositeAlert,
     #[serde(rename = "alert_calibration")]
     AlertCalibration,
+    #[serde(rename = "telemetry_advisor")]
+    TelemetryAdvisor,
 }
 
 impl TriggerDataType {
@@ -595,10 +600,13 @@ pub struct UsageData {
     pub hour: u32,
     pub event_time_hour: String,
     pub org_id: String,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub org_name: Option<String>,
     pub request_body: String,
     pub size: f64,
     pub unit: String,
     pub user_email: String,
+    /// Milliseconds.
     pub response_time: f64,
     pub stream_type: StreamType,
     pub num_records: i64,
@@ -663,6 +671,7 @@ impl UsageData {
             hour: 0,
             event_time_hour: String::new(),
             org_id: String::new(),
+            org_name: Some(String::new()),
             request_body: String::new(),
             size: 0.0,
             unit: String::new(),
@@ -703,23 +712,25 @@ impl UsageData {
 /// The bucket key `ingest_usages` (openobserve-core `self_reporting::ingestion`)
 /// aggregates `UsageData` rows by, per org/hour/event.
 ///
-/// On a bucket collision only three fields are touched, and only two truly sum:
+/// On a bucket collision only these fields are touched:
 ///
 /// | field | behaviour |
 /// |---|---|
 /// | `size` | **sums** — the only reliable summation channel |
 /// | `num_records` | **sums** |
+/// | `dropped_records` | **sums** |
 /// | `response_time` | summed then divided by `count` ⇒ an AVERAGE, not a sum |
+/// | `took_wait_in_queue` | summed then divided by `wait_count` ⇒ an AVERAGE of the rows that have it |
 ///
 /// Every other field — `request_body` included — is taken from the FIRST row
-/// inserted into the bucket and the rest are discarded. `dropped_records` is
-/// likewise not summed: it keeps the first row's value and so under-counts
-/// (pre-existing behaviour, left alone deliberately).
+/// inserted into the bucket and the rest are discarded.
 #[derive(Hash, PartialEq, Eq)]
 pub struct GroupKey {
     pub stream_name: String,
     pub org_id: String,
     pub stream_type: StreamType,
+    pub year: i32,
+    pub month: u32,
     pub day: u32,
     pub hour: u32,
     pub event: UsageEvent,
@@ -730,12 +741,15 @@ pub struct GroupKey {
 pub struct AggregatedData {
     pub usage_data: UsageData,
     pub count: u64,
+    pub wait_count: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DataRetentionUsageData {
     pub _timestamp: i64,
     pub org_id: String,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub org_name: Option<String>,
     pub year: i32,
     pub month: u32,
     pub day: u32,
@@ -976,6 +990,7 @@ pub struct RequestStats {
     pub records: i64,
     #[serde(default)]
     pub dropped_records: i64,
+    /// Milliseconds.
     pub response_time: f64,
     #[serde(default)]
     pub request_body: Option<String>,
@@ -1337,7 +1352,11 @@ mod run_outcome_tests {
         assert_eq!(serde_json::from_value::<TriggerData>(json).unwrap(), td);
         let bare = serde_json::to_value(TriggerData::default()).unwrap();
         assert!(bare.get("downtime_id").is_none());
-        assert!(TriggerData::get_field_names().contains(&"downtime_id".to_string()));
+        assert!(
+            TriggerData::get_field_names()
+                .iter()
+                .any(|i| i == "downtime_id")
+        );
     }
 
     #[test]
@@ -1374,7 +1393,7 @@ mod run_outcome_tests {
         let bare = serde_json::to_value(TriggerData::default()).unwrap();
         assert!(bare.get("acked_by").is_none());
         for field in ["acked_by", "ack_action", "ack_source", "taken_over_from"] {
-            assert!(TriggerData::get_field_names().contains(&field.to_string()));
+            assert!(TriggerData::get_field_names().iter().any(|i| i == field));
         }
     }
 
@@ -1560,8 +1579,8 @@ mod run_outcome_tests {
     #[test]
     fn test_reflection_sample_still_exposes_status_field() {
         let names = TriggerData::get_field_names();
-        assert!(names.contains(&"status".to_string()));
-        assert!(!names.contains(&"outcome".to_string()));
+        assert!(names.iter().any(|i| i == "status"));
+        assert!(!names.iter().any(|i| i == "outcome"));
     }
 
     // ── T-9: value context on the trigger record (alerts_2.md §7.5) ─────────
@@ -1647,7 +1666,7 @@ mod run_outcome_tests {
             "group_label",
         ] {
             assert!(
-                names.contains(&f.to_string()),
+                names.iter().any(|i| i == f),
                 "reflection sample must include `{f}` or new orgs get a schema without it"
             );
         }
@@ -2091,6 +2110,10 @@ mod tests {
             "\"alert_calibration\""
         );
         assert_eq!(
+            serde_json::to_string(&TriggerDataType::TelemetryAdvisor).unwrap(),
+            "\"telemetry_advisor\""
+        );
+        assert_eq!(
             serde_json::to_string(&TriggerDataType::CachedReport).unwrap(),
             "\"cached_report\""
         );
@@ -2203,6 +2226,7 @@ mod tests {
             hour: 12,
             event_time_hour: "2024-01-01T12:00:00Z".to_string(),
             org_id: "test_org".to_string(),
+            org_name: None,
             request_body: "test_request".to_string(),
             size: 1.5,
             unit: "MB".to_string(),
@@ -2254,6 +2278,7 @@ mod tests {
             hour: 12,
             event_time_hour: "2024-01-01T12:00:00Z".to_string(),
             org_id: "test_org".to_string(),
+            org_name: None,
             request_body: "test_request".to_string(),
             size: 1.5,
             unit: "MB".to_string(),
@@ -2452,6 +2477,8 @@ mod tests {
             stream_name: "stream1".to_string(),
             org_id: "org1".to_string(),
             stream_type: StreamType::Logs,
+            year: 2024,
+            month: 1,
             day: 1,
             hour: 12,
             event: UsageEvent::Search,
@@ -2463,6 +2490,8 @@ mod tests {
             stream_name: "stream1".to_string(),
             org_id: "org1".to_string(),
             stream_type: StreamType::Logs,
+            year: 2024,
+            month: 1,
             day: 1,
             hour: 12,
             event: UsageEvent::Search,
@@ -2474,6 +2503,8 @@ mod tests {
             stream_name: "stream2".to_string(),
             org_id: "org1".to_string(),
             stream_type: StreamType::Logs,
+            year: 2024,
+            month: 1,
             day: 1,
             hour: 12,
             event: UsageEvent::Search,
@@ -2495,6 +2526,8 @@ mod tests {
             stream_name: "stream1".to_string(),
             org_id: "org1".to_string(),
             stream_type: StreamType::Logs,
+            year: 2024,
+            month: 1,
             day: 1,
             hour: 12,
             event: UsageEvent::Search,
@@ -2509,6 +2542,8 @@ mod tests {
             stream_name: "stream1".to_string(),
             org_id: "org1".to_string(),
             stream_type: StreamType::Logs,
+            year: 2024,
+            month: 1,
             day: 1,
             hour: 12,
             event: UsageEvent::Search,
@@ -2530,6 +2565,7 @@ mod tests {
             hour: 12,
             event_time_hour: "2024-01-01T12:00:00Z".to_string(),
             org_id: "test_org".to_string(),
+            org_name: None,
             request_body: "test_request".to_string(),
             size: 1.5,
             unit: "MB".to_string(),
@@ -2561,6 +2597,7 @@ mod tests {
         let aggregated = AggregatedData {
             usage_data,
             count: 5,
+            wait_count: 0,
         };
 
         assert_eq!(aggregated.count, 5);
@@ -2694,6 +2731,7 @@ mod tests {
             hour: 0,
             event_time_hour: "2025010100".to_string(),
             org_id: "org".to_string(),
+            org_name: None,
             request_body: "".to_string(),
             size: 0.0,
             unit: "MB".to_string(),
@@ -2994,6 +3032,8 @@ mod tests {
             stream_name: "synthetics".to_string(),
             org_id: "org_a".to_string(),
             stream_type: StreamType::Logs,
+            year: 2024,
+            month: 1,
             day: 25,
             hour: 13,
             event,
@@ -3114,7 +3154,7 @@ mod tests {
         let names = TriggerData::get_field_names();
         for field in ["synthetics_error_source", "synthetics_location"] {
             assert!(
-                names.contains(&field.to_string()),
+                names.iter().any(|i| i == field),
                 "`skip_serializing_if` keeps `{field}` out of the reflection sample unless \
                  `init_for_reflection` sets it, and a `triggers` schema without the column is a \
                  column the quota alert rule can never fire on"

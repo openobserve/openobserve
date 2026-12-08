@@ -179,12 +179,8 @@ pub struct Synthetic {
     /// When set, the scheduler uses this as the initial next_run_at instead of firing immediately.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<i64>,
-    /// Encrypted config-embedded secret values, keyed by concrete JSON pointer
-    /// into `config` (e.g. "/headers/0/value", "/auth/secret"). Extracted at
-    /// write time so the `config` column never stores secret material — even
-    /// ciphertext lives only in the dedicated `secrets` column. Rehydrated
-    /// into `config` on the edit read and at probe resolve. Never serialized
-    /// to API clients.
+    /// Encrypted values keyed by JSON pointer into `config`; kept in the `secrets` column so
+    /// `config` never holds secret material, and never serialized to API clients.
     #[serde(skip)]
     pub config_secrets: std::collections::BTreeMap<String, String>,
 

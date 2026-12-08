@@ -28,12 +28,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="flex min-w-0 flex-initial flex-row items-center gap-2 overflow-hidden max-lg:flex-wrap max-lg:gap-y-1 max-lg:overflow-visible"
         >
           <!-- Unified View Toggle: Service Graph / Traces / Spans -->
-          <OToggleGroup
-            :model-value="searchObj.meta.searchMode"
-            @update:model-value="onSearchModeChange"
-          >
+          <OToggleGroup :model-value="activeView" @update:model-value="onSearchModeChange">
             <OToggleGroupItem
               data-test="traces-search-mode-spans-btn"
+              :aria-label="t('traces.spansTab')"
               value="spans"
               size="sm"
               :tooltip="toolbarToggleIconOnly ? t('traces.spansTab') : undefined"
@@ -43,6 +41,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </OToggleGroupItem>
             <OToggleGroupItem
               data-test="traces-search-mode-traces-btn"
+              :aria-label="t('traces.tracesTab')"
               value="traces"
               size="sm"
               :tooltip="toolbarToggleIconOnly ? t('traces.tracesTab') : undefined"
@@ -55,20 +54,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OToggleGroupItem
               v-if="serviceGraphAccess.visible"
               data-test="traces-service-graph-toggle"
+              :aria-label="t('traces.serviceGraphTab')"
               value="service-graph"
               size="sm"
               :icon-right="!serviceGraphAccess.allowed ? 'lock' : undefined"
-              :tooltip="
-                serviceGraphAccess.allowed && toolbarToggleIconOnly
-                  ? t('traces.serviceGraphTab')
-                  : undefined
-              "
+              :tooltip="toolbarToggleIconOnly ? t('traces.serviceGraphTab') : undefined"
             >
               <template #icon-left><OIcon name="share" size="sm" class="shrink-0" /></template>
               <span v-if="!toolbarToggleIconOnly">{{ t("traces.serviceGraphTab") }}</span>
             </OToggleGroupItem>
             <OToggleGroupItem
               data-test="traces-search-mode-services-catalog-btn"
+              :aria-label="t('traces.servicesCatalog.tabLabel')"
               value="services-catalog"
               size="sm"
               :tooltip="toolbarToggleIconOnly ? t('traces.servicesCatalog.tabLabel') : undefined"
@@ -76,34 +73,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <template #icon-left><OIcon name="menu-book" size="sm" class="shrink-0" /></template>
               <span v-if="!toolbarToggleIconOnly">{{ t("traces.servicesCatalog.tabLabel") }}</span>
             </OToggleGroupItem>
-          </OToggleGroup>
-
-          <span v-if="drillDownSlot" class="inline-flex" data-test="insights-button-wrap">
-            <!-- First child, so the tooltip binds to the wrapper: the disabled button takes no pointer events. -->
-            <OTooltip v-if="drillDownBlockedReason" :content="drillDownBlockedReason" />
-            <OButton
-              data-test="insights-button"
-              variant="outline"
-              size="sm-toolbar"
-              :disabled="
-                !!drillDownBlockedReason ||
-                searchObj.loading ||
-                !(searchObj.data.queryResults?.total || searchObj.data.queryResults?.hits?.length)
+            <OToggleGroupItem
+              v-if="drillDownSlot"
+              data-test="traces-search-mode-drilldown-btn"
+              :aria-label="t('search.drillDown')"
+              value="drilldown"
+              size="sm"
+              focusable-unavailable
+              :disabled="!!drillDownBlockedReason"
+              :tooltip="
+                drillDownBlockedReason ||
+                (toolbarToggleIconOnly ? t('search.drillDown') : undefined)
               "
-              :class="{ 'pointer-events-none': drillDownBlockedReason }"
-              :focusable-unavailable="!drillDownBlockedReason"
-              @click="$emit('drill-down')"
             >
-              <template #icon-left>
-                <OIcon name="timeline" size="sm" class="shrink-0" />
-              </template>
-              <span v-if="!shouldHideToolbarButtonText">{{ t("traces.drillDown") }}</span>
-              <OTooltip
-                v-if="!drillDownBlockedReason"
-                :content="t('volumeInsights.analyzeTooltipTraces')"
-              />
-            </OButton>
-          </span>
+              <template #icon-left
+                ><OIcon name="query-stats" size="sm" class="shrink-0"
+              /></template>
+              <span v-if="!toolbarToggleIconOnly">{{ t("search.drillDown") }}</span>
+            </OToggleGroupItem>
+          </OToggleGroup>
 
           <!-- Show search controls only when not on Service Graph or Services Catalog -->
           <template
@@ -369,6 +357,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           class="flex items-center gap-2 max-lg:w-full max-lg:flex-wrap max-lg:justify-end max-lg:gap-y-1"
         >
           <OPageHeaderStatus />
+          <OTag
+            v-if="assistantSet.has('time')"
+            variant="primary-soft"
+            size="sm"
+            :icon="assistantGlyph.assistant"
+            :label="t('traces.assistantSet.label')"
+            role="note"
+            :aria-label="
+              t('traces.assistantSet.name', { field: t('traces.assistantSet.field.time') })
+            "
+            class="shrink-0"
+            data-test="traces-assistant-set-time"
+          />
           <DateTime
             ref="dateTimeRef"
             auto-apply
@@ -394,13 +395,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <div>
             <div ref="runControlRef" class="flex items-center">
               <OButton
-                v-if="config.isEnterprise == 'true' && isLoading"
+                v-if="(config.isEnterprise === 'true' && isLoading) || drillDownAnalyzing"
                 variant="ghost"
                 aria-busy="true"
                 data-test="traces-search-bar-cancel-btn"
                 size="sm-toolbar"
                 :title="t('search.cancel')"
-                class="bg-cancel-query-bg! text-button-primary-foreground! rounded-s-default! min-w-[5.875rem] rounded-e-none! [transition:box-shadow_0.3s_ease,_opacity_0.2s_ease]"
+                class="bg-cancel-query-bg! text-button-primary-foreground! rounded-s-default! min-w-[5.875rem] shrink-0 rounded-e-none! [transition:box-shadow_0.3s_ease,_opacity_0.2s_ease]"
                 @click="cancelQueryData"
                 >{{ t("search.cancel") }}</OButton
               >
@@ -413,7 +414,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :aria-label="showRunQueryPending ? t('search.runQueryPendingLabel') : undefined"
                 size="sm-toolbar"
                 :title="t('search.runQuery')"
-                class="min-w-[5.875rem] [transition:box-shadow_0.3s_ease,_opacity_0.2s_ease]"
+                class="min-w-[5.875rem] shrink-0 [transition:box-shadow_0.3s_ease,_opacity_0.2s_ease]"
                 :class="[
                   store.state.zoConfig.auto_query_enabled
                     ? 'rounded-s-default! rounded-e-none!'
@@ -725,16 +726,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <OButton
           v-if="showFilterBuilder && isAiEnabled"
           data-test="traces-search-bar-filter-builder-ai-btn"
-          variant="ghost"
+          variant="ai-subtle"
           size="icon-toolbar"
-          class="group text-text-inverse! rounded-default bg-gradient-ai-subtle! hover:bg-gradient-ai! absolute! top-1 right-1 z-51 h-7! min-h-7! w-7! min-w-7! hover:shadow-md"
+          :aria-label="t('search.aiModeIconAlt')"
+          class="rounded-default absolute! top-0.75 right-1 z-51 h-7.5! min-h-7.5! w-7.5! min-w-7.5!"
           @click="openAiFromBuilder"
         >
-          <img
-            :src="aiIcon"
-            :alt="t('search.aiModeIconAlt')"
-            class="h-4.5 w-4.5 group-hover:brightness-0 group-hover:invert"
-          />
+          <AssistantSpark :size="16" />
           <OTooltip :content="t('nlMode.toggle')" />
         </OButton>
         <UnifiedQueryEditor
@@ -788,6 +786,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <span class="query-editor-placeholder-typewriter">{{ traceEditorPlaceholder }}</span>
         </div>
       </div>
+      <div v-if="assistantSet.has('query')" class="flex shrink-0 items-start p-1">
+        <OTag
+          v-if="assistantSet.has('query')"
+          variant="primary-soft"
+          size="sm"
+          :icon="assistantGlyph.assistant"
+          :label="t('traces.assistantSet.label')"
+          role="note"
+          :aria-label="
+            t('traces.assistantSet.name', { field: t('traces.assistantSet.field.query') })
+          "
+          class="shrink-0"
+          data-test="traces-assistant-set-query"
+        />
+      </div>
     </div>
     <RecentSearchesDrawer
       ref="recentDrawerRef"
@@ -831,6 +844,7 @@ import {
 import { useQueryPlaceholder } from "@/components/logs/useQueryPlaceholder";
 import { useTracesAlertAction } from "@/plugins/traces/composables/useTracesAlertAction";
 import { getAlertSource } from "@/utils/alerts/alertSourceRegistry";
+import { timestampToTimezoneDate } from "@/utils/timezone";
 import { resolveTracesFilter } from "@/utils/traces/resolveTracesFilter";
 import { activeScopePredicate, isTracesScope, withScope } from "@/utils/traces/tracesScope";
 import {
@@ -857,9 +871,12 @@ import DateTime from "@/components/DateTime.vue";
 import ShareButton from "@/components/common/ShareButton.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
+import AssistantSpark from "@/components/ai-assistant/common/AssistantSpark.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import ORefreshButton from "@/lib/core/RefreshButton/ORefreshButton.vue";
 import OPageHeaderStatus from "@/lib/core/PageHeader/OPageHeaderStatus.vue";
+import OTag from "@/lib/core/Badge/OTag.vue";
+import { assistantGlyph } from "@/components/ai-assistant/common/glyphs";
 import OButtonGroup from "@/lib/core/Button/OButtonGroup.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
@@ -873,6 +890,7 @@ import OSelect from "@/lib/forms/Select/OSelect.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";
 import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
+import { checkFeatureAccess, buildFeatureGateContext } from "@/utils/enterpriseFeatures";
 import { useLockedAffordance } from "@/composables/useLockedAffordance";
 import useTraces from "@/composables/useTraces";
 import { useSqlEditorDiagnostics } from "@/composables/useSqlEditorDiagnostics";
@@ -890,6 +908,7 @@ import useBreakpoint from "@/composables/useBreakpoint";
 import useSqlSuggestions from "@/composables/useSuggestions";
 import { pageValuesSetting, pageValuesWindow } from "@/composables/fieldValueStore";
 import { applyFilterTerm, removeFieldCondition } from "@/utils/traces/filterUtils";
+import { SPAN_KIND_LABEL_TO_KEY } from "@/utils/traces/constants";
 import {
   isDatetimeChanged,
   tracesEditorIsStaged,
@@ -925,8 +944,6 @@ import {
 } from "@/utils/queryHistory/recentSearches";
 import { TRACES_EXAMPLE_QUERIES } from "@/utils/queryHistory/traces";
 import type { HistoryStatus } from "@/services/query_history";
-import { useTheme } from "@/composables/useTheme";
-import { getImageURL } from "@/utils/zincutils";
 import {
   savedViewsQuery,
   createSavedViewMutation,
@@ -937,7 +954,9 @@ import {
 export default defineComponent({
   name: "ComponentSearchSearchBar",
   components: {
+    AssistantSpark,
     OPageHeaderStatus,
+    OTag,
     OSeparator,
     DateTime,
     ShareButton,
@@ -979,8 +998,10 @@ export default defineComponent({
     "apply-saved-view",
     "drill-down",
     "recent-restore",
+    "assistant-set-cleared",
     "sql-stream-change",
     "open-spans-sql",
+    "cancel-drill-down",
   ],
   props: {
     fieldValues: {
@@ -993,6 +1014,21 @@ export default defineComponent({
     isLoading: {
       type: Boolean,
       default: false,
+    },
+    /** Drill down's own queries are in flight, so Run offers Cancel for them. */
+    drillDownAnalyzing: {
+      type: Boolean,
+      default: false,
+    },
+    /** The Drill down tab is the active view, over the Spans or Traces search it analyses. */
+    drillDownActive: {
+      type: Boolean,
+      default: false,
+    },
+    /** Filters the assistant set when it opened the page; each shows a label until the user changes it. */
+    assistantSet: {
+      type: Set,
+      default: () => new Set(),
     },
     // The active Service Graph / Services Catalog tab's own load state, for the shared refresh button.
     refreshLoading: {
@@ -1012,7 +1048,9 @@ export default defineComponent({
       }
     },
     cancelQueryData() {
-      this.$emit("cancel-query");
+      // Drill down's queries run outside the page search, so the page cancels them.
+      if (this.drillDownAnalyzing) this.$emit("cancel-drill-down");
+      if (this.isLoading) this.$emit("cancel-query");
     },
   },
   setup(props, { emit }) {
@@ -1098,11 +1136,15 @@ export default defineComponent({
       focusEditor();
     };
 
-    const onRecentEditorEdit = (isBlank = false, wasBlank = false) => {
+    const clearAssistantSet = (field: "query" | "time") => {
+      if (props.assistantSet.has(field)) emit("assistant-set-cleared", field);
+    };
+
+    const onRecentEditorEdit = (isBlank = false, _wasBlank = false) => {
+      clearAssistantSet("query");
       recentFocusDismissed = false;
       recentFocusOpen.value = recentsOpenAfterEdit(
         recentFocusOpen.value,
-        wasBlank,
         recentSearchesEnabled.value && isBlank,
       );
     };
@@ -1170,6 +1212,7 @@ export default defineComponent({
       updateFieldKeywords,
       updateStreamKeywords,
       resolveFieldValues,
+      resolveFieldValuesDetailed,
       setValuesTimeRange,
     } = useSqlSuggestions();
 
@@ -1199,19 +1242,21 @@ export default defineComponent({
     );
     // The AI button holds the corner slot in both modes: QueryEditor's own, or the builder's copy.
     const filterBuilderToggleRight = computed(() => (isAiEnabled.value ? "2.375rem" : "0.25rem"));
-    const { isDark } = useTheme();
-    const aiIcon = computed(() =>
-      getImageURL(
-        isDark.value ? "images/common/ai_icon_dark.svg" : "images/common/ai_icon_gradient.svg",
-      ),
+    const aiAccess = computed(() =>
+      checkFeatureAccess("aiAssistant", buildFeatureGateContext(store.state.zoConfig)),
     );
-    const openAiFromBuilder = () =>
-      (queryEditorRef.value as { openAiMode?: () => void } | null)?.openAiMode?.();
+    // The query editor loads async, so a click that beats it opens AI mode through the v-model the editor reads.
+    const openAiFromBuilder = () => {
+      const editor = queryEditorRef.value as { openAiMode?: () => void } | null;
+      if (editor?.openAiMode) editor.openAiMode();
+      else if (!aiAccess.value.allowed) openUpgradeDialog();
+      else nlpMode.value = true;
+    };
     const filterBuilderFields = computed(() =>
       toFilterFields(searchObj.data.stream.selectedStreamFields ?? []),
     );
     const loadFilterBuilderValues = (field: string, search: string) =>
-      resolveFieldValues(field, { prefix: search });
+      resolveFieldValuesDetailed(field, { prefix: search });
     // Returns whether the change should search now, the same rule a field-list click follows.
     const onFilterBuilderQuery = (sql: string): boolean => {
       searchObj.data.editorValue = sql;
@@ -1258,6 +1303,8 @@ export default defineComponent({
         action: {
           label: t("traces.sqlMode.undo"),
           handler: () => {
+            if (!searchObj.meta.sqlMode || String(searchObj.data.editorValue ?? "") !== after)
+              return;
             onUndo?.();
             write(before);
           },
@@ -1282,7 +1329,12 @@ export default defineComponent({
       const ref = allFieldRefs().get(field);
       const owned = searchObj.data.stream.sqlFieldConditions;
       const previous = owned[field];
-      const next = fieldValuesCondition(ref ?? field, values, exclude);
+      // The SQL needs stored span_kind values; the owned values stay labels so the ticks match.
+      const written =
+        field === "span_kind"
+          ? values.map((v) => SPAN_KIND_LABEL_TO_KEY[v.toLowerCase()] ?? v)
+          : values;
+      const next = fieldValuesCondition(ref ?? field, written, exclude);
       let after = previous ? replaceOwnCondition(before, previous.text, next) : null;
       if (after === null && next) after = insertWhereCondition(before, next);
       if (after === null) {
@@ -1469,9 +1521,11 @@ export default defineComponent({
 
     const updateDateTime = async (value: object) => {
       if (router.currentRoute.value.name !== "traces") return;
+      // Mount replays and programmatic sets emit too; only a user's pick takes the label away.
+      if (value.userChangedValue === true) clearAssistantSet("time");
       if (
         value.valueType == "absolute" &&
-        searchObj.data.stream.selectedStream.length > 0 &&
+        !!searchObj.data.stream.selectedStream?.value &&
         searchObj.data.datetime.queryRangeRestrictionInHour > 0 &&
         Object.prototype.hasOwnProperty.call(value, "selectedDate") &&
         Object.prototype.hasOwnProperty.call(value, "selectedTime") &&
@@ -1484,12 +1538,18 @@ export default defineComponent({
           searchObj.data.datetime.queryRangeRestrictionInHour * 60 * 60 * 1000000;
 
         if (parseInt(newStartTime) > parseInt(value.startTime)) {
+          toast({
+            variant: "warning",
+            message: t("logs.searchBar.rangeExceedsLimit", {
+              hours: searchObj.data.datetime.queryRangeRestrictionInHour,
+            }),
+          });
           value.startTime = newStartTime;
 
           value.selectedDate.from = timestampToTimezoneDate(
             value.startTime / 1000,
             store.state.timezone,
-            "yyyy/MM/DD",
+            "yyyy/MM/dd",
           );
           value.selectedTime.startTime = timestampToTimezoneDate(
             value.startTime / 1000,
@@ -1573,6 +1633,7 @@ export default defineComponent({
       }
       searchObj.data.editorValue = current;
       if (queryEditorRef.value?.setValue) queryEditorRef.value.setValue(current);
+      clearAssistantSet("query");
       // Only trigger search if not explicitly skipped
       if (!skipSearch && store.state.zoConfig?.auto_query_enabled && searchObj.meta.liveMode) {
         emit("searchdata");
@@ -1656,9 +1717,16 @@ export default defineComponent({
       resetSqlTexts();
       searchObj.meta.sqlMode = false;
       searchObj.meta.scope = "all";
+      // A Groups run has a count but no rows, so its count must not stay over the empty span list.
+      if (searchObj.data.groupsRequest) {
+        searchObj.data.queryResults = {};
+        searchObj.searchApplied = false;
+      }
       searchObj.meta.groupBy = "";
       searchObj.data.groupsRequest = null;
       searchObj.data.editorValue = "";
+      // A programmatic editor write raises no user-edit, so the label is cleared here.
+      clearAssistantSet("query");
       searchObj.data.advanceFiltersQuery = "";
       Object.values(searchObj.data.stream.fieldValues).forEach((field) => {
         field.selectedValues = [];
@@ -1938,7 +2006,7 @@ export default defineComponent({
     // Run and Cancel swap elements, so focus follows the swap instead of dropping to the page.
     const runControlRef = ref<HTMLElement | null>(null);
     watch(
-      () => props.isLoading,
+      () => props.isLoading || props.drillDownAnalyzing,
       async () => {
         const control = runControlRef.value;
         if (!control || !control.contains(document.activeElement)) return;
@@ -1966,26 +2034,25 @@ export default defineComponent({
         (savedViewsPinned.value ? TRACES_TOOLBAR_WIDTHS.savedViewsPinned : 0),
     );
 
-    // Only while Index renders SearchResult with its header, since the click is routed to it.
-    const showDrillDown = computed(
+    // From Service Graph or the catalog the page first runs the Spans search the analysis reads.
+    const drillDownReady = computed(
       () =>
-        isSearchMode.value &&
         !searchObj.loadingStream &&
-        searchObj.data.stream.streamLists.length > 0 &&
         !!searchObj.data.stream.selectedStream?.value &&
-        !searchObj.data.errorMsg?.trim()?.length &&
-        !!searchObj.searchApplied,
+        (!isSearchMode.value ||
+          (!searchObj.data.errorMsg?.trim()?.length && !!searchObj.searchApplied)),
     );
     const drillDownSlot = computed(
-      () =>
-        isSearchMode.value &&
-        (searchObj.loadingStream || searchObj.data.stream.streamLists.length > 0),
+      () => searchObj.loadingStream || searchObj.data.stream.streamLists.length > 0,
     );
     const drillDownBlockedReason = computed(() => {
-      if (searchObj.meta.sqlMode) return t("traces.sqlMode.drillDownDisabled");
-      if (!showDrillDown.value) return t("search.drillDownRunTitle");
+      if (searchObj.meta.sqlMode) return t("search.drillDownUnavailableInSqlMode");
+      if (!drillDownReady.value) return t("search.drillDownRunTitle");
       return "";
     });
+    const activeView = computed(() =>
+      props.drillDownActive ? "drilldown" : searchObj.meta.searchMode,
+    );
     const serviceGraphAccess = useLockedAffordance("enterprise");
     const { open: openUpgradeDialog } = useEnterpriseUpgradeDialog();
 
@@ -1993,6 +2060,10 @@ export default defineComponent({
     const onSearchModeChange = (value: unknown) => {
       if (value === "service-graph" && !serviceGraphAccess.value.allowed) {
         openUpgradeDialog();
+        return;
+      }
+      if (value === "drilldown") {
+        if (!drillDownBlockedReason.value) emit("drill-down");
         return;
       }
       emit("update:searchMode", value);
@@ -2061,6 +2132,7 @@ export default defineComponent({
       valuesWindow,
       recentExamples,
       onRecentEditorEdit,
+      assistantGlyph,
       dismissRecentFocus,
       onRecentEditorKeydown,
       openRecentSearches,
@@ -2087,7 +2159,6 @@ export default defineComponent({
       toggleFilterBuilder,
       showFilterBuilder,
       filterBuilderToggleRight,
-      aiIcon,
       openAiFromBuilder,
       filterBuilderFields,
       filterBuilderRef,
@@ -2116,9 +2187,9 @@ export default defineComponent({
       shouldHideToolbarButtonText,
       toolbarToggleIconOnly,
       toolbarMoveResetToMenu,
-      showDrillDown,
       drillDownSlot,
       drillDownBlockedReason,
+      activeView,
       isSearchMode,
       isPinned,
       togglePin,
@@ -2162,23 +2233,25 @@ export default defineComponent({
   },
   watch: {
     addSearchTerm() {
-      if (this.searchObj.data.stream.addToFilter !== "" && this.searchObj.meta.sqlMode) {
+      if (this.searchObj.data.stream.addToFilter === "") return;
+      const mode = this.searchObj.data.stream.addToFilterMode;
+      this.searchObj.data.stream.addToFilterMode = "replace";
+      if (this.searchObj.meta.sqlMode) {
         const term = this.searchObj.data.stream.addToFilter;
         this.searchObj.data.stream.addToFilter = "";
         this.insertSqlCondition(term);
         return;
       }
-      if (this.searchObj.data.stream.addToFilter !== "") {
-        const newValue = applyFilterTerm(
-          this.searchObj.data.stream.addToFilter,
-          this.searchObj.data.editorValue,
-        );
-        this.searchObj.data.editorValue = newValue;
-        this.searchObj.data.stream.addToFilter = "";
-        if (this.queryEditorRef?.setValue) this.queryEditorRef.setValue(newValue);
-        if (this.store.state.zoConfig.auto_query_enabled && this.searchObj.meta.liveMode) {
-          this.searchData();
-        }
+      const newValue = applyFilterTerm(
+        this.searchObj.data.stream.addToFilter,
+        this.searchObj.data.editorValue,
+        mode,
+      );
+      this.searchObj.data.editorValue = newValue;
+      this.searchObj.data.stream.addToFilter = "";
+      if (this.queryEditorRef?.setValue) this.queryEditorRef.setValue(newValue);
+      if (this.store.state.zoConfig.auto_query_enabled && this.searchObj.meta.liveMode) {
+        this.searchData();
       }
     },
     removeFieldTerm(fieldName: string) {

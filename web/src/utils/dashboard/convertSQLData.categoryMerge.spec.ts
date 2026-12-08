@@ -188,8 +188,9 @@ describe("multi-query category merge", () => {
         data: s.data[0],
       }));
     const html = options.tooltip.formatter(params);
-    expect(html).toContain("<strong>Total #1 : 3.00</strong>");
-    expect(html).toContain("<strong>Total #2 : 30.00</strong>");
+    // Both queries break down into x and y, so query 2 names its series and its total after itself.
+    expect(html).toContain("<strong>Total : 3.00</strong>");
+    expect(html).toContain("<strong>Total (Query 2) : 30.00</strong>");
   });
 
   it("bar: keeps the alphabetical category order", async () => {

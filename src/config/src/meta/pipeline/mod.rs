@@ -54,6 +54,13 @@ pub enum PipelineKind {
     Evaluation,
 }
 
+impl PipelineKind {
+    /// Reads the `kind` column; an unknown value is a user pipeline, as a row without one is.
+    pub fn from_column(value: &str) -> Self {
+        serde_json::from_str(&format!("\"{value}\"")).unwrap_or_default()
+    }
+}
+
 impl MemorySize for PipelineKind {
     fn mem_size(&self) -> usize {
         std::mem::size_of::<PipelineKind>()
@@ -340,7 +347,7 @@ impl Pipeline {
     /// 2. non-empty edges list
     /// 3. 1st node in nodes list is either StreamNode or QueryNode
     /// 4. non-empty `conditions` in all ConditionNode nodes in nodes list
-    /// 5. every node is reachable
+    /// 5. every node is reachable from the 1st node
     /// 6. all leaf nodes are destination streams, except system evaluation pipelines may terminate
     ///    at an LLM evaluation task publisher
     /// 7. In the same branch, unchecked `after_flattened` FunctionNode can't follow checked
@@ -489,6 +496,13 @@ impl Pipeline {
         let source_node_id = self.nodes[0].id.as_str();
         let node_map = self.get_node_map();
         let adjacency_list = self.build_adjacency_list(&node_map)?;
+        // ck 5's edge count passes a detached node, a second input or an edge into the source
+        if let Some(unreachable) = self.unreachable_nodes().first() {
+            return Err(anyhow!(
+                "Node \"{}\" is not reachable from the source node. Connect it after the source or remove it.",
+                node_display_name(&self.nodes, unreachable)
+            ));
+        }
         let mut visited = HashSet::new();
         dfs_traversal_check(
             source_node_id,
@@ -534,6 +548,34 @@ impl Pipeline {
         }
 
         Ok(adjacency_list)
+    }
+
+    /// Ids of the nodes that no edge path from the source, the 1st node, reaches, in list order.
+    pub fn unreachable_nodes(&self) -> Vec<&str> {
+        let Some(source) = self.nodes.first() else {
+            return Vec::new();
+        };
+        let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
+        for edge in &self.edges {
+            children
+                .entry(edge.source.as_str())
+                .or_default()
+                .push(edge.target.as_str());
+        }
+        let mut reached = HashSet::from([source.id.as_str()]);
+        let mut pending = vec![source.id.as_str()];
+        while let Some(id) = pending.pop() {
+            for &child in children.get(id).into_iter().flatten() {
+                if reached.insert(child) {
+                    pending.push(child);
+                }
+            }
+        }
+        self.nodes
+            .iter()
+            .map(|node| node.id.as_str())
+            .filter(|id| !reached.contains(id))
+            .collect()
     }
 
     /// Finds all the destination streams in the pipeline.
@@ -636,10 +678,9 @@ where
         let source_type: String = row.try_get("source_type")?;
 
         // Backward-compat: default to User for rows without a `kind` column
-        let kind: PipelineKind = row
+        let kind = row
             .try_get::<String, _>("kind")
-            .ok()
-            .and_then(|s| serde_json::from_str(&format!("\"{}\"", s)).ok())
+            .map(|kind| PipelineKind::from_column(&kind))
             .unwrap_or_default();
 
         let source = match source_type.as_str() {
@@ -1721,6 +1762,107 @@ mod tests {
                 .to_string()
                 .contains("After Flatten must be checked")
         );
+    }
+
+    #[test]
+    fn test_pipeline_validation_rejects_nodes_the_source_does_not_reach() {
+        let stream = |id: &str| {
+            Node::new(
+                id.to_string(),
+                NodeData::Stream(StreamParams::new("test_org", id, StreamType::Logs)),
+                0.0,
+                0.0,
+                "default".to_string(),
+            )
+        };
+        let condition = |id: &str| {
+            Node::new(
+                id.to_string(),
+                NodeData::Condition(components::ConditionParams::V1 {
+                    conditions: crate::meta::alerts::ConditionList::EndCondition(
+                        crate::meta::alerts::Condition {
+                            column: "level".to_string(),
+                            operator: crate::meta::alerts::Operator::EqualTo,
+                            value: json::json!("error"),
+                            ignore_case: false,
+                            case_insensitive: None,
+                        },
+                    ),
+                }),
+                0.0,
+                0.0,
+                "default".to_string(),
+            )
+        };
+        let mut second_input = stream("in2");
+        second_input.meta = Some(HashMap::from([(
+            "label".to_string(),
+            "Second input".to_string(),
+        )]));
+        let diamond = || vec![("S", "C"), ("C", "D"), ("S", "D")];
+        let cases = [
+            (
+                "diamond",
+                vec![stream("S"), condition("C"), stream("D")],
+                diamond(),
+                None,
+            ),
+            (
+                "unconnected node",
+                vec![stream("S"), condition("C"), stream("D"), stream("U")],
+                diamond(),
+                Some("U"),
+            ),
+            (
+                "second input",
+                vec![
+                    stream("in1"),
+                    condition("c1"),
+                    condition("c2"),
+                    stream("out1"),
+                    second_input,
+                    stream("out2"),
+                ],
+                vec![
+                    ("in1", "c1"),
+                    ("c1", "c2"),
+                    ("c2", "out1"),
+                    ("in1", "c2"),
+                    ("in2", "out2"),
+                ],
+                Some("Second input"),
+            ),
+            (
+                "edge into the source",
+                vec![stream("S"), stream("D"), condition("X")],
+                vec![("S", "D"), ("X", "S")],
+                Some("X"),
+            ),
+        ];
+        for (shape, nodes, edges, unreachable) in cases {
+            let mut pipeline = Pipeline {
+                id: "p".to_string(),
+                version: 1,
+                enabled: true,
+                org: "test_org".to_string(),
+                name: "p".to_string(),
+                description: String::new(),
+                source: PipelineSource::default(),
+                kind: PipelineKind::User,
+                nodes,
+                edges: edges
+                    .into_iter()
+                    .map(|(source, target)| Edge::new(source.to_string(), target.to_string()))
+                    .collect(),
+            };
+            let expected = unreachable.map(|name| {
+                format!(
+                    "Node \"{name}\" is not reachable from the source node. Connect it after the source or remove it."
+                )
+            });
+            let got = pipeline.validate().err().map(|e| e.to_string());
+            assert_eq!(got, expected, "{shape}");
+        }
     }
 
     #[test]

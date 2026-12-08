@@ -215,7 +215,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :key="`${warning.key}-${index}`"
           dense
           :variant="warning.level === 'info' ? 'info' : 'warning'"
-          :content="t(`alerts.prefill.warnings.${warning.key}`, warning.params ?? {})"
+          :content="prefillWarningText(warning, t)"
           :data-test="`add-alert-prefill-warning-${warning.key}`"
         />
       </div>
@@ -417,6 +417,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :isAggregationEnabled="isAggregationEnabled"
                     :destinations="formData.destinations"
                     :recoveryDestinations="formData.recovery_destinations"
+                    :warningDestinations="formData.warning_destinations"
                     :formattedDestinations="getFormattedDestinations"
                     :destinationObjects="destinations"
                     :workflows="formData.workflows"
@@ -427,6 +428,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     @update:promqlCondition="updatePromqlCondition"
                     @update:destinations="updateDestinations"
                     @update:recoveryDestinations="updateRecoveryDestinations"
+                    @update:warningDestinations="updateWarningDestinations"
                     @refresh:destinations="refreshDestinations"
                     @update:workflows="updateWorkflows"
                   />
@@ -599,7 +601,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             </div>
             <div class="min-h-0 flex-1 overflow-hidden">
               <template v-if="isAnomalyMode">
-                <AnomalyDataPreview :config="anomalyConfig" />
+                <AnomalyDataPreview ref="anomalyPreviewRef" :config="anomalyConfig" />
               </template>
               <template v-else>
                 <div
@@ -666,6 +668,22 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :title="t('alerts.editJson')"
     persistent
   >
+    <template #header-right>
+      <AiEntryButton
+        appearance="toggle"
+        verb="ask"
+        entry-kind="editor_toggle"
+        object-kind="alert"
+        thread="current"
+        dock-host="json_editor"
+        :label="t('assistant.entry.assistant')"
+        :tooltip="t('assistant.entry.tooltip.dockedAsk')"
+        :pressed="jsonDock.pressed.value"
+        :build="jsonDock.build"
+        data-test="ai-entry-json-editor-ask"
+        @closed="jsonDock.close"
+      />
+    </template>
     <JsonEditor
       :data="jsonEditorData"
       :title="t('alerts.editJson')"
@@ -723,7 +741,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <script lang="ts">
 import { raw } from "@/types/i18n";
-import { defineComponent, computed, watch, provide, ref, onMounted } from "vue";
+import {
+  defineAsyncComponent,
+  defineComponent,
+  computed,
+  watch,
+  provide,
+  ref,
+  onMounted,
+} from "vue";
 import { useStore } from "vuex";
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- used only in a template `as` cast (:destinations), which eslint-plugin-vue cannot see; vue-tsc keeps it honest
 import type { SelectOption } from "@/lib/forms/Select/OSelect.types";
@@ -745,6 +771,7 @@ import AnomalyDataPreview from "@/components/anomaly_detection/AnomalyDataPrevie
 import AnomalyAlerting from "@/components/anomaly_detection/steps/AnomalyAlerting.vue";
 import AnomalySummary from "@/components/anomaly_detection/AnomalySummary.vue";
 import { useAlertForm, defaultAlertValue, type AlertFormEmit } from "@/composables/useAlertForm";
+import { prefillWarningText } from "@/utils/alerts/alertPrefill";
 import { useAlertEditorDraft } from "@/composables/alerts/useAlertEditorDraft";
 import { useCalibrationHandoff } from "@/composables/alerts/useCalibrationHandoff";
 import EditorDraftDialogs from "@/components/common/drafts/EditorDraftDialogs.vue";
@@ -771,6 +798,11 @@ import { childOptionsFrom } from "./composite/expression";
 import alertsService from "@/services/alerts";
 import { unreachableLine, viaIncidentLine } from "@/utils/alerts/deliveryTarget";
 import { useOnCallSetup } from "@/composables/useOnCallSetup";
+import {
+  assistantObjectNameKey,
+  useAssistantDockToggle,
+  useAssistantLeaveGuard,
+} from "@/composables/assistant/pure";
 import { getFoldersListByType } from "@/utils/commons";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 
@@ -829,15 +861,23 @@ export default defineComponent({
     OTruncatedText,
     CompositeAlertForm,
     EditorDraftDialogs,
+    AiEntryButton: defineAsyncComponent(
+      () => import("@/components/ai-assistant/entry/AiEntryButton.vue"),
+    ),
   },
   setup(props, { emit }) {
     const store = useStore();
+    let saved = false;
     // Bound once the draft exists; a save reports to the draft first, which decides whether the host navigates.
     let onFormSaved: ((folderId?: string) => void) | null = null;
     const formEmit = ((event: string, ...args: unknown[]) => {
-      if (event === "update:list" && onFormSaved) {
-        onFormSaved(args[0] as string | undefined);
-        return;
+      if (event === "update:list") {
+        // A save leaves the form on purpose, so the leave guard lets that navigation through.
+        saved = true;
+        if (onFormSaved) {
+          onFormSaved(args[0] as string | undefined);
+          return;
+        }
       }
       emit(event as Parameters<typeof emit>[0], ...args);
     }) as AlertFormEmit;
@@ -852,6 +892,7 @@ export default defineComponent({
       editorDraft: alertEditorDraft,
       modelValue: () => props.modelValue,
     });
+    alertForm.onBeforeConflictReload(() => alertEditorDraft.draft.discard());
     onFormSaved = (folderId) => {
       void calibrationHandoff.recordSaved();
       alertEditorDraft.handleSaved(folderId);
@@ -865,6 +906,16 @@ export default defineComponent({
     const cancelEditor = async () => {
       if (await alertEditorDraft.draft.confirmLeave()) emit("cancel:hideform");
     };
+    const jsonDock = useAssistantDockToggle("json_editor");
+    const alertName = computed(() => String(alertForm.formData.value?.name ?? ""));
+    provide(assistantObjectNameKey, alertName);
+    useAssistantLeaveGuard({
+      host: "alert",
+      // The form's own isDirty is already set by a new alert's defaults; the draft's baseline is not.
+      isDirty: () => !saved && alertEditorDraft.draft.hasUnsavedChanges(),
+      name: () =>
+        alertName.value ? raw(alertName.value) : alertForm.t("assistant.shell.leaveGuardThisAlert"),
+    });
 
     // Share server SQL-validation squiggle ranges with the descendant query
     // editors (QueryEditorDialog / QueryConfig) via inject.
@@ -1037,7 +1088,13 @@ export default defineComponent({
     const activeFolderName = computed(() => {
       const folders = alertForm.store.state.organizationData.foldersByType?.alerts ?? [];
       const found = folders.find((f: any) => f.folderId === alertForm.activeFolderId.value);
-      return found?.name ?? "default";
+      // The edited alert's GET names its folder before the folder list has loaded.
+      const loaded = alertForm.formData.value;
+      const loadedName =
+        loaded?.folder_id && loaded.folder_id === alertForm.activeFolderId.value
+          ? loaded.folder_name
+          : undefined;
+      return found?.name ?? loadedName ?? "default";
     });
     // Opened straight from an alert's page, the folder list may not be loaded, which read as "default".
     onMounted(() => {
@@ -1177,6 +1234,7 @@ export default defineComponent({
 
     return {
       raw,
+      prefillWarningText,
       siemDetectionId,
       openInSecurity,
       ...alertForm,
@@ -1185,6 +1243,7 @@ export default defineComponent({
       calibrationBanner: calibrationHandoff.banner,
       draftFormKey: alertEditorDraft.formKey,
       cancelEditor,
+      jsonDock,
       alertAutoName,
       headerModeLabel,
       isAnomalyDetectionEnabled,

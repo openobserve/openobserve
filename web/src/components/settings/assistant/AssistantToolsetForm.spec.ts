@@ -1,0 +1,713 @@
+// Copyright 2026 OpenObserve Inc.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+import { flushPromises, mount } from "@vue/test-utils";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import config from "@/aws-exports";
+import { fakeAssistant } from "@/components/ai-assistant/__tests__/fakeAssistant";
+import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
+import aiToolsets from "@/services/ai_toolsets";
+
+import AssistantToolsetForm from "./AssistantToolsetForm.vue";
+import { settingsHarness } from "./assistantSettings.test-helpers";
+import en from "@/locales/languages/en-US.json";
+
+const { fake, toast } = vi.hoisted(() => ({
+  fake: {
+    current: null as ReturnType<
+      typeof import("@/components/ai-assistant/__tests__/fakeAssistant").fakeAssistant
+    > | null,
+  },
+  toast: vi.fn(),
+}));
+
+vi.mock("@/composables/assistant", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/composables/assistant")>()),
+  useAssistantCapability: () => fake.current!.handle,
+}));
+vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast }));
+vi.mock("@/components/CodeQueryEditor.vue", () => ({
+  __esModule: true,
+  default: {
+    name: "QueryEditorStub",
+    props: ["query"],
+    emits: ["update:query"],
+    render: () => null,
+  },
+}));
+vi.mock("@/services/ai_toolsets", () => ({
+  default: {
+    list: vi.fn(),
+    get: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    delete: vi.fn(),
+    prebuilt: vi.fn(),
+    discover: vi.fn(),
+  },
+}));
+
+const STORED = {
+  id: "ts_1",
+  name: "pagerduty",
+  kind: "mcp",
+  description: "Pages people",
+  data: { url: "https://pd.example/mcp", timeout_seconds: 20, headers: { Authorization: "***" } },
+};
+
+const DATADOG = {
+  id: "datadog",
+  kind: "mcp",
+  label: "Datadog",
+  revision: 3,
+  url_template: "https://mcp.{site}/api/mcp",
+  params: [{ name: "site", label: "Site", options: ["datadoghq.com"], default: "datadoghq.com" }],
+  headers: [{ name: "DD-API-KEY" }],
+  allowed_tools: ["search_logs"],
+  write_tools: [],
+  tool_classes: [{ tool: "search_logs", class: "logs" }],
+};
+
+const OAUTH = {
+  ...STORED,
+  needs_credentials: false,
+  data: {
+    url: "https://dt.example/mcp",
+    timeout_seconds: 30,
+    headers: {},
+    auth: {
+      type: "oauth_client_credentials",
+      token_url: "https://sso.example/token",
+      client_id: "id-1",
+      client_secret: "***",
+    },
+    allowed_tools: ["search_*"],
+  },
+};
+
+const isEnterprise = config.isEnterprise;
+
+async function settle() {
+  await flushPromises();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await flushPromises();
+}
+
+async function mountForm(props: Record<string, unknown>, zoConfig: Record<string, unknown> = {}) {
+  const h = settingsHarness(zoConfig);
+  await h.router.push("/settings/ai_toolsets");
+  const w = mount(AssistantToolsetForm, {
+    props: { existing: [], mergeSecrets: true, ...props },
+    global: { plugins: h.plugins },
+    attachTo: document.body,
+  });
+  await settle();
+  return w;
+}
+
+async function save(w: ReturnType<typeof mount>) {
+  await w.find("form").trigger("submit");
+  await settle();
+}
+
+/** An edit saves only once it differs from what loaded. */
+async function editDescription(w: ReturnType<typeof mount>, text = "Edited") {
+  await w.find('[data-test="ai-toolset-description-input"] textarea').setValue(text);
+  await settle();
+}
+
+let wrapper: ReturnType<typeof mount> | null = null;
+
+beforeEach(() => {
+  fake.current = fakeAssistant("available");
+  vi.mocked(aiToolsets.update).mockResolvedValue({ data: {} } as never);
+  vi.mocked(aiToolsets.create).mockResolvedValue({ data: {} } as never);
+  vi.mocked(aiToolsets.prebuilt).mockResolvedValue({ data: { presets: [DATADOG] } } as never);
+  vi.mocked(aiToolsets.discover).mockRejectedValue({ response: { status: 503 } });
+});
+
+afterEach(() => {
+  wrapper?.unmount();
+  wrapper = null;
+  config.isEnterprise = isEnterprise;
+  vi.clearAllMocks();
+});
+
+const SAVED_DATADOG = {
+  id: "ts_dd",
+  name: "datadog",
+  kind: "mcp",
+  description: "Logs and metrics",
+  data: {
+    schema: 2,
+    url: "https://mcp.datadoghq.com/api/mcp",
+    timeout_seconds: 45,
+    headers: { "DD-API-KEY": "***" },
+    allowed_tools: ["search_logs"],
+    tool_classes: [{ tool: "search_logs", class: "logs" }],
+    preset: { id: "datadog", revision: 3 },
+  },
+};
+
+const inputValue = (w: ReturnType<typeof mount>, test: string, tag = "input") =>
+  (w.find(`[data-test="${test}"] ${tag}`).element as HTMLInputElement | undefined)?.value;
+
+function expectSavedDatadog(w: ReturnType<typeof mount>) {
+  expect(inputValue(w, "ai-toolset-name-input")).toBe("datadog");
+  expect(inputValue(w, "ai-toolset-description-input", "textarea")).toBe("Logs and metrics");
+  expect(inputValue(w, "ai-toolset-mcp-url")).toBe("https://mcp.datadoghq.com/api/mcp");
+  expect(inputValue(w, "ai-toolset-mcp-timeout")).toBe("45");
+  expect(w.find('[data-test="ai-toolset-header-0-unchanged"]').exists()).toBe(true);
+}
+
+/** Mounts as the tab does: the route already says edit, and transitions really run. */
+async function mountEdit(h = settingsHarness()) {
+  await h.router.push({
+    path: "/settings/ai_toolsets",
+    query: { action: "edit", id: SAVED_DATADOG.id },
+  });
+  const w = mount(AssistantToolsetForm, {
+    props: { mode: "edit", editId: SAVED_DATADOG.id, existing: [], mergeSecrets: true },
+    global: { plugins: h.plugins, stubs: { transition: false } },
+    attachTo: document.body,
+  });
+  await settle();
+  await settle();
+  return { w, h };
+}
+
+describe("AssistantToolsetForm edit loads the saved toolset", () => {
+  it("fills every field from the saved toolset", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: SAVED_DATADOG } as never);
+    const { w } = await mountEdit();
+    wrapper = w;
+    expectSavedDatadog(w);
+  });
+
+  it("fills them again when the toolset is already cached at mount", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: SAVED_DATADOG } as never);
+    const first = await mountEdit();
+    first.w.unmount();
+    const { w } = await mountEdit(first.h);
+    wrapper = w;
+    expectSavedDatadog(w);
+  });
+
+  it("keeps the saved values when the presets arrive after the toolset", async () => {
+    let answer: (value: unknown) => void = () => {};
+    vi.mocked(aiToolsets.prebuilt).mockImplementation(
+      () => new Promise((resolve) => (answer = resolve)) as never,
+    );
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: SAVED_DATADOG } as never);
+    const { w } = await mountEdit();
+    wrapper = w;
+    answer({ data: { presets: [DATADOG] } });
+    await settle();
+    expectSavedDatadog(w);
+  });
+});
+
+describe("AssistantToolsetForm", () => {
+  it("keeps an unchanged secret as the mask on a merging server", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: STORED } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    expect(w.find('[data-test="ai-toolset-header-0-unchanged"]').exists()).toBe(true);
+    expect(w.find('[data-test="ai-toolset-retype-notice"]').exists()).toBe(false);
+    expect(w.html()).not.toContain("***");
+    await editDescription(w);
+    await save(w);
+    expect(aiToolsets.update).toHaveBeenCalledWith("acme", "ts_1", {
+      description: "Edited",
+      data: {
+        schema: 2,
+        url: "https://pd.example/mcp",
+        timeout_seconds: 20,
+        headers: { Authorization: "***" },
+      },
+      region_only: false,
+    });
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ message: "Toolset updated" }));
+  });
+
+  it("sends only the replaced plaintext after Replace", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: STORED } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await w.find('[data-test="ai-toolset-header-0-replace"]').trigger("click");
+    await settle();
+    await w.find('[data-test="ai-toolset-header-0-input"] input').setValue("Bearer new");
+    await save(w);
+    expect(vi.mocked(aiToolsets.update).mock.calls[0][2].data).toMatchObject({
+      headers: { Authorization: "Bearer new" },
+    });
+  });
+
+  it("blocks Save until every secret is typed again without merge, and never sends the mask", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: STORED } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1", mergeSecrets: false }));
+    expect(w.find('[data-test="ai-toolset-retype-notice"]').exists()).toBe(true);
+    await save(w);
+    expect(aiToolsets.update).not.toHaveBeenCalled();
+    expect(w.text()).toContain("Enter the value again");
+    await w.find('[data-test="ai-toolset-header-0-input"] input').setValue("Bearer typed");
+    await save(w);
+    const body = vi.mocked(aiToolsets.update).mock.calls[0][2];
+    expect(JSON.stringify(body)).not.toContain("***");
+    expect(body.data).toMatchObject({ headers: { Authorization: "Bearer typed" } });
+  });
+
+  it("shows a load error with Retry and Back, never a create form", async () => {
+    vi.mocked(aiToolsets.get).mockRejectedValue({ response: { status: 500 } });
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    expect(w.find('[data-test="ai-toolset-form-load-error"]').exists()).toBe(true);
+    expect(w.find('[data-test="ai-toolset-save-btn"]').exists()).toBe(false);
+    await w.find('[data-test="ai-toolset-form-back"]').trigger("click");
+    expect(w.emitted("done")).toHaveLength(1);
+  });
+
+  it("saves one of two toolsets whose names already clash", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: { ...STORED, name: "My_Tool" } } as never);
+    const existing = [
+      { id: "ts_1", name: "My_Tool", agentName: "my-tool" },
+      { id: "ts_9", name: "my-tool", agentName: "my-tool" },
+    ];
+    const w = (wrapper = await mountForm({ editId: "ts_1", existing }));
+    await editDescription(w);
+    await save(w);
+    expect(aiToolsets.update).toHaveBeenCalledTimes(1);
+    expect(w.text()).not.toContain("Another toolset already reaches the assistant");
+  });
+
+  it("offers no Keep current on a header refused for a changed URL, until the URL is put back", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: STORED } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    const url = w.find('[data-test="ai-toolset-mcp-url"] input');
+    const stored = (url.element as HTMLInputElement).value;
+    await url.setValue("https://other.example/mcp");
+    await settle();
+    await save(w);
+    expect(w.find('[data-test="ai-toolset-header-0"]').attributes("data-state")).toBe("replacing");
+    expect(w.find('[data-test="ai-toolset-header-0-keep"]').exists()).toBe(false);
+    await url.setValue(stored);
+    await settle();
+    await w.find('[data-test="ai-toolset-header-0-keep"]').trigger("click");
+    await settle();
+    expect(w.find('[data-test="ai-toolset-header-0"]').attributes("data-state")).toBe("unchanged");
+  });
+
+  it("asks for every kept secret again when the URL changes, then never sends the mask", async () => {
+    const two = {
+      ...STORED,
+      data: { ...STORED.data, headers: { Authorization: "***", "X-Team": "***" } },
+    };
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: two } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await w.find('[data-test="ai-toolset-mcp-url"] input').setValue("https://other.example/mcp");
+    await settle();
+    expect(w.find('[data-test="ai-toolset-reenter-notice"]').text()).toContain(
+      "Enter every secret again",
+    );
+    await save(w);
+    expect(aiToolsets.update).not.toHaveBeenCalled();
+    expect(w.find('[data-test="ai-toolset-header-0"]').attributes("data-state")).toBe("replacing");
+    expect(w.find('[data-test="ai-toolset-header-1"]').attributes("data-state")).toBe("replacing");
+    expect(w.find('[data-test="ai-toolset-reenter-notice"]').exists()).toBe(true);
+    await w.find('[data-test="ai-toolset-header-0-input"] input').setValue("Bearer a");
+    await w.find('[data-test="ai-toolset-header-1-input"] input').setValue("team-7");
+    await save(w);
+    const body = vi.mocked(aiToolsets.update).mock.calls[0][2];
+    expect(JSON.stringify(body)).not.toContain("***");
+    expect(body.data).toMatchObject({ headers: { Authorization: "Bearer a", "X-Team": "team-7" } });
+  });
+
+  it("asks for the other secrets again when one is replaced", async () => {
+    const two = {
+      ...STORED,
+      data: { ...STORED.data, headers: { Authorization: "***", "X-Team": "***" } },
+    };
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: two } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await w.find('[data-test="ai-toolset-header-1-replace"]').trigger("click");
+    await settle();
+    await w.find('[data-test="ai-toolset-header-1-input"] input').setValue("team-7");
+    await settle();
+    expect(w.find('[data-test="ai-toolset-reenter-notice"]').text()).toContain("new or replaced");
+    await save(w);
+    expect(aiToolsets.update).not.toHaveBeenCalled();
+    expect(w.find('[data-test="ai-toolset-header-0"]').attributes("data-state")).toBe("replacing");
+  });
+
+  it("maps the server's destination_changed refusal onto the secrets, with no success toast", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: STORED } as never);
+    vi.mocked(aiToolsets.update).mockRejectedValue({
+      response: {
+        status: 400,
+        data: {
+          code: "invalid_request",
+          error_code: "destination_changed",
+          fields: ["url"],
+          message: "Re-enter every secret",
+        },
+      },
+    });
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await editDescription(w);
+    await save(w);
+    expect(toast).not.toHaveBeenCalled();
+    expect(w.find('[data-test="ai-toolset-form-error"]').exists()).toBe(false);
+    expect(w.find('[data-test="ai-toolset-reenter-notice"]').text()).toContain(
+      "The server dropped the stored secrets",
+    );
+    expect(w.find('[data-test="ai-toolset-header-0"]').attributes("data-state")).toBe("replacing");
+  });
+
+  it("locks the key of a kept secret so a rename cannot drop it", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: STORED } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    expect(
+      w.find('[data-test="ai-toolset-header-0-key"] input').attributes("readonly"),
+    ).toBeDefined();
+    await w.find('[data-test="ai-toolset-header-0-replace"]').trigger("click");
+    await settle();
+    expect(
+      w.find('[data-test="ai-toolset-header-0-key"] input').attributes("readonly"),
+    ).toBeUndefined();
+    await w.find('[data-test="ai-toolset-header-0-key"] input').setValue("Authorization2");
+    await w.find('[data-test="ai-toolset-header-0-keep"]').trigger("click");
+    await settle();
+    expect(
+      (w.find('[data-test="ai-toolset-header-0-key"] input').element as HTMLInputElement).value,
+    ).toBe("Authorization");
+    await editDescription(w);
+    await save(w);
+    expect(vi.mocked(aiToolsets.update).mock.calls[0][2].data).toMatchObject({
+      headers: { Authorization: "***" },
+    });
+  });
+
+  it("refuses *** as a typed value and sends an emptied description", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: STORED } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await w.find('[data-test="ai-toolset-description-input"] textarea').setValue("");
+    await w.find('[data-test="ai-toolset-header-0-replace"]').trigger("click");
+    await settle();
+    await w.find('[data-test="ai-toolset-header-0-input"] input').setValue("***");
+    await save(w);
+    expect(aiToolsets.update).not.toHaveBeenCalled();
+    expect(w.text()).toContain("*** is how a kept secret is sent");
+    await w.find('[data-test="ai-toolset-header-0-input"] input').setValue("Bearer real");
+    await save(w);
+    expect(vi.mocked(aiToolsets.update).mock.calls[0][2]).toMatchObject({ description: "" });
+  });
+
+  it("offers MCP and skill when adding a toolset, and locks the type on edit", async () => {
+    const w = (wrapper = await mountForm({}));
+    expect(w.find('[data-test="ai-toolset-type-step"]').exists()).toBe(true);
+    expect(w.find('[data-test="ai-toolsets-add-custom-mcp"]').exists()).toBe(true);
+    expect(w.find('[data-test="ai-toolsets-add-skill"]').exists()).toBe(true);
+    w.unmount();
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: STORED } as never);
+    const edit = (wrapper = await mountForm({ editId: "ts_1" }));
+    expect(edit.find('[data-test="ai-toolset-type-step"]').exists()).toBe(false);
+    expect(edit.getComponent(OFormSelect).props("options")).toEqual([
+      expect.objectContaining({ value: "mcp" }),
+      expect.objectContaining({ value: "skill" }),
+    ]);
+  });
+
+  it("treats edit without an id as a load error, never a create form", async () => {
+    const w = (wrapper = await mountForm({ mode: "edit" }));
+    expect(w.find('[data-test="ai-toolset-form-load-error"]').exists()).toBe(true);
+    expect(w.find('[data-test="ai-toolset-form-retry"]').exists()).toBe(false);
+    expect(aiToolsets.get).not.toHaveBeenCalled();
+  });
+
+  it("names the Toolsets permission after a 403 and reports it to the list", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: STORED } as never);
+    vi.mocked(aiToolsets.update).mockRejectedValue({ response: { status: 403 } });
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await editDescription(w);
+    await save(w);
+    expect(w.find('[data-test="ai-toolset-form-error"]').text()).toContain("Toolsets permission");
+    expect(w.emitted("forbidden")).toHaveLength(1);
+  });
+
+  it("previews the agent name and confirms the create in a toast", async () => {
+    const w = (wrapper = await mountForm({}));
+    await w.find('[data-test="ai-toolsets-add-custom-mcp"]').trigger("click");
+    await w.find('[data-test="ai-toolset-continue-btn"]').trigger("click");
+    await settle();
+    await w.find('[data-test="ai-toolset-name-input"] input').setValue("my-tool");
+    await settle();
+    expect(w.find('[data-test="ai-toolset-agent-name"]').text()).toBe(
+      `${en.brand.autobot} calls this my-tool`,
+    );
+    await w.find('[data-test="ai-toolset-mcp-url"] input').setValue("https://x.example/mcp");
+    await save(w);
+    expect(aiToolsets.create).toHaveBeenCalledWith(
+      "acme",
+      expect.objectContaining({
+        name: "my-tool",
+        kind: "mcp",
+        region_only: false,
+        // A new custom MCP starts with every tool off until the picker turns some on.
+        data: expect.objectContaining({ schema: 2, allowed_tools: [] }),
+      }),
+    );
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: "Toolset added",
+      }),
+    );
+  });
+
+  it("fills a preset's URL, headers and tools, and remembers the preset", async () => {
+    const w = (wrapper = await mountForm({}));
+    await w.find('[data-test="ai-toolsets-add-datadog"]').trigger("click");
+    await w.find('[data-test="ai-toolset-continue-btn"]').trigger("click");
+    await settle();
+    expect(w.find('[data-test="ai-toolset-mcp-url"] input').element).toHaveProperty(
+      "value",
+      "https://mcp.datadoghq.com/api/mcp",
+    );
+    await w.find('[data-test="ai-toolset-header-0-input"] input').setValue("k");
+    await save(w);
+    const body = vi.mocked(aiToolsets.create).mock.calls[0][1];
+    expect(body).toMatchObject({ name: "datadog", kind: "mcp" });
+    expect(body.data).toMatchObject({
+      url: "https://mcp.datadoghq.com/api/mcp",
+      headers: { "DD-API-KEY": "k" },
+      allowed_tools: ["search_logs"],
+      write_tools: [],
+      tool_classes: [{ tool: "search_logs", class: "logs" }],
+      preset: { id: "datadog", revision: 3 },
+    });
+  });
+
+  it("keeps a stored OAuth client secret and lists the tools on open", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: OAUTH } as never);
+    vi.mocked(aiToolsets.discover).mockResolvedValue({
+      data: { tools: [{ name: "search_logs", read_only_hint: true }] },
+    } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    expect(aiToolsets.discover).toHaveBeenCalledWith("acme", {
+      id: "ts_1",
+      overrides: expect.objectContaining({
+        url: "https://dt.example/mcp",
+        auth: expect.objectContaining({ client_id: "id-1", client_secret: "***" }),
+      }),
+    });
+    expect(w.html()).not.toContain("***");
+    await editDescription(w);
+    await save(w);
+    const data = vi.mocked(aiToolsets.update).mock.calls[0][2].data!;
+    expect(data.auth).toMatchObject({ client_id: "id-1", client_secret: "***" });
+    expect(data.tools_verified_at).toBeTypeOf("number");
+  });
+
+  it("warns about a long skill and saves an edit of only its content", async () => {
+    const skill = { ...STORED, kind: "skill", data: { content: "## Old" } };
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: skill } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    expect(w.find('[data-test="ai-toolset-skill-long"]').exists()).toBe(false);
+    const editor = w.findComponent({ name: "QueryEditorStub" });
+    editor.vm.$emit("update:query", "x".repeat(40_001));
+    await settle();
+    expect(w.find('[data-test="ai-toolset-skill-long"]').exists()).toBe(true);
+    editor.vm.$emit("update:query", "## New");
+    await settle();
+    await save(w);
+    expect(vi.mocked(aiToolsets.update).mock.calls[0][2].data).toEqual({ content: "## New" });
+  });
+
+  it("keeps the stored verified time when only the description changes", async () => {
+    const verified = { ...STORED, data: { ...STORED.data, tools_verified_at: 1234 } };
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: verified } as never);
+    // The re-check on open has not answered yet.
+    vi.mocked(aiToolsets.discover).mockImplementation(() => new Promise(() => {}) as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await editDescription(w);
+    await save(w);
+    expect(vi.mocked(aiToolsets.update).mock.calls[0][2].data).toMatchObject({
+      tools_verified_at: 1234,
+    });
+  });
+
+  it("drops the stored verified time once the URL changes", async () => {
+    const verified = { ...STORED, data: { ...STORED.data, headers: {}, tools_verified_at: 1234 } };
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: verified } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await w.find('[data-test="ai-toolset-mcp-url"] input').setValue("https://other.example/mcp");
+    await save(w);
+    expect(vi.mocked(aiToolsets.update).mock.calls[0][2].data).not.toHaveProperty(
+      "tools_verified_at",
+    );
+  });
+
+  it("sends an emptied skill description as an empty string", async () => {
+    const skill = { ...STORED, kind: "skill", data: { content: "## Old" } };
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: skill } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await editDescription(w, "");
+    await save(w);
+    expect(vi.mocked(aiToolsets.update).mock.calls[0][2]).toHaveProperty("description", "");
+  });
+
+  it("sends the loaded updated_at and shows the server's 409 message", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({
+      data: { ...STORED, updated_at: 1_700_000_000_123_456 },
+    } as never);
+    const message = "This toolset was changed by someone else. Reload it and try again.";
+    vi.mocked(aiToolsets.update).mockRejectedValue({
+      response: { status: 409, data: { code: 409, message } },
+    });
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await editDescription(w);
+    await save(w);
+    expect(vi.mocked(aiToolsets.update).mock.calls[0][2]).toHaveProperty(
+      "base_updated_at",
+      1_700_000_000_123_456,
+    );
+    expect(w.find('[data-test="ai-toolset-form-error"]').text()).toBe(message);
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("keeps Save off until the form differs from what loaded, and off again after an undo", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: STORED } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    const saveBtn = () => w.find('[data-test="ai-toolset-save-btn"]');
+    expect(saveBtn().attributes("disabled")).toBeDefined();
+    await editDescription(w);
+    expect(saveBtn().attributes("disabled")).toBeUndefined();
+    await editDescription(w, "Pages people");
+    expect(saveBtn().attributes("disabled")).toBeDefined();
+    await save(w);
+    expect(aiToolsets.update).not.toHaveBeenCalled();
+  });
+
+  it("offers the region-only switch only on a super cluster", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: STORED } as never);
+    const plain = (wrapper = await mountForm({ editId: "ts_1" }));
+    expect(plain.find('[data-test="ai-toolset-region-only"]').exists()).toBe(false);
+    plain.unmount();
+    const w = (wrapper = await mountForm({ editId: "ts_1" }, { super_cluster_enabled: true }));
+    expect(w.find('[data-test="ai-toolset-region-only"]').exists()).toBe(true);
+  });
+});
+
+describe("AssistantToolsetForm OAuth extra parameters", () => {
+  const WITH_PARAMS = {
+    ...OAUTH,
+    data: {
+      ...OAUTH.data,
+      auth: { ...OAUTH.data.auth, extra_params: { audience: "***", resource: "***" } },
+    },
+  };
+  const P = (i: number, part = "") => `[data-test="ai-toolset-extra-param-${i}${part}"]`;
+  const savedAuth = () => vi.mocked(aiToolsets.update).mock.calls[0][2].data!.auth;
+
+  it("loads stored params masked and sends the mask back for an untouched one", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: WITH_PARAMS } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    expect(inputValue(w, "ai-toolset-extra-param-0-key")).toBe("audience");
+    expect(w.find(P(0, "-unchanged")).exists()).toBe(true);
+    expect(w.find(P(0, "-key") + " input").attributes("readonly")).toBeDefined();
+    expect(w.html()).not.toContain("***");
+    expect(w.find('[data-test="ai-toolset-extra-param-help"]').attributes("aria-label")).toContain(
+      "audience or resource",
+    );
+    await editDescription(w);
+    await save(w);
+    expect(savedAuth()).toMatchObject({ extra_params: { audience: "***", resource: "***" } });
+  });
+
+  it("adds, edits and removes params, keeping Save off until something changes", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: WITH_PARAMS } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    const saveBtn = () => w.find('[data-test="ai-toolset-save-btn"]');
+    expect(saveBtn().attributes("disabled")).toBeDefined();
+    await w.find('[data-test="ai-toolset-extra-param-add"]').trigger("click");
+    await settle();
+    expect(saveBtn().attributes("disabled")).toBeUndefined();
+    await w.find(P(2, "-remove")).trigger("click");
+    await settle();
+    expect(saveBtn().attributes("disabled")).toBeDefined();
+    await w.find('[data-test="ai-toolset-extra-param-add"]').trigger("click");
+    await settle();
+    await w.find(P(2, "-key") + " input").setValue("tenant");
+    await w.find(P(2, "-input") + " input").setValue("t-1");
+    await w.find(P(1, "-replace")).trigger("click");
+    await settle();
+    await w.find(P(1, "-input") + " input").setValue("urn:new");
+    await w.find(P(0, "-remove")).trigger("click");
+    await settle();
+    await save(w);
+    expect(savedAuth().extra_params).toEqual({ resource: "urn:new", tenant: "t-1" });
+  });
+
+  it("drops extra_params from the body once every param is removed", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: WITH_PARAMS } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await w.find(P(1, "-remove")).trigger("click");
+    await settle();
+    await w.find(P(0, "-remove")).trigger("click");
+    await settle();
+    await save(w);
+    expect(savedAuth()).not.toHaveProperty("extra_params");
+  });
+
+  it("flags the client secret and every masked param in one pass when the token URL changes", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: WITH_PARAMS } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await w.find('[data-test="ai-toolset-token-url"] input').setValue("https://sso2.example/token");
+    await settle();
+    await save(w);
+    expect(aiToolsets.update).not.toHaveBeenCalled();
+    const flagged = ['[data-test="ai-toolset-client-secret"]', P(0), P(1)];
+    for (const field of flagged) {
+      expect(w.find(field).attributes("data-state")).toBe("replacing");
+      expect(w.find(field).text()).toContain(en.aiToolset.reenterSecretForUrl);
+      expect(w.find(field).text()).not.toContain(en.assistant.toolsets.secret.keep);
+    }
+    const typed = {
+      "ai-toolset-client-secret": "s3cret",
+      "ai-toolset-extra-param-0": "aud-2",
+      "ai-toolset-extra-param-1": "urn:2",
+    };
+    for (const [test, value] of Object.entries(typed))
+      await w.find(`[data-test="${test}-input"] input`).setValue(value);
+    await settle();
+    expect(w.text()).not.toContain(en.aiToolset.reenterSecretForUrl);
+    await save(w);
+    expect(aiToolsets.update).toHaveBeenCalledTimes(1);
+    const body = vi.mocked(aiToolsets.update).mock.calls[0][2];
+    expect(JSON.stringify(body)).not.toContain("***");
+    expect(savedAuth()).toMatchObject({
+      token_url: "https://sso2.example/token",
+      client_secret: "s3cret",
+      extra_params: { audience: "aud-2", resource: "urn:2" },
+    });
+  });
+
+  it("keeps Save blocked while any flagged value is still empty", async () => {
+    vi.mocked(aiToolsets.get).mockResolvedValue({ data: WITH_PARAMS } as never);
+    const w = (wrapper = await mountForm({ editId: "ts_1" }));
+    await w.find('[data-test="ai-toolset-token-url"] input').setValue("https://sso2.example/token");
+    await save(w);
+    await w.find(P(0, "-input") + " input").setValue("aud-2");
+    await save(w);
+    expect(aiToolsets.update).not.toHaveBeenCalled();
+  });
+});

@@ -25,6 +25,16 @@ import { serviceStreamKeys } from "@/services/service_streams.querykeys";
 import type { FieldAlias } from "@/services/service_streams";
 
 const loadSemanticGroups = vi.fn<() => Promise<FieldAlias[]>>();
+const { updateFieldKeywords } = vi.hoisted(() => ({
+  updateFieldKeywords: vi.fn<(fields: { name: string; label?: boolean }[]) => void>(),
+}));
+
+vi.mock("@/composables/useSuggestions", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/composables/useSuggestions")>();
+  return {
+    default: () => ({ ...actual.default(), updateFieldKeywords }),
+  };
+});
 
 vi.mock("@/aws-exports", () => ({
   default: { isEnterprise: "true", isCloud: "false" },
@@ -36,6 +46,12 @@ vi.mock("@/composables/useServiceCorrelation", () => ({
     loadKeyFields: async () => ({}),
     loadFieldGrouping: async () => ({ prefix_aliases: {}, group_labels: {} }),
   }),
+}));
+
+let routeQuery: Record<string, string> = {};
+vi.mock("vue-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("vue-router")>()),
+  useRouter: () => ({ currentRoute: { value: { query: routeQuery } } }),
 }));
 
 const i18n = createI18n({ legacy: false, locale: "en", messages: { en: {} } });
@@ -117,6 +133,8 @@ beforeEach(() => {
   queryClient.removeQueries({ queryKey: serviceStreamKeys.semanticGroups(org()) });
   searchObj.data.query = "";
   searchObj.data.errorMsg = "";
+  searchObj.data.editorValue = "";
+  routeQuery = {};
 });
 
 afterEach(() => {
@@ -410,5 +428,54 @@ describe("field list on a cold semantic-groups load", () => {
     wrapper.vm.prefetchSelectedStreamFields();
 
     expect(loadSemanticGroups).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("SQL field suggestions from the grouped field list", () => {
+  it("suggests only fields, never the group header rows", async () => {
+    seedStream();
+    queryClient.setQueryData(groupsKey(), [infraGroup()]);
+    const land = pendingGroupsLoad();
+    updateFieldKeywords.mockClear();
+    const wrapper = mountConsumer();
+
+    await wrapper.vm.extractFields({ reuseLoadedSchema: true });
+
+    expect(
+      searchObj.data.stream.selectedStreamFields.some((f: { label?: unknown }) => f.label),
+    ).toBe(true);
+    const suggested = updateFieldKeywords.mock.calls.at(-1)?.[0] ?? [];
+    expect(suggested.map((f) => f.name).sort()).toEqual(["_timestamp", "host", "message"]);
+    expect(suggested.some((f) => f.label)).toBe(false);
+    land([infraGroup()]);
+  });
+});
+
+describe("saved correlation filter restore on extractFields", () => {
+  const extractWithSavedFilter = async () => {
+    seedStream();
+    loadSemanticGroups.mockResolvedValue([]);
+    localStorage.setItem(
+      `oo_correlation_filters_${org()}_logs_app`,
+      JSON.stringify([{ field: "host", value: "web-01" }]),
+    );
+    await mountConsumer().vm.extractFields({ reuseLoadedSchema: true });
+  };
+
+  it("skips the restore when the route carries an explicit query key", async () => {
+    routeQuery = { query: "", stream: "app" };
+    await extractWithSavedFilter();
+    expect(searchObj.data.query).toBe("");
+  });
+
+  it("restores the saved filter when the route carries a non-empty query for another stream", async () => {
+    routeQuery = { query: "aG9zdD0nYSc=", stream: "other" };
+    await extractWithSavedFilter();
+    expect(searchObj.data.query).toBe("host = 'web-01'");
+  });
+
+  it("restores the saved filter when the route has no query key", async () => {
+    await extractWithSavedFilter();
+    expect(searchObj.data.query).toBe("host = 'web-01'");
   });
 });

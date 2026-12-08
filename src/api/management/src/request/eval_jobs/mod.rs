@@ -54,7 +54,7 @@ use crate::{
     responses(
         (status = 200, body = inline(ListEvalJobsResponseBody)),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), 
+    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})), 
         ("x-o2-ratelimit" = json!({"module": "EvalJobs", "operation": "list"})),
     ),
 )]
@@ -106,7 +106,7 @@ pub async fn list_eval_jobs(
         (status = 200, body = inline(EvalJobResponseBody)),
         (status = 400, description = "Bad Request", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), 
+    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})), 
         ("x-o2-ratelimit" = json!({"module": "EvalJobs", "operation": "create"})),
     ),
 )]
@@ -167,7 +167,7 @@ pub async fn create_eval_job(
         (status = 200, body = inline(EvalJobResponseBody)),
         (status = 404, description = "Not Found", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), 
+    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})), 
         ("x-o2-ratelimit" = json!({"module": "EvalJobs", "operation": "get"})),
     ),
 )]
@@ -201,7 +201,7 @@ pub async fn get_eval_job(Path((org_id, job_id)): Path<(String, String)>) -> Res
         (status = 400, description = "Bad Request", body = ()),
         (status = 404, description = "Not Found", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), 
+    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})), 
         ("x-o2-ratelimit" = json!({"module": "EvalJobs", "operation": "update"})),
     ),
 )]
@@ -273,7 +273,7 @@ pub async fn update_eval_job(
         (status = 200, description = "Deleted", content_type = "application/json", body = inline(MetaHttpResponse)),
         (status = 404, description = "Not Found", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), 
+    extensions(("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true, "readOnlyHint": false})), 
         ("x-o2-ratelimit" = json!({"module": "EvalJobs", "operation": "delete"})),
     ),
 )]
@@ -303,7 +303,7 @@ pub async fn delete_eval_job(Path((org_id, job_id)): Path<(String, String)>) -> 
         (status = 400, description = "Invalid state transition", body = ()),
         (status = 404, description = "Not Found", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), 
+    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})), 
         ("x-o2-ratelimit" = json!({"module": "EvalJobs", "operation": "create"})),
     ),
 )]
@@ -344,7 +344,7 @@ pub async fn activate_eval_job(
         (status = 400, description = "Invalid state transition", body = ()),
         (status = 404, description = "Not Found", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), 
+    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})), 
         ("x-o2-ratelimit" = json!({"module": "EvalJobs", "operation": "create"})),
     ),
 )]
@@ -377,7 +377,7 @@ pub async fn pause_eval_job(Path((org_id, job_id)): Path<(String, String)>) -> R
         (status = 400, description = "Invalid state transition", body = ()),
         (status = 404, description = "Not Found", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), 
+    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})), 
         ("x-o2-ratelimit" = json!({"module": "EvalJobs", "operation": "create"})),
     ),
 )]
@@ -416,7 +416,7 @@ pub async fn resume_eval_job(
         (status = 200, body = inline(EvalJobStatusActionResponseBody)),
         (status = 404, description = "Not Found", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), 
+    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})), 
         ("x-o2-ratelimit" = json!({"module": "EvalJobs", "operation": "create"})),
     ),
 )]
@@ -450,7 +450,7 @@ pub async fn archive_eval_job(Path((org_id, job_id)): Path<(String, String)>) ->
         (status = 400, description = "Bad Request", body = ()),
         (status = 404, description = "Not Found", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": false})), 
+    extensions(("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})), 
         ("x-o2-ratelimit" = json!({"module": "EvalJobs", "operation": "create"})),
     ),
 )]
@@ -666,7 +666,7 @@ mod tests {
     #[cfg(feature = "enterprise")]
     fn denied_user() -> openobserve_api_common::extractors::Headers<UserEmail> {
         openobserve_api_common::extractors::Headers(UserEmail {
-            user_id: format!("{}@example.com", config::ider::uuid()),
+            user_id: format!("{}@example.com", config::ider::ksuid()),
         })
     }
 

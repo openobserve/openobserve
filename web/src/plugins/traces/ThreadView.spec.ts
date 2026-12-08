@@ -305,12 +305,36 @@ describe("ThreadView", () => {
       expect(userBubble.text()).toContain("Hello, world!");
     });
 
+    it("should name the user and their id in the sr-only sender text", () => {
+      wrapper = mountThreadView({
+        spans: [makeRootSpan({ user_email: "alice@example.com" }), makeLLMSpan()],
+      });
+      expect(wrapper.get(".thread-user-row .sr-only").text()).toBe("User alice@example.com");
+    });
+
+    it("should fall back to the plain user label when no user id is known", () => {
+      wrapper = mountThreadView({ spans: [makeLLMSpan()] });
+      expect(wrapper.get(".thread-user-row .sr-only").text()).toBe("User");
+    });
+
     it("should render the assistant reply bubble", () => {
       const llm = makeLLMSpan();
       wrapper = mountThreadView({ spans: [llm] });
       const assistantBubble = wrapper.find(".thread-bubble--assistant");
       expect(assistantBubble.exists()).toBe(true);
       expect(assistantBubble.text()).toContain("Hi there!");
+    });
+
+    it("preserves placeholders and Markdown in the assistant reply", () => {
+      const llm = makeLLMSpan({
+        gen_ai_output_messages: JSON.stringify([
+          { role: "assistant", content: "**Email**: <PERSON_1>" },
+        ]),
+      });
+      wrapper = mountThreadView({ spans: [llm] });
+      const reply = wrapper.get(".thread-bubble--assistant");
+      expect(reply.text()).toContain("<PERSON_1>");
+      expect(reply.get("strong").text()).toBe("Email");
     });
 
     it("should render the system prompt section when the first turn carries a system message", () => {

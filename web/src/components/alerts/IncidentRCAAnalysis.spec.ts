@@ -14,6 +14,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { markFullConfigLoaded } from "@/composables/useFullConfigLoad";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 
 const { toastMock } = vi.hoisted(() => ({ toastMock: vi.fn() }));
@@ -30,6 +31,7 @@ vi.mock("@/composables/useAnnouncementBanners", async (importOriginal) => ({
 }));
 
 import IncidentRCAAnalysis from "./IncidentRCAAnalysis.vue";
+import RcaCancelRunDialog from "./rca/RcaCancelRunDialog.vue";
 import RcaGuidanceDialog from "./rca/RcaGuidanceDialog.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import i18n from "@/locales";
@@ -65,6 +67,7 @@ import {
   sec,
 } from "@/test/unit/fixtures/rcaThread";
 import type { RcaRunSummary, RcaSteering, RcaThread } from "@/services/incidents";
+import en from "@/locales/languages/en-US.json";
 
 const steerRca = vi.mocked(incidentsService.steerRca);
 
@@ -164,10 +167,14 @@ const pickedProps = () => ({
   threadRunId: "run-1",
 });
 
+beforeEach(() => markFullConfigLoaded("default"));
+
 describe("IncidentRCAAnalysis", () => {
   let wrapper: VueWrapper;
   // The test setup installs a writable navigator.clipboard with a vi.fn writeText.
   const writeText = vi.mocked(navigator.clipboard.writeText);
+
+  // The incident page's confirm-gated controls ship behind the assistant flag.
 
   beforeEach(() => {
     answers = {
@@ -251,17 +258,17 @@ describe("IncidentRCAAnalysis", () => {
       wrapper = mountPanel({ rca: null });
 
       expect(byTest(wrapper, "trigger-rca-btn").attributes("disabled")).toBeDefined();
-      expect(reasonOf("trigger-rca-btn")).toBe("RCA disabled");
+      expect(reasonOf("trigger-rca-btn")).toBe(`${en.brand.autoInvestigate} disabled`);
     });
 
     it("a past run stays readable while Re-analyze locks", async () => {
       wrapper = mountPanel(completedProps());
       await flushPromises();
-      const button = byTest(wrapper, "rca-reanalyze-btn");
+      const button = byTest(wrapper, "rca-thread-reanalyze");
 
       expect(button.attributes("disabled")).toBeDefined();
       expect(button.find(".lock-chip").exists()).toBe(true);
-      expect(reasonOf("rca-reanalyze-btn")).toBe(LOCK);
+      expect(reasonOf("rca-thread-reanalyze")).toBe(LOCK);
       await button.trigger("click");
       expect(byTest(wrapper, "rca-guidance-dialog").exists()).toBe(false);
       expect(byTest(wrapper, "rca-existing-container").text()).toContain("Memory leak");
@@ -508,8 +515,23 @@ describe("IncidentRCAAnalysis", () => {
       );
 
       expect(byTest(wrapper, "rca-reanalyzing-message").text()).toBe(message);
-      await byTest(wrapper, "rca-banner-cancel-btn").trigger("click");
-      expect(wrapper.emitted("cancel-rca")).toHaveLength(1);
+      expect(byTest(wrapper, "rca-banner-cancel-btn").exists()).toBe(false);
+      expect(wrapper.emitted("cancel-rca")).toBeUndefined();
+    });
+
+    it("M: inside the assistant's thread the banner offers neither Follow in thread nor Cancel", async () => {
+      await showPanel(
+        liveProps({
+          layout: "assistant",
+          rca: rcaSummary({ current_run: rcaRun({ mode: "build_on_previous" }) }),
+          reportRun: rcaRunItem(),
+          reportText: REPORT,
+        }),
+      );
+
+      expect(byTest(wrapper, "rca-reanalyzing-banner").exists()).toBe(true);
+      expect(byTest(wrapper, "rca-follow-thread-btn").exists()).toBe(false);
+      expect(byTest(wrapper, "rca-banner-cancel-btn").exists()).toBe(false);
     });
 
     it("M: Follow in thread scrolls the thread column", async () => {
@@ -556,6 +578,10 @@ describe("IncidentRCAAnalysis", () => {
         "This analysis has been running unusually long and may have stopped. No new messages since 08:55:20 UTC. Cancel it and try again.",
       );
       await byTest(wrapper, "rca-stale-cancel-btn").trigger("click");
+      expect(wrapper.emitted("cancel-rca")).toBeUndefined();
+      expect(document.body.textContent).toContain("Cancel run?");
+      (document.querySelector('[data-test="rca-cancel-confirm-btn"]') as HTMLElement).click();
+      await flushPromises();
       expect(wrapper.emitted("cancel-rca")).toHaveLength(1);
     });
 
@@ -699,7 +725,7 @@ describe("IncidentRCAAnalysis", () => {
       const dialog = wrapper.findComponent(RcaGuidanceDialog);
       expect(dialog.props("open")).toBe(false);
 
-      await byTest(wrapper, "rca-reanalyze-btn").trigger("click");
+      await byTest(wrapper, "rca-thread-reanalyze").trigger("click");
       expect(dialog.props("open")).toBe(true);
       expect(dialog.props("canBuildOnPrevious")).toBe(true);
       expect(wrapper.emitted("trigger-rca")).toBeUndefined();
@@ -709,7 +735,18 @@ describe("IncidentRCAAnalysis", () => {
       await showPanel(liveProps());
 
       await byTest(wrapper, "rca-cancel-btn").trigger("click");
+      expect(wrapper.emitted("cancel-rca")).toBeUndefined();
+      wrapper.findComponent(RcaCancelRunDialog).vm.$emit("confirm");
       expect(wrapper.emitted("cancel-rca")).toHaveLength(1);
+    });
+
+    it("a finished run shows Re-analyze once, in the thread's closed line", async () => {
+      wrapper = mountPanel(completedProps());
+      await flushPromises();
+
+      expect(byTest(wrapper, "rca-reanalyze-btn").exists()).toBe(false);
+      expect(wrapper.findAll('[data-test="rca-thread-reanalyze"]')).toHaveLength(1);
+      expect(byTest(wrapper, "rca-steer-composer").exists()).toBe(false);
     });
   });
 
@@ -1295,11 +1332,16 @@ describe("IncidentRCAAnalysis", () => {
 
     it("D blocked: 'Needs: Change history' and the blind spot's button", async () => {
       answers.runSummary = rcaRunSummaryBlocked();
-      await showPanel(completedProps());
+      store.state.zoConfig.is_org_admin = true;
+      try {
+        await showPanel(completedProps());
 
-      expect(byTest(wrapper, "rca-verdict-state").text()).toBe("Blocked");
-      expect(byTest(wrapper, "rca-verdict-below").text()).toBe("Needs: Change history");
-      expect(byTest(wrapper, "rca-blind-spot-action").text()).toBe("Connect AI Toolset");
+        expect(byTest(wrapper, "rca-verdict-state").text()).toBe("Blocked");
+        expect(byTest(wrapper, "rca-verdict-below").text()).toBe("Needs: Change history");
+        expect(byTest(wrapper, "rca-blind-spot-action").text()).toBe("Connect AI Toolset");
+      } finally {
+        delete store.state.zoConfig.is_org_admin;
+      }
     });
 
     it("E cancelled with a partial record: no timeline, hypotheses, the run_end blind spot with no button", async () => {
@@ -1428,6 +1470,27 @@ describe("IncidentRCAAnalysis", () => {
         }),
       });
 
+    it("B-approvals-rca-P2-4: in the assistant the live composer sits in the sticky dock at the bottom of the panel's scroller", async () => {
+      await showSteerable(liveProps({ layout: "assistant" }));
+
+      const dock = byTest(wrapper, "rca-steer-dock");
+      expect(dock.classes()).toEqual(expect.arrayContaining(["sticky", "bottom-0"]));
+      expect(dock.element.parentElement).toBe(byTest(wrapper, "rca-analysis-container").element);
+      expect(dock.find('[data-test="rca-steer-composer"]').exists()).toBe(true);
+      expect(
+        byTest(wrapper, "rca-thread-column").find('[data-test="rca-steer-composer"]').exists(),
+      ).toBe(false);
+    });
+
+    it("B-approvals-rca-P2-4: the incident page keeps the composer in its own column, with no dock", async () => {
+      await showSteerable(liveProps({ layout: "page" }));
+
+      expect(byTest(wrapper, "rca-steer-dock").exists()).toBe(false);
+      expect(
+        byTest(wrapper, "rca-thread-column").find('[data-test="rca-steer-composer"]').exists(),
+      ).toBe(true);
+    });
+
     it.each([
       ["can_steer on the thread's run shows the composer", undefined, true],
       ["a reader with no steering view sees the thread and no composer", null, false],
@@ -1517,7 +1580,10 @@ describe("IncidentRCAAnalysis", () => {
       const dialog = byTest(wrapper, "rca-guidance-dialog");
       expect((dialog.find("textarea").element as HTMLTextAreaElement).value).toBe("Check PR #812");
       expect(dialog.text()).toContain("Creates a new report version. This one stays as is.");
-      await wrapper.findComponent(ODialogStub).vm.$emit("click:primary");
+      const guidance = wrapper
+        .findAllComponents(ODialogStub)
+        .find((stub) => stub.attributes("data-test") === "rca-guidance-dialog");
+      await guidance?.vm.$emit("click:primary");
       expect(wrapper.emitted("trigger-rca")).toEqual([
         [{ buildOnPrevious: false, guidance: "Check PR #812" }],
       ]);
@@ -1526,7 +1592,7 @@ describe("IncidentRCAAnalysis", () => {
     it("frame I: Re-analyze opens the dialog empty", async () => {
       await showSteerable(completedProps());
 
-      await byTest(wrapper, "rca-reanalyze-btn").trigger("click");
+      await byTest(wrapper, "rca-thread-reanalyze").trigger("click");
 
       const dialog = byTest(wrapper, "rca-guidance-dialog");
       expect((dialog.find("textarea").element as HTMLTextAreaElement).value).toBe("");
@@ -1545,7 +1611,7 @@ describe("IncidentRCAAnalysis", () => {
         "The agent waits until 09:23 UTC for an answer, then closes the run as Blocked.",
       );
       expect(byTest(wrapper, "rca-thread-question-status").text()).toBe("Waiting for an answer");
-      expect(byTest(wrapper, "rca-steer-question").text()).toContain("Agent asks:");
+      expect(byTest(wrapper, "rca-steer-composer").exists()).toBe(true);
     });
 
     it.each([
@@ -1648,15 +1714,20 @@ describe("IncidentRCAAnalysis", () => {
         expect(events).toHaveLength(1);
         const [payload] = events[0];
         expect(Object.keys(payload).sort()).toEqual(
-          ["autoSend", "chipName", "context", "newChat", "query"].sort(),
+          ["agent", "autoSend", "chipName", "context", "newChat", "query"].sort(),
         );
         expect(payload.newChat).toBe(true);
         expect(payload.autoSend).toBe(false);
         // The chip names the run as the selector does.
         const runLabel = byTest(wrapper, "rca-run-selector-label").text();
         expect(payload.chipName).toBe(`Analysis · ${runLabel}`);
-        // No incident or run keys: they would route the chat to the RCA agent.
-        expect(payload.context).toEqual({ currentPage: "incidents", org_id: "default" });
+        // An Investigator chat on the incident; no run keys.
+        expect(payload.agent).toBe("sre");
+        expect(payload.context).toEqual({
+          currentPage: "incidents",
+          org_id: "default",
+          incident_id: "inc-1",
+        });
         expect(payload.query).toContain("inc-1 (checkout 5xx)");
         expect(payload.query).toContain("run-1");
         expect(payload.query.endsWith("Memory leak in the payment service.")).toBe(true);
@@ -1725,13 +1796,15 @@ describe("IncidentRCAAnalysis", () => {
 
       it("the thread of a run Resume can continue is not called final; a picked earlier run's is", async () => {
         await showPanel(failedProps({ resumeRunId: "run-2" }));
-        expect(byTest(wrapper, "rca-thread-final-note").text()).toBe(
+        expect(byTest(wrapper, "rca-thread-final-text").text()).toBe(
           "This run stopped before it finished. Resume run continues from the last finished step.",
         );
 
         await wrapper.setProps({ viewedRun: rcaRunItem(), threadRunId: "run-1" });
         await flushPromises();
-        expect(byTest(wrapper, "rca-thread-final-note").text()).toContain("This report is final");
+        expect(byTest(wrapper, "rca-thread-final-text").text()).toBe(
+          "This run no longer takes messages. Re-analyze to start a new version.",
+        );
       });
 
       it("the resume_run blind spot of the latest run emits resume-rca", async () => {

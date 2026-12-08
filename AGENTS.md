@@ -77,6 +77,8 @@ Item order inside a file/module, top to bottom (clippy's default grouping):
   lint with the `source-item-ordering = ["module"]` config in clippy.toml. The
   lint is opt-in (too much pre-existing debt to enable repo-wide); hold the code
   you add to this order even though nothing enforces it yet.
+- Authorize multiple streams or objects through `openobserve_core::authz::list` (`authorize_objects`, `readable_streams`).
+  Never loop per-object permission checks over a collection that grows with the org.
 
 ## Comments
 
@@ -116,6 +118,17 @@ Applies to every NEW table and column (SQLite and PostgreSQL alike):
   everywhere else.
 - Existing columns that break these rules are legacy; do not add new ones next
   to them, and do not migrate them as part of an unrelated change.
+
+## Memory budget
+
+- Node memory is split once at startup by `src/config/src/config/memory/`: a
+  `ZO_MEMORY_BUDGET_PERCENT` budget divided between `MemoryConsumer`s by their
+  `ZO_MEMORY_RATIO_*` values.
+- A new in-memory cache or buffer must register a `MemoryConsumer`, be configured
+  only by a ratio (no byte, MB or entry-count env), and hold its bytes under
+  `memory_budget().quota(..)`. Reject it in review otherwise.
+- Never size memory from `cfg.limit.mem_total` or `sysinfo::get_memory_limit`.
+  clippy `disallowed-methods` blocks `get_memory_limit`; review blocks `mem_total` readers.
 
 ## Feature-owned internal streams
 
@@ -159,6 +172,8 @@ Applies to every NEW table and column (SQLite and PostgreSQL alike):
 - PR titles starting with `feat:` require `Design at: #xxx` as the FIRST line
   of the description (enforced by `.github/workflows/feat-design-checker.yml`);
   `fix:`/`chore:`/`test:` PRs skip the check.
+- `.github/workflows/sister-oss-gate-auto-rerun.yml` lists by name the workflows behind
+  main's required checks. When you rename, add or split such a workflow, update that list.
 
 ## Enterprise-gated code
 

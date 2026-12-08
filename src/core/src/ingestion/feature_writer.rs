@@ -20,10 +20,13 @@ use common::infra::config::ORG_INGESTION_TOKENS;
 use config::{
     META_ORG_ID, get_config,
     meta::{
+        ai_factory::is_ai_factory_stream,
         alerts::alert_calibration::DIGEST_STREAM,
         autoobserve::AUTOOBSERVE_STREAM_PREFIX,
+        autoresolve::AUTORESOLVE_RUNS_STREAM,
         service_identity::SERVICE_SIGNALS_STREAM_PREFIX,
         stream::{SESSION_REPLAY_RESOURCES_STREAM, StreamType},
+        telemetry_advisor::is_advisor_stream,
     },
     utils::base64,
 };
@@ -64,17 +67,23 @@ const ROTATION_FAILED: &str = "The ingestion token was not rotated because the {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FeatureWriter {
     AlertCalibration,
+    AutoResolve,
     AutoObserve,
     ServiceSignals,
     SessionReplay,
+    AiFactory,
+    TelemetryAdvisor,
 }
 
 impl FeatureWriter {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 7] = [
         Self::AlertCalibration,
+        Self::AutoResolve,
         Self::AutoObserve,
         Self::ServiceSignals,
         Self::SessionReplay,
+        Self::AiFactory,
+        Self::TelemetryAdvisor,
     ];
 
     pub fn from_token_name(name: &str) -> Option<Self> {
@@ -84,16 +93,24 @@ impl FeatureWriter {
     pub fn token_name(self) -> &'static str {
         match self {
             Self::AlertCalibration => "_o2_alert_calibration",
+            Self::AutoResolve => "_o2_autoresolve",
             Self::AutoObserve => "_o2_autoobserve",
             Self::ServiceSignals => "_o2_service_signals",
             Self::SessionReplay => "_o2_sessionreplay_resources",
+            Self::AiFactory => "_o2_ai_factory",
+            Self::TelemetryAdvisor => "_o2_telemetry_advisor",
         }
     }
 
     /// AutoObserve rows land in `_meta` whatever org they describe, so its token lives there.
     pub fn token_org(self, org: &str) -> &str {
         match self {
-            Self::AlertCalibration | Self::ServiceSignals | Self::SessionReplay => org,
+            Self::AlertCalibration
+            | Self::AutoResolve
+            | Self::ServiceSignals
+            | Self::SessionReplay
+            | Self::AiFactory
+            | Self::TelemetryAdvisor => org,
             Self::AutoObserve => META_ORG_ID,
         }
     }
@@ -101,16 +118,24 @@ impl FeatureWriter {
     pub fn allows(self, stream: &str) -> bool {
         match self {
             Self::AlertCalibration => stream == DIGEST_STREAM,
+            Self::AutoResolve => stream == AUTORESOLVE_RUNS_STREAM,
             Self::AutoObserve => stream.starts_with(AUTOOBSERVE_STREAM_PREFIX),
             Self::ServiceSignals => stream.starts_with(SERVICE_SIGNALS_STREAM_PREFIX),
             Self::SessionReplay => stream == SESSION_REPLAY_RESOURCES_STREAM,
+            Self::AiFactory => is_ai_factory_stream(stream),
+            Self::TelemetryAdvisor => is_advisor_stream(stream),
         }
     }
 
     /// Service signals write verdict events as logs and their rollups as metrics.
     pub fn stream_types(self) -> &'static [StreamType] {
         match self {
-            Self::AlertCalibration | Self::AutoObserve | Self::SessionReplay => &[StreamType::Logs],
+            Self::AlertCalibration
+            | Self::AutoResolve
+            | Self::AutoObserve
+            | Self::SessionReplay
+            | Self::AiFactory
+            | Self::TelemetryAdvisor => &[StreamType::Logs],
             Self::ServiceSignals => &[StreamType::Logs, StreamType::Metrics],
         }
     }
@@ -119,17 +144,25 @@ impl FeatureWriter {
     /// unbilled.
     pub fn ingestion_type(self) -> cluster_rpc::IngestionType {
         match self {
-            Self::AlertCalibration | Self::ServiceSignals => cluster_rpc::IngestionType::Json,
-            Self::AutoObserve | Self::SessionReplay => cluster_rpc::IngestionType::Usage,
+            Self::AlertCalibration
+            | Self::ServiceSignals
+            | Self::AiFactory
+            | Self::TelemetryAdvisor => cluster_rpc::IngestionType::Json,
+            Self::AutoResolve | Self::AutoObserve | Self::SessionReplay => {
+                cluster_rpc::IngestionType::Usage
+            }
         }
     }
 
     pub fn job(self) -> SystemJobType {
         match self {
             Self::AlertCalibration => SystemJobType::AlertCalibration,
+            Self::AutoResolve => SystemJobType::AutoResolve,
             Self::AutoObserve => SystemJobType::AutoObserve,
             Self::ServiceSignals => SystemJobType::ServiceSignals,
             Self::SessionReplay => SystemJobType::SessionReplay,
+            Self::AiFactory => SystemJobType::AiFactory,
+            Self::TelemetryAdvisor => SystemJobType::TelemetryAdvisor,
         }
     }
 
@@ -154,9 +187,12 @@ impl FeatureWriter {
     fn feature(self) -> &'static str {
         match self {
             Self::AlertCalibration => "Alert Calibration",
+            Self::AutoResolve => "AutoResolve",
             Self::AutoObserve => "AutoObserve",
             Self::ServiceSignals => "Service Versions",
             Self::SessionReplay => "Session Replay",
+            Self::AiFactory => "AI Factory",
+            Self::TelemetryAdvisor => "Telemetry Advisor",
         }
     }
 
@@ -511,6 +547,9 @@ pub(crate) mod tests {
         assert!(!SessionReplay.allows("_rumdata"));
         assert!(!SessionReplay.allows("_o2_sessionreplay_resources_x"));
         assert!(!SessionReplay.allows(DIGEST_STREAM));
+        assert!(AutoResolve.allows(AUTORESOLVE_RUNS_STREAM));
+        assert!(!AutoResolve.allows("_o2_ai_chat_events"));
+        assert_eq!(AutoResolve.stream_types(), &[StreamType::Logs]);
         assert_eq!(SessionReplay.token_org("demo-org"), "demo-org");
         assert_eq!(SessionReplay.stream_types(), &[StreamType::Logs]);
         assert_eq!(
@@ -520,6 +559,14 @@ pub(crate) mod tests {
         assert_eq!(ServiceSignals.token_org("demo-org"), "demo-org");
         assert_eq!(AlertCalibration.token_org("demo-org"), "demo-org");
         assert_eq!(AutoObserve.token_org("demo-org"), META_ORG_ID);
+        for stream in config::meta::telemetry_advisor::STREAMS {
+            assert!(TelemetryAdvisor.allows(stream), "{stream}");
+            assert!(!AlertCalibration.allows(stream), "{stream}");
+        }
+        assert!(!TelemetryAdvisor.allows(DIGEST_STREAM));
+        assert!(!TelemetryAdvisor.allows("_o2_advisor_facts_x"));
+        assert_eq!(TelemetryAdvisor.token_name(), "_o2_telemetry_advisor");
+        assert_eq!(TelemetryAdvisor.token_org("demo-org"), "demo-org");
         for writer in FeatureWriter::ALL {
             assert_eq!(
                 FeatureWriter::from_token_name(writer.token_name()),

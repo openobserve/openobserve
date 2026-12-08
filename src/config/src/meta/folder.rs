@@ -41,7 +41,7 @@ impl MemorySize for Folder {
 }
 
 /// Indicates the type of data that the folder can contain.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq, ToSchema)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq, Hash, ToSchema)]
 pub enum FolderType {
     #[default]
     Dashboards,

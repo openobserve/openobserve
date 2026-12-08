@@ -189,6 +189,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :label="findingBadge.label"
             data-test="incident-detail-security-source"
           />
+          <LinkedRecordTag
+            v-if="incidentDetails.linked_ids?.length"
+            kind="case"
+            size="sm"
+            :ids="incidentDetails.linked_ids"
+          />
         </template>
       </template>
 
@@ -294,19 +300,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <!-- Tab Content Container -->
         <div class="flex flex-1 overflow-hidden">
           <div class="flex min-w-0 flex-1 flex-col overflow-hidden">
-            <div
-              v-if="activeTab === 'incidentAnalysis' && findingCardShown"
-              class="max-h-[70%] shrink-0 overflow-auto px-7 pt-4"
-            >
-              <IssueContextCard
-                :key="incidentDetails?.id"
-                :item="findingItem"
-                :context="findingContext"
-                :held="findingHeld"
-                class="max-w-215"
-                @retry="findingItemQuery.refetch()"
-              />
-            </div>
             <!-- Incident Analysis tab: its own analysis column + thread column (02 E5) -->
             <IncidentRCAAnalysis
               v-if="activeTab === 'incidentAnalysis' || activeTab === 'report'"
@@ -648,6 +641,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </OCard>
                   </div>
                 </div>
+                <AiFactoryImpactCard :incident-id="incidentDetails.id" />
                 <IncidentOverviewAlerts
                   :triggers="triggers"
                   :definitions="incidentDetails.alerts ?? []"
@@ -666,6 +660,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :visible="activeTab === 'activity'"
                 :refresh-trigger="timelineRefreshTrigger"
                 :format-time="momentOf"
+                :format-span="spanOf"
               />
               <div v-if="activeTab === 'serviceGraph'" class="absolute inset-0 flex flex-col">
                 <IncidentUnfoldGraph :incident="incidentDetails" />
@@ -1025,7 +1020,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :hide-search-term-actions="true"
                     :hide-dimension-filters="true"
                     :hide-reset-filters-button="true"
-                    @sendToAiChat="handleSendToAiChat"
                   />
                 </div>
               </div>
@@ -1107,6 +1101,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :additionalDimensions="correlationData.additionalDimensions"
                     :matched-set-id="correlationMatchedSetId"
                     :chip-dimensions="correlationChipDimensions"
+                    :chip-groups="correlationChipGroups"
                     :logStreams="correlationData.logStreams"
                     :metricStreams="correlationData.metricStreams"
                     :traceStreams="correlationData.traceStreams"
@@ -1240,6 +1235,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script lang="ts">
 import { useDowntimeLookup } from "@/composables/downtimes/useDowntimeLookup";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
+import LinkedRecordTag from "@/components/shared/LinkedRecordTag.vue";
 import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import {
@@ -1287,6 +1283,7 @@ import {
 } from "@/utils/incidents/incidentUnfold";
 import {
   incidentMoment,
+  incidentSpan,
   incidentUntil,
   servicesAffected,
 } from "@/utils/incidents/incidentOverview";
@@ -1294,12 +1291,14 @@ import { getIntlLocale } from "@/locales";
 import { useOrgId } from "@/composables/query";
 import serviceStreamsApi, {
   buildChipDimensionsFromFilters,
+  chipDimensionGroups,
   type CorrelationResponse,
 } from "@/services/service_streams";
 import { buildConditionsString } from "@/utils/alerts/conditionsFormatter";
 import TelemetryCorrelationDashboard from "@/plugins/correlation/TelemetryCorrelationDashboard.vue";
 import ServiceNameLabel from "@/components/shared/ServiceNameLabel.vue";
 import CorrelatedLogsTable from "@/plugins/correlation/CorrelatedLogsTable.vue";
+import AiFactoryImpactCard from "@/components/aiFactory/AiFactoryImpactCard.vue";
 import IncidentUnfoldGraph from "./IncidentUnfoldGraph.vue";
 import IncidentRCAAnalysis from "./IncidentRCAAnalysis.vue";
 import IncidentTimeline from "./IncidentTimeline.vue";
@@ -1308,7 +1307,6 @@ import IncidentOverviewTimeline from "./IncidentOverviewTimeline.vue";
 import IncidentAlertTriggersTable from "./IncidentAlertTriggersTable.vue";
 import IncidentFindingDetails from "./IncidentFindingDetails.vue";
 import IssueLogsLink from "@/components/autoobserve/live/IssueLogsLink.vue";
-import IssueContextCard from "@/components/autoobserve/live/IssueContextCard.vue";
 import { securityBadge } from "@/components/autoobserve/live/causeCopy";
 import { issueContextOf } from "@/components/autoobserve/live/liveAdapter";
 import { useContextFlags } from "@/components/autoobserve/live/liveModel";
@@ -1323,7 +1321,6 @@ import {
   issueLogStreams,
 } from "@/components/autoobserve/live/issueModel";
 import { autoobserveIncidentItemQuery } from "@/services/autoobserve.queries";
-import { isLiveRca } from "@/utils/incidents/rcaCell";
 import {
   AUTOOBSERVE_TRIGGER_KIND,
   dimensionDisplay,
@@ -1418,6 +1415,7 @@ const SHOWN_SERVICES = 3;
 export default defineComponent({
   name: "IncidentDetailDrawer",
   components: {
+    LinkedRecordTag,
     OPageLayout,
     OTabs,
     OTab,
@@ -1428,10 +1426,10 @@ export default defineComponent({
     IncidentAlertTriggersTable,
     IncidentFindingDetails,
     IssueLogsLink,
-    IssueContextCard,
     IncidentRCAAnalysis,
     IncidentTimeline,
     IncidentOverviewAlerts,
+    AiFactoryImpactCard,
     IncidentOverviewTimeline,
     ODropdown,
     OPopover,
@@ -1579,6 +1577,8 @@ export default defineComponent({
 
     const zone = computed(() => incidentZone(store.state.timezone));
     const momentOf = (us: number) => incidentMoment(t, zone.value, us, nowMicros.value);
+    const spanOf = (fromUs: number, toUs: number) =>
+      String(incidentSpan(t, zone.value, fromUs, toUs, nowMicros.value));
     const alertListRows = computed(() => liveRowsOf(alertRows.data.value));
     const locale = getIntlLocale();
 
@@ -1763,20 +1763,6 @@ export default defineComponent({
     const findingContext = computed(() =>
       isFinding.value && contextFlags.value.context ? issueContextOf(findingItem.value) : null,
     );
-    // Whether context comes is known only once the item loads, so the card holds its place throughout.
-    const findingCardShown = computed(() => isFinding.value && contextFlags.value.context);
-    const findingHeld = computed<{ failed: true } | { note: I18nText } | null>(() => {
-      const lookup = findingItemQuery.data.value;
-      if (findingContext.value) return null;
-      if (!lookup) return findingItemQuery.isError.value ? { failed: true } : null;
-      if (isLiveRca(rcaSummary.value)) return { note: t("autoobserve.issueLive.noCauseRunning") };
-      return {
-        note:
-          store.state.zoConfig?.incidents_rca_enabled === true
-            ? t("autoobserve.issueLive.noCause")
-            : t("autoobserve.issueLive.noCauseOff"),
-      };
-    });
     const findingBadge = computed(() =>
       findingContext.value && findingItem.value
         ? securityBadge(t, findingContext.value, issueEndUs(findingItem.value) !== null)
@@ -1914,6 +1900,10 @@ export default defineComponent({
     const correlationChipDimensions = computed<Record<string, string>>(() => {
       const resp = correlationData.value?.correlationData;
       return resp ? buildChipDimensionsFromFilters(resp, semanticGroups.value) : {};
+    });
+    const correlationChipGroups = computed<Record<string, string>>(() => {
+      const resp = correlationData.value?.correlationData;
+      return resp ? chipDimensionGroups(resp, semanticGroups.value) : {};
     });
 
     // Run state, history and report text come from the detail's `rca`; while the
@@ -2303,7 +2293,7 @@ export default defineComponent({
     // Watch for URL route parameter
     watch(
       () => router.currentRoute.value.params.id,
-      (incidentIdFromUrl) => {
+      (incidentIdFromUrl, previousId) => {
         if (incidentIdFromUrl && typeof incidentIdFromUrl === "string") {
           // Load incident from URL route parameter
           // Validate incident ID format (e.g., UUID validation)
@@ -2311,6 +2301,8 @@ export default defineComponent({
             // `?tab=<tab>` opens the page on that tab (`incidentAnalysis` from the list's AI analysis cell).
             // The key is consumed once: dropping it keeps a later reload on the tab the user chose.
             const { tab, ...restQuery } = router.currentRoute.value.query;
+            // The page is reused across incidents, so another incident opens on the first tab.
+            if (previousId && previousId !== incidentIdFromUrl) activeTab.value = tabOrder.value[0];
             if (tab !== undefined) {
               if (isIncidentTab(tab)) {
                 activeTab.value = tab;
@@ -2437,10 +2429,6 @@ export default defineComponent({
       window.removeEventListener("keydown", captureEscapeKey, true);
       window.removeEventListener("keydown", handleEscapeKey);
     });
-
-    const handleSendToAiChat = (value: any, append: boolean = true) => {
-      emit("sendToAiChat", value, append);
-    };
 
     /** The one ack's toast for an acknowledge or unacknowledge; `null` for any other change. */
     const statusToastOf = (
@@ -2806,6 +2794,8 @@ export default defineComponent({
 
     // Humanize key_type for display
     const getCorrelationMethodLabel = (keyType: string | undefined) => {
+      // A finding opens its own incident, so no alert rule correlated it.
+      if (isFinding.value) return t("alerts.incidents.correlatedByFinding");
       switch (keyType?.toLowerCase()) {
         case "primary":
           return t("alerts.incidents.correlatedByServiceDiscovery");
@@ -2819,15 +2809,12 @@ export default defineComponent({
     };
 
     return {
-      findingItem,
-      findingContext,
-      findingCardShown,
-      findingHeld,
       findingBadge,
       firingsChip,
       zone,
       nowMicros,
       momentOf,
+      spanOf,
       services,
       shownServices,
       moreServices,
@@ -2903,6 +2890,7 @@ export default defineComponent({
       correlationData,
       correlationMatchedSetId,
       correlationChipDimensions,
+      correlationChipGroups,
       correlationLoading,
       correlationError,
       telemetryEmptyText,
@@ -2923,7 +2911,6 @@ export default defineComponent({
       correlationLockedReason,
       isCorrelationTab,
       close,
-      handleSendToAiChat,
       acknowledgeIncident,
       resolveIncident,
       reopenIncident,

@@ -267,24 +267,10 @@ test.describe("Service Account for API access", () => {
         // created without roles/groups.
         await expect(pageManager.iamPage.tokenStep1).toBeVisible({ timeout: 10000 });
 
-        // The two grant actions only render on Enterprise/Cloud (showGroupLink =
-        // isEnterprise || isCloud). On an OSS build the nudge is a plain hint with
-        // no links, so gate-skip the label assertions there instead of failing.
+        // Both grant actions render on every edition, locked rather than hidden where RBAC is off.
         const roleLink = pageManager.iamPage.tokenAddToRoleLink;
         const groupLink = pageManager.iamPage.tokenAddToGroupLink;
-        const grantLinksRendered = await roleLink
-            .waitFor({ state: 'visible', timeout: 5000 })
-            .then(() => true)
-            .catch(() => false);
-
-        if (!grantLinksRendered) {
-            testLogger.info('Grant links absent (OSS build) — skipping label assertions');
-            await pageManager.iamPage.tokenDoneButton.click();
-            test.skip(true, 'Token reveal grant links are Enterprise/Cloud-only (showGroupLink=false on OSS)');
-            return;
-        }
-
-        // The grant nudge offers the two actions with the reworded labels.
+        await expect(roleLink).toBeVisible({ timeout: 5000 });
         await expect(groupLink).toBeVisible();
         await expect(roleLink).toContainText('Assign a role');
         await expect(groupLink).toContainText('Add to a user group');

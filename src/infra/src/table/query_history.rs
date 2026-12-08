@@ -85,7 +85,7 @@ pub async fn record_with<C: ConnectionTrait>(
     run: NewRun<'_>,
 ) -> Result<Model, errors::Error> {
     let entry = ActiveModel {
-        id: Set(config::ider::uuid()),
+        id: Set(config::ider::ksuid()),
         org_id: Set(run.org_id.to_string()),
         user_email: Set(run.user_email.to_string()),
         query: Set(run.query.to_string()),
@@ -852,10 +852,10 @@ mod tests {
         let ids: Vec<String> = all(&db, A).await.into_iter().map(|r| r.id).collect();
         assert_eq!(ids.len() as u64, MAX_UNSTARRED_PER_SOURCE);
         assert!(
-            !ids.contains(&"r0001".to_string()),
+            !ids.iter().any(|i| i == "r0001"),
             "lowest updated_at is pruned"
         );
-        assert!(ids.contains(&"r0002".to_string()));
+        assert!(ids.iter().any(|i| i == "r0002"));
     }
 
     #[tokio::test]

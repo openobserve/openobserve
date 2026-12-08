@@ -1,5 +1,6 @@
 import { generateTraceContext } from "@/utils/zincutils";
 import http from "./http";
+import { hasQueryManager } from "@/utils/queryManager";
 
 const stream = {
   // HTTP/2 streaming search endpoint with SSE
@@ -95,15 +96,16 @@ const stream = {
     clear_cache?: boolean;
     signal?: AbortSignal;
   }) => {
-    if (!traceId) {
-      traceId = generateTraceContext()?.traceId;
-    }
+    const trace = generateTraceContext();
+    traceId ||= trace.traceId;
 
     const use_cache: boolean =
       (window as any).use_cache !== undefined ? (window as any).use_cache : true;
 
     const url = `/api/${org_identifier}/_search_stream?type=${page_type}&search_type=${search_type}&use_cache=${use_cache}&trace_id=${traceId}&clear_cache=${clear_cache}`;
-    return signal ? http().post(url, query, { signal }) : http().post(url, query);
+    // The server takes the trace id (used by cancel) only from a header, not from `trace_id=`.
+    const client = http({ headers: { traceparent: `00-${traceId}-${trace.spanId}-01` } });
+    return signal ? client.post(url, query, { signal }) : client.post(url, query);
   },
 
   // Start a streaming multi-stream search request
@@ -217,6 +219,7 @@ const stream = {
     org_identifier: string;
     traceId: string;
   }) => {
+    if (!hasQueryManager()) throw new Error("Query manager is not available");
     const url = `/api/${org_identifier}/query_manager/cancel`;
     return http().put(url, [{ trace_id: traceId, org_id: org_identifier }]);
   },

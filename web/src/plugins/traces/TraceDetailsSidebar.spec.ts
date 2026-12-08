@@ -91,6 +91,7 @@ vi.mock("@/composables/useServiceCorrelation", () => ({
     findRelatedTelemetry: mockFindRelatedTelemetry,
     loadSemanticGroups: mockLoadSemanticGroups,
     semanticGroups: { value: [] },
+    error: { value: null },
   }),
 }));
 
@@ -110,6 +111,9 @@ import config from "@/aws-exports";
 import i18n from "@/locales";
 import router from "@/test/unit/helpers/router";
 import { queryClient } from "@/composables/query/queryClient";
+import { takeHandoff } from "@/enterprise/views/AIObservability/playgroundHandoff";
+// The sidebar lazy-loads this on click; loaded ahead, one flush settles that import.
+import "@/enterprise/views/AIObservability/playgroundRoutes";
 import { createStore } from "vuex";
 
 // CSS.supports is not available in jsdom but used by TenstackTable
@@ -804,6 +808,105 @@ describe("TraceDetailsSidebar", async () => {
         expect(mockNavigateToCorrelatedLogs.mock.calls[0][0].traceTimeRange).toEqual({
           startTime: 1_000_000_000 - bufferUs,
           endTime: 1_002_000_000 + bufferUs,
+        });
+      });
+
+      it("leaves check_data to the metrics tab, over the window its panels query", async () => {
+        mockFindRelatedTelemetry.mockResolvedValueOnce({
+          correlationData: {
+            service_name: "svc",
+            matched_dimensions: {},
+            related_streams: {
+              logs: [{ stream_name: "app_logs", filters: {} }],
+              metrics: [],
+              traces: [],
+              profiles: [],
+            },
+          },
+        });
+
+        await viewLogsWrapper.vm.viewSpanLogs();
+        await flushPromises();
+
+        expect(mockFindRelatedTelemetry.mock.lastCall![5].checkData).toBeFalsy();
+        const { timeRange, checkMetricData } = mockNavigateToCorrelatedLogs.mock.calls[0][0];
+        // The streams were found over the window the charts and the check use.
+        expect(mockFindRelatedTelemetry.mock.lastCall![4]).toEqual({
+          start: timeRange.startTime,
+          end: timeRange.endTime,
+        });
+        const { signal } = new AbortController();
+        await checkMetricData(timeRange, ["cpu_usage"], signal);
+        expect(mockFindRelatedTelemetry.mock.lastCall!.slice(4)).toEqual([
+          { start: timeRange.startTime, end: timeRange.endTime },
+          expect.objectContaining({ checkData: true, checkStreams: ["cpu_usage"], signal }),
+        ]);
+      });
+
+      describe("picking one of the places", () => {
+        const places = [{ "k8s-cluster": "c1" }, { "k8s-cluster": "c2" }];
+        const answer = (stream: string, ambiguous = places) => ({
+          correlationData: {
+            service_name: "svc",
+            matched_dimensions: {},
+            ambiguous_locations: ambiguous,
+            related_streams: {
+              logs: [{ stream_name: stream, filters: {} }],
+              metrics: [],
+              traces: [],
+              profiles: [],
+            },
+          },
+        });
+        const everyPlace = async () => {
+          mockFindRelatedTelemetry.mockResolvedValueOnce(answer("all_logs"));
+          await viewLogsWrapper.vm.viewSpanLogs();
+          await flushPromises();
+          return viewLogsWrapper.vm.correlationProps.placeScope;
+        };
+        afterEach(() => {
+          mockFindRelatedTelemetry.mockReset();
+          mockFindRelatedTelemetry.mockResolvedValue(null);
+        });
+
+        it("shows the loading state, and the latest pick wins", async () => {
+          const scope = await everyPlace();
+          const pending: Record<string, (v: any) => void> = {};
+          mockFindRelatedTelemetry.mockImplementation(
+            (...args: any[]) =>
+              new Promise((resolve) => (pending[args[5].place["k8s-cluster"]] = resolve)),
+          );
+          scope.choose(places[0]);
+          await flushPromises();
+          expect(viewLogsWrapper.vm.correlationProps).toBeNull();
+          expect(viewLogsWrapper.vm.correlationLoading).toBe(true);
+          // A tab opened meanwhile waits for the pick instead of asking for every place again.
+          await viewLogsWrapper.setProps({ activeTab: "correlated-metrics" });
+          scope.choose(places[1]);
+          await flushPromises();
+          expect(mockFindRelatedTelemetry).toHaveBeenCalledTimes(3);
+
+          pending.c2(answer("c2_logs", []));
+          pending.c1(answer("c1_logs", []));
+          await flushPromises();
+          expect(viewLogsWrapper.vm.correlationProps.logStreams[0].stream_name).toBe("c2_logs");
+          expect(viewLogsWrapper.vm.correlationProps.placeScope.chosen).toEqual(places[1]);
+          expect(viewLogsWrapper.vm.correlationLoading).toBe(false);
+        });
+
+        it("goes back to every place with a warning when the picked one has nothing", async () => {
+          const scope = await everyPlace();
+          mockFindRelatedTelemetry.mockResolvedValueOnce(null);
+          scope.choose(places[0]);
+          await flushPromises();
+
+          expect(viewLogsWrapper.vm.correlationProps.logStreams[0].stream_name).toBe("all_logs");
+          expect(viewLogsWrapper.vm.correlationProps.placeScope.chosen).toBeNull();
+          const [notice] = mockToast.mock.lastCall!;
+          expect({ ...notice, message: String(notice.message) }).toEqual({
+            variant: "warning",
+            message: "Nothing related found in c1.",
+          });
         });
       });
 
@@ -2139,6 +2242,13 @@ describe("TraceDetailsSidebar", async () => {
       expect(result).toBe(displayValue);
     });
 
+    it("should return a real null for a null attribute the table shows as the text null", async () => {
+      await wrapper.setProps({ span: { ...mockSpan, db_name: null, db_label: "null" } });
+      await flushPromises();
+      expect(wrapper.vm.getFilterValue("db_name", "null")).toBeNull();
+      expect(wrapper.vm.getFilterValue("db_label", "null")).toBe("null");
+    });
+
     it("should return raw start_time value when _start_time_ns is absent", () => {
       // mockSpan has start_time but not _start_time_ns, so the ?? chain
       // returns span.start_time (the raw nanosecond value)
@@ -3108,10 +3218,9 @@ describe("TraceDetailsSidebar — correlation license lock", () => {
     await flushPromises();
     expect(w.find(LOGS_TAB).attributes("suffix-icon")).toBeUndefined();
     expect(mockFindRelatedTelemetry).toHaveBeenCalled();
-    const spanStartUs = mockSpan.start_time / 1000;
     expect(mockFindRelatedTelemetry.mock.calls[0][4]).toEqual({
-      start: spanStartUs - 300_000_000,
-      end: spanStartUs + 300_000_000,
+      start: mockSpan.start_time / 1000 - 300_000_000,
+      end: Math.floor(mockSpan.end_time / 1000) + 300_000_000,
     });
     w.unmount();
   });
@@ -3219,6 +3328,63 @@ describe("TraceDetailsSidebar — logs license lock", () => {
     await flushPromises();
     expect(w.vm.logsLocked).toBe(false);
     expect(w.vm.viewLogsTooltipContent).toBe("View Logs");
+    w.unmount();
+  });
+});
+
+describe("TraceDetailsSidebar — Open in Playground", () => {
+  const PLAYGROUND = '[data-test="trace-details-sidebar-playground-span-btn"]';
+
+  const llmSpan = {
+    ...mockSpan,
+    gen_ai_operation_name: "chat",
+    gen_ai_response_model: "gpt-4",
+    gen_ai_input_messages: JSON.stringify([{ role: "user", content: "Hello" }]),
+  };
+
+  it("shows an icon button named Open in Playground for an LLM span that carries a conversation", () => {
+    const w = mountSidebar({ span: llmSpan, showAnnotateButtons: true });
+    expect(w.find(PLAYGROUND).attributes("aria-label")).toBe("Open in Playground");
+    w.unmount();
+  });
+
+  it.each([
+    ["the parent has not turned the trace actions on", { span: llmSpan }],
+    [
+      "the span is not an LLM span",
+      { span: { ...mockSpan, attributes_prompt: "Hello" }, showAnnotateButtons: true },
+    ],
+    [
+      "the LLM span carries no conversation",
+      {
+        span: { ...mockSpan, gen_ai_operation_name: "chat", gen_ai_response_model: "gpt-4" },
+        showAnnotateButtons: true,
+      },
+    ],
+  ])("is absent when %s", (_reason, props) => {
+    const w = mountSidebar(props);
+    expect(w.find(PLAYGROUND).exists()).toBe(false);
+    w.unmount();
+  });
+
+  it("hands the span's conversation over and opens the Playground on click", async () => {
+    const pushSpy = vi.spyOn(router, "push").mockResolvedValue(undefined);
+    const w = mountSidebar({ span: llmSpan, showAnnotateButtons: true });
+
+    await w.find(PLAYGROUND).trigger("click");
+    await flushPromises();
+
+    expect(pushSpy).toHaveBeenCalledWith({
+      name: "aiPlayground",
+      query: { org_identifier: "test-org", from: "span" },
+    });
+    const handoff = takeHandoff();
+    expect(handoff?.sourceId).toBe(llmSpan.span_id);
+    expect(handoff?.messages).toContainEqual(
+      expect.objectContaining({ role: "user", content: "Hello" }),
+    );
+
+    pushSpy.mockRestore();
     w.unmount();
   });
 });

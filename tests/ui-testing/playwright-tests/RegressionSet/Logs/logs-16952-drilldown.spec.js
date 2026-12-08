@@ -7,19 +7,26 @@ const testLogger = require("../../utils/test-logger.js");
 const PageManager = require("../../../pages/page-manager.js");
 const {
   TracesRegressionPage,
-  slantedLabelLegendOverlaps,
 } = require("../../../pages/tracesPages/tracesRegressionPage.js");
 const {
   uniqueTraceStream,
   ingestLogsAndWait,
   deleteTraceStream,
   drillDownLogRows,
+  brushComparisonRows,
 } = require("../../../pages/tracesPages/tracesFixtures.js");
+const { searchStream } = require("../../utils/traces-api.js");
+const { deleteStreamOrFail } = require("../../utils/auto-run-helpers.js");
+const { getOrgIdentifier } = require("../../utils/cloud-auth.js");
+const { decodedSqlOf } = require("../../../pages/tracesPages/tracesPage.js");
+const {
+  DRILL_DOWN_SELECTION_WINDOW,
+} = require("../../../pages/logsPages/logsPage.js");
 
-// Drill down is the Logs page's view of plugins/traces/metrics/TracesAnalysisDashboard.vue.
+// Drill down is the Logs page's web/src/plugins/logs/drilldown/LogsDrillDown.vue; a sidebar checkbox shows and keeps a field.
 const ROWS = 40;
 const FIELDS = ["level", "svc_name", "reason", "msg", "code"];
-test.describe("Drill down dimensions and empty states (#16952)", () => {
+test.describe("Drill down kept fields and empty states (#16952)", () => {
   test.describe.configure({ mode: "serial" });
   const stream = uniqueTraceStream("16952");
   let tr;
@@ -45,7 +52,7 @@ test.describe("Drill down dimensions and empty states (#16952)", () => {
   });
 
   test(
-    "clicking a dimension's name selects it and charts it, and clicking again removes it",
+    "ticking a field shows its panel, and unticking removes it",
     {
       tag: ["@bug-16952", "@P2", "@regression", "@logsRegression"],
     },
@@ -55,60 +62,38 @@ test.describe("Drill down dimensions and empty states (#16952)", () => {
       await tr.openDrillDown();
       await tr.waitForDrillDownDashboard();
 
-      const selected = await tr.selectedDimensionNames();
-      const field = FIELDS.find((f) => !selected.includes(f));
+      const checked = await pm.logsPage.getDrillDownCheckedFields();
+      const field = FIELDS.find((f) => !checked.includes(f));
       expect(
         field,
-        `Precondition: one seeded field must start unselected (selected: ${selected})`,
+        `Precondition: one seeded field must start unticked (ticked: ${checked})`,
       ).toBeTruthy();
 
-      const charted = tr.waitForSearchMentioning(field);
-      await tr.clickDimensionName(field);
+      await tr.untilSearchesSettle(() =>
+        pm.logsPage.toggleDrillDownField(field),
+      );
       await expect
-        .poll(() => tr.isDimensionSelected(field), {
-          message: `clicking the name "${field}" must select it`,
+        .poll(() => pm.logsPage.getDrillDownCheckedFields(), {
+          message: `ticking "${field}" must keep it`,
         })
-        .toBe(true);
-      expect(
-        await charted,
-        `selecting "${field}" by its name must query that dimension for its chart`,
-      ).toBe(true);
+        .toContain(field);
+      await expect
+        .poll(() => pm.logsPage.getDrillDownCardFields(), {
+          message: `ticking "${field}" must show its panel`,
+        })
+        .toContain(field);
 
-      await tr.clickDimensionName(field);
+      await pm.logsPage.toggleDrillDownField(field);
       await expect
-        .poll(() => tr.isDimensionSelected(field), {
-          message: `clicking the name "${field}" again must unselect it`,
+        .poll(() => pm.logsPage.getDrillDownCheckedFields(), {
+          message: `unticking "${field}" must drop it`,
         })
-        .toBe(false);
+        .not.toContain(field);
     },
   );
 
   test(
-    "unselecting every dimension shows the illustrated empty state with its hint",
-    {
-      tag: ["@bug-16952", "@P2", "@regression", "@logsRegression"],
-    },
-    async ({ page }) => {
-      await tr.openLogs(stream);
-      await tr.runLogsSearch();
-      await tr.openDrillDown();
-      await tr.waitForDrillDownDashboard();
-
-      for (const field of await tr.selectedDimensionNames())
-        await tr.dimensionCheckbox(field).click();
-      await expect.poll(() => tr.selectedDimensionNames()).toEqual([]);
-
-      const empty = pm.logsPage.drillDownNoDimensionsState();
-      await expect(empty).toBeVisible();
-      await expect(
-        empty,
-        "the empty state must say what to do next",
-      ).toContainText("Tick a dimension on the left to compare its values");
-    },
-  );
-
-  test(
-    "Drill down with no results keeps the stream picker inside the Insights header",
+    "Drill down with no results keeps the stream picker and a disabled Compare in its header row",
     {
       tag: ["@bug-16952", "@P2", "@regression", "@logsRegression"],
     },
@@ -117,65 +102,184 @@ test.describe("Drill down dimensions and empty states (#16952)", () => {
       await tr.runLogsSearch();
       await tr.openDrillDown();
 
-      const row = pm.logsPage.drillDownStreamRow();
       await expect(
-        row,
-        "with no results the stream picker row is shown",
+        pm.logsPage.drillDownNoEventsMessage(),
+        "with no results Drill down shows the no-events state",
       ).toBeVisible({ timeout: 15000 });
       await expect(
-        row,
-        "the stream picker must sit in a titled Insights header, not alone in its own bar",
-      ).toContainText("Insights");
+        pm.logsPage.drillDownStreamRow(),
+        "with no results the stream picker row is shown",
+      ).toBeVisible();
+      await expect(
+        pm.logsPage.drillDownStreamRowSelect(),
+        "the row holds the stream picker",
+      ).toBeVisible();
+      await expect(
+        pm.logsPage.drillDownStreamRowCompare(),
+        "Compare holds its place, disabled, so the row does not jump",
+      ).toBeDisabled();
     },
   );
 
   test(
-    "slanted category labels on the comparison charts stay clear of the Baseline/Selected legend",
+    "ticked fields survive a Run, a reload and a time change, and ride in the URL",
     {
-      tag: ["@bug-16952", "@P2", "@regression", "@logsRegression"],
+      tag: ["@bug-16987", "@P2", "@regression", "@logsRegression"],
     },
     async ({ page }) => {
-      // At 1600x900 each comparison panel is short enough for slanted labels to reach the legend.
-      await page.setViewportSize({ width: 1600, height: 900 });
-      await tr.recordCanvasText();
       await tr.openLogs(stream);
       await tr.runLogsSearch();
-      await tr.untilSearchesSettle(() => tr.brushLogsHistogram(0.4, 0.7));
       await tr.openDrillDown();
       await tr.waitForDrillDownDashboard();
-      await expect(
-        pm.logsPage.drillDownSelectedRangeChip(),
-        "Precondition: the brush opens Drill down as a Baseline/Selected comparison",
-      ).toBeVisible();
-      if (!(await tr.isDimensionSelected("reason")))
-        await tr.untilSearchesSettle(() =>
-          tr.dimensionCheckbox("reason").click(),
-        );
 
-      let charts = [];
-      await expect
-        .poll(
-          async () => {
-            charts = (await tr.canvasTextBoxes()).filter(
-              (texts) =>
-                texts.some((t) => t.text === "Baseline") &&
-                texts.some((t) => t.rotated),
-            );
-            return charts.length;
-          },
-          {
-            timeout: 30000,
-            message:
-              "Precondition: a comparison chart with slanted labels and its legend is drawn",
-          },
-        )
-        .toBeGreaterThan(0);
-
-      const overlaps = slantedLabelLegendOverlaps(charts);
+      const initial = await pm.logsPage.getDrillDownCheckedFields();
+      const extra = FIELDS.filter((f) => !initial.includes(f)).slice(0, 2);
       expect(
-        overlaps,
-        "no slanted category label may be drawn over the legend",
-      ).toEqual([]);
+        extra.length,
+        `Precondition: two seeded fields start unticked (ticked: ${initial})`,
+      ).toBe(2);
+      for (const field of extra)
+        await tr.untilSearchesSettle(() =>
+          pm.logsPage.toggleDrillDownField(field),
+        );
+      const picked = [...initial, ...extra].sort();
+      const checkedNow = () => pm.logsPage.getDrillDownCheckedFieldsSorted();
+      await expect.poll(checkedNow).toEqual(picked);
+      await expect
+        .poll(() =>
+          (new URL(page.url()).searchParams.get("drilldown_dims") || "")
+            .split(",")
+            .filter(Boolean)
+            .sort(),
+        )
+        .toEqual(picked);
+
+      await tr.runLogsSearch();
+      await tr.waitForDrillDownDashboard();
+      await expect
+        .poll(checkedNow, { message: "Run must keep the ticked fields" })
+        .toEqual(picked);
+
+      await page.reload();
+      await tr.waitForDrillDownDashboard();
+      await expect
+        .poll(checkedNow, {
+          message: "a reload must restore the ticked fields from the URL",
+        })
+        .toEqual(picked);
+
+      expect(
+        new URL(page.url()).searchParams.get("period"),
+        "Setup: the page opens on the last 6 hours",
+      ).toBe("6h");
+      await pm.logsPage.clickDateTimeButton();
+      const pickedRange = await pm.logsPage.clickRelative1HourOrFallback();
+      await tr.runLogsSearch();
+      await expect
+        .poll(() => new URL(page.url()).searchParams.get("period"), {
+          message: `picking ${pickedRange} must change the time range`,
+        })
+        .toBe(pickedRange === "Last 1 hour" ? "1h" : "15m");
+      await tr.waitForDrillDownDashboard();
+      await expect
+        .poll(checkedNow, { message: "a time change must keep the ticked fields" })
+        .toEqual(picked);
+    },
+  );
+});
+
+const SERVICES = ["api", "web", "db", "auth"];
+test.describe("Drill down after a brush on its strip (#16987)", () => {
+  test.describe.configure({ mode: "serial" });
+  const stream = uniqueTraceStream("16987dd");
+  let tr;
+  let pm;
+
+  test.beforeAll(async ({ request }) => {
+    await ingestLogsAndWait(request, stream, brushComparisonRows(SERVICES));
+  });
+
+  test.afterAll(async ({ request }) => {
+    await deleteStreamOrFail(request, getOrgIdentifier() || "default", stream);
+  });
+
+  test.beforeEach(async ({ page }, testInfo) => {
+    testLogger.testStart(testInfo.title, testInfo.file);
+    await navigateToBase(page);
+    tr = new TracesRegressionPage(page);
+    pm = new PageManager(page);
+  });
+
+  test(
+    "every value keeps its Selection count next to its Baseline count",
+    {
+      tag: ["@bug-16987", "@P2", "@regression", "@logsRegression"],
+    },
+    async ({ page }) => {
+      await tr.openLogs(stream, "status = 500");
+      await tr.runLogsSearch();
+      await tr.openDrillDown();
+      await tr.waitForDrillDownDashboard();
+
+      const compareResponse =
+        pm.logsPage.waitForDrillDownCompareResponse("service");
+      await pm.logsPage.brushDrillDownStrip(0.3, 0.6);
+      await expect
+        .poll(() => new URL(page.url()).searchParams.get("drilldown_sel"), {
+          message: "the brushed window rides in the URL",
+        })
+        .toMatch(/^\d+-\d+$/);
+
+      const response = await compareResponse;
+      expect(response.ok(), "the service panel query succeeds").toBe(true);
+      expect(
+        new URL(response.url()).searchParams.get("search_type"),
+        "a logs panel query is an Insights query",
+      ).toBe("insights");
+      const issued = decodedSqlOf(response.request());
+      const [, selStart, selEnd] = issued.sql
+        .match(DRILL_DOWN_SELECTION_WINDOW)
+        .map(Number);
+      const expected = await searchStream(
+        page.request,
+        `SELECT service, count(*) AS c FROM "${stream}" WHERE status = 500 AND _timestamp >= ${selStart} AND _timestamp <= ${selEnd} GROUP BY service`,
+        { type: "logs", startUs: selStart, endUs: selEnd + 1 },
+      );
+      const expectedSelected = Object.fromEntries(
+        expected.hits.map((h) => [h.service, h.c]),
+      );
+      expect(
+        Object.keys(expectedSelected).sort(),
+        "Precondition: the brushed window holds rows of every service",
+      ).toEqual([...SERVICES].sort());
+
+      // The panel's response is an event stream, so the app's own SQL is replayed over the JSON _search API.
+      const replay = await searchStream(page.request, issued.sql, {
+        type: "logs",
+        startUs: issued.start,
+        endUs: issued.end,
+      });
+      expect(replay.status, "the panel's SQL runs").toBe(200);
+      const countsOf = (series) =>
+        Object.fromEntries(
+          replay.hits
+            .filter((h) => h.series === series && !h.nv)
+            .map((h) => [h.value, Number(h.c)]),
+        );
+      expect(
+        countsOf("selection"),
+        "every service keeps its Selection count",
+      ).toEqual(expectedSelected);
+      expect(
+        Object.keys(countsOf("baseline")).sort(),
+        "every service keeps its Baseline count",
+      ).toEqual([...SERVICES].sort());
+
+      await expect(
+        pm.logsPage.drillDownFieldCardPlot("service"),
+        "the service panel charts its values",
+      ).toBeVisible({ timeout: 30000 });
+      await expect(pm.logsPage.drillDownFieldCardError("service")).toHaveCount(0);
     },
   );
 });

@@ -13,7 +13,10 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! The trace service whose spans carry a record's own dimensions, so correlation can name it.
+//! The service and the place a record's own dimensions single out, so correlation can name them.
+
+#[cfg(any(feature = "enterprise", test))]
+mod place;
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -67,6 +70,8 @@ type CacheKey = (
 type Mapping = Vec<(String, Vec<String>)>;
 /// A stream's scalar fields with the type each is compared by.
 type Fields = Vec<(String, Kind)>;
+/// What a lookup resolved, by semantic id.
+type Answer = BTreeMap<String, String>;
 
 /// How a record value is compared with a field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,27 +124,27 @@ pub enum Spans {
 }
 
 /// Recent lookups with the time each was read and how long it holds.
-struct Lookups(LruCache<CacheKey, (Instant, Duration, Option<String>)>);
+struct Lookups(LruCache<CacheKey, (Instant, Duration, Option<Answer>)>);
 
 impl Lookups {
-    fn get(&mut self, key: &CacheKey, now: Instant) -> Option<Option<String>> {
-        let (at, ttl, service) = self.0.get(key)?;
+    fn get(&mut self, key: &CacheKey, now: Instant) -> Option<Option<Answer>> {
+        let (at, ttl, answer) = self.0.get(key)?;
         if now.duration_since(*at) < *ttl {
-            return Some(service.clone());
+            return Some(answer.clone());
         }
         self.0.pop(key);
         None
     }
 
     /// A late empty answer never replaces a record that a concurrent lookup resolved.
-    fn put(&mut self, key: CacheKey, now: Instant, ttl: Duration, service: Option<String>) {
-        let resolved = |(at, held_ttl, held): &(Instant, Duration, Option<String>)| {
+    fn put(&mut self, key: CacheKey, now: Instant, ttl: Duration, answer: Option<Answer>) {
+        let resolved = |(at, held_ttl, held): &(Instant, Duration, Option<Answer>)| {
             held.is_some() && now.duration_since(*at) < *held_ttl
         };
-        if service.is_none() && self.0.peek(&key).is_some_and(resolved) {
+        if answer.is_none() && self.0.peek(&key).is_some_and(resolved) {
             return;
         }
-        self.0.put(key, (now, ttl, service));
+        self.0.put(key, (now, ttl, answer));
     }
 }
 
@@ -237,25 +242,64 @@ impl Record {
 }
 
 /// The reads a lookup makes, so tests can stand in for the search engine.
-trait TraceSource {
+trait StreamSource {
     /// Each of `streams` with its scalar fields.
-    async fn schemas(&self, streams: &[String]) -> anyhow::Result<Vec<(String, Fields)>>;
+    async fn schemas(
+        &self,
+        stream_type: StreamType,
+        streams: &[String],
+    ) -> anyhow::Result<Vec<(String, Fields)>>;
     async fn search(
         &self,
+        stream_type: StreamType,
         stream: &str,
         sql: String,
         window: (i64, i64),
     ) -> anyhow::Result<Vec<json::Value>>;
 }
 
-/// The org's own trace streams, read in process across every region.
-struct Live<'a>(&'a str);
+/// The org's own streams, read in process across every region until the lookup's hold ends.
+struct Live<'a>(&'a str, Instant);
 
-impl TraceSource for Live<'_> {
-    async fn schemas(&self, streams: &[String]) -> anyhow::Result<Vec<(String, Fields)>> {
+impl<'a> Live<'a> {
+    fn new(org: &'a str) -> Self {
+        Self(org, Instant::now() + TIMEOUT)
+    }
+
+    /// A search the engine itself stops once the hold has given up, in whole seconds.
+    fn request(
+        &self,
+        sql: String,
+        (start_time, end_time): (i64, i64),
+        now: Instant,
+    ) -> search::Request {
+        let left = self.1.saturating_duration_since(now);
+        search::Request {
+            query: search::Query {
+                sql,
+                start_time,
+                end_time,
+                size: MAX_SERVICES as i64 + 1,
+                ..Default::default()
+            },
+            timeout: left.as_millis().div_ceil(1000).max(1) as i64,
+            use_cache: false,
+            regions: vec![],
+            clusters: vec![],
+            ..Default::default()
+        }
+    }
+}
+
+impl StreamSource for Live<'_> {
+    async fn schemas(
+        &self,
+        stream_type: StreamType,
+        streams: &[String],
+    ) -> anyhow::Result<Vec<(String, Fields)>> {
         let mut out = Vec::new();
         for stream in streams {
-            let schema = infra::schema::get(self.0, stream, StreamType::Traces).await?;
+            let schema = infra::schema::get(self.0, stream, stream_type).await?;
             let fields = schema
                 .fields()
                 .iter()
@@ -268,28 +312,45 @@ impl TraceSource for Live<'_> {
 
     async fn search(
         &self,
+        stream_type: StreamType,
         _stream: &str,
         sql: String,
-        (start_time, end_time): (i64, i64),
+        window: (i64, i64),
     ) -> anyhow::Result<Vec<json::Value>> {
-        let request = search::Request {
-            query: search::Query {
-                sql,
-                start_time,
-                end_time,
-                size: MAX_SERVICES as i64 + 1,
-                ..Default::default()
-            },
-            use_cache: false,
-            regions: vec![],
-            clusters: vec![],
-            ..Default::default()
+        let request = self.request(sql, window, Instant::now());
+        let mut pending = Pending {
+            org: self.0,
+            trace_id: config::ider::generate_trace_id(),
+            answered: false,
         };
-        let trace_id = config::ider::generate_trace_id();
         let response =
-            crate::search::search(&trace_id, self.0, StreamType::Traces, None, &request).await?;
-        anyhow::ensure!(!response.is_partial, "partial record trace search");
+            crate::search::search(&pending.trace_id, self.0, stream_type, None, &request).await;
+        pending.answered = true;
+        let response = response?;
+        anyhow::ensure!(!response.is_partial, "partial record search");
         Ok(response.hits)
+    }
+}
+
+/// A search the engine runs in its own task; dropped before it answers, it is cancelled.
+struct Pending<'a> {
+    org: &'a str,
+    trace_id: String,
+    answered: bool,
+}
+
+impl Drop for Pending<'_> {
+    fn drop(&mut self) {
+        if self.answered {
+            return;
+        }
+        let (org_id, trace_id) = (self.org.to_string(), std::mem::take(&mut self.trace_id));
+        tokio::spawn(async move {
+            #[cfg(feature = "enterprise")]
+            let _ = crate::search::cancel_query(&org_id, &trace_id).await;
+            #[cfg(not(feature = "enterprise"))]
+            crate::search::abort_trace_family(&org_id, &trace_id).await;
+        });
     }
 }
 
@@ -319,11 +380,19 @@ pub async fn service_for_record(
     candidates: &[String],
 ) -> Option<String> {
     let record = Record::of(dims, identity, groups);
-    vote(&CACHE, &Live(scope.org), scope, &record, candidates, groups).await
+    vote(
+        &CACHE,
+        &Live::new(scope.org),
+        scope,
+        &record,
+        candidates,
+        groups,
+    )
+    .await
 }
 
-/// `correlate` at `location` once, with the one location service whose spans carry the `record`'s
-/// own dimensions.
+/// `correlate` at `location` as the service the `record` names, else the one its spans single out;
+/// a request's record is first held to the one place it runs at.
 #[cfg(feature = "enterprise")]
 pub async fn correlate_from_source(
     org_id: &str,
@@ -334,7 +403,31 @@ pub async fn correlate_from_source(
     identity: &ServiceIdentityConfig,
     groups: &[FieldAlias],
 ) -> anyhow::Result<Option<config::meta::service_streams::CorrelationResponse>> {
-    use o2_enterprise::enterprise::service_streams::{SourceIdentity, storage::correlate};
+    let answer =
+        correlate_with_places(org_id, reader, location, record, spans, identity, groups).await?;
+    Ok(answer.map(|(response, _)| response))
+}
+
+/// [`correlate_from_source`] with the places its answer's `ambiguous_locations` list.
+#[cfg(feature = "enterprise")]
+pub async fn correlate_with_places(
+    org_id: &str,
+    reader: Reader<'_>,
+    location: &HashMap<String, String>,
+    record: &HashMap<String, String>,
+    spans: Spans,
+    identity: &ServiceIdentityConfig,
+    groups: &[FieldAlias],
+) -> anyhow::Result<
+    Option<(
+        config::meta::service_streams::CorrelationResponse,
+        Vec<o2_enterprise::enterprise::service_streams::ServicePlace>,
+    )>,
+> {
+    use o2_enterprise::enterprise::service_streams::{
+        SourceIdentity,
+        storage::{correlate_location, location_candidates, match_location, named_service_places},
+    };
     let span_window = match spans {
         Spans::Skip => None,
         Spans::Recent => Some((window(None, None, config::utils::time::now_micros()), true)),
@@ -342,31 +435,79 @@ pub async fn correlate_from_source(
     };
     // Only service_optional orgs rank by the source, so only they read spans.
     let spans_vote = identity.service_optional && has_instance_dims(record, identity, groups);
-    let candidate_services = match span_window.filter(|_| spans_vote) {
-        Some(span_window) => span_candidate(
-            org_id,
-            reader,
-            location,
-            record,
-            span_window,
-            identity,
-            groups,
-        )
-        .await
-        .into_iter()
-        .collect(),
-        None => Vec::new(),
-    };
-    let source = SourceIdentity {
-        candidate_services,
+    let mut source = SourceIdentity {
+        candidate_services: Vec::new(),
         service: record
             .get(SERVICE_DIMENSION)
             .map(|value| value.trim())
             .filter(|value| !value.is_empty())
             .map(String::from),
         dims: record.clone(),
+        firing: !matches!(spans, Spans::Window(_)),
     };
-    correlate(org_id, location, identity, groups, Some(&source)).await
+    let Some(mut found) = match_location(org_id, location, identity, groups, Some(&source)).await?
+    else {
+        return Ok(None);
+    };
+    // The rows and the source at the one place of `service` that holds the record's own values.
+    let placed = |service: String, places, mut source: SourceIdentity| async move {
+        // Alert keys must not change with what a search finds, so only a request's record is
+        // placed.
+        let Spans::Window(window) = spans else {
+            return anyhow::Ok(None);
+        };
+        let mut dims = source.dims.clone();
+        dims.insert(SERVICE_DIMENSION.to_string(), service);
+        let place = place::place_for_record(org_id, reader, &dims, places, window, groups).await;
+        let Some(place) = place else {
+            return Ok(None);
+        };
+        let mut location = location.clone();
+        location.extend(place.clone());
+        source.dims.extend(place);
+        let found = match_location(org_id, &location, identity, groups, Some(&source)).await?;
+        Ok(found.map(|found| (found, source)))
+    };
+    let named = named_service_places(&found, groups).filter(|_| !source.firing);
+    let is_named = named.is_some();
+    if let Some((service, places)) = named
+        && let Some(at_place) = placed(service, places, source.clone()).await?
+    {
+        (found, source) = at_place;
+    }
+    // A record is correlated as the service it names, so only one naming none (or a firing) votes.
+    if !is_named && let Some(span_window) = span_window.filter(|_| spans_vote) {
+        source.candidate_services = span_candidate(
+            org_id,
+            reader,
+            location_candidates(&found),
+            &source.dims,
+            span_window,
+            identity,
+            groups,
+        )
+        .await
+        .into_iter()
+        .collect();
+    }
+    let Some((response, places)) =
+        correlate_location(org_id, &found, identity, groups, Some(&source)).await
+    else {
+        return Ok(None);
+    };
+    if !is_named
+        && let Some((found, mut source)) =
+            placed(response.service_name.clone(), places.clone(), source).await?
+    {
+        // The place came from this service's own rows, so a neighbour found only there cannot win.
+        source.candidate_services = vec![response.service_name.clone()];
+        let key = service_key(&response.service_name);
+        let answer = correlate_location(org_id, &found, identity, groups, Some(&source)).await;
+        return Ok(answer
+            .filter(|(placed, _)| service_key(&placed.service_name) == key)
+            .or(Some((response, places))));
+    }
+    Ok(Some((response, places)))
 }
 
 /// The location's service that the spans `reader` may read vote for; a failure gives none.
@@ -374,20 +515,15 @@ pub async fn correlate_from_source(
 async fn span_candidate(
     org_id: &str,
     reader: Reader<'_>,
-    location: &HashMap<String, String>,
+    located: Vec<o2_enterprise::enterprise::service_streams::LocationCandidate>,
     record: &HashMap<String, String>,
     (window, recent): ((i64, i64), bool),
     identity: &ServiceIdentityConfig,
     groups: &[FieldAlias],
 ) -> Option<String> {
-    use o2_enterprise::enterprise::service_streams::storage::location_candidates;
     // The span vote runs a search, so a refused search leaves correlate its other ranks.
     search_service::check_org_search_allowed(org_id).ok()?;
     let started = Instant::now();
-    let located = location_candidates(org_id, location, identity, groups)
-        .await
-        .inspect_err(|e| log::warn!("[correlation] location candidates failed org={org_id}: {e}"))
-        .ok()?;
     // One candidate needs no vote: correlate names it anyway.
     if located.len() < 2 {
         return None;
@@ -439,7 +575,7 @@ async fn readable_trace_streams(
         profiles: vec![],
     };
     let checker = crate::authz::active_checker();
-    crate::authz::readable_related_streams(checker.as_ref(), user_id, org_id, related)
+    crate::authz::legacy_readable_related_streams(checker.as_ref(), user_id, org_id, related)
         .await
         .traces
         .into_iter()
@@ -463,10 +599,10 @@ fn searchable_trace_streams<'a>(
         .collect()
 }
 
-/// [`resolve`], cached per fixed window, stream set and alias mapping.
+/// [`lookup`], cached per fixed window, stream set and alias mapping.
 async fn vote(
     cache: &Mutex<Lookups>,
-    source: &impl TraceSource,
+    source: &impl StreamSource,
     scope: &Scope<'_>,
     record: &Record,
     candidates: &[String],
@@ -501,6 +637,27 @@ async fn vote(
         mapping,
         record.set_ids(),
     );
+    let read = async {
+        let (service, searches) =
+            lookup(record, candidates, &streams, window, groups, source).await?;
+        let answer = service.map(|name| Answer::from([(SERVICE_DIMENSION.to_string(), name)]));
+        Ok((answer, searches))
+    };
+    // A firing's last hour already holds the spans that would name its service.
+    held(cache, key, scope.recent, Some(FAIL_TTL), read)
+        .await?
+        .remove(SERVICE_DIMENSION)
+}
+
+/// `read` under the timeout, cached by `key`; a failure is logged, answers nothing and is kept for
+/// `fail_ttl`, never when that is `None`.
+async fn held(
+    cache: &Mutex<Lookups>,
+    key: CacheKey,
+    hold_misses: bool,
+    fail_ttl: Option<Duration>,
+    read: impl Future<Output = anyhow::Result<(Option<Answer>, usize)>>,
+) -> Option<Answer> {
     let started = Instant::now();
     if let Some(held) = cache
         .lock()
@@ -509,50 +666,33 @@ async fn vote(
     {
         return held;
     }
-    let org = scope.org;
-    let (service, ttl) =
-        match resolve(org, record, candidates, &streams, window, groups, source).await {
-            Some((service, searches)) => {
-                log::debug!(
-                    "[correlation] record lookup org={org} searches={searches} service={service:?} \
-                     took={:?}",
-                    started.elapsed()
-                );
-                // A firing's last hour already holds the spans that would name its service.
-                let held = service.is_some() || scope.recent;
-                (service, if held { HIT_TTL } else { MISS_TTL })
-            }
-            None => (None, FAIL_TTL),
-        };
-    cache
-        .lock()
-        .expect("record services cache")
-        .put(key, Instant::now(), ttl, service.clone());
-    service
-}
-
-/// [`lookup`] under the timeout; `None` after a failure, which is logged.
-async fn resolve(
-    org: &str,
-    record: &Record,
-    candidates: &[String],
-    streams: &[String],
-    window: (i64, i64),
-    groups: &[FieldAlias],
-    source: &impl TraceSource,
-) -> Option<(Option<String>, usize)> {
-    let read = lookup(record, candidates, streams, window, groups, source);
-    match tokio::time::timeout(TIMEOUT, read).await {
-        Ok(Ok(found)) => Some(found),
+    let org = key.0.clone();
+    let (answer, ttl) = match tokio::time::timeout(TIMEOUT, read).await {
+        Ok(Ok((answer, searches))) => {
+            log::debug!(
+                "[correlation] record lookup org={org} searches={searches} answer={answer:?} \
+                 took={:?}",
+                started.elapsed()
+            );
+            let held = answer.is_some() || hold_misses;
+            (answer, Some(if held { HIT_TTL } else { MISS_TTL }))
+        }
         Ok(Err(e)) => {
             log::warn!("[correlation] record lookup failed org={org}: {e}");
-            None
+            (None, fail_ttl)
         }
         Err(_) => {
             log::warn!("[correlation] record lookup timed out org={org} after {TIMEOUT:?}");
-            None
+            (None, fail_ttl)
         }
+    };
+    if let Some(ttl) = ttl {
+        cache
+            .lock()
+            .expect("record services cache")
+            .put(key, Instant::now(), ttl, answer.clone());
     }
+    answer
 }
 
 /// Per record dimension, the candidates whose spans show it in any stream; see [`decisive`].
@@ -562,15 +702,18 @@ async fn lookup(
     streams: &[String],
     window: (i64, i64),
     groups: &[FieldAlias],
-    source: &impl TraceSource,
+    source: &impl StreamSource,
 ) -> anyhow::Result<(Option<String>, usize)> {
     let keys: BTreeSet<String> = candidates.iter().map(|name| service_key(name)).collect();
-    let schemas = source.schemas(streams).await?;
+    let schemas = source.schemas(StreamType::Traces, streams).await?;
     let searches: Vec<_> = schemas
         .iter()
         .filter_map(|(stream, fields)| {
             let (sql, counted) = stream_sql(record, &keys, groups, stream, fields)?;
-            Some(async move { anyhow::Ok((counted, source.search(stream, sql, window).await?)) })
+            Some(async move {
+                let hits = source.search(StreamType::Traces, stream, sql, window);
+                anyhow::Ok((counted, hits.await?))
+            })
         })
         .collect();
     let count = searches.len();
@@ -824,7 +967,10 @@ mod tests {
     use config::meta::correlation::IdentitySet;
     use datafusion::prelude::SessionContext;
 
-    use super::*;
+    use super::{
+        place::{Place, resolve_place},
+        *,
+    };
 
     /// Fields the fake streams hold as numbers rather than text.
     const NUMBERS: [(&str, DataType); 2] = [
@@ -839,6 +985,8 @@ mod tests {
     struct Fake {
         streams: Vec<Stream>,
         fail: bool,
+        /// Answers each search's rows in reverse, as an engine may.
+        reversed: bool,
         searched: Mutex<Vec<String>>,
         windows: Mutex<Vec<(i64, i64)>>,
     }
@@ -848,14 +996,19 @@ mod tests {
             Self {
                 streams: streams(),
                 fail,
+                reversed: false,
                 searched: Mutex::default(),
                 windows: Mutex::default(),
             }
         }
     }
 
-    impl TraceSource for Fake {
-        async fn schemas(&self, streams: &[String]) -> anyhow::Result<Vec<(String, Fields)>> {
+    impl StreamSource for Fake {
+        async fn schemas(
+            &self,
+            _: StreamType,
+            streams: &[String],
+        ) -> anyhow::Result<Vec<(String, Fields)>> {
             Ok(self
                 .streams
                 .iter()
@@ -871,6 +1024,7 @@ mod tests {
 
         async fn search(
             &self,
+            _: StreamType,
             stream: &str,
             sql: String,
             window: (i64, i64),
@@ -895,18 +1049,24 @@ mod tests {
             ctx.register_batch(stream, RecordBatch::try_new(Arc::new(schema), columns)?)?;
             let mut hits = Vec::new();
             for batch in ctx.sql(&sql).await?.collect().await? {
-                let service = cast(batch.column_by_name("service").unwrap(), &DataType::Utf8)?;
-                let service = service.as_any().downcast_ref::<StringArray>().unwrap();
                 for row in 0..batch.num_rows() {
                     let mut hit = json::Map::new();
-                    hit.insert("service".into(), service.value(row).into());
-                    for (i, field) in batch.schema().fields().iter().enumerate().skip(1) {
-                        let n = cast(batch.column(i), &DataType::Int64)?;
-                        let n = n.as_any().downcast_ref::<Int64Array>().unwrap().value(row);
-                        hit.insert(field.name().clone(), n.into());
+                    for (i, field) in batch.schema().fields().iter().enumerate() {
+                        let value = if *field.data_type() == DataType::Int64 {
+                            let n = batch.column(i).as_any().downcast_ref::<Int64Array>();
+                            n.unwrap().value(row).into()
+                        } else {
+                            let text = cast(batch.column(i), &DataType::Utf8)?;
+                            let text = text.as_any().downcast_ref::<StringArray>().unwrap();
+                            text.value(row).into()
+                        };
+                        hit.insert(field.name().clone(), value);
                     }
                     hits.push(json::Value::Object(hit));
                 }
+            }
+            if self.reversed {
+                hits.reverse();
             }
             Ok(hits)
         }
@@ -1010,6 +1170,51 @@ mod tests {
                 vec![vec![Some("o2-router".into()), Some("q-0".into())]],
             ),
             (
+                "usage".into(),
+                vec![
+                    "k8s_cluster",
+                    "service_k8s_namespace_name",
+                    "k8s_pod_name",
+                    "rack_id",
+                    "http_status",
+                ],
+                [
+                    ["c1", "obs", "db-0", "r9", "200"],
+                    ["C2", "obs", "db-0", "r2", "200"],
+                    ["C2", "obs", "web-7f", "r2", "200"],
+                    ["c2", "obs", "web-7f", "r2", "200"],
+                    ["c1", "shop", "web-7f", "r1", "200"],
+                    ["c3", "obs", "other-0", "r1", "200"],
+                    ["c1.service", "obs", "unit-0", "r1", "200"],
+                ]
+                .map(|row| row.map(|value| Some(value.to_string())).to_vec())
+                .to_vec(),
+            ),
+            (
+                // More spellings of one place than a page holds.
+                "crowded".into(),
+                vec!["k8s_cluster", "service_k8s_namespace_name", "rack_id"],
+                (0..=MAX_SERVICES)
+                    .map(|i| {
+                        let cluster = format!("{}c1", " ".repeat(i));
+                        vec![Some(cluster), Some("obs".into()), Some("r5".into())]
+                    })
+                    .collect(),
+            ),
+            (
+                "pods".into(),
+                vec!["k8s_cluster", "k8s_pod_name"],
+                vec![
+                    vec![Some("C2".into()), Some("db-0".into())],
+                    vec![Some("C2".into()), Some("solo-0".into())],
+                ],
+            ),
+            (
+                "seats".into(),
+                vec!["k8s_cluster", "k8s_pod_name"],
+                vec![vec![Some("c1".into()), Some("other-0".into())]],
+            ),
+            (
                 "crowd".into(),
                 vec!["service_name", "shelf_id", "bin_id"],
                 crowd,
@@ -1062,8 +1267,8 @@ mod tests {
         let crowd: Vec<String> = (0..=MAX_SERVICES).map(|i| format!("s{i:02}")).collect();
         let rows: Vec<Row> = vec![
             (
-                "the pod's vote beats the service label, a cluster-less stream is skipped",
-                with(&[("k8s_pod_name", "q-0"), ("service", "openobserve")]),
+                "the pod's vote names its service, a cluster-less stream is skipped",
+                with(&[("k8s_pod_name", "q-0")]),
                 o2.clone(),
                 false,
                 Some("O2-Querier "),
@@ -1176,6 +1381,343 @@ mod tests {
         }
     }
 
+    /// A service seen in several clusters, whose record names none of them.
+    #[tokio::test]
+    async fn the_one_place_that_holds_the_records_values_is_its_place() {
+        /// How the searches end: an answer, an error, or a page too full to show every place.
+        #[derive(Clone, Copy, PartialEq)]
+        enum Search {
+            Answers,
+            Fails,
+            FullPage,
+        }
+        let shared = ["usage"].as_slice();
+        // (case, record dims, streams of c1 and of c2, how the search ends, want, streams searched)
+        type Row = (
+            &'static str,
+            Vec<(&'static str, &'static str)>,
+            [&'static [&'static str]; 2],
+            Search,
+            Option<&'static str>,
+            Vec<&'static str>,
+        );
+        let rows: Vec<Row> = vec![
+            (
+                "one place holds the value, answered as the stream spells it",
+                vec![("k8s_pod_name", "web-7f"), ("http-status", "200")],
+                [shared, shared],
+                Search::Answers,
+                Some("C2"),
+                vec!["usage"],
+            ),
+            (
+                "a custom dimension places it with no code for it",
+                vec![("rack", "r9")],
+                [shared, shared],
+                Search::Answers,
+                Some("c1"),
+                vec!["usage"],
+            ),
+            (
+                "the same value in both places",
+                vec![("k8s-pod-name", "db-0")],
+                [shared, shared],
+                Search::Answers,
+                None,
+                vec!["usage"],
+            ),
+            (
+                "dimensions that name different places",
+                vec![("k8s-pod-name", "web-7f"), ("rack", "r9")],
+                [shared, shared],
+                Search::Answers,
+                None,
+                vec!["usage"],
+            ),
+            (
+                "the value runs only outside the candidate places",
+                vec![("k8s-pod-name", "other-0")],
+                [shared, shared],
+                Search::Answers,
+                None,
+                vec!["usage"],
+            ),
+            (
+                "a cluster whose name only adds a unit suffix is another place",
+                vec![("k8s-pod-name", "unit-0")],
+                [shared, shared],
+                Search::Answers,
+                None,
+                vec!["usage"],
+            ),
+            (
+                "one value of the record is missing where another singles the place out",
+                vec![("rack", "r9"), ("k8s-pod-name", "gone-0")],
+                [shared, shared],
+                Search::Answers,
+                Some("c1"),
+                vec!["usage"],
+            ),
+            (
+                "more of the record's values are missing there than single it out",
+                vec![
+                    ("rack", "r9"),
+                    ("k8s-pod-name", "gone-0"),
+                    ("http-status", "500"),
+                ],
+                [shared, shared],
+                Search::Answers,
+                None,
+                vec!["usage"],
+            ),
+            (
+                "no field besides the service and the place's own",
+                vec![("service", "web"), ("k8s-namespace", "obs")],
+                [shared, shared],
+                Search::Answers,
+                None,
+                vec![],
+            ),
+            (
+                "a dimension the other place's streams lack cannot rule it out",
+                vec![("k8s-pod-name", "db-0"), ("rack", "r9")],
+                [shared, &["pods"]],
+                Search::Answers,
+                None,
+                vec!["pods", "usage"],
+            ),
+            (
+                "a third stream with the same fields holds the value in the other place",
+                vec![("k8s-pod-name", "db-0")],
+                [&["pods", "seats", "usage"], &["pods", "seats", "usage"]],
+                Search::Answers,
+                None,
+                vec!["pods", "seats", "usage"],
+            ),
+            (
+                "the value shows in a stream the other place never reports in",
+                vec![("k8s-pod-name", "solo-0")],
+                [shared, &["pods"]],
+                Search::Answers,
+                None,
+                vec!["pods", "usage"],
+            ),
+            (
+                "a stream the other place reports no such dimension in rules nothing out",
+                vec![("k8s-pod-name", "solo-0")],
+                [&["pods", "usage"], &["pods"]],
+                Search::Answers,
+                None,
+                vec!["pods", "usage"],
+            ),
+            (
+                "a neighbour's values in the other place rule nothing out",
+                vec![("k8s-pod-name", "r-0"), ("service", "o2-router")],
+                [&["traces"], &["traces"]],
+                Search::Answers,
+                None,
+                vec!["traces"],
+            ),
+            (
+                "the service's own values in the other place rule it out",
+                vec![("k8s-pod-name", "r-0"), ("service", "beta-querier")],
+                [&["traces"], &["traces"]],
+                Search::Answers,
+                Some("c1"),
+                vec!["traces"],
+            ),
+            (
+                "a place no stream can rule out",
+                vec![("k8s-pod-name", "web-7f")],
+                [shared, &["edge"]],
+                Search::Answers,
+                None,
+                vec![],
+            ),
+            (
+                "a search error places nothing",
+                vec![("k8s-pod-name", "web-7f")],
+                [shared, shared],
+                Search::Fails,
+                None,
+                vec!["usage"],
+            ),
+            (
+                "a page too full to show every place places nothing",
+                vec![("rack", "r5")],
+                [&["crowded"], &["crowded"]],
+                Search::FullPage,
+                None,
+                vec!["crowded"],
+            ),
+        ];
+        let place = |cluster: &str, streams: &[&str]| Place {
+            dims: [("k8s-cluster", cluster), ("k8s-namespace", "obs")]
+                .map(|(id, value)| (id.to_string(), value.to_string()))
+                .into(),
+            streams: streams
+                .iter()
+                .map(|s| (StreamType::Metrics, s.to_string()))
+                .collect(),
+        };
+        for (name, pairs, [first, second], search, want, want_searched) in rows {
+            let places = [place("c1", first), place("c2", second)];
+            let dims = dims(&pairs);
+            let window = (0, WINDOW_US);
+            let fail = search == Search::Fails;
+            // Only an answer is kept; a failed or partial search runs again on the next request.
+            let again = match search {
+                Search::Answers => vec![],
+                Search::Fails | Search::FullPage => want_searched.clone(),
+            };
+            // The engine returns rows in any order, and the answer must not follow it.
+            for reversed in [false, true] {
+                let cache = Mutex::new(Lookups(LruCache::new(CACHE_SIZE)));
+                for searched in [want_searched.clone(), again.clone()] {
+                    let fake = Fake {
+                        reversed,
+                        ..Fake::new(fail)
+                    };
+                    let got =
+                        resolve_place(&cache, &fake, "org", &dims, &places, window, &groups())
+                            .await;
+                    let cluster = got.as_ref().map(|place| place["k8s-cluster"].as_str());
+                    assert_eq!(cluster, want, "{name}, reversed {reversed}");
+                    let read = fake.searched.into_inner().unwrap();
+                    assert_eq!(read, searched, "{name}, reversed {reversed}");
+                }
+            }
+            // A record that names its cluster leaves one place, so there is nothing to search.
+            let cache = Mutex::new(Lookups(LruCache::new(CACHE_SIZE)));
+            let fake = Fake::new(fail);
+            let one = &places[..1];
+            let got = resolve_place(&cache, &fake, "org", &dims, one, window, &groups()).await;
+            assert_eq!(got, None, "{name}");
+            assert!(fake.searched.into_inner().unwrap().is_empty(), "{name}");
+        }
+        // c1 is known by its cluster alone, so its pod in another namespace still counts.
+        let mut places = [place("c1", shared), place("c2", shared)];
+        places[0].dims.remove("k8s-namespace");
+        let cache = Mutex::new(Lookups(LruCache::new(CACHE_SIZE)));
+        let (fake, dims) = (Fake::new(false), dims(&[("k8s-pod-name", "web-7f")]));
+        let window = (0, WINDOW_US);
+        let got = resolve_place(&cache, &fake, "org", &dims, &places, window, &groups()).await;
+        assert_eq!(got, None, "places known by different dimensions");
+        // Moving a stream to the other place is another lookup, though the same streams are read.
+        for lists in [
+            [&["pods", "usage"][..], shared],
+            [shared, &["pods", "usage"]],
+        ] {
+            let fake = Fake::new(false);
+            let places = [place("c1", lists[0]), place("c2", lists[1])];
+            resolve_place(&cache, &fake, "org", &dims, &places, window, &groups()).await;
+            assert!(!fake.searched.into_inner().unwrap().is_empty(), "{lists:?}");
+        }
+        // The key holds a digest of the place listing, so a long listing keeps it as small.
+        let many: Vec<String> = (0..200).map(|i| format!("metric_{i}")).collect();
+        let mut sizes = Vec::new();
+        for extra in [&many[..0], &many[..]] {
+            let cache = Mutex::new(Lookups(LruCache::new(CACHE_SIZE)));
+            let mut places = [place("c1", shared), place("c2", shared)];
+            let extra = extra.iter().map(|s| (StreamType::Metrics, s.clone()));
+            places[1].streams.extend(extra);
+            let fake = Fake::new(false);
+            resolve_place(&cache, &fake, "org", &dims, &places, window, &groups()).await;
+            let held = cache.lock().unwrap();
+            sizes.extend(held.0.iter().map(|(key, _)| format!("{key:?}").len()));
+        }
+        assert_eq!(sizes.len(), 2, "both lookups are kept");
+        assert_eq!(sizes[0], sizes[1], "the key does not grow with the listing");
+    }
+
+    /// A record whose pod places its service in one of two clusters is correlated there, as the
+    /// service it names or, naming none, as the one its location picked.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_record_is_correlated_at_the_place_its_values_prove() {
+        use o2_enterprise::enterprise::service_streams::{
+            ServiceMetadata, ServiceStreams, StreamInfo, cache::update_services_cache,
+        };
+        let stream = |kind, name: &str| StreamInfo::with_type(name.to_string(), kind);
+        let row = |service: &str, place: &[(&str, &str)]| ServiceMetadata {
+            service_name: service.into(),
+            streams: match service {
+                "web" => ServiceStreams {
+                    metrics: [stream(StreamType::Metrics, "usage")].into(),
+                    ..Default::default()
+                },
+                "node-agent" => ServiceStreams {
+                    logs: [stream(StreamType::Logs, "agent_logs")].into(),
+                    ..Default::default()
+                },
+                _ => ServiceStreams {
+                    traces: [stream(StreamType::Traces, "traces")].into(),
+                    ..Default::default()
+                },
+            },
+            last_seen: 0,
+            disambiguation: dims(place),
+            set_id: "k8s".into(),
+            all_dimensions: dims(&[("service", service)]),
+            field_name_mapping: dims(&[("service", "service_name")]),
+        };
+        let at = |cluster| [("k8s-cluster", cluster), ("k8s-namespace", "obs")];
+        // (case, request location, the other services' rows)
+        let cases = [
+            (
+                "the service the record names",
+                vec![("service", "web"), ("k8s-namespace", "obs")],
+                vec![row("o2-querier", &at("c1")), row("beta-querier", &at("c2"))],
+            ),
+            (
+                "naming none, the service its location picked, though a neighbour shares the cluster",
+                vec![("k8s-namespace", "obs")],
+                vec![row("node-agent", &[("k8s-cluster", "c2")])],
+            ),
+        ];
+        let (identity, groups, window) = (identity(), groups(), (0, WINDOW_US));
+        for (i, (name, location, others)) in cases.into_iter().enumerate() {
+            let org = format!("record_placed_{i}");
+            let rows = others
+                .into_iter()
+                .chain([row("web", &at("c1")), row("web", &at("c2"))])
+                .map(|row| (row.get_key().to_cache_key(), row))
+                .collect();
+            update_services_cache(&org, &rows).await;
+            let location = dims(&location);
+            let mut record = location.clone();
+            record.extend(dims(&[("k8s-pod-name", "web-7f"), ("rack", "r1")]));
+
+            // The lookup the request makes for web, read from the fake streams into the shared
+            // cache.
+            let mut placed = record.clone();
+            placed.insert(SERVICE_DIMENSION.into(), "web".into());
+            let fake = Fake::new(false);
+            let places = ["c1", "c2"].map(|cluster| Place {
+                dims: dims(&at(cluster)).into_iter().collect(),
+                streams: [(StreamType::Metrics, "usage".to_string())].into(),
+            });
+            let place = resolve_place(&CACHE, &fake, &org, &placed, &places, window, &groups).await;
+            assert!(place.is_some(), "{name}: the pod runs in one cluster");
+            let spans = Spans::Window(window);
+            let found = correlate_from_source(
+                &org,
+                Reader::System,
+                &location,
+                &record,
+                spans,
+                &identity,
+                &groups,
+            )
+            .await
+            .unwrap()
+            .expect("the service has rows");
+            assert_eq!(found.service_name, "web", "{name}");
+            assert_eq!(found.matched_dimensions["k8s-cluster"], "C2", "{name}");
+            assert!(found.ambiguous_locations.is_empty(), "{name}");
+        }
+    }
+
     #[test]
     fn the_window_is_the_requests_last_hour_else_the_hour_before_now() {
         let hour = WINDOW_US;
@@ -1186,6 +1728,18 @@ mod tests {
             (None, Some(20), (4 * hour, 5 * hour)),
         ] {
             assert_eq!(window(start, end, 5 * hour), want, "{start:?}..{end:?}");
+        }
+    }
+
+    #[test]
+    fn a_search_ends_when_the_lookups_hold_does() {
+        let t0 = Instant::now();
+        let live = Live("org", t0 + TIMEOUT);
+        // (milliseconds left of the hold, the search's own timeout in whole seconds)
+        for (left, want) in [(5_000, 5), (1_200, 2), (0, 1)] {
+            let now = t0 + TIMEOUT - Duration::from_millis(left);
+            let request = live.request(String::new(), (0, 1), now);
+            assert_eq!(request.timeout, want, "{left} ms left");
         }
     }
 
@@ -1210,11 +1764,12 @@ mod tests {
             None,
             "spans that land later are read"
         );
-        cache.put(key.clone(), at(31), HIT_TTL, Some("ingest".into()));
+        let ingest = Answer::from([(SERVICE_DIMENSION.to_string(), "ingest".to_string())]);
+        cache.put(key.clone(), at(31), HIT_TTL, Some(ingest.clone()));
         cache.put(key.clone(), at(32), FAIL_TTL, None);
         assert_eq!(
             cache.get(&key, at(33)),
-            Some(Some("ingest".to_string())),
+            Some(Some(ingest)),
             "a late empty lookup keeps the resolved record"
         );
         assert_eq!(cache.get(&key, at(32 + 600)), None);

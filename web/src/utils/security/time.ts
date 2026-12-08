@@ -23,3 +23,9 @@ export function securityTime(ms: number): string {
     minute: "2-digit",
   });
 }
+
+/** The time of day alone, to the minute, as `securityTime` prints it: "03:59 AM". */
+export function securityClock(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return "—";
+  return new Date(ms).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+}

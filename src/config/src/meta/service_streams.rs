@@ -18,7 +18,7 @@
 //! Types used for service discovery and telemetry correlation.
 //! These are shared between openobserve core and enterprise modules.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -26,7 +26,7 @@ use utoipa::ToSchema;
 use crate::meta::stream::StreamType;
 
 /// Information about a stream where a service was discovered
-#[derive(Clone, Debug, Serialize, Deserialize, ToSchema, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema, Eq)]
 pub struct StreamInfo {
     /// Stream name
     pub stream_name: String,
@@ -58,6 +58,91 @@ pub struct StreamInfo {
     /// Consumers should warn: queries on this stream are wider than the chips imply.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dropped_dimensions: Vec<String>,
+
+    /// Semantic ids the record carries that the filter rule leaves out, so they never narrow
+    /// this stream; unlike `dropped_dimensions`, the stream may well hold them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_applied: Vec<String>,
+
+    /// Metric streams only: whether a row matches the Metrics tab's filters in the window.
+    /// Set only when the caller asked for it and the check finished; absent means unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_data: Option<bool>,
+}
+
+impl StreamInfo {
+    /// Create a new stream info with just the stream name (defaults to Logs type)
+    pub fn new(stream_name: String) -> Self {
+        Self {
+            stream_name,
+            stream_type: StreamType::default(),
+            filters: HashMap::new(),
+            dropped_dimensions: Vec::new(),
+            not_applied: Vec::new(),
+            filter_spellings: HashMap::new(),
+            filter_aliases: HashMap::new(),
+            has_data: None,
+        }
+    }
+
+    /// Create a new stream info with explicit stream type
+    pub fn with_type(stream_name: String, stream_type: StreamType) -> Self {
+        Self {
+            stream_name,
+            stream_type,
+            filters: HashMap::new(),
+            dropped_dimensions: Vec::new(),
+            not_applied: Vec::new(),
+            filter_spellings: HashMap::new(),
+            filter_aliases: HashMap::new(),
+            has_data: None,
+        }
+    }
+
+    /// Create a new stream info with filters (defaults to Logs type)
+    pub fn with_filters(stream_name: String, filters: HashMap<String, String>) -> Self {
+        Self {
+            stream_name,
+            stream_type: StreamType::default(),
+            filters,
+            dropped_dimensions: Vec::new(),
+            not_applied: Vec::new(),
+            filter_spellings: HashMap::new(),
+            filter_aliases: HashMap::new(),
+            has_data: None,
+        }
+    }
+
+    /// Create a new stream info with stream type and filters
+    pub fn with_type_and_filters(
+        stream_name: String,
+        stream_type: StreamType,
+        filters: HashMap<String, String>,
+    ) -> Self {
+        Self {
+            stream_name,
+            stream_type,
+            filters,
+            dropped_dimensions: Vec::new(),
+            not_applied: Vec::new(),
+            filter_spellings: HashMap::new(),
+            filter_aliases: HashMap::new(),
+            has_data: None,
+        }
+    }
+}
+
+impl PartialEq for StreamInfo {
+    // `has_data` is a per-request annotation, so two copies of one stream stay equal across it.
+    fn eq(&self, other: &Self) -> bool {
+        self.stream_name == other.stream_name
+            && self.stream_type == other.stream_type
+            && self.filters == other.filters
+            && self.filter_spellings == other.filter_spellings
+            && self.filter_aliases == other.filter_aliases
+            && self.dropped_dimensions == other.dropped_dimensions
+            && self.not_applied == other.not_applied
+    }
 }
 
 impl std::hash::Hash for StreamInfo {
@@ -74,64 +159,10 @@ impl std::hash::Hash for StreamInfo {
     }
 }
 
-impl StreamInfo {
-    /// Create a new stream info with just the stream name (defaults to Logs type)
-    pub fn new(stream_name: String) -> Self {
-        Self {
-            stream_name,
-            stream_type: StreamType::default(),
-            filters: HashMap::new(),
-            dropped_dimensions: Vec::new(),
-            filter_spellings: HashMap::new(),
-            filter_aliases: HashMap::new(),
-        }
-    }
-
-    /// Create a new stream info with explicit stream type
-    pub fn with_type(stream_name: String, stream_type: StreamType) -> Self {
-        Self {
-            stream_name,
-            stream_type,
-            filters: HashMap::new(),
-            dropped_dimensions: Vec::new(),
-            filter_spellings: HashMap::new(),
-            filter_aliases: HashMap::new(),
-        }
-    }
-
-    /// Create a new stream info with filters (defaults to Logs type)
-    pub fn with_filters(stream_name: String, filters: HashMap<String, String>) -> Self {
-        Self {
-            stream_name,
-            stream_type: StreamType::default(),
-            filters,
-            dropped_dimensions: Vec::new(),
-            filter_spellings: HashMap::new(),
-            filter_aliases: HashMap::new(),
-        }
-    }
-
-    /// Create a new stream info with stream type and filters
-    pub fn with_type_and_filters(
-        stream_name: String,
-        stream_type: StreamType,
-        filters: HashMap<String, String>,
-    ) -> Self {
-        Self {
-            stream_name,
-            stream_type,
-            filters,
-            dropped_dimensions: Vec::new(),
-            filter_spellings: HashMap::new(),
-            filter_aliases: HashMap::new(),
-        }
-    }
-}
-
 /// Response from the correlate API
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CorrelationResponse {
-    /// Matched service name
+    /// Matched service name; empty when no single service can be named
     pub service_name: String,
     /// Dimensions that were used for matching (minimal set)
     pub matched_dimensions: HashMap<String, String>,
@@ -181,6 +212,16 @@ pub struct CorrelationResponse {
     /// Env, else namespace, that tells two keys with the same display name apart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_qualifier: Option<String>,
+    /// The places the service runs at when the record names none of them, set only with
+    /// `service_optional`; `related_streams` then covers them all, not narrowed to any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ambiguous_locations: Vec<BTreeMap<String, String>>,
+    /// Log streams at the location left out because they belong to another named service.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_streams: Vec<SkippedStream>,
+    /// Whether `skipped_streams` was cut to the per-type stream cap.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub skipped_streams_truncated: bool,
 }
 
 impl CorrelationResponse {
@@ -243,10 +284,20 @@ impl CorrelationResponse {
             display_source: None,
             display_candidates: None,
             display_qualifier: None,
+            ambiguous_locations: Vec::new(),
+            skipped_streams: Vec::new(),
+            skipped_streams_truncated: false,
         };
         response.build_all_streams();
         response
     }
+}
+
+/// A log stream a correlation left out, and the service it belongs to
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct SkippedStream {
+    pub stream_name: String,
+    pub service_name: String,
 }
 
 /// Related streams grouped by type
@@ -531,6 +582,41 @@ mod tests {
     }
 
     #[test]
+    fn test_stream_info_has_data_absent_round_trips() {
+        let old: StreamInfo =
+            serde_json::from_str(r#"{"stream_name":"s1","stream_type":"logs"}"#).unwrap();
+        assert_eq!(old.has_data, None);
+        let ser = serde_json::to_string(&old).unwrap();
+        assert!(
+            !ser.contains("has_data"),
+            "an unknown answer stays off the wire"
+        );
+        let round: StreamInfo = serde_json::from_str(&ser).unwrap();
+        assert_eq!(round.has_data, None);
+
+        let mut s = StreamInfo::new("s2".to_string());
+        s.has_data = Some(false);
+        let ser = serde_json::to_string(&s).unwrap();
+        assert!(ser.contains(r#""has_data":false"#));
+        let round: StreamInfo = serde_json::from_str(&ser).unwrap();
+        assert_eq!(round.has_data, Some(false));
+    }
+
+    #[test]
+    fn test_stream_info_has_data_ignored_by_eq_and_hash() {
+        use std::{collections::HashSet, hash::BuildHasher};
+
+        let a = StreamInfo::with_type("s".to_string(), StreamType::Logs);
+        let mut b = a.clone();
+        b.has_data = Some(true);
+        assert_eq!(a, b);
+        let hasher = std::collections::hash_map::RandomState::new();
+        assert_eq!(hasher.hash_one(&a), hasher.hash_one(&b));
+        let set: HashSet<StreamInfo> = [a, b].into_iter().collect();
+        assert_eq!(set.len(), 1);
+    }
+
+    #[test]
     fn test_stream_info_with_type() {
         let stream = StreamInfo::with_type("my_stream".to_string(), StreamType::Metrics);
         assert_eq!(stream.stream_name, "my_stream");
@@ -812,6 +898,9 @@ mod tests {
             display_source: None,
             display_candidates: None,
             display_qualifier: None,
+            ambiguous_locations: Vec::new(),
+            skipped_streams: Vec::new(),
+            skipped_streams_truncated: false,
         };
         let json = serde_json::to_value(&r).unwrap();
         let obj = json.as_object().unwrap();
@@ -840,6 +929,9 @@ mod tests {
             display_source: None,
             display_candidates: None,
             display_qualifier: None,
+            ambiguous_locations: Vec::new(),
+            skipped_streams: Vec::new(),
+            skipped_streams_truncated: false,
         };
         let json = serde_json::to_value(&r).unwrap();
         let obj = json.as_object().unwrap();

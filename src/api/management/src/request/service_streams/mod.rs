@@ -13,6 +13,10 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+// Only the enterprise handler calls it; OSS builds compile it for its tests.
+#[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+mod has_data;
+
 use axum::{
     Json,
     extract::Path,
@@ -69,7 +73,7 @@ struct ServiceRow {
         ("Authorization" = [])
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Service Streams", "operation": "list"}))
     )
 )]
@@ -135,10 +139,11 @@ pub async fn get_dimension_analytics(
     ),
     security(("Authorization" = [])),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Service Streams", "operation": "list"}))
     )
 )]
+#[tracing::instrument(name = "service_streams.list", skip_all)]
 pub async fn list_services(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>,
@@ -147,6 +152,8 @@ pub async fn list_services(
     let _ = &user_email;
     #[cfg(feature = "enterprise")]
     {
+        use tracing::Instrument;
+
         if !check_permissions(
             &org_id,
             &org_id,
@@ -162,13 +169,19 @@ pub async fn list_services(
         {
             return MetaHttpResponse::forbidden("Unauthorized Access");
         }
-        let records = match infra::table::service_streams::list(&org_id).await {
+        let load = tracing::info_span!("db.load");
+        let records = match infra::table::service_streams::list(&org_id)
+            .instrument(load.clone())
+            .await
+        {
             Ok(r) => r.into_iter().filter_map(without_o2_streams).collect(),
             Err(e) => {
                 return MetaHttpResponse::internal_error(format!("Failed to list services: {e}"));
             }
         };
-        let identity_config = db::system_settings::get_service_identity_config(&org_id).await;
+        let identity_config = db::system_settings::get_service_identity_config(&org_id)
+            .instrument(load)
+            .await;
         let records = if identity_config.service_optional {
             o2_enterprise::enterprise::service_streams::storage::merge_by_disambiguation(records)
         } else {
@@ -176,16 +189,23 @@ pub async fn list_services(
         };
         // after the merge, which needs every record's streams to spot a stream-name fallback
         let checker = openobserve_core::authz::active_checker();
-        let records = openobserve_core::authz::readable_service_records(
+        let records = match openobserve_core::authz::readable_service_records(
             checker.as_ref(),
+            openobserve_core::authz::list::SITE_SERVICE_STREAMS,
             &user_email.user_id,
             &org_id,
             records,
         )
-        .await;
+        .instrument(tracing::info_span!("authz.filter"))
+        .await
+        {
+            Ok(records) => records,
+            Err(e) => return openobserve_core::authz::list::authz_unavailable_response(e),
+        };
         openobserve_core::service_identity::display_feed::ensure(&org_id).await;
         // The ids ingest names a service from, set `distinguish_by` included.
         let tracked = &identity_config.naming_alias_ids();
+        let _enrich = tracing::info_span!("enrich").entered();
         let rows: Vec<ServiceRow> = records
             .into_iter()
             .map(|record| {
@@ -288,7 +308,7 @@ pub async fn list_services(
 pub async fn correlate_streams(
     Path(org_id): Path<String>,
     Headers(user_email): Headers<UserEmail>, // Require authentication
-    #[cfg(feature = "enterprise")] Json(req): Json<CorrelationRequest>,
+    #[cfg(feature = "enterprise")] Json(mut req): Json<CorrelationRequest>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
     {
@@ -307,6 +327,10 @@ pub async fn correlate_streams(
         {
             return MetaHttpResponse::forbidden("Unauthorized Access");
         }
+        let cap = o2_enterprise::enterprise::common::config::get_config()
+            .service_streams
+            .max_streams_per_type;
+        has_data::keep_first_check_streams(&mut req, cap);
         let identity_config = db::system_settings::get_service_identity_config(&org_id).await;
         log::debug!(
             "[correlation] Loaded service_identity config for org {}: sets={}, tracked_alias_ids={:?}",
@@ -343,7 +367,7 @@ pub async fn correlate_streams(
         )
         .await
         {
-            Ok(Some(mut response)) => {
+            Ok(Some((mut response, places))) => {
                 log::debug!(
                     "[correlation] success: found match for org_id={}, source_stream={}",
                     org_id,
@@ -354,13 +378,34 @@ pub async fn correlate_streams(
                 response.source_stream = Some(req.source_stream.clone());
                 response.source_type = Some(req.source_type.clone());
                 let checker = openobserve_core::authz::active_checker();
-                response.related_streams = openobserve_core::authz::readable_related_streams(
-                    checker.as_ref(),
-                    &user_email.user_id,
-                    &org_id,
-                    response.related_streams,
+                let (org, user) = (org_id.as_str(), user_email.user_id.as_str());
+                let readable = move |streams: config::meta::service_streams::RelatedStreams| async move {
+                    openobserve_core::authz::readable_related_streams(
+                        checker.as_ref(),
+                        openobserve_core::authz::list::SITE_SERVICE_STREAMS_CORRELATE,
+                        user,
+                        org,
+                        streams,
+                    )
+                    .await
+                };
+                let probe = has_data::LiveProbe {
+                    org_id: org,
+                    user_id: user,
+                };
+                if let Err(e) = has_data::filter_then_annotate(
+                    &req,
+                    &mut response,
+                    &places,
+                    readable,
+                    &probe,
+                    config::utils::time::now_micros(),
+                    has_data::BUDGET,
                 )
-                .await;
+                .await
+                {
+                    return openobserve_core::authz::list::authz_unavailable_response(e);
+                }
                 // all_streams is a flattened copy, so it would still list the dropped streams
                 response.build_all_streams();
                 MetaHttpResponse::json(response)
@@ -422,6 +467,12 @@ pub struct CorrelationRequest {
     /// Correlation window end in microseconds
     #[serde(default)]
     pub end_time: Option<i64>,
+    /// Answer `has_data` per returned metric stream over the window, or the last hour without one
+    #[serde(default)]
+    pub check_data: bool,
+    /// With `check_data`, only these metric streams are checked; every one when absent
+    #[serde(default)]
+    pub check_streams: Option<Vec<String>>,
 }
 
 #[cfg(feature = "enterprise")]
@@ -448,7 +499,7 @@ impl CorrelationRequest {
     ),
     security(("Authorization" = [])),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
         ("x-o2-ratelimit" = json!({"module": "Service Streams", "operation": "list"}))
     )
 )]
@@ -496,7 +547,7 @@ pub async fn get_identity_config(
     ),
     security(("Authorization" = [])),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true})),
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
         ("x-o2-ratelimit" = json!({"module": "Service Streams", "operation": "update"}))
     )
 )]
@@ -784,17 +835,36 @@ async fn correlate_record(
     req: &CorrelationRequest,
     identity_config: &config::meta::correlation::ServiceIdentityConfig,
     semantic_groups: &[config::meta::correlation::FieldAlias],
-) -> anyhow::Result<Option<config::meta::service_streams::CorrelationResponse>> {
-    use o2_enterprise::enterprise::service_streams::storage::correlate;
+) -> anyhow::Result<
+    Option<(
+        config::meta::service_streams::CorrelationResponse,
+        Vec<has_data::PlaceStreams>,
+    )>,
+> {
+    use config::meta::service_streams::CorrelationResponse;
+    use o2_enterprise::enterprise::service_streams::{
+        ServicePlace,
+        storage::{correlate_location, match_location},
+    };
     use openobserve_core::service_identity::signals::record_services::{
-        Reader, Spans, correlate_from_source, window,
+        Reader, Spans, correlate_with_places, window,
+    };
+    let streams_of = |(response, places): (CorrelationResponse, Vec<ServicePlace>)| {
+        let places = places.into_iter().map(|p| (p.location, p.streams));
+        (response, places.collect::<Vec<has_data::PlaceStreams>>())
     };
     let dims = &req.available_dimensions;
     if !req.resolve_from_source {
-        return correlate(org_id, dims, identity_config, semantic_groups, None).await;
+        let Some(found) =
+            match_location(org_id, dims, identity_config, semantic_groups, None).await?
+        else {
+            return Ok(None);
+        };
+        let answer = correlate_location(org_id, &found, identity_config, semantic_groups, None);
+        return Ok(answer.await.map(streams_of));
     }
     let now = config::utils::time::now_micros();
-    correlate_from_source(
+    let answer = correlate_with_places(
         org_id,
         Reader::User(user_id),
         dims,
@@ -803,11 +873,12 @@ async fn correlate_record(
         identity_config,
         semantic_groups,
     )
-    .await
+    .await?;
+    Ok(answer.map(streams_of))
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::HashMap;
 
     use config::meta::{
@@ -819,6 +890,46 @@ mod tests {
     };
 
     use super::{CorrelationRequest, ServiceRow};
+
+    #[cfg(feature = "enterprise")]
+    // Shadow tests share the core slot even when each test uses a separate checker.
+    pub(crate) static SHADOW_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    #[cfg(feature = "enterprise")]
+    pub(crate) fn shadow_list_counts(site: &str, stream_type: StreamType) -> (u64, u64) {
+        use config::metrics::authz::{
+            AUTHZ_LIST_SHADOW_COMPARED_TOTAL, AUTHZ_LIST_SHADOW_MISMATCH_TOTAL,
+        };
+
+        let compared = AUTHZ_LIST_SHADOW_COMPARED_TOTAL.with_label_values(&[site, "list"]);
+        let mismatch = AUTHZ_LIST_SHADOW_MISMATCH_TOTAL.with_label_values(&[
+            site,
+            stream_type.as_str(),
+            "new_allows_more",
+        ]);
+        (compared.get(), mismatch.get())
+    }
+
+    #[cfg(feature = "enterprise")]
+    pub(crate) async fn assert_authz_unavailable(response: axum::response::Response) {
+        assert_eq!(
+            response.status(),
+            axum::http::StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert_eq!(response.headers()["retry-after"], "3");
+        assert_eq!(response.headers()["x-o2-authz"], "unavailable");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({
+                "code": 503,
+                "error_code": "authz_unavailable",
+                "message": "Permission service unavailable, try again",
+            })
+        );
+    }
 
     // -----------------------------------------------------------------------
     // Group A: CorrelationRequest serialization / deserialization
@@ -838,6 +949,7 @@ mod tests {
         assert_eq!(req.source_stream, "default");
         assert_eq!(req.source_type, "logs");
         assert!(!req.resolve_from_source, "an old client keeps today's pick");
+        assert!(!req.check_data, "an old client runs no existence queries");
         assert_eq!(req.available_dimensions.len(), 2);
         assert_eq!(req.available_dimensions.get("k8s-cluster").unwrap(), "prod");
         assert_eq!(
@@ -859,6 +971,8 @@ mod tests {
             source_dimensions: None,
             start_time: None,
             end_time: None,
+            check_data: false,
+            check_streams: None,
         };
 
         let json = serde_json::to_string(&req).unwrap();

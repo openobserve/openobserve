@@ -40,6 +40,8 @@ pub(super) async fn ingest_usages(mut curr_usages: Vec<UsageData>) {
         log::info!("[SELF-REPORTING] Returning as no usages reported ");
         return;
     }
+    #[cfg(feature = "enterprise")]
+    let org_names = lookup_org_names(curr_usages.iter().map(|u| u.org_id.as_str())).await;
     let mut groups: HashMap<GroupKey, AggregatedData> = HashMap::new();
     let mut search_events = vec![];
     for usage_data in curr_usages.iter_mut() {
@@ -64,8 +66,15 @@ pub(super) async fn ingest_usages(mut curr_usages: Vec<UsageData>) {
                 )
             };
         }
+        #[cfg(feature = "enterprise")]
+        if let Some(name) = org_names.get(&usage_data.org_id) {
+            usage_data.org_name = Some(name.clone());
+        }
         #[cfg(not(feature = "enterprise"))]
-        usage_data.org_id.clear();
+        {
+            usage_data.org_id.clear();
+            usage_data.org_name = None;
+        }
         if usage_data.event == UsageEvent::Search {
             search_events.push(usage_data.clone());
             continue;
@@ -75,6 +84,8 @@ pub(super) async fn ingest_usages(mut curr_usages: Vec<UsageData>) {
             stream_name: usage_data.stream_name.clone(),
             org_id: usage_data.org_id.clone(),
             stream_type: usage_data.stream_type,
+            year: usage_data.year,
+            month: usage_data.month,
             day: usage_data.day,
             hour: usage_data.hour,
             event: usage_data.event,
@@ -86,24 +97,17 @@ pub(super) async fn ingest_usages(mut curr_usages: Vec<UsageData>) {
             Entry::Vacant(vacant) => {
                 vacant.insert(AggregatedData {
                     count: 1,
+                    wait_count: usage_data.took_wait_in_queue.is_some() as u64,
                     usage_data: usage_data.clone(),
                 });
             }
-            Entry::Occupied(mut occupied) => {
-                let entry = occupied.get_mut();
-                entry.usage_data.num_records += usage_data.num_records;
-                entry.usage_data.size += usage_data.size;
-                entry.usage_data.response_time += usage_data.response_time;
-                entry.count += 1;
-            }
+            Entry::Occupied(mut occupied) => merge_aggregated(occupied.get_mut(), usage_data),
         }
     }
 
     let mut report_data = Vec::with_capacity(groups.len() + search_events.len());
     for (_, data) in groups {
-        let mut usage_data = data.usage_data;
-        usage_data.response_time /= data.count as f64;
-        report_data.push(usage_data);
+        report_data.push(finish_aggregated(data));
     }
 
     let cfg = get_config();
@@ -297,7 +301,8 @@ pub(super) async fn ingest_reporting_data(
         {
             // `write_failed` and not `code`: a storage failure returns 200 here,
             // so treating that as delivered would drop usage records silently.
-            Ok(resp) if resp.code == 200 && !resp.write_failed => {
+            // Dropped records also return 200; the gRPC path already answers them 207.
+            Ok(resp) if resp.code == 200 && !resp.write_failed && dropped(&resp).is_none() => {
                 log::debug!(
                     "[SELF-REPORTING] ReportingData successfully ingested to stream {org_id}/{stream_name}"
                 );
@@ -309,7 +314,8 @@ pub(super) async fn ingest_reporting_data(
                 let err = error.map_or_else(
                     |e| e.to_string(),
                     |resp| {
-                        resp.error
+                        dropped(&resp)
+                            .or(resp.error)
                             .unwrap_or_else(|| "write to storage failed".to_string())
                     },
                 );
@@ -361,10 +367,12 @@ pub async fn ingest_data_retention_usages(data_retention_usages: Vec<DataRetenti
         return;
     }
 
-    let report_data = data_retention_usages
-        .iter()
-        .map(|usage| json::to_value(usage).unwrap())
-        .collect::<Vec<_>>();
+    let org_names = lookup_org_names(data_retention_usages.iter().map(|u| u.org_id.as_str())).await;
+    let mut report_data = Vec::with_capacity(data_retention_usages.len());
+    for mut usage in data_retention_usages {
+        usage.org_name = org_names.get(&usage.org_id).cloned();
+        report_data.push(json::to_value(usage).unwrap());
+    }
 
     let data_retention_stream =
         StreamParams::new(META_ORG_ID, DATA_RETENTION_USAGE_STREAM, StreamType::Logs);
@@ -420,11 +428,123 @@ pub async fn send_to_super_org(org_id: &str, usage: &[json::Value]) -> Result<()
     Ok(())
 }
 
+fn merge_aggregated(entry: &mut AggregatedData, usage_data: &UsageData) {
+    let acc = &mut entry.usage_data;
+    acc.num_records += usage_data.num_records;
+    acc.size += usage_data.size;
+    acc.response_time += usage_data.response_time;
+    acc.dropped_records += usage_data.dropped_records;
+    acc.took_wait_in_queue = match (acc.took_wait_in_queue, usage_data.took_wait_in_queue) {
+        (Some(a), Some(b)) => Some(a + b),
+        (a, b) => a.or(b),
+    };
+    entry.count += 1;
+    entry.wait_count += usage_data.took_wait_in_queue.is_some() as u64;
+}
+
+/// The bucket row reports the average `response_time` and queue wait of its events.
+fn finish_aggregated(data: AggregatedData) -> UsageData {
+    let mut usage_data = data.usage_data;
+    usage_data.response_time /= data.count as f64;
+    usage_data.took_wait_in_queue = usage_data
+        .took_wait_in_queue
+        .map(|w| w / data.wait_count.max(1) as usize);
+    usage_data
+}
+
+/// Orgs whose lookup fails are absent from the map, so their rows carry no `org_name`.
+#[cfg(feature = "enterprise")]
+async fn lookup_org_names(org_ids: impl Iterator<Item = &str>) -> HashMap<String, String> {
+    let unique: hashbrown::HashSet<&str> = org_ids.filter(|id| !id.is_empty()).collect();
+    let mut names = HashMap::with_capacity(unique.len());
+    for org_id in unique {
+        match crate::db::organization::get_org(org_id).await {
+            Ok(org) => {
+                names.insert(org_id.to_string(), org.name);
+            }
+            Err(e) => log::warn!("[SELF-REPORTING] org name lookup failed for {org_id}: {e}"),
+        }
+    }
+    names
+}
+
+/// Why an accepted ingest stored fewer records than it was given, as the gRPC reply's 207 does.
+fn dropped(resp: &ingestion::IngestionResponse) -> Option<String> {
+    let failed: u32 = resp.status.iter().map(|s| s.status.failed).sum();
+    (failed > 0).then(|| {
+        let reasons: Vec<&str> = resp
+            .status
+            .iter()
+            .map(|s| s.status.error.as_str())
+            .filter(|e| !e.is_empty())
+            .collect();
+        format!("{failed} records were not stored: {}", reasons.join("; "))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use config::meta::{search::SearchEventContext, stream::StreamType};
 
     use super::*;
+
+    #[test]
+    fn an_ingest_that_dropped_records_is_not_delivered() {
+        let status = |failed, error: &str| {
+            let mut s = ingestion::StreamStatus::new("_o2_ai_chat_events");
+            s.status.successful = 4 - failed;
+            s.status.failed = failed;
+            s.status.error = error.to_string();
+            s
+        };
+        let resp = |s| ingestion::IngestionResponse::new(200, vec![s]);
+        assert!(dropped(&resp(status(0, ""))).is_none());
+        let why = dropped(&resp(status(4, "too many columns"))).unwrap();
+        assert!(
+            why.contains("4 records") && why.contains("too many columns"),
+            "{why}"
+        );
+    }
+
+    #[test]
+    fn test_aggregation_sums_dropped_records_and_averages_queue_wait() {
+        let mut first = create_test_usage_data(
+            UsageEvent::Functions,
+            "org",
+            "s",
+            "u@example.com",
+            1.0,
+            10,
+            2.0,
+        );
+        first.dropped_records = 3;
+        first.took_wait_in_queue = Some(100);
+        let mut second = first.clone();
+        second.dropped_records = 4;
+        second.took_wait_in_queue = Some(300);
+        second.response_time = 4.0;
+
+        let mut no_wait = second.clone();
+        no_wait.took_wait_in_queue = None;
+        no_wait.response_time = 0.0;
+
+        let mut entry = AggregatedData {
+            count: 1,
+            wait_count: 1,
+            usage_data: first,
+        };
+        merge_aggregated(&mut entry, &second);
+        merge_aggregated(&mut entry, &no_wait);
+        let row = finish_aggregated(entry);
+        assert_eq!(row.dropped_records, 11);
+        assert_eq!(
+            row.took_wait_in_queue,
+            Some(200),
+            "a row with no wait is not a 0"
+        );
+        assert!((row.response_time - 2.0).abs() < 1e-9);
+        assert_eq!(row.num_records, 30);
+    }
 
     // Helper function to create test UsageData
     fn create_test_usage_data(
@@ -445,6 +565,7 @@ mod tests {
             hour: 0,
             event_time_hour: "2022010100".to_string(),
             org_id: org_id.to_string(),
+            org_name: None,
             request_body: "test_request".to_string(),
             size,
             unit: "MB".to_string(),
@@ -700,6 +821,8 @@ mod tests {
             stream_name: usage.stream_name.clone(),
             org_id: usage.org_id.clone(),
             stream_type: usage.stream_type,
+            year: 2024,
+            month: 1,
             day: usage.day,
             hour: usage.hour,
             event: usage.event,
@@ -728,6 +851,7 @@ mod tests {
 
         let aggregated = AggregatedData {
             count: 1,
+            wait_count: 0,
             usage_data: usage.clone(),
         };
 
@@ -752,6 +876,8 @@ mod tests {
             stream_name: "stream1".to_string(),
             org_id: "org1".to_string(),
             stream_type: StreamType::Logs,
+            year: 2024,
+            month: 1,
             day: 1,
             hour: 0,
             event: UsageEvent::Ingestion,
@@ -763,6 +889,8 @@ mod tests {
             stream_name: "stream1".to_string(),
             org_id: "org1".to_string(),
             stream_type: StreamType::Logs,
+            year: 2024,
+            month: 1,
             day: 1,
             hour: 0,
             event: UsageEvent::Ingestion,
@@ -844,6 +972,34 @@ mod tests {
         assert_eq!(deserialized.org_id, usage.org_id);
         assert_eq!(deserialized.stream_name, usage.stream_name);
         assert_eq!(deserialized.event, usage.event);
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_lookup_org_names_dedups_and_skips_empty_ids() {
+        use crate::common::{infra::config::ORGANIZATIONS, meta::organization::Organization};
+
+        for (id, name) in [("usage_name_org_a", "Org A"), ("usage_name_org_b", "Org B")] {
+            ORGANIZATIONS.write().await.insert(
+                id.to_string(),
+                Organization {
+                    identifier: id.to_string(),
+                    name: name.to_string(),
+                    org_type: "default".to_string(),
+                    service_account: None,
+                },
+            );
+        }
+        let ids = [
+            "usage_name_org_a",
+            "",
+            "usage_name_org_a",
+            "usage_name_org_b",
+        ];
+        let names = lookup_org_names(ids.into_iter()).await;
+        assert_eq!(names.len(), 2);
+        assert_eq!(names["usage_name_org_a"], "Org A");
+        assert_eq!(names["usage_name_org_b"], "Org B");
     }
 
     #[test]

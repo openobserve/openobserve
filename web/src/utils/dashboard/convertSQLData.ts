@@ -25,7 +25,11 @@ import { convertSQLChartData } from "./sql";
 import { applySeriesColorMappings } from "./chartColorUtils";
 import { getSeriesItemOpacity, getShiftedLineStyle } from "./promqlChartSeriesProps";
 import { layoutMetricGrid } from "./metricGrid";
-import { calculateGridPositions, getTrellisGrid } from "./calculateGridForSubPlot";
+import {
+  calculateGridPositions,
+  getTrellisGrid,
+  type TrellisGrid,
+} from "./calculateGridForSubPlot";
 import { formatUnitValue, getUnitValue } from "./convertDataIntoUnitValue";
 import { escapeHtml } from "@/utils/html";
 import { applyGaugeSeriesThresholds, applyLineAreaThresholds } from "./thresholds";
@@ -47,8 +51,23 @@ import { sharedHeatmapTimeAxis } from "./heatmapTimeAxis";
 import { applyPieDonutLegendLayout } from "./legendConfiguration";
 import { isTimeSeries, isTimeStamp } from "./dateTimeUtils";
 import { fitStackedAxisBounds } from "./stackTotals";
-import { mergeBarTrackMax } from "./barTrack";
+import { mergeBarTrackMax, pinBarTrackAxesPerCell } from "./barTrack";
 import { breakdownValueLabel } from "./sqlProcessData";
+import { createDistinctSeriesColor, getAreaStyleOverride } from "./colorPalette";
+import {
+  TRELLIS_VALUE_LABEL_ROW_PX,
+  echartsDefaultAxisLabel,
+  fitTrellisCellAxis,
+  isIndependentTrellisYAxis,
+  seriesValueExtent,
+  isTrellisValueAxisEdge,
+  trellisCellSplitNumber,
+  trellisIndependentAxisLabel,
+  trellisCellLabelRoom,
+  trellisTickLabelWidth,
+  type TrellisValueAxis,
+  type TrellisCellExtent,
+} from "./trellisValueAxis";
 import type { SeriesLimitInfo } from "./panelDiagnostics";
 import { gt } from "@/types/i18n";
 import { addCommasToNumber } from "@/utils/formatters";
@@ -95,16 +114,6 @@ function reapplyTrellisLayout(
     });
 
     const numGrids = groups.size;
-    const gridData = getTrellisGrid(
-      chartPanelRef.value.offsetWidth,
-      chartPanelRef.value.offsetHeight,
-      numGrids,
-      0,
-      customCols,
-      panelSchema.config?.axis_width,
-    );
-
-    const gridNoOfCol = gridData.gridNoOfCol ?? 1;
 
     // Deep-clone helper (axis objects have nested axisLabel / nameTextStyle)
     const cloneObj = (o: any) => JSON.parse(JSON.stringify(o));
@@ -115,12 +124,61 @@ function reapplyTrellisLayout(
       Array.isArray(opts.yAxis) ? (opts.yAxis[0] ?? opts.yAxis) : opts.yAxis,
     );
 
+    // The per-query h-bar conversion has already swapped axes, so its value axis is the x axis.
+    const independent = isIndependentTrellisYAxis(panelSchema.config);
+    const cellExtents = independent
+      ? Array.from(groups.values()).map((seriesList) => seriesValueExtent(seriesList))
+      : [];
+    // The cloned axes lose their formatter, so the drawn text is ECharts' default.
+    const valueLabelWidth = independent
+      ? trellisTickLabelWidth(cellExtents, panelSchema.config, echartsDefaultAxisLabel)
+      : 0;
+    const cellLabelRoom = !independent
+      ? {}
+      : isHorizontalChart
+        ? { bottom: TRELLIS_VALUE_LABEL_ROW_PX }
+        : { left: valueLabelWidth };
+
+    const gridData = getTrellisGrid(
+      chartPanelRef.value.offsetWidth,
+      chartPanelRef.value.offsetHeight,
+      numGrids,
+      independent && !isHorizontalChart ? valueLabelWidth : 0,
+      customCols,
+      panelSchema.config?.axis_width,
+      cellLabelRoom,
+    );
+
+    const gridNoOfCol = gridData.gridNoOfCol ?? 1;
+
     // Rebuild grid, axes, titles, series
     opts.grid = gridData.gridArray;
     opts.xAxis = [];
     opts.yAxis = [];
     opts.title = [];
     opts.series = [];
+
+    const fitIndependentCellAxis = (
+      axis: TrellisValueAxis,
+      extent: TrellisCellExtent | null,
+      cellIndex: number,
+    ) => {
+      fitTrellisCellAxis(axis, panelSchema.config, extent);
+      const cell: TrellisGrid["gridArray"][number] | undefined = gridData.gridArray[cellIndex];
+      const cellLengthPx = isHorizontalChart
+        ? (parseFloat(cell?.width ?? "0") * chartPanelRef.value.offsetWidth) / 100
+        : (parseFloat(cell?.height ?? "0") * (gridData.panelHeight ?? 0)) / 100;
+      axis.splitNumber = trellisCellSplitNumber(cellLengthPx, isHorizontalChart ? 70 : 30);
+      axis.axisLabel = {
+        ...axis.axisLabel,
+        ...trellisIndependentAxisLabel(
+          isHorizontalChart,
+          valueLabelWidth,
+          trellisCellLabelRoom(gridData, cellIndex),
+        ),
+      };
+      if (axis.axisTick) axis.axisTick.length = 5;
+    };
 
     let gridIdx = 0;
     groups.forEach((seriesList: any[], groupName: string) => {
@@ -158,15 +216,16 @@ function reapplyTrellisLayout(
         xAxis.name = "";
         xAxis.nameGap = 0;
       }
+      if (independent && isHorizontalChart) {
+        fitIndependentCellAxis(xAxis, cellExtents[gridIdx], gridIdx);
+      }
       opts.xAxis.push(xAxis);
 
       // --- yAxis for this subplot ---
       const yAxis = cloneObj(baseYAxis);
       yAxis.gridIndex = gridIdx;
       // Show y-axis labels only on the first column (or bottom row for h-charts)
-      const showYLabel = isHorizontalChart
-        ? gridIdx >= numGrids - gridNoOfCol
-        : gridIdx % gridNoOfCol === 0;
+      const showYLabel = isTrellisValueAxisEdge(gridIdx, numGrids, gridNoOfCol, isHorizontalChart);
       if (yAxis.axisLabel) {
         yAxis.axisLabel.show = showYLabel;
         yAxis.axisLabel.margin = showYLabel ? 5 : 0;
@@ -174,6 +233,9 @@ function reapplyTrellisLayout(
       if (!showYLabel) {
         yAxis.name = "";
         yAxis.nameGap = 0;
+      }
+      if (independent && !isHorizontalChart) {
+        fitIndependentCellAxis(yAxis, cellExtents[gridIdx], gridIdx);
       }
       opts.yAxis.push(yAxis);
 
@@ -201,6 +263,11 @@ function reapplyTrellisLayout(
       gridIdx++;
     });
 
+    // The merged track max was pinned before the layout; an independent cell tracks its own max instead.
+    if (independent && isHorizontalChart && panelSchema.config?.show_bar_track) {
+      pinBarTrackAxesPerCell(opts.xAxis, opts.series, panelSchema.config?.y_axis_max);
+    }
+
     // Update panel height to fit all subplots
     if (gridData.panelHeight && chartPanelStyle) {
       chartPanelStyle.height = gridData.panelHeight + "px";
@@ -219,6 +286,34 @@ interface QueryChartResult {
   extras?: { seriesLimit?: SeriesLimitInfo };
   options?: { series?: { name?: string }[] };
 }
+
+interface QuerySeriesNames {
+  panelQueryIndex: number;
+  labelled: boolean;
+  names: string[];
+}
+
+const querySeriesKey = (panelQueryIndex: number, name: string) => `${panelQueryIndex}\u0000${name}`;
+
+// The label field fills in "{field_name}" on focus; a lone placeholder renders the name unchanged.
+const renamesSeries = (label: unknown): boolean =>
+  typeof label === "string" && label !== "" && !/^\{[^}]+\}$/.test(label);
+
+/** Series of a later, unlabelled query named like an earlier query's; the legend would merge them. */
+const collidingQuerySeries = (results: QuerySeriesNames[]): Set<string> => {
+  const firstQueryOf = new Map<string, number>();
+  const colliding = new Set<string>();
+  for (const { panelQueryIndex, labelled, names } of results) {
+    for (const name of names) {
+      const first = firstQueryOf.get(name);
+      if (first === undefined) firstQueryOf.set(name, panelQueryIndex);
+      else if (first !== panelQueryIndex && !labelled) {
+        colliding.add(querySeriesKey(panelQueryIndex, name));
+      }
+    }
+  }
+  return colliding;
+};
 
 /** One series-cap notice over every run's drawn series; null when no run dropped any. */
 const mergeSeriesLimits = (
@@ -634,10 +729,11 @@ export const convertMultiSQLData = async (
     opt?.options?.series?.some((s: any) => Array.isArray(s.data) && s.data.length > 0),
   );
   if (baseIdx > 0 && options[0]?.options) {
-    options[0] = {
-      ...options[baseIdx],
-      options: { ...options[baseIdx].options, series: options[0].options.series },
-    };
+    // The frame keeps its own object: its tooltip formatters read the drawn series through it.
+    const frame = options[baseIdx].options;
+    options[baseIdx] = { ...options[baseIdx], options: { ...frame } };
+    frame.series = options[0].options.series;
+    options[0] = { ...options[baseIdx], options: frame };
   }
   if (mergedSeriesLimit && options[0]) {
     options[0].extras = { ...options[0].extras, ...mergedSeriesLimit };
@@ -729,17 +825,87 @@ export const convertMultiSQLData = async (
           }
         : {};
 
+    const resultQueryIndex = (i: number) => metadata?.queries?.[i]?.panelQueryIndex ?? i;
+    const resultSeries = (i: number) =>
+      (options[i]?.options?.series ?? []).filter((it: any) => !isAnnotationSeries(it));
+    const baseName = (it: any, i: number) =>
+      buildLabeledName(
+        it.name,
+        panelSchema.queries[resultQueryIndex(i)]?.config,
+        resultQueryIndex(i),
+      );
+    const colliding = collidingQuerySeries(
+      options.map((_: unknown, i: number) => ({
+        panelQueryIndex: resultQueryIndex(i),
+        labelled: renamesSeries(panelSchema.queries[resultQueryIndex(i)]?.config?.query_label),
+        names: resultSeries(i).map((it: any) => baseName(it, i)),
+      })),
+    );
+    const isColliding = (it: any, i: number) =>
+      colliding.has(querySeriesKey(resultQueryIndex(i), baseName(it, i)));
+    const queryName = (it: any, i: number) =>
+      gt("dashboard.utils.querySeriesName", {
+        name: baseName(it, i),
+        index: (panelSchema.panelQueryIndexes?.[resultQueryIndex(i)] ?? resultQueryIndex(i)) + 1,
+      });
+    const withPeriod = (name: string, i: number) => {
+      const periodAsStr = metadata?.queries?.[i]?.timeRangeGap?.periodAsStr || "";
+      return periodAsStr ? `${name} (${periodAsStr})` : name;
+    };
+    const mappedNames = new Set(
+      (panelSchema?.config?.color?.colorBySeries ?? [])
+        .filter((mapping: any) => mapping?.color)
+        .map((mapping: any) => mapping.value),
+    );
+    const isRecoloured = (it: any, i: number) =>
+      isColliding(it, i) &&
+      ![queryName(it, i), baseName(it, i)].some((name) => mappedNames.has(withPeriod(name, i)));
+    // Time-shifted twins carry the same name, so they take the same colour.
+    const queryColor = createDistinctSeriesColor(
+      options.flatMap((_: unknown, i: number) =>
+        resultSeries(i)
+          .filter((it: any) => isRecoloured(it, i))
+          .map((it: any) => queryName(it, i)),
+      ),
+      panelSchema?.config?.color,
+      store.state.theme,
+      options.flatMap((_: unknown, i: number) =>
+        resultSeries(i)
+          .filter((it: any) => !isRecoloured(it, i) && typeof it.color === "string")
+          .map((it: any) => it.color),
+      ),
+    );
+    const labelSeries = (it: any, i: number) => {
+      if (!isColliding(it, i)) return { name: withPeriod(baseName(it, i), i) };
+      const name = queryName(it, i);
+      const color = isRecoloured(it, i) ? queryColor(name) : undefined;
+      return {
+        name: withPeriod(name, i),
+        // Saved colours, overrides and drilldowns still match the name it had before its query number.
+        _matchName: withPeriod(baseName(it, i), i),
+        ...(color && {
+          color,
+          ...getAreaStyleOverride(
+            chartType,
+            it.areaStyle,
+            color,
+            name,
+            store.state.theme,
+            panelSchema?.config,
+          ),
+        }),
+      };
+    };
+
     // Label Q1 series
     if (options[0].options.series) {
       const pIdx0 = metadata?.queries?.[0]?.panelQueryIndex ?? 0;
-      const q1Config = panelSchema.queries[pIdx0]?.config;
-      const q1Period = metadata?.queries[0]?.timeRangeGap?.periodAsStr || "";
 
       options[0].options.series = options[0].options.series.map((it: any) => {
         if (isAnnotationSeries(it)) return it;
         return {
           ...it,
-          name: buildLabeledName(it.name, q1Config, pIdx0, q1Period),
+          ...labelSeries(it, 0),
           _queryIndex: 0,
           _panelQueryIndex: pIdx0,
           _seriesRole: seriesRoleAt(0),
@@ -752,8 +918,6 @@ export const convertMultiSQLData = async (
     for (let i = 1; i < options.length; i++) {
       if (options[i]?.options?.series) {
         const panelQueryIndex = metadata?.queries?.[i]?.panelQueryIndex ?? i;
-        const qConfig = panelSchema.queries[panelQueryIndex]?.config;
-        const periodAsStr = metadata?.queries[i]?.timeRangeGap?.periodAsStr || "";
 
         options[0].options.series = [
           ...options[0].options.series,
@@ -761,7 +925,7 @@ export const convertMultiSQLData = async (
             if (isAnnotationSeries(it)) return it;
             return {
               ...it,
-              name: buildLabeledName(it.name, qConfig, panelQueryIndex, periodAsStr),
+              ...labelSeries(it, i),
               _queryIndex: i,
               _panelQueryIndex: panelQueryIndex,
               _seriesRole: seriesRoleAt(i),
@@ -774,6 +938,10 @@ export const convertMultiSQLData = async (
       }
     }
   } else if (options && options[0] && options[0].options) {
+    // Tagged like the multi-result series, so the host can map its drawn position to the query.
+    options[0].options.series = options[0].options.series?.map((it: Record<string, unknown>) =>
+      isAnnotationSeries(it) ? it : { ...it, _queryIndex: 0 },
+    );
     // Single query with time shift: preserve existing time shift naming
     for (let i = 1; i < options.length; i++) {
       if (options[i] && options[i].options && options[i].options.series) {

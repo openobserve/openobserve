@@ -25,6 +25,7 @@ use hashbrown::HashMap;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, FromQueryResult, Order, PaginatorTrait, QueryFilter,
     QueryOrder, QuerySelect, Schema, Set, TransactionTrait, entity::prelude::*,
+    sea_query::OnConflict,
 };
 
 use super::entity::organizations::{ActiveModel, Column, Entity, Model};
@@ -146,6 +147,22 @@ pub async fn add(
     org_name: &str,
     org_type: OrganizationType,
 ) -> Result<(), errors::Error> {
+    let client = get_orm_client_rw().await;
+    if let Some(org) = add_on(client, org_id, org_name, org_type).await? {
+        let mut cache = CACHE.write().await;
+        cache.insert(org_id.to_string(), org);
+    }
+    Ok(())
+}
+
+/// [`add`] on a caller's transaction, leaving the cache to the caller; `None` when the org exists.
+/// A duplicate inserts nothing rather than failing, which would abort a Postgres transaction.
+pub async fn add_on<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    org_name: &str,
+    org_type: OrganizationType,
+) -> Result<Option<OrganizationRecord>, errors::Error> {
     let now = chrono::Utc::now().timestamp_micros();
     let record = ActiveModel {
         identifier: Set(org_id.to_string()),
@@ -171,18 +188,16 @@ pub async fn add(
         trial_ends_at: now + day_micros(15),
     };
 
-    let client = get_orm_client_rw().await;
-    match Entity::insert(record).exec(client).await {
-        Ok(_) => {
-            let mut cache = CACHE.write().await;
-            cache.insert(org_id.to_string(), org);
-            Ok(())
-        }
-        Err(e) => match e.sql_err() {
-            Some(SqlErr::UniqueConstraintViolation(_)) => Ok(()),
-            _ => Err(Error::DbError(DbError::SeaORMError(e.to_string()))),
-        },
-    }
+    let inserted = Entity::insert(record)
+        .on_conflict(
+            OnConflict::column(Column::Identifier)
+                .do_nothing()
+                .to_owned(),
+        )
+        .exec_without_returning(conn)
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+    Ok((inserted > 0).then_some(org))
 }
 
 #[cfg(feature = "cloud")]
@@ -284,6 +299,14 @@ pub async fn get_on_writer(org_id: &str) -> Result<OrganizationRecord, errors::E
     find_in_db(get_orm_client_rw().await, org_id)
         .await?
         .ok_or_else(|| Error::DbError(DbError::SeaORMError("Organization not found".to_string())))
+}
+
+/// Reads the org on `conn`, so a job sees a status change made earlier in its own transaction.
+pub async fn get_in<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+) -> Result<Option<OrganizationRecord>, errors::Error> {
+    find_in_db(conn, org_id).await
 }
 
 pub async fn list(filter: ListFilter) -> Result<Vec<OrganizationRecord>, errors::Error> {
@@ -647,6 +670,35 @@ mod tests {
         fill_cache(org_id, stale, epoch).await;
         let cached = CACHE.write().await.remove(org_id).is_some();
         assert!(!cached, "a row read before the invalidation was cached");
+    }
+
+    #[tokio::test]
+    async fn test_get_in_sees_a_status_change_of_its_own_transaction() {
+        if !crate::table::testing::meta_store().await {
+            return;
+        }
+        let org_id = crate::table::testing::unique("t_org_get_in");
+        add(&org_id, &org_id, OrganizationType::Default)
+            .await
+            .unwrap();
+        let txn = get_orm_client_rw().await.begin().await.unwrap();
+        assert!(
+            set_status_if_in(&txn, &org_id, "active", "deleting")
+                .await
+                .unwrap()
+        );
+        let seen = get_in(&txn, &org_id).await.unwrap().unwrap();
+        txn.rollback().await.unwrap();
+        let after = get_in(get_orm_client_rw().await, &org_id).await.unwrap();
+        assert!(
+            get_in(get_orm_client_rw().await, "t_org_get_in_none")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        remove(&org_id).await.unwrap();
+        assert_eq!(seen.status, "deleting");
+        assert_eq!(after.unwrap().status, "active");
     }
 
     #[test]

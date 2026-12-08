@@ -63,6 +63,13 @@ export default class DashboardactionPage {
     this.errorToastDismissBtn = this.errorToast.locator('[data-test="o-toast-dismiss"]');
     // Panel validation messages listed under the chart (DashboardErrors.vue)
     this.dashboardErrorItems = page.locator('[data-test="dashboard-errors-list-item"]');
+    this.alertListPanel = page.locator('[data-test="dashboard-alert-list-panel"]').first();
+    this.alertListRows = this.alertListPanel.locator(
+      // tr only: cells such as o2-table-row-drag-handle share the data-test prefix.
+      '[data-test="dashboard-alert-list-panel-table"] tr[data-test^="o2-table-row-"]'
+    );
+    this.alertListEmpty = this.alertListPanel.locator('[data-test="dashboard-alert-list-panel-empty"]');
+    this.alertListStateCellSelector = (alertId) => `[data-test="dashboard-alert-list-panel-state-${alertId}"]`;
     // Inline OForm field error under the panel name input (shown when the
     // panel name is empty on save — the form schema blocks submit before any
     // toast is produced).
@@ -413,6 +420,21 @@ export default class DashboardactionPage {
     }
     await this.waitForChartToRender();
     return response;
+  }
+
+  // Apply, then wait for its _search_stream query: Apply stays enabled briefly after the click,
+  // so waitForChartToRender alone can pass before the query even starts.
+  async applyAndWaitForSqlQuery() {
+    const searchRequest = this.page
+      .waitForRequest((req) => new URL(req.url()).pathname.endsWith("/_search_stream"), { timeout: 5000 })
+      .catch(() => null);
+    await this.applyDashboardBtn();
+    const request = await searchRequest;
+    if (request) {
+      await request.response().catch(() => null);
+    }
+    await this.waitForChartToRender();
+    return Boolean(request);
   }
 
   /** Resolves with the URL of the next PromQL query_range request; call before the action that fires it. */
@@ -1222,6 +1244,69 @@ export default class DashboardactionPage {
     await this.page.mouse.move(stage.x, stage.y);
     await this.page.mouse.click(stage.x, stage.y);
     return stage;
+  }
+
+  // ========== Alert list panel ==========
+
+  // Rows have no id hook; the state cell is the only element keyed by the alert id.
+  alertListRowById(alertId) {
+    return this.alertListRows.filter({ has: this.page.locator(this.alertListStateCellSelector(alertId)) });
+  }
+
+  // Only the first line of the Name cell: ack/muted chips render after the name.
+  async getAlertListRowNames() {
+    return this.alertListRows.evaluateAll((rows) =>
+      rows.map((row) => (row.querySelector("td")?.innerText ?? "").split("\n")[0].trim())
+    );
+  }
+
+  async expectAlertListRowNames(names, timeout = 20000) {
+    await expect
+      .poll(() => this.getAlertListRowNames(), { timeout, message: `alert list never showed ${JSON.stringify(names)}` })
+      .toEqual(names);
+  }
+
+  async expectAlertListVisible() {
+    await expect(this.alertListPanel).toBeVisible();
+  }
+
+  async expectAlertListAbsent() {
+    await expect(this.alertListPanel).toHaveCount(0);
+  }
+
+  async expectAlertListEmpty(text) {
+    await expect(this.alertListEmpty).toBeVisible();
+    await expect(this.alertListEmpty).toContainText(text);
+    await expect(this.alertListRows).toHaveCount(0);
+  }
+
+  async clickAlertListRow(alertId) {
+    await this.alertListRowById(alertId).click();
+  }
+
+  // In the panel editor a row opens a new tab, so the unsaved panel is kept.
+  async clickAlertListRowExpectingNewTab(alertId) {
+    const [popup] = await Promise.all([
+      this.page.context().waitForEvent("page"),
+      this.alertListRowById(alertId).click(),
+    ]);
+    return popup;
+  }
+
+  // Matches every /_search* endpoint (_multi, _partition, _stream): panels use all of them.
+  recordSearchRequests() {
+    const urls = [];
+    this.page.on("request", (request) => {
+      if (/\/_search/.test(new URL(request.url()).pathname)) urls.push(request.url());
+    });
+    return urls;
+  }
+
+  waitForAlertListFetch(folderId, timeout = 15000) {
+    return this.page.waitForResponse(
+      (response) => response.url().includes("/alerts?") && response.url().includes(`folder=${folderId}`),
+      { timeout }
+    );
   }
 
   // A box plot is canvas-painted: read its categories, five-number boxes and outlier points off the live

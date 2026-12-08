@@ -15,6 +15,7 @@
 
 import type { AxiosRequestConfig } from "axios";
 import http from "./http";
+import { refreshOrgSummarySoon } from "./orgSummaryRefresh";
 import analytics from "./product_analytics";
 import type {
   AckAlertRequest,
@@ -97,11 +98,15 @@ const alerts = {
     }
     return options ? http().get(url, options) : http().get(url);
   },
+  /** Every folder's alerts carrying all the given tags; the backend ANDs them. */
+  listByTags: (org_identifier: string, tags: string[]) =>
+    http().get(`/api/v2/${org_identifier}/alerts`, { params: { tags: tags.join(",") } }),
   create: (org_identifier: string, stream_name: string, stream_type: string, data: any) => {
     return http()
       .post(`/api/${org_identifier}/${stream_name}/alerts?type=${stream_type}`, data)
       .then((res) => {
         analytics.track("alert_created");
+        refreshOrgSummarySoon(org_identifier);
         return res;
       });
   },
@@ -161,10 +166,17 @@ const alerts = {
     }
     return (options ? http().post(url, data, options) : http().post(url, data)).then((res) => {
       analytics.track("alert_created");
+      refreshOrgSummarySoon(org_identifier);
       return res;
     });
   },
-  update_by_alert_id: (org_identifier: string, data: any, folder_id?: any) => {
+  /** With `version` (the editor's `If-Match`), the save fails with 409 once someone else saved. */
+  update_by_alert_id: (
+    org_identifier: string,
+    data: any,
+    folder_id?: any,
+    version?: string | null,
+  ) => {
     let url = `/api/v2/${org_identifier}/alerts/${data.id}`;
     if (folder_id) {
       url += `?folder=${folder_id}`;
@@ -178,12 +190,13 @@ const alerts = {
           return res;
         });
     }
-    return http()
-      .put(url, data)
-      .then((res) => {
-        analytics.track("alert_updated");
-        return res;
-      });
+    const request = version
+      ? http().put(url, data, { headers: { "If-Match": version } })
+      : http().put(url, data);
+    return request.then((res) => {
+      analytics.track("alert_updated");
+      return res;
+    });
   },
   delete_by_alert_id: (
     org_identifier: string,
@@ -387,6 +400,7 @@ const alerts = {
       .post(url, data)
       .then((res) => {
         analytics.track("alert_created");
+        refreshOrgSummarySoon(org_identifier);
         return res;
       });
   },

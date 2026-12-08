@@ -31,6 +31,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     @click:secondary="dialogOpen = false"
   >
     <OForm :id="FORM_ID" :form="form" class="flex flex-col gap-5">
+      <p
+        data-test="settings-org-domain-mapping-join-note"
+        class="text-dialog-content-text text-sm opacity-70"
+      >
+        {{ t("settings.orgDomainMapping.connectorRequired") }}
+      </p>
+
       <OFormSelect
         data-test="settings-org-domain-mapping-domain-select"
         name="domain"

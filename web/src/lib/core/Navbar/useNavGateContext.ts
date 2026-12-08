@@ -54,6 +54,7 @@ const ALL_GATES_OPEN: NavGateContext = {
   downtimesEnabled: true,
   alertCalibrationEnabled: true,
   fleetEnabled: true,
+  autoresolveEnabled: true,
   hiddenMenus: new Set<string>(),
   features: {},
 };
@@ -65,6 +66,10 @@ export function useNavGateContext(): ComputedRef<NavGateContext> {
     if (!store?.state) return ALL_GATES_OPEN;
     const z = store.state.zoConfig ?? {};
     const orgSettings = store.state.organizationData?.organizationSettings ?? {};
+    // Raw split (no trim) to match how pages test custom_hide_menus.
+    const hiddenMenus = new Set<string>((z.custom_hide_menus ?? "").split(","));
+    // Existing server configs can still carry the old route name.
+    if (hiddenMenus.has("autobotInvestigate")) hiddenMenus.add("autoInvestigate");
     return {
       isEnterprise: config.isEnterprise == "true",
       isCloud: config.isCloud == "true",
@@ -82,8 +87,8 @@ export function useNavGateContext(): ComputedRef<NavGateContext> {
       alertCalibrationEnabled: z.alert_calibration_enabled === true,
       // `!== false`: the flag defaults on, and a cold load with `/config` in flight must not hide the entry.
       fleetEnabled: z.fleet_enabled !== false,
-      // Raw split (no trim) to match how pages test custom_hide_menus.
-      hiddenMenus: new Set((z.custom_hide_menus ?? "").split(",")),
+      autoresolveEnabled: z.autoresolve_enabled === true,
+      hiddenMenus,
       features: z.features ?? {},
     };
   });

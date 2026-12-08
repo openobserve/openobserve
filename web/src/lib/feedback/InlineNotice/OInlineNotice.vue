@@ -18,16 +18,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed } from "vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
-import type { InlineNoticeEmits, InlineNoticeProps } from "./OInlineNotice.types";
+import type {
+  InlineNoticeEmits,
+  InlineNoticeProps,
+  InlineNoticeSlots,
+} from "./OInlineNotice.types";
 
 const props = withDefaults(defineProps<InlineNoticeProps>(), {
   variant: "warning",
+  wrap: false,
   actionLabel: undefined,
   dataTest: "inline-notice",
   actionDataTest: undefined,
 });
 
 const emit = defineEmits<InlineNoticeEmits>();
+defineSlots<InlineNoticeSlots>();
+
+const BUTTON_CLASS =
+  "focus-visible:outline-focus-ring-accent rounded-default shrink-0 cursor-pointer font-medium whitespace-nowrap underline underline-offset-2 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid";
 
 const isError = computed(() => props.variant === "error");
 </script>
@@ -36,7 +45,8 @@ const isError = computed(() => props.variant === "error");
   <span
     :role="isError ? 'alert' : 'status'"
     :class="[
-      'rounded-default inline-flex h-6 max-w-full min-w-0 items-center gap-1.5 px-2 text-xs',
+      'rounded-default inline-flex max-w-full min-w-0 gap-1.5 px-2 text-xs',
+      wrap ? 'min-h-6 items-start py-1' : 'h-6 items-center',
       isError
         ? 'bg-status-error-bg text-status-error-text'
         : 'bg-status-warning-bg text-status-warning-text',
@@ -47,18 +57,21 @@ const isError = computed(() => props.variant === "error");
     <OIcon
       :name="isError ? 'error-outline' : 'warning-amber'"
       size="xs"
-      class="shrink-0"
+      :class="['shrink-0', wrap && 'mt-0.5']"
       aria-hidden="true"
     />
-    <OTruncatedText class="min-w-0">{{ text }}</OTruncatedText>
-    <button
-      v-if="actionLabel"
-      type="button"
-      class="focus-visible:outline-focus-ring-accent rounded-default shrink-0 cursor-pointer font-medium whitespace-nowrap underline underline-offset-2 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid"
-      :data-test="actionDataTest"
-      @click="emit('action', $event)"
-    >
-      {{ actionLabel }}
-    </button>
+    <span v-if="wrap" class="min-w-0 wrap-anywhere">{{ text }}</span>
+    <OTruncatedText v-else class="min-w-0">{{ text }}</OTruncatedText>
+    <slot name="action" :button-class="BUTTON_CLASS">
+      <button
+        v-if="actionLabel"
+        type="button"
+        :class="BUTTON_CLASS"
+        :data-test="actionDataTest"
+        @click="emit('action', $event)"
+      >
+        {{ actionLabel }}
+      </button>
+    </slot>
   </span>
 </template>

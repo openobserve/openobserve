@@ -43,6 +43,13 @@ vi.mock("@/services/short_url", () => ({
   },
 }));
 
+// Gate is "available" by default so the view-only AI menu renders; one case flips it.
+const assistantGate = vi.hoisted(() => ({ value: "available" }));
+vi.mock("@/composables/assistant/pure", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/composables/assistant/pure")>()),
+  useAssistantGate: () => assistantGate,
+}));
+
 // Mock addPanel utility
 vi.mock("@/utils/commons", () => ({
   addPanel: vi.fn().mockResolvedValue(undefined),
@@ -809,11 +816,31 @@ describe("PanelContainer", () => {
       expect(dropdown.exists()).toBe(true);
     });
 
-    it("should hide dropdown menu in view-only mode", () => {
+    it("should keep only the assistant door menu in view-only mode", () => {
       wrapper = createWrapper({ viewOnly: true });
 
       const dropdown = wrapper.findComponent({ name: "ODropdown" });
-      expect(dropdown.exists()).toBe(false);
+      expect(dropdown.exists()).toBe(true);
+      expect(wrapper.find('[data-test="dashboard-edit-panel"]').exists()).toBe(false);
+    });
+  });
+
+  describe("AI menu gate", () => {
+    afterEach(() => {
+      assistantGate.value = "available";
+    });
+
+    it("shows no AI menu trigger in view-only mode when the assistant is not configured", () => {
+      assistantGate.value = "not_configured";
+      wrapper = createWrapper({ viewOnly: true });
+
+      expect(wrapper.find('[data-test$="-ai-menu"]').exists()).toBe(false);
+    });
+
+    it("shows the AI menu trigger in view-only mode when the assistant is available", () => {
+      wrapper = createWrapper({ viewOnly: true });
+
+      expect(wrapper.find('[data-test$="-ai-menu"]').exists()).toBe(true);
     });
   });
 
@@ -2088,6 +2115,39 @@ describe("PanelContainer", () => {
       );
     });
 
+    it("passes the renderer's flame graph notice to the header chips", async () => {
+      wrapper = mountWithChips();
+      wrapper.findComponent({ name: "PanelSchemaRenderer" }).vm.$emit("flame-graph-notice-update", {
+        skippedRows: 0,
+        stackField: "stack",
+        valueField: "value",
+        drawnRows: 1000,
+        largestFirst: true,
+        ignoredQueries: 0,
+        queryIndex: 0,
+        capped: true,
+      });
+      await flushPromises();
+      expect(wrapper.find('[data-test="panel-notice-chip-capped-stacks"]').text()).toBe(
+        "Top 1,000 stacks",
+      );
+      expect(wrapper.vm.hoverRevealClass).toContain("@max-[28rem]/panelbar:hidden");
+    });
+
+    it("shows the box plot's chip only once the renderer marks its drawn query capped", async () => {
+      wrapper = mountWithChips();
+      const renderer = wrapper.findComponent({ name: "PanelSchemaRenderer" });
+      const notice = { rawRows: 10000, resultIndex: 0 };
+      renderer.vm.$emit("boxplot-notice-update", { ...notice, capped: false });
+      await flushPromises();
+      expect(wrapper.find('[data-test="panel-notice-chip-boxplot-capped"]').exists()).toBe(false);
+      expect(wrapper.vm.hoverRevealClass).not.toContain("@max-[28rem]/panelbar:hidden");
+      renderer.vm.$emit("boxplot-notice-update", { ...notice, capped: true });
+      await flushPromises();
+      expect(wrapper.find('[data-test="panel-notice-chip-boxplot-capped"]').exists()).toBe(true);
+      expect(wrapper.vm.hoverRevealClass).toContain("@max-[28rem]/panelbar:hidden");
+    });
+
     it("opens the Query Inspector when a chip is clicked", async () => {
       wrapper = mountWithChips();
       wrapper.vm.metaDataValue({ queries: [{ query: "SELECT 1", variables: [] }] });
@@ -2362,10 +2422,11 @@ describe("PanelContainer", () => {
       expect(wrapper.find('[data-test="dashboard-panel-drag"]').exists()).toBe(true);
     });
 
-    it("should hide dropdown menu when simplifiedPanelView is true", () => {
+    it("should keep only the assistant door menu when simplifiedPanelView is true", () => {
       wrapper = createWrapper({ simplifiedPanelView: true });
 
-      expect(wrapper.findComponent({ name: "ODropdown" }).exists()).toBe(false);
+      expect(wrapper.findComponent({ name: "ODropdown" }).exists()).toBe(true);
+      expect(wrapper.find('[data-test="dashboard-edit-panel"]').exists()).toBe(false);
     });
 
     it("should show dropdown menu when simplifiedPanelView is false", () => {
@@ -2572,6 +2633,16 @@ describe("PanelContainer", () => {
       const body = wrapper.find('[data-test="dashboard-panel-body"]');
       expect(body.exists()).toBe(true);
       expect(body.attributes("data-curated-stale")).toBe("true");
+    });
+
+    // Charts embedded outside a dashboard keep the browser's own menu, so the menu is opt-in.
+    it("offers the point menu only where its host opts in", () => {
+      const pointExplore = () =>
+        wrapper.findComponent({ name: "PanelSchemaRenderer" }).vm.$attrs.allowPointExplore;
+      wrapper = createWrapper({ viewOnly: true });
+      expect(pointExplore()).toBe(false);
+      wrapper = createWrapper({ viewOnly: true, allowPointExplore: true });
+      expect(pointExplore()).toBe(true);
     });
 
     it("shows an injected result's own note and dims it only when it asks to be", () => {
@@ -3207,8 +3278,16 @@ describe("PanelContainer", () => {
         template:
           '<div class="o-dropdown-item-stub" v-bind="$attrs" @click="$emit(\'select\')"><slot /></div>',
       },
+      ODropdownSeparator: { template: '<hr data-test="menu-separator" />' },
+      AiEntryButton: { props: ["dataTest"], template: '<div :data-test="dataTest" />' },
     };
     const trigger = '[data-test="panel-explore-actions-btn"]';
+    const moreVertTriggers = () =>
+      wrapper
+        .findAllComponents({ name: "OButton" })
+        .filter((b: any) =>
+          b.findAllComponents({ name: "OIcon" }).some((i: any) => i.props("name") === "more-vert"),
+        );
 
     it("shows the explore menu only with viewOnly and exploreActions", () => {
       wrapper = createWrapper({ viewOnly: true, exploreActions: true }, menuStubs);
@@ -3241,6 +3320,48 @@ describe("PanelContainer", () => {
       wrapper = createWrapper({ viewOnly: true, exploreActions: true }, menuStubs);
       await wrapper.find('[data-test="panel-explore-add-to-dashboard"]').trigger("click");
       expect(wrapper.emitted("exploreAddToDashboard")).toEqual([[mockPanelData]]);
+    });
+
+    describe("single view-only menu", () => {
+      const items = [
+        "ai-entry-panel-explain",
+        "ai-entry-panel-add",
+        "panel-explore-create-alert",
+        "panel-explore-add-to-dashboard",
+      ];
+      const shownItems = () => items.filter((dt) => wrapper.find(`[data-test="${dt}"]`).exists());
+
+      afterEach(() => {
+        assistantGate.value = "available";
+      });
+
+      it("holds assistant and explore items behind one trigger", () => {
+        wrapper = createWrapper({ viewOnly: true, exploreActions: true }, menuStubs);
+        expect(moreVertTriggers()).toHaveLength(1);
+        expect(moreVertTriggers()[0].attributes("data-test")).toBe("panel-explore-actions-btn");
+        expect(wrapper.find('[data-test$="-ai-menu"]').exists()).toBe(false);
+        expect(shownItems()).toEqual(items);
+        expect(wrapper.find('[data-test="menu-separator"]').exists()).toBe(true);
+      });
+
+      it("holds only explore items when the assistant is not configured", () => {
+        assistantGate.value = "not_configured";
+        wrapper = createWrapper({ viewOnly: true, exploreActions: true }, menuStubs);
+        expect(moreVertTriggers()).toHaveLength(1);
+        expect(moreVertTriggers()[0].attributes("data-test")).toBe("panel-explore-actions-btn");
+        expect(shownItems()).toEqual(items.slice(2));
+        expect(wrapper.find('[data-test="menu-separator"]').exists()).toBe(false);
+      });
+
+      it("holds only assistant items without explore actions", () => {
+        wrapper = createWrapper({ viewOnly: true }, menuStubs);
+        expect(moreVertTriggers()).toHaveLength(1);
+        expect(moreVertTriggers()[0].attributes("data-test")).toBe(
+          `dashboard-panel-${mockPanelData.title}-ai-menu`,
+        );
+        expect(shownItems()).toEqual(items.slice(0, 2));
+        expect(wrapper.find('[data-test="menu-separator"]').exists()).toBe(false);
+      });
     });
   });
 });

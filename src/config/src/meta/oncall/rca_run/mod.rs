@@ -23,8 +23,8 @@ mod outcome;
 mod summary;
 
 pub use evidence::{
-    Citation, EvidenceEntry, EvidenceTarget, build_evidence, evidence_kind, evidence_target,
-    exit_code, observed_window, summarize_result,
+    Citation, EvidenceEntry, EvidenceTarget, build_evidence, change_rows, evidence_kind,
+    evidence_target, exit_code, observed_window, summarize_result,
 };
 pub use ledger::{
     BlindSpot, BlindSpotAxis, BlindSpotFix, EvidenceItem, EvidenceLedger, Hypothesis,
@@ -38,7 +38,7 @@ use serde_json::{Map, Value};
 pub use summary::{
     RcaRunSummary, ShownChangeState, SummaryCard, SummaryCause, SummaryHypothesis,
     SummaryStatusChange, SummarySuspectChange, SummaryTimelineEntry, TimelineView, VerdictSoFar,
-    VerdictSoFarLabel, summary_from_record, summary_legacy, summary_live,
+    VerdictSoFarLabel, hypotheses_view, summary_from_record, summary_legacy, summary_live,
 };
 use utoipa::ToSchema;
 
@@ -223,9 +223,12 @@ pub fn parse_submit(input: &Value) -> Option<RcaSubmit> {
             let mut kept: Vec<TimelineEntry> = Vec::new();
             let mut invalid = 0;
             for entry in entries {
-                match TimelineEntry::deserialize(entry) {
-                    Ok(e) => kept.push(e),
-                    Err(_) => invalid += 1,
+                match TimelineEntry::deserialize(entry)
+                    .ok()
+                    .and_then(with_micros_at)
+                {
+                    Some(e) => kept.push(e),
+                    None => invalid += 1,
                 }
             }
             if invalid > 0 {
@@ -530,7 +533,8 @@ pub struct RcaRunRecord {
     pub ledger: EvidenceLedger,
     #[serde(default)]
     pub blind_spots: Vec<BlindSpot>,
-    #[serde(default)]
+    /// Records stored before `parse_submit` scaled `at` hold s or ms; read as µs.
+    #[serde(default, deserialize_with = "deserialize_timeline")]
     pub timeline: Vec<TimelineEntry>,
     #[serde(default)]
     pub evidence: Vec<EvidenceEntry>,
@@ -701,6 +705,50 @@ pub fn record_run_end(input: &RunEndInput) -> RunEndResult {
     }
 }
 
+/// [RcaRunRecord]'s read rule for a stored `result` served as raw JSON; nothing is written back.
+pub fn result_timeline_in_micros(result: &mut Value) {
+    let Some(slot) = result.get_mut("timeline") else {
+        return;
+    };
+    if let Ok(entries) = Vec::<TimelineEntry>::deserialize(&*slot)
+        && let Ok(scaled) = serde_json::to_value(timeline_in_micros(entries))
+    {
+        *slot = scaled;
+    }
+}
+
+/// Agents send `at` in s, ms, µs or ns; `None` when it cannot be a time after 1971.
+fn with_micros_at(mut entry: TimelineEntry) -> Option<TimelineEntry> {
+    let at = (entry.at_us > 0)
+        .then(|| crate::utils::time::try_parse_i64_to_timestamp_micros(entry.at_us))
+        .flatten()
+        .filter(|us| *us > crate::utils::time::BASE_TIME.timestamp_micros());
+    match at {
+        Some(us) => {
+            entry.at_us = us;
+            Some(entry)
+        }
+        None => {
+            log::debug!(
+                "[RCA] timeline entry dropped: at {} is not a time",
+                entry.at_us
+            );
+            None
+        }
+    }
+}
+
+fn timeline_in_micros(entries: Vec<TimelineEntry>) -> Vec<TimelineEntry> {
+    entries.into_iter().filter_map(with_micros_at).collect()
+}
+
+fn deserialize_timeline<'de, D>(deserializer: D) -> Result<Vec<TimelineEntry>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Vec::<TimelineEntry>::deserialize(deserializer).map(timeline_in_micros)
+}
+
 /// Builders shared by the ledger, evidence, outcome, summary and grade tests.
 #[cfg(test)]
 pub(crate) mod fixtures {
@@ -790,6 +838,7 @@ pub(crate) mod fixtures {
             signal: signal_class(tool, &input),
             target: evidence_target(tool, &input),
             observed: None,
+            change_rows: None,
             result_summary: format!("{call_id} summary"),
         }
     }
@@ -903,6 +952,9 @@ mod tests {
         alerts::priority::AlertPriority,
         oncall::agent::{ActionKind, PageAction},
     };
+
+    /// 2026-11-23T02:13:20Z in µs.
+    const US: i64 = 1_795_400_000_000_000;
 
     /// Every field, as `submit_report` sends it.
     fn full_payload() -> serde_json::Value {
@@ -1350,16 +1402,56 @@ mod tests {
     fn a_timeline_over_twenty_entries_keeps_the_first_twenty() {
         let mut payload = full_payload();
         payload["timeline"] = (0..25)
-            .map(|i| json!({"at": i, "text": format!("step {i}"), "status": "likely"}))
+            .map(|i| json!({"at": US + i, "text": format!("step {i}"), "status": "likely"}))
             .collect();
         let submit = parse_submit(&payload).unwrap();
         assert_eq!(submit.timeline.len(), MAX_TIMELINE_ENTRIES);
         assert_eq!(MAX_TIMELINE_ENTRIES, 20);
         assert_eq!(
             submit.timeline.iter().map(|e| e.at_us).collect::<Vec<_>>(),
-            (0..20).collect::<Vec<_>>()
+            (0..20).map(|i| US + i).collect::<Vec<_>>()
         );
         assert_eq!(submit.defects, ["timeline: 5 entries over 20 dropped"]);
+    }
+
+    /// The UI read a seconds `at` as µs and showed 1970-01-01; submit and read both give µs.
+    #[test]
+    fn timeline_at_is_microseconds_on_submit_and_on_read() {
+        let cases: [(&str, i64, Option<i64>); 6] = [
+            ("seconds", US / 1_000_000, Some(US)),
+            ("milliseconds", US / 1_000, Some(US)),
+            ("microseconds", US, Some(US)),
+            ("nanoseconds", US * 1_000, Some(US)),
+            ("zero", 0, None),
+            ("negative", -US, None),
+        ];
+        for (case, at, want) in cases {
+            let mut payload = full_payload();
+            payload["timeline"] = json!([{"at": at, "text": "x", "status": "likely"}]);
+            let submit = parse_submit(&payload).unwrap();
+            assert_eq!(submit.timeline.first().map(|e| e.at_us), want, "{case}");
+            let dropped = want
+                .is_none()
+                .then_some("timeline: 1 invalid entries dropped");
+            assert_eq!(
+                submit.defects,
+                dropped.into_iter().collect::<Vec<_>>(),
+                "{case}"
+            );
+            let mut stored = json!({"schema_version": 1, "timeline": payload["timeline"]});
+            let record: RcaRunRecord = serde_json::from_value(stored.clone()).unwrap();
+            assert_eq!(
+                record.timeline.first().map(|e| e.at_us),
+                want,
+                "{case}: record"
+            );
+            result_timeline_in_micros(&mut stored);
+            assert_eq!(
+                stored["timeline"][0]["at"].as_i64(),
+                want,
+                "{case}: raw result"
+            );
+        }
     }
     mod run_end_tests {
         use serde_json::{Value, json};

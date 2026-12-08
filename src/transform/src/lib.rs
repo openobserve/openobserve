@@ -412,6 +412,23 @@ pub fn apply_vrl_fn_checked(
     }
 }
 
+/// Query-time variant for one row: an intentional `abort` drops the row (returns null).
+/// Array targets keep the original value, since aborting would drop a whole query result.
+pub fn apply_vrl_row_checked(
+    runtime: &mut Runtime,
+    vrl_runtime: &VRLResultResolver,
+    row: json::Value,
+    org_id: &str,
+    stream_name: &[String],
+) -> (json::Value, Option<VrlFailure>) {
+    let is_row = row.is_object();
+    let (value, failure) = apply_vrl_fn_checked(runtime, vrl_runtime, row, org_id, stream_name);
+    match failure {
+        Some(f) if f.aborted && is_row => (json::Value::Null, Some(f)),
+        failure => (value, failure),
+    }
+}
+
 fn first_line(msg: &str) -> String {
     msg.lines().next().unwrap_or_default().to_string()
 }
@@ -534,7 +551,7 @@ mod tests {
 
         let config = get_vrl_compiler_config("vrl_crate_test");
         let registry = config.config.get_custom::<TableRegistry>().unwrap();
-        assert!(registry.table_ids().contains(&"users".to_string()));
+        assert!(registry.table_ids().iter().any(|i| i == "users"));
 
         ENRICHMENT_TABLES.remove(key);
     }
@@ -553,7 +570,7 @@ mod tests {
 
         let config = get_vrl_compiler_config("vrl_crate_test");
         let registry = config.config.get_custom::<TableRegistry>().unwrap();
-        assert!(registry.table_ids().contains(&name.to_string()));
+        assert!(registry.table_ids().iter().any(|i| i == name));
 
         remove_global_enrichment_table(name);
     }
@@ -858,6 +875,29 @@ mod tests {
                 "Query function failed on 1 of 2 rows: function call error for \"parse_json\" at (5:20): unable to parse json: expected ident at line 1 column 2"
             )
         );
+    }
+
+    #[test]
+    fn apply_vrl_row_checked_drops_aborted_rows_only() {
+        let program =
+            compile_vrl_function("if .m == \"skip\" { abort }\n.", "vrl_crate_test").unwrap();
+        let resolver = VRLResultResolver {
+            program: program.program.clone(),
+            fields: program.fields.clone(),
+        };
+        let mut runtime = init_vrl_runtime();
+        let streams = vec!["s".to_string()];
+        let kept: Vec<_> = ["skip", "keep", "skip", "keep"]
+            .iter()
+            .map(|m| json::json!({ "m": m }))
+            .map(|row| apply_vrl_row_checked(&mut runtime, &resolver, row, "o", &streams).0)
+            .filter(|v| !v.is_null())
+            .collect();
+        assert_eq!(kept, vec![json::json!({"m":"keep"}); 2]);
+
+        let array = json::json!([{ "m": "skip" }]);
+        let (out, _) = apply_vrl_row_checked(&mut runtime, &resolver, array.clone(), "o", &streams);
+        assert_eq!(out, array);
     }
 
     #[test]

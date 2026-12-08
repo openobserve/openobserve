@@ -79,6 +79,7 @@ import downtimes from "@/services/downtimes";
 import appConfig from "@/aws-exports";
 import { axiosReply } from "@/test/unit/helpers/mockService";
 import { queryClient } from "@/composables/query/queryClient";
+import { contextRegistry } from "@/composables/contextProviders/registry";
 import type { AlertGroupTransition } from "@/ts/interfaces/alert";
 
 // ---------------------------------------------------------------------------
@@ -292,7 +293,11 @@ describe("AlertDetail — route reuse", () => {
     );
     mockRouteParams.alert_id = "slow-alert";
     await flushPromises();
-    expect(alertsService.get_by_alert_id).toHaveBeenLastCalledWith(expect.anything(), "slow-alert");
+    expect(alertsService.get_by_alert_id).toHaveBeenLastCalledWith(
+      expect.anything(),
+      "slow-alert",
+      undefined,
+    );
     vi.mocked(alertsService.get_by_alert_id).mockResolvedValueOnce({
       data: { ...makeSimpleAlert(), id: "new-alert", name: "New alert" },
     } as never);
@@ -638,6 +643,19 @@ describe("AlertDetail — History tab", () => {
       const back = wrapper.findComponent({ name: "OPageHeader" }).props("back") as any;
 
       expect(back.to.query.folder).toBe("team-a");
+    });
+
+    it("fetches the alert with the folder it was opened from", async () => {
+      // The server checks folder-scoped grants against this folder; without it they never match.
+      mockRouteQuery.folder = "team-a";
+
+      await mountView({});
+
+      expect(alertsService.get_by_alert_id).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        "team-a",
+      );
     });
 
     it("falls back to the default folder when none was carried in", async () => {
@@ -1191,5 +1209,23 @@ describe("AlertDetail — first paint", () => {
     expect(
       tabs().element.compareDocumentPosition(banner().element) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+  });
+});
+
+describe("AlertDetail — assistant context", () => {
+  afterEach(() => contextRegistry.cleanup());
+
+  it("tells the assistant which alert is open, and stops when the page closes", async () => {
+    const wrapper = await mountView();
+    const context = await contextRegistry.getActiveContext();
+    expect(context).toMatchObject({
+      currentPage: "Alerts",
+      alertId: "alert-1",
+      alertName: makeSimpleAlert().name,
+      selectedStreams: [makeSimpleAlert().stream_name],
+    });
+
+    wrapper.unmount();
+    expect((await contextRegistry.getActiveContext())?.alertId).toBeUndefined();
   });
 });

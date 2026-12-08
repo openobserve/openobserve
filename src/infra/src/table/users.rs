@@ -21,10 +21,10 @@ use config::{
     meta::user::{DBUser, UserRole, UserType},
 };
 use sea_orm::{
-    ColumnTrait, EntityTrait, Order, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Schema,
-    Set, TransactionTrait,
+    ColumnTrait, EntityTrait, Order, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
+    QueryTrait, Schema, Set, TransactionTrait,
     entity::prelude::*,
-    sea_query::{Func, Query, SimpleExpr},
+    sea_query::{Func, IntoColumnRef, LockType, Query, SimpleExpr},
 };
 #[cfg(feature = "cloud")]
 use sea_orm::{Condition, FromQueryResult, Select, sea_query::LikeExpr};
@@ -32,13 +32,17 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "cloud")]
 use super::entity::organizations;
-use super::entity::{
-    org_users,
-    users::{ActiveModel, Column, Entity, Model},
+use super::{
+    entity::{
+        org_users,
+        users::{ActiveModel, Column, Entity, Model},
+    },
+    sso_write_guard,
 };
 use crate::{
     db::{get_orm_client_ro, get_orm_client_rw},
     errors::{self, DbError, Error},
+    mcp_oauth::policy::CutOffOnDelete,
 };
 
 #[cfg(feature = "cloud")]
@@ -156,6 +160,13 @@ impl From<&UserRecord> for DBUser {
     }
 }
 
+/// A users row's stable id and `created_at` (µs), as `find_row` and `list_rows` read them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UserRow {
+    pub id: String,
+    pub created_at: i64,
+}
+
 /// Which users one page of the cross-organization listing holds. Root users are never listed.
 #[cfg(feature = "cloud")]
 #[derive(Clone, Debug, PartialEq)]
@@ -262,9 +273,25 @@ pub async fn create_table() -> Result<(), errors::Error> {
 }
 
 pub async fn add(user: UserRecord) -> Result<(), errors::Error> {
+    insert(user, false, None).await
+}
+
+/// Inserts a user whose email must be free: an existing row is an error, never a silent no-op.
+/// `id` fixes the new row's id; `created_at` is always the insert time.
+pub async fn add_new(user: UserRecord, id: Option<String>) -> Result<(), errors::Error> {
+    insert(user, true, id).await
+}
+
+async fn insert(
+    user: UserRecord,
+    must_be_new: bool,
+    id: Option<String>,
+) -> Result<(), errors::Error> {
     let now = chrono::Utc::now().timestamp_micros();
+    let id = id.unwrap_or_else(ider::ksuid);
+    let email = user.email;
     let record = ActiveModel {
-        email: Set(user.email),
+        email: Set(email.clone()),
         first_name: Set(user.first_name.to_string()),
         last_name: Set(user.last_name.to_string()),
         password: Set(user.password.to_string()),
@@ -274,7 +301,7 @@ pub async fn add(user: UserRecord) -> Result<(), errors::Error> {
         user_type: Set(user.user_type.into()),
         created_at: Set(now),
         updated_at: Set(now),
-        id: Set(ider::uuid()),
+        id: Set(id.clone()),
         must_reset_password: Set(false),
         password_reset_reason: Set(None),
         flagged_at: Set(None),
@@ -283,9 +310,12 @@ pub async fn add(user: UserRecord) -> Result<(), errors::Error> {
 
     let client = get_orm_client_rw().await;
     match Entity::insert(record).exec(client).await {
-        Ok(_) => Ok(()),
+        Ok(_) => {
+            sso_write_guard::note_created(&email, &id);
+            Ok(())
+        }
         Err(e) => match e.sql_err() {
-            Some(SqlErr::UniqueConstraintViolation(_)) => Ok(()),
+            Some(SqlErr::UniqueConstraintViolation(_)) if !must_be_new => Ok(()),
             _ => Err(Error::DbError(DbError::SeaORMError(e.to_string()))),
         },
     }
@@ -307,33 +337,47 @@ pub async fn update(
     password_changed: bool,
 ) -> Result<u64, errors::Error> {
     let client = get_orm_client_rw().await;
-
-    let now = chrono::Utc::now().timestamp_micros();
-    let mut stmt = Entity::update_many()
-        .col_expr(Column::FirstName, Expr::value(first_name))
-        .col_expr(Column::LastName, Expr::value(last_name))
-        .col_expr(Column::Password, Expr::value(password))
-        .col_expr(Column::PasswordExt, Expr::value(password_ext))
-        .col_expr(Column::UpdatedAt, Expr::value(now));
-
-    if password_changed {
-        stmt = stmt
-            .col_expr(Column::MustResetPassword, Expr::value(false))
-            .col_expr(
-                Column::PasswordResetReason,
-                Expr::value(Option::<String>::None),
-            )
-            .col_expr(Column::FlaggedAt, Expr::value(Option::<i64>::None))
-            .col_expr(Column::PasswordUpdatedAt, Expr::value(now));
+    let held = sso_write_guard::held_row(email);
+    let stmt = update_stmt(
+        email,
+        first_name,
+        last_name,
+        password,
+        password_ext,
+        password_changed,
+        held.as_deref(),
+    );
+    match held {
+        Some(row) => sso_write_guard::exec_locked(&row, stmt.as_query()).await,
+        None => stmt.exec(client).await.map(|result| result.rows_affected),
     }
+    .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
+}
 
-    let result = stmt
-        .filter(Expr::expr(Func::lower(Expr::col(Column::Email))).eq(email.to_lowercase()))
-        .exec(client)
-        .await
-        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
-
-    Ok(result.rows_affected)
+/// [`update`], ending the sessions holding `session_token` in the same transaction, so the change
+/// never commits with them alive; returns the ended session ids.
+pub async fn update_ending_sessions(
+    user: &UserUpdate,
+    session_token: &str,
+) -> Result<Vec<String>, errors::Error> {
+    let held = sso_write_guard::held_row(&user.email);
+    let stmt = update_stmt(
+        &user.email,
+        &user.first_name,
+        &user.last_name,
+        &user.password,
+        user.password_ext.clone(),
+        user.password_changed,
+        held.as_deref(),
+    );
+    update_ending_on(
+        get_orm_client_rw().await,
+        stmt,
+        held.as_deref(),
+        session_token,
+    )
+    .await
+    .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
 }
 
 /// Flag every interactive native user for a forced password reset.
@@ -363,31 +407,87 @@ pub async fn flag_all_for_password_reset(reason: &str) -> Result<u64, errors::Er
 }
 
 pub async fn remove(email: &str) -> Result<(), errors::Error> {
-    remove_on(get_orm_client_rw().await, &[email.to_string()], false)
-        .await
-        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
-
-    Ok(())
+    remove_on(
+        get_orm_client_rw().await,
+        &[email.to_string()],
+        false,
+        sso_write_guard::held_row(email).as_deref(),
+    )
+    .await
+    .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
 }
 
 pub async fn remove_with_memberships(email: &str) -> Result<(), errors::Error> {
-    remove_on(get_orm_client_rw().await, &[email.to_string()], true)
-        .await
-        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+    remove_on(
+        get_orm_client_rw().await,
+        &[email.to_string()],
+        true,
+        sso_write_guard::held_row(email).as_deref(),
+    )
+    .await
+    .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
+}
 
-    Ok(())
+/// [`remove`] or [`remove_with_memberships`], ending the sessions holding `session_token` in the
+/// same transaction; returns the ended session ids.
+pub async fn remove_ending_sessions(
+    email: &str,
+    with_memberships: bool,
+    session_token: &str,
+) -> Result<Vec<String>, errors::Error> {
+    remove_ending_on(
+        get_orm_client_rw().await,
+        &[email.to_string()],
+        with_memberships,
+        sso_write_guard::held_row(email).as_deref(),
+        Some(session_token),
+        None,
+    )
+    .await
+    .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
+}
+
+/// [`remove_ending_sessions`] for a user delete, writing the user's MCP cut-off and its outbox
+/// entry in the same transaction, so they commit or roll back with the row.
+pub async fn remove_ending_sessions_cutting_off_mcp(
+    email: &str,
+    with_memberships: bool,
+    session_token: &str,
+    cut_off: CutOffOnDelete<'_>,
+) -> Result<Vec<String>, errors::Error> {
+    remove_ending_on(
+        get_orm_client_rw().await,
+        &[email.to_string()],
+        with_memberships,
+        sso_write_guard::held_row(email).as_deref(),
+        Some(session_token),
+        Some(cut_off),
+    )
+    .await
+    .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))
+}
+
+/// The row for an email; `None` only when there is none, so a DB failure stays an error.
+pub async fn find_by_email(email: &str) -> Result<Option<UserRecord>, errors::Error> {
+    let record = find_by_email_with(get_orm_client_ro().await, email, None).await?;
+    Ok(record.map(UserRecord::from))
 }
 
 pub async fn get(email: &str) -> Result<UserRecord, errors::Error> {
-    let client = get_orm_client_ro().await;
-    let record = Entity::find()
-        .filter(Expr::expr(Func::lower(Expr::col(Column::Email))).eq(email.to_lowercase()))
-        .one(client)
-        .await
-        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?
+    let record = find_by_email_with(get_orm_client_ro().await, email, None)
+        .await?
         .ok_or_else(|| Error::DbError(DbError::SeaORMError("User not found".to_string())))?;
-
     Ok(UserRecord::from(record))
+}
+
+/// [`get`] and the row's stable id on the writer, waiting for an uncommitted change to the row, so
+/// a sign-in that checks after writing its session sees a change or removal whose revoke missed it.
+pub async fn get_latest(email: &str) -> Result<(String, UserRecord), errors::Error> {
+    let client = get_orm_client_rw().await;
+    let record = find_by_email_with(client, email, Some(LockType::Share))
+        .await?
+        .ok_or_else(|| Error::DbError(DbError::SeaORMError("User not found".to_string())))?;
+    Ok((record.id.clone(), UserRecord::from(record)))
 }
 
 /// The stable `users.id` for an email (uncached: a re-registered email gets a new id).
@@ -395,33 +495,87 @@ pub async fn get_id_by_email(email: &str) -> Result<Option<String>, errors::Erro
     get_id_by_email_with(get_orm_client_ro().await, email).await
 }
 
+/// The row's id and `created_at`, uncached.
+pub async fn find_row(email: &str) -> Result<Option<UserRow>, errors::Error> {
+    let user = find_by_email_with(get_orm_client_ro().await, email, None).await?;
+    Ok(user.map(|user| UserRow {
+        id: user.id,
+        created_at: user.created_at,
+    }))
+}
+
+/// [`find_row`] from the primary, for a cache refresh that must see the write it follows.
+pub async fn find_row_primary(email: &str) -> Result<Option<UserRow>, errors::Error> {
+    let user = find_by_email_with(get_orm_client_rw().await, email, None).await?;
+    Ok(user.map(|user| UserRow {
+        id: user.id,
+        created_at: user.created_at,
+    }))
+}
+
+/// [`find_row_primary`] with the row's type, for a sign-in deciding under the email's lock.
+pub async fn find_typed_row_primary(
+    email: &str,
+) -> Result<Option<(UserRow, UserType)>, errors::Error> {
+    let user = find_by_email_with(get_orm_client_rw().await, email, None).await?;
+    Ok(user.map(|user| {
+        let row = UserRow {
+            id: user.id,
+            created_at: user.created_at,
+        };
+        (row, UserType::from(user.user_type))
+    }))
+}
+
+/// Every row's email with its id and `created_at`, from the primary as the binding cache reloads.
+pub async fn list_rows() -> Result<Vec<(String, UserRow)>, errors::Error> {
+    let rows = Entity::find()
+        .select_only()
+        .column(Column::Email)
+        .column(Column::Id)
+        .column(Column::CreatedAt)
+        .into_tuple::<(String, String, i64)>()
+        .all(get_orm_client_rw().await)
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+    Ok(rows
+        .into_iter()
+        .map(|(email, id, created_at)| (email, UserRow { id, created_at }))
+        .collect())
+}
+
 pub async fn get_id_by_email_with<C: ConnectionTrait>(
     conn: &C,
     email: &str,
 ) -> Result<Option<String>, errors::Error> {
-    let db_err = |e: sea_orm::DbErr| Error::DbError(DbError::SeaORMError(e.to_string()));
-    let lowered = email.to_lowercase();
-    // Exact spellings first, through the unique email index; lower() only for a mixed-case row.
-    let id = Entity::find()
-        .select_only()
-        .column(Column::Id)
-        .filter(Column::Email.is_in([email.to_string(), lowered.clone()]))
-        .order_by_desc(Expr::col(Column::Email).eq(email))
-        .into_tuple::<String>()
-        .one(conn)
+    Ok(find_by_email_with(conn, email, None)
+        .await?
+        .map(|user| user.id))
+}
+
+/// The row with stable id `id`; `None` only when there is none, so a DB failure stays an error.
+pub async fn find_by_id(id: &str) -> Result<Option<UserRecord>, errors::Error> {
+    let record = Entity::find()
+        .filter(Column::Id.eq(id))
+        .one(get_orm_client_ro().await)
         .await
-        .map_err(db_err)?;
-    if id.is_some() {
-        return Ok(id);
-    }
-    Entity::find()
-        .select_only()
-        .column(Column::Id)
-        .filter(Expr::expr(Func::lower(Expr::col(Column::Email))).eq(lowered))
-        .into_tuple::<String>()
-        .one(conn)
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+    Ok(record.map(UserRecord::from))
+}
+
+/// `find_by_id` for several ids in one read, by id; missing rows are left out.
+pub async fn find_by_ids(
+    ids: &[String],
+) -> Result<std::collections::HashMap<String, UserRecord>, errors::Error> {
+    let rows = Entity::find()
+        .filter(Column::Id.is_in(ids.iter().cloned()))
+        .all(get_orm_client_ro().await)
         .await
-        .map_err(db_err)
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.id.clone(), UserRecord::from(row)))
+        .collect())
 }
 
 /// The `(first_name, last_name)` of the user with stable id `id`, if any.
@@ -503,36 +657,226 @@ pub async fn is_empty() -> bool {
 }
 
 pub async fn batch_remove(emails: Vec<String>) -> Result<(), errors::Error> {
-    remove_on(get_orm_client_rw().await, &emails, false)
+    remove_on(get_orm_client_rw().await, &emails, false, None)
         .await
         .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
 
     Ok(())
 }
 
+/// The row `email` names: its exact spelling, then lowercase, then any case variant.
+async fn find_by_email_with<C: ConnectionTrait>(
+    conn: &C,
+    email: &str,
+    lock: Option<LockType>,
+) -> Result<Option<Model>, errors::Error> {
+    let db_err = |e: sea_orm::DbErr| Error::DbError(DbError::SeaORMError(e.to_string()));
+    let locked = |query: sea_orm::Select<Entity>| match lock {
+        Some(lock) => query.lock(lock),
+        None => query,
+    };
+    let lowered = email.to_lowercase();
+    // Exact spellings first, through the unique email index; lower() only for a mixed-case row.
+    let user = locked(
+        Entity::find()
+            .filter(Column::Email.is_in([email.to_string(), lowered.clone()]))
+            .order_by_desc(Expr::col(Column::Email).eq(email)),
+    )
+    .one(conn)
+    .await
+    .map_err(db_err)?;
+    if user.is_some() {
+        return Ok(user);
+    }
+    locked(Entity::find().filter(Expr::expr(Func::lower(Expr::col(Column::Email))).eq(lowered)))
+        .one(conn)
+        .await
+        .map_err(db_err)
+}
+
+/// Matches `column` against `emails` exactly, or ignoring case.
+pub(crate) fn email_in<T: IntoColumnRef + Copy>(
+    column: T,
+    emails: &[String],
+    exact: bool,
+) -> SimpleExpr {
+    if exact {
+        Expr::col(column).is_in(emails.iter().cloned())
+    } else {
+        Expr::expr(Func::lower(Expr::col(column))).is_in(emails.iter().map(|e| e.to_lowercase()))
+    }
+}
+
+/// Deletes the users rows; with `held`, only that exact row, after locking it while it is external.
 async fn remove_on<C: TransactionTrait>(
     client: &C,
     emails: &[String],
     with_memberships: bool,
+    held: Option<&str>,
 ) -> Result<(), sea_orm::DbErr> {
-    let lowered: Vec<String> = emails.iter().map(|e| e.to_lowercase()).collect();
-    let txn = client.begin().await?;
-    // In the user's transaction: once the users row is gone, no retry can find these by email.
-    super::user_password_history::delete_all_for_users_on(&txn, emails).await?;
-    super::user_auth_state::delete_for_users_on(&txn, emails).await?;
-    if with_memberships {
-        org_users::Entity::delete_many()
-            .filter(
-                Expr::expr(Func::lower(Expr::col(org_users::Column::Email))).is_in(lowered.clone()),
-            )
+    remove_ending_on(client, emails, with_memberships, held, None, None)
+        .await
+        .map(drop)
+}
+
+async fn remove_ending_on<C: TransactionTrait>(
+    client: &C,
+    emails: &[String],
+    with_memberships: bool,
+    held: Option<&str>,
+    session_token: Option<&str>,
+    mcp_cut_off: Option<CutOffOnDelete<'_>>,
+) -> Result<Vec<String>, sea_orm::DbErr> {
+    let removed = async {
+        let txn = client.begin().await?;
+        if mcp_cut_off.is_some() {
+            crate::mcp_oauth::policy::bound_delete_on(&txn)
+                .await
+                .map_err(|e| sea_orm::DbErr::Custom(e.to_string()))?;
+        }
+        match held {
+            Some(row) if !sso_write_guard::lock_external(&txn, row).await? => {
+                txn.rollback().await?;
+                return Err(sso_write_guard::lost(row));
+            }
+            Some(_) => {}
+            // Outside a sign-in it waits for, and never lands inside, a sign-in's locked sync.
+            None => sso_write_guard::lock_any_spelling(&txn, emails).await?,
+        }
+        // An SSO sign-in deletes only its own row's spelling, never a case variant's.
+        let (emails, exact) = held.map_or((emails.to_vec(), false), |row| {
+            (vec![row.to_string()], true)
+        });
+        let ids: Vec<String> = Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(email_in(Column::Email, &emails, exact))
+            .into_tuple()
+            .all(&txn)
+            .await?;
+        // In the user's transaction: once the users row is gone, no retry can find these by email.
+        super::user_password_history::delete_all_for_users_on(&txn, &emails, exact).await?;
+        super::user_auth_state::delete_for_users_on(&txn, &emails, exact).await?;
+        if with_memberships {
+            org_users::Entity::delete_many()
+                .filter(email_in(org_users::Column::Email, &emails, exact))
+                .exec(&txn)
+                .await?;
+        }
+        // After the memberships: a private memory write holds its membership row until it commits.
+        super::ai_memory::delete_users_memory_on(&txn, None, &ids).await?;
+        Entity::delete_many()
+            .filter(email_in(Column::Email, &emails, exact))
             .exec(&txn)
             .await?;
+        let ended = match session_token {
+            Some(token) => super::sessions::delete_by_access_token_on(&txn, token).await?,
+            None => Vec::new(),
+        };
+        if held.is_some() {
+            sso_write_guard::run_revocation().await?;
+        }
+        // last, as its `now` must follow every consent that can still commit before the row goes
+        if let Some(cut_off) = mcp_cut_off {
+            crate::mcp_oauth::policy::bump_user_cut_off_on(&txn, &emails, cut_off)
+                .await
+                .map_err(|e| sea_orm::DbErr::Custom(e.to_string()))?;
+        }
+        txn.commit().await?;
+        Ok(ended)
     }
-    Entity::delete_many()
-        .filter(Expr::expr(Func::lower(Expr::col(Column::Email))).is_in(lowered))
-        .exec(&txn)
-        .await?;
-    txn.commit().await
+    .await;
+    if held.is_some()
+        && let Err(e) = &removed
+    {
+        sso_write_guard::note_failure(e);
+    }
+    if mcp_cut_off.is_some() && removed.is_ok() {
+        evict_user_cut_offs(emails).await;
+    }
+    removed
+}
+
+/// Run once the delete commits, as other nodes must not re-read the cut-offs before.
+async fn evict_user_cut_offs(emails: &[String]) {
+    let keys: Result<Vec<String>, _> = emails
+        .iter()
+        .map(|email| crate::mcp_oauth::policy::user_cut_off_key(email))
+        .collect();
+    let evicted = match keys {
+        Ok(keys) => crate::mcp_oauth::cache::forget_everywhere(&keys).await,
+        Err(e) => Err(e),
+    };
+    if let Err(e) = evicted {
+        log::error!("[MCP_OAUTH] users deleted, but their cut-offs stay cached: {e}");
+    }
+}
+
+/// Runs a users update and ends the sessions holding `session_token` in one transaction, after
+/// the update has locked the row.
+async fn update_ending_on<C: TransactionTrait>(
+    client: &C,
+    stmt: sea_orm::UpdateMany<Entity>,
+    held: Option<&str>,
+    session_token: &str,
+) -> Result<Vec<String>, sea_orm::DbErr> {
+    let updated = async {
+        let txn = client.begin().await?;
+        if let Some(row) = held
+            && !sso_write_guard::lock_external(&txn, row).await?
+        {
+            txn.rollback().await?;
+            return Err(sso_write_guard::lost(row));
+        }
+        stmt.exec(&txn).await?;
+        let ended = super::sessions::delete_by_access_token_on(&txn, session_token).await?;
+        if held.is_some() {
+            sso_write_guard::run_revocation().await?;
+        }
+        txn.commit().await?;
+        Ok(ended)
+    }
+    .await;
+    if held.is_some()
+        && let Err(e) = &updated
+    {
+        sso_write_guard::note_failure(e);
+    }
+    updated
+}
+
+/// The users update for one email, or with `held` only that exact row; see [`update`] for
+/// `password_changed`.
+fn update_stmt(
+    email: &str,
+    first_name: &str,
+    last_name: &str,
+    password: &str,
+    password_ext: Option<String>,
+    password_changed: bool,
+    held: Option<&str>,
+) -> sea_orm::UpdateMany<Entity> {
+    let now = chrono::Utc::now().timestamp_micros();
+    let mut stmt = Entity::update_many()
+        .col_expr(Column::FirstName, Expr::value(first_name))
+        .col_expr(Column::LastName, Expr::value(last_name))
+        .col_expr(Column::Password, Expr::value(password))
+        .col_expr(Column::PasswordExt, Expr::value(password_ext))
+        .col_expr(Column::UpdatedAt, Expr::value(now));
+    if password_changed {
+        stmt = stmt
+            .col_expr(Column::MustResetPassword, Expr::value(false))
+            .col_expr(
+                Column::PasswordResetReason,
+                Expr::value(Option::<String>::None),
+            )
+            .col_expr(Column::FlaggedAt, Expr::value(Option::<i64>::None))
+            .col_expr(Column::PasswordUpdatedAt, Expr::value(now));
+    }
+    match held {
+        Some(row) => stmt.filter(Column::Email.eq(row)),
+        None => stmt.filter(email_in(Column::Email, &[email.to_string()], false)),
+    }
 }
 
 /// Matches users that hold no service-account role in any organization. The role lives on
@@ -697,6 +1041,9 @@ mod tests {
                 .await
                 .unwrap();
         }
+        crate::table::migration::create_ai_memory_tables(&db)
+            .await
+            .unwrap();
         ActiveModel {
             id: Set("u1".to_string()),
             email: Set(email.to_string()),
@@ -745,7 +1092,7 @@ mod tests {
         .unwrap();
 
         assert!(
-            remove_on(&db, &["member@example.com".to_string()], true)
+            remove_on(&db, &["member@example.com".to_string()], true, None)
                 .await
                 .is_err()
         );
@@ -755,11 +1102,54 @@ mod tests {
         db.execute_unprepared("DROP TRIGGER users_delete_fails")
             .await
             .unwrap();
-        remove_on(&db, &["member@example.com".to_string()], true)
+        remove_on(&db, &["member@example.com".to_string()], true, None)
             .await
             .unwrap();
         assert_eq!(org_users::Entity::find().count(&db).await.unwrap(), 0);
         assert_eq!(Entity::find().count(&db).await.unwrap(), 0);
+    }
+
+    /// Rows of `memory_ids` still stored, and of revisions still pointing at them.
+    async fn memory_count(db: &sea_orm::DatabaseConnection, memory_ids: &[String]) -> [u64; 2] {
+        use crate::table::entity::{ai_memory, ai_memory_revisions};
+        let memories = ai_memory::Entity::find()
+            .filter(ai_memory::Column::Id.is_in(memory_ids.iter().cloned()))
+            .count(db)
+            .await
+            .unwrap();
+        let revisions = ai_memory_revisions::Entity::find()
+            .filter(ai_memory_revisions::Column::MemoryId.is_in(memory_ids.iter().cloned()))
+            .count(db)
+            .await
+            .unwrap();
+        [memories, revisions]
+    }
+
+    #[tokio::test]
+    async fn test_a_deleted_user_takes_their_memory_in_every_org_or_nothing() {
+        use crate::table::ai_memory::insert_user_memory_for_test;
+        let db = user_and_membership_db("Member@Example.com").await;
+        let mut memory_ids = vec![];
+        // The memory query is by the stable id, so an org the user has no membership row in counts.
+        for org in ["org1", "org2"] {
+            memory_ids.push(insert_user_memory_for_test(&db, org, "u1").await.id);
+        }
+        db.execute_unprepared(
+            "CREATE TRIGGER users_delete_fails BEFORE DELETE ON users \
+             BEGIN SELECT RAISE(ABORT, 'injected'); END",
+        )
+        .await
+        .unwrap();
+        let emails = ["member@example.com".to_string()];
+        assert!(remove_on(&db, &emails, true, None).await.is_err());
+        assert_eq!(memory_count(&db, &memory_ids).await, [2, 2]);
+        assert_eq!(org_users::Entity::find().count(&db).await.unwrap(), 1);
+
+        db.execute_unprepared("DROP TRIGGER users_delete_fails")
+            .await
+            .unwrap();
+        remove_on(&db, &emails, true, None).await.unwrap();
+        assert_eq!(memory_count(&db, &memory_ids).await, [0, 0]);
     }
 
     async fn user_with_auth_side_rows_db(email: &str) -> sea_orm::DatabaseConnection {
@@ -803,9 +1193,14 @@ mod tests {
         for with_memberships in [true, false] {
             let db = user_with_auth_side_rows_db("Member@Example.com").await;
 
-            remove_on(&db, &["member@example.com".to_string()], with_memberships)
-                .await
-                .unwrap();
+            remove_on(
+                &db,
+                &["member@example.com".to_string()],
+                with_memberships,
+                None,
+            )
+            .await
+            .unwrap();
 
             let memberships_left = u64::from(!with_memberships);
             assert_eq!(
@@ -830,9 +1225,14 @@ mod tests {
 
                 let case = format!("{side_table}, with_memberships={with_memberships}");
                 assert!(
-                    remove_on(&db, &["member@example.com".to_string()], with_memberships)
-                        .await
-                        .is_err(),
+                    remove_on(
+                        &db,
+                        &["member@example.com".to_string()],
+                        with_memberships,
+                        None
+                    )
+                    .await
+                    .is_err(),
                     "a failed side delete must fail the removal: {case}"
                 );
                 assert_eq!(side_row_counts(&db).await, [1, 1, 1, 1], "{case}");
@@ -840,9 +1240,14 @@ mod tests {
                 db.execute_unprepared("DROP TRIGGER side_delete_fails")
                     .await
                     .unwrap();
-                remove_on(&db, &["member@example.com".to_string()], with_memberships)
-                    .await
-                    .unwrap();
+                remove_on(
+                    &db,
+                    &["member@example.com".to_string()],
+                    with_memberships,
+                    None,
+                )
+                .await
+                .unwrap();
                 let memberships_left = u64::from(!with_memberships);
                 assert_eq!(
                     side_row_counts(&db).await,
@@ -850,6 +1255,89 @@ mod tests {
                     "{case}"
                 );
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_a_password_change_or_removal_commits_only_with_its_session_revoke() {
+        use crate::table::entity::sessions;
+        async fn run(
+            db: &sea_orm::DatabaseConnection,
+            removal: bool,
+            token: &str,
+        ) -> Result<Vec<String>, sea_orm::DbErr> {
+            let email = "member@example.com";
+            if removal {
+                remove_ending_on(db, &[email.to_string()], true, None, Some(token), None).await
+            } else {
+                let change = update_stmt(email, "", "", "new-hash", None, true, None);
+                update_ending_on(db, change, None, token).await
+            }
+        }
+        let token = "Native member@example.com";
+        // (operation, table whose write fails)
+        for (removal, failing) in [
+            (false, "users"),
+            (false, "sessions"),
+            (true, "users"),
+            (true, "sessions"),
+        ] {
+            let db = user_and_membership_db("member@example.com").await;
+            let schema = Schema::new(db.get_database_backend());
+            db.execute(
+                db.get_database_backend()
+                    .build(&schema.create_table_from_entity(sessions::Entity)),
+            )
+            .await
+            .unwrap();
+            for id in ["s1", "s2"] {
+                sessions::ActiveModel {
+                    session_id: Set(id.to_string()),
+                    access_token: Set(token.to_string()),
+                    created_at: Set(0),
+                    updated_at: Set(0),
+                    expires_at: Set(i64::MAX),
+                }
+                .insert(&db)
+                .await
+                .unwrap();
+            }
+            let event = if removal || failing == "sessions" {
+                "DELETE"
+            } else {
+                "UPDATE"
+            };
+            db.execute_unprepared(&format!(
+                "CREATE TRIGGER write_fails BEFORE {event} ON {failing} \
+                 BEGIN SELECT RAISE(ABORT, 'injected'); END"
+            ))
+            .await
+            .unwrap();
+            let case = format!("removal={removal}, failing={failing}");
+            assert!(run(&db, removal, token).await.is_err(), "{case}");
+            let user = Entity::find().one(&db).await.unwrap();
+            assert_eq!(
+                user.map(|user| user.password),
+                Some(String::new()),
+                "{case}"
+            );
+            assert_eq!(
+                sessions::Entity::find().count(&db).await.unwrap(),
+                2,
+                "{case}"
+            );
+
+            db.execute_unprepared("DROP TRIGGER write_fails")
+                .await
+                .unwrap();
+            let mut ended = run(&db, removal, token).await.unwrap();
+            ended.sort();
+            assert_eq!(ended, ["s1", "s2"], "{case}");
+            assert_eq!(
+                sessions::Entity::find().count(&db).await.unwrap(),
+                0,
+                "{case}"
+            );
         }
     }
 
@@ -906,12 +1394,21 @@ mod tests {
 
     #[tokio::test]
     async fn an_email_resolves_to_its_id_whatever_its_case() {
-        let db = users_db(&[("a", "alice@x.com"), ("b", "Bob@X.com")]).await;
+        let db = users_db(&[
+            ("a", "alice@x.com"),
+            ("b", "Bob@X.com"),
+            ("c", "Dana@x.com"),
+            ("d", "dana@x.com"),
+        ])
+        .await;
         for (email, id) in [
             ("alice@x.com", Some("a")),
             ("ALICE@x.com", Some("a")),
             ("Bob@X.com", Some("b")),
             ("bob@x.com", Some("b")),
+            // Case variants: the exact spelling, else the lowercase row.
+            ("Dana@x.com", Some("c")),
+            ("DANA@x.com", Some("d")),
             ("carol@x.com", None),
         ] {
             assert_eq!(

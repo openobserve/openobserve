@@ -60,13 +60,59 @@ vi.mock("@/lib/core/Table/OTable.vue", () => ({
       '<div data-test="otable-stub">' +
       '<div v-if="$slots[\'loading-banner\']" data-test="otable-stub-has-loading-banner-slot" />' +
       '<div v-for="(r, i) in (data || [])" :key="i" data-test="otable-stub-row" :class="rowClass ? rowClass(r) : \'\'" :data-row-status-color="getRowStatusColor ? getRowStatusColor(r) : \'\'">' +
-      '<div v-for="c in (columns || [])" :key="c.id" :data-test="\'otable-stub-cell-\' + c.id"><slot :name="\'cell-\' + c.id" :row="r" :value="r[c.id]" /></div>' +
+      '<div v-for="c in (columns || [])" :key="c.id" :data-test="\'otable-stub-cell-\' + c.id"><slot :name="\'cell-\' + c.id" :row="r" :value="r[c.id]" /><slot name="cell-hover-actions" :row="r" :column="c" :value="r[c.id]" :active="true" /></div>' +
       "</div>" +
       "</div>",
   },
 }));
 
 // Named stub so both progress bars on the page can be told apart by their props.
+const assistantGate = await vi.hoisted(async () => (await import("vue")).ref("loading"));
+vi.mock("@/composables/assistant/pure", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/composables/assistant/pure")>();
+  const { computed } = await import("vue");
+  return { ...actual, useAssistantGate: () => computed(() => assistantGate.value) };
+});
+
+const addDoorToChat = vi.hoisted(() => vi.fn());
+vi.mock("@/plugins/logs/logsDoors", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/plugins/logs/logsDoors")>()),
+  addDoorToChat,
+  currentUserOrgKey: () => "u|org-a",
+}));
+
+// Spy on what reaches the clipboard while keeping the real helper.
+const clipboardSpy = vi.hoisted(() => vi.fn());
+vi.mock("@/utils/clipboard", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/utils/clipboard")>();
+  return {
+    ...actual,
+    copyToClipboard: (...args: Parameters<typeof actual.copyToClipboard>) => {
+      clipboardSpy(...args);
+      return actual.copyToClipboard(...args);
+    },
+  };
+});
+const findRelatedTelemetry = vi.hoisted(() => vi.fn());
+const toastSpy = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/feedback/Toast/useToast", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/feedback/Toast/useToast")>();
+  return {
+    ...actual,
+    toast: (...args: Parameters<typeof actual.toast>) => {
+      toastSpy(...args);
+      return actual.toast(...args);
+    },
+  };
+});
+vi.mock("@/composables/useServiceCorrelation", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/composables/useServiceCorrelation")>();
+  return {
+    ...actual,
+    useServiceCorrelation: () => ({ ...actual.useServiceCorrelation(), findRelatedTelemetry }),
+  };
+});
+
 vi.mock("@/components/common/LoadingProgress.vue", () => ({
   default: {
     name: "LoadingProgress",
@@ -122,7 +168,6 @@ describe("SearchResult Component", () => {
           ChartRenderer: true,
           SanitizedHtmlRenderer: true,
           CellActions: true,
-          O2AIContextAddBtn: true,
           PatternDetailsDialog: true,
           ODrawer: oDrawerStub,
         },
@@ -133,6 +178,28 @@ describe("SearchResult Component", () => {
     });
 
     await flushPromises();
+  });
+
+  describe("query function warning", () => {
+    const warningText = async (functionError: unknown) => {
+      wrapper.vm.searchObj.loading = false;
+      wrapper.vm.searchObj.data.functionError = functionError;
+      wrapper.vm.isFunctionErrorOpen = true;
+      await flushPromises();
+      return wrapper.find('[data-test="log-search-result-function-error"] pre').text();
+    };
+
+    it("shows a list of messages as text, not as escaped JSON", async () => {
+      const text = await warningText(['error[E203]: syntax error\n  "x" is not valid']);
+      expect(text).toBe('error[E203]: syntax error\n  "x" is not valid');
+      expect(text).not.toContain("\\n");
+      expect(text).not.toContain('\\"');
+    });
+
+    it("unwraps a message that arrives as JSON text", async () => {
+      const text = await warningText(JSON.stringify(["bad\nfunction"]));
+      expect(text).toBe("bad\nfunction");
+    });
   });
 
   afterEach(() => {
@@ -310,14 +377,6 @@ describe("SearchResult Component", () => {
 
       expect(wrapper.vm.disableMoreErrorDetails).toBe(true);
     });
-
-    it("should send to AI chat", async () => {
-      const testValue = { message: "test message" };
-
-      await wrapper.vm.sendToAiChat(testValue);
-
-      expect(wrapper.emitted()["sendToAiChat"]).toEqual([[testValue, true]]); // includes append parameter
-    });
   });
 
   describe("pinned breakdown tooltip and theme changes", () => {
@@ -493,6 +552,26 @@ describe("SearchResult Component", () => {
       await wrapper.vm.copyLogToClipboard(mockLog, false);
 
       expect(typeof wrapper.vm.copyLogToClipboard).toBe("function");
+    });
+
+    it("copies a text cell value without surrounding quotes", async () => {
+      clipboardSpy.mockClear();
+
+      await wrapper.vm.copyLogToClipboard("slackb.com");
+
+      expect(clipboardSpy).toHaveBeenCalledWith("slackb.com", expect.anything(), expect.anything());
+    });
+
+    it("still copies an object as JSON", async () => {
+      clipboardSpy.mockClear();
+
+      await wrapper.vm.copyLogToClipboard({ env: "prod" });
+
+      expect(clipboardSpy).toHaveBeenCalledWith(
+        '{"env":"prod"}',
+        expect.anything(),
+        expect.anything(),
+      );
     });
   });
 
@@ -1001,6 +1080,16 @@ describe("SearchResult Component", () => {
         startTime: wrapper.vm.searchObj.data.datetime.startTime,
         endTime: wrapper.vm.searchObj.data.datetime.endTime,
       });
+    });
+  });
+
+  describe("Row selection", () => {
+    it("has no row checkboxes or selection toolbar", async () => {
+      wrapper.vm.searchObj.data.queryResults.hits = [{ _timestamp: 1, message: "a" }];
+      await flushPromises();
+
+      expect(wrapper.vm.selectedLogRows).toBeUndefined();
+      expect(wrapper.find('[data-test="logs-search-result-selection-bar"]').exists()).toBe(false);
     });
   });
 
@@ -1700,12 +1789,90 @@ describe("SearchResult Component", () => {
     });
   });
 
-  describe("correlation under a license lock", () => {
+  describe("correlation from a log row", () => {
     it("starts no correlation lookup while the license locks correlation", async () => {
       store.state.zoConfig = { ...store.state.zoConfig, features: { correlation: "locked" } };
       await wrapper.vm.openCorrelationFromLog({ _timestamp: 1, service: "checkout" });
       expect(wrapper.vm.correlationLoading).toBe(false);
       expect(wrapper.vm.correlationContext).toBeNull();
+    });
+
+    it("checks metric data only for the streams the Metrics tab names, over its window", async () => {
+      const related = (metrics: object[]) => ({
+        correlationData: {
+          service_name: "checkout",
+          matched_dimensions: {},
+          related_streams: { logs: [], metrics, traces: [], profiles: [] },
+        },
+      });
+      findRelatedTelemetry.mockResolvedValueOnce(related([{ stream_name: "cpu", filters: {} }]));
+      wrapper.vm.searchObj.meta.showDetailTab = true;
+      wrapper.vm.searchObj.data.stream.selectedStream = ["app"];
+      await wrapper.vm.openCorrelationFromLog({ _timestamp: 1_000_000_000, service: "checkout" });
+      expect(findRelatedTelemetry.mock.lastCall![5].checkData).toBeFalsy();
+
+      const { timeRange, checkMetricData } = wrapper.vm.correlationDashboardProps;
+      const answer = [{ stream_name: "cpu", filters: {}, has_data: true }];
+      findRelatedTelemetry.mockResolvedValueOnce(related(answer));
+      const { signal } = new AbortController();
+      await expect(checkMetricData(timeRange, ["cpu"], signal)).resolves.toEqual(answer);
+      expect(findRelatedTelemetry.mock.lastCall!.slice(3)).toEqual([
+        "app",
+        { start: timeRange.startTime, end: timeRange.endTime },
+        expect.objectContaining({ orByName: true, checkData: true, checkStreams: ["cpu"], signal }),
+      ]);
+    });
+
+    it("runs the latest lookup while an older one is in flight, and ignores the older answer", async () => {
+      const related = (service: string) => ({
+        correlationData: {
+          service_name: service,
+          matched_dimensions: {},
+          related_streams: { logs: [], metrics: [], traces: [], profiles: [] },
+        },
+      });
+      let answerOld = (_: unknown) => {};
+      findRelatedTelemetry
+        .mockImplementationOnce(() => new Promise((resolve) => (answerOld = resolve)))
+        .mockResolvedValueOnce(related("payments"));
+      wrapper.vm.searchObj.meta.showDetailTab = true;
+      const old = wrapper.vm.openCorrelationFromLog({
+        _timestamp: 1_000_000_000,
+        service: "checkout",
+      });
+      await wrapper.vm.openCorrelationFromLog({ _timestamp: 1_000_000_000, service: "payments" });
+      const [oldSignal, newSignal] = findRelatedTelemetry.mock.calls.map((call) => call[5].signal);
+      expect([oldSignal?.aborted, newSignal?.aborted]).toEqual([true, false]);
+      answerOld(related("checkout"));
+      await old;
+      expect(findRelatedTelemetry).toHaveBeenCalledTimes(2);
+      expect(wrapper.vm.correlationDashboardProps.serviceName).toBe("payments");
+      expect(wrapper.vm.correlationLoading).toBe(false);
+    });
+
+    it("keeps the view a place was picked from, with a warning, when that place has nothing", async () => {
+      const places = [{ "k8s-cluster": "c1" }, { "k8s-cluster": "c2" }];
+      findRelatedTelemetry.mockResolvedValueOnce({
+        correlationData: {
+          service_name: "checkout",
+          matched_dimensions: {},
+          ambiguous_locations: places,
+          related_streams: { logs: [], metrics: [], traces: [], profiles: [] },
+        },
+      });
+      wrapper.vm.searchObj.meta.showDetailTab = true;
+      wrapper.vm.searchObj.data.stream.selectedStream = ["app"];
+      await wrapper.vm.openCorrelationFromLog({ _timestamp: 1_000_000_000, service: "checkout" });
+      const everyPlace = wrapper.vm.correlationDashboardProps;
+
+      findRelatedTelemetry.mockResolvedValueOnce(null);
+      await everyPlace.placeScope.choose(places[0]);
+      expect(wrapper.vm.correlationDashboardProps).toBe(everyPlace);
+      const [notice] = toastSpy.mock.lastCall!;
+      expect({ ...notice, message: String(notice.message) }).toEqual({
+        variant: "warning",
+        message: "Nothing related found in c1.",
+      });
     });
   });
 });
@@ -1733,7 +1900,6 @@ describe("SearchResult rows while a search re-runs", () => {
           ChartRenderer: true,
           SanitizedHtmlRenderer: true,
           CellActions: true,
-          O2AIContextAddBtn: true,
           PatternDetailsDialog: true,
           ODrawer: oDrawerStub,
         },
@@ -1852,5 +2018,104 @@ describe("SearchResult rows while a search re-runs", () => {
 
     expect(table().props("data")).toHaveLength(0);
     expect(table().props("loading")).toBe(true);
+  });
+});
+
+describe("SearchResult AI doors (as on main: add to chat only)", () => {
+  let wrapper: any;
+  const slotted = { template: '<div><slot name="trigger" /><slot /></div>' };
+  const doorStub = { props: ["dataTest"], template: '<i :data-test="dataTest" />' };
+  const sparkleStub = {
+    emits: ["sendToAiChat"],
+    template: "<button @click=\"$emit('sendToAiChat')\" />",
+  };
+  const row = { _timestamp: 1, message: "a" };
+
+  const mountResult = async () => {
+    wrapper = mount(SearchResult, {
+      attachTo: document.body,
+      global: {
+        provide: { store },
+        plugins: [i18n],
+        stubs: {
+          DetailTable: true,
+          ChartRenderer: true,
+          SanitizedHtmlRenderer: true,
+          CellActions: true,
+          PatternDetailsDialog: true,
+          ODrawer: oDrawerStub,
+          OContextMenu: slotted,
+          OContextMenuItem: slotted,
+          OContextMenuLabel: slotted,
+          OContextMenuSeparator: { template: '<hr data-test="ctx-sep" />' },
+          AiEntryButton: doorStub,
+          O2AIContextAddBtn: sparkleStub,
+        },
+      },
+      props: { expandedLogs: [] },
+    });
+    await flushPromises();
+    wrapper.vm.searchObj.meta.logsVisualizeToggle = "logs";
+    wrapper.vm.searchObj.data.stream.streamType = "logs";
+    wrapper.vm.searchObj.data.stream.selectedStream = ["app"];
+    wrapper.vm.searchObj.loading = false;
+    wrapper.vm.searchObj.data.queryResults = { hits: [row] };
+    await flushPromises();
+  };
+
+  beforeEach(async () => {
+    resetLogsAutoRunForTests();
+    HTMLElement.prototype.scrollTo = vi.fn();
+    addDoorToChat.mockClear();
+    assistantGate.value = "available";
+    store.state.zoConfig = { ...store.state.zoConfig, timestamp_column: "_timestamp" };
+    store.state.selectedOrganization = { identifier: "test-org" };
+    await mountResult();
+  });
+
+  afterEach(() => {
+    assistantGate.value = "loading";
+    wrapper.unmount();
+  });
+
+  it("offers main's sparkle on the timestamp cell hover, adding that row bound to the loaded org", async () => {
+    wrapper.vm.searchObj.data.resultGrid.columns = [{ id: "_timestamp" }, { id: "message" }];
+    await flushPromises();
+    const cell = wrapper.find('[data-test="otable-stub-cell-_timestamp"]');
+    expect(cell.findAll('[data-test="logs-search-result-ai-btn"]')).toHaveLength(1);
+    await cell.get('[data-test="logs-search-result-ai-btn"]').trigger("click");
+    expect(addDoorToChat).toHaveBeenCalledWith(
+      expect.objectContaining({ objectKind: "log_row", boundOrg: "test-org" }),
+      "u|org-a",
+      null,
+    );
+    expect(wrapper.find('[data-test="ai-entry-log-row-explain"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="ai-entry-log-field-explain"]').exists()).toBe(false);
+  });
+
+  it("right-click offers add value and add row, and no explain items", async () => {
+    wrapper.vm.contextCell = { columnId: "message", row, value: "a" };
+    await flushPromises();
+    const menu = wrapper.find('[data-test="log-context-menu-field"]').element.parentElement!;
+    expect(menu.querySelectorAll('[data-test="ai-entry-log-field-add"]')).toHaveLength(1);
+    expect(menu.querySelectorAll('[data-test="ai-entry-log-row-add"]').length).toBeGreaterThan(0);
+    expect(menu.querySelector('[data-test$="-explain"]')).toBeNull();
+  });
+
+  it("drops the AI separator and doors while the assistant is unavailable", async () => {
+    assistantGate.value = "unavailable";
+    wrapper.vm.contextCell = { columnId: "message", row, value: "a" };
+    await flushPromises();
+    const menu = wrapper.find('[data-test="log-context-menu-field"]').element.parentElement!;
+    expect(menu.querySelectorAll('[data-test="ctx-sep"]')).toHaveLength(1);
+  });
+
+  it("hides the timestamp sparkle while the assistant is not entitled", async () => {
+    wrapper.unmount();
+    assistantGate.value = "not_entitled";
+    await mountResult();
+    wrapper.vm.searchObj.data.resultGrid.columns = [{ id: "_timestamp" }, { id: "message" }];
+    await flushPromises();
+    expect(wrapper.find('[data-test="logs-search-result-ai-btn"]').exists()).toBe(false);
   });
 });

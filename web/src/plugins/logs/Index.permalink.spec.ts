@@ -86,21 +86,21 @@ vi.mock("@/composables/useLogs/usePatterns", () => ({
   patternsState: { value: { patterns: null, loading: false, error: null, lastQuery: null } },
 }));
 
-vi.mock("@/plugins/traces/metrics/TracesAnalysisDashboard.vue", () => ({
+vi.mock("@/plugins/logs/drilldown/LogsDrillDown.vue", () => ({
   __esModule: true,
   default: {
-    name: "TracesAnalysisDashboard",
+    name: "LogsDrillDown",
     props: {
-      embedded: Boolean,
       streamName: null,
       streamType: null,
-      timeRange: null,
-      rateFilter: null,
+      range: null,
       baseFilter: null,
-      streamFields: null,
-      logSamples: null,
-      analysisType: null,
-      availableAnalysisTypes: null,
+      fields: null,
+      samples: null,
+      pinned: null,
+      selection: null,
+      preset: null,
+      runKey: Number,
     },
     template: '<div data-test="drill-down-dashboard-stub" />',
   },
@@ -206,7 +206,7 @@ describe("Logs Index — opening a line link (4c C5)", { timeout: 30000 }, () =>
       .mockResolvedValue({ status: 200, data: { hits: [line], is_partial: false } } as any);
     const logs = await land(linkQuery());
     await vi.waitFor(() => expect(permalinkBanner.value?.state).toBe("found"));
-    const [options, searchType, , useCache] = search.mock.calls[0] as any[];
+    const [options, searchType, useCache] = search.mock.calls[0] as any[];
     expect(options.query.query).toMatchObject({ start_time: TS, end_time: TS + 1 });
     expect([searchType, useCache]).toEqual(["other", false]);
     expect(logs).toHaveBeenCalledTimes(1);
@@ -228,6 +228,8 @@ describe("Logs Index — opening a line link (4c C5)", { timeout: 30000 }, () =>
 
   it("over a guard-blocked URL load the drawer still opens, and Run anyway keeps the init origin (CROSS-SPEC row 10)", async () => {
     localStorage.setItem("oo_toggle_auto_run", "false");
+    // The drawer's detail view is a lazy chunk; its first cold transform alone can outlast a waitFor.
+    await import("@/plugins/logs/DetailTable.vue");
     vi.spyOn(searchService, "search").mockResolvedValue({
       status: 200,
       data: { hits: [line], is_partial: false },

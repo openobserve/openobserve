@@ -32,6 +32,12 @@ export const breakdownValueLabel = (value: string): string => {
   return value === "" ? "(empty)" : value;
 };
 
+/** A category axis label for a row's raw x value, as the SQL converters draw it. */
+export const categoryAxisLabel = (value: unknown): string =>
+  breakdownValueLabel(
+    value === null || value === undefined ? NULL_BREAKDOWN_VALUE : (value as string),
+  );
+
 const breakdownValueOf = (item: Record<string, unknown>, breakdownKey: string): string | number => {
   const value = getDataValue(item, breakdownKey);
   return value === null || value === undefined ? NULL_BREAKDOWN_VALUE : value;
@@ -125,7 +131,7 @@ export const processData = (
     if (topKeys.includes(breakdownValue.toString())) {
       resultArray.push({ ...item, [breakdownKey]: breakdownValue });
     } else if (top_results_others) {
-      const xAxisValue = String(getDataValue(item, xAxisKey));
+      const xAxisValue = String(breakdownValueOf(item, xAxisKey));
       othersObj[xAxisValue] = (othersObj[xAxisValue] || 0) + (+getDataValue(item, yAxisKey) || 0);
     }
   });
