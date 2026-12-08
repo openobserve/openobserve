@@ -652,7 +652,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           ref="parentContainer"
         >
           <OBanner
-            v-if="isPartialTrace"
+            v-if="isPartialTrace || partialProp"
             variant="warning"
             dense
             class="mx-2 mb-1 shrink-0"
@@ -1395,6 +1395,11 @@ export default defineComponent({
     spanListProp: {
       type: Array as PropType<any[]>,
       default: () => [],
+    },
+    // Embedded: spanListProp came from a partial read.
+    partialProp: {
+      type: Boolean,
+      default: false,
     },
     // Embedded: the span to select on open (e.g. the scored span).
     spanIdProp: {
