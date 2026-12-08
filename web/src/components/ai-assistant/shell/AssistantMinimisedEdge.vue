@@ -26,7 +26,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <!-- Under the dialog layer (5999 and up), so an open dialog's buttons are never covered -->
       <!-- At rest only the tab takes the pointer, so the page under the closed panel stays usable -->
       <!-- It rises over a bottom action bar under it, so a page's Cancel or pager stays reachable -->
-      <!-- It steps toward the start past a floating window, so it never sits on a chat -->
       <!-- eslint-disable vuejs-accessibility/no-static-element-interactions, local/no-hardcoded-px -- unit conversion of the unitless lift and shift the edge writes -->
       <nav
         v-if="pills.length"
@@ -344,6 +343,7 @@ function measureLift(): void {
   const reach = TAB_REACH_REM * rem;
   const footprint = (end: number) =>
     rtl ? { left: end, right: end + reach } : { left: width - end - reach, right: width - end };
+  // It steps toward the start past a floating window, so it never sits on a chat.
   const place = placeTab(
     {
       end: (rtl ? box.left : width - box.right) - shift,

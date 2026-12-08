@@ -859,7 +859,7 @@ import PlaylistHoldingCard from "@/components/dashboards/kiosk/PlaylistHoldingCa
 import { pingBackend } from "@/services/health";
 import { raw } from "@/types/i18n";
 
-// The labelled actions measure about 58rem; with the back button and a title of about 9rem they need 70rem.
+// Narrower than this page width, the labelled actions and the title no longer share one row, so the labels go.
 const LABELLED_ACTIONS_REM = 70;
 
 const DashboardJsonEditor = defineAsyncComponent(() => {
