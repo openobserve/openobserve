@@ -31,7 +31,7 @@ use crate::github::types::GitHubError;
 pub const SEED_REGEX_PATTERNS_JSON: &str = include_str!("regex_patterns_seed.json");
 
 /// Date (UTC) of the openobserve/sdr_patterns commit that [`SEED_REGEX_PATTERNS_JSON`] copies.
-pub const SEED_REGEX_PATTERNS_DATE: &str = "2026-11-18";
+pub const SEED_REGEX_PATTERNS_DATE: &str = "2026-12-08";
 
 static EMBEDDED_PATTERNS: LazyLock<Vec<BuiltInPatternResponse>> = LazyLock::new(|| {
     PyWhatAdapter::parse_patterns(SEED_REGEX_PATTERNS_JSON.as_bytes())
@@ -350,13 +350,25 @@ mod tests {
     #[test]
     fn test_embedded_patterns_parse_without_network() {
         let patterns = PyWhatAdapter::embedded_built_in_patterns();
-        assert_eq!(patterns.len(), 147);
+        assert_eq!(patterns.len(), 98);
         assert!(
             patterns
                 .iter()
                 .all(|p| !p.name.is_empty() && !p.pattern.is_empty())
         );
         assert!(patterns.iter().any(|p| p.name == "Email Address"));
+    }
+
+    #[test]
+    fn test_embedded_patterns_have_no_lookaround_or_backreference() {
+        // vectorscan rejects these too; the regex crate is a cheap stand-in for its syntax check
+        for p in PyWhatAdapter::embedded_built_in_patterns() {
+            assert!(
+                regex::Regex::new(&p.pattern).is_ok(),
+                "{} does not compile",
+                p.name
+            );
+        }
     }
 
     #[test]
