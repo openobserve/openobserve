@@ -217,10 +217,10 @@
       "actionDesc": "Viết thông báo và lên lịch"
     },
     "noAiToolsets": {
-      "title": "Chưa có bộ công cụ AI nào",
-      "description": "Bộ công cụ AI kết nối tổ chức của bạn với các khả năng AI bên ngoài.",
+      "title": "Chưa có bộ công cụ @:{'brand.autobot'} nào",
+      "description": "Bộ công cụ @:{'brand.autobot'} kết nối tổ chức của bạn với các khả năng AI bên ngoài.",
       "action": "Bộ công cụ mới",
-      "actionDesc": "Thêm bộ công cụ AI"
+      "actionDesc": "Thêm bộ công cụ @:{'brand.autobot'}"
     },
     "noLlmProviders": {
       "title": "Chưa cấu hình nhà cung cấp LLM nào",
@@ -509,7 +509,7 @@
       "enrichmentTables": "bảng làm giàu",
       "cipherKeys": "khóa mã hóa",
       "announcementBanners": "biểu ngữ thông báo",
-      "aiToolsets": "bộ công cụ AI",
+      "aiToolsets": "bộ công cụ @:{'brand.autobot'}",
       "llmProviders": "nhà cung cấp LLM",
       "sourceMaps": "bản đồ nguồn",
       "backfillJobs": "công việc bổ sung dữ liệu",
@@ -665,7 +665,7 @@
     },
     "noUsable": {
       "mcps": "Không có MCP nào bạn có thể sử dụng",
-      "aiToolsets": "Không có bộ công cụ AI nào bạn có thể sử dụng",
+      "aiToolsets": "Không có bộ công cụ @:{'brand.autobot'} nào bạn có thể sử dụng",
       "askAdmin": "Hãy yêu cầu quản trị viên cấp quyền truy cập trong IAM › Vai trò."
     },
     "noSavedAutoResolve": {
@@ -1283,7 +1283,7 @@
         "experiment": "thử nghiệm",
         "dashboard_settings": "bảng điều khiển",
         "cipher_key": "cipher key",
-        "ai_toolset": "AI toolset",
+        "ai_toolset": "@:{'brand.autobot'} toolset",
         "announcement_banner": "announcement banner",
         "status_page": "status page",
         "rum_named_event": "named event",
@@ -13345,7 +13345,7 @@
         "toolsets": "{count} bộ công cụ | {count} bộ công cụ",
         "contextPastCause": "Nguyên nhân trước đây",
         "contextSkill": "Kỹ năng",
-        "contextToolset": "Bộ công cụ AI",
+        "contextToolset": "Bộ công cụ @:{'brand.autobot'}",
         "leadsNotEvidence": "Manh mối, không phải bằng chứng",
         "working": "Đang xử lý. Các tin nhắn gửi bây giờ sẽ được đọc sau lượt này.",
         "resumableNote": "Lần chạy này đã dừng trước khi hoàn tất. Tiếp tục lượt chạy sẽ chạy tiếp từ bước hoàn tất cuối cùng.",
@@ -13669,7 +13669,7 @@
         "noBlindSpots": "Không có. Tác nhân không báo cáo thiếu sót nào.",
         "noBlindSpotsLive": "Hiện chưa có. Các thiếu sót sẽ xuất hiện ở đây khi chạy kiểm tra.",
         "fix": {
-          "connectToolset": "Kết nối Bộ công cụ AI",
+          "connectToolset": "Kết nối Bộ công cụ @:{'brand.autobot'}",
           "ingestData": "Tiếp nhận dữ liệu",
           "openPipeline": "Mở pipeline",
           "samplingRules": "Quy tắc lấy mẫu",
@@ -19162,7 +19162,7 @@
     "drillDownShowSpans": "Hiển thị span"
   },
   "aiToolset": {
-    "header": "Bộ công cụ AI",
+    "header": "Bộ công cụ @:{'brand.autobot'}",
     "name": "Tên",
     "nameRequired": "Tên là bắt buộc",
     "nameInvalid": "Dùng chữ thường, chữ số và một dấu gạch nối đơn, không đặt ở đầu hoặc cuối (ví dụ: search-prod)",
@@ -19288,7 +19288,7 @@
     "regionOnly": "Chỉ vùng này",
     "regionOnlyHint": "Không sao chép bộ công cụ này sang vùng khác và không lấy thay đổi của vùng khác áp dụng vào đây",
     "resync": "Đồng bộ lại cài đặt AI",
-    "resyncMessage": "Gửi lại bộ công cụ AI của tổ chức này và các mục đã xóa gần đây tới các vùng khác? Không có gì bị xóa nếu vùng khác vẫn còn.",
+    "resyncMessage": "Gửi lại bộ công cụ @:{'brand.autobot'} của tổ chức này và các mục đã xóa gần đây tới các vùng khác? Không có gì bị xóa nếu vùng khác vẫn còn.",
     "resynced": "Đã gửi {count} bản cập nhật tới các vùng khác",
     "resyncFailed": "Không thể đồng bộ lại cài đặt AI",
     "skillContent": "Định nghĩa kỹ năng (Markdown)",
@@ -25156,8 +25156,8 @@
       "scoreConfigs": "Đánh giá trực tuyến — Cấu hình điểm",
       "actions": "Hành động",
       "llmProviders": "Nhà cung cấp LLM",
-      "aiToolsets": "Bộ công cụ AI",
-      "aiMemory": "Bộ nhớ AI",
+      "aiToolsets": "Bộ công cụ @:{'brand.autobot'}",
+      "aiMemory": "Bộ nhớ @:{'brand.autobot'}",
       "orgManagement": "Quản lý tổ chức",
       "userManagement": "Quản lý người dùng",
       "rumErrors": "RUM — Theo dõi lỗi",
@@ -35975,7 +35975,7 @@
       "chooseOne": "Chọn ít nhất một MCP.",
       "upTo": "Tối đa {mcps}",
       "noneYouCanUse": "Không có MCP nào bạn có thể dùng. Hãy yêu cầu quản trị viên cấp quyền trong IAM › Vai trò.",
-      "noneYet": "Tổ chức này chưa có MCP nào. Hãy thêm một MCP trong Cài đặt › AI Toolsets trước."
+      "noneYet": "Tổ chức này chưa có MCP nào. Hãy thêm một MCP trong Cài đặt › @:{'brand.autobot'} Toolsets trước."
     },
     "runs": {
       "regionNote": "Các lần chạy và AutoResolves đã lưu thuộc về khu vực nơi chúng được tạo.",
@@ -36069,7 +36069,7 @@
         "refusedReason": "Lý do kế hoạch cuối cùng bị từ chối: {reason}",
         "causeFound": "Nguyên nhân do tác nhân phát hiện: {cause}",
         "unreachableNext": "Tiếp theo:",
-        "checkToolsets": "Kiểm tra MCP trong Bộ công cụ AI",
+        "checkToolsets": "Kiểm tra MCP trong Bộ công cụ @:{'brand.autobot'}",
         "startNew": "Bắt đầu một lần chạy mới"
       },
       "timeline": {
@@ -38824,14 +38824,14 @@
   "aiMemory": {
     "searchMemories": "Tìm kiếm ghi nhớ",
     "searchPending": "Tìm kiếm thay đổi",
-    "header": "Bộ nhớ AI",
+    "header": "Bộ nhớ @:{'brand.autobot'}",
     "subtitle": "Ghi chú mà @:{'brand.autobot'} đọc trong mỗi cuộc trò chuyện và phân tích sự cố",
     "notes": "Ghi chú",
     "historyTitle": "Lịch sử · {name}",
     "pendingTitle": "Thay đổi đang chờ",
     "orgMemory": "Bộ nhớ tổ chức",
     "yourNotes": "Ghi chú của bạn",
-    "openPage": "Mở Bộ nhớ AI",
+    "openPage": "Mở Bộ nhớ @:{'brand.autobot'}",
     "rev": "Bản sửa đổi {rev}",
     "savedAt": "Đã lưu",
     "orgDescription": "Mọi người trong tổ chức này đều chia sẻ những ghi chú này. AI đọc chúng trong mọi cuộc trò chuyện.",
@@ -38894,7 +38894,7 @@
     "noPendingHint": "Các thay đổi do AI đề xuất sẽ xuất hiện ở đây để xem xét.",
     "noHistory": "Chưa có lịch sử",
     "noHistoryHint": "Các thay đổi đã lưu và được đề xuất cho bộ nhớ này xuất hiện ở đây.",
-    "loadFailed": "Không thể tải bộ nhớ AI",
+    "loadFailed": "Không thể tải bộ nhớ @:{'brand.autobot'}",
     "changeAdd": "Thêm vào {section}: {text}",
     "changeReplace": "Thay thế \"{old}\" bằng \"{new}\"",
     "changeRemove": "Xóa \"{old}\"",
