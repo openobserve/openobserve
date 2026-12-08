@@ -80,7 +80,7 @@ const LANG_CHIP_CLASS = "rounded-default px-1.5 py-0.5 font-mono text-xs font-se
 
 interface Tagline {
   keypath: string;
-  /** The agent named in the tagline's `{product}` slot; Autobot when unset. */
+  /** The agent named in the tagline's `{product}` slot; the main assistant when unset. */
   product?: I18nText;
 }
 

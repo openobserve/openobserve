@@ -189,7 +189,7 @@ const entering = ref(true);
 onDeactivated(() => (entering.value = false));
 
 const launcher = ref<InstanceType<typeof AssistantLauncher> | null>(null);
-// Picking AutoInvestigate in the pill switches Home's tagline, hint and cards; the greeting stays Home's.
+// Picking the SRE agent in the pill switches Home's tagline, hint and cards; the greeting stays Home's.
 const investigating = computed(() => props.investigate || launcher.value?.agent === "sre");
 // Home keeps its tagline's shape with the agent's name and job swapped, so the hero does not reflow on a pick.
 const tagline = computed(() => {

@@ -187,7 +187,7 @@ describe("AssistantHomeTab", () => {
       note.element,
     );
     expect(note.element.nextElementSibling).toBe(
-      wrapper.get('[data-test="assistant-capability-cards"]').element,
+      wrapper.get('[data-test="assistant-capability-cards"]').element.parentElement,
     );
     expect(note.classes()).toEqual(expect.arrayContaining(["mx-auto", "w-full", "max-w-174"]));
     expect(note.text()).toContain("No data yet");
@@ -453,7 +453,7 @@ describe("AssistantHomeTab", () => {
     const greeting = () => wrapper.get('[data-test="agent-home-greeting"]').text();
     const homeGreeting = greeting();
     expect(hint()).toBeTruthy();
-    expect(tagline()).toContain("I'm AutoInvestigate. I can trace an alert");
+    expect(tagline()).toContain(`I'm ${enUS.brand.autoInvestigate}. I can trace an alert`);
     await wrapper.getComponent({ name: "AssistantLauncher" }).setData({ agent: "o2-ai" });
     expect(ids()).toEqual(CAPABILITY_CARDS.map((card) => `assistant-capability-${card.id}`));
     expect(hint()).toBeUndefined();

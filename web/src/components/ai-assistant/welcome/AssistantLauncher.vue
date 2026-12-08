@@ -837,7 +837,7 @@ watch(
   { immediate: true },
 );
 
-// Arriving with `agent=<id>` (the AutoInvestigate menu) picks that agent once it can answer, then drops the key.
+// Arriving with `agent=<id>` (the Reliability investigate menu item) picks that agent once it can answer, then drops the key.
 watch(
   () => {
     const wanted = agentIdOf(route.query.agent);

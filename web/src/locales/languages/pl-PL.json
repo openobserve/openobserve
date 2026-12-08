@@ -2140,7 +2140,7 @@
     "synthetic": "Syntetyki",
     "experience": "Doświadczenie",
     "slos": "SLO",
-    "autoInvestigate": "@:{'brand.autoInvestigate'}",
+    "autoInvestigate": "@:{'brand.autoInvestigate'} (@:{'brand.aiSre'})",
     "reliability": "Niezawodność",
     "onCall": "Dyżury",
     "response": "Reakcja",
@@ -4182,7 +4182,7 @@
           "note": "Efektywne śledzenie i zarządzanie incydentami"
         },
         "sre_agent": {
-          "name": "@:{'brand.autoInvestigate'}",
+          "name": "@:{'brand.autoInvestigate'} (@:{'brand.aiSre'})",
           "note": "Automatyczne operacje SRE i spostrzeżenia"
         },
         "ai_assistant": {
