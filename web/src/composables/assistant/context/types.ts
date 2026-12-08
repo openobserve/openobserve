@@ -73,6 +73,8 @@ export interface ContextChip {
   truncated?: string[];
   /** "Hide internal fields" turned off: `_o2_id` and `_original` are sent too (CT-03 AC 2). */
   includeInternal?: boolean;
+  /** The route path of the page whose Ask staged it; leaving that page drops it unsent. */
+  page?: string;
 }
 
 /** The provider contract (`00` §6.1); one type for the providers, the tray and the wire. */

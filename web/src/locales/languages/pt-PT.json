@@ -11785,7 +11785,7 @@
       }
     },
     "dismiss": {
-      "button": "Ignorar…",
+      "button": "Ignorar",
       "title": "Ignorar constatação em {alert}",
       "alertFallback": "este alerta",
       "scopeUntil": "Oculta para todos em {org} até {date}; depois, volta a ser apresentada se continuar a falhar. Registada com o seu nome e motivo. Anule em Ignoradas.",
@@ -12958,6 +12958,8 @@
       "loadingCorrelatedTraces": "A carregar traces correlacionados...",
       "disambiguationChangedMessage": "A configuração de descoberta de serviços (campos de desambiguação) foi alterada após a criação deste incidente.",
       "noActivityYet": "Ainda sem atividade",
+      "noActiveDescription": "Todos os incidentes nesta organização estão resolvidos. Escolha Resolvidos ou Todos para os ver.",
+      "noActiveLoadedDescription": "Os últimos {count} incidentes estão todos resolvidos. Escolha Resolvidos ou Todos para os ver.",
       "eventsAndCommentsAppearHere": "Eventos e comentários aparecerão aqui",
       "scrollToTop": "Deslocar para o topo",
       "scrollToBottom": "Deslocar para o fim",
@@ -13077,9 +13079,9 @@
       "rawPayloadError": "Falha ao carregar o payload bruto deste alerta",
       "externalSourceTooltip": "Acionado por fonte(s) de alerta externa(s)",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "Dimensões",
-      "correlatedBySemanticGroups": "Dimensões",
-      "correlatedByAlertId": "ID do Alerta",
+      "correlatedByServiceDiscovery": "Mesmo serviço",
+      "correlatedBySemanticGroups": "Etiquetas partilhadas",
+      "correlatedByAlertId": "Mesmo alerta",
       "errorLoading": "Falha ao carregar incidentes",
       "statusUpdated": "Estado do incidente atualizado",
       "statusUpdateFailed": "Falha ao atualizar o estado do incidente",
@@ -13443,7 +13445,14 @@
         "justNow": "agora mesmo",
         "minuteAgo": "há {count} minuto | há {count} minutos",
         "hourAgo": "há {count} hora | há {count} horas",
-        "dayAgo": "há {count} dia | há {count} dias"
+        "dayAgo": "há {count} dia | há {count} dias",
+        "runSteps": "{badge} · {count} passo | {badge} · {count} passos",
+        "runAnalyzed": "Analisou o incidente",
+        "runAnalyzedAgain": "Analisou novamente o incidente",
+        "runAnalyzing": "A analisar o incidente",
+        "runReplaced": "Substituído por uma análise mais recente",
+        "showSteps": "Mostrar passos",
+        "hideSteps": "Ocultar passos"
       },
       "byAssistant": "Análise do incidente · por {product}",
       "rcaLight": {
@@ -13738,7 +13747,12 @@
       "liveQuietSome": "{quiet} de {total} alerta em silêncio agora | {quiet} de {total} alertas em silêncio agora",
       "linkedCase": "Caso associado | {n} casos associados",
       "linkedCaseUnavailable": "Caso indisponível",
-      "linkedCaseTip": "Escalado a partir de {n} casos de segurança"
+      "linkedCaseTip": "Escalado a partir de {n} casos de segurança",
+      "correlatedByFinding": "Descoberta do AutoObserve",
+      "triggerLabel": "{key}: {value}",
+      "triggerLabelKey": "{key}:",
+      "findingStreamType": "Tipo de stream",
+      "findingStreamName": "Nome do stream"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -15398,7 +15412,12 @@
     "siemDetection": {
       "notice": "Este alerta é uma deteção de Segurança. A consulta é compilada a partir da regra Sigma, por isso a regra, o stream e o agendamento são editados em Segurança, que mantém a regra e a consulta alinhadas.",
       "open": "Editar em Segurança"
-    }
+    },
+    "noAlertsThisFolder": "Sem alertas nesta pasta",
+    "noAlertsThisFolderDescription": "Esta pasta ainda não tem alertas. Pesquise em todas as pastas ou limpe o filtro para adicionar um aqui.",
+    "noAlertsThisFolderAddDescription": "Esta pasta ainda não tem alertas. Pesquise em todas as pastas ou adicione um aqui.",
+    "searchAllFoldersAction": "Pesquisar em todas as pastas",
+    "tileNoAlerts": "Sem alertas para contar aqui"
   },
   "alert_dependencies": {
     "actionOpen": "Abrir",
@@ -31202,7 +31221,9 @@
         "analyzed": "Análise concluída",
         "analysisFailed": "Análise interrompida",
         "by": "por {user}",
-        "now": "Agora"
+        "now": "Agora",
+        "analyzedRuns": "Análise concluída · {count} execução | Análise concluída · {count} execuções",
+        "runsFirstLast": "primeira às {first}, última às {last}"
       },
       "unfold": {
         "back": "A enviar dados novamente",
@@ -31242,7 +31263,8 @@
         "irregular": "{stream} é demasiado irregular para ter um nível habitual.",
         "noData": "O AutoObserve ainda não tem histórico de {stream}, por isso não tem nível habitual.",
         "approximate": "O nível habitual é aproximado: falta parte do seu histórico."
-      }
+      },
+      "copyId": "Copiar ID"
     }
   },
   "autoobserveLive": {
@@ -31412,7 +31434,8 @@
         "alertNotifyFailedNoCounts": "{monitor} disparou e as suas notificações falharam.",
         "alertStreamGone": "{monitor} continua a falhar porque o seu stream não existe",
         "alertFieldGone": "{monitor} continua a falhar porque um campo que utiliza não existe",
-        "other": "Encontrei algo que esta página ainda não consegue mostrar"
+        "other": "Encontrei algo que esta página ainda não consegue mostrar",
+        "quotedName": "“{name}”"
       },
       "detail": {
         "cell": "{check}: {state}",
@@ -31427,7 +31450,7 @@
       "neverFired": "Nunca disparou",
       "lastFired": "Último disparo {time}",
       "accept": "Aceitar",
-      "dismiss": "Dispensar…",
+      "dismiss": "Ignorar",
       "accepted": "Aceite nesta pré-visualização; nada foi enviado",
       "dismissed": "Dispensada nesta pré-visualização; nada foi enviado",
       "loading": "A carregar sugestões",
@@ -34420,7 +34443,7 @@
     "actions": {
       "openInLogs": "Abrir em Logs",
       "openInCalibration": "Abrir na Calibração de alertas",
-      "dismiss": "Dispensar…"
+      "dismiss": "Ignorar"
     },
     "note": {
       "reviewQuery": "Abre o editor de alertas na consulta. Nada é guardado até guardar.",
@@ -34720,7 +34743,7 @@
       "openInCalibration": "Abrir em Calibração de alertas",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "Perguntar aos administradores",
-      "dismiss": "Ignorar…",
+      "dismiss": "Ignorar",
       "markIntendedReport": "Marcar como relatório intencional",
       "reviewAndMarkIntendedReports": "Rever e marcar como relatórios intencionais",
       "undo": "Desfazer",
