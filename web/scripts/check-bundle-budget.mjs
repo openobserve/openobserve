@@ -9,8 +9,8 @@ import { checkBundleBudget } from "../src/utils/bundleBudget.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const distDir = process.argv[2] ?? join(__dirname, "..", "dist");
-// The entry measured 1,182,877 B after the entry-hygiene changes; this is that plus 10,000 B, rounded up to a multiple of 500.
-const BUDGET_BYTES = 1_193_000;
+// About 3 % above the measured entry (1,182,917 B): routine growth fits; a real jump fails and is raised on purpose.
+const BUDGET_BYTES = 1_218_500;
 
 const html = readFileSync(join(distDir, "index.html"), "utf8");
 const gzipSizeOf = (asset) =>
