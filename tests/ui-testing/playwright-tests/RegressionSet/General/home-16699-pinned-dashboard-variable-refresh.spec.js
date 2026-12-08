@@ -1,4 +1,5 @@
 // A dashboard pinned to Home applies a changed multi-select variable on Refresh, with quoted IN values (#16699, fixed by #16779).
+// The legacy single-pin check (#15484) lives here too, because both tests rewrite the org-wide Home pin keys.
 
 const { test, expect, navigateToBase } = require('../../utils/enhanced-baseFixtures.js');
 const testLogger = require('../../utils/test-logger.js');
@@ -11,10 +12,15 @@ const {
   createDashboard,
   deleteDashboard,
   inListValues,
+  LEGACY_HOME_PIN_KEY,
   readHomePin,
   setHomePin,
+  clearHomePin,
   restoreHomePin,
 } = require('../../utils/dashboard-auto-run-fixtures.js');
+
+// The config runs a file's tests in parallel; overlapping, each test would see the other's pins.
+test.describe.configure({ mode: 'default' });
 
 test.describe('Home pinned dashboard variables (#16699)', {
   tag: ['@bug-16699', '@P1', '@regression', '@landingRegression', '@homePinnedDashboard'],
@@ -51,7 +57,7 @@ test.describe('Home pinned dashboard variables (#16699)', {
           escapeSingleQuotes: true,
         }],
       });
-      await setHomePin({ dashboardId, folderId: 'default', label: title });
+      await setHomePin([{ dashboardId, folderId: 'default', label: title }]);
 
       autoRun.trackRuns();
       await pm.homePage.loadHome(ORG());
@@ -72,6 +78,38 @@ test.describe('Home pinned dashboard variables (#16699)', {
     } finally {
       await deleteDashboard(dashboardId);
       await restoreHomePin(previousPin);
+    }
+  });
+});
+
+test.describe('Home pin saved before the pin list (#15484)', {
+  tag: ['@bug-15484', '@P2', '@regression', '@homePinnedDashboard'],
+}, () => {
+  test('a legacy single pin shows as the only pinned Home tab while no list is saved', async ({ page }, testInfo) => {
+    testLogger.testStart(testInfo.title, testInfo.file);
+    test.setTimeout(120000);
+    const pm = new PageManager(page);
+    const title = `home_legacy_pin_${Date.now()}_${Math.floor(Math.random() * 1e4)}`;
+
+    await navigateToBase(page);
+    const previousList = await readHomePin();
+    const previousLegacy = await readHomePin(LEGACY_HOME_PIN_KEY);
+    let dashboardId;
+    try {
+      dashboardId = await createDashboard(title, { panels: [namespaceTablePanel('p_legacy', 'legacy')] });
+      // A saved list, even an empty one, wins over the legacy key.
+      await clearHomePin();
+      await setHomePin({ dashboardId, folderId: 'default', label: title }, LEGACY_HOME_PIN_KEY);
+
+      await pm.homePage.loadHome(ORG());
+
+      await expect(page.locator('[data-test^="home-tab-dash:"]')).toHaveCount(1, { timeout: 15000 });
+      await pm.homePage.openHomeTab(`dash:default:${dashboardId}`);
+      await expect(pm.homePage.homeTab(`dash:default:${dashboardId}`)).toContainText(title);
+    } finally {
+      await deleteDashboard(dashboardId);
+      await restoreHomePin(previousLegacy, LEGACY_HOME_PIN_KEY);
+      await restoreHomePin(previousList);
     }
   });
 });

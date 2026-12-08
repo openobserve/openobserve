@@ -11,7 +11,7 @@ const {
   createDashboardFolder,
   deleteDashboardFolder,
   readHomePin,
-  pinnedHomeDashboardId,
+  pinnedHomeDashboards,
   restoreHomePin,
 } = require('../../utils/dashboard-seed-api.js');
 
@@ -56,7 +56,8 @@ test.describe('Dashboard pinned to Home survives a folder move (ENT#2140)', { ta
       expect(reads, 'Home must not ask for the dashboard in its old folder').not.toContain(folderB);
       await expect(new DashboardPanelTablePage(page).panelContainer).toBeVisible({ timeout: 30000 });
 
-      await expect.poll(() => pinnedHomeDashboardId(page), { timeout: 15000, message: 'the pin must not be dropped' }).toBe(created.dashboardId);
+      const savedFolder = async () => (await pinnedHomeDashboards(page)).find((pin) => pin?.dashboardId === created.dashboardId)?.folderId;
+      await expect.poll(savedFolder, { timeout: 15000, message: 'the saved pin must be kept and name the new folder' }).toBe(folderA);
       expect(pageErrors).toEqual([]);
     } finally {
       await restoreHomePin(page, before);

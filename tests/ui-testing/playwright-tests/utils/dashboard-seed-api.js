@@ -5,7 +5,7 @@ const { waitForStreamData } = require('./data-ingestion.js');
 const { ingestBase } = require('./ingest-url.js');
 
 const BASE = (process.env.INGESTION_URL || process.env.ZO_BASE_URL).replace(/\/$/, '');
-const HOME_PIN_KEY = 'home_dashboard';
+const HOME_PINS_KEY = 'home_dashboards';
 
 const orgIdentifier = () => getOrgIdentifier() || process.env.ORGNAME || 'default';
 
@@ -209,20 +209,20 @@ async function deleteDashboardsTitled(page, folderId, title) {
   }
 }
 
-const readHomePin = (page) => dashboardApi(page, 'GET', `/api/${orgIdentifier()}/settings/v2/${HOME_PIN_KEY}`);
+const readHomePin = (page) => dashboardApi(page, 'GET', `/api/${orgIdentifier()}/settings/v2/${HOME_PINS_KEY}`);
 
-async function pinnedHomeDashboardId(page) {
+async function pinnedHomeDashboards(page) {
   const { body } = await readHomePin(page);
-  return body?.setting_value?.dashboardId ?? body?.dashboardId;
+  return Array.isArray(body?.setting_value) ? body.setting_value : [];
 }
 
 async function restoreHomePin(page, before) {
   const priorValue = (before.status < 400 ? before.body : null)?.setting_value ?? null;
   if (priorValue) {
-    const { status, body } = await dashboardApi(page, 'POST', `/api/${orgIdentifier()}/settings/v2`, { setting_key: HOME_PIN_KEY, setting_value: priorValue, setting_category: 'ui' });
+    const { status, body } = await dashboardApi(page, 'POST', `/api/${orgIdentifier()}/settings/v2`, { setting_key: HOME_PINS_KEY, setting_value: priorValue, setting_category: 'ui' });
     if (status >= 400) testLogger.warn(`restoring the home pin -> ${status}`, { body });
   } else {
-    await deleteOrWarn(page, `/api/${orgIdentifier()}/settings/v2/${HOME_PIN_KEY}`);
+    await deleteOrWarn(page, `/api/${orgIdentifier()}/settings/v2/${HOME_PINS_KEY}`);
   }
 }
 
@@ -243,6 +243,6 @@ module.exports = {
   dashboardsInFolder,
   deleteDashboardsTitled,
   readHomePin,
-  pinnedHomeDashboardId,
+  pinnedHomeDashboards,
   restoreHomePin,
 };

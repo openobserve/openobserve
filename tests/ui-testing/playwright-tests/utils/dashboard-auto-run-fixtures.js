@@ -25,7 +25,9 @@ const NAMESPACE_FIELD = 'kubernetes_namespace_name';
 const CONTAINER_FIELD = 'kubernetes_container_name';
 // Each fixture namespace has exactly one container, so a chained child value is known per parent.
 const CONTAINER_OF = { ziox: 'ziox', 'ingress-nginx': 'controller', velero: 'velero' };
-const HOME_PIN_KEY = 'home_dashboard';
+const HOME_PINS_KEY = 'home_dashboards';
+// Versions before the pin list kept one pin object here; Home reads it only while the list was never saved.
+const LEGACY_HOME_PIN_KEY = 'home_dashboard';
 
 let layoutSeq = 0;
 const createdDashboardIds = [];
@@ -110,22 +112,26 @@ async function settingsApi(method, path, body) {
   return { status: res.status, body: await res.json().catch(() => ({})) };
 }
 
-async function setHomePin(value) {
-  const { status } = await settingsApi('POST', '', { setting_key: HOME_PIN_KEY, setting_value: value, setting_category: 'ui' });
+async function setHomePin(value, key = HOME_PINS_KEY) {
+  const { status } = await settingsApi('POST', '', { setting_key: key, setting_value: value, setting_category: 'ui' });
   if (status >= 400) throw new Error(`pin home dashboard -> ${status}`);
 }
 
-// The pin is org-wide, so the previous value is put back rather than deleted.
-async function restoreHomePin(previous) {
-  if (previous) return setHomePin(previous);
-  const { status } = await settingsApi('DELETE', `/${HOME_PIN_KEY}`);
-  // 404 is the clean end state: deleting the pinned dashboard already cleared the pin on the server.
+async function clearHomePin(key = HOME_PINS_KEY) {
+  const { status } = await settingsApi('DELETE', `/${key}`);
+  // 404 is the clean end state: the key is unset, or the server cleared a legacy pin whose dashboard was deleted.
   if (status >= 400 && status !== 404) throw new Error(`unpin home dashboard -> ${status}`);
 }
 
+// The pins are org-wide, so the previous value is put back rather than deleted.
+async function restoreHomePin(previous, key = HOME_PINS_KEY) {
+  if (previous) return setHomePin(previous, key);
+  return clearHomePin(key);
+}
+
 // An unreadable pin must stop the test, or the restore in `finally` would delete the org's real pin.
-async function readHomePin() {
-  const { status, body } = await settingsApi('GET', `/${HOME_PIN_KEY}`);
+async function readHomePin(key = HOME_PINS_KEY) {
+  const { status, body } = await settingsApi('GET', `/${key}`);
   if (status === 404) return null;
   if (status >= 400) throw new Error(`read home dashboard pin -> ${status}`);
   return body?.setting_value ?? null;
@@ -195,7 +201,9 @@ module.exports = {
   decodeSql,
   decodeUrlSafeBase64,
   inListValues,
+  LEGACY_HOME_PIN_KEY,
   readHomePin,
   setHomePin,
+  clearHomePin,
   restoreHomePin,
 };
