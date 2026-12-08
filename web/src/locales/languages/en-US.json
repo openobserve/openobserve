@@ -18091,6 +18091,7 @@
     "files": "Files",
     "status": "Status",
     "queryRange": "Query range",
+    "querySource": "Query source",
     "allQueries": "All queries",
     "traceId": "Trace ID",
     "streamType": "Stream type",

@@ -48,9 +48,9 @@ export class QueryManagementPage {
     await expect(this.queryDetailsTable).toBeVisible({ timeout: 15000 });
   }
 
-  // The SQL column of the All Queries table cuts long statements and shows the full one in a tooltip.
-  sqlValueCell(sqlPrefix) {
-    return this.allQueriesList.getByText(sqlPrefix).first();
+  // Truncated cells of the All Queries table show their full text in a tooltip.
+  allQueriesCell(textPrefix) {
+    return this.allQueriesList.getByText(textPrefix).first();
   }
 
   async hoverUntilTooltipShown(cell) {

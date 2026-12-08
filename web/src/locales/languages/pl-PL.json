@@ -18093,6 +18093,7 @@
     "files": "Pliki",
     "status": "Status",
     "queryRange": "Zakres zapytania",
+    "querySource": "Źródło zapytania",
     "allQueries": "Wszystkie zapytania",
     "traceId": "ID trace",
     "streamType": "Typ strumienia",

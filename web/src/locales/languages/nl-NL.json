@@ -18093,6 +18093,7 @@
     "files": "Bestanden",
     "status": "Status",
     "queryRange": "Vraagbereik",
+    "querySource": "Bron van de zoekopdracht",
     "allQueries": "Alle query's",
     "traceId": "Trace ID",
     "streamType": "Streamtype",

@@ -63,11 +63,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <template #cell-sql="{ row }">
       <OTruncatedText class="font-mono text-xs">{{ row.sql }}</OTruncatedText>
     </template>
-    <template #cell-source="{ row }">
-      <span>
-        {{ sourceLabel(row.source) }}
-        <OTooltip v-if="row.source_detail" :content="raw(row.source_detail)" />
-      </span>
+    <template #cell-source="{ row }">{{ sourceLabel(row.source) }}</template>
+    <template #cell-source_detail="{ row }">
+      <OTruncatedText v-if="row.source_detail">{{ row.source_detail }}</OTruncatedText>
+      <span v-else class="text-text-muted">—</span>
     </template>
     <template #cell-queued="{ row }">
       <RunningDuration :seconds="queuedSeconds(row, now)" />
@@ -155,9 +154,8 @@ const rangeTooltip = (row: RunningQueryRow) =>
   );
 
 const defaultColumnVisibility = {
-  org_id: false,
+  sql: false,
   stream_type: false,
-  work_group: false,
   trace_id: false,
   // Running for already tags the waiting queries, and processing is the norm.
   status: false,
@@ -171,7 +169,7 @@ const columns: OTableColumnDef<RunningQueryRow>[] = [
     sortable: true,
     resizable: true,
     hideable: true,
-    size: COL.email,
+    size: 170,
     minSize: 160,
     meta: { align: "left" },
   },
@@ -182,7 +180,7 @@ const columns: OTableColumnDef<RunningQueryRow>[] = [
     sortable: true,
     resizable: true,
     hideable: true,
-    size: 140,
+    size: 110,
     meta: { align: "left" },
   },
   {
@@ -190,20 +188,32 @@ const columns: OTableColumnDef<RunningQueryRow>[] = [
     header: t("queries.query"),
     accessorKey: "sql",
     resizable: true,
+    hideable: true,
     size: 360,
     minSize: 200,
-    meta: { align: "left", flex: true },
+    meta: { align: "left" },
   },
   {
     id: "source",
     header: t("queries.source"),
-    accessorFn: (row) => `${sourceLabel(row.source)} ${row.source_detail}`,
+    accessorFn: (row) => sourceLabel(row.source),
     sortable: true,
     resizable: true,
     hideable: true,
-    size: 170,
-    minSize: 120,
+    size: 120,
+    minSize: 100,
     meta: { align: "left" },
+  },
+  {
+    id: "source_detail",
+    header: t("queries.querySource"),
+    accessorKey: "source_detail",
+    sortable: true,
+    resizable: true,
+    hideable: true,
+    size: 150,
+    minSize: 120,
+    meta: { align: "left", flex: true },
   },
   {
     id: "queued",
@@ -214,8 +224,8 @@ const columns: OTableColumnDef<RunningQueryRow>[] = [
     sortable: true,
     resizable: true,
     hideable: true,
-    size: 120,
-    minSize: 100,
+    size: 100,
+    minSize: 90,
     meta: { align: "left" },
   },
   {
@@ -226,8 +236,8 @@ const columns: OTableColumnDef<RunningQueryRow>[] = [
     sortable: true,
     resizable: true,
     hideable: true,
-    size: 130,
-    minSize: 110,
+    size: 110,
+    minSize: 100,
     meta: { align: "left" },
   },
   {
@@ -237,7 +247,7 @@ const columns: OTableColumnDef<RunningQueryRow>[] = [
     sortable: true,
     resizable: true,
     hideable: true,
-    size: 130,
+    size: 120,
     meta: { align: "left" },
   },
   {

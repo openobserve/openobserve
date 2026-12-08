@@ -18093,6 +18093,7 @@
     "files": "Dateien",
     "status": "Status",
     "queryRange": "Abfragebereich",
+    "querySource": "Abfragequelle",
     "allQueries": "Alle Abfragen",
     "traceId": "Trace-ID",
     "streamType": "Stream-Typ",

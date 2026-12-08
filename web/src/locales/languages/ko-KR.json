@@ -18093,6 +18093,7 @@
     "files": "파일",
     "status": "상태",
     "queryRange": "쿼리 범위",
+    "querySource": "쿼리 소스",
     "allQueries": "모든 쿼리",
     "traceId": "트레이스 ID",
     "streamType": "스트림 유형",

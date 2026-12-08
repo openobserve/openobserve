@@ -18093,6 +18093,7 @@
     "files": "ファイル",
     "status": "ステータス",
     "queryRange": "クエリ範囲",
+    "querySource": "クエリソース",
     "allQueries": "すべてのクエリ",
     "traceId": "トレースID",
     "streamType": "ストリームタイプ",

@@ -18093,6 +18093,7 @@
     "files": "Файлы",
     "status": "Статус",
     "queryRange": "Диапазон запроса",
+    "querySource": "Источник запроса",
     "allQueries": "Все запросы",
     "traceId": "ID трейса",
     "streamType": "Тип потока",

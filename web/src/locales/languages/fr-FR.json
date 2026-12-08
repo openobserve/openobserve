@@ -18093,6 +18093,7 @@
     "files": "Fichiers",
     "status": "Statut",
     "queryRange": "Plage de la requête",
+    "querySource": "Source de la requête",
     "allQueries": "Toutes les requêtes",
     "traceId": "ID de trace",
     "streamType": "Type de flux",

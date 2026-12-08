@@ -18088,6 +18088,7 @@
     "files": "檔案",
     "status": "狀態",
     "queryRange": "查詢範圍",
+    "querySource": "查詢來源",
     "allQueries": "所有查詢",
     "traceId": "追蹤 ID",
     "streamType": "串流類型",

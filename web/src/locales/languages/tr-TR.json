@@ -18093,6 +18093,7 @@
     "files": "Dosyalar",
     "status": "Durum",
     "queryRange": "Sorgu aralığı",
+    "querySource": "Sorgu kaynağı",
     "allQueries": "Tüm sorgular",
     "traceId": "İz Kimliği",
     "streamType": "Akış türü",

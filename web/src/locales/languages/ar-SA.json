@@ -18093,6 +18093,7 @@
     "files": "الملفات",
     "status": "الحالة",
     "queryRange": "نطاق الاستعلام",
+    "querySource": "مصدر الاستعلام",
     "allQueries": "جميع الاستعلامات",
     "traceId": "معرف التتبع",
     "streamType": "نوع التدفق",

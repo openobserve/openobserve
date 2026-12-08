@@ -18093,6 +18093,7 @@
     "files": "File",
     "status": "Stato",
     "queryRange": "Intervallo della query",
+    "querySource": "Origine della query",
     "allQueries": "Tutte le query",
     "traceId": "ID traccia",
     "streamType": "Tipo di stream",

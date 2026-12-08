@@ -27,14 +27,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :row-actions="rowActions"
     @row-click="(row: RunningQueryRow) => $emit('open', row)"
   >
-    <template #cell-sql="{ row }">
-      <OTruncatedText class="font-mono text-xs">{{ row.sql }}</OTruncatedText>
-    </template>
-    <template #cell-source="{ row }">
-      <span>
-        {{ sourceLabel(row.source) }}
-        <OTooltip v-if="row.source_detail" :content="raw(row.source_detail)" />
-      </span>
+    <template #cell-source="{ row }">{{ sourceLabel(row.source) }}</template>
+    <template #cell-source_detail="{ row }">
+      <OTruncatedText v-if="row.source_detail">{{ row.source_detail }}</OTruncatedText>
+      <span v-else class="text-text-muted">—</span>
     </template>
     <template #cell-queued="{ row }">
       <RunningDuration :seconds="queuedSeconds(row, now)" />
@@ -51,7 +47,6 @@ import { raw, useI18nTyped } from "@/types/i18n";
 import OTable from "@/lib/core/Table/OTable.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
-import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import type { OTableColumnDef, OTableRowAction } from "@/lib/core/Table/OTable.types";
 import RunningDuration from "./RunningDuration.vue";
 import { queuedSeconds, runSeconds, type RunningQueryRow } from "./queryRows";
@@ -80,19 +75,19 @@ const columns: OTableColumnDef<RunningQueryRow>[] = [
     meta: { align: "left" },
   },
   {
-    id: "sql",
-    header: t("queries.query"),
-    accessorKey: "sql",
-    size: 360,
-    minSize: 200,
-    meta: { align: "left", flex: true },
-  },
-  {
     id: "source",
     header: t("queries.source"),
     accessorKey: "source",
-    size: 180,
+    size: 140,
     meta: { align: "left" },
+  },
+  {
+    id: "source_detail",
+    header: t("queries.querySource"),
+    accessorKey: "source_detail",
+    size: 220,
+    minSize: 140,
+    meta: { align: "left", flex: true },
   },
   {
     id: "queued",
@@ -106,6 +101,13 @@ const columns: OTableColumnDef<RunningQueryRow>[] = [
     header: t("queries.runningFor"),
     accessorKey: "started_at",
     size: 130,
+    meta: { align: "left" },
+  },
+  {
+    id: "work_group",
+    header: t("queries.workGroup"),
+    accessorKey: "work_group",
+    size: 120,
     meta: { align: "left" },
   },
   {

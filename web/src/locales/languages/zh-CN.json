@@ -18093,6 +18093,7 @@
     "files": "文件",
     "status": "状态",
     "queryRange": "查询范围",
+    "querySource": "查询来源",
     "allQueries": "所有查询",
     "traceId": "追踪 ID",
     "streamType": "数据流类型",

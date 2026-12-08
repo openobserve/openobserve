@@ -18093,6 +18093,7 @@
     "files": "Archivos",
     "status": "Estado",
     "queryRange": "Rango de consulta",
+    "querySource": "Origen de la consulta",
     "allQueries": "Todas las consultas",
     "traceId": "ID de traza",
     "streamType": "Tipo de stream",

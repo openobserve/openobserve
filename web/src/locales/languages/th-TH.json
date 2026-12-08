@@ -18091,6 +18091,7 @@
     "files": "Files",
     "status": "สถานะ",
     "queryRange": "Query Range",
+    "querySource": "แหล่งที่มาของคิวรี",
     "allQueries": "All Queries",
     "traceId": "Trace ID",
     "streamType": "Stream Type",

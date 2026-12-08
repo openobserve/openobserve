@@ -18093,6 +18093,7 @@
     "files": "Tệp",
     "status": "Trạng thái",
     "queryRange": "Phạm vi truy vấn",
+    "querySource": "Nguồn truy vấn",
     "allQueries": "Tất cả truy vấn",
     "traceId": "Trace ID",
     "streamType": "Loại stream",
