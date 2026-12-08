@@ -1407,8 +1407,8 @@ fn confirm_id(body: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Why a `/confirm` body is malformed: ids, `scope`, `items`, `reply`, `answer` and `extend` are
-/// typed.
+/// Why a `/confirm` body is malformed: ids, `scope`, `items`, `reply`, `answer`, `extend` and
+/// `approved` are typed, and a body without `approved` must answer a question or extend a card.
 #[cfg(any(feature = "enterprise", test))]
 fn confirm_body_problem(body: &[u8]) -> Option<&'static str> {
     let Ok(Value::Object(body)) = serde_json::from_slice::<Value>(body) else {
@@ -1424,6 +1424,18 @@ fn confirm_body_problem(body: &[u8]) -> Option<&'static str> {
     }
     if !is("extend", Value::is_boolean) {
         return Some("extend must be a boolean");
+    }
+    if !is("approved", Value::is_boolean) {
+        return Some("approved must be true or false");
+    }
+    // A missing decision is refused, never read as a denial of the pending card.
+    let decides = body.contains_key("approved")
+        || body.contains_key("answer")
+        || body.get("extend") == Some(&Value::Bool(true));
+    if !decides {
+        return Some(
+            "Confirmation must set approved to true or false, answer a question, or extend",
+        );
     }
     if !is("scope", |v| {
         v.as_str().is_some_and(|s| CONFIRM_SCOPES.contains(&s))
@@ -5894,7 +5906,10 @@ mod tests {
         assert!(confirm_body_problem(br#"{"call_id":3}"#).is_some());
         assert!(confirm_body_problem(br#"{"request_id":3,"answer":"a"}"#).is_some());
         assert!(confirm_body_problem(br#"{"request_id":"ask_1","answer":3}"#).is_some());
-        assert!(confirm_body_problem(br#"{"id":"apr_1","scope":"tool"}"#).is_some());
+        assert_eq!(
+            confirm_body_problem(br#"{"id":"apr_1","approved":true,"scope":"tool"}"#),
+            Some("scope must be once, chat or always")
+        );
     }
 
     #[test]
@@ -6012,15 +6027,49 @@ mod tests {
     }
 
     #[test]
-    fn a_malformed_confirm_body_is_refused_before_the_relay() {
+    fn a_confirm_without_an_explicit_decision_is_refused() {
         for body in [
-            &br#"{"scope":"forever"}"#[..],
-            br#"{"items":"a1"}"#,
-            br#"{"items":[1]}"#,
-            br#"{"id":7}"#,
-            br#"{"extend":"yes"}"#,
-            b"[]",
+            &br#"{}"#[..],
+            br#"{"id":"apr_1"}"#,
+            br#"{"id":"apr_1","approved":"yes"}"#,
+            br#"{"approved":null}"#,
+            br#"{"approved":1}"#,
+            br#"{"approved":"true"}"#,
+            br#"{"id":"apr_1","extend":false}"#,
         ] {
+            assert!(confirm_body_problem(body).is_some(), "{body:?}");
+        }
+        for body in [
+            &br#"{"approved":true}"#[..],
+            br#"{"id":"apr_1","approved":false}"#,
+            br#"{"id":"apr_1","approved":false,"reply":"no"}"#,
+            br#"{"id":"ask_1","answer":"opt_2"}"#,
+            br#"{"id":"apr_1","extend":true}"#,
+            br#"{"id":"apr_1","extend":true,"by":"background"}"#,
+        ] {
+            assert_eq!(confirm_body_problem(body), None, "{body:?}");
+        }
+    }
+
+    #[test]
+    fn a_malformed_confirm_body_is_refused_before_the_relay() {
+        for (body, why) in [
+            (
+                &br#"{"approved":true,"scope":"forever"}"#[..],
+                "scope must be once, chat or always",
+            ),
+            (
+                br#"{"approved":true,"items":"a1"}"#,
+                "items must be a list of target ids",
+            ),
+            (
+                br#"{"approved":true,"items":[1]}"#,
+                "items must be a list of target ids",
+            ),
+        ] {
+            assert_eq!(confirm_body_problem(body), Some(why), "{body:?}");
+        }
+        for body in [&br#"{"id":7}"#[..], br#"{"extend":"yes"}"#, b"[]"] {
             assert!(confirm_body_problem(body).is_some(), "{body:?}");
         }
     }
