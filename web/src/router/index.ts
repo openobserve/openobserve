@@ -16,7 +16,7 @@
 import { createRouter, createWebHistory } from "vue-router";
 import { getDecodedUserInfo, getPath, mergeRoutes } from "@/utils/zincutils";
 import { gt } from "@/types/i18n";
-import { openobserveRum } from "@openobserve/browser-rum";
+import { callRum } from "@/utils/rum/rumSdk";
 import config from "@/aws-exports";
 import { buildDocumentTitle } from "@/utils/orgSwitcherList";
 import { noteLanding } from "@/composables/useOrgSwitcherPrefs";
@@ -155,7 +155,7 @@ export default function (store: any) {
 
   // Route names keep RUM view names low-cardinality; paths embed entity ids.
   router.afterEach((to: any, from: any, failure: any) => {
-    if (!failure && to.name) openobserveRum.setViewName(String(to.name));
+    if (!failure && to.name) callRum((rum) => rum.setViewName(String(to.name)));
     if (failure) return;
     noteNavigation(to, from);
     const organizations = store.state.organizations ?? [];

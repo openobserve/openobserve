@@ -9,9 +9,8 @@ import { checkBundleBudget } from "../src/utils/bundleBudget.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const distDir = process.argv[2] ?? join(__dirname, "..", "dist");
-// The assistant's locale namespace ships in the entry because eager pages render its keys before mount.
-// vue-i18n 11.4.25 and the alert editor's If-Match save also ship in the entry.
-const BUDGET_BYTES = 1_448_000;
+// The entry measured 1,182,877 B after the entry-hygiene changes; this is that plus 10 KB, rounded up to 500 B.
+const BUDGET_BYTES = 1_193_000;
 
 const html = readFileSync(join(distDir, "index.html"), "utf8");
 const gzipSizeOf = (asset) =>

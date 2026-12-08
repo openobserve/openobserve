@@ -332,6 +332,9 @@ export default defineConfig(({ mode }) => {
               // one chunk keeps its own import order intact.
               if (id.includes("node_modules/monaco-editor/")) return "monaco-editor";
 
+              // Left ungrouped the preload helper lands in the RUM chunk, and every dynamic import then makes the entry load it.
+              if (id.includes("vite/preload-helper")) return "o2cs-vite-helpers";
+
               for (const [chunk, packages] of Object.entries(byPackage)) {
                 if (packages.some((pkg) => id.includes(`node_modules/${pkg}/`))) {
                   return chunk;

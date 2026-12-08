@@ -15,16 +15,20 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { openobserveRum } from "@openobserve/browser-rum";
+import { isBrowserRumStarted } from "@/utils/rum/initBrowserRum";
 import analytics from "@/services/product_analytics";
 
-vi.mock("@openobserve/browser-rum", () => ({
-  openobserveRum: { addAction: vi.fn(), getInitConfiguration: vi.fn() },
-}));
+vi.mock("@openobserve/browser-rum", () => ({ openobserveRum: { addAction: vi.fn() } }));
+vi.mock("@/utils/rum/initBrowserRum", () => ({ isBrowserRumStarted: vi.fn() }));
+vi.mock("@/utils/rum/rumSdk", async () => {
+  const { openobserveRum } = await import("@openobserve/browser-rum");
+  return { callRum: (call: (rum: unknown) => void) => call(openobserveRum) };
+});
 
 describe("product_analytics", () => {
   beforeEach(() => {
     vi.mocked(openobserveRum.addAction).mockClear();
-    vi.mocked(openobserveRum.getInitConfiguration).mockReturnValue({ applicationId: "app" } as any);
+    vi.mocked(isBrowserRumStarted).mockReturnValue(true);
   });
 
   it("forwards track to the RUM SDK as a custom action", () => {
@@ -40,7 +44,7 @@ describe("product_analytics", () => {
   });
 
   it("sends nothing while RUM is not initialised", () => {
-    vi.mocked(openobserveRum.getInitConfiguration).mockReturnValue(undefined);
+    vi.mocked(isBrowserRumStarted).mockReturnValue(false);
     analytics.track("alert_created");
     expect(openobserveRum.addAction).not.toHaveBeenCalled();
   });
