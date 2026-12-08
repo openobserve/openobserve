@@ -35876,6 +35876,7 @@
       "worked": "A fonctionné",
       "noChange": "Aucun changement",
       "cantFix": "Impossible de corriger avec ces MCP",
+      "plansRefused": "Les plans ont échoué aux vérifications d'OpenObserve",
       "notNeeded": "Plus nécessaire",
       "worse": "Aggravé",
       "declined": "Refusé",
@@ -35889,8 +35890,7 @@
       "done": "Terminé",
       "held": "Suspendu",
       "notRun": "Non exécuté",
-      "superseded": "Remplacé",
-      "plansRefused": "Les plans ont échoué aux vérifications d'OpenObserve"
+      "superseded": "Remplacé"
     },
     "subtitle": "Saisissez ce que vous voulez accomplir. Il analyse, demande avant toute modification, poursuit et vérifie.",
     "tabs": {
@@ -36024,11 +36024,11 @@
       "timeline": {
         "title": "Chronologie",
         "planned": "L'agent a proposé un plan",
+        "plannedNoOption": "L'agent n'a proposé aucun changement",
         "optionBand": "{title} ({band})",
         "correctionOn": "Correction envoyée par {name} sur {option} : {kind}",
         "notFixedOn": "{option} n'a pas corrigé le problème : {note}",
-        "attemptEnded": "Terminé : {result}",
-        "plannedNoOption": "L'agent n'a proposé aucun changement"
+        "attemptEnded": "Terminé : {result}"
       },
       "evidence": {
         "started": "Démarré par {name}",
@@ -38269,6 +38269,8 @@
       "historyUnavailable": "Historique indisponible",
       "keepsAnswering": "« {title} » continue de répondre",
       "loadToContinue": "Chargez la conversation pour la poursuivre",
+      "autoresolveRun": "Cette conversation est une exécution AutoResolve. Suivez-la ou répondez-y sur la page d'exécution.",
+      "openAutoresolveRun": "Ouvrir l'exécution",
       "newAnnounce": "Nouvelle conversation",
       "newChat": "Nouvelle conversation",
       "alreadyNew": "Cette conversation est déjà nouvelle",
@@ -38301,8 +38303,6 @@
         "newChat": "Nouvelle conversation",
         "openAs": "Ouvrir en tant que"
       },
-      "autoresolveRun": "Cette conversation est une exécution AutoResolve. Suivez-la ou répondez-y sur la page d'exécution.",
-      "openAutoresolveRun": "Ouvrir l'exécution",
       "copyForAgent": "Copier pour un agent de code",
       "copyForAgentBusy": "Attendez la fin de la réponse"
     },
@@ -39432,7 +39432,7 @@
     "revokeAll": "Révoquer toutes les connexions",
     "revokeAllOk": "Tout révoquer",
     "revokeAllConfirm": "Révoquer toutes les connexions MCP dans {org} ? Les utilisateurs devront reconnecter leurs applications pour continuer à les utiliser. Cela s'applique dans toutes les régions.",
-    "revokeAllHint": "Déconnecte toutes les applications dans {org}, dans toutes les régions. Les jetons d'accès et les sessions personnelles des utilisateurs continuent de fonctionner.",
+    "revokeAllHint": "Déconnecte toutes les applications de {org}, dans toutes les régions. Les jetons des applications cessent immédiatement de fonctionner ; les jetons de compte de service et les sessions de connexion personnelles des utilisateurs continuent de fonctionner.",
     "revokeAllFailed": "Impossible de révoquer les connexions. Réessayez.",
     "myApps": {
       "menuItem": "Applications connectées",
@@ -39476,7 +39476,7 @@
     },
     "policy": {
       "mcpAccess": "Accès MCP",
-      "mcpAccessOff": "Désactivé : les applications connectées et les jetons d'accès cessent de fonctionner avec MCP dans cette organisation. Les sessions personnelles des utilisateurs continuent de fonctionner.",
+      "mcpAccessOff": "Désactivé : les applications connectées et les jetons de compte de service ne fonctionnent plus avec MCP dans cette organisation. Les sessions de connexion personnelles des utilisateurs continuent de fonctionner.",
       "mcpAccessIsOff": "MCP est désactivé pour cette organisation.",
       "localApps": "Applications sur les ordinateurs des utilisateurs",
       "localAppsOff": "Désactivé : les applications exécutées sur les ordinateurs des utilisateurs, comme les agents de codage, ne peuvent pas se connecter.",

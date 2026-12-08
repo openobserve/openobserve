@@ -39432,7 +39432,7 @@
     "revokeAll": "Alle verbindingen intrekken",
     "revokeAllOk": "Alles intrekken",
     "revokeAllConfirm": "Alle MCP-verbindingen in {org} intrekken? Mensen verbinden hun apps opnieuw om ze te blijven gebruiken. Dit geldt in elke regio.",
-    "revokeAllHint": "Verbreekt de verbinding met elke app in {org}, in elke regio. Toegangstokens en de eigen aangemelde sessies van gebruikers blijven werken.",
+    "revokeAllHint": "Verbindt elke app in {org} los, in elke regio. Tokens van apps werken direct niet meer; tokens van serviceaccounts en de eigen aangemelde sessies van gebruikers blijven werken.",
     "revokeAllFailed": "Kon de verbindingen niet intrekken. Probeer het opnieuw.",
     "myApps": {
       "menuItem": "Verbonden apps",
@@ -39476,7 +39476,7 @@
     },
     "policy": {
       "mcpAccess": "MCP-toegang",
-      "mcpAccessOff": "Uit: verbonden apps en toegangstokens werken niet meer met MCP in deze organisatie. De eigen aangemelde sessies van gebruikers blijven werken.",
+      "mcpAccessOff": "Uit: verbonden apps en tokens van serviceaccounts werken niet meer met MCP in deze organisatie. De eigen aangemelde sessies van gebruikers blijven werken.",
       "mcpAccessIsOff": "MCP is uitgeschakeld voor deze organisatie.",
       "localApps": "Apps op de computers van gebruikers",
       "localAppsOff": "Uit: apps die op de computers van gebruikers draaien, zoals coding agents, kunnen geen verbinding maken.",

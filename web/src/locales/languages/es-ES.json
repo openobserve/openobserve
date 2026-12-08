@@ -39432,7 +39432,7 @@
     "revokeAll": "Revocar todas las conexiones",
     "revokeAllOk": "Revocar todas",
     "revokeAllConfirm": "¿Revocar todas las conexiones MCP en {org}? Las personas tendrán que volver a conectar sus aplicaciones para seguir usándolas. Se aplica en todas las regiones.",
-    "revokeAllHint": "Desconecta todas las aplicaciones de {org}, en todas las regiones. Los tokens de acceso y las sesiones iniciadas de los propios usuarios siguen funcionando.",
+    "revokeAllHint": "Desconecta todas las aplicaciones de {org}, en todas las regiones. Los tokens de las aplicaciones dejan de funcionar de inmediato; los tokens de las cuentas de servicio y las sesiones iniciadas por los propios usuarios siguen funcionando.",
     "revokeAllFailed": "No se pudieron revocar las conexiones. Inténtalo de nuevo.",
     "myApps": {
       "menuItem": "Aplicaciones conectadas",
@@ -39476,7 +39476,7 @@
     },
     "policy": {
       "mcpAccess": "Acceso a MCP",
-      "mcpAccessOff": "Desactivado: las aplicaciones conectadas y los tokens de acceso dejan de funcionar con MCP en esta organización. Las sesiones iniciadas de los propios usuarios siguen funcionando.",
+      "mcpAccessOff": "Desactivado: las aplicaciones conectadas y los tokens de las cuentas de servicio dejan de funcionar con MCP en esta organización. Las sesiones iniciadas por los propios usuarios siguen funcionando.",
       "mcpAccessIsOff": "MCP está desactivado para esta organización.",
       "localApps": "Aplicaciones en los ordenadores de los usuarios",
       "localAppsOff": "Desactivado: las aplicaciones que se ejecutan en los ordenadores de los usuarios, como los agentes de programación, no pueden conectarse.",

@@ -35876,6 +35876,7 @@
       "worked": "Funcionou",
       "noChange": "Sem alterações",
       "cantFix": "Não é possível corrigir com estes MCPs",
+      "plansRefused": "Os planos não passaram nas verificações do OpenObserve",
       "notNeeded": "Já não é necessário",
       "worse": "Pior",
       "declined": "Recusado",
@@ -35889,8 +35890,7 @@
       "done": "Concluído",
       "held": "Em espera",
       "notRun": "Não executado",
-      "superseded": "Substituído",
-      "plansRefused": "Os planos não passaram nas verificações do OpenObserve"
+      "superseded": "Substituído"
     },
     "subtitle": "Escreva o que pretende que seja feito. Investiga, pergunta antes de qualquer alteração, avança e verifica.",
     "tabs": {
@@ -36024,11 +36024,11 @@
       "timeline": {
         "title": "Cronologia",
         "planned": "O agente propôs um plano",
+        "plannedNoOption": "O agente não propôs qualquer alteração",
         "optionBand": "{title} ({band})",
         "correctionOn": "Correção enviada por {name} em {option}: {kind}",
         "notFixedOn": "{option} não resolveu: {note}",
-        "attemptEnded": "Terminado: {result}",
-        "plannedNoOption": "O agente não propôs qualquer alteração"
+        "attemptEnded": "Terminado: {result}"
       },
       "evidence": {
         "started": "Iniciado por {name}",
@@ -38269,6 +38269,8 @@
       "historyUnavailable": "Histórico indisponível",
       "keepsAnswering": "“{title}” continua a responder",
       "loadToContinue": "Carregue a conversa para continuar",
+      "autoresolveRun": "Esta conversa é uma execução do AutoResolve. Acompanhe-a ou responda-lhe na página da execução.",
+      "openAutoresolveRun": "Abrir execução",
       "newAnnounce": "Nova conversa",
       "newChat": "Nova conversa",
       "alreadyNew": "Esta conversa já é nova",
@@ -38301,8 +38303,6 @@
         "newChat": "Nova conversa",
         "openAs": "Abrir como"
       },
-      "autoresolveRun": "Esta conversa é uma execução do AutoResolve. Acompanhe-a ou responda-lhe na página da execução.",
-      "openAutoresolveRun": "Abrir execução",
       "copyForAgent": "Copiar para agente de código",
       "copyForAgentBusy": "Aguarde que a resposta termine"
     },
@@ -39432,7 +39432,7 @@
     "revokeAll": "Revogar todas as ligações",
     "revokeAllOk": "Revogar todas",
     "revokeAllConfirm": "Revogar todas as ligações MCP em {org}? As pessoas terão de voltar a ligar as suas aplicações para continuarem a utilizá-las. Isto aplica-se a todas as regiões.",
-    "revokeAllHint": "Desliga todas as aplicações em {org}, em todas as regiões. Os tokens de acesso e as sessões iniciadas pelas próprias pessoas continuam a funcionar.",
+    "revokeAllHint": "Desliga todas as aplicações em {org}, em todas as regiões. Os tokens das aplicações deixam de funcionar de imediato; os tokens de conta de serviço e as sessões iniciadas pelos próprios utilizadores continuam a funcionar.",
     "revokeAllFailed": "Não foi possível revogar as ligações. Tente novamente.",
     "myApps": {
       "menuItem": "Aplicações ligadas",
@@ -39476,7 +39476,7 @@
     },
     "policy": {
       "mcpAccess": "Acesso MCP",
-      "mcpAccessOff": "Desativado: as aplicações ligadas e os tokens de acesso deixam de funcionar com MCP nesta organização. As sessões iniciadas pelas próprias pessoas continuam a funcionar.",
+      "mcpAccessOff": "Desativado: as aplicações ligadas e os tokens de conta de serviço deixam de funcionar com MCP nesta organização. As sessões iniciadas pelos próprios utilizadores continuam a funcionar.",
       "mcpAccessIsOff": "O MCP está desativado para esta organização.",
       "localApps": "Aplicações nos computadores das pessoas",
       "localAppsOff": "Desativado: as aplicações em execução nos computadores das pessoas, como os agentes de programação, não conseguem ligar-se.",

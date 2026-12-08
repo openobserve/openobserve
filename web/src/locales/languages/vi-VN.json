@@ -35876,6 +35876,7 @@
       "worked": "Có hiệu quả",
       "noChange": "Không thay đổi",
       "cantFix": "Không thể khắc phục với các MCP này",
+      "plansRefused": "Các kế hoạch không vượt qua kiểm tra của OpenObserve",
       "notNeeded": "Không còn cần thiết",
       "worse": "Tệ hơn",
       "declined": "Đã từ chối",
@@ -35889,8 +35890,7 @@
       "done": "Hoàn tất",
       "held": "Tạm giữ",
       "notRun": "Chưa chạy",
-      "superseded": "Đã bị thay thế",
-      "plansRefused": "Các kế hoạch không vượt qua kiểm tra của OpenObserve"
+      "superseded": "Đã bị thay thế"
     },
     "subtitle": "Nhập việc bạn muốn hoàn thành. Công cụ sẽ điều tra, hỏi trước khi thực hiện bất kỳ thay đổi nào, rồi tiếp tục và kiểm tra.",
     "tabs": {
@@ -36024,11 +36024,11 @@
       "timeline": {
         "title": "Dòng thời gian",
         "planned": "Agent đã đề xuất một kế hoạch",
+        "plannedNoOption": "Tác nhân không đề xuất thay đổi nào",
         "optionBand": "{title} ({band})",
         "correctionOn": "Bản sửa do {name} gửi cho {option}: {kind}",
         "notFixedOn": "{option} đã không khắc phục được: {note}",
-        "attemptEnded": "Kết thúc: {result}",
-        "plannedNoOption": "Tác nhân không đề xuất thay đổi nào"
+        "attemptEnded": "Kết thúc: {result}"
       },
       "evidence": {
         "started": "Bắt đầu bởi {name}",
@@ -38269,6 +38269,8 @@
       "historyUnavailable": "Lịch sử không khả dụng",
       "keepsAnswering": "“{title}” vẫn đang trả lời",
       "loadToContinue": "Tải cuộc trò chuyện để tiếp tục",
+      "autoresolveRun": "Cuộc trò chuyện này là một lượt chạy AutoResolve. Hãy theo dõi hoặc trả lời trên trang lượt chạy.",
+      "openAutoresolveRun": "Mở lượt chạy",
       "newAnnounce": "Cuộc trò chuyện mới",
       "newChat": "Cuộc trò chuyện mới",
       "alreadyNew": "Cuộc trò chuyện này vốn đã mới",
@@ -38301,8 +38303,6 @@
         "newChat": "Cuộc trò chuyện mới",
         "openAs": "Mở dưới dạng"
       },
-      "autoresolveRun": "Cuộc trò chuyện này là một lượt chạy AutoResolve. Hãy theo dõi hoặc trả lời trên trang lượt chạy.",
-      "openAutoresolveRun": "Mở lượt chạy",
       "copyForAgent": "Sao chép cho tác tử lập trình",
       "copyForAgentBusy": "Hãy chờ câu trả lời hoàn tất"
     },
@@ -39432,7 +39432,7 @@
     "revokeAll": "Thu hồi tất cả kết nối",
     "revokeAllOk": "Thu hồi tất cả",
     "revokeAllConfirm": "Thu hồi mọi kết nối MCP trong {org}? Mọi người sẽ cần kết nối lại ứng dụng để tiếp tục sử dụng. Thay đổi này áp dụng ở mọi khu vực.",
-    "revokeAllHint": "Ngắt kết nối mọi ứng dụng trong {org}, ở mọi khu vực. Token truy cập và phiên đăng nhập của chính người dùng vẫn tiếp tục hoạt động.",
+    "revokeAllHint": "Ngắt kết nối mọi ứng dụng trong {org}, ở mọi khu vực. Token của ứng dụng ngừng hoạt động ngay lập tức; token của tài khoản dịch vụ và phiên đăng nhập của chính người dùng vẫn tiếp tục hoạt động.",
     "revokeAllFailed": "Không thể thu hồi các kết nối. Hãy thử lại.",
     "myApps": {
       "menuItem": "Ứng dụng đã kết nối",
@@ -39476,7 +39476,7 @@
     },
     "policy": {
       "mcpAccess": "Quyền truy cập MCP",
-      "mcpAccessOff": "Tắt: các ứng dụng đã kết nối và token truy cập sẽ ngừng hoạt động với MCP trong tổ chức này. Phiên đăng nhập của chính người dùng vẫn hoạt động.",
+      "mcpAccessOff": "Tắt: các ứng dụng đã kết nối và token của tài khoản dịch vụ sẽ ngừng hoạt động với MCP trong tổ chức này. Phiên đăng nhập của chính người dùng vẫn tiếp tục hoạt động.",
       "mcpAccessIsOff": "MCP đã bị tắt cho tổ chức này.",
       "localApps": "Ứng dụng trên máy tính của người dùng",
       "localAppsOff": "Tắt: các ứng dụng chạy trên máy tính của người dùng, chẳng hạn như coding agent, không thể kết nối.",

@@ -39432,7 +39432,7 @@
     "revokeAll": "Alle Verbindungen widerrufen",
     "revokeAllOk": "Alle widerrufen",
     "revokeAllConfirm": "Alle MCP-Verbindungen in {org} widerrufen? Personen müssen ihre Apps erneut verbinden, um sie weiter zu nutzen. Dies gilt in allen Regionen.",
-    "revokeAllHint": "Trennt jede App in {org} in jeder Region. Zugriffstoken und die persönlichen angemeldeten Sitzungen der Nutzer funktionieren weiterhin.",
+    "revokeAllHint": "Trennt jede App in {org} in jeder Region. Die Tokens der Apps funktionieren sofort nicht mehr; Tokens von Dienstkonten und die eigenen angemeldeten Sitzungen der Personen funktionieren weiter.",
     "revokeAllFailed": "Die Verbindungen konnten nicht widerrufen werden. Versuchen Sie es erneut.",
     "myApps": {
       "menuItem": "Verbundene Apps",
@@ -39476,7 +39476,7 @@
     },
     "policy": {
       "mcpAccess": "MCP-Zugriff",
-      "mcpAccessOff": "Aus: Verbundene Apps und Zugriffstoken funktionieren mit MCP in dieser Organisation nicht mehr. Die persönlichen angemeldeten Sitzungen der Nutzer funktionieren weiterhin.",
+      "mcpAccessOff": "Aus: Verbundene Apps und Tokens von Dienstkonten funktionieren mit MCP in dieser Organisation nicht mehr. Die eigenen angemeldeten Sitzungen der Personen funktionieren weiter.",
       "mcpAccessIsOff": "MCP ist für diese Organisation deaktiviert.",
       "localApps": "Apps auf den Computern der Personen",
       "localAppsOff": "Aus: Apps, die auf den Computern der Personen laufen, etwa Coding-Agents, können sich nicht verbinden.",

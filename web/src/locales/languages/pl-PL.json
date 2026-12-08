@@ -35876,6 +35876,7 @@
       "worked": "Zadziałało",
       "noChange": "Brak zmian",
       "cantFix": "Nie można naprawić za pomocą tych MCP",
+      "plansRefused": "Plany nie przeszły weryfikacji OpenObserve",
       "notNeeded": "Nie jest już potrzebne",
       "worse": "Gorzej",
       "declined": "Odrzucone",
@@ -35889,8 +35890,7 @@
       "done": "Gotowe",
       "held": "Wstrzymane",
       "notRun": "Nie uruchomiono",
-      "superseded": "Zastąpione",
-      "plansRefused": "Plany nie przeszły weryfikacji OpenObserve"
+      "superseded": "Zastąpione"
     },
     "subtitle": "Wpisz, co ma zostać wykonane. Analizuje, pyta przed jakąkolwiek zmianą, kontynuuje i sprawdza.",
     "tabs": {
@@ -36024,11 +36024,11 @@
       "timeline": {
         "title": "Oś czasu",
         "planned": "Agent zaproponował plan",
+        "plannedNoOption": "Agent nie zaproponował żadnej zmiany",
         "optionBand": "{title} ({band})",
         "correctionOn": "Korekta wysłana przez {name} dla {option}: {kind}",
         "notFixedOn": "{option} nie naprawiło tego: {note}",
-        "attemptEnded": "Zakończono: {result}",
-        "plannedNoOption": "Agent nie zaproponował żadnej zmiany"
+        "attemptEnded": "Zakończono: {result}"
       },
       "evidence": {
         "started": "Rozpoczęte przez {name}",
@@ -38269,6 +38269,8 @@
       "historyUnavailable": "Historia niedostępna",
       "keepsAnswering": "„{title}” nadal odpowiada",
       "loadToContinue": "Wczytaj czat, aby kontynuować",
+      "autoresolveRun": "Ten czat to uruchomienie AutoResolve. Śledź je lub odpowiadaj na stronie uruchomienia.",
+      "openAutoresolveRun": "Otwórz uruchomienie",
       "newAnnounce": "Nowy czat",
       "newChat": "Nowy czat",
       "alreadyNew": "Ten czat jest już nowy",
@@ -38301,8 +38303,6 @@
         "newChat": "Nowy czat",
         "openAs": "Otwórz jako"
       },
-      "autoresolveRun": "Ten czat to uruchomienie AutoResolve. Śledź je lub odpowiadaj na stronie uruchomienia.",
-      "openAutoresolveRun": "Otwórz uruchomienie",
       "copyForAgent": "Kopiuj dla agenta kodującego",
       "copyForAgentBusy": "Poczekaj, aż odpowiedź się zakończy"
     },
@@ -39432,7 +39432,7 @@
     "revokeAll": "Odwołaj wszystkie połączenia",
     "revokeAllOk": "Odwołaj wszystkie",
     "revokeAllConfirm": "Odwołać wszystkie połączenia MCP w organizacji {org}? Aby nadal korzystać z aplikacji, użytkownicy będą musieli połączyć je ponownie. Dotyczy to każdego regionu.",
-    "revokeAllHint": "Odłącza każdą aplikację w {org}, w każdym regionie. Tokeny dostępu i własne sesje zalogowanych użytkowników nadal działają.",
+    "revokeAllHint": "Odłącza każdą aplikację w {org}, w każdym regionie. Tokeny aplikacji natychmiast przestają działać; tokeny kont usług i własne sesje zalogowanych użytkowników nadal działają.",
     "revokeAllFailed": "Nie udało się odwołać połączeń. Spróbuj ponownie.",
     "myApps": {
       "menuItem": "Połączone aplikacje",
@@ -39476,7 +39476,7 @@
     },
     "policy": {
       "mcpAccess": "Dostęp MCP",
-      "mcpAccessOff": "Wyłączone: połączone aplikacje i tokeny dostępu przestają działać z MCP w tej organizacji. Własne sesje zalogowanych użytkowników nadal działają.",
+      "mcpAccessOff": "Wyłączone: połączone aplikacje i tokeny kont usług przestają działać z MCP w tej organizacji. Własne sesje zalogowanych użytkowników nadal działają.",
       "mcpAccessIsOff": "MCP jest wyłączone dla tej organizacji.",
       "localApps": "Aplikacje na komputerach użytkowników",
       "localAppsOff": "Wyłączone: aplikacje działające na komputerach użytkowników, takie jak agenci kodujący, nie mogą się połączyć.",

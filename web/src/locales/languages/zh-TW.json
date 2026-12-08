@@ -35871,6 +35871,7 @@
       "worked": "已奏效",
       "noChange": "無變更",
       "cantFix": "無法透過這些 MCP 修復",
+      "plansRefused": "計畫未通過 OpenObserve 的檢查",
       "notNeeded": "已不再需要",
       "worse": "更糟",
       "declined": "已拒絕",
@@ -35884,8 +35885,7 @@
       "done": "完成",
       "held": "已暫緩",
       "notRun": "未執行",
-      "superseded": "已被取代",
-      "plansRefused": "計畫未通過 OpenObserve 的檢查"
+      "superseded": "已被取代"
     },
     "subtitle": "輸入您希望完成的事項。它會先調查、在任何變更前詢問，然後繼續執行並檢查。",
     "tabs": {
@@ -36019,11 +36019,11 @@
       "timeline": {
         "title": "時間軸",
         "planned": "代理程式已提出計畫",
+        "plannedNoOption": "Agent 未提出任何變更",
         "optionBand": "{title}（{band}）",
         "correctionOn": "由 {name} 針對 {option} 送出更正：{kind}",
         "notFixedOn": "{option} 未能修正：{note}",
-        "attemptEnded": "已結束：{result}",
-        "plannedNoOption": "Agent 未提出任何變更"
+        "attemptEnded": "已結束：{result}"
       },
       "evidence": {
         "started": "由 {name} 啟動",
@@ -38264,6 +38264,8 @@
       "historyUnavailable": "歷程無法使用",
       "keepsAnswering": "「{title}」會繼續回應",
       "loadToContinue": "載入對話以繼續",
+      "autoresolveRun": "此對話是 AutoResolve 的一次執行。請在執行頁面追蹤或回覆。",
+      "openAutoresolveRun": "開啟執行",
       "newAnnounce": "新對話",
       "newChat": "新對話",
       "alreadyNew": "此對話已是新的",
@@ -38296,8 +38298,6 @@
         "newChat": "新對話",
         "openAs": "開啟為"
       },
-      "autoresolveRun": "此對話是 AutoResolve 的一次執行。請在執行頁面追蹤或回覆。",
-      "openAutoresolveRun": "開啟執行",
       "copyForAgent": "複製給程式設計代理",
       "copyForAgentBusy": "請等待回答完成"
     },
@@ -39427,7 +39427,7 @@
     "revokeAll": "撤銷所有連線",
     "revokeAllOk": "全部撤銷",
     "revokeAllConfirm": "要撤銷 {org} 中的所有 MCP 連線嗎？使用者需重新連接其應用程式才能繼續使用。此操作適用於所有區域。",
-    "revokeAllHint": "中斷 {org} 中所有區域的每個應用程式連線。存取權杖與使用者自己的已登入工作階段仍會繼續運作。",
+    "revokeAllHint": "中斷 {org} 中所有地區的每個應用程式連線。應用程式的權杖會立即失效；服務帳戶權杖與人員自己的登入工作階段仍可繼續使用。",
     "revokeAllFailed": "無法撤銷這些連線。請再試一次。",
     "myApps": {
       "menuItem": "已連接的應用程式",
@@ -39471,7 +39471,7 @@
     },
     "policy": {
       "mcpAccess": "MCP 存取權",
-      "mcpAccessOff": "關閉：已連線的應用程式與存取權杖在此組織中將無法搭配 MCP 運作。使用者自己的已登入工作階段仍會繼續運作。",
+      "mcpAccessOff": "關閉：在此組織中，已連線的應用程式與服務帳戶權杖將無法使用 MCP。人員自己的登入工作階段仍可繼續使用。",
       "mcpAccessIsOff": "此組織已關閉 MCP。",
       "localApps": "使用者電腦上的應用程式",
       "localAppsOff": "關閉：在使用者電腦上執行的應用程式（例如程式碼代理）無法連線。",

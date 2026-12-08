@@ -35876,6 +35876,7 @@
       "worked": "成功",
       "noChange": "変更なし",
       "cantFix": "これらの MCP では修正できません",
+      "plansRefused": "プランは OpenObserve のチェックに失敗しました",
       "notNeeded": "不要",
       "worse": "悪化",
       "declined": "拒否",
@@ -35889,8 +35890,7 @@
       "done": "完了",
       "held": "保留",
       "notRun": "未実行",
-      "superseded": "置き換え済み",
-      "plansRefused": "プランは OpenObserve のチェックに失敗しました"
+      "superseded": "置き換え済み"
     },
     "subtitle": "やりたいことを入力してください。調査し、変更前に承認を求め、実行してチェックします。",
     "tabs": {
@@ -36024,11 +36024,11 @@
       "timeline": {
         "title": "タイムライン",
         "planned": "エージェントが計画を提案しました",
+        "plannedNoOption": "エージェントは変更を提案しませんでした",
         "optionBand": "{title} ({band})",
         "correctionOn": "{name} が {option} について送信した修正: {kind}",
         "notFixedOn": "{option} では修正できませんでした: {note}",
-        "attemptEnded": "終了: {result}",
-        "plannedNoOption": "エージェントは変更を提案しませんでした"
+        "attemptEnded": "終了: {result}"
       },
       "evidence": {
         "started": "{name} が開始",
@@ -38269,6 +38269,8 @@
       "historyUnavailable": "履歴を利用できません",
       "keepsAnswering": "「{title}」は応答を続けています",
       "loadToContinue": "続行するにはチャットを読み込んでください",
+      "autoresolveRun": "このチャットは AutoResolve の実行です。実行ページでフォローするか回答してください。",
+      "openAutoresolveRun": "実行を開く",
       "newAnnounce": "新しいチャット",
       "newChat": "新規チャット",
       "alreadyNew": "このチャットはすでに新規です",
@@ -38301,8 +38303,6 @@
         "newChat": "新しいチャット",
         "openAs": "開く形式"
       },
-      "autoresolveRun": "このチャットは AutoResolve の実行です。実行ページでフォローするか回答してください。",
-      "openAutoresolveRun": "実行を開く",
       "copyForAgent": "コーディングエージェント用にコピー",
       "copyForAgentBusy": "回答が終わるまでお待ちください"
     },
@@ -39432,7 +39432,7 @@
     "revokeAll": "すべての接続を取り消す",
     "revokeAllOk": "すべて取り消す",
     "revokeAllConfirm": "{org} のすべての MCP 接続を取り消しますか？引き続き使用するには、ユーザーがアプリを再度接続する必要があります。これはすべてのリージョンに適用されます。",
-    "revokeAllHint": "{org} 内のすべてのアプリを、すべてのリージョンで切断します。アクセストークンとユーザー自身のサインイン済みセッションは引き続き機能します。",
+    "revokeAllHint": "{org} 内のすべてのアプリを、すべてのリージョンで切断します。アプリのトークンは即座に使用できなくなりますが、サービスアカウントのトークンとユーザー自身のサインインセッションは引き続き有効です。",
     "revokeAllFailed": "接続を取り消せませんでした。再試行してください。",
     "myApps": {
       "menuItem": "接続済みアプリ",
@@ -39476,7 +39476,7 @@
     },
     "policy": {
       "mcpAccess": "MCP アクセス",
-      "mcpAccessOff": "オフ: この組織では、接続済みのアプリとアクセストークンが MCP で機能しなくなります。ユーザー自身のサインイン済みセッションは引き続き機能します。",
+      "mcpAccessOff": "オフ: この組織では、接続済みアプリとサービスアカウントのトークンが MCP で使用できなくなります。ユーザー自身のサインインセッションは引き続き有効です。",
       "mcpAccessIsOff": "この組織では MCP がオフになっています。",
       "localApps": "ユーザーのコンピューター上のアプリ",
       "localAppsOff": "オフ: コーディングエージェントなど、ユーザーのコンピューター上で動作するアプリは接続できません。",
