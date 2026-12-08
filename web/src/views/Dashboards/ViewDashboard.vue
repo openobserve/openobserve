@@ -1000,19 +1000,17 @@ export default defineComponent({
 
     const folderId = computed(() => route.query.folder);
 
-    // Set/remove this dashboard as the single org-wide home dashboard, shared
-    // reactive state with the dashboard list and HomeView via the composable.
-    const { isHome, setHomeDashboard, clearHomeDashboard } = useHomeDashboard(t);
+    const { isHome, pinHomeDashboard, unpinHomeDashboard } = useHomeDashboard(t);
     const toggleHomeDashboard = async () => {
       const id = dashboardId.value as string | undefined;
       if (!id) return;
       const org = store.state.selectedOrganization?.identifier;
       if (isHome(id)) {
-        await clearHomeDashboard(org);
-        // clearHomeDashboard reverts the pin instead of throwing when the write fails.
+        await unpinHomeDashboard(org, id);
+        // unpinHomeDashboard restores the pin instead of throwing when the write fails.
         if (!isHome(id)) analytics.track("home_dashboard_unpinned", { source: "dashboard_view" });
       } else {
-        setHomeDashboard(org, {
+        pinHomeDashboard(org, {
           dashboardId: id,
           folderId: (folderId.value as string) ?? "default",
           label: currentDashboardData.data?.title ?? t("dashboard.viewDashboard.dashboard"),

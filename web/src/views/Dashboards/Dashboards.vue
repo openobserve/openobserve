@@ -34,20 +34,43 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </template>
 
     <template #actions-overflow>
-      <!-- Org home dashboard shortcut: shows which dashboard is pinned to
-             the home page and jumps straight to it. -->
       <OButton
-        v-if="homeDashboard"
+        v-if="homeDashboards.length === 1"
         variant="outline"
         size="sm"
         icon-left="keep-outline"
         class="max-w-60"
         data-test="dashboard-home-shortcut"
-        @click="openHomeDashboard"
+        @click="openHomeDashboard(homeDashboards[0])"
       >
-        <span class="truncate">{{ homeDashboard.label }}</span>
+        <span class="truncate">{{ homeDashboards[0].label }}</span>
       </OButton>
-      <OTooltip v-if="homeDashboard" side="bottom" :content="t('dashboard.openHomeDashboard')" />
+      <OTooltip
+        v-if="homeDashboards.length === 1"
+        side="bottom"
+        :content="t('dashboard.openHomeDashboard')"
+      />
+      <ODropdown v-else-if="homeDashboards.length > 1" side="bottom" align="end">
+        <template #trigger>
+          <OButton
+            variant="outline"
+            size="sm"
+            icon-left="keep-outline"
+            icon-right="expand-more"
+            data-test="dashboard-home-shortcut"
+          >
+            {{ t("dashboard.pinnedDashboards") }}
+          </OButton>
+        </template>
+        <ODropdownItem
+          v-for="pin in homeDashboards"
+          :key="pin.dashboardId"
+          :data-test="`dashboard-home-shortcut-${pin.dashboardId}`"
+          @select="openHomeDashboard(pin)"
+        >
+          <OTruncatedText class="max-w-60">{{ pin.label }}</OTruncatedText>
+        </ODropdownItem>
+      </ODropdown>
       <!-- import dashboard button with dropdown -->
       <ODropdown side="bottom" align="end">
         <template #trigger>
@@ -656,7 +679,7 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import { forbiddenState, type ForbiddenState } from "@/utils/featureGate";
 import { useShortcuts } from "@/lib/vue-shortcut-manager";
 import { focusSearchInput, isInputFocused } from "@/utils/keyboardShortcuts";
-import { useHomeDashboard } from "@/composables/useHomeDashboard";
+import { useHomeDashboard, type HomeDashboard } from "@/composables/useHomeDashboard";
 import analytics from "@/services/product_analytics";
 import { useFavoriteDashboards, FAVORITES_FOLDER_ID } from "@/composables/useFavoriteDashboards";
 import { PUBLIC_LINKS_FOLDER_ID } from "@/utils/dashboard/pseudoFolders";
@@ -812,13 +835,8 @@ export default defineComponent({
 
     const { showPositiveNotification, showErrorNotification } = useNotifications();
 
-    const {
-      isHome,
-      setHomeDashboard,
-      clearHomeDashboard,
-      homeDashboard,
-      load: loadHomeDashboard,
-    } = useHomeDashboard(t);
+    const { isHome, pinHomeDashboard, unpinHomeDashboard, forgetHomeDashboards, homeDashboards } =
+      useHomeDashboard(t);
 
     // Per-user favorites — heart toggle on each row + a folder-independent
     // favorites view.
@@ -875,11 +893,10 @@ export default defineComponent({
         t,
       );
     };
-    const openHomeDashboard = async () => {
-      if (!homeDashboard.value) return;
+    const openHomeDashboard = async (pin: HomeDashboard) => {
       const org = store.state.selectedOrganization?.identifier;
-      const dashId = homeDashboard.value.dashboardId;
-      const folder = homeDashboard.value.folderId || "default";
+      const dashId = pin.dashboardId;
+      const folder = pin.folderId || "default";
       try {
         // Confirm the pinned dashboard still resolves before navigating. The GET
         // is folder-agnostic on the backend, so this both validates existence and
@@ -891,7 +908,7 @@ export default defineComponent({
         }
       } catch (e: any) {
         if (e?.response?.status === 404) {
-          clearHomeDashboard(org);
+          void forgetHomeDashboards(org, [dashId]);
           toast({
             variant: "error",
             message: t("dashboard.homePinNotFound"),
@@ -905,15 +922,15 @@ export default defineComponent({
         query: {
           org_identifier: org,
           dashboard: dashId,
-          folder: homeDashboard.value?.folderId || "default",
+          folder,
         },
       });
     };
     const toggleHome = async (row: any) => {
       const org = store.state.selectedOrganization?.identifier;
       if (isHome(row.id)) {
-        await clearHomeDashboard(org);
-        // clearHomeDashboard reverts the pin instead of throwing when the write fails.
+        await unpinHomeDashboard(org, row.id);
+        // unpinHomeDashboard restores the pin instead of throwing when the write fails.
         if (!isHome(row.id))
           analytics.track("home_dashboard_unpinned", { source: "dashboard_list" });
       } else {
@@ -927,7 +944,7 @@ export default defineComponent({
         const folderId = searchAcrossFolders.value
           ? row.folder_id
           : activeFolderId.value || "default";
-        setHomeDashboard(org, {
+        pinHomeDashboard(org, {
           dashboardId: row.id,
           folderId,
           label: row.name,
@@ -950,9 +967,7 @@ export default defineComponent({
     };
     onMounted(() => {
       onDashboardEvent(handleAiDashboardEvent);
-      // Re-read the authoritative home_dashboard setting so the shortcut button
-      // navigates to the pinned dashboard's CURRENT folder even if it was moved
-      // on another system since this tab last loaded.
+      // Re-read the Home pins, so the shortcut opens a pin's current folder after a move made elsewhere.
       const org = store.state.selectedOrganization?.identifier;
       if (org) useHomeDashboard(t).load(org);
       // Favorites are loaded by the landing-view onMounted below, before the
@@ -1580,8 +1595,7 @@ export default defineComponent({
 
     const deleteDashboard = async () => {
       if (selectedDelete.value) {
-        // Capture before the row reference is cleared — used below to drop a
-        // stale Home pin that pointed at the just-deleted dashboard.
+        // Captured before the row reference is cleared.
         const deletedWasHome = isHome(selectedDelete.value.id);
         const deletedId = selectedDelete.value.id;
         try {
@@ -1600,14 +1614,7 @@ export default defineComponent({
               : t("dashboard.deletedSuccessfully"),
           );
           await pruneFavorites([deletedId]);
-          // The backend clears the home_dashboard setting on delete; re-read it
-          // so the Home shortcut button / pin state updates immediately instead
-          // of lingering until the next navigation.
-          if (deletedWasHome) {
-            const org = store.state.selectedOrganization?.identifier;
-            // Forced: a plain load would answer from the cache and keep the pin for up to staleTime.
-            if (org) useHomeDashboard(t).load(org, true);
-          }
+          await forgetHomeDashboards(store.state.selectedOrganization?.identifier, [deletedId]);
         } catch (err) {
           showErrorNotification(
             raw(asCaughtError(err).message ?? t("dashboard.dashboards.deletionFailed")),
@@ -1649,13 +1656,8 @@ export default defineComponent({
       showMoveDashboardDialog.value = true;
     };
 
-    const handleDashboardMoved = async () => {
+    const handleDashboardMoved = () => {
       showMoveDashboardDialog.value = false;
-      const org = store.state.selectedOrganization?.identifier;
-      // The server rewrites the pin's folder on move; the cached copy would keep routing to the old one.
-      if (org && selectedDashboardIdToMove.value?.some((id) => isHome(id))) {
-        await loadHomeDashboard(org, true);
-      }
     };
 
     const deleteFolder = async () => {
@@ -1950,11 +1952,6 @@ export default defineComponent({
         // that computed, which resets selectedIds as a side effect.
         const idsToDelete = [...selectedDashboardIds.value];
 
-        // Did this batch include the Home-pinned dashboard? Captured before the
-        // delete so we can refresh the pin state afterwards (the backend clears
-        // the home_dashboard setting when the pinned dashboard is deleted).
-        const bulkIncludedHome = idsToDelete.some((id: string) => isHome(id));
-
         // Group the selection by the folder each dashboard actually lives in.
         // The Favorites view is a pseudo-folder spanning many real folders, so
         // its id is not a valid `?folder=` value (the backend 404s on it) and a
@@ -2056,12 +2053,7 @@ export default defineComponent({
         // Post-write reload: must reach the server, or the just-pruned cache
         // entry is simply re-read.
         await getDashboards(true);
-        // If the pinned dashboard was in the batch, re-read the (now cleared)
-        // home_dashboard setting so the Home shortcut/pin updates immediately.
-        if (bulkIncludedHome) {
-          const org = store.state.selectedOrganization?.identifier;
-          if (org) await useHomeDashboard(t).load(org, true);
-        }
+        await forgetHomeDashboards(store.state.selectedOrganization?.identifier, deletedIds);
       } catch (error) {
         dismiss();
         console.error("Error deleting dashboards:", error);
@@ -2197,7 +2189,7 @@ export default defineComponent({
       bulkDeleteLoading,
       isHome,
       toggleHome,
-      homeDashboard,
+      homeDashboards,
       openHomeDashboard,
       isFavorite,
       toggleFavorite,

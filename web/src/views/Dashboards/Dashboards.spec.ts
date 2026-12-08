@@ -44,6 +44,7 @@ vi.mock("@/utils/commons", () => ({
     return Promise.resolve();
   }),
   moveModuleToAnotherFolder: vi.fn().mockResolvedValue({}),
+  evictDashboardsFromCache: vi.fn(),
 }));
 
 const notifications = vi.hoisted(() => ({ showErrorNotification: vi.fn() }));
@@ -72,6 +73,7 @@ vi.mock("@/services/settings", async (importOriginal) => {
   return overlayServiceMock(await importOriginal(), {
     default: {
       getSetting: vi.fn().mockResolvedValue({ data: null }),
+      listSettings: vi.fn().mockResolvedValue({ data: {} }),
       setOrgSetting: vi.fn().mockResolvedValue({}),
       setUserSetting: vi.fn().mockResolvedValue({}),
       deleteOrgSetting: vi.fn().mockResolvedValue({}),
@@ -84,6 +86,7 @@ import settingsService from "@/services/settings";
 import * as commons from "@/utils/commons";
 import { useFavoriteDashboards } from "@/composables/useFavoriteDashboards";
 import { useHomeDashboard } from "@/composables/useHomeDashboard";
+import { dismissAll, toastRecords } from "@/lib/feedback/Toast/useToast";
 import { gt } from "@/types/i18n";
 
 // Mock DOM methods to prevent errors from missing DOM APIs
@@ -1277,44 +1280,175 @@ describe("Dashboards.vue", () => {
     });
   });
 
-  describe("Home pin after a move", () => {
-    const pinIn = (folderId: string) => ({
-      data: { setting_value: { dashboardId: "d1", folderId, label: "Pinned" } },
+  describe("Home pins", () => {
+    const pin = (dashboardId: string, folderId: string) => ({
+      dashboardId,
+      folderId,
+      label: `Pinned ${dashboardId}`,
+    });
+
+    const pinsAnswer = (pins: unknown[]) => ({
+      data: { home_dashboards: { setting_value: pins } },
     });
 
     afterEach(() => {
-      useHomeDashboard(gt).homeDashboard.value = null;
+      useHomeDashboard(gt).homeDashboards.value = [];
+      vi.mocked(settingsService.listSettings).mockResolvedValue({ data: {} } as any);
+      vi.mocked(settingsService.setOrgSetting).mockResolvedValue({} as any);
+      dismissAll();
     });
 
-    const mountWithWarmPin = async () => {
-      vi.mocked(settingsService.getSetting).mockResolvedValue(pinIn("B") as any);
+    const mountWithPins = async (...pins: ReturnType<typeof pin>[]) => {
+      vi.mocked(settingsService.listSettings).mockResolvedValue(pinsAnswer(pins) as any);
       wrapper = shallowMount(Dashboards, { global: buildGlobalConfig(store, router, i18n) });
       await flushPromises();
-      expect(useHomeDashboard(gt).homeDashboard.value?.folderId).toBe("B");
-      vi.mocked(settingsService.getSetting).mockClear();
-      vi.mocked(settingsService.getSetting).mockResolvedValue(pinIn("A") as any);
+      expect(useHomeDashboard(gt).homeDashboards.value).toEqual(pins);
     };
 
-    it("re-reads the pin past a warm cache when the pinned dashboard is moved", async () => {
-      await mountWithWarmPin();
+    it("closes the move dialog and leaves the pins to the move itself", async () => {
+      await mountWithPins(pin("d1", "B"));
 
       wrapper.vm.selectedDashboardIdToMove = ["d1"];
       await wrapper.findComponent({ name: "MoveDashboardToAnotherFolder" }).vm.$emit("updated");
       await flushPromises();
 
-      expect(useHomeDashboard(gt).homeDashboard.value?.folderId).toBe("A");
       expect(wrapper.vm.showMoveDashboardDialog).toBe(false);
+      expect(settingsService.setOrgSetting).not.toHaveBeenCalled();
     });
 
-    it("does not re-read the pin when a different dashboard is moved", async () => {
-      await mountWithWarmPin();
+    it("drops only the deleted dashboard's pin", async () => {
+      await mountWithPins(pin("d1", "default"), pin("d2", "default"));
+      wrapper.vm.showDeleteDialogFn({ row: { id: "d1", folder_id: "default" } });
 
-      wrapper.vm.selectedDashboardIdToMove = ["other"];
-      await wrapper.findComponent({ name: "MoveDashboardToAnotherFolder" }).vm.$emit("updated");
+      await wrapper.vm.deleteDashboard();
       await flushPromises();
 
-      expect(settingsService.getSetting).not.toHaveBeenCalled();
-      expect(useHomeDashboard(gt).homeDashboard.value?.folderId).toBe("B");
+      expect(useHomeDashboard(gt).homeDashboards.value).toEqual([pin("d2", "default")]);
+      expect(settingsService.setOrgSetting).toHaveBeenCalledWith(
+        "test-org",
+        "home_dashboards",
+        [pin("d2", "default")],
+        "ui",
+        undefined,
+        { silentForbidden: true },
+      );
+      expect(notifications.showErrorNotification).not.toHaveBeenCalled();
+    });
+
+    it("drops the pins of every dashboard a bulk delete removed, and only those", async () => {
+      vi.mocked(dashboardService.bulkDelete).mockResolvedValueOnce({
+        data: { successful: ["d1"], unsuccessful: ["d2"] },
+      } as any);
+      await mountWithPins(pin("d1", "default"), pin("d2", "default"), pin("d3", "default"));
+      wrapper.vm.selectedIds = ["d1", "d2"];
+
+      await wrapper.vm.bulkDeleteDashboards();
+      await flushPromises();
+
+      expect(useHomeDashboard(gt).homeDashboards.value).toEqual([
+        pin("d2", "default"),
+        pin("d3", "default"),
+      ]);
+    });
+
+    describe("the header shortcut", () => {
+      const mountShortcut = async (...pins: ReturnType<typeof pin>[]) => {
+        vi.mocked(settingsService.listSettings).mockResolvedValue(pinsAnswer(pins) as any);
+        const global = buildGlobalConfig(store, router, i18n);
+        wrapper = shallowMount(Dashboards, {
+          global: {
+            ...global,
+            stubs: {
+              ...global.stubs,
+              OPageLayout: {
+                name: "OPageLayout",
+                template: '<div><slot name="actions-overflow" /></div>',
+              },
+              OButton: { name: "OButton", template: "<div><slot /></div>" },
+              ODropdown: { template: '<div><slot name="trigger" /><slot /></div>' },
+              ODropdownItem: {
+                name: "ODropdownItem",
+                emits: ["select"],
+                template: "<div><slot /></div>",
+              },
+              OTruncatedText: { name: "OTruncatedText", template: "<span><slot /></span>" },
+            },
+          },
+        });
+        await flushPromises();
+      };
+      // This suite fakes document.createElement, so the shortcut is read from the component tree.
+      const shortcuts = () =>
+        [
+          ...wrapper.findAllComponents({ name: "OButton" }),
+          ...wrapper.findAllComponents({ name: "ODropdownItem" }),
+        ]
+          .map((c: any) => c.vm.$attrs["data-test"])
+          .filter((id?: string) => id?.startsWith("dashboard-home-shortcut"));
+
+      it("is one button that opens the only pinned dashboard", async () => {
+        await mountShortcut(pin("d1", "f1"));
+        expect(shortcuts()).toEqual(["dashboard-home-shortcut"]);
+      });
+
+      it("lists every pinned dashboard and opens the one picked, in its folder", async () => {
+        await mountShortcut(pin("d1", "f1"), pin("d2", "f2"));
+        expect(shortcuts()).toEqual([
+          "dashboard-home-shortcut",
+          "dashboard-home-shortcut-d1",
+          "dashboard-home-shortcut-d2",
+        ]);
+        vi.mocked(commons.getDashboard).mockResolvedValueOnce({ title: "Pinned d2" } as any);
+        const push = vi.spyOn(router, "push");
+
+        await wrapper
+          .findAllComponents({ name: "ODropdownItem" })
+          .find((c: any) => c.vm.$attrs["data-test"] === "dashboard-home-shortcut-d2")
+          .vm.$emit("select");
+        await flushPromises();
+
+        expect(push).toHaveBeenCalledWith({
+          path: "/dashboards/view",
+          query: { org_identifier: "test-org", dashboard: "d2", folder: "f2" },
+        });
+      });
+
+      it("shows each pinned dashboard's name in a truncated text that can reveal it whole", async () => {
+        await mountShortcut(pin("d1", "f1"), pin("d2", "f2"));
+        // Read from the slot, not the DOM: this suite fakes document.createElement.
+        const texts = wrapper.findAllComponents({ name: "OTruncatedText" }).map((c: any) =>
+          c.vm.$slots
+            .default?.()
+            .map((node: any) => node.children)
+            .join(""),
+        );
+        expect(texts).toEqual(expect.arrayContaining(["Pinned d1", "Pinned d2"]));
+      });
+
+      it("drops a deleted dashboard's pin for a user who may not save that, without a permission error", async () => {
+        // An id no other test pins: once its unpin is refused, this session keeps it hidden.
+        await mountShortcut(pin("deleted", "f1"), pin("d2", "f2"));
+        vi.mocked(commons.getDashboard).mockRejectedValueOnce({ response: { status: 404 } });
+        vi.mocked(settingsService.setOrgSetting).mockRejectedValue({ response: { status: 403 } });
+        dismissAll();
+
+        await wrapper
+          .findAllComponents({ name: "ODropdownItem" })
+          .find((c: any) => c.vm.$attrs["data-test"] === "dashboard-home-shortcut-deleted")
+          .vm.$emit("select");
+        await flushPromises();
+
+        expect(settingsService.setOrgSetting).toHaveBeenCalledWith(
+          "test-org",
+          "home_dashboards",
+          [pin("d2", "f2")],
+          "ui",
+          undefined,
+          { silentForbidden: true },
+        );
+        expect(useHomeDashboard(gt).homeDashboards.value).toEqual([pin("d2", "f2")]);
+        expect(toastRecords.map((r) => r.message)).toEqual(["dashboard.homePinNotFound"]);
+      });
     });
   });
 
@@ -1387,16 +1521,36 @@ describe("Dashboards.vue", () => {
     });
 
     describe("home unpin", () => {
+      const D1 = { dashboardId: "d1", folderId: "default", label: "Pinned" };
       const pinD1 = () => {
-        useHomeDashboard(gt).homeDashboard.value = {
-          dashboardId: "d1",
-          folderId: "default",
-          label: "Pinned",
-        };
+        useHomeDashboard(gt).homeDashboards.value = [D1];
+        vi.mocked(settingsService.listSettings).mockResolvedValue({
+          data: { home_dashboards: { setting_value: [D1] } },
+        } as any);
       };
 
       afterEach(() => {
-        useHomeDashboard(gt).homeDashboard.value = null;
+        useHomeDashboard(gt).homeDashboards.value = [];
+        vi.mocked(settingsService.listSettings).mockResolvedValue({ data: {} } as any);
+      });
+
+      it("pinning a second dashboard from the list keeps the first", async () => {
+        await mountDashboards();
+        pinD1();
+
+        await wrapper.vm.toggleHome({ id: "d2", name: "Checkout", folder_id: "default" });
+        await flushPromises();
+
+        expect(useHomeDashboard(gt).isHome("d2")).toBe(true);
+        expect(useHomeDashboard(gt).isHome("d1")).toBe(true);
+        expect(settingsService.setOrgSetting).toHaveBeenLastCalledWith(
+          "test-org",
+          "home_dashboards",
+          [D1, { dashboardId: "d2", folderId: "default", label: "Checkout" }],
+          "ui",
+          undefined,
+          undefined,
+        );
       });
 
       it("tracks home_dashboard_unpinned once the pin is cleared", async () => {
@@ -1411,7 +1565,7 @@ describe("Dashboards.vue", () => {
       });
 
       it("does not track an unpin the server refused", async () => {
-        vi.mocked(settingsService.deleteOrgSetting).mockRejectedValueOnce({
+        vi.mocked(settingsService.setOrgSetting).mockRejectedValueOnce({
           response: { status: 500 },
         });
         await mountDashboards();
@@ -1419,7 +1573,7 @@ describe("Dashboards.vue", () => {
 
         await wrapper.vm.toggleHome({ id: "d1" });
 
-        expect(useHomeDashboard(gt).homeDashboard.value?.dashboardId).toBe("d1");
+        expect(useHomeDashboard(gt).isHome("d1")).toBe(true);
         expect(analytics.track).not.toHaveBeenCalledWith(
           "home_dashboard_unpinned",
           expect.anything(),

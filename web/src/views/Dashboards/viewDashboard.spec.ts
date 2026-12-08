@@ -1871,42 +1871,63 @@ describe("ViewDashboard", () => {
     });
 
     describe("home unpin", () => {
-      const pinThis = () => {
-        useHomeDashboard(gt).homeDashboard.value = {
-          dashboardId: "test-dashboard-1",
-          folderId: "default",
-          label: "Pinned",
-        };
+      const THIS = { dashboardId: "test-dashboard-1", folderId: "default", label: "Pinned" };
+      const OTHER = { dashboardId: "other", folderId: "default", label: "Other" };
+      // A change saves onto a fresh server read, so the read must hold what the screen shows.
+      const pinOnServer = (...pins: (typeof THIS)[]) => {
+        useHomeDashboard(gt).homeDashboards.value = pins;
+        vi.spyOn(settingsService, "listSettings").mockResolvedValue({
+          data: { home_dashboards: { setting_value: pins } },
+        } as any);
       };
 
       afterEach(() => {
-        useHomeDashboard(gt).homeDashboard.value = null;
+        useHomeDashboard(gt).homeDashboards.value = [];
       });
 
-      it("tracks home_dashboard_unpinned once the pin is cleared", async () => {
-        vi.spyOn(settingsService, "deleteOrgSetting").mockResolvedValueOnce({} as any);
+      it("pinning this dashboard keeps another dashboard's pin", async () => {
+        const save = vi.spyOn(settingsService, "setOrgSetting").mockResolvedValue({} as any);
         wrapper = createWrapper();
         await flushPromises();
-        pinThis();
+        pinOnServer(OTHER);
 
         await wrapper.vm.toggleHomeDashboard();
+        await flushPromises();
 
+        expect(useHomeDashboard(gt).isHome("test-dashboard-1")).toBe(true);
+        expect(useHomeDashboard(gt).isHome("other")).toBe(true);
+        expect(save.mock.calls[0][2]).toEqual([
+          OTHER,
+          expect.objectContaining({ dashboardId: "test-dashboard-1" }),
+        ]);
+      });
+
+      it("unpinning this dashboard keeps another dashboard's pin", async () => {
+        const save = vi.spyOn(settingsService, "setOrgSetting").mockResolvedValue({} as any);
+        wrapper = createWrapper();
+        await flushPromises();
+        pinOnServer(OTHER, THIS);
+
+        await wrapper.vm.toggleHomeDashboard();
+        await flushPromises();
+
+        expect(save.mock.calls[0][2]).toEqual([OTHER]);
         expect(analytics.track).toHaveBeenCalledWith("home_dashboard_unpinned", {
           source: "dashboard_view",
         });
       });
 
       it("does not track an unpin the server refused", async () => {
-        vi.spyOn(settingsService, "deleteOrgSetting").mockRejectedValueOnce({
+        vi.spyOn(settingsService, "setOrgSetting").mockRejectedValueOnce({
           response: { status: 500 },
         });
         wrapper = createWrapper();
         await flushPromises();
-        pinThis();
+        pinOnServer(THIS);
 
         await wrapper.vm.toggleHomeDashboard();
 
-        expect(useHomeDashboard(gt).homeDashboard.value?.dashboardId).toBe("test-dashboard-1");
+        expect(useHomeDashboard(gt).isHome("test-dashboard-1")).toBe(true);
         expect(analytics.track).not.toHaveBeenCalledWith(
           "home_dashboard_unpinned",
           expect.anything(),
