@@ -14029,7 +14029,6 @@
       "addFilter": "إضافة فلتر",
       "addNewDestination": "إضافة وجهة جديدة",
       "alertDirection": "اتجاه التنبيه",
-      "alertDirectionTooltip": "أي جانب من الشريط المتوقع يمكنه إرسال تنبيه. يظل المخطط يُظهر كل نقطة خارج الشريط، ويؤدي غياب البيانات دائمًا إلى تنبيه.",
       "bandCaption": "الشريط: القيمة المتوقعة ± {k}σ",
       "bandGrouping": "التجميع",
       "bandGroupingGlobal": "عام",

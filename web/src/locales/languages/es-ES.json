@@ -14029,7 +14029,6 @@
       "addFilter": "Añadir filtro",
       "addNewDestination": "Agregar nuevo destino",
       "alertDirection": "Dirección de la alerta",
-      "alertDirectionTooltip": "Qué lado de la banda esperada puede enviar una alerta. El gráfico sigue marcando cada punto fuera de la banda, y la ausencia de datos siempre genera una alerta.",
       "bandCaption": "Banda: esperado ± {k}σ",
       "bandGrouping": "Agrupación",
       "bandGroupingGlobal": "global",

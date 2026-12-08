@@ -14029,7 +14029,6 @@
       "addFilter": "Thêm bộ lọc",
       "addNewDestination": "Thêm đích mới",
       "alertDirection": "Hướng cảnh báo",
-      "alertDirectionTooltip": "Phía nào của dải dự kiến có thể gửi cảnh báo. Biểu đồ vẫn đánh dấu mọi điểm nằm ngoài dải, và việc thiếu dữ liệu luôn gây cảnh báo.",
       "bandCaption": "Dải: giá trị dự kiến ± {k}σ",
       "bandGrouping": "Nhóm",
       "bandGroupingGlobal": "toàn cục",

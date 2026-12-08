@@ -14029,7 +14029,6 @@
       "addFilter": "Dodaj filtr",
       "addNewDestination": "Dodaj nowe miejsce docelowe",
       "alertDirection": "Kierunek alertu",
-      "alertDirectionTooltip": "Która strona oczekiwanego pasa może wysłać alert. Wykres nadal oznacza każdy punkt poza pasem, a brak danych zawsze wywołuje alert.",
       "bandCaption": "Pas: wartość oczekiwana ± {k}σ",
       "bandGrouping": "Grupowanie",
       "bandGroupingGlobal": "globalne",

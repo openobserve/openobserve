@@ -14029,7 +14029,6 @@
       "addFilter": "添加过滤器",
       "addNewDestination": "添加新目标",
       "alertDirection": "告警方向",
-      "alertDirectionTooltip": "预期带的哪一侧可以发送告警。图表仍会标出带外的每个点，数据缺失始终会触发告警。",
       "bandCaption": "带：预期值 ± {k}σ",
       "bandGrouping": "分组",
       "bandGroupingGlobal": "全局",

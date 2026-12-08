@@ -14029,7 +14029,6 @@
       "addFilter": "Filter hinzufügen",
       "addNewDestination": "Neues Ziel hinzufügen",
       "alertDirection": "Warnrichtung",
-      "alertDirectionTooltip": "Welche Seite des erwarteten Bands einen Alarm senden kann. Das Diagramm markiert weiterhin jeden Punkt außerhalb des Bands, und fehlende Daten lösen immer einen Alarm aus.",
       "bandCaption": "Band: Erwartungswert ± {k}σ",
       "bandGrouping": "Gruppierung",
       "bandGroupingGlobal": "global",

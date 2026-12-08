@@ -14029,7 +14029,6 @@
       "addFilter": "Filtre ekle",
       "addNewDestination": "Yeni Hedef Ekle",
       "alertDirection": "Uyarı yönü",
-      "alertDirectionTooltip": "Beklenen bandın hangi tarafının uyarı gönderebileceği. Grafik yine de bandın dışındaki her noktayı işaretler ve eksik veriler her zaman uyarı verir.",
       "bandCaption": "Bant: beklenen ± {k}σ",
       "bandGrouping": "Gruplama",
       "bandGroupingGlobal": "genel",

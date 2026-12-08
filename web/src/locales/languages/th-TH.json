@@ -14027,7 +14027,6 @@
       "addFilter": "เพิ่มตัวกรอง",
       "addNewDestination": "Add New Destination",
       "alertDirection": "Alert direction",
-      "alertDirectionTooltip": "Which side of the expected band can send an alert. The chart still marks every point outside the band, and missing data always alerts.",
       "bandCaption": "Band: expected ± {k}σ",
       "bandGrouping": "Grouping",
       "bandGroupingGlobal": "global",

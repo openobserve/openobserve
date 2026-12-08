@@ -14029,7 +14029,6 @@
       "addFilter": "フィルターを追加",
       "addNewDestination": "新しい宛先を追加",
       "alertDirection": "アラートの方向",
-      "alertDirectionTooltip": "予想帯のどちら側でアラートを送信できるかを指定します。チャートには帯の外にあるすべてのポイントが引き続き表示され、データの欠落は常にアラートになります。",
       "bandCaption": "帯: 予想値 ± {k}σ",
       "bandGrouping": "グループ化",
       "bandGroupingGlobal": "全体",

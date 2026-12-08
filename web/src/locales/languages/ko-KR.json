@@ -14029,7 +14029,6 @@
       "addFilter": "필터 추가",
       "addNewDestination": "새 대상 추가",
       "alertDirection": "알림 방향",
-      "alertDirectionTooltip": "예상 띠의 어느 쪽에서 알림을 보낼 수 있는지 지정합니다. 차트에는 띠 밖의 모든 지점이 계속 표시되며, 데이터 누락은 항상 알림을 보냅니다.",
       "bandCaption": "띠: 예상값 ± {k}σ",
       "bandGrouping": "그룹화",
       "bandGroupingGlobal": "전체",

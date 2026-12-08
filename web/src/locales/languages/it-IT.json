@@ -14029,7 +14029,6 @@
       "addFilter": "Aggiungi filtro",
       "addNewDestination": "Aggiungi nuova destinazione",
       "alertDirection": "Direzione dell'avviso",
-      "alertDirectionTooltip": "Quale lato della fascia prevista può inviare un avviso. Il grafico continua a segnare ogni punto fuori dalla fascia e l'assenza di dati genera sempre un avviso.",
       "bandCaption": "Fascia: valore previsto ± {k}σ",
       "bandGrouping": "Raggruppamento",
       "bandGroupingGlobal": "globale",

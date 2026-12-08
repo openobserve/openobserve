@@ -14024,7 +14024,6 @@
       "addFilter": "新增篩選條件",
       "addNewDestination": "新增目標",
       "alertDirection": "警示方向",
-      "alertDirectionTooltip": "預期帶的哪一側可以傳送警示。圖表仍會標出帶外的每個點，資料缺漏一律會觸發警示。",
       "bandCaption": "帶：預期值 ± {k}σ",
       "bandGrouping": "分組",
       "bandGroupingGlobal": "全域",

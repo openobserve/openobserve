@@ -14029,7 +14029,6 @@
       "addFilter": "Filter toevoegen",
       "addNewDestination": "Nieuwe bestemming toevoegen",
       "alertDirection": "Alarmrichting",
-      "alertDirectionTooltip": "Welke kant van de verwachte band een alarm kan sturen. De grafiek markeert nog steeds elk punt buiten de band, en ontbrekende gegevens geven altijd een alarm.",
       "bandCaption": "Band: verwachte waarde ± {k}σ",
       "bandGrouping": "Groepering",
       "bandGroupingGlobal": "globaal",
