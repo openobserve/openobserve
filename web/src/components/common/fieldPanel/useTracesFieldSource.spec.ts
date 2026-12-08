@@ -495,6 +495,57 @@ describe("useTracesFieldSource", () => {
     });
   });
 
+  // The no-stream card in the field panel offers these as one-click picks, as on Logs.
+  describe("stream quick picks", () => {
+    it("lists the org's trace streams, at most eight, and counts the rest", () => {
+      harness = mountSource();
+      harness.searchObj.data.stream.streamLists = Array.from({ length: 10 }, (_, i) => ({
+        label: `s${i}`,
+        value: `s${i}`,
+      }));
+      const [group] = harness.source.quickPickGroups.value;
+      expect(group.label).toBe("Recently active streams");
+      expect(group.streams.map((s) => s.value)).toEqual([
+        "s0",
+        "s1",
+        "s2",
+        "s3",
+        "s4",
+        "s5",
+        "s6",
+        "s7",
+      ]);
+      expect(harness.source.quickPickMoreCount.value).toBe(2);
+    });
+
+    it("puts the stream with the newest data first once stream stats load", () => {
+      harness = mountSource();
+      (harness.searchObj.data as any).streamResults = {
+        list: [
+          { name: "old", stats: { doc_time_max: 100 } },
+          { name: "no_stats", stats: null },
+          { name: "fresh", stats: { doc_time_max: 900 } },
+          { name: "mid", stats: { doc_time_max: 500 } },
+        ],
+      };
+      const [group] = harness.source.quickPickGroups.value;
+      expect(group.streams.map((s) => s.value)).toEqual(["fresh", "mid", "old", "no_stats"]);
+      expect(harness.source.quickPickMoreCount.value).toBe(0);
+    });
+
+    it("offers no group while the org has no trace stream", () => {
+      harness = mountSource();
+      harness.searchObj.data.stream.streamLists = [];
+      expect(harness.source.quickPickGroups.value).toEqual([]);
+    });
+
+    it("picks a stream through the page's confirm path", () => {
+      harness = mountSource();
+      harness.source.quickSelectStream("other");
+      expect(harness.onStreamChangeRequest).toHaveBeenCalledWith("other");
+    });
+  });
+
   describe("table columns", () => {
     it("adds and removes a column, persists it per stream and rebuilds the table", () => {
       harness = mountSource();

@@ -131,13 +131,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :aria-label="t('search.showPatternsLabel')"
               value="patterns"
               size="toolbar"
-              :disabled="isNonLogsStream"
+              focusable-unavailable
+              :disabled="isNonLogsStream || noStreamsInOrg"
               :tooltip="
-                isNonLogsStream
+                noDataReason ??
+                (isNonLogsStream
                   ? t('search.patternsLogsOnly')
                   : toolbarToggleIconOnly
                     ? t('search.showPatternsLabel')
-                    : undefined
+                    : undefined)
               "
             >
               <template #icon-left>
@@ -885,9 +887,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :queryRangeRestrictionInHour="searchObj.data.datetime.queryRangeRestrictionInHour"
             @on:date-change="updateDateTime"
             @on:timezone-change="updateTimezone"
-            :disable="disable"
+            :disable="disable || noStreamsInOrg"
             class="h-8.5!"
           />
+          <OTooltip v-if="noDataReason" :content="noDataReason" />
         </div>
 
         <div class="search-time order-2">
@@ -1151,7 +1154,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 size="sm-toolbar"
                 class="rounded-s-default! relative min-w-[5.875rem] rounded-e-none! [transition:box-shadow_0.3s_ease,opacity_0.2s_ease]"
                 :class="[
-                  showRunQueryPending
+                  showRunQueryPending || noStreamsInOrg
                     ? ''
                     : [
                         runButtonTone,
@@ -1164,18 +1167,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :disabled="
                   searchObj.loading == true ||
                   searchObj.loadingHistogram == true ||
-                  patternsState.loading
+                  patternsState.loading ||
+                  noStreamsInOrg
                 "
+                :focusable-unavailable="noStreamsInOrg"
               >
-                <OTooltip
-                  v-if="
-                    (searchObj.meta.liveMode && store.state.zoConfig.auto_query_enabled) ||
-                    showRunQueryPending
-                  "
-                  :content="
-                    showRunQueryPending ? t('search.autoRunPendingDot') : t('search.autoRunEnabled')
-                  "
-                />
+                <template #unavailable-reason>{{ noDataReason }}</template>
+                <OTooltip v-if="runQueryTooltip" :content="runQueryTooltip" />
                 <OIcon
                   v-if="searchObj.meta.liveMode && store.state.zoConfig.auto_query_enabled"
                   name="autorenew"
@@ -1192,14 +1190,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               <ODropdown align="end" side="bottom">
                 <template #trigger>
                   <OButton
-                    :variant="showRunQueryPending && !isRunQueryCancelShown ? 'pending' : 'ghost'"
+                    :variant="
+                      showRunQueryPending && !isRunQueryCancelShown
+                        ? 'pending'
+                        : noStreamsInOrg
+                          ? 'primary'
+                          : 'ghost'
+                    "
                     size="icon-toolbar"
                     :aria-label="t('search.refreshCacheAndRunQuery')"
+                    :disabled="noStreamsInOrg"
                     data-test="logs-search-bar-refresh-cache-dropdown-trigger"
                     :class="[
                       isRunQueryCancelShown
                         ? 'bg-cancel-query-bg! text-button-primary-foreground!'
-                        : !showRunQueryPending
+                        : !showRunQueryPending && !noStreamsInOrg
                           ? [
                               runButtonTone,
                               'hover:shadow-button-primary/70 hover:opacity-90 hover:shadow-md',
@@ -1226,6 +1231,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <ODropdownItem
                   v-if="store.state.zoConfig.auto_query_enabled"
                   data-test="logs-search-bar-live-mode-toggle-btn"
+                  :description="liveModeDescription"
                   @select="toggleLiveMode"
                 >
                   <template #icon-left>
@@ -1235,21 +1241,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :class="searchObj.meta.liveMode ? 'text-accent' : ''"
                     />
                   </template>
-                  <span>
-                    <div class="font-medium">
-                      {{
-                        searchObj.meta.liveMode
-                          ? t("search.turnOffLiveMode")
-                          : t("search.turnOnLiveMode")
-                      }}
-                    </div>
-                    <div class="text-text-secondary text-xs">
-                      {{ t("search.liveModeTooltip") }}
-                    </div>
-                    <div class="text-text-secondary text-xs">
-                      {{ t("search.autoRunAppliesTo") }}
-                    </div>
-                  </span>
+                  {{
+                    searchObj.meta.liveMode
+                      ? t("search.turnOffLiveMode")
+                      : t("search.turnOnLiveMode")
+                  }}
                 </ODropdownItem>
               </ODropdown>
               <!-- Compact Auto Refresh Button -->
@@ -2192,6 +2188,10 @@ export default defineComponent({
       type: Boolean,
       default: false,
     },
+    noStreamsInOrg: {
+      type: Boolean,
+      default: false,
+    },
   },
   setup(props, { emit }) {
     const router = useRouter();
@@ -2317,8 +2317,10 @@ export default defineComponent({
     const shareReason = computed(() => persistReasonText(activeSurface.value, "share-link"));
     const scheduleJobReason = computed(() => persistReasonText("logs", "search-job"));
     const scheduleJobNote = computed(() => unrunQueryNote("logs", "search-job"));
+    const noDataReason = computed(() => (props.noStreamsInOrg ? t("search.sendDataFirst") : null));
     // Neither SQL mode nor a run makes Timechart work on a non-logs stream, so that reason goes first.
     const visualizeReason = computed(() => {
+      if (noDataReason.value) return noDataReason.value;
       if (isNonLogsStream.value) return t("search.timechartLogsOnly");
       if (!searchObj.meta.sqlMode && searchObj.data.stream.selectedStream.length > 1) {
         return t("search.enableSqlModeOrSelectSingleStream");
@@ -2859,7 +2861,7 @@ export default defineComponent({
               value: "patterns",
               icon: "layers",
               label: t("search.showPatternsLabel"),
-              disabled: isNonLogsStream.value,
+              disabled: isNonLogsStream.value || props.noStreamsInOrg,
             },
           ]
         : []),
@@ -4748,6 +4750,22 @@ export default defineComponent({
       localStorage.setItem("oo_toggle_auto_run", String(searchObj.meta.liveMode));
     };
 
+    const liveModeDescription = computed(() =>
+      t("search.liveModeDescription", {
+        action: t("search.liveModeTooltip"),
+        scope: t("search.autoRunAppliesTo"),
+      }),
+    );
+
+    const runQueryTooltip = computed(() => {
+      if (noDataReason.value) return noDataReason.value;
+      if (showRunQueryPending.value) return t("search.autoRunPendingDot");
+      if (searchObj.meta.liveMode && store.state.zoConfig.auto_query_enabled) {
+        return t("search.autoRunEnabled");
+      }
+      return searchObj.data.stream.selectedStream.length ? null : t("search.selectStreamFirst");
+    });
+
     const handleHistogramMode = () => {};
 
     const flushEditorValue = () => {
@@ -5699,6 +5717,9 @@ export default defineComponent({
       toggleViewOptions,
       currentToggleOption,
       toggleLiveMode,
+      liveModeDescription,
+      noDataReason,
+      runQueryTooltip,
       aiQueryPlaceholder,
       editorPlaceholder,
       showEditorPlaceholder,

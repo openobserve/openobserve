@@ -25,6 +25,12 @@ import {
   type FieldOfOperand,
 } from "./activeFilterValues";
 import { emptyValueConditions } from "@/utils/logs/breakdownFilter";
+import { compareStreamsByLatest, type StreamStatsEntry } from "@/utils/logs/estimateScanMb";
+import {
+  QUICK_PICK_LIMIT,
+  type QuickPickGroup,
+  type StreamQuickPickSource,
+} from "./logs/useLogsPickerSource";
 import { isNullValue, joinValueConditions } from "./valueFilterExpression";
 import type { FieldPanelSource, PanelField, StreamOption, ValuesRequest } from "./fieldPanel.types";
 
@@ -87,7 +93,7 @@ export interface TracesFieldSourceOptions {
   onGroupByChange: (field: string) => void;
 }
 
-export interface TracesFieldSource extends FieldPanelSource {
+export interface TracesFieldSource extends FieldPanelSource, StreamQuickPickSource {
   /** Fetches every open field again once the page has the new stream's fields and query. */
   refreshOpenFieldValues: () => void;
 }
@@ -225,6 +231,25 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
     if (!next || next === streamName.value) return;
     options.onStreamChangeRequest(next);
   };
+
+  // Same picks as the Logs no-stream card: most recent data first, the list order until stats load.
+  const quickPickOrdered = computed<string[]>(() => {
+    const detailed: StreamStatsEntry[] | undefined = searchObj.data.streamResults?.list;
+    return Array.isArray(detailed) && detailed.length
+      ? [...detailed].sort(compareStreamsByLatest).map((entry) => entry.name)
+      : streams.value.map((stream) => stream.value);
+  });
+  const quickPickGroups = computed<QuickPickGroup[]>(() => {
+    const picks = quickPickOrdered.value
+      .slice(0, QUICK_PICK_LIMIT)
+      .map((name) => ({ label: name, value: name, internal: false }));
+    return picks.length
+      ? [{ id: "user", label: t("search.quickPickStreamsLabel"), streams: picks }]
+      : [];
+  });
+  const quickPickMoreCount = computed(() =>
+    Math.max(0, quickPickOrdered.value.length - QUICK_PICK_LIMIT),
+  );
 
   const flatFields = computed<PanelField[]>(() =>
     (searchObj.data.stream.selectedStreamFields as Record<string, unknown>[])
@@ -643,6 +668,10 @@ export default function useTracesFieldSource(options: TracesFieldSourceOptions):
     valuesCaption,
     valuesRequest,
     selectStreams,
+    quickPickGroups,
+    quickPickMoreCount,
+    quickSelectStream: (name: string) => selectStreams([name]),
+    onPickerHeaderAction: () => {},
     changeStreamType: () => {},
     setSearch,
     toggleGroup,

@@ -63,6 +63,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @handleQuickModeChange="handleQuickModeChange"
               :buildRunBlocked="buildRunBlocked"
               :drill-down-analyzing="drillDownAnalyzing"
+              :no-streams-in-org="!searchObj.loadingStream && noUserStreamsInOrg"
               @cancel-drill-down="cancelDrillDownAnalysis"
               @handleRunQueryFn="handleRunQueryFn"
               @on-auto-interval-trigger="onAutoIntervalTrigger"

@@ -86,6 +86,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               @filter-builder-growth="filterBuilderGrowth = $event"
               @drill-down="onDrillDownTab"
               :drill-down-analyzing="drillDownAnalyzing"
+              :no-streams-in-org="
+                !searchObj.loadingStream && searchObj.data.stream.streamLists.length === 0
+              "
               :drill-down-active="drillDownActive || drillDownHeldBySql"
               @cancel-drill-down="searchResultRef?.cancelDrillDown()"
               :assistant-set="assistantSet"
@@ -178,6 +181,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       data-test="traces-search-index-list"
                       class="h-full"
                     >
+                      <template #no-stream>
+                        <LogsStreamQuickPicks :source="fieldSource" />
+                      </template>
                       <template v-if="assistantSet.has('stream')" #picker-after>
                         <OTag
                           variant="primary-soft"
@@ -581,6 +587,7 @@ import type { PickerStream } from "@/composables/useStreamPickerOptions";
 import { tracesPickerStreams } from "@/plugins/traces/tracesPickerStreams";
 import QueryErrorState from "@/components/common/QueryErrorState.vue";
 import TracesNoDataState from "@/plugins/traces/TracesNoDataState.vue";
+import LogsStreamQuickPicks from "@/plugins/logs/LogsStreamQuickPicks.vue";
 import FirstDataPanel from "@/components/ingestion/FirstDataPanel.vue";
 import AnomalyOriginBanner from "@/components/alerts/AnomalyOriginBanner.vue";
 import type { FirstEventResult } from "@/composables/firstEvent/useFirstEventWatch";
