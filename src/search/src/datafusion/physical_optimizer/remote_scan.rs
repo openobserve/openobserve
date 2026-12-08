@@ -18,7 +18,7 @@ use std::sync::Arc;
 use config::{datafusion::request::Request, meta::cluster::NodeInfo};
 use datafusion::{
     common::{
-        Result, TableReference,
+        Result, TableReference, internal_err,
         tree_node::{Transformed, TreeNode, TreeNodeRecursion, TreeNodeRewriter, TreeNodeVisitor},
     },
     config::ConfigOptions,
@@ -29,6 +29,7 @@ use datafusion::{
         ReplaceChildrenOptions,
         aggregates::{AggregateExec, AggregateMode, PhysicalGroupBy},
         coalesce_partitions::CoalescePartitionsExec,
+        displayable,
         repartition::RepartitionExec,
         sorts::{sort::SortExec, sort_preserving_merge::SortPreservingMergeExec},
     },
@@ -141,20 +142,8 @@ impl RemoteScanRule {
             single_node_optimizer_enable,
         }
     }
-}
 
-impl PhysicalOptimizerRule for RemoteScanRule {
-    /// Rewrite `plan` to an optimized form
-    fn optimize(
-        &self,
-        plan: Arc<dyn ExecutionPlan>,
-        _config: &ConfigOptions,
-    ) -> Result<Arc<dyn ExecutionPlan>> {
-        // should not add remote scan for placeholder or emptyplan
-        if is_place_holder_or_empty(&plan) {
-            return Ok(plan);
-        }
-
+    fn add_remote_scans(&self, plan: Arc<dyn ExecutionPlan>) -> Result<Arc<dyn ExecutionPlan>> {
         if config::get_config()
             .search
             .feature_enrichment_broadcast_join_enabled
@@ -187,6 +176,33 @@ impl PhysicalOptimizerRule for RemoteScanRule {
         let mut plan = plan.rewrite(&mut rewrite)?.data;
         if !rewrite.is_changed {
             plan = remote_scan_to_top_if_needed(plan, self.remote_scan_nodes.clone())?;
+        }
+        Ok(plan)
+    }
+}
+
+impl PhysicalOptimizerRule for RemoteScanRule {
+    /// Rewrite `plan` to an optimized form
+    fn optimize(
+        &self,
+        plan: Arc<dyn ExecutionPlan>,
+        _config: &ConfigOptions,
+    ) -> Result<Arc<dyn ExecutionPlan>> {
+        // should not add remote scan for placeholder or emptyplan
+        if is_place_holder_or_empty(&plan) {
+            return Ok(plan);
+        }
+
+        let plan = self.add_remote_scans(plan)?;
+        let bare = count_bare_new_empty_execs(&plan);
+        if bare > 0 {
+            // A NewEmptyExec left on the leader reads no files and silently returns no rows.
+            let trace_id = &self.remote_scan_nodes.req.trace_id;
+            log::error!(
+                "[trace_id {trace_id}] RemoteScanRule left {bare} scan(s) on the leader:\n{}",
+                displayable(plan.as_ref()).indent(false)
+            );
+            return internal_err!("RemoteScanRule left {bare} scan(s) on the leader");
         }
         Ok(plan)
     }
@@ -439,6 +455,19 @@ fn follower_can_decode(plan: &Arc<dyn ExecutionPlan>) -> bool {
         .is_none_or(|scan| PhysicalPlanNode::decode(scan.encoded_plan()).is_ok())
 }
 
+// Counts the scans not under a RemoteScanExec, which would run on the leader and read nothing.
+fn count_bare_new_empty_execs(plan: &Arc<dyn ExecutionPlan>) -> usize {
+    if plan.is::<RemoteScanExec>() {
+        return 0;
+    }
+    let own = usize::from(plan.is::<NewEmptyExec>());
+    own + plan
+        .children()
+        .into_iter()
+        .map(count_bare_new_empty_execs)
+        .sum::<usize>()
+}
+
 pub fn remote_scan_to_top_if_needed(
     plan: Arc<dyn ExecutionPlan>,
     remote_scan_nodes: Arc<RemoteScanNodes>,
@@ -525,8 +554,11 @@ impl<'n> TreeNodeVisitor<'n> for NewEmptyExecCountVisitor {
 #[cfg(test)]
 mod tests {
     use datafusion::{
-        arrow::datatypes::{DataType, Field, Schema},
-        common::{JoinType, ScalarValue},
+        arrow::{
+            compute::SortOptions,
+            datatypes::{DataType, Field, Schema},
+        },
+        common::{JoinType, NullEquality, ScalarValue},
         execution::{SessionStateBuilder, runtime_env::RuntimeEnvBuilder},
         functions_aggregate::count::count_udaf,
         physical_expr::{
@@ -538,6 +570,7 @@ mod tests {
             displayable,
             empty::EmptyExec,
             expressions::{col, lit},
+            joins::SortMergeJoinExec,
             windows::BoundedWindowAggExec,
         },
         prelude::{SessionConfig, SessionContext},
@@ -1161,18 +1194,6 @@ mod tests {
         }
     }
 
-    fn count_bare_new_empty_execs(plan: &Arc<dyn ExecutionPlan>) -> usize {
-        if plan.is::<RemoteScanExec>() {
-            return 0;
-        }
-        let own = usize::from(plan.is::<NewEmptyExec>());
-        own + plan
-            .children()
-            .into_iter()
-            .map(count_bare_new_empty_execs)
-            .sum::<usize>()
-    }
-
     // RightSemi/RightAnti/RightMark only come from swapping the left-side join, so they share its
     // SQL.
     fn join_type_queries(join_type: JoinType) -> Vec<String> {
@@ -1290,5 +1311,42 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn scan_t(schema: &Arc<Schema>) -> Arc<dyn ExecutionPlan> {
+        let scan = NewEmptyExec::new(
+            "t",
+            Arc::clone(schema),
+            None,
+            &[],
+            None,
+            crate::datafusion::sort_order::FileSortOrder::None,
+            Arc::clone(schema),
+        );
+        Arc::new(scan.with_partitions(2))
+    }
+
+    #[test]
+    fn test_scan_left_on_leader_is_an_error() -> Result<()> {
+        let schema = Arc::new(Schema::new(vec![Field::new("a", DataType::Int64, false)]));
+        // No arm handles SortMergeJoinExec: the coalesced side is scanned, the bare side is not.
+        let join: Arc<dyn ExecutionPlan> = Arc::new(SortMergeJoinExec::try_new(
+            scan_t(&schema),
+            Arc::new(CoalescePartitionsExec::new(scan_t(&schema))),
+            vec![(col("a", &schema)?, col("a", &schema)?)],
+            None,
+            JoinType::Inner,
+            vec![SortOptions::default()],
+            NullEquality::NullEqualsNothing,
+        )?);
+        let mut file_id_lists = HashMap::new();
+        file_id_lists.insert(TableReference::from("t"), vec![]);
+        let rule = RemoteScanRule::new_test(file_id_lists, false);
+        let err = rule.optimize(join, &ConfigOptions::new()).unwrap_err();
+        assert!(
+            err.to_string().contains("left 1 scan(s) on the leader"),
+            "{err}"
+        );
+        Ok(())
     }
 }
