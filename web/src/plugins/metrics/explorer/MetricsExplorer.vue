@@ -33,7 +33,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <!-- `p-1.5`, the SAME padding the Logs and Traces toolbars use
          (SearchBar.vue:23 / traces SearchBar.vue:19), so the toolbars share geometry. -->
     <div
-      class="border-border-default flex shrink-0 flex-wrap items-center gap-2 gap-y-1 border-b p-1.5 max-md:gap-x-1"
+      class="border-border-default min-h-toolbar-row flex shrink-0 flex-wrap items-center gap-2 gap-y-1 border-b p-1.5 max-md:gap-x-1"
       data-test="metrics-explorer-filter-bar"
     >
       <!-- Page mode toggle at the start of the toolbar — Explore (browse grid)

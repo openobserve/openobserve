@@ -600,6 +600,16 @@ describe("SearchBar", () => {
   });
 
   // -------------------------------------------------------------------------
+  describe("toolbar row height", () => {
+    it("reads the shared toolbar-row height the AI side panel's header also uses", async () => {
+      wrapper = mountSearchBar();
+      await flushPromises();
+
+      expect(wrapper.get("#searchBarComponent > div").classes()).toContain("lg:h-toolbar-row");
+    });
+  });
+
+  // -------------------------------------------------------------------------
   describe("tab toggle visibility", () => {
     it("should render tab toggle buttons on enterprise", async () => {
       wrapper = mountSearchBar();
