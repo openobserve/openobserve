@@ -20,11 +20,9 @@
  * structured fields, and anything deeper is edited in the alert editor the user already knows.
  *
  * The other adapters *derive* a query from what a surface is showing. This one
- * carries an existing query across as written, with one exception: a grouped SQL
- * query that fires on any row and ends in `HAVING … <op> N` opens as one alert per
- * group, its threshold moved from the HAVING into the per-group condition so the
- * form's number is the one that fires. The same groups fire either way. A PromQL query
- * that can return several series and fires on any one opens one per series likewise.
+ * carries an existing SQL query across byte-for-byte, as one alert: the library stores
+ * exports of real alerts, so any rewriting here would be a bug. A PromQL query that can
+ * return several series and fires on any one opens one per series.
  */
 
 import {
@@ -35,7 +33,6 @@ import {
   type AlertPrefillWarning,
 } from "@/ts/interfaces/alertPrefill";
 import { MAX_PERIOD_MINUTES, clampPeriodMinutes, warn } from "../alertPrefill";
-import { sqlHavingToCondition } from "../alertSqlUtils";
 import { promqlKeepsLabels } from "../queryGroupLabels";
 import type { AlertLibraryEntry, AlertLibraryFile } from "@/types/alertLibrary";
 import type { LibrarySuggestion } from "../librarySuggest.types";
@@ -63,7 +60,7 @@ const asText = (value: unknown): string | undefined =>
 const asFiniteNumber = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isFinite(value) ? value : undefined;
 
-// Only an any-row trigger keeps its meaning per group: the per-group form pins it to ">= 1".
+// Only an any-series trigger keeps its meaning per series: the per-series form pins it to ">= 1".
 const firesOnAnyRow = (operator: unknown, threshold: unknown) =>
   (operator ?? ">=") === ">=" ? (threshold ?? 1) === 1 : operator === ">" && threshold === 0;
 
@@ -100,13 +97,6 @@ export const buildPrefillFromLibrary = (input: LibraryPrefillInput): AlertPrefil
   }
 
   const aggregation = queryCondition.aggregation;
-  const sql = asText(queryCondition.sql);
-  const perGroup =
-    !isPromql &&
-    !asRecord(aggregation).function &&
-    firesOnAnyRow(trigger.operator, trigger.threshold)
-      ? sqlHavingToCondition(sql ?? "")
-      : null;
   const promql = asText(queryCondition.promql);
   const perSeries =
     isPromql &&
@@ -122,21 +112,12 @@ export const buildPrefillFromLibrary = (input: LibraryPrefillInput): AlertPrefil
     streamType: asText(file.stream_type) ?? entry.stream_type ?? "",
     streamName: asText(file.stream_name) ?? entry.stream ?? "",
     queryType: isPromql ? "promql" : "sql",
-    ...(isPromql ? { promql } : { sql: perGroup?.sql ?? sql }),
+    ...(isPromql ? { promql } : { sql: asText(queryCondition.sql) }),
     promqlCondition: condition,
     ...(perSeries ? { promqlMultiAlert: true } : {}),
-    ...(perGroup
-      ? {
-          aggregation: {
-            multi_alert: true,
-            function: "count",
-            group_by: [],
-            having: perGroup.condition,
-          },
-        }
-      : asRecord(aggregation).function
-        ? { aggregation: aggregation as AlertPrefillAggregation }
-        : {}),
+    ...(asRecord(aggregation).function
+      ? { aggregation: aggregation as AlertPrefillAggregation }
+      : {}),
     vrlFunction: asText(queryCondition.vrl_function) ?? null,
     // The whole trigger travels, not just the window. A library alert is an
     // export of a real one and the drawer's tunables edit these very fields —

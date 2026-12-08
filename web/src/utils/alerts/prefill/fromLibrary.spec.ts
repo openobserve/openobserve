@@ -114,29 +114,36 @@ describe("buildPrefillFromLibrary", () => {
     expect(prefill.promqlCondition).toBeNull();
   });
 
+  // Main's contract: a grouped HAVING opens as written, as one alert; the user picks per group.
   const P95 = `SELECT service_name, approx_percentile_cont(duration, 0.95) / 1000.0 AS p95_ms FROM "default" GROUP BY service_name`;
-  const perGroup = {
-    multi_alert: true,
-    function: "count",
-    group_by: [],
-    having: { column: "p95_ms", operator: ">", value: 2000 },
-  };
   it.each([
-    ["no GROUP BY", sqlFile().query_condition.sql, 1, null, null],
+    ["no GROUP BY", sqlFile().query_condition.sql, 1],
     [
       "grouped HAVING",
       `${P95} HAVING COUNT(*) >= 50 AND approx_percentile_cont(duration, 0.95) > 2000000`,
       1,
-      `${P95} HAVING COUNT(*) >= 50 ORDER BY p95_ms DESC`,
-      perGroup,
     ],
-    ["grouped, fires on 3 rows", `${P95} HAVING COUNT(*) >= 50`, 3, null, null],
-  ])("%s: the query opens as written or per group", (_, sql, threshold, perGroupSql, agg) => {
+    ["grouped, fires on 3 rows", `${P95} HAVING COUNT(*) >= 50`, 3],
+  ])("%s: keeps the query byte-for-byte as one alert", (_, sql, threshold) => {
     const file = { ...sqlFile(), trigger_condition: { operator: ">=", threshold } };
     (file.query_condition as any).sql = sql;
     const prefill = buildPrefillFromLibrary({ entry: entry({ query_type: "sql" }), file });
-    expect(prefill.sql).toBe(perGroupSql ?? sql);
-    expect(prefill.aggregation ?? null).toEqual(agg);
+    expect(prefill.sql).toBe(sql);
+    expect(prefill.aggregation).toBeUndefined();
+    expect([prefill.triggerOperator, prefill.triggerThreshold]).toEqual([">=", threshold]);
+  });
+
+  it("follows a library entry that declares its own aggregation", () => {
+    const file = sqlFile();
+    const aggregation = {
+      function: "count",
+      group_by: ["k"],
+      having: { column: "n", operator: ">", value: 3 },
+    };
+    (file.query_condition as any).aggregation = aggregation;
+    expect(
+      buildPrefillFromLibrary({ entry: entry({ query_type: "sql" }), file }).aggregation,
+    ).toEqual(aggregation);
   });
 
   it("maps the stream from the file, which is what the query actually reads", () => {
