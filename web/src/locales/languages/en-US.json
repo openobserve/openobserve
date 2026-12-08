@@ -7758,7 +7758,7 @@
       "viewStreams": "View streams",
       "viewTraces": "View traces",
       "whatTheInstallerDoes": "What the installer does",
-      "windowsAgentFixBody": "The installer registers the agent as a Windows service. If nothing arrives, confirm it is running and read the most recent entries from its log:",
+      "windowsAgentFixBody": "The installer registers the agent as a Windows service. If nothing arrives, confirm it is running and read the most recent entries from the Windows Application event log:",
       "windowsTroubleScriptA": "PowerShell blocks unsigned scripts by default. Run the console **as Administrator** and, if needed, allow the script for that session with `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`.",
       "windowsTroubleScriptQ": "The script fails to run at all",
       "writesTheseKeysTo": "Writes these keys to",

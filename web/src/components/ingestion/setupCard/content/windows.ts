@@ -82,14 +82,14 @@ export default function windowsCard(subs: CardSubstitutions, t: TranslateFn): Ri
       fixTitle: t("ingestion.setupCard.agentServiceFixTitle"),
       fixBody: t("ingestion.setupCard.windowsAgentFixBody"),
       fixLang: "powershell",
-      fixSnippet: `Get-Service -Name openobserve-agent
-Get-Content -Tail 50 "$env:ProgramData\\openobserve-agent\\agent.log"`,
+      fixSnippet: `Get-Service -Name otel-collector
+Get-WinEvent -FilterHashtable @{ LogName = "Application"; ProviderName = "otel-collector" } -MaxEvents 50`,
       troubleshooting: [
         {
           q: t("ingestion.setupCard.windowsTroubleScriptQ"),
           a: t("ingestion.setupCard.windowsTroubleScriptA"),
         },
-        ...sharedAgentTroubleshooting(t, "`Get-Service -Name openobserve-agent`"),
+        ...sharedAgentTroubleshooting(t, "`Get-Service -Name otel-collector`"),
       ],
       uninstall: agentUninstall("windows"),
     },
