@@ -244,6 +244,16 @@ describe("Advanced — on-call team picker", () => {
     expect(listTeamsMock).not.toHaveBeenCalled();
   });
 
+  it("gives the Priority select the team picker's width, so 'Not set (pages as P2)' is not cut", async () => {
+    setOnCall(true);
+    const host = mountDescendant();
+    await flushPromises();
+
+    const selects = host.findAllComponents({ name: "OFormSelect" });
+    const widthOf = (name: string) => selects.find((s) => s.props("name") === name)?.props("width");
+    expect(widthOf("priority")).toBe(widthOf("oncall_team"));
+  });
+
   it("renders the team options when on-call is enabled", async () => {
     setOnCall(true);
     listTeamsMock.mockResolvedValueOnce({
