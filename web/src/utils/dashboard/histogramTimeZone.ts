@@ -15,33 +15,96 @@
 
 import { getTimezoneOffset, toZonedTime } from "date-fns-tz";
 
-const topLevelArgs = (sql: string, openParenIdx: number): string[] => {
-  let depth = 0;
-  let quote: string | null = null;
-  let argStart = openParenIdx + 1;
-  const args: string[] = [];
-  for (let i = openParenIdx; i < sql.length; i++) {
+type Span = { start: number; end: number };
+
+// Blanks comments and string-literal contents at the same length, so offsets still index the original SQL.
+const maskNonCode = (sql: string): string => {
+  let out = "";
+  let i = 0;
+  while (i < sql.length) {
     const ch = sql[i];
-    if (quote !== null) {
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (ch === "'" || ch === '"') quote = ch;
-    else if (ch === "(") depth++;
-    else if (ch === ")") {
-      depth--;
-      if (depth === 0) {
-        args.push(sql.slice(argStart, i));
-        return args;
-      }
-    } else if (ch === "," && depth === 1) {
-      args.push(sql.slice(argStart, i));
-      argStart = i + 1;
+    if (ch === "'" || ch === '"') {
+      let j = i + 1;
+      while (j < sql.length && !(sql[j] === ch && sql[j + 1] !== ch)) j += sql[j] === ch ? 2 : 1;
+      const end = Math.min(j + 1, sql.length);
+      out +=
+        ch === '"' ? sql.slice(i, end) : ch + " ".repeat(end - i - 2) + sql.slice(end - 1, end);
+      i = end;
+    } else if (ch === "-" && sql[i + 1] === "-") {
+      const newline = sql.indexOf("\n", i);
+      const end = newline === -1 ? sql.length : newline;
+      out += " ".repeat(end - i);
+      i = end;
+    } else if (ch === "/" && sql[i + 1] === "*") {
+      const close = sql.indexOf("*/", i + 2);
+      const end = close === -1 ? sql.length : close + 2;
+      out += " ".repeat(end - i);
+      i = end;
+    } else {
+      out += ch;
+      i++;
     }
   }
-  args.push(sql.slice(argStart));
-  return args;
+  return out;
 };
+
+// Spans of the comma-separated items between `from` and `to` that sit at the depth `from` starts at.
+const topLevelItems = (code: string, from: number, to: number): Span[] => {
+  const items: Span[] = [];
+  let depth = 0;
+  let start = from;
+  for (let i = from; i < to; i++) {
+    const ch = code[i];
+    if (ch === "(") depth++;
+    else if (ch === ")") depth--;
+    else if (ch === "," && depth === 0) {
+      items.push({ start, end: i });
+      start = i + 1;
+    }
+  }
+  items.push({ start, end: to });
+  return items;
+};
+
+const matchingParen = (code: string, open: number): number => {
+  let depth = 0;
+  for (let i = open; i < code.length; i++) {
+    if (code[i] === "(") depth++;
+    else if (code[i] === ")" && --depth === 0) return i;
+  }
+  return -1;
+};
+
+// The projection of the single outermost SELECT; null for a set operation or anything unexpected.
+const outerProjection = (code: string): Span | null => {
+  const keyword = /\b(select|from)\b/gi;
+  let selectEnd = -1;
+  let fromStart = code.length;
+  let selects = 0;
+  let match: RegExpExecArray | null;
+  while ((match = keyword.exec(code)) !== null) {
+    let depth = 0;
+    for (let i = 0; i < match.index; i++) {
+      if (code[i] === "(") depth++;
+      else if (code[i] === ")") depth--;
+    }
+    if (depth !== 0) continue;
+    if (match[1].toLowerCase() === "select") {
+      selects++;
+      selectEnd = match.index + match[0].length;
+    } else if (selectEnd >= 0 && fromStart === code.length) {
+      fromStart = match.index;
+    }
+  }
+  return selects === 1 ? { start: selectEnd, end: fromStart } : null;
+};
+
+const ALIAS = /\s(?:as\s+)?(?:"((?:[^"]|"")+)"|([A-Za-z_][\w$]*))\s*$/i;
+
+const sameAlias = (quoted: string | undefined, bare: string | undefined, alias: string) =>
+  quoted !== undefined
+    ? quoted.replace(/""/g, '"') === alias
+    : bare?.toLowerCase() === alias.toLowerCase();
 
 // Mirrors parse_timezone_to_offset_opt in src/config/src/utils/time.rs, including its CST and per-part minute arithmetic.
 const fixedOffsetSeconds = (zone: string): number | null => {
@@ -81,31 +144,37 @@ export const zoneOffsetMs = (zone: string, referenceMs: number): number => {
   return fixed !== null ? fixed * 1000 : getTimezoneOffset(zone, new Date(referenceMs));
 };
 
-/** The explicit zone of the first `histogram(field, interval, time_zone)` call, or null when it buckets in UTC. */
-export const sqlHistogramTimeZone = (sql: unknown): string | null => {
-  if (typeof sql !== "string") return null;
-  const pattern = /\bhistogram\s*\(/gi;
-  let match: RegExpExecArray | null;
-  while ((match = pattern.exec(sql)) !== null) {
-    const args = topLevelArgs(sql, match.index + match[0].length - 1);
-    if (args.length >= 3) return literalTimeZone(args[2]);
+/** The zone of the outermost SELECT's `histogram(field, interval, time_zone) AS <xAlias>`; null when it has none or the match is not certain. */
+export const sqlHistogramTimeZone = (sql: unknown, xAlias: unknown): string | null => {
+  if (typeof sql !== "string" || typeof xAlias !== "string" || xAlias === "") return null;
+  const code = maskNonCode(sql);
+  const projection = outerProjection(code);
+  if (!projection) return null;
+  for (const item of topLevelItems(code, projection.start, projection.end)) {
+    const text = code.slice(item.start, item.end);
+    const alias = ALIAS.exec(text);
+    if (!alias || !sameAlias(alias[1], alias[2], xAlias)) continue;
+    const expression = text.slice(0, alias.index);
+    const call = /^\s*(?:distinct\s+)?histogram\s*\(/i.exec(expression);
+    if (!call) return null;
+    const openParen = item.start + call[0].length - 1;
+    const closeParen = item.start + expression.trimEnd().length - 1;
+    if (matchingParen(code, openParen) !== closeParen) return null;
+    const args = topLevelItems(code, openParen + 1, closeParen);
+    return args.length >= 3 ? literalTimeZone(sql.slice(args[2].start, args[2].end)) : null;
   }
   return null;
 };
 
-/** True when a `histogram(field, interval, time_zone)` call buckets in an explicit zone. */
-export const sqlHistogramHasTimeZone = (sql: unknown): boolean =>
-  sqlHistogramTimeZone(sql) !== null;
-
-/** A builder histogram's zone argument, else the zone in the executed SQL (variables filled in), else in the saved SQL. */
+/** The x-axis histogram's zone, read from the executed SQL (variables filled in), else from the saved SQL. */
 export const histogramTimeZone = (
-  zoneArg: unknown,
+  xAlias: unknown,
   executedSql: unknown,
   savedSql: unknown,
 ): string | null =>
-  literalTimeZone(zoneArg) ??
   sqlHistogramTimeZone(
     typeof executedSql === "string" && executedSql !== "" ? executedSql : savedSql,
+    xAlias,
   );
 
 /** The backend shifts every bucket by the zone's single offset at the query end, so the key is shifted back by that same offset. */

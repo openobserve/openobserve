@@ -19,11 +19,7 @@ import {
   applyAutoSQLTimeSeries,
   applyCustomSQLTimeSeries,
 } from "@/utils/dashboard/sqlTimeSeriesConverter";
-import {
-  histogramKeyToChartDate,
-  sqlHistogramHasTimeZone,
-  sqlHistogramTimeZone,
-} from "@/utils/dashboard/histogramTimeZone";
+import { histogramKeyToChartDate, sqlHistogramTimeZone } from "@/utils/dashboard/histogramTimeZone";
 
 const DAY_KEYS = ["2025-10-29T00:00:00", "2025-10-30T00:00:00"];
 
@@ -47,7 +43,7 @@ const panel = (customQuery: boolean, query: string) => ({
       query,
       fields: {
         x: customQuery
-          ? []
+          ? [{ alias: "x_axis_1" }]
           : [
               {
                 alias: "x_axis_1",
@@ -152,23 +148,6 @@ describe("a histogram zone named by a dashboard variable", () => {
   });
 });
 
-describe("builder histogram time zone argument", () => {
-  it("reads the zone from the field's third argument", () => {
-    const opts = options();
-    const schema = panel(false, PLAIN_SQL);
-    schema.queries[0].fields.x[0].args.push(
-      { type: "histogramInterval", value: "1 day" } as never,
-      { type: "string", value: "America/New_York" } as never,
-    );
-    applyAutoSQLTimeSeries(opts, schema, store("UTC"), metadata, { value: null });
-    expect(
-      opts.series[0].data.map((point: unknown) =>
-        format((point as [Date, number])[0], "MM-dd HH:mm"),
-      ),
-    ).toEqual(["10-29 04:00", "10-30 04:00"]);
-  });
-});
-
 describe("a zoned histogram across a DST change", () => {
   it.each([
     ["builder", applyAutoSQLTimeSeries, false],
@@ -207,7 +186,7 @@ describe("histogram zone names resolve like the backend", () => {
     format(
       histogramKeyToChartDate(
         key,
-        sqlHistogramTimeZone(`histogram(_timestamp, '1 hour', '${zone}')`),
+        sqlHistogramTimeZone(`SELECT histogram(_timestamp, '1 hour', '${zone}') AS x FROM t`, "x"),
         "UTC",
         0,
         0,
@@ -228,30 +207,61 @@ describe("histogram zone names resolve like the backend", () => {
 });
 
 describe("sqlHistogramTimeZone", () => {
-  it.each([
-    ["histogram(_timestamp, '1 day', 'America/New_York')", "America/New_York"],
-    ["histogram(coalesce(a, b), '1 hour', 'UTC')", "UTC"],
-    ["histogram(_timestamp, '1 day')", null],
-    ["histogram(_timestamp, '1 day', 'Not/AZone')", null],
-  ])("%s -> %s", (sql, expected) => {
-    expect(sqlHistogramTimeZone(sql)).toBe(expected);
-  });
-});
+  const zoneOf = (sql: string) => sqlHistogramTimeZone(sql, "x_axis_1");
 
-describe("sqlHistogramHasTimeZone", () => {
   it.each([
-    ["histogram(_timestamp, '1 day', 'America/New_York')", true],
-    ["HISTOGRAM( _timestamp , '1 hour' , 'Asia/Kolkata' )", true],
-    ["histogram(coalesce(a, b), '1 day', 'UTC')", true],
-    ["histogram(_timestamp, '1 day')", false],
-    ["histogram(_timestamp)", false],
-    ["histogram(coalesce(a, b, c), 'a,b')", false],
-    ["SELECT count(*) FROM t", false],
+    [
+      `SELECT histogram(_timestamp, '1 day', 'America/New_York') AS x_axis_1 FROM t`,
+      "America/New_York",
+    ],
+    [
+      `SELECT HISTOGRAM( _timestamp , '1 hour' , 'Asia/Kolkata' ) "x_axis_1" FROM t`,
+      "Asia/Kolkata",
+    ],
+    [`select count(*) as y, histogram(coalesce(a, b), '1 hour', 'UTC') x_axis_1 from t`, "UTC"],
+    [`SELECT histogram(_timestamp, '1 day') AS x_axis_1 FROM t`, null],
+    [`SELECT histogram(_timestamp, '1 day', 'Not/AZone') AS x_axis_1 FROM t`, null],
   ])("%s -> %s", (sql, expected) => {
-    expect(sqlHistogramHasTimeZone(sql)).toBe(expected);
+    expect(zoneOf(sql)).toBe(expected);
   });
 
-  it("ignores a missing query", () => {
-    expect(sqlHistogramHasTimeZone(undefined)).toBe(false);
+  it.each([
+    [
+      "a commented-out zoned histogram",
+      `SELECT -- histogram(_timestamp, '1 hour', '+05:30') AS x_axis_1,\n /* histogram(_timestamp, '1 hour', '+05:30') AS x_axis_1, */ histogram(_timestamp, '1 hour') AS x_axis_1 FROM t`,
+    ],
+    [
+      "a zoned histogram inside a CTE under a plain outer one",
+      `WITH z AS (SELECT histogram(_timestamp, '1 hour', '+05:30') AS x_axis_1 FROM t) SELECT histogram(_timestamp, '1 hour') AS x_axis_1 FROM z`,
+    ],
+    [
+      "a zoned histogram inside a subquery",
+      `SELECT x_axis_1 FROM (SELECT histogram(_timestamp, '1 hour', '+05:30') AS x_axis_1 FROM t)`,
+    ],
+    [
+      "a zoned histogram on a non-x column",
+      `SELECT histogram(_timestamp, '1 hour') AS x_axis_1, histogram(_timestamp, '1 hour', '+05:30') AS local_hour FROM t`,
+    ],
+    [
+      "a zoned histogram in a string literal",
+      `SELECT 'histogram(_timestamp, ''1 hour'', ''+05:30'') AS x_axis_1' AS note, histogram(_timestamp, '1 hour') AS x_axis_1 FROM t`,
+    ],
+    [
+      "a zoned histogram that is only part of the x expression",
+      `SELECT histogram(_timestamp, '1 hour', '+05:30') + INTERVAL '1 hour' AS x_axis_1 FROM t`,
+    ],
+    [
+      "a set operation",
+      `SELECT histogram(_timestamp, '1 hour', '+05:30') AS x_axis_1 FROM a UNION ALL SELECT histogram(_timestamp, '1 hour', '+05:30') AS x_axis_1 FROM b`,
+    ],
+  ])("uses no zone for %s", (_, sql) => {
+    expect(zoneOf(sql)).toBeNull();
+  });
+
+  it("ignores a missing query or x alias", () => {
+    expect(sqlHistogramTimeZone(undefined, "x_axis_1")).toBeNull();
+    expect(
+      sqlHistogramTimeZone(`SELECT histogram(_timestamp, '1 hour', 'UTC') AS x FROM t`, undefined),
+    ).toBeNull();
   });
 });

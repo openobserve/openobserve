@@ -105,7 +105,7 @@ export const applyAutoSQLTimeSeries = (
       const timeStringCache: any = {};
       const bucketZone = field
         ? histogramTimeZone(
-            field?.args?.[2]?.value,
+            field.alias,
             metadata?.queries?.[0]?.query,
             panelSchema.queries[0].query,
           )
@@ -361,7 +361,7 @@ export const applyCustomSQLTimeSeries = (
 
     if (isTimeSeriesData || isTimeStampData) {
       const bucketZone = histogramTimeZone(
-        null,
+        panelSchema.queries[0].fields?.x?.[0]?.alias,
         metadata?.queries?.[0]?.query,
         panelSchema.queries[0].query,
       );

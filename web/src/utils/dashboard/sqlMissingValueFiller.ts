@@ -63,31 +63,6 @@ export const fillMissingValues = (
     return JSON.parse(JSON.stringify(processedData));
   }
 
-  // A zoned histogram's keys are clock times shifted by one offset, so the UTC grid moves by the same offset.
-  const panelQuery = panelSchema?.queries?.[0];
-  const bucketZone = histogramTimeZone(
-    panelQuery?.customQuery
-      ? null
-      : panelQuery?.fields?.x?.find((it: any) => it?.functionName === "histogram")?.args?.[2]
-          ?.value,
-    metadata?.queries?.[0]?.query,
-    panelQuery?.query,
-  );
-  const gridShiftMs =
-    bucketZone === null
-      ? 0
-      : zoneOffsetMs(bucketZone, histogramReferenceMs(metadata?.queries?.[0]));
-  const toGrid = (date: Date) =>
-    gridShiftMs === 0 ? date : new Date(date.getTime() + gridShiftMs);
-
-  // Extract and process metaDataStartTime
-  const metaDataStartTime = metadata?.queries[0]?.startTime?.toString() ?? 0;
-  const startTime = toGrid(new Date(parseInt(metaDataStartTime) / 1000));
-
-  // Calculate the binnedDate
-  const origin = new Date(Date.UTC(2001, 0, 1, 0, 0, 0, 0));
-  const binnedDate = dateBin(interval, startTime, origin);
-
   // Identify the time-based key
   const searchQueryDataFirstEntry = processedData[0];
 
@@ -107,6 +82,27 @@ export const fillMissingValues = (
   if (breakDownKeys.includes(timeBasedKey) && !xAxisKeys.includes(timeBasedKey)) {
     return JSON.parse(JSON.stringify(processedData));
   }
+
+  // A zoned histogram's keys are clock times shifted by one offset, so the UTC grid moves by the same offset.
+  const bucketZone = histogramTimeZone(
+    timeBasedKey,
+    metadata?.queries?.[0]?.query,
+    panelSchema?.queries?.[0]?.query,
+  );
+  const gridShiftMs =
+    bucketZone === null
+      ? 0
+      : zoneOffsetMs(bucketZone, histogramReferenceMs(metadata?.queries?.[0]));
+  const toGrid = (date: Date) =>
+    gridShiftMs === 0 ? date : new Date(date.getTime() + gridShiftMs);
+
+  // Extract and process metaDataStartTime
+  const metaDataStartTime = metadata?.queries[0]?.startTime?.toString() ?? 0;
+  const startTime = toGrid(new Date(parseInt(metaDataStartTime) / 1000));
+
+  // Calculate the binnedDate
+  const origin = new Date(Date.UTC(2001, 0, 1, 0, 0, 0, 0));
+  const binnedDate = dateBin(interval, startTime, origin);
 
   const xAxisKeysWithoutTimeStamp = xAxisKeys.filter((key: any) => key !== timeBasedKey);
   const breakdownAxisKeysWithoutTimeStamp = breakDownKeys.filter(

@@ -72,6 +72,15 @@ describe("fillMissingValues on a zoned histogram", () => {
     expect(filled).toHaveLength(rows.length);
   });
 
+  it("keeps the UTC grid when the zoned histogram is only commented out", () => {
+    const rows = rowsFor(0);
+    const commented = `SELECT /* histogram(_timestamp, '1 hour', '+05:30') AS x_axis_1, */ ${sql(null).slice(7)}`;
+    const filled = fill(null, rows, commented);
+    expect(filled.map((r: { x_axis_1: string }) => r.x_axis_1)).toEqual(
+      rows.map((r) => r.x_axis_1),
+    );
+  });
+
   it("keeps the UTC grid for a histogram without a zone", () => {
     const rows = rowsFor(0).filter((_, i) => i % 2 === 0);
     const filled = fill(null, rows);
