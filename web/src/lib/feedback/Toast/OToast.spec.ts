@@ -203,3 +203,107 @@ describe("OToast", () => {
     expect(spoken?.querySelector(".shadow-toast[data-reka-toast-announce-exclude]")).toBeNull();
   });
 });
+
+describe("OToast long message", () => {
+  const compilerDump = Array.from(
+    { length: 40 },
+    (_, i) => `line ${i + 1} of the compiler output`,
+  ).join("\n");
+  const message = () => document.body.querySelector<HTMLElement>('[data-test="o-toast-message"]');
+  const clamp = () => message()?.querySelector<HTMLElement>('[data-test="o-truncated-text"]');
+  const fullBlock = () => document.body.querySelector('[data-test="o-toast-full-message"]');
+  const toggle = () =>
+    document.body.querySelector<HTMLElement>('[data-test="o-toast-full-message-toggle"]');
+
+  // jsdom has no layout, so only the clamped message element reports a box; the rest stay at 0.
+  let overflowing = false;
+  const mockOverflow = (overflows: boolean) => {
+    overflowing = overflows;
+    const isClamp = (el: Element) => el.getAttribute("data-test") === "o-truncated-text";
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+      if (!isClamp(this)) return 0;
+      return overflowing ? 600 : 40;
+    });
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(function (this: Element) {
+      return isClamp(this) ? 40 : 0;
+    });
+  };
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("clamps the message to two lines through OTruncatedText, with no tooltip repeating it", async () => {
+    mockOverflow(true);
+    mountToast({ id: "1", open: true, variant: "error", message: compilerDump as any });
+    await vueNextTick();
+    expect(clamp()?.className).toContain("line-clamp-2");
+    expect(clamp()?.hasAttribute("data-o-tooltip-off")).toBe(true);
+    expect(message()?.textContent).toContain("line 40 of the compiler output");
+  });
+
+  it("shows the whole text in a copyable block behind Show details", async () => {
+    mockOverflow(true);
+    mountToast({ id: "1", open: true, variant: "error", message: compilerDump as any });
+    await vueNextTick();
+    expect(toggle()?.textContent).toContain("Show details");
+    expect(fullBlock()).toBeNull();
+
+    toggle()!.click();
+    await vueNextTick();
+    expect(fullBlock()?.textContent).toContain("line 40 of the compiler output");
+    expect(
+      document.body.querySelector('[data-test="o-toast-full-message-copy-btn"]'),
+    ).not.toBeNull();
+    expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("shows the first lines once when open: the clamped copy steps aside for the block", async () => {
+    mockOverflow(true);
+    mountToast({ id: "1", open: true, variant: "error", message: compilerDump as any });
+    await vueNextTick();
+    expect(message()?.classList.contains("sr-only")).toBe(false);
+
+    toggle()!.click();
+    await vueNextTick();
+    expect(message()?.classList.contains("sr-only")).toBe(true);
+    expect(toggle()?.textContent).toContain("Hide details");
+
+    toggle()!.click();
+    await vueNextTick();
+    expect(message()?.classList.contains("sr-only")).toBe(false);
+    expect(toggle()?.textContent).toContain("Show details");
+  });
+
+  it("offers no toggle when the message fits", async () => {
+    mockOverflow(false);
+    mountToast({ id: "1", open: true, variant: "error", message: "Stream not found" as any });
+    await vueNextTick();
+    expect(toggle()).toBeNull();
+  });
+
+  it("measures again when the toast narrows and the message wraps past two lines", async () => {
+    const resized: Array<() => void> = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: () => void) {
+          resized.push(callback);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    mockOverflow(false);
+    mountToast({ id: "1", open: true, variant: "error", message: "Stream not found" as any });
+    await vueNextTick();
+    expect(toggle()).toBeNull();
+    expect(resized.length).toBeGreaterThan(0);
+
+    overflowing = true;
+    resized.forEach((callback) => callback());
+    await vueNextTick();
+    expect(toggle()?.textContent).toContain("Show details");
+  });
+});
