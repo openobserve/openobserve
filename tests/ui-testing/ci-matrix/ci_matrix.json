@@ -160,6 +160,7 @@
       "dashboard-chart-point-explorer.spec.js",
       "dashboard-create-alert.spec.js",
       "dashboard-general-setting.spec.js",
+      "dashboard-inline-rename.spec.js",
       "dashboard-layout-edit-mode.spec.js",
       "dashboard-panel-live-preview.spec.js",
       "dashboard-panel-unsaved-changes.spec.js",

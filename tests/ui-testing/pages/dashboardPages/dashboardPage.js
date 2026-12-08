@@ -106,6 +106,10 @@ export class DashboardPage {
     this.shareCopiedToast = page.locator('[data-test^="o-toast-"][data-test-variant="success"][data-test-message*="copied" i]');
     this.dashboardBackBtn = page.locator('[data-test="dashboard-back-btn"]');
     this.dashboardNameTitle = page.locator('[data-test="dashboard-name-title"]');
+    this.dashboardNameTrigger = page.locator('[data-test="dashboard-name-title-trigger"]');
+    this.dashboardNameInput = page.locator('[data-test="dashboard-name-title-input"]');
+    this.dashboardMoreOptionsBtn = page.locator('[data-test="dashboard-more-options-btn"]');
+    this.dashboardSetHomeBtn = page.locator('[data-test="dashboard-view-set-home-btn"]');
 
     // Date-time picker — calendar cells carry `data-test="daterangecalendar-cell-<ISO>"`
     // (e.g. `daterangecalendar-cell-2026-05-01`). Selecting any cell whose ISO
@@ -505,6 +509,38 @@ export class DashboardPage {
       timeout: 30000,
     });
   }
+
+  /** Renames the dashboard from the view header; resolves with the save's response, a 409 included. */
+  async renameFromHeader(name) {
+    const saved = this.page.waitForResponse(
+      (r) => /\/api\/[^/]+\/dashboards\/[^/?]+/.test(r.url()) && r.request().method() === "PUT",
+      { timeout: 30000 },
+    );
+    await this.dashboardNameTrigger.click();
+    await this.dashboardNameInput.fill(name);
+    await this.dashboardNameInput.press("Enter");
+    return saved;
+  }
+
+  /** Waits for the org-level Home pin write (not a user-level setting under the same path). */
+  waitForHomePinSave(org) {
+    return this.page.waitForResponse(
+      (r) =>
+        r.request().method() === "POST" &&
+        new URL(r.url()).pathname.endsWith(`/api/${org}/settings/v2`) &&
+        r.request().postDataJSON()?.setting_key === "home_dashboard",
+      { timeout: 15000 },
+    );
+  }
+
+  /** Pins the open dashboard as the org's Home dashboard; resolves with the setting's save. */
+  async setAsHomeFromView(org) {
+    const saved = this.waitForHomePinSave(org);
+    await this.dashboardMoreOptionsBtn.click();
+    await this.dashboardSetHomeBtn.click();
+    return saved;
+  }
+
   async setDateTime() {
     await expect(this.dateTimeButton).toBeVisible();
     await this.dateTimeButton.click();

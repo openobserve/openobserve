@@ -12,6 +12,7 @@ export default class DashboardListPage {
     this.nextPageBtn = page.locator('[data-test="o2-table-next-page-btn"]');
     this.paginationInfo = page.locator('[data-test="o2-table-pagination-info"]');
     this.dashboardTable = page.locator('[data-test="dashboard-table"]');
+    this.homeShortcut = page.locator('[data-test="dashboard-home-shortcut"]');
     this.dashboardNotFoundToast = page
       .locator('[data-test="o-toast-message"]')
       .filter({ hasText: "Dashboard not found" });
