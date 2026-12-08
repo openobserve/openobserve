@@ -35,12 +35,12 @@ export const buildIngestionUsageChart = (
   t: TranslateFn,
   axisColors?: IngestionChartAxisColors,
 ) => {
-  if (!ingestionHistory || ingestionHistory.length === 0) return null;
-
-  // The ts has no zone, so it parses as local midnight and getDate() is the backend's UTC day.
-  const sortedHistory = [...ingestionHistory].sort(
-    (a, b) => new Date(a.ts).getTime() - new Date(b.ts).getTime(),
-  );
+  // Each ts is a UTC day start; one without a zone is UTC too, so the day never shifts with the viewer's zone.
+  const utcDay = (ts: string) => new Date(/(Z|[+-]\d\d:?\d\d)$/.test(ts) ? ts : `${ts}Z`);
+  const sortedHistory = (ingestionHistory ?? [])
+    .filter((item) => item.ts && !isNaN(utcDay(item.ts).getTime()))
+    .sort((a, b) => utcDay(a.ts).getTime() - utcDay(b.ts).getTime());
+  if (sortedHistory.length === 0) return null;
 
   const maxValueMB = Math.max(...sortedHistory.map((item) => item.value));
   let dataUnit = "MB";
@@ -53,7 +53,7 @@ export const buildIngestionUsageChart = (
     unitDivisor = 1024;
   }
 
-  const dates = sortedHistory.map((item) => `${new Date(item.ts).getDate()}`);
+  const dates = sortedHistory.map((item) => `${utcDay(item.ts).getUTCDate()}`);
   const values = sortedHistory.map((item) => item.value / unitDivisor);
 
   let thresholdInDataUnit = 0;
@@ -153,11 +153,14 @@ export const buildIngestionUsageChart = (
             value: params[0].value.toFixed(2) + " " + dataUnit,
           });
           const matchingEntry = sortedHistory.find(
-            (item) => new Date(item.ts).getDate() === parseInt(dayNum),
+            (item) => utcDay(item.ts).getUTCDate() === parseInt(dayNum),
           );
           // Each line is a whole translated sentence, so the <br/> never lives in a message.
           if (matchingEntry) {
-            const month = new Date(matchingEntry.ts).toLocaleString("default", { month: "short" });
+            const month = utcDay(matchingEntry.ts).toLocaleString("default", {
+              month: "short",
+              timeZone: "UTC",
+            });
             return `${t("about.usageChartDate", { month, day: dayNum })}<br/>${usageLine}`;
           }
           return `${t("about.usageChartDay", { day: dayNum })}<br/>${usageLine}`;
