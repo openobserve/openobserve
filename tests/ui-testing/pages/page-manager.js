@@ -176,6 +176,7 @@ import { LogsSavedViewsMenuPage } from "./logsPages/logsSavedViewsMenuPage.js";
 import { LogsRecentSearchesPage } from "./logsPages/logsRecentSearchesPage.js";
 import { LogsAutoRefreshPage } from "./logsPages/logsAutoRefreshPage.js";
 import { LogsDrillDownPage } from "./logsPages/logsDrillDownPage.js";
+const { LogsActionsPage } = require("./logsPages/logsActionsPage.js");
 import { AlertPromqlEditorDialogPage } from "./alertsPages/alertPromqlEditorDialogPage.js";
 import { TraceFlameGraphPage } from "./tracesPages/traceFlameGraphPage.js";
 import UnflattenedPage from "./logsPages/unflattened.js";
@@ -320,6 +321,7 @@ class PageManager {
     this.logsRecentSearchesPage = new LogsRecentSearchesPage(page);
     this.logsAutoRefreshPage = new LogsAutoRefreshPage(page);
     this.logsDrillDownPage = new LogsDrillDownPage(page);
+    this.logsActionsPage = new LogsActionsPage(page);
     this.alertPromqlEditorDialogPage = new AlertPromqlEditorDialogPage(page);
     this.traceFlameGraphPage = new TraceFlameGraphPage(page);
     this.streamsPage = new StreamsPage(page);

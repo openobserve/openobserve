@@ -2,6 +2,8 @@
 #[cfg(feature = "cloud")]
 pub use super::trial_quota_usage::Entity as TrialQuotaUsage;
 pub use super::{
+    advisor_configs::Entity as AdvisorConfigs, advisor_ignores::Entity as AdvisorIgnores,
+    advisor_rules::Entity as AdvisorRules,
     alert_calibration_configs::Entity as AlertCalibrationConfigs,
     alert_composite_children::Entity as AlertCompositeChildren,
     alert_composites::Entity as AlertComposites,

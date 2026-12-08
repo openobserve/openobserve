@@ -89,7 +89,6 @@ pub mod sample_data;
 pub mod score_configs;
 #[cfg(feature = "enterprise")]
 pub mod scorers;
-pub mod secrets;
 pub mod security;
 pub mod service_accounts;
 pub mod service_identity;
@@ -106,6 +105,7 @@ pub mod status;
 pub mod status_pages;
 pub mod stream;
 pub mod synthetics;
+pub mod telemetry_advisor;
 pub mod users;
 #[cfg(feature = "enterprise")]
 pub mod workflows;

@@ -20,16 +20,20 @@ import i18n from "@/locales";
 import { useExplorerCorrelation } from "./useExplorerCorrelation";
 
 const pending: Array<{ resolve: (v: any) => void; reject: (e: any) => void }> = [];
+const lookups: unknown[][] = [];
 vi.mock("@/composables/useServiceCorrelation", () => ({
   useServiceCorrelation: () => ({
-    findRelatedTelemetry: vi.fn(
-      () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
-    ),
+    findRelatedTelemetry: vi.fn((...args: unknown[]) => {
+      lookups.push(args);
+      return new Promise((resolve, reject) => pending.push({ resolve, reject }));
+    }),
     semanticGroups: ref([]),
     noMatch: ref(false),
     error: ref(null),
   }),
 }));
+const toast = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/feedback/Toast/useToast", () => ({ toast }));
 vi.mock("@/composables/useFeatureLock", () => ({
   useLicenseLock: () => ({ locked: ref(false) }),
 }));
@@ -78,6 +82,51 @@ describe("useExplorerCorrelation", () => {
     expect(api.correlationError.value).toBeNull();
     expect(api.correlationDashboardProps.value?.serviceName).toBe("new");
     expect(api.correlationLoading.value).toBe(false);
+  });
+
+  it("checks metric data only for the streams the Metrics tab names, over its window", async () => {
+    pending.length = 0;
+    lookups.length = 0;
+    const { api } = setup();
+    void api.openCorrelation({ _timestamp: 1_000_000_000 });
+    pending[0].resolve(answer("svc"));
+    await flushPromises();
+    expect(lookups[0][5]).not.toHaveProperty("checkData");
+
+    const { timeRange, checkMetricData } = api.correlationDashboardProps.value;
+    const { signal } = new AbortController();
+    const checked = checkMetricData(timeRange, ["cpu"], signal);
+    const metrics = [{ stream_name: "cpu", has_data: true }];
+    pending[1].resolve({ correlationData: { related_streams: { metrics } } });
+    await expect(checked).resolves.toEqual(metrics);
+    expect(lookups[1].slice(3)).toEqual([
+      "app",
+      { start: timeRange.startTime, end: timeRange.endTime },
+      expect.objectContaining({ orByName: true, checkData: true, checkStreams: ["cpu"], signal }),
+    ]);
+  });
+
+  it("keeps the view a place was picked from, with a warning, when that place has nothing", async () => {
+    pending.length = 0;
+    const { api } = setup();
+    const places = [{ "k8s-cluster": "c1" }, { "k8s-cluster": "c2" }];
+    void api.openCorrelation({ _timestamp: 1 });
+    const everyPlace = answer("svc");
+    pending[0].resolve({
+      correlationData: { ...everyPlace.correlationData, ambiguous_locations: places },
+    });
+    await flushPromises();
+    const shown = api.correlationDashboardProps.value;
+
+    shown.placeScope.choose(places[0]);
+    pending[1].resolve(null);
+    await flushPromises();
+    expect(api.correlationDashboardProps.value).toBe(shown);
+    const [notice] = toast.mock.lastCall!;
+    expect({ ...notice, message: String(notice.message) }).toEqual({
+      variant: "warning",
+      message: "Nothing related found in c1.",
+    });
   });
 
   it("an older event's error is dropped too", async () => {

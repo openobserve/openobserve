@@ -1,5 +1,6 @@
 import { generateTraceContext } from "@/utils/zincutils";
 import http from "./http";
+import { hasQueryManager } from "@/utils/queryManager";
 
 const stream = {
   // HTTP/2 streaming search endpoint with SSE
@@ -218,6 +219,7 @@ const stream = {
     org_identifier: string;
     traceId: string;
   }) => {
+    if (!hasQueryManager()) throw new Error("Query manager is not available");
     const url = `/api/${org_identifier}/query_manager/cancel`;
     return http().put(url, [{ trace_id: traceId, org_id: org_identifier }]);
   },

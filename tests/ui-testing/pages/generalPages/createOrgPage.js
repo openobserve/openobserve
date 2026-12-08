@@ -109,6 +109,33 @@ export class CreateOrgPage {
         }
     }
 
+    // Organizations cannot be deleted through the API here, so a fixed-name org is created once and reused.
+    async ensureOrg(orgName) {
+        const basicAuthCredentials = Buffer.from(`${process.env["ZO_ROOT_USER_EMAIL"]}:${process.env["ZO_ROOT_USER_PASSWORD"]}`).toString('base64');
+        const request = async (method, path, body) => {
+            const response = await fetch(`${process.env.INGESTION_URL}${path}`, {
+                method,
+                headers: { "Authorization": `Basic ${basicAuthCredentials}`, "Content-Type": "application/json" },
+                body: body ? JSON.stringify(body) : undefined,
+            });
+            const text = await response.text();
+            if (!response.ok) throw new Error(`${method} ${path} failed with ${response.status}: ${text.slice(0, 200)}`);
+            try {
+                return JSON.parse(text);
+            } catch {
+                throw new Error(`${method} ${path} answered ${response.status} without JSON: ${text.slice(0, 200)}`);
+            }
+        };
+        const { data = [] } = await request("GET", "/api/organizations?page_size=1000000");
+        const found = data.find((org) => org.name === orgName);
+        if (found) return found.identifier;
+        const created = await request("POST", "/api/organizations", { name: orgName });
+        if (typeof created.identifier !== "string" || !created.identifier) {
+            throw new Error(`POST /api/organizations returned no identifier: ${JSON.stringify(created).slice(0, 200)}`);
+        }
+        return created.identifier;
+    }
+
     async navigateToOrg() {
         await openNavFlyoutChild(this.page, 'iam');
         await this.iamOrganizationsTab.click();

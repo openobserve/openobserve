@@ -42,8 +42,7 @@ vi.mock("@/services/alert_destination", async (importOriginal) => {
 
 // Mock zincutils with deterministic UUIDs
 let uuidCounter = 0;
-vi.mock("@/utils/zincutils", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/utils/zincutils")>()),
+vi.mock("@/utils/zincutils", () => ({
   isValidResourceName: vi.fn((val: string) => {
     const invalidChars = /[:/?#\s]/;
     return !invalidChars.test(val);
@@ -892,6 +891,25 @@ describe("CreateDestinationForm", () => {
       expect(getFormField(editWrapper, "name")).toBe("Prop Dest");
       expect(getFormField(editWrapper, "skip_tls_verify")).toBe(true);
       editWrapper.unmount();
+    });
+
+    it("locks the name when editing and leaves it editable when creating", async () => {
+      const nameInput = async (w: any) => {
+        w.vm.step = 2;
+        await flushPromises();
+        return w.find('[data-test="add-destination-name-input"] input').element as HTMLInputElement;
+      };
+      const editWrapper = createWrapper({
+        destination: { name: "d1", url: "https://example.com", method: "post", headers: {} },
+      });
+      const locked = await nameInput(editWrapper);
+      expect(locked.disabled).toBe(true);
+      expect(locked.readOnly).toBe(true);
+      editWrapper.unmount();
+
+      const open = await nameInput(wrapper);
+      expect(open.disabled).toBe(false);
+      expect(open.readOnly).toBe(false);
     });
 
     // Payload parity (Rule ④b): editing a destination that carries a `template`

@@ -37,7 +37,7 @@ export function middleTruncate(
   return best;
 }
 
-function splitGraphemes(text: string): string[] {
+export function splitGraphemes(text: string): string[] {
   if (!graphemeSegmenter) return Array.from(text);
   return Array.from(graphemeSegmenter.segment(text), ({ segment }) => segment);
 }

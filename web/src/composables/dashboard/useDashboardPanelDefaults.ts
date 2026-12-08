@@ -13,6 +13,9 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+/** Decimals a new panel stores until the user picks another number. */
+export const DEFAULT_PANEL_DECIMALS = 2;
+
 export const getDefaultDashboardPanelData: any = (store: any) => ({
   data: {
     version: 5,
@@ -33,7 +36,7 @@ export const getDefaultDashboardPanelData: any = (store: any) => ({
       chart_align: null,
       unit: null,
       unit_custom: null,
-      decimals: 2,
+      decimals: DEFAULT_PANEL_DECIMALS,
       line_thickness: 1.5,
       step_value: "0",
       y_axis_min: null,

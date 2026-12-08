@@ -1919,7 +1919,6 @@ CN5lTowpVXP2OIiiNTGa75Fj
             completed_at: None,
             lease_token_sha256: Some(token_sha256(&token)),
             lease_issuer: Some(LeaseIssuer::Dispatcher.as_str().into()),
-            env_incarnation: None,
         };
         let lease = lease_from_row(&row, &token, "org", 99).unwrap();
         assert_eq!(lease.org, row.org_id);
