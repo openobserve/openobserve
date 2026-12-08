@@ -174,14 +174,24 @@ jobs:
       rust_key: ${{ steps.resolve.outputs.rust_key }}
       web_key: ${{ steps.resolve.outputs.web_key }}
       ds_content_sha: ${{ steps.resolve.outputs.ds_content_sha }}
+      guard: ${{ steps.entry.outputs.guard }}
+      base_sha: ${{ steps.entry.outputs.base_sha }}
+      unchanged: ${{ steps.entry.outputs.unchanged }}
+      head_report_name: ${{ steps.entry.outputs.head_report_name }}
+      head_report_run_id: ${{ steps.entry.outputs.head_report_run_id }}
+      base_report_name: ${{ steps.entry.outputs.base_report_name }}
+      base_report_run_id: ${{ steps.entry.outputs.base_report_run_id }}
+      base_build: ${{ steps.entry.outputs.base_build }}
     steps:
-      # The keys are git tree/blob ids, so a blobless, sparse clone is enough.
+      # The keys are git tree/blob ids, so a blobless, sparse clone is enough; depth 2 keeps the merge commit's first parent.
       - uses: actions/checkout@v5
         with:
+          fetch-depth: 2
           filter: blob:none
           sparse-checkout: |
             src/web
             .github/actions
+            .github/scripts
       - uses: ./.github/actions/github-auth
 
       - name: Find a reusable Playwright runtime
@@ -318,6 +328,20 @@ jobs:
             echo "web_key=$web_key"
             echo "ds_content_sha=$ds_content_sha"
           } >> "$GITHUB_OUTPUT"
+
+      # Which commit this run's entry bundle is compared with, and where the two reports are. A failure here fails entry_guard, not the runtime.
+      - name: Locate the entry-size reports
+        id: entry
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+          REPO_ID: ${{ github.repository_id }}
+          FRONTEND_REUSE: ${{ steps.resolve.outputs.frontend_reuse }}
+          DS_CONTENT_SHA: ${{ steps.resolve.outputs.ds_content_sha }}
+          FRONTEND_RUN_ID: ${{ steps.resolve.outputs.frontend_run_id }}
+        run: bash .github/scripts/entry-guard-lookup.sh
 
   # Copies a runtime reused from another run into this run under this commit's names: mobile-sdk-e2e.yml needs both in one run.
   republish_runtime:
@@ -462,6 +486,7 @@ jobs:
         env:
           NODE_OPTIONS: "--max-old-space-size=8192"
           GIT_HASH_OVERRIDE: ${{ github.sha }}
+          ENTRY_REPORT: "true"
           # Builds the exact content commit the web key was computed from (the script accepts a SHA as ref).
           DS_CONTENT_REF: ${{ needs.resolve_binary.outputs.ds_content_sha || 'main' }}
         run: |
@@ -481,6 +506,7 @@ jobs:
             wait "$NPM_PID"
             test -f /tmp/dist/index.html
             (cd web && npm run check:bundle-budget)
+            (cd web && node scripts/bundle-delta.mjs report dist .bundle-report/report.json)
           fi
           mkdir -p marker && echo "${{ github.sha }}" > marker/sha
 
@@ -511,6 +537,16 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+      # Keyed by the web tree, so a run that reuses this frontend finds the report that describes it.
+      - name: Upload entry report
+        if: env.BUILD_FRONTEND == 'true' && needs.resolve_binary.outputs.head_report_name != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ needs.resolve_binary.outputs.head_report_name }}
+          path: web/.bundle-report/report.json
+          retention-days: 7
+          if-no-files-found: error
+
       - name: Upload frontend key marker
         if: env.BUILD_FRONTEND == 'true' && needs.resolve_binary.outputs.web_key != ''
         uses: actions/upload-artifact@v4
@@ -519,6 +555,129 @@ jobs:
           path: marker/sha
           retention-days: 1
           overwrite: true
+
+  # No report exists for the commit this PR is merged onto: build only its web, beside build_binary, so the guard can compare.
+  base_entry_report:
+    timeout-minutes: 30
+    name: base_entry_report
+    needs: [resolve_binary]
+    if: needs.resolve_binary.outputs.base_build == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.resolve_binary.outputs.base_sha }}
+      - uses: ./.github/actions/github-auth
+      # The first PR that adds the guard is compared with a commit that has no report tooling: a marker says so.
+      - name: Check the base for report tooling
+        id: tooling
+        run: |
+          if [ -f web/scripts/bundle-delta.mjs ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else
+            mkdir -p web/.bundle-report && echo '{"version":0}' > web/.bundle-report/report.json
+            echo "::notice::The base commit has no entry report tooling; the entry is not compared."
+          fi
+      - uses: actions/setup-node@v7
+        if: steps.tooling.outputs.present == 'true'
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - if: steps.tooling.outputs.present == 'true'
+        run: cd web && npm ci
+      - name: Build the base web and write its entry report
+        if: steps.tooling.outputs.present == 'true'
+        env:
+          NODE_OPTIONS: "--max-old-space-size=8192"
+          ENTRY_REPORT: "true"
+          # The head's content commit, so a PR is never charged for content that moved between the two builds.
+          DS_CONTENT_REF: ${{ needs.resolve_binary.outputs.ds_content_sha || 'main' }}
+        run: |
+          cd web
+          npm run build
+          node scripts/bundle-delta.mjs report dist .bundle-report/report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ needs.resolve_binary.outputs.base_report_name }}
+          path: web/.bundle-report/report.json
+          retention-days: 7
+          if-no-files-found: error
+
+  entry_guard:
+    timeout-minutes: 10
+    name: entry_guard
+    needs: [resolve_binary, build_binary, base_entry_report]
+    if: >-
+      !cancelled() &&
+      needs.resolve_binary.result == 'success' &&
+      github.event_name == 'pull_request' &&
+      needs.resolve_binary.outputs.unchanged != 'true' &&
+      contains(fromJSON('["success","skipped"]'), needs.build_binary.result) &&
+      needs.base_entry_report.result != 'cancelled'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: |
+            web/scripts
+            web/src/utils
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Download the head report
+        if: needs.resolve_binary.outputs.head_report_run_id != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v5
+        with:
+          name: ${{ needs.resolve_binary.outputs.head_report_name }}
+          path: head
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ needs.resolve_binary.outputs.head_report_run_id }}
+      - name: Download the base report
+        continue-on-error: true
+        uses: actions/download-artifact@v5
+        with:
+          name: ${{ needs.resolve_binary.outputs.base_report_name }}
+          path: base
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ needs.resolve_binary.outputs.base_report_run_id }}
+      # Read now, not from the event: adding the label does not rebuild, the author re-runs this job.
+      - name: Read the PR's labels
+        id: labels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          labels="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '.labels | map(.name) | tojson' 2>/dev/null)" || {
+            echo "::warning title=Entry bundle::Could not read the PR's labels; the override label is not applied."
+            labels='[]'
+          }
+          echo "labels=$labels" >> "$GITHUB_OUTPUT"
+      - name: Compare the entry bundle with the base commit's
+        env:
+          ENTRY_LABELS: ${{ steps.labels.outputs.labels }}
+          HEAD_REPORT: ${{ needs.resolve_binary.outputs.head_report_name }}
+          BASE_REPORT: ${{ needs.resolve_binary.outputs.base_report_name }}
+          BASE_BUILD_RESULT: ${{ needs.base_entry_report.result }}
+        run: |
+          # A comparison that cannot be made fails: only a base without report tooling (a marker report) is let through.
+          fail() {
+            printf '### Entry bundle: ❌ not compared\n\n%s\n' "$1" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=Entry bundle::$1"
+            exit 1
+          }
+          [ "$BASE_BUILD_RESULT" != failure ] || fail "The base commit's web build failed, so the entry bundle could not be compared. Re-run the failed jobs."
+          [ -f head/report.json ] || fail "No entry report ${HEAD_REPORT} for this build (expired, or the lookup failed). Re-run all jobs."
+          [ -f base/report.json ] || fail "The base commit's entry report ${BASE_REPORT} could not be downloaded. Re-run all jobs."
+          node web/scripts/bundle-delta.mjs diff base/report.json head/report.json
 
   # Build the shard matrix from tests/ui-testing/ci-matrix/ci_matrix.json (single source of truth,
   # shared with ENT via build-ci-matrix.js). Runs under the same gate as build_binary so
@@ -544,7 +703,7 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           filter: blob:none
       - name: Selection contract tests
-        run: node --test .github/scripts/build-ci-matrix.test.js .github/scripts/e2e-results-tree.test.js
+        run: node --test .github/scripts/build-ci-matrix.test.js .github/scripts/e2e-results-tree.test.js .github/scripts/entry-guard-lookup.test.js
       - id: gen
         env:
           # Smoke selection runs on PR pushes; the merge queue no longer runs Playwright, so the
@@ -1410,6 +1569,7 @@ jobs:
         check_changes,
         resolve_binary,
         build_binary,
+        entry_guard,
         generate_matrix,
         prior_pass,
         ui_integration_tests,
@@ -1450,6 +1610,12 @@ jobs:
             echo "::notice title=Playwright tests skipped::No Playwright-relevant changes — suite did not run."
             echo "### ⏭️ Playwright suite skipped — no Playwright-relevant changes in this PR, so no tests ran." >> "$GITHUB_STEP_SUMMARY"
             exit 0
+          fi
+
+          # The entry-size verdict is not part of a shard, so an earlier passing run does not cover it.
+          if [ "${{ needs.entry_guard.result }}" = "failure" ]; then
+            echo "entry_guard failed: the entry bundle grew too much, see its summary"
+            exit 1
           fi
 
           # prior_pass matched the tested commit and every selected shard, so the earlier verdict stands.
