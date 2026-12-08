@@ -174,6 +174,27 @@ describe("initBrowserRum", () => {
     consoleError.mockRestore();
   });
 
+  it("initialises once when a second config arrives while the SDK chunk is loading", async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    vi.doMock("@openobserve/browser-rum", async () => {
+      await gate;
+      return { openobserveRum: { init: rumInit } };
+    });
+    const { initBrowserRum } = await import("./initBrowserRum");
+
+    expect(initBrowserRum(RUM, "")).toBe(true);
+    expect(initBrowserRum({ ...RUM }, "")).toBe(true);
+    expect(rumInit).not.toHaveBeenCalled();
+    release();
+    await vi.waitFor(() => expect(rumInit).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(rumInit).toHaveBeenCalledTimes(1);
+    expect(logsInit).toHaveBeenCalledTimes(1);
+    vi.doMock("@openobserve/browser-rum", () => ({ openobserveRum: { init: rumInit } }));
+  });
+
   it("reads RUM as on while the SDK chunk loads, and off again if it fails to load", async () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
     vi.doMock("@openobserve/browser-rum", () => {

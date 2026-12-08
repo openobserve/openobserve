@@ -20,6 +20,9 @@ export default {
   track(event: string, properties?: object) {
     // RUM already records every click wherever it runs, so a named action adds no new data; telemetry_enabled only gates third-party analytics.
     if (!isBrowserRumStarted()) return;
-    callRum((rum) => rum.addAction(event, properties));
+    // The SDK declines to init when something else injects RUM, so ask it again once it has loaded.
+    callRum((rum) => {
+      if (rum.getInitConfiguration()) rum.addAction(event, properties);
+    });
   },
 };
