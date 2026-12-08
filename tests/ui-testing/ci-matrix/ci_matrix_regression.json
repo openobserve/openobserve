@@ -254,7 +254,8 @@
       "logs-search-around-download.spec.js",
       "logs-return-restores-search.spec.js",
       "logs-relative-range-pagination.spec.js",
-      "logs-histogram-brush-range.spec.js"
+      "logs-histogram-brush-range.spec.js",
+      "logs-3800-null-rows-in-sql-results.spec.js"
     ],
     "disabled": []
   },

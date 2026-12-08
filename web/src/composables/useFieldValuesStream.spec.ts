@@ -340,6 +340,57 @@ describe("logs request parity", () => {
     ]);
   });
 
+  describe("the group of rows where the field is missing", () => {
+    const answer = (values: any[]) => {
+      const { fetchFieldValues, fieldValues } = useFieldValuesStream(gt);
+      fetchFieldValues({ ...LOGS_FIELD_VALUES_PARITY.keyword[0] });
+      const { payload, handlers } = lastCall();
+      handlers.data(payload, {
+        type: "search_response_hits",
+        content: { results: { hits: [{ values }] } },
+      });
+      return fieldValues.value.level.values;
+    };
+
+    it("shows a hit with only zo_sql_num as the missing-value row, never the text undefined", () => {
+      const values = answer([{ zo_sql_num: 4 }, hit("a", 1)]);
+      expect(values).toEqual([
+        { key: MISSING_VALUE_KEY, label: "", count: 4 },
+        { key: "a", count: 1 },
+      ]);
+      expect(values.map((v) => v.key)).not.toContain("undefined");
+    });
+
+    it("treats a null zo_sql_key like an absent one", () => {
+      expect(answer([{ zo_sql_key: null, zo_sql_num: 2 }])).toEqual([
+        { key: MISSING_VALUE_KEY, label: "", count: 2 },
+      ]);
+    });
+
+    it("keeps normal keys unchanged and keeps the text null apart from the missing row", () => {
+      expect(answer([hit("error", 3), hit("null", 2), hit("undefined", 1)])).toEqual([
+        { key: "error", count: 3 },
+        { key: "null", count: 2 },
+        { key: "undefined", count: 1 },
+      ]);
+    });
+
+    it("merges an empty-string value and the absent group into one row with the summed count", () => {
+      expect(answer([hit("", 5), { zo_sql_num: 3 }, hit("a", 1)])).toEqual([
+        { key: MISSING_VALUE_KEY, label: "", count: 8 },
+        { key: "a", count: 1 },
+      ]);
+    });
+
+    it("keeps the absent group out of autocomplete capture", () => {
+      mockCaptureFromValuesApi.mockClear();
+      answer([{ zo_sql_num: 4 }, hit("a", 1)]);
+      expect(mockCaptureFromValuesApi).toHaveBeenCalledWith(expect.anything(), expect.any(String), [
+        { key: "a", count: 1 },
+      ]);
+    });
+  });
+
   it("reads an enrichment table around the documents it holds, five minutes either side, in whole milliseconds", () => {
     expect(
       enrichmentValuesRange({ doc_time_min: 1700000000000000, doc_time_max: 1700003600000000 }),
