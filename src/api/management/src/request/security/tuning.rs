@@ -1221,7 +1221,7 @@ mod tests {
         for (id, alert) in [(&joined, join_alert), (&plain, plain_alert)] {
             common::infra::config::ALERTS.write().await.insert(
                 db::alerts::alert::cache_alert_key(&org, id),
-                (Folder::default(), alert),
+                (Folder::default(), std::sync::Arc::new(alert)),
             );
         }
         let exception = |alert_id: &str| {

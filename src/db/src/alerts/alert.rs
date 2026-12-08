@@ -566,6 +566,15 @@ pub async fn get_shared_alert_from_cache(org_id: &str, alert_id: &str) -> Option
         .map(|(_, alert)| alert.clone())
 }
 
+/// The cached alert's folder id, read without copying the alert or its folder.
+pub async fn get_cached_folder_id(org_id: &str, alert_id: &str) -> Option<String> {
+    ALERTS
+        .read()
+        .await
+        .get(&cache_alert_key(org_id, alert_id))
+        .map(|(folder, _)| folder.folder_id.clone())
+}
+
 /// Resolve a tag filter to the set of alert IDs carrying **every** tag (PT-8).
 ///
 /// Lives here because this module owns the `ALERTS` cache; the infra layer

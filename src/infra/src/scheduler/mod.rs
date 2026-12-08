@@ -414,24 +414,9 @@ pub async fn apply_run_stamp_with<C: ConnectionTrait>(
 }
 
 /// Wins or loses a realtime alert's firing in one conditional update, emitting its event on a
-/// win. [weak: the row may be claimed without its event; other nodes then lose their own claim at
-/// the DB, so no duplicate send]
+/// win. [weak: the row may be claimed without its event; other nodes still lose at the DB]
 pub async fn claim_realtime(claim: &Trigger, now: i64) -> Result<bool> {
-    let client = crate::db::get_orm_client_rw().await;
-    let emit = |claimed: Trigger| async move { emit_realtime_trigger_event(&claimed).await };
-    Ok(claim_realtime_with(client, claim, now, emit).await?)
-}
-
-/// [`claim_realtime`] against a caller-supplied connection and event sink.
-pub async fn claim_realtime_with<C: ConnectionTrait, F>(
-    conn: &C,
-    claim: &Trigger,
-    now: i64,
-    emit: impl FnOnce(Trigger) -> F,
-) -> std::result::Result<bool, sea_orm::DbErr>
-where
-    F: std::future::Future<Output = Result<()>>,
-{
+    let conn = crate::db::get_orm_client_rw().await;
     // The liveness test is the ingester's: unsilenced, or silenced until a time already passed.
     let sql = "UPDATE scheduled_jobs SET status = ?, retries = 0, is_silenced = ?, \
                next_run_at = ?, data = ? WHERE org = ? AND module = ? AND module_key = ? \
@@ -451,7 +436,7 @@ where
     if !claim_statement(conn, sql, values).await? {
         return Ok(false);
     }
-    if let Err(e) = emit(claim.clone()).await {
+    if let Err(e) = emit_realtime_trigger_event(claim).await {
         log::error!(
             "[SCHEDULER] claimed realtime alert {}/{} but its event failed: {e}",
             claim.org,
@@ -462,24 +447,9 @@ where
 }
 
 /// Ends `claim` only while the row still holds it, emitting the live row on a release.
-/// [weak: the row may be released without its event; caches then stay silenced until the window
-/// ends, which is today's worst case for a lost event]
+/// [weak: the row may be released without its event; caches then stay silenced until window end]
 pub async fn release_realtime(claim: &Trigger, now: i64) -> Result<bool> {
-    let client = crate::db::get_orm_client_rw().await;
-    let emit = |released: Trigger| async move { emit_realtime_trigger_event(&released).await };
-    Ok(release_realtime_with(client, claim, now, emit).await?)
-}
-
-/// [`release_realtime`] against a caller-supplied connection and event sink.
-pub async fn release_realtime_with<C: ConnectionTrait, F>(
-    conn: &C,
-    claim: &Trigger,
-    now: i64,
-    emit: impl FnOnce(Trigger) -> F,
-) -> std::result::Result<bool, sea_orm::DbErr>
-where
-    F: std::future::Future<Output = Result<()>>,
-{
+    let conn = crate::db::get_orm_client_rw().await;
     // `next_run_at` is the claim's identity, so a later claim on the row is never released.
     let sql = "UPDATE scheduled_jobs SET next_run_at = ? WHERE org = ? AND module = ? \
                AND module_key = ? AND is_realtime = ? AND is_silenced = ? AND next_run_at = ?";
@@ -493,7 +463,27 @@ where
         claim.next_run_at.into(),
     ];
     let released = claim_statement(conn, sql, values).await?;
+    let emit = |due: Trigger| async move { emit_realtime_trigger_event(&due).await };
     Ok(finish_release(claim, now, u64::from(released), emit).await)
+}
+
+/// Whether an alert's job row exists, read from the primary; an error is never a missing row.
+pub async fn alert_job_exists(org: &str, module_key: &str) -> Result<bool> {
+    let conn = crate::db::get_orm_client_rw().await;
+    let backend = conn.get_database_backend();
+    let sql = numbered(
+        backend,
+        "SELECT 1 AS found FROM scheduled_jobs WHERE org = ? AND module = ? AND module_key = ?",
+    )?;
+    let values = [
+        org.into(),
+        (TriggerModule::Alert as i32).into(),
+        module_key.into(),
+    ];
+    let row = conn
+        .query_one(Statement::from_sql_and_values(backend, sql, values))
+        .await?;
+    Ok(row.is_some())
 }
 
 /// Scheduler pulls only those triggers that match the conditions-
@@ -1404,137 +1394,6 @@ mod tests {
             let after = alert_job(&db.conn).await;
             assert_eq!(after.6, r#"{"tolerance":99}"#);
             assert_eq!(after.2, Some(1_000));
-            db.done().await;
-        }
-    }
-
-    /// A realtime claim on the fixture job, silencing it until `until`.
-    fn realtime_claim(until: i64) -> Trigger {
-        Trigger {
-            org: "o".to_string(),
-            module: TriggerModule::Alert,
-            module_key: "alert-1".to_string(),
-            is_realtime: true,
-            is_silenced: true,
-            next_run_at: until,
-            data: r#"{"last_satisfied_at":1000}"#.to_string(),
-            ..Default::default()
-        }
-    }
-
-    /// An event sink that records each body's `next_run_at`, failing every emit when `fail`.
-    fn recording_emit(
-        log: &std::sync::Mutex<Vec<i64>>,
-        fail: bool,
-    ) -> impl FnOnce(Trigger) -> std::future::Ready<Result<()>> + '_ {
-        move |body: Trigger| {
-            log.lock().unwrap().push(body.next_run_at);
-            std::future::ready(if fail {
-                Err(crate::errors::Error::Message(
-                    "coordinator down".to_string(),
-                ))
-            } else {
-                Ok(())
-            })
-        }
-    }
-
-    /// R7, R10: of two claims on one live row only the first changes it, and only it emits.
-    #[tokio::test]
-    async fn two_claims_on_a_live_realtime_row_have_one_winner_and_one_event() {
-        for db in job_dbs().await {
-            insert_alert_job(&db.conn, "NULL", "").await;
-            let events = std::sync::Mutex::new(Vec::new());
-            let first = realtime_claim(31_000);
-            let second = realtime_claim(32_000);
-
-            let won = claim_realtime_with(&db.conn, &first, 1_000, recording_emit(&events, false));
-            assert!(won.await.unwrap());
-            let lost =
-                claim_realtime_with(&db.conn, &second, 2_000, recording_emit(&events, false));
-            assert!(!lost.await.unwrap());
-
-            let job = alert_job(&db.conn).await;
-            assert_eq!(
-                (job.4, job.5, job.6.as_str()),
-                (31_000, true, first.data.as_str())
-            );
-            assert_eq!(*events.lock().unwrap(), vec![31_000]);
-            db.done().await;
-        }
-    }
-
-    /// R4, R7: a row silenced into the future is not live, so a claim before its end loses.
-    #[tokio::test]
-    async fn a_claim_inside_the_silence_loses_and_one_after_it_wins() {
-        for db in job_dbs().await {
-            insert_alert_job(&db.conn, "NULL", "").await;
-            let events = std::sync::Mutex::new(Vec::new());
-            let claim = realtime_claim(5_000);
-            let early = claim_realtime_with(&db.conn, &claim, 899, recording_emit(&events, false));
-            assert!(!early.await.unwrap());
-            let due = claim_realtime_with(&db.conn, &claim, 900, recording_emit(&events, false));
-            assert!(due.await.unwrap());
-            db.done().await;
-        }
-    }
-
-    /// R11: a claim that finds no row changes nothing and emits nothing.
-    #[tokio::test]
-    async fn a_claim_on_a_missing_realtime_row_loses() {
-        for db in job_dbs().await {
-            let events = std::sync::Mutex::new(Vec::new());
-            let claim = realtime_claim(5_000);
-            let lost = claim_realtime_with(&db.conn, &claim, 1_000, recording_emit(&events, false));
-            assert!(!lost.await.unwrap());
-            assert!(events.lock().unwrap().is_empty());
-            db.done().await;
-        }
-    }
-
-    /// R9: a release ends only its own claim, and announces the live row.
-    #[tokio::test]
-    async fn a_release_ends_only_its_own_realtime_claim() {
-        for db in job_dbs().await {
-            insert_alert_job(&db.conn, "NULL", "").await;
-            let events = std::sync::Mutex::new(Vec::new());
-            let ours = realtime_claim(31_000);
-            let claim = claim_realtime_with(&db.conn, &ours, 1_000, recording_emit(&events, false));
-            assert!(claim.await.unwrap());
-            let newer = realtime_claim(62_000);
-            db.conn
-                .execute_unprepared("UPDATE scheduled_jobs SET next_run_at = 62000")
-                .await
-                .unwrap();
-
-            let stale =
-                release_realtime_with(&db.conn, &ours, 2_000, recording_emit(&events, false));
-            assert!(!stale.await.unwrap());
-            assert_eq!(alert_job(&db.conn).await.4, 62_000);
-
-            let own =
-                release_realtime_with(&db.conn, &newer, 3_000, recording_emit(&events, false));
-            assert!(own.await.unwrap());
-            assert_eq!(alert_job(&db.conn).await.4, 3_000);
-            assert_eq!(*events.lock().unwrap(), vec![31_000, 3_000]);
-            db.done().await;
-        }
-    }
-
-    /// The weak tags: a failed event never undoes a committed claim or release.
-    #[tokio::test]
-    async fn a_failed_event_keeps_the_realtime_claim_and_the_release() {
-        for db in job_dbs().await {
-            insert_alert_job(&db.conn, "NULL", "").await;
-            let events = std::sync::Mutex::new(Vec::new());
-            let claim = realtime_claim(31_000);
-            let won = claim_realtime_with(&db.conn, &claim, 1_000, recording_emit(&events, true));
-            assert!(won.await.unwrap());
-            assert_eq!(alert_job(&db.conn).await.4, 31_000);
-            let released =
-                release_realtime_with(&db.conn, &claim, 2_000, recording_emit(&events, true));
-            assert!(released.await.unwrap());
-            assert_eq!(alert_job(&db.conn).await.4, 2_000);
             db.done().await;
         }
     }

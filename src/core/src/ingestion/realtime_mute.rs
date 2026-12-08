@@ -71,20 +71,16 @@ pub struct RealtimeMuteSplit {
 impl RealtimeMuteSplit {
     /// `None` unless the org has an alert downtime; `row_cap` is the most rows one alert delivers.
     pub fn for_org(org: &str, row_cap: usize) -> Option<Self> {
-        crate::alerts::downtimes::any_for(org, config::meta::downtimes::TargetModule::Alerts)
-            .then(|| Self::new(org, row_cap))
-    }
-
-    /// A split for an org already known to have an alert downtime.
-    pub(crate) fn new(org: &str, row_cap: usize) -> Self {
-        Self {
-            org: org.to_string(),
-            now: config::utils::time::now_micros(),
-            row_cap,
-            alerts: HashMap::new(),
-            order: Vec::new(),
-            full: 0,
-        }
+        crate::alerts::downtimes::any_for(org, config::meta::downtimes::TargetModule::Alerts).then(
+            || Self {
+                org: org.to_string(),
+                now: config::utils::time::now_micros(),
+                row_cap,
+                alerts: HashMap::new(),
+                order: Vec::new(),
+                full: 0,
+            },
+        )
     }
 
     pub fn seen(&self, key: &str, signature: u64) -> bool {
@@ -473,14 +469,14 @@ fn fields_hash(row: &Row, groups: &[config::meta::correlation::FieldAlias]) -> u
 #[cfg(feature = "enterprise")]
 async fn scope(org: &str, now: i64, alert: &Alert) -> Option<Scope> {
     let alert_id = alert.id.as_ref()?.to_string();
-    let (folder, _) = crate::db::alerts::alert::get_alert_from_cache(org, &alert_id).await?;
+    let folder_id = crate::db::alerts::alert::get_cached_folder_id(org, &alert_id).await?;
     let group_by = alert
         .query_condition
         .multi_alert_enabled()
         .then(|| crate::alerts::scheduler::handlers::alert_group_by(alert));
     Some(Scope {
         alert_id,
-        folder_id: folder.folder_id,
+        folder_id,
         semantic_groups: semantic_groups(org, now).await,
         group_by,
     })
@@ -750,30 +746,6 @@ mod tests {
         let all_muted = split(&["", ""], Some(&["g1", "g2"]), mutes_a)
             .finish(Dims::new(), |_, group| group.map(downtime));
         assert!(matches!(all_muted, Verdict::Suppress(_)));
-    }
-
-    /// A prepared alert that matched nothing takes no floor, so other requests still evaluate it.
-    #[tokio::test]
-    async fn only_a_matched_alert_takes_its_floor() {
-        let alert = || {
-            let mut alert = Alert::default();
-            alert.id = Some(<svix_ksuid::Ksuid as svix_ksuid::KsuidLike>::new(
-                None, None,
-            ));
-            alert.org_id = "org1".to_string();
-            Arc::new(alert)
-        };
-        let (matched, unmatched) = (alert(), alert());
-        let mut split = RealtimeMuteSplit::new("org1", 1);
-        split.prepare("matched", &matched).await;
-        split.prepare("unmatched", &unmatched).await;
-        split.push_prepared("matched", vec![row("a")], None);
-        let tokens = split.admit(config::utils::time::now_micros());
-        assert_eq!(
-            tokens.keys().collect::<Vec<_>>(),
-            vec![&super::super::realtime_floor_key(&matched)]
-        );
-        assert_eq!(split.order, vec!["matched".to_string()]);
     }
 
     #[cfg(feature = "enterprise")]

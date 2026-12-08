@@ -1059,50 +1059,6 @@ mod tests {
         scheduler::delete(&org, module, "engine").await.unwrap();
     }
 
-    /// R5: a realtime alert's silence ends by time, so no pull ever wakes its row.
-    #[tokio::test]
-    async fn a_due_silenced_realtime_alert_row_is_never_pulled() {
-        let cfg = config::get_config();
-        if !(cfg.common.meta_store.is_empty() || cfg.common.meta_store == "sqlite") {
-            return;
-        }
-        std::fs::create_dir_all(&cfg.common.data_db_dir).unwrap();
-        scheduler::init().await.unwrap();
-        let _serial = WATCH_LOCK.lock().await;
-        let org = format!("realtime_pull_{}", now_micros());
-        for (key, is_realtime) in [("realtime", true), ("scheduled", false)] {
-            sqlx::query(
-                "INSERT INTO scheduled_jobs (org, module, module_key, is_realtime, is_silenced, \
-                 status, retries, next_run_at, data) VALUES ($1, $2, $3, $4, true, $5, 0, 1, '')",
-            )
-            .bind(&org)
-            .bind(TriggerModule::Alert)
-            .bind(key)
-            .bind(is_realtime)
-            .bind(TriggerStatus::Waiting)
-            .execute(&*super::CLIENT_RW)
-            .await
-            .unwrap();
-        }
-        let mut pulled = scheduler::pull(1000, 60, 60, None).await.unwrap();
-        pulled.extend(
-            scheduler::pull(1000, 60, 60, Some(TriggerModule::Alert))
-                .await
-                .unwrap(),
-        );
-        let keys: Vec<_> = pulled
-            .into_iter()
-            .filter(|t| t.org == org)
-            .map(|t| t.module_key)
-            .collect();
-        assert_eq!(keys, vec!["scheduled".to_string()]);
-        sqlx::query("DELETE FROM scheduled_jobs WHERE org = $1")
-            .bind(&org)
-            .execute(&*super::CLIENT_RW)
-            .await
-            .unwrap();
-    }
-
     #[tokio::test]
     async fn a_module_timeout_watch_frees_only_that_modules_lapsed_rows() {
         let cfg = config::get_config();

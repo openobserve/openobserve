@@ -12478,7 +12478,7 @@ mod tests {
             crate::common::infra::config::ALERTS
                 .write()
                 .await
-                .extend([(key, (Default::default(), alert))]);
+                .extend([(key, (Default::default(), std::sync::Arc::new(alert)))]);
         }
 
         #[test]
@@ -13211,7 +13211,10 @@ mod tests {
                 let mut alert = alert.clone();
                 alert.context_attributes =
                     detection.then(|| [(SIEM_ATTRIBUTE.into(), "true".into())].into());
-                let entry = (key.clone(), (Default::default(), alert.clone()));
+                let entry = (
+                    key.clone(),
+                    (Default::default(), std::sync::Arc::new(alert.clone())),
+                );
                 async move {
                     let mut alerts = common::infra::config::ALERTS.write().await;
                     alerts.extend([entry]);
@@ -13590,7 +13593,7 @@ mod tests {
             let mut definition = Alert::default();
             definition.destinations = vec![format!("{alert}-dest")];
             let key = db::alerts::alert::cache_alert_key(&org, alert);
-            let entry = (key, (Default::default(), definition));
+            let entry = (key, (Default::default(), std::sync::Arc::new(definition)));
             common::infra::config::ALERTS.write().await.extend([entry]);
         }
         // Until the verdict the joined alert is an ordinary member.
@@ -16108,7 +16111,7 @@ mod tests {
         }
         common::infra::config::ALERTS.write().await.insert(
             crate::db::alerts::alert::cache_alert_key(&org, &alert.get_unique_key()),
-            (Default::default(), alert.clone()),
+            (Default::default(), std::sync::Arc::new(alert.clone())),
         );
         let now = config::utils::time::now_micros();
         let pending = |case: String| {
@@ -16315,7 +16318,7 @@ mod tests {
             );
             common::infra::config::ALERTS.write().await.insert(
                 db::alerts::alert::cache_alert_key(&org, &early.get_unique_key()),
-                (Default::default(), early.clone()),
+                (Default::default(), std::sync::Arc::new(early.clone())),
             );
             let mut landed = Vec::new();
             for i in 0..6 {
@@ -16568,7 +16571,7 @@ mod tests {
             let alert = alert.clone();
             async move {
                 let mut cache = common::infra::config::ALERTS.write().await;
-                cache.insert(key, (Default::default(), alert));
+                cache.insert(key, (Default::default(), std::sync::Arc::new(alert)));
             }
         };
         let per_entity = [("siem_case_grouping", "entity")];
