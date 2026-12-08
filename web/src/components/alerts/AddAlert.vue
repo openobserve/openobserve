@@ -1328,6 +1328,7 @@ import {
   type AlertFormEmit,
 } from "@/composables/useAlertForm";
 import { prefillWarningText } from "@/utils/alerts/alertPrefill";
+import { editVersionOf } from "@/utils/alerts/alertPayload";
 import { useAlertEditorDraft } from "@/composables/alerts/useAlertEditorDraft";
 import { useCalibrationHandoff } from "@/composables/alerts/useCalibrationHandoff";
 import EditorDraftDialogs from "@/components/common/drafts/EditorDraftDialogs.vue";
@@ -2080,14 +2081,26 @@ export default defineComponent({
       enabled: () => isEditingAlert.value,
       ready: alertForm.formReady,
     });
+    // The enable write moves the alert's version but sends no ETag; without a re-read the next Save conflicts.
+    const onEnabledSaved = async (enabled: boolean) => {
+      alertForm.setF("enabled", enabled);
+      unsaved.acceptSaved("enabled", enabled);
+      try {
+        const res = await alertsService.get_by_alert_id(
+          store.state.selectedOrganization.identifier,
+          editAlertId.value,
+          editFolderId.value,
+        );
+        alertForm.editVersion.value = editVersionOf(res.data);
+      } catch {
+        // A failed read keeps the old version; Save then offers the conflict reload.
+      }
+    };
     const editHeader = useAlertEditHeader({
       alertId: () => (isEditingAlert.value ? editAlertId.value : ""),
       name: () => String(unsaved.baseline.value?.name ?? alertForm.formData.value?.name ?? ""),
       folderId: () => editFolderId.value,
-      onEnabledSaved: (enabled) => {
-        alertForm.setF("enabled", enabled);
-        unsaved.acceptSaved("enabled", enabled);
-      },
+      onEnabledSaved: (enabled) => void onEnabledSaved(enabled),
     });
     const discardChanges = async () => {
       const saved = unsaved.baseline.value;
@@ -2934,6 +2947,7 @@ export default defineComponent({
       intentHelpersTarget,
       sectionErrorText,
       formTab,
+      onEnabledSaved,
       formTabs,
       optionalItems,
       optionalSummary,

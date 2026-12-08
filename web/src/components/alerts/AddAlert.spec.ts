@@ -1595,6 +1595,25 @@ describe("AddAlert (OForm owner)", () => {
       expect(wrapper.vm.editVersion).toBe('"1765000000000002"');
     });
 
+    it("re-reads the version after the header switch, so the next save does not conflict", async () => {
+      vi.spyOn(alertsService, "get_by_alert_id").mockResolvedValue({
+        data: { version: 1765000000000003 },
+      } as any);
+      wrapper = mountAlert({
+        isUpdated: true,
+        modelValue: stored(),
+        destinations: [{ name: "email" }],
+      });
+      await flushPromises();
+
+      await wrapper.vm.onEnabledSaved(false);
+      await wrapper.vm.form.handleSubmit();
+      await flushPromises();
+
+      const [, , , version] = (alertsService.update_by_alert_id as any).mock.calls[0];
+      expect(version).toBe('"1765000000000003"');
+    });
+
     it("on a conflict offers a reload that reopens the editor from the stored alert", async () => {
       (alertsService.update_by_alert_id as any).mockRejectedValueOnce(conflict);
       const reload = vi.fn();
