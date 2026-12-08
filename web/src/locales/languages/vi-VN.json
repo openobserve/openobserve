@@ -8219,7 +8219,8 @@
       "panelDot": "Có thay đổi chưa lưu trong trình duyệt này",
       "panelActionsDot": "Thao tác cho {title} · bản nháp chưa lưu",
       "keepFailed": "Không thể giữ bản nháp vì bộ nhớ của trình duyệt này đã đầy hoặc không khả dụng. Hãy lưu panel hoặc hủy thay đổi.",
-      "panelMissingOnSave": "Panel này không còn tồn tại trên dashboard. Hãy tải lại dashboard và thêm lại panel."
+      "panelMissingOnSave": "Panel này không còn tồn tại trên dashboard. Hãy tải lại dashboard và thêm lại panel.",
+      "tabMissingOnSave": "Tab này không còn trên bảng điều khiển nữa. Hãy chọn một tab khác và thử lại."
     },
     "sortByClear": "Xóa sắp xếp",
     "sortByAsc": "Sắp xếp tăng dần",
@@ -22756,7 +22757,8 @@
     },
     "visualizeLogsQuery": {
       "selectAllNotSupported": "Truy vấn Select * không được hỗ trợ cho trực quan hóa.",
-      "fixErrorsAndRetry": "Có một số lỗi, vui lòng sửa và thử lại"
+      "fixErrorsAndRetry": "Có một số lỗi, vui lòng sửa và thử lại",
+      "histogramQueryUnavailable": "Chưa thể thêm biểu đồ này. Hãy chuyển sang Nhật ký, chạy tìm kiếm, rồi thêm từ Trực quan hóa."
     },
     "buildQueryPage": {
       "validationErrors": "Có một số lỗi, vui lòng sửa và thử lại",

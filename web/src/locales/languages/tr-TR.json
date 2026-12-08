@@ -8219,7 +8219,8 @@
       "panelDot": "Bu tarayıcıda kaydedilmemiş değişiklikler var",
       "panelActionsDot": "{title} için işlemler · kaydedilmemiş taslak",
       "keepFailed": "Bu tarayıcının depolama alanı dolu veya kullanılamıyor olduğundan taslak saklanamadı. Paneli kaydedin veya değişikliklerinizi atın.",
-      "panelMissingOnSave": "Bu panel artık panoda yok. Panoyu yeniden yükleyin ve paneli tekrar ekleyin."
+      "panelMissingOnSave": "Bu panel artık panoda yok. Panoyu yeniden yükleyin ve paneli tekrar ekleyin.",
+      "tabMissingOnSave": "Bu sekme artık gösterge panosunda mevcut değil. Başka bir sekme seçip tekrar deneyin."
     },
     "sortByClear": "Sıralamayı temizle",
     "sortByAsc": "Artan sırala",
@@ -22756,7 +22757,8 @@
     },
     "visualizeLogsQuery": {
       "selectAllNotSupported": "SELECT * sorgusu görselleştirme için desteklenmiyor.",
-      "fixErrorsAndRetry": "Bazı hatalar var, lütfen düzeltip tekrar deneyin."
+      "fixErrorsAndRetry": "Bazı hatalar var, lütfen düzeltip tekrar deneyin.",
+      "histogramQueryUnavailable": "Bu grafik henüz eklenemiyor. Günlükler'e geçin, aramayı çalıştırın ve ardından Görselleştir'den ekleyin."
     },
     "buildQueryPage": {
       "validationErrors": "Bazı hatalar var, lütfen düzeltip tekrar deneyin.",

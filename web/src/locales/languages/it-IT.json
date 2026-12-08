@@ -8219,7 +8219,8 @@
       "panelDot": "Modifiche non salvate in questo browser",
       "panelActionsDot": "Azioni per {title} · bozza non salvata",
       "keepFailed": "Impossibile conservare la bozza perché lo spazio di archiviazione di questo browser è pieno o non disponibile. Salva il pannello o elimina le modifiche.",
-      "panelMissingOnSave": "Questo pannello non esiste più nella dashboard. Ricarica la dashboard e aggiungilo di nuovo."
+      "panelMissingOnSave": "Questo pannello non esiste più nella dashboard. Ricarica la dashboard e aggiungilo di nuovo.",
+      "tabMissingOnSave": "Questa scheda non esiste più nella dashboard. Seleziona un'altra scheda e riprova."
     },
     "sortByClear": "Cancella ordinamento",
     "sortByAsc": "Ordina in modo crescente",
@@ -22756,7 +22757,8 @@
     },
     "visualizeLogsQuery": {
       "selectAllNotSupported": "La query SELECT * non è supportata per la visualizzazione.",
-      "fixErrorsAndRetry": "Ci sono alcuni errori, correggili e riprova."
+      "fixErrorsAndRetry": "Ci sono alcuni errori, correggili e riprova.",
+      "histogramQueryUnavailable": "Questo grafico non può ancora essere aggiunto. Passa a Log, esegui la ricerca, quindi aggiungilo da Visualizza."
     },
     "buildQueryPage": {
       "validationErrors": "Ci sono alcuni errori, correggili e riprova.",

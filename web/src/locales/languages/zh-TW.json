@@ -8219,7 +8219,8 @@
       "panelDot": "此瀏覽器中有未儲存的變更",
       "panelActionsDot": "{title} 的操作 · 未儲存的草稿",
       "keepFailed": "此瀏覽器的儲存空間已滿或無法使用，無法保留草稿。請儲存面板或捨棄變更。",
-      "panelMissingOnSave": "此面板已不在儀表板中。請重新載入儀表板並再次新增。"
+      "panelMissingOnSave": "此面板已不在儀表板中。請重新載入儀表板並再次新增。",
+      "tabMissingOnSave": "此分頁已不存在於儀表板上。請選擇其他分頁後再試一次。"
     },
     "sortByClear": "清除排序",
     "sortByAsc": "升冪排序",
@@ -22751,7 +22752,8 @@
     },
     "visualizeLogsQuery": {
       "selectAllNotSupported": "不支援視覺化的 Select * 查詢。",
-      "fixErrorsAndRetry": "存在一些錯誤，請修正後再試一次"
+      "fixErrorsAndRetry": "存在一些錯誤，請修正後再試一次",
+      "histogramQueryUnavailable": "尚無法新增此圖表。請切換至日誌、執行搜尋，然後從視覺化中新增。"
     },
     "buildQueryPage": {
       "validationErrors": "存在一些錯誤，請修正後再試一次",

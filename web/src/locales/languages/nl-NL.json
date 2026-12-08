@@ -8219,7 +8219,8 @@
       "panelDot": "Niet-opgeslagen wijzigingen in deze browser",
       "panelActionsDot": "Acties voor {title} · niet-opgeslagen concept",
       "keepFailed": "Het concept kon niet worden bewaard omdat de opslag van deze browser vol of niet beschikbaar is. Sla het paneel op of verwijder je wijzigingen.",
-      "panelMissingOnSave": "Dit paneel bestaat niet meer op het dashboard. Laad het dashboard opnieuw en voeg het opnieuw toe."
+      "panelMissingOnSave": "Dit paneel bestaat niet meer op het dashboard. Laad het dashboard opnieuw en voeg het opnieuw toe.",
+      "tabMissingOnSave": "Dit tabblad bestaat niet meer op het dashboard. Kies een ander tabblad en probeer het opnieuw."
     },
     "sortByClear": "Sortering wissen",
     "sortByAsc": "Oplopend sorteren",
@@ -22756,7 +22757,8 @@
     },
     "visualizeLogsQuery": {
       "selectAllNotSupported": "Select *-query wordt niet ondersteund voor visualisatie.",
-      "fixErrorsAndRetry": "Er zijn enkele fouten, corrigeer deze en probeer het opnieuw"
+      "fixErrorsAndRetry": "Er zijn enkele fouten, corrigeer deze en probeer het opnieuw",
+      "histogramQueryUnavailable": "Deze grafiek kan nog niet worden toegevoegd. Schakel over naar logs, voer de zoekopdracht uit en voeg de grafiek daarna toe via Visualiseren."
     },
     "buildQueryPage": {
       "validationErrors": "Er zijn enkele fouten, corrigeer deze en probeer het opnieuw",

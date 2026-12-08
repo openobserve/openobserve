@@ -8219,7 +8219,8 @@
       "panelDot": "Nicht gespeicherte Änderungen in diesem Browser",
       "panelActionsDot": "Aktionen für {title} · nicht gespeicherter Entwurf",
       "keepFailed": "Der Entwurf konnte nicht behalten werden, weil der Speicher dieses Browsers voll oder nicht verfügbar ist. Speichern Sie das Panel oder verwerfen Sie Ihre Änderungen.",
-      "panelMissingOnSave": "Dieses Panel existiert nicht mehr im Dashboard. Laden Sie das Dashboard neu und fügen Sie es erneut hinzu."
+      "panelMissingOnSave": "Dieses Panel existiert nicht mehr im Dashboard. Laden Sie das Dashboard neu und fügen Sie es erneut hinzu.",
+      "tabMissingOnSave": "Dieser Tab ist auf dem Dashboard nicht mehr vorhanden. Wählen Sie einen anderen Tab und versuchen Sie es erneut."
     },
     "sortByClear": "Sortierung aufheben",
     "sortByAsc": "Aufsteigend sortieren",
@@ -22756,7 +22757,8 @@
     },
     "visualizeLogsQuery": {
       "selectAllNotSupported": "SELECT *-Abfrage wird für die Visualisierung nicht unterstützt.",
-      "fixErrorsAndRetry": "Es sind einige Fehler aufgetreten, bitte beheben Sie diese und versuchen Sie es erneut"
+      "fixErrorsAndRetry": "Es sind einige Fehler aufgetreten, bitte beheben Sie diese und versuchen Sie es erneut",
+      "histogramQueryUnavailable": "Dieses Diagramm kann noch nicht hinzugefügt werden. Wechseln Sie zu Logs, führen Sie die Suche aus und fügen Sie es anschließend über Visualize hinzu."
     },
     "buildQueryPage": {
       "validationErrors": "Es sind einige Fehler aufgetreten, bitte beheben Sie diese und versuchen Sie es erneut",
