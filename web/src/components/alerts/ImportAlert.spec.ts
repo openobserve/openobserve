@@ -291,6 +291,27 @@ describe("ImportAlert Component - Comprehensive Function Tests", () => {
           expect(errors[0].message).toBe("alerts.import.nameExists");
         });
 
+        it("matches the name the way the server stores it, trimmed", async () => {
+          wrapper.vm.activeFolderAlerts = ["cpu-high"];
+          expect(await nameErrors(" cpu-high ")).toHaveLength(1);
+        });
+
+        it("waits for the folder's names before checking an import", async () => {
+          const mockAlertsService = await import("@/services/alerts");
+          vi.mocked(mockAlertsService.default.create_by_alert_id).mockClear();
+          wrapper.vm.activeFolderAlerts = [];
+          vi.mocked(mockAlertsService.default.listByFolderId).mockResolvedValueOnce({
+            data: { list: [{ name: "cpu-high" }] },
+          } as any);
+
+          await wrapper.vm.importJson({ jsonStr: JSON.stringify([{ name: "cpu-high" }]) });
+
+          expect(mockAlertsService.default.create_by_alert_id).not.toHaveBeenCalled();
+          expect(
+            wrapper.vm.alertErrorsToDisplay.flat().some((e: any) => e?.field === "alert_name"),
+          ).toBe(true);
+        });
+
         it("accepts a name the folder does not have", async () => {
           wrapper.vm.activeFolderAlerts = ["cpu-high"];
           expect(await nameErrors("cpu-low")).toEqual([]);
@@ -610,14 +631,31 @@ describe("ImportAlert Component - Comprehensive Function Tests", () => {
         expect(wrapper.vm.activeFolderAlerts).toEqual(["cached-alert", "new-alert"]);
       });
 
-      it("should handle API errors gracefully", async () => {
+      it("clears the names when the list cannot be read, so another folder's names never apply", async () => {
         const mockAlertsService = await import("@/services/alerts");
-        vi.mocked(mockAlertsService.default.listByFolderId).mockRejectedValue(
+        wrapper.vm.activeFolderAlerts = ["from-previous-folder"];
+        vi.mocked(mockAlertsService.default.listByFolderId).mockRejectedValueOnce(
           new Error("API Error"),
         );
 
-        // Use expect().rejects to properly handle async rejections
-        await expect(wrapper.vm.getActiveFolderAlerts("error-folder")).rejects.toThrow("API Error");
+        await wrapper.vm.getActiveFolderAlerts("error-folder");
+
+        expect(wrapper.vm.activeFolderAlerts).toEqual([]);
+      });
+
+      it("keeps the newest folder's names when an older reply lands last", async () => {
+        const mockAlertsService = await import("@/services/alerts");
+        let resolveOld: (v: any) => void = () => {};
+        vi.mocked(mockAlertsService.default.listByFolderId)
+          .mockImplementationOnce(() => new Promise((r) => (resolveOld = r)) as any)
+          .mockResolvedValueOnce({ data: { list: [{ name: "new-folder-alert" }] } } as any);
+
+        const older = wrapper.vm.getActiveFolderAlerts("old-folder");
+        await wrapper.vm.getActiveFolderAlerts("new-folder");
+        resolveOld({ data: { list: [{ name: "old-folder-alert" }] } });
+        await older;
+
+        expect(wrapper.vm.activeFolderAlerts).toEqual(["new-folder-alert"]);
       });
     });
   });
@@ -710,6 +748,21 @@ describe("ImportAlert Component - Comprehensive Function Tests", () => {
       expect(anomalyCreate).toHaveBeenCalledTimes(1);
       return anomalyCreate.mock.calls[0][1];
     };
+
+    it("asks for a new name when the folder already has one, like a regular alert", async () => {
+      const mockAlertsService = await import("@/services/alerts");
+      vi.mocked(mockAlertsService.default.listByFolderId).mockResolvedValueOnce({
+        data: { list: [{ name: "cpu_anomaly" }] },
+      } as any);
+      anomalyCreate.mockClear();
+
+      await wrapper.vm.importJson({ jsonStr: JSON.stringify([exportedAnomaly()]) });
+
+      expect(anomalyCreate).not.toHaveBeenCalled();
+      expect(wrapper.vm.alertErrorsToDisplay.flat()).toEqual([
+        { message: "alerts.import.nameExists", field: "alert_name" },
+      ]);
+    });
 
     it("defaults an absent retrain_interval_days to the backend's 7, not to 0 (Never)", async () => {
       const payload = await submitAnomaly(exportedAnomaly());

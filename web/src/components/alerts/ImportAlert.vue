@@ -481,6 +481,8 @@ export default defineComponent({
 
       let allAlertsCreated = true;
       isAlertImporting.value = true;
+      // Fresh names for the target folder, so an import started before the mount fetch is still checked.
+      await getActiveFolderAlerts(selectedFolderId.value);
 
       // Process each object in the array
       for (const [index, jsonObj] of jsonArrayOfObj.value.entries()) {
@@ -563,7 +565,7 @@ export default defineComponent({
           success: true,
         });
         emit("update:alerts", store, selectedFolderId.value);
-        getActiveFolderAlerts(selectedFolderId.value);
+        rememberImportedName(jsonObj.name);
         return true;
       } catch (e: any) {
         alertCreators.value.push({
@@ -583,6 +585,12 @@ export default defineComponent({
         // Anomaly detection configs have anomaly_id — route to separate import path.
         // Regular alert flow is completely unchanged.
         if (jsonObj.anomaly_id !== undefined) {
+          // The alert list shows anomaly configs beside alerts, so they share the name check.
+          if (isNameTaken(jsonObj.name)) {
+            alertErrorsToDisplay.value.push([nameTakenError(jsonObj.name, index)]);
+            alertErrorItems.value.push(index - 1);
+            return false;
+          }
           return await importAnomalyConfig(jsonObj, index);
         }
 
@@ -617,12 +625,9 @@ export default defineComponent({
           message: t("alerts.import.nameRequired", { index }),
           field: "alert_name",
         });
-      } else if (activeFolderAlerts.value?.includes(input.name)) {
+      } else if (isNameTaken(input.name)) {
         // The server matches by id only, so a taken name would silently create a second alert.
-        alertErrors.push({
-          message: t("alerts.import.nameExists", { index, name: input.name }),
-          field: "alert_name",
-        });
+        alertErrors.push(nameTakenError(input.name, index));
       }
 
       // 3. Validate 'stream_type' field
@@ -1023,8 +1028,7 @@ export default defineComponent({
         });
         // Emit update after each successful creation
         emit("update:alerts", store, selectedFolderId.value);
-        // Local, so a later entry of the same file with this name is caught before the refetch lands.
-        activeFolderAlerts.value = [...(activeFolderAlerts.value ?? []), input.name];
+        rememberImportedName(input.name);
         return true;
       } catch (error: any) {
         // Failure
@@ -1109,25 +1113,45 @@ export default defineComponent({
       getActiveFolderAlerts(selectedFolderId.value);
     };
 
-    // ponytail: refetched each time for the duplicate-name check; sees the first 1000 names only.
+    // Only the newest request may set the names, so a slow reply for a previous folder cannot win.
+    let folderNamesRequest = 0;
+    // Reads the first 1000 names; the server does not enforce unique names, so this check is the only guard.
     const getActiveFolderAlerts = async (folderId: string) => {
-      const response: any = await alertsService.listByFolderId(
-        1,
-        1000,
-        "name",
-        false,
-        "",
-        store.state.selectedOrganization.identifier,
-        folderId,
-        "",
-      );
+      const request = ++folderNamesRequest;
+      let names: string[] = [];
+      try {
+        const response: any = await alertsService.listByFolderId(
+          1,
+          1000,
+          "name",
+          false,
+          "",
+          store.state.selectedOrganization.identifier,
+          folderId,
+          "",
+        );
+        names = (response?.data?.list ?? []).map((alert: any) => alert.name);
+      } catch (e) {
+        // An unreadable list leaves duplicates to the server rather than flag names from another folder.
+        console.error("Error while reading the folder's alerts", e);
+      }
+      if (request === folderNamesRequest) activeFolderAlerts.value = names;
+    };
 
-      const names = response.data.list.map((alert: any) => alert.name);
-      store.dispatch("setAllAlertsListByNames", {
-        ...store.state.organizationData.allAlertsListByNames,
-        [folderId]: names,
-      });
-      activeFolderAlerts.value = names;
+    // The server trims names before it stores them, so compare trimmed.
+    const isNameTaken = (name: unknown) =>
+      typeof name === "string" &&
+      !!name.trim() &&
+      (activeFolderAlerts.value ?? []).some((n: string) => n?.trim() === name.trim());
+
+    const nameTakenError = (name: string, index: number) => ({
+      message: t("alerts.import.nameExists", { index, name: name.trim() }),
+      field: "alert_name",
+    });
+
+    // Local, so a later entry of the same file with this name is caught without another fetch.
+    const rememberImportedName = (name: string) => {
+      activeFolderAlerts.value = [...(activeFolderAlerts.value ?? []), name];
     };
 
     // Additional helper functions for testing
