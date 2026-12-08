@@ -25755,6 +25755,7 @@
         "waiting": "Waiting",
         "completed": "Completed",
         "finished": "Finished",
+        "ended": "ไม่ได้ทำงานแล้ว",
         "failed": "Failed",
         "cancelled": "Cancelled",
         "canceled": "Canceled"

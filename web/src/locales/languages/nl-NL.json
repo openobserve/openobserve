@@ -25757,6 +25757,7 @@
         "waiting": "Wachten",
         "completed": "Voltooid",
         "finished": "Afgerond",
+        "ended": "Niet meer actief",
         "failed": "Mislukt",
         "cancelled": "Geannuleerd",
         "canceled": "Geannuleerd"

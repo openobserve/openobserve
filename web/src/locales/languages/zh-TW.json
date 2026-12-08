@@ -25752,6 +25752,7 @@
         "waiting": "等待中",
         "completed": "已完成",
         "finished": "已結束",
+        "ended": "已不在執行",
         "failed": "失敗",
         "cancelled": "已取消",
         "canceled": "已取消"

@@ -114,13 +114,14 @@ describe("RunningQueriesFilters search field", () => {
   const thresholdSelect = (wrapper: ReturnType<typeof mount>) =>
     wrapper.findComponent('[data-test="running-queries-duration-select"]') as any;
 
-  it("swaps the search box for main's thresholds and clears the old filter", async () => {
+  it("swaps the search box for the thresholds and clears the old filter", async () => {
     const wrapper = mountFilters();
     expect(thresholdSelect(wrapper).exists()).toBe(false);
 
     fieldSelect(wrapper).vm.$emit("update:modelValue", "exec_duration");
     await flushPromises();
 
+    expect(wrapper.emitted("update:field")).toEqual([["exec_duration"]]);
     expect(wrapper.emitted("update:search")).toEqual([[""]]);
     expect(wrapper.find('[data-test="running-queries-search-input"]').exists()).toBe(false);
     expect(
@@ -141,8 +142,8 @@ describe("RunningQueriesFilters search field", () => {
     expect(wrapper.emitted("update:minExec")).toEqual([[60]]);
   });
 
-  it("offers query range thresholds and opens on the field of an applied threshold", async () => {
-    const wrapper = mountFilters({ minRange: 86_400 });
+  it("offers query range thresholds and drops them on leaving the field", async () => {
+    const wrapper = mountFilters({ field: "query_range", minRange: 86_400 });
 
     expect(fieldSelect(wrapper).props("modelValue")).toBe("query_range");
     expect(thresholdSelect(wrapper).props("modelValue")).toBe(86_400);

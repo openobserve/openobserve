@@ -25757,6 +25757,7 @@
         "waiting": "Bekleniyor",
         "completed": "Tamamlandı",
         "finished": "Bitti",
+        "ended": "Artık çalışmıyor",
         "failed": "Başarısız",
         "cancelled": "İptal Edildi",
         "canceled": "İptal Edildi"

@@ -25757,6 +25757,7 @@
         "waiting": "대기 중",
         "completed": "완료",
         "finished": "완료",
+        "ended": "더 이상 실행 중 아님",
         "failed": "실패",
         "cancelled": "취소됨",
         "canceled": "취소됨"

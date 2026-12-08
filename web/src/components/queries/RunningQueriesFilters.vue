@@ -98,7 +98,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
@@ -118,7 +118,7 @@ import {
 import { useQuerySourceLabel } from "./useQuerySourceLabel";
 
 export type QueryView = "all" | "summary";
-type SearchField = "all" | "exec_duration" | "query_range";
+export type SearchField = "all" | "exec_duration" | "query_range";
 
 const props = defineProps<{
   /** Rows matching the search and source, which the state chips count. */
@@ -133,6 +133,7 @@ const sources = defineModel<QuerySource[]>("sources", { required: true });
 const states = defineModel<QueryStateKey[]>("states", { required: true });
 const minExec = defineModel<number | null>("minExec", { default: null });
 const minRange = defineModel<number | null>("minRange", { default: null });
+const field = defineModel<SearchField>("field", { default: "all" });
 
 const { t } = useI18nTyped();
 
@@ -155,11 +156,7 @@ const fieldOptions: SelectOption[] = [
   { value: "query_range", label: t("queries.queryRange") },
 ];
 
-const field = ref<SearchField>(
-  minExec.value ? "exec_duration" : minRange.value ? "query_range" : "all",
-);
-
-// Like main, a new field starts empty, so a hidden search or threshold never keeps filtering.
+// A new field starts empty, so a hidden search or threshold never keeps filtering.
 const pickField = (next: SearchField) => {
   field.value = next;
   search.value = "";

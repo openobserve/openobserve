@@ -25757,6 +25757,7 @@
         "waiting": "الانتظار",
         "completed": "اكتمل",
         "finished": "انتهى",
+        "ended": "لم يعد قيد التشغيل",
         "failed": "فشل",
         "cancelled": "تم الإلغاء",
         "canceled": "تم الإلغاء"

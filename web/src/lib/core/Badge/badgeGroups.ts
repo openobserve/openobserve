@@ -568,6 +568,8 @@ export const BADGE_GROUPS = {
       waiting: { variant: "warning-soft", labelKey: "components.badge.queryStatus.waiting" },
       completed: { variant: "success-soft", labelKey: "components.badge.queryStatus.completed" },
       finished: { variant: "success-soft", labelKey: "components.badge.queryStatus.finished" },
+      // The list never says why a query left it, so this outcome stays neutral.
+      ended: { variant: "default-soft", labelKey: "components.badge.queryStatus.ended" },
       failed: { variant: "error-soft", labelKey: "components.badge.queryStatus.failed" },
       // Both spellings are in the wild; each keeps the exact word it renders today.
       cancelled: { variant: "default-soft", labelKey: "components.badge.queryStatus.cancelled" },

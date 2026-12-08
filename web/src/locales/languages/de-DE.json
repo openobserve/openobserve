@@ -25757,6 +25757,7 @@
         "waiting": "Wartend",
         "completed": "Abgeschlossen",
         "finished": "Beendet",
+        "ended": "Läuft nicht mehr",
         "failed": "Fehlgeschlagen",
         "cancelled": "Abgebrochen",
         "canceled": "Abgebrochen"

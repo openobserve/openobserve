@@ -81,7 +81,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       data-test="running-queries-details-drawer"
     >
       <template v-if="details" #header-left>
-        <OTag type="queryStatus" :value="detailsFinished ? 'finished' : details.status" />
+        <OTag type="queryStatus" :value="detailsFinished ? 'ended' : details.status" />
       </template>
       <template v-if="details && !detailsFinished" #header-right>
         <OButton
@@ -114,7 +114,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { useStore } from "vuex";
 import { useMutation, useQuery } from "@tanstack/vue-query";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
@@ -137,7 +137,10 @@ import {
 } from "@/services/query_manager.queries";
 import RunningQueriesList from "./RunningQueriesList.vue";
 import SummaryList from "./SummaryList.vue";
-import RunningQueriesFilters, { type QueryView } from "./RunningQueriesFilters.vue";
+import RunningQueriesFilters, {
+  type QueryView,
+  type SearchField,
+} from "./RunningQueriesFilters.vue";
 import RunningQueriesRefresh from "./RunningQueriesRefresh.vue";
 import RunningQueryDetails from "./RunningQueryDetails.vue";
 import {
@@ -193,6 +196,7 @@ const sources = ref<QuerySource[]>([]);
 const states = ref<QueryStateKey[]>([]);
 const minExec = ref<number | null>(null);
 const minRange = ref<number | null>(null);
+const searchField = ref<SearchField>("all");
 
 const filtered = computed(
   () =>
@@ -251,6 +255,7 @@ const clearFilters = () => {
   states.value = [];
   minExec.value = null;
   minRange.value = null;
+  searchField.value = "all";
 };
 
 const filterBindings = computed(() => ({
@@ -262,6 +267,7 @@ const filterBindings = computed(() => ({
   states: states.value,
   minExec: minExec.value,
   minRange: minRange.value,
+  field: searchField.value,
   "onUpdate:view": (value: QueryView) => {
     view.value = value;
     analytics.track("query_management_tab_switched", { tab: value });
@@ -271,6 +277,7 @@ const filterBindings = computed(() => ({
   "onUpdate:states": (value: QueryStateKey[]) => (states.value = value),
   "onUpdate:minExec": (value: number | null) => (minExec.value = value),
   "onUpdate:minRange": (value: number | null) => (minRange.value = value),
+  "onUpdate:field": (value: SearchField) => (searchField.value = value),
 }));
 
 const refreshBindings = computed(() => ({
@@ -431,7 +438,15 @@ useShortcuts([
   },
   {
     id: "runningQueriesFocusSearch",
-    handler: () => {
+    handler: async () => {
+      // The search box only exists under All fields, and a threshold it hides must not keep filtering.
+      if (searchField.value !== "all") {
+        searchField.value = "all";
+        minExec.value = null;
+        minRange.value = null;
+        await nextTick();
+      }
+
       focusSearchInput("running-queries-search-input");
     },
   },

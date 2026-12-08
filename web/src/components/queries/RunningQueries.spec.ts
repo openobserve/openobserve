@@ -27,6 +27,12 @@ import RunningQueriesFilters from "./RunningQueriesFilters.vue";
 import RunningQueriesRefresh from "./RunningQueriesRefresh.vue";
 import RunningQueryDetails from "./RunningQueryDetails.vue";
 
+const shortcuts = vi.hoisted(() => new Map<string, () => unknown>());
+vi.mock("@/lib/vue-shortcut-manager", () => ({
+  useShortcuts: (list: { id: string; handler: () => unknown }[]) =>
+    list.forEach(({ id, handler }) => shortcuts.set(id, handler)),
+}));
+
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
 
 vi.mock("@/lib/feedback/Toast/useToast", async (importOriginal) => {
@@ -65,7 +71,8 @@ const DrawerStub = {
   name: "ODrawer",
   props: ["open", "title", "size"],
   emits: ["update:open"],
-  template: '<div v-if="open" data-test="drawer-stub"><slot name="header-right" /><slot /></div>',
+  template:
+    '<div v-if="open" data-test="drawer-stub"><slot name="header-left" /><slot name="header-right" /><slot /></div>',
 };
 
 const TableStub = {
@@ -175,10 +182,24 @@ describe("RunningQueries", () => {
     await flushPromises();
     expect(list().props("rows")).toEqual([]);
 
+    filters.vm.$emit("update:field", "query_range");
     list().vm.$emit("clear:filters");
     await flushPromises();
     expect(filters.props("minExec")).toBeNull();
     expect(filters.props("minRange")).toBeNull();
+    expect(filters.props("field")).toBe("all");
+    expect(list().props("rows")).toHaveLength(3);
+  });
+
+  it("brings the search box back for the focus shortcut and drops the hidden threshold", async () => {
+    const filters = wrapper.findComponent(RunningQueriesFilters);
+    filters.vm.$emit("update:field", "exec_duration");
+    filters.vm.$emit("update:minExec", 300);
+    await flushPromises();
+
+    await shortcuts.get("runningQueriesFocusSearch")?.();
+    expect(filters.props("field")).toBe("all");
+    expect(filters.props("minExec")).toBeNull();
     expect(list().props("rows")).toHaveLength(3);
   });
 
@@ -370,6 +391,7 @@ describe("RunningQueries", () => {
 
     expect(wrapper.findComponent(RunningQueryDetails).exists()).toBe(true);
     expect(wrapper.find('[data-test="running-queries-details-cancel-btn"]').exists()).toBe(false);
+    expect(wrapper.findComponent({ name: "OTag" }).props("value")).toBe("ended");
     expect(wrapper.findComponent(RunningQueryDetails).props("now")).toBe(seenAt);
     vi.restoreAllMocks();
   });

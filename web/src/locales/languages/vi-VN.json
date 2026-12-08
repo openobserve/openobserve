@@ -25757,6 +25757,7 @@
         "waiting": "Đang chờ",
         "completed": "Đã hoàn thành",
         "finished": "Hoàn tất",
+        "ended": "Không còn chạy",
         "failed": "Thất bại",
         "cancelled": "Đã hủy",
         "canceled": "Đã hủy"

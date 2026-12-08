@@ -44,7 +44,7 @@ const SOURCE_ALIASES = new Map<string, QuerySource>([
   ["searchjob", "search_job"],
 ]);
 
-/** Main's exec duration and query range thresholds in seconds, keyed by their `durationOptions` label. */
+/** Exec duration and query range thresholds in seconds, keyed by their `durationOptions` label. */
 export const EXEC_DURATION_THRESHOLDS = [
   ["gt1s", 1],
   ["gt5s", 5],
