@@ -622,6 +622,18 @@ describe("AssistantLauncher", () => {
     expect((input(wrapper).element as HTMLTextAreaElement).value).toBe("@nothing");
   });
 
+  it("asks a sentence typed after an @ that lists nothing, instead of swallowing Enter", async () => {
+    mentionPick.current = null;
+    const { wrapper } = setupOn({});
+    await flushPromises();
+    await input(wrapper).setValue("@nothing why is it slow");
+    await flushPromises();
+    expect(wrapper.find('[data-test="assistant-mention-panel"]').exists()).toBe(true);
+    await input(wrapper).trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(open).toHaveBeenCalled();
+  });
+
   it("opens the @ menu from + Add to context for every agent, the fixed one included", async () => {
     for (const props of [{}, { fixedAgent: "sre" }, { fixedAgent: "generate-query" }]) {
       const { wrapper } = setupOn(props);

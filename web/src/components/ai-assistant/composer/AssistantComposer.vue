@@ -1355,6 +1355,11 @@ function mentionKey(event: KeyboardEvent): boolean {
     const option = mention.value?.current();
     if (!option) {
       if (event.key !== "Enter") return false;
+      // Words after the `@` with nothing listed are a sentence, even while the search still answers.
+      if (/\s/.test(mentionQuery.value)) {
+        endMention();
+        return false;
+      }
       // A swallowed Enter says why (CT-09 AC 10); the literal `@query` stays as text (CT-05 AC 5).
       event.preventDefault();
       if (mentionTimer) clearTimeout(mentionTimer);
@@ -1367,10 +1372,10 @@ function mentionKey(event: KeyboardEvent): boolean {
     return true;
   }
   if (event.key === "Escape") {
-    // Only the menu closes: the ladder never sees this Escape (CT-05 AC 6).
+    // Only the menu closes, and it stays shut as the words grow: the ladder never sees this Escape (CT-05 AC 6).
     event.preventDefault();
     event.stopPropagation();
-    closeMention();
+    endMention();
     return true;
   }
   return false;

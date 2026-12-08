@@ -1104,6 +1104,29 @@ describe("keys (`40` §1.4, CT-09)", () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
+  it("sends a sentence typed after an @ while its search still answers, instead of swallowing Enter", async () => {
+    seedMentionGroups();
+    mentionCatalog.pending = true;
+    const { textarea, send } = setup();
+    textarea().element.focus();
+    await type(textarea(), "@checkout why is it slow");
+    expect(textarea().attributes("aria-controls")).toMatch(/^assistant-mention-/);
+    await textarea().trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the menu shut after Escape while the words after the @ grow", async () => {
+    seedMentionGroups();
+    const { textarea } = setup();
+    textarea().element.focus();
+    await type(textarea(), "@foo");
+    expect(textarea().attributes("aria-controls")).toMatch(/^assistant-mention-/);
+    await textarea().trigger("keydown", { key: "Escape" });
+    await type(textarea(), "@foo bar baz");
+    expect(textarea().attributes("aria-controls")).toBeUndefined();
+  });
+
   it("forgets words that matched nothing once they are sent, so the same words later open the menu", async () => {
     seedMentionGroups();
     const { textarea, store, sid } = setup();

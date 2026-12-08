@@ -724,8 +724,12 @@ function mentionKey(event: KeyboardEvent): boolean {
   }
   if (event.key === "Enter" || event.key === "Tab") {
     const option = mention.value?.current();
-    // An unmatched `@query` stays as text and is never sent as the question.
+    // An unmatched `@query` stays as text and is never sent; words after it with nothing listed are a sentence.
     if (!option) {
+      if (event.key === "Enter" && /\s/.test(mentionQuery.value)) {
+        endMention();
+        return false;
+      }
       if (event.key === "Enter") event.preventDefault();
       return event.key === "Enter";
     }
@@ -737,7 +741,7 @@ function mentionKey(event: KeyboardEvent): boolean {
   if (event.key === "Escape") {
     event.preventDefault();
     event.stopPropagation();
-    closeMention();
+    endMention();
     return true;
   }
   return false;
