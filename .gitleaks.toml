@@ -30,6 +30,7 @@ regexes = [
   '''"linkedIncidentUnavailable":\s*"43d790db36766a7f"''',
   '''"authNativeHelp":\s*"2b6987a4ce2057f5"''',
   '''"ssoNoPasswordNote":\s*"8173f0c1cb36ed4a"''',
+  '''"vmwareTroubleAuthQ":\s*"47af1683393265ed"''',
 ]
 
 [[allowlists]]
