@@ -79,7 +79,8 @@ impl VisitorMut for MatchVisitor {
     type Break = ();
 
     fn pre_visit_expr(&mut self, expr: &mut Expr) -> ControlFlow<Self::Break> {
-        if !self.has_match_all && has_match_all(expr) {
+        // The visitor reaches every node, so a subtree walk here is quadratic in deep OR chains.
+        if is_match_all_call(expr) {
             self.has_match_all = true;
         }
         ControlFlow::Continue(())
@@ -142,23 +143,25 @@ impl VisitorMut for MatchVisitor {
 }
 
 pub fn has_match_all(expr: &Expr) -> bool {
-    let mut has_match_all = false;
-    let _ = visit_expressions(expr, |expr| {
-        if let Expr::Function(func) = expr {
-            let name = func.name.to_string().to_lowercase();
-            if (name == MATCH_ALL_UDF_NAME
-                || name == FUZZY_MATCH_ALL_UDF_NAME
-                || name == MATCH_ALL_HASH_UDF_NAME)
-                && let FunctionArguments::List(list) = &func.args
-                && !list.args.is_empty()
-            {
-                has_match_all = true;
-                return ControlFlow::Break(());
-            }
+    visit_expressions(expr, |expr| {
+        if is_match_all_call(expr) {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
         }
-        ControlFlow::Continue(())
-    });
-    has_match_all
+    })
+    .is_break()
+}
+
+fn is_match_all_call(expr: &Expr) -> bool {
+    let Expr::Function(func) = expr else {
+        return false;
+    };
+    let name = func.name.to_string().to_lowercase();
+    (name == MATCH_ALL_UDF_NAME
+        || name == FUZZY_MATCH_ALL_UDF_NAME
+        || name == MATCH_ALL_HASH_UDF_NAME)
+        && matches!(&func.args, FunctionArguments::List(list) if !list.args.is_empty())
 }
 
 #[cfg(test)]
@@ -190,6 +193,38 @@ mod tests {
 
         // Should extract match_all values
         assert!(match_visitor.has_match_all);
+    }
+
+    #[test]
+    fn test_match_all_deep_in_or_chain() {
+        let ors = (0..50)
+            .map(|i| format!("trace_id = '{i}'"))
+            .collect::<Vec<_>>()
+            .join(" OR ");
+        let sql = format!("SELECT * FROM logs WHERE {ors} OR match_all('error')");
+        let mut statement = Parser::parse_sql(&GenericDialect {}, &sql)
+            .unwrap()
+            .pop()
+            .unwrap();
+
+        let mut match_visitor = MatchVisitor::new_test(has_fst_fields(vec![("logs", true)]));
+        let _ = statement.visit(&mut match_visitor);
+
+        assert!(match_visitor.has_match_all);
+    }
+
+    #[test]
+    fn test_match_all_without_args_ignored() {
+        let sql = "SELECT * FROM logs WHERE a = 1 OR match_all()";
+        let mut statement = Parser::parse_sql(&GenericDialect {}, sql)
+            .unwrap()
+            .pop()
+            .unwrap();
+
+        let mut match_visitor = MatchVisitor::new_test(has_fst_fields(vec![("logs", true)]));
+        let _ = statement.visit(&mut match_visitor);
+
+        assert!(!match_visitor.has_match_all);
     }
 
     #[test]
