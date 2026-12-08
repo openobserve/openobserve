@@ -179,16 +179,17 @@ describe("postgresCard builder", () => {
     const prepare = variant(step("prepare"), "psql");
     expect(prepare.code.raw).toContain("pg_stat_statements");
     expect(step("params").code!.raw).toContain("shared_preload_libraries = 'pg_stat_statements'");
-    expect(step("check-logs").code!.raw).toContain("pg_stat_statements preloaded");
+    expect(variant(step("check"), "sql-client").code.raw).toContain("pg_stat_statements preloaded");
     // pg_monitor does not include table privileges, so EXPLAIN of a write fails
     // and those plans come back empty — the card must say so.
     expect(String(step("prepare").note)).toMatch(/permission denied/);
     expect(prepare.code.raw).toMatch(/GRANT SELECT, INSERT, UPDATE, DELETE/);
 
-    expect(step("verify-dbm").pills).toEqual([
-      "Deadlocks",
-      "Blocked queries",
+    expect(step("verify-dbm").links!.map((l) => l.label)).toEqual([
       "Activity",
+      "Queries",
+      "Blocked queries",
+      "Deadlocks",
       "Table health",
     ]);
   });
@@ -390,7 +391,9 @@ describe("postgresCard builder", () => {
     const conf = step("params").code!.raw;
     expect(conf).toContain("log_min_duration_statement = 100ms");
     expect(conf).toMatch(/0 logs EVERYTHING/);
-    expect(step("check-logs").code!.raw).toContain("SHOW log_min_duration_statement;");
+    expect(variant(step("check"), "sql-client").code.raw).toContain(
+      "SHOW log_min_duration_statement;",
+    );
   });
 
   // The value a reader copies must match the advice printed beside it: with
@@ -591,7 +594,7 @@ describe("postgresCard builder", () => {
     expect(prepare.variants?.map((v) => v.id)).toEqual(["psql", "sql-client"]);
     const psql = variant(prepare, "psql").code;
     expect(psql.raw).toContain("psql");
-    expect(psql.raw).toContain("CREATE ROLE myuser");
+    expect(psql.raw).toContain("CREATE ROLE {user}");
     expect(variant(prepare, "sql-client").code.lang).toBe("sql");
     expect(prepare.variants!.every((v) => !!v.icon)).toBe(true);
 
@@ -602,7 +605,9 @@ describe("postgresCard builder", () => {
 
   it("writes a postgresql receiver config with the org's exporter", () => {
     const configure = step("configure");
-    expect(configure.inputs?.map((i) => i.id)).toEqual(["host", "port", "database", "logpath"]);
+    expect(configure.inputs?.map((i) => i.id)).toEqual(["host", "port", "database"]);
+    // The log path rides on the variant, so a Windows collector sees a Windows path instead.
+    expect(variant(configure, "linux-amd64").inputs?.map((i) => i.id)).toEqual(["logpath"]);
     const config = linuxConfig();
     expect(config).toContain("postgresql:");
     expect(config).toContain("endpoint: {host}:{port}");

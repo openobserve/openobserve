@@ -183,10 +183,13 @@ describe("dbQuickInstallStep", () => {
     expect(fill(dbm.code.raw, dbm.inputs!)).toContain(`--dbm \\\n  --log-path='${path}'`);
     expect(variant(step, "metrics").code.raw).not.toContain("logpath");
     // Same id and default as the manual configure step, so a typed path carries across modes.
-    const manual = tabSteps(CARDS[db]).find(
-      (s) => s.mode === "manual" && s.inputs?.some((i) => i.id === "logpath"),
-    )!;
-    expect(manual.inputs!.find((i) => i.id === "logpath")!.default).toBe(path);
+    const manualInputs = tabSteps(CARDS[db])
+      .filter((s) => s.mode === "manual")
+      .flatMap((s) => [
+        ...(s.inputs ?? []),
+        ...((s.variants ?? []) as RichCardStepVariant[]).flatMap((v) => v.inputs ?? []),
+      ]);
+    expect(manualInputs.find((i) => i.id === "logpath")!.default).toBe(path);
   });
 
   it("names the RHEL MariaDB log in the MySQL-family log path help", () => {
@@ -348,7 +351,8 @@ describe("the six database cards (defaults)", () => {
       const manual = steps.filter((s) => s.mode === "manual").map((s) => s.id);
       expect(auto).toEqual(["quick-install"]);
       // Postgres writes one merged config; the other DBM cards still add a second file.
-      const dbmManual = EXPECTED[db].dbm && db !== "postgres" ? ["dbm-configure", "dbm-run"] : [];
+      const dbmManual =
+        db === "postgres" ? ["run-service"] : EXPECTED[db].dbm ? ["dbm-configure", "dbm-run"] : [];
       expect(manual).toEqual(["install", "configure", "run", ...dbmManual]);
       // Prerequisites and verification show in both modes.
       const shared = steps.filter((s) => !s.mode).map((s) => s.id);
@@ -359,7 +363,7 @@ describe("the six database cards (defaults)", () => {
         // Postgres folds the grant into its prepare step; the others keep a separate grant step.
         if (db === "postgres") {
           const prepare = steps.find((s) => s.id === "prepare")!;
-          expect(JSON.stringify(prepare.variants)).toContain("GRANT pg_monitor TO myuser");
+          expect(JSON.stringify(prepare.variants)).toContain("GRANT pg_monitor TO {user}");
         } else expect(shared).toContain("dbm-grant");
       }
     },

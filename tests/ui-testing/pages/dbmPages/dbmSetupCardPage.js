@@ -44,8 +44,16 @@ export class DbmSetupCardPage {
 
     // Log-file steps: only the tabs where a collector can tail the server log.
     this.autoExplainStep = page.locator('[data-test="ai-step-dbm-auto-explain"]');
-    this.checkLogsStep = page.locator('[data-test="ai-step-check-logs"]');
-    this.checkStep = page.locator('[data-test="ai-step-check"]');
+  }
+
+  /** A link button the last step renders to a DBM page. */
+  stepLink(id) {
+    return this.page.locator(`[data-test="ai-step-link-${id}"]`);
+  }
+
+  /** The check step carries per-tab ids like every other step; its first variant is the hosting's shell. */
+  checkStep(tab) {
+    return this.step(tab, 'check');
   }
 
   hostingTab(id) {

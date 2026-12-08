@@ -66,6 +66,22 @@ const firstCode = (s: RichCardStep) => {
 };
 /** The id prefix every per-tab step uses; the first tab keeps the bare ids the older specs name. */
 const sid = (tab: PgHostingId, base: string) => (tab === "self-hosted" ? base : `${base}-${tab}`);
+const variants = (s: RichCardStep) => (s.variants ?? []) as RichCardStepVariant[];
+const allInputIds = (s: RichCardStep) => [
+  ...(s.inputs ?? []).map((i) => i.id),
+  ...variants(s).flatMap((v) => (v.inputs ?? []).map((i) => i.id)),
+];
+const variantInput = (s: RichCardStep, variantId: string, inputId: string) =>
+  variants(s)
+    .find((v) => v.id === variantId)!
+    .inputs!.find((i) => i.id === inputId)!;
+/** The check SQL as the SQL-client variant carries it, free of any shell wrapper. */
+const checkSql = (tab: PgHostingId) =>
+  (
+    variants(visible(card, tab).find((s) => s.id === sid(tab, "check"))!).find(
+      (v) => v.id === "sql-client",
+    ) as RichCardStepVariant
+  ).code.raw;
 
 describe("the Postgres card has one tab per hosting", () => {
   it("lists the eight hostings in order, each with a one-line description", () => {
@@ -78,16 +94,16 @@ describe("the Postgres card has one tab per hosting", () => {
 
   it.each(TABS)("%s: shows the same journey in the same order", (tab) => {
     const auto = tab !== "kubernetes";
-    const check = LOG_TABS.includes(tab) ? "check-logs" : "check";
     const expected = [
       sid(tab, "prepare"),
       sid(tab, "params"),
       ...(LOG_TABS.includes(tab) ? ["dbm-auto-explain"] : []),
-      check,
+      sid(tab, "check"),
       ...(auto ? [sid(tab, "quick-install")] : []),
       sid(tab, "install"),
       sid(tab, "configure"),
       sid(tab, "run"),
+      ...(LOG_TABS.includes(tab) ? [sid(tab, "run-service")] : []),
       "verify",
       LOG_TABS.includes(tab) ? "verify-dbm" : "verify-dbm-network",
     ];
@@ -120,9 +136,9 @@ describe("log-file steps never leak into hostings without a readable log", () =>
   it.each(NETWORK_TABS)("%s: ships no filelog receiver, no log path and no auto_explain", (tab) => {
     const steps = visible(card, tab);
     expect(steps.map((s) => s.id)).not.toContain("dbm-auto-explain");
-    expect(steps.map((s) => s.id)).not.toContain("check-logs");
+    expect(steps.map((s) => s.id)).not.toContain(sid(tab, "run-service"));
     const configure = steps.find((s) => s.id === sid(tab, "configure"))!;
-    expect(configure.inputs!.map((i) => i.id)).not.toEqual(expect.arrayContaining(["logpath"]));
+    expect(allInputIds(configure)).not.toEqual(expect.arrayContaining(["logpath"]));
     const yaml = firstCode(configure);
     expect(yaml).not.toContain("filelog/pg_deadlocks");
     expect(yaml).not.toContain("{logpath}");
@@ -134,39 +150,66 @@ describe("log-file steps never leak into hostings without a readable log", () =>
       expect(dbm.inputs).toBeUndefined();
     }
     const verify = steps.find((s) => s.id === "verify-dbm-network")!;
-    expect(verify.pills).not.toContain("Deadlocks");
+    expect(verify.links!.map((l) => l.id)).not.toContain("deadlocks");
     expect(verify.descriptionKey).toBe("ingestion.setupCard.dbmVerifyNetworkDesc");
   });
 
   it.each(LOG_TABS)("%s: tails the log with its own path input", (tab) => {
     const steps = visible(card, tab);
     const configure = steps.find((s) => s.id === sid(tab, "configure"))!;
-    const logInput = configure.inputs!.find((i) => i.id.toLowerCase().includes("logpath"))!;
+    const linux = configure.variants![0] as RichCardStepVariant;
+    const logInput = linux.inputs!.find((i) => i.id.toLowerCase().includes("logpath"))!;
     expect(logInput).toBeDefined();
-    expect(firstCode(configure)).toContain(`include: [{${logInput.id}}]`);
+    expect(linux.code.raw).toContain(`include: [{${logInput.id}}]`);
     // The auto installer's path field is the same input, so one typed path serves both modes.
     const quick = steps.find((s) => s.id === sid(tab, "quick-install"))!;
     const dbm = quick.variants!.find((v) => v.id === "metrics-dbm") as RichCardStepVariant;
     expect(dbm.inputs!.map((i) => i.id)).toEqual([logInput.id]);
     expect(dbm.code.raw).toContain(`{flag:${logInput.id}}`);
-    expect(steps.find((s) => s.id === "verify-dbm")!.pills).toContain("Deadlocks");
+    expect(steps.find((s) => s.id === "verify-dbm")!.links!.map((l) => l.id)).toContain(
+      "deadlocks",
+    );
   });
 
   it("gives the Docker tab the data-volume log path, not the distro's", () => {
     const configure = visible(card, "docker").find((s) => s.id === "configure-docker")!;
-    const logInput = configure.inputs!.find((i) => i.id === "dockerLogpath")!;
+    const logInput = variantInput(configure, "docker", "dockerLogpath");
     expect(logInput.default).toBe("/var/lib/docker/volumes/pgdata/_data/log/postgresql-*.log");
     const self = visible(card, "self-hosted").find((s) => s.id === "configure")!;
-    expect(self.inputs!.find((i) => i.id === "logpath")!.default).toBe(
+    expect(variantInput(self, "linux-amd64", "logpath").default).toBe(
       "/var/log/postgresql/postgresql*.log",
     );
+  });
+
+  // logging_collector = on moves the log under PGDATA, where no default path on the card would find it.
+  it("pins the self-hosted log directory to the card's default path and checks it", () => {
+    const conf = visible(card, "self-hosted").find((s) => s.id === "params")!.code!.raw;
+    expect(conf).toContain("log_directory = '/var/log/postgresql'");
+    expect(conf).toContain("install -d -o postgres -g postgres -m 750 /var/log/postgresql");
+    expect(checkSql("self-hosted")).toContain("log_directory = /var/log/postgresql");
+    // The container's own log/ directory is right as it is.
+    const docker = visible(card, "docker").find((s) => s.id === "params-docker")!.code!.raw;
+    expect(docker).not.toContain("log_directory");
+    expect(checkSql("docker")).not.toContain("log_directory");
+  });
+
+  it("gives a Windows collector a Windows log path and never the Linux field", () => {
+    const configure = visible(card, "self-hosted").find((s) => s.id === "configure")!;
+    const win = configure.variants!.find((v) => v.id === "windows-amd64") as RichCardStepVariant;
+    expect(win.inputs!.map((i) => i.id)).toEqual(["winLogpath"]);
+    expect(win.inputs![0].default).toBe(
+      "C:\\Program Files\\PostgreSQL\\16\\data\\log\\postgresql-*.log",
+    );
+    expect(win.code.raw).toContain("include: [{winLogpath}]");
+    expect(win.code.raw).not.toContain("{logpath}");
+    expect(gt("ingestion.setupCard.pgParamsSelfHostedDesc")).toContain("pg_ctl restart");
   });
 });
 
 describe("each tab keeps its own endpoint and TLS choice", () => {
   const HOST_IDS: Record<PgHostingId, string> = {
     "self-hosted": "host",
-    docker: "host",
+    docker: "dockerHost",
     kubernetes: "k8sHost",
     rds: "rdsHost",
     aurora: "auroraHost",
@@ -335,11 +378,10 @@ describe("the self-check names every FAIL's fix", () => {
   it.each(TABS)(
     "%s: every row is OK or FAIL, and the log rows appear only where a log exists",
     (tab) => {
-      const check = visible(card, tab).find((s) => s.id === "check" || s.id === "check-logs")!;
-      const sql = check.code!.raw;
+      const sql = checkSql(tab);
       const rows = sql.match(/THEN 'OK' ELSE 'FAIL: [^']+' END/g) ?? [];
       expect(rows.length).toBeGreaterThanOrEqual(6);
-      expect(sql).toContain("pg_has_role('myuser', 'pg_monitor', 'MEMBER')");
+      expect(sql).toContain("pg_has_role('{user}', 'pg_monitor', 'MEMBER')");
       expect(sql).toContain("track_activity_query_size')::int >= 4096");
       const hasLogRows = sql.includes("log_line_prefix matches the parser");
       expect(hasLogRows).toBe(LOG_TABS.includes(tab));
@@ -392,6 +434,22 @@ describe("the collector container variants are opt-in", () => {
     expect(run("docker")).toContain("$(dirname '{dockerLogpath}')");
     expect(run("rds")).not.toContain("dirname");
     expect(run("rds")).not.toContain("--network host");
+  });
+
+  // Host networking is Linux-only; a published port is reachable from any container through the gateway alias.
+  it("reaches a Docker-hosted database through host.docker.internal from the collector container", () => {
+    const docker = visible(card, "docker");
+    const run = (
+      docker
+        .find((s) => s.id === "run-docker")!
+        .variants!.find((v) => v.id === "docker") as RichCardStepVariant
+    ).code.raw;
+    expect(run).toContain("--add-host=host.docker.internal:host-gateway");
+    expect(run).not.toContain("--network host");
+    const configure = docker.find((s) => s.id === "configure-docker")!;
+    const host = configure.inputs!.find((i) => i.id === "dockerHost")!;
+    expect(host.default).toBe("host.docker.internal");
+    expect(gt(host.helpKey!)).toContain("localhost");
   });
 });
 
@@ -469,9 +527,10 @@ describe("where the collector runs is asked once, at the top", () => {
 describe("the role step", () => {
   it.each(TABS)("%s: creates the role, grants pg_monitor and the extension in one block", (tab) => {
     const prepare = visible(card, tab).find((s) => s.id === sid(tab, "prepare"))!;
+    expect(prepare.inputs!.map((i) => i.id)).toEqual(["user"]);
     for (const v of prepare.variants as RichCardStepVariant[]) {
-      expect(v.code.raw).toContain("CREATE ROLE myuser WITH LOGIN PASSWORD 'mypassword';");
-      expect(v.code.raw).toContain("GRANT pg_monitor TO myuser;");
+      expect(v.code.raw).toContain("CREATE ROLE {user} WITH LOGIN PASSWORD 'change-me';");
+      expect(v.code.raw).toContain("GRANT pg_monitor TO {user};");
       expect(v.code.raw).toContain("CREATE EXTENSION IF NOT EXISTS pg_stat_statements;");
       // The write-plan privilege is offered, commented, never granted silently.
       expect(v.code.raw).toContain("-- GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES");
@@ -508,7 +567,7 @@ describe("what the rig proved is written where the user acts on it", () => {
 
   it("tells Docker Desktop users the volume path mounts empty", () => {
     const configure = visible(card, "docker").find((s) => s.id === "configure-docker")!;
-    const logInput = configure.inputs!.find((i) => i.id === "dockerLogpath")!;
+    const logInput = variantInput(configure, "docker", "dockerLogpath");
     expect(logInput.helpKey).toBe("ingestion.setupCard.dbmPgDockerLogPathHelp");
     expect(gt(logInput.helpKey!)).toContain("Docker Desktop");
     expect(gt(logInput.helpKey!)).toContain("./pgdata/log/postgresql-*.log");
@@ -523,4 +582,110 @@ describe("what the rig proved is written where the user acts on it", () => {
       expect(String(verify.note)).toContain("Enterprise");
     },
   );
+});
+
+describe("the role name travels from step 1 to every command that needs it", () => {
+  it.each(TABS)("%s: the run command and the self-check read {user}", (tab) => {
+    const steps = visible(card, tab);
+    const run = steps.find((s) => s.id === sid(tab, "run"))!;
+    for (const v of variants(run)) expect(v.code.raw, v.id).toContain("{user}");
+    for (const v of variants(run)) expect(v.code.raw, v.id).not.toContain("myuser");
+    expect(checkSql(tab)).toContain("rolname = '{user}'");
+    expect(checkSql(tab)).not.toContain("myuser");
+  });
+
+  it("uses one visible password placeholder everywhere", () => {
+    for (const s of card.steps)
+      for (const v of variants(s))
+        expect(v.code.raw, `${s.id}/${v.id}`).not.toContain("mypassword");
+  });
+});
+
+describe("the self-check runs in the same shell as the role step", () => {
+  it.each(TABS)(
+    "%s: offers the hosting's shell and a SQL client, and streams the script on stdin",
+    (tab) => {
+      const prepare = visible(card, tab).find((s) => s.id === sid(tab, "prepare"))!;
+      const check = visible(card, tab).find((s) => s.id === sid(tab, "check"))!;
+      expect(variantIds(check)).toEqual(variantIds(prepare));
+      const shell = variants(check)[0];
+      // psql -c prints only the last statement's result; a heredoc shows every row of a multi-query check.
+      expect(shell.code.raw).toContain("<<'SQL'\n");
+      expect(shell.code.raw.trimEnd().endsWith("\nSQL")).toBe(true);
+      // The quoted delimiter keeps the body literal, but a stray double quote would still read as a shell quote to a reader.
+      expect(shell.code.raw.split("<<'SQL'\n")[1]).not.toContain('"');
+      expect(variants(check)[1].code.lang).toBe("sql");
+    },
+  );
+
+  it("names the database namespace on the Kubernetes tab", () => {
+    const k8s = visible(card, "kubernetes");
+    for (const id of ["prepare-kubernetes", "check-kubernetes"]) {
+      const kubectl = variants(k8s.find((s) => s.id === id)!).find((v) => v.id === "kubectl")!;
+      expect(kubectl.code.raw).toContain(
+        "kubectl -n {pgNamespace} exec -i {pgPod} -- psql -U postgres",
+      );
+      expect(kubectl.inputs!.map((i) => i.id)).toEqual(["pgNamespace", "pgPod"]);
+    }
+  });
+});
+
+describe("the collector keeps running after the terminal closes", () => {
+  it.each(LOG_TABS)("%s: offers a collapsed systemd unit for Linux collectors only", (tab) => {
+    const service = visible(card, tab).find((s) => s.id === sid(tab, "run-service"))!;
+    expect(service.collapsed).toBe(true);
+    expect(service.mode).toBe("manual");
+    expect(service.variantGroup).toBe("os");
+    expect(variantIds(service)).toEqual(["linux-amd64", "linux-arm64"]);
+    const unit = variants(service)[0].code.raw;
+    expect(unit).toContain("EnvironmentFile=/etc/otelcol-postgres.env");
+    expect(unit).toContain(
+      "ExecStart=/usr/local/bin/otelcol-contrib --config /etc/otelcol-postgres/config.yaml",
+    );
+    expect(unit).toContain("Restart=always");
+    expect(unit).toContain("install -m 600 /dev/stdin /etc/otelcol-postgres.env");
+    expect(unit).toContain("systemctl enable --now otelcol-postgres");
+    expect(gt(service.descriptionKey!)).toContain("launchd");
+  });
+
+  it.each(NETWORK_TABS)(
+    "%s: has no service step, the collector is not on the database host",
+    (tab) => {
+      expect(ids(tab)).not.toContain(sid(tab, "run-service"));
+    },
+  );
+});
+
+describe("the last step opens the pages it names", () => {
+  const ROUTES: Record<string, string> = {
+    activity: "/infra/databases/activity",
+    queries: "/infra/databases/queries",
+    blocking: "/infra/databases/blocking",
+    deadlocks: "/infra/databases/deadlocks",
+    "table-health": "/infra/databases/table-health",
+  };
+
+  it("links every DBM page, and Deadlocks only where a log is read", () => {
+    const log = card.steps.find((s) => s.id === "verify-dbm")!;
+    const network = card.steps.find((s) => s.id === "verify-dbm-network")!;
+    expect(log.pills).toBeUndefined();
+    expect(log.links!.map((l) => [l.id, l.to])).toEqual(Object.entries(ROUTES));
+    expect(network.links!.map((l) => l.id)).toEqual([
+      "activity",
+      "queries",
+      "blocking",
+      "table-health",
+    ]);
+    expect(gt(log.titleKey!)).toContain("deadlocks");
+    expect(gt(network.titleKey!)).not.toContain("deadlocks");
+    expect(gt(network.titleKey!)).toContain("table health");
+  });
+
+  it("says what the card now does, and no longer 'pick your platform' under the install step", () => {
+    expect(String(card.provider.tagline)).toContain("Database Monitoring");
+    for (const tab of TABS) {
+      const install = visible(card, tab).find((s) => s.id === sid(tab, "install"))!;
+      expect(install.descriptionKey).toBe("ingestion.setupCard.pgCollectorInstallDesc");
+    }
+  });
 });

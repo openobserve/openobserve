@@ -17,7 +17,9 @@
 //   P1 deep link  `?hosting=<id>` pre-selects a tab, so docs and support can
 //                 link straight to a hosting.
 //   P1 inputs     The endpoint typed on a managed tab flows into the psql
+//                 command, and the role name typed on step 1 into every later
 //                 command; a stale command is the most-copied wrong thing.
+//   P1 links      The last step opens the DBM pages it names, in the same org.
 //   P0 machine    "Where will the collector run?" is asked once, at the top.
 //                 install.sh only runs on Linux/macOS, so picking Windows must
 //                 disable the Automatic path and show the Windows install
@@ -64,8 +66,8 @@ test.describe('Database Monitoring — Postgres setup card', () => {
     await card.expectHostingSelected('self-hosted');
     await expect(card.modeToggle).toBeVisible();
     await expect(card.autoExplainStep).toBeVisible();
-    await expect(card.checkLogsStep).toBeVisible();
-    await expect(card.checkStep).toHaveCount(0);
+    await expect(card.checkStep('self-hosted')).toBeVisible();
+    await expect(card.stepCode('self-hosted', 'check')).toContainText('log_directory');
   });
 
   test('P0: RDS hides the log-file steps and says why', {
@@ -74,8 +76,9 @@ test.describe('Database Monitoring — Postgres setup card', () => {
     await card.navigate();
     await card.selectHosting('rds');
     await expect(card.autoExplainStep).toHaveCount(0);
-    await expect(card.checkLogsStep).toHaveCount(0);
-    await expect(card.checkStep).toBeVisible();
+    await expect(card.checkStep('self-hosted')).toHaveCount(0);
+    await expect(card.checkStep('rds')).toBeVisible();
+    await expect(card.stepCode('rds', 'check')).not.toContainText('log_line_prefix');
     await expect(card.hostingDesc).toContainText('log file');
   });
 
@@ -94,7 +97,7 @@ test.describe('Database Monitoring — Postgres setup card', () => {
   }, async () => {
     await card.navigate({ query: { hosting: 'rds' } });
     await card.expectHostingSelected('rds');
-    await expect(card.checkStep).toBeVisible();
+    await expect(card.checkStep('rds')).toBeVisible();
   });
 
   test('P0: picking Windows disables Automatic and shows the Windows install command', {
@@ -137,5 +140,26 @@ test.describe('Database Monitoring — Postgres setup card', () => {
     const code = card.stepCode('rds', 'prepare');
     await expect(code).toContainText(`host=${endpoint}`);
     await expect(code).toContainText('sslmode=require');
+  });
+
+  test('P1: the monitoring role typed on step 1 becomes PGUSER in the run command', {
+    tag: ['@dbm', '@ingestion', '@P1', '@all'],
+  }, async () => {
+    await card.navigate();
+    await card.modeManual.click();
+    await card.inputField('self-hosted', 'prepare', 'user').fill('o2_monitor');
+    await expect(card.stepCode('self-hosted', 'prepare')).toContainText('CREATE ROLE o2_monitor');
+    await expect(card.stepCode('self-hosted', 'run')).toContainText("PGUSER='o2_monitor'");
+    await expect(card.stepCode('self-hosted', 'check')).toContainText("rolname = 'o2_monitor'");
+  });
+
+  test('P1: the last step links to the Activity page and keeps the org', {
+    tag: ['@dbm', '@ingestion', '@P1', '@all'],
+  }, async ({ page }) => {
+    await card.navigate();
+    const link = card.stepLink('activity');
+    await link.scrollIntoViewIfNeeded();
+    await link.click();
+    await expect(page).toHaveURL(/\/web\/infra\/databases\/activity\?org_identifier=/);
   });
 });

@@ -1553,7 +1553,7 @@ SHOW shared_preload_libraries; -- must include pg_stat_statements
 -- magnitude, and a wrong value looks identical to a right one on every page.
 -- current_setting(..., true) returns NULL instead of raising when auto_explain
 -- is not loaded -- the auto_explain step is OPTIONAL, and a plain SHOW would
--- ERROR on a server that skipped it. NULL here means "not loaded".
+-- ERROR on a server that skipped it. NULL here means not loaded.
 SELECT current_setting('auto_explain.log_min_duration', true) AS auto_explain_log_min_duration,
        -- 2s expected. 0 = a plan for EVERY statement.
        current_setting('auto_explain.sample_rate', true)      AS auto_explain_sample_rate;
@@ -1835,8 +1835,16 @@ export function pgLogSettingsDockerFlags(): string {
   ).join(" \\\n");
 }
 
+/** Where a self-hosted server writes its log once `logging_collector` is on; every default log path on the card points here. */
+export const PG_DBM_LOG_DIRECTORY = "/var/log/postgresql";
+
+// logging_collector = on moves the log under the data directory, where no default path on the card would find it.
+export const PG_DBM_LOG_DIRECTORY_CONF = `# Keep the log where the collector's default path expects it. Debian/Ubuntu ship this
+# directory; elsewhere create it first: sudo install -d -o postgres -g postgres -m 750 ${PG_DBM_LOG_DIRECTORY}
+log_directory = '${PG_DBM_LOG_DIRECTORY}'`;
+
 /** Everything a self-hosted postgresql.conf needs for the full Database Monitoring surface, in one block. */
-export const PG_DBM_SELF_HOSTED_CONF = `${pgParamsConf({ preload: false })}\n${PG_DBM_LOGGING_CONF}`;
+export const PG_DBM_SELF_HOSTED_CONF = `${pgParamsConf({ preload: false })}\n${PG_DBM_LOGGING_CONF}\n${PG_DBM_LOG_DIRECTORY_CONF}`;
 
 /** Postgres log directory under PGDATA when `logging_collector` is on with the default `log_directory`; the docker tab's log path. */
 export const PG_DOCKER_LOG_GLOB = "/var/lib/docker/volumes/pgdata/_data/log/postgresql-*.log";
@@ -1860,9 +1868,9 @@ const pgCheckRows = (extra: string[] = []) =>
       "add it to shared_preload_libraries and restart",
     ),
     pgCheckRow(
-      "myuser can read other sessions",
-      "CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'myuser') THEN pg_has_role('myuser', 'pg_monitor', 'MEMBER') ELSE false END",
-      "GRANT pg_monitor TO myuser (and create the role first)",
+      "{user} can read other sessions",
+      "CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{user}') THEN pg_has_role('{user}', 'pg_monitor', 'MEMBER') ELSE false END",
+      "GRANT pg_monitor TO {user} (and create the role first)",
     ),
     pgCheckRow(
       "track_activity_query_size >= 4096",
@@ -1886,28 +1894,47 @@ const pgCheckRows = (extra: string[] = []) =>
 export const PG_DBM_CHECK_SQL = `${pgCheckRows()};`;
 
 /** The same check plus the logging contract the deadlock parser depends on, then the volume settings from PG_DBM_LOGGING_VERIFY_SQL. */
-export const PG_DBM_CHECK_LOGGING_SQL = `${pgCheckRows([
-  pgCheckRow(
-    "log_line_prefix matches the parser",
-    `${pgSetting("log_line_prefix")} = '${PG_DBM_LOG_SETTINGS[0].value}'`,
-    "set the exact log_line_prefix from the parameters step and restart",
-  ),
-  pgCheckRow(
-    "logging_collector = on",
-    `${pgSetting("logging_collector")} = 'on'`,
-    "set logging_collector = on and restart",
-  ),
-  pgCheckRow(
-    "log_min_duration_statement is set",
-    `${pgSetting("log_min_duration_statement")}::int >= 0`,
-    "-1 logs no statement; set 100ms",
-  ),
-])};
+export function pgCheckLoggingSql(opts: { logDirectory?: string } = {}): string {
+  const logDirectoryRow = opts.logDirectory
+    ? [
+        pgCheckRow(
+          `log_directory = ${opts.logDirectory}`,
+          `${pgSetting("log_directory")} = '${opts.logDirectory}'`,
+          `set log_directory = '${opts.logDirectory}' so the collector's log path is right`,
+        ),
+      ]
+    : [];
+  return `${pgCheckRows([
+    pgCheckRow(
+      "log_line_prefix matches the parser",
+      `${pgSetting("log_line_prefix")} = '${PG_DBM_LOG_SETTINGS[0].value}'`,
+      "set the exact log_line_prefix from the parameters step and restart",
+    ),
+    pgCheckRow(
+      "logging_collector = on",
+      `${pgSetting("logging_collector")} = 'on'`,
+      "set logging_collector = on and restart",
+    ),
+    pgCheckRow(
+      "log_min_duration_statement is set",
+      `${pgSetting("log_min_duration_statement")}::int >= 0`,
+      "-1 logs no statement; set 100ms",
+    ),
+    ...logDirectoryRow,
+  ])};
 -- Settings a plain SHOW reports: compare with the parameters step.
 SHOW deadlock_timeout;  -- 500ms
 SHOW log_lock_waits;    -- on
 SHOW log_min_duration_statement; -- 100ms (what governs the Slowest-calls page)
 ${PG_DBM_LOGGING_VERIFY_SQL.slice(PG_DBM_LOGGING_VERIFY_SQL.indexOf("-- THE VOLUME CHECK"))}`;
+}
+
+/** The Docker tab's check: the container's own `log/` directory is right, so no log_directory row. */
+export const PG_DBM_CHECK_LOGGING_SQL = pgCheckLoggingSql();
+/** The self-hosted check adds the log_directory row, since the card's default log path depends on it. */
+export const PG_DBM_CHECK_SELF_HOSTED_SQL = pgCheckLoggingSql({
+  logDirectory: PG_DBM_LOG_DIRECTORY,
+});
 
 /** The Postgres metrics receiver, sharing the DBM credentials so one file runs on one pair of env vars. */
 const PG_METRICS_RECEIVER = `  postgresql:
