@@ -10961,7 +10961,7 @@
       "logs": "Gửi nhật ký",
       "logsDesc": "{product1}, {product2}, {product3}, {product4} và nhiều hơn nữa",
       "traces": "Gửi trace",
-      "tracesDesc": "{product1} from any {product2} SDK or collector",
+      "tracesDesc": "{product1} từ bất kỳ SDK hoặc collector {product2} nào",
       "metrics": "Gửi chỉ số",
       "metricsDesc": "{product1}, {product2}, {product3} và hơn thế nữa",
       "or": "Hoặc:",
@@ -18469,7 +18469,7 @@
       "title": "Bắt đầu gửi trace tới {product}",
       "description": "Chưa tìm thấy stream trace nào trong tổ chức này. Hãy tích hợp trace vào các dịch vụ của bạn và trace sẽ tự động xuất hiện ở đây.",
       "otlp": "Gửi trace qua {product}",
-      "otlpDesc": "{product1} from any {product2} SDK or collector",
+      "otlpDesc": "Từ bất kỳ SDK hoặc collector {product} nào",
       "otelCollectorDesc": "Định tuyến tất cả tín hiệu telemetry qua {product}",
       "or": "Hoặc:"
     },

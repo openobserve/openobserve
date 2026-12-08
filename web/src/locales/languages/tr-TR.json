@@ -10961,7 +10961,7 @@
       "logs": "Günlükleri gönder",
       "logsDesc": "{product1}, {product2}, {product3}, {product4} ve daha fazlası",
       "traces": "İz Gönder",
-      "tracesDesc": "{product1} from any {product2} SDK or collector",
+      "tracesDesc": "Herhangi bir {product2} SDK'sından veya toplayıcısından {product1}",
       "metrics": "Metrik gönder",
       "metricsDesc": "{product1}, {product2}, {product3} ve daha fazlası",
       "or": "Veya:",
@@ -18469,7 +18469,7 @@
       "title": "{product} ürününe iz göndermeye başlayın",
       "description": "Bu kuruluşta henüz iz akışı bulunamadı. Hizmetlerinizi enstrümante edin, izler otomatik olarak burada görünecek.",
       "otlp": "{product} ile iz gönderin",
-      "otlpDesc": "{product1} from any {product2} SDK or collector",
+      "otlpDesc": "Herhangi bir {product} SDK'sından veya toplayıcısından",
       "otelCollectorDesc": "Tüm telemetri sinyallerini {product} üzerinden yönlendirin",
       "or": "Veya:"
     },

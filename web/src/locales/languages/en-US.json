@@ -18467,7 +18467,7 @@
       "title": "Start sending traces to {product}",
       "description": "No trace streams found in this organization yet. Instrument your services and traces will appear here automatically.",
       "otlp": "Send traces via {product}",
-      "otlpDesc": "{product1} from any {product2} SDK or collector",
+      "otlpDesc": "From any {product} SDK or collector",
       "otelCollectorDesc": "Route all telemetry signals through the {product}",
       "or": "Or:"
     },

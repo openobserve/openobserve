@@ -10961,7 +10961,7 @@
       "logs": "Envoyer des logs",
       "logsDesc": "{product1}, {product2}, {product3}, {product4} et plus",
       "traces": "Envoyer des traces",
-      "tracesDesc": "{product1} from any {product2} SDK or collector",
+      "tracesDesc": "{product1} depuis n'importe quel SDK ou collecteur {product2}",
       "metrics": "Envoyer des métriques",
       "metricsDesc": "{product1}, {product2}, {product3} et plus",
       "or": "Ou :",
@@ -18469,7 +18469,7 @@
       "title": "Commencez à envoyer des traces à {product}",
       "description": "Aucun flux de traces trouvé dans cette organisation pour le moment. Instrumentez vos services et les traces apparaîtront ici automatiquement.",
       "otlp": "Envoyez des traces via {product}",
-      "otlpDesc": "{product1} from any {product2} SDK or collector",
+      "otlpDesc": "Depuis n'importe quel SDK ou collecteur {product}",
       "otelCollectorDesc": "Acheminez tous les signaux de télémétrie via {product}",
       "or": "Ou :"
     },

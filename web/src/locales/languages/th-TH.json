@@ -10959,7 +10959,7 @@
       "logs": "Send logs",
       "logsDesc": "{product1}, {product2}, {product3}, {product4} & more",
       "traces": "Send traces",
-      "tracesDesc": "{product1} from any {product2} SDK or collector",
+      "tracesDesc": "{product1} จาก SDK หรือ collector ของ {product2} ใดก็ได้",
       "metrics": "Send metrics",
       "metricsDesc": "{product1}, {product2}, {product3} & more",
       "or": "Or:",
@@ -18467,7 +18467,7 @@
       "title": "Start sending traces to {product}",
       "description": "No trace streams found in this organization yet. Instrument your services and traces will appear here automatically.",
       "otlp": "Send traces via {product}",
-      "otlpDesc": "{product1} from any {product2} SDK or collector",
+      "otlpDesc": "จาก SDK หรือ collector ของ {product} ใดก็ได้",
       "otelCollectorDesc": "Route all telemetry signals through the {product}",
       "or": "Or:"
     },

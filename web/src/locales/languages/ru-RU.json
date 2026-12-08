@@ -10961,7 +10961,7 @@
       "logs": "Отправить логи",
       "logsDesc": "{product1}, {product2}, {product3}, {product4} и другие",
       "traces": "Отправить трейсы",
-      "tracesDesc": "{product1} from any {product2} SDK or collector",
+      "tracesDesc": "{product1} из любого SDK или коллектора {product2}",
       "metrics": "Отправить метрики",
       "metricsDesc": "{product1}, {product2}, {product3} и другие",
       "or": "Или:",
@@ -18469,7 +18469,7 @@
       "title": "Начните отправлять трейсы в {product}",
       "description": "В этой организации пока нет потоков трейсов. Внедрите инструментирование в свои сервисы, и трейсы появятся здесь автоматически.",
       "otlp": "Отправляйте трейсы через {product}",
-      "otlpDesc": "{product1} from any {product2} SDK or collector",
+      "otlpDesc": "Из любого SDK или коллектора {product}",
       "otelCollectorDesc": "Направляйте все телеметрические сигналы через {product}",
       "or": "Или:"
     },
