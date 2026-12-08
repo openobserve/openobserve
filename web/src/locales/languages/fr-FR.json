@@ -11784,7 +11784,7 @@
       }
     },
     "dismiss": {
-      "button": "Ignorer…",
+      "button": "Ignorer",
       "title": "Ignorer le constat sur {alert}",
       "alertFallback": "cette alerte",
       "scopeUntil": "Masqué pour tous les utilisateurs de {org} jusqu'au {date}, puis réaffiché si le problème persiste. Enregistré avec votre nom et votre motif. Annulez depuis Ignorés.",
@@ -12957,6 +12957,8 @@
       "loadingCorrelatedTraces": "Chargement des traces corrélées...",
       "disambiguationChangedMessage": "La configuration de découverte de services (champs de désambiguïsation) a été modifiée après la création de cet incident.",
       "noActivityYet": "Aucune activité pour le moment",
+      "noActiveDescription": "Tous les incidents de cette organisation sont résolus. Choisissez Résolu ou Tous pour les voir.",
+      "noActiveLoadedDescription": "Les {count} incidents les plus récents sont tous résolus. Choisissez Résolu ou Tous pour les voir.",
       "eventsAndCommentsAppearHere": "Les événements et commentaires apparaîtront ici",
       "scrollToTop": "Revenir en haut",
       "scrollToBottom": "Aller en bas",
@@ -13076,9 +13078,9 @@
       "rawPayloadError": "Échec du chargement de la charge utile brute pour cette alerte",
       "externalSourceTooltip": "Déclenché par des sources d'alerte externes",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "Dimensions",
-      "correlatedBySemanticGroups": "Dimensions",
-      "correlatedByAlertId": "ID de l'alerte",
+      "correlatedByServiceDiscovery": "Même service",
+      "correlatedBySemanticGroups": "Libellés partagés",
+      "correlatedByAlertId": "Même alerte",
       "errorLoading": "Impossible de charger les incidents",
       "statusUpdated": "Statut de l'incident mis à jour",
       "statusUpdateFailed": "Impossible de mettre à jour le statut de l'incident",
@@ -13442,7 +13444,14 @@
         "justNow": "à l'instant",
         "minuteAgo": "il y a {count} minute | il y a {count} minutes",
         "hourAgo": "il y a {count} heure | il y a {count} heures",
-        "dayAgo": "il y a {count} jour | il y a {count} jours"
+        "dayAgo": "il y a {count} jour | il y a {count} jours",
+        "runSteps": "{badge} · {count} étape | {badge} · {count} étapes",
+        "runAnalyzed": "Incident analysé",
+        "runAnalyzedAgain": "Incident analysé à nouveau",
+        "runAnalyzing": "Analyse de l'incident en cours",
+        "runReplaced": "Remplacé par une analyse plus récente",
+        "showSteps": "Afficher les étapes",
+        "hideSteps": "Masquer les étapes"
       },
       "byAssistant": "Analyse d'incident · par {product}",
       "rcaLight": {
@@ -13737,7 +13746,12 @@
       "liveQuietSome": "{quiet} sur {total} alerte inactive actuellement | {quiet} sur {total} alertes inactives actuellement",
       "linkedCase": "Cas lié | {n} cas liés",
       "linkedCaseUnavailable": "Cas indisponible",
-      "linkedCaseTip": "Escaladé depuis {n} cas de sécurité"
+      "linkedCaseTip": "Escaladé depuis {n} cas de sécurité",
+      "correlatedByFinding": "Constat AutoObserve",
+      "triggerLabel": "{key}: {value}",
+      "triggerLabelKey": "{key}:",
+      "findingStreamType": "Type de flux",
+      "findingStreamName": "Nom du flux"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -15397,7 +15411,12 @@
     "siemDetection": {
       "notice": "Cette alerte est une détection Sécurité. Sa requête est compilée à partir de sa règle Sigma : la règle, le flux et la planification se modifient donc dans Sécurité, qui maintient la règle et la requête synchronisées.",
       "open": "Modifier dans Sécurité"
-    }
+    },
+    "noAlertsThisFolder": "Aucune alerte dans ce dossier",
+    "noAlertsThisFolderDescription": "Ce dossier ne contient encore aucune alerte. Recherchez dans tous les dossiers ou effacez le filtre pour en ajouter une ici.",
+    "noAlertsThisFolderAddDescription": "Ce dossier ne contient encore aucune alerte. Recherchez dans tous les dossiers ou ajoutez-en une ici.",
+    "searchAllFoldersAction": "Rechercher dans tous les dossiers",
+    "tileNoAlerts": "Aucune alerte à compter ici"
   },
   "alert_dependencies": {
     "actionOpen": "Ouvrir",
@@ -31201,7 +31220,9 @@
         "analyzed": "Analyse terminée",
         "analysisFailed": "Analyse interrompue",
         "by": "par {user}",
-        "now": "Maintenant"
+        "now": "Maintenant",
+        "analyzedRuns": "Analyse terminée · {count} exécution | Analyse terminée · {count} exécutions",
+        "runsFirstLast": "première à {first}, dernière à {last}"
       },
       "unfold": {
         "back": "Envoi de données rétabli",
@@ -31241,7 +31262,8 @@
         "irregular": "{stream} est trop irrégulier pour établir un niveau habituel.",
         "noData": "AutoObserve n'a pas encore d'historique pour {stream}, il n'a donc pas de niveau habituel.",
         "approximate": "Le niveau habituel est approximatif : une partie de son historique est manquante."
-      }
+      },
+      "copyId": "Copier l'ID"
     }
   },
   "autoobserveLive": {
@@ -31411,7 +31433,8 @@
         "alertNotifyFailedNoCounts": "{monitor} s'est déclenché, et ses notifications ont échoué.",
         "alertStreamGone": "{monitor} échoue systématiquement car son flux n'existe pas",
         "alertFieldGone": "{monitor} échoue systématiquement car un champ qu'il utilise n'existe pas",
-        "other": "J'ai trouvé quelque chose que cette page ne peut pas encore afficher"
+        "other": "J'ai trouvé quelque chose que cette page ne peut pas encore afficher",
+        "quotedName": "“{name}”"
       },
       "detail": {
         "cell": "{check} : {state}",
@@ -31426,7 +31449,7 @@
       "neverFired": "Jamais déclenchée",
       "lastFired": "Dernier déclenchement {time}",
       "accept": "Accepter",
-      "dismiss": "Ignorer…",
+      "dismiss": "Ignorer",
       "accepted": "Accepté dans cet aperçu ; rien n'a été envoyé",
       "dismissed": "Ignoré dans cet aperçu ; rien n'a été envoyé",
       "loading": "Chargement des suggestions",
@@ -34419,7 +34442,7 @@
     "actions": {
       "openInLogs": "Ouvrir dans Logs",
       "openInCalibration": "Ouvrir dans Calibration des alertes",
-      "dismiss": "Ignorer…"
+      "dismiss": "Ignorer"
     },
     "note": {
       "reviewQuery": "Ouvre l'éditeur d'alerte sur la requête. Rien n'est enregistré tant que vous ne cliquez pas sur Enregistrer.",
@@ -34719,7 +34742,7 @@
       "openInCalibration": "Ouvrir dans Calibration des alertes",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "Demander aux administrateurs",
-      "dismiss": "Ignorer…",
+      "dismiss": "Ignorer",
       "markIntendedReport": "Marquer comme rapport intentionnel",
       "reviewAndMarkIntendedReports": "Vérifier et marquer comme rapports intentionnels",
       "undo": "Annuler",

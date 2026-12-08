@@ -69,7 +69,30 @@ export interface FullTabHandoff {
 
 interface RouteLike {
   name?: unknown;
+  path?: string;
   query?: LocationQuery | Record<string, unknown>;
+}
+
+/** Where an Ask was clicked: the page's path and the navigation count at the click. */
+export interface AskOrigin {
+  page: string;
+  navigation: number;
+}
+
+let navigations = 0;
+
+/** Counts moves to another page or thread; query-only updates on the same page are no move. */
+export function noteNavigation(to: RouteLike, from: RouteLike): void {
+  if (to.path !== from.path || threadParam(to.query) !== threadParam(from.query)) navigations += 1;
+}
+
+export function navigationCount(): number {
+  return navigations;
+}
+
+/** Read at the click: an Ask whose page was left since, even to come back, is refused. */
+export function askOrigin(route: RouteLike): AskOrigin {
+  return { page: route.path ?? "", navigation: navigations };
 }
 
 /** The thread id `?thread=` names: a string (possibly empty), or null when Home shows its briefing. */

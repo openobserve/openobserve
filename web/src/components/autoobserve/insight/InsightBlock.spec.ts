@@ -116,9 +116,9 @@ describe("InsightBlock card (test 8)", () => {
     expect(why.classes()).toContain("line-clamp-2");
   });
 
-  it("keeps Dismiss… and the note on the card, and opens Details with Next and the secondary action", async () => {
+  it("keeps Dismiss and the note on the card, and opens Details with Next and the secondary action", async () => {
     const wrapper = mountBlock(insight());
-    expect(wrapper.get(sel("dismiss")).text()).toBe("Dismiss…");
+    expect(wrapper.get(sel("dismiss")).text()).toBe("Dismiss");
     expect(wrapper.get(sel("note")).text()).toContain("Nothing is saved until you save.");
     const toggle = wrapper.get(sel("details-toggle"));
     await toggle.trigger("click");
@@ -132,7 +132,7 @@ describe("InsightBlock card (test 8)", () => {
     expect(details.findAll(sel("dismiss"))).toHaveLength(0);
   });
 
-  it("shows Dismiss… only for a dismissable insight", async () => {
+  it("shows Dismiss only for a dismissable insight", async () => {
     const wrapper = mountBlock(insight({ dismissable: null }));
     await wrapper.get(sel("details-toggle")).trigger("click");
     expect(wrapper.find(sel("dismiss")).exists()).toBe(false);

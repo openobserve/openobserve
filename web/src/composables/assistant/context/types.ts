@@ -77,6 +77,8 @@ export interface ContextChip {
   includeInternal?: boolean;
   /** Where a picked mention's `@label` starts in the text; never sent, and a chip without one has no token. */
   tokenAt?: number;
+  /** The route path of the page whose Ask staged it; leaving that page drops it unsent. */
+  page?: string;
 }
 
 /** The provider contract (`00` §6.1); one type for the providers, the tray and the wire. */

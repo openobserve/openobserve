@@ -59,8 +59,10 @@ export {
   threadParam,
   withoutThread,
   homeQueryFrom,
+  askOrigin,
+  noteNavigation,
 } from "./fullThreadRoute";
-export type { FullTabHandoff } from "./fullThreadRoute";
+export type { AskOrigin, FullTabHandoff } from "./fullThreadRoute";
 export { INLINE_HOST_IDS, isDockHostId } from "./chatHelpers";
 export { openTabWithoutOpener } from "./uiHelpers";
 export { answerTextOf, lastAnswerOf, markdownMessage } from "./chatHelpers";

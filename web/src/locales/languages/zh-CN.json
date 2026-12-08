@@ -11784,7 +11784,7 @@
       }
     },
     "dismiss": {
-      "button": "忽略…",
+      "button": "忽略",
       "title": "忽略 {alert} 上的发现",
       "alertFallback": "此告警",
       "scopeUntil": "在 {org} 中对所有人隐藏，直到 {date}；如果届时仍然失败，将再次显示。将记录您的姓名和原因。可从“已忽略”中撤销。",
@@ -12957,6 +12957,8 @@
       "loadingCorrelatedTraces": "正在加载关联追踪...",
       "disambiguationChangedMessage": "此事件创建后，服务发现配置（消歧字段）已更改。",
       "noActivityYet": "暂无活动",
+      "noActiveDescription": "此组织中的所有事件均已解决。选择“已解决”或“全部”即可查看。",
+      "noActiveLoadedDescription": "最新的 {count} 个事件均已解决。选择“已解决”或“全部”即可查看。",
       "eventsAndCommentsAppearHere": "事件和评论将显示在此处",
       "scrollToTop": "滚动到顶部",
       "scrollToBottom": "滚动到底部",
@@ -13076,9 +13078,9 @@
       "rawPayloadError": "无法加载此告警的原始数据",
       "externalSourceTooltip": "由外部告警源触发",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "维度",
-      "correlatedBySemanticGroups": "维度",
-      "correlatedByAlertId": "告警 ID",
+      "correlatedByServiceDiscovery": "相同服务",
+      "correlatedBySemanticGroups": "共享标签",
+      "correlatedByAlertId": "相同告警",
       "errorLoading": "加载事件失败",
       "statusUpdated": "事件状态已更新",
       "statusUpdateFailed": "未能更新事件状态",
@@ -13442,7 +13444,14 @@
         "justNow": "刚刚",
         "minuteAgo": "{count} 分钟前 | {count} 分钟前",
         "hourAgo": "{count} 小时前 | {count} 小时前",
-        "dayAgo": "{count} 天前 | {count} 天前"
+        "dayAgo": "{count} 天前 | {count} 天前",
+        "runSteps": "{badge} · {count} 个步骤 | {badge} · {count} 个步骤",
+        "runAnalyzed": "已分析该事件",
+        "runAnalyzedAgain": "已重新分析该事件",
+        "runAnalyzing": "正在分析该事件",
+        "runReplaced": "已被更新的分析替换",
+        "showSteps": "显示步骤",
+        "hideSteps": "隐藏步骤"
       },
       "byAssistant": "事件分析 · 由 {product} 完成",
       "rcaLight": {
@@ -13737,7 +13746,12 @@
       "liveQuietSome": "{total} 个告警中有 {quiet} 个当前处于静默 | {total} 个告警中有 {quiet} 个当前处于静默",
       "linkedCase": "关联案件 | {n} 个关联案件",
       "linkedCaseUnavailable": "案件不可用",
-      "linkedCaseTip": "由 {n} 个安全案件升级而来"
+      "linkedCaseTip": "由 {n} 个安全案件升级而来",
+      "correlatedByFinding": "AutoObserve 发现",
+      "triggerLabel": "{key}：{value}",
+      "triggerLabelKey": "{key}：",
+      "findingStreamType": "数据流类型",
+      "findingStreamName": "数据流名称"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -15397,7 +15411,12 @@
     "siemDetection": {
       "notice": "此告警是一个安全检测。其查询由 Sigma 规则编译而来，因此规则、数据流和计划需在安全模块中编辑，以保持规则与查询一致。",
       "open": "在安全模块中编辑"
-    }
+    },
+    "noAlertsThisFolder": "此文件夹中没有告警",
+    "noAlertsThisFolderDescription": "此文件夹中还没有告警。搜索所有文件夹，或清除过滤器以在此处添加告警。",
+    "noAlertsThisFolderAddDescription": "此文件夹中还没有告警。搜索所有文件夹，或在此处添加告警。",
+    "searchAllFoldersAction": "搜索所有文件夹",
+    "tileNoAlerts": "此处没有可统计的告警"
   },
   "alert_dependencies": {
     "actionOpen": "打开",
@@ -31201,7 +31220,9 @@
         "analyzed": "分析完成",
         "analysisFailed": "分析已停止",
         "by": "由 {user}",
-        "now": "现在"
+        "now": "现在",
+        "analyzedRuns": "分析完成 · {count} 次运行 | 分析完成 · {count} 次运行",
+        "runsFirstLast": "首次于 {first}，最近于 {last}"
       },
       "unfold": {
         "back": "恢复发送数据",
@@ -31241,7 +31262,8 @@
         "irregular": "{stream} 的波动过大，无法确定常规水平。",
         "noData": "AutoObserve 尚无 {stream} 的历史数据，因此没有常规水平。",
         "approximate": "常规水平为近似值：部分历史数据缺失。"
-      }
+      },
+      "copyId": "复制 ID"
     }
   },
   "autoobserveLive": {
@@ -31411,7 +31433,8 @@
         "alertNotifyFailedNoCounts": "{monitor} 已触发，但其通知失败。",
         "alertStreamGone": "{monitor} 总是失败，因为其数据流不存在",
         "alertFieldGone": "{monitor} 总是失败，因为它使用的某个字段不存在",
-        "other": "我发现了此页面尚无法显示的内容"
+        "other": "我发现了此页面尚无法显示的内容",
+        "quotedName": "“{name}”"
       },
       "detail": {
         "cell": "{check}：{state}",
@@ -31426,7 +31449,7 @@
       "neverFired": "从未触发",
       "lastFired": "上次触发于 {time}",
       "accept": "接受",
-      "dismiss": "忽略…",
+      "dismiss": "忽略",
       "accepted": "已在此预览中接受；未发送任何内容",
       "dismissed": "已在此预览中忽略；未发送任何内容",
       "loading": "正在加载建议",
@@ -34419,7 +34442,7 @@
     "actions": {
       "openInLogs": "在日志中打开",
       "openInCalibration": "在告警校准中打开",
-      "dismiss": "忽略…"
+      "dismiss": "忽略"
     },
     "note": {
       "reviewQuery": "打开告警编辑器并定位到查询处。在您保存之前不会保存任何内容。",
@@ -34719,7 +34742,7 @@
       "openInCalibration": "在告警校准中打开",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "询问管理员",
-      "dismiss": "忽略…",
+      "dismiss": "忽略",
       "markIntendedReport": "标记为预期报表",
       "reviewAndMarkIntendedReports": "审核并标记为预期报表",
       "undo": "撤销",

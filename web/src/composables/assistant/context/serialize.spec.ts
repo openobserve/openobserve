@@ -526,6 +526,18 @@ describe("the request", () => {
       turn(PAGE_CONTEXTS.logs, { rcaChatMode: true }),
     );
     expect(plain).not.toHaveProperty("mode");
+    // An Ask's pinned incident follows the same rule as the page's.
+    const asked = session();
+    asked.pinnedContext = { incident_id: "INC-7" };
+    const pinnedOn = serialize(
+      asked,
+      snapshot(),
+      CLIENT,
+      turn(PAGE_CONTEXTS.logs, { rcaChatMode: true }),
+    );
+    expect([pinnedOn.mode, pinnedOn.context.incident_id]).toEqual(["chat", "INC-7"]);
+    const pinnedOff = serialize(asked, snapshot(), CLIENT, turn(PAGE_CONTEXTS.logs));
+    expect(pinnedOff.context).not.toHaveProperty("incident_id");
   });
 
   it("never sends agent_type, nor a field the agent does not read (constraint 41)", () => {

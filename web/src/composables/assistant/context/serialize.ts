@@ -99,7 +99,9 @@ export const serialize: RequestBuilder = (session, snapshot, client, turn) => {
   const context = wireContextOf(page, composer, { org: session.org, window, now });
   // Without an explicit chat mode the server runs the autonomous analysis agent on any `incident_id`.
   const incidentId =
-    turn?.rcaChatMode && (turn.mode ?? "chat") === "chat" ? incidentIdOf(page, composer) : null;
+    turn?.rcaChatMode && (turn.mode ?? "chat") === "chat"
+      ? incidentIdOf(page, composer, session.pinnedContext)
+      : null;
   if (incidentId) context.incident_id = incidentId;
   const queuedSteers = queuedSteersOf(snapshot, typedText);
   if (queuedSteers) context.queued_steers = queuedSteers;
@@ -205,6 +207,8 @@ export function pinnedWireOf(
   const out = Object.fromEntries(Object.entries(pinned).filter(([key]) => !removed.has(key)));
   if (removed.has("selectedStreams")) delete out.streamType;
   if (userPickedRange) delete out.timeRange;
+  // A pinned incident id goes only with chat mode (`incidentIdOf`), or the server runs the autonomous analysis.
+  delete out.incident_id;
   return out;
 }
 
@@ -318,8 +322,12 @@ function block(name: string, body: string, nonce: string): string {
   return `--- ${name} [${nonce}] ---\n${body}\n--- end [${nonce}] ---`;
 }
 
-function incidentIdOf(page: PageContext | null, composer: WireComposer): string | null {
-  const value = page?.incident_id;
+function incidentIdOf(
+  page: PageContext | null,
+  composer: WireComposer,
+  pinned: Record<string, unknown> | undefined,
+): string | null {
+  const value = pinned?.incident_id ?? page?.incident_id;
   if (typeof value !== "string" || !value || value.length > MAX_INCIDENT_ID) return null;
   const removed = composer.removedPageKeys.some((key) =>
     (fieldRowOf(key)?.fields ?? [key]).includes("incident_id"),

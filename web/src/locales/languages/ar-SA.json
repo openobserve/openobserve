@@ -11784,7 +11784,7 @@
       }
     },
     "dismiss": {
-      "button": "تجاهل…",
+      "button": "تجاهل",
       "title": "تجاهل النتيجة في {alert}",
       "alertFallback": "هذا التنبيه",
       "scopeUntil": "مخفي للجميع في {org} حتى {date}، ثم تظهر مرة أخرى إذا استمر التنبيه في الفشل. يُسجَّل باسمك وسببك. تراجع من المتجاهلة.",
@@ -12957,6 +12957,8 @@
       "loadingCorrelatedTraces": "تحميل تتبعات مرتبطة...",
       "disambiguationChangedMessage": "تم تغيير تكوين اكتشاف الخدمة (حقول التوضيح) بعد إنشاء هذا الحادث.",
       "noActivityYet": "لا نشاط حتى الآن",
+      "noActiveDescription": "كل حادث في هذه المؤسسة تم حله. اختر «تم الحل» أو «الكل» لعرضها.",
+      "noActiveLoadedDescription": "أحدث {count} حادث تم حلها جميعًا. اختر «تم الحل» أو «الكل» لعرضها.",
       "eventsAndCommentsAppearHere": "ستظهر الأحداث والتعليقات هنا",
       "scrollToTop": "التمرير إلى الأعلى",
       "scrollToBottom": "التمرير إلى الأسفل",
@@ -13076,9 +13078,9 @@
       "rawPayloadError": "فشل في تحميل الحمولة الخام لهذا التنبيه",
       "externalSourceTooltip": "يتم تفعيله بواسطة مصدر تنبيه خارجي",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "الأبعاد",
-      "correlatedBySemanticGroups": "الأبعاد",
-      "correlatedByAlertId": "معرف التنبيه",
+      "correlatedByServiceDiscovery": "نفس الخدمة",
+      "correlatedBySemanticGroups": "تسميات مشتركة",
+      "correlatedByAlertId": "نفس التنبيه",
       "errorLoading": "فشل في تحميل الحوادث",
       "statusUpdated": "تم تحديث حالة الحادث",
       "statusUpdateFailed": "فشل تحديث حالة الحادث",
@@ -13442,7 +13444,14 @@
         "justNow": "الآن فقط",
         "minuteAgo": "منذ {count} دقيقة | منذ {count} من الدقائق",
         "hourAgo": "منذ {count} ساعة | منذ {count} من الساعات",
-        "dayAgo": "منذ {count} يوم | منذ {count} من الأيام"
+        "dayAgo": "منذ {count} يوم | منذ {count} من الأيام",
+        "runSteps": "{badge} · {count} خطوة | {badge} · {count} خطوات",
+        "runAnalyzed": "تم تحليل الحادث",
+        "runAnalyzedAgain": "تم تحليل الحادث مرة أخرى",
+        "runAnalyzing": "جارٍ تحليل الحادث",
+        "runReplaced": "تم استبداله بتحليل أحدث",
+        "showSteps": "عرض الخطوات",
+        "hideSteps": "إخفاء الخطوات"
       },
       "byAssistant": "تحليل الحادث · بواسطة {product}",
       "rcaLight": {
@@ -13737,7 +13746,12 @@
       "liveQuietSome": "{quiet} من {total} تنبيه هادئ الآن | {quiet} من {total} تنبيهات هادئة الآن",
       "linkedCase": "حالة مرتبطة | {n} حالات مرتبطة",
       "linkedCaseUnavailable": "الحالة غير متاحة",
-      "linkedCaseTip": "تم التصعيد من {n} حالات أمنية"
+      "linkedCaseTip": "تم التصعيد من {n} حالات أمنية",
+      "correlatedByFinding": "اكتشاف AutoObserve",
+      "triggerLabel": "{key}: {value}",
+      "triggerLabelKey": "{key}:",
+      "findingStreamType": "نوع التدفق",
+      "findingStreamName": "اسم التدفق"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -15397,7 +15411,12 @@
     "siemDetection": {
       "notice": "هذا التنبيه اكتشاف من Security. يُترجَم استعلامه من قاعدة Sigma الخاصة به، لذا تُحرَّر القاعدة والتدفق والجدولة في Security، مما يُبقي القاعدة والاستعلام متطابقين.",
       "open": "التحرير في Security"
-    }
+    },
+    "noAlertsThisFolder": "لا توجد تنبيهات في هذا المجلد",
+    "noAlertsThisFolderDescription": "لا يحتوي هذا المجلد على تنبيهات بعد. ابحث في جميع المجلدات، أو امسح الفلتر لإضافة تنبيه هنا.",
+    "noAlertsThisFolderAddDescription": "لا يحتوي هذا المجلد على تنبيهات بعد. ابحث في جميع المجلدات، أو أضف تنبيهًا هنا.",
+    "searchAllFoldersAction": "البحث في جميع المجلدات",
+    "tileNoAlerts": "لا توجد تنبيهات لحسابها هنا"
   },
   "alert_dependencies": {
     "actionOpen": "فتح",
@@ -31201,7 +31220,9 @@
         "analyzed": "اكتمل التحليل",
         "analysisFailed": "توقف التحليل",
         "by": "بواسطة {user}",
-        "now": "الآن"
+        "now": "الآن",
+        "analyzedRuns": "اكتمل التحليل · {count} تشغيل | اكتمل التحليل · {count} تشغيل",
+        "runsFirstLast": "الأول في {first}، الأخير في {last}"
       },
       "unfold": {
         "back": "إعادة إرسال البيانات",
@@ -31241,7 +31262,8 @@
         "irregular": "{stream} غير منتظم للغاية بحيث لا يكون له مستوى معتاد.",
         "noData": "ليس لدى AutoObserve سجل لـ {stream} بعد، لذا لا يوجد مستوى معتاد له.",
         "approximate": "المستوى المعتاد تقريبي: جزء من سجله مفقود."
-      }
+      },
+      "copyId": "نسخ المعرّف"
     }
   },
   "autoobserveLive": {
@@ -31411,7 +31433,8 @@
         "alertNotifyFailedNoCounts": "{monitor} أُطلق، وفشلت إشعاراته.",
         "alertStreamGone": "{monitor} يفشل باستمرار لأن تدفقه غير موجود",
         "alertFieldGone": "{monitor} يفشل باستمرار لأن حقلًا يستخدمه غير موجود",
-        "other": "وجدت شيئًا لا تستطيع هذه الصفحة عرضه بعد"
+        "other": "وجدت شيئًا لا تستطيع هذه الصفحة عرضه بعد",
+        "quotedName": "“{name}”"
       },
       "detail": {
         "cell": "{check}: {state}",
@@ -31426,7 +31449,7 @@
       "neverFired": "لم يُطلق أبدًا",
       "lastFired": "آخر إطلاق {time}",
       "accept": "قبول",
-      "dismiss": "تجاهل…",
+      "dismiss": "تجاهل",
       "accepted": "تم القبول في هذه المعاينة؛ لم يُرسل أي شيء",
       "dismissed": "تم التجاهل في هذه المعاينة؛ لم يُرسل أي شيء",
       "loading": "جارٍ تحميل الاقتراحات",
@@ -34419,7 +34442,7 @@
     "actions": {
       "openInLogs": "فتح في السجلات",
       "openInCalibration": "فتح في معايرة التنبيهات",
-      "dismiss": "تجاهل…"
+      "dismiss": "تجاهل"
     },
     "note": {
       "reviewQuery": "يفتح محرر التنبيه عند الاستعلام. لا يتم حفظ أي شيء حتى تحفظ.",
@@ -34719,7 +34742,7 @@
       "openInCalibration": "افتح في معايرة التنبيهات",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "اسأل المشرفين",
-      "dismiss": "تجاهل…",
+      "dismiss": "تجاهل",
       "markIntendedReport": "ضع علامة كتقرير متوقّع",
       "reviewAndMarkIntendedReports": "راجع وحدد كتقارير متوقّعة",
       "undo": "تراجع",

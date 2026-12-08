@@ -11784,7 +11784,7 @@
       }
     },
     "dismiss": {
-      "button": "Yoksay…",
+      "button": "Yoksay",
       "title": "{alert} için bulguyu yoksay",
       "alertFallback": "bu uyarı",
       "scopeUntil": "{org} içindeki herkes için {date} tarihine kadar gizlenir, ardından hâlâ başarısız olursa yeniden gösterilir. Adınız ve gerekçenizle kaydedilir. Yoksayılanlar bölümünden geri alabilirsiniz.",
@@ -12957,6 +12957,8 @@
       "loadingCorrelatedTraces": "İlişkili izler yükleniyor...",
       "disambiguationChangedMessage": "Bu vaka oluşturulduktan sonra hizmet keşfi yapılandırması (belirsizlik giderme alanları) değiştirildi.",
       "noActivityYet": "Henüz etkinlik yok",
+      "noActiveDescription": "Bu kuruluştaki tüm vakalar çözüldü. Görmek için Çözüldü veya Tümü'nü seçin.",
+      "noActiveLoadedDescription": "En son {count} vakanın tümü çözüldü. Görmek için Çözüldü veya Tümü'nü seçin.",
       "eventsAndCommentsAppearHere": "Olaylar ve yorumlar burada görünecek",
       "scrollToTop": "En üste kaydır",
       "scrollToBottom": "En alta kaydır",
@@ -13076,9 +13078,9 @@
       "rawPayloadError": "Bu uyarı için ham veri yüklenemedi",
       "externalSourceTooltip": "Harici uyarı kaynakları tarafından tetiklendi",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "Boyutlar",
-      "correlatedBySemanticGroups": "Boyutlar",
-      "correlatedByAlertId": "Uyarı ID",
+      "correlatedByServiceDiscovery": "Aynı hizmet",
+      "correlatedBySemanticGroups": "Ortak etiketler",
+      "correlatedByAlertId": "Aynı uyarı",
       "errorLoading": "Vakalar yüklenemedi",
       "statusUpdated": "Vaka durumu güncellendi",
       "statusUpdateFailed": "Vaka durumu güncellenemedi",
@@ -13442,7 +13444,14 @@
         "justNow": "az önce",
         "minuteAgo": "{count} dakika önce | {count} dakika önce",
         "hourAgo": "{count} saat önce | {count} saat önce",
-        "dayAgo": "{count} gün önce | {count} gün önce"
+        "dayAgo": "{count} gün önce | {count} gün önce",
+        "runSteps": "{badge} · {count} adım | {badge} · {count} adım",
+        "runAnalyzed": "Vaka analiz edildi",
+        "runAnalyzedAgain": "Vaka yeniden analiz edildi",
+        "runAnalyzing": "Vaka analiz ediliyor",
+        "runReplaced": "Daha yeni bir analizle değiştirildi",
+        "showSteps": "Adımları göster",
+        "hideSteps": "Adımları gizle"
       },
       "byAssistant": "Vaka analizi · {product} tarafından",
       "rcaLight": {
@@ -13737,7 +13746,12 @@
       "liveQuietSome": "{total} uyarıdan {quiet} tanesi şu anda sessiz | {total} uyarıdan {quiet} tanesi şu anda sessiz",
       "linkedCase": "Bağlı vaka | {n} bağlı vaka",
       "linkedCaseUnavailable": "Vaka kullanılamıyor",
-      "linkedCaseTip": "{n} güvenlik vakasından eskalasyonla aktarıldı"
+      "linkedCaseTip": "{n} güvenlik vakasından eskalasyonla aktarıldı",
+      "correlatedByFinding": "AutoObserve bulgusu",
+      "triggerLabel": "{key}: {value}",
+      "triggerLabelKey": "{key}:",
+      "findingStreamType": "Akış türü",
+      "findingStreamName": "Akış adı"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -15397,7 +15411,12 @@
     "siemDetection": {
       "notice": "Bu uyarı bir Security algılamasıdır. Sorgusu Sigma kuralından derlenir; bu nedenle kural, akış ve zamanlama, kuralı ve sorguyu uyumlu tutan Security bölümünde düzenlenir.",
       "open": "Security'de düzenle"
-    }
+    },
+    "noAlertsThisFolder": "Bu klasörde uyarı yok",
+    "noAlertsThisFolderDescription": "Bu klasörde henüz uyarı yok. Tüm klasörlerde arayın veya buraya bir uyarı eklemek için filtreyi temizleyin.",
+    "noAlertsThisFolderAddDescription": "Bu klasörde henüz uyarı yok. Tüm klasörlerde arayın veya buraya bir uyarı ekleyin.",
+    "searchAllFoldersAction": "Tüm klasörlerde ara",
+    "tileNoAlerts": "Burada sayılacak uyarı yok"
   },
   "alert_dependencies": {
     "actionOpen": "Aç",
@@ -31201,7 +31220,9 @@
         "analyzed": "Analiz tamamlandı",
         "analysisFailed": "Analiz durdu",
         "by": "{user} tarafından",
-        "now": "Şimdi"
+        "now": "Şimdi",
+        "analyzedRuns": "Analiz tamamlandı · {count} çalıştırma | Analiz tamamlandı · {count} çalıştırma",
+        "runsFirstLast": "ilk: {first}, son: {last}"
       },
       "unfold": {
         "back": "Tekrar veri gönderiyor",
@@ -31241,7 +31262,8 @@
         "irregular": "{stream}, olağan bir düzey için fazla düzensiz.",
         "noData": "AutoObserve'un {stream} için henüz geçmişi yok, bu yüzden olağan bir düzeyi yok.",
         "approximate": "Olağan düzey yaklaşıktır: geçmişinin bir kısmı eksik."
-      }
+      },
+      "copyId": "ID'yi kopyala"
     }
   },
   "autoobserveLive": {
@@ -31411,7 +31433,8 @@
         "alertNotifyFailedNoCounts": "{monitor} tetiklendi ve bildirimleri başarısız oldu.",
         "alertStreamGone": "{monitor} sürekli başarısız oluyor çünkü akışı mevcut değil",
         "alertFieldGone": "{monitor} sürekli başarısız oluyor çünkü kullandığı bir alan mevcut değil",
-        "other": "Bu sayfanın henüz gösteremediği bir şey buldum"
+        "other": "Bu sayfanın henüz gösteremediği bir şey buldum",
+        "quotedName": "“{name}”"
       },
       "detail": {
         "cell": "{check}: {state}",
@@ -31426,7 +31449,7 @@
       "neverFired": "Hiç tetiklenmedi",
       "lastFired": "Son tetiklenme: {time}",
       "accept": "Kabul et",
-      "dismiss": "Yoksay…",
+      "dismiss": "Yoksay",
       "accepted": "Bu önizlemede kabul edildi; hiçbir şey gönderilmedi",
       "dismissed": "Bu önizlemede yoksayıldı; hiçbir şey gönderilmedi",
       "loading": "Öneriler yükleniyor",
@@ -34419,7 +34442,7 @@
     "actions": {
       "openInLogs": "Günlükler'de Aç",
       "openInCalibration": "Uyarı Kalibrasyonu'nda Aç",
-      "dismiss": "Yoksay…"
+      "dismiss": "Yoksay"
     },
     "note": {
       "reviewQuery": "Uyarı düzenleyicisini sorguda açar. Kaydedene kadar hiçbir şey kaydedilmez.",
@@ -34719,7 +34742,7 @@
       "openInCalibration": "Uyarı Kalibrasyonu'nda aç",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "Yöneticilere sor",
-      "dismiss": "Yoksay…",
+      "dismiss": "Yoksay",
       "markIntendedReport": "Amaçlanan rapor olarak işaretle",
       "reviewAndMarkIntendedReports": "İncele ve amaçlanan raporlar olarak işaretle",
       "undo": "Geri al",

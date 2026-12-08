@@ -11784,7 +11784,7 @@
       }
     },
     "dismiss": {
-      "button": "非表示にする…",
+      "button": "閉じる",
       "title": "{alert} の検出結果を非表示にする",
       "alertFallback": "このアラート",
       "scopeUntil": "{org} の全員に対して {date} まで非表示になります。その後、まだ失敗している場合は再び表示されます。あなたの名前と理由が記録されます。非表示済みから元に戻せます。",
@@ -12957,6 +12957,8 @@
       "loadingCorrelatedTraces": "関連トレースを読み込み中...",
       "disambiguationChangedMessage": "このインシデントの作成後に、サービスディスカバリ設定（曖昧性解消フィールド）が変更されました。",
       "noActivityYet": "まだアクティビティがありません",
+      "noActiveDescription": "この組織のインシデントはすべて解決済みです。表示するには「解決済み」または「すべて」を選択してください。",
+      "noActiveLoadedDescription": "最新の {count} 件のインシデントはすべて解決済みです。表示するには「解決済み」または「すべて」を選択してください。",
       "eventsAndCommentsAppearHere": "イベントとコメントがここに表示されます",
       "scrollToTop": "先頭にスクロール",
       "scrollToBottom": "末尾にスクロール",
@@ -13076,9 +13078,9 @@
       "rawPayloadError": "このアラートの生ペイロードを読み込めませんでした",
       "externalSourceTooltip": "外部アラートソースによってトリガーされました",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "ディメンション",
-      "correlatedBySemanticGroups": "ディメンション",
-      "correlatedByAlertId": "アラートID",
+      "correlatedByServiceDiscovery": "同じサービス",
+      "correlatedBySemanticGroups": "共有ラベル",
+      "correlatedByAlertId": "同じアラート",
       "errorLoading": "インシデントを読み込めませんでした",
       "statusUpdated": "インシデントステータスが更新されました",
       "statusUpdateFailed": "インシデントステータスの更新に失敗しました",
@@ -13442,7 +13444,14 @@
         "justNow": "たった今",
         "minuteAgo": "{count}分前 | {count}分前",
         "hourAgo": "{count}時間前 | {count}時間前",
-        "dayAgo": "{count}日前 | {count}日前"
+        "dayAgo": "{count}日前 | {count}日前",
+        "runSteps": "{badge} · {count} ステップ | {badge} · {count} ステップ",
+        "runAnalyzed": "インシデントを分析しました",
+        "runAnalyzedAgain": "インシデントを再分析しました",
+        "runAnalyzing": "インシデントを分析中",
+        "runReplaced": "新しい分析に置き換えられました",
+        "showSteps": "ステップを表示",
+        "hideSteps": "ステップを非表示"
       },
       "byAssistant": "インシデント分析 · {product} による",
       "rcaLight": {
@@ -13737,7 +13746,12 @@
       "liveQuietSome": "{total} 件中 {quiet} 件のアラートが現在静穏です | {total} 件中 {quiet} 件のアラートが現在静穏です",
       "linkedCase": "リンクされたケース | {n} 件のリンクされたケース",
       "linkedCaseUnavailable": "ケースは利用できません",
-      "linkedCaseTip": "{n} 件のセキュリティケースからエスカレーションされました"
+      "linkedCaseTip": "{n} 件のセキュリティケースからエスカレーションされました",
+      "correlatedByFinding": "AutoObserve の検出結果",
+      "triggerLabel": "{key}: {value}",
+      "triggerLabelKey": "{key}:",
+      "findingStreamType": "ストリームタイプ",
+      "findingStreamName": "ストリーム名"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -15397,7 +15411,12 @@
     "siemDetection": {
       "notice": "このアラートはセキュリティの検知です。クエリは Sigma ルールからコンパイルされるため、ルール、ストリーム、スケジュールはセキュリティで編集します。これによりルールとクエリが常に一致します。",
       "open": "セキュリティで編集"
-    }
+    },
+    "noAlertsThisFolder": "このフォルダーにアラートはありません",
+    "noAlertsThisFolderDescription": "このフォルダーにはまだアラートがありません。すべてのフォルダーを検索するか、フィルターをクリアしてここにアラートを追加してください。",
+    "noAlertsThisFolderAddDescription": "このフォルダーにはまだアラートがありません。すべてのフォルダーを検索するか、ここにアラートを追加してください。",
+    "searchAllFoldersAction": "すべてのフォルダーを検索",
+    "tileNoAlerts": "ここにはカウントするアラートがありません"
   },
   "alert_dependencies": {
     "actionOpen": "開く",
@@ -31201,7 +31220,9 @@
         "analyzed": "分析完了",
         "analysisFailed": "分析停止",
         "by": "{user} による",
-        "now": "現在"
+        "now": "現在",
+        "analyzedRuns": "分析完了 · {count} 回の実行 | 分析完了 · {count} 回の実行",
+        "runsFirstLast": "最初: {first}、最後: {last}"
       },
       "unfold": {
         "back": "データを再送信中",
@@ -31241,7 +31262,8 @@
         "irregular": "{stream} は変動が大きすぎて通常の水準を定められません。",
         "noData": "AutoObserve には {stream} の履歴がまだないため、通常の水準はありません。",
         "approximate": "通常の水準は概算です。履歴の一部が欠けています。"
-      }
+      },
+      "copyId": "ID をコピー"
     }
   },
   "autoobserveLive": {
@@ -31411,7 +31433,8 @@
         "alertNotifyFailedNoCounts": "{monitor} が発火し、通知が失敗しました。",
         "alertStreamGone": "{monitor} はストリームが存在しないため失敗し続けています",
         "alertFieldGone": "{monitor} は使用するフィールドが存在しないため失敗し続けています",
-        "other": "このページではまだ表示できないものを検出しました"
+        "other": "このページではまだ表示できないものを検出しました",
+        "quotedName": "“{name}”"
       },
       "detail": {
         "cell": "{check}: {state}",
@@ -31426,7 +31449,7 @@
       "neverFired": "未発火",
       "lastFired": "最終発火 {time}",
       "accept": "採用",
-      "dismiss": "却下…",
+      "dismiss": "閉じる",
       "accepted": "このプレビューで採用しました。何も送信されていません",
       "dismissed": "このプレビューで却下しました。何も送信されていません",
       "loading": "提案を読み込み中",
@@ -34419,7 +34442,7 @@
     "actions": {
       "openInLogs": "ログで開く",
       "openInCalibration": "アラートキャリブレーションで開く",
-      "dismiss": "非表示…"
+      "dismiss": "閉じる"
     },
     "note": {
       "reviewQuery": "アラートエディターをクエリの箇所で開きます。保存するまで何も保存されません。",
@@ -34719,7 +34742,7 @@
       "openInCalibration": "アラートキャリブレーションで開く",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "管理者に問い合わせる",
-      "dismiss": "非表示…",
+      "dismiss": "閉じる",
       "markIntendedReport": "意図したレポートとしてマーク",
       "reviewAndMarkIntendedReports": "レポートを確認して意図したものとしてマーク",
       "undo": "元に戻す",

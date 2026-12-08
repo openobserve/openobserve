@@ -351,9 +351,14 @@ export type OpenAssistantResult =
   | { ok: true; sid: Sid; container: Container; staged: number; sent: boolean; queued: boolean }
   | {
       ok: false;
-      /** `home_ask`: Home's Ask box took the door, focused, and nothing opened. */
+      /** `home_ask`: Home's Ask box took the door, focused, and nothing opened; `page_left`: an Ask's page was left. */
       reason:
-        GateCode | "turn_running_no_autosend" | "approval_pending" | "org_changed" | "home_ask";
+        | GateCode
+        | "turn_running_no_autosend"
+        | "approval_pending"
+        | "org_changed"
+        | "home_ask"
+        | "page_left";
     };
 
 export type ApprovalKind =
