@@ -13,14 +13,26 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! Telemetry Advisor writes: the org's writer token, its fact rows and its streams' retention.
+//! Telemetry Advisor I/O: the writer token, its rows, its streams' retention and their reads.
 
+#[cfg(feature = "enterprise")]
+pub mod port;
+pub mod read;
 pub mod sensitive_patterns;
+#[cfg(feature = "enterprise")]
+pub mod service;
 
-use config::meta::{
-    stream::StreamType,
-    telemetry_advisor::{FACTS_STREAM, RETENTION_DAYS, RunSummary, STREAMS},
+use config::{
+    ider,
+    meta::{
+        cluster::RoleGroup,
+        search::{Query, Request, RequestEncoding, SearchEventType},
+        self_reporting::protected_streams::{ProtectedReader, as_reader},
+        stream::StreamType,
+        telemetry_advisor::{FACTS_STREAM, RETENTION_DAYS, RunSummary, STREAMS},
+    },
 };
+use serde_json::Value;
 
 use crate::ingestion::feature_writer::{self, FeatureWriter, WriterToken, WriterTransport};
 
@@ -41,6 +53,59 @@ pub async fn write_run_summary(
     let data = serde_json::to_vec(&[summary])?;
     feature_writer::write(transport, token, FACTS_STREAM, data).await?;
     Ok(())
+}
+
+/// Searches one of the Advisor's streams as the Advisor; empty while it lacks any of `columns`.
+pub async fn read_rows(
+    org_id: &str,
+    stream: &str,
+    sql: String,
+    columns: &[&str],
+    start_time: i64,
+    end_time: i64,
+) -> Result<Vec<Value>, anyhow::Error> {
+    let schema = infra::schema::get_cache(org_id, stream, StreamType::Logs).await?;
+    if schema.schema().fields().is_empty() || columns.iter().any(|c| !schema.contains_field(c)) {
+        return Ok(Vec::new());
+    }
+    let request = Request {
+        query: Query {
+            sql,
+            size: -1,
+            start_time,
+            end_time,
+            ..Default::default()
+        },
+        encoding: RequestEncoding::Empty,
+        regions: vec![],
+        clusters: vec![],
+        timeout: 0,
+        search_type: Some(SearchEventType::TelemetryAdvisor),
+        search_event_context: None,
+        use_cache: false,
+        use_index: true,
+        clear_cache: false,
+        local_mode: None,
+        agent_options: None,
+        raw_streams: None,
+    };
+    let trace_id = ider::generate_trace_id();
+    let response = as_reader(
+        ProtectedReader::TelemetryAdvisor,
+        crate::search::grpc_search::grpc_search(
+            &trace_id,
+            org_id,
+            StreamType::Logs,
+            None,
+            &request,
+            Some(RoleGroup::Background),
+        ),
+    )
+    .await?;
+    if response.is_partial {
+        anyhow::bail!("partial result: {}", response.function_error.join(", "));
+    }
+    Ok(response.hits)
 }
 
 /// Best effort: a stream is created by its first write, so one not written yet is seeded later.

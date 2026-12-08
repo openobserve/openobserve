@@ -56,6 +56,7 @@ pub const SITE_DB_MONITORING: Site = "db_monitoring";
 pub const SITE_AUTOOBSERVE_STREAMS: Site = "autoobserve_streams";
 pub const SITE_SERVICE_GRAPH: Site = "service_graph";
 pub const SITE_GEN_AI: Site = "gen_ai";
+pub const SITE_TELEMETRY_ADVISOR: Site = "telemetry_advisor";
 
 /// At or below this many objects, Checks cost less: at 1 CPU the OpenFGA probes and lists cost
 /// about 55 ms and one Check about 10.5 ms.
