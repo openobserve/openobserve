@@ -233,6 +233,37 @@ describe("RunningQueries", () => {
     expect(list().props("selectedIds")).toEqual([]);
   });
 
+  it("keeps the bulk selection when one row is cancelled on its own", async () => {
+    list().vm.$emit("update:selectedIds", ["org-b/t-old"]);
+    await flushPromises();
+
+    const row = (list().props("rows") as any[]).find((r) => r.trace_id === "t-new");
+    list().vm.$emit("cancel", row);
+    await confirm();
+
+    expect(list().props("selectedIds")).toEqual(["org-b/t-old"]);
+  });
+
+  it("warns when the server could not stop some of the queries", async () => {
+    vi.mocked(SearchService.cancel_running_queries).mockResolvedValue({
+      data: [
+        { trace_id: "t-old", is_success: true },
+        { trace_id: "t-queued", is_success: false },
+      ],
+    } as any);
+    list().vm.$emit("update:selectedIds", ["org-b/t-old", "org-a/t-queued"]);
+    await flushPromises();
+
+    list().vm.$emit("cancel:selected");
+    await confirm();
+
+    expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: "warning" }));
+    expect(analytics.track).toHaveBeenCalledWith("query_management_queries_cancelled", {
+      count: 1,
+      view: "all",
+    });
+  });
+
   it("leaves selected rows that the filters hide out of a bulk cancel", async () => {
     list().vm.$emit("update:selectedIds", ["org-b/t-old", "org-a/t-queued"]);
     wrapper.findComponent(RunningQueriesFilters).vm.$emit("update:states", ["waiting"]);

@@ -27,8 +27,8 @@ export class QueryManagementPage {
     this.queryTypeTabs = page.locator('[data-test="running-queries-query-type-tabs"]');
     this.summaryList = page.locator('[data-test="running-queries-summary-list"]');
     this.allQueriesList = page.locator('[data-test="running-queries-all-queries-list"]');
-    this.searchTypeFilter = this.allQueriesList.locator(
-      '[data-test="running-queries-source-filter-trigger"]',
+    this.userQueriesTable = this.summaryList.locator(
+      '[data-test="running-queries-user-queries-table"]',
     );
     // Cancel-flow controls: the confirm dialog and its primary/secondary actions.
     this.confirmDialog = page.locator('[data-test="confirm-dialog"]');
@@ -159,17 +159,20 @@ export class QueryManagementPage {
   }
 
   // The page opens on All Queries, so switch to the By user view first.
-  async drillIntoUser(email) {
+  async toggleUserQueries(email) {
     await this.selectQueryTypeTab('summary');
     await this.summaryList.getByText(email, { exact: true }).first().click();
   }
 
-  async expectAllQueriesViewFor(email) {
-    await expect(this.queryTypeTab('all')).toHaveAttribute('data-state', 'on');
-    await expect(this.allQueriesList).toBeVisible();
-    await expect(this.summaryList).toBeHidden();
-    await expect(this.searchTypeFilter).toBeVisible();
-    await expect(this.allQueriesList.getByText(email).first()).toBeVisible();
+  async expectUserQueriesExpanded(queryCount) {
+    await expect(this.queryTypeTab('summary')).toHaveAttribute('data-state', 'on');
+    await expect(this.userQueriesTable).toBeVisible();
+    await expect(this.userQueriesTable.locator('tbody tr')).toHaveCount(queryCount);
+  }
+
+  async expectUserQueriesCollapsed() {
+    await expect(this.queryTypeTab('summary')).toHaveAttribute('data-state', 'on');
+    await expect(this.userQueriesTable).toHaveCount(0);
   }
 
   // Stubs the cancel route so a cancel resolves without hitting a live server.

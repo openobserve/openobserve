@@ -18092,6 +18092,7 @@
     "compressedSize": "Compressed size",
     "fetchRunningQueriesFailed": "Failed to fetch running queries",
     "cancelQueryFailed": "Failed to cancel query",
+    "cancelPartialFailed": "{failed} of {count} queries could not be cancelled",
     "allSources": "All sources",
     "byUser": "By user",
     "cancelDialogMessage": "The query stops on every node, and whoever ran it gets an error. | {count} queries stop on every node, and whoever ran them gets an error.",

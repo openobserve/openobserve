@@ -80,6 +80,8 @@ export interface UserQueryGroup {
   waiting: number;
   sources: QuerySource[];
   oldest_created_at: number;
+  /** Earliest start among the user's running queries; null while all of them wait. */
+  oldest_started_at: number | null;
   queries: RunningQueryRow[];
 }
 
@@ -204,12 +206,16 @@ export const groupByUser = (rows: RunningQueryRow[]): UserQueryGroup[] => {
       waiting: 0,
       sources: [],
       oldest_created_at: row.created_at,
+      oldest_started_at: null,
       queries: [],
     };
     group.count += 1;
     if (row.status === "waiting") group.waiting += 1;
     if (!group.sources.includes(row.source)) group.sources.push(row.source);
     group.oldest_created_at = Math.min(group.oldest_created_at, row.created_at);
+    if (row.started_at) {
+      group.oldest_started_at = Math.min(group.oldest_started_at ?? row.started_at, row.started_at);
+    }
     group.queries.push(row);
     groups.set(row.user_id, group);
   }

@@ -144,9 +144,16 @@ describe("queryRows", () => {
     expect(queryWindow(toRow(status()), "UTC")).toContain("→");
   });
 
-  it("groups queries by user with their cancel targets across orgs", () => {
+  it("groups queries by user, timing the longest run from started queries only", () => {
     const groups = groupByUser([
-      toRow(status({ trace_id: "t1", org_id: "org-a", created_at: secondsAgo(30) })),
+      toRow(
+        status({
+          trace_id: "t1",
+          org_id: "org-a",
+          created_at: secondsAgo(30),
+          started_at: secondsAgo(25),
+        }),
+      ),
       toRow(
         status({
           trace_id: "t2",
@@ -154,9 +161,10 @@ describe("queryRows", () => {
           status: "waiting",
           search_type: "dashboards",
           created_at: secondsAgo(200),
+          started_at: 0,
         }),
       ),
-      toRow(status({ trace_id: "t3", user_id: "b@x.com" })),
+      toRow(status({ trace_id: "t3", user_id: "b@x.com", status: "waiting", started_at: 0 })),
     ]);
 
     expect(groups).toHaveLength(2);
@@ -166,10 +174,12 @@ describe("queryRows", () => {
       waiting: 1,
       sources: ["ui", "dashboards"],
       oldest_created_at: secondsAgo(200),
+      oldest_started_at: secondsAgo(25),
       queries: [
         { trace_id: "t1", org_id: "org-a" },
         { trace_id: "t2", org_id: "org-b" },
       ],
     });
+    expect(groups[1]).toMatchObject({ user_id: "b@x.com", oldest_started_at: null });
   });
 });

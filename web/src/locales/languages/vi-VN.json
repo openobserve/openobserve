@@ -18094,6 +18094,7 @@
     "compressedSize": "Kích thước nén",
     "fetchRunningQueriesFailed": "Không thể tải các truy vấn đang chạy",
     "cancelQueryFailed": "Không thể hủy truy vấn",
+    "cancelPartialFailed": "Không thể hủy {failed} trên {count} truy vấn",
     "allSources": "Tất cả nguồn",
     "byUser": "Theo người dùng",
     "cancelDialogMessage": "Truy vấn sẽ dừng trên mọi nút và người chạy nó sẽ nhận lỗi. | {count} truy vấn sẽ dừng trên mọi nút và người chạy chúng sẽ nhận lỗi.",

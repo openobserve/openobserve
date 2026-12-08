@@ -18094,6 +18094,7 @@
     "compressedSize": "压缩后大小",
     "fetchRunningQueriesFailed": "获取运行中的查询失败",
     "cancelQueryFailed": "取消查询失败",
+    "cancelPartialFailed": "{count} 个查询中有 {failed} 个未能取消",
     "allSources": "全部来源",
     "byUser": "按用户",
     "cancelDialogMessage": "查询会在所有节点上停止，发起者会收到错误。 | {count} 个查询会在所有节点上停止，发起者会收到错误。",

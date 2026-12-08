@@ -18094,6 +18094,7 @@
     "compressedSize": "Taille compressée",
     "fetchRunningQueriesFailed": "Échec de la récupération des requêtes en cours",
     "cancelQueryFailed": "Échec de l'annulation de la requête",
+    "cancelPartialFailed": "{failed} requêtes sur {count} n'ont pas pu être annulées",
     "allSources": "Toutes les sources",
     "byUser": "Par utilisateur",
     "cancelDialogMessage": "La requête s'arrête sur tous les nœuds et son auteur reçoit une erreur. | {count} requêtes s'arrêtent sur tous les nœuds et leurs auteurs reçoivent une erreur.",

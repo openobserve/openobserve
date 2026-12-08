@@ -18094,6 +18094,7 @@
     "compressedSize": "Gecomprimeerde grootte",
     "fetchRunningQueriesFailed": "Ophalen van lopende query's mislukt.",
     "cancelQueryFailed": "Kan de query niet annuleren.",
+    "cancelPartialFailed": "{failed} van {count} query's konden niet worden geannuleerd",
     "allSources": "Alle bronnen",
     "byUser": "Per gebruiker",
     "cancelDialogMessage": "De query stopt op elk knooppunt en wie hem uitvoerde krijgt een fout. | {count} query's stoppen op elk knooppunt en wie ze uitvoerde krijgt een fout.",

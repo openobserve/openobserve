@@ -78,7 +78,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       v-model:open="detailsOpen"
       size="lg"
       :title="t('queries.detailsTitle')"
-      data-test="list-schema-dialog"
+      data-test="running-queries-details-drawer"
     >
       <template v-if="details" #header-left>
         <OTag type="queryStatus" :value="detailsFinished ? 'finished' : details.status" />
@@ -88,7 +88,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           variant="outline-destructive"
           size="sm"
           data-test="running-queries-details-cancel-btn"
-          @click="requestCancel([toTarget(details)], true)"
+          @click="requestCancel([toTarget(details)], 'details')"
         >
           {{ t("queries.cancelQueryAction") }}
         </OButton>
@@ -96,7 +96,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <RunningQueryDetails v-if="details" :query="details" :now="detailsNow" />
       <!-- Inside the drawer so its scrim stacks above the drawer, not under it. -->
       <ConfirmDialog
-        :model-value="cancelDialogOpen && cancelFromDetails"
+        :model-value="cancelDialogOpen && cancelOrigin === 'details'"
         v-bind="cancelDialogProps"
         @update:model-value="cancelDialogOpen = $event"
         @update:ok="confirmCancel"
@@ -104,7 +104,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       />
     </ODrawer>
     <ConfirmDialog
-      :model-value="cancelDialogOpen && !cancelFromDetails"
+      :model-value="cancelDialogOpen && cancelOrigin !== 'details'"
       v-bind="cancelDialogProps"
       @update:model-value="cancelDialogOpen = $event"
       @update:ok="confirmCancel"
@@ -132,6 +132,7 @@ import { forbiddenState } from "@/utils/featureGate";
 import {
   cancelQueriesMutation,
   runningQueriesQuery,
+  type CancelQueryResult,
   type CancelTarget,
 } from "@/services/query_manager.queries";
 import RunningQueriesList from "./RunningQueriesList.vue";
@@ -294,9 +295,11 @@ const toTarget = (row: RunningQueryRow): CancelTarget => ({
   org_id: row.org_id,
 });
 
+type CancelOrigin = "row" | "details" | "selection";
+
 const pendingCancel = ref<CancelTarget[]>([]);
 const cancelDialogOpen = ref(false);
-const cancelFromDetails = ref(false);
+const cancelOrigin = ref<CancelOrigin>("row");
 
 const cancelDialogProps = computed(() => {
   const count = pendingCancel.value.length;
@@ -309,30 +312,38 @@ const cancelDialogProps = computed(() => {
   };
 });
 
-const requestCancel = (targets: CancelTarget[], fromDetails = false) => {
+const requestCancel = (targets: CancelTarget[], origin: CancelOrigin = "row") => {
   if (!targets.length) return;
   pendingCancel.value = targets;
-  cancelFromDetails.value = fromDetails;
+  cancelOrigin.value = origin;
   cancelDialogOpen.value = true;
 };
 
 // Bulk cancel stops only what the filters show, the same set the row actions act on.
 const cancelSelectedQueries = () => {
   const keys = new Set(selectedQueryKeys.value);
-  requestCancel(visibleRows.value.filter((row) => keys.has(row.row_key)).map(toTarget));
+  requestCancel(
+    visibleRows.value.filter((row) => keys.has(row.row_key)).map(toTarget),
+    "selection",
+  );
 };
 
 const cancelSelectedUsers = () => {
   const users = new Set(selectedUserIds.value);
-  requestCancel(visibleRows.value.filter((row) => users.has(row.user_id)).map(toTarget));
+  requestCancel(
+    visibleRows.value.filter((row) => users.has(row.user_id)).map(toTarget),
+    "selection",
+  );
 };
 
 const confirmCancel = async () => {
   const targets = pendingCancel.value;
+  const origin = cancelOrigin.value;
   cancelDialogOpen.value = false;
 
+  let results: CancelQueryResult[];
   try {
-    await cancelQueries.mutateAsync(targets);
+    results = await cancelQueries.mutateAsync(targets);
   } catch (error: any) {
     toast({
       variant: "error",
@@ -341,19 +352,32 @@ const confirmCancel = async () => {
     return;
   }
 
+  // The server answers 200 even when a query could not be stopped, so trust each is_success.
+  const failed = new Set(results.filter((r) => !r.is_success).map((r) => r.trace_id));
+  const cancelled = targets.filter((target) => !failed.has(target.trace_id));
+
   analytics.track("query_management_queries_cancelled", {
-    count: targets.length,
+    count: cancelled.length,
     view: view.value,
   });
-  toast({
-    variant: "info",
-    message: t("queries.queriesCancelled", { count: targets.length }, targets.length),
-  });
+  if (failed.size) {
+    toast({
+      variant: cancelled.length ? "warning" : "error",
+      message: t("queries.cancelPartialFailed", { failed: failed.size, count: targets.length }),
+    });
+  } else {
+    toast({
+      variant: "info",
+      message: t("queries.queriesCancelled", { count: targets.length }, targets.length),
+    });
+  }
 
-  if (view.value === "all") selectedQueryKeys.value = [];
-  else selectedUserIds.value = [];
+  if (origin === "selection") {
+    if (view.value === "all") selectedQueryKeys.value = [];
+    else selectedUserIds.value = [];
+  }
 
-  const cancelledOpen = targets.some(
+  const cancelledOpen = cancelled.some(
     (target) =>
       target.trace_id === details.value?.trace_id && target.org_id === details.value?.org_id,
   );

@@ -18094,6 +18094,7 @@
     "compressedSize": "الحجم المضغوط",
     "fetchRunningQueriesFailed": "فشل في جلب الاستعلامات الجارية",
     "cancelQueryFailed": "فشل في إلغاء الاستعلام",
+    "cancelPartialFailed": "تعذّر إلغاء {failed} من أصل {count} استعلامات",
     "allSources": "كل المصادر",
     "byUser": "حسب المستخدم",
     "cancelDialogMessage": "يتوقف الاستعلام على كل العُقد، ويتلقى من شغّله خطأً. | تتوقف {count} استعلامات على كل العُقد، ويتلقى من شغّلها خطأً.",

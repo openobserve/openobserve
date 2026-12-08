@@ -18089,6 +18089,7 @@
     "compressedSize": "壓縮後大小",
     "fetchRunningQueriesFailed": "取得執行中的查詢失敗",
     "cancelQueryFailed": "取消查詢失敗",
+    "cancelPartialFailed": "{count} 個查詢中有 {failed} 個未能取消",
     "allSources": "全部來源",
     "byUser": "依使用者",
     "cancelDialogMessage": "查詢會在所有節點上停止，發起者會收到錯誤。 | {count} 個查詢會在所有節點上停止，發起者會收到錯誤。",

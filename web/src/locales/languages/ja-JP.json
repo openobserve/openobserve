@@ -18094,6 +18094,7 @@
     "compressedSize": "圧縮サイズ",
     "fetchRunningQueriesFailed": "実行中クエリの取得に失敗しました",
     "cancelQueryFailed": "クエリのキャンセルに失敗しました",
+    "cancelPartialFailed": "{count} 件中 {failed} 件のクエリをキャンセルできませんでした",
     "allSources": "すべてのソース",
     "byUser": "ユーザー別",
     "cancelDialogMessage": "クエリはすべてのノードで停止し、実行したユーザーにはエラーが返されます。 | {count} 件のクエリはすべてのノードで停止し、実行したユーザーにはエラーが返されます。",

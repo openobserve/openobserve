@@ -42,6 +42,11 @@ export interface CancelTarget {
   org_id: string;
 }
 
+export interface CancelQueryResult {
+  trace_id: string;
+  is_success: boolean;
+}
+
 export const runningQueriesQuery = (org: string) =>
   queryOptions({
     queryKey: queryManagerKeys.running(org),
@@ -53,6 +58,7 @@ export const runningQueriesQuery = (org: string) =>
 
 export const cancelQueriesMutation = (org: string) =>
   mutationOptions({
-    mutationFn: (targets: CancelTarget[]) => search.cancel_running_queries(org, targets),
+    mutationFn: async (targets: CancelTarget[]): Promise<CancelQueryResult[]> =>
+      (await search.cancel_running_queries(org, targets)).data ?? [],
     meta: { invalidates: [queryManagerKeys.all(org)], silentError: true },
   });

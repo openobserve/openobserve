@@ -18094,6 +18094,7 @@
     "compressedSize": "Sıkıştırılmış boyut",
     "fetchRunningQueriesFailed": "Çalışan sorgular getirilemedi",
     "cancelQueryFailed": "Sorgu iptal edilemedi",
+    "cancelPartialFailed": "{count} sorgudan {failed} tanesi iptal edilemedi",
     "allSources": "Tüm kaynaklar",
     "byUser": "Kullanıcıya göre",
     "cancelDialogMessage": "Sorgu tüm düğümlerde durur ve çalıştıran kişi bir hata alır. | {count} sorgu tüm düğümlerde durur ve çalıştıranlar bir hata alır.",

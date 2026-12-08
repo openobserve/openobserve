@@ -18094,6 +18094,7 @@
     "compressedSize": "Tamaño comprimido",
     "fetchRunningQueriesFailed": "Error al obtener las consultas en ejecución",
     "cancelQueryFailed": "Error al cancelar la consulta",
+    "cancelPartialFailed": "No se pudieron cancelar {failed} de {count} consultas",
     "allSources": "Todos los orígenes",
     "byUser": "Por usuario",
     "cancelDialogMessage": "La consulta se detiene en todos los nodos y quien la ejecutó recibe un error. | {count} consultas se detienen en todos los nodos y quienes las ejecutaron reciben un error.",

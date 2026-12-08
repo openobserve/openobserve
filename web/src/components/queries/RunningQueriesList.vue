@@ -197,7 +197,7 @@ const columns: OTableColumnDef<RunningQueryRow>[] = [
   {
     id: "source",
     header: t("queries.source"),
-    accessorFn: (row) => `${row.source} ${row.source_detail}`,
+    accessorFn: (row) => `${sourceLabel(row.source)} ${row.source_detail}`,
     sortable: true,
     resizable: true,
     hideable: true,
@@ -208,8 +208,9 @@ const columns: OTableColumnDef<RunningQueryRow>[] = [
   {
     id: "queued",
     header: t("queries.queuedFor"),
-    // A waiting query's queue time grows with the clock, so it sorts on its age at render.
-    accessorFn: (row) => (row.started_at || Date.now() * 1000) - row.created_at,
+    // Sort values are cached per fetch, so waiting queries rank above started ones by a clock-free key.
+    accessorFn: (row) =>
+      row.started_at ? row.started_at - row.created_at : Number.MAX_SAFE_INTEGER - row.created_at,
     sortable: true,
     resizable: true,
     hideable: true,

@@ -18094,6 +18094,7 @@
     "compressedSize": "압축 크기",
     "fetchRunningQueriesFailed": "실행 중인 쿼리를 가져오지 못했습니다",
     "cancelQueryFailed": "쿼리를 취소하지 못했습니다",
+    "cancelPartialFailed": "쿼리 {count}개 중 {failed}개를 취소하지 못했습니다",
     "allSources": "모든 소스",
     "byUser": "사용자별",
     "cancelDialogMessage": "쿼리가 모든 노드에서 중지되고 실행한 사용자는 오류를 받습니다. | 쿼리 {count}개가 모든 노드에서 중지되고 실행한 사용자는 오류를 받습니다.",

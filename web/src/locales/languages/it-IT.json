@@ -18094,6 +18094,7 @@
     "compressedSize": "Dimensione compressa",
     "fetchRunningQueriesFailed": "Impossibile recuperare le query in esecuzione",
     "cancelQueryFailed": "Impossibile annullare la query",
+    "cancelPartialFailed": "Impossibile annullare {failed} query su {count}",
     "allSources": "Tutte le origini",
     "byUser": "Per utente",
     "cancelDialogMessage": "La query si interrompe su tutti i nodi e chi l'ha eseguita riceve un errore. | {count} query si interrompono su tutti i nodi e chi le ha eseguite riceve un errore.",

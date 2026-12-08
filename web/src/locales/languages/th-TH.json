@@ -18092,6 +18092,7 @@
     "compressedSize": "Compressed Size",
     "fetchRunningQueriesFailed": "Failed to fetch running queries",
     "cancelQueryFailed": "Failed to cancel query",
+    "cancelPartialFailed": "ไม่สามารถยกเลิกคิวรี {failed} จาก {count} รายการ",
     "allSources": "ทุกแหล่งที่มา",
     "byUser": "ตามผู้ใช้",
     "cancelDialogMessage": "คิวรีจะหยุดบนทุกโหนด และผู้ที่รันจะได้รับข้อผิดพลาด | คิวรี {count} รายการจะหยุดบนทุกโหนด และผู้ที่รันจะได้รับข้อผิดพลาด",

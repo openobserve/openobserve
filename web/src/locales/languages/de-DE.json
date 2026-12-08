@@ -18094,6 +18094,7 @@
     "compressedSize": "Komprimierte Größe",
     "fetchRunningQueriesFailed": "Fehler beim Abrufen laufender Abfragen",
     "cancelQueryFailed": "Fehler beim Abbrechen der Abfrage",
+    "cancelPartialFailed": "{failed} von {count} Abfragen konnten nicht abgebrochen werden",
     "allSources": "Alle Quellen",
     "byUser": "Nach Benutzer",
     "cancelDialogMessage": "Die Abfrage wird auf allen Knoten beendet, und wer sie gestartet hat, erhält einen Fehler. | {count} Abfragen werden auf allen Knoten beendet, und wer sie gestartet hat, erhält einen Fehler.",

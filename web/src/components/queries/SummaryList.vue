@@ -68,7 +68,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OTruncatedText>{{ sourceList(row.sources) }}</OTruncatedText>
     </template>
     <template #cell-longest="{ row }">
-      <RunningDuration :seconds="runningSeconds(row.oldest_created_at, now)" />
+      <RunningDuration
+        :seconds="row.oldest_started_at ? runningSeconds(row.oldest_started_at, now) : null"
+      />
     </template>
     <template #expansion="{ row }: { row: UserQueryGroup }">
       <UserQueriesTable
@@ -179,8 +181,9 @@ const columns: OTableColumnDef<UserQueryGroup>[] = [
   {
     id: "longest",
     header: t("queries.longestRunning"),
-    // Oldest first when sorted descending, like the running-for column of the query list.
-    accessorFn: (row) => -row.oldest_created_at,
+    // Same order as Running for in the query list: longest run first, users with only waiting queries last.
+    accessorFn: (row) =>
+      row.oldest_started_at ? -row.oldest_started_at : Number.NEGATIVE_INFINITY,
     size: 160,
     sortable: true,
     hideable: true,

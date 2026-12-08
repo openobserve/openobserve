@@ -18094,6 +18094,7 @@
     "compressedSize": "Rozmiar skompresowany",
     "fetchRunningQueriesFailed": "Nie udało się pobrać działających zapytań",
     "cancelQueryFailed": "Nie udało się anulować zapytania",
+    "cancelPartialFailed": "Nie udało się anulować {failed} z {count} zapytań",
     "allSources": "Wszystkie źródła",
     "byUser": "Według użytkownika",
     "cancelDialogMessage": "Zapytanie zostanie zatrzymane na każdym węźle, a osoba, która je uruchomiła, otrzyma błąd. | Zapytania ({count}) zostaną zatrzymane na każdym węźle, a osoby, które je uruchomiły, otrzymają błąd.",
