@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStore } from "vuex";
 
 import i18n from "@/locales";
-import { runEscapeLadder } from "@/composables/assistant";
+import { runEscapeLadder, useAssistantStore } from "@/composables/assistant";
 import OBadge from "@/lib/core/Badge/OBadge.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
@@ -953,7 +953,8 @@ describe("AssistantApprovalCard", () => {
   });
 
   describe("Details", () => {
-    const store = () => createStore({ state: { userOrgKey: "u1:default" } });
+    // The key lives on the assistant store only; the app's vuex store never holds one.
+    const store = () => createStore({ state: {} });
     const mountFor = (card: ApprovalCardView, vuex = store()) =>
       mount(AssistantApprovalCard, {
         props: { card, org: "default" },
@@ -963,7 +964,13 @@ describe("AssistantApprovalCard", () => {
     const isOpen = (wrapper: ReturnType<typeof mountFor>) =>
       wrapper.get('[data-test="assistant-approval-details"]').attributes("aria-expanded");
 
-    afterEach(() => localStorage.clear());
+    beforeEach(() => {
+      useAssistantStore().state.userOrgKey = "u1:default";
+    });
+    afterEach(() => {
+      useAssistantStore().state.userOrgKey = null;
+      localStorage.clear();
+    });
 
     it("starts closed, and once opened stays open on the next approval, until closed again", async () => {
       const vuex = store();

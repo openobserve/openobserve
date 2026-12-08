@@ -387,6 +387,7 @@ import {
   registerEscapeRung,
   useAssistantIdleFocus,
   useAssistantName,
+  useAssistantStore,
   type ApprovalDecision,
   type ApprovalScope,
 } from "@/composables/assistant";
@@ -484,6 +485,7 @@ const { t } = useI18nTyped();
 const { product } = useAssistantName();
 const router = useRouter();
 const store = useStore();
+const assistant = useAssistantStore();
 const idle = useAssistantIdleFocus();
 const metaId = `assistant-approval-meta-${useId()}`;
 
@@ -789,13 +791,13 @@ function dashboardName(id: string): string | null {
 }
 
 function readDetailsPref(): boolean {
-  const key = store?.state?.userOrgKey;
+  const key = assistant.state.userOrgKey;
   return !!key && readApprovalDetailsOpen(key);
 }
 
 function toggleDetails(): void {
   detailsOpen.value = !detailsOpen.value;
-  const key = store?.state?.userOrgKey;
+  const key = assistant.state.userOrgKey;
   if (key) writeApprovalDetailsOpen(key, detailsOpen.value);
 }
 
