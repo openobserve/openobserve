@@ -1170,10 +1170,11 @@ function caretToken(): ComposerTokenHover | null {
 }
 
 // A mention removed outside the text (its card, the hidden-chip list) takes its token with it.
+// Edit, a send or a recall swaps text and chips at once; the old chips' offsets then mean nothing.
 watch(
-  () => [liveSid.value, stagedChips.value] as const,
-  ([id, now], [before, then]) => {
-    if (!id || id !== before) return;
+  () => [liveSid.value, stagedChips.value, text.value] as const,
+  ([id, now, current], [before, then, previous]) => {
+    if (!id || id !== before || current !== previous) return;
     const gone = then.filter((chip) => !now.some((held) => held.id === chip.id));
     // Right to left, each at its own offset, so the tokens after it move back by exactly its length.
     for (const token of mentionRanges(text.value, gone).reverse()) {

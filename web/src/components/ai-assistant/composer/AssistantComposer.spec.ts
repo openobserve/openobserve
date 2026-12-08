@@ -1370,6 +1370,28 @@ describe("inline mention tokens", () => {
     expect(tokens.map((token) => token.text())).toEqual(["@beta"]);
   });
 
+  it("keeps an edited message's token when Edit swaps in the same mention at the same place", async () => {
+    const { store, sid } = await picked();
+    store.state.sessions[sid].messages.push(
+      { role: "user", content: raw("what is on @checkout?") },
+      { role: "assistant", content: raw("Because") },
+    );
+    const owned: ContextChip = {
+      id: "mention-owned",
+      kind: "stream",
+      label: raw("checkout"),
+      sizeBytes: 8,
+      provenance: "mention",
+      sent: "whitelist",
+      tokenAt: 11,
+    };
+    store.startEdit(sid, { text: "what is on @checkout?", chips: [owned], images: [], from: 1 });
+    await flushPromises();
+    const composer = store.state.sessions[sid].composer;
+    expect(composer.text).toBe("what is on @checkout?");
+    expect(composer.chips.map((chip: ContextChip) => chip.id)).toEqual(["mention-owned"]);
+  });
+
   it("takes a token out of the text when its chip is removed outside the text", async () => {
     const { store, sid, textarea } = await picked();
     await type(textarea(), "what is on @checkout now");
