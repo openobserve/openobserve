@@ -18,7 +18,7 @@ import { writePanelDraft } from "@/composables/dashboard/usePanelDraft";
 import { writeEditorDraft } from "@/utils/drafts/editorDraftStore";
 import { beginDraftSignOut, cancelDraftSignOut } from "@/utils/drafts/draftSession";
 import { shallowMount, flushPromises } from "@vue/test-utils";
-import { inject, nextTick, reactive, type Ref } from "vue";
+import { inject, nextTick, reactive, ref, type Ref } from "vue";
 import { DASHBOARD_FRESH_ON_OPEN } from "@/composables/dashboard/dashboardFreshOnOpen";
 // Comprehensive service mocks - these prevent real API calls
 vi.mock("@/services/dashboards", async (importOriginal) => {
@@ -136,6 +136,8 @@ const mockExtraRouteQuery: Record<string, string> = {};
 const mockMountedRoute: { value: { query: Record<string, string | undefined> } | null } = {
   value: null,
 };
+// Set by a test whose route must be reactive, so the view's watchers on it run as with the real router.
+const mockReactiveRoute = { value: false };
 
 // Comprehensive Vue composable mocks
 vi.mock("vue-router", () => ({
@@ -182,8 +184,8 @@ vi.mock("vue-router", () => ({
       },
       path: "/dashboard/test-dashboard-1",
     };
-    mockMountedRoute.value = route;
-    return route;
+    mockMountedRoute.value = mockReactiveRoute.value ? reactive(route) : route;
+    return mockMountedRoute.value;
   },
 }));
 
@@ -239,6 +241,7 @@ vi.mock("vue-i18n", async () => {
 // Global notification mock instances
 const mockShowPositiveNotification = vi.fn();
 const mockShowErrorNotification = vi.fn();
+const mockShowWarningNotification = vi.fn();
 const mockShowConflictErrorNotificationWithRefreshBtn = vi.fn();
 
 // Composable mocks
@@ -254,6 +257,7 @@ vi.mock("@/composables/useNotifications", () => ({
   default: () => ({
     showPositiveNotification: mockShowPositiveNotification,
     showErrorNotification: mockShowErrorNotification,
+    showWarningNotification: mockShowWarningNotification,
     showConfictErrorNotificationWithRefreshBtn: mockShowConflictErrorNotificationWithRefreshBtn,
   }),
 }));
@@ -2801,6 +2805,161 @@ describe("ViewDashboard", () => {
         expect(query?.from).toBe("1700000000000");
         expect(query?.to).toBe("1700003600000");
       });
+    });
+  });
+
+  describe("a link's panelId", () => {
+    const viewPanelOpenedOn = vi.fn();
+    const RenderDashboardChartsStub = {
+      name: "RenderDashboardCharts",
+      template: "<div />",
+      setup() {
+        const showViewPanel = ref(false);
+        const onViewPanel = (panelId: string) => {
+          // View Panel reads its tab from the URL as it mounts.
+          viewPanelOpenedOn(panelId, mockMountedRoute.value?.query.tab);
+          showViewPanel.value = true;
+        };
+        return { showViewPanel, onViewPanel };
+      },
+    };
+    const dashboardWithTwoTabs = {
+      dashboardId: "test-dashboard-1",
+      title: "Test Dashboard",
+      variables: { list: [] },
+      tabs: [
+        { tabId: "tab-1", name: "Tab 1", panels: [{ id: "p-top", type: "line" }] },
+        { tabId: "tab-2", name: "Tab 2", panels: [{ id: "p-second-tab", type: "line" }] },
+      ],
+    };
+    const urlWrites = () =>
+      global.mockRouterReplace.mock.calls.map((call: any[]) => call[0]?.query ?? {});
+    const charts = () => wrapper.findComponent({ name: "RenderDashboardCharts" }).vm;
+
+    const openLink = async (query: Record<string, string>) => {
+      Object.assign(mockExtraRouteQuery, query);
+      vi.mocked(getDashboard).mockResolvedValueOnce(dashboardWithTwoTabs);
+      wrapper = createWrapper({
+        global: {
+          plugins: [i18n, store],
+          stubs: {
+            OPageLayout: { template: "<div><slot /></div>" },
+            RenderDashboardCharts: RenderDashboardChartsStub,
+          },
+        },
+      });
+      await flushPromises();
+    };
+
+    beforeEach(() => {
+      mockReactiveRoute.value = true;
+      // The URL follows each replace a tick later, as with the real router.
+      global.mockRouterReplace.mockImplementation(async (to: { query?: any }) => {
+        await Promise.resolve();
+        if (to?.query && mockMountedRoute.value) mockMountedRoute.value.query = to.query;
+      });
+    });
+
+    afterEach(() => {
+      mockReactiveRoute.value = false;
+      global.mockRouterReplace.mockReset();
+      global.mockRouterReplace.mockResolvedValue(undefined);
+    });
+
+    it("opens View Panel on the linked panel once the URL shows the tab that holds it", async () => {
+      await openLink({ panelId: "p-second-tab" });
+
+      expect(viewPanelOpenedOn).toHaveBeenCalledTimes(1);
+      expect(viewPanelOpenedOn).toHaveBeenCalledWith("p-second-tab", "tab-2");
+      expect(wrapper.vm.selectedTabId).toBe("tab-2");
+      expect(urlWrites().length).toBeGreaterThan(0);
+      urlWrites().forEach((query) => expect(query.panelId).toBe("p-second-tab"));
+    });
+
+    it("keeps panelId through the URL rewrite a link makes before its dashboard loads", async () => {
+      Object.assign(mockExtraRouteQuery, { panelId: "p-top", refresh: "1m" });
+      vi.mocked(getDashboard).mockImplementationOnce(() => new Promise(() => {}));
+      wrapper = createWrapper();
+      await flushPromises();
+
+      expect(urlWrites().length).toBeGreaterThan(0);
+      urlWrites().forEach((query) => expect(query.panelId).toBe("p-top"));
+    });
+
+    it("drops panelId when View Panel closes, and later URL syncs leave it out", async () => {
+      await openLink({ panelId: "p-top" });
+      expect(mockMountedRoute.value?.query.panelId).toBe("p-top");
+      const writesBeforeClose = urlWrites().length;
+
+      charts().showViewPanel = false;
+      await flushPromises();
+      const dropped = urlWrites()[writesBeforeClose];
+      expect(dropped).toMatchObject({ dashboard: "test-dashboard-1", tab: "tab-1" });
+      expect(dropped).not.toHaveProperty("panelId");
+
+      wrapper.vm.refreshInterval = 60;
+      await flushPromises();
+      urlWrites()
+        .slice(writesBeforeClose)
+        .forEach((query) => expect(query).not.toHaveProperty("panelId"));
+    });
+
+    it("issues the replace that drops panelId before the push of an edit that closes View Panel", async () => {
+      await openLink({ panelId: "p-top" });
+      const writesBeforeClose = urlWrites().length;
+
+      // ViewPanel's edit action closes the view, then pushes the editor route in the same call.
+      charts().showViewPanel = false;
+      global.mockRouterPush({ path: "/dashboards/add_panel" });
+      await flushPromises();
+
+      const pushedAt = global.mockRouterPush.mock.invocationCallOrder.at(-1);
+      const replacedAt = global.mockRouterReplace.mock.invocationCallOrder;
+      expect(urlWrites()[writesBeforeClose]).not.toHaveProperty("panelId");
+      replacedAt.forEach((order: number) => expect(order).toBeLessThan(pushedAt));
+    });
+
+    it("opens the dashboard as usual, with a warning, when the linked panel is not on it", async () => {
+      await openLink({ panelId: "p-deleted" });
+
+      expect(viewPanelOpenedOn).not.toHaveBeenCalled();
+      expect(mockShowWarningNotification).toHaveBeenCalledWith(
+        "dashboard.viewDashboard.linkedPanelNotFound",
+      );
+      expect(wrapper.vm.selectedTabId).toBe("tab-1");
+      expect(urlWrites().at(-1)).not.toHaveProperty("panelId");
+    });
+
+    it("forgets the linked panel on a drilldown to another dashboard, with no warning there", async () => {
+      await openLink({ panelId: "p-top" });
+      viewPanelOpenedOn.mockClear();
+      vi.mocked(getDashboard).mockResolvedValueOnce({
+        dashboardId: "drilled-dashboard",
+        title: "Drilled",
+        variables: { list: [] },
+        tabs: [{ tabId: "d-1", name: "D 1", panels: [{ id: "p-drilled", type: "line" }] }],
+      });
+
+      // The drilldown navigates while View Panel is still open, without the source panelId.
+      const { panelId: _source, ...drilledQuery } = mockMountedRoute.value!.query;
+      mockMountedRoute.value!.query = { ...drilledQuery, dashboard: "drilled-dashboard" };
+      await flushPromises();
+
+      expect(getDashboard).toHaveBeenLastCalledWith(
+        expect.anything(),
+        "drilled-dashboard",
+        "default",
+      );
+      expect(mockShowWarningNotification).not.toHaveBeenCalled();
+      expect(viewPanelOpenedOn).not.toHaveBeenCalled();
+      expect(mockMountedRoute.value?.query).not.toHaveProperty("panelId");
+    });
+
+    it("opens no panel and writes no panelId for a link without one", async () => {
+      await openLink({});
+
+      expect(viewPanelOpenedOn).not.toHaveBeenCalled();
+      urlWrites().forEach((query) => expect(query).not.toHaveProperty("panelId"));
     });
   });
 
