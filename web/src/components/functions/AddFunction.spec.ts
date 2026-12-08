@@ -13,6 +13,7 @@ import { createI18n } from "vue-i18n";
 import { nextTick } from "vue";
 import { createRouter, createWebHistory } from "vue-router";
 import config from "@/aws-exports";
+import { DRAWER_DEPTH_KEY } from "@/lib/overlay/Dialog/dialogStacking";
 
 // Mock dependencies
 vi.mock("@/services/jstransform", async (importOriginal) => {
@@ -142,6 +143,28 @@ describe("AddFunction.vue Branch Coverage", () => {
       },
     });
   const getForm = (wrapper: any) => (wrapper.findComponent(OForm).vm as any).form;
+
+  describe("discard confirm scrim", () => {
+    const confirmNested = (provide: Record<string, unknown>) =>
+      mount(AddFunction, {
+        props: defaultProps,
+        global: {
+          plugins: [mockI18n, mockRouter],
+          provide: { store: mockStore, ...provide },
+          stubs,
+        },
+      })
+        .findComponent({ name: "ConfirmDialog" })
+        .props("nested");
+
+    it("adds no second dim inside a drawer, whose scrim already dims the page", () => {
+      expect(confirmNested({ [DRAWER_DEPTH_KEY]: 1 })).toBe(true);
+    });
+
+    it("dims the page on the standalone Functions page", () => {
+      expect(confirmNested({})).toBe(false);
+    });
+  });
 
   // JavaScript functions are an enterprise/cloud entitlement; OSS shows the
   // option locked (not hidden) instead of omitting it, so the gate now drives

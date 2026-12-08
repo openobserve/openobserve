@@ -89,7 +89,6 @@ pub mod sample_data;
 pub mod score_configs;
 #[cfg(feature = "enterprise")]
 pub mod scorers;
-pub mod secrets;
 pub mod security;
 pub mod service_accounts;
 pub mod service_identity;
@@ -106,6 +105,7 @@ pub mod status;
 pub mod status_pages;
 pub mod stream;
 pub mod synthetics;
+pub mod telemetry_advisor;
 pub mod users;
 #[cfg(feature = "enterprise")]
 pub mod workflows;
@@ -225,7 +225,7 @@ impl LoginFailure {
         message
     }
 
-    /// The `sso_error` page that names this refused SSO sign-in; `None` keeps the generic page.
+    /// The `sso_error` page a refused SSO sign-in lands on; `None` keeps the code page.
     fn named_page(self) -> Option<&'static str> {
         match self {
             // The allowlist is a rule about the domain, so naming it reveals no account.

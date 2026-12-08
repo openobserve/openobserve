@@ -25,6 +25,7 @@ pub mod policy;
 pub mod refresh;
 
 use std::{
+    collections::HashMap,
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
     sync::Arc,
 };
@@ -32,10 +33,11 @@ use std::{
 use bytes::Bytes;
 use config::{get_config, meta::meta_store::MetaStore};
 use parking_lot::Mutex;
+use sea_orm::{ConnectionTrait, Statement};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    db::get_db,
+    db::{get_db, get_orm_client_rw, parse_key},
     errors::{Error, Result},
 };
 
@@ -62,7 +64,7 @@ pub enum Reads {
 }
 
 /// On NATS the meta KV lives apart from the SQL tables, so no SQL transaction can include it.
-pub(crate) fn kv_outside_orm() -> bool {
+pub fn kv_outside_orm() -> bool {
     MetaStore::from(get_config().common.meta_store.as_str()) == MetaStore::Nats
 }
 
@@ -150,6 +152,41 @@ where
         ));
     }
     Ok(result)
+}
+
+/// `read_primary` for keys of one parent, in one query where the store is SQL; absent keys are
+/// left out.
+pub(crate) async fn read_primary_many(keys: &[String]) -> Result<HashMap<String, Bytes>> {
+    let Some((module, parent, _)) = keys.first().map(|key| parse_key(key)) else {
+        return Ok(HashMap::new());
+    };
+    if kv_outside_orm() {
+        let read = keys.iter().map(|key| async move {
+            let value = read_primary(key).await?;
+            Ok::<_, Error>(value.map(|value| (key.clone(), value)))
+        });
+        let found = futures::future::try_join_all(read).await?;
+        return Ok(found.into_iter().flatten().collect());
+    }
+    let names: Vec<String> = keys.iter().map(|key| parse_key(key).2).collect();
+    let marks: Vec<String> = (3..names.len() + 3).map(|n| format!("${n}")).collect();
+    let sql = format!(
+        "SELECT key2, value FROM meta WHERE module = $1 AND key1 = $2 AND key2 IN ({});",
+        marks.join(", ")
+    );
+    let binds = [module.clone(), parent.clone()].into_iter().chain(names);
+    let conn = get_orm_client_rw().await;
+    let query = Statement::from_sql_and_values(
+        conn.get_database_backend(),
+        sql,
+        binds.map(sea_orm::Value::from),
+    );
+    let mut found = HashMap::new();
+    for row in conn.query_all(query).await? {
+        let key = format!("/{module}/{parent}/{}", row.try_get::<String>("", "key2")?);
+        found.insert(key, Bytes::from(row.try_get::<String>("", "value")?));
+    }
+    Ok(found)
 }
 
 /// The value on the primary, as a lagging replica can miss a write this read must see.

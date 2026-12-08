@@ -31,7 +31,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <slot />
     </div>
     <i18n-t
-      keypath="assistant.welcome.tagline"
+      :keypath="keypath"
       tag="p"
       class="text-text-secondary max-w-152 px-2 text-center text-sm leading-6 max-md:text-xs max-md:leading-5"
       data-test="assistant-home-tagline"
@@ -66,6 +66,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { raw, useI18nTyped } from "@/types/i18n";
 
 const LANG_CHIP_CLASS = "rounded-default px-1.5 py-0.5 font-mono text-xs font-semibold";
+
+const { keypath = "assistant.welcome.tagline" } = defineProps<{ keypath?: string }>();
 
 const { t } = useI18nTyped();
 </script>

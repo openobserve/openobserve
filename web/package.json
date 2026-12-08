@@ -95,7 +95,7 @@
     "uuid": "^14.0.3",
     "vue": "^3.5.43",
     "vue-draggable-next": "^2.3.0",
-    "vue-i18n": "^11.4.14",
+    "vue-i18n": "^11.4.25",
     "vue-router": "^4.6.4",
     "vuex": "^4.1.0",
     "zod": "4.4.3"
@@ -111,7 +111,7 @@
     "@iconify-json/mdi": "^1.2.3",
     "@iconify-json/octicon": "^1.2.38",
     "@iconify-json/si": "^1.2.17",
-    "@intlify/core-base": "^11.4.14",
+    "@intlify/core-base": "^11.4.25",
     "@intlify/eslint-plugin-vue-i18n": "^4.5.1",
     "@rushstack/eslint-patch": "^1.16.1",
     "@tailwindcss/postcss": "^4.3.3",

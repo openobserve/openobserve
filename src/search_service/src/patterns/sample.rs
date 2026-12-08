@@ -16,10 +16,7 @@
 use ::search::sql::rewriter::add_ordering_term::check_or_add_order_by_timestamp;
 use config::{
     TIMESTAMP_COL_NAME,
-    meta::{
-        search::{Request, Response},
-        stream::StreamType,
-    },
+    meta::search::{Request, Response},
     utils::json,
 };
 use infra::errors::Error;

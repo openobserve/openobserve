@@ -95,6 +95,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       >
         {{ metaLine }}
       </OText>
+      <OText
+        v-if="dashboardFolderLine"
+        variant="meta"
+        as="p"
+        wrap
+        data-test="assistant-approval-dashboard-folders"
+      >
+        {{ dashboardFolderLine }}
+      </OText>
       <p
         v-if="card.question && !question && !isApprovalChange(card)"
         class="text-text-body text-sm break-words whitespace-pre-wrap"
@@ -564,12 +573,26 @@ const nameUnknown = computed<I18nText | null>(() => {
 
 const endAndScope = computed<I18nText | null>(() => {
   const until = pauseUntil(props.card);
-  const folder = approvalFolderId(props.card);
+  const folder = dashboardFolderLine.value ? null : approvalFolderId(props.card);
   const name = folder ? (approvalsHost?.folderName?.(folder) ?? null) : null;
   const time = until === null ? null : raw(formatOrgTime(until));
   if (time && name) return t("assistant.approval.meta", { time, scope: raw(name) });
   if (time) return t("assistant.approval.metaUntil", { time });
   return name ? raw(name) : null;
+});
+
+const dashboardFolderLine = computed<I18nText | null>(() => {
+  const target = props.card.targets[0];
+  const folder = target?.destinationFolder;
+  if (!folder) return null;
+  const to = raw(folder.name ?? approvalsHost?.folderName?.(folder.id) ?? folder.id);
+  if (props.card.tool === "CreateDashboard") {
+    return t("assistant.approval.dashboardDestination", { to });
+  }
+  const source = target.sourceFolder;
+  if (props.card.tool !== "MoveDashboard" || !source) return null;
+  const from = raw(source.name ?? approvalsHost?.folderName?.(source.id) ?? source.id);
+  return t("assistant.approval.dashboardMoveFolders", { from, to });
 });
 
 const dashboardLine = computed<I18nText | null>(() => {

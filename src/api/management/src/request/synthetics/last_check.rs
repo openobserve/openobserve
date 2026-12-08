@@ -116,7 +116,7 @@ async fn latest_result_per_check(
     };
 
     let resp = collect::search(
-        SearchInput::new(config::ider::ksuid(), org_id, StreamType::Logs, req)
+        SearchInput::new(config::ider::uuid(), org_id, StreamType::Logs, req)
             .with_range_limit(RangeLimit::Skip),
     )
     .await;

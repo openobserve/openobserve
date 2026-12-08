@@ -28,8 +28,7 @@ use config::{
             alert::{Alert, AlertListFilter, ListAlertsParams, RowTemplateType},
         },
         destinations::{
-            AwsSns, Destination, DestinationType, Email, Endpoint, HTTPType, Module, Template,
-            TemplateKind,
+            AwsSns, DestinationType, Email, Endpoint, HTTPType, Module, Template, TemplateKind,
         },
         folder::{DEFAULT_FOLDER, Folder, FolderType},
         search::{SearchEventContext, SearchEventType},
@@ -110,6 +109,12 @@ pub const TZ_OFFSET_RANGE_MINUTES: std::ops::RangeInclusive<i32> = -1439..=1439;
 /// What alert history says when the license withheld an alert's workflows.
 pub const WORKFLOWS_UNLICENSED_REASON: &str =
     "workflow not run: Workflows is not included in your license";
+
+/// The version of an alert never stamped since the 2024 migration: `updated_at` is NULL.
+pub const UNSTAMPED_VERSION: i64 = 0;
+
+/// The `error_detail` of the 409 an edit conflict answers, so a client tells it from other 409s.
+pub const EDIT_CONFLICT_DETAIL: &str = "alert_edit_conflict";
 
 /// Errors that can occur when interacting with alerts.
 #[derive(Debug, thiserror::Error)]
@@ -198,6 +203,10 @@ pub enum AlertError {
 
     #[error("Alert not found")]
     AlertNotFound,
+
+    /// A conditional save lost: another save landed after the editor read the alert.
+    #[error("This alert was changed since you opened it. Reload it to see the latest version.")]
+    EditConflict,
 
     #[error("Alert destination {dest} not found")]
     AlertDestinationNotFound { dest: String },
@@ -760,6 +769,15 @@ async fn clean_up_opted_out_groups(alert: &Alert) {
 /// Whether this save turns a disabled alert back on.
 pub(crate) fn re_enables(was_enabled: Option<bool>, enabled: bool) -> bool {
     was_enabled == Some(false) && enabled
+}
+
+/// Lands only on `expected_us` and always writes a different version, even when clocks skew.
+pub(crate) fn unchanged_guard(expected_us: i64, now_us: i64) -> infra::table::alerts::WriteGuard {
+    infra::table::alerts::WriteGuard {
+        written_us: (expected_us != UNSTAMPED_VERSION).then_some(expected_us),
+        writes_us: Some(now_us.max(expected_us.saturating_add(1))),
+        ..Default::default()
+    }
 }
 
 /// Drops an alert's run-state rows and its scheduler delivery memory, so it starts like a new
@@ -1615,18 +1633,45 @@ pub async fn update<C: ConnectionTrait + TransactionTrait>(
     folder_id: Option<(&str, &str)>,
     alert: Alert,
 ) -> Result<Alert, AlertError> {
-    update_where(conn, org_id, folder_id, alert, None)
+    update_where(conn, org_id, folder_id, alert, None, None)
         .await?
         .ok_or(AlertError::AlertNotFound)
 }
 
+/// A user save that lands only while the alert is still at `expected_us`, the version its editor
+/// read; returns the saved alert and the version it wrote.
+pub async fn update_if_unchanged<C: ConnectionTrait + TransactionTrait>(
+    conn: &C,
+    org_id: &str,
+    alert: Alert,
+    expected_us: i64,
+) -> Result<(Alert, i64), AlertError> {
+    let unchanged = unchanged_guard(expected_us, config::utils::time::now_micros());
+    let writes_us = unchanged.writes_us.unwrap_or_default();
+    match update_where(conn, org_id, None, alert, None, Some(unchanged)).await? {
+        Some(alert) => Ok((alert, writes_us)),
+        None => Err(AlertError::EditConflict),
+    }
+}
+
+/// The version an editor passes back to [`update_if_unchanged`]; None for a row never stamped.
+pub async fn edit_version<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    alert_id: Ksuid,
+) -> Result<Option<i64>, AlertError> {
+    Ok(table::alerts::last_written_us(conn, org_id, &alert_id.to_string()).await?)
+}
+
 /// With `guard`, saves only while it holds, as one transaction; None when it did not.
+/// `unchanged` is a user save's version check: it still syncs workflows, unlike `guard`.
 pub async fn update_where<C: ConnectionTrait + TransactionTrait>(
     conn: &C,
     org_id: &str,
     folder_id: Option<(&str, &str)>,
     mut alert: Alert,
     guard: Option<infra::table::alerts::WriteGuard>,
+    unchanged: Option<infra::table::alerts::WriteGuard>,
 ) -> Result<Option<Alert>, AlertError> {
     let mut dst_folder_id_info = None;
     let _folder_info = if let Some((curr_folder_id, dst_folder_id)) = folder_id {
@@ -1656,63 +1701,26 @@ pub async fn update_where<C: ConnectionTrait + TransactionTrait>(
             .map(|(_, a)| a.enabled),
         None => None,
     };
+    // Checked before the side effects below too, so a lost save changes nothing.
+    if let (Some(id), Some(expected)) = (alert.id, unchanged.as_ref())
+        && edit_version(conn, org_id, id).await? != expected.written_us
+    {
+        return Ok(None);
+    }
 
     // A guarded patch never edits workflows, and its snapshot can miss one attached since.
     #[cfg(feature = "enterprise")]
-    if let Some(ref id) = alert.id
+    let old_workflows = if let Some(id) = alert.id
         && guard.is_none()
     {
-        let (_, old_alert) = get_by_id(conn, org_id, id.to_owned()).await?;
-        let old_workflows = old_alert.workflows;
-
-        if old_workflows != alert.workflows {
-            let mut removed = Vec::new();
-            let mut added = Vec::new();
-            for w in &old_workflows {
-                if !alert.workflows.contains(w) {
-                    removed.push(w.clone());
-                }
-            }
-            for w in &alert.workflows {
-                if !old_workflows.contains(w) {
-                    added.push(w.clone());
-                }
-            }
-
-            for r in removed {
-                if let Err(e) =
-                    db::workflows::delete_workflow_association(AssociationDeleteEvent::Specific {
-                        org_id: org_id.to_string(),
-                        entity_id: id.to_string(),
-                        workflow_id: r.clone(),
-                    })
-                    .await
-                {
-                    log::error!(
-                        "error updating workflow association for alert update : error removing old workflow association of {org_id}/{r} for alert {} : {e}",
-                        id
-                    );
-                }
-            }
-
-            for a in added {
-                if let Err(e) = db::workflows::associate_workflow(
-                    org_id,
-                    &a,
-                    &id.to_string(),
-                    WorkflowTriggerEntity::Alert.to_string(),
-                    WorkflowTriggerType::AlertFired.to_string(),
-                )
-                .await
-                {
-                    log::error!(
-                        "error updating workflow association for alert update : error adding new workflow association of {org_id}/{a} for alert {} : {e}",
-                        id
-                    );
-                }
-            }
-        }
-    }
+        // From the row, not the cache: a cache another node has not refreshed misses a recent link.
+        let (_, stored) = table::alerts::get_by_id(conn, org_id, id)
+            .await?
+            .ok_or(AlertError::AlertNotFound)?;
+        Some(stored.workflows)
+    } else {
+        None
+    };
 
     // Before the write: once enabled, the scheduler may evaluate against the old state.
     if let Some(id) = alert.id
@@ -1720,10 +1728,63 @@ pub async fn update_where<C: ConnectionTrait + TransactionTrait>(
     {
         reset_run_state(org_id, &id.to_string(), db::scheduler::TriggerModule::Alert).await?;
     }
-    let saved = db::alerts::alert::update_where(conn, org_id, dst_folder_id_info, alert, guard);
+    let guard = guard.or(unchanged);
+    let saved = table::alerts::update_where(conn, org_id, dst_folder_id_info, alert, guard);
     let Some(alert) = saved.await? else {
         return Ok(None);
     };
+    // After the write, so a refused save leaves them alone, and before the announcement can fail.
+    #[cfg(feature = "enterprise")]
+    if let (Some(id), Some(old_workflows)) = (alert.id, old_workflows)
+        && old_workflows != alert.workflows
+    {
+        let mut removed = Vec::new();
+        let mut added = Vec::new();
+        for w in &old_workflows {
+            if !alert.workflows.contains(w) {
+                removed.push(w.clone());
+            }
+        }
+        for w in &alert.workflows {
+            if !old_workflows.contains(w) {
+                added.push(w.clone());
+            }
+        }
+
+        for r in removed {
+            if let Err(e) =
+                db::workflows::delete_workflow_association(AssociationDeleteEvent::Specific {
+                    org_id: org_id.to_string(),
+                    entity_id: id.to_string(),
+                    workflow_id: r.clone(),
+                })
+                .await
+            {
+                log::error!(
+                    "error updating workflow association for alert update : error removing old workflow association of {org_id}/{r} for alert {} : {e}",
+                    id
+                );
+            }
+        }
+
+        for a in added {
+            if let Err(e) = db::workflows::associate_workflow(
+                org_id,
+                &a,
+                &id.to_string(),
+                WorkflowTriggerEntity::Alert.to_string(),
+                WorkflowTriggerType::AlertFired.to_string(),
+            )
+            .await
+            {
+                log::error!(
+                    "error updating workflow association for alert update : error adding new workflow association of {org_id}/{a} for alert {} : {e}",
+                    id
+                );
+            }
+        }
+    }
+    let alert = db::alerts::alert::announce_update(org_id, dst_folder_id_info, alert).await?;
     slo_effect.apply().await;
     clean_up_opted_out_groups(&alert).await;
     if let Some(id) = alert.id
@@ -1771,6 +1832,18 @@ pub async fn get_by_id<C: ConnectionTrait>(
         Some(f_a) => Ok(f_a),
         None => Err(AlertError::AlertNotFound),
     }
+}
+
+/// The alert an editor opens and its version, both from one database row and never the cache.
+pub async fn get_for_edit<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    alert_id: Ksuid,
+) -> Result<(Folder, Alert, i64), AlertError> {
+    let (folder, alert, version) = table::alerts::get_versioned_by_id(conn, org_id, alert_id)
+        .await?
+        .ok_or(AlertError::AlertNotFound)?;
+    Ok((folder, alert, version.unwrap_or(UNSTAMPED_VERSION)))
 }
 
 pub async fn get_by_id_db(org_id: &str, alert_id: Ksuid) -> Result<Alert, AlertError> {
@@ -2559,7 +2632,7 @@ mod slo_source_guard_tests {
                 "update",
                 "pub async fn update<C: ConnectionTrait + TransactionTrait>(",
                 "\n/// Gets the alert by its KSUID primary key.",
-                "db::alerts::alert::update_where(conn, org_id, dst_folder_id_info, alert, guard)",
+                "table::alerts::update_where(conn, org_id, dst_folder_id_info, alert, guard)",
             ),
         ] {
             let body = body_of(from, to);
@@ -2590,6 +2663,30 @@ mod slo_source_guard_tests {
             .find("delete_workflow_association(")
             .expect("update_where still syncs workflow associations");
         assert!(gate < sync, "the gate must come before the sync");
+    }
+
+    /// A user save checks its version but, unlike a guarded patch, still syncs workflows, and only
+    /// once its write landed, so a save refused for a stale version leaves the associations alone.
+    #[test]
+    fn a_version_checked_save_still_syncs_workflows() {
+        let body = body_of(
+            "pub async fn update_where<C: ConnectionTrait + TransactionTrait>(",
+            "\n/// Gets the alert by its KSUID primary key.",
+        );
+        let precheck = body
+            .find("edit_version(conn, org_id, id).await? != expected.written_us")
+            .expect("a stale version is refused before any side effect");
+        let merged = body.find("let guard = guard.or(unchanged);").unwrap();
+        let written = body
+            .find("table::alerts::update_where(conn, org_id, dst_folder_id_info, alert, guard)")
+            .unwrap();
+        let sync = body.find("delete_workflow_association(").unwrap();
+        let announced = body.find("db::alerts::alert::announce_update(").unwrap();
+        assert!(
+            body.contains("table::alerts::get_by_id(conn, org_id, id)"),
+            "the workflows a save diffs against come from the row, not the cache"
+        );
+        assert!(precheck < merged && merged < written && written < sync && sync < announced);
     }
 
     #[test]
@@ -2764,44 +2861,10 @@ pub async fn trigger_by_id<C: ConnectionTrait>(
     conn: &C,
     org_id: &str,
     alert_id: Ksuid,
-    user_id: &str,
-) -> Result<ManualTrigger, AlertError> {
-    let trigger = super::notifications::send::as_human_sender(
-        user_id.to_owned(),
-        trigger_as(conn, org_id, alert_id, user_id),
-    );
-    // Held rungs page after this returns, so the records keep the requester for the send check.
-    #[cfg(feature = "enterprise")]
-    let trigger = o2_enterprise::enterprise::oncall::escalation::as_requester(user_id, trigger);
-    trigger.await
-}
-
-async fn trigger_as<C: ConnectionTrait>(
-    conn: &C,
-    org_id: &str,
-    alert_id: Ksuid,
-    user_id: &str,
 ) -> Result<ManualTrigger, AlertError> {
     let Some((_folder, alert)) = db::alerts::alert::get_by_id(conn, org_id, alert_id).await? else {
         return Err(AlertError::AlertNotFound);
     };
-    destinations::authorize_human_sends(org_id, user_id, &alert.destinations)
-        .await
-        .map_err(|refusal| infra::errors::Error::OtherError(refusal.into()))?;
-    // Paged destinations carry store refs only while refs are on; otherwise a schedule lookup
-    // failure must not block a manual trigger.
-    #[cfg(feature = "enterprise")]
-    if o2_enterprise::enterprise::oncall::is_enabled()
-        && config::get_config().common.secret_store_refs_enabled
-    {
-        let rows = [manual_trigger_row(&alert)];
-        let paged = crate::alerts::scheduler::handlers::page_destinations_for_firing(&alert, &rows)
-            .await
-            .map_err(infra::errors::Error::OtherError)?;
-        destinations::authorize_human_sends(org_id, user_id, &paged)
-            .await
-            .map_err(|refusal| infra::errors::Error::OtherError(refusal.into()))?;
-    }
     let now = Utc::now().timestamp_micros();
     #[cfg(feature = "enterprise")]
     if let Some(downtime) = suppressed_manual_trigger(&alert, &_folder.folder_id, now).await {
@@ -3157,7 +3220,7 @@ impl AlertExt for Alert {
         //   2. A destination fetch failure becomes a per-destination failure instead of a `?` that
         //      aborts the remaining destinations — which, once an earlier destination had already
         //      sent, made the resulting all-fail return trigger a retry that re-sent it (§6.1).
-        let mut snapshot: Vec<(String, Option<(Destination, Option<Template>)>)> =
+        let mut snapshot: Vec<(String, Option<(String, DestinationType, Option<Template>)>)> =
             Vec::with_capacity(active_destinations.len());
         for dest_name in active_destinations.iter() {
             // Ledgered destinations already landed on a prior attempt.
@@ -3166,13 +3229,19 @@ impl AlertExt for Alert {
                 continue;
             }
             match destinations::get_with_template(&self.org_id, dest_name).await {
-                Ok((dest, dest_template)) => match &dest.module {
-                    Module::Alert { .. } => {
+                Ok((dest, dest_template)) => match dest.module {
+                    Module::Alert {
+                        destination_type, ..
+                    } => {
                         // Keyed by the name CONFIGURED on the alert, not
                         // `dest.name`: the ledger is matched against
                         // `self.destinations` on the next attempt, so the two
                         // must be the same string.
-                        snapshot.push((dest_name.clone(), Some((dest, dest_template))))
+                        let dest_id = dest.id.map(|id| id.to_string()).unwrap_or_default();
+                        snapshot.push((
+                            dest_name.clone(),
+                            Some((dest_id, destination_type, dest_template)),
+                        ))
                     }
                     _ => {
                         log::error!(
@@ -3226,14 +3295,8 @@ impl AlertExt for Alert {
         let mut chart_png: Option<Option<std::sync::Arc<Vec<u8>>>> = None;
 
         for (dest_name, resolved) in snapshot.iter() {
-            let Some((destination, dest_template)) = resolved else {
+            let Some((dest_id, destination_type, dest_template)) = resolved else {
                 continue; // already recorded as a resolution failure
-            };
-            let Module::Alert {
-                destination_type, ..
-            } = &destination.module
-            else {
-                continue;
             };
 
             // Use alert-level template if specified, otherwise fall back to
@@ -3311,7 +3374,7 @@ impl AlertExt for Alert {
                 }
             }
 
-            match send_to_destination(self, destination, destination_type, template, ctx).await {
+            match send_to_destination(self, dest_id, destination_type, template, ctx).await {
                 Ok(resp) => {
                     outcome.succeeded.push(dest_name.clone());
                     success_message = format!("{success_message} destination {dest_name} {resp};");
@@ -3602,27 +3665,30 @@ pub async fn send_recovery_notification(
         if !visited.insert(dest_name) {
             continue;
         }
-        let (destination, dest_template) =
+        let (dest_id, destination_type, dest_template) =
             match destinations::get_with_template(&alert.org_id, dest_name).await {
-                Ok(pair) => pair,
+                Ok((dest, tpl)) => match dest.module {
+                    Module::Alert {
+                        destination_type, ..
+                    } => (
+                        dest.id.map(|id| id.to_string()).unwrap_or_default(),
+                        destination_type,
+                        tpl,
+                    ),
+                    _ => continue,
+                },
                 Err(e) => {
                     failures = format!("{failures} destination {dest_name}: {e};");
                     continue;
                 }
             };
-        let Module::Alert {
-            destination_type, ..
-        } = &destination.module
-        else {
-            continue;
-        };
         // Its thread reply goes out from `dispatch_recovery`, whatever `notify_on_recovery` says.
         if matches!(destination_type, DestinationType::SlackApp(_)) {
             continue;
         }
         // A platform resolve is protocol, not a message, so the template is never rendered for it.
         if let (Some(platform), DestinationType::Http(endpoint)) =
-            (platform_of(destination_type), destination_type)
+            (platform_of(&destination_type), &destination_type)
         {
             // Only the firing's own: a resolve quotes the key of the trigger that opened the
             // ticket, so sending one somewhere that never got a trigger closes nothing.
@@ -3635,9 +3701,7 @@ pub async fn send_recovery_notification(
                 );
                 continue;
             }
-            match platform::send_saved_resolve(&destination, platform, endpoint, &event.episode_id)
-                .await
-            {
+            match platform::send_resolve(platform, endpoint, &event.episode_id).await {
                 Ok(resp) => {
                     log::info!(
                         "[RECOVERY] {}/{} episode {} destination {dest_name} closed on {platform:?}",
@@ -3668,8 +3732,8 @@ pub async fn send_recovery_notification(
         // 202 to one it drops. Body at debug only: it can carry recipient data.
         match send_to_destination(
             alert,
-            &destination,
-            destination_type,
+            &dest_id,
+            &destination_type,
             effective.template(),
             &mut ctx,
         )
@@ -3741,21 +3805,19 @@ async fn build_chart_asset(
 /// destination's metadata before rendering (§5.1).
 async fn send_to_destination(
     alert: &Alert,
-    destination: &Destination,
+    destination_id: &str,
     dest_type: &DestinationType,
     template: &Template,
     ctx: &mut NotificationContext,
 ) -> Result<String, anyhow::Error> {
     if matches!(dest_type, DestinationType::SlackApp(_)) {
-        send::refuse_unsupported_refs(dest_type)?;
         ctx.metadata.clear();
         let alert_id = alert.id.map(|id| id.to_string());
-        let destination_id = destination.id.map(|id| id.to_string()).unwrap_or_default();
         let send = crate::alerts::slack_publish::AlertSend {
             org_id: &alert.org_id,
             alert_id: alert_id.as_deref(),
             is_real_time: alert.is_real_time,
-            destination_id: &destination_id,
+            destination_id,
             template,
         };
         return crate::alerts::slack_publish::send_alert(
@@ -3768,7 +3830,6 @@ async fn send_to_destination(
     send::send_to_destination(
         &alert.org_id,
         send::Subject::Alert(&alert.name),
-        destination,
         dest_type,
         template,
         ctx,
@@ -3828,8 +3889,6 @@ pub(crate) async fn send_http_notification(
     endpoint: &Endpoint,
     msg: String,
 ) -> Result<String, anyhow::Error> {
-    send::refuse_endpoint_refs(endpoint)?;
-    send::refuse_literal_refs_after_latch(endpoint).await?;
     // A plain body posted at a Jira site root does nothing, so senders without a Jira branch fail.
     if jira::is_jira(endpoint) {
         return Err(send::SendError::Blocked(jira::UNSUPPORTED_SENDER.to_string()).into());
@@ -3960,136 +4019,6 @@ pub(crate) async fn send_http_notification(
     send_outcome(resp_status, &resp_body, hide_body)
 }
 
-pub(crate) async fn send_saved_http_notification(
-    destination: &Destination,
-    endpoint: &Endpoint,
-    ctx: Option<&NotificationContext>,
-    mut msg: String,
-) -> Result<String, anyhow::Error> {
-    let Module::Alert {
-        destination_type, ..
-    } = &destination.module
-    else {
-        anyhow::bail!("expected alert destination");
-    };
-    if !endpoint.uses_store_refs() {
-        send::refuse_endpoint_refs(endpoint)?;
-        if let Some(ctx) = ctx {
-            msg = send::stamp_platform_key(destination_type, ctx, msg);
-        }
-        return send_http_notification(endpoint, msg).await;
-    }
-    if jira::is_jira(endpoint) {
-        send::refuse_endpoint_refs(endpoint)?;
-    }
-
-    let is_slack_hook =
-        url::Url::parse(&endpoint.url).is_ok_and(|url| url.host_str() == Some("hooks.slack.com"));
-    let now_secs = (config::utils::time::now_micros() / 1_000_000) as u64;
-    if is_slack_hook
-        && slack_render::images_undeliverable(now_secs)
-        && let Some(stripped) = slack_render::strip_image_blocks(&msg)
-    {
-        config::metrics::ALERT_CHART_EVENTS_TOTAL
-            .with_label_values(&["slack_image_pre_stripped"])
-            .inc();
-        msg = stripped.msg;
-    }
-
-    let platform = platform_of(destination_type);
-    let episode = ctx.and_then(|ctx| ctx.episode_id.as_deref());
-    let (attempt, response) =
-        send_secret_webhook_attempt(destination, endpoint, platform, episode, &msg).await?;
-    let status = response.status();
-    let headers = response.headers().clone();
-    if is_slack_hook
-        && status == reqwest::StatusCode::BAD_REQUEST
-        && let Some(stripped) = slack_render::strip_image_blocks(&msg)
-        && response.text().await.is_ok_and(|text| {
-            text.contains("invalid_attachments") || text.contains("invalid_blocks")
-        })
-    {
-        let (_, retry) =
-            send_secret_webhook_attempt(destination, endpoint, platform, episode, &stripped.msg)
-                .await?;
-        if retry.status().is_success() {
-            config::metrics::ALERT_CHART_EVENTS_TOTAL
-                .with_label_values(&["slack_image_rejected"])
-                .inc();
-            if stripped.had_web_url_image {
-                slack_render::mark_images_undeliverable(now_secs);
-            }
-        }
-        return secret_send_outcome(destination, retry.status());
-    }
-    secret_send_outcome(destination, status).map_err(|e| attempt.explain(e, status, &headers))
-}
-
-async fn send_secret_webhook_attempt(
-    destination: &Destination,
-    endpoint: &Endpoint,
-    platform: Option<platform::Platform>,
-    episode: Option<&str>,
-    body: &str,
-) -> Result<(send::SecretRequest, reqwest::Response), anyhow::Error> {
-    let attempt = secret_attempt(destination, endpoint)
-        .await?
-        .ok_or_else(|| {
-            send::secret_error(
-                endpoint,
-                config::meta::secret_store::SecretErrorCode::DeliveryStale,
-            )
-        })?;
-    let response = send_with_attempt(&attempt, endpoint, platform, episode, body).await?;
-    Ok((attempt, response))
-}
-
-async fn secret_attempt(
-    destination: &Destination,
-    endpoint: &Endpoint,
-) -> Result<Option<send::SecretRequest>, anyhow::Error> {
-    send::SecretRequest::new(
-        Some(destination),
-        endpoint,
-        send::destination_client_builder(endpoint.skip_tls_verify),
-    )
-    .await
-}
-
-async fn send_with_attempt(
-    attempt: &send::SecretRequest,
-    endpoint: &Endpoint,
-    platform: Option<platform::Platform>,
-    episode: Option<&str>,
-    body: &str,
-) -> Result<reqwest::Response, anyhow::Error> {
-    let body = platform::stamp_secret_key(platform, body, episode, endpoint, attempt)?;
-    let method = match endpoint.method {
-        HTTPType::POST => reqwest::Method::POST,
-        HTTPType::PUT => reqwest::Method::PUT,
-        HTTPType::GET => reqwest::Method::GET,
-    };
-    attempt
-        .send(attempt.json_request(method, "").body(body))
-        .await
-}
-
-fn secret_send_outcome(
-    destination: &Destination,
-    status: reqwest::StatusCode,
-) -> Result<String, anyhow::Error> {
-    if !status.is_success() {
-        let id = destination
-            .id
-            .map_or_else(|| destination.name.clone(), |id| id.to_string());
-        log::error!("Alert notification failed for destination {id} with status: {status}");
-    }
-    if status.is_redirection() {
-        return Err(send::SendError::RedirectRefused(status).into());
-    }
-    send_outcome(status, "", true)
-}
-
 /// Send an email; with `text_body: None` it carries only the HTML part.
 ///
 /// Parameter order is `(text_body, html_body)` to MATCH
@@ -4183,30 +4112,10 @@ fn html_with_inline_png(html_body: String, png: &[u8]) -> MultiPart {
 /// no URL fetch is involved anywhere — true zero-storage delivery. Same SSRF
 /// guard discipline as `send_http_notification`.
 pub(crate) async fn send_discord_with_attachment(
-    destination: Option<&Destination>,
     endpoint: &Endpoint,
     msg: String,
     png: std::sync::Arc<Vec<u8>>,
 ) -> Result<String, anyhow::Error> {
-    if endpoint.uses_store_refs() {
-        let attempt = send::SecretRequest::new(
-            destination,
-            endpoint,
-            send::destination_client_builder(endpoint.skip_tls_verify),
-        )
-        .await?;
-        if let (Some(destination), Some(attempt)) = (destination, attempt) {
-            let req = attempt.multipart_request(
-                reqwest::Method::POST,
-                "",
-                discord_attachment_form(msg, &png)?,
-            );
-            let response = attempt.send(req).await?;
-            return secret_send_outcome(destination, response.status());
-        }
-    }
-    send::refuse_endpoint_refs(endpoint)?;
-    send::refuse_literal_refs_after_latch(endpoint).await?;
     if let Err(e) = SsrfGuard::validate_destination_url_with_config_async(&endpoint.url).await {
         return Err(send::SendError::Blocked(format!(
             "Destination URL blocked by SSRF guard: {e}"
@@ -4217,7 +4126,14 @@ pub(crate) async fn send_discord_with_attachment(
     let client = common::utils::ssrf_guard::build_safe_destination_client(builder)?;
     let url = url::Url::parse(&endpoint.url)?;
 
-    let form = discord_attachment_form(msg.clone(), &png)?;
+    let form = reqwest::multipart::Form::new()
+        .text("payload_json", msg.clone())
+        .part(
+            "files[0]",
+            reqwest::multipart::Part::bytes(png.as_ref().clone())
+                .file_name(crate::alerts::notifications::render::discord::CHART_ATTACHMENT_NAME)
+                .mime_str("image/png")?,
+        );
 
     let resp = client
         .post(url)
@@ -4234,17 +4150,6 @@ pub(crate) async fn send_discord_with_attachment(
         );
     }
     send_outcome(resp_status, &resp_body, hide_body)
-}
-
-fn discord_attachment_form(msg: String, png: &[u8]) -> reqwest::Result<reqwest::multipart::Form> {
-    Ok(reqwest::multipart::Form::new()
-        .text("payload_json", msg)
-        .part(
-            "files[0]",
-            reqwest::multipart::Part::bytes(png.to_vec())
-                .file_name(crate::alerts::notifications::render::discord::CHART_ATTACHMENT_NAME)
-                .mime_str("image/png")?,
-        ))
 }
 
 /// What the caller of a send sees; a peer only the operator allowlist admits shows its status only.
@@ -5959,18 +5864,10 @@ mod send_path_tests {
             shown(send_http_notification(&endpoint(base, "/ok"), "{}".into()).await),
             shown(send_http_notification(&endpoint(base, "/fail"), "{}".into()).await),
             shown(
-                send_discord_with_attachment(
-                    None,
-                    &endpoint(base, "/ok"),
-                    "{}".into(),
-                    png.clone(),
-                )
-                .await,
-            ),
-            shown(
-                send_discord_with_attachment(None, &endpoint(base, "/fail"), "{}".into(), png)
+                send_discord_with_attachment(&endpoint(base, "/ok"), "{}".into(), png.clone())
                     .await,
             ),
+            shown(send_discord_with_attachment(&endpoint(base, "/fail"), "{}".into(), png).await),
             shown(send_resolve(Platform::PagerDuty, &endpoint(base, "/fail"), "ep-1").await),
         ]
     }
@@ -5999,7 +5896,7 @@ mod send_path_tests {
                 let http = tokio::time::timeout(limit, http).await;
                 assert!(http.expect("the HTTP send has no limit").is_err());
                 let png = std::sync::Arc::new(vec![0u8; 8]);
-                let discord = send_discord_with_attachment(None, &hanging, "{}".into(), png);
+                let discord = send_discord_with_attachment(&hanging, "{}".into(), png);
                 let discord = tokio::time::timeout(limit, discord).await;
                 assert!(discord.expect("the multipart send has no limit").is_err());
             },
@@ -6068,7 +5965,7 @@ mod send_path_tests {
                 let png = std::sync::Arc::new(vec![0u8; 8]);
                 let seen = [
                     send_http_notification(&dest, "{}".into()).await,
-                    send_discord_with_attachment(None, &dest, "{}".into(), png).await,
+                    send_discord_with_attachment(&dest, "{}".into(), png).await,
                     send_resolve(Platform::PagerDuty, &dest, "ep-1").await,
                 ];
                 for (path, shown) in ["http", "discord", "resolve"].into_iter().zip(seen) {
@@ -6098,7 +5995,7 @@ mod send_path_tests {
                 let png = std::sync::Arc::new(vec![0u8; 8]);
                 let seen = [
                     send_http_notification(&dest, "{}".into()).await,
-                    send_discord_with_attachment(None, &dest, "{}".into(), png).await,
+                    send_discord_with_attachment(&dest, "{}".into(), png).await,
                 ];
                 for (path, shown) in ["http", "discord"].into_iter().zip(seen) {
                     let shown = shown.expect_err("the body is cut short").to_string();
@@ -6379,6 +6276,102 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(history.len(), 2, "the transition log outlives the reset");
+    }
+
+    #[test]
+    fn a_version_checked_save_always_writes_a_new_version() {
+        let guard = unchanged_guard(100, 500);
+        assert_eq!(guard.written_us, Some(100));
+        assert_eq!(guard.writes_us, Some(500));
+        assert_eq!(guard.fence, None);
+        assert_eq!(
+            unchanged_guard(100, 90).writes_us,
+            Some(101),
+            "a lagging clock"
+        );
+        let unstamped = unchanged_guard(UNSTAMPED_VERSION, 500);
+        assert_eq!(unstamped.written_us, None, "matches a NULL updated_at");
+        assert_eq!(unstamped.writes_us, Some(500));
+    }
+
+    #[tokio::test]
+    async fn a_save_from_a_stale_editor_is_refused_and_keeps_the_other_save() {
+        use config::meta::alerts::{QueryCondition, TriggerCondition};
+        use svix_ksuid::KsuidLike;
+
+        if std::env::var("ZO_META_STORE").is_err() {
+            eprintln!("skipped: needs the meta store CI configures through ZO_META_STORE");
+            return;
+        }
+        std::fs::create_dir_all(&config::get_config().common.data_db_dir).expect("db dir");
+        infra::db_init().await.expect("meta store");
+        infra::table::migrate().await.expect("migrations");
+        let org = format!("edit_conflict_{}", config::utils::time::now_micros());
+        create_default_alerts_folder(&org).await.unwrap();
+        let field = arrow_schema::Field::new("level", DataType::Utf8, true);
+        infra::schema::STREAM_SCHEMAS_LATEST.write().await.insert(
+            format!("{org}/logs/checkout"),
+            infra::schema::SchemaCache::new(arrow_schema::Schema::new(vec![field])),
+        );
+        let mut alert = Alert::default();
+        alert.name = "two_tabs".to_string();
+        alert.stream_type = StreamType::Logs;
+        alert.stream_name = "checkout".to_string();
+        alert.id = Some(svix_ksuid::Ksuid::new(None, None));
+        alert.query_condition = QueryCondition {
+            query_type: QueryType::SQL,
+            sql: Some("SELECT count(*) AS n FROM checkout".into()),
+            ..Default::default()
+        };
+        alert.trigger_condition = TriggerCondition {
+            period: 10,
+            frequency: 600,
+            silence: 17,
+            threshold: 1,
+            ..Default::default()
+        };
+        let conn = infra::db::get_orm_client_rw().await;
+        let opened = infra::table::alerts::create(conn, &org, "default", alert, false)
+            .await
+            .unwrap();
+        let id = opened.id.unwrap();
+        // Rows untouched since the 2024 migration hold no `updated_at` at all.
+        {
+            use infra::table::entity::alerts as rows;
+            use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
+            rows::Entity::update_many()
+                .col_expr(rows::Column::UpdatedAt, Expr::value(Option::<i64>::None))
+                .filter(rows::Column::Id.eq(id.to_string()))
+                .exec(conn)
+                .await
+                .unwrap();
+        }
+        let (_, _, read) = get_for_edit(conn, &org, id).await.unwrap();
+        assert_eq!(read, UNSTAMPED_VERSION);
+
+        let mut first = opened.clone();
+        first.trigger_condition.silence = 33;
+        let (_, after_first) = update_if_unchanged(conn, &org, first, read).await.unwrap();
+        let mut second = opened.clone();
+        second.trigger_condition.threshold = 999;
+        let lost = update_if_unchanged(conn, &org, second.clone(), read).await;
+        assert!(matches!(lost, Err(AlertError::EditConflict)), "{lost:?}");
+        let (_, kept) = get_by_id(conn, &org, id).await.unwrap();
+        assert_eq!(
+            kept.trigger_condition.silence, 33,
+            "the first tab's save survives"
+        );
+        assert_eq!(kept.trigger_condition.threshold, 1);
+        assert_eq!(
+            edit_version(conn, &org, id).await.unwrap(),
+            Some(after_first)
+        );
+
+        let (_, after_second) = update_if_unchanged(conn, &org, second, after_first)
+            .await
+            .unwrap();
+        assert!(after_second > after_first, "a reloaded editor saves");
+        update(conn, &org, None, kept).await.unwrap();
     }
 
     #[test]

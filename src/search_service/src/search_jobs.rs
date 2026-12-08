@@ -13,7 +13,6 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use chrono::{DateTime, Datelike, TimeZone, Utc};
 use config::{
     meta::{
         search::{self, Response},
@@ -37,12 +36,15 @@ use o2_enterprise::enterprise::{
 };
 use tokio::sync::mpsc;
 
-use crate::grpc_search::grpc_search_job;
+use crate::{
+    grpc_search::{JobOutput, grpc_search_job},
+    grpc_server::generate_result_path,
+};
 
 /// Why a running job stopped before its search finished.
 #[derive(Debug, PartialEq)]
 enum Stop {
-    /// Cancelled or deleted through the API; the row already says so.
+    /// Cancelled, deleted or claimed by another run; the row no longer belongs to this run.
     Cancelled,
     /// Search is blocked; the job went back to pending and reruns from the start.
     Paused,
@@ -97,7 +99,7 @@ pub async fn run(id: i64) -> Result<(), anyhow::Error> {
     };
     // outside the select, so a stop seen mid-write cannot orphan the file or cut the sync short
     let res = match res {
-        Ok(response) => store_result(&job, response).await,
+        Ok(output) => finish_job(&job, output).await,
         Err(e) => Err(e),
     };
     if let Err(e) = res {
@@ -114,7 +116,7 @@ pub async fn run(id: i64) -> Result<(), anyhow::Error> {
     Ok(())
 }
 
-async fn search_job(job: &Job) -> Result<Response, anyhow::Error> {
+async fn search_job(job: &Job) -> Result<JobOutput, anyhow::Error> {
     let mut req = job_request(job)?;
     // The submitter's permission at run time, so a revoke also reaches a queued job.
     req.raw_streams = Some(job_raw_streams(job, &req).await);
@@ -131,10 +133,17 @@ async fn search_job(job: &Job) -> Result<Response, anyhow::Error> {
     .await?)
 }
 
-async fn store_result(job: &Job, mut response: Response) -> Result<(), anyhow::Error> {
-    response.set_trace_id(job.trace_id.clone());
-    let path = generate_result_path(job.created_at, &job.trace_id, None);
-    storage::put("", &path, json::to_vec(&response)?.into()).await?;
+/// Marks the job done, writing the result first when an older querier returned it inline.
+async fn finish_job(job: &Job, output: JobOutput) -> Result<(), anyhow::Error> {
+    let path = match output {
+        JobOutput::Stored(path) => path,
+        JobOutput::Inline(mut response) => {
+            response.set_trace_id(job.trace_id.clone());
+            let path = generate_result_path(job.created_at, &job.trace_id, None);
+            storage::put("", &path, json::to_vec(&response)?.into()).await?;
+            path
+        }
+    };
     set_job_finish(&job.id, &job.trace_id, &path).await?;
     Ok(())
 }
@@ -147,9 +156,9 @@ async fn wait_for_stop(job: &Job) -> Result<Stop, anyhow::Error> {
         .max(1) as u64;
     loop {
         // a failed read says nothing about the job, and giving up would rerun it from the start
-        match get(&job.id, &job.org_id).await {
-            Ok(row) if row.status != 1 => return Ok(Stop::Cancelled),
-            Ok(_) => {}
+        match get_run_state(&job.id, &job.org_id).await {
+            Ok(Some((status, trace_id))) if status == 1 && trace_id == job.trace_id => {}
+            Ok(_) => return Ok(Stop::Cancelled),
             Err(e) => log::warn!("[SEARCH JOB] job_id: {}, status check failed: {e}", job.id),
         }
         if let Some(reason) = job_pause_reason() {
@@ -180,27 +189,6 @@ fn job_request(job: &Job) -> Result<search::Request, anyhow::Error> {
     req.clear_cache = false;
     crate::Sql::normalize_query(&mut req.query)?;
     Ok(req)
-}
-
-fn generate_result_path(
-    created_at: i64,           // the job's created_at
-    trace_id: &str,            // the job's trace_id
-    partition_id: Option<i64>, // None means it is the final result
-) -> String {
-    let datetime: DateTime<Utc> = Utc.timestamp_nanos(created_at * 1000);
-
-    format!(
-        "result/{year}/{month}/{day}/{trace_id}/{partition_id}.result.json",
-        year = datetime.year(),
-        month = datetime.month(),
-        day = datetime.day(),
-        trace_id = trace_id,
-        partition_id = if let Some(partition_id) = partition_id {
-            partition_id.to_string()
-        } else {
-            "final".to_string()
-        }
-    )
 }
 
 async fn delete_job_data(job: &Job) -> Result<(), anyhow::Error> {
@@ -471,6 +459,53 @@ mod tests {
         cancel_job_by_job_id(&job.id).await.unwrap();
         assert_eq!(wait_for_stop(&job).await.unwrap(), Stop::Cancelled);
         assert_eq!(get(&job.id, "acme").await.unwrap().status, 3);
+    }
+
+    #[tokio::test]
+    async fn a_run_stops_once_its_org_cleanup_deletes_the_row() {
+        let _table = JOBS_TABLE.lock().await;
+        let job = claimed_job("stop-deleted").await;
+        clean_deleted_job(&job.id).await.unwrap();
+        assert_eq!(wait_for_stop(&job).await.unwrap(), Stop::Cancelled);
+    }
+
+    #[tokio::test]
+    async fn a_run_stops_once_another_run_claims_its_job() {
+        let _table = JOBS_TABLE.lock().await;
+        let job = claimed_job("stop-reclaimed").await;
+        let stale = Job {
+            trace_id: "stop-reclaimed-old".into(),
+            ..job
+        };
+        assert_eq!(wait_for_stop(&stale).await.unwrap(), Stop::Cancelled);
+    }
+
+    #[tokio::test]
+    async fn a_job_finishes_from_the_path_its_querier_wrote() {
+        let _table = JOBS_TABLE.lock().await;
+        let job = claimed_job("finish-stored").await;
+        let path = generate_result_path(job.created_at, &job.trace_id, None);
+        finish_job(&job, JobOutput::Stored(path.clone()))
+            .await
+            .unwrap();
+        let row = get(&job.id, "acme").await.unwrap();
+        assert_eq!((row.status, row.result_path), (2, Some(path)));
+    }
+
+    #[tokio::test]
+    async fn a_job_writes_an_inline_result_from_an_older_querier() {
+        let _table = JOBS_TABLE.lock().await;
+        let job = claimed_job("finish-inline").await;
+        finish_job(&job, JobOutput::Inline(Box::default()))
+            .await
+            .unwrap();
+        let row = get(&job.id, "acme").await.unwrap();
+        assert_eq!(row.status, 2);
+        let stored = storage::get_bytes("", &row.result_path.unwrap())
+            .await
+            .unwrap();
+        let stored: Response = json::from_slice(&stored).unwrap();
+        assert_eq!(stored.trace_id, job.trace_id);
     }
 
     #[test]

@@ -77,10 +77,16 @@ pub fn get_client_search_type(
 }
 
 /// Only the public dashboard build runs as `public_dashboard`, which takes the build slots.
+/// `telemetry_advisor` drops a search from query history, so a client may not hide its own.
 pub fn client_search_type(search_type: SearchEventType) -> Result<SearchEventType, Error> {
     if search_type == SearchEventType::PublicDashboard {
         return Err(Error::other(
             "invalid SearchEventType `public_dashboard`, it is set only by public dashboards",
+        ));
+    }
+    if search_type == SearchEventType::TelemetryAdvisor {
+        return Err(Error::other(
+            "invalid SearchEventType `telemetry_advisor`, it is set only by the Telemetry Advisor",
         ));
     }
     Ok(search_type)
@@ -386,6 +392,21 @@ mod tests {
             get_client_search_type(None, &query).unwrap(),
             Some(SearchEventType::Dashboards)
         );
+    }
+
+    #[test]
+    fn a_client_cannot_name_the_telemetry_advisor_search_type() {
+        let mut query = HashMap::<String, String>::new();
+        for name in ["telemetry_advisor", "telemetryadvisor", "Telemetry_Advisor"] {
+            query.insert("search_type".to_string(), name.to_string());
+            let err = get_search_type_from_request(&query).unwrap_err();
+            assert!(
+                err.to_string().contains("telemetry_advisor"),
+                "{name}: {err}"
+            );
+        }
+        let body = Some(SearchEventType::TelemetryAdvisor);
+        assert!(get_client_search_type(body, &HashMap::new()).is_err());
     }
 
     #[test]

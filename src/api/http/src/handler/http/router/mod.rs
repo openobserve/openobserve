@@ -52,7 +52,7 @@ use openobserve_api_management::request::{OutboundAudit, url_origin_or_redacted}
 use openobserve_api_management::request::{
     ai_factory, alerts, announcements, authz, dashboards, db_monitoring, downtimes, folders,
     gen_ai_health, ingest_rejections, kv, metrics_usage, model_pricing, organization,
-    public_dashboards, query_history, resources, rum_analytics, sample_data, secrets, security,
+    public_dashboards, query_history, resources, rum_analytics, sample_data, security,
     service_accounts, service_identity, service_streams, service_versions, short_url,
     sign_in_methods, slack, slos, sourcemaps, sso_bindings, starter_packs, status, status_pages,
     stream, synthetics, users,
@@ -65,7 +65,7 @@ use openobserve_api_search::{
 };
 use openobserve_core::auth::{AuthExtractor, org_from_path, routed_path};
 use tower_http::{
-    cors::{AllowOrigin, CorsLayer},
+    cors::{AllowCredentials, AllowOrigin, CorsLayer},
     decompression::RequestDecompressionLayer,
 };
 use utoipa::OpenApi;
@@ -167,13 +167,28 @@ pub fn cors_layer() -> CorsLayer {
             header::HeaderName::from_static("last-event-id"),
             // The public dashboard viewer polls conditionally.
             header::IF_NONE_MATCH,
+            // The alert editor saves only while the alert is still at the version it opened.
+            header::IF_MATCH,
             header::HeaderName::from_static(status::INVITE_PROOF_HEADER),
             // MCP OAuth consent and Connected apps calls carry it, and the server refuses them
             // without.
             header::HeaderName::from_static("x-o2-csrf"),
+            // Browser MCP clients send these. Mcp-Param-* is a prefix tower-http can't list, and
+            // no O2 tool declares a header-mirrored param, so no client sends one.
+            header::HeaderName::from_static("mcp-session-id"),
+            header::HeaderName::from_static("mcp-protocol-version"),
+            header::HeaderName::from_static("mcp-method"),
+            header::HeaderName::from_static("mcp-name"),
         ])
-        // Its validator, poll hint and clock source, unreadable cross-origin unless exposed.
-        .expose_headers([header::ETAG, header::RETRY_AFTER, header::DATE])
+        // Unreadable cross-origin unless exposed; a browser MCP client finds the OAuth metadata
+        // only through the 401's www-authenticate.
+        .expose_headers([
+            header::ETAG,
+            header::RETRY_AFTER,
+            header::DATE,
+            header::WWW_AUTHENTICATE,
+            header::HeaderName::from_static("mcp-session-id"),
+        ])
         // Restrict CORS to the configured web_url origin, plus any extra origins in
         // ZO_CORS_ALLOWED_ORIGINS (comma-separated).  mirror_request() + allow_credentials(true)
         // allows any origin to make credentialed requests — effectively disabling same-origin
@@ -181,16 +196,18 @@ pub fn cors_layer() -> CorsLayer {
         // We extract only the scheme+host+port from each URL (ignoring any path) because the Origin
         // header per RFC 6454 never carries a path component.  This prevents prefix-match bypasses
         // like https://app.example.com.evil.com when the allowed URL is https://app.example.com.
-        .allow_origin(AllowOrigin::predicate(|origin, _parts| {
-            let cfg = config::get_config();
-            is_origin_allowed_by_config(
-                origin.as_bytes(),
-                &cfg.common.web_url,
-                &cfg.common.cors_allowed_origins,
-            )
-        }))
-        .allow_credentials(true)
+        .allow_origin(AllowOrigin::predicate(cors_allows))
+        .allow_credentials(AllowCredentials::predicate(cors_allows))
         .max_age(Duration::from_secs(3600))
+}
+
+fn cors_allows(origin: &header::HeaderValue, _parts: &Parts) -> bool {
+    let cfg = config::get_config();
+    is_origin_allowed_by_config(
+        origin.as_bytes(),
+        &cfg.common.web_url,
+        &cfg.common.cors_allowed_origins,
+    )
 }
 
 /// Blank entries are skipped: `is_origin_allowed` treats an empty URL as "allow all".
@@ -319,8 +336,8 @@ fn attach_mcp_www_authenticate(_org_id: &str, resp: Response, _bearer_sent: bool
     resp
 }
 
-/// Clients outside a browser send no `Origin`; a page's must be one CORS allows, which also turns
-/// away DNS rebinding. Routers and the nodes they proxy to both run it.
+/// The MCP transport requires 403 for any Origin present and not allowed, cookie or not, also
+/// after DNS rebinding. Routers and the nodes they proxy to both run it.
 async fn mcp_origin_guard(request: Request, next: Next) -> Response {
     let cfg = get_config();
     let refusal = mcp_origin_refusal(
@@ -656,7 +673,7 @@ fn is_secret_write(method: &Method, path: &str) -> bool {
     if method == Method::POST && segments.ends_with(&["http_trigger", "test"]) {
         return true;
     }
-    if paths_after_org(&segments).any(is_secret_store_family_write) {
+    if paths_after_org(&segments).any(is_credential_family_write) {
         return true;
     }
     if let Some(slack) = slack_path(&segments) {
@@ -672,13 +689,12 @@ fn is_secret_write(method: &Method, path: &str) -> bool {
             .any(|segment| matches!(*segment, "auth" | "headers" | "signing"))
 }
 
-/// Store, agent-token, toolset, check, variable and runner-ack bodies hold credentials in
+/// Agent-token, toolset, check, variable and runner-ack bodies hold credentials in
 /// fields `is_secret_field` misses; AutoResolve's internal posts carry what MCPs answered.
 #[cfg(any(feature = "enterprise", test))]
-fn is_secret_store_family_write(rest: &[&str]) -> bool {
+fn is_credential_family_write(rest: &[&str]) -> bool {
     match rest {
-        ["secrets", ..]
-        | ["autoresolve", "runs", _, "plan" | "outcome" | "consume"]
+        ["autoresolve", "runs", _, "plan" | "outcome" | "consume"]
         | ["autoresolve", "runs", _, "steps", _, "result"]
         | ["ai", "toolsets", ..]
         | ["synthetics", "agent-tokens", ..]
@@ -702,7 +718,7 @@ fn is_secret_store_family_write(rest: &[&str]) -> bool {
 }
 
 // An org can itself be named `api`, so either slot may require redaction; a v2 path names its
-// org exactly as `org_from_path` does, so an org named `secrets` is not a store write.
+// org exactly as `org_from_path` does.
 #[cfg(any(feature = "enterprise", test))]
 fn paths_after_org<'a>(segments: &'a [&'a str]) -> impl Iterator<Item = &'a [&'a str]> {
     let (own, prefixed) = match segments {
@@ -1483,13 +1499,7 @@ pub fn basic_routes() -> Router {
     #[cfg(feature = "enterprise")]
     if get_o2_config().mcp_oauth.enabled {
         router = router.merge(
-            Router::new()
-                .route("/oauth/register", post(mcp_oauth::register))
-                .route("/oauth/authorize", get(mcp_oauth::authorize))
-                .route("/oauth/requests", post(mcp_oauth::requests))
-                .route("/oauth/consent", post(mcp_oauth::consent))
-                .route("/oauth/token", post(mcp_oauth::token))
-                .route("/oauth/revoke", post(mcp_oauth::revoke))
+            mcp_oauth_server_routes()
                 .route_layer(middleware::from_fn(|req, next| {
                     require_features(&[Feature::Mcp], req, next)
                 }))
@@ -1656,7 +1666,7 @@ pub fn basic_routes() -> Router {
 
     // Unauthenticated like status pages: the share token is checked in the handler.
     #[cfg(feature = "enterprise")]
-    if get_config().public_ai_chat.enabled {
+    if get_config().ai_chat_sharing.enabled && get_config().public_ai_chat.enabled {
         router = router.route(
             "/api/public/ai_chats/{token}",
             get(openobserve_api_management::request::ai::shares::get_public).route_layer(
@@ -1950,6 +1960,7 @@ fn service_route_table() -> Router {
     let mut router = Router::new().merge(leading_route_tables());
     router = router.merge(service_streams_routes());
     router = router.merge(ai_factory_settings_routes());
+    router = router.merge(telemetry_advisor_routes());
     // Full UI configuration — authenticated counterpart of the unauthenticated
     // `/config` bootstrap in config_routes()
     router = router.route("/{org_id}/config", get(status::zo_config));
@@ -2624,75 +2635,7 @@ fn service_route_table() -> Router {
         .route(
             "/{org_id}/service_identity/aliases/{alias_key}",
             put(service_identity::update_alias).delete(service_identity::delete_alias),
-        )
-        .route("/{org_id}/secrets", get(secrets::list).post(secrets::create))
-        .route("/{org_id}/secrets/status", get(secrets::status))
-        .route("/{org_id}/secrets/prescan", get(secrets::prescan))
-        .route(
-            "/{org_id}/secrets/backends",
-            get(secrets::backends::list_backends).post(secrets::backends::create_backend),
-        )
-        .route(
-            "/{org_id}/secrets/backends/{backend_id}",
-            put(secrets::backends::update_backend).delete(secrets::backends::delete_backend),
-        )
-        .route(
-            "/{org_id}/secrets/backends/{backend_id}/credential",
-            put(secrets::backends::put_backend_credential),
-        )
-        .route(
-            "/{org_id}/secrets/backends/{backend_id}/test",
-            post(secrets::backends::test_backend),
-        )
-        .route(
-            "/{org_id}/secrets/backends/{backend_id}/grants",
-            get(secrets::backends::get_backend_grants).put(secrets::backends::put_backend_grants),
-        )
-        .route(
-            "/{org_id}/secrets/backends/{backend_id}/identity",
-            get(secrets::backends::get_backend_identity),
-        )
-        .route(
-            "/{org_id}/secrets/backends/{backend_id}/trust_template",
-            get(secrets::backends::get_backend_trust_template),
-        )
-        .route(
-            "/{org_id}/secrets/backends/{backend_id}/identity/rotate",
-            post(secrets::backends::rotate_backend_identity),
-        )
-        .route(
-            "/{org_id}/secrets/backend_identities/{target_org}/{provider}",
-            put(secrets::backends::put_backend_identity),
-        )
-        .route(
-            "/{org_id}/secrets/identity_jobs",
-            get(secrets::backends::list_identity_jobs),
-        )
-        .route(
-            "/{org_id}/secrets/identities/{target_org}/{provider}/retry",
-            post(secrets::backends::retry_backend_identity),
-        )
-        .route(
-            "/{org_id}/secrets/_all/grants",
-            get(secrets::get_create_grants).put(secrets::put_create_grants),
-        )
-        .route(
-            "/{org_id}/secrets/{secret_id}",
-            get(secrets::get).put(secrets::describe).delete(secrets::delete),
-        )
-        .route(
-            "/{org_id}/secrets/{secret_id}/values/{env}",
-            put(secrets::put_value).delete(secrets::delete_value),
-        )
-        .route("/{org_id}/secrets/{secret_id}/policy", put(secrets::put_policy))
-        .route(
-            "/{org_id}/secrets/{secret_id}/grants",
-            get(secrets::get_grants).put(secrets::put_grants),
-        )
-        .route("/{org_id}/secrets/{secret_id}/usage", get(secrets::usage))
-        .route("/{org_id}/secrets/{secret_id}/restore", post(secrets::restore))
-        .route("/{org_id}/secrets/{secret_id}/purge", post(secrets::purge))
-        .route("/{org_id}/secrets/{secret_id}/rename", put(secrets::rename));
+        );
 
     #[cfg(feature = "enterprise")]
     {
@@ -2825,7 +2768,6 @@ fn service_route_table() -> Router {
             .route("/{org_id}/synthetics/agent-tokens", get(synthetics::list_agent_tokens).post(synthetics::create_agent_token))
             .route("/{org_id}/synthetics/agent-tokens/rotate", post(synthetics::rotate_agent_token))
             .route("/{org_id}/synthetics/agent-tokens/{name}", patch(synthetics::set_agent_token_enabled))
-            .route("/{org_id}/synthetics/agent-tokens/{name}/view", post(synthetics::view_agent_token))
             .route("/{org_id}/synthetics/locations/{id}", get(synthetics::get_location).put(synthetics::update_location).delete(synthetics::delete_location))
             .route("/{org_id}/synthetics/variables", get(synthetics::list_synthetics_variables).post(synthetics::create_synthetics_variable))
             .route("/{org_id}/synthetics/variables/{id}", put(synthetics::update_synthetics_variable).delete(synthetics::delete_synthetics_variable))
@@ -3226,6 +3168,18 @@ fn ai_factory_settings_routes() -> Router {
             get(ai_factory::settings::get_ai_factory_settings).put(ai_factory::settings::put_ai_factory_settings),
         )
         .route("/{org_id}/ai_factory/dashboards/{name}", get(ai_factory::dashboards::get_ai_factory_dashboard))
+}
+
+/// Both builds mount them so an OSS build answers 403, not 404.
+#[rustfmt::skip]
+fn telemetry_advisor_routes() -> Router {
+    use openobserve_api_management::request::telemetry_advisor;
+    Router::new()
+        .route(
+            "/{org_id}/advisor/config",
+            get(telemetry_advisor::get_advisor_config).put(telemetry_advisor::update_advisor_config),
+        )
+        .route("/{org_id}/advisor/run", post(telemetry_advisor::run_advisor))
 }
 
 /// Security case, triage and detection tuning routes.
@@ -3788,6 +3742,19 @@ pub fn mcp_oauth_routes() -> Router {
         .route("/{org_id}/mcp_oauth/blocked_domains", get(adm::get_blocked_domains).put(adm::put_blocked_domains))
 }
 
+/// The `/oauth/*` endpoints, before the licence and signing-key gates.
+#[cfg(feature = "enterprise")]
+pub fn mcp_oauth_server_routes() -> Router {
+    Router::new()
+        .route("/oauth/register", post(mcp_oauth::register))
+        .route("/oauth/authorize", get(mcp_oauth::authorize))
+        .route("/oauth/requests", post(mcp_oauth::requests))
+        .route("/oauth/consent", post(mcp_oauth::consent))
+        .route("/oauth/token", post(mcp_oauth::token))
+        .route("/oauth/revoke", post(mcp_oauth::revoke))
+        .layer(DefaultBodyLimit::max(mcp_oauth::MAX_BODY_BYTES))
+}
+
 /// Slack install and settings routes (section 7.2); the paths match the ENT `SLACK_ROUTE_ROWS`.
 #[rustfmt::skip]
 pub fn slack_routes() -> Router {
@@ -4158,6 +4125,7 @@ mod tests {
     use axum::{body::Body, http::Request};
     use serde_json::Value;
     use tower::ServiceExt;
+    use utoipa::OpenApi;
 
     use super::*;
 
@@ -4683,6 +4651,18 @@ mod tests {
             (Method::POST, "org/workflows/test"),
         ] {
             assert!(!is_secret_write(&method, path), "{method} {path}");
+        }
+    }
+
+    #[test]
+    fn a_stream_named_secrets_keeps_normal_audit_handling() {
+        for path in [
+            "org/secrets/_around",
+            "api/org/secrets/_around",
+            "org/secrets/_json",
+        ] {
+            assert!(!is_secret_write(&Method::POST, path), "{path}");
+            assert_eq!(audited(Method::POST, path, r#"{"q":"x"}"#), r#"{"q":"x"}"#);
         }
     }
 
@@ -6535,7 +6515,7 @@ mod tests {
             .header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
             .header(
                 header::ACCESS_CONTROL_REQUEST_HEADERS,
-                "if-none-match,x-o2-csrf",
+                "if-none-match,if-match,x-o2-csrf",
             )
             .body(Body::empty())
             .unwrap();
@@ -6545,21 +6525,36 @@ mod tests {
             .body(Body::empty())
             .unwrap();
         let preflight = app.clone().oneshot(preflight).await.unwrap();
-        let get_resp = app.oneshot(get_req).await.unwrap();
+        let get_resp = app.clone().oneshot(get_req).await.unwrap();
         let allowed = preflight.headers()[header::ACCESS_CONTROL_ALLOW_HEADERS]
             .to_str()
             .unwrap()
             .to_lowercase();
-        for name in ["if-none-match", "x-o2-csrf"] {
+        for name in ["if-none-match", "if-match", "x-o2-csrf"] {
             assert!(allowed.contains(name), "{allowed}");
         }
         let exposed = get_resp.headers()[header::ACCESS_CONTROL_EXPOSE_HEADERS]
             .to_str()
             .unwrap()
             .to_lowercase();
-        for name in ["etag", "retry-after", "date"] {
+        for name in [
+            "etag",
+            "retry-after",
+            "date",
+            "www-authenticate",
+            "mcp-session-id",
+        ] {
             assert!(exposed.contains(name), "{exposed}");
         }
+        let credentials = header::ACCESS_CONTROL_ALLOW_CREDENTIALS;
+        assert_eq!(get_resp.headers()[&credentials], "true");
+        let foreign = Request::builder()
+            .uri("/x")
+            .header(header::ORIGIN, "https://elsewhere.example.org")
+            .body(Body::empty())
+            .unwrap();
+        let foreign = app.oneshot(foreign).await.unwrap();
+        assert!(!foreign.headers().contains_key(&credentials));
     }
 
     #[test]
@@ -6654,23 +6649,21 @@ mod tests {
     #[tokio::test]
     async fn mcp_refuses_browser_origins_cors_does_not_allow() {
         let (web_url, extra) = ("https://o2.example.com", "https://app.example.com");
-        for (path, origin, refused) in [
-            ("/api/default/mcp", None, false),
-            ("/api/default/mcp", Some("https://o2.example.com"), false),
-            ("/api/default/mcp", Some("https://app.example.com"), false),
-            (
-                "/api/default/mcp",
-                Some("https://elsewhere.example.org"),
-                true,
-            ),
-            ("/api/default/mcp", Some("null"), true),
-            (
-                "/api/default/streams",
-                Some("https://elsewhere.example.org"),
-                false,
-            ),
+        let (mcp, elsewhere) = ("/api/default/mcp", "https://elsewhere.example.org");
+        for (path, origin, cookie, refused) in [
+            (mcp, None, true, false),
+            (mcp, Some("https://o2.example.com"), true, false),
+            (mcp, Some("https://app.example.com"), true, false),
+            (mcp, Some(elsewhere), true, true),
+            (mcp, Some(elsewhere), false, true),
+            (mcp, Some("null"), true, true),
+            ("/api/default/streams", Some(elsewhere), true, false),
         ] {
             let mut headers = header::HeaderMap::new();
+            if cookie {
+                let session = header::HeaderValue::from_static("auth_tokens=x");
+                headers.insert(header::COOKIE, session);
+            }
             if let Some(origin) = origin {
                 headers.insert(header::ORIGIN, header::HeaderValue::from_static(origin));
             }
@@ -6679,7 +6672,7 @@ mod tests {
             assert_eq!(
                 status,
                 refused.then_some(StatusCode::FORBIDDEN),
-                "{path} {origin:?}"
+                "{path} {origin:?} cookie: {cookie}"
             );
             if let Some(response) = refusal {
                 let body = axum::body::to_bytes(response.into_body(), usize::MAX)
@@ -6714,7 +6707,8 @@ mod tests {
             .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
             .header(
                 header::ACCESS_CONTROL_REQUEST_HEADERS,
-                "content-type,traceparent,x-o2-assistant-session-id,x-o2-assistant-turn-id,last-event-id",
+                "content-type,traceparent,x-o2-assistant-session-id,x-o2-assistant-turn-id,\
+                 last-event-id,mcp-session-id,mcp-protocol-version,mcp-method,mcp-name",
             )
             .body(Body::empty())
             .unwrap();
@@ -6732,6 +6726,10 @@ mod tests {
             X_O2_ASSISTANT_SESSION_ID.as_str(),
             X_O2_ASSISTANT_TURN_ID.as_str(),
             "last-event-id",
+            "mcp-session-id",
+            "mcp-protocol-version",
+            "mcp-method",
+            "mcp-name",
         ] {
             assert!(
                 allowed.split(',').any(|h| h.trim() == name),
@@ -7815,6 +7813,34 @@ mod tests {
             let status = app.clone().oneshot(req).await.unwrap().status();
             assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{path}");
         }
+    }
+
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn an_unread_oauth_body_is_never_a_success() {
+        let form = "application/x-www-form-urlencoded";
+        let post = |path: &str, content_type: &str, len: usize| {
+            let req = Request::builder()
+                .method(Method::POST)
+                .uri(path)
+                .header("content-type", content_type)
+                .body(Body::from(vec![b'a'; len]))
+                .unwrap();
+            mcp_oauth_server_routes().oneshot(req)
+        };
+        for path in [
+            "/oauth/register",
+            "/oauth/consent",
+            "/oauth/token",
+            "/oauth/revoke",
+        ] {
+            let resp = post(path, form, mcp_oauth::MAX_BODY_BYTES + 1)
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE, "{path}");
+        }
+        let resp = post("/oauth/revoke", "text/plain", 8).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "not a form");
     }
 
     #[tokio::test]

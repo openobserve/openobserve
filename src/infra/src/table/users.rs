@@ -563,6 +563,21 @@ pub async fn find_by_id(id: &str) -> Result<Option<UserRecord>, errors::Error> {
     Ok(record.map(UserRecord::from))
 }
 
+/// `find_by_id` for several ids in one read, by id; missing rows are left out.
+pub async fn find_by_ids(
+    ids: &[String],
+) -> Result<std::collections::HashMap<String, UserRecord>, errors::Error> {
+    let rows = Entity::find()
+        .filter(Column::Id.is_in(ids.iter().cloned()))
+        .all(get_orm_client_ro().await)
+        .await
+        .map_err(|e| Error::DbError(DbError::SeaORMError(e.to_string())))?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.id.clone(), UserRecord::from(row)))
+        .collect())
+}
+
 /// The `(first_name, last_name)` of the user with stable id `id`, if any.
 pub async fn get_name_by_id(id: &str) -> Result<Option<(String, String)>, errors::Error> {
     let client = get_orm_client_ro().await;
@@ -1508,7 +1523,6 @@ mod tests {
                     created_at: Set(0),
                     updated_at: Set(0),
                     deleted_at: Set(None),
-                    org_incarnation: Set(config::ider::ksuid()),
                     trial_ends_at: Set(0),
                 }
                 .insert(&db)

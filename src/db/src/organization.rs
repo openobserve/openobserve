@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::sync::Arc;
+use std::{future::Future, sync::Arc};
 
 // #[cfg(feature = "cloud")]
 // use o2_enterprise::enterprise::cloud::org_usage::{self, OrgUsageRecord};
@@ -37,13 +37,19 @@ use infra::{
     errors::{self, Error},
     table::organizations,
 };
+use sea_orm::TransactionTrait;
 
-use crate as db;
+use crate::{
+    self as db,
+    sso_outbox::{Noted, Replica},
+};
 
 // DBKey to set settings for an org
 pub const ORG_SETTINGS_KEY_PREFIX: &str = "/organization/setting";
 
 pub const ORG_KEY_PREFIX: &str = "/organization/org/";
+const ORG_BUSY: &str =
+    "Another change to this organization is in progress. Try again in a few seconds.";
 
 /// Writes every field but `ai`, which keeps its stored value: only `/ai/settings` changes it.
 pub async fn set_org_setting(org_name: &str, setting: &OrganizationSetting) -> errors::Result<()> {
@@ -318,49 +324,33 @@ pub async fn watch() -> Result<(), anyhow::Error> {
 }
 
 pub async fn save_org(entry: &Organization) -> Result<(), anyhow::Error> {
-    let org_name = entry.name.trim();
-    if org_name.is_empty() {
-        return Err(anyhow::anyhow!("Organization name cannot be empty"));
-    }
-    if let Err(e) = organizations::add(
-        &entry.identifier,
-        org_name,
-        entry.org_type.as_str().parse().unwrap(),
-    )
-    .await
-    {
-        log::error!("Error saving org: {e}");
-        return Err(anyhow::anyhow!("Error saving org: {}", e));
-    }
-    organizations::invalidate_cache(Some(&entry.identifier)).await;
-
-    let key = format!("{}{}", ORG_KEY_PREFIX, entry.identifier);
-    let _ = put_into_db_coordinator(&key, json::to_vec(entry).unwrap().into(), true, None).await;
-
-    #[cfg(feature = "enterprise")]
-    super_cluster::organization_add(&key, entry).await?;
-    #[cfg(feature = "cloud")]
-    o2_enterprise::enterprise::cloud::billings::sync_public_dashboard_links(&entry.identifier)
-        .await;
-    Ok(())
+    save_org_with(entry, crate::sso_outbox::send).await
 }
 
 pub async fn rename_org(org_id: &str, new_name: &str) -> Result<Organization, anyhow::Error> {
     if new_name.trim().is_empty() {
         return Err(anyhow::anyhow!("Organization name cannot be empty"));
     }
-    if let Err(e) = organizations::rename(org_id, new_name).await {
-        log::error!("Error updating org: {e}");
-        return Err(anyhow::anyhow!("Error updating org: {}", e));
-    }
-    organizations::invalidate_cache(Some(org_id)).await;
-    let org = get_org(org_id).await?;
     let key = format!("{ORG_KEY_PREFIX}{org_id}");
-    let _ = put_into_db_coordinator(&key, json::to_vec(&org).unwrap().into(), true, None).await;
+    ordered(&key, async {
+        if let Err(e) = organizations::rename(org_id, new_name).await {
+            log::error!("Error updating org: {e}");
+            return Err(anyhow::anyhow!("Error updating org: {}", e));
+        }
+        organizations::invalidate_cache(Some(org_id)).await;
+        // Both caches may still hold the old name until the watch sees the notice sent below.
+        let org = to_organization(
+            organizations::get_on_writer(org_id)
+                .await
+                .map_err(|e| anyhow::anyhow!("Error getting org: {}", e))?,
+        );
+        let _ = put_into_db_coordinator(&key, json::to_vec(&org).unwrap().into(), true, None).await;
 
-    #[cfg(feature = "enterprise")]
-    super_cluster::organization_rename(&key, &org).await?;
-    Ok(org)
+        #[cfg(feature = "enterprise")]
+        super_cluster::organization_rename(&key, &org).await?;
+        Ok(org)
+    })
+    .await
 }
 
 pub async fn get_org_from_db(org_id: &str) -> Result<Organization, anyhow::Error> {
@@ -391,17 +381,20 @@ pub async fn get_org(org_id: &str) -> Result<Organization, anyhow::Error> {
 }
 
 pub async fn delete_org(org_id: &str) -> Result<(), anyhow::Error> {
-    if let Err(e) = organizations::remove(org_id).await {
-        log::error!("Error deleting org: {e}");
-        return Err(anyhow::anyhow!("Error deleting org: {}", e));
-    }
-    organizations::invalidate_cache(Some(org_id)).await;
-    ORGANIZATIONS.clone().write().await.remove(org_id);
     let key = format!("{ORG_KEY_PREFIX}{org_id}");
-    delete_from_db_coordinator(&key, false, true, None).await?;
-    #[cfg(feature = "enterprise")]
-    super_cluster::organization_delete(&key).await?;
-    Ok(())
+    ordered(&key, async {
+        if let Err(e) = organizations::remove(org_id).await {
+            log::error!("Error deleting org: {e}");
+            return Err(anyhow::anyhow!("Error deleting org: {}", e));
+        }
+        organizations::invalidate_cache(Some(org_id)).await;
+        ORGANIZATIONS.clone().write().await.remove(org_id);
+        delete_from_db_coordinator(&key, false, true, None).await?;
+        #[cfg(feature = "enterprise")]
+        super_cluster::organization_delete(&key).await?;
+        Ok(())
+    })
+    .await
 }
 
 /// Turns a `deleting` org row into a `deleted` tombstone; true only for the call that flipped it.
@@ -427,13 +420,16 @@ pub async fn tombstone_org(org_id: &str) -> Result<bool, anyhow::Error> {
 
 /// Drops a tombstoned org from every node's org caches; safe to repeat on a step retry.
 pub async fn evict_org(org_id: &str) -> Result<(), anyhow::Error> {
-    organizations::invalidate_cache(Some(org_id)).await;
-    ORGANIZATIONS.clone().write().await.remove(org_id);
     let key = format!("{ORG_KEY_PREFIX}{org_id}");
-    delete_from_db_coordinator(&key, false, true, None).await?;
-    #[cfg(feature = "enterprise")]
-    super_cluster::organization_delete(&key).await?;
-    Ok(())
+    ordered(&key, async {
+        organizations::invalidate_cache(Some(org_id)).await;
+        ORGANIZATIONS.clone().write().await.remove(org_id);
+        delete_from_db_coordinator(&key, false, true, None).await?;
+        #[cfg(feature = "enterprise")]
+        super_cluster::organization_delete(&key).await?;
+        Ok(())
+    })
+    .await
 }
 
 /// Lists live orgs; tombstones stay out so caches, jobs and the org list never see them.
@@ -483,28 +479,22 @@ pub async fn list_unblocked() -> Result<Vec<Organization>, anyhow::Error> {
         .collect())
 }
 
+/// The org as another region adds it; `None` once it is gone or being deleted, so a resend never
+/// brings it back there.
+pub(crate) async fn replica(org_id: &str) -> Result<Option<bytes::Bytes>, anyhow::Error> {
+    let row = organizations::get_in(infra::db::get_orm_client_rw().await, org_id).await?;
+    Ok(match row {
+        Some(row) if row.status != STATUS_DELETING && row.status != STATUS_DELETED => {
+            Some(json::to_vec(&to_organization(row))?.into())
+        }
+        _ => None,
+    })
+}
+
 #[cfg(feature = "enterprise")]
 mod super_cluster {
     use common::meta::organization::Organization;
     use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
-
-    pub async fn organization_add(
-        key: &str,
-        org: &Organization,
-    ) -> Result<(), infra::errors::Error> {
-        let value = config::utils::json::to_vec(org)?.into();
-        if get_o2_config().super_cluster.enabled {
-            o2_enterprise::enterprise::super_cluster::queue::organization_add(
-                key,
-                value,
-                infra::db::NEED_WATCH,
-                None,
-            )
-            .await
-            .map_err(|e| infra::errors::Error::Message(e.to_string()))?;
-        }
-        Ok(())
-    }
 
     pub async fn organization_rename(
         key: &str,
@@ -562,6 +552,80 @@ fn to_organization(org: organizations::OrganizationRecord) -> Organization {
         org_type: org.org_type.to_string(),
         service_account: None,
     }
+}
+
+/// The row and its outbox entry commit together, so every org row reaches the other regions: by
+/// this send, or by the sweep when the send fails.
+async fn save_org_with<E, EF>(entry: &Organization, emit: E) -> Result<(), anyhow::Error>
+where
+    E: FnOnce(Replica) -> EF,
+    EF: Future<Output = anyhow::Result<()>>,
+{
+    let org_name = entry.name.trim();
+    if org_name.is_empty() {
+        return Err(anyhow::anyhow!("Organization name cannot be empty"));
+    }
+    let key = format!("{}{}", ORG_KEY_PREFIX, entry.identifier);
+    let noted = crate::sso_outbox::note_in_transaction(&key)?;
+    // Held from the entry to the creation notice: a NATS entry is visible before the commit, and
+    // a delete's notice must not land before this one.
+    let saved = ordered(&key, async {
+        if let Err(e) = insert_org(entry, org_name, noted.as_ref()).await {
+            log::error!("Error saving org: {e}");
+            if e.is::<crate::sso_lock::WritersBusy>() {
+                return Err(e);
+            }
+            return Err(anyhow::anyhow!("Error saving org: {}", e));
+        }
+        organizations::invalidate_cache(Some(&entry.identifier)).await;
+        if let Some(noted) = noted {
+            crate::sso_outbox::send_noted_with(noted, emit).await;
+        }
+        let _ =
+            put_into_db_coordinator(&key, json::to_vec(entry).unwrap().into(), true, None).await;
+        Ok(())
+    });
+    saved.await?;
+    #[cfg(feature = "cloud")]
+    o2_enterprise::enterprise::cloud::billings::sync_public_dashboard_links(&entry.identifier)
+        .await;
+    Ok(())
+}
+
+/// Runs an org write under the lock its outbox send and sweep take, so other regions get its
+/// messages in write order; a busy lock stays a `WritersBusy` but reads as an org message.
+async fn ordered<T>(key: &str, work: impl Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
+    if !crate::sso_outbox::enabled() {
+        return work.await;
+    }
+    let keys = [crate::sso_lock::LockKey::Key(key)];
+    Box::pin(crate::sso_lock::serialized(&keys, work))
+        .await
+        .map_err(|e| {
+            if e.is::<crate::sso_lock::WritersBusy>() {
+                e.context(ORG_BUSY)
+            } else {
+                e
+            }
+        })
+}
+
+async fn insert_org(
+    entry: &Organization,
+    org_name: &str,
+    noted: Option<&Noted>,
+) -> Result<(), anyhow::Error> {
+    let txn = infra::db::get_orm_client_rw().await.begin().await?;
+    let org_type = entry.org_type.as_str().parse().unwrap();
+    organizations::add_on(&txn, &entry.identifier, org_name, org_type).await?;
+    if let Some(noted) = noted {
+        crate::sso_outbox::write_noted_on(&txn, noted).await?;
+    }
+    #[cfg(test)]
+    tests::at_commit(&entry.identifier).await?;
+    crate::sso_lock::fence().await?;
+    txn.commit().await?;
+    Ok(())
 }
 
 /// The committed bytes, `None` when `apply` changed nothing; other regions get exactly these.
@@ -827,7 +891,11 @@ fn with_ai(stored: OrganizationSetting, ai: OrgAiSettings) -> OrganizationSettin
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::{
+        pin::Pin,
+        sync::atomic::{AtomicBool, Ordering},
+        time::Duration,
+    };
 
     use bytes::Bytes;
     use hashbrown::HashMap;
@@ -835,6 +903,9 @@ mod tests {
     use tokio::sync::mpsc;
 
     use super::*;
+
+    // Orgs whose insert fails after its writes, before the commit.
+    static REFUSED_COMMITS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
     /// Shaped like nats.rs `get_for_update`: a missing key cannot take the value slot.
     #[derive(Default)]
@@ -1176,16 +1247,9 @@ mod tests {
     #[tokio::test]
     async fn test_backfills_list_only_orgs_neither_their_row_nor_the_cache_blocks() {
         use common::{infra::config::ORG_STATUS_CACHE, meta::organization::OrgStatus};
-        static ONCE: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
-        if std::env::var("ZO_META_STORE").is_err() {
-            eprintln!("skipped: needs the meta store CI configures through ZO_META_STORE");
+        if !meta_store_ready().await {
             return;
         }
-        ONCE.get_or_init(|| async {
-            infra::db_init().await.expect("meta store");
-            infra::table::migrate().await.expect("migrations");
-        })
-        .await;
         let base = format!("t_unblocked_{}", config::utils::time::now_micros());
         let orgs = [
             ("active", "active"),
@@ -1222,6 +1286,254 @@ mod tests {
         }
 
         assert_eq!(listed, [orgs[0].0.clone()]);
+    }
+
+    #[tokio::test]
+    async fn test_rename_returns_the_new_name_while_caches_hold_the_old_one() {
+        if !meta_store_ready().await {
+            return;
+        }
+        let id = format!("t_rename_{}", config::utils::time::now_micros());
+        organizations::add(
+            &id,
+            "old name",
+            config::meta::organization::OrganizationType::Custom,
+        )
+        .await
+        .unwrap();
+        // The watch refreshes this map only after the rename's own notice.
+        let cached = get_org(&id).await.unwrap();
+        ORGANIZATIONS.write().await.insert(id.clone(), cached);
+
+        let renamed = rename_org(&id, "new name").await;
+        ORGANIZATIONS.write().await.remove(&id);
+        organizations::remove(&id).await.unwrap();
+
+        assert_eq!(renamed.unwrap().name, "new name");
+    }
+
+    #[tokio::test]
+    async fn a_new_org_reaches_other_regions_once_and_only_once_its_row_commits() {
+        use crate::sso_outbox::{RESEND_AFTER, queued_for, replicating, sweep_with};
+        if !meta_store_ready().await {
+            return;
+        }
+        let run = config::utils::time::now_micros();
+        let org = |case: &str| Organization {
+            identifier: format!("t_outbox_{case}_{run}"),
+            name: format!("outbox {case}"),
+            org_type: "custom".to_string(),
+            service_account: None,
+        };
+        let key = |org: &Organization| format!("{ORG_KEY_PREFIX}{}", org.identifier);
+        let sent = Arc::new(std::sync::Mutex::new(Vec::<Replica>::new()));
+        let queue = |up: bool| {
+            let sent = sent.clone();
+            move |replica: Replica| {
+                let sent = sent.clone();
+                async move {
+                    anyhow::ensure!(up, "queue unavailable");
+                    sent.lock().unwrap().push(replica);
+                    Ok(())
+                }
+            }
+        };
+        let sent_for = |org: &Organization| {
+            let key = key(org);
+            let sent = sent.lock().unwrap();
+            sent.iter()
+                .filter_map(|replica| match replica {
+                    Replica::Put(k, value) if *k == key => {
+                        Some(json::from_slice::<Organization>(value).unwrap().name)
+                    }
+                    Replica::Put(k, _) | Replica::Delete(k) => {
+                        assert_ne!(*k, key, "only puts for an org");
+                        None
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        let row = |org: &Organization| {
+            let id = org.identifier.clone();
+            async move {
+                organizations::get_in(infra::db::get_orm_client_rw().await, &id)
+                    .await
+                    .unwrap()
+            }
+        };
+
+        let (sent_now, rolled_back, unsent, removed, tombstoned) = (
+            org("sent"),
+            org("rolledback"),
+            org("unsent"),
+            org("removed"),
+            org("tombstoned"),
+        );
+        replicating(save_org_with(&sent_now, queue(true)))
+            .await
+            .unwrap();
+        assert_eq!(sent_for(&sent_now), ["outbox sent"], "sent with its commit");
+
+        REFUSED_COMMITS
+            .lock()
+            .unwrap()
+            .push(rolled_back.identifier.clone());
+        let saved = replicating(save_org_with(&rolled_back, queue(true))).await;
+        assert!(saved.is_err(), "the caller hears the failed insert");
+        assert!(row(&rolled_back).await.is_none(), "no row");
+        assert_eq!(
+            queued_for(&key(&rolled_back)).await,
+            0,
+            "nor an outbox entry"
+        );
+
+        for org in [&unsent, &removed, &tombstoned] {
+            replicating(save_org_with(org, queue(false))).await.unwrap();
+            assert!(row(org).await.is_some(), "{}: the row stays", org.name);
+            assert_eq!(
+                queued_for(&key(org)).await,
+                1,
+                "{}: so does its entry",
+                org.name
+            );
+            // An older build sweeps only this prefix, and would send an org entry as a KV delete.
+            let legacy = infra::db::get_db()
+                .await
+                .list("/sso_outbox/")
+                .await
+                .unwrap();
+            assert!(
+                !legacy
+                    .values()
+                    .any(|v| v.windows(key(org).len()).any(|w| w == key(org).as_bytes())),
+                "{}: no older sweep sees it",
+                org.name
+            );
+        }
+        rename_org(&unsent.identifier, "outbox unsent renamed")
+            .await
+            .unwrap();
+        organizations::remove(&removed.identifier).await.unwrap();
+        organizations::set_status(&tombstoned.identifier, STATUS_DELETED)
+            .await
+            .unwrap();
+        let due = run + i64::try_from(RESEND_AFTER.as_micros()).unwrap() * 2;
+        sweep_with(due, queue(true)).await;
+
+        assert_eq!(
+            sent_for(&unsent),
+            ["outbox unsent renamed"],
+            "the sweep resent it as it stands"
+        );
+        for org in [&rolled_back, &removed, &tombstoned] {
+            assert_eq!(
+                sent_for(org),
+                Vec::<String>::new(),
+                "{}: nothing sent",
+                org.name
+            );
+        }
+        for org in [&sent_now, &rolled_back, &unsent, &removed, &tombstoned] {
+            assert_eq!(
+                queued_for(&key(org)).await,
+                0,
+                "{}: no entry left",
+                org.name
+            );
+            let _ = organizations::remove(&org.identifier).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_rename_or_delete_waits_for_the_add() {
+        use crate::sso_outbox::replicating;
+        type Writer = fn(String) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>>;
+        type Slot =
+            Arc<std::sync::Mutex<Option<(bool, tokio::task::JoinHandle<anyhow::Result<()>>)>>>;
+        if !meta_store_ready().await {
+            return;
+        }
+        let writers: [(&str, Writer); 3] = [
+            ("rename", |id| {
+                Box::pin(async move { rename_org(&id, "renamed").await.map(drop) })
+            }),
+            ("delete", |id| {
+                Box::pin(async move { delete_org(&id).await })
+            }),
+            ("evict", |id| {
+                Box::pin(async move {
+                    organizations::set_status(&id, STATUS_DELETED).await?;
+                    evict_org(&id).await
+                })
+            }),
+        ];
+        let run = config::utils::time::now_micros();
+        for (case, writer) in writers {
+            let id = format!("t_order_{case}_{run}");
+            let org = Organization {
+                identifier: id.clone(),
+                name: id.clone(),
+                org_type: "custom".to_string(),
+                service_account: None,
+            };
+            let slot: Slot = Arc::default();
+            // The writer starts once the add has read the row, and must wait for its publish.
+            let emit = |replica: Replica| {
+                let (id, slot) = (id.clone(), slot.clone());
+                async move {
+                    if matches!(&replica, Replica::Put(k, _) if k.ends_with(&id)) {
+                        let write = tokio::spawn(replicating(writer(id)));
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                        *slot.lock().unwrap() = Some((!write.is_finished(), write));
+                    }
+                    Ok(())
+                }
+            };
+            replicating(save_org_with(&org, emit)).await.unwrap();
+            let taken = slot.lock().unwrap().take();
+            let (waited, write) = taken.expect("the add was sent");
+            write.await.unwrap().unwrap();
+            assert!(waited, "{case}: ran while the add was in flight");
+            let _ = organizations::remove(&id).await;
+        }
+    }
+
+    /// Refuses a listed org's commit, and a replicated commit made without its outbox lock.
+    pub(super) async fn at_commit(org_id: &str) -> anyhow::Result<()> {
+        if crate::sso_outbox::enabled() {
+            let key = format!("{ORG_KEY_PREFIX}{org_id}");
+            // From its own task, where the writer's own hold is no reentry.
+            let free = tokio::spawn(async move {
+                let keys = [crate::sso_lock::LockKey::Key(&key)];
+                let probe = async { Ok(()) };
+                crate::sso_lock::serialized_within(&keys, Duration::from_millis(1), probe)
+                    .await
+                    .is_ok()
+            })
+            .await?;
+            anyhow::ensure!(!free, "{org_id} commits without its outbox lock");
+        }
+        let refused = REFUSED_COMMITS
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|id| id == org_id);
+        anyhow::ensure!(!refused, "test commit refusal");
+        Ok(())
+    }
+
+    async fn meta_store_ready() -> bool {
+        static ONCE: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+        if std::env::var("ZO_META_STORE").is_err() {
+            eprintln!("skipped: needs the meta store CI configures through ZO_META_STORE");
+            return false;
+        }
+        ONCE.get_or_init(|| async {
+            infra::db_init().await.expect("meta store");
+            infra::table::migrate().await.expect("migrations");
+        })
+        .await;
+        true
     }
 
     fn levels(default: i64, logs: i64, metrics: i64, traces: i64) -> DataRetentionDefaults {

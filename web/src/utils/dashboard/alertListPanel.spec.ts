@@ -125,6 +125,17 @@ describe("buildAlertListRows", () => {
     ).toEqual(["cpu high", "disk full", "latency"]);
   });
 
+  it("orders the time sort by last_satisfied_at, not by last_triggered_at", () => {
+    const rows = buildAlertListRows(
+      [
+        alert({ name: "evaluated last", last_triggered_at: 3e15, last_satisfied_at: 1e15 }),
+        alert({ name: "fired last", last_triggered_at: 1e15, last_satisfied_at: 2e15 }),
+      ],
+      { alert_list_sort: "time" },
+    );
+    expect(rows.map((row) => row.name)).toEqual(["fired last", "evaluated last"]);
+  });
+
   it("filters by state and folder", () => {
     expect(
       buildAlertListRows(alerts, { alert_list_state: ["firing", "paused"] }).map((r) => r.name),

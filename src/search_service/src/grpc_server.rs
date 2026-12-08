@@ -13,10 +13,11 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+use chrono::{DateTime, Datelike, TimeZone, Utc};
 use common::meta::grpc::{MetadataMap, set_parent_or_trace_id};
 use config::{
     meta::{search, stream::StreamType},
-    utils::json,
+    utils::{json, time::now_micros},
 };
 use proto::cluster_rpc::{
     CancelQueryRequest, CancelQueryResponse, DeleteResultRequest, DeleteResultResponse,
@@ -88,6 +89,15 @@ impl Search for Searcher {
             ret.set_took(start.elapsed().as_millis() as usize);
             ret
         });
+        if is_job {
+            let mut ret = ret.map_err(|e| search_error_status(&e, "search failed"))?;
+            let result_path = store_job_result(&req.trace_id, &mut ret).await?;
+            return Ok(Response::new(SearchResponse {
+                trace_id: req.trace_id,
+                response: Vec::new(),
+                result_path: Some(result_path),
+            }));
+        }
         search_reply(req.trace_id, ret)
     }
 
@@ -462,6 +472,22 @@ impl Search for Searcher {
     }
 }
 
+/// Generates the object-storage path of a search job's final or per-partition result.
+pub(crate) fn generate_result_path(
+    created_at: i64,
+    trace_id: &str,
+    partition_id: Option<i64>,
+) -> String {
+    let datetime: DateTime<Utc> = Utc.timestamp_nanos(created_at * 1000);
+    let partition = partition_id.map_or_else(|| "final".to_string(), |id| id.to_string());
+    format!(
+        "result/{}/{}/{}/{trace_id}/{partition}.result.json",
+        datetime.year(),
+        datetime.month(),
+        datetime.day(),
+    )
+}
+
 /// The gRPC reply of a search: its serialized result, or the status its error maps to.
 fn search_reply<T: serde::Serialize>(
     trace_id: String,
@@ -470,13 +496,29 @@ fn search_reply<T: serde::Serialize>(
     let ret = ret.map_err(|e| search_error_status(&e, "search failed"))?;
     let response = json::to_vec(&ret)
         .map_err(|e| Status::internal(format!("failed to serialize search response: {e}")))?;
-    Ok(Response::new(SearchResponse { trace_id, response }))
+    Ok(Response::new(SearchResponse {
+        trace_id,
+        response,
+        result_path: None,
+    }))
 }
 
 /// A 503 stays decodable by the caller; other errors keep the text callers already parse.
 fn search_error_status(e: &infra::errors::Error, context: &str) -> Status {
     e.to_unavailable_status()
         .unwrap_or_else(|| Status::internal(format!("{context}: {e}")))
+}
+
+/// Writes a job result to storage, so a large one never meets the gRPC size cap.
+async fn store_job_result(trace_id: &str, res: &mut search::Response) -> Result<String, Status> {
+    let path = generate_result_path(now_micros(), trace_id, None);
+    res.set_trace_id(trace_id.to_string());
+    let body = json::to_vec(res)
+        .map_err(|e| Status::internal(format!("failed to serialize search response: {e}")))?;
+    infra::storage::put("", &path, body.into())
+        .await
+        .map_err(|e| Status::internal(format!("failed to store result: {e}")))?;
+    Ok(path)
 }
 
 /// A job keeps the records the user picked; the cut is not a partial result.
@@ -734,6 +776,16 @@ mod tests {
         let res = searcher.delete_result(req).await;
 
         assert!(res.is_ok(), "result path was rejected: {res:?}");
+    }
+
+    #[tokio::test]
+    async fn a_job_result_is_stored_under_a_readable_result_path() {
+        let mut res = search::Response::default();
+        let path = store_job_result("store-job", &mut res).await.unwrap();
+        assert!(path.ends_with("/store-job/final.result.json"), "{path}");
+        let body = infra::storage::get_bytes("", &path).await.unwrap();
+        let body: search::Response = json::from_slice(&body).unwrap();
+        assert_eq!(body.trace_id, "store-job");
     }
 
     #[test]

@@ -130,6 +130,26 @@ describe("FlameGraphView frame menu", () => {
     ]);
   });
 
+  it("cuts a long frame name in a block header, with a tooltip capped at 500 characters", async () => {
+    const huge = "X".repeat(200_000);
+    const wrapper = mountMenu({ root: { name: huge, self: 1, total: 4, children: [] } });
+    await flushPromises();
+    await rightClick(wrapper);
+    const name = wrapper.get('[data-test="flame-graph-frame-menu"] [data-test="o-truncated-text"]');
+    // An inline span ignores max-width and overflow, so only a block can cut the name with "…".
+    expect(name.element.tagName).toBe("DIV");
+    expect(name.text()).toBe(huge);
+    const tooltip = String(wrapper.findComponent({ name: "OTruncatedText" }).props("tooltip"));
+    expect(tooltip).toBe(`${"X".repeat(500)}…`);
+  });
+
+  it("keeps a short frame name whole in the header tooltip", async () => {
+    const wrapper = mountMenu();
+    await flushPromises();
+    await rightClick(wrapper);
+    expect(wrapper.findComponent({ name: "OTruncatedText" }).props("tooltip")).toBe("main");
+  });
+
   it("hides the hover tooltip while open and closes when the dropdown asks to", async () => {
     // The chart instance that ChartRenderer exposes; the menu turns its tooltip off without new options.
     const chartInstance = { setOption: vi.fn(), dispatchAction: vi.fn() };

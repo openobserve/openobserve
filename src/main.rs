@@ -28,7 +28,9 @@ use config::{
     utils::size::bytes_to_human_readable,
 };
 use db::{self, scheduler::TriggerModule::QueryRecommendations};
-use infra::runtime::{create_grpc_runtime, create_job_runtime, create_main_runtime};
+use infra::runtime::{
+    THREAD_STACK_SIZE, create_grpc_runtime, create_job_runtime, create_main_runtime,
+};
 use openobserve::{
     cli::basic::cli,
     migration,
@@ -164,7 +166,11 @@ async fn run() -> Result<(), anyhow::Error> {
     let (job_init_tx, job_init_rx) = oneshot::channel();
     let (job_shutudown_tx, job_shutdown_rx) = oneshot::channel();
     let (job_stopped_tx, job_stopped_rx) = oneshot::channel();
-    let job_rt_handle = std::thread::spawn(move || {
+    // The init future runs on this thread, not a runtime worker, so it needs their stack size.
+    let job_init_thread = std::thread::Builder::new()
+        .name("job_init".to_string())
+        .stack_size(THREAD_STACK_SIZE);
+    let job_rt_handle = job_init_thread.spawn(move || {
         let Ok(rt) = create_job_runtime() else {
             job_init_tx.send(false).ok();
             panic!("job runtime init failed")
@@ -209,17 +215,12 @@ async fn run() -> Result<(), anyhow::Error> {
             );
             #[cfg(not(feature = "enterprise"))]
             let master_key: Option<String> = None;
-            let cfg = config::get_config();
-            if let Err(e) = infra::table::cipher::boot_with_wraps(
-                master_key.as_deref(),
-                cfg.common.cipher_migrate_wraps,
-                infra::table::cipher::WrapFloor::parse(&cfg.common.cipher_wrap_floor)
-                    .expect("O2_CIPHER_WRAP_FLOOR was validated at startup"),
-            )
-            .await
-            {
+            if let Err(e) = infra::table::cipher::boot(master_key.as_deref()).await {
                 job_init_tx.send(false).ok();
                 panic!("cipher master key boot failed: {e}");
+            }
+            if let Err(e) = infra::db::remove_old_secret_store_keys().await {
+                log::warn!("removing old secret store coordinator keys failed: {e}");
             }
 
             if let Err(e) = bootstrap::init().await {
@@ -235,10 +236,7 @@ async fn run() -> Result<(), anyhow::Error> {
                 tokio::spawn(openobserve_core::mcp_oauth::keys::preload());
             }
 
-            // Initialize MCP tools from the OpenAPI spec for all editions.
-            // Deriving the registry materialises the whole OpenAPI spec plus a
-            // tool (with its JSON schema) per operation, all retained for the
-            // process lifetime, so a node that serves no MCP client can skip it.
+            // The MCP registry retains tool schemas for the process lifetime.
             if get_config().common.mcp_enabled {
                 let api = openapi::ApiDoc::openapi();
                 if let Err(e) = openobserve_mcp::tools::init_mcp_tools(&api) {
@@ -316,6 +314,7 @@ async fn run() -> Result<(), anyhow::Error> {
             }
         });
     });
+    let job_rt_handle = job_rt_handle.expect("failed to spawn the job init thread");
 
     // wait for job init
     match job_init_rx.await {
@@ -499,8 +498,6 @@ async fn run() -> Result<(), anyhow::Error> {
         if let Err(e) = db::service_versions::shutdown().await {
             log::error!("Failed to flush service version registry: {}", e);
         }
-
-        o2_enterprise::enterprise::secret_store::shutdown().await;
     }
 
     let db = infra::db::get_db().await;
@@ -535,11 +532,6 @@ async fn init_enterprise() -> Result<(), anyhow::Error> {
         o2_enterprise::enterprise::super_cluster::kv::init().await?;
         super_cluster_queue::init().await?;
     }
-
-    // Respell targets register before the store init spawns the respell job.
-    openobserve_core::alerts::destinations::register_respell_targets();
-    // After the super-cluster init: the store mode reads the same setting.
-    o2_enterprise::enterprise::secret_store::init();
 
     // Initialize enterprise AI components (agent and evaluation clients).
     if let Err(e) = o2_enterprise::enterprise::ai::init_ai_components() {

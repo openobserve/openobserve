@@ -1919,7 +1919,6 @@ CN5lTowpVXP2OIiiNTGa75Fj
             completed_at: None,
             lease_token_sha256: Some(token_sha256(&token)),
             lease_issuer: Some(LeaseIssuer::Dispatcher.as_str().into()),
-            env_incarnation: None,
         };
         let lease = lease_from_row(&row, &token, "org", 99).unwrap();
         assert_eq!(lease.org, row.org_id);
@@ -4046,6 +4045,7 @@ CN5lTowpVXP2OIiiNTGa75Fj
             consented_at: now,
             last_used_at: now,
             revoked_at: 0,
+            signed_in_at: now,
         };
         let grant_id = infra::mcp_oauth::grant::grant_id(&client);
         let key = infra::mcp_oauth::grant::grant_key(org, &id, &grant_id).unwrap();

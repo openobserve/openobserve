@@ -220,9 +220,9 @@ export const NAV_GROUPS: NavGroupDef[] = [
       },
       // Rides on Alerts like Calibration: it has no tile of its own to require.
       {
-        titleKey: "menu.autobotInvestigate",
+        titleKey: "menu.autoInvestigate",
         icon: "manage-search",
-        name: "autobotInvestigate",
+        name: "autoInvestigate",
         categoryKey: "menu.response",
         requires: "alertList",
         feature: "ai_assistant",

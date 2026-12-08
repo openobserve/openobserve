@@ -47,8 +47,8 @@ use crate::{
     common::{
         meta::http::HttpResponse as MetaHttpResponse,
         utils::http::{
-            get_clear_cache_from_request, get_search_event_context_from_request,
-            get_search_type_from_request,
+            client_search_type, get_clear_cache_from_request,
+            get_search_event_context_from_request, get_search_type_from_request,
         },
     },
     search::{
@@ -669,6 +669,9 @@ async fn prepare_multi(
     let search_type = search_type.or(Some(search::SearchEventType::Other));
     let validate = super::utils::get_bool_from_request(&ctx.url_query, "validate");
 
+    if let Some(Err(e)) = multi_req.search_type.map(client_search_type) {
+        return Err(Refusal::bad_request(&e.to_string()));
+    }
     let (mut queries, post_vrl) = multi_req.split_queries();
     if queries.is_empty() {
         return Err(Refusal::bad_request("Failed to parse multi search request"));

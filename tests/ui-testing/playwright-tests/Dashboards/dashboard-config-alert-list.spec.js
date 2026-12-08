@@ -22,7 +22,7 @@ const testLogger = require("../utils/test-logger.js");
 const DEFAULT_CHOICE = "__default__";
 const ALL_FOLDERS = "__all_folders__";
 
-const SORT_LABELS = ["Default (State)", "State", "Name", "Last triggered"];
+const SORT_LABELS = ["Default (State)", "State", "Name", "Last satisfied"];
 const EMPTY_TEXT = "No alerts match this panel's filters";
 const MAX_RANGE_ERROR = "Maximum alerts must be between 1 and 1000";
 

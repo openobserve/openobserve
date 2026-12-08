@@ -208,12 +208,12 @@ async fn red_folder(org_id: &str, configs: &[serde_json::Value]) -> anyhow::Resu
     };
     match db::folders::save_folder(org_id, folder, FolderType::Alerts, false).await {
         Ok(folder) => Ok(folder.folder_id),
+        // Taken by another run, or by a folder that differs only in letter case: reuse it.
         Err(FolderError::FolderNameAlreadyExists) => {
-            Ok(
-                db::folders::get_folder_by_name(org_id, FOLDER_NAME, FolderType::Alerts)
-                    .await?
-                    .folder_id,
-            )
+            infra::table::folders::get_by_name_any_case(org_id, FOLDER_NAME, FolderType::Alerts)
+                .await?
+                .map(|folder| folder.folder_id)
+                .ok_or_else(|| anyhow::anyhow!("folder {FOLDER_NAME} vanished after a name clash"))
         }
         Err(e) => Err(e.into()),
     }

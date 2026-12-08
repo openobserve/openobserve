@@ -36,7 +36,7 @@ import {
   mapChart,
   sankeyChartQuery,
 } from "@/utils/dashboard/dashboardAutoQueryBuilder";
-import { isFlowChart } from "@/utils/dashboard/chartTypeGroups";
+import { isCustomSqlPanel, isFlowChart } from "@/utils/dashboard/chartTypeGroups";
 import { usePanelFields } from "@/composables/dashboard/usePanelFields";
 import { usePanelAggregation } from "@/composables/dashboard/usePanelAggregation";
 import {
@@ -145,10 +145,10 @@ const useDashboardPanelData = (pageKey: string = "dashboard", t: TranslateFn) =>
       query: "",
       vrlFunctionQuery: "",
       vrlFunctionFieldList: [],
-      // Custom-query chart types always use a hand-written query, so a query
-      // added for such a panel starts in custom mode — otherwise its query
-      // editor would be read-only (read-only is bound to !customQuery).
-      customQuery: CUSTOM_QUERY_CHART_TYPES.includes(dashboardPanelData.data.type),
+      // These types have no builder, and the query editor is read-only without customQuery.
+      customQuery:
+        CUSTOM_QUERY_CHART_TYPES.includes(dashboardPanelData.data.type) ||
+        isCustomSqlPanel(dashboardPanelData.data.type),
       fields: {
         stream:
           dashboardPanelData.data.queries[dashboardPanelData.layout.currentQueryIndex].fields

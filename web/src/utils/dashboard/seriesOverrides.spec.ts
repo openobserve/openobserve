@@ -159,6 +159,42 @@ describe("resolveSeriesOverride", () => {
   });
 });
 
+describe("a query-numbered series", () => {
+  const drawn = [{ name: "count" }, { name: "count (Query 2)", _matchName: "count" }];
+  const lookupFor = (overrides: SeriesOverride[]) =>
+    createSeriesOverrideLookup({ override_config: seriesEntries(overrides) }, () => drawn);
+
+  it("keeps the rules saved for its earlier name when a regex rule matches the numbered name", () => {
+    const lookup = lookupFor([
+      byName("count", { color: "#00aa00", unit: "percent" }),
+      byRegex("Query 2", { displayName: "Errors" }),
+    ]);
+    expect(lookup.get("count (Query 2)")).toEqual({
+      color: "#00aa00",
+      unit: "percent",
+      displayName: "Errors",
+    });
+  });
+
+  it("lets a name rule beat a regex rule, as for any other series", () => {
+    const lookup = lookupFor([
+      byName("count", { color: "#00aa00" }),
+      byRegex("count", { color: "#ff0000" }),
+    ]);
+    expect(lookup.get("count")?.color).toBe("#00aa00");
+    expect(lookup.get("count (Query 2)")?.color).toBe("#00aa00");
+  });
+
+  it("prefers a name rule for the numbered name over one for its earlier name", () => {
+    const lookup = lookupFor([
+      byName("count (Query 2)", { color: "#0000ff" }),
+      byName("count", { color: "#00aa00" }),
+    ]);
+    expect(lookup.get("count (Query 2)")?.color).toBe("#0000ff");
+    expect(lookup.get("count")?.color).toBe("#00aa00");
+  });
+});
+
 describe("override_config entries", () => {
   it("charts read only series entries; table entries in the same array are ignored", () => {
     const config = {

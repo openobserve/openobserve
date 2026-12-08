@@ -450,7 +450,10 @@ function watchActiveChats(
     lapse = undefined;
     const ms = assistantService.activeListValidFor(org);
     if (live.polls(org) || ms === undefined) return;
-    lapse = setTimeout(() => void observer.refetch(), Math.min(ms, 2 ** 31 - 1));
+    lapse = setTimeout(
+      () => void observer.refetch({ cancelRefetch: false }),
+      Math.min(ms, 2 ** 31 - 1),
+    );
   };
   const report = (result: QueryObserverResult<ChatsPage, Error>) => {
     if ((result.isFetched || result.isError) && result.data) onChats(result.data.chats);
@@ -495,7 +498,11 @@ function liveSyncDeps(
     protocol: () => apiProtocol(baseUrl()),
     visible: () => typeof document === "undefined" || document.visibilityState !== "hidden",
     onLifecycle: domLifecycle,
-    read: (org) => queryClient.invalidateQueries({ queryKey: assistantKeys.activeChats(org) }),
+    read: (org) =>
+      queryClient.invalidateQueries(
+        { queryKey: assistantKeys.activeChats(org) },
+        { cancelRefetch: false },
+      ),
     // The active list has its own coalesced read; this one refreshes the history pages only.
     readHistory: (org) =>
       void queryClient.invalidateQueries({
@@ -530,7 +537,10 @@ function runsDeps(
     serverMode: () => capability().capability.value.persistence,
     watchActive: (org, onChats) => watchActiveChats(org, onChats, liveSync),
     invalidateActive: (org) =>
-      void queryClient.invalidateQueries({ queryKey: assistantKeys.activeChats(org) }),
+      void queryClient.invalidateQueries(
+        { queryKey: assistantKeys.activeChats(org) },
+        { cancelRefetch: false },
+      ),
     reveal: (invoker) =>
       getAssistantRuntime().openAssistant({
         entryKind: "header_button",

@@ -15,12 +15,14 @@
 
 import { queryOptions } from "@tanstack/vue-query";
 import serviceStreamsApi, {
+  type CorrelationRequest,
+  type CorrelationResponse,
   type DimensionAnalyticsSummary,
   type FieldAlias,
   type ServiceIdentityConfig,
 } from "./service_streams";
 import { serviceStreamKeys } from "./service_streams.querykeys";
-import { MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
+import { LIVE_STALE_TIME, MEDIUM_STALE_TIME } from "@/composables/query/cachePolicy";
 
 /** `retry: false` on every read here: each caller treats a miss as empty and carries on, so retries would only hold its screen behind backoffs. */
 export const semanticGroupsQuery = (org: string) =>
@@ -58,5 +60,16 @@ export const dimensionAnalyticsQuery = (org: string) =>
     queryFn: async (): Promise<DimensionAnalyticsSummary> =>
       (await serviceStreamsApi.getDimensionAnalytics(org)).data,
     staleTime: MEDIUM_STALE_TIME,
+    retry: false,
+  });
+
+export const correlationQuery = (org: string, request: CorrelationRequest) =>
+  queryOptions({
+    queryKey: serviceStreamKeys.correlation(org, request),
+    queryFn: async ({ signal }): Promise<CorrelationResponse | null> =>
+      (await serviceStreamsApi.correlate(org, request, signal)).data ?? null,
+    // A no-match is asked again: discovery may have found the service since.
+    staleTime: (query) => (query.state.data ? LIVE_STALE_TIME : 0),
+    gcTime: LIVE_STALE_TIME,
     retry: false,
   });

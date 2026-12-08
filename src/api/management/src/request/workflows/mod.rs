@@ -282,7 +282,7 @@ fn lookup_error(e: anyhow::Error) -> Response {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Workflows", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
+        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Create a workflow or draft. Set the top-level folder argument to the destination workflow folder ID."}))
     )
 )]
 pub async fn save_workflow(

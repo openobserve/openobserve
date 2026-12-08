@@ -18,12 +18,14 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use config::utils::{
-    delegation::{Keys, effective_mcp_keys},
+    delegation::{Keys, effective_mcp_keys, retired_mcp_keys},
     encryption::decode_encryption_key,
 };
 use infra::mcp_oauth::key::RegionKey;
 use o2_enterprise::enterprise::common::config::get_config as get_o2_config;
 use tokio::sync::OnceCell;
+
+use super::register;
 
 /// Loaded once per node on first use; a failure leaves it empty, so the next call retries.
 static KEYS: OnceCell<Keys> = OnceCell::const_new();
@@ -102,5 +104,32 @@ async fn load_keys() -> anyhow::Result<Keys> {
     } else {
         Vec::new()
     };
-    effective_mcp_keys(&stored, signing, &o2.mcp_oauth.signing_key_previous)
+    let replaced = if signing.is_empty() {
+        None
+    } else {
+        replaced_region_key().await?
+    };
+    let keys = effective_mcp_keys(&stored, signing, &o2.mcp_oauth.signing_key_previous)?;
+    let retired = retired_mcp_keys(&o2.mcp_oauth.client_id_keys_retired, replaced.as_deref())?;
+    register::set_retired_keys(retired);
+    Ok(keys)
+}
+
+/// The stored key an `O2_MCP_SIGNING_KEY` replaced. One that cannot be unsealed only makes the apps
+/// that registered under it register again, so it never stops the override from working.
+async fn replaced_region_key() -> anyhow::Result<Option<Vec<u8>>> {
+    let master = match get_o2_config().encryption.master_key.as_str() {
+        "" => None,
+        key => decode_encryption_key(key).ok(),
+    };
+    match infra::mcp_oauth::key::load(&region(), master.as_deref()).await? {
+        Some(Ok(RegionKey::Ready { key, .. })) => Ok(Some(key.to_vec())),
+        Some(Ok(RegionKey::SealedWithoutMasterKey)) | None => Ok(None),
+        Some(Err(e)) => {
+            log::warn!(
+                "[MCP_OAUTH] apps registered before O2_MCP_SIGNING_KEY was set must register again: {e}"
+            );
+            Ok(None)
+        }
+    }
 }
