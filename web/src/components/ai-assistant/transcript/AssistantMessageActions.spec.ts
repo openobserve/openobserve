@@ -506,6 +506,38 @@ describe("AssistantMessageActions", () => {
       );
     });
 
+    it("shows the stored vote a reload brings over one cast here before", async () => {
+      const wrapper = mountRated({ turnId: "t-reload" });
+      await wrapper.get('[data-test="assistant-msg-helpful"]').trigger("click");
+      await flushPromises();
+      expect(wrapper.get('[data-test="assistant-msg-helpful"]').attributes("aria-pressed")).toBe(
+        "true",
+      );
+      await wrapper.setProps({
+        message: { ...answer, feedback: { rating: "down", comment: "too_slow" } },
+      });
+      expect(wrapper.get('[data-test="assistant-msg-helpful"]').attributes("aria-pressed")).toBe(
+        "false",
+      );
+      expect(wrapper.get('[data-test="assistant-msg-not-helpful"]').attributes("aria-label")).toBe(
+        "Not helpful: Too slow",
+      );
+    });
+
+    it("never shows a vote cast here to another user or org", async () => {
+      const first = mountRated({ turnId: "t-account" });
+      await first.get('[data-test="assistant-msg-helpful"]').trigger("click");
+      await flushPromises();
+      first.unmount();
+      const before = fake.current.store.state.userOrgKey;
+      fake.current.store.state.userOrgKey = "someone-else:other-org";
+      const again = mountRated({ turnId: "t-account" });
+      expect(again.get('[data-test="assistant-msg-helpful"]').attributes("aria-pressed")).toBe(
+        "false",
+      );
+      fake.current.store.state.userOrgKey = before;
+    });
+
     it("keeps a vote when the row mounts again, and rates each answer version on its own", async () => {
       const first = mountRated({ version: { current: 1, count: 2 } });
       await first.get('[data-test="assistant-msg-helpful"]').trigger("click");

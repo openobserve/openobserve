@@ -171,8 +171,9 @@ const REASON_KEYS = {
   other: "assistant.message.feedbackReason.other",
 } as const satisfies Record<AnswerFeedbackReason, I18nKey>;
 
-// Votes cast on this page; a reopened chat reads its stored votes from the answer instead.
+// Votes cast on this page, each standing until the answer carries a stored vote other than the one it replaced.
 const votes = reactive(new Map<string, AnswerVote>());
+const replaced = new Map<string, unknown>();
 // One save per answer at a time, so the server keeps the last vote cast and a lost one falls back to the last it took.
 const saving = new Map<string, Promise<void>>();
 const confirmed = new Map<string, AnswerVote>();
@@ -263,8 +264,15 @@ const copyName = computed(() =>
 );
 
 // Each version of an answer is its own answer to rate.
-const voteKey = computed(() => `${props.sid}:${props.turnId}:${props.version?.current ?? 1}`);
-const vote = computed<ShownVote | null>(() => votes.get(voteKey.value) ?? storedVote());
+// Keyed by user and org too, so a vote never shows to another account or org in this tab.
+const voteKey = computed(
+  () => `${store.state.userOrgKey}:${props.sid}:${props.turnId}:${props.version?.current ?? 1}`,
+);
+const vote = computed<ShownVote | null>(() => {
+  const local = votes.get(voteKey.value);
+  const current = replaced.get(voteKey.value) === toRaw(props.message.feedback);
+  return local && current ? local : storedVote();
+});
 const notHelpfulLabel = computed(() =>
   vote.value?.vote === "down" && vote.value.reason
     ? t("assistant.message.notHelpfulBecause", { reason: t(REASON_KEYS[vote.value.reason]) })
@@ -356,6 +364,7 @@ async function record(next: AnswerVote): Promise<void> {
   const reasonOf = (entry: ShownVote | null) => (entry?.vote === "down" ? entry.reason : null);
   if (vote.value?.vote === next.vote && reasonOf(vote.value) === reasonOf(next)) return;
   const key = voteKey.value;
+  if (!votes.has(key)) replaced.set(key, toRaw(props.message.feedback));
   votes.set(key, next);
   const footer = footerOf(props.message);
   const traceId = footer?.traceId;
