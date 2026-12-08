@@ -23,6 +23,8 @@ import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import CredentialCodeBlock from "@/components/ingestion/CredentialCodeBlock.vue";
 import useIngestion from "@/composables/useIngestion";
 import { basicIngestToken } from "@/composables/useCredentialSnippet";
+import { useOrgCredential } from "@/composables/useOrgCredential";
+import type { IngestTokenState } from "@/components/ingestion/setupCard/types";
 import { aiCategories } from "./data";
 import type { AICategory, AIIntegration } from "./data";
 import { aiCardContentReady, getAICardRaw, loadAICardContent } from "./content";
@@ -81,6 +83,14 @@ const subs = computed<CardSubstitutions>(() => {
     org: store.state.selectedOrganization?.identifier ?? "",
     token: basicIngestToken(email, passcode),
   };
+});
+
+const credential = useOrgCredential();
+
+// a settled read can still carry no token, so readiness alone does not make the commands usable
+const tokenState = computed<IngestTokenState>(() => {
+  if (!credential.ready.value) return "loading";
+  return store.state.organizationData?.organizationPasscode ? "ready" : "unavailable";
 });
 
 const passcodeForbidden = computed(
@@ -162,14 +172,23 @@ const agentGuideName = computed(
       data-test="ai-integration-detail-passcode-forbidden"
       :content="t('ingestion.passcodeForbiddenMessage')"
     />
-    <AIRichSetupCard
-      v-else-if="richContent"
-      :key="integrationSlug"
-      :content="richContent"
-      :subs="subs"
-      :logo-url="integration.logo"
-      :logo-url-dark="integration.logoDark"
-    />
+    <template v-else-if="richContent">
+      <OBanner
+        v-if="tokenState === 'unavailable'"
+        variant="warning"
+        class="mb-2"
+        data-test="ai-integration-detail-passcode-unavailable"
+        :content="t('ingestion.passcodeUnavailableMessage')"
+      />
+      <AIRichSetupCard
+        :key="integrationSlug"
+        :content="richContent"
+        :subs="subs"
+        :token-state="tokenState"
+        :logo-url="integration.logo"
+        :logo-url-dark="integration.logoDark"
+      />
+    </template>
     <AIIntegrationCard v-else-if="cardContent" :content="raw(cardContent)" :doc-url="docURL" />
     <div v-else-if="!contentSettled" data-test="ai-integration-detail-skeleton">
       <span role="status" class="sr-only">{{ t("components.skeleton.loading") }}</span>

@@ -223,6 +223,31 @@ describe("SetupCardRenderer — ingest token gating", () => {
     expect(has("token-block-loading")).toBe(false);
     expect(has("token-block-copy-btn")).toBe(true);
   });
+
+  it.each([
+    ["loading", false],
+    ["unavailable", false],
+    ["ready", true],
+  ] as const)("download .env action with token state %s is shown: %s", (state, shown) => {
+    const content: RichCardContent = {
+      ...tokenContent,
+      steps: [
+        {
+          id: "env",
+          title: "Env",
+          completeOn: "copy",
+          code: { lang: "bash", raw: "KEY=1", downloadEnv: true, dataTest: "env-block" },
+        },
+        CONTENT.steps[1],
+      ],
+    };
+    wrapper = mount(SetupCardRenderer, {
+      props: { content, subs: SUBS, tokenState: state },
+      global: { plugins: [store, router], stubs: { FirstEventStatus: FirstEventStatusStub } },
+      attachTo: document.body,
+    });
+    expect(has("ai-code-env-btn")).toBe(shown);
+  });
 });
 
 // Content builders (setupCard/content/*) store copy as i18n keys and the

@@ -30,6 +30,18 @@ vi.mock("./content", async () => ({
   },
 }));
 
+const mocks = vi.hoisted(() => ({ richFor: "" as string, ready: true }));
+
+vi.mock("@/composables/useOrgCredential", async () => {
+  const { computed } = await import("vue");
+  return { useOrgCredential: () => ({ ready: computed(() => mocks.ready) }) };
+});
+
+vi.mock("./content/richCard/registry", () => ({
+  getRichCardContent: (slug: string) =>
+    slug === mocks.richFor ? { provider: { name: "Rich" }, steps: [], extras: {} } : undefined,
+}));
+
 import { createMemoryHistory, createRouter } from "vue-router";
 import AIIntegrationDetail from "./AIIntegrationDetail.vue";
 import store from "@/test/unit/helpers/store";
@@ -226,6 +238,52 @@ describe("AIIntegrationDetail", () => {
       wrapper = mountDetail({ categorySlug: "frameworks", integrationSlug: "langchain" });
       await flushPromises();
       expect(router.currentRoute.value.query).toEqual({});
+    });
+  });
+
+  describe("ingest token state of the rich card", () => {
+    const mountRich = (ready: boolean, passcode: string) => {
+      mocks.richFor = "agno";
+      mocks.ready = ready;
+      store.state.organizationData = {
+        ...store.state.organizationData,
+        organizationPasscode: passcode,
+      };
+      wrapper = mount(AIIntegrationDetail, {
+        props: { categorySlug: "frameworks", integrationSlug: "agno" },
+        global: {
+          plugins: [store, router],
+          stubs: {
+            AIRichSetupCard: {
+              name: "AIRichSetupCard",
+              props: ["tokenState"],
+              template: "<div />",
+            },
+          },
+        },
+      });
+      return wrapper.findComponent({ name: "AIRichSetupCard" });
+    };
+    const banner = () => wrapper.find('[data-test="ai-integration-detail-passcode-unavailable"]');
+
+    afterEach(() => {
+      mocks.richFor = "";
+      mocks.ready = true;
+    });
+
+    it("is loading until the credential read settles", () => {
+      expect(mountRich(false, "").props("tokenState")).toBe("loading");
+      expect(banner().exists()).toBe(false);
+    });
+
+    it("is ready with a passcode", () => {
+      expect(mountRich(true, "pass").props("tokenState")).toBe("ready");
+      expect(banner().exists()).toBe(false);
+    });
+
+    it("is unavailable without a passcode and shows the warning banner", () => {
+      expect(mountRich(true, "").props("tokenState")).toBe("unavailable");
+      expect(banner().exists()).toBe(true);
     });
   });
 });
