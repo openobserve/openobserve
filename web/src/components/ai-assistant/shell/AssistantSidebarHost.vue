@@ -469,11 +469,12 @@ watch(visible, (shown, was) => {
 });
 
 // Home's Ask box is where a chat starts there; decided on arriving only, so an edit there never closes the panel.
+// A followed run shows over an often empty chat, so the panel keeps it.
 watch(
   () => isHomeAskShown(route),
   (shown) => {
     const sidebar = placement.placement.value.kind === "sidebar";
-    if (shown && sidebar && untouched(activeSession.value)) yieldToHomeAsk();
+    if (shown && sidebar && !followed.value && untouched(activeSession.value)) yieldToHomeAsk();
   },
   { immediate: true },
 );

@@ -327,6 +327,19 @@ describe("AssistantSidebarHost", () => {
       expect(document.activeElement?.getAttribute("data-test")).not.toBe("door");
     });
 
+    it("keeps a side panel that shows a followed run beside Home's Ask box", async () => {
+      homeAsk();
+      const { store, router } = await setup();
+      useRcaFollowOutside().follow({ org: "default", incidentId: "inc-482", runId: "run-1" });
+      await vi.dynamicImportSettled();
+      await flushPromises();
+      await router.push("/");
+      await flushPromises();
+      expect(store.state.shell.placement.kind).toBe("sidebar");
+      expect(followedRcaRun().value).not.toBeNull();
+      expect(askFocus).not.toHaveBeenCalled();
+    });
+
     it("keeps a side panel that holds a conversation beside Home's Ask box", async () => {
       homeAsk();
       const { open, store, router } = await setup();
