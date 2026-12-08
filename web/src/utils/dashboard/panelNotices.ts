@@ -21,6 +21,7 @@ import type { SankeyNotice } from "./convertSankeyData";
 import type { TreemapNotice } from "./convertTreemapData";
 import type { FunnelNotice } from "./convertFunnelData";
 import type { FlameGraphNotice } from "./convertFlameGraphPanelData";
+import type { BoxplotNotice } from "./convertBoxplotData";
 import type { PanelDiagnostics, SeriesLimitInfo } from "./panelDiagnostics";
 
 export type PanelNoticeId =
@@ -31,6 +32,7 @@ export type PanelNoticeId =
   | "return-links"
   | "skipped-rows"
   | "capped-stacks"
+  | "boxplot-capped"
   | "partial"
   | "interrupted";
 
@@ -58,6 +60,7 @@ export interface PanelNoticeInput {
   treemapNotice?: TreemapNotice | null;
   funnelNotice?: FunnelNotice | null;
   flameGraphNotice?: FlameGraphNotice | null;
+  boxplotNotice?: BoxplotNotice | null;
   serverPartial?: boolean;
   partialReasons?: string[];
   interrupted?: boolean;
@@ -335,6 +338,20 @@ export const buildPanelNotices = (input: PanelNoticeInput, t: TranslateFn): Pane
     notices.push(skippedRowsNotice(flame.skippedRows, flameGraphSkippedBody(flame, t), t));
   }
   if (flame?.capped && flame.drawnRows > 0) notices.push(cappedStacksNotice(flame, t));
+
+  const boxplotRows = input.boxplotNotice?.capped ? input.boxplotNotice.rawRows : 0;
+  if (boxplotRows) {
+    const count = addCommasToNumber(boxplotRows);
+    notices.push({
+      id: "boxplot-capped",
+      tone: "warning",
+      icon: "query-stats",
+      chipLabel: t("dashboard.panelErrorButtons.boxplotCappedChip"),
+      title: t("dashboard.panelErrorButtons.boxplotCappedTitle"),
+      body: t("dashboard.panelErrorButtons.boxplotCappedBody", { count }, boxplotRows),
+      details: [],
+    });
+  }
 
   if (input.serverPartial) {
     notices.push({

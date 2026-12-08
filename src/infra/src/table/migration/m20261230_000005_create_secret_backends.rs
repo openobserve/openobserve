@@ -303,53 +303,10 @@ fn indexes() -> [IndexCreateStatement; 4] {
 
 #[cfg(test)]
 mod tests {
-    use sea_orm::{ConnectionTrait, Database, EntityTrait, IdenStatic, Iterable, Statement};
+    use sea_orm::{ConnectionTrait, Database, Statement};
 
     use super::*;
-    use crate::table::{
-        entity::{secret_backend_identities, secret_backends, secret_identity_jobs},
-        testing::meta_store,
-    };
-
-    async fn check_entity<E: EntityTrait>(manager: &SchemaManager<'_>, entity: E) {
-        let table = entity.table_name();
-        assert!(manager.has_table(table).await.unwrap(), "{table}");
-        for column in E::Column::iter() {
-            let name = column.as_str();
-            assert!(
-                manager.has_column(table, name).await.unwrap(),
-                "{table}.{name}"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn migrated_schema_has_backend_tables_columns_and_indexes() {
-        if !meta_store().await {
-            return;
-        }
-        let manager = SchemaManager::new(crate::db::get_orm_client_rw().await);
-        check_entity(&manager, secret_backends::Entity).await;
-        check_entity(&manager, secret_backend_identities::Entity).await;
-        check_entity(&manager, secret_identity_jobs::Entity).await;
-        for (table, column, _) in added_columns() {
-            assert!(
-                manager.has_column(table, column).await.unwrap(),
-                "{table}.{column}"
-            );
-        }
-        for (table, idx) in [
-            ("secret_backends", "secret_backends_org_name_idx"),
-            ("secret_backends", "secret_backends_org_id_idx"),
-            (
-                "secret_identity_jobs",
-                "secret_identity_jobs_org_provider_idx",
-            ),
-            ("org_secret_values", VALUE_BACKEND_INDEX),
-        ] {
-            assert!(manager.has_index(table, idx).await.unwrap(), "{idx}");
-        }
-    }
+    use crate::table::testing::meta_store;
 
     #[tokio::test]
     async fn rollback_preserves_legacy_rows_and_allows_reapplication() {

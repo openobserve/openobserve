@@ -73,6 +73,7 @@ describe("usePanelNotices", () => {
       treemapNotice: null,
       funnelNotice: null,
       flameGraphNotice: null,
+      boxplotNotice: null,
       serverPartial: true,
       rowsCapped: true,
       serverPartialReasons: ["Warn: results are capped to meet default limit"],
@@ -119,6 +120,16 @@ describe("usePanelNotices", () => {
 
     notices.resetNotices();
     expect(notices.noticeProps.value.flameGraphNotice).toBeNull();
+  });
+
+  it("passes the box plot's notice to PanelErrorButtons and clears it on reset", () => {
+    const notices = usePanelNotices(() => "UTC");
+    const boxplot = { rawRows: 10000, resultIndex: 0, capped: true };
+    notices.handleBoxplotNoticeUpdate(boxplot);
+    expect(notices.noticeProps.value.boxplotNotice).toEqual(boxplot);
+
+    notices.resetNotices();
+    expect(notices.noticeProps.value.boxplotNotice).toBeNull();
   });
 
   it("passes the maps region join to PanelErrorButtons and clears it on reset", () => {

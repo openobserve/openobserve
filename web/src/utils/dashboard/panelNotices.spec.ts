@@ -15,7 +15,7 @@
 
 import { describe, expect, it } from "vitest";
 import { gt } from "@/types/i18n";
-import { describeSeriesLimit } from "./panelNotices";
+import { buildPanelNotices, describeSeriesLimit } from "./panelNotices";
 
 describe("describeSeriesLimit", () => {
   it("states one chart-wide cap for a single query", () => {
@@ -30,5 +30,28 @@ describe("describeSeriesLimit", () => {
       gt,
     );
     expect(String(body)).toBe("Showing 115 of 165 series. Each query draws at most 100 series.");
+  });
+});
+
+describe("buildPanelNotices on a box plot from raw values", () => {
+  const ids = (input: Parameters<typeof buildPanelNotices>[0]) =>
+    buildPanelNotices(input, gt).map((notice) => notice.id);
+
+  it.each([
+    [{ boxplotNotice: { rawRows: 10000, resultIndex: 0, capped: true } }, ["boxplot-capped"]],
+    [{ boxplotNotice: { rawRows: 10000, resultIndex: 0, capped: false } }, []],
+    [{ boxplotNotice: null }, []],
+  ])("%j -> %j", (input, expected) => {
+    expect(ids(input)).toEqual(expected);
+  });
+
+  it("says the statistics use only the first rows and that Builder mode is exact", () => {
+    const [notice] = buildPanelNotices(
+      { boxplotNotice: { rawRows: 10000, resultIndex: 0, capped: true } },
+      gt,
+    );
+    expect(String(notice.body)).toBe(
+      "Statistics use only the first 10,000 rows the query returned. Builder mode gives exact statistics.",
+    );
   });
 });
