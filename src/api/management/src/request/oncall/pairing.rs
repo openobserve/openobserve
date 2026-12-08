@@ -37,7 +37,7 @@ use crate::service::auth::UserEmail;
 pub struct PairingCreated {
     pub code_id: String,
     pub pairing_code: String,
-    /// The verified pairing link the QR encodes (MX-23).
+    /// The QR payload `O2PAIR1 <server> <code>`, read only by the app's scanner.
     pub qr_payload: String,
     /// Micros.
     pub expires_at: i64,
@@ -56,7 +56,7 @@ pub struct ApproveRequest {
     context_path = "/api",
     tag = "OnCall",
     operation_id = "CreateOnCallPairingCode",
-    summary = "Start pairing a phone: a one-time code and its QR link",
+    summary = "Start pairing a phone: a one-time code and its QR payload",
     security(("Authorization" = [])),
     params(("org_id" = String, Path, description = "Organization name")),
     responses(
@@ -341,7 +341,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// A2a-R2: the code is returned once with its QR link; the row holds only its hash.
+    /// A2a-R2: the code is returned once with its QR payload; the row holds only its hash.
     #[tokio::test]
     async fn test_a_created_code_is_returned_once_and_stored_hashed() {
         if !meta_store().await {
@@ -352,10 +352,7 @@ pub(crate) mod tests {
 
         assert_eq!(
             created.qr_payload,
-            format!(
-                "https://pair.openobserve.ai/p#s=observe.acme.io&c={}",
-                created.pairing_code
-            )
+            format!("O2PAIR1 b2JzZXJ2ZS5hY21lLmlv {}", created.pairing_code)
         );
         let row =
             infra::table::mobile_pairing_codes::get_by_hash(&hash_secret(&created.pairing_code))

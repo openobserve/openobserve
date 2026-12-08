@@ -55,8 +55,8 @@ pub(crate) const MAX_VERSION_CHARS: usize = 32;
 const MAX_INSTALL_ID_CHARS: usize = 64;
 /// A refresh token is the prefix and 43 base64url characters; anything far longer is not one.
 const MAX_REFRESH_TOKEN_CHARS: usize = 128;
-/// The QR's verified link; the part after `#` never leaves the phone (MX-23).
-const PAIR_LINK: &str = "https://pair.openobserve.ai/p";
+/// The QR's format tag and version; no scheme, so only the app's own scanner acts on it (P1).
+const PAIR_TAG: &str = "O2PAIR1";
 
 /// The phone that presented a code, stored as JSON in `mobile_pairing_codes.claim`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -470,14 +470,14 @@ pub fn web_status(row: &PairingRow, now: i64) -> WebStatusView {
     }
 }
 
-/// The QR link; `server` drops its scheme and is percent-encoded so a base path survives. [pure]
+/// QR text `O2PAIR1 <server> <code>`; base64url hides the host from URL detectors. [pure] [no-fail]
 pub fn qr_payload(server: &str, code: &str) -> String {
     let host = server
         .strip_prefix("https://")
         .or_else(|| server.strip_prefix("http://"))
         .unwrap_or(server)
         .trim_end_matches('/');
-    format!("{PAIR_LINK}#s={}&c={code}", urlencoding::encode(host))
+    format!("{PAIR_TAG} {} {code}", URL_SAFE_NO_PAD.encode(host))
 }
 
 /// `prefix` then the bytes as unpadded base64url. [pure] [no-fail]
@@ -752,18 +752,18 @@ mod tests {
         for (server, want) in [
             (
                 "https://observe.acme.io",
-                "https://pair.openobserve.ai/p#s=observe.acme.io&c=abc",
+                "O2PAIR1 b2JzZXJ2ZS5hY21lLmlv abc",
             ),
             (
                 "https://observe.acme.io/o2/",
-                "https://pair.openobserve.ai/p#s=observe.acme.io%2Fo2&c=abc",
+                "O2PAIR1 b2JzZXJ2ZS5hY21lLmlvL28y abc",
             ),
-            (
-                "http://localhost:5080",
-                "https://pair.openobserve.ai/p#s=localhost%3A5080&c=abc",
-            ),
+            ("http://localhost:5080", "O2PAIR1 bG9jYWxob3N0OjUwODA abc"),
         ] {
-            assert_eq!(qr_payload(server, "abc"), want);
+            let payload = qr_payload(server, "abc");
+            assert_eq!(payload, want);
+            // P1-R1: nothing a link detector could read as a URL or a domain.
+            assert!(!payload.contains([':', '/', '.', '#']), "{payload}");
         }
     }
 
