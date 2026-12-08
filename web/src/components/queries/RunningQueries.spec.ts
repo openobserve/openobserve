@@ -24,6 +24,7 @@ import RunningQueries from "./RunningQueries.vue";
 import RunningQueriesList from "./RunningQueriesList.vue";
 import SummaryList from "./SummaryList.vue";
 import RunningQueriesFilters from "./RunningQueriesFilters.vue";
+import RunningQueriesRefresh from "./RunningQueriesRefresh.vue";
 import RunningQueryDetails from "./RunningQueryDetails.vue";
 
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
@@ -264,17 +265,46 @@ describe("RunningQueries", () => {
     });
   });
 
-  it("leaves selected rows that the filters hide out of a bulk cancel", async () => {
+  it("drops selected rows that the filters hide, so a bulk cancel skips them", async () => {
     list().vm.$emit("update:selectedIds", ["org-b/t-old", "org-a/t-queued"]);
+    await flushPromises();
     wrapper.findComponent(RunningQueriesFilters).vm.$emit("update:states", ["waiting"]);
     await flushPromises();
 
+    expect(list().props("selectedIds")).toEqual(["org-a/t-queued"]);
     list().vm.$emit("cancel:selected");
     await confirm();
 
     expect(SearchService.cancel_running_queries).toHaveBeenCalledWith("default", [
       { trace_id: "t-queued", org_id: "org-a" },
     ]);
+  });
+
+  it("drops selected queries and users once their queries finish", async () => {
+    list().vm.$emit("update:selectedIds", ["org-b/t-old", "org-a/t-new"]);
+    summary().vm.$emit("update:selectedIds", ["b@x.com", "a@x.com"]);
+    await flushPromises();
+    vi.mocked(SearchService.get_running_queries).mockResolvedValue({
+      data: { status: [status("t-new", "org-a", "a@x.com")] },
+    } as any);
+
+    wrapper.findComponent(RunningQueriesRefresh).vm.$emit("refresh");
+    await flushPromises();
+
+    expect(list().props("selectedIds")).toEqual(["org-a/t-new"]);
+    expect(summary().props("selectedIds")).toEqual(["a@x.com"]);
+  });
+
+  it("says a single query could not be cancelled without counting", async () => {
+    vi.mocked(SearchService.cancel_running_queries).mockResolvedValue({
+      data: [{ trace_id: "t-new", is_success: false }],
+    } as any);
+    const row = (list().props("rows") as any[]).find((r) => r.trace_id === "t-new");
+
+    list().vm.$emit("cancel", row);
+    await confirm();
+
+    expect(toast).toHaveBeenCalledWith({ variant: "error", message: "Failed to cancel query" });
   });
 
   it("sends nothing when the dialog is dismissed", async () => {

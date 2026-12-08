@@ -102,7 +102,7 @@ const joinNames = (...parts: (string | undefined)[]) => parts.filter(Boolean).jo
 export const sourceDetail = (status: RunningQueryStatus): string => {
   const ctx = status.search_event_context ?? {};
   if (ctx.dashboard_name) return joinNames(ctx.folder_name, ctx.dashboard_name);
-  if (ctx.alert_name) return ctx.alert_name;
+  if (ctx.alert_name || ctx.alert_key) return ctx.alert_name || ctx.alert_key || "";
   return ctx.derived_stream_key || ctx.report_id || "";
 };
 

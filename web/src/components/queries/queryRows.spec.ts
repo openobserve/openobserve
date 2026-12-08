@@ -74,6 +74,9 @@ describe("queryRows", () => {
     ).toBe("Infra / K8s");
     expect(sourceDetail(status({ search_event_context: { dashboard_name: "K8s" } }))).toBe("K8s");
     expect(sourceDetail(status({ search_event_context: { alert_name: "5xx" } }))).toBe("5xx");
+    expect(
+      sourceDetail(status({ search_event_context: { alert_key: "/alerts/o/logs/s/5xx" } })),
+    ).toBe("/alerts/o/logs/s/5xx");
     expect(sourceDetail(status())).toBe("");
   });
 

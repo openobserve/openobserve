@@ -290,6 +290,17 @@ const openDetails = (row: RunningQueryRow) => {
 const selectedQueryKeys = ref<string[]>([]);
 const selectedUserIds = ref<string[]>([]);
 
+// OTable counts every selected id, so drop the ones that finished or were filtered out.
+watch(visibleRows, (next) => {
+  const keys = new Set(next.map((row) => row.row_key));
+  const users = new Set(next.map((row) => row.user_id));
+  const kept = selectedQueryKeys.value.filter((key) => keys.has(key));
+  if (kept.length !== selectedQueryKeys.value.length) selectedQueryKeys.value = kept;
+
+  const keptUsers = selectedUserIds.value.filter((id) => users.has(id));
+  if (keptUsers.length !== selectedUserIds.value.length) selectedUserIds.value = keptUsers;
+});
+
 const toTarget = (row: RunningQueryRow): CancelTarget => ({
   trace_id: row.trace_id,
   org_id: row.org_id,
@@ -360,7 +371,9 @@ const confirmCancel = async () => {
     count: cancelled.length,
     view: view.value,
   });
-  if (failed.size) {
+  if (failed.size && targets.length === 1) {
+    toast({ variant: "error", message: t("queries.cancelQueryFailed") });
+  } else if (failed.size) {
     toast({
       variant: cancelled.length ? "warning" : "error",
       message: t("queries.cancelPartialFailed", { failed: failed.size, count: targets.length }),
