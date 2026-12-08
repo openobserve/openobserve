@@ -348,9 +348,25 @@ describe("useIngestionRoutes", () => {
       expect(recommendedRouteNames).toContain("AzureConfig");
       expect(recommendedRouteNames).toContain("ingestFromTraces");
       expect(recommendedRouteNames).toContain("frontendMonitoring");
+      expect(recommendedRouteNames).toContain("ingestFromVmware");
       // The aws-exports mock above is an OSS build; MCP is served by every
       // edition, so the cross-link must be registered here too.
       expect(recommendedRouteNames).toContain("recommendedMcp");
+    });
+
+    it("should have the vmware route under recommended", () => {
+      const routes = useIngestionRoutes();
+      const recommendedRoute = routes[0].children.find(
+        (child: any) => child.name === "recommended",
+      );
+      const vmwareRoute = recommendedRoute.children.find(
+        (child: any) => child.name === "ingestFromVmware",
+      );
+
+      expect(vmwareRoute).toBeDefined();
+      expect(vmwareRoute.path).toBe("vmware");
+      expect(vmwareRoute.component).toBeDefined();
+      expect(typeof vmwareRoute.beforeEnter).toBe("function");
     });
 
     it("should have proper kubernetes route configuration", () => {

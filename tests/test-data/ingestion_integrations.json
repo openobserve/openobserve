@@ -290,6 +290,11 @@
     "category": "recommended"
   },
   {
+    "path": "/ingestion/recommended/vmware",
+    "label": "VMware vSphere",
+    "category": "recommended"
+  },
+  {
     "path": "/ingestion/recommended/gcp",
     "label": "GCP",
     "category": "recommended"
