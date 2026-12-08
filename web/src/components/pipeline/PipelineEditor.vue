@@ -1243,6 +1243,7 @@ const savePipelineJson = async (json: string) => {
       }
     }
 
+    normalizeNodeTypes(parsedPipeline.nodes ?? []);
     const validationResult = validatePipelineUtil(parsedPipeline, {
       streamList: streamList,
       usedStreamsList: usedStreamsList,
