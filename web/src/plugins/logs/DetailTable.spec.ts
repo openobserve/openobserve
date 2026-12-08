@@ -589,8 +589,9 @@ describe("DetailTable Component", () => {
       template: '<i :data-test="dataTest" />',
     };
     const sparkleStub = {
+      props: ["label"],
       emits: ["sendToAiChat"],
-      template: "<button @click=\"$emit('sendToAiChat')\" />",
+      template: '<button :aria-label="label" @click="$emit(\'sendToAiChat\')" />',
     };
     const mountTable = async () => {
       const w = mount(DetailTable, {
@@ -620,6 +621,7 @@ describe("DetailTable Component", () => {
     it("has main's sparkle once in the header and no explain door", async () => {
       const w = await mountTable();
       expect(w.findAll(headerBtn)).toHaveLength(1);
+      expect(w.get(headerBtn).attributes("aria-label")).toBe("Add log row to chat");
       expect(w.find('[data-test="ai-entry-log-record-explain"]').exists()).toBe(false);
       w.unmount();
     });

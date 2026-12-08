@@ -247,7 +247,7 @@ describe("AssistantTurnStatus", () => {
 
   it("says another tab answers when this tab does not own the turn, with no timer of its own", () => {
     const wrapper = mountStatus({ state: "responding.writing" }, { owned: false });
-    expect(text(wrapper)).toBe("Answering in another tab");
+    expect(text(wrapper)).toBe("Answering in another session");
     expect(timer(wrapper).exists()).toBe(false);
   });
 

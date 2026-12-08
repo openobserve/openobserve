@@ -7,6 +7,8 @@ import { createStore } from "vuex";
 import StreamFieldPanel from "./StreamFieldPanel.vue";
 import FieldListPagination from "@/components/common/FieldListPagination.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
+import { liveRegions } from "@/test/unit/helpers/liveRegions";
 import type { FieldPanelCapabilities, FieldPanelSource, PanelField } from "./fieldPanel.types";
 
 const field = (name: string, extra: Partial<PanelField> = {}): PanelField => ({
@@ -502,6 +504,17 @@ describe("StreamFieldPanel", () => {
       wrapper = mountPanel(CAPS, source);
       expect(wrapper.find('[data-test="stream-field-panel-skeleton"]').exists()).toBe(true);
       expect(wrapper.find('[data-test="stream-field-panel-empty"]').exists()).toBe(false);
+    });
+
+    it("says Loading once for the field list, not once per placeholder (#34)", () => {
+      const source = makeSource([], []);
+      source.loading.value = true;
+      wrapper = mountPanel(CAPS, source);
+      const skeleton = wrapper.get('[data-test="stream-field-panel-skeleton"]');
+      expect(skeleton.findAllComponents(OSkeleton).length).toBeGreaterThan(10);
+      const regions = liveRegions(skeleton.element);
+      expect(regions).toHaveLength(1);
+      expect(regions[0].textContent).toBe("Loading");
     });
   });
 

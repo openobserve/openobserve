@@ -8217,7 +8217,7 @@
       "keepDraft": "保留草稿",
       "addPanelDot": "新增面板 · 未儲存的草稿",
       "panelDot": "此瀏覽器中有未儲存的變更",
-      "panelActionsDot": "面板操作 · 未儲存的草稿",
+      "panelActionsDot": "{title} 的操作 · 未儲存的草稿",
       "keepFailed": "此瀏覽器的儲存空間已滿或無法使用，無法保留草稿。請儲存面板或捨棄變更。",
       "panelMissingOnSave": "此面板已不在儀表板中。請重新載入儀表板並再次新增。"
     },
@@ -10098,6 +10098,8 @@
       "addAnnotations": "新增註釋",
       "dependentAdhocVariableWarning": "部分動態變數未套用，因為該欄位不存在於查詢的串流中。開啟查詢檢查器以查看變數和執行以呈現此面板的查詢的所有詳細資訊。",
       "refreshCacheReload": "重新整理快取並重新載入",
+      "editPanel": "編輯面板",
+      "actionsFor": "{title} 的操作",
       "exploreCreateAlert": "建立警示",
       "exploreAddToDashboard": "新增至儀表板",
       "redirectingToLogs": "正在重新導向至日誌頁面",
@@ -10948,8 +10950,7 @@
       "openAlert": "開啟警示",
       "creditsUsedUp": "AI 額度已用完，因此未送出任何內容",
       "firstRun": {
-        "title": "尚無數據 · 送出您的第一批日誌、指標或追蹤",
-        "note": "服務送出數據後，首頁便會自動填入內容：「現在」與「問題」，不含警示。建置過程不會用到 AI。"
+        "title": "尚無數據 · 送出您的第一批日誌、指標或追蹤"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },
@@ -11213,22 +11214,22 @@
     "capabilities": {
       "query": {
         "title": "撰寫查詢",
-        "description": "用於日誌、追蹤、RUM 的 SQL，或用於指標的 PromQL。",
+        "description": "用於日誌、追蹤或指標的 SQL 或 PromQL。",
         "prompt": "協助我撰寫查詢"
       },
       "incident": {
         "title": "調查問題",
-        "description": "跨日誌、追蹤、警示進行根因分析 — 例如：「為什麼 gateway-5xx 會觸發？」",
+        "description": "跨日誌與追蹤的根因警示。",
         "prompt": "協助我調查事件"
       },
       "dashboard": {
         "title": "建立儀表板",
-        "description": "從一個主題開始 — 例如「K8s 節點健康狀態：CPU、記憶體、重新啟動次數」。也會建立面板。",
+        "description": "從主題建立儀表板與面板。",
         "prompt": "協助我建立儀表板或面板"
       },
       "alert": {
         "title": "建立警示",
-        "description": "閾值或排程警示，以及擷取階段的 VRL 管線。",
+        "description": "警示與擷取時 VRL 管線。",
         "prompt": "幫我建立警示或管線"
       }
     },
@@ -35791,6 +35792,7 @@
     "offline": "目前離線，仍可查看最近瀏覽。",
     "sourceUnavailable": "此資源類型目前無法使用",
     "emptyHelp": "輸入名稱或 ID 搜尋資源",
+    "askAutobot": "詢問 @:{'brand.autobot'}：{question}",
     "globalShortcut": "開啟全域搜尋",
     "trigger": "搜尋或跳至…",
     "allTypes": "全部",
@@ -35915,6 +35917,7 @@
     "connectionPicker": {
       "whatIsMcp": "MCP 是一組工具集，可將 AutoResolve 連接到系統（例如叢集或程式碼託管平台），讓它能讀取該系統並進行變更。",
       "docs": "工具集如何運作",
+      "addToolset": "新增工具集",
       "chooseOne": "請至少選擇一個 MCP。",
       "upTo": "最多 {mcps}",
       "noneYouCanUse": "沒有您可使用的 MCP。請向管理員要求在 IAM › 角色 中取得存取權。",
@@ -36368,6 +36371,8 @@
       "undoUnconfirmed": "已送出復原，但無法確認結果。",
       "undoing": "正在復原…",
       "undone": "已復原 · {name} 已還原",
+      "undoneCreate": "已復原 · {name} 已刪除",
+      "undoneMark": "已復原",
       "you": "你"
     },
     "announce": {
@@ -36518,8 +36523,19 @@
         "tool": "一律允許 {tool}"
       },
       "seconds": "{count} 秒 | {count} 秒",
+      "summary": {
+        "after": "之後",
+        "disabled": "已停用",
+        "enabled": "已啟用",
+        "gone": "將從 {org} 中為所有人刪除；無法復原",
+        "goneNoOrg": "將為所有人刪除；無法復原",
+        "now": "目前",
+        "object": "{entity} {name}",
+        "what": "對象"
+      },
       "verb": {
         "create": "建立 {entity}",
+        "delete": "刪除 {entity}",
         "pause": "暫停 {entity}",
         "resume": "繼續 {entity}",
         "update": "更新 {entity}"
@@ -36656,9 +36672,10 @@
     },
     "claim": {
       "name": "證據 {n}，{step}",
-      "notAvailable": "此檢視中無法取得證據",
-      "citation": "引用 {n}，查詢 {n}，{rows}",
-      "range": "引用 {from} 至 {to}"
+      "sourceName": "來源 {n}：{title}",
+      "sourceRange": "來源 {from} 至 {to}",
+      "sources": "來源",
+      "sourcesCount": "來源（{count}）"
     },
     "client": {
       "copyManually": "無法複製。請選取文字並手動複製。",
@@ -36687,7 +36704,9 @@
           "dashboards": "儀表板",
           "pipelines": "管線",
           "streams": "串流",
-          "agents": "代理"
+          "agents": "代理",
+          "page": "本頁",
+          "recent": "最近"
         },
         "kind": {
           "alerts": "警示",
@@ -36740,6 +36759,8 @@
       "followUpAt": "提出後續問題 · {'@'} 新增脈絡",
       "queued": "已排隊 {count} 則",
       "promptCap": "已達訊息上限 · {max} 個字元",
+      "promptCount": "{count} / {max} 個字元",
+      "promptOver": "超出 {over} 個字元。請縮短後再傳送。 | 超出 {over} 個字元。請縮短後再傳送。",
       "queuedEdit": "編輯",
       "steerPlaceholder": "引導此次執行",
       "strip": {
@@ -36760,8 +36781,11 @@
         "busyFor": "忙碌 · 請在 {s} 秒後再傳送",
         "pasteInline": "貼到訊息中",
         "runningQueues": "回答進行中 · 按 Enter 排入佇列",
-        "escToStop": "再按一次 Esc 停止"
+        "escToStop": "再按一次 Esc 停止",
+        "editing": "正在編輯訊息 {n}"
       },
+      "editHelper": "正在編輯訊息 {n}。傳送會將其新增為新訊息，取消則會還原您的草稿。",
+      "queueLabel": "將訊息加入佇列",
       "queuedSentence": "此回答完成後，您的下一則訊息就會送出。",
       "queuedAlreadySentence": "已有一則訊息在佇列中。",
       "queue": {
@@ -36995,6 +37019,7 @@
       "addLogRow": "將日誌列加入對話",
       "addPanel": "將面板加入對話",
       "addPreviewRow": "將預覽列加入對話",
+      "addQuery": "將查詢加入聊天",
       "addRecord": "將日誌列加入對話",
       "addSeries": "將序列加入對話",
       "addSpan": "將 Span 加入對話",
@@ -37047,6 +37072,7 @@
       "title": {
         "dependency": "相依性 · {name}",
         "emptyResult": "無結果 · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "設定資料擷取",
         "setUpTracing": "設定追蹤"
       },
@@ -37489,7 +37515,7 @@
       "announceFailed": "回答失敗：{title}。",
       "announceNeedsYou": "{product} 需要您：{title}。",
       "announceReady": "回答已就緒：{title}。",
-      "announceWorkingElsewhere": "正在另一個分頁中回答：{title}。",
+      "announceWorkingElsewhere": "正在另一個工作階段中回答：{title}。",
       "answeringName": "{product}，回答中",
       "answeringNameOpen": "{product}，回答中，已開啟",
       "enterpriseName": "{product}，企業版與雲端功能",
@@ -37566,7 +37592,7 @@
       "deleted": "對話已刪除",
       "details": "詳細資料",
       "download": "下載",
-      "exportMarkdown": "匯出 Markdown",
+      "downloadAs": "下載 {format}",
       "downloadAll": "下載全部",
       "downloadFailed": "無法產生下載檔案",
       "downloaded": "已下載",
@@ -37766,6 +37792,7 @@
       "firstVersion": "這是最初版本",
       "imageRemoved": "已移除來自外部網站的圖片",
       "latestVersion": "這是最新版本",
+      "loadingAnswer": "正在載入回答",
       "meta": "{who} · {time}",
       "more": "更多操作",
       "nextVersion": "下一個版本",
@@ -37773,6 +37800,8 @@
       "openImage": "開啟圖片 {name}",
       "previousVersion": "上一個版本",
       "regenerate": "重新生成",
+      "showLess": "顯示較少",
+      "showMore": "顯示更多",
       "tableName": "表格",
       "versionName": "第 {n} 版，共 {count} 版",
       "versionOf": "{n} / {count}",
@@ -37789,7 +37818,18 @@
       "branchTitle": "{title} 的分支",
       "branchedFrom": "分支自",
       "branchFailed": "無法為此對話建立分支",
-      "newTag": "新"
+      "newTag": "新",
+      "helpful": "有幫助",
+      "notHelpful": "沒有幫助",
+      "notHelpfulBecause": "沒有幫助：{reason}",
+      "whatWentWrong": "哪裡出了問題？",
+      "feedbackFailed": "無法儲存你的意見回饋，請再試一次。",
+      "feedbackReason": {
+        "wrongData": "資料錯誤",
+        "wrongQuery": "查詢錯誤",
+        "tooSlow": "太慢",
+        "other": "其他"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37862,7 +37902,8 @@
       "run": "執行",
       "running": "執行中… · {n} 秒",
       "stop": "停止",
-      "openAll": "在 {explorer} 中開啟全部 {count} 項"
+      "openAll": "在 {explorer} 中開啟全部 {count} 項",
+      "openRange": "在 {explorer} 中開啟 · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -37940,6 +37981,7 @@
       "managerTitle": "共用連結",
       "never": "永不",
       "noStoredMessages": "此對話尚無已儲存的訊息，因此無法共用。",
+      "turnedOffForOrg": "你的組織已關閉此類連結。",
       "notSavedBlocked": "此對話的最新回答尚未儲存，因此還無法共用。",
       "nothingToShare": "請先傳送訊息",
       "offline": "您目前離線",
@@ -38042,8 +38084,8 @@
       "updated": "已更新，含新訊息"
     },
     "shell": {
-      "answeringElsewhere": "正在另一個分頁中回答",
-      "answeringElsewherePolling": "仍在另一個分頁中回答",
+      "answeringElsewhere": "正在另一個工作階段中回答",
+      "answeringElsewherePolling": "仍在另一個工作階段中回答",
       "answeringHerePolling": "仍在回答",
       "approvalElsewhere": "正在另一個分頁中等待您的核准",
       "approvalNotAnswerableHere": "正在另一個分頁中等待您的核准",
@@ -38204,7 +38246,17 @@
       "streams": "{count} 個串流 | {count} 個串流",
       "summary": "{count} 個步驟 | {count} 個步驟",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · 顯示 {shown} 列，共 {total} 列"
+      "windowShowing": "{from} → {to} · 顯示 {shown} 列，共 {total} 列",
+      "work": {
+        "listed": "已列出串流",
+        "schema": "已讀取 {stream} 的結構",
+        "schemas": "已讀取 {count} 個結構 | 已讀取 {count} 個結構",
+        "queries": "已執行 {count} 個查詢 | 已執行 {count} 個查詢",
+        "commands": "已執行 {count} 個命令 | 已執行 {count} 個命令",
+        "changes": "已進行 {count} 項變更 | 已進行 {count} 項變更",
+        "tools": "已使用 {count} 個工具 | 已使用 {count} 個工具",
+        "failed": "{count} 個步驟失敗 | {count} 個步驟失敗"
+      }
     },
     "strip": {
       "review": "審查請求",
@@ -38212,7 +38264,6 @@
       "reviewLabel": "審查"
     },
     "thread": {
-      "delete": "刪除對話",
       "download": "下載",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38228,7 +38279,6 @@
       "windowsFull": "關閉一個對話以開始新的對話",
       "newChatTitle": "新對話",
       "notSaved": "未儲存",
-      "pin": "釘選",
       "rename": "重新命名",
       "renameFailed": "無法重新命名對話",
       "renameLabel": "對話標題",
@@ -38237,7 +38287,6 @@
       "thisChat": "此對話",
       "renaming": "重新命名中…",
       "titleCounter": "{count}/200",
-      "unpin": "取消釘選",
       "allChats": "所有對話",
       "moreChats": "還有 {count} 個",
       "noOtherChats": "尚無其他對話",
@@ -38356,7 +38405,7 @@
       "done": "完成",
       "elapsedMinutes": "{m} 分 {s} 秒",
       "elapsedSeconds": "{n} 秒",
-      "elsewhere": "正在其他分頁中回答",
+      "elsewhere": "正在另一個工作階段中回答",
       "messageRestored": "您的訊息已還原",
       "moreRunning": "{label} 及其他 {count} 項",
       "noResponse": "已有 {n} 秒沒有回應",
@@ -38394,7 +38443,8 @@
       "dataAge": "資料來自 {age} 前",
       "rerun": "重新執行",
       "stoppedAfter": "已於 {n} 個步驟後停止，不完整 | 已於 {n} 個步驟後停止，不完整",
-      "stoppedIncomplete": "已停止，不完整"
+      "stoppedIncomplete": "已停止，不完整",
+      "stoppedElsewhere": "已從另一個工作階段停止"
     },
     "voice": {
       "allowTitle": "允許使用麥克風",
@@ -38448,6 +38498,7 @@
         "ask": "提問",
         "inputName": "向 {product} 提問",
         "recentThreads": "最近的對話",
+        "recentChatName": "{title}，{detail}",
         "askEmpty": "輸入問題或附加圖片以提問",
         "askInWindow": "在浮動視窗中提問"
       },
@@ -38652,6 +38703,7 @@
       "summary": "摘要提示詞",
       "full": "完整對話",
       "generating": "正在產生摘要…",
+      "preparing": "正在準備對話…",
       "partial": "已摘要 {total} 輪中最近的 {used} 輪",
       "partialCut": "已摘要最新一輪的部分內容；該輪內容過長，無法完整納入",
       "disclaimer": "實驗性功能。貼上前請檢查文字。機密會顯示為 [redacted]。",
@@ -38680,7 +38732,8 @@
       "incident": "事件",
       "details": "詳細資料",
       "repeated": "×{count}",
-      "repeatedName": "連續 {count} 次"
+      "repeatedName": "連續 {count} 次",
+      "noSteps": "此回答沒有步驟"
     }
   },
   "llmObservability": {

@@ -8217,7 +8217,7 @@
       "keepDraft": "Zachowaj szkic",
       "addPanelDot": "Dodaj panel · niezapisany szkic",
       "panelDot": "Niezapisane zmiany w tej przeglądarce",
-      "panelActionsDot": "Akcje panelu · niezapisany szkic",
+      "panelActionsDot": "Akcje dla {title} · niezapisany szkic",
       "keepFailed": "Nie udało się zachować szkicu, ponieważ pamięć tej przeglądarki jest pełna lub niedostępna. Zapisz panel lub odrzuć zmiany.",
       "panelMissingOnSave": "Ten panel już nie istnieje na pulpicie. Wczytaj pulpit ponownie i dodaj go jeszcze raz."
     },
@@ -10103,6 +10103,8 @@
       "addAnnotations": "Dodaj adnotacje",
       "dependentAdhocVariableWarning": "Niektóre zmienne dynamiczne nie zostały zastosowane, ponieważ pole nie występuje w strumieniu zapytania. Otwórz inspektor zapytań, aby zobaczyć wszystkie szczegóły zmiennych i zapytań wykonanych w celu wyrenderowania tego panelu",
       "refreshCacheReload": "Odśwież pamięć podręczną i przeładuj",
+      "editPanel": "Edytuj panel",
+      "actionsFor": "Akcje dla {title}",
       "exploreCreateAlert": "Utwórz alert",
       "exploreAddToDashboard": "Dodaj do pulpitu",
       "redirectingToLogs": "Przekierowywanie do strony logów",
@@ -10732,7 +10734,7 @@
     "downloadAsCSV": "Pobierz jako CSV",
     "downloadAsJSON": "Pobierz jako JSON",
     "goToLogs": "Przejdź do logów",
-    "moveToAnotherTab": "Przenieś do innej zakładki",
+    "moveToAnotherTab": "Przenieś do innej karty",
     "deletePanelTitle": "Usuń panel",
     "deletePanelMessage": "Czy na pewno chcesz usunąć panel {name}?",
     "movePanelTitle": "Przenieś panel do innej zakładki",
@@ -10953,8 +10955,7 @@
       "openAlert": "Otwórz alert",
       "creditsUsedUp": "Kredyty AI zostały wyczerpane, więc nic nie wysłano",
       "firstRun": {
-        "title": "Brak danych · wyślij pierwsze logi, metryki lub trace",
-        "note": "Strona główna wypełnia się sama, gdy jakaś usługa wyśle dane: Teraz i Problemy bez alertu. Jej tworzenie nie zużywa AI."
+        "title": "Brak danych · wyślij pierwsze logi, metryki lub trace"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },
@@ -11218,22 +11219,22 @@
     "capabilities": {
       "query": {
         "title": "Napisz zapytanie",
-        "description": "SQL dla logów, trace, RUM lub PromQL dla metryk.",
+        "description": "SQL lub PromQL dla logów, trace lub metryk.",
         "prompt": "Pomóż mi napisać zapytanie"
       },
       "incident": {
         "title": "Zbadaj problemy",
-        "description": "Analiza pierwotnych przyczyn w logach, trace i alertach — np. „Dlaczego uruchomił się alert gateway-5xx?”",
+        "description": "Pierwotna przyczyna alertów w logach i trace.",
         "prompt": "Pomóż mi zbadać incydent"
       },
       "dashboard": {
         "title": "Zbuduj pulpit",
-        "description": "Na podstawie tematu — np. \"Stan węzłów K8s: CPU, pamięć, restarty\". Tworzy również panele.",
+        "description": "Pulpity i panele na podstawie tematu.",
         "prompt": "Pomóż mi zbudować pulpit lub panel"
       },
       "alert": {
         "title": "Utwórz alert",
-        "description": "Alerty progowe lub zaplanowane oraz potoki VRL w czasie ingestii.",
+        "description": "Alerty i potoki VRL w czasie ingestii.",
         "prompt": "Pomóż mi utworzyć alert lub potok"
       }
     },
@@ -35796,6 +35797,7 @@
     "offline": "Tryb offline. Ostatnie wizyty są nadal dostępne.",
     "sourceUnavailable": "Ten typ zasobu jest niedostępny",
     "emptyHelp": "Wpisz nazwę lub identyfikator",
+    "askAutobot": "Zapytaj @:{'brand.autobot'}: {question}",
     "globalShortcut": "Otwórz wyszukiwanie globalne",
     "trigger": "Szukaj lub przejdź do…",
     "allTypes": "Wszystkie",
@@ -35920,6 +35922,7 @@
     "connectionPicker": {
       "whatIsMcp": "MCP to zestaw narzędzi, który łączy AutoResolve z systemem, takim jak klaster lub host repozytoriów kodu, dzięki czemu AutoResolve może go odczytywać i wprowadzać zmiany.",
       "docs": "Jak działają zestawy narzędzi",
+      "addToolset": "Dodaj zestaw narzędzi",
       "chooseOne": "Wybierz co najmniej jeden MCP.",
       "upTo": "Maksymalnie {mcps}",
       "noneYouCanUse": "Brak MCP, których możesz użyć. Poproś administratora o dostęp w IAM › Role.",
@@ -36373,6 +36376,8 @@
       "undoUnconfirmed": "Cofnięcie zostało wysłane, ale nie udało się potwierdzić jego wyniku.",
       "undoing": "Cofanie…",
       "undone": "Cofnięto · przywrócono {name}",
+      "undoneCreate": "Cofnięto · usunięto {name}",
+      "undoneMark": "Cofnięto",
       "you": "Ty"
     },
     "announce": {
@@ -36389,7 +36394,7 @@
       "closedRunning": "Zamknięto {product}. Nadal odpowiada w tle.",
       "floated": "{title} jest teraz oknem pływającym.",
       "madeRoom": "Przeniesiono {title} do zasobnika, aby zwolnić miejsce.",
-      "minimised": "Zminimalizowano {title} do zasobnika.",
+      "minimised": "{title} zminimalizowano do zasobnika.",
       "moveCancelled": "Anulowano przenoszenie.",
       "moveStarted": "Przenoszenie {title}. Klawisze strzałek przesuwają okno. Enter umieszcza je, Escape przywraca.",
       "narrower": "Węższe.",
@@ -36523,8 +36528,19 @@
         "tool": "Zawsze dla {tool}"
       },
       "seconds": "{count} sek. | {count} sek.",
+      "summary": {
+        "after": "Potem",
+        "disabled": "Wyłączony",
+        "enabled": "Włączony",
+        "gone": "Znika dla wszystkich w {org}; nie można cofnąć",
+        "goneNoOrg": "Znika dla wszystkich; nie można cofnąć",
+        "now": "Teraz",
+        "object": "{entity} {name}",
+        "what": "Co"
+      },
       "verb": {
         "create": "Utwórz {entity}",
+        "delete": "Usuń {entity}",
         "pause": "Wstrzymaj {entity}",
         "resume": "Wznów {entity}",
         "update": "Zaktualizuj {entity}"
@@ -36661,9 +36677,10 @@
     },
     "claim": {
       "name": "Dowód {n}, {step}",
-      "notAvailable": "Dowód niedostępny w tym widoku",
-      "citation": "Cytat {n}, zapytanie {n}, {rows}",
-      "range": "Cytaty od {from} do {to}"
+      "sourceName": "Źródło {n}: {title}",
+      "sourceRange": "Źródła od {from} do {to}",
+      "sources": "Źródła",
+      "sourcesCount": "Źródła ({count})"
     },
     "client": {
       "copyManually": "Nie udało się skopiować. Zaznacz tekst i skopiuj go.",
@@ -36692,7 +36709,9 @@
           "dashboards": "Pulpity",
           "pipelines": "Potoki",
           "streams": "Strumienie",
-          "agents": "Agenci"
+          "agents": "Agenci",
+          "page": "Na tej stronie",
+          "recent": "Ostatnie"
         },
         "kind": {
           "alerts": "alerty",
@@ -36745,6 +36764,8 @@
       "followUpAt": "Zadaj pytanie uzupełniające · {'@'}, aby dodać kontekst",
       "queued": "{count} w kolejce",
       "promptCap": "Osiągnięto limit wiadomości · {max} znaków",
+      "promptCount": "{count} z {max} znaków",
+      "promptOver": "Za długa o {over} znak. Skróć ją, aby wysłać. | Za długa o {over} znaków. Skróć ją, aby wysłać.",
       "queuedEdit": "Edytuj",
       "steerPlaceholder": "Pokieruj tym uruchomieniem",
       "strip": {
@@ -36765,8 +36786,11 @@
         "busyFor": "Zajęte · wyślij ponownie za {s} s",
         "pasteInline": "Wklej do wiadomości",
         "runningQueues": "Odpowiedź w toku · Enter dodaje do kolejki",
-        "escToStop": "Naciśnij ponownie Esc, aby zatrzymać"
+        "escToStop": "Naciśnij ponownie Esc, aby zatrzymać",
+        "editing": "Edytowanie wiadomości {n}"
       },
+      "editHelper": "Edytowanie wiadomości {n}. Wyślij doda ją jako nową wiadomość, a Anuluj przywróci Twój szkic.",
+      "queueLabel": "Dodaj wiadomość do kolejki",
       "queuedSentence": "Twoja następna wiadomość zostanie wysłana po zakończeniu tej odpowiedzi.",
       "queuedAlreadySentence": "Jedna wiadomość jest już w kolejce.",
       "queue": {
@@ -37000,6 +37024,7 @@
       "addLogRow": "Dodaj wiersz logu do czatu",
       "addPanel": "Dodaj panel do czatu",
       "addPreviewRow": "Dodaj wiersz podglądu do czatu",
+      "addQuery": "Dodaj zapytanie do czatu",
       "addRecord": "Dodaj wiersz logu do czatu",
       "addSeries": "Dodaj serię do czatu",
       "addSpan": "Dodaj span do czatu",
@@ -37052,6 +37077,7 @@
       "title": {
         "dependency": "Zależność · {name}",
         "emptyResult": "Puste wyniki · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "Skonfiguruj pozyskiwanie danych",
         "setUpTracing": "Skonfiguruj tracing"
       },
@@ -37494,7 +37520,7 @@
       "announceFailed": "Nie udało się udzielić odpowiedzi: {title}.",
       "announceNeedsYou": "{product} wymaga Twojej uwagi: {title}.",
       "announceReady": "Odpowiedź gotowa: {title}.",
-      "announceWorkingElsewhere": "Trwa odpowiadanie w innej karcie: {title}.",
+      "announceWorkingElsewhere": "Odpowiadanie w innej sesji: {title}.",
       "answeringName": "{product}, odpowiada",
       "answeringNameOpen": "{product}, odpowiada, otwarty",
       "enterpriseName": "{product}, funkcja Enterprise i Cloud",
@@ -37571,7 +37597,7 @@
       "deleted": "Czat usunięty",
       "details": "Szczegóły",
       "download": "Pobierz",
-      "exportMarkdown": "Eksportuj Markdown",
+      "downloadAs": "Pobierz {format}",
       "downloadAll": "Pobierz wszystko",
       "downloadFailed": "Nie udało się utworzyć pliku do pobrania",
       "downloaded": "Pobrano",
@@ -37771,6 +37797,7 @@
       "firstVersion": "To pierwsza wersja",
       "imageRemoved": "Usunięto obraz z witryny zewnętrznej",
       "latestVersion": "To najnowsza wersja",
+      "loadingAnswer": "Wczytywanie odpowiedzi",
       "meta": "{who} · {time}",
       "more": "Więcej działań",
       "nextVersion": "Następna wersja",
@@ -37778,6 +37805,8 @@
       "openImage": "Otwórz obraz {name}",
       "previousVersion": "Poprzednia wersja",
       "regenerate": "Wygeneruj ponownie",
+      "showLess": "Pokaż mniej",
+      "showMore": "Pokaż więcej",
       "tableName": "Tabela",
       "versionName": "Wersja {n} z {count}",
       "versionOf": "{n} z {count}",
@@ -37794,7 +37823,18 @@
       "branchTitle": "Odgałęzienie od {title}",
       "branchedFrom": "Odgałęziono od",
       "branchFailed": "Nie udało się rozgałęzić tego czatu",
-      "newTag": "Nowe"
+      "newTag": "Nowe",
+      "helpful": "Pomocne",
+      "notHelpful": "Niepomocne",
+      "notHelpfulBecause": "Niepomocne: {reason}",
+      "whatWentWrong": "Co poszło nie tak?",
+      "feedbackFailed": "Nie udało się zapisać opinii. Spróbuj ponownie.",
+      "feedbackReason": {
+        "wrongData": "Błędne dane",
+        "wrongQuery": "Błędne zapytanie",
+        "tooSlow": "Zbyt wolno",
+        "other": "Inne"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37867,7 +37907,8 @@
       "run": "Uruchom",
       "running": "Uruchamianie… · {n} s",
       "stop": "Zatrzymaj",
-      "openAll": "Otwórz w {explorer} wszystkie {count}"
+      "openAll": "Otwórz w {explorer} wszystkie {count}",
+      "openRange": "Otwórz w {explorer} · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -37945,6 +37986,7 @@
       "managerTitle": "Udostępnione linki",
       "never": "Nigdy",
       "noStoredMessages": "Ten czat nie ma jeszcze zapisanych wiadomości, więc nie można go udostępnić.",
+      "turnedOffForOrg": "Twoja organizacja wyłączyła ten rodzaj linku.",
       "notSavedBlocked": "Najnowsza odpowiedź tego czatu nie jest zapisana, więc nie można go jeszcze udostępnić.",
       "nothingToShare": "Najpierw wyślij wiadomość",
       "offline": "Jesteś offline",
@@ -38047,8 +38089,8 @@
       "updated": "Zaktualizowano o nowe wiadomości"
     },
     "shell": {
-      "answeringElsewhere": "Odpowiada w innej karcie",
-      "answeringElsewherePolling": "Nadal odpowiada w innej karcie",
+      "answeringElsewhere": "Odpowiadanie w innej sesji",
+      "answeringElsewherePolling": "Nadal trwa odpowiadanie w innej sesji",
       "answeringHerePolling": "Nadal odpowiada",
       "approvalElsewhere": "Oczekuje na Twoje zatwierdzenie w innej karcie",
       "approvalNotAnswerableHere": "Oczekuje na Twoje zatwierdzenie w innej karcie",
@@ -38209,7 +38251,17 @@
       "streams": "{count} strumień | {count} strumieni",
       "summary": "{count} krok | {count} kroków",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · Wyświetlono {shown} z {total} wierszy"
+      "windowShowing": "{from} → {to} · Wyświetlono {shown} z {total} wierszy",
+      "work": {
+        "listed": "wyświetlono strumienie",
+        "schema": "odczytano schemat dla {stream}",
+        "schemas": "odczytano {count} schemat | odczytano {count} schematów",
+        "queries": "uruchomiono {count} zapytanie | uruchomiono {count} zapytań",
+        "commands": "uruchomiono {count} polecenie | uruchomiono {count} poleceń",
+        "changes": "wprowadzono {count} zmianę | wprowadzono {count} zmian",
+        "tools": "użyto {count} narzędzia | użyto {count} narzędzi",
+        "failed": "{count} krok nie powiódł się | {count} kroków nie powiodło się"
+      }
     },
     "strip": {
       "review": "Prośba o przegląd",
@@ -38217,7 +38269,6 @@
       "reviewLabel": "Przejrzyj"
     },
     "thread": {
-      "delete": "Usuń czat",
       "download": "Pobierz",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38233,7 +38284,6 @@
       "windowsFull": "Zamknij czat, aby rozpocząć nowy",
       "newChatTitle": "Nowy czat",
       "notSaved": "Nie zapisano",
-      "pin": "Przypnij",
       "rename": "Zmień nazwę",
       "renameFailed": "Nie udało się zmienić nazwy czatu",
       "renameLabel": "Tytuł czatu",
@@ -38242,7 +38292,6 @@
       "thisChat": "Ten czat",
       "renaming": "Zmienianie nazwy…",
       "titleCounter": "{count}/200",
-      "unpin": "Odepnij",
       "allChats": "Wszystkie czaty",
       "moreChats": "{count} więcej",
       "noOtherChats": "Brak innych czatów",
@@ -38361,7 +38410,7 @@
       "done": "Gotowe",
       "elapsedMinutes": "{m} min {s} s",
       "elapsedSeconds": "{n} s",
-      "elsewhere": "Odpowiada w innej karcie",
+      "elsewhere": "Odpowiadanie w innej sesji",
       "messageRestored": "Twoja wiadomość została przywrócona",
       "moreRunning": "{label} i {count} więcej",
       "noResponse": "Brak odpowiedzi przez {n} s",
@@ -38399,7 +38448,8 @@
       "dataAge": "Dane sprzed {age}",
       "rerun": "Uruchom ponownie",
       "stoppedAfter": "Zatrzymano po {n} kroku, niekompletne | Zatrzymano po {n} krokach, niekompletne",
-      "stoppedIncomplete": "Zatrzymano, niekompletne"
+      "stoppedIncomplete": "Zatrzymano, niekompletne",
+      "stoppedElsewhere": "Zatrzymano w innej sesji"
     },
     "voice": {
       "allowTitle": "Zezwól na mikrofon",
@@ -38453,6 +38503,7 @@
         "ask": "Zapytaj",
         "inputName": "Zapytaj {product}",
         "recentThreads": "Ostatnie rozmowy",
+        "recentChatName": "{title}, {detail}",
         "askEmpty": "Wpisz pytanie lub załącz obraz, aby zapytać",
         "askInWindow": "Zapytaj w oknie pływającym"
       },
@@ -38657,6 +38708,7 @@
       "summary": "Prompt podsumowania",
       "full": "Cała rozmowa",
       "generating": "Generowanie podsumowania…",
+      "preparing": "Przygotowywanie rozmowy…",
       "partial": "Podsumowano ostatnie {used} z {total} tur",
       "partialCut": "Podsumowano część najnowszej tury; jest zbyt długa, by uwzględnić ją w całości",
       "disclaimer": "Funkcja eksperymentalna. Sprawdź tekst przed wklejeniem. Sekrety są widoczne jako [redacted].",
@@ -38685,7 +38737,8 @@
       "incident": "Incydent",
       "details": "Szczegóły",
       "repeated": "×{count}",
-      "repeatedName": "{count} razy z rzędu"
+      "repeatedName": "{count} razy z rzędu",
+      "noSteps": "Brak kroków dla tej odpowiedzi"
     }
   },
   "llmObservability": {

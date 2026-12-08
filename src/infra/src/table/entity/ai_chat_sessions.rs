@@ -41,7 +41,8 @@ pub struct Model {
     /// A fork's seed as JSON (`{owner_name, as_of, turns}`), copied when the fork was made.
     #[sea_orm(column_type = "Text", nullable)]
     pub seed: Option<String>,
-    /// The chat's typed prompts, lowercased and capped, that `q` searches besides the title.
+    /// The chat's typed prompts, steers and answer starts, lowercased and capped, that `q`
+    /// searches besides the title.
     #[sea_orm(column_type = "Text", nullable)]
     pub search_text: Option<String>,
     /// A branch's source as JSON (`{session_id, turn_id, title}`), copied when it was branched.

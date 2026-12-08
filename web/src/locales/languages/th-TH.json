@@ -8217,7 +8217,7 @@
       "keepDraft": "Keep draft",
       "addPanelDot": "Add panel · unsaved draft",
       "panelDot": "Unsaved changes in this browser",
-      "panelActionsDot": "Panel actions · unsaved draft",
+      "panelActionsDot": "การดำเนินการสำหรับ {title} · ฉบับร่างที่ยังไม่ได้บันทึก",
       "keepFailed": "The draft could not be kept because this browser's storage is full or unavailable. Save the panel or discard your changes.",
       "panelMissingOnSave": "This panel no longer exists on the dashboard. Reload the dashboard and add it again."
     },
@@ -10100,7 +10100,9 @@
       "exitAnnotationsMode": "Exit Annotations Mode",
       "addAnnotations": "Add Annotations",
       "dependentAdhocVariableWarning": "Some dynamic variables are not applied because the field is not present in the query's stream. Open Query Inspector to see all the details of the variables and queries executed to render this panel",
-      "refreshCacheReload": "Refresh Cache & Reload",
+      "refreshCacheReload": "รีเฟรชแคชและโหลดใหม่",
+      "editPanel": "แก้ไขพาเนล",
+      "actionsFor": "การดำเนินการสำหรับ {title}",
       "exploreCreateAlert": "สร้างการแจ้งเตือน",
       "exploreAddToDashboard": "เพิ่มไปยังแดชบอร์ด",
       "redirectingToLogs": "Redirecting to logs page",
@@ -10723,14 +10725,14 @@
     "refreshPanel": "Refresh Panel",
     "refreshToApplyVariables": "Refresh to apply latest variable changes",
     "refresh": "รีเฟรช",
-    "editLayout": "Edit Layout",
+    "editLayout": "แก้ไขเลย์เอาต์",
     "duplicate": "Duplicate",
-    "deletePanel": "Delete Panel",
-    "queryInspector": "Query Inspector",
+    "deletePanel": "ลบพาเนล",
+    "queryInspector": "ตัวตรวจสอบคิวรี",
     "downloadAsCSV": "Download as CSV",
     "downloadAsJSON": "Download as JSON",
-    "goToLogs": "Go To Logs",
-    "moveToAnotherTab": "Move To Another Tab",
+    "goToLogs": "ไปที่ล็อก",
+    "moveToAnotherTab": "ย้ายไปยังแท็บอื่น",
     "deletePanelTitle": "Delete Panel",
     "deletePanelMessage": "Are you sure you want to delete the {name} panel?",
     "movePanelTitle": "Move Panel to Another Tab",
@@ -10951,8 +10953,7 @@
       "openAlert": "เปิดการแจ้งเตือน",
       "creditsUsedUp": "เครดิต AI ถูกใช้หมดแล้ว จึงไม่ได้ส่งอะไรเลย",
       "firstRun": {
-        "title": "ยังไม่มีข้อมูล · ส่งล็อก เมทริกซ์ หรือเทรซชุดแรกของคุณ",
-        "note": "หน้าแรกจะเติมข้อมูลให้เองเมื่อมีบริการส่งข้อมูลเข้ามา: ตอนนี้และปัญหาโดยไม่มีการแจ้งเตือน การสร้างส่วนนี้ไม่ใช้ AI"
+        "title": "ยังไม่มีข้อมูล · ส่งล็อก เมทริกซ์ หรือเทรซชุดแรกของคุณ"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },
@@ -11216,22 +11217,22 @@
     "capabilities": {
       "query": {
         "title": "เขียนคิวรี",
-        "description": "SQL for logs, traces, RUM, or PromQL for metrics.",
+        "description": "SQL หรือ PromQL สำหรับล็อก เทรซ หรือเมทริกซ์",
         "prompt": "Help me write a query"
       },
       "incident": {
         "title": "ตรวจสอบปัญหา",
-        "description": "Root-cause across logs, traces, alerts — e.g. \"Why did gateway-5xx fire?\"",
+        "description": "การแจ้งเตือนเพื่อหาสาเหตุรากครอบคลุมล็อกและเทรซ",
         "prompt": "Help me investigate an incident"
       },
       "dashboard": {
         "title": "สร้างแดชบอร์ด",
-        "description": "From a topic — e.g. \"K8s node health: CPU, memory, restarts\". Also creates panels.",
+        "description": "แดชบอร์ดและพาเนลจากหัวข้อ",
         "prompt": "Help me build a dashboard or panel"
       },
       "alert": {
         "title": "สร้างการแจ้งเตือน",
-        "description": "Threshold or scheduled alerts, and ingest-time VRL pipelines.",
+        "description": "การแจ้งเตือนและไปป์ไลน์ VRL ขณะนำเข้าข้อมูล",
         "prompt": "Help me create an alert or pipeline"
       }
     },
@@ -35794,6 +35795,7 @@
     "offline": "ออฟไลน์ ยังดูการเข้าชมล่าสุดได้",
     "sourceUnavailable": "ทรัพยากรประเภทนี้ไม่พร้อมใช้งาน",
     "emptyHelp": "ป้อนชื่อหรือ ID เพื่อค้นหา",
+    "askAutobot": "ถาม @:{'brand.autobot'}: {question}",
     "globalShortcut": "เปิดการค้นหาทั่วระบบ",
     "trigger": "ค้นหาหรือไปที่…",
     "allTypes": "ทั้งหมด",
@@ -35918,6 +35920,7 @@
     "connectionPicker": {
       "whatIsMcp": "MCP คือชุดเครื่องมือที่เชื่อมต่อ AutoResolve เข้ากับระบบ เช่น คลัสเตอร์หรือบริการโฮสต์โค้ด เพื่อให้สามารถอ่านข้อมูลและทำการเปลี่ยนแปลงได้.",
       "docs": "การทำงานของชุดเครื่องมือ",
+      "addToolset": "เพิ่มชุดเครื่องมือ",
       "chooseOne": "เลือก MCP อย่างน้อยหนึ่งรายการ",
       "upTo": "สูงสุด {mcps}",
       "noneYouCanUse": "ไม่มี MCP ที่คุณใช้งานได้ โปรดขอสิทธิ์การเข้าถึงจากผู้ดูแลระบบใน การจัดการสิทธิ์ (IAM) › บทบาท",
@@ -36371,6 +36374,8 @@
       "undoUnconfirmed": "ส่งคำสั่งเลิกทำแล้ว แต่ไม่สามารถยืนยันผลลัพธ์ได้",
       "undoing": "กำลังเลิกทำ…",
       "undone": "เลิกทำแล้ว · กู้คืน {name} แล้ว",
+      "undoneCreate": "เลิกทำแล้ว · ลบ {name} แล้ว",
+      "undoneMark": "เลิกทำแล้ว",
       "you": "คุณ"
     },
     "announce": {
@@ -36387,7 +36392,7 @@
       "closedRunning": "{product} ปิดแล้ว ยังคงตอบอยู่ในเบื้องหลัง.",
       "floated": "{title} เป็นหน้าต่างลอยแล้ว.",
       "madeRoom": "{title} ถูกย้ายไปยังถาดเพื่อให้มีพื้นที่ว่าง.",
-      "minimised": "{title} ย่อไปยังถาดแล้ว.",
+      "minimised": "ย่อ {title} ลงถาดแล้ว",
       "moveCancelled": "ยกเลิกการย้ายแล้ว.",
       "moveStarted": "กำลังย้าย {title}. ใช้ปุ่มลูกศรเพื่อย้าย. กด Enter เพื่อวางตำแหน่ง และกด Escape เพื่อคืนกลับ.",
       "narrower": "แคบลง.",
@@ -36521,8 +36526,19 @@
         "tool": "เสมอสำหรับ {tool}"
       },
       "seconds": "{count} วินาที | {count} วินาที",
+      "summary": {
+        "after": "หลังจากนั้น",
+        "disabled": "ปิดใช้งาน",
+        "enabled": "เปิดใช้งาน",
+        "gone": "หายไปสำหรับทุกคนใน {org}; ไม่สามารถย้อนกลับได้",
+        "goneNoOrg": "หายไปสำหรับทุกคน; ไม่สามารถย้อนกลับได้",
+        "now": "ตอนนี้",
+        "object": "{entity} {name}",
+        "what": "อะไร"
+      },
       "verb": {
         "create": "สร้าง {entity}",
+        "delete": "ลบ {entity}",
         "pause": "หยุดชั่วคราว {entity}",
         "resume": "ดำเนินการต่อ {entity}",
         "update": "อัปเดต {entity}"
@@ -36659,9 +36675,10 @@
     },
     "claim": {
       "name": "หลักฐาน {n}, {step}",
-      "notAvailable": "ไม่มีหลักฐานในมุมมองนี้",
-      "citation": "การอ้างอิง {n}, คิวรี {n}, {rows}",
-      "range": "การอ้างอิง {from} ถึง {to}"
+      "sourceName": "แหล่งที่มา {n}: {title}",
+      "sourceRange": "แหล่งที่มา {from} ถึง {to}",
+      "sources": "แหล่งที่มา",
+      "sourcesCount": "แหล่งที่มา ({count})"
     },
     "client": {
       "copyManually": "คัดลอกไม่ได้ โปรดเลือกข้อความแล้วคัดลอก.",
@@ -36690,7 +36707,9 @@
           "dashboards": "แดชบอร์ด",
           "pipelines": "ไปป์ไลน์",
           "streams": "สตรีม",
-          "agents": "เอเจนต์"
+          "agents": "เอเจนต์",
+          "page": "ในหน้านี้",
+          "recent": "ล่าสุด"
         },
         "kind": {
           "alerts": "การแจ้งเตือน",
@@ -36743,6 +36762,8 @@
       "followUpAt": "ถามคำถามต่อเนื่อง · {'@'} เพื่อเพิ่มบริบท",
       "queued": "{count} รายการในคิว",
       "promptCap": "ถึงขีดจำกัดข้อความแล้ว · {max} ตัวอักษร",
+      "promptCount": "{count} จาก {max} ตัวอักษร",
+      "promptOver": "ยาวเกิน {over} ตัวอักษร. ย่อให้สั้นลงเพื่อส่ง | ยาวเกิน {over} ตัวอักษร. ย่อให้สั้นลงเพื่อส่ง",
       "queuedEdit": "แก้ไข",
       "steerPlaceholder": "กำกับการทำงานนี้",
       "strip": {
@@ -36763,8 +36784,11 @@
         "busyFor": "ไม่ว่าง · ส่งอีกครั้งใน {s} วินาที",
         "pasteInline": "วางในข้อความ",
         "runningQueues": "กำลังสร้างคำตอบ · กด Enter เพื่อเข้าคิว",
-        "escToStop": "กด Esc อีกครั้งเพื่อหยุด"
+        "escToStop": "กด Esc อีกครั้งเพื่อหยุด",
+        "editing": "กำลังแก้ไขข้อความ {n}"
       },
+      "editHelper": "กำลังแก้ไขข้อความ {n} การส่งจะเพิ่มเป็นข้อความใหม่ และการยกเลิกจะนำฉบับร่างของคุณกลับมา",
+      "queueLabel": "จัดคิวข้อความ",
       "queuedSentence": "ข้อความถัดไปของคุณจะถูกส่งเมื่อคำตอบนี้เสร็จสิ้น",
       "queuedAlreadySentence": "มีข้อความหนึ่งรายการอยู่ในคิวแล้ว",
       "queue": {
@@ -36998,6 +37022,7 @@
       "addLogRow": "เพิ่มแถวล็อกไปยังแชต",
       "addPanel": "เพิ่มพาเนลไปยังแชต",
       "addPreviewRow": "เพิ่มแถวตัวอย่างไปยังแชต",
+      "addQuery": "เพิ่มคิวรีไปยังแชท",
       "addRecord": "เพิ่มแถวล็อกไปยังแชต",
       "addSeries": "เพิ่มซีรีส์ไปยังแชต",
       "addSpan": "เพิ่มสแปนไปยังแชต",
@@ -37050,6 +37075,7 @@
       "title": {
         "dependency": "การพึ่งพา · {name}",
         "emptyResult": "ผลลัพธ์ว่างเปล่า · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "ตั้งค่าการนำเข้าข้อมูล",
         "setUpTracing": "ตั้งค่าการติดตามเทรซ"
       },
@@ -37492,7 +37518,7 @@
       "announceFailed": "ตอบไม่สำเร็จ: {title}.",
       "announceNeedsYou": "{product} ต้องการคุณ: {title}.",
       "announceReady": "คำตอบพร้อมแล้ว: {title}.",
-      "announceWorkingElsewhere": "กำลังตอบในแท็บอื่น: {title}.",
+      "announceWorkingElsewhere": "กำลังตอบในเซสชันอื่น: {title}",
       "answeringName": "{product} กำลังตอบ",
       "answeringNameOpen": "{product} กำลังตอบ, เปิดอยู่",
       "enterpriseName": "{product} ฟีเจอร์ Enterprise และ Cloud",
@@ -37569,7 +37595,7 @@
       "deleted": "ลบแชทแล้ว",
       "details": "รายละเอียด",
       "download": "ดาวน์โหลด",
-      "exportMarkdown": "ส่งออก Markdown",
+      "downloadAs": "ดาวน์โหลด {format}",
       "downloadAll": "ดาวน์โหลดทั้งหมด",
       "downloadFailed": "ไม่สามารถสร้างไฟล์ดาวน์โหลดได้",
       "downloaded": "ดาวน์โหลดแล้ว",
@@ -37769,6 +37795,7 @@
       "firstVersion": "นี่คือเวอร์ชันแรก",
       "imageRemoved": "รูปภาพจากเว็บไซต์ภายนอกถูกลบออกแล้ว",
       "latestVersion": "นี่คือเวอร์ชันล่าสุด",
+      "loadingAnswer": "กำลังโหลดคำตอบ",
       "meta": "{who} · {time}",
       "more": "การดำเนินการเพิ่มเติม",
       "nextVersion": "เวอร์ชันถัดไป",
@@ -37776,6 +37803,8 @@
       "openImage": "เปิดรูปภาพ {name}",
       "previousVersion": "เวอร์ชันก่อนหน้า",
       "regenerate": "สร้างใหม่",
+      "showLess": "แสดงน้อยลง",
+      "showMore": "แสดงเพิ่มเติม",
       "tableName": "ตาราง",
       "versionName": "เวอร์ชัน {n} จาก {count}",
       "versionOf": "{n} จาก {count}",
@@ -37792,7 +37821,18 @@
       "branchTitle": "สาขาของ {title}",
       "branchedFrom": "แตกสาขาจาก",
       "branchFailed": "ไม่สามารถแตกสาขาแชตนี้ได้",
-      "newTag": "ใหม่"
+      "newTag": "ใหม่",
+      "helpful": "มีประโยชน์",
+      "notHelpful": "ไม่มีประโยชน์",
+      "notHelpfulBecause": "ไม่มีประโยชน์: {reason}",
+      "whatWentWrong": "เกิดปัญหาอะไร?",
+      "feedbackFailed": "ไม่สามารถบันทึกความคิดเห็นของคุณได้ ลองอีกครั้ง",
+      "feedbackReason": {
+        "wrongData": "ข้อมูลผิด",
+        "wrongQuery": "คิวรีผิด",
+        "tooSlow": "ช้าเกินไป",
+        "other": "อื่นๆ"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37865,7 +37905,8 @@
       "run": "เรียกใช้",
       "running": "กำลังเรียกใช้… · {n} วินาที",
       "stop": "หยุด",
-      "openAll": "เปิดใน {explorer} สำหรับทั้งหมด {count}"
+      "openAll": "เปิดใน {explorer} สำหรับทั้งหมด {count}",
+      "openRange": "เปิดใน {explorer} · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -37943,6 +37984,7 @@
       "managerTitle": "ลิงก์ที่แชร์",
       "never": "ไม่เคย",
       "noStoredMessages": "แชทนี้ยังไม่มีข้อความที่บันทึกไว้ จึงไม่สามารถแชร์ได้",
+      "turnedOffForOrg": "องค์กรของคุณปิดลิงก์ประเภทนี้ไว้",
       "notSavedBlocked": "คำตอบล่าสุดของแชทนี้ยังไม่ได้บันทึก จึงยังไม่สามารถแชร์ได้",
       "nothingToShare": "ส่งข้อความก่อน",
       "offline": "คุณออฟไลน์อยู่",
@@ -38045,8 +38087,8 @@
       "updated": "อัปเดตด้วยข้อความใหม่แล้ว"
     },
     "shell": {
-      "answeringElsewhere": "กำลังตอบในแท็บอื่น",
-      "answeringElsewherePolling": "ยังคงตอบอยู่ในแท็บอื่น",
+      "answeringElsewhere": "กำลังตอบในเซสชันอื่น",
+      "answeringElsewherePolling": "ยังคงตอบในเซสชันอื่นอยู่",
       "answeringHerePolling": "ยังคงตอบอยู่",
       "approvalElsewhere": "กำลังรอการอนุมัติจากคุณในแท็บอื่น",
       "approvalNotAnswerableHere": "กำลังรอการอนุมัติจากคุณในแท็บอื่น",
@@ -38117,10 +38159,10 @@
     },
     "window": {
       "dropSidebar": "ปักหมุดเป็นแถบด้านข้าง",
-      "dropTray": "ย่อเล็กสุด",
+      "dropTray": "ย่อหน้าต่าง",
       "gripMove": "ย้ายหรือปรับขนาด {title}",
       "gripResize": "ปรับขนาด {title}",
-      "minimise": "ย่อไปที่ถาดระบบ",
+      "minimise": "ย่อลงถาด",
       "moveKeyboard": "ย้ายด้วยแป้นพิมพ์",
       "moveModeHint": "ลูกศรย้าย · Shift+ลูกศรปรับขนาด · Enter วาง · Esc ยกเลิก",
       "name": "{product}, {title}",
@@ -38207,7 +38249,17 @@
       "streams": "{count} สตรีม | {count} สตรีม",
       "summary": "{count} ขั้นตอน | {count} ขั้นตอน",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · แสดง {shown} จาก {total} แถว"
+      "windowShowing": "{from} → {to} · แสดง {shown} จาก {total} แถว",
+      "work": {
+        "listed": "แสดงรายการสตรีม",
+        "schema": "อ่านสคีมาของ {stream}",
+        "schemas": "อ่านสคีมา {count} รายการ | อ่านสคีมา {count} รายการ",
+        "queries": "เรียกใช้ {count} คิวรี | เรียกใช้ {count} คิวรี",
+        "commands": "เรียกใช้ {count} คำสั่ง | เรียกใช้ {count} คำสั่ง",
+        "changes": "เปลี่ยนแปลง {count} รายการ | เปลี่ยนแปลง {count} รายการ",
+        "tools": "ใช้ {count} เครื่องมือ | ใช้ {count} เครื่องมือ",
+        "failed": "{count} ขั้นตอนล้มเหลว | {count} ขั้นตอนล้มเหลว"
+      }
     },
     "strip": {
       "review": "คำขอตรวจสอบ",
@@ -38215,7 +38267,6 @@
       "reviewLabel": "ตรวจสอบ"
     },
     "thread": {
-      "delete": "ลบแชต",
       "download": "ดาวน์โหลด",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38231,7 +38282,6 @@
       "windowsFull": "ปิดแชตเพื่อเริ่มแชตใหม่",
       "newChatTitle": "แชตใหม่",
       "notSaved": "ยังไม่ได้บันทึก",
-      "pin": "ปักหมุด",
       "rename": "เปลี่ยนชื่อ",
       "renameFailed": "ไม่สามารถเปลี่ยนชื่อแชตได้",
       "renameLabel": "ชื่อแชต",
@@ -38240,7 +38290,6 @@
       "thisChat": "แชตนี้",
       "renaming": "กำลังเปลี่ยนชื่อ…",
       "titleCounter": "{count}/200",
-      "unpin": "เลิกปักหมุด",
       "allChats": "แชททั้งหมด",
       "moreChats": "อีก {count} รายการ",
       "noOtherChats": "ยังไม่มีแชทอื่น",
@@ -38359,7 +38408,7 @@
       "done": "เสร็จสิ้น",
       "elapsedMinutes": "{m} นาที {s} วินาที",
       "elapsedSeconds": "{n} วินาที",
-      "elsewhere": "กำลังตอบในแท็บอื่น",
+      "elsewhere": "กำลังตอบในเซสชันอื่น",
       "messageRestored": "ข้อความของคุณถูกกู้คืนแล้ว",
       "moreRunning": "{label} และอีก {count} รายการ",
       "noResponse": "ไม่มีการตอบสนองเป็นเวลา {n} วินาที",
@@ -38397,7 +38446,8 @@
       "dataAge": "ข้อมูลจาก {age} ที่ผ่านมา",
       "rerun": "รันอีกครั้ง",
       "stoppedAfter": "หยุดหลัง {n} ขั้นตอน ยังไม่สมบูรณ์ | หยุดหลัง {n} ขั้นตอน ยังไม่สมบูรณ์",
-      "stoppedIncomplete": "หยุดแล้ว ยังไม่สมบูรณ์"
+      "stoppedIncomplete": "หยุดแล้ว ยังไม่สมบูรณ์",
+      "stoppedElsewhere": "หยุดจากเซสชันอื่น"
     },
     "voice": {
       "allowTitle": "อนุญาตไมโครโฟน",
@@ -38451,6 +38501,7 @@
         "ask": "ถาม",
         "inputName": "ถาม {product}",
         "recentThreads": "แชตล่าสุด",
+        "recentChatName": "{title}, {detail}",
         "askEmpty": "พิมพ์คำถามหรือแนบรูปภาพเพื่อถาม",
         "askInWindow": "ถามในหน้าต่างลอย"
       },
@@ -38655,6 +38706,7 @@
       "summary": "พรอมต์สรุป",
       "full": "บทสนทนาทั้งหมด",
       "generating": "กำลังสร้างสรุป…",
+      "preparing": "กำลังเตรียมบทสนทนา…",
       "partial": "สรุป {used} รอบล่าสุดจากทั้งหมด {total} รอบ",
       "partialCut": "สรุปบางส่วนของรอบล่าสุดแล้ว เนื่องจากยาวเกินกว่าจะรวมไว้ทั้งหมด",
       "disclaimer": "ฟีเจอร์ทดลอง ตรวจสอบข้อความก่อนวาง ข้อมูลลับจะแสดงเป็น [redacted]",
@@ -38683,7 +38735,8 @@
       "incident": "เหตุการณ์",
       "details": "รายละเอียด",
       "repeated": "×{count}",
-      "repeatedName": "{count} ครั้งติดต่อกัน"
+      "repeatedName": "{count} ครั้งติดต่อกัน",
+      "noSteps": "ไม่มีขั้นตอนสำหรับคำตอบนี้"
     }
   },
   "llmObservability": {

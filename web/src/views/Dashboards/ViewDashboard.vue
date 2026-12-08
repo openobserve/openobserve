@@ -33,6 +33,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :data-kiosk="kioskMode ? 'true' : undefined"
     >
       <OPageLayout
+        ref="pageLayoutRef"
         bleed
         :main-panel="false"
         :header-class="
@@ -72,13 +73,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-if="!isFullscreen && !isEditingLayout"
             v-show="store.state.printMode !== true"
             variant="outline"
-            :size="isMobile ? 'icon-toolbar' : 'sm-toolbar'"
+            :size="iconOnlyActions ? 'icon-toolbar' : 'sm-toolbar'"
             @click="addPanelData"
             data-test="dashboard-panel-add"
             icon-left="add"
             :aria-label="hasNewPanelDraft ? t('dashboard.panelDraft.addPanelDot') : t('panel.add')"
           >
-            <template v-if="!isMobile">{{ t("panel.add") }}</template>
+            <template v-if="!iconOnlyActions">{{ t("panel.add") }}</template>
             <OTooltip
               :content="hasNewPanelDraft ? t('dashboard.panelDraft.addPanelDot') : t('panel.add')"
               shortcut-id="dashboardAddPanel"
@@ -146,18 +147,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OTooltip
               v-if="config.isEnterprise == 'true' && arePanelsLoading"
               :content="t('panel.cancel')"
-              :disabled="!isMobile"
+              :disabled="!iconOnlyActions"
             >
               <OButton
                 variant="cancel-query"
-                :size="isMobile ? 'icon-toolbar' : 'sm-toolbar'"
+                :size="iconOnlyActions ? 'icon-toolbar' : 'sm-toolbar'"
                 @click="cancelQuery"
                 :aria-label="t('panel.cancel')"
                 data-test="dashboard-cancel-btn"
-                :icon-left="isMobile ? 'cancel' : undefined"
+                :icon-left="iconOnlyActions ? 'cancel' : undefined"
               >
                 <!-- Both labels share one grid cell: Cancel keeps the Refresh width and still fits a longer translation. -->
-                <span v-if="!isMobile" class="grid items-center justify-items-center">
+                <span v-if="!iconOnlyActions" class="grid items-center justify-items-center">
                   <span
                     class="invisible col-start-1 row-start-1 flex items-center gap-1.5"
                     aria-hidden="true"
@@ -171,7 +172,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <OTooltip v-else :content="refreshTooltip" shortcut-id="dashboardRefresh">
               <OButton
                 :variant="refreshVariant"
-                :size="isMobile ? 'icon-toolbar' : 'sm-toolbar'"
+                :size="iconOnlyActions ? 'icon-toolbar' : 'sm-toolbar'"
                 @click="refreshData()"
                 :disabled="arePanelsLoading"
                 :loading="arePanelsLoading"
@@ -179,7 +180,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 data-test="dashboard-refresh-btn"
                 :icon-left="isAutoRunOn ? 'autorenew' : 'refresh'"
               >
-                <template v-if="!isMobile">{{ t("dashboard.viewDashboard.refresh") }}</template>
+                <template v-if="!iconOnlyActions">{{
+                  t("dashboard.viewDashboard.refresh")
+                }}</template>
               </OButton>
             </OTooltip>
             <ODropdown align="end" side="bottom">
@@ -230,13 +233,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             v-if="!isFullscreen && !isEditingLayout"
             v-show="store.state.printMode !== true"
             variant="outline"
-            :size="isMobile ? 'icon-toolbar' : 'sm-toolbar'"
+            :size="iconOnlyActions ? 'icon-toolbar' : 'sm-toolbar'"
             icon-left="edit"
             :aria-label="t('dashboard.layoutEdit.enter')"
             data-test="dashboard-edit-btn"
             @click="enterLayoutEdit"
           >
-            <template v-if="!isMobile">{{ t("dashboard.layoutEdit.edit") }}</template>
+            <template v-if="!iconOnlyActions">{{ t("dashboard.layoutEdit.edit") }}</template>
             <OTooltip :content="t('dashboard.layoutEdit.enter')" />
           </OButton>
           <template v-if="isEditingLayout">
@@ -330,8 +333,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :url="dashboardShareURL"
                 @copy:success="onDashboardShared"
                 variant="outline"
-                :size="isMobile ? 'icon-toolbar' : 'sm-toolbar'"
-                :show-label="!isMobile"
+                :size="iconOnlyActions ? 'icon-toolbar' : 'sm-toolbar'"
+                :show-label="!iconOnlyActions"
                 data-test="dashboard-share-btn"
               />
               <ODropdown
@@ -411,7 +414,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 <template #trigger>
                   <OButton
                     variant="outline"
-                    :size="isMobile ? 'icon-toolbar' : 'sm-toolbar'"
+                    :size="iconOnlyActions ? 'icon-toolbar' : 'sm-toolbar'"
                     icon-left="more-horiz"
                     :aria-label="
                       hasSettingsDraft
@@ -420,8 +423,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     "
                     data-test="dashboard-more-options-btn"
                   >
-                    <template v-if="!isMobile">{{ t("search.menuMore") }}</template>
-                    <OTooltip v-if="isMobile" :content="t('common.moreOptions')" />
+                    <template v-if="!iconOnlyActions">{{ t("search.menuMore") }}</template>
+                    <OTooltip v-if="iconOnlyActions" :content="t('common.moreOptions')" />
                     <EditorDraftDot
                       v-if="hasSettingsDraft"
                       corner
@@ -856,6 +859,9 @@ import PlaylistHoldingCard from "@/components/dashboards/kiosk/PlaylistHoldingCa
 import { pingBackend } from "@/services/health";
 import { raw } from "@/types/i18n";
 
+// Narrower than this page width, the labelled actions and the title no longer share one row, so the labels go.
+const LABELLED_ACTIONS_REM = 70;
+
 const DashboardJsonEditor = defineAsyncComponent(() => {
   return import("./DashboardJsonEditor.vue");
 });
@@ -905,6 +911,29 @@ export default defineComponent({
   setup() {
     const { t } = useI18nTyped();
     const { isMobile } = useBreakpoint();
+    // The page column, not the viewport, decides: the assistant's side panel narrows it on a wide screen.
+    const pageLayoutRef = ref(null);
+    const pageWidth = ref(Number.POSITIVE_INFINITY);
+    let pageObserver: ResizeObserver | null = null;
+    onMounted(() => {
+      const page = pageLayoutRef.value?.$el?.closest?.('[class~="@container/page"]');
+      if (!page || typeof ResizeObserver === "undefined") return;
+      const measure = () => {
+        // A zero width means the kept-alive page is hidden, not narrow.
+        if (page.clientWidth) pageWidth.value = page.clientWidth;
+      };
+      measure();
+      pageObserver = new ResizeObserver(measure);
+      pageObserver.observe(page);
+    });
+    onUnmounted(() => pageObserver?.disconnect());
+    const iconOnlyActions = computed(
+      () =>
+        isMobile.value ||
+        pageWidth.value <
+          LABELLED_ACTIONS_REM *
+            (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16),
+    );
     const route = useRoute();
     const router = useRouter();
     const store = useStore();
@@ -1378,7 +1407,11 @@ export default defineComponent({
         if (missingReason ? playlistReporters.missing(missingReason) : playlistReporters.error()) {
           return;
         }
-        showErrorNotification(error?.message || t("dashboard.viewDashboard.failedToLoadDashboard"));
+        showErrorNotification(
+          missingReason === "notFound"
+            ? t("dashboard.viewDashboard.dashboardNotFound")
+            : error?.message || t("dashboard.viewDashboard.failedToLoadDashboard"),
+        );
         goBackToDashboardList();
         return;
       }
@@ -3021,6 +3054,8 @@ export default defineComponent({
 
     return {
       isMobile,
+      pageLayoutRef,
+      iconOnlyActions,
       currentDashboardData,
       dashboardRemountKey,
       toggleFullscreen,

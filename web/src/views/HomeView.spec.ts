@@ -100,13 +100,13 @@ vi.mock("@/components/ai-assistant/welcome/AssistantLauncher.vue", () => ({
   __esModule: true,
   default: { name: "AssistantLauncher", template: '<div data-test="assistant-launcher-stub" />' },
 }));
-vi.mock("@/views/home/AgentHomeFirstRun.vue", () => ({
-  __esModule: true,
-  default: { name: "AgentHomeFirstRun", template: '<div data-test="agent-home-first-run-stub" />' },
-}));
 vi.mock("@/views/home/AssistantHomeTab.vue", () => ({
   __esModule: true,
-  default: { name: "AssistantHomeTab", template: '<div data-test="assistant-home-tab-stub" />' },
+  default: {
+    name: "AssistantHomeTab",
+    props: { noData: Boolean },
+    template: '<div data-test="assistant-home-tab-stub" />',
+  },
 }));
 vi.mock("@/views/AssistantView.vue", () => ({
   __esModule: true,
@@ -712,8 +712,8 @@ describe("HomeView", () => {
       await flushPromises();
 
       expect(activeTab()).toBe("ai");
-      // No user data yet, so the kept AI tab shows its first-run state.
-      expect(has("home-ai-first-run")).toBe(true);
+      // No user data yet, so the kept AI tab adds its no-data note.
+      expect(wrapper.getComponent({ name: "AssistantHomeTab" }).props("noData")).toBe(true);
     });
 
     it("leaves a saved Usage tab alone", async () => {
@@ -1133,6 +1133,20 @@ describe("HomeView", () => {
         );
       });
 
+      it("goes back to the AI tab's Ask box when the selected AI tab is picked again (#12)", async () => {
+        reactive(wide).value = false;
+        await router.replace({ name: "home", query: { tab: "ai", thread: "abc" } });
+        wrapper = mountHome();
+        await resolveKey("k1");
+        expect(has("home-full-thread")).toBe(true);
+        await wrapper.get('[data-test="home-tab-ai"]').trigger("click");
+        await flushPromises();
+        expect(router.currentRoute.value.query.thread).toBeUndefined();
+        expect(router.currentRoute.value.query.tab).toBe("ai");
+        expect(has("home-full-thread")).toBe(false);
+        expect(has("assistant-home-tab-stub")).toBe(true);
+      });
+
       it("drops the thread when the user leaves the AI tab", async () => {
         await router.replace({ name: "home", query: { tab: "ai", thread: "abc" } });
         wrapper = mountHome();
@@ -1217,30 +1231,46 @@ describe("HomeView", () => {
     describe("the first-data layout", () => {
       afterEach(() => contextRegistry.cleanup());
 
-      it("shows the first-run state above the hero in the AI tab and tells the assistant there is no data", async () => {
+      // An org with no stream lands on Overview, so the AI tab is the one a link names.
+      const openEmptyAiTab = async (flag: boolean) => {
         localStorage.removeItem("o2_home_active_tab");
-        setFlag(true);
+        setFlag(flag);
         store.commit("setConfig", { ...store.state.zoConfig, ai_enabled: true });
-        panel.layout = "status";
+        orgData.initial = false;
+        await router.replace({ name: "home", query: { home_tab: "ai" } });
         wrapper = mountHome();
         await resolveKey("k1");
         await settleAsync();
-        expect(has("home-first-data-hero")).toBe(true);
-        expect(has("agent-home-first-run-stub")).toBe(true);
-        expect(wrapper.findAllComponents({ name: "AssistantLauncher" })).toHaveLength(0);
-        const page = await contextRegistry.getActiveContext();
-        expect(page?.homeNoData).toBe(true);
-        expect(page?.page).toBeUndefined();
-        wrapper.unmount();
-        expect((await contextRegistry.getActiveContext())?.homeNoData).toBeUndefined();
+      };
+
+      afterEach(async () => {
+        orgData.initial = true;
+        await router.replace({ path: "/" }).catch(() => undefined);
       });
 
-      it("C-09: the first-run state gives a question no Home range, so it goes over the chip's window", async () => {
+      it.each([true, false])(
+        "with the takeover flag %s, keeps the assistant home in an empty org's AI tab with a no-data note, and tells the assistant",
+        async (flag) => {
+          panel.layout = "status";
+          await openEmptyAiTab(flag);
+          expect(has("home-ai-panel")).toBe(true);
+          expect(wrapper.getComponent({ name: "AssistantHomeTab" }).props("noData")).toBe(true);
+          expect(has("first-data-panel-stub")).toBe(false);
+          expect(has("home-first-data-hero")).toBe(false);
+          const page = await contextRegistry.getActiveContext();
+          expect(page?.homeNoData).toBe(true);
+          expect(page?.page).toBeUndefined();
+          wrapper.unmount();
+          expect((await contextRegistry.getActiveContext())?.homeNoData).toBeUndefined();
+        },
+      );
+
+      it("C-09: the empty org's AI tab gives a question no Home range, so it goes over the chip's window", async () => {
         localStorage.removeItem("o2_home_active_tab");
         setFlag(true);
         store.commit("setConfig", { ...store.state.zoConfig, ai_enabled: true });
-        panel.layout = "status";
-        await router.replace({ name: "home", query: { period: "7d" } });
+        orgData.initial = false;
+        await router.replace({ name: "home", query: { home_tab: "ai", period: "7d" } });
         wrapper = mountHome();
         await resolveKey("k1");
         await settleAsync();
@@ -1248,65 +1278,34 @@ describe("HomeView", () => {
         expect(
           String(gt("assistant.context.time.past", { period: timeRangeShortText(window) })),
         ).toBe("Past 15 min");
-        await router.replace({ path: "/" }).catch(() => undefined);
       });
 
-      it("shows the first-run state in the AI tab of an empty org without the takeover flag", async () => {
-        localStorage.removeItem("o2_home_active_tab");
-        setFlag(false);
-        store.commit("setConfig", { ...store.state.zoConfig, ai_enabled: true });
-        orgData.initial = false;
-        // An org with no stream lands on Overview, so the AI tab is the one a link names.
-        await router.replace({ name: "home", query: { home_tab: "ai" } });
-        try {
+      it.each(["card", "forbidden", "pending"])(
+        "never wraps the AI tab in the first-data panel when its layout is %s",
+        async (layout) => {
+          panel.layout = layout;
+          await openEmptyAiTab(true);
+          expect(has("home-ai-panel")).toBe(true);
+          expect(has("first-data-panel-stub")).toBe(false);
+          expect(has("home-skeleton-stub")).toBe(false);
+          expect(has("home-no-access-empty-state")).toBe(false);
+        },
+      );
+
+      it.each([true, false])(
+        "with the takeover flag %s, keeps the AI tab note-free for an org with data",
+        async (flag) => {
+          localStorage.removeItem("o2_home_active_tab");
+          setFlag(flag);
+          store.commit("setConfig", { ...store.state.zoConfig, ai_enabled: true });
           wrapper = mountHome();
           await resolveKey("k1");
           await settleAsync();
-          expect(has("home-ai-first-run")).toBe(true);
-          expect(has("agent-home-first-run-stub")).toBe(true);
-          expect(has("home-ai-panel")).toBe(false);
-          expect((await contextRegistry.getActiveContext())?.homeNoData).toBe(true);
-        } finally {
-          orgData.initial = true;
-          await router.replace({ path: "/" }).catch(() => undefined);
-        }
-      });
-
-      it.each([
-        [true, 1],
-        [false, 0],
-      ])("first-run layout at lg width %s shows %i Chats aside", async (isWide, count) => {
-        localStorage.removeItem("o2_home_active_tab");
-        setFlag(false);
-        store.commit("setConfig", { ...store.state.zoConfig, ai_enabled: true });
-        orgData.initial = false;
-        reactive(wide).value = isWide;
-        await router.replace({ name: "home", query: { home_tab: "ai" } });
-        try {
-          wrapper = mountHome();
-          await resolveKey("k1");
-          await settleAsync();
-          expect(has("home-ai-first-run")).toBe(true);
-          const rails = wrapper.findAll('[data-test="assistant-home-chats"]');
-          expect(rails).toHaveLength(count);
-          if (count) expect(rails[0].classes()).toEqual(HOME_RAIL_CLASS.split(" "));
-        } finally {
-          reactive(wide).value = true;
-          orgData.initial = true;
-          await router.replace({ path: "/" }).catch(() => undefined);
-        }
-      });
-
-      it("keeps the normal AI tab for an org with data when the takeover flag is off", async () => {
-        localStorage.removeItem("o2_home_active_tab");
-        setFlag(false);
-        store.commit("setConfig", { ...store.state.zoConfig, ai_enabled: true });
-        wrapper = mountHome();
-        await resolveKey("k1");
-        await settleAsync();
-        expect(has("home-ai-first-run")).toBe(false);
-        expect(has("agent-home-first-run-stub")).toBe(false);
-      });
+          expect(has("home-ai-panel")).toBe(true);
+          expect(wrapper.getComponent({ name: "AssistantHomeTab" }).props("noData")).toBe(false);
+          expect((await contextRegistry.getActiveContext())?.homeNoData).toBeUndefined();
+        },
+      );
     });
 
     const resolveKey = async (key: string) => {

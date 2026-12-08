@@ -48,19 +48,24 @@ describe("chatSearch", () => {
     expect(titleWindow(solid, "nginx")).toBe(`…${"x".repeat(16)}nginx`);
   });
 
-  it("reads a stored chat's prompts and answer text, skipping tool frames and empty turns", () => {
+  it("reads a stored chat's prompts, steers and answer text, skipping tool frames and empty turns", () => {
     const turns = [
       {
         user: { text: "list my streams" },
         frames: [
           { type: "message_delta", content: "You have " },
           { type: "tool_call", content: "ignored" },
+          { type: "steer", steer_id: "stg_1", text: "only the eu ones" },
           { type: "message_delta", content: "47 streams." },
         ],
       },
       { user: null, frames: [] },
     ];
-    expect(turnTexts(turns as never)).toEqual(["list my streams", "You have 47 streams."]);
+    expect(turnTexts(turns as never)).toEqual([
+      "list my streams",
+      "only the eu ones",
+      "You have 47 streams.",
+    ]);
   });
 
   it("cuts one line around the first match, with an ellipsis on each cut side", () => {
