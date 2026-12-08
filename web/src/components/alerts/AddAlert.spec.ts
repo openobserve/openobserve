@@ -2587,6 +2587,25 @@ describe("AddAlert (OForm owner)", () => {
       await again;
     });
 
+    it("Count events per group keeps the limit typed before the Where and sends it as the group count, not the alert gate", async () => {
+      wrapper = mountAlert();
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("stream_name", "payments");
+      await flushPromises();
+      await wrapper.vm.onIntentPending({ intent: "countWhere" });
+      wrapper.vm.form.setFieldValue("trigger_condition.threshold", 5);
+      const slots = { field: "status", values: ["failed"], groups: ["payment_gateway"] };
+      const fill = buildEventFill("countWhere", slots, { stream: "payments", id: () => "g1" });
+      await wrapper.vm.applyIntent({ fill, label: "Count" });
+      await flushPromises();
+      const values = wrapper.vm.form.state.values;
+      expect(values.query_condition.aggregation).toMatchObject({
+        multi_alert: true,
+        having: { column: "payment_gateway", operator: ">=", value: 5 },
+      });
+      expect(values.trigger_condition).toMatchObject({ operator: ">=", threshold: 1 });
+    });
+
     it.each([
       ["a new alert", {}, {}, true, true],
       ["a new alert on a phone", {}, {}, false, false],

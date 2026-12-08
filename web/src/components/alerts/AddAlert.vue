@@ -2785,9 +2785,21 @@ export default defineComponent({
     };
 
     const applyIntent = async ({ fill, label }: { fill: IntentFill; label: I18nText }) => {
-      const carried = carriedThreshold(appliedIntent.value?.fill, fill, (path) =>
+      // Before any fill, Count events is the plain count, so its threshold carries like a fill's.
+      const plainBefore =
+        fill.intent === "countWhere" && plainCount.value
+          ? { ...fill, values: { "query_condition.type": "custom" } }
+          : null;
+      const carried = carriedThreshold(appliedIntent.value?.fill ?? plainBefore, fill, (path) =>
         get(alertForm.formData.value, path),
       );
+      // Per-group alerts fire on any breaching group, so the server accepts only an "at least 1" gate.
+      const perGroup =
+        (fill.values["query_condition.aggregation"] as { multi_alert?: boolean } | null)
+          ?.multi_alert || fill.values["query_condition.promql_multi_alert"];
+      const gate = perGroup
+        ? { "trigger_condition.operator": ">=", "trigger_condition.threshold": 1 }
+        : {};
       holdBaseline();
       restoreIntent();
       builtByHand.value = false;
@@ -2796,7 +2808,7 @@ export default defineComponent({
         intentPaths.add("query_condition.type");
         onAlertTypeChange(fill.howItChecks);
       }
-      Object.entries({ ...fill.values, ...carried }).forEach(([path, value]) => {
+      Object.entries({ ...fill.values, ...gate, ...carried }).forEach(([path, value]) => {
         intentPaths.add(path);
         alertForm.setF(path, cloneDeep(value));
       });
