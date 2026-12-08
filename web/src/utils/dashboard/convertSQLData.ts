@@ -423,6 +423,13 @@ export const convertMultiSQLData = async (
         gauge._queryIndex = panelQueryIndex;
       });
     }
+    // The tagging after the merge never reaches a metric cell: several results return from the metric
+    // merge first, and a lone result's cell has no series name, so it reads as an annotation.
+    if (panelSchema.type === "metric") {
+      options.at(-1)?.options?.series?.forEach((cell: { _queryIndex?: number }) => {
+        cell._queryIndex = i;
+      });
+    }
   }
 
   const isAnnotationSeries = (series: any) => {

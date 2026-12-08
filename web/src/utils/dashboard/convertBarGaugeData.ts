@@ -61,6 +61,8 @@ export interface BarGaugeItem {
   max: number;
   color: string;
   text: string;
+  /** The shown query the dial came from; a gauge has no time shift, so it is also its drawn result. */
+  queryIndex: number;
 }
 
 /** A stretch of the range drawn in one colour; without thresholds the whole range is one band. */
@@ -180,17 +182,15 @@ export const barGaugeItems = (gaugeOptions: any, panelSchema: any): BarGaugeItem
       const name = String(item.name ?? "") || (fallbackNames[queryIndex] ?? "");
       const shown = String(overrides.displayName(name));
       return {
+        name,
+        label: shown.trim() ? shown : GAUGE_EMPTY_GROUP_NAME,
+        rawName: item.rawName,
+        value,
+        min: toNumber(gauge.min) ?? 0,
+        max: toNumber(gauge.max) ?? 100,
+        color: item.itemStyle?.color,
+        text,
         queryIndex,
-        item: {
-          name,
-          label: shown.trim() ? shown : GAUGE_EMPTY_GROUP_NAME,
-          rawName: item.rawName,
-          value,
-          min: toNumber(gauge.min) ?? 0,
-          max: toNumber(gauge.max) ?? 100,
-          color: item.itemStyle?.color,
-          text,
-        },
       };
     });
   // An aggregate without ORDER BY comes back in any order, so name order keeps a refreshing panel steady.
@@ -200,9 +200,9 @@ export const barGaugeItems = (gaugeOptions: any, panelSchema: any): BarGaugeItem
       ? a.queryIndex - b.queryIndex
       : keepOrder[a.queryIndex]
         ? 0
-        : compareNames(a.item.name, b.item.name),
+        : compareNames(a.name, b.name),
   );
-  return dials.map(({ item }, index) => ({
+  return dials.map((item, index) => ({
     ...item,
     color: item.color || echartsPaletteColor(index),
   }));
@@ -335,6 +335,8 @@ export const convertBarGaugeData = (gaugeOptions: any, panelSchema: any, panelWi
       value: barGaugeFraction(item.value, item.min, item.max),
       rawName: item.rawName,
       rawValue: item.value,
+      // Every query's bars share this series, so each bar names the query it came from.
+      _queryIndex: item.queryIndex,
       itemStyle: {
         color: lcd
           ? "transparent"
