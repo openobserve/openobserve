@@ -7,7 +7,7 @@
  */
 
 /** Arrow type names the schema API reports for text columns. */
-const TEXT_FIELD_TYPES = new Set(["Utf8", "LargeUtf8", "Utf8View", "utf8", "string"]);
+export const TEXT_FIELD_TYPES = new Set(["Utf8", "LargeUtf8", "Utf8View", "utf8", "string"]);
 
 /** Rejects a text argument outright — the planner fails and nothing renders. */
 const NUMERIC_ARG_FUNCTIONS = new Set([

@@ -72,6 +72,7 @@ const props = withDefaults(defineProps<DialogProps>(), {
   secondaryButtonLoading: false,
   neutralButtonLoading: false,
   initialFocus: "primary",
+  nested: false,
 });
 
 const emit = defineEmits<DialogEmits>();
@@ -471,7 +472,7 @@ const overlayScope = useOverlayScope();
         :style="{ zIndex: overlayZIndex }"
         :class="[
           'fixed inset-0',
-          'bg-dialog-overlay',
+          nested ? 'bg-transparent' : 'bg-dialog-overlay',
           'data-[state=open]:animate-in data-[state=open]:fade-in-0',
           'data-[state=closed]:animate-out data-[state=closed]:fade-out-0',
           'data-[state=closed]:duration-(--duration-dialog-out) data-[state=open]:duration-(--duration-dialog-in)',

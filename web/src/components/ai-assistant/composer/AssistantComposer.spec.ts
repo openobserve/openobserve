@@ -31,10 +31,7 @@ import { raw } from "@/types/i18n";
 import { fakeAssistant, fakeRouter, fakeVuex, fakeVoiceEngine } from "../__tests__/fakeAssistant";
 import AssistantContextTray from "../context/AssistantContextTray.vue";
 import { queryClient } from "@/composables/query/queryClient";
-import { alertKeys } from "@/services/alerts.querykeys";
-import { dashboardKeys } from "@/services/dashboards.querykeys";
-import { pipelineKeys } from "@/services/pipelines.querykeys";
-import { streamKeys } from "@/services/stream.querykeys";
+import type { ResourceSearchParams } from "@/ts/interfaces/resources";
 import AssistantComposer, {
   ESC_STOP_WINDOW_MS,
   PREFILL_CHOICE_CHARS,
@@ -51,9 +48,10 @@ import brandLocale from "@/locales/languages/en-US.json";
 
 const brandNames = brandLocale.brand;
 
-const { fake, breakpoint } = vi.hoisted(() => ({
+const { fake, breakpoint, mentionCatalog } = vi.hoisted(() => ({
   fake: { current: null as any, member: false },
   breakpoint: { md: true },
+  mentionCatalog: { streams: [] as string[], pending: false },
 }));
 
 vi.mock("@/composables/assistant", async (importOriginal) => ({
@@ -66,6 +64,30 @@ vi.mock("@/composables/useBreakpoint", async (importOriginal) => {
   const real = (await importOriginal<typeof import("@/composables/useBreakpoint")>()).default;
   return { default: () => ({ ...real(), mdUp: computed(() => breakpoint.md) }) };
 });
+// The `@` menu searches resources; the catalog holds log streams only.
+vi.mock("@/services/resources", () => ({
+  default: {
+    search: vi.fn(async (_org: string, params: ResourceSearchParams) => {
+      if (mentionCatalog.pending) return new Promise(() => {});
+      const words = params.q.toLowerCase().split(/\s+/).filter(Boolean);
+      const names = mentionCatalog.streams.filter((name) => words.every((w) => name.includes(w)));
+      return {
+        hits: names.map((name) => ({
+          type: "stream",
+          id: `logs/${name}`,
+          name,
+          route_ref: { stream_type: "logs", stream_name: name },
+        })),
+        sources: (params.types ?? []).map((type) => ({
+          type,
+          status: "complete",
+          has_more: false,
+        })),
+        took_ms: 1,
+      };
+    }),
+  },
+}));
 vi.mock("@/services/assistantAnalytics", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/assistantAnalytics")>()),
   trackAssistant: vi.fn(),
@@ -124,14 +146,16 @@ async function answered(store: ReturnType<typeof setup>["store"], sid: string): 
   await flushPromises();
 }
 
-function seedMentionGroups(): void {
+function seedMentionGroups(streams = ["checkout"]): void {
   queryClient.clear();
-  queryClient.setQueryData(streamKeys.nameList("default", "logs"), [{ name: "checkout" }]);
-  queryClient.setQueryData(streamKeys.nameList("default", "metrics"), []);
-  queryClient.setQueryData(streamKeys.nameList("default", "traces"), []);
-  queryClient.setQueryData(alertKeys.list("default", "", undefined, undefined), []);
-  queryClient.setQueryData(pipelineKeys.list("default"), []);
-  queryClient.setQueryData(dashboardKeys.search("default", ""), []);
+  mentionCatalog.streams = streams;
+  mentionCatalog.pending = false;
+}
+
+// The `@` menu's search waits out a 200 ms debounce before it answers.
+async function settleMention(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 210));
+  await flushPromises();
 }
 
 const dictationChord = () =>
@@ -156,6 +180,8 @@ function plus(wrapper: VueWrapper, action: ComposerPlusAction): void {
 beforeEach(() => {
   breakpoint.md = true;
   fake.member = false;
+  mentionCatalog.streams = [];
+  mentionCatalog.pending = false;
   sessionStorage.clear();
   localStorage.clear();
   resetComposerUiForTests();
@@ -1040,35 +1066,38 @@ describe("keys (`40` §1.4, CT-09)", () => {
   });
 
   it("keeps the menu open across a space while the words match, and a pick replaces every word", async () => {
-    seedMentionGroups();
-    queryClient.setQueryData(dashboardKeys.search("default", "checkout"), []);
+    seedMentionGroups(["checkout-api"]);
     const { wrapper, textarea, store, sid } = setup();
     textarea().element.focus();
-    await type(textarea(), "why @checkout lo");
+    await type(textarea(), "why @checkout ap");
+    await settleMention();
     expect(textarea().attributes("aria-controls")).toMatch(/^assistant-mention-/);
     expect(wrapper.findComponent({ name: "AssistantMentionMenu" }).props("query")).toBe(
-      "checkout lo",
+      "checkout ap",
     );
     await textarea().trigger("keydown", { key: "Enter" });
     await flushPromises();
-    expect(store.state.sessions[sid].composer.text).toBe("why @checkout ");
+    expect(store.state.sessions[sid].composer.text).toBe("why @checkout-api ");
     expect(store.state.sessions[sid].composer.chips.map((c: ContextChip) => c.label)).toEqual([
-      "checkout",
+      "checkout-api",
     ]);
   });
 
   it("closes once the words match nothing, stays shut as they grow, and Enter sends them", async () => {
     seedMentionGroups();
-    queryClient.setQueryData(dashboardKeys.search("default", "checkout"), []);
     const { textarea, send } = setup();
     textarea().element.focus();
     await type(textarea(), "why @checkout is");
+    await settleMention();
     expect(textarea().attributes("aria-controls")).toBeUndefined();
     await type(textarea(), "why @checkout is down");
+    await settleMention();
     expect(textarea().attributes("aria-controls")).toBeUndefined();
     await type(textarea(), "why @checkout ");
+    await settleMention();
     expect(textarea().attributes("aria-controls")).toMatch(/^assistant-mention-/);
     await type(textarea(), "why @checkout is down");
+    await settleMention();
     expect(textarea().attributes("aria-controls")).toBeUndefined();
     await textarea().trigger("keydown", { key: "Enter" });
     await flushPromises();
@@ -1076,15 +1105,11 @@ describe("keys (`40` §1.4, CT-09)", () => {
   });
 
   it("moves to the first and last option on Home and End, keeping the menu open", async () => {
-    seedMentionGroups();
-    queryClient.setQueryData(streamKeys.nameList("default", "logs"), [
-      { name: "checkout" },
-      { name: "payments" },
-      { name: "search" },
-    ]);
+    seedMentionGroups(["checkout", "payments", "search"]);
     const { textarea } = setup();
     textarea().element.focus();
     await type(textarea(), "@");
+    await settleMention();
     const first = textarea().attributes("aria-activedescendant");
     expect(first).toBeTruthy();
     await textarea().trigger("keydown", { key: "End" });
@@ -1121,6 +1146,7 @@ describe("inline mention tokens", () => {
     const ctx = setup();
     field(ctx.textarea()).focus();
     await type(ctx.textarea(), text);
+    await settleMention();
     await ctx.textarea().trigger("keydown", { key: "Enter" });
     await flushPromises();
     return ctx;
@@ -1213,6 +1239,7 @@ describe("inline mention tokens", () => {
       expect(ctx.wrapper.find('[data-test="tray-stub"]').exists()).toBe(false);
       field(ctx.textarea()).focus();
       await type(ctx.textarea(), "what is on @che");
+      await settleMention();
       await ctx.textarea().trigger("keydown", { key: "Enter" });
       await flushPromises();
       expect(ctx.wrapper.find('[data-test="assistant-composer-strip"]').exists()).toBe(false);
@@ -1486,6 +1513,7 @@ describe("inline mention tokens", () => {
     store.addChip(sid, door);
     field(textarea()).focus();
     await type(textarea(), "what is on @che");
+    await settleMention();
     await textarea().trigger("keydown", { key: "Enter" });
     await flushPromises();
     expect(store.state.sessions[sid].composer.text).toBe("what is on ");
@@ -1563,13 +1591,13 @@ describe("inline mention tokens", () => {
     const labels = (chips: ContextChip[]) => chips.map((chip) => String(chip.label));
 
     it("keeps that chip when the picked label only shares the query's prefix", async () => {
-      seedMentionGroups();
-      queryClient.setQueryData(streamKeys.nameList("default", "logs"), [{ name: "checkout_v2" }]);
+      seedMentionGroups(["checkout_v2"]);
       const { textarea, store, sid, status } = setup();
       store.addChip(sid, tokenless("checkout"));
       field(textarea()).focus();
       await type(textarea(), "look at @");
       await type(textarea(), "look at @checkout");
+      await settleMention();
       await textarea().trigger("keydown", { key: "Enter" });
       await flushPromises();
       expect(store.state.sessions[sid].composer.text).toBe("look at @checkout_v2 ");
@@ -2588,7 +2616,9 @@ describe("round 2 (U7–U9, U12, U16, U18–U19, F5, F8)", () => {
     const { textarea, status } = setup();
     textarea().element.focus();
     await type(textarea(), "@");
-    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(status()).toBe("");
+    await vi.advanceTimersByTimeAsync(400);
     expect(status()).toMatch(/^\d+ suggestions?\. Up and Down to choose, Enter to add\.$/);
     vi.useRealTimers();
   });
@@ -2664,11 +2694,7 @@ describe("round 2 (U7–U9, U12, U16, U18–U19, F5, F8)", () => {
 
   it("waits for loading groups before it speaks the count (V3)", async () => {
     seedMentionGroups();
-    queryClient.removeQueries({ queryKey: streamKeys.nameList("default", "logs") });
-    void queryClient.prefetchQuery({
-      queryKey: streamKeys.nameList("default", "logs"),
-      queryFn: () => new Promise(() => {}),
-    });
+    mentionCatalog.pending = true;
     vi.useFakeTimers();
     const { textarea, status } = setup();
     textarea().element.focus();
@@ -2732,7 +2758,7 @@ describe("round 2 (U7–U9, U12, U16, U18–U19, F5, F8)", () => {
     await type(textarea(), "look @che more");
     textarea().element.setSelectionRange(8, 8);
     await textarea().trigger("click");
-    await flushPromises();
+    await settleMention();
     await textarea().trigger("keydown", { key: "Enter" });
     await flushPromises();
     expect(store.state.sessions[sid].composer.text).toBe("look @checkout more");

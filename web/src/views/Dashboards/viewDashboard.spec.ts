@@ -2906,7 +2906,14 @@ describe("ViewDashboard", () => {
             },
             RenderDashboardCharts: {
               name: "RenderDashboardCharts",
-              props: ["viewOnly", "kiosk", "fitToScreen", "showTabs", "readOnlySelectors"],
+              props: [
+                "viewOnly",
+                "kiosk",
+                "fitToScreen",
+                "showTabs",
+                "readOnlySelectors",
+                "allowPointExplore",
+              ],
               setup() {
                 return { applyLive: inject<Ref<boolean> | null>("dashboardAutoRun", null) };
               },
@@ -2932,6 +2939,20 @@ describe("ViewDashboard", () => {
       expect(charts.props("kiosk")).toBe(false);
       expect(charts.props("readOnlySelectors")).toBe(false);
       expect(wrapper.findComponent({ name: "OPageLayout" }).props("headerClass")).toBe("shrink-0");
+    });
+
+    it.each([
+      ["the normal view", {}, true],
+      ["TV mode", { kioskMode: true }, false],
+      ["print mode", { printMode: true }, false],
+    ])("%s: the panels' point menu is offered %s", async (_name, state, expected) => {
+      Object.assign(global.mockStoreState, state);
+      onTestFinished(() => {
+        Object.assign(global.mockStoreState, { kioskMode: false, printMode: false });
+      });
+      await mountKiosk();
+      const charts = wrapper.findComponent({ name: "RenderDashboardCharts" });
+      expect(charts.props("allowPointExplore")).toBe(expected);
     });
 
     it("opens TV mode with a link that keeps the relative range and adds the chosen options", async () => {

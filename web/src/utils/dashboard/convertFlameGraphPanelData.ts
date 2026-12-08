@@ -13,8 +13,13 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-const STACK_FIELD_NAMES = ["stack", "stacktrace", "stack_trace", "folded", "frames"];
-const VALUE_FIELD_NAMES = ["value", "samples", "count", "total", "self"];
+import { drawnQueryIndex, undrawnQueryCount } from "./chartTypeGroups";
+import { firstTopLevelOrderBy, hasTopLevelOffset } from "./sqlOrderBy";
+
+/** Column names that usually hold folded stacks, most likely first. */
+export const STACK_FIELD_NAMES = ["stack", "stacktrace", "stack_trace", "folded", "frames"];
+/** Column names that usually hold a stack's weight, most likely first. */
+export const VALUE_FIELD_NAMES = ["value", "samples", "count", "total", "self"];
 
 /** Folded stack frames are separated by ";", root first, as in Brendan Gregg's collapsed format. */
 export const FOLDED_STACK_SEPARATOR = ";";
@@ -26,12 +31,29 @@ export interface FlameGraphNode {
   children?: FlameGraphNode[];
 }
 
+/** What the panel header says about the drawn query: the rows it skipped, the stacks it drew and how they were picked. */
+export interface FlameGraphNotice {
+  /** Rows of the drawn query left out: no stack column was found, or the stack was empty or the value not a positive number. */
+  skippedRows: number;
+  stackField: string | null;
+  valueField: string | null;
+  /** Rows of the drawn query that made it into the graph. */
+  drawnRows: number;
+  /** The SQL sorts by the value column, largest first, so a capped result keeps the largest stacks. */
+  largestFirst: boolean;
+  /** Visible queries after the first, which the graph does not draw. */
+  ignoredQueries: number;
+  /** Index of the drawn query among the queries the converter was given. */
+  queryIndex: number;
+  /** The drawn query stopped at the server's row limit; set by the renderer from that query's diagnostics. */
+  capped?: boolean;
+}
+
 export interface FlameGraphPanelData {
   root: FlameGraphNode | null;
   stackField: string | null;
   valueField: string | null;
-  /** Rows dropped because the stack was empty or the value was not a positive number. */
-  skipped: number;
+  extras: { flameGraphNotice: FlameGraphNotice };
 }
 
 interface MutableNode {
@@ -74,11 +96,28 @@ const pickValueField = (rows: Record<string, unknown>[], stackField: string | nu
   return Object.keys(sample[0] ?? {}).find((key) => !key.startsWith("_") && numeric(key)) ?? null;
 };
 
-const toTree = (node: MutableNode): FlameGraphNode => {
-  const children = [...node.children.values()].map(toTree);
-  return children.length
-    ? { name: node.name, total: node.total, children }
-    : { name: node.name, total: node.total };
+// A loop, not recursion: a stack thousands of frames deep would exhaust the call stack.
+const toTree = (root: MutableNode): FlameGraphNode => {
+  const built: FlameGraphNode = { name: root.name, total: root.total };
+  const pending: [MutableNode, FlameGraphNode][] = [[root, built]];
+  for (let next = pending.pop(); next; next = pending.pop()) {
+    const [source, target] = next;
+    if (!source.children.size) continue;
+    target.children = [];
+    for (const child of source.children.values()) {
+      const node: FlameGraphNode = { name: child.name, total: child.total };
+      target.children.push(node);
+      pending.push([child, node]);
+    }
+  }
+  return built;
+};
+
+// The server folds an unquoted alias to lower case; an OFFSET skips the largest rows it sorted first.
+const sortsLargestFirst = (sql: unknown, valueField: string | null): boolean => {
+  if (typeof sql !== "string" || !valueField || hasTopLevelOffset(sql)) return false;
+  const order = firstTopLevelOrderBy(sql);
+  return !!order?.descending && order.key.toLowerCase() === valueField.toLowerCase();
 };
 
 /** Merges folded stacks (`a;b;c`) and their values into one call tree; equal paths add up. */
@@ -116,13 +155,23 @@ export const buildFoldedStackTree = (
 
 /** The flame graph tree of the first visible query: configured columns first, else detected ones. */
 export const convertFlameGraphPanelData = (panelSchema: any, data: any): FlameGraphPanelData => {
-  const queryIndex = (panelSchema?.queries ?? []).findIndex((query: any) => !query?.config?.hide);
-  const raw = Array.isArray(data?.[Math.max(queryIndex, 0)]) ? data[Math.max(queryIndex, 0)] : [];
+  const queryIndex = drawnQueryIndex(panelSchema?.queries);
+  const raw = queryIndex >= 0 && Array.isArray(data?.[queryIndex]) ? data[queryIndex] : [];
   const rows = raw.filter((row: unknown) => row && typeof row === "object");
   const config = panelSchema?.config;
   const stackField = setField(config?.flame_graph_stack_field) ?? pickStackField(rows);
   const valueField = setField(config?.flame_graph_value_field) ?? pickValueField(rows, stackField);
-  if (!stackField) return { root: null, stackField, valueField, skipped: rows.length };
-  const { root, skipped } = buildFoldedStackTree(rows, stackField, valueField);
-  return { root, stackField, valueField, skipped };
+  const { root, skipped } = stackField
+    ? buildFoldedStackTree(rows, stackField, valueField)
+    : { root: null, skipped: rows.length };
+  const flameGraphNotice: FlameGraphNotice = {
+    skippedRows: skipped,
+    stackField,
+    valueField,
+    drawnRows: rows.length - skipped,
+    largestFirst: sortsLargestFirst(panelSchema?.queries?.[queryIndex]?.query, valueField),
+    ignoredQueries: undrawnQueryCount(panelSchema?.queries),
+    queryIndex,
+  };
+  return { root, stackField, valueField, extras: { flameGraphNotice } };
 };

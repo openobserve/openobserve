@@ -1045,13 +1045,6 @@ fn stale_policy_name(value: i16) -> &'static str {
     }
 }
 
-/// An unreadable list sends nowhere, so it needs no person check.
-fn composite_destinations(
-    definition: &infra::table::entity::alert_composites::Model,
-) -> Vec<String> {
-    serde_json::from_value(definition.destinations.clone()).unwrap_or_default()
-}
-
 fn composite_error_response(
     error: openobserve_core::alerts::composite::CompositeServiceError,
 ) -> Response {
@@ -2085,7 +2078,7 @@ pub async fn get_alert(
     let client = get_orm_client_rw().await;
     // The cache can lag a save, so the body and its version come from the same row.
     match alert::get_for_edit(client, &org_id, alert_id).await {
-        Ok((_, alert, version)) => {
+        Ok((folder, alert, version)) => {
             #[cfg(feature = "enterprise")]
             if let Err(resp) = security::guard_siem(
                 &org_id,
@@ -2105,6 +2098,8 @@ pub async fn get_alert(
                 locked_target_names(&org_id, &alert.workflows, alert.oncall_team.as_deref()).await;
             let mut resp_body: GetAlertResponseBody = (alert, scheduled_job).into();
             resp_body.locked_target_names = locked_names;
+            resp_body.folder_id = Some(folder.folder_id);
+            resp_body.folder_name = Some(folder.name);
             resp_body.version = Some(version);
             MetaHttpResponse::json(resp_body)
         }
@@ -4499,7 +4494,7 @@ pub async fn enable_alert_bulk(
 )]
 pub async fn trigger_alert(
     Path((org_id, alert_id)): Path<(String, String)>,
-    Headers(user_email): Headers<UserEmail>,
+    #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
 ) -> Response {
     let alert_id = match Ksuid::from_str(&alert_id) {
         Ok(id) => id,
@@ -4529,22 +4524,7 @@ pub async fn trigger_alert(
         return resp;
     }
     let client = get_orm_client_ro().await;
-    match alert::get_by_id(client, &org_id, alert_id).await {
-        Ok((_, alert)) => {
-            if let Err(refusal) = openobserve_core::alerts::destinations::authorize_human_sends(
-                &org_id,
-                &user_email.user_id,
-                &alert.destinations,
-            )
-            .await
-            {
-                return openobserve_core::http::secret_refusal_response(&refusal);
-            }
-        }
-        Err(AlertError::AlertNotFound) => {}
-        Err(error) => return error.into(),
-    }
-    match alert::trigger_by_id(client, &org_id, alert_id, &user_email.user_id).await {
+    match alert::trigger_by_id(client, &org_id, alert_id).await {
         Ok(triggered) => match triggered.warning() {
             Some(warning) => MetaHttpResponse::json(serde_json::json!({
                 "code": 200,
@@ -4554,27 +4534,21 @@ pub async fn trigger_alert(
             None => MetaHttpResponse::ok(triggered.response_message()),
         },
         Err(AlertError::AlertNotFound) => {
-            if let Some(composite) =
+            if let Some(_composite) =
                 openobserve_core::alerts::composite::get_composite(&org_id, &alert_id.to_string())
                     .await
                     .ok()
                     .flatten()
             {
                 #[cfg(feature = "enterprise")]
-                if composite_subject_unauthorized(&composite.definition, &user_email.user_id, "PUT")
-                    .await
-                {
-                    return MetaHttpResponse::forbidden("Unauthorized Access");
-                }
-                // The evaluation this schedules sends as the system, so the person is checked now.
-                if let Err(refusal) = openobserve_core::alerts::destinations::authorize_human_sends(
-                    &org_id,
+                if composite_subject_unauthorized(
+                    &_composite.definition,
                     &user_email.user_id,
-                    &composite_destinations(&composite.definition),
+                    "PUT",
                 )
                 .await
                 {
-                    return openobserve_core::http::secret_refusal_response(&refusal);
+                    return MetaHttpResponse::forbidden("Unauthorized Access");
                 }
                 return match openobserve_core::alerts::composite::trigger_composite(
                     &org_id,
@@ -4593,15 +4567,6 @@ pub async fn trigger_alert(
             #[cfg(feature = "enterprise")]
             {
                 if let Some(resp) = crate::request::anomaly_detection::disabled_response() {
-                    return resp;
-                }
-                if let Some(resp) = crate::request::anomaly_detection::run_now_secret_refusal(
-                    &org_id,
-                    &alert_id.to_string(),
-                    &user_email.user_id,
-                )
-                .await
-                {
                     return resp;
                 }
                 // Fall back to anomaly detection — trigger a detection run
@@ -5113,20 +5078,6 @@ mod tests {
         save_warnings, visible_alert,
     };
 
-    #[test]
-    fn a_composite_trigger_checks_the_destinations_it_lists() {
-        let mut definition = infra::table::entity::alert_composites::Model {
-            destinations: serde_json::json!(["slack", "pager"]),
-            ..Default::default()
-        };
-        assert_eq!(
-            super::composite_destinations(&definition),
-            ["slack", "pager"]
-        );
-        definition.destinations = serde_json::json!({"not": "a list"});
-        assert!(super::composite_destinations(&definition).is_empty());
-    }
-
     #[cfg(not(feature = "enterprise"))]
     #[tokio::test]
     async fn oss_retrain_alert_answers_403_before_parsing_the_id() {
@@ -5213,7 +5164,7 @@ mod tests {
         use infra::table::alert_incidents::{add_alert_to_incident, create, mark_security_case};
 
         crate::request::security::tests::meta_store().await;
-        let org = format!("convert_{}", config::ider::ksuid());
+        let org = format!("convert_{}", config::ider::uuid());
         let mut item = row("a1", serde_json::json!({}));
         let id = item.alert_id.to_string();
         let mut alert = Alert::default();
@@ -5422,6 +5373,25 @@ mod tests {
         let parsed: GetAlertResponseBody = serde_json::from_value(named).unwrap();
         assert_eq!(parsed.locked_target_names["wf"], "Restart pods");
         assert_eq!(parsed.alert.name, body.alert.name);
+    }
+
+    #[test]
+    fn the_get_body_names_the_folder_only_when_set() {
+        let mut body: GetAlertResponseBody = (MetaAlert::default(), None).into();
+        let bare = serde_json::to_value(&body).unwrap();
+        assert!(bare.get("folder_id").is_none());
+        assert!(bare.get("folder_name").is_none());
+
+        body.folder_id = Some("2abc".to_string());
+        body.folder_name = Some("Payments".to_string());
+        let filed = serde_json::to_value(&body).unwrap();
+        assert_eq!(filed["folder_id"], "2abc");
+        assert_eq!(filed["folder_name"], "Payments");
+        assert_eq!(filed["name"], bare["name"]);
+
+        let parsed: GetAlertResponseBody = serde_json::from_value(filed).unwrap();
+        assert_eq!(parsed.folder_id.as_deref(), Some("2abc"));
+        assert_eq!(parsed.folder_name.as_deref(), Some("Payments"));
     }
 
     #[tokio::test]
@@ -5933,7 +5903,7 @@ mod tests {
         use super::super::*;
 
         fn user() -> String {
-            format!("{}@example.com", config::ider::ksuid())
+            format!("{}@example.com", config::ider::uuid())
         }
 
         fn logs(org: &str, name: &str) -> TypedStream {

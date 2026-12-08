@@ -127,14 +127,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </div>
       </div>
     </div>
+    <!-- Inside the drawer, so it stacks above it; the drawer's scrim already dims the page. -->
+    <ConfirmDialog
+      v-model="dialog.show"
+      nested
+      :title="dialog.title"
+      :message="dialog.message"
+      @update:ok="dialog.okCallback"
+      @update:cancel="dialog.show = false"
+    />
   </ODrawer>
-  <ConfirmDialog
-    v-model="dialog.show"
-    :title="dialog.title"
-    :message="dialog.message"
-    @update:ok="dialog.okCallback"
-    @update:cancel="dialog.show = false"
-  />
 </template>
 <script lang="ts" setup>
 import { computed, onMounted, ref, type Ref, onBeforeMount, watch } from "vue";

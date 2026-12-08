@@ -13,7 +13,10 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-use std::sync::{Arc, LazyLock as Lazy};
+use std::{
+    collections::{HashMap, hash_map::Entry},
+    sync::{Arc, LazyLock as Lazy},
+};
 
 use arrow::array::{Array, ArrayRef, GenericStringBuilder, ListBuilder, OffsetSizeTrait};
 use arrow_schema::Field;
@@ -26,7 +29,7 @@ use datafusion::{
         Volatility,
     },
 };
-use regex::Regex;
+use regex::{CaptureLocations, Regex};
 
 use crate::datafusion::udf::REGEX_MATCHES_UDF_NAME;
 
@@ -115,8 +118,13 @@ impl ScalarUDFImpl for RegexpMatchesFunc {
         let inferred_length = len.unwrap_or(1);
         let args = args
             .args
-            .iter()
-            .map(|arg| arg.clone().into_array(inferred_length))
+            .into_iter()
+            .enumerate()
+            .map(|(index, arg)| match arg {
+                // A scalar pattern stays one row so the batch compiles it once.
+                ColumnarValue::Scalar(_) if index == 1 => arg.into_array(1),
+                arg => arg.into_array(inferred_length),
+            })
             .collect::<Result<Vec<_>>>()?;
 
         let result = regexp_matches_func(&args)?;
@@ -126,6 +134,60 @@ impl ScalarUDFImpl for RegexpMatchesFunc {
         } else {
             Ok(ColumnarValue::Array(result))
         }
+    }
+}
+
+/// A compiled `re_matches` pattern whose capture slots are reused for every row.
+struct CompiledPattern {
+    regex: Regex,
+    locations: CaptureLocations,
+}
+
+impl CompiledPattern {
+    fn new(pattern: &str) -> Result<Self> {
+        let regex = Regex::new(pattern)
+            .map_err(|e| DataFusionError::Execution(format!("Invalid regex pattern: {e}")))?;
+        let locations = regex.capture_locations();
+        Ok(Self { regex, locations })
+    }
+
+    /// Appends one value per match in `value` and reports whether anything matched.
+    fn append_matches<O: OffsetSizeTrait>(
+        &mut self,
+        value: &str,
+        out: &mut GenericStringBuilder<O>,
+    ) -> bool {
+        let mut has_match = false;
+        let mut start = 0;
+        let mut last_end = None;
+        while start <= value.len() {
+            let Some(m) = self
+                .regex
+                .captures_read_at(&mut self.locations, value, start)
+            else {
+                break;
+            };
+            // Like `captures_iter`, skip an empty match where the previous match ended.
+            if m.is_empty() && last_end == Some(m.end()) {
+                start += 1;
+                continue;
+            }
+            start = m.end();
+            last_end = Some(m.end());
+            out.append_value(strip_quotes(self.innermost_group(value)));
+            has_match = true;
+        }
+        has_match
+    }
+
+    /// The innermost group that took part in the match, so `"v":(("(x)")|(\d+))` yields `x`.
+    fn innermost_group<'h>(&self, value: &'h str) -> &'h str {
+        let (start, end) = (2..self.locations.len())
+            .rev()
+            .chain([1, 0])
+            .find_map(|group| self.locations.get(group))
+            .unwrap_or_default();
+        &value[start..end]
     }
 }
 
@@ -145,84 +207,43 @@ pub fn regexp_matches<T: OffsetSizeTrait>(args: &[ArrayRef]) -> Result<ArrayRef>
     let values = as_generic_string_array::<T>(&args[0])?;
     let regex = as_generic_string_array::<T>(&args[1])?;
 
-    // Scalar is a single regex pattern
-    // Check if the regex pattern is a scalar
     let is_scalar_pattern = regex.len() == 1;
-
-    // Precompile the regex if it's scalar
-    let scalar_regex = if is_scalar_pattern && !regex.is_null(0) {
-        Some(
-            Regex::new(regex.value(0))
-                .map_err(|e| DataFusionError::Execution(format!("Invalid regex pattern: {e}")))?,
-        )
-    } else {
-        None
-    };
+    // A pattern compiles on the first non-null row that needs it, so an all-null batch never
+    // rejects it, and a pattern column compiles each distinct pattern once per batch.
+    let mut scalar_pattern = None;
+    let mut column_patterns: HashMap<&str, CompiledPattern> = HashMap::new();
 
     let mut list_builder = ListBuilder::new(GenericStringBuilder::<T>::new());
-
     for i in 0..values.len() {
-        if values.is_null(i) || regex.is_null(if is_scalar_pattern { 0 } else { i }) {
-            // Append NULL for this row
+        let pattern_row = if is_scalar_pattern { 0 } else { i };
+        if values.is_null(i) || regex.is_null(pattern_row) {
             list_builder.append(false);
             continue;
         }
-
-        let value = values.value(i);
-
-        let re = if is_scalar_pattern {
-            scalar_regex.clone().unwrap()
-        } else {
-            Regex::new(regex.value(i))
-                .map_err(|e| DataFusionError::Execution(format!("Invalid regex pattern: {e}")))?
-        };
-
-        let mut has_match = false;
-
-        for cap in re.captures_iter(value) {
-            // EXPLANATION OF REGEX CAPTURE GROUPS:
-            // In a regex pattern like: '"value":(("([^"]+)")|(\d+))'
-            // The groups are numbered from outside to inside:
-            // Group 0: Always the entire match (e.g., "value":"hello")
-            // Group 1: First explicit group (e.g., "hello")
-            // Group 2+: Nested groups (e.g., hello - without quotes)
-            //
-            // Example:
-            // Pattern: '"value":(("([^"]+)")|(\d+))'
-            // Input:   '{"value":"hello"}'
-            // Group 0: "value":"hello"    (full match)
-            // Group 1: "hello"            (outer capture)
-            // Group 2: "hello"            (middle capture)
-            // Group 3: hello              (innermost capture - what we want!)
-
-            // Try innermost capture group first, then work outwards
-            let matched_value = (2..=cap.len()) // Start from 2 because: Group 0 is full match, Group 1 is first explicit group
-                .rev() // Reverse the range to start from last group (innermost) to first group
-                .find_map(|i| cap.get(i)) // Try to get each group, returns None if group didn't match
-                .or_else(|| cap.get(1)) // If no inner groups matched, try the first explicit group
-                .or_else(|| cap.get(0)) // If no groups matched at all, use the entire match
-                .map(|m| m.as_str()); // Convert the match to a string slice
-
-            if let Some(matched) = matched_value {
-                // Clean up the matched value:
-                // If the value is wrapped in quotes (like "hello"), remove them
-                // If it's not (like 123), keep as is
-                let cleaned =
-                    if matched.len() >= 2 && matched.starts_with('"') && matched.ends_with('"') {
-                        // Remove the surrounding quotes
-                        &matched[1..matched.len() - 1]
-                    } else {
-                        matched
-                    };
-                list_builder.values().append_value(cleaned);
-                has_match = true;
+        let pattern = regex.value(pattern_row);
+        let compiled = if is_scalar_pattern {
+            match scalar_pattern {
+                Some(ref mut compiled) => compiled,
+                None => scalar_pattern.insert(CompiledPattern::new(pattern)?),
             }
-        }
-
+        } else {
+            match column_patterns.entry(pattern) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => entry.insert(CompiledPattern::new(pattern)?),
+            }
+        };
+        let has_match = compiled.append_matches(values.value(i), list_builder.values());
         list_builder.append(has_match);
     }
 
     Ok(Arc::new(list_builder.finish()))
+}
+
+fn strip_quotes(matched: &str) -> &str {
+    matched
+        .strip_prefix('"')
+        .and_then(|inner| inner.strip_suffix('"'))
+        .unwrap_or(matched)
 }
 
 #[cfg(test)]
@@ -232,8 +253,8 @@ mod tests {
     use arrow::array::{ListArray, RecordBatch, StringArray};
     use arrow_schema::Schema;
     use datafusion::{
-        assert_batches_eq, datasource::MemTable, logical_expr::ScalarUDFImpl,
-        prelude::SessionContext,
+        assert_batches_eq, config::ConfigOptions, datasource::MemTable,
+        logical_expr::ScalarUDFImpl, prelude::SessionContext,
     };
 
     use super::*;
@@ -487,7 +508,6 @@ mod tests {
         ];
         let result = ctx.sql(sql).await.unwrap().collect().await.unwrap();
         assert_batches_eq!(expected, &result);
-        // A one-row batch takes the scalar-pattern path, two rows take the array path.
         for rows in [1, 2] {
             let schema = Arc::new(Schema::new(vec![Field::new("job", DataType::Utf8, true)]));
             let batch = RecordBatch::try_new(
@@ -508,5 +528,132 @@ mod tests {
             assert_batches_eq!(expected, &result);
             ctx.deregister_table("t").unwrap();
         }
+    }
+
+    #[test]
+    fn invalid_scalar_pattern_preserves_null_batch_behavior() {
+        let udf = RegexpMatchesFunc::new();
+        let log = Arc::new(Field::new("log", Utf8, true));
+        let pattern = Arc::new(Field::new("pattern", Utf8, true));
+        let result = Arc::new(Field::new(
+            "matches",
+            udf.return_type(&[Utf8]).unwrap(),
+            true,
+        ));
+        let evaluate = |values: Vec<Option<&str>>| {
+            udf.invoke_with_args(ScalarFunctionArgs {
+                number_rows: values.len(),
+                args: vec![
+                    ColumnarValue::Array(Arc::new(StringArray::from(values))),
+                    ColumnarValue::Scalar(ScalarValue::Utf8(Some("[".to_owned()))),
+                ],
+                arg_fields: vec![Arc::clone(&log), Arc::clone(&pattern)],
+                return_field: Arc::clone(&result),
+                config_options: Arc::new(ConfigOptions::default()),
+            })
+        };
+        let ColumnarValue::Array(all_null) = evaluate(vec![None, None]).unwrap() else {
+            panic!("expected array");
+        };
+        assert_eq!(all_null.null_count(), 2);
+        let err = evaluate(vec![None, Some("gateway")]).unwrap_err();
+        assert!(err.to_string().contains("Invalid regex pattern"));
+    }
+
+    fn captures_iter_reference(re: &Regex, value: &str) -> Vec<String> {
+        re.captures_iter(value)
+            .map(|cap| {
+                let matched = (2..cap.len())
+                    .rev()
+                    .find_map(|group| cap.get(group))
+                    .or_else(|| cap.get(1))
+                    .or_else(|| cap.get(0))
+                    .unwrap();
+                strip_quotes(matched.as_str()).to_owned()
+            })
+            .collect()
+    }
+
+    fn list_rows(result: &ArrayRef) -> Vec<Option<String>> {
+        let list = result.as_any().downcast_ref::<ListArray>().unwrap();
+        (0..list.len())
+            .map(|row| {
+                list.is_valid(row).then(|| {
+                    let items = list.value(row);
+                    let items = items.as_any().downcast_ref::<StringArray>().unwrap();
+                    items
+                        .iter()
+                        .map(Option::unwrap)
+                        .collect::<Vec<_>>()
+                        .join(",")
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn append_matches_agrees_with_captures_iter() {
+        let patterns = [
+            "",
+            "a*",
+            "x*",
+            r"\b",
+            "é*",
+            "^",
+            "$",
+            r"(\d+)",
+            r"(a)|(b)",
+            r"(\w)=(\w)",
+            r#""value":(("([^"]+)")|(\d+))"#,
+        ];
+        let values = [
+            "",
+            "abc",
+            "aaa bbb",
+            "héllo wörld",
+            "日本語",
+            "a1b22c333",
+            "k=v x=y",
+            r#"{"value":"hello","value":42}"#,
+        ];
+        for pattern in patterns {
+            let mut compiled = CompiledPattern::new(pattern).unwrap();
+            for value in values {
+                let mut out = GenericStringBuilder::<i32>::new();
+                let has_match = compiled.append_matches(value, &mut out);
+                let got: Vec<String> = out.finish().iter().map(|v| v.unwrap().to_owned()).collect();
+                let expected = captures_iter_reference(&compiled.regex, value);
+                assert_eq!(got, expected, "pattern {pattern:?} on {value:?}");
+                assert_eq!(has_match, !expected.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn pattern_column_compiles_each_row_pattern() {
+        let values = StringArray::from(vec![Some("a1"), Some("b2"), Some("c3"), Some("d4"), None]);
+        let patterns = StringArray::from(vec![
+            Some(r"(\d)"),
+            Some(r"[a-z](\d)"),
+            Some(r"(\d)"),
+            None,
+            Some("["),
+        ]);
+        let result = regexp_matches::<i32>(&[Arc::new(values), Arc::new(patterns)]).unwrap();
+        assert_eq!(
+            list_rows(&result),
+            [
+                Some("1".into()),
+                Some("2".into()),
+                Some("3".into()),
+                None,
+                None
+            ]
+        );
+
+        let values = StringArray::from(vec!["x", "y"]);
+        let patterns = StringArray::from(vec!["(x)", "["]);
+        let err = regexp_matches::<i32>(&[Arc::new(values), Arc::new(patterns)]).unwrap_err();
+        assert!(err.to_string().contains("Invalid regex pattern"));
     }
 }

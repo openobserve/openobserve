@@ -21,7 +21,7 @@ import { useNavGateContext } from "@/lib/core/Navbar/useNavGateContext";
 import { buildFeatureGateContext } from "@/utils/enterpriseFeatures";
 import type { ResourceKind, ResourceSearchResponse } from "@/ts/interfaces/resources";
 import { palettePages } from "./palettePages";
-import { useResourceSearch, retryable } from "./useResourceSearch";
+import { useResourceSearch, retryable } from "@/composables/useResourceSearch";
 import { resourceRoute, creationRoute, recentVisitRoute, markStreamPick } from "./resourceRoutes";
 import { useRecentlyViewed } from "./useRecentlyViewed";
 import { KIND_LABELS, KIND_ICONS, enabledResourceKinds } from "./presentation";

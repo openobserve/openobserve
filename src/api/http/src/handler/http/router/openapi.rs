@@ -15,18 +15,12 @@
 
 #![allow(clippy::large_unopt_stack_frames)]
 
-use config::{
-    get_config,
-    meta::{
-        secret_store::{self, api as secret_api},
-        stream::StreamType,
-    },
-};
+use config::{get_config, meta::stream::StreamType};
 #[cfg(feature = "enterprise")]
 use o2_ratelimit::dataresource::default_rules::OpenapiInfo;
 use openobserve_api_ingest::request::{clusters, logs, metrics, rum};
 use openobserve_api_management::request::{
-    gen_ai, kv, rum_analytics, secrets, service_accounts, service_identity, service_streams,
+    gen_ai, kv, rum_analytics, service_accounts, service_identity, service_streams,
     service_versions, short_url, status, stream, synthetics,
 };
 use openobserve_api_pipelines::request::{enrichment_table, functions, pipeline, pipelines};
@@ -116,7 +110,6 @@ impl OpenApi for ApiDoc {
         (name = "Organizations", description = "Organizations retrieval & management operations"),
         (name = "Streams", description = "Stream retrieval & management operations"),
         (name = "Users", description = "Users retrieval & management operations"),
-        (name = "Secrets", description = "Org secrets and variables store; values are write-only"),
         (name = "KV", description = "Key Value retrieval & management operations"),
         (name = "Product Analytics", description = "RUM Product Analytics named events and saved funnels"),
         (name = "Metrics", description = "Metrics data ingestion operations"),
@@ -134,6 +127,7 @@ impl OpenApi for ApiDoc {
         (name = "Fleet", description = "Fleet Manager: OpAMP collector inventory (enterprise)"),
         (name = "Announcements", description = "Operator-authored announcement banners shown across organizations (enterprise)"),
         (name = "Alert Calibration", description = "Per-org alert calibration settings and on-demand runs (enterprise)"),
+        (name = "Telemetry Advisor", description = "Where telemetry volume goes and which streams and fields look unused (enterprise)"),
         (name = "Anomaly Detection", description = "Anomaly detection configs, model training and detection history (enterprise)"),
         (name = "Workflows", description = "Workflow authoring, drafts, runs and run history (enterprise)"),
         (name = "Security", description = "Security sources, OCSF packs, detections, cases and investigation (enterprise)"),
@@ -188,54 +182,6 @@ struct ApiDocInfo;
 #[derive(OpenApi)]
 #[openapi(components(schemas(
     meta::http::HttpResponse,
-    secret_store::SecretKind,
-    secret_store::SecretState,
-    secret_store::ValueState,
-    secret_store::ConsumerType,
-    secret_store::SecretErrorCode,
-    secret_store::GateState,
-    secret_api::PinMode,
-    secret_api::PrivateLocations,
-    secret_api::SecretSource,
-    secret_api::StoreModeName,
-    secret_api::FgaSetting,
-    secret_api::ListSecretsQuery,
-    secret_api::AllowedConsumer,
-    secret_api::SecretEnvSummary,
-    secret_api::SecretListItem,
-    secret_api::TypeCount,
-    secret_api::SecretPickerItem,
-    secret_api::SecretListPage,
-    secret_api::EnvValueInput,
-    secret_api::CreateGrants,
-    secret_api::CreateSecretRequest,
-    secret_api::CreateSecretResponse,
-    secret_api::SecretEnvDetail,
-    secret_api::SecretDetail,
-    secret_api::DescribeSecretRequest,
-    secret_api::PutValueRequest,
-    secret_api::ValueWriteResponse,
-    secret_api::PolicyQuery,
-    secret_api::PolicyRequest,
-    secret_api::NowFailing,
-    secret_api::PolicyResponse,
-    secret_api::SecretGrants,
-    secret_api::SecretGrantsResponse,
-    secret_api::CreateGrantsAll,
-    secret_api::UsageHop,
-    secret_api::UsageEntry,
-    secret_api::UsageQuery,
-    secret_api::UsagePage,
-    secret_api::DeleteSecretQuery,
-    secret_api::RenameSecretRequest,
-    secret_api::PrescanHit,
-    secret_api::PrescanPage,
-    secret_api::OrgStoreStatus,
-    secret_api::NodeStoreStatus,
-    secret_api::MetaStoreStatus,
-    secret_api::StoreStatus,
-    secret_api::SecretErrorBody,
-    secret_api::TrustTemplateFormat,
     StreamType,
     meta::stream::Stream,
     meta::stream::StreamDeleteFields,
@@ -533,7 +479,6 @@ struct AlertSchemas;
     meta::user::UserResponse,
     meta::user::SignInResponse,
     meta::user::SignInUser,
-    secret_api::RetryIdentityRequest,
     meta::organization::OrgSummary,
     meta::organization::StreamSummary,
     meta::organization::PipelineSummary,
@@ -571,6 +516,7 @@ struct FolderOrgSchemas;
     config::meta::service_streams::DimensionAnalyticsSummary,
     config::meta::service_streams::CardinalityClass,
     config::meta::service_streams::RelatedStreams,
+    config::meta::service_streams::SkippedStream,
     config::meta::service_streams::StreamInfo,
     config::meta::correlation::IdentitySet,
     config::meta::correlation::ServiceIdentityConfig,
@@ -1000,38 +946,6 @@ struct PipelineAuthzPaths;
 
 #[derive(OpenApi)]
 #[openapi(paths(
-    secrets::list,
-    secrets::create,
-    secrets::status,
-    secrets::prescan,
-    secrets::backends::list_backends,
-    secrets::backends::create_backend,
-    secrets::backends::update_backend,
-    secrets::backends::delete_backend,
-    secrets::backends::put_backend_credential,
-    secrets::backends::test_backend,
-    secrets::backends::get_backend_grants,
-    secrets::backends::put_backend_grants,
-    secrets::backends::get_backend_identity,
-    secrets::backends::get_backend_trust_template,
-    secrets::backends::rotate_backend_identity,
-    secrets::backends::put_backend_identity,
-    secrets::backends::list_identity_jobs,
-    secrets::backends::retry_backend_identity,
-    secrets::get_create_grants,
-    secrets::put_create_grants,
-    secrets::get,
-    secrets::describe,
-    secrets::delete,
-    secrets::put_value,
-    secrets::delete_value,
-    secrets::put_policy,
-    secrets::get_grants,
-    secrets::put_grants,
-    secrets::usage,
-    secrets::restore,
-    secrets::purge,
-    secrets::rename,
     service_identity::envs,
     service_identity::unresolved,
     service_identity::overrides,
@@ -1303,6 +1217,9 @@ struct SlackSyntheticsRumPaths;
     openobserve_api_management::request::sourcemaps::translate_stacktrace,
     openobserve_api_management::request::sourcemaps::upload_maps,
     openobserve_api_management::request::status::zo_config,
+    openobserve_api_management::request::telemetry_advisor::get_advisor_config,
+    openobserve_api_management::request::telemetry_advisor::update_advisor_config,
+    openobserve_api_management::request::telemetry_advisor::run_advisor,
 ))]
 struct BulkSettingsPaths;
 
@@ -1351,7 +1268,6 @@ struct BulkSettingsPaths;
     openobserve_api_management::request::synthetics::presign_artifacts,
     openobserve_api_management::request::synthetics::rotate_agent_token,
     openobserve_api_management::request::synthetics::set_agent_token_enabled,
-    openobserve_api_management::request::synthetics::view_agent_token,
     openobserve_api_management::request::synthetics::update_location,
     openobserve_api_management::request::users::authentication,
     openobserve_api_management::request::users::decline_invitation,
@@ -1383,6 +1299,7 @@ struct StatusPagePaths;
     (name = "AutoObserve", description = "Monitoring coverage, suggestions and entity marks from the AutoObserve engine (enterprise)"),
     (name = "AutoResolve", description = "Runs that plan changes through registered MCP connections and make them after a person approves (enterprise)"),
     (name = "AI Factory", description = "Power, GPU, workload and tenant views of an AI factory, and their settings (enterprise)"),
+    (name = "Secrets", description = "Org secrets and the backends they point into; values are write-only and never returned (enterprise)"),
 ))]
 #[openapi(components(schemas(
     openobserve_api_management::models::experiments::ExperimentResultRowSortBody,
@@ -1903,6 +1820,16 @@ struct EnterpriseOnCallPaths;
     openobserve_api_management::request::autoresolve::saved::run_saved,
     openobserve_api_management::request::autoresolve::saved::list_corrections,
     openobserve_api_management::request::autoresolve::saved::remove_correction,
+    o2_enterprise::enterprise::secret_store::handlers::list_secrets,
+    o2_enterprise::enterprise::secret_store::handlers::create_secret,
+    o2_enterprise::enterprise::secret_store::handlers::get_secret,
+    o2_enterprise::enterprise::secret_store::handlers::update_secret,
+    o2_enterprise::enterprise::secret_store::handlers::delete_secret,
+    o2_enterprise::enterprise::secret_store::handlers::list_backends,
+    o2_enterprise::enterprise::secret_store::handlers::create_backend,
+    o2_enterprise::enterprise::secret_store::handlers::update_backend,
+    o2_enterprise::enterprise::secret_store::handlers::delete_backend,
+    o2_enterprise::enterprise::secret_store::handlers::test_backend,
 ))]
 struct EnterpriseAutoPaths;
 
@@ -2006,8 +1933,6 @@ impl Modify for SecurityAddon {
         {
             params.retain(|param| param.name != "siem");
         }
-        #[cfg(not(feature = "enterprise"))]
-        document_secret_stubs(openapi);
         opt_out_of_mcp(openapi);
         let cfg = get_config();
         if !cfg.common.base_uri.is_empty() {
@@ -2152,27 +2077,6 @@ fn overlay_paths(paths: &mut utoipa::openapi::Paths, extra: utoipa::openapi::Pat
             item.merge_operations(base);
         }
         paths.paths.insert(path, item);
-    }
-}
-
-/// The OSS secrets handlers are stubs, so they publish only the refusal they send.
-#[cfg(not(feature = "enterprise"))]
-fn document_secret_stubs(openapi: &mut utoipa::openapi::OpenApi) {
-    for item in openapi.paths.paths.values_mut() {
-        let operations = [
-            item.get.as_mut(),
-            item.post.as_mut(),
-            item.put.as_mut(),
-            item.delete.as_mut(),
-        ];
-        for operation in operations.into_iter().flatten() {
-            if operation.tags.iter().flatten().any(|tag| tag == "Secrets") {
-                let refusal = utoipa::openapi::Response::new("Not available in this edition");
-                operation.responses = utoipa::openapi::ResponsesBuilder::new()
-                    .response("403", refusal)
-                    .build();
-            }
-        }
     }
 }
 

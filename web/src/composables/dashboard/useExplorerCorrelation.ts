@@ -17,8 +17,14 @@ import { ref, watch, type Ref } from "vue";
 import { useI18nTyped } from "@/types/i18n";
 import { useServiceCorrelation } from "@/composables/useServiceCorrelation";
 import { useLicenseLock } from "@/composables/useFeatureLock";
-import { buildChipDimensionsFromFilters } from "@/services/service_streams";
+import { buildChipDimensionsFromFilters, chipDimensionGroups } from "@/services/service_streams";
 import { correlationDisplayProps } from "@/types/serviceRef";
+import {
+  placeMissToast,
+  placeScope,
+  type PlaceChoice,
+} from "@/plugins/correlation/correlationHeader";
+import { toast } from "@/lib/feedback/Toast/useToast";
 import { buildWorkloadChipDimensions } from "@/composables/useMetricSubjectButtons";
 import { extractSeverity } from "@/utils/sourceEventSeverity";
 import type { TelemetryContext, TelemetryType } from "@/utils/telemetryCorrelation";
@@ -57,7 +63,7 @@ export function useExplorerCorrelation(options: {
   });
 
   // Lazy correlation fetch — replicated from SearchResult.vue's openCorrelationFromLog.
-  async function openCorrelation(eventData: any) {
+  async function openCorrelation(eventData: any, asked: PlaceChoice = {}) {
     if (correlationFetchInProgress.value || correlationLocked.value) return;
     request += 1;
     const call = request;
@@ -74,12 +80,25 @@ export function useExplorerCorrelation(options: {
       let endTimeMicros = context.timestamp + timeWindowMicros;
       const currentTimeMicros = Date.now() * 1000;
       if (endTimeMicros > currentTimeMicros) endTimeMicros = currentTimeMicros;
-      const result = await findRelatedTelemetry(context, options.sourceType, 5, options.stream(), {
-        start: startTimeMicros,
-        end: endTimeMicros,
-      });
+      const stream = options.stream();
+      const lookup = { place: asked.chosen, orByName: true };
+      const result = await findRelatedTelemetry(
+        context,
+        options.sourceType,
+        5,
+        stream,
+        { start: startTimeMicros, end: endTimeMicros },
+        lookup,
+      );
       if (call !== request) return;
+      // A place pick that comes back empty keeps the view it was picked from.
+      if (!result && asked.from) {
+        const failure = correlationNoMatch.value ? null : serviceCorrelationError.value;
+        toast(placeMissToast(t, failure, asked.from, asked.chosen, semanticGroups.value));
+        return;
+      }
       if (!result) {
+        correlationDashboardProps.value = null;
         correlationError.value = correlationNoMatch.value
           ? t("logs.searchResult.noMatchingService")
           : serviceCorrelationError.value || t("logs.searchResult.unableToRetrieveCorrelation");
@@ -95,9 +114,19 @@ export function useExplorerCorrelation(options: {
       correlationDashboardProps.value = {
         serviceName: result.correlationData.service_name,
         ...correlationDisplayProps(result.correlationData),
+        placeScope: placeScope(
+          result.correlationData,
+          { byName: result.byName, ...asked },
+          (chosen) =>
+            openCorrelation(eventData, {
+              chosen,
+              from: correlationDashboardProps.value?.placeScope,
+            }),
+        ),
         matchedDimensions: actualMatchedDimensions,
         additionalDimensions: {},
         matchedSetId: result.correlationData.matched_set_id,
+        chipGroups: chipDimensionGroups(result.correlationData, semanticGroups.value),
         chipDimensions: {
           ...buildChipDimensionsFromFilters(result.correlationData, semanticGroups.value),
           ...buildWorkloadChipDimensions(
@@ -120,12 +149,36 @@ export function useExplorerCorrelation(options: {
         semanticGroups: semanticGroups.value,
         ...(options.ftsFields ? { ftsFields: options.ftsFields } : {}),
         timeRange: { startTime: startTimeMicros, endTime: endTimeMicros },
+        checkMetricData: async (
+          range: { startTime: number; endTime: number },
+          streams: string[],
+          signal?: AbortSignal,
+        ) => {
+          const window = { start: range.startTime, end: range.endTime };
+          const checked = await findRelatedTelemetry(
+            context,
+            options.sourceType,
+            5,
+            stream,
+            window,
+            {
+              ...lookup,
+              checkData: true,
+              checkStreams: streams,
+              signal,
+            },
+          );
+          return checked?.correlationData?.related_streams.metrics ?? [];
+        },
       };
     } catch (err: any) {
       if (call !== request) return;
-      correlationError.value = t("logs.searchResult.correlationError", {
-        error: err?.message || err,
-      });
+      const failure = t("logs.searchResult.correlationError", { error: err?.message || err });
+      if (asked.from) {
+        toast(placeMissToast(t, failure, asked.from, asked.chosen, semanticGroups.value));
+        return;
+      }
+      correlationError.value = failure;
       correlationDashboardProps.value = null;
     } finally {
       if (call === request) {

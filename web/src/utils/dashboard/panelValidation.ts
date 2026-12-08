@@ -1172,17 +1172,28 @@ const validateBoxplotValue = (t: TranslateFn, panelData: any, errors: string[]) 
 // The state timeline stores its own tooltip modes in the same key.
 const TOOLTIP_MODE_VALUES: readonly unknown[] = [...CARTESIAN_TOOLTIP_MODES, "segment", "all_rows"];
 
-const CARTESIAN_CHOICE_KEYS: ReadonlyArray<[string, readonly unknown[]]> = [
-  ["tooltip_mode", TOOLTIP_MODE_VALUES],
-  ["tooltip_sort", TOOLTIP_SORT_VALUES],
-  ["y_axis_scale", Y_AXIS_SCALES],
-  ["y_axis_log_base", Y_AXIS_LOG_BASES],
-  ["line_style", LINE_STYLES],
-  ["stack_mode", STACK_MODES],
-  ["sort_order", SORT_ORDERS],
+// [key, label, allowed]
+const CARTESIAN_CHOICE_KEYS: ReadonlyArray<[string, I18nKey, readonly unknown[]]> = [
+  ["tooltip_mode", "dashboard.chartTooltipMode", TOOLTIP_MODE_VALUES],
+  ["tooltip_sort", "dashboard.tooltipSort", TOOLTIP_SORT_VALUES],
+  ["y_axis_scale", "dashboard.yAxisScale", Y_AXIS_SCALES],
+  ["y_axis_log_base", "dashboard.yAxisLogBase", Y_AXIS_LOG_BASES],
+  ["line_style", "dashboard.lineStyle", LINE_STYLES],
+  ["stack_mode", "dashboard.stackMode", STACK_MODES],
+  ["sort_order", "dashboard.barSortOrder", SORT_ORDERS],
 ];
 
-const NON_NEGATIVE_KEYS = ["connect_nulls_threshold", "bar_radius"];
+const NON_NEGATIVE_KEYS: ReadonlyArray<[string, I18nKey]> = [
+  ["connect_nulls_threshold", "dashboard.connectNullsThreshold"],
+  ["bar_radius", "dashboard.barRadius"],
+];
+
+/** A stored choice or list entry the app has no option for. */
+interface UnknownChoice {
+  key: string;
+  label: I18nKey;
+  value: unknown;
+}
 
 const isSetValue = (value: unknown) => value !== null && value !== undefined && value !== "";
 
@@ -1192,22 +1203,40 @@ const asFiniteNumber = (value: unknown): number | null => {
   return Number.isFinite(numeric) ? numeric : null;
 };
 
-const validateCartesianChoices = (t: TranslateFn, config: any, errors: string[]) => {
-  for (const [key, allowed] of CARTESIAN_CHOICE_KEYS) {
+const unknownCartesianChoices = (panel: any): UnknownChoice[] => {
+  const config = panel?.config ?? {};
+  if (!CARTESIAN_CHART_TYPES.has(panel?.type)) return [];
+  return CARTESIAN_CHOICE_KEYS.filter(([key, , allowed]) => {
     const value = key === "y_axis_log_base" ? Number(config[key]) : config[key];
-    if (isSetValue(config[key]) && !allowed.includes(value)) {
-      errors.push(
-        t("dashboard.utils.unsupportedConfigValue", {
-          setting: key,
-          value: String(config[key]),
-        }),
-      );
-    }
-  }
-  for (const key of NON_NEGATIVE_KEYS) {
+    return isSetValue(config[key]) && !allowed.includes(value);
+  }).map(([key, label]) => ({ key, label, value: config[key] }));
+};
+
+// Unknown choice values each editor panel was loaded with, keyed by the raw panel object.
+const loadedPanelChoices = new WeakMap<object, UnknownChoice[]>();
+
+const unknownChoiceErrors = (
+  t: TranslateFn,
+  found: UnknownChoice[],
+  kept: UnknownChoice[],
+): I18nText[] =>
+  found
+    .filter((choice) => !kept.some((k) => k.key === choice.key && k.value === choice.value))
+    .map((choice) =>
+      t("dashboard.utils.unsupportedConfigValue", {
+        setting: t(choice.label),
+        value: String(choice.value),
+      }),
+    );
+
+const validateCartesianChoices = (t: TranslateFn, panel: any, errors: string[]) => {
+  const config = panel.config;
+  const kept = loadedPanelChoices.get(toRaw(panel)) ?? [];
+  errors.push(...unknownChoiceErrors(t, unknownCartesianChoices(panel), kept));
+  for (const [key, label] of NON_NEGATIVE_KEYS) {
     const value = asFiniteNumber(config[key]);
     if (isSetValue(config[key]) && (value === null || value < 0)) {
-      errors.push(t("dashboard.utils.configValueNotNegative", { setting: key }));
+      errors.push(t("dashboard.utils.configValueNotNegative", { setting: t(label) }));
     }
   }
 };
@@ -1255,9 +1284,13 @@ const validateScatterEncoding = (
   const config = panel?.config ?? {};
   if (panel?.type !== "scatter" || isPromQLMode) return;
   const aliases = (panel?.queries?.[0]?.fields?.y ?? []).map((field: any) => field?.alias);
-  for (const key of ["scatter_size_field", "scatter_color_field"]) {
+  const fieldKeys: [string, I18nKey][] = [
+    ["scatter_size_field", "dashboard.scatterSizeField"],
+    ["scatter_color_field", "dashboard.scatterColorField"],
+  ];
+  for (const [key, label] of fieldKeys) {
     if (isSetValue(config[key]) && !aliases.includes(config[key])) {
-      errors.push(t("dashboard.utils.scatterFieldUnknown", { setting: key }));
+      errors.push(t("dashboard.utils.scatterFieldUnknown", { setting: t(label) }));
     }
   }
   const minSize = asFiniteNumber(config.scatter_size_min);
@@ -1276,33 +1309,40 @@ const validateCartesianConfig = (
 ) => {
   const panel = panelData?.data;
   if (!CARTESIAN_CHART_TYPES.has(panel?.type) || !panel?.config) return;
-  validateCartesianChoices(t, panel.config, errors);
+  validateCartesianChoices(t, panel, errors);
   validateCartesianRanges(t, panel.config, errors);
   validateMarkAreas(t, panel, errors);
   validateScatterEncoding(t, panel, errors, isPromQLMode);
 };
 
-const PANEL_TYPE_CHOICE_KEYS: ReadonlyArray<[string, string[], readonly unknown[]]> = [
-  ["stat_text_mode", ["metric"], STAT_TEXT_MODES],
-  ["gauge_style", ["gauge"], GAUGE_STYLES],
-  ["table_density", ["table"], TABLE_DENSITIES],
-  ["state_value_align", ["state-timeline"], STATE_VALUE_ALIGNS],
-  ["bar_gauge_mode", ["bar-gauge"], BAR_GAUGE_MODES],
-  ["bar_gauge_orientation", ["bar-gauge"], BAR_GAUGE_ORIENTATIONS],
-  ["state_timeline_display", ["state-timeline"], STATE_TIMELINE_DISPLAYS],
-  ["sort_order", ["pie", "donut"], SORT_ORDERS],
-  ["boxplot_whisker", ["boxplot"], BOXPLOT_WHISKERS],
-  ["logs_order", ["logs"], LOGS_ORDERS],
-  ["funnel_sort", ["funnel"], FUNNEL_SORTS],
-  ["funnel_orient", ["funnel"], FUNNEL_ORIENTS],
-  ["node_graph_layout", ["node-graph"], NODE_GRAPH_LAYOUTS],
-  ["alert_list_sort", ["alert-list"], ALERT_LIST_SORTS],
+// [key, label, chart types, allowed]
+const PANEL_TYPE_CHOICE_KEYS: ReadonlyArray<[string, I18nKey, string[], readonly unknown[]]> = [
+  ["stat_text_mode", "dashboard.statTextMode", ["metric"], STAT_TEXT_MODES],
+  ["gauge_style", "dashboard.gaugeStyle", ["gauge"], GAUGE_STYLES],
+  ["table_density", "dashboard.tableDensity", ["table"], TABLE_DENSITIES],
+  ["state_value_align", "dashboard.stateValueAlign", ["state-timeline"], STATE_VALUE_ALIGNS],
+  ["bar_gauge_mode", "dashboard.barGaugeMode", ["bar-gauge"], BAR_GAUGE_MODES],
+  ["bar_gauge_orientation", "dashboard.barGaugeOrientation", ["bar-gauge"], BAR_GAUGE_ORIENTATIONS],
+  [
+    "state_timeline_display",
+    "dashboard.stateTimelineDisplay",
+    ["state-timeline"],
+    STATE_TIMELINE_DISPLAYS,
+  ],
+  ["sort_order", "dashboard.pieSortOrder", ["pie", "donut"], SORT_ORDERS],
+  ["boxplot_whisker", "dashboard.boxplotWhisker", ["boxplot"], BOXPLOT_WHISKERS],
+  ["logs_order", "dashboard.logsOrder", ["logs"], LOGS_ORDERS],
+  ["funnel_sort", "dashboard.funnelSort", ["funnel"], FUNNEL_SORTS],
+  ["funnel_orient", "dashboard.barGaugeOrientation", ["funnel"], FUNNEL_ORIENTS],
+  ["node_graph_layout", "dashboard.nodeGraphLayout", ["node-graph"], NODE_GRAPH_LAYOUTS],
+  ["alert_list_sort", "dashboard.alertListSort", ["alert-list"], ALERT_LIST_SORTS],
 ];
 
-const PANEL_TYPE_LIST_KEYS: ReadonlyArray<[string, string[], readonly unknown[]]> = [
-  ["pie_label_content", ["pie", "donut"], PIE_LABEL_CONTENTS],
-  ["table_footer_calcs", ["table"], TABLE_FOOTER_CALCS],
-  ["alert_list_state", ["alert-list"], ALERT_LIST_STATES],
+// [key, label, chart types, allowed entries]
+const PANEL_TYPE_LIST_KEYS: ReadonlyArray<[string, I18nKey, string[], readonly unknown[]]> = [
+  ["pie_label_content", "dashboard.pieLabelContent", ["pie", "donut"], PIE_LABEL_CONTENTS],
+  ["table_footer_calcs", "dashboard.tableFooterCalcs", ["table"], TABLE_FOOTER_CALCS],
+  ["alert_list_state", "dashboard.alertListState", ["alert-list"], ALERT_LIST_STATES],
 ];
 
 // [key, label, chart types, lowest allowed, highest allowed, lowest is exclusive]
@@ -1332,44 +1372,49 @@ const PANEL_TYPE_RANGE_KEYS: ReadonlyArray<[string, I18nKey, string[], number, n
   ["alert_list_max", "dashboard.alertListMax", ["alert-list"], 1, ALERT_LIST_MAX_LIMIT, false],
 ];
 
-// Unknown choice values each editor panel was loaded with, keyed by the raw panel object.
-const loadedPanelChoices = new WeakMap<object, Record<string, unknown>>();
-
-const unsupportedPanelChoices = (panel: any): Record<string, unknown> => {
+const unknownPanelTypeListEntries = (panel: any): UnknownChoice[] => {
   const config = panel?.config ?? {};
-  const found: Record<string, unknown> = {};
-  for (const [key, types, allowed] of PANEL_TYPE_CHOICE_KEYS) {
-    if (types.includes(panel?.type) && isSetValue(config[key]) && !allowed.includes(config[key])) {
-      found[key] = config[key];
+  const found: UnknownChoice[] = [];
+  for (const [key, label, types, allowed] of PANEL_TYPE_LIST_KEYS) {
+    if (!types.includes(panel?.type) || !isSetValue(config[key])) continue;
+    const values = Array.isArray(config[key]) ? config[key] : [config[key]];
+    for (const value of values) {
+      if (!allowed.includes(value)) found.push({ key, label, value });
     }
   }
   return found;
 };
 
+const unknownPanelTypeChoices = (panel: any): UnknownChoice[] => {
+  const config = panel?.config ?? {};
+  const found: UnknownChoice[] = [];
+  for (const [key, label, types, allowed] of PANEL_TYPE_CHOICE_KEYS) {
+    if (types.includes(panel?.type) && isSetValue(config[key]) && !allowed.includes(config[key])) {
+      found.push({ key, label, value: config[key] });
+    }
+  }
+  return [...found, ...unknownPanelTypeListEntries(panel)];
+};
+
+const unknownPanelChoices = (panel: any): UnknownChoice[] => [
+  ...unknownCartesianChoices(panel),
+  ...unknownPanelTypeChoices(panel),
+];
+
 const validatePanelTypeChoices = (t: TranslateFn, panel: any, errors: string[]) => {
-  const config = panel.config;
-  const unsupported = (setting: string, value: unknown) =>
-    errors.push(t("dashboard.utils.unsupportedConfigValue", { setting, value: String(value) }));
-  const loaded = loadedPanelChoices.get(toRaw(panel)) ?? {};
-  for (const [key, value] of Object.entries(unsupportedPanelChoices(panel))) {
-    if (!(key in loaded) || loaded[key] !== value) unsupported(key, value);
-  }
-  for (const [key, types, allowed] of PANEL_TYPE_LIST_KEYS) {
-    if (!types.includes(panel.type) || !isSetValue(config[key])) continue;
-    const values = Array.isArray(config[key]) ? config[key] : [config[key]];
-    values
-      .filter((value: unknown) => !allowed.includes(value))
-      .forEach((value: unknown) => {
-        unsupported(key, value);
-      });
-  }
+  const kept = loadedPanelChoices.get(toRaw(panel)) ?? [];
+  errors.push(...unknownChoiceErrors(t, unknownPanelTypeChoices(panel), kept));
 };
 
 /** Lets Save keep the unknown choice values a saved panel loaded with (a newer version's), until the user changes them. */
 export const keepLoadedPanelChoices = (panel: any) => {
   if (!panel?.config) return;
-  loadedPanelChoices.set(toRaw(panel), unsupportedPanelChoices(panel));
+  loadedPanelChoices.set(toRaw(panel), unknownPanelChoices(panel));
 };
+
+/** Whether the stored value of a choice setting is one the editor would reject as unsupported. */
+export const isUnsupportedPanelChoice = (panel: any, key: string): boolean =>
+  unknownPanelChoices(panel).some((choice) => choice.key === key);
 
 /** The save-time range error for one ranged panel setting, or "" when it is unset or in range; config fields show it inline. */
 export const panelConfigRangeError = (t: TranslateFn, panel: any, key: string): I18nText => {
@@ -1400,21 +1445,14 @@ const validatePanelTypeRanges = (t: TranslateFn, panel: any, errors: string[]) =
     const error = panelConfigRangeError(t, panel, key);
     if (error) errors.push(error);
   }
-  if (panel.type === "gauge" && isSetValue(config.gauge_neutral)) {
-    if (asFiniteNumber(config.gauge_neutral) === null) {
-      errors.push(t("dashboard.utils.configValueNotNumeric", { setting: "gauge_neutral" }));
-    }
-  }
-  if (panel.type === "distribution" && isSetValue(config.distribution_bucket_offset)) {
-    if (asFiniteNumber(config.distribution_bucket_offset) === null) {
-      errors.push(
-        t("dashboard.utils.configValueNotNumeric", { setting: "distribution_bucket_offset" }),
-      );
-    }
-  }
-  if (panel.type === "heatmap" && isSetValue(config.heatmap_hide_below)) {
-    if (asFiniteNumber(config.heatmap_hide_below) === null) {
-      errors.push(t("dashboard.utils.configValueNotNumeric", { setting: "heatmap_hide_below" }));
+  const numericKeys: [string, string, I18nKey][] = [
+    ["gauge", "gauge_neutral", "dashboard.gaugeNeutral"],
+    ["distribution", "distribution_bucket_offset", "dashboard.distributionBucketOffset"],
+    ["heatmap", "heatmap_hide_below", "dashboard.heatmapHideBelow"],
+  ];
+  for (const [type, key, label] of numericKeys) {
+    if (panel.type === type && isSetValue(config[key]) && asFiniteNumber(config[key]) === null) {
+      errors.push(t("dashboard.utils.configValueNotNumeric", { setting: t(label) }));
     }
   }
 };
@@ -1743,5 +1781,37 @@ export const validateDashboardJson = (t: TranslateFn, dashboardJson: any): strin
     }
   }
 
+  return errors;
+};
+
+const dashboardPanels = (dashboard: any): any[] =>
+  (Array.isArray(dashboard?.tabs) ? dashboard.tabs : []).flatMap((tab: any) =>
+    Array.isArray(tab?.panels) ? tab.panels : [],
+  );
+
+/** Unsupported choice values in an edited dashboard JSON that its opened version did not already hold. */
+export const unsupportedChoiceEdits = (t: TranslateFn, dashboard: any, opened: any): string[] => {
+  const openedPanels = new Map(dashboardPanels(opened).map((panel: any) => [panel?.id, panel]));
+  return dashboardPanels(dashboard).flatMap((panel: any) =>
+    unknownChoiceErrors(
+      t,
+      unknownPanelChoices(panel),
+      unknownPanelChoices(openedPanels.get(panel?.id)),
+    ).map((error) => t("dashboard.utils.panelErrorPrefix", { id: panel?.id || "unknown", error })),
+  );
+};
+
+/** Import's gate: the dashboard checks plus the panel-type list and range checks the panel editor applies. */
+export const validateImportedDashboardJson = (t: TranslateFn, dashboardJson: any): string[] => {
+  const errors = validateDashboardJson(t, dashboardJson);
+  for (const panel of dashboardPanels(dashboardJson)) {
+    if (!panel?.config) continue;
+    // Unknown single choices still import, as a newer version may add one; list entries do not.
+    const panelErrors: string[] = unknownChoiceErrors(t, unknownPanelTypeListEntries(panel), []);
+    validatePanelTypeRanges(t, panel, panelErrors);
+    for (const error of panelErrors) {
+      errors.push(t("dashboard.utils.panelErrorPrefix", { id: panel?.id || "unknown", error }));
+    }
+  }
   return errors;
 };

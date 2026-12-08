@@ -920,7 +920,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     <!-- Correlation Dashboard (for inline expanded logs, opens as separate dialog) -->
     <TelemetryCorrelationDashboard
       v-if="shouldShowInlineDialog"
+      :key="correlationDashboardProps.placeScope?.key"
+      :place-scope="correlationDashboardProps.placeScope"
       mode="dialog"
+      own-filters-only
       :service-name="correlationDashboardProps.serviceName"
       :display-service-name="correlationDashboardProps.displayServiceName"
       :service-display="correlationDashboardProps.serviceDisplay"
@@ -928,6 +931,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :additional-dimensions="correlationDashboardProps.additionalDimensions"
       :matched-set-id="correlationDashboardProps.matchedSetId"
       :chip-dimensions="correlationDashboardProps.chipDimensions"
+      :chip-groups="correlationDashboardProps.chipGroups"
       :source-event="correlationDashboardProps.sourceEvent"
       :metric-streams="correlationDashboardProps.metricStreams"
       :log-streams="correlationDashboardProps.logStreams"
@@ -937,6 +941,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :available-dimensions="correlationDashboardProps.availableDimensions"
       :fts-fields="correlationDashboardProps.ftsFields"
       :time-range="correlationDashboardProps.timeRange"
+      :check-metric-data="correlationDashboardProps.checkMetricData"
       @close="showCorrelation = false"
     />
   </div>
@@ -1019,10 +1024,15 @@ import { traceDetailsLocation } from "@/composables/useLogs/useViewTraceAction";
 import { matchDetailRow, trustworthyFields } from "@/utils/logs/detailRowMatch";
 import { acceptsPageLoad, type PageLoad, type PendingPageSelection } from "@/utils/pageCrossing";
 import { correlationDisplayProps } from "@/types/serviceRef";
+import {
+  placeMissToast,
+  placeScope,
+  type PlaceChoice,
+} from "@/plugins/correlation/correlationHeader";
 import type { TelemetryContext } from "@/utils/telemetryCorrelation";
 import { useServiceCorrelation } from "@/composables/useServiceCorrelation";
 import { useLicenseLock } from "@/composables/useFeatureLock";
-import { buildChipDimensionsFromFilters } from "@/services/service_streams";
+import { buildChipDimensionsFromFilters, chipDimensionGroups } from "@/services/service_streams";
 import { buildWorkloadChipDimensions } from "@/composables/useMetricSubjectButtons";
 import { extractSeverity } from "@/utils/sourceEventSeverity";
 import config from "@/aws-exports";
@@ -1569,8 +1579,10 @@ export default defineComponent({
       error: serviceCorrelationError,
     } = useServiceCorrelation();
 
-    // Flag to prevent duplicate correlation API calls
-    const correlationFetchInProgress = ref(false);
+    // Each lookup and each row change is a new request; an older answer, error or cleanup is dropped.
+    let correlationRequest = 0;
+    // Aborting the older lookup stops its server-side search, not only its answer.
+    let correlationAbort: AbortController | null = null;
     const { locked: correlationLicenseLocked } = useLicenseLock("correlation");
 
     const shouldShowInlineDialog = computed(() => {
@@ -1943,14 +1955,14 @@ export default defineComponent({
       showCorrelation.value = true;
     };
 
-    const openCorrelationFromLog = async (logData: any) => {
-      // Prevent duplicate calls - if a fetch is already in progress, skip
-      if (correlationFetchInProgress.value || correlationLicenseLocked.value) {
-        return;
-      }
+    const openCorrelationFromLog = async (logData: any, asked: PlaceChoice = {}) => {
+      if (correlationLicenseLocked.value) return;
+      const call = ++correlationRequest;
+      correlationAbort?.abort();
+      const abort = new AbortController();
+      correlationAbort = abort;
 
       try {
-        correlationFetchInProgress.value = true;
         correlationLoading.value = true;
         correlationError.value = null; // Clear any previous error
 
@@ -1962,7 +1974,7 @@ export default defineComponent({
         correlationContext.value = context;
 
         // Calculate time range: ±5 minutes from log timestamp
-        // context.timestamp is in microseconds - pass microseconds directly (like TracesAnalysisDashboard)
+        // context.timestamp is in microseconds - pass microseconds directly
         const timeWindowMicros = 5 * 60 * 1000000; // 5 minutes in microseconds
         const startTimeMicros = context.timestamp - timeWindowMicros;
         let endTimeMicros = context.timestamp + timeWindowMicros;
@@ -1974,15 +1986,26 @@ export default defineComponent({
         }
 
         // Fetch correlation data
+        const sourceStream = searchObj.data.stream.selectedStream[0];
+        const lookup = { place: asked.chosen, orByName: true };
         const result = await findRelatedTelemetry(
           context,
           "logs",
           5, // 5 minute time window
-          searchObj.data.stream.selectedStream[0],
+          sourceStream,
           { start: startTimeMicros, end: endTimeMicros },
+          { ...lookup, signal: abort.signal },
         );
+        if (call !== correlationRequest) return;
 
+        // A place pick that comes back empty keeps the view it was picked from.
+        if (!result && asked.from) {
+          const failure = correlationNoMatch.value ? null : serviceCorrelationError.value;
+          toast(placeMissToast(t, failure, asked.from, asked.chosen, semanticGroups.value));
+          return;
+        }
         if (!result) {
+          correlationDashboardProps.value = null;
           console.warn("[SearchResult] No correlation result returned");
           // F28: only claim "no matching service" when the API actually
           // returned no-match; a genuine failure (403, network, …) keeps its
@@ -2026,12 +2049,22 @@ export default defineComponent({
         correlationDashboardProps.value = {
           serviceName: result.correlationData.service_name,
           ...correlationDisplayProps(result.correlationData),
+          placeScope: placeScope(
+            result.correlationData,
+            { byName: result.byName, ...asked },
+            (chosen) =>
+              openCorrelationFromLog(logData, {
+                chosen,
+                from: correlationDashboardProps.value?.placeScope,
+              }),
+          ),
           matchedDimensions: actualMatchedDimensions,
           additionalDimensions: {},
           matchedSetId: result.correlationData.matched_set_id,
           // Chip dimensions derived from actual per-stream filters returned by
           // _correlate. Only fields that appear in StreamInfo.filters are shown,
           // ensuring every chip corresponds to a real SQL WHERE condition.
+          chipGroups: chipDimensionGroups(result.correlationData, semanticGroups.value),
           chipDimensions: {
             ...buildChipDimensionsFromFilters(result.correlationData, semanticGroups.value),
             // Subject dims (semantic IDs) for metrics tab subject chips (Pod, Node, Host…).
@@ -2058,6 +2091,20 @@ export default defineComponent({
             startTime: startTimeMicros,
             endTime: endTimeMicros,
           },
+          checkMetricData: async (
+            range: { startTime: number; endTime: number },
+            streams: string[],
+            signal?: AbortSignal,
+          ) => {
+            const window = { start: range.startTime, end: range.endTime };
+            const checked = await findRelatedTelemetry(context, "logs", 5, sourceStream, window, {
+              ...lookup,
+              checkData: true,
+              checkStreams: streams,
+              signal,
+            });
+            return checked?.correlationData?.related_streams.metrics ?? [];
+          },
         };
 
         // For inline expanded logs, open the correlation dashboard as a dialog
@@ -2066,18 +2113,24 @@ export default defineComponent({
           showCorrelation.value = true;
         }
       } catch (err: any) {
+        if (call !== correlationRequest) return;
         console.error("[SearchResult] Error in openCorrelationFromLog:", err);
-        correlationError.value = t("logs.searchResult.correlationError", {
-          error: err.message || err,
-        });
+        const failure = t("logs.searchResult.correlationError", { error: err.message || err });
+        if (asked.from) {
+          toast(placeMissToast(t, failure, asked.from, asked.chosen, semanticGroups.value));
+          return;
+        }
+        correlationError.value = failure;
         correlationDashboardProps.value = null;
       } finally {
-        correlationLoading.value = false;
-        correlationFetchInProgress.value = false;
+        if (call === correlationRequest) correlationLoading.value = false;
       }
     };
 
     const clearCorrelationState = () => {
+      correlationRequest += 1;
+      correlationAbort?.abort();
+      correlationAbort = null;
       correlationDashboardProps.value = null;
       correlationLoading.value = false;
       correlationError.value = null;
@@ -2789,9 +2842,7 @@ export default defineComponent({
       searchObj.meta.showDetailTab = false;
       endSharedDetail();
       // Clear correlation data when closing sidebar so it doesn't persist to next "row"
-      correlationDashboardProps.value = null;
-      correlationLoading.value = false;
-      correlationError.value = null;
+      clearCorrelationState();
     };
 
     // Search Job Inspector functions
@@ -2933,9 +2984,7 @@ export default defineComponent({
       (isOpen, wasOpen) => {
         // When sidebar closes, clear correlation data
         if (wasOpen && !isOpen) {
-          correlationDashboardProps.value = null;
-          correlationLoading.value = false;
-          correlationError.value = null;
+          clearCorrelationState();
           if (navigation().pendingPageSelection) resetRowSelection(searchObj);
         }
       },

@@ -132,16 +132,14 @@ impl From<GenericPattern> for BuiltInPatternResponse {
 pub struct PyWhatAdapter;
 
 impl PyWhatAdapter {
-    /// Fetch and transform patterns
-    /// Used for frontend-only caching flow
+    /// Fetch and transform patterns; within the TTL they come from `github_service`'s cache.
     pub async fn fetch_built_in_patterns(
         github_service: &crate::github::GitHubDataService,
         url: &str,
     ) -> Result<Vec<BuiltInPatternResponse>, GitHubError> {
         log::info!("Fetching regex patterns from: {}", url);
 
-        // Fetch raw data without caching
-        let data = github_service.fetch_raw(url).await?;
+        let data = github_service.fetch_with_cache(url, false).await?;
         let patterns = Self::parse_patterns(&data)?;
         log::info!("Successfully fetched {} patterns", patterns.len());
         Ok(patterns)
@@ -203,6 +201,13 @@ impl PyWhatAdapter {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
     use super::*;
 
     fn create_test_pattern(name: &str, tags: Vec<&str>) -> BuiltInPatternResponse {
@@ -250,6 +255,53 @@ mod tests {
 
         let filtered = PyWhatAdapter::filter_by_tags(patterns.clone(), &[]);
         assert_eq!(filtered.len(), 3);
+    }
+
+    /// Serves `body` on a local port and counts the requests it answers.
+    async fn serve_counting_requests(body: &'static str) -> (String, Arc<AtomicUsize>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/regex.json", listener.local_addr().unwrap());
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counter = hits.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut request = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match socket.read(&mut buf).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => request.extend_from_slice(&buf[..n]),
+                    }
+                }
+                counter.fetch_add(1, Ordering::SeqCst);
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+            }
+        });
+        (url, hits)
+    }
+
+    #[tokio::test]
+    async fn test_fetch_built_in_patterns_reuses_cache_within_ttl() {
+        let (url, hits) =
+            serve_counting_requests(r#"[{"Name": "Email", "Regex": "^test$"}]"#).await;
+        let service = crate::github::GitHubDataService::new();
+
+        let first = PyWhatAdapter::fetch_built_in_patterns(&service, &url)
+            .await
+            .unwrap();
+        let second = PyWhatAdapter::fetch_built_in_patterns(&service, &url)
+            .await
+            .unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        assert_eq!(first.len(), 1);
+        assert_eq!(second[0].name, first[0].name);
+
+        service.fetch_with_cache(&url, true).await.unwrap();
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
     }
 
     #[test]

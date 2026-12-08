@@ -16,20 +16,20 @@
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { fakeAssistant } from "@/components/ai-assistant/__tests__/fakeAssistant";
+import { fakeAssistant, fakeVuex } from "@/components/ai-assistant/__tests__/fakeAssistant";
 import { composerUi } from "@/components/ai-assistant/composer/composerUi";
 import type { CapabilityAgent, ContextChip } from "@/composables/assistant";
 import { pushRecentMention } from "@/composables/assistant/prefs";
 import type { PageContext } from "@/composables/contextProviders/types";
 import { queryClient } from "@/composables/query/queryClient";
-import { alertKeys } from "@/services/alerts.querykeys";
-import { pipelineKeys } from "@/services/pipelines.querykeys";
-import { streamKeys } from "@/services/stream.querykeys";
+import resources from "@/services/resources";
+import type { ResourceHit, ResourceSearchParams, ResourceSource } from "@/ts/interfaces/resources";
 import { raw } from "@/types/i18n";
 
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 
 import AssistantMentionMenu, {
+  MAX_MENTION_QUERY,
   MENTION_GROUP_LIMIT,
   MENTION_SEARCH_LIMIT,
   type MentionOption,
@@ -39,10 +39,14 @@ import brandLocale from "@/locales/languages/en-US.json";
 
 const brandNames = brandLocale.brand;
 
-const { breakpoint, fake, dashboardsApi } = vi.hoisted(() => ({
+const { breakpoint, fake, catalog } = vi.hoisted(() => ({
   breakpoint: { md: true },
   fake: { current: null as any },
-  dashboardsApi: { forbidden: false },
+  catalog: {
+    hits: [] as any[],
+    sources: {} as Record<string, Partial<ResourceSource>>,
+    fail: null as unknown,
+  },
 }));
 
 vi.mock("@/composables/assistant", async (importOriginal) => {
@@ -61,24 +65,35 @@ vi.mock("@/composables/useBreakpoint", async () => {
   };
 });
 
-// As the API answers: no folder and no title lists the default folder; a title alone, even empty, searches every folder.
-const DASHBOARDS = [
-  { dashboard_id: "d1", title: "Checkout", folder_id: "default", folder_name: "default" },
-  { dashboard_id: "d2", title: "Payments SLOs", folder_id: "f2", folder_name: "Payments" },
-];
-vi.mock("@/services/dashboards", () => ({
+// Answers as GET /resources/_search does: substring or word prefixes of the name, sorted, `limit` per kind.
+vi.mock("@/services/resources", () => ({
   default: {
-    list: vi.fn(async (...args: unknown[]) => {
-      if (dashboardsApi.forbidden) throw { response: { status: 403 } };
-      const [folder, title] = [args[6] as string, (args[7] as string).toLowerCase()];
-      const rows = DASHBOARDS.filter((row) =>
-        title ? row.title.toLowerCase().includes(title) : row.folder_id === (folder || "default"),
-      );
-      return { data: { dashboards: rows } };
-    }),
-    listAcrossFolders: vi.fn(async () => {
-      if (dashboardsApi.forbidden) throw { response: { status: 403 } };
-      return { data: { dashboards: DASHBOARDS } };
+    search: vi.fn(async (_org: string, params: ResourceSearchParams) => {
+      if (catalog.fail) throw catalog.fail;
+      const q = params.q.toLowerCase().trim();
+      const words = q.split(/\s+/).filter(Boolean);
+      const matches = (name: string) => {
+        const n = name.toLowerCase();
+        if (!q || n.includes(q)) return true;
+        const starts = [...n.matchAll(/(?:^|[\s\-_./])([^\s\-_./])/g)].map(
+          (m) => m.index + m[0].length - 1,
+        );
+        return words.every((word) => starts.some((start) => n.startsWith(word, start)));
+      };
+      const limit = params.limit ?? 20;
+      const hits: ResourceHit[] = [];
+      const sources = (params.types ?? []).map((type) => {
+        const override = catalog.sources[type];
+        const found = override
+          ? []
+          : catalog.hits
+              .filter((hit) => hit.type === type)
+              .filter((hit) => matches(hit.name))
+              .sort((a, b) => a.name.localeCompare(b.name));
+        hits.push(...found.slice(0, limit));
+        return { type, status: "complete", has_more: found.length > limit, ...override };
+      });
+      return { hits, sources, took_ms: 1 };
     }),
   },
 }));
@@ -86,39 +101,83 @@ vi.mock("@/services/dashboards", () => ({
 enableAutoUnmount(afterEach);
 
 const ORG = "acme-prod";
+const DEBOUNCE_MS = 200;
 
-function seed(dashboardsError = false) {
+const stream = (name: string, type: "logs" | "metrics" | "traces" = "logs"): ResourceHit => ({
+  type: "stream",
+  id: `${type}/${name}`,
+  name,
+  route_ref: { stream_type: type, stream_name: name },
+});
+const dashboard = (id: string, name: string): ResourceHit => ({
+  type: "dashboard",
+  id,
+  name,
+  folder_id: "f2",
+  route_ref: { dashboard_id: id, folder_id: "f2" },
+});
+const alert = (id: string, name: string): ResourceHit => ({
+  type: "alert",
+  id,
+  name,
+  route_ref: { alert_id: id, folder_id: "default", alert_type: "scheduled" },
+});
+const pipeline = (id: string, name: string): ResourceHit => ({
+  type: "pipeline",
+  id,
+  name,
+  route_ref: { pipeline_id: id },
+});
+
+function seed(hits?: ResourceHit[]) {
   queryClient.clear();
-  const streams = Array.from({ length: 10 }, (_, i) => ({
-    name: i === 0 ? "checkout" : `stream-${i}`,
-  }));
-  queryClient.setQueryData(streamKeys.nameList(ORG, "logs"), streams);
-  queryClient.setQueryData(streamKeys.nameList(ORG, "metrics"), []);
-  queryClient.setQueryData(streamKeys.nameList(ORG, "traces"), []);
-  queryClient.setQueryData(alertKeys.list(ORG, "", undefined, undefined), [
-    { alert_id: "a1", name: "checkout-latency" },
-  ]);
-  queryClient.setQueryData(pipelineKeys.list(ORG), [{ pipeline_id: "p1", name: "ingest-k8s" }]);
-  dashboardsApi.forbidden = dashboardsError;
+  vi.mocked(resources.search).mockClear();
+  catalog.sources = {};
+  catalog.fail = null;
+  catalog.hits = hits ?? [
+    stream("checkout"),
+    ...Array.from({ length: 9 }, (_, i) => stream(`stream-${i + 1}`)),
+    dashboard("d1", "Checkout"),
+    dashboard("d2", "Payments SLOs"),
+    alert("a1", "checkout-latency"),
+    pipeline("p1", "ingest-k8s"),
+  ];
+}
+
+// The menu waits out the search debounce before it asks the server.
+const settle = async () => {
+  await new Promise((resolve) => setTimeout(resolve, DEBOUNCE_MS + 10));
+  await flushPromises();
+};
+
+function mountMenu(
+  query = "",
+  sid: string | null = null,
+  page: Partial<PageContext> | null = null,
+) {
+  return mount(AssistantMentionMenu, {
+    props: { open: true, query, org: ORG, listboxId: "lb", sid, page },
+    global: { plugins: [fakeVuex()] },
+    attachTo: document.body,
+  });
 }
 
 async function open(
   query = "",
-  dashboardsError = false,
   sid: string | null = null,
+  hits?: ResourceHit[],
   page: Partial<PageContext> | null = null,
 ) {
-  seed(dashboardsError);
-  const wrapper = mount(AssistantMentionMenu, {
-    props: { open: true, query, org: ORG, listboxId: "lb", sid: sid ?? fakeActiveSid(), page },
-    attachTo: document.body,
-  });
-  await flushPromises();
+  seed(hits);
+  const wrapper = mountMenu(query, sid ?? fakeActiveSid(), page);
+  await settle();
   const options = () => [
     ...document.body.querySelectorAll<HTMLElement>('[data-test="assistant-mention-option"]'),
   ];
   return { wrapper, options };
 }
+
+const lastParams = () => vi.mocked(resources.search).mock.calls.at(-1)?.[1];
 
 beforeEach(() => {
   breakpoint.md = true;
@@ -239,12 +298,12 @@ describe("AssistantMentionMenu: Agents group (MULTI-AGENT-02)", () => {
       detached: true,
     });
     expect(store.state.shell.activeSid).toBe(sidebar);
-    const { wrapper } = await open("sre", false, floating);
+    const { wrapper } = await open("sre", floating);
     wrapper.vm.choose(wrapper.vm.current()!);
     expect(store.state.sessions[floating].agentId).toBe("sre");
     expect(store.state.sessions[sidebar].agentId).toBeUndefined();
     expect(composerUi(floating).status?.text).toBe(`${brandNames.autoInvestigate} will answer.`);
-    const disabled = await open("query", false, floating);
+    const disabled = await open("query", floating);
     disabled.wrapper.vm.choose(disabled.wrapper.vm.current()!);
     expect(composerUi(floating).status?.text).toBe("Not available · Ask an admin");
   });
@@ -289,39 +348,52 @@ describe("AssistantMentionMenu: On this page and Recent", () => {
       ),
     ].map((row) => row.getAttribute("aria-label"));
 
-  it("leads with this page's streams of its type, as the Streams group's own chips", async () => {
-    const page = { selectedStreams: ["stream-3", "missing"], streamType: "logs" };
-    const { wrapper, options } = await open("", false, null, page);
+  it("leads with this page's user streams of its type, as the Streams group's own chips", async () => {
+    const page = { selectedStreams: ["stream-3", "_o2_ai_chat_events"], streamType: "logs" };
+    const { wrapper, options } = await open("", null, undefined, page);
     expect(groupIds()).toEqual(["page", "streams", "dashboards", "alerts"]);
     expect(rowsOf("page")).toEqual(["On this page, stream-3, logs"]);
     expect(wrapper.vm.current()?.chip?.id).toBe("mention:stream:logs:stream-3");
     await wrapper.setProps({ query: "stream-3" });
+    await settle();
     const ids = options()
       .filter((row) => row.dataset.kind === "stream")
       .map((row) => row.id);
     expect(ids).toHaveLength(2);
     expect(new Set(ids).size).toBe(2);
     await wrapper.setProps({ query: "checkout" });
+    await settle();
     expect(groupIds()[0]).toBe("streams");
-    await wrapper.setProps({ query: "", page: { ...page, streamType: "traces" } });
+    await wrapper.setProps({ query: "", page: { ...page, streamType: "enrichment_tables" } });
+    await settle();
     expect(groupIds()[0]).toBe("streams");
+  });
+
+  it("lists the page's streams even when the search's first hits leave them out", async () => {
+    const many = Array.from({ length: 30 }, (_, i) => stream(`aa-${i}`));
+    const page = { selectedStreams: ["zz-orders"], streamType: "logs" };
+    await open("", null, [...many, stream("zz-orders")], page);
+    expect(rowsOf("page")).toEqual(["On this page, zz-orders, logs"]);
   });
 
   it("ranks a typed query's exact match above a page stream that only starts with it", async () => {
     const page = { selectedStreams: ["checkout_prod"], streamType: "logs" };
-    const { wrapper } = await open("", false, null, page);
-    queryClient.setQueryData(streamKeys.nameList(ORG, "logs"), [
-      { name: "checkout" },
-      { name: "checkout_prod" },
-    ]);
+    const { wrapper } = await open(
+      "",
+      null,
+      [stream("checkout"), stream("checkout_prod"), dashboard("d2", "Payments SLOs")],
+      page,
+    );
     await wrapper.setProps({ query: "checkout" });
-    await flushPromises();
+    await settle();
     expect(groupIds()[0]).toBe("streams");
     expect(groupIds()).toContain("page");
     expect(wrapper.vm.current()?.chip?.id).toBe("mention:stream:logs:checkout");
     await wrapper.setProps({ query: "checkout_prod" });
+    await settle();
     expect(groupIds()[0]).toBe("page");
     await wrapper.setProps({ query: "" });
+    await settle();
     expect(groupIds()[0]).toBe("page");
   });
 
@@ -331,7 +403,7 @@ describe("AssistantMentionMenu: On this page and Recent", () => {
     pushRecentMention("k1", picked("stream", "logs:stream-3", "stream-3"));
     pushRecentMention("k1", picked("panel", "d2", "Payments SLOs"));
     const page = { selectedStreams: ["stream-3"], streamType: "logs" };
-    const { wrapper } = await open("", false, null, page);
+    const { wrapper } = await open("", null, undefined, page);
     expect(groupIds()).toEqual(["page", "recent", "streams", "dashboards", "alerts", "agents"]);
     expect(rowsOf("recent")).toEqual(["Recent, Payments SLOs", "Recent, checkout-latency"]);
     wrapper.vm.move(1);
@@ -339,37 +411,216 @@ describe("AssistantMentionMenu: On this page and Recent", () => {
     const [chosen] = wrapper.emitted("select")![0] as [MentionOption];
     expect(chosen.chip?.id).toBe("mention:panel:d2");
     await wrapper.setProps({ query: "pay" });
+    await settle();
     expect(groupIds()).not.toContain("recent");
   });
 });
 
 describe("AssistantMentionMenu", () => {
-  it("never offers streams the server marks internal and finds a name by any of its parts (BUG-015)", async () => {
-    queryClient.clear();
-    seed();
-    queryClient.setQueryData(streamKeys.nameList(ORG, "logs"), [
-      { name: "_o2_alert_calibration_digests", is_internal: true },
-      { name: "audit", is_internal: true },
-      { name: "_rumdata", is_internal: true },
-      { name: "cart_api_errors" },
-    ]);
-    const wrapper = mount(AssistantMentionMenu, {
-      props: { open: true, query: "", org: ORG, listboxId: "lb", sid: null },
-      attachTo: document.body,
+  it("lists every kind for a bare @ through one resources search with an empty query", async () => {
+    const { options } = await open();
+    expect(resources.search).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(resources.search).mock.calls[0][0]).toBe(ORG);
+    expect(lastParams()).toEqual({
+      q: "",
+      types: ["stream", "dashboard", "alert", "pipeline"],
+      limit: 20,
     });
-    await flushPromises();
+    const kinds = new Set(options().map((o) => o.dataset.kind));
+    expect([...kinds]).toEqual(["stream", "panel", "alert"]);
+  });
+
+  it("never offers streams O2 writes itself and finds a name by any of its parts (BUG-015)", async () => {
+    const { wrapper } = await open("", null, [
+      stream("_o2_alert_calibration_digests"),
+      stream("_anomalies"),
+      stream("triggers"),
+      stream("traces_service_graph_edges", "traces"),
+      stream("_rumdata"),
+      stream("cart_api_errors"),
+    ]);
     const streamLabels = () =>
       wrapper
         .findAll('[data-test="assistant-mention-option"][data-kind="stream"]')
         .map((option) => option.text());
-    expect(streamLabels().join(" ")).not.toMatch(/_o2_|audit/);
+    expect(streamLabels().join(" ")).not.toMatch(/_o2_|_anomalies|triggers|traces_service_graph_/);
     expect(streamLabels().join(" ")).toContain("_rumdata");
-    await wrapper.setProps({ query: "errors" });
-    expect(streamLabels()).toEqual([expect.stringContaining("cart_api_errors")]);
-    await wrapper.setProps({ query: "cart err" });
-    expect(streamLabels()).toEqual([expect.stringContaining("cart_api_errors")]);
+    for (const query of ["errors", "cart err", "cart-err", "cart_api.err"]) {
+      await wrapper.setProps({ query });
+      expect(streamLabels()).toEqual([expect.stringContaining("cart_api_errors")]);
+      await settle();
+      expect(streamLabels()).toEqual([expect.stringContaining("cart_api_errors")]);
+    }
+    expect(lastParams()?.q).toBe("cart api err");
     await wrapper.setProps({ query: "digests" });
+    await settle();
     expect(streamLabels()).toEqual([]);
+  });
+
+  it("debounces keystrokes into one search and narrows the held answer meanwhile", async () => {
+    const { wrapper, options } = await open();
+    await wrapper.setProps({ query: "c" });
+    await wrapper.setProps({ query: "ch" });
+    await wrapper.setProps({ query: "che" });
+    const narrowed = ["stream", "panel", "alert"];
+    expect(resources.search).toHaveBeenCalledTimes(1);
+    expect(options().map((o) => o.dataset.kind)).toEqual(narrowed);
+    await settle();
+    expect(resources.search).toHaveBeenCalledTimes(2);
+    expect(lastParams()?.q).toBe("che");
+    expect(options().map((o) => o.dataset.kind)).toEqual(narrowed);
+  });
+
+  it("cancels the search in flight when the query changes", async () => {
+    seed();
+    let answer!: (value: unknown) => void;
+    vi.mocked(resources.search).mockImplementationOnce(
+      () => new Promise((resolve) => (answer = resolve)) as never,
+    );
+    const wrapper = mountMenu("che");
+    await settle();
+    const signal = vi.mocked(resources.search).mock.calls[0][2];
+    await wrapper.setProps({ query: "slo" });
+    expect(signal?.aborted).toBe(true);
+    answer({ hits: [stream("checkout")], sources: [], took_ms: 1 });
+    await settle();
+    expect(lastParams()?.q).toBe("slo");
+    const labels = [...document.body.querySelectorAll('[data-test="assistant-mention-option"]')];
+    expect(labels.map((o) => o.textContent)).toEqual([expect.stringContaining("Payments SLOs")]);
+  });
+
+  it("sends no search for a query longer than the server accepts", async () => {
+    const { wrapper } = await open("😀".repeat(MAX_MENTION_QUERY));
+    expect(lastParams()?.q).toBe("😀".repeat(MAX_MENTION_QUERY));
+    await wrapper.setProps({ query: "😀".repeat(MAX_MENTION_QUERY + 1) });
+    await settle();
+    expect(resources.search).toHaveBeenCalledTimes(1);
+    expect(document.body.querySelector('[aria-busy="true"]')).toBeNull();
+    expect((wrapper.vm as unknown as { empty: boolean }).empty).toBe(true);
+  });
+
+  it("builds each chip from the hit's route_ref with the ids the wire reads (CT-05 AC 3, 12)", async () => {
+    const { wrapper, options } = await open("", null, [
+      stream("checkout", "traces"),
+      dashboard("d1", "Checkout"),
+      alert("a1", "checkout-latency"),
+      pipeline("p1", "checkout-ingest"),
+    ]);
+    await wrapper.setProps({ query: "checkout" });
+    await settle();
+    for (const node of options()) node.click();
+    const chips = (wrapper.emitted("select") as [MentionOption][]).map(([o]) => o.chip!);
+    const common = { org: ORG };
+    expect(
+      chips.map(({ id, kind, ref, provenance, sent }) => ({ id, kind, ref, provenance, sent })),
+    ).toEqual([
+      {
+        id: "mention:stream:traces:checkout",
+        kind: "stream",
+        ref: {
+          type: "stream",
+          ...common,
+          id: "checkout",
+          stream: "checkout",
+          streamType: "traces",
+        },
+        provenance: "mention",
+        sent: "whitelist",
+      },
+      {
+        id: "mention:panel:d1",
+        kind: "panel",
+        ref: { type: "dashboard", ...common, id: "d1", folder: "f2" },
+        provenance: "mention",
+        sent: "whitelist",
+      },
+      {
+        id: "mention:pipeline_node:p1",
+        kind: "pipeline_node",
+        ref: { type: "pipeline_node", ...common, id: "p1" },
+        provenance: "mention",
+        sent: "whitelist",
+      },
+      {
+        id: "mention:alert:a1",
+        kind: "alert",
+        ref: {
+          type: "alert",
+          ...common,
+          id: "a1",
+          route: { name: "alertDetail", params: { alert_id: "a1" }, query: { folder: "default" } },
+        },
+        provenance: "mention",
+        sent: "whitelist",
+      },
+    ]);
+  });
+
+  it("shows a still-indexing kind as loading and asks only that kind again each second", async () => {
+    seed();
+    catalog.sources = { alert: { status: "partial", has_more: null, reason: "loading" } };
+    const wrapper = mountMenu();
+    await settle();
+    const group = () => document.body.querySelector('[data-test="assistant-mention-group-alerts"]');
+    expect(group()?.getAttribute("aria-busy")).toBe("true");
+    expect((wrapper.vm as unknown as { loading: boolean }).loading).toBe(true);
+    catalog.sources = {};
+    await new Promise((resolve) => setTimeout(resolve, 1_010));
+    await flushPromises();
+    expect(lastParams()?.types).toEqual(["alert"]);
+    expect(group()?.getAttribute("aria-busy")).toBeNull();
+    expect(group()?.textContent).toContain("checkout-latency");
+    expect((wrapper.vm as unknown as { loading: boolean }).loading).toBe(false);
+  });
+
+  it("lists nothing, and no error, for a kind the user may not read", async () => {
+    seed();
+    catalog.sources = {
+      dashboard: { status: "unavailable", has_more: null, reason: "permission_denied" },
+      alert: { status: "unavailable", has_more: null, reason: "disabled" },
+    };
+    mountMenu();
+    await settle();
+    const groups = [...document.body.querySelectorAll('[role="group"]')].map((g) =>
+      g.getAttribute("aria-label"),
+    );
+    expect(groups).toEqual(["Streams"]);
+    expect(document.body.querySelector('[data-test="assistant-mention-retry"]')).toBeNull();
+  });
+
+  it("offers Retry for a kind that answered incompletely, and asks only that kind again", async () => {
+    seed();
+    catalog.sources = {
+      alert: { status: "unavailable", has_more: null, reason: "source_unavailable" },
+    };
+    const wrapper = mountMenu();
+    await settle();
+    const retry = document.body.querySelector<HTMLElement>('[data-test="assistant-mention-retry"]');
+    expect(retry?.textContent).toContain("alerts");
+    expect((wrapper.vm as unknown as { empty: boolean }).empty).toBe(false);
+    catalog.sources = {};
+    retry!.click();
+    await flushPromises();
+    expect(lastParams()?.types).toEqual(["alert"]);
+    expect(document.body.querySelector('[data-test="assistant-mention-retry"]')).toBeNull();
+    expect(
+      document.body.querySelector('[data-test="assistant-mention-group-alerts"]')?.textContent,
+    ).toContain("checkout-latency");
+  });
+
+  it("offers Retry when the search fails, and searches again on it (CT-05 AC 11)", async () => {
+    seed();
+    catalog.fail = new Error("offline");
+    const wrapper = mountMenu();
+    await settle();
+    const retry = document.body.querySelector<HTMLElement>('[data-test="assistant-mention-retry"]');
+    expect(retry?.textContent).toContain("streams");
+    expect((wrapper.vm as unknown as { empty: boolean }).empty).toBe(false);
+    catalog.fail = null;
+    retry!.click();
+    await flushPromises();
+    expect(resources.search).toHaveBeenCalledTimes(2);
+    expect(wrapper.findAll('[data-test="assistant-mention-option"]').length).toBeGreaterThan(0);
   });
 
   it("scrolls the active row into view as the arrows move it", async () => {
@@ -414,9 +665,10 @@ describe("AssistantMentionMenu", () => {
   });
 
   it("names two streams of one name apart by their type", async () => {
-    const { options } = await open("checkout");
-    queryClient.setQueryData(streamKeys.nameList(ORG, "traces"), [{ name: "checkout" }]);
-    await flushPromises();
+    const { options } = await open("checkout", null, [
+      stream("checkout"),
+      stream("checkout", "traces"),
+    ]);
     const names = options()
       .filter((row) => row.dataset.kind === "stream")
       .map((row) => row.getAttribute("aria-label"));
@@ -436,13 +688,13 @@ describe("AssistantMentionMenu", () => {
     expect(groups.some((g) => g.className.includes("border-t"))).toBe(false);
   });
 
-  it("sets only stream names in the mono face, with a dashboard's folder and an alert's stream beside them", async () => {
-    const { wrapper, options } = await open("che");
-    queryClient.setQueryData(alertKeys.list(ORG, "", undefined, undefined), [
-      { alert_id: "a1", name: "checkout-latency", stream_name: "payments", stream_type: "logs" },
-      { alert_id: "a2", name: "checkout-composite" },
+  it("sets only stream names in the mono face, with a dashboard's and an alert's folder beside them", async () => {
+    const { wrapper, options } = await open("che", null, [
+      stream("checkout"),
+      { ...dashboard("d1", "Checkout"), folder_name: "default" },
+      { ...alert("a1", "checkout-latency"), folder_name: "Payments" },
+      alert("a2", "checkout-composite"),
     ]);
-    await flushPromises();
     const rows = (kind: string) => options().filter((row) => row.dataset.kind === kind);
     const label = (row: HTMLElement) =>
       row.querySelector('[data-test="assistant-mention-label"]')!.className;
@@ -455,8 +707,9 @@ describe("AssistantMentionMenu", () => {
       expect.not.stringContaining("font-mono"),
     ]);
     expect(rows("panel").map(beside)).toEqual(["default"]);
-    expect(rows("alert").map(beside)).toEqual(["payments", null]);
+    expect(rows("alert").map(beside)).toEqual(["Payments", null]);
     await wrapper.setProps({ query: "payments" });
+    await settle();
     expect(rows("alert")).toEqual([]);
   });
 
@@ -472,13 +725,88 @@ describe("AssistantMentionMenu", () => {
       "checkout-latency",
     );
     await wrapper.setProps({ query: "" });
+    await settle();
     expect(document.body.querySelector('[data-test="assistant-mention-panel"] mark')).toBeNull();
+  });
+
+  it("gives a picked dashboard's chip the folder its row names, which its view route needs", async () => {
+    const { wrapper, options } = await open("slo");
+    options()
+      .find((row) => row.dataset.kind === "panel")!
+      .click();
+    const [[picked]] = wrapper.emitted("select") as [[MentionOption]];
+    expect(picked.chip?.ref).toMatchObject({ type: "dashboard", id: "d2", folder: "f2" });
+  });
+
+  it("keeps a query of several words open while they match, and ends it once they match nothing", async () => {
+    const { wrapper, options } = await open("checkout lat");
+    expect(options().map((row) => row.dataset.kind)).toEqual(["alert"]);
+    expect(wrapper.emitted("close")).toBeUndefined();
+    await wrapper.setProps({ query: "checkout lat zz" });
+    await settle();
+    expect(wrapper.emitted("close")).toHaveLength(1);
+    await wrapper.setProps({ query: "zz" });
+    await settle();
+    expect(wrapper.emitted("close")).toHaveLength(1);
+    expect(document.body.querySelector('[data-test="assistant-mention-empty"]')).not.toBeNull();
+  });
+
+  it("leads with the closest match: an exact or shorter name first, and its group first (#10)", async () => {
+    const { wrapper } = await open("default_al", null, [
+      ...[
+        "my_default_alert_total",
+        ...Array.from({ length: 8 }, (_, i) => `default_alert_evaluations_${i}_total`),
+      ].map((name) => stream(name, "metrics")),
+      { ...alert("a2", "default_alert"), folder_name: "Payments" },
+      { ...alert("a1", "default_alert"), folder_name: "default" },
+    ]);
+    const groups = wrapper.findAll('[role="group"]').map((g) => g.attributes("aria-label"));
+    expect(groups).toEqual(["Alerts", "Streams"]);
+    const first = wrapper.vm.current()!;
+    expect(first).toMatchObject({ kind: "alert", label: "default_alert", secondary: "Payments" });
+    const streams = wrapper
+      .findAll('[data-test="assistant-mention-option"][data-kind="stream"]')
+      .map((row) => row.attributes("aria-label"));
+    expect(streams[0]).toBe("Streams, default_alert_evaluations_0_total, metrics");
+    expect(streams).not.toContain("Streams, my_default_alert_total, metrics");
+    await wrapper.setProps({ query: "default_alert" });
+    await settle();
+    expect(wrapper.vm.current()).toMatchObject({ kind: "alert", label: "default_alert" });
+  });
+
+  it("names an alert's folder beside it and hands it, with the folder's route, to the chip (#10, #39)", async () => {
+    const { wrapper } = await open("default_alert", null, [
+      {
+        ...alert("a2", "default_alert"),
+        folder_name: "Payments",
+        route_ref: { alert_id: "a2", folder_id: "f2", alert_type: "scheduled" },
+      },
+    ]);
+    const row = wrapper.get('[data-test="assistant-mention-option"][data-kind="alert"]');
+    expect(row.text()).toContain("Payments");
+    expect(row.attributes("aria-label")).toBe("Alerts, default_alert, Payments");
+    expect(wrapper.vm.current()?.chip).toMatchObject({
+      secondary: "Payments",
+      ref: {
+        type: "alert",
+        id: "a2",
+        route: { name: "alertDetail", params: { alert_id: "a2" }, query: { folder: "f2" } },
+      },
+    });
+  });
+
+  it("cuts a long name in its middle, so names that share a start still read apart (#10)", async () => {
+    const { wrapper } = await open("checkout");
+    const names = wrapper
+      .findAllComponents(OTruncatedText)
+      .filter((text) => text.props("truncate") === "middle")
+      .map((text) => text.props("text"));
+    expect(names).toEqual(expect.arrayContaining(["checkout", "checkout-latency"]));
   });
 
   it("filters across groups, a query showing more per group, with Show all (CT-05 AC 2)", async () => {
     const first = await open("che");
-    const { options } = first;
-    expect(options().map((o) => o.textContent?.trim().split("\n")[0].trim())).toEqual([
+    expect(first.options().map((o) => o.textContent?.trim().split("\n")[0].trim())).toEqual([
       expect.stringContaining("checkout"),
       expect.stringContaining("Checkout"),
       expect.stringContaining("checkout-latency"),
@@ -498,52 +826,37 @@ describe("AssistantMentionMenu", () => {
     );
   });
 
-  it("M1: a typed mention finds dashboards and alerts outside the default folder", async () => {
-    queryClient.clear();
-    const { options } = await open("slo");
-    const labels = options().map((o) => o.textContent ?? "");
-    expect(labels.some((label) => label.includes("Payments SLOs"))).toBe(true);
-    const { default: api } = await import("@/services/dashboards");
-    expect(vi.mocked(api.list).mock.calls.at(-1)?.[6]).toBe("");
+  it("shows pipelines only for a typed mention", async () => {
+    const { wrapper } = await open();
+    expect(wrapper.find('[data-test="assistant-mention-group-pipelines"]').exists()).toBe(false);
+    await wrapper.setProps({ query: "ingest" });
+    await settle();
+    expect(wrapper.find('[data-test="assistant-mention-group-pipelines"]').exists()).toBe(true);
   });
 
-  it("gives a picked dashboard's chip the folder its row names, which its view route needs", async () => {
-    const { wrapper, options } = await open("slo");
-    options()
-      .find((row) => row.dataset.kind === "panel")!
-      .click();
-    const [[picked]] = wrapper.emitted("select") as [[MentionOption]];
-    expect(picked.chip?.ref).toMatchObject({ type: "dashboard", id: "d2", folder: "f2" });
-  });
-
-  it("sends no dashboard search for a mention term longer than any title", async () => {
-    queryClient.clear();
-    const { default: api } = await import("@/services/dashboards");
-    vi.mocked(api.list).mockClear();
-    await open("x".repeat(3_000));
-    expect(vi.mocked(api.list)).not.toHaveBeenCalled();
-    expect(document.body.querySelector('[aria-busy="true"]')).toBeNull();
-  });
-
-  it("M1-R: a bare @ lists dashboards from every folder, not only the default one", async () => {
-    queryClient.clear();
-    const { options } = await open("");
-    const labels = options().map((o) => o.textContent ?? "");
-    expect(labels.some((label) => label.includes("Checkout"))).toBe(true);
-    expect(labels.some((label) => label.includes("Payments SLOs"))).toBe(true);
+  it("counts a kind the server holds more of with a +, and Show all asks for up to 100", async () => {
+    const many = Array.from({ length: 25 }, (_, i) => stream(`s-${String(i).padStart(2, "0")}`));
+    const { wrapper, options } = await open("", null, many);
+    const count = () =>
+      wrapper
+        .get('[data-test="assistant-mention-group-streams"]')
+        .get('[data-test="assistant-mention-group-count"]');
+    expect(count().text()).toBe("20+");
+    (wrapper.vm as unknown as { choose(o: unknown): void }).choose({
+      id: "more:streams",
+      action: "more",
+      groupId: "streams",
+      kind: "field",
+      label: "Show all",
+    });
+    await settle();
+    expect(lastParams()?.limit).toBe(100);
+    expect(options()).toHaveLength(25);
+    expect(count().text()).toBe("25");
   });
 
   it("M2: gives streams whose names differ only by punctuation distinct option ids", async () => {
-    seed();
-    queryClient.setQueryData(streamKeys.nameList(ORG, "logs"), [
-      { name: "app.log" },
-      { name: "app_log" },
-    ]);
-    const wrapper = mount(AssistantMentionMenu, {
-      props: { open: true, query: "app", org: ORG, listboxId: "lb", sid: null },
-      attachTo: document.body,
-    });
-    await flushPromises();
+    const { wrapper } = await open("app", null, [stream("app.log"), stream("app_log")]);
     const ids = wrapper
       .findAll('[data-test="assistant-mention-option"][data-kind="stream"]')
       .map((row) => row.attributes("id"));
@@ -587,44 +900,12 @@ describe("AssistantMentionMenu", () => {
     expect(vm.current()).not.toBeNull();
   });
 
-  it("keeps a query of several words open while they match, and ends it once they match nothing", async () => {
-    const { wrapper, options } = await open("checkout lat");
-    expect(options().map((row) => row.dataset.kind)).toEqual(["alert"]);
-    expect(wrapper.emitted("close")).toBeUndefined();
-    await wrapper.setProps({ query: "checkout lat zz" });
-    await flushPromises();
-    expect(wrapper.emitted("close")).toHaveLength(1);
-    await wrapper.setProps({ query: "zz" });
-    await flushPromises();
-    expect(wrapper.emitted("close")).toHaveLength(1);
-    expect(document.body.querySelector('[data-test="assistant-mention-empty"]')).not.toBeNull();
-  });
-
   it("says nothing matches and has nothing for Enter (CT-05 AC 5)", async () => {
     const { wrapper } = await open("zzz");
     expect(
       document.body.querySelector('[data-test="assistant-mention-empty"]')?.textContent,
     ).toContain('Nothing matches "zzz"');
     expect((wrapper.vm as unknown as { current(): unknown }).current()).toBeNull();
-  });
-
-  it("shows No access for a 403 group and keeps the rest (CT-05 AC 8)", async () => {
-    await open("", true);
-    expect(
-      document.body.querySelector('[data-test="assistant-mention-no-access"]')?.textContent,
-    ).toContain("No access to dashboards");
-    expect(
-      document.body.querySelector('[data-test="assistant-mention-group-alerts"]'),
-    ).not.toBeNull();
-  });
-
-  it("draws a 403 group's row as muted text with no glyph", async () => {
-    await open("", true);
-    const row = document.body.querySelector<HTMLElement>(
-      '[data-test="assistant-mention-no-access"]',
-    )!;
-    expect(row.querySelector('[data-test="assistant-mention-glyph"]')).toBeNull();
-    expect(row.className).toContain("text-text-secondary");
   });
 
   it("renders in place above the textbox, with 2.75 rem rows below md and on touch (CT-05 AC 10)", async () => {
@@ -634,69 +915,6 @@ describe("AssistantMentionMenu", () => {
     );
     expect(options()[0].className).toContain("max-md:min-h-11");
     expect(options()[0].className).toContain("pointer-coarse:min-h-11");
-  });
-
-  it("leads with the closest match: an exact or shorter name first, and its group first (#10)", async () => {
-    seed();
-    queryClient.setQueryData(
-      streamKeys.nameList(ORG, "metrics"),
-      [
-        "my_default_alert_total",
-        ...Array.from({ length: 8 }, (_, i) => `default_alert_evaluations_${i}_total`),
-      ].map((name) => ({ name })),
-    );
-    queryClient.setQueryData(alertKeys.list(ORG, "", undefined, undefined), [
-      { alert_id: "a2", name: "default_alert", folder_id: "f2", folder_name: "Payments" },
-      { alert_id: "a1", name: "default_alert", folder_id: "default", folder_name: "default" },
-    ]);
-    const wrapper = mount(AssistantMentionMenu, {
-      props: { open: true, query: "default_al", org: ORG, listboxId: "lb", sid: null },
-      attachTo: document.body,
-    });
-    await flushPromises();
-    const groups = wrapper.findAll('[role="group"]').map((g) => g.attributes("aria-label"));
-    expect(groups).toEqual(["Alerts", "Streams"]);
-    const first = wrapper.vm.current()!;
-    expect(first).toMatchObject({ kind: "alert", label: "default_alert", secondary: "Payments" });
-    const streams = wrapper
-      .findAll('[data-test="assistant-mention-option"][data-kind="stream"]')
-      .map((row) => row.attributes("aria-label"));
-    expect(streams[0]).toBe("Streams, default_alert_evaluations_0_total, metrics");
-    expect(streams).not.toContain("Streams, my_default_alert_total, metrics");
-    await wrapper.setProps({ query: "default_alert" });
-    expect(wrapper.vm.current()).toMatchObject({ kind: "alert", label: "default_alert" });
-  });
-
-  it("names an alert's folder beside it and hands it, with the folder's route, to the chip (#10, #39)", async () => {
-    seed();
-    queryClient.setQueryData(alertKeys.list(ORG, "", undefined, undefined), [
-      { alert_id: "a2", name: "default_alert", folder_id: "f2", folder_name: "Payments" },
-    ]);
-    const wrapper = mount(AssistantMentionMenu, {
-      props: { open: true, query: "default_alert", org: ORG, listboxId: "lb", sid: null },
-      attachTo: document.body,
-    });
-    await flushPromises();
-    const row = wrapper.get('[data-test="assistant-mention-option"][data-kind="alert"]');
-    expect(row.text()).toContain("Payments");
-    expect(row.attributes("aria-label")).toBe("Alerts, default_alert, Payments");
-    expect(wrapper.vm.current()?.chip).toMatchObject({
-      secondary: "Payments",
-      ref: {
-        type: "alert",
-        id: "a2",
-        route: { name: "alertDetail", params: { alert_id: "a2" }, query: { folder: "f2" } },
-      },
-    });
-  });
-
-  it("cuts a long name in its middle, so names that share a start still read apart (#10)", async () => {
-    const { wrapper } = await open("checkout");
-    const names = wrapper
-      .findAllComponents(OTruncatedText)
-      .filter((text) => text.props("truncate") === "middle")
-      .map((text) => text.props("text"));
-    expect(names).toEqual(expect.arrayContaining(["checkout", "checkout-latency"]));
   });
 
   it("puts Show all and Retry in the arrow cycle, acted on by Enter (CT-05 AC 2, 11)", async () => {
@@ -709,10 +927,42 @@ describe("AssistantMentionMenu", () => {
     vm.move(-1);
     expect(vm.current()?.action).toBe("more");
     vm.choose(vm.current());
-    await flushPromises();
+    await settle();
     expect(
       document.body.querySelectorAll('[data-test="assistant-mention-option"][data-kind="stream"]'),
     ).toHaveLength(9);
     expect(wrapper.emitted("select")).toBeUndefined();
+  });
+
+  it("drops the held answer when a later search fails, rather than showing it as current", async () => {
+    const { wrapper, options } = await open();
+    expect(options().length).toBeGreaterThan(0);
+    catalog.fail = new Error("offline");
+    await wrapper.setProps({ query: "che" });
+    await settle();
+    expect(options()).toEqual([]);
+    expect(document.body.querySelector('[data-test="assistant-mention-retry"]')).not.toBeNull();
+    catalog.fail = { response: { status: 403 } };
+    await wrapper.setProps({ query: "chec" });
+    await settle();
+    expect(options()).toEqual([]);
+    expect(document.body.querySelector('[data-test="assistant-mention-retry"]')).toBeNull();
+  });
+
+  it("keeps the highlighted row when the server's answer re-ranks the held one", async () => {
+    const { wrapper } = await open("", null, [stream("checkout-api"), stream("checkout")]);
+    const vm = wrapper.vm as unknown as { move(d: number): void; current(): { id: string } | null };
+    vm.move(1);
+    expect(vm.current()?.id).toBe("mention:stream:logs:checkout-api");
+    catalog.hits = [stream("checkout-api"), stream("checkout"), stream("checkout-a")];
+    await (wrapper.vm as unknown as { choose(o: unknown): void }).choose({
+      id: "more:streams",
+      action: "more",
+      groupId: "streams",
+      kind: "field",
+      label: "Show all",
+    });
+    await settle();
+    expect(vm.current()?.id).toBe("mention:stream:logs:checkout-api");
   });
 });

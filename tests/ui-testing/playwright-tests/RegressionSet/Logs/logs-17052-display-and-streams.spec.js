@@ -146,13 +146,12 @@ test.describe("Logs display, field list, pickers and Streams formats (#17052)", 
         quick_mode: "false",
       });
       await pm.logsPage.runQueryAndWaitForResults();
-      await expect(pm.logsPage.fieldListGroupHeader(STREAM)).toHaveText(
-        new RegExp(`^\\s*${STREAM}\\s*\\(${STREAM_ONLY.length}\\)\\s*$`),
-        { timeout: 15000 },
-      );
-      await expect(pm.logsPage.fieldListGroupHeader(OTHER)).toHaveText(
-        new RegExp(`^\\s*${OTHER}\\s*\\(${OTHER_ONLY.length}\\)\\s*$`),
-      );
+      await expect
+        .poll(() => pm.logsPage.getFieldListGroupHeaderRenderedText(STREAM), { timeout: 15000 })
+        .toBe(`${STREAM} (${STREAM_ONLY.length})`);
+      await expect
+        .poll(() => pm.logsPage.getFieldListGroupHeaderRenderedText(OTHER))
+        .toBe(`${OTHER} (${OTHER_ONLY.length})`);
     },
   );
 

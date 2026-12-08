@@ -478,6 +478,15 @@ describe("useLogsFieldSource", () => {
       expect(onStreamChangeMock).toHaveBeenCalledWith("", { origin: "selector" });
     });
 
+    it("remembers the type the user picks, per org", async () => {
+      store.state.zoConfig = { ...zoConfig, query_on_stream_selection: false };
+      source.changeStreamType("traces");
+      await flushPromises();
+      expect(
+        localStorage.getItem(`oo_logs_stream_type_${store.state.selectedOrganization.identifier}`),
+      ).toBe("traces");
+    });
+
     it("drops a delayed list that lands after a newer type switch", async () => {
       store.state.zoConfig = { ...zoConfig, query_on_stream_selection: false };
       let releaseMetrics: (value: unknown) => void = () => undefined;
@@ -1399,6 +1408,31 @@ describe("useLogsFieldSource", () => {
         await nextTick();
         expect(source.activeIncludeValues.value).toEqual({ [keyword]: ["g1"] });
         expect(source.activeExcludeValues.value).toEqual({ msg: ["A"] });
+      },
+    );
+
+    it.each([
+      { include: ["true"], exclude: [], written: "is_filtered is true" },
+      { include: ["false"], exclude: [], written: "is_filtered is false" },
+      { include: [], exclude: ["true"], written: "is_filtered is not true" },
+      { include: [], exclude: ["false"], written: "is_filtered is not false" },
+    ])(
+      "reads back $written as the boolean value it wrote, not the missing-value row",
+      async ({ include, exclude, written }) => {
+        seed([stream("s1", { schema: [{ name: "is_filtered", type: "Boolean" }] })]);
+        searchObj.data.stream.selectedStreamFields = [
+          field("is_filtered", { dataType: "Boolean" }),
+        ];
+        source.addValueFilters("is_filtered", include, exclude);
+        expect(searchObj.data.stream.addToFilter).toBe(written);
+        searchObj.data.query = searchObj.data.stream.addToFilter;
+        await nextTick();
+        expect(source.activeIncludeValues.value).toEqual(
+          include.length ? { is_filtered: include } : {},
+        );
+        expect(source.activeExcludeValues.value).toEqual(
+          exclude.length ? { is_filtered: exclude } : {},
+        );
       },
     );
 

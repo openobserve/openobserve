@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import { z } from "zod";
 import http from "@/services/http";
 import analytics from "@/services/product_analytics";
 
@@ -34,6 +35,47 @@ export interface DiscoveryQueueMembership {
   status: "pending" | "reviewed";
 }
 
+const issueSchema = z
+  .object({
+    scoreConfigId: z.string(),
+    scoreConfigName: z.string(),
+    scoreConfigVersion: z.string().nullable(),
+    value: z.union([z.number().finite(), z.string(), z.boolean()]),
+    healthy: z.discriminatedUnion("kind", [
+      z.object({
+        kind: z.literal("numeric"),
+        direction: z.enum(["gte", "lte"]),
+        value: z.number().finite(),
+      }),
+      z.object({ kind: z.literal("categorical"), categories: z.array(z.string()) }),
+      z.object({ kind: z.literal("boolean"), value: z.boolean() }),
+    ]),
+    sourceType: z.enum(["llm_judge", "code", "remote"]),
+    evaluatorTraceId: z.string().nullable(),
+    timestamp: z.number().finite(),
+  })
+  .refine(({ value, healthy }) => {
+    if (healthy.kind === "numeric") return typeof value === "number";
+    if (healthy.kind === "categorical") return typeof value === "string";
+    return typeof value === "boolean";
+  });
+
+export type LlmDiscoveryIssue = z.infer<typeof issueSchema>;
+
+/** The issues that parse; a malformed one (a newer source type, a null threshold) is dropped with a warning, not the whole list. */
+function parseIssues(raw: unknown, targetId: unknown): LlmDiscoveryIssue[] {
+  if (!Array.isArray(raw)) return [];
+  const issues = raw.flatMap((issue) => {
+    const parsed = issueSchema.safeParse(issue);
+    return parsed.success ? [parsed.data] : [];
+  });
+  const dropped = raw.length - issues.length;
+  if (dropped) {
+    console.warn(`[llm-discovery] Dropped ${dropped} malformed issue(s) for target ${targetId}`);
+  }
+  return issues;
+}
+
 /** One unhealthy row (normalized from the `/discovery` response).
  *
  *  The API hydrates a scope-shaped `context` object; the fields that don't apply
@@ -50,6 +92,7 @@ export interface LlmDiscoveryItem {
   sourceStream: string | null;
   quality: DiscoveryQuality;
   issueCount: number;
+  issues: LlmDiscoveryIssue[];
   /** Business input, flattened to text (the raw field can be a JSON payload). */
   input: string;
   /** span + trace */
@@ -152,6 +195,7 @@ function normalize(d: any): LlmDiscoveryItem {
     sourceStream: stringOrNull(d.sourceStream),
     quality: (d.quality ?? "issue") as DiscoveryQuality,
     issueCount: numberOrNull(d.issueCount) ?? 1,
+    issues: parseIssues(d.issues, d.targetId),
     input: inputText(ctx.input),
     operationName: stringOrNull(ctx.operationName) ?? "",
     genAiOperationName: stringOrNull(ctx.genAiOperationName) ?? "",
