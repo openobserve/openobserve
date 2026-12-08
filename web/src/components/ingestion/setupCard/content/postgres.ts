@@ -588,7 +588,13 @@ kubectl -n ${K8S_NAMESPACE} rollout restart deployment/${COLLECTOR_NAME}`,
 
 // install.sh is a systemd/launchd script, so the one-command path exists only on Linux and macOS.
 const MANUAL_ONLY_MACHINES = new Set(["windows-amd64", "docker", "kubernetes"]);
-const HOST_MACHINES = ["linux-amd64", "linux-arm64", "darwin-arm64", "darwin-amd64", "windows-amd64"];
+const HOST_MACHINES = [
+  "linux-amd64",
+  "linux-arm64",
+  "darwin-arm64",
+  "darwin-amd64",
+  "windows-amd64",
+];
 // A database outside a cluster is not watched from one; a cluster is watched from inside it or a VM.
 const SELF_HOSTED_MACHINES = [...HOST_MACHINES, "docker"];
 const DOCKER_MACHINES = ["docker", ...HOST_MACHINES];
@@ -674,6 +680,10 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
       ...step,
       id: stepId(h, "quick-install"),
       hostings: only(h),
+      // install.sh connects with sslmode=require; where the card itself expects no SSL, the user must know before copying.
+      ...(h.sslmode === "disable"
+        ? { descriptionKey: "ingestion.setupCard.pgQuickInstallSslDesc" as const }
+        : {}),
       variants: step.variants?.map((v) =>
         "variants" in v ? v : { ...v, note: notes[v.id] ?? v.note },
       ),
@@ -758,7 +768,9 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
 
   // 300s: the pg table/index recipes tick every 5 minutes, not every 60s.
   const verifyDbm = dbmVerifyStep("full", true, "300s", "plain");
-  const enterpriseNote = t("ingestion.setupCard.dbmEnterpriseTabsNote");
+  const verifyNote = raw(
+    `${t("ingestion.setupCard.dbmEnterpriseTabsNote")} ${t("ingestion.setupCard.pgVerifyExplainNoise")}`,
+  );
 
   return {
     provider: {
@@ -814,7 +826,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
           t("ingestion.setupCard.pillBlocksRead"),
         ],
       },
-      { ...verifyDbm, hostings: logTabs, note: enterpriseNote },
+      { ...verifyDbm, hostings: logTabs, note: verifyNote },
       {
         ...verifyDbm,
         id: "verify-dbm-network",
@@ -822,7 +834,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
         descriptionKey: "ingestion.setupCard.dbmVerifyNetworkDesc",
         // The product's own tab names, untranslated like the shared step's; no Deadlocks pill, since no log reaches these hosts.
         pills: [raw("Blocked queries"), raw("Activity"), raw("Table health")],
-        note: enterpriseNote,
+        note: verifyNote,
       },
     ],
     detect: {

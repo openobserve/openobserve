@@ -489,3 +489,38 @@ describe("the role step", () => {
     expect(psql.inputs!.map((i) => i.id)).toEqual(["rdsHost", "port", "adminUser"]);
   });
 });
+
+describe("what the rig proved is written where the user acts on it", () => {
+  it.each(LOG_TABS)(
+    "%s: the installer step says it needs SSL on the server, before the command",
+    (tab) => {
+      const quick = visible(card, tab).find((s) => s.id === sid(tab, "quick-install"))!;
+      expect(quick.descriptionKey).toBe("ingestion.setupCard.pgQuickInstallSslDesc");
+    },
+  );
+
+  it("keeps the shared installer description where the card itself connects with SSL", () => {
+    for (const tab of NETWORK_TABS) {
+      const quick = visible(card, tab).find((s) => s.id === sid(tab, "quick-install"));
+      if (quick) expect(quick.descriptionKey).toBe("ingestion.setupCard.dbQuickInstallDesc");
+    }
+  });
+
+  it("tells Docker Desktop users the volume path mounts empty", () => {
+    const configure = visible(card, "docker").find((s) => s.id === "configure-docker")!;
+    const logInput = configure.inputs!.find((i) => i.id === "dockerLogpath")!;
+    expect(logInput.helpKey).toBe("ingestion.setupCard.dbmPgDockerLogPathHelp");
+    expect(gt(logInput.helpKey!)).toContain("Docker Desktop");
+    expect(gt(logInput.helpKey!)).toContain("./pgdata/log/postgresql-*.log");
+  });
+
+  it.each(["verify-dbm", "verify-dbm-network"])(
+    "%s: names the receiver's own EXPLAIN noise as ignorable",
+    (id) => {
+      const verify = card.steps.find((s) => s.id === id)!;
+      expect(String(verify.note)).toContain("failed to explain statement");
+      expect(String(verify.note)).toContain("ignore it");
+      expect(String(verify.note)).toContain("Enterprise");
+    },
+  );
+});
