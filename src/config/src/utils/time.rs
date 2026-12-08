@@ -264,12 +264,13 @@ pub fn parse_milliseconds(s: &str) -> Result<u64, anyhow::Error> {
             .unwrap_or(0);
         start = i + 1;
         // check unit
+        let is_millis = *c == 'm' && i + 1 < chars_count && chars.get(i + 1).unwrap() == &'s';
         let pos = TIME_UNITS[..unit_pos].iter().position(|&x| x.0 == *c);
-        if pos.is_none() && *c != 'm' {
+        // a bare `m` that does not spell `ms` is only valid where `m` can still follow.
+        if pos.is_none() && !is_millis {
             return Err(anyhow::anyhow!("Invalid time format: {c}"));
         }
-        // check unit: ms
-        let cur_unit = if *c == 'm' && i + 1 < chars_count && chars.get(i + 1).unwrap() == &'s' {
+        let cur_unit = if is_millis {
             i += 1;
             unit_pos = 0;
             &TIME_UNITS[unit_pos]
@@ -746,6 +747,17 @@ mod tests {
         assert_eq!(parse_milliseconds("1h10m30s10ms").unwrap(), 4230010);
         assert!(parse_milliseconds("s").is_err());
         assert!(parse_milliseconds("10z").is_err());
+    }
+
+    #[test]
+    fn test_parse_milliseconds_rejects_bare_m_after_another_unit() {
+        // `1h10m` is valid because `m` still follows in TIME_UNITS at that point, but a
+        // trailing `m` that cannot spell `ms` used to reach an unwrap on a missing unit.
+        assert!(parse_milliseconds("1s30m").is_err());
+        assert!(parse_milliseconds("5s10m").is_err());
+        assert!(parse_milliseconds("1m1m").is_err());
+        assert_eq!(parse_milliseconds("1m30s").unwrap(), 90000);
+        assert_eq!(parse_milliseconds("10ms").unwrap(), 10);
     }
 
     #[test]
