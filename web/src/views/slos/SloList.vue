@@ -39,7 +39,7 @@
       <OButton
         variant="outline"
         size="sm-action"
-        icon-left="upload-file"
+        icon-left="file-import"
         data-test="slos-slolist-import"
         @click="goToImport"
       >
