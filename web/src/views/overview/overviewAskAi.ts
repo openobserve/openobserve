@@ -42,6 +42,12 @@ export interface OverviewAskAiBase {
   generatedAt: number | undefined;
 }
 
+/** A box's or row's Ask AI shows on its own hover or focus, so a card never repeats it on every line; touch has no hover. */
+export const ASK_ON_HOVER = {
+  box: "opacity-0 group-hover/box:opacity-100 group-focus-within/box:opacity-100 max-md:opacity-100 pointer-coarse:opacity-100",
+  row: "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 max-md:opacity-100 pointer-coarse:opacity-100",
+} as const;
+
 const PAGE: Record<OverviewAskAiTopic, string> = {
   firing: "Alerts",
   failing: "Alerts",

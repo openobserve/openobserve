@@ -596,6 +596,14 @@ const anyUndo = computed(
   () => !!undoEntry.value?.undoable || rows.value.some((row) => row.undo?.undoable === true),
 );
 
+// An undone create deleted what it made, so there is nothing left to open.
+const createUndone = computed(
+  () =>
+    card.value?.kind === "create" &&
+    !!undoEntries.value.length &&
+    undoEntries.value.every((entry) => entry.status === "undone"),
+);
+
 const replyText = computed(() =>
   view.value?.state === "replied" && replyOf() ? raw(replyOf()) : null,
 );
@@ -784,6 +792,7 @@ const back = computed(() =>
 const glyph = computed<IconName>(() => {
   const state = view.value?.state;
   if (state === "editing") return assistantGlyph.newTab;
+  if (undoEntry.value?.status === "undone") return assistantGlyph.undo;
   if (
     state === "done" ||
     state === "approved" ||
@@ -848,6 +857,7 @@ const action = computed<{
       run: () => host.sendAgain(current, id),
     };
   if (state === "approved" || state === "done" || state === "editing" || state === "standing") {
+    if (createUndone.value) return null;
     const to = targetTo();
     const href = to && hrefOf(to);
     if (to && href)

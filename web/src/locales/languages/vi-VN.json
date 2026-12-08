@@ -8217,7 +8217,7 @@
       "keepDraft": "Giữ bản nháp",
       "addPanelDot": "Thêm panel · bản nháp chưa lưu",
       "panelDot": "Có thay đổi chưa lưu trong trình duyệt này",
-      "panelActionsDot": "Thao tác panel · bản nháp chưa lưu",
+      "panelActionsDot": "Thao tác cho {title} · bản nháp chưa lưu",
       "keepFailed": "Không thể giữ bản nháp vì bộ nhớ của trình duyệt này đã đầy hoặc không khả dụng. Hãy lưu panel hoặc hủy thay đổi.",
       "panelMissingOnSave": "Panel này không còn tồn tại trên dashboard. Hãy tải lại dashboard và thêm lại panel."
     },
@@ -10102,7 +10102,9 @@
       "exitAnnotationsMode": "Thoát chế độ chú thích",
       "addAnnotations": "Thêm chú thích",
       "dependentAdhocVariableWarning": "Một số biến động không được áp dụng vì trường không có trong stream truy vấn. Mở Trình kiểm tra truy vấn để xem tất cả chi tiết về các biến và truy vấn đã thực thi để hiển thị panel này",
-      "refreshCacheReload": "Làm mới bộ nhớ đệm & Tải lại",
+      "refreshCacheReload": "Làm mới bộ nhớ đệm & tải lại",
+      "editPanel": "Chỉnh sửa panel",
+      "actionsFor": "Thao tác cho {title}",
       "exploreCreateAlert": "Tạo cảnh báo",
       "exploreAddToDashboard": "Thêm vào bảng điều khiển",
       "redirectingToLogs": "Đang chuyển hướng đến trang nhật ký",
@@ -10727,12 +10729,12 @@
     "refresh": "Làm mới",
     "editLayout": "Chỉnh sửa bố cục",
     "duplicate": "Nhân bản",
-    "deletePanel": "Xóa Panel",
+    "deletePanel": "Xóa panel",
     "queryInspector": "Trình kiểm tra truy vấn",
     "downloadAsCSV": "Tải xuống dạng CSV",
     "downloadAsJSON": "Tải xuống dạng JSON",
-    "goToLogs": "Đi đến Nhật ký",
-    "moveToAnotherTab": "Di chuyển đến Tab khác",
+    "goToLogs": "Chuyển đến Nhật ký",
+    "moveToAnotherTab": "Chuyển sang tab khác",
     "deletePanelTitle": "Xóa Panel",
     "deletePanelMessage": "Bạn có chắc chắn muốn xóa panel {name} không?",
     "movePanelTitle": "Di chuyển Panel đến Tab khác",
@@ -10953,8 +10955,7 @@
       "openAlert": "Mở cảnh báo",
       "creditsUsedUp": "Tín dụng AI đã hết, nên không có gì được gửi",
       "firstRun": {
-        "title": "Chưa có dữ liệu · hãy gửi nhật ký, chỉ số hoặc trace đầu tiên của bạn",
-        "note": "Trang chủ tự điền khi một dịch vụ gửi dữ liệu: Hiện tại và Vấn đề mà không cần cảnh báo. Việc xây dựng nó không dùng AI."
+        "title": "Chưa có dữ liệu · hãy gửi nhật ký, chỉ số hoặc trace đầu tiên của bạn"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },
@@ -11218,22 +11219,22 @@
     "capabilities": {
       "query": {
         "title": "Viết truy vấn",
-        "description": "SQL cho nhật ký, trace, RUM, hoặc PromQL cho chỉ số.",
+        "description": "SQL hoặc PromQL cho nhật ký, trace hoặc chỉ số.",
         "prompt": "Giúp tôi viết một truy vấn"
       },
       "incident": {
         "title": "Điều tra sự cố",
-        "description": "Truy nguyên nguyên nhân gốc trên nhật ký, trace, cảnh báo — ví dụ: \"Tại sao gateway-5xx kích hoạt?\"",
+        "description": "Cảnh báo nguyên nhân gốc trên nhật ký và trace.",
         "prompt": "Giúp tôi điều tra một sự cố"
       },
       "dashboard": {
         "title": "Tạo bảng điều khiển",
-        "description": "Từ một chủ đề — ví dụ: \"Sức khỏe node K8s: CPU, bộ nhớ, khởi động lại\". Cũng tạo các panel.",
+        "description": "Bảng điều khiển và panel từ một chủ đề.",
         "prompt": "Giúp tôi xây dựng bảng điều khiển hoặc panel"
       },
       "alert": {
         "title": "Tạo cảnh báo",
-        "description": "Cảnh báo ngưỡng hoặc theo lịch, và pipeline VRL tại thời điểm thu thập.",
+        "description": "Cảnh báo và pipeline VRL tại thời điểm tiếp nhận.",
         "prompt": "Giúp tôi tạo cảnh báo hoặc pipeline"
       }
     },
@@ -35786,6 +35787,7 @@
     "offline": "Bạn đang ngoại tuyến. Vẫn xem được truy cập gần đây.",
     "sourceUnavailable": "Loại tài nguyên này hiện không khả dụng",
     "emptyHelp": "Nhập tên hoặc ID để tìm",
+    "askAutobot": "Hỏi @:{'brand.autobot'}: {question}",
     "globalShortcut": "Mở tìm kiếm toàn cục",
     "trigger": "Tìm kiếm hoặc chuyển đến…",
     "allTypes": "Tất cả",
@@ -35866,6 +35868,7 @@
       "worked": "Có hiệu quả",
       "noChange": "Không thay đổi",
       "cantFix": "Không thể khắc phục với các MCP này",
+      "plansRefused": "Các kế hoạch không vượt qua kiểm tra của OpenObserve",
       "notNeeded": "Không còn cần thiết",
       "worse": "Tệ hơn",
       "declined": "Đã từ chối",
@@ -35879,8 +35882,7 @@
       "done": "Hoàn tất",
       "held": "Tạm giữ",
       "notRun": "Chưa chạy",
-      "superseded": "Đã bị thay thế",
-      "plansRefused": "Các kế hoạch không vượt qua kiểm tra của OpenObserve"
+      "superseded": "Đã bị thay thế"
     },
     "subtitle": "Nhập việc bạn muốn hoàn thành. Công cụ sẽ điều tra, hỏi trước khi thực hiện bất kỳ thay đổi nào, rồi tiếp tục và kiểm tra.",
     "tabs": {
@@ -35910,6 +35912,7 @@
     "connectionPicker": {
       "whatIsMcp": "MCP là một bộ công cụ kết nối AutoResolve với một hệ thống, chẳng hạn như cụm hoặc dịch vụ lưu trữ mã nguồn, để nó có thể đọc và thực hiện thay đổi.",
       "docs": "Cách bộ công cụ hoạt động",
+      "addToolset": "Thêm bộ công cụ",
       "chooseOne": "Chọn ít nhất một MCP.",
       "upTo": "Tối đa {mcps}",
       "noneYouCanUse": "Không có MCP nào bạn có thể dùng. Hãy yêu cầu quản trị viên cấp quyền trong IAM › Vai trò.",
@@ -36013,11 +36016,11 @@
       "timeline": {
         "title": "Dòng thời gian",
         "planned": "Agent đã đề xuất một kế hoạch",
+        "plannedNoOption": "Tác nhân không đề xuất thay đổi nào",
         "optionBand": "{title} ({band})",
         "correctionOn": "Bản sửa do {name} gửi cho {option}: {kind}",
         "notFixedOn": "{option} đã không khắc phục được: {note}",
-        "attemptEnded": "Kết thúc: {result}",
-        "plannedNoOption": "Tác nhân không đề xuất thay đổi nào"
+        "attemptEnded": "Kết thúc: {result}"
       },
       "evidence": {
         "started": "Bắt đầu bởi {name}",
@@ -36363,6 +36366,8 @@
       "undoUnconfirmed": "Đã gửi hoàn tác, nhưng không thể xác nhận kết quả.",
       "undoing": "Đang hoàn tác…",
       "undone": "Đã hoàn tác · {name} đã được khôi phục",
+      "undoneCreate": "Đã hoàn tác · {name} đã bị xóa",
+      "undoneMark": "Đã hoàn tác",
       "you": "bạn"
     },
     "announce": {
@@ -36379,7 +36384,7 @@
       "closedRunning": "Đã đóng {product}. Vẫn đang trả lời ở chế độ nền.",
       "floated": "{title} giờ là cửa sổ nổi.",
       "madeRoom": "{title} đã được chuyển vào khay để tạo chỗ.",
-      "minimised": "{title} đã được thu nhỏ vào khay.",
+      "minimised": "{title} đã được thu nhỏ xuống khay.",
       "moveCancelled": "Đã hủy di chuyển.",
       "moveStarted": "Đang di chuyển {title}. Các phím mũi tên để di chuyển. Enter để đặt, Escape để trả về chỗ cũ.",
       "narrower": "Hẹp hơn.",
@@ -36513,8 +36518,19 @@
         "tool": "Luôn luôn cho {tool}"
       },
       "seconds": "{count} giây | {count} giây",
+      "summary": {
+        "after": "Sau đó",
+        "disabled": "Đã tắt",
+        "enabled": "Đã bật",
+        "gone": "Biến mất với mọi người trong {org}; không thể hoàn tác",
+        "goneNoOrg": "Biến mất với mọi người; không thể hoàn tác",
+        "now": "Hiện tại",
+        "object": "{entity} {name}",
+        "what": "Cái gì"
+      },
       "verb": {
         "create": "Tạo {entity}",
+        "delete": "Xóa {entity}",
         "pause": "Tạm dừng {entity}",
         "resume": "Tiếp tục {entity}",
         "update": "Cập nhật {entity}"
@@ -36651,9 +36667,10 @@
     },
     "claim": {
       "name": "Bằng chứng {n}, {step}",
-      "notAvailable": "Bằng chứng không khả dụng trong chế độ xem này",
-      "citation": "Trích dẫn {n}, truy vấn {n}, {rows}",
-      "range": "Trích dẫn từ {from} đến {to}"
+      "sourceName": "Nguồn {n}: {title}",
+      "sourceRange": "Nguồn {from} đến {to}",
+      "sources": "Nguồn",
+      "sourcesCount": "Nguồn ({count})"
     },
     "client": {
       "copyManually": "Không thể sao chép. Hãy chọn văn bản và sao chép.",
@@ -36682,7 +36699,9 @@
           "dashboards": "Bảng điều khiển",
           "pipelines": "Pipeline",
           "streams": "Stream",
-          "agents": "Tác nhân"
+          "agents": "Tác nhân",
+          "page": "Trên trang này",
+          "recent": "Gần đây"
         },
         "kind": {
           "alerts": "cảnh báo",
@@ -36735,6 +36754,8 @@
       "followUpAt": "Hỏi tiếp · {'@'} để thêm ngữ cảnh",
       "queued": "{count} đang chờ",
       "promptCap": "Đã đạt giới hạn tin nhắn · {max} ký tự",
+      "promptCount": "{count} / {max} ký tự",
+      "promptOver": "Dài hơn {over} ký tự. Hãy rút ngắn để gửi. | Dài hơn {over} ký tự. Hãy rút ngắn để gửi.",
       "queuedEdit": "Sửa",
       "steerPlaceholder": "Điều hướng lần chạy này",
       "strip": {
@@ -36755,8 +36776,11 @@
         "busyFor": "Đang bận · gửi lại sau {s} giây",
         "pasteInline": "Dán vào tin nhắn",
         "runningQueues": "Đang trả lời · Enter để xếp hàng",
-        "escToStop": "Nhấn Esc lần nữa để dừng"
+        "escToStop": "Nhấn Esc lần nữa để dừng",
+        "editing": "Đang chỉnh sửa tin nhắn {n}"
       },
+      "editHelper": "Đang chỉnh sửa tin nhắn {n}. Gửi sẽ thêm tin nhắn này dưới dạng tin nhắn mới, còn Hủy sẽ khôi phục bản nháp của bạn.",
+      "queueLabel": "Đưa tin nhắn vào hàng đợi",
       "queuedSentence": "Tin nhắn tiếp theo của bạn sẽ được gửi khi câu trả lời này hoàn tất.",
       "queuedAlreadySentence": "Đã có một tin nhắn trong hàng chờ.",
       "queue": {
@@ -36990,6 +37014,7 @@
       "addLogRow": "Thêm dòng nhật ký vào chat",
       "addPanel": "Thêm panel vào chat",
       "addPreviewRow": "Thêm dòng xem trước vào chat",
+      "addQuery": "Thêm truy vấn vào cuộc trò chuyện",
       "addRecord": "Thêm dòng nhật ký vào chat",
       "addSeries": "Thêm chuỗi vào chat",
       "addSpan": "Thêm span vào chat",
@@ -37042,6 +37067,7 @@
       "title": {
         "dependency": "Phụ thuộc · {name}",
         "emptyResult": "Kết quả trống · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "Thiết lập tiếp nhận dữ liệu",
         "setUpTracing": "Thiết lập trace"
       },
@@ -37484,7 +37510,7 @@
       "announceFailed": "Câu trả lời thất bại: {title}.",
       "announceNeedsYou": "{product} cần bạn: {title}.",
       "announceReady": "Câu trả lời đã sẵn sàng: {title}.",
-      "announceWorkingElsewhere": "Đang trả lời trong tab khác: {title}.",
+      "announceWorkingElsewhere": "Đang trả lời trong một phiên khác: {title}.",
       "answeringName": "{product}, đang trả lời",
       "answeringNameOpen": "{product}, đang trả lời, mở",
       "enterpriseName": "{product}, tính năng Enterprise và Cloud",
@@ -37561,7 +37587,7 @@
       "deleted": "Đã xóa cuộc trò chuyện",
       "details": "Chi tiết",
       "download": "Tải xuống",
-      "exportMarkdown": "Xuất Markdown",
+      "downloadAs": "Tải xuống {format}",
       "downloadAll": "Tải xuống tất cả",
       "downloadFailed": "Không thể tạo tệp tải xuống",
       "downloaded": "Đã tải xuống",
@@ -37761,6 +37787,7 @@
       "firstVersion": "Đây là phiên bản đầu tiên",
       "imageRemoved": "Đã xóa hình ảnh từ trang bên ngoài",
       "latestVersion": "Đây là phiên bản mới nhất",
+      "loadingAnswer": "Đang tải câu trả lời",
       "meta": "{who} · {time}",
       "more": "Thêm thao tác",
       "nextVersion": "Phiên bản tiếp theo",
@@ -37768,6 +37795,8 @@
       "openImage": "Mở hình ảnh {name}",
       "previousVersion": "Phiên bản trước",
       "regenerate": "Tạo lại",
+      "showLess": "Thu gọn",
+      "showMore": "Xem thêm",
       "tableName": "Bảng",
       "versionName": "Phiên bản {n} trên {count}",
       "versionOf": "{n} trên {count}",
@@ -37784,7 +37813,18 @@
       "branchTitle": "Nhánh của {title}",
       "branchedFrom": "Được tạo nhánh từ",
       "branchFailed": "Không thể tạo nhánh cho cuộc trò chuyện này",
-      "newTag": "Mới"
+      "newTag": "Mới",
+      "helpful": "Hữu ích",
+      "notHelpful": "Không hữu ích",
+      "notHelpfulBecause": "Không hữu ích: {reason}",
+      "whatWentWrong": "Có vấn đề gì?",
+      "feedbackFailed": "Không thể lưu phản hồi của bạn. Hãy thử lại.",
+      "feedbackReason": {
+        "wrongData": "Dữ liệu sai",
+        "wrongQuery": "Truy vấn sai",
+        "tooSlow": "Quá chậm",
+        "other": "Khác"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37857,7 +37897,8 @@
       "run": "Chạy",
       "running": "Đang chạy… · {n} giây",
       "stop": "Dừng",
-      "openAll": "Mở trong {explorer} cho tất cả {count}"
+      "openAll": "Mở trong {explorer} cho tất cả {count}",
+      "openRange": "Mở trong {explorer} · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -37935,6 +37976,7 @@
       "managerTitle": "Liên kết đã chia sẻ",
       "never": "Không bao giờ",
       "noStoredMessages": "Cuộc trò chuyện này chưa có tin nhắn nào được lưu, vì vậy không thể chia sẻ.",
+      "turnedOffForOrg": "Tổ chức của bạn đã tắt loại liên kết này.",
       "notSavedBlocked": "Câu trả lời mới nhất của cuộc trò chuyện này chưa được lưu, vì vậy chưa thể chia sẻ.",
       "nothingToShare": "Hãy gửi tin nhắn trước",
       "offline": "Bạn đang ngoại tuyến",
@@ -38037,8 +38079,8 @@
       "updated": "Đã cập nhật với tin nhắn mới"
     },
     "shell": {
-      "answeringElsewhere": "Đang trả lời trong tab khác",
-      "answeringElsewherePolling": "Vẫn đang trả lời trong tab khác",
+      "answeringElsewhere": "Đang trả lời trong một phiên khác",
+      "answeringElsewherePolling": "Vẫn đang trả lời trong một phiên khác",
       "answeringHerePolling": "Vẫn đang trả lời",
       "approvalElsewhere": "Đang chờ bạn phê duyệt trong tab khác",
       "approvalNotAnswerableHere": "Đang chờ bạn phê duyệt trong tab khác",
@@ -38199,7 +38241,17 @@
       "streams": "{count} stream | {count} stream",
       "summary": "{count} bước | {count} bước",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · Hiển thị {shown} trong {total} hàng"
+      "windowShowing": "{from} → {to} · Hiển thị {shown} trong {total} hàng",
+      "work": {
+        "listed": "đã liệt kê stream",
+        "schema": "đã đọc schema của {stream}",
+        "schemas": "đã đọc {count} schema | đã đọc {count} schema",
+        "queries": "đã chạy {count} truy vấn | đã chạy {count} truy vấn",
+        "commands": "đã chạy {count} lệnh | đã chạy {count} lệnh",
+        "changes": "đã thực hiện {count} thay đổi | đã thực hiện {count} thay đổi",
+        "tools": "đã dùng {count} công cụ | đã dùng {count} công cụ",
+        "failed": "{count} bước thất bại | {count} bước thất bại"
+      }
     },
     "strip": {
       "review": "Yêu cầu xem xét",
@@ -38207,7 +38259,6 @@
       "reviewLabel": "Xem xét"
     },
     "thread": {
-      "delete": "Xóa cuộc trò chuyện",
       "download": "Tải xuống",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38215,13 +38266,14 @@
       "historyUnavailable": "Lịch sử không khả dụng",
       "keepsAnswering": "“{title}” vẫn đang trả lời",
       "loadToContinue": "Tải cuộc trò chuyện để tiếp tục",
+      "autoresolveRun": "Cuộc trò chuyện này là một lượt chạy AutoResolve. Hãy theo dõi hoặc trả lời trên trang lượt chạy.",
+      "openAutoresolveRun": "Mở lượt chạy",
       "newAnnounce": "Cuộc trò chuyện mới",
       "newChat": "Cuộc trò chuyện mới",
       "alreadyNew": "Cuộc trò chuyện này vốn đã mới",
       "windowsFull": "Đóng một cuộc trò chuyện để bắt đầu cuộc mới",
       "newChatTitle": "Cuộc trò chuyện mới",
       "notSaved": "Chưa lưu",
-      "pin": "Ghim",
       "rename": "Đổi tên",
       "renameFailed": "Không thể đổi tên cuộc trò chuyện",
       "renameLabel": "Tiêu đề cuộc trò chuyện",
@@ -38230,7 +38282,6 @@
       "thisChat": "Cuộc trò chuyện này",
       "renaming": "Đang đổi tên…",
       "titleCounter": "{count}/200",
-      "unpin": "Bỏ ghim",
       "allChats": "Tất cả cuộc trò chuyện",
       "moreChats": "Thêm {count}",
       "noOtherChats": "Chưa có cuộc trò chuyện nào khác",
@@ -38247,8 +38298,6 @@
         "newChat": "Cuộc trò chuyện mới",
         "openAs": "Mở dưới dạng"
       },
-      "autoresolveRun": "Cuộc trò chuyện này là một lượt chạy AutoResolve. Hãy theo dõi hoặc trả lời trên trang lượt chạy.",
-      "openAutoresolveRun": "Mở lượt chạy",
       "copyForAgent": "Sao chép cho tác tử lập trình",
       "copyForAgentBusy": "Hãy chờ câu trả lời hoàn tất"
     },
@@ -38351,7 +38400,7 @@
       "done": "Xong",
       "elapsedMinutes": "{m} phút {s} giây",
       "elapsedSeconds": "{n} giây",
-      "elsewhere": "Đang trả lời ở tab khác",
+      "elsewhere": "Đang trả lời trong một phiên khác",
       "messageRestored": "Tin nhắn của bạn đã được khôi phục",
       "moreRunning": "{label} và {count} mục khác",
       "noResponse": "Không có phản hồi trong {n} giây",
@@ -38389,7 +38438,8 @@
       "dataAge": "Dữ liệu cách đây {age}",
       "rerun": "Chạy lại",
       "stoppedAfter": "Đã dừng sau {n} bước, chưa hoàn tất | Đã dừng sau {n} bước, chưa hoàn tất",
-      "stoppedIncomplete": "Đã dừng, chưa hoàn tất"
+      "stoppedIncomplete": "Đã dừng, chưa hoàn tất",
+      "stoppedElsewhere": "Đã dừng từ phiên khác"
     },
     "voice": {
       "allowTitle": "Cho phép micrô",
@@ -38443,6 +38493,7 @@
         "ask": "Hỏi",
         "inputName": "Hỏi {product}",
         "recentThreads": "Cuộc trò chuyện gần đây",
+        "recentChatName": "{title}, {detail}",
         "askEmpty": "Nhập câu hỏi hoặc đính kèm ảnh để hỏi",
         "askInWindow": "Hỏi trong cửa sổ nổi"
       },
@@ -38647,6 +38698,7 @@
       "summary": "Prompt tóm tắt",
       "full": "Toàn bộ cuộc trò chuyện",
       "generating": "Đang tạo bản tóm tắt…",
+      "preparing": "Đang chuẩn bị cuộc trò chuyện…",
       "partial": "Đã tóm tắt {used} lượt gần nhất trong {total} lượt",
       "partialCut": "Đã tóm tắt một phần lượt mới nhất; lượt này quá dài để đưa vào đầy đủ",
       "disclaimer": "Thử nghiệm. Hãy kiểm tra văn bản trước khi dán. Bí mật hiển thị là [redacted].",
@@ -38675,7 +38727,8 @@
       "incident": "Sự cố",
       "details": "Chi tiết",
       "repeated": "×{count}",
-      "repeatedName": "{count} lần liên tiếp"
+      "repeatedName": "{count} lần liên tiếp",
+      "noSteps": "Không có bước nào cho câu trả lời này"
     }
   },
   "llmObservability": {
@@ -39377,7 +39430,7 @@
     "revokeAll": "Thu hồi tất cả kết nối",
     "revokeAllOk": "Thu hồi tất cả",
     "revokeAllConfirm": "Thu hồi mọi kết nối MCP trong {org}? Mọi người sẽ cần kết nối lại ứng dụng để tiếp tục sử dụng. Thay đổi này áp dụng ở mọi khu vực.",
-    "revokeAllHint": "Ngắt kết nối mọi ứng dụng trong {org}, ở mọi khu vực. Token truy cập và phiên đăng nhập của chính người dùng vẫn tiếp tục hoạt động.",
+    "revokeAllHint": "Ngắt kết nối mọi ứng dụng trong {org}, ở mọi khu vực. Token của ứng dụng ngừng hoạt động ngay lập tức; token của tài khoản dịch vụ và phiên đăng nhập của chính người dùng vẫn tiếp tục hoạt động.",
     "revokeAllFailed": "Không thể thu hồi các kết nối. Hãy thử lại.",
     "myApps": {
       "menuItem": "Ứng dụng đã kết nối",
@@ -39421,7 +39474,7 @@
     },
     "policy": {
       "mcpAccess": "Quyền truy cập MCP",
-      "mcpAccessOff": "Tắt: các ứng dụng đã kết nối và token truy cập sẽ ngừng hoạt động với MCP trong tổ chức này. Phiên đăng nhập của chính người dùng vẫn hoạt động.",
+      "mcpAccessOff": "Tắt: các ứng dụng đã kết nối và token của tài khoản dịch vụ sẽ ngừng hoạt động với MCP trong tổ chức này. Phiên đăng nhập của chính người dùng vẫn tiếp tục hoạt động.",
       "mcpAccessIsOff": "MCP đã bị tắt cho tổ chức này.",
       "localApps": "Ứng dụng trên máy tính của người dùng",
       "localAppsOff": "Tắt: các ứng dụng chạy trên máy tính của người dùng, chẳng hạn như coding agent, không thể kết nối.",

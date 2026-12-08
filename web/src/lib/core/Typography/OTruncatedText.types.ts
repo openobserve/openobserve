@@ -26,6 +26,10 @@ export interface TruncatedTextProps {
   text?: string;
   /** Side for the tooltip, for a cut row in a list whose neighbours a tooltip on top would cover. */
   tooltipSide?: TooltipSide;
+  /** Middle truncation only: terms drawn with `markClass` wherever they show in the text, cut or not. */
+  marks?: readonly string[];
+  /** Classes for a marked term, e.g. a heavier weight. */
+  markClass?: string;
 }
 
 export interface TruncatedTextSlots {

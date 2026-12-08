@@ -16,7 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <div
-    class="flex min-h-7 min-w-0 items-center gap-1.5 overflow-hidden px-0.5 max-md:min-h-11 pointer-coarse:min-h-11"
+    class="flex min-h-7 min-w-0 flex-wrap items-center gap-1.5 overflow-hidden px-0.5 max-md:min-h-11 pointer-coarse:min-h-11"
     data-test="assistant-composer-strip"
   >
     <span
@@ -53,7 +53,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </template>
       <span :id="sentenceId" class="sr-only">{{ notice.sentence }}</span>
     </span>
-    <div v-else class="flex min-w-0 flex-1 items-center self-stretch overflow-hidden">
+    <div
+      v-if="!notice || keepChips"
+      :class="[
+        'flex min-w-0 flex-1 items-center self-stretch overflow-hidden',
+        notice ? 'basis-full' : '',
+      ]"
+      data-test="assistant-composer-strip-chips"
+    >
       <slot />
     </div>
   </div>
@@ -70,6 +77,8 @@ export interface AssistantComposerStripProps {
   notice: ComposerNotice | null;
   /** Lets the field's `aria-describedby` point at the full sentence. */
   sentenceId?: string;
+  /** The slot holds what the user added, so it keeps its own row under a notice instead of giving way to it. */
+  keepChips?: boolean;
 }
 
 export interface AssistantComposerStripEmits {
@@ -95,7 +104,10 @@ const TONE_CLASS: Record<NoticeTone, string> = {
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 
-withDefaults(defineProps<AssistantComposerStripProps>(), { sentenceId: undefined });
+withDefaults(defineProps<AssistantComposerStripProps>(), {
+  sentenceId: undefined,
+  keepChips: false,
+});
 
 const emit = defineEmits<AssistantComposerStripEmits>();
 </script>

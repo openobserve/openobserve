@@ -17,6 +17,7 @@ import type {
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import { raw } from "@/types/i18n";
+import { markParts } from "./markParts";
 import { ELLIPSIS, middleTruncate } from "./middleTruncate";
 
 const props = withDefaults(defineProps<TruncatedTextProps>(), {
@@ -29,6 +30,8 @@ const props = withDefaults(defineProps<TruncatedTextProps>(), {
   focusable: true,
   fitParent: false,
   tooltipSide: undefined,
+  marks: () => [],
+  markClass: undefined,
 });
 
 defineSlots<TruncatedTextSlots>();
@@ -164,10 +167,20 @@ onBeforeUnmount(() => {
       :class="tooltipClass"
     />
     <template v-if="isCut">
-      <span aria-hidden="true">{{ shownText }}</span>
+      <span aria-hidden="true"
+        ><template v-for="(part, n) in markParts(shownText, marks)" :key="n"
+          ><mark v-if="part.hit" :class="markClass">{{ part.text }}</mark
+          ><template v-else>{{ part.text }}</template></template
+        ></span
+      >
       <span class="sr-only">{{ text }}</span>
     </template>
-    <template v-else>{{ text }}</template>
+    <template v-else
+      ><template v-for="(part, n) in markParts(text, marks)" :key="n"
+        ><mark v-if="part.hit" :class="markClass">{{ part.text }}</mark
+        ><template v-else>{{ part.text }}</template></template
+      ></template
+    >
   </component>
   <component
     :is="as"

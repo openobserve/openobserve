@@ -37,6 +37,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <button
             type="button"
             :class="CARD_CLASS"
+            :aria-label="
+              t('assistant.welcome.launcher.recentChatName', {
+                title: raw(card.title),
+                detail: cardDetail(card),
+              })
+            "
             :data-test="`assistant-recent-chat-${index}`"
             :data-status="card.status ?? undefined"
             @click="emit('open-chat', card.sid)"
@@ -45,14 +51,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               class="text-text-heading line-clamp-2 min-w-0 text-sm leading-5 break-words max-md:line-clamp-none max-md:flex-1 max-md:truncate"
               >{{ card.title }}</span
             >
-            <span class="sr-only">, </span>
             <span
               :class="[
                 'mt-auto shrink-0 text-xs leading-4 max-md:mt-0',
                 card.status ? chatStatusClass(card.status, false) : '',
               ]"
               data-test="assistant-recent-chat-age"
-              >{{ card.status ? chatStatusWord(card.status, null, 0, t) : card.age }}</span
+              >{{ cardDetail(card) }}</span
             >
           </button>
         </li>
@@ -120,7 +125,6 @@ import { TOUCH_TARGET_CLASS } from "@/components/ai-assistant/common/assistantUi
 import {
   chatStatusClass,
   chatStatusWord,
-  editableTitle,
   inProgressFirst,
   isInProgress,
   type ChatStatus,
@@ -128,7 +132,7 @@ import {
 import { useLiveChatStatus } from "@/components/ai-assistant/history/useLiveChatStatus";
 import { useAssistantHistory } from "@/composables/assistant";
 import OButton from "@/lib/core/Button/OButton.vue";
-import { useI18nTyped } from "@/types/i18n";
+import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import { formatRelative } from "@/utils/formatters";
 
 const emit = defineEmits<AssistantNewChatBelowEmits>();
@@ -143,7 +147,7 @@ const cards = computed(() =>
   inProgressFirst(
     rows.value.map((row) => ({
       sid: row.sid,
-      title: editableTitle(String(row.title)),
+      title: String(row.title),
       status: liveStatus(liveStatusOf(row)),
       age: row.updatedAt ? formatRelative(row.updatedAt) : "",
     })),
@@ -167,5 +171,9 @@ onMounted(() => history.ensureLoaded());
 // A card names only a chat that answers or waits; a finished one shows its age.
 function liveStatus(status: ChatStatus | null): ChatStatus | null {
   return isInProgress(status) ? status : null;
+}
+
+function cardDetail(card: { status: ChatStatus | null; age: string }): I18nText {
+  return card.status ? chatStatusWord(card.status, null, 0, t) : raw(card.age);
 }
 </script>

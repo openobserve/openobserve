@@ -2051,7 +2051,7 @@ function applyQueryRangeLimit(settings: { max_query_range?: number }) {
   datetime.queryRangeRestrictionMsg = t("search.queryRangeRestrictionMsg", {
     range: hours > 1 ? hours + " hours" : hours + " hour",
   });
-  // The picker fits a too-long relative period to a new limit silently, so the clamp is noted here.
+  // The clamped period reaches the picker before its limit prop does, so the picker cannot note the cut.
   if (datetime.type === "relative") clampRelativeWindow(datetime);
 }
 

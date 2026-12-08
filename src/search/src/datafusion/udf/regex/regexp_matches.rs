@@ -18,11 +18,13 @@ use std::{
     sync::{Arc, LazyLock as Lazy},
 };
 
-use arrow::array::{Array, ArrayRef, GenericStringBuilder, ListBuilder, OffsetSizeTrait};
+use arrow::array::{
+    Array, ArrayRef, AsArray, GenericStringBuilder, ListBuilder, OffsetSizeTrait, StringArrayType,
+};
 use arrow_schema::Field;
 use datafusion::{
     arrow::datatypes::DataType::{self, *},
-    common::{ScalarValue, cast::as_generic_string_array, exec_err},
+    common::{ScalarValue, exec_err},
     error::{DataFusionError, Result},
     logical_expr::{
         ColumnarValue, ScalarFunctionArgs, ScalarUDF, ScalarUDFImpl, Signature, TypeSignature,
@@ -82,6 +84,10 @@ impl RegexpMatchesFunc {
                     TypeSignature::Exact(vec![LargeUtf8, LargeUtf8]),
                     TypeSignature::Exact(vec![Utf8, Utf8, Utf8]),
                     TypeSignature::Exact(vec![LargeUtf8, LargeUtf8, LargeUtf8]),
+                    TypeSignature::Exact(vec![Utf8View, Utf8]),
+                    TypeSignature::Exact(vec![Utf8View, Utf8View]),
+                    TypeSignature::Exact(vec![Utf8View, Utf8, Utf8]),
+                    TypeSignature::Exact(vec![Utf8View, Utf8View, Utf8View]),
                 ],
                 Volatility::Immutable,
             ),
@@ -101,6 +107,8 @@ impl ScalarUDFImpl for RegexpMatchesFunc {
     fn return_type(&self, arg_types: &[DataType]) -> Result<DataType> {
         Ok(match &arg_types[0] {
             Null => Null,
+            // Matches are copied out of the input, so a Utf8View column still yields Utf8 items.
+            Utf8View => List(Arc::new(Field::new("item", Utf8, true))),
             other => List(Arc::new(Field::new("item", other.clone(), true))),
         })
     }
@@ -192,28 +200,41 @@ impl CompiledPattern {
 }
 
 fn regexp_matches_func(args: &[ArrayRef]) -> Result<ArrayRef> {
-    match args[0].data_type() {
-        Utf8 => regexp_matches::<i32>(args),
-        LargeUtf8 => regexp_matches::<i64>(args),
-        other => {
-            exec_err!("unsupported data type {other:?} for function regexp_matches")
+    let (values, patterns) = (&args[0], &args[1]);
+    match (values.data_type(), patterns.data_type()) {
+        (Utf8, Utf8) => {
+            regexp_matches::<i32, _, _>(values.as_string::<i32>(), patterns.as_string::<i32>())
         }
+        (LargeUtf8, LargeUtf8) => {
+            regexp_matches::<i64, _, _>(values.as_string::<i64>(), patterns.as_string::<i64>())
+        }
+        (Utf8View, Utf8) => {
+            regexp_matches::<i32, _, _>(values.as_string_view(), patterns.as_string::<i32>())
+        }
+        (Utf8View, Utf8View) => {
+            regexp_matches::<i32, _, _>(values.as_string_view(), patterns.as_string_view())
+        }
+        (values, patterns) => exec_err!(
+            "unsupported data types {values:?} and {patterns:?} for function regexp_matches"
+        ),
     }
 }
 
 /// Extracts all matches of a regular expression from a string column.
-/// The function supports both scalar and array inputs.
-pub fn regexp_matches<T: OffsetSizeTrait>(args: &[ArrayRef]) -> Result<ArrayRef> {
-    let values = as_generic_string_array::<T>(&args[0])?;
-    let regex = as_generic_string_array::<T>(&args[1])?;
-
+/// `O` sets the offsets of the returned string list.
+pub fn regexp_matches<'a, O, V, P>(values: V, regex: P) -> Result<ArrayRef>
+where
+    O: OffsetSizeTrait,
+    V: StringArrayType<'a>,
+    P: StringArrayType<'a>,
+{
     let is_scalar_pattern = regex.len() == 1;
     // A pattern compiles on the first non-null row that needs it, so an all-null batch never
     // rejects it, and a pattern column compiles each distinct pattern once per batch.
     let mut scalar_pattern = None;
-    let mut column_patterns: HashMap<&str, CompiledPattern> = HashMap::new();
+    let mut column_patterns: HashMap<&'a str, CompiledPattern> = HashMap::new();
 
-    let mut list_builder = ListBuilder::new(GenericStringBuilder::<T>::new());
+    let mut list_builder = ListBuilder::new(GenericStringBuilder::<O>::new());
     for i in 0..values.len() {
         let pattern_row = if is_scalar_pattern { 0 } else { i };
         if values.is_null(i) || regex.is_null(pattern_row) {
@@ -250,7 +271,7 @@ fn strip_quotes(matched: &str) -> &str {
 mod tests {
     use std::sync::Arc;
 
-    use arrow::array::{ListArray, RecordBatch, StringArray};
+    use arrow::array::{ListArray, RecordBatch, StringArray, StringViewArray};
     use arrow_schema::Schema;
     use datafusion::{
         assert_batches_eq, config::ConfigOptions, datasource::MemTable,
@@ -270,7 +291,7 @@ mod tests {
         let values = StringArray::from(vec!["abc123def456"]);
         let pattern = StringArray::from(vec!["(\\d+)"]);
         let args: Vec<ArrayRef> = vec![Arc::new(values), Arc::new(pattern)];
-        let result = regexp_matches::<i32>(&args).unwrap();
+        let result = regexp_matches_func(&args).unwrap();
         let list = result.as_any().downcast_ref::<ListArray>().unwrap();
         assert!(!list.is_null(0));
     }
@@ -280,7 +301,7 @@ mod tests {
         let values = StringArray::from(vec![r#"""#]);
         let pattern = StringArray::from(vec![r#"(")"#]);
         let args: Vec<ArrayRef> = vec![Arc::new(values), Arc::new(pattern)];
-        let result = regexp_matches::<i32>(&args).unwrap();
+        let result = regexp_matches_func(&args).unwrap();
         let list = result.as_any().downcast_ref::<ListArray>().unwrap();
         assert!(!list.is_null(0));
     }
@@ -290,7 +311,7 @@ mod tests {
         let values = StringArray::from(vec!["no digits here"]);
         let pattern = StringArray::from(vec!["(\\d+)"]);
         let args: Vec<ArrayRef> = vec![Arc::new(values), Arc::new(pattern)];
-        let result = regexp_matches::<i32>(&args).unwrap();
+        let result = regexp_matches_func(&args).unwrap();
         let list = result.as_any().downcast_ref::<ListArray>().unwrap();
         assert!(list.is_null(0));
     }
@@ -639,7 +660,7 @@ mod tests {
             None,
             Some("["),
         ]);
-        let result = regexp_matches::<i32>(&[Arc::new(values), Arc::new(patterns)]).unwrap();
+        let result = regexp_matches_func(&[Arc::new(values), Arc::new(patterns)]).unwrap();
         assert_eq!(
             list_rows(&result),
             [
@@ -653,7 +674,55 @@ mod tests {
 
         let values = StringArray::from(vec!["x", "y"]);
         let patterns = StringArray::from(vec!["(x)", "["]);
-        let err = regexp_matches::<i32>(&[Arc::new(values), Arc::new(patterns)]).unwrap_err();
+        let err = regexp_matches_func(&[Arc::new(values), Arc::new(patterns)]).unwrap_err();
         assert!(err.to_string().contains("Invalid regex pattern"));
+    }
+    #[tokio::test]
+    async fn re_matches_reads_utf8view_without_cast() {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("log", Utf8View, true),
+            Field::new("pattern", Utf8View, true),
+        ]));
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![
+                Arc::new(StringViewArray::from(vec![
+                    Some("status=200 status=404"),
+                    None,
+                    Some("no status"),
+                ])),
+                Arc::new(StringViewArray::from(vec![
+                    Some(r"status=(\d+)"),
+                    Some("x"),
+                    None,
+                ])),
+            ],
+        )
+        .unwrap();
+        let ctx = SessionContext::new();
+        ctx.register_udf(REGEX_MATCHES_UDF.clone());
+        let provider = MemTable::try_new(schema, vec![vec![batch]]).unwrap();
+        ctx.register_table("t", Arc::new(provider)).unwrap();
+
+        let sql = r"SELECT re_matches(log, 'status=(\d+)') AS by_literal, re_matches(log, pattern) AS by_column FROM t";
+        let df = ctx.sql(sql).await.unwrap();
+        let item = Arc::new(Field::new("item", Utf8, true));
+        assert_eq!(df.schema().field(0).data_type(), &List(Arc::clone(&item)));
+        assert_eq!(df.schema().field(1).data_type(), &List(item));
+        let plan = df.clone().into_optimized_plan().unwrap();
+        let plan = plan.display_indent().to_string();
+        assert!(!plan.contains("CAST"), "{plan}");
+
+        let result = df.collect().await.unwrap();
+        let expected = [
+            "+------------+------------+",
+            "| by_literal | by_column  |",
+            "+------------+------------+",
+            "| [200, 404] | [200, 404] |",
+            "|            |            |",
+            "|            |            |",
+            "+------------+------------+",
+        ];
+        assert_batches_eq!(expected, &result);
     }
 }

@@ -125,6 +125,8 @@ export const serialize: RequestBuilder = (session, snapshot, client, turn) => {
   };
   if (turn?.persisted) {
     if (turn.replacesTurnId) request.replacesTurnId = turn.replacesTurnId;
+    const title = doorTitleOf(session, turn.userIndex);
+    if (title) request.title = title;
     const seq = session.record.cachedLastSeq;
     return typeof seq === "number" ? { ...request, knownSeq: seq } : request;
   }
@@ -146,6 +148,13 @@ function queuedSteersOf(
     .filter((part) => part.text || part.steer_id);
   if (!parts?.some((part) => part.steer_id)) return null;
   return parts.map((part) => part.text).join("\n\n") === typedText ? parts : null;
+}
+
+/** The title a door gave a new chat, on its first question only; the server keeps it as the chat's. */
+function doorTitleOf(session: AssistantSession, userIndex: number): string | null {
+  if (session.titleSource !== "object" || !session.title) return null;
+  const asked = session.messages.slice(0, userIndex).some((message) => message.role === "user");
+  return asked ? null : String(session.title);
 }
 
 /** The whitelist fields of `context` after removals and the time override; never `agent_type` (constraint 41). */

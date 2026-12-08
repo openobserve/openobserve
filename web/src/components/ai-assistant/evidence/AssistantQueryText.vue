@@ -69,9 +69,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           : t("assistant.query.showAllLines", { count: lineCount })
       }}
     </button>
+    <slot name="results" />
     <div
       v-if="$slots.foot"
-      class="border-border-subtle bg-surface-base flex min-w-0 items-center gap-1 border-t px-2 py-1.5"
+      class="border-border-subtle bg-surface-base flex min-w-0 flex-wrap items-center gap-1 border-t px-2 py-1.5"
       :data-test="`${dataTest}-foot`"
     >
       <slot name="foot" />
@@ -149,7 +150,12 @@ const props = withDefaults(
   { chrome: false, meta: undefined, wrap: false },
 );
 
-defineSlots<{ foot?: () => unknown; "head-actions"?: () => unknown }>();
+defineSlots<{
+  foot?: () => unknown;
+  "head-actions"?: () => unknown;
+  /** What the query returned, inside the card between its code and its foot. */
+  results?: () => unknown;
+}>();
 
 const { t } = useI18nTyped();
 

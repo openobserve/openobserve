@@ -2101,13 +2101,16 @@ pub struct Http {
     pub real_ip_source: String,
     #[env_config(
         name = "ZO_HTTP_TRUSTED_PROXIES",
-        default = "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,fc00::/7",
+        default = "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7",
         help = "Comma-separated addresses or CIDRs of the proxies in front of this server. The \
                 ZO_HTTP_REAL_IP_SOURCE headers count only on connections from these peers, and \
                 RightmostXForwardedFor skips their hops; any other peer is itself the client. \
-                Default: loopback, private and CGNAT ranges. Add the ranges of proxies or CDNs \
-                on public addresses, and keep the cluster ranges, since nodes forward requests \
-                to each other. 0.0.0.0/0,::/0 trusts every peer."
+                Default: loopback and private ranges. Add the ranges of proxies or CDNs on \
+                public addresses, and keep the cluster ranges, since nodes forward requests to \
+                each other. A client whose own address is in this list can set \
+                X-Forwarded-For, so where clients share private networks (VPN, on-prem) narrow \
+                it to the proxy and pod ranges, and add CGNAT (100.64.0.0/10) only when proxies \
+                or pods sit in it. 0.0.0.0/0,::/0 trusts every peer."
     )]
     pub trusted_proxies: String,
 }

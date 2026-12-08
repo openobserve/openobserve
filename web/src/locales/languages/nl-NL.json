@@ -8217,7 +8217,7 @@
       "keepDraft": "Concept bewaren",
       "addPanelDot": "Paneel toevoegen · niet-opgeslagen concept",
       "panelDot": "Niet-opgeslagen wijzigingen in deze browser",
-      "panelActionsDot": "Paneelacties · niet-opgeslagen concept",
+      "panelActionsDot": "Acties voor {title} · niet-opgeslagen concept",
       "keepFailed": "Het concept kon niet worden bewaard omdat de opslag van deze browser vol of niet beschikbaar is. Sla het paneel op of verwijder je wijzigingen.",
       "panelMissingOnSave": "Dit paneel bestaat niet meer op het dashboard. Laad het dashboard opnieuw en voeg het opnieuw toe."
     },
@@ -10102,7 +10102,9 @@
       "exitAnnotationsMode": "Annotatiemodus verlaten",
       "addAnnotations": "Annotaties toevoegen",
       "dependentAdhocVariableWarning": "Sommige dynamische variabelen zijn niet toegepast omdat het veld niet aanwezig is in de stream van de query. Open de Query-inspecteur om alle details van de variabelen en uitgevoerde queries te zien die dit paneel renderen.",
-      "refreshCacheReload": "Cache vernieuwen & herladen",
+      "refreshCacheReload": "Cache vernieuwen en herladen",
+      "editPanel": "Paneel bewerken",
+      "actionsFor": "Acties voor {title}",
       "exploreCreateAlert": "Alarm aanmaken",
       "exploreAddToDashboard": "Toevoegen aan dashboard",
       "redirectingToLogs": "Doorverwijzen naar logpagina",
@@ -10725,14 +10727,14 @@
     "refreshPanel": "Paneel vernieuwen",
     "refreshToApplyVariables": "Vernieuwen om de laatste variabele wijzigingen toe te passen",
     "refresh": "Vernieuwen",
-    "editLayout": "Lay-out bewerken",
+    "editLayout": "Indeling bewerken",
     "duplicate": "Duplicaat",
     "deletePanel": "Paneel verwijderen",
-    "queryInspector": "Inspecteur voor zoekopdrachten",
+    "queryInspector": "Query-inspecteur",
     "downloadAsCSV": "Downloaden als CSV",
     "downloadAsJSON": "Downloaden als JSON",
-    "goToLogs": "Ga naar de logs",
-    "moveToAnotherTab": "Naar een ander tabblad verplaatsen",
+    "goToLogs": "Ga naar logs",
+    "moveToAnotherTab": "Verplaats naar een ander tabblad",
     "deletePanelTitle": "Paneel verwijderen",
     "deletePanelMessage": "Weet je zeker dat je het paneel {name} wilt verwijderen?",
     "movePanelTitle": "Paneel naar een ander tabblad verplaatsen",
@@ -10953,8 +10955,7 @@
       "openAlert": "Alarm openen",
       "creditsUsedUp": "AI-credits zijn op, dus er is niets verzonden",
       "firstRun": {
-        "title": "Nog geen gegevens · verstuur je eerste logs, metrieken of traces",
-        "note": "Home vult zich vanzelf aan zodra een service gegevens verstuurt: Nu en Problemen zonder alarm. Het opbouwen ervan gebruikt geen AI."
+        "title": "Nog geen gegevens · verstuur je eerste logs, metrieken of traces"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },
@@ -11218,22 +11219,22 @@
     "capabilities": {
       "query": {
         "title": "Schrijf een query",
-        "description": "SQL voor logs, traces, RUM, of PromQL voor metrieken.",
+        "description": "SQL of PromQL voor logs, traces of metrieken.",
         "prompt": "Help me een vraag te schrijven"
       },
       "incident": {
         "title": "Onderzoek problemen",
-        "description": "Bepaal de hoofdoorzaak via logs, traces en alarmen — bijv. \"Waarom ging gateway-5xx af?\"",
+        "description": "Alarmen met oorzaakanalyse in logs en traces.",
         "prompt": "Help me incidenten te onderzoeken"
       },
       "dashboard": {
         "title": "Bouw een dashboard",
-        "description": "Uit een onderwerp — bijvoorbeeld „K8s node health: CPU, memory, herstarts”. Creëert ook panelen.",
+        "description": "Dashboards en panelen op basis van een onderwerp.",
         "prompt": "Help me een dashboard of paneel te bouwen"
       },
       "alert": {
         "title": "Maak een alarm",
-        "description": "Drempel- of geplande alarmen en VRL-pipelines die tijdens de ingestie worden uitgevoerd.",
+        "description": "Alarmen en VRL-pipelines tijdens ingestie.",
         "prompt": "Help me een alarm of pipeline aan te maken"
       }
     },
@@ -35786,6 +35787,7 @@
     "offline": "Offline. Recente bezoeken blijven beschikbaar.",
     "sourceUnavailable": "Dit brontype is niet beschikbaar",
     "emptyHelp": "Voer een naam of ID in",
+    "askAutobot": "Vraag @:{'brand.autobot'}: {question}",
     "globalShortcut": "Globaal zoeken openen",
     "trigger": "Zoeken of ga naar…",
     "allTypes": "Alle",
@@ -35910,6 +35912,7 @@
     "connectionPicker": {
       "whatIsMcp": "Een MCP is een toolset die AutoResolve verbindt met een systeem, zoals een cluster of een codehost, zodat AutoResolve het kan lezen en er wijzigingen in kan aanbrengen.",
       "docs": "Hoe toolsets werken",
+      "addToolset": "Een toolset toevoegen",
       "chooseOne": "Kies ten minste één MCP.",
       "upTo": "Maximaal {mcps}",
       "noneYouCanUse": "Geen MCP's die je kunt gebruiken. Vraag een beheerder om toegang in IAM › Rollen.",
@@ -36363,6 +36366,8 @@
       "undoUnconfirmed": "Ongedaan maken is verzonden, maar het resultaat kon niet worden bevestigd.",
       "undoing": "Ongedaan maken…",
       "undone": "Ongedaan gemaakt · {name} hersteld",
+      "undoneCreate": "Ongedaan gemaakt · {name} verwijderd",
+      "undoneMark": "Ongedaan gemaakt",
       "you": "jij"
     },
     "announce": {
@@ -36379,7 +36384,7 @@
       "closedRunning": "{product} gesloten. Antwoordt nog op de achtergrond.",
       "floated": "{title} is nu een zwevend venster.",
       "madeRoom": "{title} is naar de lade verplaatst om ruimte te maken.",
-      "minimised": "{title} is geminimaliseerd naar de lade.",
+      "minimised": "{title} is geminimaliseerd naar het systeemvak.",
       "moveCancelled": "Verplaatsen geannuleerd.",
       "moveStarted": "Bezig met verplaatsen van {title}. Met de pijltjestoetsen verplaats je het. Enter plaatst het, Escape zet het terug.",
       "narrower": "Nauwer.",
@@ -36513,8 +36518,19 @@
         "tool": "Altijd voor {tool}"
       },
       "seconds": "{count} seconde | {count} seconden",
+      "summary": {
+        "after": "Daarna",
+        "disabled": "Uitgeschakeld",
+        "enabled": "Ingeschakeld",
+        "gone": "Weg voor iedereen in {org}; kan niet ongedaan worden gemaakt",
+        "goneNoOrg": "Weg voor iedereen; kan niet ongedaan worden gemaakt",
+        "now": "Nu",
+        "object": "{entity} {name}",
+        "what": "Wat"
+      },
       "verb": {
         "create": "{entity} aanmaken",
+        "delete": "{entity} verwijderen",
         "pause": "{entity} pauzeren",
         "resume": "{entity} hervatten",
         "update": "{entity} bijwerken"
@@ -36651,9 +36667,10 @@
     },
     "claim": {
       "name": "Bewijs {n}, {step}",
-      "notAvailable": "Bewijs niet beschikbaar in deze weergave",
-      "citation": "Citaat {n}, query {n}, {rows}",
-      "range": "Citaten {from} tot {to}"
+      "sourceName": "Bron {n}: {title}",
+      "sourceRange": "Bronnen {from} tot {to}",
+      "sources": "Bronnen",
+      "sourcesCount": "Bronnen ({count})"
     },
     "client": {
       "copyManually": "Kopiëren is mislukt. Selecteer de tekst en kopieer deze.",
@@ -36682,7 +36699,9 @@
           "dashboards": "Dashboards",
           "pipelines": "Pipelines",
           "streams": "Streams",
-          "agents": "Agents"
+          "agents": "Agents",
+          "page": "Op deze pagina",
+          "recent": "Recent"
         },
         "kind": {
           "alerts": "alarmen",
@@ -36735,6 +36754,8 @@
       "followUpAt": "Stel een vervolgvraag · {'@'} om context toe te voegen",
       "queued": "{count} in wachtrij",
       "promptCap": "Berichtlimiet bereikt · {max} tekens",
+      "promptCount": "{count} van {max} tekens",
+      "promptOver": "{over} teken te lang. Maak het korter om te verzenden. | {over} tekens te lang. Maak het korter om te verzenden.",
       "queuedEdit": "Bewerken",
       "steerPlaceholder": "Deze run bijsturen",
       "strip": {
@@ -36755,8 +36776,11 @@
         "busyFor": "Bezet · opnieuw verzenden over {s} s",
         "pasteInline": "In het bericht plakken",
         "runningQueues": "Antwoord loopt · Enter zet in wachtrij",
-        "escToStop": "Druk nogmaals op Esc om te stoppen"
+        "escToStop": "Druk nogmaals op Esc om te stoppen",
+        "editing": "Bericht {n} bewerken"
       },
+      "editHelper": "Je bewerkt bericht {n}. Verzenden voegt het toe als een nieuw bericht en Annuleren herstelt je concept.",
+      "queueLabel": "Bericht in wachtrij plaatsen",
       "queuedSentence": "Je volgende bericht wordt verzonden zodra dit antwoord klaar is.",
       "queuedAlreadySentence": "Er staat al één bericht in de wachtrij.",
       "queue": {
@@ -36990,6 +37014,7 @@
       "addLogRow": "Logregel aan chat toevoegen",
       "addPanel": "Paneel aan chat toevoegen",
       "addPreviewRow": "Voorbeeldregel aan chat toevoegen",
+      "addQuery": "Query aan chat toevoegen",
       "addRecord": "Logregel aan chat toevoegen",
       "addSeries": "Reeks aan chat toevoegen",
       "addSpan": "Span aan chat toevoegen",
@@ -37042,6 +37067,7 @@
       "title": {
         "dependency": "Afhankelijkheid · {name}",
         "emptyResult": "Lege resultaten · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "Ingestie instellen",
         "setUpTracing": "Tracing instellen"
       },
@@ -37484,7 +37510,7 @@
       "announceFailed": "Antwoord mislukt: {title}.",
       "announceNeedsYou": "{product} heeft je nodig: {title}.",
       "announceReady": "Antwoord gereed: {title}.",
-      "announceWorkingElsewhere": "Bezig met antwoorden in een ander tabblad: {title}.",
+      "announceWorkingElsewhere": "Bezig met antwoorden in een andere sessie: {title}.",
       "answeringName": "{product}, antwoordt",
       "answeringNameOpen": "{product}, antwoordt, open",
       "enterpriseName": "{product}, Enterprise- en Cloud-functie",
@@ -37561,7 +37587,7 @@
       "deleted": "Chat verwijderd",
       "details": "Details",
       "download": "Downloaden",
-      "exportMarkdown": "Markdown exporteren",
+      "downloadAs": "Downloaden als {format}",
       "downloadAll": "Alles downloaden",
       "downloadFailed": "Kon de download niet samenstellen",
       "downloaded": "Gedownload",
@@ -37761,6 +37787,7 @@
       "firstVersion": "Dit is de eerste versie",
       "imageRemoved": "Afbeelding van een externe site verwijderd",
       "latestVersion": "Dit is de nieuwste versie",
+      "loadingAnswer": "Antwoord laden",
       "meta": "{who} · {time}",
       "more": "Meer acties",
       "nextVersion": "Volgende versie",
@@ -37768,6 +37795,8 @@
       "openImage": "Afbeelding {name} openen",
       "previousVersion": "Vorige versie",
       "regenerate": "Opnieuw genereren",
+      "showLess": "Minder tonen",
+      "showMore": "Meer tonen",
       "tableName": "Tabel",
       "versionName": "Versie {n} van {count}",
       "versionOf": "{n} van {count}",
@@ -37784,7 +37813,18 @@
       "branchTitle": "Vertakking van {title}",
       "branchedFrom": "Vertakt vanaf",
       "branchFailed": "Kon deze chat niet vertakken",
-      "newTag": "Nieuw"
+      "newTag": "Nieuw",
+      "helpful": "Nuttig",
+      "notHelpful": "Niet nuttig",
+      "notHelpfulBecause": "Niet nuttig: {reason}",
+      "whatWentWrong": "Wat ging er mis?",
+      "feedbackFailed": "Kon je feedback niet opslaan. Probeer het opnieuw.",
+      "feedbackReason": {
+        "wrongData": "Verkeerde gegevens",
+        "wrongQuery": "Verkeerde query",
+        "tooSlow": "Te traag",
+        "other": "Anders"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37857,7 +37897,8 @@
       "run": "Uitvoeren",
       "running": "Bezig… · {n} s",
       "stop": "Stoppen",
-      "openAll": "Openen in {explorer} voor alle {count}"
+      "openAll": "Openen in {explorer} voor alle {count}",
+      "openRange": "Openen in {explorer} · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -37935,6 +37976,7 @@
       "managerTitle": "Gedeelde links",
       "never": "Nooit",
       "noStoredMessages": "Deze chat heeft nog geen opgeslagen berichten, dus kan niet worden gedeeld.",
+      "turnedOffForOrg": "Je organisatie heeft dit soort link uitgeschakeld.",
       "notSavedBlocked": "Het nieuwste antwoord van deze chat is niet opgeslagen, dus kan nog niet worden gedeeld.",
       "nothingToShare": "Stuur eerst een bericht",
       "offline": "Je bent offline",
@@ -38037,8 +38079,8 @@
       "updated": "Bijgewerkt met nieuwe berichten"
     },
     "shell": {
-      "answeringElsewhere": "Antwoordt in een ander tabblad",
-      "answeringElsewherePolling": "Antwoordt nog in een ander tabblad",
+      "answeringElsewhere": "Bezig met antwoorden in een andere sessie",
+      "answeringElsewherePolling": "Nog steeds bezig met antwoorden in een andere sessie",
       "answeringHerePolling": "Antwoordt nog",
       "approvalElsewhere": "Wacht op je goedkeuring in een ander tabblad",
       "approvalNotAnswerableHere": "Wacht op je goedkeuring in een ander tabblad",
@@ -38199,7 +38241,17 @@
       "streams": "{count} stream | {count} streams",
       "summary": "{count} stap | {count} stappen",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · {shown} van {total} rijen weergegeven"
+      "windowShowing": "{from} → {to} · {shown} van {total} rijen weergegeven",
+      "work": {
+        "listed": "streams weergegeven",
+        "schema": "schema van {stream} gelezen",
+        "schemas": "{count} schema gelezen | {count} schema's gelezen",
+        "queries": "{count} query uitgevoerd | {count} query's uitgevoerd",
+        "commands": "{count} opdracht uitgevoerd | {count} opdrachten uitgevoerd",
+        "changes": "{count} wijziging aangebracht | {count} wijzigingen aangebracht",
+        "tools": "{count} tool gebruikt | {count} tools gebruikt",
+        "failed": "{count} stap mislukt | {count} stappen mislukt"
+      }
     },
     "strip": {
       "review": "Beoordelingsverzoek",
@@ -38207,7 +38259,6 @@
       "reviewLabel": "Beoordelen"
     },
     "thread": {
-      "delete": "Chat verwijderen",
       "download": "Downloaden",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38223,7 +38274,6 @@
       "windowsFull": "Sluit een chat om een nieuwe te starten",
       "newChatTitle": "Nieuwe chat",
       "notSaved": "Niet opgeslagen",
-      "pin": "Vastzetten",
       "rename": "Hernoemen",
       "renameFailed": "Kan de chat niet hernoemen",
       "renameLabel": "Chattitel",
@@ -38232,7 +38282,6 @@
       "thisChat": "Deze chat",
       "renaming": "Hernoemen…",
       "titleCounter": "{count}/200",
-      "unpin": "Losmaken",
       "allChats": "Alle chats",
       "moreChats": "{count} meer",
       "noOtherChats": "Nog geen andere chats",
@@ -38351,7 +38400,7 @@
       "done": "Klaar",
       "elapsedMinutes": "{m} min {s} s",
       "elapsedSeconds": "{n} s",
-      "elsewhere": "Antwoordt in een ander tabblad",
+      "elsewhere": "Bezig met antwoorden in een andere sessie",
       "messageRestored": "Je bericht is hersteld",
       "moreRunning": "{label} en nog {count}",
       "noResponse": "Geen reactie gedurende {n} s",
@@ -38389,7 +38438,8 @@
       "dataAge": "Gegevens van {age} geleden",
       "rerun": "Opnieuw uitvoeren",
       "stoppedAfter": "Gestopt na {n} stap, onvolledig | Gestopt na {n} stappen, onvolledig",
-      "stoppedIncomplete": "Gestopt, onvolledig"
+      "stoppedIncomplete": "Gestopt, onvolledig",
+      "stoppedElsewhere": "Gestopt vanuit een andere sessie"
     },
     "voice": {
       "allowTitle": "Microfoon toestaan",
@@ -38443,6 +38493,7 @@
         "ask": "Vraag",
         "inputName": "Vraag {product}",
         "recentThreads": "Recente chats",
+        "recentChatName": "{title}, {detail}",
         "askEmpty": "Typ een vraag of voeg een afbeelding toe om te vragen",
         "askInWindow": "Vragen in een zwevend venster"
       },
@@ -38647,6 +38698,7 @@
       "summary": "Samenvattingsprompt",
       "full": "Volledig gesprek",
       "generating": "Samenvatting maken…",
+      "preparing": "Gesprek voorbereiden…",
       "partial": "Laatste {used} van {total} beurten samengevat",
       "partialCut": "Een deel van de nieuwste beurt is samengevat; die is te lang om volledig op te nemen",
       "disclaimer": "Experimenteel. Controleer de tekst voordat je hem plakt. Geheimen staan er als [redacted].",
@@ -38675,7 +38727,8 @@
       "incident": "Incident",
       "details": "Details",
       "repeated": "×{count}",
-      "repeatedName": "{count} keer op rij"
+      "repeatedName": "{count} keer op rij",
+      "noSteps": "Geen stappen voor dit antwoord"
     }
   },
   "llmObservability": {
@@ -39377,7 +39430,7 @@
     "revokeAll": "Alle verbindingen intrekken",
     "revokeAllOk": "Alles intrekken",
     "revokeAllConfirm": "Alle MCP-verbindingen in {org} intrekken? Mensen verbinden hun apps opnieuw om ze te blijven gebruiken. Dit geldt in elke regio.",
-    "revokeAllHint": "Verbreekt de verbinding met elke app in {org}, in elke regio. Toegangstokens en de eigen aangemelde sessies van gebruikers blijven werken.",
+    "revokeAllHint": "Verbindt elke app in {org} los, in elke regio. Tokens van apps werken direct niet meer; tokens van serviceaccounts en de eigen aangemelde sessies van gebruikers blijven werken.",
     "revokeAllFailed": "Kon de verbindingen niet intrekken. Probeer het opnieuw.",
     "myApps": {
       "menuItem": "Verbonden apps",
@@ -39421,7 +39474,7 @@
     },
     "policy": {
       "mcpAccess": "MCP-toegang",
-      "mcpAccessOff": "Uit: verbonden apps en toegangstokens werken niet meer met MCP in deze organisatie. De eigen aangemelde sessies van gebruikers blijven werken.",
+      "mcpAccessOff": "Uit: verbonden apps en tokens van serviceaccounts werken niet meer met MCP in deze organisatie. De eigen aangemelde sessies van gebruikers blijven werken.",
       "mcpAccessIsOff": "MCP is uitgeschakeld voor deze organisatie.",
       "localApps": "Apps op de computers van gebruikers",
       "localAppsOff": "Uit: apps die op de computers van gebruikers draaien, zoals coding agents, kunnen geen verbinding maken.",

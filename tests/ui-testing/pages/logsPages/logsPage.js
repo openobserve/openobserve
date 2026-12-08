@@ -4035,6 +4035,15 @@ export class LogsPage {
             .toBe(0);
     }
 
+    /** Drill down searches on `stream` in trackSearchRequests() entries; traces send search_type=ui, so their count SQL marks them. */
+    drillDownSearches(sent, stream) {
+        return sent.filter(
+            (r) =>
+                r.sql.includes(`FROM "${stream}"`) &&
+                (r.searchType === 'insights' || r.sql.includes('count(*) AS n, approx_distinct(trace_id) AS traces'))
+        );
+    }
+
     /** Opens `stream` with an empty query editor, types `word` and returns the suggest rows it offers. */
     async typeWordAndReadSuggestions(stream, word) {
         await this.openLogsWithParams(stream, { period: '15m', sql_mode: 'false', quick_mode: 'false' });
