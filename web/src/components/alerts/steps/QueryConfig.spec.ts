@@ -2696,6 +2696,28 @@ describe("QueryConfig.vue", () => {
       expect(wrapper.emitted("update:sqlQuery")!.at(-1)).toEqual([grouped]);
     });
 
+    it("typing a PromQL `by (label)` keeps one alert until the user picks one per series", async () => {
+      remount(
+        {
+          ...sectioned,
+          tab: "promql",
+          streamType: "metrics",
+          promqlQuery: "x",
+          promqlCondition: { operator: ">=", value: 1 },
+        },
+        { query_condition: { ...hostDefaults().query_condition, type: "promql", promql: "x" } },
+      );
+      await flushPromises();
+      const multi = () => hostForm().state.values.query_condition.promql_multi_alert;
+      await setQCProps({ promqlQuery: "sum(x) by (pod)" });
+      await flushPromises();
+      expect(wrapper.vm.groupQuestion.labels).toEqual(["pod"]);
+      expect(multi()).toBe(false);
+      await host.find('[data-test="add-alert-group-question-each"]').trigger("click");
+      await flushPromises();
+      expect(multi()).toBe(true);
+    });
+
     it("switching to one per row keeps the one-alert limit", async () => {
       remount(
         { ...sectioned, tab: "sql", sqlQuery: "SELECT * FROM t" },

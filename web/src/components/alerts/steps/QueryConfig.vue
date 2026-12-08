@@ -944,7 +944,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :disabled="isRuleMultiRequired"
                       class="self-center"
                       data-test="add-alert-group-question"
-                      @update:model-value="onQueryGroupAnswer"
+                      @update:model-value="onGroupAnswer"
                     >
                       <OToggleGroupItem
                         value="one"
@@ -2834,24 +2834,6 @@ export default defineComponent({
       tiers?.conceal("groupBy");
     };
 
-    // A PromQL `by` opens one alert per series until set by hand; a typed SQL GROUP BY leaves the choice to the user.
-    let queryGroupSetByHand = false;
-    const onQueryGroupAnswer = (answer: unknown) => {
-      queryGroupSetByHand = true;
-      onGroupAnswer(answer);
-    };
-    watch(
-      () =>
-        localTab.value === "promql" && groupQuestion.value.offered
-          ? groupQuestion.value.labels.join(",")
-          : null,
-      (key) => {
-        if (key === null || queryGroupSetByHand || props.beingUpdated || props.isSeeding) return;
-        const each = groupQuestion.value.labels.length > 0;
-        if ((groupAnswer.value === "each") !== each) onGroupAnswer(each ? "each" : "one");
-      },
-    );
-
     // Grouped without one alert per group is the count rule: one alert once N groups cross.
     const countRuleOn = computed(() => groupByLabels.value.length > 0 && !isMultiAlert.value);
     const setCountRule = (on: boolean) => {
@@ -3999,7 +3981,6 @@ export default defineComponent({
       setCountRule,
       onGroupAnswer,
       builderEachLabel,
-      onQueryGroupAnswer,
       setGroupBy,
       clearGroupBy,
       groupLabelsText,
