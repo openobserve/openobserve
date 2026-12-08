@@ -1047,26 +1047,21 @@ describe("MetricDetailView", () => {
     it.each([
       [
         'sum(rate({__name__="http_requests_total", job="api"}[4m]))',
-        'rate(http_requests_total{job="api"}[4m])',
-        true,
+        'sum(rate(http_requests_total{job="api"}[4m]))',
       ],
-      ['avg(m{pod=~"a(1)"})', 'm{pod=~"a(1)"}', true],
-      ["avg by (pod) (m)", "avg by (pod) (m)", undefined],
-      ["sum(a) / sum(b)", "sum(a) / sum(b)", undefined],
-    ])(
-      "prefills %s per series when it folds every series into one",
-      async (expr, promql, multi) => {
-        wrapper = mountView({
-          overview: { queries: [{ expr }], chartType: "line", unit: "", bucketUnit: null },
-        });
-        await flushPromises();
-        await wrapper.find('[data-test="metrics-detail-create-alert"]').trigger("click");
-        const prefill = (openAlertCreation.mock.calls[0] as any[])[0];
-        expect(prefill.source).toBe("explorer");
-        expect(prefill.promql).toBe(promql);
-        expect(prefill.promqlMultiAlert).toBe(multi);
-      },
-    );
+      ['avg(m{pod=~"a(1)"})', 'avg(m{pod=~"a(1)"})'],
+      ["sum(a) / sum(b)", "sum(a) / sum(b)"],
+    ])("prefills %s as shown, as one alert", async (expr, promql) => {
+      wrapper = mountView({
+        overview: { queries: [{ expr }], chartType: "line", unit: "", bucketUnit: null },
+      });
+      await flushPromises();
+      await wrapper.find('[data-test="metrics-detail-create-alert"]').trigger("click");
+      const prefill = (openAlertCreation.mock.calls[0] as any[])[0];
+      expect(prefill.source).toBe("explorer");
+      expect(prefill.promql).toBe(promql);
+      expect(prefill.promqlMultiAlert).toBeUndefined();
+    });
 
     it("opens the alert form on the overview query from the header", async () => {
       wrapper = mountView(
