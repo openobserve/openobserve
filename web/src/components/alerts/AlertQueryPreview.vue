@@ -26,7 +26,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     :code="query"
     :lang="language"
     wrap
-    padded
+    :padded="!maxLines"
+    :inset="!!maxLines"
+    :max-lines="maxLines"
     class="my-0!"
     data-test="alert-query-preview"
   />
@@ -35,8 +37,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
 
-withDefaults(defineProps<{ query?: string; language?: string }>(), {
+withDefaults(defineProps<{ query?: string; language?: string; maxLines?: number }>(), {
   query: "",
   language: "sql",
+  maxLines: undefined,
 });
 </script>

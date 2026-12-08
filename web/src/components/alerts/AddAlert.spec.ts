@@ -3999,4 +3999,65 @@ describe("AddAlert (OForm owner)", () => {
       expect(form.state.values.stream_name).toBe("default");
     });
   });
+
+  describe("Show SQL line", () => {
+    const mountReady = async () => {
+      wrapper = mountAlert(
+        { isUpdated: true, modelValue: savedAlert(), destinations: [{ name: "email" }] },
+        { attachTo: document.body },
+      );
+      await flushPromises();
+    };
+    const find = (id: string) => document.body.querySelector(`[data-test="${id}"]`);
+
+    it("starts collapsed", async () => {
+      await mountReady();
+      expect(find("add-alert-show-sql-toggle")).not.toBeNull();
+      expect(find("add-alert-sql-preview")).toBeNull();
+      expect(find("add-alert-sql-preview-empty")).toBeNull();
+    });
+
+    it("shows on a new alert's Count events sentence too", async () => {
+      wrapper = mountAlert({}, { attachTo: document.body });
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("stream_name", "payments");
+      await flushPromises();
+      expect(wrapper.vm.showsSentence).toBe(true);
+      expect(find("add-alert-show-sql-toggle")).not.toBeNull();
+    });
+
+    it("shows the query read-only once opened", async () => {
+      await mountReady();
+      wrapper.vm.previewQuery = "SELECT COUNT(*) FROM payments";
+      (find("add-alert-show-sql-toggle") as HTMLElement).click();
+      await flushPromises();
+      expect(find("add-alert-sql-preview")?.textContent).toContain("SELECT COUNT(*) FROM payments");
+    });
+
+    it("Edit As SQL switches the query to SQL mode", async () => {
+      await mountReady();
+      wrapper.vm.previewQuery = "SELECT 1 FROM payments";
+      (find("add-alert-show-sql-toggle") as HTMLElement).click();
+      await flushPromises();
+      (find("add-alert-sql-preview-edit") as HTMLElement).click();
+      await flushPromises();
+      expect(wrapper.vm.form.state.values.query_condition.type).toBe("sql");
+    });
+
+    it("hints instead of showing SQL when the builder is not ready", async () => {
+      await mountReady();
+      wrapper.vm.previewQuery = "";
+      (find("add-alert-show-sql-toggle") as HTMLElement).click();
+      await flushPromises();
+      expect(find("add-alert-sql-preview-empty")).not.toBeNull();
+      expect(find("add-alert-sql-preview-edit")).toBeNull();
+    });
+
+    it("is hidden in SQL mode", async () => {
+      await mountReady();
+      wrapper.vm.form.setFieldValue("query_condition.type", "sql");
+      await flushPromises();
+      expect(find("add-alert-show-sql-toggle")).toBeNull();
+    });
+  });
 });

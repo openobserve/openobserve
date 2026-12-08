@@ -14231,6 +14231,10 @@
     "selectStreamTypeFirst": "Select a stream type first",
     "previewEmptyState": "Pick a stream to see a preview.",
     "queryConfig": {
+      "showSql": "Show SQL",
+      "hideSql": "Hide SQL",
+      "editAsSql": "Edit As SQL",
+      "sqlPreviewEmpty": "Pick a stream and a measure to see the SQL.",
       "aggregationFunction": "Measure",
       "sectionTitle": "Conditions",
       "openFullEditor": "Open full editor",

@@ -16,7 +16,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <!-- Section 1 after the stream pick: intent chips whose slots fill from this stream, then the sentence they fill. -->
 <template>
-  <div class="flex min-w-0 flex-col pb-3" data-test="add-alert-intent-start">
+  <div
+    class="flex min-w-0 flex-col"
+    :class="!sentence && 'pb-3'"
+    data-test="add-alert-intent-start"
+  >
     <!-- The label column matches the rows above (6.5rem), so the chips start where the selects do. -->
     <div
       class="grid grid-cols-[6.5rem_minmax(0,1fr)] items-start gap-x-3 @max-[36rem]/stream-config:grid-cols-1 @max-[36rem]/stream-config:gap-y-1"
@@ -452,7 +456,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </template>
       </OSettingRow>
 
-      <div v-if="offersDefaults" class="pt-1 pb-2">
+      <div v-if="offersDefaults" class="pt-1">
         <slot name="defaults" />
       </div>
     </div>

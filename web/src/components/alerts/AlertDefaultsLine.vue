@@ -54,10 +54,9 @@ const watches = computed(() => {
 });
 </script>
 
-<!-- Three lines held from first paint, so a longer phrase or destination never moves what is below. -->
 <template>
   <p
-    class="text-text-secondary m-0 min-h-12 min-w-0 text-xs leading-4 break-words"
+    class="text-text-secondary m-0 min-h-4 min-w-0 text-xs leading-4 break-words"
     data-test="add-alert-defaults-line"
   >
     <template v-if="watches"
@@ -127,6 +126,6 @@ const watches = computed(() => {
         </template>
         <template #group>{{ props.defaults.group }}</template>
       </i18n-t></template
-    >
+    ><slot name="end" :separator="separator" />
   </p>
 </template>

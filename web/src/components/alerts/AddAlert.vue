@@ -463,7 +463,21 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   @threshold="sentenceThreshold = true"
                 >
                   <template #defaults>
-                    <AlertDefaultsLine :defaults="saveDefaults" />
+                    <AlertDefaultsLine :defaults="saveDefaults">
+                      <template v-if="sqlToggleInline" #end="{ separator }"
+                        >{{ separator
+                        }}<OButton
+                          variant="link"
+                          size="xs"
+                          :aria-expanded="showSql"
+                          data-test="add-alert-show-sql-toggle"
+                          @click="showSql = !showSql"
+                          >{{
+                            t(showSql ? "alerts.queryConfig.hideSql" : "alerts.queryConfig.showSql")
+                          }}</OButton
+                        ></template
+                      >
+                    </AlertDefaultsLine>
                   </template>
                 </AlertIntentStart>
                 <!-- The steps below stay mounted in section 2 and teleport what they watch into these rows; a row with nothing in it hides.
@@ -492,6 +506,72 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       :ref="(el) => setSectionTarget(row.note!, el)"
                       class="empty:hidden"
                     />
+                  </div>
+                </div>
+                <!-- Builder only: SQL and PromQL modes already show their own query. -->
+                <div
+                  v-if="showsSqlPeek && (!sqlToggleInline || showSql)"
+                  class="mt-3 pb-1.5"
+                  data-test="add-alert-show-sql"
+                >
+                  <OButton
+                    v-if="!sqlToggleInline"
+                    variant="ghost"
+                    size="xs"
+                    class="text-text-secondary"
+                    :aria-expanded="showSql"
+                    data-test="add-alert-show-sql-toggle"
+                    @click="showSql = !showSql"
+                  >
+                    <OIcon
+                      name="chevron-right"
+                      size="sm"
+                      class="transition-transform motion-reduce:transition-none"
+                      :class="showSql && 'rotate-90'"
+                    />
+                    {{ t("alerts.queryConfig.showSql") }}
+                  </OButton>
+                  <div v-if="showSql" class="flex flex-col gap-2 pt-1 pb-2">
+                    <p
+                      v-if="!sqlPeekReady"
+                      class="text-text-secondary m-0 text-sm"
+                      data-test="add-alert-sql-preview-empty"
+                    >
+                      {{ t("alerts.queryConfig.sqlPreviewEmpty") }}
+                    </p>
+                    <template v-else>
+                      <div data-test="add-alert-sql-preview">
+                        <AlertQueryPreview :query="previewQuery" :max-lines="4" />
+                      </div>
+                      <div class="flex items-start gap-3">
+                        <p
+                          v-if="groupedCondition"
+                          class="text-text-body m-0 min-w-0 flex-1 text-sm"
+                          data-test="add-alert-sql-preview-groups"
+                        >
+                          <i18n-t
+                            :keypath="groupedCondition.keypath"
+                            tag="span"
+                            scope="global"
+                            :plural="groupedCondition.plural"
+                          >
+                            <template v-for="(part, name) in groupedCondition.parts" #[name]>
+                              <strong v-if="part.strong" :key="name">{{ part.text }}</strong>
+                              <template v-else>{{ part.text }}</template>
+                            </template>
+                          </i18n-t>
+                        </p>
+                        <OButton
+                          variant="outline"
+                          size="xs"
+                          class="ms-auto shrink-0"
+                          data-test="add-alert-sql-preview-edit"
+                          @click="editAsSql"
+                        >
+                          {{ t("alerts.queryConfig.editAsSql") }}
+                        </OButton>
+                      </div>
+                    </template>
                   </div>
                 </div>
               </div>
@@ -1403,6 +1483,7 @@ import {
 import { useAlertSettingFind } from "@/composables/alerts/useAlertSettingFind";
 import AlertFormSection from "./AlertFormSection.vue";
 import AlertOptionalGroup from "./AlertOptionalGroup.vue";
+import AlertQueryPreview from "./AlertQueryPreview.vue";
 import AlertTierPlace from "./AlertTierPlace.vue";
 import AlertSuggestionLine from "./AlertSuggestionLine.vue";
 import {
@@ -1543,6 +1624,7 @@ export default defineComponent({
     AlertBacktest,
     AlertFormSection,
     AlertOptionalGroup,
+    AlertQueryPreview,
     AlertTierPlace,
     AlertSuggestionLine,
     AlertEditStatus,
@@ -2178,6 +2260,7 @@ export default defineComponent({
       items: sectionItems,
       errorCounts,
       defaults: saveDefaults,
+      review: reviewLines,
     } = useAlertFormSections({
       // The server's SQL check is not a schema rule, so a failed one is counted here.
       extraErrors: computed(() => ({
@@ -2752,6 +2835,34 @@ export default defineComponent({
       );
     });
 
+    const showSql = ref(false);
+    const showsSqlPeek = computed(
+      () =>
+        !alertForm.isAnomalyMode.value &&
+        !isCompositeMode.value &&
+        (alertForm.formData.value.query_condition?.type || "custom") === "custom",
+    );
+    // The sentence view ends in the defaults line, so the toggle joins it there.
+    const sqlToggleInline = computed(
+      () =>
+        showsSqlPeek.value &&
+        showsSentence.value &&
+        !!intentActive.value &&
+        intentActive.value !== "unusualVolume" &&
+        intentActive.value !== "unusualChange",
+    );
+    const sqlPeekReady = computed(
+      () => !!alertForm.formData.value.stream_name && !!alertForm.previewQuery.value,
+    );
+    const groupedCondition = computed(() => {
+      const line = reviewLines.value.find((l) => l.id === "condition");
+      return line?.keypath === "alerts.sections.review.firesSomeGroupsCount" ? line : null;
+    });
+    const editAsSql = () => {
+      alertForm.updateTab("sql");
+      showSql.value = false;
+    };
+
     // Sections 2 and 3 open once a stream is picked; an edit, or a Save that shows every error, never locks them.
     const sectionLockedText = (id: AlertSectionId): I18nText | undefined => {
       if (id === "watch" || isEditing.value || submitAttempted.value || isCompositeMode.value) {
@@ -2957,6 +3068,12 @@ export default defineComponent({
       isEditing,
       sectionLockedText,
       watchRows,
+      showSql,
+      showsSqlPeek,
+      sqlToggleInline,
+      sqlPeekReady,
+      groupedCondition,
+      editAsSql,
       intentHelpersTarget,
       sectionErrorText,
       formTab,
