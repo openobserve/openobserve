@@ -41,7 +41,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <ODescriptionItem :label="t('queries.totalTime')">
         <RunningDuration :seconds="runningSeconds(query.created_at, now)" />
       </ODescriptionItem>
-      <ODescriptionItem :label="t('queries.timeRange')">{{ timeRange || EMPTY }}</ODescriptionItem>
+      <ODescriptionItem :label="t('queries.startTime')">
+        {{ timestampText(query.start_time, store.state.timezone) || EMPTY }}
+      </ODescriptionItem>
+      <ODescriptionItem :label="t('queries.endTime')">
+        {{ timestampText(query.end_time, store.state.timezone) || EMPTY }}
+      </ODescriptionItem>
       <ODescriptionItem :label="t('queries.queryRange')">
         {{ durationFormatter(query.query_range) }}
       </ODescriptionItem>
@@ -69,17 +74,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script setup lang="ts">
 import { computed } from "vue";
 import { useStore } from "vuex";
-import { raw, useI18nTyped } from "@/types/i18n";
+import { useI18nTyped } from "@/types/i18n";
 import ODescriptionList from "@/lib/lists/DescriptionList/ODescriptionList.vue";
 import ODescriptionItem from "@/lib/lists/DescriptionList/ODescriptionItem.vue";
 import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
 import { durationFormatter, formatCompactCount, formatSizeFromMB } from "@/utils/formatters";
 import RunningDuration from "./RunningDuration.vue";
 import {
-  queryWindow,
   queuedSeconds,
   runningSeconds,
   runSeconds,
+  timestampText,
   type RunningQueryRow,
 } from "./queryRows";
 import { useQuerySourceLabel } from "./useQuerySourceLabel";
@@ -100,8 +105,6 @@ const sourceText = computed(() => {
   const label = sourceLabel(props.query.source);
   return props.query.source_detail ? `${label} · ${props.query.source_detail}` : label;
 });
-
-const timeRange = computed(() => raw(queryWindow(props.query, store.state.timezone)));
 
 const countValue = (value: number | null) => (value == null ? EMPTY : formatCompactCount(value));
 const sizeValue = (value: number | null) => (value == null ? EMPTY : formatSizeFromMB(value));

@@ -175,6 +175,13 @@ export const queryWindow = (row: RunningQueryRow, timezone?: string): string => 
   return `${format(row.start_time)} → ${format(row.end_time)} ${timezone ?? ""}`.trim();
 };
 
+export const timestampText = (micros: number, timezone?: string): string => {
+  if (!micros) return "";
+
+  const date = timestampToTimezoneDate(micros / 1000, timezone, "yyyy-MM-dd HH:mm:ss");
+  return [date, timezone, `(${micros})`].filter(Boolean).join(" ");
+};
+
 export const matchesState = (row: RunningQueryRow, key: QueryStateKey) => row.status === key;
 
 const SEARCHED_FIELDS = ["user_id", "org_id", "trace_id", "sql", "source_detail"] as const;

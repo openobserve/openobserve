@@ -19,6 +19,7 @@ import {
   filterRows,
   groupByUser,
   queryWindow,
+  timestampText,
   queuedSeconds,
   runningSeconds,
   runSeconds,
@@ -142,6 +143,13 @@ describe("queryRows", () => {
   it("leaves the window empty when the status carried no query", () => {
     expect(queryWindow(toRow(status({ query: undefined })), "UTC")).toBe("");
     expect(queryWindow(toRow(status()), "UTC")).toContain("→");
+  });
+
+  it("prints a time with its zone and raw microsecond timestamp", () => {
+    expect(timestampText(1_700_000_000_123_456, "UTC")).toBe(
+      "2023-11-14 22:13:20 UTC (1700000000123456)",
+    );
+    expect(timestampText(0, "UTC")).toBe("");
   });
 
   it("groups queries by user, timing the longest run from started queries only", () => {
