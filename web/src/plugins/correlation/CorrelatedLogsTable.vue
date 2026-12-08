@@ -168,6 +168,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :context-chips="unifiedChips"
       :semantic-groups="chipSemanticGroups"
       :place-scope="placeScope"
+      :indent="props.indentHeader"
       overflow-mode="responsive"
       :overflow-threshold="4"
     >
