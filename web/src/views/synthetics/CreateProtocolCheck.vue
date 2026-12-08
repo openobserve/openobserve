@@ -42,11 +42,11 @@ import {
   defaultProtocolConfig,
   mapResponseToProtocolCheck,
 } from "@/utils/synthetics/buildPayload";
+import { loggableError } from "@/utils/loggableError";
 import { getFoldersListByType } from "@/utils/commons";
 import { selectSyntheticsFolder, withCheckFolder } from "@/utils/synthetics/selectFolder";
 import { syntheticsListRoute } from "@/utils/synthetics/routes";
 import syntheticsService from "@/services/synthetics";
-import { loggableError, type SecretBind } from "@/services/secrets";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { templateBindingError } from "@/utils/alerts/templateBindingError";
 import { useEditorDraft } from "@/composables/useEditorDraft";
@@ -58,15 +58,6 @@ import {
 } from "@/utils/synthetics/checkDraftSecrets";
 import EditorDraftDialogs from "@/components/common/drafts/EditorDraftDialogs.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
-import SecretSaveRefusal from "@/views/Secrets/SecretSaveRefusal.vue";
-import SecretBindBox from "@/views/Secrets/SecretBindBox.vue";
-import {
-  refusalFrom,
-  useSecretConsumer,
-  useSecretPickerShown,
-  type SecretRefusal,
-} from "@/views/Secrets/useSecretConsumer";
-import { checkRefTexts, secureNames, urlRefRefusal } from "@/utils/synthetics/writeOnly";
 import OButton from "@/lib/core/Button/OButton.vue";
 import CheckConfigure from "@/components/synthetics/configure/CheckConfigure.vue";
 import AgentSetupDrawer from "@/components/synthetic-monitoring/AgentSetupDrawer.vue";
@@ -166,40 +157,6 @@ const pickerFolders = computed(() =>
 /** Only ever carries `folder` today — the folder select is the one field this
  *  view can invalidate on its own. */
 const validationErrors = ref<Record<string, string>>({});
-const secretRefusal = ref<SecretRefusal | null>(null);
-// `store_ready` is the latched gate: only then does the server refuse write-only names in a URL.
-const writeOnlyLive = useSecretPickerShown();
-const secretConsumer = useSecretConsumer(
-  computed(() => (store.state as any).selectedOrganization?.identifier ?? ""),
-  ref("synthetics_check" as const),
-  computed(() => (writeOnlyLive.value ? checkRefTexts(check.value) : [])),
-  computed(() => check.value.url),
-  computed(() => props.editId ?? ""),
-);
-
-/** First-use pins and allowlist options for refs typed or picked into this check (§3.6.1). */
-async function secretBindsBody(): Promise<{ secret_binds?: SecretBind[] }> {
-  await secretConsumer.loadPicked(props.editId ?? "").catch(() => undefined);
-  const binds = await secretConsumer.binds();
-  return binds.length ? { secret_binds: binds } : {};
-}
-
-/** A URL never carries a secret or a write-only placeholder: run results show the full URL. */
-const secretFieldErrors = computed((): Record<string, string> => {
-  const refusal = urlRefRefusal(
-    check.value.url ?? "",
-    secureNames(check.value),
-    writeOnlyLive.value,
-  );
-  if (!refusal) return {};
-  const params = { name: refusal.name, code: raw(refusal.code) };
-  return {
-    url:
-      refusal.kind === "secret"
-        ? t("secrets.checkFields.urlSecret", params)
-        : t("secrets.checkFields.urlSecureVariable", params),
-  };
-});
 
 const orgIdentifier = computed<string>(
   () => (store.state as any).selectedOrganization?.identifier ?? "",
@@ -481,11 +438,6 @@ async function persistCheck(): Promise<"saved" | "missing" | "failed"> {
     toast({ variant: "error", message: t("common.editorDraft.reenterBeforeSave") });
     return "failed";
   }
-  if (secretFieldErrors.value.url) {
-    toast({ variant: "error", message: raw(secretFieldErrors.value.url) });
-    return "failed";
-  }
-  secretRefusal.value = null;
   isSaving.value = true;
   const dismiss = toast({
     variant: "loading",
@@ -497,10 +449,7 @@ async function persistCheck(): Promise<"saved" | "missing" | "failed"> {
   // The payload drops the template without a destination; read now, the user can edit during the save.
   const sentNullTemplate = !check.value.notifications?.destinations?.length;
   try {
-    const payload = {
-      ...buildCreateProtocolCheckPayload(check.value),
-      ...(secretConsumer.hasRef.value ? await secretBindsBody() : {}),
-    };
+    const payload = buildCreateProtocolCheckPayload(check.value);
     if (props.editId) {
       await saveMonitor.mutateAsync({
         id: props.editId,
@@ -523,11 +472,6 @@ async function persistCheck(): Promise<"saved" | "missing" | "failed"> {
   } catch (err: any) {
     dismiss();
     if (err?.response?.status === 404) return "missing";
-    const refusal = refusalFrom(err);
-    if (refusal) {
-      secretRefusal.value = refusal;
-      return "failed";
-    }
     const templateError = templateBindingError(err);
     if (templateError && (check.value.template ?? null) === submittedTemplate)
       validationErrors.value = { ...validationErrors.value, template: templateError };
@@ -542,7 +486,7 @@ async function persistCheck(): Promise<"saved" | "missing" | "failed"> {
     return "failed";
   } finally {
     isSaving.value = false;
-    // The editor stays mounted, so its observer would keep the submitted write-only values.
+    // The editor stays mounted, so its observer would keep the submitted check credentials.
     saveMonitor.reset();
   }
 }
@@ -581,7 +525,7 @@ async function saveCheck() {
             :destinations="destinations"
             :folders="pickerFolders"
             :folders-loading="foldersLoading"
-            :validation-errors="{ ...validationErrors, ...reentryErrors, ...secretFieldErrors }"
+            :validation-errors="{ ...validationErrors, ...reentryErrors }"
             :allow-private-locations="privateLocationsEnabled"
             class="w-full!"
             @refresh:destinations="loadDestinations(true)"
@@ -596,13 +540,7 @@ async function saveCheck() {
                 :check="check"
                 v-bind="
                   checkType === 'http'
-                    ? {
-                        validationErrors: {
-                          ...validationErrors,
-                          ...reentryErrors,
-                          ...secretFieldErrors,
-                        },
-                      }
+                    ? { validationErrors: { ...validationErrors, ...reentryErrors } }
                     : {}
                 "
                 @update:check="onConfigureUpdate"
@@ -622,18 +560,6 @@ async function saveCheck() {
           </CheckConfigure>
         </div>
       </SyntheticPrefillFrame>
-      <div
-        v-if="secretRefusal || secretConsumer.toBind.value.length"
-        class="px-page-edge flex shrink-0 flex-col gap-3 pt-3"
-      >
-        <SecretBindBox
-          v-if="secretConsumer.toBind.value.length"
-          v-model:pins="secretConsumer.pins.value"
-          v-model:allow="secretConsumer.allow.value"
-          :items="secretConsumer.toBind.value"
-        />
-        <SecretSaveRefusal v-if="secretRefusal" :refusal="secretRefusal" />
-      </div>
 
       <!-- Sticky footer -->
       <div

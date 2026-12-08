@@ -25,7 +25,6 @@ use config::{
     meta::{
         alerts::{content_spec::ContentSpec, notification_kind::NotificationKind},
         destinations::{Template, TemplateKind, TemplateType},
-        secret_store::{SecretErrorCode, grammar::check_template_text},
     },
 };
 use db::{
@@ -113,14 +112,6 @@ pub async fn save(
     if template.body.is_empty() {
         return Err(TemplateError::EmptyBody);
     }
-    // With refs off nothing resolves a ref, so the text stays a literal as before the store.
-    let refs_on = config::get_config().common.secret_store_refs_enabled;
-    if refs_on {
-        refuse_template_refs(&template.body)?;
-        if let TemplateType::Email { title } = &template.template_type {
-            refuse_template_refs(title)?;
-        }
-    }
     if !name.is_empty() {
         template.name = name.to_owned();
     }
@@ -174,12 +165,6 @@ pub async fn save(
     if template.kind == TemplateKind::Content {
         let spec = ContentSpec::parse(&template.body)
             .map_err(|e| TemplateError::InvalidContentSpec(e.to_string()))?;
-        // JSON escapes can hide a template expression until the content spec is decoded.
-        if refs_on && template.body.contains(r"\u") {
-            let decoded = serde_json::to_string(&spec)
-                .map_err(|e| TemplateError::InvalidContentSpec(e.to_string()))?;
-            refuse_template_refs(&decoded)?;
-        }
         // Reject an unsupported link scheme HERE rather than neutralizing it
         // on every send: the author gets a fixable error instead of a
         // template whose link silently never works (#13742).
@@ -204,19 +189,6 @@ pub async fn save(
         set_ownership(owner, "templates", object).await;
     }
     Ok(saved)
-}
-
-fn refuse_template_refs(text: &str) -> Result<(), TemplateError> {
-    // Near misses are literal text outside ref slots. One must not mask a later valid token.
-    for expression in text.split_inclusive("}}") {
-        if let Some(start) = expression.rfind("{{")
-            && check_template_text(&expression[start..])
-                == Err(SecretErrorCode::RefNotAllowedInField)
-        {
-            return Err(TemplateError::RefNotAllowedInField);
-        }
-    }
-    Ok(())
 }
 
 pub async fn get(org_id: &str, name: &str) -> Result<Template, TemplateError> {
@@ -783,118 +755,6 @@ fn fold_used_by(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn template_save_refuses_store_refs_in_bodies_and_titles() {
-        crate::ssrf_test_support::isolated(
-            concat!(
-                module_path!(),
-                "::template_save_refuses_store_refs_in_bodies_and_titles"
-            ),
-            &[("O2_SECRET_STORE_REFS_ENABLED", "true")],
-            refuses_store_refs_in_bodies_and_titles,
-        );
-    }
-
-    #[tokio::test]
-    async fn refs_off_template_text_is_literal() {
-        if !meta_store().await {
-            return;
-        }
-        assert!(!config::get_config().common.secret_store_refs_enabled);
-        let org = config::ider::ksuid();
-        for (name, body, title) in [
-            ("literal_body", "{{secrets.PD}}", "subject"),
-            ("literal_title", "body", "{{vars.HOST}}"),
-        ] {
-            let template = Template {
-                org_id: org.clone(),
-                name: name.into(),
-                body: body.into(),
-                template_type: TemplateType::Email {
-                    title: title.into(),
-                },
-                ..Default::default()
-            };
-            save(name, template, None, None, true).await.unwrap();
-        }
-        infra::table::templates::delete_by_org(&org).await.unwrap();
-    }
-
-    async fn refuses_store_refs_in_bodies_and_titles() {
-        for create in [true, false] {
-            for token in ["{{secrets.PD}}", "{{vars.HOST}}"] {
-                for (body, title) in [(token, "subject"), ("body", token)] {
-                    let template = Template {
-                        org_id: "template_refs".into(),
-                        name: "ref_test".into(),
-                        body: body.into(),
-                        template_type: TemplateType::Email {
-                            title: title.into(),
-                        },
-                        ..Default::default()
-                    };
-                    let error = save("ref_test", template, None, None, create)
-                        .await
-                        .unwrap_err();
-                    assert!(matches!(&error, TemplateError::RefNotAllowedInField));
-                    assert_eq!(
-                        crate::http::template_error_response(error).status(),
-                        axum::http::StatusCode::BAD_REQUEST
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn near_misses_in_template_text_are_literal_and_cannot_hide_refs() {
-        assert!(refuse_template_refs("{{secret.X}}").is_ok());
-        for text in ["{{secret.X}} {{vars.X}}", "{{secret.X {{secrets.X}}"] {
-            assert!(refuse_template_refs(text).is_err());
-        }
-    }
-
-    #[test]
-    fn content_template_refusal_checks_decoded_text() {
-        crate::ssrf_test_support::isolated(
-            concat!(
-                module_path!(),
-                "::content_template_refusal_checks_decoded_text"
-            ),
-            &[("O2_SECRET_STORE_REFS_ENABLED", "true")],
-            refusal_checks_decoded_text,
-        );
-    }
-
-    async fn refusal_checks_decoded_text() {
-        if !meta_store().await {
-            return;
-        }
-        let mut template = Template {
-            org_id: config::ider::ksuid(),
-            name: "escaped".into(),
-            body: r#"{"title":"summary","body":"hello"}"#.into(),
-            kind: TemplateKind::Content,
-            ..Default::default()
-        };
-        let stored = infra::table::templates::put(template.clone())
-            .await
-            .unwrap();
-        template.body = r#"{"title":"\u007b\u007bvars.HOST}}","body":"hello"}"#.into();
-        let error = save("escaped", template, None, None, false)
-            .await
-            .unwrap_err();
-        assert!(matches!(error, TemplateError::RefNotAllowedInField));
-        let read = infra::table::templates::get(&stored.org_id, "escaped")
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(read.body, stored.body);
-        infra::table::templates::delete_by_org(&stored.org_id)
-            .await
-            .unwrap();
-    }
 
     #[test]
     fn fold_used_by_counts_every_reference_kind_per_name() {

@@ -13,342 +13,339 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! `org_secrets`: one row per named secret or variable; every op is bound to its org.
+//! Secret store rows. Every query names the org, so one org's id or name never reaches
+//! another org's row.
 
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, sea_query::LockType,
+    ActiveValue::NotSet, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, FromQueryResult,
+    IntoActiveModel, QueryFilter, QueryOrder, QuerySelect, Set, SqlErr,
 };
 
-pub use super::entity::org_secrets::{
-    ActiveModel, Column, Entity, Model, PinMode, PrivateLocations,
-};
-use crate::{db::get_orm_client_rw, errors::Error};
+use super::entity::org_secrets::{ActiveModel, Column, Entity};
+pub use super::entity::org_secrets::{Ciphertext, Model};
+use crate::{db::get_orm_client_rw, errors};
 
-/// States held by the partial unique index on `(org_id, name)`.
-pub const LIVE_STATES: [&str; 2] = ["active", "deleted"];
+pub const SOURCE_LOCAL: &str = "local";
+pub const SOURCE_POINTER: &str = "pointer";
 
-/// The `policy_stamp` of a policy, name or state write over a row stamped `current`.
-pub fn next_policy_stamp(now: i64, current: i64) -> i64 {
-    now.max(current.saturating_add(1))
+/// A row without its ciphertext, so a list does not load every sealed value.
+#[derive(Clone, Debug, PartialEq, Eq, FromQueryResult)]
+pub struct Listed {
+    pub id: String,
+    pub org_id: String,
+    pub name: String,
+    pub description: String,
+    pub source: String,
+    pub backend_id: String,
+    pub locator: String,
+    pub version: String,
+    pub json_key: String,
+    pub allowed_hosts: String,
+    pub created_by: String,
+    pub updated_by: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub has_value: bool,
 }
 
-pub async fn get_secret_in<C: ConnectionTrait>(
+pub async fn list<C: ConnectionTrait>(conn: &C, org_id: &str) -> Result<Vec<Listed>, DbErr> {
+    Entity::find()
+        .select_only()
+        .columns([
+            Column::Id,
+            Column::OrgId,
+            Column::Name,
+            Column::Description,
+            Column::Source,
+            Column::BackendId,
+            Column::Locator,
+            Column::Version,
+            Column::JsonKey,
+            Column::AllowedHosts,
+            Column::CreatedBy,
+            Column::UpdatedBy,
+            Column::CreatedAt,
+            Column::UpdatedAt,
+        ])
+        .expr_as(Column::Ciphertext.ne(""), "has_value")
+        .filter(Column::OrgId.eq(org_id))
+        .order_by_asc(Column::Name)
+        .into_model::<Listed>()
+        .all(conn)
+        .await
+}
+
+pub async fn get<C: ConnectionTrait>(
     conn: &C,
     org_id: &str,
     id: &str,
-) -> Result<Option<Model>, Error> {
-    Ok(Entity::find()
-        .filter(Column::OrgId.eq(org_id))
-        .filter(Column::Id.eq(id))
-        .one(conn)
-        .await?)
+) -> Result<Option<Model>, DbErr> {
+    by_id(org_id, id).one(conn).await
 }
 
-/// The live (`active` or `deleted`) row holding `name`, if any.
-pub async fn get_live_by_name_in<C: ConnectionTrait>(
+/// Holds the row until the caller's transaction ends; no-op lock on SQLite's single writer.
+pub async fn get_for_update<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    id: &str,
+) -> Result<Option<Model>, DbErr> {
+    by_id(org_id, id).lock_exclusive().one(conn).await
+}
+
+pub async fn get_by_name<C: ConnectionTrait>(
     conn: &C,
     org_id: &str,
     name: &str,
-) -> Result<Option<Model>, Error> {
-    Ok(Entity::find()
-        .filter(Column::OrgId.eq(org_id))
-        .filter(Column::Name.eq(name))
-        .filter(Column::State.is_in(LIVE_STATES))
-        .one(conn)
-        .await?)
+) -> Result<Option<Model>, DbErr> {
+    by_name(org_id, name).one(conn).await
 }
 
-/// The row locked `FOR UPDATE` on PostgreSQL; SQLite serializes writers on its own.
-pub async fn get_for_update_in<C: ConnectionTrait>(
-    txn: &C,
-    org_id: &str,
-    id: &str,
-) -> Result<Option<Model>, Error> {
-    let mut query = Entity::find()
-        .filter(Column::OrgId.eq(org_id))
-        .filter(Column::Id.eq(id));
-    if txn.get_database_backend() == DatabaseBackend::Postgres {
-        query = query.lock(LockType::Update);
-    }
-    Ok(query.one(txn).await?)
-}
-
-/// The org's rows among `ids`, locked `FOR SHARE` in id order on PostgreSQL.
-pub async fn lock_for_share<C: ConnectionTrait>(
-    txn: &C,
-    org_id: &str,
-    ids: &[String],
-) -> Result<Vec<Model>, Error> {
-    if ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut query = Entity::find()
-        .filter(Column::OrgId.eq(org_id))
-        .filter(Column::Id.is_in(ids.iter().cloned()))
-        .order_by_asc(Column::Id);
-    if txn.get_database_backend() == DatabaseBackend::Postgres {
-        query = query.lock(LockType::Share);
-    }
-    Ok(query.all(txn).await?)
-}
-
-pub async fn insert_in<C: ConnectionTrait>(conn: &C, row: ActiveModel) -> Result<Model, Error> {
-    Ok(row.insert(conn).await?)
-}
-
-/// Writes `row` only when it belongs to `org_id`; a foreign id changes nothing.
-pub async fn update_in<C: ConnectionTrait>(
+/// Taken by a save that references the secrets, so a delete under `FOR UPDATE` waits for it.
+pub async fn get_by_names_for_share<C: ConnectionTrait>(
     conn: &C,
     org_id: &str,
-    row: ActiveModel,
-) -> Result<Option<Model>, Error> {
-    match Entity::update(row)
-        .filter(Column::OrgId.eq(org_id))
-        .exec(conn)
-        .await
-    {
-        Ok(model) => Ok(Some(model)),
-        Err(sea_orm::DbErr::RecordNotUpdated) => Ok(None),
-        Err(e) => Err(e.into()),
+    names: &[&str],
+) -> Result<Vec<Model>, DbErr> {
+    if names.is_empty() {
+        return Ok(Vec::new());
     }
+    Entity::find()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::Name.is_in(names.iter().copied()))
+        .order_by_asc(Column::Name)
+        .lock_shared()
+        .all(conn)
+        .await
 }
 
-pub async fn delete_by_org(org_id: &str) -> Result<u64, Error> {
-    delete_by_org_in(get_orm_client_rw().await, org_id).await
+/// Whether any secret points into this backend, for its delete; one indexed row at most.
+pub async fn has_pointer_to<C: ConnectionTrait>(
+    conn: &C,
+    org_id: &str,
+    backend_id: &str,
+) -> Result<bool, DbErr> {
+    let found = Entity::find()
+        .select_only()
+        .column(Column::Id)
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::BackendId.eq(backend_id))
+        .limit(1)
+        .into_tuple::<String>()
+        .one(conn)
+        .await?;
+    Ok(found.is_some())
 }
 
-pub async fn delete_by_org_in<C: ConnectionTrait>(conn: &C, org_id: &str) -> Result<u64, Error> {
-    let res = Entity::delete_many()
+/// A taken name fails with a unique violation; see [`is_name_taken`].
+pub async fn insert<C: ConnectionTrait>(conn: &C, row: Model) -> Result<(), DbErr> {
+    Entity::insert(row.into_active_model()).exec(conn).await?;
+    Ok(())
+}
+
+/// Writes the mutable fields of the row with this `(org_id, id)`; false when there is none.
+/// Name, source, creator and creation time are immutable and never written.
+pub async fn update<C: ConnectionTrait>(conn: &C, row: Model) -> Result<bool, DbErr> {
+    let active = ActiveModel {
+        id: NotSet,
+        org_id: NotSet,
+        name: NotSet,
+        description: Set(row.description),
+        source: NotSet,
+        ciphertext: Set(row.ciphertext),
+        backend_id: Set(row.backend_id),
+        locator: Set(row.locator),
+        version: Set(row.version),
+        json_key: Set(row.json_key),
+        allowed_hosts: Set(row.allowed_hosts),
+        created_by: NotSet,
+        updated_by: Set(row.updated_by),
+        created_at: NotSet,
+        updated_at: Set(row.updated_at),
+    };
+    let result = Entity::update_many()
+        .set(active)
+        .filter(Column::OrgId.eq(row.org_id))
+        .filter(Column::Id.eq(row.id))
+        .exec(conn)
+        .await?;
+    Ok(result.rows_affected > 0)
+}
+
+pub async fn delete<C: ConnectionTrait>(conn: &C, org_id: &str, id: &str) -> Result<bool, DbErr> {
+    let result = Entity::delete_many()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::Id.eq(id))
+        .exec(conn)
+        .await?;
+    Ok(result.rows_affected > 0)
+}
+
+pub async fn delete_by_org(org_id: &str) -> Result<(), errors::Error> {
+    delete_by_org_in(get_orm_client_rw().await, org_id).await?;
+    Ok(())
+}
+
+/// Matches the exact `org_id` only, so a sibling org with a shared prefix keeps its rows.
+pub async fn delete_by_org_in<C: ConnectionTrait>(conn: &C, org_id: &str) -> Result<u64, DbErr> {
+    let result = Entity::delete_many()
         .filter(Column::OrgId.eq(org_id))
         .exec(conn)
         .await?;
-    Ok(res.rows_affected)
+    Ok(result.rows_affected)
+}
+
+pub fn is_name_taken(error: &DbErr) -> bool {
+    matches!(error.sql_err(), Some(SqlErr::UniqueConstraintViolation(_)))
+}
+
+fn by_id(org_id: &str, id: &str) -> sea_orm::Select<Entity> {
+    Entity::find()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::Id.eq(id))
+}
+
+fn by_name(org_id: &str, name: &str) -> sea_orm::Select<Entity> {
+    Entity::find()
+        .filter(Column::OrgId.eq(org_id))
+        .filter(Column::Name.eq(name))
 }
 
 #[cfg(test)]
 mod tests {
-    use sea_orm::{Set, TransactionTrait};
+    use sea_orm::{ConnectOptions, Database, DatabaseConnection};
 
     use super::*;
-    use crate::table::testing::{meta_store, unique};
+    use crate::table::create_secret_store_tables_for_test;
 
-    /// Every store table-op module; each public op that takes an id also takes `org_id`.
-    const STORE_OP_SOURCES: [(&str, &str); 11] = [
-        ("org_secrets", include_str!("org_secrets.rs")),
-        ("org_secret_values", include_str!("org_secret_values.rs")),
-        ("secret_backends", include_str!("secret_backends.rs")),
-        (
-            "secret_backend_identities",
-            include_str!("secret_backend_identities.rs"),
-        ),
-        (
-            "secret_identity_jobs",
-            include_str!("secret_identity_jobs.rs"),
-        ),
-        (
-            "org_secret_consumers",
-            include_str!("org_secret_consumers.rs"),
-        ),
-        ("secret_refs", include_str!("secret_refs.rs")),
-        (
-            "secret_dependencies",
-            include_str!("secret_dependencies.rs"),
-        ),
-        (
-            "secret_consumer_auth",
-            include_str!("secret_consumer_auth.rs"),
-        ),
-        ("secret_aliases", include_str!("secret_aliases.rs")),
-        (
-            "secret_store_job_markers",
-            include_str!("secret_store_job_markers.rs"),
-        ),
-    ];
-
-    fn row(org: &str, name: &str) -> ActiveModel {
-        let now = config::utils::time::now_micros();
-        ActiveModel {
-            id: Set(config::ider::ksuid()),
-            org_id: Set(org.to_string()),
-            name: Set(name.to_string()),
-            kind: Set("secret".to_string()),
-            description: Set(String::new()),
-            allowed_hosts: Set(String::new()),
-            pin_mode: Set(PinMode::None),
-            pin_override_reason: Set(String::new()),
-            pin_override_by: Set(String::new()),
-            pin_override_at: Set(0),
-            private_locations: Set(PrivateLocations::Off),
-            private_locations_reason: Set(String::new()),
-            private_locations_by: Set(String::new()),
-            private_locations_at: Set(0),
-            state: Set("active".to_string()),
-            policy_rev: Set(config::ider::ksuid()),
-            policy_version: Set(1),
-            policy_stamp: Set(0),
-            origin_region: Set(String::new()),
-            created_by: Set("u".to_string()),
-            updated_by: Set("u".to_string()),
-            created_at: Set(now),
-            updated_at: Set(now),
-            deleted_at: Set(0),
-            purge_after: Set(0),
-            purged_at: Set(0),
-        }
+    async fn db() -> DatabaseConnection {
+        let mut options = ConnectOptions::new("sqlite::memory:".to_string());
+        options.max_connections(1);
+        let db = Database::connect(options).await.unwrap();
+        create_secret_store_tables_for_test(&db).await.unwrap();
+        db
     }
 
-    /// `(name, params)` of every `pub async fn` (the DB ops) in `source`.
-    fn public_ops(source: &str) -> Vec<(String, String)> {
-        let body = source.split("#[cfg(test)]").next().unwrap_or(source);
-        let mut out = Vec::new();
-        for (at, _) in body.match_indices("pub async fn ") {
-            let rest = &body[at + "pub async fn ".len()..];
-            let name_end = rest.find(['(', '<']).unwrap();
-            let open = rest.find('(').unwrap();
-            let close = rest.find(')').unwrap();
-            out.push((
-                rest[..name_end].to_string(),
-                rest[open + 1..close].to_string(),
-            ));
+    fn row(org_id: &str, id: &str, name: &str) -> Model {
+        Model {
+            id: id.to_string(),
+            org_id: org_id.to_string(),
+            name: name.to_string(),
+            description: String::new(),
+            source: SOURCE_LOCAL.to_string(),
+            ciphertext: format!("sealed-{id}").into(),
+            backend_id: String::new(),
+            locator: String::new(),
+            version: String::new(),
+            json_key: String::new(),
+            allowed_hosts: r#"["api.example.com"]"#.to_string(),
+            created_by: "a@example.com".to_string(),
+            updated_by: "a@example.com".to_string(),
+            created_at: 1,
+            updated_at: 1,
         }
-        out
-    }
-
-    #[test]
-    fn every_public_op_that_takes_an_id_takes_org_id() {
-        let mut offenders = Vec::new();
-        let mut seen = 0;
-        for (module, source) in STORE_OP_SOURCES {
-            for (name, params) in public_ops(source) {
-                seen += 1;
-                let takes_id = params
-                    .split(',')
-                    .filter_map(|p| p.split(':').next())
-                    .map(str::trim)
-                    .any(|p| p == "id" || p == "ids" || p.ends_with("_id") || p.ends_with("_ids"));
-                if takes_id && !params.contains("org_id: &str") {
-                    offenders.push(format!("{module}::{name}"));
-                }
-            }
-        }
-        assert!(seen > 30, "the scan found only {seen} public ops");
-        assert!(offenders.is_empty(), "{offenders:?}");
-    }
-
-    #[test]
-    fn every_store_query_filters_org_first() {
-        for (module, source) in STORE_OP_SOURCES {
-            let body = source.split("#[cfg(test)]").next().unwrap();
-            for (at, _) in body.match_indices("::find()") {
-                let next = body[at..].find(".filter(").map(|i| &body[at + i..]);
-                let first = next.and_then(|f| f.split(')').next()).unwrap_or("");
-                assert!(
-                    first.contains("OrgId"),
-                    "{module}: a query's first filter is `{first}`"
-                );
-            }
-            for (at, _) in body.match_indices("::delete_many()") {
-                let first = body[at..]
-                    .find(".filter(")
-                    .map(|i| body[at + i..].split(')').next().unwrap())
-                    .unwrap_or("");
-                assert!(
-                    first.contains("OrgId"),
-                    "{module}: a delete's first filter is `{first}`"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn policy_stamps_strictly_increase_and_climb_over_a_future_row() {
-        let now = 1_700_000_000_000_000;
-        let first = next_policy_stamp(now, 0);
-        let second = next_policy_stamp(now, first);
-        assert_eq!(first, now);
-        assert!(second > first);
-        let future = now + 3_600_000_000;
-        assert_eq!(next_policy_stamp(now, future), future + 1);
-        assert_eq!(next_policy_stamp(now, i64::MAX), i64::MAX);
     }
 
     #[tokio::test]
-    async fn two_policy_writes_in_one_microsecond_get_increasing_stamps() {
-        if !meta_store().await {
-            return;
+    async fn debug_output_never_shows_the_ciphertext() {
+        let db = db().await;
+        insert(&db, row("o1", "s1", "TOKEN")).await.unwrap();
+        let read = get(&db, "o1", "s1").await.unwrap().unwrap();
+        assert_eq!(read.ciphertext.as_str(), "sealed-s1");
+        let active = read.clone().into_active_model();
+        for shown in [
+            format!("{read:?}"),
+            format!("{read:#?}"),
+            format!("{active:?}"),
+        ] {
+            assert!(!shown.contains("sealed-s1"), "{shown}");
         }
-        let conn = get_orm_client_rw().await;
-        let org = unique("sec_stamp");
-        let id = insert_in(conn, row(&org, "TOKEN")).await.unwrap().id;
-        let now = config::utils::time::now_micros();
-        let mut stamps = Vec::new();
-        for _ in 0..2 {
-            let txn = conn.begin().await.unwrap();
-            let current = get_for_update_in(&txn, &org, &id).await.unwrap().unwrap();
-            let stamp = next_policy_stamp(now, current.policy_stamp);
-            let mut am: ActiveModel = current.into();
-            am.policy_stamp = Set(stamp);
-            am.policy_rev = Set(config::ider::ksuid());
-            update_in(&txn, &org, am).await.unwrap().unwrap();
-            txn.commit().await.unwrap();
-            stamps.push(stamp);
-        }
-        assert!(stamps[1] > stamps[0], "{stamps:?}");
-        delete_by_org(&org).await.unwrap();
     }
 
     #[tokio::test]
-    async fn foreign_ids_read_lock_and_update_nothing() {
-        if !meta_store().await {
-            return;
-        }
-        let conn = get_orm_client_rw().await;
-        let org_a = unique("sec_bind_a");
-        let org_b = unique("sec_bind_b");
-        let b_row = insert_in(conn, row(&org_b, "TOKEN")).await.unwrap();
+    async fn reads_and_writes_never_cross_orgs() {
+        let db = db().await;
+        insert(&db, row("o1", "s1", "TOKEN")).await.unwrap();
+        insert(&db, row("o2", "s2", "TOKEN")).await.unwrap();
 
-        assert!(
-            get_secret_in(conn, &org_a, &b_row.id)
-                .await
-                .unwrap()
-                .is_none()
+        assert!(get(&db, "o2", "s1").await.unwrap().is_none());
+        assert!(get_for_update(&db, "o2", "s1").await.unwrap().is_none());
+        assert_eq!(
+            get_by_name(&db, "o1", "TOKEN").await.unwrap().unwrap().id,
+            "s1"
         );
-        assert!(
-            get_live_by_name_in(conn, &org_a, "TOKEN")
-                .await
-                .unwrap()
-                .is_none()
+        let shared = get_by_names_for_share(&db, "o2", &["TOKEN", "OTHER"])
+            .await
+            .unwrap();
+        assert_eq!(shared.len(), 1);
+        assert_eq!(shared[0].id, "s2");
+
+        let mut foreign = row("o2", "s1", "TOKEN");
+        foreign.description = "hijack".to_string();
+        assert!(!update(&db, foreign).await.unwrap());
+        assert!(!delete(&db, "o2", "s1").await.unwrap());
+        assert_eq!(get(&db, "o1", "s1").await.unwrap().unwrap().description, "");
+    }
+
+    #[tokio::test]
+    async fn names_are_unique_per_org_and_immutable_on_update() {
+        let db = db().await;
+        insert(&db, row("o1", "s1", "TOKEN")).await.unwrap();
+        let taken = insert(&db, row("o1", "s9", "TOKEN")).await.unwrap_err();
+        assert!(is_name_taken(&taken), "{taken}");
+
+        let mut edited = row("o1", "s1", "RENAMED");
+        edited.source = SOURCE_POINTER.to_string();
+        edited.description = "new".to_string();
+        edited.updated_at = 7;
+        assert!(update(&db, edited).await.unwrap());
+        let stored = get(&db, "o1", "s1").await.unwrap().unwrap();
+        assert_eq!(
+            (stored.name.as_str(), stored.source.as_str()),
+            ("TOKEN", SOURCE_LOCAL)
         );
-        let txn = conn.begin().await.unwrap();
+        assert_eq!((stored.description.as_str(), stored.updated_at), ("new", 7));
+    }
+
+    #[tokio::test]
+    async fn backend_scan_and_list_are_scoped_and_ordered() {
+        let db = db().await;
+        for (org, id, name, backend) in [
+            ("o1", "s1", "B", "k1"),
+            ("o1", "s2", "A", "k1"),
+            ("o1", "s3", "C", ""),
+            ("o2", "s4", "A", "k1"),
+        ] {
+            let mut entry = row(org, id, name);
+            entry.backend_id = backend.to_string();
+            if id == "s3" {
+                entry.ciphertext = String::new().into();
+            }
+            insert(&db, entry).await.unwrap();
+        }
+        let listed = list(&db, "o1").await.unwrap();
+        let names: Vec<_> = listed.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["A", "B", "C"]);
+        let set: Vec<_> = listed.iter().map(|r| r.has_value).collect();
+        assert_eq!(set, [true, true, false]);
+        assert!(has_pointer_to(&db, "o1", "k1").await.unwrap());
+        assert!(!has_pointer_to(&db, "o1", "k2").await.unwrap());
+        assert!(!has_pointer_to(&db, "o3", "k1").await.unwrap());
         assert!(
-            lock_for_share(&txn, &org_a, std::slice::from_ref(&b_row.id))
+            get_by_names_for_share(&db, "o1", &[])
                 .await
                 .unwrap()
                 .is_empty()
         );
-        assert!(
-            get_for_update_in(&txn, &org_a, &b_row.id)
-                .await
-                .unwrap()
-                .is_none()
-        );
-        let locked = lock_for_share(&txn, &org_b, std::slice::from_ref(&b_row.id))
-            .await
-            .unwrap();
-        txn.commit().await.unwrap();
-        assert_eq!(locked.len(), 1);
+    }
 
-        let mut am: ActiveModel = b_row.clone().into();
-        am.description = Set("changed".to_string());
-        assert!(update_in(conn, &org_a, am).await.unwrap().is_none());
-        let after = get_secret_in(conn, &org_b, &b_row.id)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(after.description, "");
-
-        assert_eq!(delete_by_org(&org_a).await.unwrap(), 0);
-        assert_eq!(delete_by_org(&org_b).await.unwrap(), 1);
+    #[tokio::test]
+    async fn org_delete_spares_a_sibling_org_with_a_shared_prefix() {
+        let db = db().await;
+        insert(&db, row("acme", "s1", "A")).await.unwrap();
+        insert(&db, row("acme", "s2", "B")).await.unwrap();
+        insert(&db, row("acme2", "s3", "A")).await.unwrap();
+        assert_eq!(delete_by_org_in(&db, "acme").await.unwrap(), 2);
+        assert!(list(&db, "acme").await.unwrap().is_empty());
+        assert_eq!(list(&db, "acme2").await.unwrap().len(), 1);
     }
 }

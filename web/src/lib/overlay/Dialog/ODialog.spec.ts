@@ -447,6 +447,27 @@ describe("ODialog", () => {
     });
   });
 
+  describe("scrim", () => {
+    const mounted: ReturnType<typeof mount>[] = [];
+    afterEach(() => mounted.splice(0).forEach((w) => w.unmount()));
+    const overlayOf = (props: Record<string, unknown>) => {
+      const wrapper = mount(ODialog, { props: { open: true, ...props } });
+      mounted.push(wrapper);
+      return wrapper.find('[data-test="o-dialog-overlay"]');
+    };
+
+    it("dims the page by default", () => {
+      expect(overlayOf({}).classes()).toContain("bg-dialog-overlay");
+    });
+
+    it("keeps its overlay on the same layer but adds no second dim when nested", () => {
+      const overlay = overlayOf({ nested: true });
+      expect(overlay.classes()).not.toContain("bg-dialog-overlay");
+      expect(overlay.classes()).toContain("bg-transparent");
+      expect(overlay.attributes("style")).toBe(overlayOf({}).attributes("style"));
+    });
+  });
+
   describe("pinned top", () => {
     const height = { value: 300 };
     const centredTop = (panelHeight: number) => `${(window.innerHeight - panelHeight) / 2}px`;

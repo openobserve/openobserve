@@ -22,8 +22,13 @@ const { get } = vi.hoisted(() => ({ get: vi.fn() }));
 vi.mock("@/services/http", () => ({ default: () => ({ get }) }));
 
 import AlertListPanelRenderer from "@/components/dashboards/panels/AlertListPanelRenderer.vue";
+import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
+import { raw } from "@/types/i18n";
+import { COL } from "@/lib/core/Table/OTable.types";
+import { folderKeys } from "@/services/common.querykeys";
+import { queryClient as appQueryClient } from "@/composables/query/queryClient";
 
 const alerts = [
   {
@@ -74,10 +79,14 @@ afterEach(() => {
   wrapper = undefined;
 });
 
-const mountPanel = async (config: Record<string, unknown> = {}, refreshSignal: unknown = {}) => {
+const mountPanel = async (
+  config: Record<string, unknown> = {},
+  refreshSignal: unknown = {},
+  extraProps: Record<string, unknown> = {},
+) => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   wrapper = mount(AlertListPanelRenderer, {
-    props: { config, refreshSignal },
+    props: { config, refreshSignal, ...extraProps },
     global: { plugins: [i18n, store, router, [VueQueryPlugin, { queryClient }]] },
   });
   await flushPromises();
@@ -132,6 +141,8 @@ describe("AlertListPanelRenderer", () => {
     });
     expect(get.mock.calls[0][0]).toContain("&folder=default");
     expect(names(view)).toEqual(["disk full"]);
+    // A panel with rows never asks whether its folder still exists.
+    expect(get).toHaveBeenCalledTimes(1);
   });
 
   it("opens the alert's page on row click", async () => {
@@ -193,5 +204,161 @@ describe("AlertListPanelRenderer", () => {
     get.mockRejectedValue({ response: { status: 500 } });
     const view = await mountPanel();
     expect(view.find('[data-test="dashboard-alert-list-panel-error"]').exists()).toBe(true);
+  });
+
+  it("keeps the Name column at its floor when no alert matches", async () => {
+    get.mockResolvedValue({ data: { list: [] } });
+    const view = await mountPanel();
+    expect(view.get('[data-test="o2-table-th-name"]').attributes("style")).toContain(
+      `min-width: ${COL.name}px`,
+    );
+  });
+
+  it("uses the panel's no data text for the empty state", async () => {
+    get.mockResolvedValue({ data: { list: [] } });
+    const view = await mountPanel({}, {}, { emptyText: raw("bh custom nothing here") });
+    expect(view.get('[data-test="dashboard-alert-list-panel-empty"]').text()).toContain(
+      "bh custom nothing here",
+    );
+  });
+
+  describe("a folder that no longer exists", () => {
+    const folders = { data: { list: [{ name: "Payments", folderId: "payments" }] } };
+    const byUrl = (folderResponse: () => Promise<unknown>) =>
+      get.mockImplementation((url: string) =>
+        url.includes("/folders/") ? folderResponse() : Promise.resolve({ data: { list: [] } }),
+      );
+    const emptyText = (view: VueWrapper<any>) =>
+      view.get('[data-test="dashboard-alert-list-panel-empty"]').text();
+    const missing = "This panel's folder no longer exists or you don't have access to it";
+    const folderCalls = () =>
+      get.mock.calls.filter(([url]) => String(url).includes("/folders/")).length;
+    // setupTests installs the app's client, so that is the cache the panel reads.
+    const cacheFoldersFromBeforeThisView = () =>
+      appQueryClient.setQueryData(
+        folderKeys.optional("test-org", "alerts"),
+        { folders: [{ name: "Payments", folderId: "payments" }], forbidden: false },
+        { updatedAt: Date.now() - 60_000 },
+      );
+
+    it("says the folder is gone, ahead of the panel's no data text", async () => {
+      byUrl(() => Promise.resolve(folders));
+      const view = await mountPanel(
+        { alert_list_folder: "gone" },
+        {},
+        { emptyText: raw("custom") },
+      );
+      expect(get).toHaveBeenCalledWith("/api/v2/test-org/folders/alerts", {
+        skipAccessToast: true,
+      });
+      // A list fetched for this view needs no second look.
+      expect(folderCalls()).toBe(1);
+      expect(emptyText(view)).toContain(missing);
+      expect(emptyText(view)).not.toContain("custom");
+    });
+
+    it("asks once more before trusting a cached list that lacks the folder", async () => {
+      byUrl(() =>
+        Promise.resolve({
+          data: { list: [...folders.data.list, { name: "New", folderId: "new" }] },
+        }),
+      );
+      cacheFoldersFromBeforeThisView();
+      const view = await mountPanel({ alert_list_folder: "new" });
+      expect(folderCalls()).toBe(1);
+      expect(emptyText(view)).not.toContain(missing);
+      expect(emptyText(view)).toContain(String(i18n.global.t("dashboard.alertListEmpty")));
+    });
+
+    it("claims nothing when the recheck of a cached list fails", async () => {
+      byUrl(() => Promise.reject({ response: { status: 500 } }));
+      cacheFoldersFromBeforeThisView();
+      const view = await mountPanel({ alert_list_folder: "new" });
+      expect(folderCalls()).toBe(1);
+      expect(emptyText(view)).not.toContain(missing);
+    });
+
+    it("claims nothing when the folder list fails to load", async () => {
+      byUrl(() => Promise.reject({ response: { status: 500 } }));
+      const view = await mountPanel({ alert_list_folder: "gone" });
+      expect(folderCalls()).toBe(1);
+      expect(emptyText(view)).not.toContain(missing);
+      expect(emptyText(view)).toContain(String(i18n.global.t("dashboard.alertListEmpty")));
+    });
+
+    it("keeps the usual text while the folder still exists", async () => {
+      byUrl(() => Promise.resolve(folders));
+      const view = await mountPanel({ alert_list_folder: "payments" });
+      expect(emptyText(view)).toContain(String(i18n.global.t("dashboard.alertListEmpty")));
+    });
+
+    it("keeps the usual text when the user may not list folders", async () => {
+      byUrl(() => Promise.reject({ response: { status: 403 } }));
+      const view = await mountPanel({ alert_list_folder: "gone" });
+      expect(emptyText(view)).not.toContain(missing);
+      expect(emptyText(view)).toContain(String(i18n.global.t("dashboard.alertListEmpty")));
+    });
+
+    it("asks nothing about folders for a panel that lists every folder", async () => {
+      byUrl(() => Promise.resolve(folders));
+      await mountPanel();
+      expect(get).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("the outcome tooltip's time", () => {
+    const outcomeTooltipIn = async (zone: string) => {
+      const previous = store.state.timezone;
+      store.state.timezone = zone;
+      get.mockResolvedValue({
+        data: {
+          list: [
+            {
+              alert_id: "t1",
+              name: "tz",
+              folder_id: "default",
+              enabled: true,
+              last_outcome: "succeeded",
+              last_outcome_at: 1_700_000_000_000_000,
+            },
+          ],
+        },
+      });
+      try {
+        const view = await mountPanel();
+        const tooltip = view
+          .findAllComponents(OTooltip)
+          .find((tip) => tip.find('[data-test="dashboard-alert-list-panel-state-t1"]').exists());
+        return String(tooltip?.props("content"));
+      } finally {
+        store.state.timezone = previous;
+      }
+    };
+
+    it("dates the outcome tooltip in the dashboard timezone", async () => {
+      expect(await outcomeTooltipIn("America/New_York")).toContain("as of 2023-11-14 17:13:20");
+    });
+
+    it("falls back to browser time for a zone it cannot use, instead of failing to render", async () => {
+      // vitest pins TZ=UTC, so browser time is UTC here.
+      expect(await outcomeTooltipIn("Bogus/Zone")).toContain("as of 2023-11-14 22:13:20");
+    });
+  });
+
+  it("every row carries the last-satisfied hook, with or without a value", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    get.mockResolvedValue({ data: { list: alerts } });
+    const view = await mountPanel();
+    expect(view.get('[data-test="dashboard-alert-list-panel-satisfied-a1"]').text()).toContain(
+      "2026-",
+    );
+    expect(view.get('[data-test="dashboard-alert-list-panel-satisfied-a2"]').text()).toContain(
+      String(i18n.global.t("alerts.anomaly.retrainNever")),
+    );
+    const extraneous = warn.mock.calls.filter((call) =>
+      String(call[0]).includes("Extraneous non-props attributes"),
+    );
+    warn.mockRestore();
+    expect(extraneous).toEqual([]);
   });
 });

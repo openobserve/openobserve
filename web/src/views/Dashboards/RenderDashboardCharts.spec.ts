@@ -1684,6 +1684,66 @@ describe("RenderDashboardCharts", () => {
       expect(wrapper.emitted("exploreAddToDashboard")).toEqual([[panelSchema]]);
     });
   });
+
+  describe("point menu pass-through", () => {
+    let io: ReturnType<typeof installFakeIntersectionObserver>;
+
+    const PanelContainerStub = {
+      name: "PanelContainer",
+      props: ["data", "allowPointExplore"],
+      template: '<div data-test="panel-container-stub"></div>',
+    };
+    const panelSchema = {
+      id: "P1",
+      title: "Errors",
+      type: "line",
+      layout: { x: 0, y: 0, w: 6, h: 4, i: "P1" },
+      queries: [],
+    };
+
+    const mountWith = async (props: Record<string, any>) => {
+      wrapper = shallowMount(RenderDashboardCharts, {
+        props: {
+          ...defaultProps,
+          dashboardData: {
+            ...defaultProps.dashboardData,
+            tabs: [{ tabId: "default", name: "Default Tab", panels: [panelSchema] }],
+          },
+          ...props,
+        },
+        global: {
+          plugins: [i18n, store, router],
+          stubs: { ODialog: ODialogStub, PanelContainer: PanelContainerStub },
+        },
+      });
+      await flushPromises();
+      await vi.waitFor(() => expect(wrapper.vm.shouldMountPanel("P1")).toBe(true));
+      await flushPromises();
+    };
+
+    beforeEach(() => {
+      io = installFakeIntersectionObserver({ autoVisible: true });
+    });
+
+    afterEach(() => {
+      io.restore();
+    });
+
+    it("offers the point menu on the panels and the View Panel only when the host opts in", async () => {
+      await mountWith({});
+      expect(wrapper.findComponent({ name: "PanelContainer" }).props("allowPointExplore")).toBe(
+        false,
+      );
+      expect(wrapper.findComponent({ name: "ViewPanel" }).props("allowPointExplore")).toBe(false);
+      wrapper.unmount();
+
+      await mountWith({ allowPointExplore: true });
+      expect(wrapper.findComponent({ name: "PanelContainer" }).props("allowPointExplore")).toBe(
+        true,
+      );
+      expect(wrapper.findComponent({ name: "ViewPanel" }).props("allowPointExplore")).toBe(true);
+    });
+  });
 });
 
 describe("RenderDashboardCharts lazy-mount placeholder (L-36)", () => {

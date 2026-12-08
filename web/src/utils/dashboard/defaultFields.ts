@@ -90,7 +90,7 @@ export const buildDefaultSqlFields = (
   };
 };
 
-const NUMERIC_SCHEMA_TYPE = /^(u?int|float|double|decimal)/i;
+export const NUMERIC_SCHEMA_TYPE = /^(u?int|float|double|decimal)/i;
 
 /** The stream's first numeric column that is not a timestamp, the value a raw-value chart can summarise. */
 export const firstNumericField = (

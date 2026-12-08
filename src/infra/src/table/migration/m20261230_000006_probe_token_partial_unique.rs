@@ -140,29 +140,16 @@ async fn rebuild_sqlite(txn: &DatabaseTransaction, restore_unique: bool) -> Resu
 
 #[cfg(test)]
 mod tests {
-    use config::{
-        meta::cluster::{Node, NodeStatus},
-        utils::time::now_micros,
-    };
-    use sea_orm::{ConnectOptions, Database, DatabaseConnection, EntityTrait, Schema, SqlErr};
+    use sea_orm::{Database, DatabaseConnection, EntityTrait, SqlErr};
 
     use super::*;
-    use crate::{
-        db::sqlite::SqliteDb,
-        secret_store::{
-            capability::{self, CapabilityRecord, FgaMode, LEVEL_REFS, STORE_FLOOR_VERSION},
-            gate::{self, tests::isolated_store_test},
-        },
-        table::{
-            cipher,
-            entity::{cipher_keys, credential_values, synthetics_probe_tokens::Entity},
-            migration::{
-                m20241227_000001_create_organizations_table as organizations,
-                m20260707_000004_create_synthetics_probe_tokens as probe_tokens,
-                m20260724_000001_add_name_is_default_to_synthetics_probe_tokens as named_tokens,
-                m20261230_000003_add_secret_store_columns as secret_columns,
-            },
-            synthetics_probe_tokens,
+    use crate::table::{
+        entity::synthetics_probe_tokens::Entity,
+        migration::{
+            m20241227_000001_create_organizations_table as organizations,
+            m20260707_000004_create_synthetics_probe_tokens as probe_tokens,
+            m20260724_000001_add_name_is_default_to_synthetics_probe_tokens as named_tokens,
+            m20261230_000003_add_secret_store_columns as secret_columns,
         },
     };
 
@@ -190,39 +177,6 @@ mod tests {
         secret_columns::Migration.up(&manager).await.unwrap();
     }
 
-    async fn postgres_producer_db() -> Option<(DatabaseConnection, String, DatabaseConnection)> {
-        let dsn = std::env::var("ZO_META_POSTGRES_DSN").ok()?;
-        if dsn.trim().is_empty() {
-            return None;
-        }
-        let schema = format!(
-            "probe_rollback_{}",
-            config::ider::ksuid().to_ascii_lowercase()
-        );
-        let admin = Database::connect(&dsn).await.unwrap();
-        admin
-            .execute_unprepared(&format!(r#"CREATE SCHEMA "{schema}""#))
-            .await
-            .unwrap();
-        let mut options = ConnectOptions::new(dsn);
-        options
-            .max_connections(1)
-            .min_connections(1)
-            .set_schema_search_path(schema.clone());
-        let db = Database::connect(options).await.unwrap();
-        create_probe_tables(&db).await;
-        let builder = Schema::new(DatabaseBackend::Postgres);
-        for table in [
-            builder.create_table_from_entity(cipher_keys::Entity),
-            builder.create_table_from_entity(credential_values::Entity),
-        ] {
-            db.execute(DatabaseBackend::Postgres.build(&table))
-                .await
-                .unwrap();
-        }
-        Some((admin, schema, db))
-    }
-
     async fn insert(
         db: &DatabaseConnection,
         id: &str,
@@ -247,79 +201,6 @@ mod tests {
             error.sql_err(),
             Some(SqlErr::UniqueConstraintViolation(_))
         ));
-    }
-
-    #[test]
-    fn postgres_real_add_before_latch_preserves_plaintext_and_allows_down() {
-        isolated_store_test(
-            "table::migration::m20261230_000006_probe_token_partial_unique::tests::postgres_real_add_before_latch_preserves_plaintext_and_allows_down",
-            async {
-                let Some((admin, schema, db)) = postgres_producer_db().await else {
-                    return;
-                };
-                assert!(crate::db::ORM_CLIENT_RW.set(db).is_ok());
-                let db = crate::db::ORM_CLIENT_RW.get().unwrap();
-                crate::db::create_table().await.unwrap();
-                cipher::boot(None).await.unwrap();
-                let coordinator = SqliteDb::default();
-                let now = now_micros();
-                let node = Node {
-                    uuid: "probe-rollback-node".to_owned(),
-                    name: "probe-rollback-node".to_owned(),
-                    version: STORE_FLOOR_VERSION.to_owned(),
-                    status: NodeStatus::Online,
-                    ..Node::default()
-                };
-                capability::write_record_in(
-                    &coordinator,
-                    &node.uuid,
-                    &CapabilityRecord {
-                        level: LEVEL_REFS,
-                        binary_version: STORE_FLOOR_VERSION.to_owned(),
-                        booted_at: now,
-                        refs_enabled: false,
-                        fga_mode: FgaMode::On,
-                        renewed_at: now,
-                    },
-                )
-                .await
-                .unwrap();
-                gate::evaluate_once_in(&coordinator, vec![node], now)
-                    .await
-                    .unwrap();
-                assert!(gate::all_live_nodes_at_level(LEVEL_REFS));
-                assert!(!gate::durably_latched().await.unwrap());
-
-                let manager = SchemaManager::new(db);
-                Migration.up(&manager).await.unwrap();
-                for org in ["rollback-a", "rollback-b"] {
-                    let minted = synthetics_probe_tokens::create_for_org(org, "system")
-                        .await
-                        .unwrap();
-                    let stored = Entity::find_by_id(&minted.id)
-                        .one(db)
-                        .await
-                        .unwrap()
-                        .unwrap();
-                    assert!(stored.token == minted.token);
-                    assert!(
-                        stored.token_sha256 == synthetics_probe_tokens::token_sha256(&minted.token)
-                    );
-                }
-                assert_eq!(
-                    synthetics_probe_tokens::blank_plaintext_pass()
-                        .await
-                        .unwrap()
-                        .blanked,
-                    0
-                );
-                Migration.down(&manager).await.unwrap();
-                admin
-                    .execute_unprepared(&format!(r#"DROP SCHEMA "{schema}" CASCADE"#))
-                    .await
-                    .unwrap();
-            },
-        );
     }
 
     #[tokio::test]
