@@ -881,7 +881,7 @@ describe("ship guards (AC-15, AC-22, D-27)", () => {
       categoryKey: "menu.response",
       feature: "ai_assistant",
     });
-    expect(i18n.global.t(item.titleKey!)).toBe(enUS.brand.autoInvestigate);
+    expect(i18n.global.t(item.titleKey!)).toBe(`${enUS.brand.autoInvestigate} (AI SRE)`);
     expect(item.beta).toBeFalsy();
     expect(item.icon).not.toBe(children.find((c) => c.name === "sloList")!.icon);
   });

@@ -15,6 +15,8 @@
 
 import config from "@/aws-exports";
 import { routeGuard } from "@/utils/zincutils";
+import type { RouteLocation } from "vue-router";
+import { AI_HOME_TAB, HOME_TAB_QUERY_KEY } from "@/composables/assistant/pure";
 import { featureState, withLicenseFeature } from "@/utils/featureGate";
 import store from "@/stores";
 import {
@@ -415,9 +417,12 @@ const useEnterpriseRoutes = () => {
     withLicenseFeature("ai_assistant", {
       path: "investigate",
       name: "autoInvestigate",
-      component: () => import("@/views/AutoInvestigatePage.vue"),
+      // Investigations start from Home with the SRE agent picked; the user can switch agents there.
+      redirect: (to: RouteLocation) => ({
+        name: "home",
+        query: { ...to.query, [HOME_TAB_QUERY_KEY]: AI_HOME_TAB, agent: "sre" },
+      }),
       meta: { titleKey: "menu.autoInvestigate" },
-      beforeEnter: routeGuard,
     }),
   );
 
