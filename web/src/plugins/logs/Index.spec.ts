@@ -2882,6 +2882,7 @@ describe("Logs Index", async () => {
     it("offers the Explain door once Drill down reports its findings", async () => {
       await enterDrillDown();
       expect(wrapper.vm.drillDownSummary).toBeNull();
+      expect(dashboard().vm.$slots["header-end"]).toBeUndefined();
 
       dashboard().vm.$emit("summary", {
         sides: { mode: "none", common: "", selection: "", baseline: "" },

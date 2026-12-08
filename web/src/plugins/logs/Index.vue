@@ -633,8 +633,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     />
                   </div>
                 </template>
-                <template #header-end>
-                  <AiEntryButton v-if="drillDownSummary" v-bind="drillDownExplainDoor" />
+                <template v-if="drillDownSummary" #header-end>
+                  <AiEntryButton v-bind="drillDownExplainDoor" />
                 </template>
               </LogsDrillDown>
               <div v-else-if="searchObj.loading" class="flex h-full items-center justify-center">
