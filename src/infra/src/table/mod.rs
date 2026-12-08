@@ -15,7 +15,7 @@
 
 use migration::Migrator;
 #[cfg(any(test, feature = "test-utils"))]
-pub use migration::create_fleet_collectors_for_test;
+pub use migration::{create_fleet_collectors_for_test, create_secret_store_tables_for_test};
 use sea_orm::DatabaseConnection;
 use sea_orm_migration::{MigratorTrait, SchemaManager};
 
@@ -106,6 +106,8 @@ pub mod org_cleanup_tasks;
 pub mod org_domain_ownership;
 pub mod org_domain_requests;
 pub mod org_ingestion_tokens;
+pub mod org_secret_backends;
+pub mod org_secrets;
 pub mod org_storage_providers;
 pub mod org_telephony;
 pub mod org_users;

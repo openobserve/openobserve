@@ -83,6 +83,7 @@ use {
         },
         fleet::opamp,
         license::check_features,
+        secret_store::handlers as secret_store,
     },
     openobserve_api_common::auth::delegation::DelegatedCaller,
     openobserve_api_management::request::{
@@ -410,6 +411,33 @@ fn license_denial(_required: &[Feature]) -> Option<Response> {
     None
 }
 
+/// The license denial, else the secret store's `store_disabled`, which it owes even a refused role.
+fn route_denial(feature: Option<&'static [Feature]>, route: Option<&str>) -> Option<Response> {
+    let denial = feature.and_then(license_denial);
+    #[cfg(feature = "enterprise")]
+    let denial = denial.or_else(|| {
+        route
+            .filter(|route| is_secret_store_route(route))
+            .and_then(|_| secret_store::refusal_when_off())
+    });
+    #[cfg(not(feature = "enterprise"))]
+    let _ = route;
+    denial
+}
+
+/// One of the store's five management templates; a stream named `secrets` keeps its aliases.
+#[cfg(any(feature = "enterprise", test))]
+fn is_secret_store_route(route: &str) -> bool {
+    const TEMPLATES: [&str; 5] = [
+        "/{org_id}/secrets",
+        "/{org_id}/secrets/backends",
+        "/{org_id}/secrets/backends/{backend_id}",
+        "/{org_id}/secrets/backends/{backend_id}/test",
+        "/{org_id}/secrets/{secret_id}",
+    ];
+    TEMPLATES.iter().any(|template| route.ends_with(template))
+}
+
 /// Only a refused role learns what is locked; a failed credential must not read the license state.
 fn refusal_response(error: AuthError, denial: Option<Response>, o2_type: &str) -> Response {
     match (error, denial) {
@@ -476,7 +504,7 @@ pub async fn auth_middleware(request: Request, next: Next) -> Response {
             {
                 audit_refusal(&parts, user_email, message).await;
             }
-            let denial = auth_info.feature.and_then(license_denial);
+            let denial = route_denial(auth_info.feature, req_data.route.as_deref());
             return maybe_add_mcp_www_authenticate(
                 &uri,
                 refusal_response(e, denial, &auth_info.o2_type),
@@ -492,7 +520,7 @@ pub async fn auth_middleware(request: Request, next: Next) -> Response {
     }
 
     // Outside oo_validator so the license gate holds with OpenFGA off and on bypass routes.
-    if let Some(denied) = auth_info.feature.and_then(license_denial) {
+    if let Some(denied) = route_denial(auth_info.feature, req_data.route.as_deref()) {
         #[cfg(feature = "enterprise")]
         audit_refusal(&parts, &result.user_email, LICENSE_DENIAL_AUDIT_MSG).await;
         return denied;
@@ -689,6 +717,12 @@ fn is_secret_write(method: &Method, path: &str) -> bool {
             .any(|segment| matches!(*segment, "auth" | "headers" | "signing"))
 }
 
+/// Every store route, whatever its verb, so a value or credential never reaches the audit trail.
+#[cfg(any(feature = "enterprise", test))]
+fn drops_audit_body(method: &Method, path: &str, route: Option<&str>) -> bool {
+    route.is_some_and(is_secret_store_route) || is_secret_write(method, path)
+}
+
 /// Agent-token, toolset, check, variable and runner-ack bodies hold credentials in
 /// fields `is_secret_field` misses; AutoResolve's internal posts carry what MCPs answered.
 #[cfg(any(feature = "enterprise", test))]
@@ -809,9 +843,15 @@ fn delegated_chat_audit_body(
 
 /// The request body as the audit trail may store it.
 #[cfg(any(feature = "enterprise", test))]
-fn audit_body(method: &Method, path: &str, content_type: Option<&str>, body: Vec<u8>) -> String {
+fn audit_body(
+    method: &Method,
+    path: &str,
+    route: Option<&str>,
+    content_type: Option<&str>,
+    body: Vec<u8>,
+) -> String {
     use base64::Engine as _;
-    if is_secret_write(method, path) {
+    if drops_audit_body(method, path, route) {
         return "[REDACTED: secret write]".to_string();
     }
     #[cfg(feature = "enterprise")]
@@ -1118,9 +1158,8 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
 
     let (audit_org, _) = audit_org_and_next(&path_columns);
 
-    if get_o2_config().common.audit_enabled
-        && !skips_audit(&http_method, &path, matched_route(&request).as_deref())
-    {
+    let route = matched_route(&request);
+    if get_o2_config().common.audit_enabled && !skips_audit(&http_method, &path, route.as_deref()) {
         let query_params = resource_search_audit_query(request.uri());
         let org_id = audit_org_id(audit_org);
 
@@ -1158,16 +1197,23 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
 
         // Extract body
         let (parts, body) = request.into_parts();
-        let bytes = match to_bytes(body, usize::MAX).await {
-            Ok(b) => b,
-            Err(_) => {
-                return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to read body").into_response();
-            }
+        let (request, request_body) = if route.as_deref().is_some_and(is_secret_store_route) {
+            // The store's audit body is dropped anyway, so it streams to the handler unread.
+            (axum::http::Request::from_parts(parts, body), Vec::new())
+        } else {
+            let bytes = match to_bytes(body, usize::MAX).await {
+                Ok(b) => b,
+                Err(_) => {
+                    return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to read body")
+                        .into_response();
+                }
+            };
+            let request_body = bytes.to_vec();
+            (
+                axum::http::Request::from_parts(parts, Body::from(bytes)),
+                request_body,
+            )
         };
-        let request_body = bytes.to_vec();
-
-        // Reconstruct request
-        let request = axum::http::Request::from_parts(parts, Body::from(bytes));
 
         // Call next
         let (mut response, touched_security) =
@@ -1202,7 +1248,13 @@ pub async fn audit_middleware(request: Request, next: Next) -> Response {
                 Protocol::Http
             };
             let body = slack_chat.unwrap_or_else(|| {
-                audit_body(&http_method, &path, content_type.as_deref(), request_body)
+                audit_body(
+                    &http_method,
+                    &path,
+                    route.as_deref(),
+                    content_type.as_deref(),
+                    request_body,
+                )
             });
 
             audit(AuditMessage {
@@ -2656,6 +2708,13 @@ fn service_route_table() -> Router {
             .route("/{org_id}/cipher_keys", get(keys::list).post(keys::save))
             .route("/{org_id}/cipher_keys/bulk", delete(keys::delete_bulk))
             .route("/{org_id}/cipher_keys/{key_name}", get(keys::get).put(keys::update).delete(keys::delete))
+
+            // Secret store
+            .route("/{org_id}/secrets", get(secret_store::list_secrets).post(secret_store::create_secret))
+            .route("/{org_id}/secrets/backends", get(secret_store::list_backends).post(secret_store::create_backend))
+            .route("/{org_id}/secrets/backends/{backend_id}", put(secret_store::update_backend).delete(secret_store::delete_backend))
+            .route("/{org_id}/secrets/backends/{backend_id}/test", post(secret_store::test_backend))
+            .route("/{org_id}/secrets/{secret_id}", get(secret_store::get_secret).put(secret_store::update_secret).delete(secret_store::delete_secret))
 
             // Rate limits
             .route("/{org_id}/ratelimit/api_modules", get(ratelimit::api_modules))
@@ -4132,6 +4191,28 @@ mod tests {
     const DD_ORG: &str = "dd_routes_org";
     const DD_KEY: &str = "o2oi_dd_routes_key";
 
+    #[test]
+    fn only_secret_store_templates_get_the_store_gate() {
+        for route in [
+            "/api/{org_id}/secrets",
+            "/api/{org_id}/secrets/{secret_id}",
+            "/api/{org_id}/secrets/backends",
+            "/api/{org_id}/secrets/backends/{backend_id}",
+            "/api/{org_id}/secrets/backends/{backend_id}/test",
+        ] {
+            assert!(is_secret_store_route(route), "{route}");
+        }
+        for route in [
+            "/api/{org_id}/{stream_name}/_json",
+            "/api/{org_id}/secrets/_values",
+            "/api/{org_id}/secrets/_around",
+            "/api/{org_id}/secrets_archive",
+            "/api/{org_id}/prompts/settings/secret",
+        ] {
+            assert!(!is_secret_store_route(route), "{route}");
+        }
+    }
+
     #[cfg(feature = "enterprise")]
     #[test]
     fn resource_search_audit_omits_query_text_and_offset() {
@@ -4709,6 +4790,16 @@ mod tests {
         uri: &str,
         body: &str,
     ) -> String {
+        audited_through(slack_routes(), base, method, uri, body).await
+    }
+
+    async fn audited_through(
+        routes: Router,
+        base: &str,
+        method: Method,
+        uri: &str,
+        body: &str,
+    ) -> String {
         let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let record = {
             let seen = seen.clone();
@@ -4717,17 +4808,22 @@ mod tests {
                 async move {
                     let path = audited_path(request.uri());
                     let method = request.method().clone();
+                    let route = matched_route(&request);
                     let (parts, body) = request.into_parts();
                     let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
-                    seen.lock()
-                        .unwrap()
-                        .push(audit_body(&method, &path, None, bytes.to_vec()));
+                    seen.lock().unwrap().push(audit_body(
+                        &method,
+                        &path,
+                        route.as_deref(),
+                        None,
+                        bytes.to_vec(),
+                    ));
                     next.run(Request::from_parts(parts, Body::from(bytes)))
                         .await
                 }
             }
         };
-        let api = Router::new().nest("/api", slack_routes().layer(middleware::from_fn(record)));
+        let api = Router::new().nest("/api", routes.layer(middleware::from_fn(record)));
         let app = if base.is_empty() {
             api
         } else {
@@ -4789,6 +4885,63 @@ mod tests {
         assert_eq!(start, r#"{"source":"settings"}"#);
     }
 
+    #[tokio::test]
+    async fn no_secret_store_route_audits_its_value_or_credential() {
+        const ROUTES: [&str; 5] = [
+            "/{org_id}/secrets",
+            "/{org_id}/secrets/backends",
+            "/{org_id}/secrets/backends/{backend_id}",
+            "/{org_id}/secrets/backends/{backend_id}/test",
+            "/{org_id}/secrets/{secret_id}",
+        ];
+        let source = include_str!("mod.rs");
+        let any_verb = || {
+            get(|| async {})
+                .post(|| async {})
+                .put(|| async {})
+                .patch(|| async {})
+                .delete(|| async {})
+        };
+        let mut store = Router::new();
+        for route in ROUTES {
+            assert!(
+                source.contains(&format!(".route(\"{route}\", ")),
+                "{route} is registered"
+            );
+            store = store.route(route, any_verb());
+        }
+        let body = r#"{"name":"db","value":"sv-plain-1","credential":{"secret_access_key":"cr-plain-1"},"config":{"token":"cf-plain-1"}}"#;
+        for (method, uri) in [
+            (Method::POST, "/api/default/secrets"),
+            (Method::PUT, "/api/default/secrets/sec1"),
+            (Method::PATCH, "/api/default/secrets/sec1"),
+            (Method::DELETE, "/api/default/secrets/sec1"),
+            (Method::POST, "/api/default/secrets/backends"),
+            (Method::PUT, "/api/default/secrets/backends/b1"),
+            (Method::POST, "/api/default/secrets/backends/b1/test"),
+        ] {
+            for base in ["", "/o2"] {
+                let uri = format!("{base}{uri}");
+                let stored = audited_through(store.clone(), base, method.clone(), &uri, body).await;
+                assert_eq!(stored, "[REDACTED: secret write]", "{method} {uri}");
+            }
+        }
+        let stream = Router::new().route("/{org_id}/{stream_name}/_json", post(|| async {}));
+        let ingested = r#"[{"value":"row"}]"#;
+        let kept = audited_through(
+            stream,
+            "",
+            Method::POST,
+            "/api/default/secrets/_json",
+            ingested,
+        )
+        .await;
+        assert_eq!(
+            kept, ingested,
+            "a stream named secrets keeps its audit body"
+        );
+    }
+
     #[cfg(feature = "enterprise")]
     #[test]
     fn a_delegated_chat_is_audited_without_the_question() {
@@ -4834,7 +4987,7 @@ mod tests {
     }
 
     fn audited(method: Method, path: &str, body: &str) -> String {
-        audit_body(&method, path, None, body.as_bytes().to_vec())
+        audit_body(&method, path, None, None, body.as_bytes().to_vec())
     }
 
     #[test]
@@ -4929,6 +5082,7 @@ mod tests {
         let body = audit_body(
             &Method::POST,
             "api/default/prometheus/api/v1/query_range",
+            None,
             Some("application/x-www-form-urlencoded"),
             b"query=up%7Bjob%3D%22api%22%7D&start=1&password=pf-1".to_vec(),
         );
@@ -4998,6 +5152,7 @@ mod tests {
         let form = audit_body(
             &Method::POST,
             path,
+            None,
             Some("application/x-www-form-urlencoded"),
             b"url=http%3A%2F%2Fuser%3Apw%40svc.ns%3A8080%2Fx%3Ftoken%3Dabc&name=n".to_vec(),
         );

@@ -1299,6 +1299,7 @@ struct StatusPagePaths;
     (name = "AutoObserve", description = "Monitoring coverage, suggestions and entity marks from the AutoObserve engine (enterprise)"),
     (name = "AutoResolve", description = "Runs that plan changes through registered MCP connections and make them after a person approves (enterprise)"),
     (name = "AI Factory", description = "Power, GPU, workload and tenant views of an AI factory, and their settings (enterprise)"),
+    (name = "Secrets", description = "Org secrets and the backends they point into; values are write-only and never returned (enterprise)"),
 ))]
 #[openapi(components(schemas(
     openobserve_api_management::models::experiments::ExperimentResultRowSortBody,
@@ -1819,6 +1820,16 @@ struct EnterpriseOnCallPaths;
     openobserve_api_management::request::autoresolve::saved::run_saved,
     openobserve_api_management::request::autoresolve::saved::list_corrections,
     openobserve_api_management::request::autoresolve::saved::remove_correction,
+    o2_enterprise::enterprise::secret_store::handlers::list_secrets,
+    o2_enterprise::enterprise::secret_store::handlers::create_secret,
+    o2_enterprise::enterprise::secret_store::handlers::get_secret,
+    o2_enterprise::enterprise::secret_store::handlers::update_secret,
+    o2_enterprise::enterprise::secret_store::handlers::delete_secret,
+    o2_enterprise::enterprise::secret_store::handlers::list_backends,
+    o2_enterprise::enterprise::secret_store::handlers::create_backend,
+    o2_enterprise::enterprise::secret_store::handlers::update_backend,
+    o2_enterprise::enterprise::secret_store::handlers::delete_backend,
+    o2_enterprise::enterprise::secret_store::handlers::test_backend,
 ))]
 struct EnterpriseAutoPaths;
 
