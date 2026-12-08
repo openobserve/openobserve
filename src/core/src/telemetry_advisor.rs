@@ -15,6 +15,8 @@
 
 //! Telemetry Advisor writes: the org's writer token, its fact rows and its streams' retention.
 
+pub mod sensitive_patterns;
+
 use config::meta::{
     stream::StreamType,
     telemetry_advisor::{FACTS_STREAM, RETENTION_DAYS, RunSummary, STREAMS},
