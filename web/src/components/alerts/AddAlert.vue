@@ -58,11 +58,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :aria-label="
                 isAnomalyMode ? t('alerts.anomalyName') : t('alerts.incidents.alertName')
               "
-              :edit-hint="
-                alertAutoName.isAuto.value
-                  ? t('common.inlineEdit.autoHint')
-                  : t('alerts.renameHint')
-              "
+              :edit-hint="nameEditHint"
               @update:model-value="alertAutoName.markManual"
               @commit="alertAutoName.onCommit"
               @cancel="alertAutoName.onCommit"
@@ -408,6 +404,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   />
                 </div>
 
+                <!-- Below lg the page stacks; the preview is teleported here, beside the threshold it judges. -->
+                <div id="add-alert-stacked-preview" class="contents" />
+
                 <div>
                   <AlertSettings
                     ref="step4Ref"
@@ -422,6 +421,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     :destinationObjects="destinations"
                     :workflows="formData.workflows"
                     :destinationRequired="destinationRequired"
+                    :beingUpdated="beingUpdated"
                     @update:trigger="updateTriggerCondition"
                     @update:aggregation="updateAggregation"
                     @update:isAggregationEnabled="(val) => (isAggregationEnabled = val)"
@@ -554,11 +554,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               size="sm-action"
               :loading="isSubmitting || (isAnomalyMode && anomalySaving)"
               :disabled="compositeSaveDisabled"
+              :focusable-unavailable="!!compositeSaveReason"
               @click="handleSave"
-              >{{
-                isAnomalyMode && !anomalyEditMode ? t("alerts.saveAndTrain") : t("alerts.save")
-              }}</OButton
-            >
+              >{{ isAnomalyMode && !anomalyEditMode ? t("alerts.saveAndTrain") : t("alerts.save") }}
+              <OTooltip v-if="compositeSaveReason" :content="compositeSaveReason" />
+              <template #unavailable-reason>{{ compositeSaveReason }}</template>
+            </OButton>
           </div>
         </div>
         <!-- end LEFT column wrapper -->
@@ -567,68 +568,85 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <!-- border-s: full-height vertical divider flush against the Preview/Summary pane -->
         <div
           v-if="!isCompositeMode"
-          class="border-border-default flex min-h-0 min-w-0 flex-[3.5] flex-col gap-2 overflow-hidden border-s pt-2 pb-2 max-lg:h-160 max-lg:flex-none max-lg:border-s-0 max-lg:border-t"
+          class="border-border-default flex min-h-0 min-w-0 flex-[3.5] flex-col gap-2 overflow-hidden border-s pt-2 pb-2 max-lg:flex-none max-lg:border-s-0 max-lg:border-t"
+          :class="previewBesideConditions ? 'max-lg:h-80' : 'max-lg:h-160'"
         >
           <!-- Preview Card -->
-          <div class="bg-card-glass-bg flex min-h-0 flex-1 flex-col overflow-hidden">
+          <Teleport defer to="#add-alert-stacked-preview" :disabled="!previewBesideConditions">
             <div
-              class="border-border-default flex shrink-0 items-center gap-2 border-b px-3 py-2.5 select-none"
+              class="bg-card-glass-bg flex min-h-0 flex-1 flex-col overflow-hidden max-lg:h-80 max-lg:flex-none"
+              data-test="add-alert-preview-card"
             >
-              <span class="text-sm font-medium">{{ t("alerts.preview") }}</span>
-              <template v-if="!isAnomalyMode && activeEvaluationStatus">
-                <div class="bg-border-default h-4 w-px" />
-                <OIcon
-                  :name="activeEvaluationStatus.wouldTrigger ? 'check-circle' : 'cancel'"
-                  :class="
-                    activeEvaluationStatus.wouldTrigger ? 'text-status-positive' : 'text-gray'
-                  "
-                  size="sm"
-                />
-                <span
-                  class="text-xs font-semibold"
-                  :class="
-                    activeEvaluationStatus.wouldTrigger ? 'text-status-positive' : 'text-gray'
-                  "
-                >
-                  {{
-                    activeEvaluationStatus.wouldTrigger
-                      ? t("alerts.wouldTrigger")
-                      : t("alerts.wouldNotTrigger")
-                  }}
-                </span>
-                <span class="text-text-secondary text-xs">{{ activeEvaluationStatus.reason }}</span>
-              </template>
-            </div>
-            <div class="min-h-0 flex-1 overflow-hidden">
-              <template v-if="isAnomalyMode">
-                <AnomalyDataPreview ref="anomalyPreviewRef" :config="anomalyConfig" />
-              </template>
-              <template v-else>
-                <div
-                  v-if="!formData.stream_name"
-                  class="flex h-full flex-col items-center justify-center gap-2"
-                >
-                  <OIcon name="query-stats" size="lg" class="opacity-20" />
-                  <span class="text-text-secondary text-sm font-medium">
-                    {{ t("alerts.previewEmptyState") }}
+              <div
+                class="border-border-default flex shrink-0 items-center gap-2 border-b px-3 py-2.5 select-none"
+              >
+                <span class="text-sm font-medium">{{ t("alerts.preview") }}</span>
+                <template v-if="!isAnomalyMode && previewQueryFailed">
+                  <div class="bg-border-default h-4 w-px" />
+                  <OIcon name="error-outline" size="sm" class="text-text-secondary" />
+                  <span
+                    class="text-text-secondary text-xs font-semibold"
+                    data-test="add-alert-preview-query-failed"
+                    >{{ t("alerts.previewQueryFailed") }}</span
+                  >
+                </template>
+                <template v-else-if="!isAnomalyMode && activeEvaluationStatus">
+                  <div class="bg-border-default h-4 w-px" />
+                  <OIcon
+                    :name="activeEvaluationStatus.wouldTrigger ? 'check-circle' : 'cancel'"
+                    :class="
+                      activeEvaluationStatus.wouldTrigger ? 'text-status-positive' : 'text-gray'
+                    "
+                    size="sm"
+                  />
+                  <span
+                    class="text-xs font-semibold"
+                    :class="
+                      activeEvaluationStatus.wouldTrigger ? 'text-status-positive' : 'text-gray'
+                    "
+                  >
+                    {{
+                      activeEvaluationStatus.wouldTrigger
+                        ? t("alerts.wouldTrigger")
+                        : t("alerts.wouldNotTrigger")
+                    }}
                   </span>
-                </div>
-                <PreviewAlert
-                  class="h-full w-full"
-                  v-else
-                  ref="previewAlertRef"
-                  :formData="formData"
-                  :query="previewQuery"
-                  :selectedTab="formData.query_condition.type || 'custom'"
-                  :isAggregationEnabled="isAggregationEnabled"
-                  :isUsingBackendSql="isUsingBackendSql"
-                  :isEditorOpen="isEditorOpen"
-                  :previewDateTime="previewDateTimeValue"
-                  @schema-updated="handleSqlSchemaUpdated"
-                />
-              </template>
+                  <span class="text-text-secondary text-xs">{{
+                    activeEvaluationStatus.reason
+                  }}</span>
+                </template>
+              </div>
+              <div class="min-h-0 flex-1 overflow-hidden">
+                <template v-if="isAnomalyMode">
+                  <AnomalyDataPreview ref="anomalyPreviewRef" :config="anomalyConfig" />
+                </template>
+                <template v-else>
+                  <div
+                    v-if="!formData.stream_name"
+                    class="flex h-full flex-col items-center justify-center gap-2"
+                  >
+                    <OIcon name="query-stats" size="lg" class="opacity-20" />
+                    <span class="text-text-secondary text-sm font-medium">
+                      {{ t("alerts.previewEmptyState") }}
+                    </span>
+                  </div>
+                  <PreviewAlert
+                    class="h-full w-full"
+                    v-else
+                    ref="previewAlertRef"
+                    :formData="formData"
+                    :query="previewQuery"
+                    :selectedTab="formData.query_condition.type || 'custom'"
+                    :isAggregationEnabled="isAggregationEnabled"
+                    :isUsingBackendSql="isUsingBackendSql"
+                    :isEditorOpen="isEditorOpen"
+                    :previewDateTime="previewDateTimeValue"
+                    @schema-updated="handleSqlSchemaUpdated"
+                  />
+                </template>
+              </div>
             </div>
-          </div>
+          </Teleport>
 
           <!-- Summary Card -->
           <div class="bg-card-glass-bg flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -788,7 +806,7 @@ import OFormInlineEdit from "@/lib/forms/InlineEdit/OFormInlineEdit.vue";
 import OFormSelect from "@/lib/forms/Select/OFormSelect.vue";
 import OTag from "@/lib/core/Badge/OTag.vue";
 import { useAutoName } from "@/composables/useAutoName";
-import { buildAlertAutoName } from "@/utils/autoName";
+import { buildAlertAutoName, withUniqueSuffix } from "@/utils/autoName";
 import OPageHeader from "@/lib/core/PageHeader/OPageHeader.vue";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
@@ -796,6 +814,8 @@ import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import CompositeAlertForm from "./composite/CompositeAlertForm.vue";
 import { childOptionsFrom } from "./composite/expression";
 import alertsService from "@/services/alerts";
+import { alertsListQuery } from "@/services/alerts.queries";
+import { queryClient } from "@/composables/query/queryClient";
 import { unreachableLine, viaIncidentLine } from "@/utils/alerts/deliveryTarget";
 import { useOnCallSetup } from "@/composables/useOnCallSetup";
 import {
@@ -805,6 +825,7 @@ import {
 } from "@/composables/assistant/pure";
 import { getFoldersListByType } from "@/utils/commons";
 import { useLicenseLock } from "@/composables/useFeatureLock";
+import useBreakpoint from "@/composables/useBreakpoint";
 
 export default defineComponent({
   name: "ComponentAddUpdateAlert",
@@ -976,19 +997,25 @@ export default defineComponent({
       alertForm.setF("children", draft.children ?? []);
     };
 
-    // Composite drafts validate asynchronously against the server; until the
-    // form reports a valid expression the Save button stays disabled (the schema
-    // blocks a bad expression on submit too — this is the visible affordance).
-    const compositeValidation = ref<{ valid: boolean }>({ valid: false });
+    // Save stays disabled until the composite form reports a valid expression, which the server checks async.
+    // Null means no report yet, so a saved expression is not called invalid while that check runs.
+    const compositeValidation = ref<{ valid: boolean } | null>(null);
     const { silentAutoObserveDraft, destinationRequired, viaIncidentDraft, reachGap } = alertForm;
     const compositeSaveDisabled = computed(
       () =>
-        (isCompositeMode.value && compositeValidation.value.valid !== true) ||
+        (isCompositeMode.value && compositeValidation.value?.valid !== true) ||
         silentAutoObserveDraft.value,
     );
     const onCompositeValidation = (value: { valid: boolean }) => {
       compositeValidation.value = value;
     };
+    // Names what a composite still needs, so its disabled Save explains itself.
+    const compositeSaveReason = computed(() => {
+      if (!isCompositeMode.value || compositeValidation.value?.valid !== false) return "";
+      return (alertForm.formData.value.children ?? []).length < 2
+        ? alertForm.t("alerts.composite.saveNeedsSubAlerts")
+        : alertForm.t("alerts.composite.invalidExpression");
+    });
 
     watch(
       isCompositeMode,
@@ -996,7 +1023,7 @@ export default defineComponent({
         if (!enabled) return;
         // Fresh draft → re-validate before the button can re-enable on a stale
         // `valid` from a previous visit to composite mode.
-        compositeValidation.value = { valid: false };
+        compositeValidation.value = null;
         loadCompositeChildren();
       },
       { immediate: true },
@@ -1022,8 +1049,16 @@ export default defineComponent({
       },
     );
 
+    const { lgUp } = useBreakpoint();
+    // Below lg the columns stack and Settings would push the preview far from the threshold.
+    const previewBesideConditions = computed(
+      () => !lgUp.value && alertForm.activeTab.value === "condition",
+    );
     const activeEvaluationStatus = computed(
       () => alertForm.previewAlertRef.value?.evaluationStatus || null,
+    );
+    const previewQueryFailed = computed(
+      () => alertForm.previewAlertRef.value?.queryFailed === true,
     );
     const alertTypeOptions = computed(() => [
       { label: alertForm.t("alerts.scheduled"), value: "false", icon: "schedule" },
@@ -1197,6 +1232,29 @@ export default defineComponent({
       return alertForm.t("alerts.saveModeDialog.noteOnlyPick", params);
     });
 
+    // The backend allows duplicate names, so the generated one skips those the folder holds. Read once per
+    // folder, not observed: the refetch a Save triggers would rename the alert just saved to its _2.
+    const folderAlertNames = ref<string[]>([]);
+    let folderNamesRead = 0;
+    watch(
+      [
+        () => alertForm.store.state.selectedOrganization.identifier as string,
+        () => String(alertForm.activeFolderId.value || "default"),
+        () => !alertForm.beingUpdated.value && !alertForm.anomalyEditMode.value,
+      ],
+      async ([org, folder, creating]) => {
+        const read = ++folderNamesRead;
+        if (!creating) return;
+        // The Alerts page caches this read, so coming from it costs no request.
+        const rows: any[] = await queryClient
+          .fetchQuery(alertsListQuery(org, folder, undefined, undefined, { silentForbidden: true }))
+          .catch(() => []);
+        if (read === folderNamesRead)
+          folderAlertNames.value = rows.map((row) => String(row?.name ?? ""));
+      },
+      { immediate: true },
+    );
+
     // ── Smart alert name ─────────────────────────────────────────────────────
     // A new alert names itself after what it actually watches ("k8s_logs where
     // status >= 500") and keeps re-deriving that as the stream and condition
@@ -1204,13 +1262,23 @@ export default defineComponent({
     // the user's. Editing an existing alert (or anomaly) is excluded outright:
     // a saved name is never regenerated behind the user's back.
     const alertNameSuggestion = computed(() =>
-      buildAlertAutoName(alertForm.formData.value, alertForm.t),
+      withUniqueSuffix(
+        buildAlertAutoName(alertForm.formData.value, alertForm.t),
+        folderAlertNames.value,
+      ),
     );
     const alertAutoName = useAutoName({
       suggestion: alertNameSuggestion,
       currentValue: () => (alertForm.formData.value?.name ?? "") as string,
       apply: (name: string) => alertForm.setF("name", name),
       enabled: () => !alertForm.beingUpdated.value && !alertForm.anomalyEditMode.value,
+    });
+    // An empty name comes back as the generated one only once there is one to give.
+    const nameEditHint = computed(() => {
+      if (!alertNameSuggestion.value) return alertForm.t("alerts.renameHint");
+      return alertAutoName.isAuto.value
+        ? alertForm.t("alerts.autoNameHint")
+        : alertForm.t("alerts.renameHintGenerated");
     });
 
     // Its SQL is compiled from its Sigma rule, so the server refuses query edits from here.
@@ -1245,6 +1313,7 @@ export default defineComponent({
       cancelEditor,
       jsonDock,
       alertAutoName,
+      nameEditHint,
       headerModeLabel,
       isAnomalyDetectionEnabled,
       anomalyNoticeBadge,
@@ -1263,10 +1332,13 @@ export default defineComponent({
       saveModeInfo,
       saveModeNote,
       activeEvaluationStatus,
+      previewQueryFailed,
+      previewBesideConditions,
       isCompositeMode,
       availableCompositeChildren,
       updateCompositeDraft,
       compositeSaveDisabled,
+      compositeSaveReason,
       silentAutoObserveDraft,
       destinationRequired,
       viaIncidentDraft,

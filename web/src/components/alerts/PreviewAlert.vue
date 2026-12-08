@@ -38,6 +38,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :is_ui_histogram="shouldUseHistogram"
         @result-metadata-update="handleChartDataUpdate"
         @series-data-update="handleSeriesDataUpdate"
+        @error="onPanelError"
       />
     </div>
   </div>
@@ -176,6 +177,9 @@ const evaluationStatus = ref<{
   wouldTrigger: boolean;
   reason: string;
 } | null>(null);
+const queryFailed = ref(false);
+// The query text moved on since the chart was built, so its results describe a query the form no longer holds.
+let chartIsStale = false;
 const { t } = useI18nTyped();
 
 const store = useStore();
@@ -569,6 +573,7 @@ const handleChartDataUpdate = (resultMetaData: any) => {
     console.warn("[PreviewAlert] No trigger_condition found, skipping evaluation");
     return;
   }
+  if (chartIsStale) return;
 
   // PromQL is evaluated in handleSeriesDataUpdate — the only handler that sees
   // sample VALUES. PromQL `resultMetaData` carries query metadata only
@@ -1209,6 +1214,7 @@ const evaluatePromqlSeries = (dataSeries: any[]) => {
 const handleSeriesDataUpdate = (seriesData: any) => {
   if (!props.formData.trigger_condition) return;
   if (props.selectedTab !== "promql") return;
+  if (chartIsStale) return;
 
   try {
     // PanelSchemaRenderer only ever emits panelData, i.e. the converted ECharts
@@ -1512,6 +1518,22 @@ const refreshFromProps = () => {
 // Typing a query fires this on every keystroke; each refresh is a result_schema call.
 const debouncedRefreshFromProps = debounce(refreshFromProps, 800);
 
+// A verdict or failure describes the query that ran, not text the user has since changed.
+const withdrawVerdict = () => {
+  evaluationStatus.value = null;
+  queryFailed.value = false;
+  chartIsStale = true;
+};
+
+// Every path that builds the chart assigns chartData from the current query, so its results count again.
+watch(chartData, () => (chartIsStale = false), { flush: "sync" });
+
+// Each run first reports an empty message, which clears the previous run's failure.
+const onPanelError = (detail: { message?: string } | null) => {
+  queryFailed.value = !!detail?.message;
+  if (queryFailed.value) evaluationStatus.value = null;
+};
+
 // Watch for changes to props and refresh chart data automatically
 watch(
   () => [
@@ -1528,6 +1550,7 @@ watch(
   ],
   (next, prev) => {
     if (next[0] !== prev?.[0]) {
+      withdrawVerdict();
       debouncedRefreshFromProps();
       return;
     }
@@ -1570,5 +1593,5 @@ const refreshDataFromParent = () => {
   refreshData();
 };
 
-defineExpose({ refreshData: refreshDataFromParent, resizeChart, evaluationStatus });
+defineExpose({ refreshData: refreshDataFromParent, resizeChart, evaluationStatus, queryFailed });
 </script>

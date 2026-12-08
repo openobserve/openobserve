@@ -21,7 +21,7 @@
 
 import { flushPromises, mount } from "@vue/test-utils";
 import { describe, it, expect, vi, afterEach, beforeEach, onTestFinished } from "vitest";
-import { nextTick } from "vue";
+import { defineComponent, h, nextTick, ref } from "vue";
 import AddAlert from "@/components/alerts/AddAlert.vue";
 import alertsService from "@/services/alerts";
 import searchService from "@/services/search";
@@ -32,6 +32,9 @@ import { b64EncodeUnicode } from "@/utils/zincutils";
 import router from "@/test/unit/helpers/router";
 import i18n from "@/locales";
 import { generateWhereClause } from "@/utils/alerts/alertQueryBuilder";
+import * as breakpointModule from "@/composables/useBreakpoint";
+
+const testLgUp = (breakpointModule as any).testLgUp;
 
 // Shared so the SQL → stream-name sync tests can parse a FROM clause and fail a
 // stream lookup; the defaults match the old per-call mocks.
@@ -131,6 +134,20 @@ vi.mock("@/services/anomaly_detection", async (importOriginal) => {
       triggerTraining: vi.fn(() => Promise.resolve({})),
     },
   });
+});
+
+// Desktop unless a test narrows it; `testLgUp` drives every useBreakpoint consumer at once.
+vi.mock("@/composables/useBreakpoint", async () => {
+  const { computed, ref } = await import("vue");
+  const lgUp = ref(true);
+  const breakpoint = {
+    isMobile: computed(() => false),
+    isTablet: computed(() => !lgUp.value),
+    isDesktop: computed(() => lgUp.value),
+    mdUp: computed(() => true),
+    lgUp: computed(() => lgUp.value),
+  };
+  return { default: () => breakpoint, testLgUp: lgUp };
 });
 
 vi.mock("@/services/product_analytics", () => ({ default: { track: vi.fn() } }));
@@ -241,6 +258,61 @@ describe("AddAlert (OForm owner)", () => {
 
       expect(form.state.values.name).toBe("_rundata_alert");
     });
+
+    // A direct load of /alerts/add, or a list left on a search, has no folder rows in the store.
+    it("auto-names after a name the folder does not hold yet, reading the folder once", async () => {
+      vi.mocked(alertsService.listByFolderId).mockResolvedValueOnce({
+        data: { list: [{ name: "_rundata_alert" }, { name: "_rundata_alert_2" }] },
+      } as any);
+      wrapper = mountAlert();
+      await flushPromises();
+      const form = wrapper.vm.form;
+      seedValidScheduled(form);
+      form.setFieldValue("name", "");
+      await flushPromises();
+
+      expect(form.state.values.name).toBe("_rundata_alert_3");
+      const folderReads = vi
+        .mocked(alertsService.listByFolderId)
+        .mock.calls.filter((call) => call[6] === "default");
+      expect(folderReads).toHaveLength(1);
+    });
+
+    it.each([
+      ["before a stream gives it one", false, "", "Click to rename this alert"],
+      [
+        "while the name is generated",
+        true,
+        "",
+        "Click to rename. Until you do, this name follows your configuration. Leave it empty to get the generated name back.",
+      ],
+      [
+        "once the user has named it",
+        true,
+        "my_alert",
+        "Click to rename this alert. Leave it empty to use the generated name.",
+      ],
+    ])(
+      "offers the generated name back in the title hint only when there is one, %s",
+      async (_case, seeded, name, expected) => {
+        wrapper = mountAlert(
+          {},
+          {
+            global: {
+              provide: { store },
+              plugins: [i18n, router],
+              stubs: { ...stubs, OPageHeader: { template: "<div><slot name='title' /></div>" } },
+            },
+          },
+        );
+        await flushPromises();
+        if (seeded) seedValidScheduled(wrapper.vm.form);
+        wrapper.vm.form.setFieldValue("name", name);
+        await flushPromises();
+
+        expect(wrapper.findComponent({ name: "OFormInlineEdit" }).props("editHint")).toBe(expected);
+      },
+    );
 
     it("blocks save when the name contains unsupported characters (§4 restore)", async () => {
       wrapper = mountAlert();
@@ -813,6 +885,35 @@ describe("AddAlert (OForm owner)", () => {
   });
 
   describe("update save path", () => {
+    it.each([
+      ["a new alert", false],
+      ["a saved alert", true],
+    ])("tells AlertSettings whether it edits %s", async (_case, isUpdated) => {
+      const tc = { period: 10, operator: ">=", frequency: 10, threshold: 5, silence: 10 };
+      wrapper = mountAlert(
+        isUpdated
+          ? {
+              isUpdated,
+              modelValue: {
+                name: "existing_alert",
+                stream_type: "logs",
+                stream_name: "_rundata",
+                is_real_time: "false",
+                query_condition: { type: "custom", sql: "", promql: "", multi_time_range: [] },
+                trigger_condition: { ...tc, cron: "", frequency_type: "minutes", timezone: "UTC" },
+                destinations: ["email"],
+                enabled: true,
+              },
+            }
+          : {},
+      );
+      await flushPromises();
+
+      expect(wrapper.findComponent({ name: "AlertSettings" }).props("beingUpdated")).toBe(
+        isUpdated,
+      );
+    });
+
     it.each([1, 30, 240])(
       "preserves a rule pending duration of %s seconds when editing",
       async (seconds) => {
@@ -1318,6 +1419,75 @@ describe("AddAlert (OForm owner)", () => {
       expect(step.props("previewSql")).toContain("time_bucket");
     });
 
+    it("shows a failed preview query instead of a verdict", async () => {
+      const PreviewStub = defineComponent({
+        name: "PreviewAlert",
+        setup(_props, { expose }) {
+          expose({
+            evaluationStatus: ref({ wouldTrigger: true, reason: "12 rows match" }),
+            queryFailed: ref(true),
+            refreshData: () => {},
+          });
+          return () => h("div");
+        },
+      });
+      wrapper = mountAlert(
+        {},
+        {
+          global: {
+            provide: { store },
+            plugins: [i18n, router],
+            stubs: { ...stubs, PreviewAlert: PreviewStub },
+          },
+        },
+      );
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("stream_name", "_rundata");
+      await flushPromises();
+
+      expect(wrapper.find('[data-test="add-alert-preview-query-failed"]').text()).toBe(
+        i18n.global.t("alerts.previewQueryFailed"),
+      );
+      expect(wrapper.text()).not.toContain(i18n.global.t("alerts.wouldTrigger"));
+    });
+
+    // Stacked below lg, the preview must sit next to the threshold it judges, not under Settings.
+    describe("below lg", () => {
+      const previewIn = (selector: string) =>
+        document.querySelector(selector)?.querySelector('[data-test="add-alert-preview-card"]');
+      const mountStacked = async () => {
+        wrapper = mountAlert({}, { attachTo: document.body });
+        await flushPromises();
+        wrapper.vm.form.setFieldValue("stream_name", "_rundata");
+        await flushPromises();
+      };
+
+      it("puts the preview right after the conditions, before the settings", async () => {
+        testLgUp.value = false;
+        onTestFinished(() => (testLgUp.value = true));
+        await mountStacked();
+
+        const pane = document.querySelector('[data-tab-pane="condition"]')!;
+        const preview = previewIn('[data-tab-pane="condition"]')!;
+        expect(preview).toBeTruthy();
+        const follows = (a: Element, b: Element) =>
+          !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+        expect(follows(pane.querySelector("query-config-stub")!, preview)).toBe(true);
+        expect(follows(preview, pane.querySelector("alert-settings-stub")!)).toBe(true);
+      });
+
+      it("moves it back beside the form at lg and up", async () => {
+        testLgUp.value = false;
+        onTestFinished(() => (testLgUp.value = true));
+        await mountStacked();
+
+        testLgUp.value = true;
+        await flushPromises();
+        expect(previewIn('[data-tab-pane="condition"]')).toBeFalsy();
+        expect(document.querySelector('[data-test="add-alert-preview-card"]')).toBeTruthy();
+      });
+    });
+
     it("renders the scheduled data preview for a scheduled alert", async () => {
       wrapper = mountAlert();
       await flushPromises();
@@ -1666,6 +1836,70 @@ describe("AddAlert (OForm owner)", () => {
       } finally {
         store.state.zoConfig.composite_alerts_available = previous;
       }
+    });
+
+    it("says on the disabled Save what a composite still needs", async () => {
+      wrapper = mountAlert({ destinations: [] });
+      await flushPromises();
+      const form = wrapper.vm.form;
+      form.setFieldValue("is_real_time", "composite");
+      await flushPromises();
+      const save = () => wrapper.find('[data-test="add-alert-submit-btn"]');
+      const reason = () => wrapper.find(`#${save().attributes("aria-describedby")}`).text();
+
+      expect(save().attributes("aria-disabled")).toBe("true");
+      expect(reason()).toBe(i18n.global.t("alerts.composite.saveNeedsSubAlerts"));
+
+      form.setFieldValue("children", [
+        { alert_id: "id-a", name: "A", accessible: true },
+        { alert_id: "id-b", name: "B", accessible: true },
+      ]);
+      form.setFieldValue("composite_condition", { ...compositeCondition, expression: "{id-a}" });
+      await flushPromises();
+      expect(reason()).toBe(i18n.global.t("alerts.composite.invalidExpression"));
+    });
+
+    it("opens the Save reason when the Save button takes keyboard focus", async () => {
+      wrapper = mountAlert({ destinations: [] }, { attachTo: document.body });
+      await flushPromises();
+      wrapper.vm.form.setFieldValue("is_real_time", "composite");
+      await flushPromises();
+
+      wrapper
+        .find('[data-test="add-alert-submit-btn"]')
+        .element.dispatchEvent(new FocusEvent("focus"));
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      await flushPromises();
+
+      expect(document.querySelector('[data-test="o-tooltip-content"]')?.textContent).toContain(
+        i18n.global.t("alerts.composite.saveNeedsSubAlerts"),
+      );
+    });
+
+    it("gives no reason on Save while the server has yet to check a saved composite", async () => {
+      vi.mocked(alertsService.validateComposite).mockReturnValueOnce(new Promise(() => {}) as any);
+      wrapper = mountAlert({
+        isUpdated: true,
+        modelValue: {
+          id: "composite-1",
+          alert_type: "composite",
+          is_real_time: "composite",
+          name: "checkout_degraded",
+          enabled: true,
+          destinations: ["pager"],
+          trigger_condition: { silence: 15 },
+          composite_condition: compositeCondition,
+          children: [
+            { alert_id: "id-a", name: "Errors", accessible: true },
+            { alert_id: "id-b", name: "Latency", accessible: true },
+          ],
+        },
+      });
+      await flushPromises();
+      const save = wrapper.find('[data-test="add-alert-submit-btn"]');
+
+      expect(save.attributes("aria-describedby")).toBeUndefined();
+      expect(save.text()).not.toContain(i18n.global.t("alerts.composite.invalidExpression"));
     });
 
     it("saves an ID-only composite payload without stream, query, threshold, or cadence fields", async () => {
