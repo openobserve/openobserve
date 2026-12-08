@@ -8219,7 +8219,8 @@
       "panelDot": "Alterações não guardadas neste navegador",
       "panelActionsDot": "Ações para {title} · rascunho não guardado",
       "keepFailed": "Não foi possível manter o rascunho porque o armazenamento deste navegador está cheio ou indisponível. Guarde o painel ou descarte as alterações.",
-      "panelMissingOnSave": "Este painel já não existe no dashboard. Recarregue o dashboard e adicione-o novamente."
+      "panelMissingOnSave": "Este painel já não existe no dashboard. Recarregue o dashboard e adicione-o novamente.",
+      "tabMissingOnSave": "Este separador já não existe no dashboard. Escolha outro separador e tente novamente."
     },
     "sortByClear": "Limpar ordenação",
     "sortByAsc": "Ordenar em ordem crescente",
@@ -22756,7 +22757,8 @@
     },
     "visualizeLogsQuery": {
       "selectAllNotSupported": "Consulta Select * não é suportada para visualização.",
-      "fixErrorsAndRetry": "Há alguns erros, corrija-os e tente novamente"
+      "fixErrorsAndRetry": "Há alguns erros, corrija-os e tente novamente",
+      "histogramQueryUnavailable": "Este gráfico ainda não pode ser adicionado. Mude para Logs, execute a pesquisa e depois adicione-o a partir de Visualizar."
     },
     "buildQueryPage": {
       "validationErrors": "Há alguns erros, corrija-os e tente novamente",

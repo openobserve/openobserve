@@ -8219,7 +8219,8 @@
       "panelDot": "Niezapisane zmiany w tej przeglądarce",
       "panelActionsDot": "Akcje dla {title} · niezapisany szkic",
       "keepFailed": "Nie udało się zachować szkicu, ponieważ pamięć tej przeglądarki jest pełna lub niedostępna. Zapisz panel lub odrzuć zmiany.",
-      "panelMissingOnSave": "Ten panel już nie istnieje na pulpicie. Wczytaj pulpit ponownie i dodaj go jeszcze raz."
+      "panelMissingOnSave": "Ten panel już nie istnieje na pulpicie. Wczytaj pulpit ponownie i dodaj go jeszcze raz.",
+      "tabMissingOnSave": "Ta karta nie istnieje już na pulpicie. Wybierz inną kartę i spróbuj ponownie."
     },
     "sortByClear": "Wyczyść sortowanie",
     "sortByAsc": "Sortuj rosnąco",
@@ -22756,7 +22757,8 @@
     },
     "visualizeLogsQuery": {
       "selectAllNotSupported": "Zapytanie SELECT * nie jest obsługiwane dla wizualizacji.",
-      "fixErrorsAndRetry": "Wystąpiły błędy, napraw je i spróbuj ponownie"
+      "fixErrorsAndRetry": "Wystąpiły błędy, napraw je i spróbuj ponownie",
+      "histogramQueryUnavailable": "Nie można jeszcze dodać tego wykresu. Przełącz się na Logi, uruchom wyszukiwanie, a następnie dodaj go z poziomu Wizualizacji."
     },
     "buildQueryPage": {
       "validationErrors": "Wystąpiły błędy, napraw je i spróbuj ponownie",

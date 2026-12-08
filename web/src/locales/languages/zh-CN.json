@@ -8219,7 +8219,8 @@
       "panelDot": "此浏览器中有未保存的更改",
       "panelActionsDot": "{title} 的操作 · 未保存的草稿",
       "keepFailed": "此浏览器的存储空间已满或不可用，无法保留草稿。请保存面板或放弃更改。",
-      "panelMissingOnSave": "此面板已不在仪表板中。请重新加载仪表板并再次添加。"
+      "panelMissingOnSave": "此面板已不在仪表板中。请重新加载仪表板并再次添加。",
+      "tabMissingOnSave": "此标签页在仪表盘上已不存在。请选择其他标签页后重试。"
     },
     "sortByClear": "清除排序",
     "sortByAsc": "升序排序",
@@ -22756,7 +22757,8 @@
     },
     "visualizeLogsQuery": {
       "selectAllNotSupported": "可视化不支持SELECT * 查询。",
-      "fixErrorsAndRetry": "存在一些错误，请修复后重试"
+      "fixErrorsAndRetry": "存在一些错误，请修复后重试",
+      "histogramQueryUnavailable": "此图表暂时无法添加。请切换到日志，运行搜索，然后从可视化中添加。"
     },
     "buildQueryPage": {
       "validationErrors": "存在一些错误，请修复后重试",

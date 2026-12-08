@@ -14925,6 +14925,7 @@
       "restoreMessage": "5229790c9163ca91",
       "restoreTitle": "be738438f6ab898c",
       "startFresh": "652aceea790a47a6",
+      "tabMissingOnSave": "56fa4c649caddc1e",
       "variablesSkipped": "5a6241881d321fb2"
     },
     "panelError": "15ae393ab2332845",
@@ -23464,6 +23465,7 @@
     },
     "visualizeLogsQuery": {
       "fixErrorsAndRetry": "e0fa7e73ce02634d",
+      "histogramQueryUnavailable": "b4e74e45b3d57fdf",
       "selectAllNotSupported": "b803e03bfb4665f3"
     },
     "wildcardValuePopover": {

@@ -8219,7 +8219,8 @@
       "panelDot": "Cambios sin guardar en este navegador",
       "panelActionsDot": "Acciones para {title} · borrador sin guardar",
       "keepFailed": "No se pudo conservar el borrador porque el almacenamiento de este navegador está lleno o no está disponible. Guarda el panel o descarta los cambios.",
-      "panelMissingOnSave": "Este panel ya no existe en el panel de control. Vuelve a cargar el panel de control y añádelo de nuevo."
+      "panelMissingOnSave": "Este panel ya no existe en el panel de control. Vuelve a cargar el panel de control y añádelo de nuevo.",
+      "tabMissingOnSave": "Esta pestaña ya no existe en el dashboard. Elige otra pestaña e inténtalo de nuevo."
     },
     "sortByClear": "Quitar ordenación",
     "sortByAsc": "Ordenar ascendente",
@@ -22756,7 +22757,8 @@
     },
     "visualizeLogsQuery": {
       "selectAllNotSupported": "La consulta SELECT * no es compatible con la visualización.",
-      "fixErrorsAndRetry": "Hay algunos errores, corrígelos e inténtalo de nuevo"
+      "fixErrorsAndRetry": "Hay algunos errores, corrígelos e inténtalo de nuevo",
+      "histogramQueryUnavailable": "Este gráfico aún no se puede añadir. Cambia a Logs, ejecuta la búsqueda y, a continuación, añádelo desde Visualizar."
     },
     "buildQueryPage": {
       "validationErrors": "Hay algunos errores, corrígelos e inténtalo de nuevo",

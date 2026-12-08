@@ -8219,7 +8219,8 @@
       "panelDot": "Modifications non enregistrées dans ce navigateur",
       "panelActionsDot": "Actions pour {title} · brouillon non enregistré",
       "keepFailed": "Impossible de conserver le brouillon, car le stockage de ce navigateur est plein ou indisponible. Enregistrez le panneau ou supprimez vos modifications.",
-      "panelMissingOnSave": "Ce panneau n'existe plus dans le tableau de bord. Rechargez le tableau de bord et ajoutez-le à nouveau."
+      "panelMissingOnSave": "Ce panneau n'existe plus dans le tableau de bord. Rechargez le tableau de bord et ajoutez-le à nouveau.",
+      "tabMissingOnSave": "Cet onglet n'existe plus sur le tableau de bord. Choisissez un autre onglet et réessayez."
     },
     "sortByClear": "Effacer le tri",
     "sortByAsc": "Trier par ordre croissant",
@@ -22756,7 +22757,8 @@
     },
     "visualizeLogsQuery": {
       "selectAllNotSupported": "La requête SELECT * n'est pas prise en charge pour la visualisation.",
-      "fixErrorsAndRetry": "Il y a des erreurs, veuillez les corriger et réessayer."
+      "fixErrorsAndRetry": "Il y a des erreurs, veuillez les corriger et réessayer.",
+      "histogramQueryUnavailable": "Ce graphique ne peut pas encore être ajouté. Passez à Logs, exécutez la recherche, puis ajoutez-le depuis Visualiser."
     },
     "buildQueryPage": {
       "validationErrors": "Il y a des erreurs, veuillez les corriger et réessayer.",

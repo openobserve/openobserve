@@ -8219,7 +8219,8 @@
       "panelDot": "このブラウザーに未保存の変更があります",
       "panelActionsDot": "{title} の操作 · 未保存の下書き",
       "keepFailed": "このブラウザーのストレージがいっぱいか利用できないため、下書きを残せませんでした。パネルを保存するか、変更を破棄してください。",
-      "panelMissingOnSave": "このパネルはダッシュボードに存在しなくなりました。ダッシュボードを再読み込みして、もう一度追加してください。"
+      "panelMissingOnSave": "このパネルはダッシュボードに存在しなくなりました。ダッシュボードを再読み込みして、もう一度追加してください。",
+      "tabMissingOnSave": "このタブはダッシュボードに存在しなくなりました。別のタブを選択して再試行してください。"
     },
     "sortByClear": "並べ替えを解除",
     "sortByAsc": "昇順で並べ替え",
@@ -22756,7 +22757,8 @@
     },
     "visualizeLogsQuery": {
       "selectAllNotSupported": "SELECT * クエリは可視化でサポートされていません。",
-      "fixErrorsAndRetry": "いくつかのエラーがあります。修正して再試行してください。"
+      "fixErrorsAndRetry": "いくつかのエラーがあります。修正して再試行してください。",
+      "histogramQueryUnavailable": "このチャートはまだ追加できません。ログに切り替えて検索を実行してから、可視化から追加してください。"
     },
     "buildQueryPage": {
       "validationErrors": "いくつかのエラーがあります。修正して再試行してください。",

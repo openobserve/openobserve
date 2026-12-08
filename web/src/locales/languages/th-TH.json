@@ -8219,7 +8219,8 @@
       "panelDot": "Unsaved changes in this browser",
       "panelActionsDot": "การดำเนินการสำหรับ {title} · ฉบับร่างที่ยังไม่ได้บันทึก",
       "keepFailed": "The draft could not be kept because this browser's storage is full or unavailable. Save the panel or discard your changes.",
-      "panelMissingOnSave": "This panel no longer exists on the dashboard. Reload the dashboard and add it again."
+      "panelMissingOnSave": "This panel no longer exists on the dashboard. Reload the dashboard and add it again.",
+      "tabMissingOnSave": "แท็บนี้ไม่มีอยู่ในแดชบอร์ดอีกต่อไป โปรดเลือกแท็บอื่นแล้วลองอีกครั้ง"
     },
     "sortByClear": "Clear sorting",
     "sortByAsc": "Sort ascending",
@@ -22754,7 +22755,8 @@
     },
     "visualizeLogsQuery": {
       "selectAllNotSupported": "Select * query is not supported for visualization.",
-      "fixErrorsAndRetry": "There are some errors, please fix them and try again"
+      "fixErrorsAndRetry": "There are some errors, please fix them and try again",
+      "histogramQueryUnavailable": "ยังไม่สามารถเพิ่มแผนภูมินี้ได้ สลับไปที่ล็อก รันการค้นหา แล้วเพิ่มจาก Visualize"
     },
     "buildQueryPage": {
       "validationErrors": "There are some errors, please fix them and try again",
