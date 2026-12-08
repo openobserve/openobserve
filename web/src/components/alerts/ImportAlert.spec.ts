@@ -275,6 +275,38 @@ describe("ImportAlert Component - Comprehensive Function Tests", () => {
     });
 
     describe("validateAlertInputs", () => {
+      describe("name already in the folder", () => {
+        const nameErrors = async (name: string) => {
+          wrapper.vm.alertErrorsToDisplay = [];
+          await wrapper.vm.validateAlertInputs({ name, stream_type: "invalid" }, 1);
+          return wrapper.vm.alertErrorsToDisplay
+            .flat()
+            .filter((error: any) => error?.field === "alert_name");
+        };
+
+        it("asks for a new name when the folder already has an alert with that name", async () => {
+          wrapper.vm.activeFolderAlerts = ["cpu-high"];
+          const errors = await nameErrors("cpu-high");
+          expect(errors).toHaveLength(1);
+          expect(errors[0].message).toBe("alerts.import.nameExists");
+        });
+
+        it("accepts a name the folder does not have", async () => {
+          wrapper.vm.activeFolderAlerts = ["cpu-high"];
+          expect(await nameErrors("cpu-low")).toEqual([]);
+        });
+
+        it("counts an alert this run created, so a repeat in the same file is caught", async () => {
+          const mockAlertsService = await import("@/services/alerts");
+          vi.mocked(mockAlertsService.default.create_by_alert_id).mockResolvedValue(true as any);
+          wrapper.vm.activeFolderAlerts = [];
+
+          await wrapper.vm.createAlert({ name: "cpu-high", trigger_condition: {} }, 1, "default");
+
+          expect(await nameErrors("cpu-high")).toHaveLength(1);
+        });
+      });
+
       describe("destinations", () => {
         // Other fields are invalid on purpose: only the destination errors are read.
         const destinationErrors = async (destinations: unknown) => {
@@ -564,16 +596,18 @@ describe("ImportAlert Component - Comprehensive Function Tests", () => {
         );
       });
 
-      it("should use cached alerts if available", async () => {
-        // Set up cache in the store
+      it("refetches a cached folder, so an alert added since is seen", async () => {
+        const mockAlertsService = await import("@/services/alerts");
         wrapper.vm.store.state.organizationData.allAlertsListByNames["cached-folder"] = [
           "cached-alert",
         ];
+        vi.mocked(mockAlertsService.default.listByFolderId).mockResolvedValue({
+          data: { list: [{ name: "cached-alert" }, { name: "new-alert" }] },
+        } as any);
 
         await wrapper.vm.getActiveFolderAlerts("cached-folder");
 
-        // When cached, should use the cached value
-        expect(wrapper.vm.activeFolderAlerts).toEqual(["cached-alert"]);
+        expect(wrapper.vm.activeFolderAlerts).toEqual(["cached-alert", "new-alert"]);
       });
 
       it("should handle API errors gracefully", async () => {
