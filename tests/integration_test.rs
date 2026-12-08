@@ -1400,7 +1400,7 @@ mod tests {
 
     async fn seed_ai_rows(org: &str, now: i64) {
         use infra::table::entity::{
-            credential_values, gen_ai_agents, org_ai_toolsets, providers, scorers,
+            gen_ai_agents, llm_secrets, org_ai_toolsets, providers, scorers,
         };
         use sea_orm::Set;
 
@@ -1433,7 +1433,7 @@ mod tests {
             ..Default::default()
         })
         .await;
-        insert_active(credential_values::ActiveModel {
+        insert_active(llm_secrets::ActiveModel {
             id: Set(id()),
             secret_ref: Set(id()),
             org_id: Set(org.to_string()),
@@ -2117,7 +2117,7 @@ mod tests {
             "scorers",
             "online_eval_jobs",
             "providers",
-            "credential_values",
+            "llm_secrets",
             "gen_ai_agents",
             "oncall_teams",
             "oncall_schedules",
@@ -2418,9 +2418,9 @@ mod tests {
 
     async fn drop_llm_and_oncall_rows(org: &str) {
         use infra::table::{
-            ai_chat_sessions, ai_chat_shares, ai_chat_turns, cipher, credential_values,
-            gen_ai_agents, llm_eval, oncall_teams, online_eval_jobs, org_ai_toolsets, providers,
-            ratelimit, score_configs, scorers,
+            ai_chat_sessions, ai_chat_shares, ai_chat_turns, cipher, gen_ai_agents, llm_eval,
+            llm_secrets, oncall_teams, online_eval_jobs, org_ai_toolsets, providers, ratelimit,
+            score_configs, scorers,
         };
 
         #[cfg(feature = "enterprise")]
@@ -2432,7 +2432,7 @@ mod tests {
         scorers::delete_all_by_org(org).await.unwrap();
         online_eval_jobs::delete_all_by_org(org).await.unwrap();
         providers::delete_all_by_org(org).await.unwrap();
-        credential_values::delete_by_org(org).await.unwrap();
+        llm_secrets::delete_by_org(org).await.unwrap();
         org_ai_toolsets::delete_by_org(org).await.unwrap();
         gen_ai_agents::delete_by_org(org).await.unwrap();
         db::model_pricing::delete_by_org(org).await.unwrap();

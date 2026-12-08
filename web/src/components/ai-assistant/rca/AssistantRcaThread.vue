@@ -161,6 +161,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed, onUnmounted, ref, toRef, watch } from "vue";
 import { useQuery } from "@tanstack/vue-query";
 import { useRouter } from "vue-router";
+
+import { askOrigin } from "@/composables/assistant/pure";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
@@ -252,10 +254,12 @@ const reanalyze = async (options: RcaTriggerRequest) => {
 };
 
 // Branch: a new chat with the report attached, through the one door every page uses.
-const branch = (payload: RcaAskPayload) =>
+const branch = (payload: RcaAskPayload) => {
+  const origin = askOrigin(router.currentRoute.value);
   void import("@/composables/assistant").then((m) =>
-    m.openAssistant(m.legacyRelayArgs(payload, false)),
+    m.openAssistant(m.legacyRelayArgs(payload, false, origin)),
   );
+};
 
 const linkCopied = ref(false);
 let linkTimer: number | undefined;

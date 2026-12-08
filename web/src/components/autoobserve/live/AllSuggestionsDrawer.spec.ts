@@ -355,7 +355,7 @@ describe("AllSuggestionsDrawer: a monitor that notifies no one (demo bug 4)", ()
       wrapper.findComponent('[data-test="autoobserve2-suggestions-kind-gap"]').props("variant"),
     ).toBe("amber-soft");
     expect(wrapper.get('[data-test="autoobserve2-suggestions-note-silent"]').text()).toBe(
-      "svc-no-data would notice svc-y stopping, but it notifies no one. Give it a destination.",
+      "“svc-no-data” would notice svc-y stopping, but it notifies no one. Give it a destination.",
     );
     expect(wrapper.find('[data-test="autoobserve2-suggestions-note-gap"]').exists()).toBe(false);
   });
@@ -444,7 +444,7 @@ describe("AllSuggestionsDrawer: Next step and the row's Details (test 15)", () =
       "Check the field the query filters on: none of its streams has it.",
     );
     expect(wrapper.get(`[data-test="insight-block-${NOT_WORKING_ID}-dismiss"]`).text()).toBe(
-      "Dismiss…",
+      "Dismiss",
     );
     await wrapper.get(`[data-test="insight-block-${NOT_WORKING_ID}-dismiss"]`).trigger("click");
     await flushPromises();

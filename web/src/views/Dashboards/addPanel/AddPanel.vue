@@ -1089,7 +1089,7 @@ export default defineComponent({
             }
           });
         }
-        // A newer version's choice shows as "Default" here; Save keeps it rather than failing or dropping it.
+        // A newer version's choice selects no option here; Save keeps it rather than failing or dropping it.
         keepLoadedPanelChoices(dashboardPanelData.data);
       } catch (e) {
         console.error("Error while parsing panel data", e);

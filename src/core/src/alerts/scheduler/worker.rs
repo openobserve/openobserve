@@ -627,6 +627,7 @@ fn keep_alive_lifetime_secs(
         TriggerModule::AlertCalibration => super::calibration::claim_lifetime_secs(),
         TriggerModule::Alert => ALERT_CLAIM_LIFETIME_SECS,
         TriggerModule::AutoObserve => autoobserve_claim_lifetime_secs(alert_timeout),
+        TriggerModule::TelemetryAdvisor => super::telemetry_advisor::claim_lifetime_secs(),
         _ => std::cmp::max(alert_timeout, report_timeout) * 3,
     }
 }
@@ -728,6 +729,9 @@ fn resolve_module_configs(
     if autoobserve_lane_wanted() {
         configs.push(autoobserve_module_config(base));
     }
+    if telemetry_advisor_lane_wanted() {
+        configs.push(telemetry_advisor_module_config(base));
+    }
     configs
 }
 
@@ -753,6 +757,9 @@ fn always_on_module_configs(
     if autoobserve_lane_wanted() {
         lanes.push(autoobserve_module_config(base));
     }
+    if telemetry_advisor_lane_wanted() {
+        lanes.push(telemetry_advisor_module_config(base));
+    }
     lanes
 }
 
@@ -774,6 +781,16 @@ fn autoobserve_module_config(base: &SchedulerConfig) -> ModuleSchedulerConfig {
             autoobserve_lane_interval_secs(),
             base.poll_interval_secs as i64,
         ]) as u64,
+        lease_timeout_secs: None,
+    }
+}
+
+/// One run at a time per node: a run reads stored data, and the nodes share the org rows.
+fn telemetry_advisor_module_config(base: &SchedulerConfig) -> ModuleSchedulerConfig {
+    ModuleSchedulerConfig {
+        module: TriggerModule::TelemetryAdvisor,
+        concurrency: 1,
+        poll_interval_secs: base.poll_interval_secs,
         lease_timeout_secs: None,
     }
 }
@@ -875,6 +892,16 @@ fn autoobserve_lane_wanted() -> bool {
 
 #[cfg(not(feature = "enterprise"))]
 fn autoobserve_lane_wanted() -> bool {
+    false
+}
+
+#[cfg(feature = "enterprise")]
+fn telemetry_advisor_lane_wanted() -> bool {
+    o2_enterprise::enterprise::telemetry_advisor::is_enabled()
+}
+
+#[cfg(not(feature = "enterprise"))]
+fn telemetry_advisor_lane_wanted() -> bool {
     false
 }
 
@@ -1080,8 +1107,10 @@ mod tests {
             TriggerModule::FleetRollout,
             TriggerModule::OncallSlackSync,
             TriggerModule::AutoObserve,
+            TriggerModule::TelemetryAdvisor,
         ];
         all.retain(|m| *m != TriggerModule::AutoObserve || autoobserve_lane_wanted());
+        all.retain(|m| *m != TriggerModule::TelemetryAdvisor || telemetry_advisor_lane_wanted());
         assert_eq!(configs.len(), all.len());
         let modules: std::collections::HashSet<_> =
             configs.iter().map(|c| c.module.clone()).collect();
@@ -1401,6 +1430,9 @@ mod tests {
             if autoobserve_lane_wanted() {
                 expected.push(TriggerModule::AutoObserve);
             }
+            if telemetry_advisor_lane_wanted() {
+                expected.push(TriggerModule::TelemetryAdvisor);
+            }
             assert_eq!(
                 modules, expected,
                 "on-call gets its lanes, AutoObserve its own"
@@ -1490,6 +1522,32 @@ mod tests {
         assert_eq!(modules, own);
         let lanes = Scheduler::region_local(make_config()).map(|s| s.lanes.len());
         assert_eq!(lanes, wanted.then_some(1), "no shared lane");
+    }
+
+    #[test]
+    fn test_the_advisor_lane_is_its_own_and_never_region_local() {
+        let lane = telemetry_advisor_module_config(&make_config());
+        assert_eq!(
+            (lane.module.clone(), lane.concurrency),
+            (TriggerModule::TelemetryAdvisor, 1)
+        );
+        assert!(TriggerModule::TelemetryAdvisor.hidden_from_older_pullers());
+        let wanted = telemetry_advisor_lane_wanted();
+        let has_lane = |lanes: Vec<ModuleSchedulerConfig>| {
+            lanes
+                .iter()
+                .any(|l| l.module == TriggerModule::TelemetryAdvisor)
+        };
+        let cfg = config::Config::default();
+        assert_eq!(
+            has_lane(always_on_module_configs(&cfg, &make_config())),
+            wanted
+        );
+        assert_eq!(
+            has_lane(resolve_module_configs(&cfg, &make_config())),
+            wanted
+        );
+        assert!(!has_lane(region_local_module_configs(&make_config())));
     }
 
     #[test]

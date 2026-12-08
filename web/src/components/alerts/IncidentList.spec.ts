@@ -71,6 +71,7 @@ import { queryClient } from "@/composables/query/queryClient";
 import { oncallKeys } from "@/services/oncall.querykeys";
 import type { Incident } from "@/services/incidents";
 import i18n from "@/locales";
+import en from "@/locales/languages/en-US.json";
 import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
 import { labelRows } from "@/components/shared/ServiceNameLabel.fixtures";
@@ -134,7 +135,11 @@ function createWrapper() {
       stubs: {
         OTable: OTableStub,
         NoData: { template: '<div data-test="no-data-stub" />' },
-        OEmptyState: { template: '<div data-test="no-data-stub" />' },
+        OEmptyState: {
+          props: ["filtered", "description"],
+          template:
+            '<div data-test="no-data-stub" :data-filtered="filtered" :data-description="description" />',
+        },
         OButton: {
           template: '<button v-bind="$attrs" @click="$emit(\'click\', $event)"><slot /></button>',
           emits: ["click"],
@@ -702,14 +707,45 @@ describe("IncidentList.vue", () => {
       expect((wrapper.vm as any).visibleIncidents).toHaveLength(3);
     });
 
-    it("shows NoData in empty slot when no incidents", async () => {
-      (incidentsService.list as any).mockResolvedValue({
-        data: { incidents: [], total: 0 },
-      });
-      wrapper = createWrapper();
-      await flushPromises();
-      expect(wrapper.find('[data-test="no-data-stub"]').exists()).toBe(true);
-    });
+    const resolvedOnly = [createIncident({ id: "9", status: "resolved" })];
+    it.each([
+      ["the default Active view", [], {}, "false", undefined],
+      [
+        "the default Active view of an org whose incidents are resolved",
+        resolvedOnly,
+        {},
+        "false",
+        "noActiveDescription",
+      ],
+      [
+        "the default Active view with more incidents than loaded",
+        resolvedOnly,
+        {},
+        "false",
+        "noActiveLoadedDescription",
+        2,
+      ],
+      ["All", [], { statusFilter: "all" }, "false", undefined],
+      ["Resolved", [], { statusFilter: "resolved" }, "true", undefined],
+      ["a search", [], { searchQuery: "cpu" }, "true", undefined],
+      ["a severity", [], { severityFilters: ["P1"] }, "true", undefined],
+    ])(
+      "reads an empty list under %s",
+      async (_c, incidents, state, filtered, copy, total?: number) => {
+        (incidentsService.list as any).mockResolvedValue({
+          data: { incidents, total: total ?? incidents.length },
+        });
+        wrapper = createWrapper();
+        await flushPromises();
+        Object.assign(wrapper.vm as any, state);
+        await nextTick();
+        const empty = wrapper.get('[data-test="no-data-stub"]');
+        expect(empty.attributes("data-filtered")).toBe(filtered);
+        expect(empty.attributes("data-description")).toBe(
+          copy && en.alerts.incidents[copy]?.replace("{count}", "1"),
+        );
+      },
+    );
 
     it("search query reactively filters visibleIncidents", async () => {
       (incidentsService.list as any).mockResolvedValue({
@@ -1275,7 +1311,7 @@ describe("IncidentList.vue", () => {
       expect(chips.map((c) => c.props("dimKey"))).toEqual(["autoobserve_finding", "stream_name"]);
       expect(more.text()).toContain("+2 more");
       expect(more.find('[data-test="o-tooltip"]').text().replace(/\s+/g, "")).toBe(
-        "StreamType=logsenv=prod",
+        "Streamtype=Logsenv=prod",
       );
     });
 
@@ -1291,17 +1327,17 @@ describe("IncidentList.vue", () => {
         stream_type: "logs",
         stream_name: "checkout",
       });
-      expect(chips.map((c) => c.props("keyLabel"))).toEqual(["Finding", "Stream Name"]);
+      expect(chips.map((c) => c.props("keyLabel"))).toEqual(["Finding", "Stream name"]);
       expect(chips.map((c) => c.props("dimKey"))).toEqual(["autoobserve_finding", "stream_name"]);
       // The key and value segments render side by side, so text() joins them.
       expect(chips.map((c) => c.text())).toEqual([
         "Finding" + "Stopped sending data",
-        "Stream Name" + "checkout",
+        "Stream name" + "checkout",
       ]);
       expect(chips.map((c) => c.props("tooltip"))).toEqual([false, false]);
       expect(more.text()).toContain("+1 more");
       expect(more.find('[data-test="o-tooltip"]').text().replace(/\s+/g, "")).toBe(
-        "StreamType=logs",
+        "Streamtype=Logs",
       );
       const shown = [
         ...chips.map((c) => c.html()),
