@@ -36329,6 +36329,7 @@
     "greeting": "我们要调查什么？",
     "greetingNamed": "我们要调查什么，{name}？",
     "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
+    "homeTagline": "我是 {product}。我可以将告警、事件或错误激增追溯到其在日志、追踪和指标中的根因。",
     "placeholder": "描述出了什么问题，或粘贴告警或事件链接",
     "cards": {
       "whyAlertFired": {

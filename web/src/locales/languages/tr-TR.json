@@ -36329,6 +36329,7 @@
     "greeting": "Neyi incelemeliyiz?",
     "greetingNamed": "Neyi incelemeliyiz, {name}?",
     "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
+    "homeTagline": "Ben {product}. Bir uyarıyı, vakayı veya hata artışını günlükleriniz, izleriniz ve metriklerinizdeki kaynağına kadar izleyebilirim.",
     "placeholder": "Neyin ters gittiğini açıklayın veya bir uyarı ya da vaka bağlantısı yapıştırın",
     "cards": {
       "whyAlertFired": {

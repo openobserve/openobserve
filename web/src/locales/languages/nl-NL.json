@@ -36329,6 +36329,7 @@
     "greeting": "Wat moeten we onderzoeken?",
     "greetingNamed": "Wat moeten we onderzoeken, {name}?",
     "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
+    "homeTagline": "Ik ben {product}. Ik kan een alarm, incident of foutpiek herleiden tot de oorzaak in je logs, traces en metrieken.",
     "placeholder": "Beschrijf wat er misging, of plak een link naar een alarm of incident",
     "cards": {
       "whyAlertFired": {

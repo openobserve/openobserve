@@ -36329,6 +36329,7 @@
     "greeting": "¿Qué deberíamos investigar?",
     "greetingNamed": "¿Qué deberíamos investigar, {name}?",
     "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
+    "homeTagline": "Soy {product}. Puedo rastrear una alerta, un incidente o un pico de errores hasta su causa en tus logs, trazas y métricas.",
     "placeholder": "Describe qué falló o pega un enlace de alerta o incidente",
     "cards": {
       "whyAlertFired": {

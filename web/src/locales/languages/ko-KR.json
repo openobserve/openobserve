@@ -36329,6 +36329,7 @@
     "greeting": "무엇을 조사할까요?",
     "greetingNamed": "{name}님, 무엇을 조사할까요?",
     "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
+    "homeTagline": "저는 {product}입니다. 알림, 인시던트 또는 오류 급증의 원인을 로그, 트레이스, 메트릭에서 추적해 찾아낼 수 있습니다.",
     "placeholder": "무엇이 잘못되었는지 설명하거나 알림 또는 인시던트 링크를 붙여넣으세요",
     "cards": {
       "whyAlertFired": {

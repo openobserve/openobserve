@@ -36329,6 +36329,7 @@
     "greeting": "ما الذي يجب أن نحقّق فيه؟",
     "greetingNamed": "ما الذي يجب أن نحقّق فيه، {name}؟",
     "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
+    "homeTagline": "أنا {product}. أستطيع تتبع التنبيه أو الحادث أو قفزة الأخطاء وصولًا إلى سببها في سجلاتك وتتبعاتك ومقاييسك.",
     "placeholder": "صِف ما حدث من خلل، أو الصق رابط تنبيه أو حادث.",
     "cards": {
       "whyAlertFired": {

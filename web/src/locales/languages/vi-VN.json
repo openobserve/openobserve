@@ -36329,6 +36329,7 @@
     "greeting": "Chúng ta nên điều tra gì?",
     "greetingNamed": "Chúng ta nên điều tra gì, {name}?",
     "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
+    "homeTagline": "Tôi là {product}. Tôi có thể truy vết một cảnh báo, sự cố hoặc đợt gia tăng lỗi về nguyên nhân của nó trong nhật ký, trace và chỉ số của bạn.",
     "placeholder": "Mô tả điều gì đã xảy ra, hoặc dán liên kết cảnh báo hoặc sự cố",
     "cards": {
       "whyAlertFired": {

@@ -169,7 +169,7 @@
           "note": "4695c80e8845a826"
         },
         "sre_agent": {
-          "name": "32523b0fb5766b89",
+          "name": "0a99b86ab8820767",
           "note": "09578ed121a00fad"
         },
         "workload_management": {
@@ -10191,6 +10191,7 @@
     },
     "greeting": "51b0dd8d87027b8e",
     "greetingNamed": "8f2bf6498c0afa52",
+    "homeTagline": "9a8ad221d6918261",
     "placeholder": "786d2c9bd6395091",
     "tagline": "c9d4d9fa252ea3b8"
   },
@@ -23631,7 +23632,7 @@
     "allSettings": "04d2e8f940a5c79c",
     "ariaCurrentPage": "2d08785a69ca2665",
     "ariaWithNotifications": "7fc82c75d66711e7",
-    "autoInvestigate": "32523b0fb5766b89",
+    "autoInvestigate": "0a99b86ab8820767",
     "autoobserve": "ad20fc33990fe784",
     "autoresolve": "464fc00eaabcf4f7",
     "billings": "3ac8bbca9a74cfbd",

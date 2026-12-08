@@ -36327,6 +36327,7 @@
     "greeting": "เราควรตรวจสอบอะไรดี",
     "greetingNamed": "เราควรตรวจสอบอะไรดี {name}?",
     "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
+    "homeTagline": "ฉันคือ {product} ฉันสามารถสืบย้อนการแจ้งเตือน เหตุการณ์ขัดข้อง หรือข้อผิดพลาดที่พุ่งสูง กลับไปยังสาเหตุในล็อก เทรซ และเมทริกซ์ของคุณได้",
     "placeholder": "อธิบายสิ่งที่ผิดพลาด หรือวางลิงก์การแจ้งเตือนหรือเหตุการณ์ขัดข้อง",
     "cards": {
       "whyAlertFired": {
