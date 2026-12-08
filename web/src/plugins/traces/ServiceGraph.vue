@@ -372,6 +372,7 @@ import {
   generateNodeTooltipContent,
   generateEdgeTooltipContent,
   findIncomingEdgeForNode,
+  isHiddenTreeEdge,
 } from "@/utils/traces/treeTooltipHelpers";
 import useStreams from "@/composables/useStreams";
 import useTraces from "@/composables/useTraces";
@@ -1122,6 +1123,7 @@ export default defineComponent({
       // Build into local vars, then atomic-swap so onMouseMove never sees partial state
       const buildEdgeData = () => {
         const newBezierEdges: typeof bezierEdges = [];
+        let foundCurve = false;
         const newNodePositions: typeof nodePositions = [];
         let newEdgesGroupEl: any = null;
 
@@ -1177,11 +1179,19 @@ export default defineComponent({
             }
           }
 
-          if (!newEdgesGroupEl) return;
+          if (!newEdgesGroupEl) {
+            // A tree with no lines must not keep the previous tree's lines; nodes share the parent's coordinates.
+            edgesGroupEl = firstNodeEl.parent;
+            bezierEdges = [];
+            nodePositions = newNodePositions;
+            return;
+          }
 
           // Collect bezier shapes + match endpoints to node names
           for (const bezier of getChildren(newEdgesGroupEl)) {
             if (bezier.type !== "bezier-curve" || !bezier.shape) continue;
+            foundCurve = true;
+            if (isHiddenTreeEdge(bezier)) continue;
             const { x1, y1, x2, y2 } = bezier.shape;
 
             let parentName = "";
@@ -1210,8 +1220,8 @@ export default defineComponent({
           return; // Keep previous good data on error
         }
 
-        // Only swap if we got valid data — never clear good data with empty
-        if (newEdgesGroupEl && newBezierEdges.length > 0) {
+        // Skip a frame with no curves yet; an empty list is still valid when every curve is a hidden wrapper line.
+        if (newEdgesGroupEl && foundCurve) {
           edgesGroupEl = newEdgesGroupEl;
           bezierEdges = newBezierEdges;
           nodePositions = newNodePositions;
@@ -1338,8 +1348,7 @@ export default defineComponent({
       const HIT_PIXELS = 12; // edge hit area in screen pixels
 
       const onMouseMove = (e: any) => {
-        if (!edgesGroupEl || bezierEdges.length === 0) return;
-        if (!edgesGroupEl.transformCoordToLocal) return;
+        if (!edgesGroupEl?.transformCoordToLocal) return;
 
         // Convert mouse pixel coords → edges group local coords
         const [mx, my] = edgesGroupEl.transformCoordToLocal(e.offsetX, e.offsetY);
