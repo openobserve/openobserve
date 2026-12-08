@@ -11780,7 +11780,7 @@
       }
     },
     "dismiss": {
-      "button": "忽略…",
+      "button": "略過",
       "title": "忽略 {alert} 上的發現項目",
       "alertFallback": "此警示",
       "scopeUntil": "在 {org} 中對所有人隱藏，直到 {date}；若屆時仍失敗，會再次顯示。將記錄您的姓名與原因。可從「已忽略」復原。",
@@ -12953,6 +12953,8 @@
       "loadingCorrelatedTraces": "正在載入相關聯的追蹤...",
       "disambiguationChangedMessage": "服務探索設定（消歧欄位）在此事件建立後已變更。",
       "noActivityYet": "尚無活動",
+      "noActiveDescription": "此組織中的每個事件皆已解決。選擇「已解決」或「全部」即可查看。",
+      "noActiveLoadedDescription": "最新的 {count} 個事件皆已解決。選擇「已解決」或「全部」即可查看。",
       "eventsAndCommentsAppearHere": "事件和留言會顯示在這裡",
       "scrollToTop": "捲動至頂端",
       "scrollToBottom": "捲動至底部",
@@ -13072,9 +13074,9 @@
       "rawPayloadError": "無法載入此警示的原始承載",
       "externalSourceTooltip": "由外部警示來源觸發",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "維度",
-      "correlatedBySemanticGroups": "維度",
-      "correlatedByAlertId": "警示 ID",
+      "correlatedByServiceDiscovery": "相同服務",
+      "correlatedBySemanticGroups": "共用標籤",
+      "correlatedByAlertId": "相同警示",
       "errorLoading": "載入事件失敗",
       "statusUpdated": "事件狀態已更新",
       "statusUpdateFailed": "更新事件狀態失敗",
@@ -13438,7 +13440,14 @@
         "justNow": "剛剛",
         "minuteAgo": "{count} 分鐘前 | {count} 分鐘前",
         "hourAgo": "{count} 小時前 | {count} 小時前",
-        "dayAgo": "{count} 天前 | {count} 天前"
+        "dayAgo": "{count} 天前 | {count} 天前",
+        "runSteps": "{badge} · {count} 個步驟 | {badge} · {count} 個步驟",
+        "runAnalyzed": "已分析事件",
+        "runAnalyzedAgain": "已重新分析事件",
+        "runAnalyzing": "正在分析事件",
+        "runReplaced": "已被較新的分析取代",
+        "showSteps": "顯示步驟",
+        "hideSteps": "隱藏步驟"
       },
       "byAssistant": "事件分析 · 由 {product} 提供",
       "rcaLight": {
@@ -13733,7 +13742,12 @@
       "liveQuietSome": "{quiet} / {total} 個警示目前靜默中 | {quiet} / {total} 個警示目前靜默中",
       "linkedCase": "已連結案件 | {n} 個已連結案件",
       "linkedCaseUnavailable": "案件無法使用",
-      "linkedCaseTip": "由 {n} 個安全案件升級而來"
+      "linkedCaseTip": "由 {n} 個安全案件升級而來",
+      "correlatedByFinding": "AutoObserve 發現",
+      "triggerLabel": "{key}：{value}",
+      "triggerLabelKey": "{key}：",
+      "findingStreamType": "串流類型",
+      "findingStreamName": "串流名稱"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -15383,7 +15397,12 @@
     "siemDetection": {
       "notice": "此警示是安全偵測。其查詢由 Sigma 規則編譯而成，因此規則、串流與排程需在安全模組中編輯，以確保規則與查詢保持一致。",
       "open": "在安全模組中編輯"
-    }
+    },
+    "noAlertsThisFolder": "此資料夾中沒有警示",
+    "noAlertsThisFolderDescription": "此資料夾尚無警示。搜尋所有資料夾，或清除篩選條件以在此新增警示。",
+    "noAlertsThisFolderAddDescription": "此資料夾尚無警示。搜尋所有資料夾，或在此新增警示。",
+    "searchAllFoldersAction": "搜尋所有資料夾",
+    "tileNoAlerts": "這裡沒有可計數的警示"
   },
   "alert_dependencies": {
     "actionOpen": "開啟",
@@ -31187,7 +31206,9 @@
         "analyzed": "分析完成",
         "analysisFailed": "分析已停止",
         "by": "由 {user}",
-        "now": "現在"
+        "now": "現在",
+        "analyzedRuns": "分析完成 · {count} 次執行 | 分析完成 · {count} 次執行",
+        "runsFirstLast": "首次於 {first}，最後於 {last}"
       },
       "unfold": {
         "back": "重新傳送資料",
@@ -31227,7 +31248,8 @@
         "irregular": "{stream} 變動過於不規則，無法計算平時水準。",
         "noData": "AutoObserve 尚無 {stream} 的歷史資料，因此它沒有平時水準。",
         "approximate": "平時水準為近似值：部分歷史資料缺失。"
-      }
+      },
+      "copyId": "複製 ID"
     }
   },
   "autoobserveLive": {
@@ -31397,7 +31419,8 @@
         "alertNotifyFailedNoCounts": "{monitor} 已觸發，且其通知失敗。",
         "alertStreamGone": "{monitor} 持續失敗，因為其串流不存在",
         "alertFieldGone": "{monitor} 持續失敗，因為它使用的欄位不存在",
-        "other": "我發現了一些這個頁面尚無法顯示的內容"
+        "other": "我發現了一些這個頁面尚無法顯示的內容",
+        "quotedName": "「{name}」"
       },
       "detail": {
         "cell": "{check}：{state}",
@@ -31412,7 +31435,7 @@
       "neverFired": "從未觸發",
       "lastFired": "上次觸發：{time}",
       "accept": "接受",
-      "dismiss": "略過…",
+      "dismiss": "略過",
       "accepted": "已在此預覽中接受；未傳送任何內容",
       "dismissed": "已在此預覽中略過；未傳送任何內容",
       "loading": "正在載入建議",
@@ -34405,7 +34428,7 @@
     "actions": {
       "openInLogs": "在日誌中開啟",
       "openInCalibration": "在警示校準中開啟",
-      "dismiss": "忽略…"
+      "dismiss": "略過"
     },
     "note": {
       "reviewQuery": "開啟警示編輯器並定位至查詢。在您儲存前，不會儲存任何內容。",
@@ -34705,7 +34728,7 @@
       "openInCalibration": "在警示校準中開啟",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "詢問管理員",
-      "dismiss": "忽略…",
+      "dismiss": "略過",
       "markIntendedReport": "標記為預期報表",
       "reviewAndMarkIntendedReports": "檢閱並標記為預期報表",
       "undo": "復原",

@@ -4882,6 +4882,45 @@ describe("AlertList - first run and the alert library", () => {
     await flushPromises();
     expect(emptyState(wrapper).props("filtered")).toBe(false);
     expect(wrapper.find('[data-test="alert-list-empty-new-alert"]').exists()).toBe(true);
+    // Its "—" tiles say on hover that there is nothing to count, not that a load failed.
+    await wrapper.get('[data-test="alert-summary-firing"]').trigger("pointerover");
+    expect(String(wrapper.vm.dashTip?.reason)).toBe("No alerts to count here");
+    wrapper.vm.statusUnavailable = true;
+    await wrapper.get('[data-test="alert-summary-firing"]').trigger("pointerover");
+    expect(String(wrapper.vm.dashTip?.reason)).toBe("Couldn't load alert status");
+    await wrapper.get('[data-test="alert-summary-total"]').trigger("pointerover");
+    expect(String(wrapper.vm.dashTip?.reason)).toBe("No alerts to count here");
+    wrapper.vm.statusUnavailable = false;
+    // With other folders in the org, an empty folder is no first run: it points to them.
+    const searchAllFolders = '[data-test="alert-list-empty-search-all-folders"]';
+    const folders = (store.state as any).organizationData.foldersByType;
+    (store.state as any).organizationData.foldersByType = {
+      ...folders,
+      alerts: [{ folderId: "default" }, { folderId: "ops" }],
+    };
+    wrapper.vm.searchAcrossFolders = false;
+    await flushPromises();
+    wrapper.vm.allAlerts = [];
+    wrapper.vm.filteredResults = [];
+    await flushPromises();
+    expect(wrapper.find(searchAllFolders).exists()).toBe(true);
+    expect(wrapper.find('[data-test="alert-list-empty-new-alert"]').exists()).toBe(false);
+    // Clearing the tile keeps the folder state and its way to other folders; adding one here takes its place.
+    await wrapper.get('[data-test="alert-list-empty-show-all"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find(searchAllFolders).exists()).toBe(true);
+    expect(wrapper.find('[data-test="alert-list-empty-show-all"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="alert-list-empty-new-alert"]').exists()).toBe(true);
+    // An org with no templates still holds alerts in other folders, so the folder state wins.
+    const templates = wrapper.vm.templates;
+    wrapper.vm.templates = [];
+    await flushPromises();
+    expect(wrapper.find(searchAllFolders).exists()).toBe(true);
+    wrapper.vm.templates = templates;
+    await flushPromises();
+    await wrapper.get(searchAllFolders).trigger("click");
+    expect(wrapper.vm.searchAcrossFolders).toBe(true);
+    (store.state as any).organizationData.foldersByType = folders;
   });
 
   it("scopes the quiet state to the alert type the toggle narrowed the rows to", async () => {

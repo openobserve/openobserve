@@ -540,7 +540,8 @@ export const convertServiceGraphToTree = (
     };
   }
 
-  // ECharts tree needs a single root - create virtual root if multiple trees
+  // ECharts tree needs a single root - create virtual root if multiple trees.
+  // ECharts still draws an edge from it to each root, so hide those (blur state too).
   const finalTreeData =
     treeData.length > 1
       ? [
@@ -549,7 +550,11 @@ export const convertServiceGraphToTree = (
             symbolSize: 1,
             itemStyle: { opacity: 0 },
             label: { show: false },
-            children: treeData,
+            children: treeData.map((root: any) => ({
+              ...root,
+              lineStyle: { ...root.lineStyle, opacity: 0 },
+              blur: { ...root.blur, lineStyle: { opacity: 0 } },
+            })),
           },
         ]
       : treeData;

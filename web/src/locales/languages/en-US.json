@@ -11783,7 +11783,7 @@
       }
     },
     "dismiss": {
-      "button": "Dismiss…",
+      "button": "Dismiss",
       "title": "Dismiss finding on {alert}",
       "alertFallback": "this alert",
       "scopeUntil": "Hidden for everyone in {org} until {date}, then shown again if it still fails. Recorded with your name and reason. Undo from Dismissed.",
@@ -13225,6 +13225,8 @@
       "loadingCorrelatedTraces": "Loading correlated traces...",
       "disambiguationChangedMessage": "The service discovery configuration (disambiguation fields) was changed after this incident was created.",
       "noActivityYet": "No activity yet",
+      "noActiveDescription": "Every incident in this organization is resolved. Choose Resolved or All to see them.",
+      "noActiveLoadedDescription": "The latest {count} incidents are all resolved. Choose Resolved or All to see them.",
       "eventsAndCommentsAppearHere": "Events and comments will appear here",
       "scrollToTop": "Scroll to top",
       "scrollToBottom": "Scroll to bottom",
@@ -13344,9 +13346,9 @@
       "rawPayloadError": "Failed to load the raw payload for this alert",
       "externalSourceTooltip": "Triggered by external alert source(s)",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "Dimensions",
-      "correlatedBySemanticGroups": "Dimensions",
-      "correlatedByAlertId": "Alert ID",
+      "correlatedByServiceDiscovery": "Same service",
+      "correlatedBySemanticGroups": "Shared labels",
+      "correlatedByAlertId": "Same alert",
       "errorLoading": "Failed to load incidents",
       "statusUpdated": "Incident status updated",
       "statusUpdateFailed": "Failed to update incident status",
@@ -13710,7 +13712,14 @@
         "justNow": "just now",
         "minuteAgo": "{count} minute ago | {count} minutes ago",
         "hourAgo": "{count} hour ago | {count} hours ago",
-        "dayAgo": "{count} day ago | {count} days ago"
+        "dayAgo": "{count} day ago | {count} days ago",
+        "runSteps": "{badge} · {count} step | {badge} · {count} steps",
+        "runAnalyzed": "Analyzed the incident",
+        "runAnalyzedAgain": "Analyzed the incident again",
+        "runAnalyzing": "Analyzing the incident",
+        "runReplaced": "Replaced by a newer analysis",
+        "showSteps": "Show steps",
+        "hideSteps": "Hide steps"
       },
       "byAssistant": "Incident analysis · by {product}",
       "rcaLight": {
@@ -14005,7 +14014,12 @@
       "liveQuietSome": "{quiet} of {total} alert quiet now | {quiet} of {total} alerts quiet now",
       "linkedCase": "Linked case | {n} linked cases",
       "linkedCaseUnavailable": "Case unavailable",
-      "linkedCaseTip": "Escalated from {n} security cases"
+      "linkedCaseTip": "Escalated from {n} security cases",
+      "correlatedByFinding": "AutoObserve finding",
+      "triggerLabel": "{key}: {value}",
+      "triggerLabelKey": "{key}:",
+      "findingStreamType": "Stream type",
+      "findingStreamName": "Stream name"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -16497,7 +16511,12 @@
       "noMatchYet": "No match yet",
       "noMatchTooltip": "It checks each event as it arrives and notifies on the first match.",
       "notified": "Notified"
-    }
+    },
+    "noAlertsThisFolder": "No alerts in this folder",
+    "noAlertsThisFolderDescription": "This folder has no alerts yet. Search all folders, or clear the filter to add one here.",
+    "noAlertsThisFolderAddDescription": "This folder has no alerts yet. Search all folders, or add one here.",
+    "searchAllFoldersAction": "Search all folders",
+    "tileNoAlerts": "No alerts to count here"
   },
   "alert_dependencies": {
     "actionOpen": "Open",
@@ -32304,7 +32323,9 @@
         "analyzed": "Analysis finished",
         "analysisFailed": "Analysis stopped",
         "by": "by {user}",
-        "now": "Now"
+        "now": "Now",
+        "analyzedRuns": "Analysis finished · {count} run | Analysis finished · {count} runs",
+        "runsFirstLast": "first at {first}, last at {last}"
       },
       "unfold": {
         "back": "Sending data again",
@@ -32344,7 +32365,8 @@
         "irregular": "{stream} is too irregular for a usual level.",
         "noData": "AutoObserve has no history for {stream} yet, so it has no usual level.",
         "approximate": "The usual level is approximate: some of its history is missing."
-      }
+      },
+      "copyId": "Copy ID"
     }
   },
   "autoobserveLive": {
@@ -32514,7 +32536,8 @@
         "alertNotifyFailedNoCounts": "{monitor} fired, and its notifications failed.",
         "alertStreamGone": "{monitor} keeps failing because its stream doesn't exist",
         "alertFieldGone": "{monitor} keeps failing because a field it uses doesn't exist",
-        "other": "I found something this page can't show yet"
+        "other": "I found something this page can't show yet",
+        "quotedName": "“{name}”"
       },
       "detail": {
         "cell": "{check}: {state}",
@@ -32529,7 +32552,7 @@
       "neverFired": "Never fired",
       "lastFired": "Last fired {time}",
       "accept": "Accept",
-      "dismiss": "Dismiss…",
+      "dismiss": "Dismiss",
       "accepted": "Accepted in this preview; nothing was sent",
       "dismissed": "Dismissed in this preview; nothing was sent",
       "loading": "Loading suggestions",
@@ -35522,7 +35545,7 @@
     "actions": {
       "openInLogs": "Open in Logs",
       "openInCalibration": "Open in Alert calibration",
-      "dismiss": "Dismiss…"
+      "dismiss": "Dismiss"
     },
     "note": {
       "reviewQuery": "Opens the alert editor at the query. Nothing is saved until you save.",
@@ -35822,7 +35845,7 @@
       "openInCalibration": "Open in Alert calibration",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "Ask admins",
-      "dismiss": "Dismiss…",
+      "dismiss": "Dismiss",
       "markIntendedReport": "Mark as intended report",
       "reviewAndMarkIntendedReports": "Review and mark as intended reports",
       "undo": "Undo",

@@ -660,6 +660,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :visible="activeTab === 'activity'"
                 :refresh-trigger="timelineRefreshTrigger"
                 :format-time="momentOf"
+                :format-span="spanOf"
               />
               <div v-if="activeTab === 'serviceGraph'" class="absolute inset-0 flex flex-col">
                 <IncidentUnfoldGraph :incident="incidentDetails" />
@@ -1282,6 +1283,7 @@ import {
 } from "@/utils/incidents/incidentUnfold";
 import {
   incidentMoment,
+  incidentSpan,
   incidentUntil,
   servicesAffected,
 } from "@/utils/incidents/incidentOverview";
@@ -1575,6 +1577,8 @@ export default defineComponent({
 
     const zone = computed(() => incidentZone(store.state.timezone));
     const momentOf = (us: number) => incidentMoment(t, zone.value, us, nowMicros.value);
+    const spanOf = (fromUs: number, toUs: number) =>
+      String(incidentSpan(t, zone.value, fromUs, toUs, nowMicros.value));
     const alertListRows = computed(() => liveRowsOf(alertRows.data.value));
     const locale = getIntlLocale();
 
@@ -2289,7 +2293,7 @@ export default defineComponent({
     // Watch for URL route parameter
     watch(
       () => router.currentRoute.value.params.id,
-      (incidentIdFromUrl) => {
+      (incidentIdFromUrl, previousId) => {
         if (incidentIdFromUrl && typeof incidentIdFromUrl === "string") {
           // Load incident from URL route parameter
           // Validate incident ID format (e.g., UUID validation)
@@ -2297,6 +2301,8 @@ export default defineComponent({
             // `?tab=<tab>` opens the page on that tab (`incidentAnalysis` from the list's AI analysis cell).
             // The key is consumed once: dropping it keeps a later reload on the tab the user chose.
             const { tab, ...restQuery } = router.currentRoute.value.query;
+            // The page is reused across incidents, so another incident opens on the first tab.
+            if (previousId && previousId !== incidentIdFromUrl) activeTab.value = tabOrder.value[0];
             if (tab !== undefined) {
               if (isIncidentTab(tab)) {
                 activeTab.value = tab;
@@ -2788,6 +2794,8 @@ export default defineComponent({
 
     // Humanize key_type for display
     const getCorrelationMethodLabel = (keyType: string | undefined) => {
+      // A finding opens its own incident, so no alert rule correlated it.
+      if (isFinding.value) return t("alerts.incidents.correlatedByFinding");
       switch (keyType?.toLowerCase()) {
         case "primary":
           return t("alerts.incidents.correlatedByServiceDiscovery");
@@ -2806,6 +2814,7 @@ export default defineComponent({
       zone,
       nowMicros,
       momentOf,
+      spanOf,
       services,
       shownServices,
       moreServices,

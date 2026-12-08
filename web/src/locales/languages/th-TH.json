@@ -11783,7 +11783,7 @@
       }
     },
     "dismiss": {
-      "button": "ซ่อน…",
+      "button": "ปิด",
       "title": "ซ่อนผลการปรับเทียบบน {alert}",
       "alertFallback": "การแจ้งเตือนนี้",
       "scopeUntil": "ซ่อนสำหรับทุกคนใน {org} จนถึง {date} แล้วจะแสดงอีกครั้งหากยังล้มเหลวอยู่ บันทึกพร้อมชื่อและเหตุผลของคุณ เลิกทำได้จากซ่อนแล้ว",
@@ -12956,6 +12956,8 @@
       "loadingCorrelatedTraces": "Loading correlated traces...",
       "disambiguationChangedMessage": "The service discovery configuration (disambiguation fields) was changed after this incident was created.",
       "noActivityYet": "No activity yet",
+      "noActiveDescription": "ทุกเหตุการณ์ขัดข้องในองค์กรนี้ได้รับการแก้ไขแล้ว เลือก แก้ไขแล้ว หรือ ทั้งหมด เพื่อดู",
+      "noActiveLoadedDescription": "เหตุการณ์ขัดข้องล่าสุด {count} รายการได้รับการแก้ไขแล้วทั้งหมด เลือก แก้ไขแล้ว หรือ ทั้งหมด เพื่อดู",
       "eventsAndCommentsAppearHere": "Events and comments will appear here",
       "scrollToTop": "Scroll to top",
       "scrollToBottom": "Scroll to bottom",
@@ -13075,9 +13077,9 @@
       "rawPayloadError": "Failed to load the raw payload for this alert",
       "externalSourceTooltip": "Triggered by external alert source(s)",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "Dimensions",
-      "correlatedBySemanticGroups": "Dimensions",
-      "correlatedByAlertId": "Alert ID",
+      "correlatedByServiceDiscovery": "บริการเดียวกัน",
+      "correlatedBySemanticGroups": "ป้ายกำกับที่ใช้ร่วมกัน",
+      "correlatedByAlertId": "การแจ้งเตือนเดียวกัน",
       "errorLoading": "Failed to load incidents",
       "statusUpdated": "Incident status updated",
       "statusUpdateFailed": "Failed to update incident status",
@@ -13441,7 +13443,14 @@
         "justNow": "just now",
         "minuteAgo": "{count} minute ago | {count} minutes ago",
         "hourAgo": "{count} hour ago | {count} hours ago",
-        "dayAgo": "{count} day ago | {count} days ago"
+        "dayAgo": "{count} day ago | {count} days ago",
+        "runSteps": "{badge} · {count} ขั้นตอน | {badge} · {count} ขั้นตอน",
+        "runAnalyzed": "วิเคราะห์เหตุการณ์ขัดข้องแล้ว",
+        "runAnalyzedAgain": "วิเคราะห์เหตุการณ์ขัดข้องอีกครั้งแล้ว",
+        "runAnalyzing": "กำลังวิเคราะห์เหตุการณ์ขัดข้อง",
+        "runReplaced": "ถูกแทนที่ด้วยการวิเคราะห์ที่ใหม่กว่า",
+        "showSteps": "แสดงขั้นตอน",
+        "hideSteps": "ซ่อนขั้นตอน"
       },
       "byAssistant": "การวิเคราะห์เหตุการณ์ขัดข้อง · โดย {product}",
       "rcaLight": {
@@ -13736,7 +13745,12 @@
       "liveQuietSome": "{quiet} จาก {total} การแจ้งเตือนที่ปิดเสียงอยู่ตอนนี้ | {quiet} จาก {total} การแจ้งเตือนที่ปิดเสียงอยู่ตอนนี้",
       "linkedCase": "เคสที่เชื่อมโยง | เคสที่เชื่อมโยง {n} เคส",
       "linkedCaseUnavailable": "เคสไม่พร้อมใช้งาน",
-      "linkedCaseTip": "ถูกยกระดับมาจากเคสความปลอดภัย {n} เคส"
+      "linkedCaseTip": "ถูกยกระดับมาจากเคสความปลอดภัย {n} เคส",
+      "correlatedByFinding": "ข้อค้นพบจาก AutoObserve",
+      "triggerLabel": "{key}: {value}",
+      "triggerLabelKey": "{key}:",
+      "findingStreamType": "ประเภทสตรีม",
+      "findingStreamName": "ชื่อสตรีม"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -15386,7 +15400,12 @@
     "siemDetection": {
       "notice": "การแจ้งเตือนนี้เป็นการตรวจจับของ Security คิวรีของการแจ้งเตือนถูกคอมไพล์จากกฎ Sigma ดังนั้นกฎ สตรีม และกำหนดเวลาจะต้องแก้ไขใน Security ซึ่งช่วยให้กฎและคิวรีสอดคล้องกันเสมอ",
       "open": "แก้ไขใน Security"
-    }
+    },
+    "noAlertsThisFolder": "ไม่มีการแจ้งเตือนในโฟลเดอร์นี้",
+    "noAlertsThisFolderDescription": "โฟลเดอร์นี้ยังไม่มีการแจ้งเตือน ค้นหาในทุกโฟลเดอร์ หรือล้างตัวกรองเพื่อเพิ่มการแจ้งเตือนที่นี่",
+    "noAlertsThisFolderAddDescription": "โฟลเดอร์นี้ยังไม่มีการแจ้งเตือน ค้นหาในทุกโฟลเดอร์ หรือเพิ่มการแจ้งเตือนที่นี่",
+    "searchAllFoldersAction": "ค้นหาในทุกโฟลเดอร์",
+    "tileNoAlerts": "ไม่มีการแจ้งเตือนให้นับในส่วนนี้"
   },
   "alert_dependencies": {
     "actionOpen": "Open",
@@ -31190,7 +31209,9 @@
         "analyzed": "การวิเคราะห์เสร็จสิ้น",
         "analysisFailed": "การวิเคราะห์หยุดลง",
         "by": "โดย {user}",
-        "now": "ตอนนี้"
+        "now": "ตอนนี้",
+        "analyzedRuns": "การวิเคราะห์เสร็จสิ้น · {count} การทำงาน | การวิเคราะห์เสร็จสิ้น · {count} การทำงาน",
+        "runsFirstLast": "ครั้งแรกเมื่อ {first}, ครั้งล่าสุดเมื่อ {last}"
       },
       "unfold": {
         "back": "กลับมาส่งข้อมูลอีกครั้ง",
@@ -31230,7 +31251,8 @@
         "irregular": "{stream} มีความไม่สม่ำเสมอเกินไปจนไม่มีระดับปกติ",
         "noData": "AutoObserve ยังไม่มีประวัติของ {stream} จึงยังไม่มีระดับปกติ",
         "approximate": "ระดับปกติเป็นเพียงค่าประมาณ: ประวัติบางส่วนหายไป"
-      }
+      },
+      "copyId": "คัดลอก ID"
     }
   },
   "autoobserveLive": {
@@ -31400,7 +31422,8 @@
         "alertNotifyFailedNoCounts": "{monitor} ถูกทริกเกอร์แล้ว และการแจ้งเตือนล้มเหลว.",
         "alertStreamGone": "{monitor} ล้มเหลวซ้ำ ๆ เพราะสตรีมของมันไม่มีอยู่",
         "alertFieldGone": "{monitor} ล้มเหลวซ้ำ ๆ เพราะฟิลด์ที่ใช้งานไม่มีอยู่",
-        "other": "พบสิ่งที่หน้านี้ยังแสดงไม่ได้ในขณะนี้"
+        "other": "พบสิ่งที่หน้านี้ยังแสดงไม่ได้ในขณะนี้",
+        "quotedName": "“{name}”"
       },
       "detail": {
         "cell": "{check}: {state}",
@@ -31415,7 +31438,7 @@
       "neverFired": "ไม่เคยถูกทริกเกอร์",
       "lastFired": "แจ้งเตือนล่าสุดเมื่อ {time}",
       "accept": "ยอมรับ",
-      "dismiss": "ไม่สนใจ…",
+      "dismiss": "ปิด",
       "accepted": "ยอมรับแล้วในตัวอย่างนี้; ไม่มีการส่งข้อมูลใด ๆ",
       "dismissed": "ไม่สนใจแล้วในตัวอย่างนี้; ไม่มีการส่งข้อมูลใด ๆ",
       "loading": "กำลังโหลดคำแนะนำ",
@@ -34408,7 +34431,7 @@
     "actions": {
       "openInLogs": "เปิดในล็อก",
       "openInCalibration": "เปิดในการปรับเทียบการแจ้งเตือน",
-      "dismiss": "ปิด…"
+      "dismiss": "ปิด"
     },
     "note": {
       "reviewQuery": "เปิดตัวแก้ไขการแจ้งเตือนที่คิวรี ยังไม่มีการบันทึกจนกว่าคุณจะบันทึก",
@@ -34708,7 +34731,7 @@
       "openInCalibration": "เปิดในการปรับเทียบการแจ้งเตือน",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "ถามผู้ดูแลระบบ",
-      "dismiss": "ปิด…",
+      "dismiss": "ปิด",
       "markIntendedReport": "ทำเครื่องหมายเป็นรายงานที่ต้องการ",
       "reviewAndMarkIntendedReports": "ตรวจสอบและทำเครื่องหมายเป็นรายงานที่ต้องการ",
       "undo": "เลิกทำ",

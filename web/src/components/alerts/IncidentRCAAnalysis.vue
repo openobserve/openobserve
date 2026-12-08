@@ -1201,8 +1201,9 @@ const ask = () => {
     chipName: t("alerts.incidents.rcaAsk.chip", { run: runLabel }),
     newChat: true,
     autoSend: false,
-    // No incident or run keys: they would route the chat to the RCA agent (J5).
-    context: { currentPage: "incidents", org_id: props.orgId },
+    // A finished run takes no messages; the server gives Investigator this incident's analysis.
+    agent: "sre",
+    context: { currentPage: "incidents", org_id: props.orgId, incident_id: props.incidentId },
   });
 };
 
