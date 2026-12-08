@@ -91,13 +91,13 @@ pub async fn search(
         if is_default_query_limit_exceeded(json_rows.len(), &sql) {
             json_rows.truncate(default_query_limit);
         }
+        // A query function written for real rows would fail on `{}`, so it never sees one.
+        if !sql.keeps_empty_rows || !query_fn.is_empty() {
+            json_rows.retain(|row| !row.is_empty());
+        }
 
         let sources: Vec<json::Value> = if query_fn.is_empty() {
-            json_rows
-                .into_iter()
-                .filter(|v| !v.is_empty())
-                .map(json::Value::Object)
-                .collect()
+            json_rows.into_iter().map(json::Value::Object).collect()
         } else {
             // compile vrl function & apply the same before returning the response
             let input_fn = query_fn.trim();
@@ -125,11 +125,8 @@ pub async fn search(
                 Some(program) => {
                     let mut vrl_errors = transform::VrlRunErrors::default();
                     let out = if apply_over_hits {
-                        let rows: Vec<json::Value> = json_rows
-                            .into_iter()
-                            .filter(|v| !v.is_empty())
-                            .map(json::Value::Object)
-                            .collect();
+                        let rows: Vec<json::Value> =
+                            json_rows.into_iter().map(json::Value::Object).collect();
                         let row_count = rows.len();
                         let (ret_val, err) = transform::apply_vrl_fn_checked(
                             &mut runtime,
@@ -158,7 +155,6 @@ pub async fn search(
                     } else {
                         json_rows
                             .into_iter()
-                            .filter(|v| !v.is_empty())
                             .filter_map(|hit| {
                                 let (ret_val, err) = transform::apply_vrl_row_checked(
                                     &mut runtime,
@@ -185,11 +181,7 @@ pub async fn search(
                     }
                     out
                 }
-                None => json_rows
-                    .into_iter()
-                    .filter(|v| !v.is_empty())
-                    .map(json::Value::Object)
-                    .collect(),
+                None => json_rows.into_iter().map(json::Value::Object).collect(),
             }
         };
 

@@ -38,7 +38,7 @@ use infra::{
 use proto::cluster_rpc::SearchQuery;
 use regex::Regex;
 use sqlparser::{
-    ast::{Statement, VisitMut},
+    ast::{GroupByExpr, SetExpr, Statement, VisitMut},
     dialect::PostgreSqlDialect,
     parser::Parser,
 };
@@ -76,6 +76,8 @@ pub struct Sql {
     pub offset: i64,
     pub time_range: (i64, i64),
     pub group_by: Vec<String>,
+    /// Return an all-NULL row instead of dropping it.
+    pub keeps_empty_rows: bool,
     /// One entry per ORDER BY key, named by the column, alias or ordinal target it sorts on,
     /// else by its expression text. Empty only when the query has no ORDER BY.
     pub order_by: Vec<(String, OrderBy)>,
@@ -197,6 +199,7 @@ impl Sql {
             .cloned()
             .collect::<Vec<_>>();
         let group_by = column_visitor.group_by;
+        let keeps_empty_rows = keeps_empty_rows_for(&statement, search_event_type.as_ref());
         let mut order_by = column_visitor.order_by;
 
         // check if need sort by time
@@ -307,6 +310,7 @@ impl Sql {
             offset,
             time_range: (query.start_time, query.end_time),
             group_by,
+            keeps_empty_rows,
             order_by,
             histogram_interval,
             timezone: query.timezone.clone(),
@@ -387,6 +391,33 @@ fn is_read_only_sql_statement(statement: &Statement) -> bool {
         Statement::Explain { statement, .. } => is_read_only_sql_statement(statement),
         _ => false,
     }
+}
+
+// Alerts count hits and derived streams ingest them, so an empty row would change them.
+fn keeps_empty_rows_for(
+    statement: &Statement,
+    search_event_type: Option<&SearchEventType>,
+) -> bool {
+    is_grouping_select(statement)
+        && !matches!(
+            search_event_type,
+            Some(SearchEventType::Alerts | SearchEventType::DerivedStream)
+        )
+}
+
+// An aggregate without GROUP BY (e.g. max(x) over no rows) is not a group; its empty row is noise.
+fn is_grouping_select(statement: &Statement) -> bool {
+    let Statement::Query(query) = statement else {
+        return false;
+    };
+    let SetExpr::Select(select) = query.body.as_ref() else {
+        return false;
+    };
+    select.distinct.is_some()
+        || match &select.group_by {
+            GroupByExpr::All(_) => true,
+            GroupByExpr::Expressions(exprs, _) => !exprs.is_empty(),
+        }
 }
 
 fn finalize_schemas(
@@ -535,6 +566,57 @@ mod tests {
             ..Default::default()
         };
         Sql::new(&query, "ops", StreamType::Logs, None).await
+    }
+
+    fn parse(sql: &str) -> Statement {
+        Parser::parse_sql(&PostgreSqlDialect {}, sql)
+            .unwrap()
+            .pop()
+            .unwrap()
+    }
+
+    #[test]
+    fn distinct_and_group_by_keep_empty_rows() {
+        for sql in [
+            r#"SELECT DISTINCT http_route FROM "t""#,
+            r#"SELECT a, b, count(*) FROM "t" GROUP BY a, b"#,
+            r#"SELECT a FROM "t" GROUP BY ALL"#,
+            r#"SELECT a + b AS ab, count(*) FROM "t" GROUP BY a + b"#,
+        ] {
+            assert!(is_grouping_select(&parse(sql)), "{sql}");
+        }
+    }
+
+    #[test]
+    fn plain_selects_and_bare_aggregates_drop_empty_rows() {
+        for sql in [
+            r#"SELECT http_route FROM "t""#,
+            r#"SELECT max(x) FROM "t" WHERE 1 = 0"#,
+            r#"SELECT count(DISTINCT x) FROM "t""#,
+            r#"SELECT max(x) FROM (SELECT DISTINCT x FROM "t")"#,
+            r#"EXPLAIN SELECT DISTINCT x FROM "t""#,
+        ] {
+            assert!(!is_grouping_select(&parse(sql)), "{sql}");
+        }
+    }
+
+    #[test]
+    fn alerts_and_derived_streams_never_keep_empty_rows() {
+        let stmt = parse(r#"SELECT DISTINCT route FROM "t""#);
+        for (event, keeps) in [
+            (None, true),
+            (Some(SearchEventType::UI), true),
+            (Some(SearchEventType::Dashboards), true),
+            (Some(SearchEventType::Reports), true),
+            (Some(SearchEventType::Alerts), false),
+            (Some(SearchEventType::DerivedStream), false),
+        ] {
+            assert_eq!(
+                keeps_empty_rows_for(&stmt, event.as_ref()),
+                keeps,
+                "{event:?}"
+            );
+        }
     }
 
     fn refused_as(result: Result<Sql, Error>) -> ErrorCodes {

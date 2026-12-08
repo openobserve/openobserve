@@ -436,6 +436,7 @@ mod tests {
             offset: 0,
             time_range: (0, 0),
             group_by: vec![],
+            keeps_empty_rows: false,
             order_by: vec![],
             histogram_interval: None,
             timezone: None,
