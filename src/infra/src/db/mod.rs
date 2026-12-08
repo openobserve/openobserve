@@ -480,6 +480,37 @@ pub async fn update_on<C: ConnectionTrait>(
     Ok(())
 }
 
+/// Makes `op` (INSERT, UPDATE or DELETE) on `table` fail where `column` is `value`, or undoes it.
+#[cfg(any(test, feature = "test-utils"))]
+pub async fn fail_writes_for_test(op: &str, table: &str, column: &str, value: &str, fail: bool) {
+    use sea_orm::ConnectionTrait;
+
+    let conn = get_orm_client_rw().await;
+    let name = format!("fail_{}_{table}_{column}_{value}", op.to_ascii_lowercase())
+        .replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+    let (row, returned) = match op {
+        "INSERT" => ("NEW", "NEW"),
+        "UPDATE" => ("OLD", "NEW"),
+        _ => ("OLD", "OLD"),
+    };
+    let sql = match (conn.get_database_backend(), fail) {
+        (sea_orm::DatabaseBackend::Postgres, true) => format!(
+            "CREATE FUNCTION {name}() RETURNS trigger AS $$ BEGIN IF {row}.{column} = '{value}' \
+             THEN RAISE EXCEPTION 'forced'; END IF; RETURN {returned}; END $$ LANGUAGE plpgsql; \
+             CREATE TRIGGER {name} BEFORE {op} ON {table} FOR EACH ROW EXECUTE FUNCTION {name}();"
+        ),
+        (sea_orm::DatabaseBackend::Postgres, false) => {
+            format!("DROP TRIGGER {name} ON {table}; DROP FUNCTION {name}();")
+        }
+        (_, true) => format!(
+            "CREATE TRIGGER {name} BEFORE {op} ON {table} WHEN {row}.{column} = '{value}' \
+             BEGIN SELECT RAISE(ABORT, 'forced'); END;"
+        ),
+        (_, false) => format!("DROP TRIGGER {name};"),
+    };
+    conn.execute_unprepared(&sql).await.expect("test trigger");
+}
+
 pub(crate) fn value_revision(value: &[u8]) -> u64 {
     let mut hasher = DefaultHasher::new();
     value.hash(&mut hasher);

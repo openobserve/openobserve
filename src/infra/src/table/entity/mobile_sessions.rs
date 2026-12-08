@@ -16,6 +16,7 @@ pub struct Model {
     pub access_expires_at: i64,
     #[sea_orm(unique)]
     pub refresh_hash: String,
+    #[sea_orm(unique)]
     pub prev_refresh_hash: Option<String>,
     pub refresh_expires_at: i64,
     pub created_at: i64,

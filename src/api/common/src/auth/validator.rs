@@ -202,6 +202,8 @@ pub struct AuthValidationResult {
     pub delegation: Option<super::delegation::DelegatedCaller>,
     /// Set only for an MCP OAuth access token that passed the grant check.
     pub mcp: Option<openobserve_core::mcp_oauth::McpCaller>,
+    /// Set only for an admitted `o2m.` token; `auth_middleware` checks its proof (A2b-R2).
+    pub mobile: Option<super::mobile::MobileAuth>,
 }
 
 /// What a password comparison decided, once the lockout policy has had its say.
@@ -340,6 +342,7 @@ async fn authorize_validated(
                 token_name: None,
                 mcp: None,
                 delegation: None,
+                mobile: None,
             });
         }
 
@@ -363,6 +366,7 @@ async fn authorize_validated(
                 token_name,
                 mcp: None,
                 delegation: None,
+                mobile: None,
             })
         } else {
             Err(AuthError::RoleRefused {
@@ -1392,6 +1396,7 @@ pub async fn validator_aws(req_data: &RequestData) -> Result<AuthValidationResul
                                 token_name: None,
                                 mcp: None,
                                 delegation: None,
+                                mobile: None,
                             })
                         } else {
                             Err(AuthError::Unauthorized("Unauthorized Access".to_string()))
@@ -1446,6 +1451,7 @@ pub async fn validator_gcp(req_data: &RequestData) -> Result<AuthValidationResul
                             token_name: None,
                             mcp: None,
                             delegation: None,
+                            mobile: None,
                         })
                     } else {
                         Err(AuthError::Unauthorized("Unauthorized Access".to_string()))
@@ -1530,6 +1536,7 @@ pub async fn validator_rum(req_data: &RequestData) -> Result<AuthValidationResul
                         token_name: None,
                         mcp: None,
                         delegation: None,
+                        mobile: None,
                     })
                 } else {
                     Ok(AuthValidationResult {
@@ -1539,6 +1546,7 @@ pub async fn validator_rum(req_data: &RequestData) -> Result<AuthValidationResul
                         token_name: None,
                         mcp: None,
                         delegation: None,
+                        mobile: None,
                     })
                 }
             }
@@ -1625,6 +1633,19 @@ async fn oo_validator_internal(
             return super::delegation::validate_mcp(req_data, auth_info, token, path_prefix).await;
         }
         let result = super::delegation::validate_delegated(
+            token,
+            req_data.uri.path(),
+            path_prefix,
+            &req_data.method,
+        )
+        .await?;
+        super::delegation::authorize(result, auth_info).await
+    } else if let Some(token) = auth_str
+        .strip_prefix("Bearer ")
+        .map(str::trim)
+        .filter(|token| token.starts_with(config::meta::oncall::pairing::ACCESS_PREFIX))
+    {
+        let result = super::mobile::validate_mobile(
             token,
             req_data.uri.path(),
             path_prefix,
@@ -4113,6 +4134,7 @@ CN5lTowpVXP2OIiiNTGa75Fj
             token_name: None,
             delegation: None,
             mcp: None,
+            mobile: None,
         };
         let (mcp, rest, person) = ("mcp_endpoint/mcp", "mcp_endpoint/streams", UserRole::Admin);
         for (path, on, (allow, sso), role, refused) in [
@@ -4415,9 +4437,10 @@ CN5lTowpVXP2OIiiNTGa75Fj
         }
     }
 
-    /// A2a-R12: until the allow-list lands (A2b), an `o2m.` bearer opens no org route.
+    /// A2b-R2: without `enterprise` an `o2m.` bearer stays 401, even on an allow-listed route.
+    #[cfg(not(feature = "enterprise"))]
     #[tokio::test]
-    async fn an_o2m_bearer_token_is_refused_on_org_routes() {
+    async fn an_o2m_bearer_token_is_refused_without_enterprise() {
         let req_data = RequestData {
             route: None,
             uri: "/api/default/oncall/my/devices".parse::<Uri>().unwrap(),

@@ -13,34 +13,46 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-//! The mobile app's routes outside `auth_middleware`: pair by code (3) and sign out (6).
+//! The app's routes outside `auth_middleware` (3, 4, 5, 6) and the proof step of its `o2m.` calls.
 
 #[cfg(feature = "enterprise")]
 use std::sync::LazyLock;
 #[cfg(any(feature = "enterprise", test))]
 use std::time::Duration;
 
-use axum::{Extension, extract::Request, response::Response};
 #[cfg(feature = "enterprise")]
-use axum::{Json, response::IntoResponse};
+use axum::http::request::Parts;
+use axum::{Extension, extract::Request, response::Response};
 #[cfg(any(feature = "enterprise", test))]
 use axum::{
+    Json,
     body::{Body, Bytes},
     extract::OriginalUri,
-    http::{HeaderMap, StatusCode, header},
+    http::{Extensions, HeaderMap, StatusCode, Uri, header},
+    response::IntoResponse,
 };
 #[cfg(not(feature = "enterprise"))]
 use common::meta::http::HttpResponse as MetaHttpResponse;
 #[cfg(any(feature = "enterprise", test))]
+use common::meta::user::TokenValidationResponse;
+#[cfg(feature = "enterprise")]
+use config::meta::oncall::pairing::MAX_MOBILE_CALL_BODY_BYTES;
+#[cfg(any(feature = "enterprise", test))]
 use config::meta::oncall::pairing::{
-    ACCESS_PREFIX, ClaimDecision, MAX_PAIR_BODY_BYTES, MobileSession,
-    PAIR_CALLS_PER_CODE_PER_MINUTE, PAIR_CALLS_PER_IP_PER_MINUTE, PairingRow, REFRESH_PREFIX,
-    TOKEN_BYTES, claim_decision, hash_secret, new_secret, state,
+    ACCESS_PREFIX, ACCESS_TTL_SECS, ClaimDecision, LOGIN_CALLS_PER_IP_PER_MINUTE,
+    MAX_PAIR_BODY_BYTES, MobileSession, PAIR_CALLS_PER_CODE_PER_MINUTE,
+    PAIR_CALLS_PER_IP_PER_MINUTE, PairingRow, ProofError, REFRESH_PREFIX, SessionDevice,
+    TOKEN_BYTES, TOKEN_CALLS_PER_IP_PER_MINUTE, claim_decision, hash_secret, new_secret,
+    refresh_decision, state,
 };
 use config::{
     axum::middlewares::RealIp,
-    meta::oncall::pairing::{PairRequest, PairingError},
+    meta::oncall::pairing::{LoginRequest, PairRequest, PairingError, TokenRequest},
 };
+#[cfg(feature = "enterprise")]
+use openobserve_api_common::auth::mobile::MobileAuth;
+#[cfg(any(feature = "enterprise", test))]
+use openobserve_api_common::auth::validator::AuthError;
 use serde::Serialize;
 
 #[cfg(any(feature = "enterprise", test))]
@@ -54,7 +66,7 @@ const MINUTE: Duration = Duration::from_secs(60);
 const SHARED_IP: &str = "shared";
 
 #[cfg(feature = "enterprise")]
-static LIMITS: LazyLock<PairLimits> = LazyLock::new(PairLimits::default);
+static LIMITS: LazyLock<MobileLimits> = LazyLock::new(MobileLimits::default);
 
 /// Endpoint 3 before the web approves: the number only this phone shows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
@@ -75,6 +87,15 @@ pub struct PairTokens {
     pub orgs: Vec<OrgRef>,
 }
 
+/// Endpoint 5's answer: a new pair, once (A2b-R3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct RefreshedTokens {
+    pub access_token: String,
+    pub refresh_token: String,
+    /// Seconds the access token lives.
+    pub expires_in: i64,
+}
+
 /// One org the signed-in person belongs to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct OrgRef {
@@ -82,21 +103,31 @@ pub struct OrgRef {
     pub name: String,
 }
 
-/// Per-node limits on endpoint 3 (A2a-R9, Q3).
+/// Per-node limits on endpoints 3, 4 and 5 (A2a-R9, A2b-R7, Q9).
 #[cfg(any(feature = "enterprise", test))]
 #[derive(Default)]
-struct PairLimits {
+struct MobileLimits {
     ip: ShardedCounters,
     code: ShardedCounters,
+    login: ShardedCounters,
+    token: ShardedCounters,
 }
 
 #[cfg(any(feature = "enterprise", test))]
-impl PairLimits {
-    /// Counts one call from `ip`; true past its budget.
+impl MobileLimits {
+    /// Counts one endpoint 3 call from `ip`; true past its budget.
     fn ip_over(&self, ip: Option<RealIp>) -> bool {
-        let key = ip.map_or_else(|| SHARED_IP.to_owned(), |ip| ip_key(ip.0));
-        self.ip
-            .over_budget(&key, MINUTE, PAIR_CALLS_PER_IP_PER_MINUTE)
+        ip_budget_over(&self.ip, ip, PAIR_CALLS_PER_IP_PER_MINUTE)
+    }
+
+    /// Counts one endpoint 4 call from `ip`; true past its budget.
+    fn login_over(&self, ip: Option<RealIp>) -> bool {
+        ip_budget_over(&self.login, ip, LOGIN_CALLS_PER_IP_PER_MINUTE)
+    }
+
+    /// Counts one endpoint 5 call from `ip`; true past its budget.
+    fn token_over(&self, ip: Option<RealIp>) -> bool {
+        ip_budget_over(&self.token, ip, TOKEN_CALLS_PER_IP_PER_MINUTE)
     }
 
     /// Counts one call naming `code_hash`; true past its budget.
@@ -116,13 +147,67 @@ enum PairAnswer {
     Unusable,
 }
 
-/// The tokens a pick-up issued; only their hashes are stored.
+/// The tokens a pick-up or a login issued; only their hashes are stored.
 #[cfg(any(feature = "enterprise", test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Issued {
     access_token: String,
     refresh_token: String,
     user_email: String,
+}
+
+/// Endpoint 4's gates, read before the password (A2b-R6).
+#[cfg(any(feature = "enterprise", test))]
+#[derive(Debug, Clone, Copy)]
+struct LoginGates {
+    native_login: bool,
+    /// `root_only_login` is on and the email is not root's.
+    root_only_refused: bool,
+}
+
+/// What an endpoint 4 call ends in once its proof holds.
+#[cfg(any(feature = "enterprise", test))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum LoginAnswer {
+    Tokens(Issued),
+    Refused(LoginRefusal),
+}
+
+/// Why endpoint 4 issues nothing.
+#[cfg(any(feature = "enterprise", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LoginRefusal {
+    NativeLoginDisabled,
+    /// Wrong password, unknown or SSO-only person, or root-only login (as the web answers).
+    InvalidCredentials,
+    /// The web's lockout, with the seconds left.
+    Locked(i64),
+    PasswordResetRequired,
+}
+
+#[cfg(any(feature = "enterprise", test))]
+impl LoginRefusal {
+    /// The contract's answer; a lockout is a 429 with `Retry-After`, as the web's. [pure]
+    fn response(self) -> Response {
+        match self {
+            Self::NativeLoginDisabled => coded(StatusCode::FORBIDDEN, "native_login_disabled"),
+            Self::InvalidCredentials => coded(StatusCode::UNAUTHORIZED, "invalid_credentials"),
+            Self::Locked(secs) => super::public_rate_limit::too_many_requests(Duration::from_secs(
+                secs.max(1).unsigned_abs(),
+            )),
+            Self::PasswordResetRequired => coded(StatusCode::FORBIDDEN, "password_reset_required"),
+        }
+    }
+}
+
+/// What an endpoint 5 call ends in.
+#[cfg(any(feature = "enterprise", test))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RefreshAnswer {
+    Tokens(RefreshedTokens),
+    /// Unknown, superseded, expired or revoked: 401 `invalid_grant`.
+    InvalidGrant,
+    Proof(ProofError),
 }
 
 #[utoipa::path(
@@ -187,6 +272,97 @@ pub async fn sign_out(req: Request) -> Response {
     }
 }
 
+#[utoipa::path(
+    post,
+    path = "/mobile/v1/login",
+    context_path = "/api",
+    tag = "OnCall",
+    operation_id = "SignInMobileApp",
+    summary = "Sign the app in with an email and password",
+    security(),
+    description = "No session: the `X-O2-Proof-Timestamp` and `X-O2-Proof` headers must hold a proof made with `device_public_key`. SSO-only accounts pair by QR instead.",
+    request_body(content = LoginRequest, content_type = "application/json"),
+    responses(
+        (status = 200, description = "The session's tokens", content_type = "application/json", body = PairTokens),
+        (status = 400, description = "`invalid_request`", content_type = "application/json", body = PairingError),
+        (status = 401, description = "`invalid_credentials`, `proof_invalid`, or `proof_clock_skew` with `server_time`", content_type = "application/json", body = PairingError),
+        (status = 403, description = "`native_login_disabled` or `password_reset_required`", content_type = "application/json", body = PairingError),
+        (status = 429, description = "Too many calls from this address, or the account is locked out", content_type = "application/json", body = Object),
+    ),
+    extensions(
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+)]
+pub async fn login(ip: Option<Extension<RealIp>>, req: Request) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        login_call(ip.map(|Extension(ip)| ip), req).await
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = (ip, req);
+        MetaHttpResponse::forbidden("Not Supported")
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/mobile/v1/token",
+    context_path = "/api",
+    tag = "OnCall",
+    operation_id = "RefreshMobileAppTokens",
+    summary = "Trade the refresh token for a new pair",
+    security(),
+    description = "No access token: the proof must be made with the session's device key. The previous refresh token works once more until the new pair is first used.",
+    request_body(content = TokenRequest, content_type = "application/json"),
+    responses(
+        (status = 200, description = "A new pair", content_type = "application/json", body = RefreshedTokens),
+        (status = 400, description = "`invalid_request`", content_type = "application/json", body = PairingError),
+        (status = 401, description = "`invalid_grant`, `proof_invalid`, or `proof_clock_skew` with `server_time`", content_type = "application/json", body = PairingError),
+        (status = 429, description = "Too many calls from this address", content_type = "application/json", body = Object),
+    ),
+    extensions(
+        ("x-o2-mcp" = json!({"enabled": false}))
+    )
+)]
+pub async fn refresh_token(ip: Option<Extension<RealIp>>, req: Request) -> Response {
+    #[cfg(feature = "enterprise")]
+    {
+        refresh_call(ip.map(|Extension(ip)| ip), req).await
+    }
+    #[cfg(not(feature = "enterprise"))]
+    {
+        let _ = (ip, req);
+        MetaHttpResponse::forbidden("Not Supported")
+    }
+}
+
+/// Checks the call's proof, then ends a pending previous refresh token. [strong]
+#[cfg(feature = "enterprise")]
+pub async fn admit_mobile_call(
+    parts: &Parts,
+    body: Body,
+    auth: &MobileAuth,
+    now_secs: i64,
+) -> Result<Body, Response> {
+    let Ok(body) = axum::body::to_bytes(body, MAX_MOBILE_CALL_BODY_BYTES).await else {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE.into_response());
+    };
+    if let Some(problem) = call_proof_problem(parts, &body, auth, now_secs) {
+        return Err((StatusCode::UNAUTHORIZED, Json(problem.body(now_secs))).into_response());
+    }
+    if auth.prev_pending
+        && let Err(e) = infra::table::mobile_sessions::clear_prev(
+            &auth.caller.session_id,
+            &hash_secret(&auth.access_token),
+        )
+        .await
+    {
+        return Err(internal_error("mobile_call", &e));
+    }
+    Ok(Body::from(body))
+}
+
 #[cfg(feature = "enterprise")]
 async fn pair_call(ip: Option<RealIp>, req: Request) -> Response {
     use o2_enterprise::enterprise::oncall::{mobile, service::is_org_member};
@@ -194,7 +370,7 @@ async fn pair_call(ip: Option<RealIp>, req: Request) -> Response {
     if LIMITS.ip_over(ip) {
         return super::public_rate_limit::too_many_requests(MINUTE);
     }
-    let path_and_query = path_and_query(&req);
+    let path_and_query = path_and_query(req.extensions(), req.uri());
     let (parts, body) = req.into_parts();
     let Some(body) = read_body(body).await else {
         return coded(StatusCode::BAD_REQUEST, "invalid_request");
@@ -227,19 +403,91 @@ async fn pair_call(ip: Option<RealIp>, req: Request) -> Response {
             match_number,
         })
         .into_response(),
-        Ok(PairAnswer::Tokens(issued)) => match orgs_of(&issued.user_email).await {
-            Ok(orgs) => Json(PairTokens {
-                access_token: issued.access_token,
-                refresh_token: issued.refresh_token,
-                expires_in: config::meta::oncall::pairing::ACCESS_TTL_SECS,
-                user_email: issued.user_email,
-                orgs,
-            })
-            .into_response(),
-            Err(e) => internal_error("pair", &e),
-        },
+        Ok(PairAnswer::Tokens(issued)) => tokens_response(issued, "pair").await,
         Ok(PairAnswer::Unusable) => coded(StatusCode::GONE, "code_unusable"),
         Err(e) => internal_error("pair", &e),
+    }
+}
+
+#[cfg(feature = "enterprise")]
+async fn login_call(ip: Option<RealIp>, req: Request) -> Response {
+    use o2_enterprise::enterprise::oncall::mobile;
+
+    if LIMITS.login_over(ip) {
+        return super::public_rate_limit::too_many_requests(MINUTE);
+    }
+    let path_and_query = path_and_query(req.extensions(), req.uri());
+    let (parts, body) = req.into_parts();
+    let Some(body) = read_body(body).await else {
+        return coded(StatusCode::BAD_REQUEST, "invalid_request");
+    };
+    let Some(login) = config::meta::oncall::pairing::parse_login_request(&body) else {
+        return coded(StatusCode::BAD_REQUEST, "invalid_request");
+    };
+    let now = config::utils::time::now_micros();
+    let now_secs = now / 1_000_000;
+    let check = mobile::verify(
+        &parts.headers,
+        parts.method.as_str(),
+        &path_and_query,
+        &body,
+        &login.device_public_key,
+        None,
+        now_secs,
+    );
+    if let Some(problem) = proof_problem(check) {
+        return (StatusCode::UNAUTHORIZED, Json(problem.body(now_secs))).into_response();
+    }
+    let dex = o2_dex::config::get_config();
+    let gates = LoginGates {
+        native_login: dex.native_login_enabled,
+        root_only_refused: dex.root_only_login && !db::user::is_root_user(&login.email),
+    };
+    let validate = async |email: &str, password: &str| {
+        openobserve_api_common::auth::validator::validate_user(email, password).await
+    };
+    match login_with(&login, gates, now, validate, password_reset_required).await {
+        Ok(LoginAnswer::Tokens(issued)) => tokens_response(issued, "login").await,
+        Ok(LoginAnswer::Refused(refusal)) => refusal.response(),
+        Err(e) => internal_error("login", &e),
+    }
+}
+
+#[cfg(feature = "enterprise")]
+async fn refresh_call(ip: Option<RealIp>, req: Request) -> Response {
+    use o2_enterprise::enterprise::oncall::mobile;
+
+    if LIMITS.token_over(ip) {
+        return super::public_rate_limit::too_many_requests(MINUTE);
+    }
+    let path_and_query = path_and_query(req.extensions(), req.uri());
+    let (parts, body) = req.into_parts();
+    let Some(body) = read_body(body).await else {
+        return coded(StatusCode::BAD_REQUEST, "invalid_request");
+    };
+    let Some(token) = config::meta::oncall::pairing::parse_token_request(&body) else {
+        return coded(StatusCode::BAD_REQUEST, "invalid_request");
+    };
+    let now = config::utils::time::now_micros();
+    let now_secs = now / 1_000_000;
+    let proof = |session: &MobileSession| {
+        proof_problem(mobile::verify(
+            &parts.headers,
+            parts.method.as_str(),
+            &path_and_query,
+            &body,
+            &session.device_public_key,
+            None,
+            now_secs,
+        ))
+    };
+    match refresh_with(&token.refresh_token, now, proof).await {
+        Ok(RefreshAnswer::Tokens(pair)) => Json(pair).into_response(),
+        Ok(RefreshAnswer::InvalidGrant) => coded(StatusCode::UNAUTHORIZED, "invalid_grant"),
+        Ok(RefreshAnswer::Proof(problem)) => {
+            (StatusCode::UNAUTHORIZED, Json(problem.body(now_secs))).into_response()
+        }
+        Err(e) => internal_error("refresh", &e),
     }
 }
 
@@ -247,7 +495,7 @@ async fn pair_call(ip: Option<RealIp>, req: Request) -> Response {
 async fn sign_out_call(req: Request) -> Response {
     use o2_enterprise::enterprise::oncall::{mobile, replicate::push_device_deleted};
 
-    let path_and_query = path_and_query(&req);
+    let path_and_query = path_and_query(req.extensions(), req.uri());
     let (parts, body) = req.into_parts();
     let now = config::utils::time::now_micros();
     let now_secs = now / 1_000_000;
@@ -280,6 +528,59 @@ async fn sign_out_call(req: Request) -> Response {
     match end_session(&session, now, publish).await {
         Ok(_) => StatusCode::NO_CONTENT.into_response(),
         Err(e) => internal_error("sign_out", &e),
+    }
+}
+
+/// The call's proof verdict under the session's key with the token as `ath` (A2b-R2). [pure]
+#[cfg(feature = "enterprise")]
+fn call_proof_problem(
+    parts: &Parts,
+    body: &[u8],
+    auth: &MobileAuth,
+    now_secs: i64,
+) -> Option<ProofError> {
+    let path_and_query = path_and_query(&parts.extensions, &parts.uri);
+    proof_problem(o2_enterprise::enterprise::oncall::mobile::verify(
+        &parts.headers,
+        parts.method.as_str(),
+        &path_and_query,
+        body,
+        &auth.device_public_key,
+        Some(&auth.access_token),
+        now_secs,
+    ))
+}
+
+/// Whether the person owes the instance a new password before signing in anywhere (Q11).
+#[cfg(feature = "enterprise")]
+async fn password_reset_required(user_email: &str) -> bool {
+    use o2_enterprise::enterprise::password_policy::enforcement::{PolicyDecision, decide};
+
+    let policy = db::password_policy::get_effective_policy().await;
+    let Some(user) = common::infra::config::USERS.get(&user_email.to_lowercase()) else {
+        return false;
+    };
+    let uri = Uri::from_static("/mobile/v1/login");
+    let method = axum::http::Method::POST;
+    matches!(
+        decide(&user, false, &uri, &method, &policy, chrono::Utc::now()),
+        PolicyDecision::Block { .. }
+    )
+}
+
+/// The tokens and the person's orgs, as endpoints 3 and 4 answer them.
+#[cfg(feature = "enterprise")]
+async fn tokens_response(issued: Issued, context: &str) -> Response {
+    match orgs_of(&issued.user_email).await {
+        Ok(orgs) => Json(PairTokens {
+            access_token: issued.access_token,
+            refresh_token: issued.refresh_token,
+            expires_in: ACCESS_TTL_SECS,
+            user_email: issued.user_email,
+            orgs,
+        })
+        .into_response(),
+        Err(e) => internal_error(context, &e),
     }
 }
 
@@ -372,7 +673,7 @@ async fn pick_up(
     let session = MobileSession::issue(
         &config::ider::ksuid(),
         &row.user_email,
-        claim,
+        &SessionDevice::from(claim),
         &access_token,
         &refresh_token,
         now,
@@ -387,6 +688,84 @@ async fn pick_up(
         }),
         None => PairAnswer::Unusable,
     })
+}
+
+/// Endpoint 4 after its proof: gates, the web's password check, then the session. [strong: one txn]
+#[cfg(any(feature = "enterprise", test))]
+async fn login_with(
+    req: &LoginRequest,
+    gates: LoginGates,
+    now: i64,
+    validate: impl AsyncFn(&str, &str) -> Result<TokenValidationResponse, AuthError>,
+    reset_required: impl AsyncFn(&str) -> bool,
+) -> Result<LoginAnswer, infra::errors::Error> {
+    if !gates.native_login {
+        return Ok(LoginAnswer::Refused(LoginRefusal::NativeLoginDisabled));
+    }
+    if gates.root_only_refused {
+        return Ok(LoginAnswer::Refused(LoginRefusal::InvalidCredentials));
+    }
+    let user_email = match validate(&req.email, &req.password).await {
+        // An SSO-only person has no password here; they pair by QR (MD-3).
+        Ok(v) if v.is_valid && v.is_internal_user => v.user_email,
+        Err(AuthError::Locked { retry_after_secs }) => {
+            return Ok(LoginAnswer::Refused(LoginRefusal::Locked(retry_after_secs)));
+        }
+        Ok(_) | Err(_) => return Ok(LoginAnswer::Refused(LoginRefusal::InvalidCredentials)),
+    };
+    if reset_required(&user_email).await {
+        return Ok(LoginAnswer::Refused(LoginRefusal::PasswordResetRequired));
+    }
+    let access_token = new_secret(ACCESS_PREFIX, TOKEN_BYTES);
+    let refresh_token = new_secret(REFRESH_PREFIX, TOKEN_BYTES);
+    let session = MobileSession::issue(
+        &config::ider::ksuid(),
+        &user_email,
+        &SessionDevice::from(req),
+        &access_token,
+        &refresh_token,
+        now,
+    );
+    infra::table::mobile_sessions::issue_for_login(&session, now).await?;
+    Ok(LoginAnswer::Tokens(Issued {
+        access_token,
+        refresh_token,
+        user_email: session.user_email,
+    }))
+}
+
+/// Endpoint 5: find the session, check its proof, rotate. [strong: a lost race re-reads]
+#[cfg(any(feature = "enterprise", test))]
+async fn refresh_with(
+    refresh_token: &str,
+    now: i64,
+    proof: impl Fn(&MobileSession) -> Option<ProofError>,
+) -> Result<RefreshAnswer, infra::errors::Error> {
+    use infra::table::mobile_sessions;
+
+    let presented = hash_secret(refresh_token);
+    // A lost race means another refresh moved the hashes, so the re-read decides again.
+    loop {
+        let Some(session) = mobile_sessions::get_by_refresh_hash(&presented).await? else {
+            return Ok(RefreshAnswer::InvalidGrant);
+        };
+        if let Some(problem) = proof(&session) {
+            return Ok(RefreshAnswer::Proof(problem));
+        }
+        let access_token = new_secret(ACCESS_PREFIX, TOKEN_BYTES);
+        let refresh_token = new_secret(REFRESH_PREFIX, TOKEN_BYTES);
+        let decision = refresh_decision(&session, &presented, now);
+        let Some(next) = session.rotated(decision, &access_token, &refresh_token, now) else {
+            return Ok(RefreshAnswer::InvalidGrant);
+        };
+        if mobile_sessions::rotate(&session, &next, now).await? {
+            return Ok(RefreshAnswer::Tokens(RefreshedTokens {
+                access_token,
+                refresh_token,
+                expires_in: ACCESS_TTL_SECS,
+            }));
+        }
+    }
 }
 
 /// The live session `token` opens at `now`, or `None` for an unknown, revoked or expired one.
@@ -432,11 +811,10 @@ fn mobile_bearer(headers: &HeaderMap) -> Option<&str> {
 
 /// The path and query exactly as the phone sent them, base URI included (B1-P9).
 #[cfg(any(feature = "enterprise", test))]
-fn path_and_query(req: &Request) -> String {
-    let uri = req
-        .extensions()
+fn path_and_query(extensions: &Extensions, uri: &Uri) -> String {
+    let uri = extensions
         .get::<OriginalUri>()
-        .map_or(req.uri(), |original| &original.0);
+        .map_or(uri, |original| &original.0);
     uri.path_and_query()
         .map_or_else(|| uri.path().to_string(), |pq| pq.as_str().to_string())
 }
@@ -447,7 +825,14 @@ async fn read_body(body: Body) -> Option<Bytes> {
     axum::body::to_bytes(body, MAX_PAIR_BODY_BYTES).await.ok()
 }
 
-#[cfg(feature = "enterprise")]
+/// Counts one call from `ip` against `counters`; true past `budget` a minute.
+#[cfg(any(feature = "enterprise", test))]
+fn ip_budget_over(counters: &ShardedCounters, ip: Option<RealIp>, budget: u32) -> bool {
+    let key = ip.map_or_else(|| SHARED_IP.to_owned(), |ip| ip_key(ip.0));
+    counters.over_budget(&key, MINUTE, budget)
+}
+
+#[cfg(any(feature = "enterprise", test))]
 fn coded(status: StatusCode, error: &'static str) -> Response {
     (status, Json(PairingError::new(error))).into_response()
 }
@@ -463,13 +848,25 @@ fn internal_error(context: &str, e: &impl std::fmt::Display) -> Response {
 pub(crate) mod tests {
     use std::cell::RefCell;
 
+    use common::meta::user::TokenValidationResponse;
     use config::meta::oncall::{
         PushDevice,
-        pairing::{Claim, parse_pair_request},
+        pairing::{
+            Claim, LoginRequest, ProofError, REFRESH_TTL_MICROS, parse_login_request,
+            parse_pair_request,
+        },
     };
+    #[cfg(feature = "enterprise")]
+    use openobserve_api_common::auth::mobile::MobileCaller;
+    use openobserve_api_common::auth::validator::AuthError;
 
     use super::*;
     use crate::request::oncall::devices::tests::meta_store;
+
+    const OPEN: LoginGates = LoginGates {
+        native_login: true,
+        root_only_refused: false,
+    };
 
     fn now() -> i64 {
         config::utils::time::now_micros()
@@ -531,6 +928,10 @@ pub(crate) mod tests {
         }
     }
 
+    pub(crate) async fn session_for(issued: &Issued) -> MobileSession {
+        session_of(&issued.access_token).await
+    }
+
     pub(crate) async fn live(issued: &Issued) -> bool {
         live_session(&issued.access_token, now())
             .await
@@ -576,7 +977,7 @@ pub(crate) mod tests {
     /// A2a-R9: past 30 calls a minute from one address, and past 10 for one code, are refused.
     #[test]
     fn test_pair_limits_per_ip_and_per_code() {
-        let limits = PairLimits::default();
+        let limits = MobileLimits::default();
         let ip = Some(RealIp("10.0.0.1".parse().unwrap()));
         let other = Some(RealIp("10.0.0.2".parse().unwrap()));
         assert!((0..30).all(|_| !limits.ip_over(ip)));
@@ -623,11 +1024,27 @@ pub(crate) mod tests {
             .uri("/api/mobile/v1/session?x=1")
             .body(Body::empty())
             .unwrap();
-        assert_eq!(path_and_query(&req), "/api/mobile/v1/session?x=1");
+        assert_eq!(
+            path_and_query(req.extensions(), req.uri()),
+            "/api/mobile/v1/session?x=1"
+        );
         req.extensions_mut().insert(OriginalUri(
             "/o2/api/mobile/v1/session?x=1".parse().unwrap(),
         ));
-        assert_eq!(path_and_query(&req), "/o2/api/mobile/v1/session?x=1");
+        assert_eq!(
+            path_and_query(req.extensions(), req.uri()),
+            "/o2/api/mobile/v1/session?x=1"
+        );
+    }
+
+    /// CC4: an org segment the phone percent-encoded reaches the proof still encoded.
+    #[test]
+    fn test_path_and_query_keeps_the_percent_encoding() {
+        let raw = "/api/v2/ac%20me/oncall/responses?q=a%2Fb";
+        let mut req = Request::builder().uri(raw).body(Body::empty()).unwrap();
+        req.extensions_mut()
+            .insert(OriginalUri(raw.parse().unwrap()));
+        assert_eq!(path_and_query(req.extensions(), req.uri()), raw);
     }
 
     /// A2a-R4: same key twice gets the same number; another key burns it for both.
@@ -849,6 +1266,387 @@ pub(crate) mod tests {
         assert_eq!(left[0].install_id, "i_2");
     }
 
+    fn login_request(email: &str, install: &str, key: &str) -> LoginRequest {
+        let body = format!(
+            r#"{{"email":"{email}","password":"pw","device_public_key":"{key}",
+            "install_id":"{install}","platform":2,"device_name":"Pixel 8","app_version":"1.0.0"}}"#
+        );
+        parse_login_request(body.as_bytes()).unwrap()
+    }
+
+    fn valid(email: &str, internal: bool) -> Result<TokenValidationResponse, AuthError> {
+        Ok(TokenValidationResponse {
+            is_valid: true,
+            user_email: email.to_string(),
+            is_internal_user: internal,
+            ..Default::default()
+        })
+    }
+
+    async fn refresh(token: &str) -> RefreshAnswer {
+        refresh_with(token, now(), |_| None).await.unwrap()
+    }
+
+    fn pair_of(answer: RefreshAnswer) -> RefreshedTokens {
+        match answer {
+            RefreshAnswer::Tokens(t) => t,
+            other => panic!("no pair: {other:?}"),
+        }
+    }
+
+    async fn session_of(access_token: &str) -> MobileSession {
+        infra::table::mobile_sessions::get_by_access_hash(&hash_secret(access_token))
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    /// A2b-R7: endpoints 4 and 5 each allow 30 calls a minute per address, on their own budgets.
+    #[test]
+    fn test_login_and_token_limits_per_ip() {
+        let limits = MobileLimits::default();
+        let ip = Some(RealIp("10.0.0.1".parse().unwrap()));
+        assert!((0..30).all(|_| !limits.login_over(ip)));
+        assert!(limits.login_over(ip), "31st login from one address");
+        assert!((0..30).all(|_| !limits.token_over(ip)), "its own budget");
+        assert!(limits.token_over(ip), "31st refresh from one address");
+        assert!(!limits.ip_over(ip), "pairing keeps its budget");
+    }
+
+    /// A2b-R6: the gates, then the web's password check; nothing is issued on any refusal.
+    #[tokio::test]
+    async fn test_login_refusals_in_order() {
+        let req = login_request("ana@o2.ai", "i_1", "k1");
+        let closed = LoginGates {
+            native_login: false,
+            ..OPEN
+        };
+        let root_only = LoginGates {
+            root_only_refused: true,
+            ..OPEN
+        };
+        type Check = fn() -> Result<TokenValidationResponse, AuthError>;
+        let locked: Check = || {
+            Err(AuthError::Locked {
+                retry_after_secs: 42,
+            })
+        };
+        let wrong: Check = || Err(AuthError::Forbidden("Not allowed".into()));
+        let not_valid: Check = || {
+            Ok(TokenValidationResponse {
+                is_valid: false,
+                ..Default::default()
+            })
+        };
+        let cases: [(LoginGates, Check, bool, LoginRefusal, &str); 7] = [
+            (
+                closed,
+                || valid("ana@o2.ai", true),
+                false,
+                LoginRefusal::NativeLoginDisabled,
+                "login off",
+            ),
+            (
+                root_only,
+                || valid("ana@o2.ai", true),
+                false,
+                LoginRefusal::InvalidCredentials,
+                "root only",
+            ),
+            (
+                OPEN,
+                wrong,
+                false,
+                LoginRefusal::InvalidCredentials,
+                "wrong password",
+            ),
+            (
+                OPEN,
+                not_valid,
+                false,
+                LoginRefusal::InvalidCredentials,
+                "not valid",
+            ),
+            (OPEN, locked, false, LoginRefusal::Locked(42), "lockout"),
+            (
+                OPEN,
+                || valid("ana@o2.ai", false),
+                false,
+                LoginRefusal::InvalidCredentials,
+                "SSO-only",
+            ),
+            (
+                OPEN,
+                || valid("ana@o2.ai", true),
+                true,
+                LoginRefusal::PasswordResetRequired,
+                "expired password",
+            ),
+        ];
+        for (gates, check, reset, want, why) in cases {
+            let answer = login_with(&req, gates, now(), async |_, _| check(), async |_| reset)
+                .await
+                .unwrap();
+            assert_eq!(answer, LoginAnswer::Refused(want), "{why}");
+        }
+    }
+
+    /// A2b-R6: each refusal answers its contract code; a lockout carries `Retry-After`.
+    #[tokio::test]
+    async fn test_login_refusals_answer_their_codes() {
+        for (refusal, status, body) in [
+            (
+                LoginRefusal::NativeLoginDisabled,
+                StatusCode::FORBIDDEN,
+                r#"{"error":"native_login_disabled"}"#,
+            ),
+            (
+                LoginRefusal::PasswordResetRequired,
+                StatusCode::FORBIDDEN,
+                r#"{"error":"password_reset_required"}"#,
+            ),
+            (
+                LoginRefusal::InvalidCredentials,
+                StatusCode::UNAUTHORIZED,
+                r#"{"error":"invalid_credentials"}"#,
+            ),
+        ] {
+            let resp = refusal.response();
+            assert_eq!(resp.status(), status, "{refusal:?}");
+            let got = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            assert_eq!(&got[..], body.as_bytes(), "{refusal:?}");
+        }
+        let locked = LoginRefusal::Locked(42).response();
+        assert_eq!(locked.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(locked.headers()[header::RETRY_AFTER], "42");
+    }
+
+    /// [strong] tag: a failed session write issues nothing.
+    #[tokio::test]
+    async fn test_a_failed_login_write_issues_nothing() {
+        use infra::db::fail_writes_for_test as fail;
+
+        if !meta_store().await {
+            return;
+        }
+        let owner = format!("ana_login_fail_{}@o2.ai", now());
+        let ok = async |_: &str, _: &str| valid(&owner, true);
+        fail("INSERT", "mobile_sessions", "user_email", &owner, true).await;
+        let req = login_request(&owner, "i_1", "k1");
+        let got = login_with(&req, OPEN, now(), ok, async |_| false).await;
+        fail("INSERT", "mobile_sessions", "user_email", &owner, false).await;
+
+        assert!(got.is_err());
+        let stored = infra::table::mobile_sessions::revoke_all_for_user(&owner, now()).await;
+        assert_eq!(stored.unwrap(), 0, "no session was stored");
+    }
+
+    /// [strong] tag: a failed rotation keeps the session, so the same token refreshes later.
+    #[tokio::test]
+    async fn test_a_failed_refresh_write_keeps_the_session() {
+        use infra::db::fail_writes_for_test as fail;
+
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("t_mobile_refresh_fail_{}", now());
+        let owner = format!("ana_{org}@o2.ai");
+        let issued = paired(&org, &owner, "i_1", "k1").await;
+        let before = session_of(&issued.access_token).await;
+        fail("UPDATE", "mobile_sessions", "id", &before.id, true).await;
+        let got = refresh_with(&issued.refresh_token, now(), |_| None).await;
+        fail("UPDATE", "mobile_sessions", "id", &before.id, false).await;
+
+        assert!(got.is_err());
+        assert_eq!(session_of(&issued.access_token).await, before);
+        pair_of(refresh(&issued.refresh_token).await);
+    }
+
+    /// A2b-R6: a login issues hashed tokens; a second one on the install replaces that session.
+    #[tokio::test]
+    async fn test_a_login_issues_a_session_and_a_second_replaces_it() {
+        if !meta_store().await {
+            return;
+        }
+        let owner = format!("ana_login_{}@o2.ai", now());
+        let ok = async |_: &str, _: &str| valid(&owner, true);
+        let LoginAnswer::Tokens(first) = login_with(
+            &login_request(&owner, "i_1", "k1"),
+            OPEN,
+            now(),
+            ok,
+            async |_| false,
+        )
+        .await
+        .unwrap() else {
+            panic!("the right password signs in");
+        };
+        let session = session_of(&first.access_token).await;
+        assert_eq!(session.refresh_hash, hash_secret(&first.refresh_token));
+        assert_eq!(
+            (
+                session.user_email.as_str(),
+                session.install_id.as_str(),
+                session.device_public_key.as_str()
+            ),
+            (owner.as_str(), "i_1", "k1")
+        );
+
+        let LoginAnswer::Tokens(second) = login_with(
+            &login_request(&owner, "i_1", "k2"),
+            OPEN,
+            now(),
+            ok,
+            async |_| false,
+        )
+        .await
+        .unwrap() else {
+            panic!("a second login signs in");
+        };
+        assert!(
+            !live(&first).await,
+            "the first session's token stops working"
+        );
+        let replaced = session_of(&second.access_token).await;
+        assert_eq!(
+            (replaced.id.as_str(), replaced.device_public_key.as_str()),
+            (session.id.as_str(), "k2")
+        );
+    }
+
+    /// A2b-R3, A2b-R4: the previous token works until the new pair's first use.
+    #[tokio::test]
+    async fn test_refresh_rotation_and_the_previous_token() {
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("t_mobile_refresh_{}", now());
+        let owner = format!("ana_{org}@o2.ai");
+        let issued = paired(&org, &owner, "i_1", "k1").await;
+        let before = now();
+
+        let first = pair_of(refresh(&issued.refresh_token).await);
+        let rotated = session_of(&first.access_token).await;
+        assert_eq!(
+            rotated.prev_refresh_hash,
+            Some(hash_secret(&issued.refresh_token))
+        );
+        assert!(
+            rotated.refresh_expires_at >= before + REFRESH_TTL_MICROS,
+            "slides"
+        );
+        assert!(rotated.last_used_at.is_some_and(|t| t >= before));
+        assert!(!live(&issued).await, "the old access token is replaced");
+
+        // The reply was lost: the phone retries with the token it still holds.
+        let retried = pair_of(refresh(&issued.refresh_token).await);
+        let again = session_of(&retried.access_token).await;
+        assert_eq!(again.prev_refresh_hash, rotated.prev_refresh_hash);
+        assert_eq!(
+            refresh(&first.refresh_token).await,
+            RefreshAnswer::InvalidGrant,
+            "superseded"
+        );
+
+        // The first accepted call with the new access token ends the previous token.
+        assert!(
+            infra::table::mobile_sessions::clear_prev(&again.id, &again.access_hash)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            refresh(&issued.refresh_token).await,
+            RefreshAnswer::InvalidGrant
+        );
+        assert!(
+            session_of(&retried.access_token).await.revoked_at.is_none(),
+            "reuse never revokes"
+        );
+        pair_of(refresh(&retried.refresh_token).await);
+    }
+
+    /// A2b-R3: two racing refreshes both get a pair; the loser retries as the previous token.
+    #[tokio::test]
+    async fn test_two_racing_refreshes_both_get_a_pair() {
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("t_mobile_race_refresh_{}", now());
+        let owner = format!("ana_{org}@o2.ai");
+        let issued = paired(&org, &owner, "i_1", "k1").await;
+
+        let (a, b) = tokio::join!(
+            refresh(&issued.refresh_token),
+            refresh(&issued.refresh_token)
+        );
+        let (a, b) = (pair_of(a), pair_of(b));
+
+        assert_ne!(a.refresh_token, b.refresh_token);
+        let session =
+            infra::table::mobile_sessions::get_by_refresh_hash(&hash_secret(&issued.refresh_token))
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(
+            session.prev_refresh_hash,
+            Some(hash_secret(&issued.refresh_token))
+        );
+        let winner = [&a, &b]
+            .into_iter()
+            .filter(|t| session.refresh_hash == hash_secret(&t.refresh_token))
+            .count();
+        assert_eq!(winner, 1, "the last write holds the current token");
+    }
+
+    /// A2b-R3, A2b-R5: every refused refresh leaves the person's device rows as they were.
+    #[tokio::test]
+    async fn test_a_refused_refresh_changes_no_device_row() {
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("t_mobile_refused_{}", now());
+        let owner = format!("ana_{org}@o2.ai");
+        let row = device(&org, &owner, "i_1");
+        infra::table::oncall_push_devices::put_replica(&row)
+            .await
+            .unwrap();
+        let rows = || async {
+            infra::table::oncall_push_devices::list_for(&org, &owner)
+                .await
+                .unwrap()
+        };
+        let stored = rows().await;
+
+        let issued = paired(&org, &owner, "i_1", "k1").await;
+        let bad_proof = refresh_with(&issued.refresh_token, now(), |_| Some(ProofError::Invalid))
+            .await
+            .unwrap();
+        assert_eq!(bad_proof, RefreshAnswer::Proof(ProofError::Invalid));
+        assert!(live(&issued).await, "a bad proof rotates nothing");
+        assert_eq!(refresh("o2mr.unknown").await, RefreshAnswer::InvalidGrant);
+
+        let session = session_of(&issued.access_token).await;
+        infra::table::mobile_sessions::revoke(&session.id, now())
+            .await
+            .unwrap();
+        assert_eq!(
+            refresh(&issued.refresh_token).await,
+            RefreshAnswer::InvalidGrant,
+            "revoked"
+        );
+
+        let idle = paired(&org, &owner, "i_2", "k2").await;
+        let past = session_of(&idle.access_token).await.refresh_expires_at;
+        let expired = refresh_with(&idle.refresh_token, past, |_| None)
+            .await
+            .unwrap();
+        assert_eq!(expired, RefreshAnswer::InvalidGrant, "idle expiry");
+
+        assert_eq!(rows().await, stored);
+    }
+
     /// A2a-R7: each B1 verdict maps to its 401, and a missing header reads as `proof_invalid`.
     #[cfg(feature = "enterprise")]
     #[test]
@@ -874,6 +1672,259 @@ pub(crate) mod tests {
             0,
         );
         assert_eq!(proof_problem(missing), Some(ProofError::Invalid));
+    }
+
+    /// B1's `valid_with_ath` vector: a proof the phone made over this exact call.
+    #[cfg(feature = "enterprise")]
+    const VECTOR_KEY: &str =
+        "BL-X0O4YZqrG-Agm663ELz2B4ba48pj10-vnVCt8tIOn3o8U3d6aoudlsuYOzmDPobCVaDqPb2Kvi6zuf036GOo";
+    #[cfg(feature = "enterprise")]
+    const VECTOR_OTHER_KEY: &str =
+        "BBNQM4lDbDjIyxo4FWnXLcsBuzuZ0QXYH_vbDioV9xoNsV_C1s4crj805b8ha6shoEgqZ08xNyO026B2_I4ByZI";
+    #[cfg(feature = "enterprise")]
+    const VECTOR_PATH: &str = "/api/v2/acme/oncall/pages/resp_01JDZ8Q4N6/ack?source=push";
+    #[cfg(feature = "enterprise")]
+    const VECTOR_TOKEN: &str = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJkZXZfMSJ9.c2ln";
+    #[cfg(feature = "enterprise")]
+    const VECTOR_BODY: &[u8] = br#"{"note":"on it"}"#;
+    #[cfg(feature = "enterprise")]
+    const VECTOR_PROOF: &str = "MEYCIQD7izY_X5PSDARb4LG_TYiA8-2xLZPEuRclMj-yEG-dLAIhAKFl4_Rd1mx84CJLdXzemZFbUFSkvhIaQYOA4VUhRmfG";
+    #[cfg(feature = "enterprise")]
+    const VECTOR_NOW: i64 = 1_764_633_700;
+
+    /// The vector's call as `auth_middleware` sees it: the URI below `/api`, the original beside.
+    #[cfg(feature = "enterprise")]
+    fn vector_parts(original: &str, proof: bool) -> axum::http::request::Parts {
+        let mut req = Request::builder()
+            .method("POST")
+            .uri("/v2/acme/oncall/pages/resp_01JDZ8Q4N6/ack?source=push");
+        if proof {
+            req = req
+                .header("X-O2-Proof-Timestamp", VECTOR_NOW.to_string())
+                .header("X-O2-Proof", VECTOR_PROOF);
+        }
+        let mut req = req.body(()).unwrap();
+        req.extensions_mut()
+            .insert(OriginalUri(original.parse().unwrap()));
+        req.into_parts().0
+    }
+
+    #[cfg(feature = "enterprise")]
+    fn vector_auth(key: &str, session_id: &str, prev_pending: bool) -> MobileAuth {
+        MobileAuth {
+            caller: MobileCaller {
+                session_id: session_id.into(),
+                install_id: "i_1".into(),
+            },
+            device_public_key: key.into(),
+            access_token: VECTOR_TOKEN.into(),
+            prev_pending,
+        }
+    }
+
+    /// A2b-R2: the proof covers method, original path and query, body and token, under the key.
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_an_allowed_call_needs_a_proof_over_exactly_what_was_sent() {
+        let auth = vector_auth(VECTOR_KEY, "s_1", false);
+        let other_key = vector_auth(VECTOR_OTHER_KEY, "s_1", false);
+        let other_token = MobileAuth {
+            access_token: "o2m.other".into(),
+            ..vector_auth(VECTOR_KEY, "s_1", false)
+        };
+        let parts = vector_parts(VECTOR_PATH, true);
+        let other_query = vector_parts(&VECTOR_PATH.replace("push", "web"), true);
+        let no_proof = vector_parts(VECTOR_PATH, false);
+        for (parts, body, auth, now, want, why) in [
+            (
+                &parts,
+                VECTOR_BODY,
+                &auth,
+                VECTOR_NOW,
+                None,
+                "the call as signed",
+            ),
+            (
+                &no_proof,
+                VECTOR_BODY,
+                &auth,
+                VECTOR_NOW,
+                Some(ProofError::Invalid),
+                "no proof",
+            ),
+            (
+                &parts,
+                VECTOR_BODY,
+                &other_key,
+                VECTOR_NOW,
+                Some(ProofError::Invalid),
+                "another key",
+            ),
+            (
+                &parts,
+                &br#"{"note":"off"}"#[..],
+                &auth,
+                VECTOR_NOW,
+                Some(ProofError::Invalid),
+                "another body",
+            ),
+            (
+                &other_query,
+                VECTOR_BODY,
+                &auth,
+                VECTOR_NOW,
+                Some(ProofError::Invalid),
+                "another query",
+            ),
+            (
+                &parts,
+                VECTOR_BODY,
+                &other_token,
+                VECTOR_NOW,
+                Some(ProofError::Invalid),
+                "another token",
+            ),
+            (
+                &parts,
+                VECTOR_BODY,
+                &auth,
+                VECTOR_NOW + 61,
+                Some(ProofError::ClockSkew),
+                "stale",
+            ),
+        ] {
+            assert_eq!(call_proof_problem(parts, body, auth, now), want, "{why}");
+        }
+    }
+
+    /// CC4: a proof over the decoded path is refused when the phone sent it percent-encoded.
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_a_proof_over_the_decoded_path_is_refused() {
+        let auth = vector_auth(VECTOR_KEY, "s_1", false);
+        let encoded = vector_parts(&VECTOR_PATH.replace("/acme/", "/%61cme/"), true);
+        assert_eq!(
+            call_proof_problem(&encoded, VECTOR_BODY, &auth, VECTOR_NOW),
+            Some(ProofError::Invalid)
+        );
+        let as_signed = vector_parts(VECTOR_PATH, true);
+        assert_eq!(
+            call_proof_problem(&as_signed, VECTOR_BODY, &auth, VECTOR_NOW),
+            None
+        );
+    }
+
+    /// A2b-R2: a refused proof answers A2a's 401 bodies, and a body past 64 KiB is 413.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_a_refused_call_answers_401_or_413_before_the_handler() {
+        let auth = vector_auth(VECTOR_KEY, "s_unknown", true);
+        for (parts, now, body) in [
+            (
+                vector_parts(VECTOR_PATH, false),
+                VECTOR_NOW,
+                r#"{"error":"proof_invalid"}"#.to_string(),
+            ),
+            (
+                vector_parts(VECTOR_PATH, true),
+                VECTOR_NOW + 61,
+                format!(
+                    r#"{{"error":"proof_clock_skew","server_time":{}}}"#,
+                    VECTOR_NOW + 61
+                ),
+            ),
+        ] {
+            let refused = admit_mobile_call(&parts, Body::from(VECTOR_BODY), &auth, now)
+                .await
+                .unwrap_err();
+            assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+            let got = axum::body::to_bytes(refused.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            assert_eq!(String::from_utf8_lossy(&got), body);
+        }
+        let oversize = Body::from(vec![b' '; MAX_MOBILE_CALL_BODY_BYTES + 1]);
+        let refused = admit_mobile_call(
+            &vector_parts(VECTOR_PATH, true),
+            oversize,
+            &auth,
+            VECTOR_NOW,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(refused.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    /// A live session of `owner` on `install` whose access token is `access`, previous pending.
+    #[cfg(feature = "enterprise")]
+    async fn pending_session(owner: &str, install: &str, access: &str) -> MobileSession {
+        let device = SessionDevice {
+            install_id: install.into(),
+            device_name: "Pixel 8".into(),
+            platform: 2,
+            device_public_key: VECTOR_KEY.into(),
+        };
+        let at = now();
+        let issued = MobileSession::issue(
+            &config::ider::ksuid(),
+            owner,
+            &device,
+            access,
+            &format!("o2mr.next.{owner}.{install}"),
+            at,
+        );
+        let session = MobileSession {
+            prev_refresh_hash: Some(hash_secret(&format!("o2mr.prev.{owner}.{install}"))),
+            ..issued
+        };
+        let id = infra::table::mobile_sessions::issue_for_login(&session, at)
+            .await
+            .unwrap();
+        MobileSession { id, ..session }
+    }
+
+    /// A2b-R4, [strong]: only the current access token ends the previous; a failed clear is 500.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_an_admitted_call_clears_the_previous_token_and_keeps_its_body() {
+        use infra::db::fail_writes_for_test as fail;
+
+        if !meta_store().await {
+            return;
+        }
+        let owner = format!("ana_admit_{}@o2.ai", now());
+        let admit = async |session: &MobileSession| {
+            let auth = vector_auth(VECTOR_KEY, &session.id, true);
+            let parts = vector_parts(VECTOR_PATH, true);
+            admit_mobile_call(&parts, Body::from(VECTOR_BODY), &auth, VECTOR_NOW).await
+        };
+        let prev_of = async |session: &MobileSession| {
+            let stored = infra::table::mobile_sessions::get(&session.id).await;
+            stored.unwrap().unwrap().prev_refresh_hash
+        };
+
+        let rotated = pending_session(&owner, "i_1", "o2m.rotated").await;
+        assert!(admit(&rotated).await.is_ok());
+        assert!(
+            prev_of(&rotated).await.is_some(),
+            "a replaced access token ends nothing"
+        );
+
+        let current = pending_session(&owner, "i_2", VECTOR_TOKEN).await;
+        fail("UPDATE", "mobile_sessions", "id", &current.id, true).await;
+        let failed = admit(&current).await;
+        fail("UPDATE", "mobile_sessions", "id", &current.id, false).await;
+        let status = failed.unwrap_err().status();
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(
+            prev_of(&current).await.is_some(),
+            "a failed clear changes nothing"
+        );
+
+        let body = admit(&current).await.unwrap();
+        let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+        assert_eq!(&body[..], VECTOR_BODY);
+        assert_eq!(prev_of(&current).await, None);
     }
 
     /// Endpoint 6 without a live `o2m.` token is 401 `invalid_token` before the body or proof.
@@ -910,6 +1961,8 @@ pub(crate) mod tests {
         for resp in [
             pair(None, Request::new(Body::empty())).await,
             sign_out(Request::new(Body::empty())).await,
+            login(None, Request::new(Body::empty())).await,
+            refresh_token(None, Request::new(Body::empty())).await,
         ] {
             assert_eq!(resp.status(), StatusCode::FORBIDDEN);
         }
