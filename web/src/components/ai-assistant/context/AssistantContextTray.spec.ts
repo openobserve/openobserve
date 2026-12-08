@@ -407,6 +407,30 @@ describe("AssistantContextTray", () => {
       });
     });
 
+    it("offers no Open alert on that alert's own page", async () => {
+      fake.current = fakeAssistant();
+      const store = fake.current.store;
+      const sid = store.createSession({
+        origin: { entryKind: "header_button", objectKind: "none", container: "sidebar" },
+      });
+      const router = fakeRouter([
+        {
+          path: "/alerts/detail/:alert_id",
+          name: "alertDetail",
+          component: { render: () => null },
+        },
+      ]);
+      await router.push("/alerts/detail/a2");
+      const wrapper = mount(AssistantContextTray, {
+        props: { sid },
+        global: { plugins: [router, fakeVuex()] },
+        attachTo: document.body,
+      });
+      store.addChip(sid, alertChip("default"));
+      await flushPromises();
+      expect(await openPopover(wrapper)).toBeNull();
+    });
+
     it("refuses an alert from another org instead of opening it under this one", async () => {
       const { wrapper, store, sid } = await setup();
       const dispatch = vi.spyOn(store, "dispatch").mockResolvedValue({ ok: true });

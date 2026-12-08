@@ -318,13 +318,16 @@ function objectOf(chip: ContextChip): {
   const type =
     chip.kind === "alert" ? "alert" : chip.ref?.type === "dashboard" ? "dashboard" : null;
   if (!org || !id || !type) return null;
-  const route = approvalTargetRoute(org, {
+  // On the alert's own page there is nothing to open, whichever route the chip carries.
+  if (type === "alert" && route?.name === "alertDetail" && route.params.alert_id === id)
+    return null;
+  const target = approvalTargetRoute(org, {
     type,
     id,
     name: String(chip.label),
     folder: chip.ref?.folder,
   });
-  return route ? { type, route } : null;
+  return target ? { type, route: target } : null;
 }
 
 // Through the explorer applier, so a docked container opens a new tab and nothing runs.
