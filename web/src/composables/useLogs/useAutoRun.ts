@@ -148,6 +148,8 @@ export interface PanelRecord {
   configSignature: string;
   generation: number;
   complete: boolean;
+  /** The search scope the chart ran with. */
+  signature?: LogsSignature;
 }
 
 export interface AutoRunBlocked {
@@ -1410,6 +1412,7 @@ export function createAutoRun(deps: AutoRunDeps) {
       configSignature,
       generation: gen.id,
       complete: true,
+      signature: cloneJson(gen.signature),
     };
     setOutcome(gen.surface, "complete");
     emitExecuted({
@@ -1430,14 +1433,20 @@ export function createAutoRun(deps: AutoRunDeps) {
       configSignature,
       generation: executed.generation,
       complete: true,
+      signature: cloneJson(executed.signature),
     };
     return true;
   }
 
   // A chart redrawn outside a run, such as a chart-type switch, keeps the completed run it redrew.
-  function recordPanelRedraw(surface: "visualize" | "build", configSignature: string): boolean {
+  function recordPanelRedraw(
+    surface: "visualize" | "build",
+    configSignature: string,
+    redrewRun: (ran: LogsSignature) => boolean,
+  ): boolean {
     const panel = meta.executedPanel;
-    if (!panel || panel.surface !== surface || !panel.complete) return false;
+    if (!panel || panel.surface !== surface || !panel.complete || !panel.signature) return false;
+    if (!redrewRun(panel.signature)) return false;
     meta.executedPanel = { ...panel, configSignature };
     return true;
   }

@@ -77,7 +77,8 @@ export interface LogsRunSettled {
 }
 
 export interface PanelConfigReader {
-  (surface: "visualize" | "build"): unknown;
+  /** With drawn, the config the chart was last handed rather than the editor's. */
+  (surface: "visualize" | "build", drawn?: boolean): unknown;
 }
 
 export interface AutoRunTransport {
@@ -575,7 +576,6 @@ function createLogsAutoRun() {
     scope: PanelScope | null;
   } | null = null;
   let outsideRunLoad: PanelScope | null = null;
-  let outsideRunConfig: string | null = null;
 
   function currentPanelSignature(): string | null {
     if (!panelConfigReader) return null;
@@ -598,11 +598,18 @@ function createLogsAutoRun() {
     const surface = panelSurface();
     const loaded = surface ? panelScopes[surface] : undefined;
     if (!loaded) return false;
-    const live = readLogsSignature(searchObj());
-    if (surface !== "build") return !sameSignature(live, loaded);
+    return !samePanelScope(surface, readLogsSignature(searchObj()), loaded);
+  }
+
+  function samePanelScope(
+    surface: "visualize" | "build",
+    live: LogsSignature,
+    loaded: LogsSignature,
+  ): boolean {
+    if (surface !== "build") return sameSignature(live, loaded);
     // Build's chart runs its own generated SQL, so only the search bar's wording and SQL mode differ there.
     const { query, sqlMode, quickMode, quickModeFields } = loaded;
-    return !sameSignature({ ...live, query, sqlMode, quickMode, quickModeFields }, loaded);
+    return sameSignature({ ...live, query, sqlMode, quickMode, quickModeFields }, loaded);
   }
 
   function currentPanelScope(): PanelScope | null {
@@ -633,7 +640,6 @@ function createLogsAutoRun() {
     delete appliedScopes.visualize;
     delete appliedScopes.build;
     outsideRunLoad = null;
-    outsideRunConfig = null;
   }
 
   // Logs results reused by Visualize carry the time window they ran with, not the picker's.
@@ -688,26 +694,25 @@ function createLogsAutoRun() {
     engine.settleGeneration(run.generationId);
   }
 
-  // Only a redraw of the scope the search bar shows now may stand in for a run of the config it drew.
-  function recordPanelRedraw(scope: PanelScope | null, signature: string | null): void {
-    if (!scope || signature === null || scope.surface !== panelSurface()) return;
-    if (!sameSignature(scope.signature, readLogsSignature(searchObj()))) return;
-    engine.recordPanelRedraw(scope.surface, signature);
+  // Only a redraw of the run's own scope, still shown in the search bar, may stand in for a run of what it drew.
+  function recordPanelRedraw(scope: PanelScope | null): void {
+    if (!scope || !panelConfigReader || scope.surface !== panelSurface()) return;
+    const live = readLogsSignature(searchObj());
+    if (!samePanelScope(scope.surface, live, scope.signature)) return;
+    const drawn = panelConfigSignature(panelConfigReader(scope.surface, true), live);
+    engine.recordPanelRedraw(scope.surface, drawn, (ran) =>
+      samePanelScope(scope.surface, ran, scope.signature),
+    );
   }
 
   function panelLoadingChanged(loading: boolean, hasErrors: boolean): void {
     if (!panelRun) {
-      if (loading) {
-        outsideRunLoad = appliedPanelScope();
-        outsideRunConfig = currentPanelSignature();
-      } else if (!hasErrors) {
+      if (loading) outsideRunLoad = appliedPanelScope();
+      else if (!hasErrors) {
         commitPanelScope(outsideRunLoad);
-        recordPanelRedraw(outsideRunLoad, outsideRunConfig);
+        recordPanelRedraw(outsideRunLoad);
       }
-      if (!loading) {
-        outsideRunLoad = null;
-        outsideRunConfig = null;
-      }
+      if (!loading) outsideRunLoad = null;
       return;
     }
     if (loading) {
@@ -738,7 +743,6 @@ function createLogsAutoRun() {
 
   function cancelPanelLoad(): void {
     outsideRunLoad = null;
-    outsideRunConfig = null;
     if (panelRun) panelRun.scope = null;
   }
 
@@ -746,7 +750,7 @@ function createLogsAutoRun() {
     return panelRun?.generationId === generationId;
   }
 
-  // A chart load outside a panel run is never recorded, so the URL keeps the last shown query.
+  // A chart load outside a panel run never reports an executed run, so the URL keeps the last shown query.
   function openToggleChartRun(reusesLogsResults: boolean, abort?: () => void): number | null {
     if (reusesLogsResults || searchObj().meta.logsVisualizeToggle !== "visualize") return null;
     const live = engine.currentGeneration("grid");
