@@ -15772,7 +15772,7 @@
       "fireConfirm": "Fire now",
       "clone": "Clone",
       "cloneName": "Name of the copy",
-      "cloneDefaultName": "{name} copy",
+      "cloneDefaultName": "{name}_copy",
       "cloneDone": "Cloned as “{name}”.",
       "cloneFailed": "Couldn't clone the alert.",
       "state": {
