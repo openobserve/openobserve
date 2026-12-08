@@ -1478,7 +1478,7 @@
     "searchDimension": "Tìm kiếm Chiều",
     "maxRecords": "Số bản ghi tối đa trả về",
     "timestampWithTimezone": "dấu thời gian ({timezone})",
-    "noResult": "Không tìm thấy kết quả.",
+    "noResult": "Không tìm thấy kết quả",
     "noData": "Không có dữ liệu khả dụng",
     "fieldValuesEmpty": "Không tìm thấy giá trị.",
     "fieldValuesEmptyHint": "Thử phạm vi thời gian rộng hơn để xem các giá trị.",

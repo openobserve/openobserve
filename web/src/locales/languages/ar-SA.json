@@ -1478,7 +1478,7 @@
     "searchDimension": "البحث في الأبعاد",
     "maxRecords": "ماكس ريكوردز ستعود",
     "timestampWithTimezone": "الطابع الزمني ({timezone})",
-    "noResult": "لم يتم العثور على نتائج.",
+    "noResult": "لم يتم العثور على نتائج",
     "noData": "لا توجد بيانات متاحة",
     "fieldValuesEmpty": "لم يتم العثور على قيم.",
     "fieldValuesEmptyHint": "جرب نطاقا زمنيا أوسع لترى القيم.",

@@ -1478,7 +1478,7 @@
     "searchDimension": "Search Dimensions",
     "maxRecords": "Max records to return",
     "timestampWithTimezone": "timestamp ({timezone})",
-    "noResult": "No results found.",
+    "noResult": "No results found",
     "noData": "No data available",
     "fieldValuesEmpty": "No values found.",
     "fieldValuesEmptyHint": "Try a broader time range to see values.",

@@ -1478,7 +1478,7 @@
     "searchDimension": "搜尋維度",
     "maxRecords": "傳回的最大記錄數",
     "timestampWithTimezone": "時間戳（{timezone}）",
-    "noResult": "找不到任何結果。",
+    "noResult": "找不到任何結果",
     "noData": "無可用資料",
     "fieldValuesEmpty": "找不到值。",
     "fieldValuesEmptyHint": "請嘗試更廣的時間範圍以查看值。",

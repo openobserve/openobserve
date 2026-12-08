@@ -1478,7 +1478,7 @@
     "searchDimension": "Szukaj wymiarów",
     "maxRecords": "Maksymalna liczba rekordów do zwrócenia",
     "timestampWithTimezone": "znacznik czasu ({timezone})",
-    "noResult": "Nie znaleziono wyników.",
+    "noResult": "Nie znaleziono wyników",
     "noData": "Brak dostępnych danych",
     "fieldValuesEmpty": "Nie znaleziono wartości.",
     "fieldValuesEmptyHint": "Spróbuj szerszego zakresu czasu, aby zobaczyć wartości.",
