@@ -1691,8 +1691,8 @@ export interface PgDbmParam {
   required: boolean;
   /** Static parameter: Postgres must restart (RDS: pending-reboot) before it takes effect. */
   restart: boolean;
-  /** Not settable as a flag on Cloud SQL / AlloyDB, which preload pg_stat_statements themselves. */
-  cloudManaged?: boolean;
+  /** Every managed platform (RDS 10+, Aurora, Cloud SQL, AlloyDB, Azure Flexible) preloads it already; setting it there would replace the operator's list. */
+  platformPreloaded?: boolean;
   why: string;
 }
 
@@ -1703,7 +1703,7 @@ export const PG_DBM_PARAMS: readonly PgDbmParam[] = [
     value: "pg_stat_statements",
     required: true,
     restart: true,
-    cloudManaged: true,
+    platformPreloaded: true,
     why: "server top queries read pg_stat_statements, which only works preloaded",
   },
   {
@@ -1760,9 +1760,11 @@ export function pgParamsDockerFlags(): string {
 export const pgParamRdsValue = (p: PgDbmParam) =>
   p.value === "on" ? "1" : p.value === "off" ? "0" : p.value;
 
+const PG_DBM_PLATFORM_PARAMS = PG_DBM_PARAMS.filter((p) => !p.platformPreloaded);
+
 /** The `--parameters` JSON for `aws rds modify-db-parameter-group` / `modify-db-cluster-parameter-group`. */
 export function pgParamsRdsJson(): string {
-  const items = PG_DBM_PARAMS.map(
+  const items = PG_DBM_PLATFORM_PARAMS.map(
     (p) =>
       `  {"ParameterName": "${p.name}", "ParameterValue": "${pgParamRdsValue(p)}", "ApplyMethod": "${p.restart ? "pending-reboot" : "immediate"}"}`,
   );
@@ -1771,9 +1773,7 @@ export function pgParamsRdsJson(): string {
 
 /** The `--database-flags` value for `gcloud sql instances patch` / `gcloud alloydb instances update`. */
 export function pgParamsGcloudFlags(): string {
-  return PG_DBM_PARAMS.filter((p) => !p.cloudManaged)
-    .map((p) => `${p.name}=${p.value}`)
-    .join(",");
+  return PG_DBM_PLATFORM_PARAMS.map((p) => `${p.name}=${p.value}`).join(",");
 }
 
 /** Azure Flexible Server loads an extension only when `azure.extensions` lists it; it is Azure's own switch, not a Postgres parameter. */
@@ -1787,30 +1787,32 @@ export function pgParamsAzCommands(): string {
   const set = (name: string, value: string) =>
     `az postgres flexible-server parameter set -g {azureRg} -s {azureServer} --name ${name} --value ${value}`;
   return [
-    ...PG_DBM_PARAMS.map((p) => `# ${pgParamTag(p)}: ${p.why}\n${set(p.name, p.value)}`),
+    ...PG_DBM_PLATFORM_PARAMS.map((p) => `# ${pgParamTag(p)}: ${p.why}\n${set(p.name, p.value)}`),
     `# Azure loads an extension only when this list names it.\n${set(PG_DBM_AZURE_EXTENSIONS_PARAM.name, PG_DBM_AZURE_EXTENSIONS_PARAM.value)}`,
   ].join("\n");
 }
 
-/** CloudNativePG keeps the preload list in its own field; everything else goes under `parameters` as strings. */
+/** pg_stat_statements is a CloudNativePG managed extension: any `pg_stat_statements.*` parameter makes the operator preload it and CREATE EXTENSION in every database. */
 export function pgParamsCnpgYaml(): string {
-  const preload = PG_DBM_PARAMS.filter((p) => p.name === "shared_preload_libraries");
-  const rest = PG_DBM_PARAMS.filter((p) => p.name !== "shared_preload_libraries");
-  return `# spec.postgresql on your CloudNativePG Cluster resource; the operator rolls the restart.
+  return `# spec.postgresql on your CloudNativePG Cluster resource. Setting a pg_stat_statements.* parameter
+# is what makes the operator add pg_stat_statements to shared_preload_libraries and create the
+# extension in every database; it reloads immediately and rolls a restart for the static ones.
 spec:
   postgresql:
-    shared_preload_libraries:
-${preload.map((p) => `      - ${p.value}`).join("\n")}
     parameters:
-${rest.map((p) => `      ${p.name}: "${p.value}"`).join("\n")}`;
+${PG_DBM_PLATFORM_PARAMS.map((p) => `      ${p.name}: "${p.value}"`).join("\n")}`;
 }
 
-/** The Bitnami chart takes raw postgresql.conf lines under `primary.extendedConfiguration`. */
+/** The chart's own preload key defaults to `pgaudit`; `extendedConfiguration` is appended to the generated postgresql.conf. */
+export const BITNAMI_PRELOAD_VALUE = "pgaudit,pg_stat_statements";
+
 export function pgParamsBitnamiValues(): string {
   return `# values.yaml for the bitnami/postgresql chart, then helm upgrade
+# (keeps the chart's default pgaudit; a bare pg_stat_statements would drop it)
+postgresqlSharedPreloadLibraries: "${BITNAMI_PRELOAD_VALUE}"
 primary:
   extendedConfiguration: |
-${pgParamsConf()
+${pgParamsConf({ preload: false })
   .split("\n")
   .map((line) => `    ${line}`)
   .join("\n")}`;

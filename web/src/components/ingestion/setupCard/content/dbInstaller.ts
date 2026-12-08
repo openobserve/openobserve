@@ -55,6 +55,8 @@ export interface DbQuickInstallOptions {
   defaultDatabase?: string;
   /** Adds the "Metrics + Database Monitoring" variant (`--dbm`). */
   dbm?: boolean;
+  /** Puts the `--dbm` variant first, for a card whose steps above the installer are all DBM preparation. */
+  dbmDefault?: boolean;
   /** The log file the DBM config tails for deadlocks (`--log-path`); its id (default `logpath`) is shared with the manual DBM step. */
   dbmLogPath?: { id?: string; default: string; labelKey: I18nKey; helpKey: I18nKey };
   /** Host shown before the user types (default `localhost`); a managed tab shows its endpoint shape instead. */
@@ -154,34 +156,36 @@ export function dbQuickInstallStep(
       t("ingestion.setupCard.dbInstallerManualHint"),
     ].join(" "),
   );
+  const metricsVariant: RichCardStepVariant = {
+    id: "metrics",
+    labelKey: "common.metrics",
+    code: codeFor(installCommand(opts, false), subs),
+    note: raw(`${t("ingestion.setupCard.dbInstallerMetricsOnlyNote")} ${note}`),
+  };
+  const dbmVariant: RichCardStepVariant = {
+    id: "metrics-dbm",
+    labelKey: "ingestion.setupCard.dbInstallerDbmVariant",
+    code: codeFor(installCommand(opts, true), subs),
+    inputs:
+      opts.dbmLogPath !== undefined
+        ? [
+            {
+              id: opts.dbmLogPath.id ?? "logpath",
+              cliFlag: "--log-path",
+              labelKey: opts.dbmLogPath.labelKey,
+              default: opts.dbmLogPath.default,
+              placeholder: raw(opts.dbmLogPath.default),
+              helpKey: opts.dbmLogPath.helpKey,
+            },
+          ]
+        : undefined,
+    note: raw(`${t("ingestion.setupCard.dbInstallerDbmNote")} ${note}`),
+  };
+  // The renderer selects the first variant, so order is the default.
   const variants: RichCardStepVariant[] | undefined = opts.dbm
-    ? [
-        {
-          id: "metrics",
-          labelKey: "common.metrics",
-          code: codeFor(installCommand(opts, false), subs),
-          note: raw(`${t("ingestion.setupCard.dbInstallerMetricsOnlyNote")} ${note}`),
-        },
-        {
-          id: "metrics-dbm",
-          labelKey: "ingestion.setupCard.dbInstallerDbmVariant",
-          code: codeFor(installCommand(opts, true), subs),
-          inputs:
-            opts.dbmLogPath !== undefined
-              ? [
-                  {
-                    id: opts.dbmLogPath.id ?? "logpath",
-                    cliFlag: "--log-path",
-                    labelKey: opts.dbmLogPath.labelKey,
-                    default: opts.dbmLogPath.default,
-                    placeholder: raw(opts.dbmLogPath.default),
-                    helpKey: opts.dbmLogPath.helpKey,
-                  },
-                ]
-              : undefined,
-          note: raw(`${t("ingestion.setupCard.dbInstallerDbmNote")} ${note}`),
-        },
-      ]
+    ? opts.dbmDefault
+      ? [dbmVariant, metricsVariant]
+      : [metricsVariant, dbmVariant]
     : undefined;
   return {
     id: "quick-install",

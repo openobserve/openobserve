@@ -122,7 +122,7 @@ const CONFIGURE_NOTE_NETWORK = raw(
 );
 
 const K8S_PARAMS_NOTE = raw(
-  "The shipped log parser reads Postgres's plain-text log file. Inside a cluster that file lives in the database pod's data volume, which a separate collector pod cannot mount, and CloudNativePG rewrites the log as JSON on stdout, which the parser does not read. Deadlock, slow-statement and auto_explain capture on Kubernetes therefore need a collector sidecar that shares the data volume — not covered by this card.",
+  "The shipped log parser reads Postgres's plain-text log file, and no operator hands one to a separate collector pod: CloudNativePG does not persist the file at all — it re-emits every Postgres log line as a JSON record on the pod's stdout — and the Bitnami chart keeps it inside the database pod's data volume. Deadlock, slow-statement and auto_explain capture on Kubernetes therefore need either a sidecar sharing that volume or a parser for the operator's JSON stdout format — neither is covered by this card.",
 );
 
 const sqlClientVariant = (icon: string): RichCardStepVariant => ({
@@ -614,6 +614,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
       defaultUser: "myuser",
       defaultDatabase: "postgres",
       dbm: true,
+      dbmDefault: true,
       dbmLogPath: h.logPath
         ? {
             id: h.logPath.id,

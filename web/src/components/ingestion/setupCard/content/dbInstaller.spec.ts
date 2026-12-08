@@ -152,6 +152,25 @@ describe("dbQuickInstallStep", () => {
     expect(dbm.note).toContain("run this command again");
   });
 
+  it("puts the --dbm variant first only when asked, so each card picks its default", () => {
+    const opts = {
+      db: "postgres" as const,
+      hostLabelKey: "ingestion.setupCard.postgresHostLabel" as const,
+      defaultPort: "5432",
+      defaultUser: "myuser",
+      dbm: true,
+    };
+    expect(dbQuickInstallStep(gt, SUBS, opts).variants!.map((v) => v.id)).toEqual([
+      "metrics",
+      "metrics-dbm",
+    ]);
+    const dbmFirst = dbQuickInstallStep(gt, SUBS, { ...opts, dbmDefault: true });
+    expect(dbmFirst.variants!.map((v) => v.id)).toEqual(["metrics-dbm", "metrics"]);
+    expect(dbmFirst.variants![0].code.raw).toContain("--dbm");
+    // The Postgres card's steps above the installer are all DBM preparation, so it leads with --dbm.
+    expect(quick(CARDS.postgres).variants![0].id).toBe("metrics-dbm");
+  });
+
   it.each([
     ["postgres", "/var/log/postgresql/postgresql*.log"],
     ["mysql", "/var/log/mysql/error.log"],

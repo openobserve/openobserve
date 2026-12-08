@@ -1254,7 +1254,7 @@ describe("SetupCardRenderer — setup modes", () => {
     );
   });
 
-  it("drives the Postgres card: installer by default, DBM variant adds --dbm and the log path", async () => {
+  it("drives the Postgres card: installer with --dbm by default, the Metrics variant drops it and the log path", async () => {
     const PG_SUBS = { ...SUBS, token: "dGVzdEB0b2tlbg==" };
     wrapper = mount(SetupCardRenderer, {
       props: { content: postgresCard(PG_SUBS, gt), subs: PG_SUBS },
@@ -1274,16 +1274,17 @@ describe("SetupCardRenderer — setup modes", () => {
     const quick = () => wrapper.find('[data-test="ai-step-quick-install"]');
     const code = () => quick().findComponent(OCodeBlock);
     expect(code().props("code")).toContain("--db=postgres");
-    expect(code().props("code")).not.toContain("--dbm");
-    // Shown masked; the raw token is only in the copied text.
-    expect(code().props("codeMasked")).not.toContain(PG_SUBS.token);
-    expect(quick().find('[data-test="ai-input-logpath"]').exists()).toBe(false);
-
-    quick().findComponent(OToggleGroup).vm.$emit("update:modelValue", "metrics-dbm");
-    await flushPromises();
     expect(code().props("code")).toContain("--dbm");
     expect(code().props("code")).toContain("--log-path='/var/log/postgresql/postgresql*.log'");
     expect(quick().find('[data-test="ai-input-logpath"]').exists()).toBe(true);
+    // Shown masked; the raw token is only in the copied text.
+    expect(code().props("codeMasked")).not.toContain(PG_SUBS.token);
+
+    quick().findComponent(OToggleGroup).vm.$emit("update:modelValue", "metrics");
+    await flushPromises();
+    expect(code().props("code")).not.toContain("--dbm");
+    expect(code().props("code")).not.toContain("--log-path");
+    expect(quick().find('[data-test="ai-input-logpath"]').exists()).toBe(false);
 
     // Typed values are quoted and sanitised as the script will; a cleared field drops its flag.
     await quick().find('[data-test="ai-input-serviceName"] input').setValue("Prod DB");

@@ -23,6 +23,7 @@ import {
   PG_DBM_CONFIG_YAML,
   PG_DBM_LOG_SETTINGS,
   PG_DBM_LOGGING_CONF,
+  BITNAMI_PRELOAD_VALUE,
   PG_DBM_PARAMS,
   PG_DBM_SELF_HOSTED_CONF,
   pgDbmSetupConfig,
@@ -268,20 +269,33 @@ describe("PG_DBM_PARAMS is the one source for every parameter rendering", () => 
     const az = pgParamsAzCommands();
     const cnpg = pgParamsCnpgYaml();
     const bitnami = pgParamsBitnamiValues();
-    expect(rds).toHaveLength(PG_DBM_PARAMS.length);
+    const platform = PG_DBM_PARAMS.filter((p) => !p.platformPreloaded);
+    expect(platform).toHaveLength(PG_DBM_PARAMS.length - 1);
+    expect(rds).toHaveLength(platform.length);
     for (const p of PG_DBM_PARAMS) {
       const quoted = p.name === "shared_preload_libraries" ? `'${p.value}'` : p.value;
       expect(conf).toContain(`${p.name} = ${quoted}`);
-      expect(bitnami).toContain(`    ${p.name} = ${quoted}`);
       expect(docker).toContain(`-c ${p.name}=${p.value}`);
-      expect(az).toContain(`--name ${p.name} --value ${p.value}`);
-      const row = rds.find((r) => r.ParameterName === p.name)!;
-      expect(row.ParameterValue).toBe(pgParamRdsValue(p));
-      expect(row.ApplyMethod).toBe(p.restart ? "pending-reboot" : "immediate");
-      if (p.cloudManaged) {
-        expect(gcloud).not.toContain(p.name);
-        expect(cnpg).toContain(`- ${p.value}`);
+      if (p.platformPreloaded) {
+        // Managed platforms and CNPG preload it themselves; only the chart needs it spelled out, on its own key.
+        const uncommented = (s: string) =>
+          s
+            .split("\n")
+            .filter((l) => !l.trim().startsWith("#"))
+            .join("\n");
+        for (const rendered of [gcloud, az, cnpg]) {
+          expect(uncommented(rendered)).not.toContain(p.name);
+        }
+        expect(rds.find((r) => r.ParameterName === p.name)).toBeUndefined();
+        expect(bitnami).toContain(`postgresqlSharedPreloadLibraries: "${BITNAMI_PRELOAD_VALUE}"`);
+        expect(BITNAMI_PRELOAD_VALUE.split(",")).toContain(p.value);
+        expect(bitnami).not.toContain(`${p.name} =`);
       } else {
+        expect(bitnami).toContain(`    ${p.name} = ${quoted}`);
+        expect(az).toContain(`--name ${p.name} --value ${p.value}`);
+        const row = rds.find((r) => r.ParameterName === p.name)!;
+        expect(row.ParameterValue).toBe(pgParamRdsValue(p));
+        expect(row.ApplyMethod).toBe(p.restart ? "pending-reboot" : "immediate");
         expect(gcloud).toContain(`${p.name}=${p.value}`);
         expect(cnpg).toContain(`${p.name}: "${p.value}"`);
       }
