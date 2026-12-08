@@ -2969,6 +2969,21 @@ describe("AddAlert (OForm owner)", () => {
       expect(document.activeElement).toBe(sentence.querySelector("input"));
     });
 
+    it("opens the Alert Rules tab when Save runs from Advanced with the only error there", async () => {
+      wrapper = mountAlert({}, { attachTo: document.body });
+      await flushPromises();
+      wrapper.vm.formTab = "advanced";
+      await flushPromises();
+      const input = seedFieldError("notify");
+      wrapper.vm.$refs.snapScrollRef.revealElement = vi.fn();
+
+      wrapper.vm.focusOnFirstError();
+      await flushPromises();
+
+      expect(wrapper.vm.formTab).toBe("condition");
+      expect(document.activeElement).toBe(input);
+    });
+
     it("skips a stale message in a slice the current mode hides", async () => {
       wrapper = mountAlert({}, { attachTo: document.body });
       await flushPromises();

@@ -591,6 +591,8 @@ export interface AlertFormHooks {
   showSection?: (id: AlertSectionId) => void;
   /** Scroll a focused error's control into view the host's way; without it the control is centred. */
   revealControl?: (el: HTMLElement) => void;
+  /** Open the form tab (a `data-tab-pane` value) that holds the first error. */
+  showTab?: (tab: string) => void;
   /** A section whose own check, outside the schema, still holds Save there; undefined lets it save. */
   heldSaveSection?: () => AlertSectionId | undefined;
 }
@@ -1847,10 +1849,18 @@ export function useAlertForm(
   };
 
   // Every section is always rendered, so the first visible message is the one to focus.
+  // An error only on the hidden tab opens that tab first, or Save looks like it did nothing.
   const focusOnFirstError = () => {
     nextTick(() => {
       const form = document.querySelector("form");
-      if (form) focusVisibleError(form);
+      if (!form || focusVisibleError(form)) return;
+      const hidden = Array.from(
+        form.querySelectorAll<HTMLElement>('[data-tab-pane] [role="alert"]'),
+      ).find((el) => el.textContent?.trim());
+      const tab = hidden?.closest<HTMLElement>("[data-tab-pane]")?.dataset.tabPane;
+      if (!tab || !hooks.showTab) return;
+      hooks.showTab(tab);
+      nextTick(() => focusVisibleError(form));
     });
   };
 

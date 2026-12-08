@@ -1595,6 +1595,7 @@ export default defineComponent({
     // A centred error leaves the previous card's band stuck over its tail; the snap scroller rests on a section stop.
     const alertForm = useAlertForm(props, formEmit, {
       showSection: goToSection,
+      showTab: (tab) => (formTab.value = tab === "advanced" ? "advanced" : "condition"),
       revealControl: (el) => {
         openOptionalAround(el);
         snapScrollRef.value?.revealElement(el);
