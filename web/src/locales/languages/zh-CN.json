@@ -35876,6 +35876,7 @@
       "worked": "已解决",
       "noChange": "无变化",
       "cantFix": "无法通过这些 MCP 修复",
+      "plansRefused": "计划未通过 OpenObserve 的检查",
       "notNeeded": "已不再需要",
       "worse": "更糟",
       "declined": "已拒绝",
@@ -35889,8 +35890,7 @@
       "done": "已完成",
       "held": "已搁置",
       "notRun": "未运行",
-      "superseded": "已被取代",
-      "plansRefused": "计划未通过 OpenObserve 的检查"
+      "superseded": "已被取代"
     },
     "subtitle": "输入您希望完成的事项。它会先调查，在任何变更前询问，然后执行并检查。",
     "tabs": {
@@ -36023,11 +36023,11 @@
       "timeline": {
         "title": "时间线",
         "planned": "Agent 提出了计划",
+        "plannedNoOption": "智能体未提出任何更改",
         "optionBand": "{title}（{band}）",
         "correctionOn": "由 {name} 就 {option} 发送的更正：{kind}",
         "notFixedOn": "{option} 未能修复：{note}",
-        "attemptEnded": "已结束：{result}",
-        "plannedNoOption": "智能体未提出任何更改"
+        "attemptEnded": "已结束：{result}"
       },
       "evidence": {
         "started": "由 {name} 启动",
@@ -38225,6 +38225,8 @@
       "historyUnavailable": "历史记录不可用",
       "keepsAnswering": "“{title}”仍在回答",
       "loadToContinue": "加载对话以继续",
+      "autoresolveRun": "此对话是一次 AutoResolve 运行。请在运行页面上跟进或回复。",
+      "openAutoresolveRun": "打开运行",
       "newAnnounce": "新对话",
       "newChat": "新对话",
       "alreadyNew": "此对话已是新对话",
@@ -38257,8 +38259,6 @@
         "newChat": "新建聊天",
         "openAs": "打开方式"
       },
-      "autoresolveRun": "此对话是一次 AutoResolve 运行。请在运行页面上跟进或回复。",
-      "openAutoresolveRun": "打开运行",
       "copyForAgent": "复制给编程智能体",
       "copyForAgentBusy": "请等待回答完成"
     },
@@ -39387,7 +39387,7 @@
     "revokeAll": "撤销所有连接",
     "revokeAllOk": "全部撤销",
     "revokeAllConfirm": "要撤销 {org} 中的所有 MCP 连接吗？用户需要重新连接其应用才能继续使用。此操作适用于所有区域。",
-    "revokeAllHint": "会断开 {org} 在各区域中的所有应用。访问令牌和用户自己的登录会话仍然有效。",
+    "revokeAllHint": "断开 {org} 中所有区域的所有应用。应用的令牌会立即失效；服务账户令牌和用户本人已登录的会话仍可继续使用。",
     "revokeAllFailed": "无法撤销这些连接。请重试。",
     "myApps": {
       "menuItem": "已连接的应用",
@@ -39431,7 +39431,7 @@
     },
     "policy": {
       "mcpAccess": "MCP 访问",
-      "mcpAccessOff": "关闭：在此组织中，已连接的应用和访问令牌将无法再使用 MCP。用户自己的登录会话仍然有效。",
+      "mcpAccessOff": "关闭：已连接的应用和服务账户令牌在此组织中将无法使用 MCP。用户本人已登录的会话仍可继续使用。",
       "mcpAccessIsOff": "此组织已关闭 MCP。",
       "localApps": "用户电脑上的应用",
       "localAppsOff": "关闭：运行在用户电脑上的应用（例如编码代理）将无法连接。",

@@ -35876,6 +35876,7 @@
       "worked": "İşe yaradı",
       "noChange": "Değişiklik yok",
       "cantFix": "Bu MCP'lerle düzeltilemez",
+      "plansRefused": "Planlar OpenObserve'nin kontrollerinde başarısız oldu",
       "notNeeded": "Artık gerekmiyor",
       "worse": "Daha kötü",
       "declined": "Reddedildi",
@@ -35889,8 +35890,7 @@
       "done": "Tamamlandı",
       "held": "Beklemede",
       "notRun": "Çalıştırılmadı",
-      "superseded": "Geçersiz kılındı",
-      "plansRefused": "Planlar OpenObserve'nin kontrollerinde başarısız oldu"
+      "superseded": "Geçersiz kılındı"
     },
     "subtitle": "Yapılmasını istediğinizi yazın. İnceler, herhangi bir değişiklikten önce sorar, ilerler ve kontrol eder.",
     "tabs": {
@@ -36023,11 +36023,11 @@
       "timeline": {
         "title": "Zaman çizelgesi",
         "planned": "Ajan bir plan önerdi",
+        "plannedNoOption": "Ajan herhangi bir değişiklik önermedi",
         "optionBand": "{title} ({band})",
         "correctionOn": "{name} tarafından {option} üzerine düzeltme gönderildi: {kind}",
         "notFixedOn": "{option} sorunu çözmedi: {note}",
-        "attemptEnded": "Sona erdi: {result}",
-        "plannedNoOption": "Ajan herhangi bir değişiklik önermedi"
+        "attemptEnded": "Sona erdi: {result}"
       },
       "evidence": {
         "started": "{name} tarafından başlatıldı",
@@ -38225,6 +38225,8 @@
       "historyUnavailable": "Geçmiş kullanılamıyor",
       "keepsAnswering": "“{title}” yanıt vermeye devam ediyor",
       "loadToContinue": "Devam etmek için sohbeti yükleyin",
+      "autoresolveRun": "Bu sohbet bir AutoResolve çalıştırmasıdır. Çalıştırma sayfasından takip edin veya yanıtlayın.",
+      "openAutoresolveRun": "Çalıştırmayı aç",
       "newAnnounce": "Yeni sohbet",
       "newChat": "Yeni sohbet",
       "alreadyNew": "Bu sohbet zaten yeni",
@@ -38257,8 +38259,6 @@
         "newChat": "Yeni sohbet",
         "openAs": "Şu şekilde aç"
       },
-      "autoresolveRun": "Bu sohbet bir AutoResolve çalıştırmasıdır. Çalıştırma sayfasından takip edin veya yanıtlayın.",
-      "openAutoresolveRun": "Çalıştırmayı aç",
       "copyForAgent": "Kodlama ajanı için kopyala",
       "copyForAgentBusy": "Yanıtın bitmesini bekleyin"
     },
@@ -39387,7 +39387,7 @@
     "revokeAll": "Tüm bağlantıları iptal et",
     "revokeAllOk": "Tümünü iptal et",
     "revokeAllConfirm": "{org} içindeki tüm MCP bağlantıları iptal edilsin mi? Kişilerin uygulamalarını kullanmaya devam edebilmesi için yeniden bağlanmaları gerekir. Bu, her bölgede geçerlidir.",
-    "revokeAllHint": "{org} içindeki tüm uygulamaların bağlantısını her bölgede keser. Erişim token'ları ve kişilerin kendi oturum açmış oturumları çalışmaya devam eder.",
+    "revokeAllHint": "Her bölgede {org} içindeki her uygulamanın bağlantısını keser. Uygulamaların token'ları anında çalışmayı durdurur; hizmet hesabı token'ları ve kişilerin kendi açtıkları oturumlar çalışmaya devam eder.",
     "revokeAllFailed": "Bağlantılar iptal edilemedi. Tekrar deneyin.",
     "myApps": {
       "menuItem": "Bağlı uygulamalar",
@@ -39431,7 +39431,7 @@
     },
     "policy": {
       "mcpAccess": "MCP erişimi",
-      "mcpAccessOff": "Kapalı: bağlı uygulamalar ve erişim token'ları bu kuruluşta MCP ile çalışmayı durdurur. Kişilerin kendi oturum açmış oturumları çalışmaya devam eder.",
+      "mcpAccessOff": "Kapalı: bağlı uygulamalar ve hizmet hesabı token'ları bu kuruluşta MCP ile çalışmayı durdurur. Kişilerin kendi açtıkları oturumlar çalışmaya devam eder.",
       "mcpAccessIsOff": "Bu kuruluş için MCP kapalı.",
       "localApps": "Kişilerin bilgisayarlarındaki uygulamalar",
       "localAppsOff": "Kapalı: kişilerin bilgisayarlarında çalışan kodlama ajanları gibi uygulamalar bağlanamaz.",

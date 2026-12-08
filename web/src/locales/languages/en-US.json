@@ -39390,7 +39390,7 @@
     "revokeAll": "Revoke all connections",
     "revokeAllOk": "Revoke all",
     "revokeAllConfirm": "Revoke every MCP connection in {org}? People connect their apps again to keep using them. This applies in every region.",
-    "revokeAllHint": "Disconnects every app in {org}, in every region. Access tokens and people's own signed-in sessions keep working.",
+    "revokeAllHint": "Disconnects every app in {org}, in every region. Apps' tokens stop working at once; service-account tokens and people's own signed-in sessions keep working.",
     "revokeAllFailed": "Couldn't revoke the connections. Try again.",
     "myApps": {
       "menuItem": "Connected apps",
@@ -39434,7 +39434,7 @@
     },
     "policy": {
       "mcpAccess": "MCP access",
-      "mcpAccessOff": "Off: connected apps and access tokens stop working with MCP in this organization. People's own signed-in sessions keep working.",
+      "mcpAccessOff": "Off: connected apps and service-account tokens stop working with MCP in this organization. People's own signed-in sessions keep working.",
       "mcpAccessIsOff": "MCP is turned off for this organization.",
       "localApps": "Apps on people's computers",
       "localAppsOff": "Off: apps running on people's computers, such as coding agents, can't connect.",
