@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import useHttpStreaming from "@/composables/useStreamingSearch";
+import useHttpStreaming, { type StreamEnd } from "@/composables/useStreamingSearch";
 import { generateTraceContext } from "@/utils/auth";
 import { searchFailed } from "@/utils/searchComplete";
 
@@ -26,6 +26,8 @@ export interface StreamRowsRequest {
   signal?: AbortSignal;
   /** Resolve a partial answer with the rows that arrived; errors still reject. */
   keepPartial?: boolean;
+  /** With keepPartial, called before resolving when the answer was partial. */
+  onPartial?: () => void;
   /** Stream type the SQL reads; defaults to traces. */
   streamType?: "traces" | "logs" | "metrics";
 }
@@ -52,6 +54,7 @@ export function streamTraceRows<T>(request: StreamRowsRequest): Promise<T[]> {
     let rows: T[] = [];
     let snapshot: T[] | null = null;
     let partial = false;
+    let keptPartial = false;
     const cancel = () => {
       cancelStreamQueryBasedOnRequestId({ trace_id: traceId, org_id: request.org });
       reject(new DOMException("Aborted", "AbortError"));
@@ -79,6 +82,7 @@ export function streamTraceRows<T>(request: StreamRowsRequest): Promise<T[]> {
       {
         data: (_request: unknown, event: StreamEvent) => {
           const results = event?.content?.results;
+          if (request.keepPartial && results?.is_partial === true) keptPartial = true;
           const body = request.keepPartial ? { ...results, is_partial: false } : results;
           if (searchFailed(body as Record<string, unknown> | undefined)) partial = true;
           if (event?.type === "search_response_metadata") {
@@ -98,10 +102,16 @@ export function streamTraceRows<T>(request: StreamRowsRequest): Promise<T[]> {
           done();
           reject(error instanceof Error ? error : new Error("Stream search failed"));
         },
-        complete: () => {
+        complete: (_request: unknown, end?: StreamEnd) => {
           done();
-          if (partial) reject(new IncompleteStreamError("Incomplete stream search"));
-          else resolve(rows);
+          // A body cut before the completion marker is a partial answer.
+          if (end?.partial === true) {
+            if (request.keepPartial) keptPartial = true;
+            else partial = true;
+          }
+          if (partial) return reject(new IncompleteStreamError("Incomplete stream search"));
+          if (keptPartial) request.onPartial?.();
+          resolve(rows);
         },
       },
     );
