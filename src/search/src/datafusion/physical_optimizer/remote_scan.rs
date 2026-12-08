@@ -18,19 +18,19 @@ use std::sync::Arc;
 use config::{datafusion::request::Request, meta::cluster::NodeInfo};
 use datafusion::{
     common::{
-        Result, TableReference, internal_err,
+        Result, TableReference,
         tree_node::{Transformed, TreeNode, TreeNodeRecursion, TreeNodeRewriter, TreeNodeVisitor},
     },
     config::ConfigOptions,
-    physical_expr::{LexOrdering, PhysicalExpr, expressions::Column as PhysicalColumn},
+    physical_expr::{PhysicalExpr, expressions::Column as PhysicalColumn},
     physical_optimizer::PhysicalOptimizerRule,
     physical_plan::{
-        ChildrenPropertiesMode, ExecutionPlan, ExecutionPlanProperties, Partitioning,
+        ChildrenPropertiesMode, Distribution, ExecutionPlan, ExecutionPlanProperties, Partitioning,
         ReplaceChildrenOptions,
         aggregates::{AggregateExec, AggregateMode, PhysicalGroupBy},
         coalesce_partitions::CoalescePartitionsExec,
         repartition::RepartitionExec,
-        sorts::{sort::SortExec, sort_preserving_merge::SortPreservingMergeExec},
+        sorts::sort_preserving_merge::SortPreservingMergeExec,
     },
 };
 use datafusion_proto::protobuf::PhysicalPlanNode;
@@ -217,48 +217,80 @@ impl RemoteScanRewriter {
         }
     }
 
-    // ASOF needs each side sorted; RemoteScanExec keeps an ordering only from a single-partition
-    // input, so the follower merges its sorted partitions first.
-    fn remote_scan_sorted(&self, child: &Arc<dyn ExecutionPlan>) -> Result<Arc<dyn ExecutionPlan>> {
-        let mut visitor = TableNameVisitor::new();
-        child.visit(&mut visitor)?;
-        let Some(table_name) = visitor.table_name.filter(|_| !visitor.has_remote_scan) else {
-            return Ok(Arc::clone(child));
-        };
-        let input: Arc<dyn ExecutionPlan> = match child.output_ordering() {
-            Some(ordering) if child.output_partitioning().partition_count() > 1 => Arc::new(
-                SortPreservingMergeExec::new(ordering.clone(), Arc::clone(child)),
-            ),
-            _ => Arc::clone(child),
-        };
-        Ok(Arc::new(RemoteScanExec::new(
-            input,
-            self.remote_scan_nodes.get_remote_node(&table_name),
-        )?))
-    }
-
-    // The left side keeps one sorted partition per node; the right side must be one partition.
-    fn rewrite_asof_join(
-        &self,
+    // Joins and unions run on the leader, so each child without a remote scan is sent on its own.
+    fn rewrite_children(
+        &mut self,
         node: Arc<dyn ExecutionPlan>,
     ) -> Result<Transformed<Arc<dyn ExecutionPlan>>> {
         let children = node.children();
-        let left = self.remote_scan_sorted(children[0])?;
-        let mut right = self.remote_scan_sorted(children[1])?;
-        if !Arc::ptr_eq(&right, children[1]) {
-            let Some(ordering) = children[1].output_ordering() else {
-                return internal_err!("AsOfJoinExec right input is not sorted");
-            };
-            right = Arc::new(SortPreservingMergeExec::new(ordering.clone(), right));
+        let distributions = node.input_distribution_requirements().into_per_child();
+        let mut new_children = Vec::with_capacity(children.len());
+        for (child, distribution) in children.iter().zip(distributions) {
+            let new_child = self.remote_scan_child(child, distribution)?;
+            new_children.push(new_child.unwrap_or_else(|| Arc::clone(child)));
         }
-        if Arc::ptr_eq(&left, children[0]) && Arc::ptr_eq(&right, children[1]) {
+
+        if new_children
+            .iter()
+            .zip(&children)
+            .all(|(new, old)| Arc::ptr_eq(new, old))
+        {
             return Ok(Transformed::no(node));
         }
+
+        self.is_changed = true;
         let new_node = node.replace_children(
-            vec![left, right],
+            new_children,
             ReplaceChildrenOptions::new(ChildrenPropertiesMode::Recompute),
         )?;
         Ok(Transformed::yes(new_node))
+    }
+
+    // Wraps `child` in a RemoteScanExec and restores the partitioning and ordering the parent
+    // needs.
+    fn remote_scan_child(
+        &self,
+        child: &Arc<dyn ExecutionPlan>,
+        distribution: Distribution,
+    ) -> Result<Option<Arc<dyn ExecutionPlan>>> {
+        let mut visitor = TableNameVisitor::new();
+        child.visit(&mut visitor)?;
+        let Some(table_name) = visitor.table_name.filter(|_| !visitor.has_remote_scan) else {
+            return Ok(None);
+        };
+        let partitions = child.output_partitioning().partition_count();
+        let ordering = child.output_ordering().cloned();
+
+        // RemoteScanExec keeps an ordering only from a single-partition input.
+        let input: Arc<dyn ExecutionPlan> = match &ordering {
+            Some(ordering) if partitions > 1 => Arc::new(
+                SortPreservingMergeExec::new(ordering.clone(), Arc::clone(child))
+                    .with_fetch(child.fetch()),
+            ),
+            _ => Arc::clone(child),
+        };
+        let scan: Arc<dyn ExecutionPlan> = Arc::new(RemoteScanExec::new(
+            input,
+            self.remote_scan_nodes.get_remote_node(&table_name),
+        )?);
+
+        // RemoteScanExec yields one partition per node; give the parent what it planned with.
+        let restored: Arc<dyn ExecutionPlan> = match (distribution, ordering) {
+            (Distribution::KeyPartitioned(exprs), _) => Arc::new(RepartitionExec::try_new(
+                scan,
+                Partitioning::Hash(exprs, partitions),
+            )?),
+            (_, Some(ordering)) if partitions == 1 => {
+                Arc::new(SortPreservingMergeExec::new(ordering, scan))
+            }
+            (_, None) if partitions == 1 => Arc::new(CoalescePartitionsExec::new(scan)),
+            (_, Some(_)) => scan,
+            (_, None) => Arc::new(RepartitionExec::try_new(
+                scan,
+                Partitioning::RoundRobinBatch(partitions),
+            )?),
+        };
+        Ok(Some(restored))
     }
 }
 
@@ -314,82 +346,8 @@ impl TreeNodeRewriter for RemoteScanRewriter {
                 self.is_changed = true;
                 return Ok(Transformed::yes(new_node));
             }
-        } else if node.name() == "UnionExec" {
-            let mut visitor = TableNameVisitor::new();
-            node.visit(&mut visitor)?;
-            // add each remote scan for each child
-            if !visitor.has_remote_scan {
-                let mut new_children: Vec<Arc<dyn ExecutionPlan>> = vec![];
-                for child in node.children() {
-                    let mut visitor = TableNameVisitor::new();
-                    child.visit(&mut visitor)?;
-                    // For sort, we should add a SortPreservingMergeExec
-                    if child.name() == "SortExec" {
-                        let table_name = visitor.table_name.clone().unwrap();
-                        let sort = child.downcast_ref::<SortExec>().unwrap();
-                        let sort_merge = Arc::new(
-                            SortPreservingMergeExec::new(
-                                LexOrdering::new(sort.expr().to_vec()).unwrap(),
-                                Arc::new(sort.clone()),
-                            )
-                            .with_fetch(sort.fetch()),
-                        );
-                        let remote_scan = Arc::new(RemoteScanExec::new(
-                            sort_merge,
-                            self.remote_scan_nodes.get_remote_node(&table_name),
-                        )?);
-                        new_children.push(remote_scan);
-                    } else {
-                        let table_name = visitor.table_name.clone().unwrap();
-                        let remote_scan = Arc::new(RemoteScanExec::new(
-                            child.clone(),
-                            self.remote_scan_nodes.get_remote_node(&table_name),
-                        )?);
-                        new_children.push(remote_scan);
-                    }
-                }
-                let new_node = node.replace_children(
-                    new_children,
-                    ReplaceChildrenOptions::new(ChildrenPropertiesMode::Recompute),
-                )?;
-                self.is_changed = true;
-                return Ok(Transformed::yes(new_node));
-            }
-        } else if node.name() == "AsOfJoinExec" {
-            let transformed = self.rewrite_asof_join(node)?;
-            self.is_changed |= transformed.transformed;
-            return Ok(transformed);
-        } else if matches!(
-            node.name(),
-            "HashJoinExec" | "NestedLoopJoinExec" | "CrossJoinExec"
-        ) {
-            let mut new_children: Vec<Arc<dyn ExecutionPlan>> = vec![];
-            for child in node.children() {
-                let mut visitor = TableNameVisitor::new();
-                child.visit(&mut visitor)?;
-                if !visitor.has_remote_scan {
-                    let table_name = visitor.table_name.clone().unwrap();
-                    let remote_scan = Arc::new(RemoteScanExec::new(
-                        child.clone(),
-                        self.remote_scan_nodes.get_remote_node(&table_name),
-                    )?);
-                    // add repartition for better performance(imporve parallelism)
-                    let output_partitioning = Partitioning::RoundRobinBatch(
-                        child.output_partitioning().partition_count(),
-                    );
-                    let repartition =
-                        Arc::new(RepartitionExec::try_new(remote_scan, output_partitioning)?);
-                    new_children.push(repartition);
-                } else {
-                    new_children.push(child.clone());
-                }
-            }
-            let new_node = node.replace_children(
-                new_children,
-                ReplaceChildrenOptions::new(ChildrenPropertiesMode::Recompute),
-            )?;
-            self.is_changed = true;
-            return Ok(Transformed::yes(new_node));
+        } else if node.children().len() > 1 {
+            return self.rewrite_children(node);
         }
         Ok(Transformed::no(node))
     }
@@ -586,6 +544,7 @@ mod tests {
             displayable,
             empty::EmptyExec,
             expressions::{col, lit},
+            sorts::sort::SortExec,
             windows::BoundedWindowAggExec,
         },
         prelude::{SessionConfig, SessionContext},
@@ -1273,40 +1232,21 @@ mod tests {
         queries
     }
 
-    fn asof_join_queries() -> Vec<String> {
-        const CONDITIONS: [(&str, &str); 4] = [
-            (">=", " ON a.event_name = b.event_name"),
-            ("<=", " ON a.event_name = b.event_name"),
-            (">", " ON a.event_name = b.event_name AND a.value = b.value"),
-            ("<", ""),
-        ];
-        let queries: Vec<String> = CONDITIONS
-            .iter()
-            .map(|(op, on)| {
-                format!(
-                    "SELECT a.event_name, b.value FROM t a ASOF JOIN t b \
-                    MATCH_CONDITION (a._timestamp {op} b._timestamp){on}"
-                )
-            })
-            .collect();
-        let counts = queries
-            .iter()
-            .map(|sql| format!("SELECT count(*) AS c FROM ({sql})"));
-        queries.iter().cloned().chain(counts).collect()
-    }
-
-    async fn assert_every_join_side_is_scanned(sql: &str, target_partitions: usize) {
-        const HANDLED_JOINS: [&str; 4] = [
-            "HashJoinExec",
-            "NestedLoopJoinExec",
-            "CrossJoinExec",
-            "AsOfJoinExec",
-        ];
-        let session_config = crate::datafusion::exec::create_session_config(
+    fn join_session_config(target_partitions: usize) -> SessionConfig {
+        crate::datafusion::exec::create_session_config(
             crate::datafusion::sort_order::FileSortOrder::None,
             target_partitions,
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    async fn assert_every_join_side_is_scanned(sql: &str, target_partitions: usize) {
+        assert_join_sides_scanned(sql, join_session_config(target_partitions)).await;
+    }
+
+    // Returns the names of the joins planned, so callers can check which operator was exercised.
+    async fn assert_join_sides_scanned(sql: &str, session_config: SessionConfig) -> Vec<String> {
+        let target_partitions = session_config.target_partitions();
         let (ctx, plan) = cluster_plan_with(sql, session_config).await;
         let display = displayable(plan.as_ref()).indent(false);
         let context = format!("{sql} (target_partitions={target_partitions})\n{display}");
@@ -1319,18 +1259,12 @@ mod tests {
         })
         .unwrap();
         assert!(!joins.is_empty(), "no join planned: {context}");
-        // A new join operator must get a RemoteScanRewriter arm before it joins this list.
-        for join in &joins {
-            assert!(
-                HANDLED_JOINS.contains(&join.as_str()),
-                "unhandled {join}: {context}"
-            );
-        }
         assert!(!has_empty_exec(&plan).unwrap(), "{context}");
         assert!(decode_every_remote_scan(&ctx, &plan) >= 2, "{context}");
         if let Err(e) = check_plan_tree_sanity(&plan, &ctx.state().config_options().optimizer) {
             panic!("{e}: {context}");
         }
+        joins
     }
 
     #[tokio::test]
@@ -1356,11 +1290,56 @@ mod tests {
         }
     }
 
+    fn asof_join_queries() -> Vec<String> {
+        const CONDITIONS: [(&str, &str); 4] = [
+            (">=", " ON a.event_name = b.event_name"),
+            ("<=", " ON a.event_name = b.event_name"),
+            (">", " ON a.event_name = b.event_name AND a.value = b.value"),
+            ("<", ""),
+        ];
+        let queries: Vec<String> = CONDITIONS
+            .iter()
+            .map(|(op, on)| {
+                format!(
+                    "SELECT a.event_name, b.value FROM t a ASOF JOIN t b \
+                    MATCH_CONDITION (a._timestamp {op} b._timestamp){on}"
+                )
+            })
+            .collect();
+        let counts = queries
+            .iter()
+            .map(|sql| format!("SELECT count(*) AS c FROM ({sql})"));
+        queries.iter().cloned().chain(counts).collect()
+    }
+
     #[tokio::test]
     async fn test_cluster_asof_join_scans_every_side() {
         for sql in asof_join_queries() {
             for target_partitions in [1, 2, 8] {
-                assert_every_join_side_is_scanned(&sql, target_partitions).await;
+                let joins =
+                    assert_join_sides_scanned(&sql, join_session_config(target_partitions)).await;
+                assert!(
+                    joins.iter().any(|j| j == "AsOfJoinExec"),
+                    "{sql}: {joins:?}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_cluster_sort_merge_join_scans_every_side() {
+        for join_type in [JoinType::Inner, JoinType::Left, JoinType::Full] {
+            for sql in join_type_queries(join_type).into_iter().take(1) {
+                // DataFusion plans a hash join at one partition even when it prefers sort-merge.
+                for target_partitions in [2, 8] {
+                    let mut session_config = join_session_config(target_partitions);
+                    session_config.options_mut().optimizer.prefer_hash_join = false;
+                    let joins = assert_join_sides_scanned(&sql, session_config).await;
+                    assert!(
+                        joins.iter().any(|j| j == "SortMergeJoinExec"),
+                        "{sql}: {joins:?}"
+                    );
+                }
             }
         }
     }
