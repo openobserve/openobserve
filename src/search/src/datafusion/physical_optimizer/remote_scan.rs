@@ -547,7 +547,7 @@ mod tests {
     use super::*;
     use crate::datafusion::{
         datasource::empty_table::NewEmptyTable, distributed::codec::get_physical_extension_codec,
-        physical_optimizer::leader_scan_check::count_bare_new_empty_execs,
+        physical_optimizer::leader_scan_check::count_leader_scans,
     };
 
     // DataFusion rejects an AggregateExec with neither grouping nor aggregates.
@@ -1251,7 +1251,7 @@ mod tests {
                 "unhandled {join}: {context}"
             );
         }
-        assert_eq!(count_bare_new_empty_execs(&plan), 0, "{context}");
+        assert_eq!(count_leader_scans(&plan).unwrap(), 0, "{context}");
         assert!(decode_every_remote_scan(&ctx, &plan) >= 2, "{context}");
         if let Err(e) = check_plan_tree_sanity(&plan, &ctx.state().config_options().optimizer) {
             panic!("{e}: {context}");

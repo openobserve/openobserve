@@ -16,7 +16,10 @@
 use std::sync::Arc;
 
 use datafusion::{
-    common::{Result, internal_err},
+    common::{
+        Result, internal_err,
+        tree_node::{TreeNode, TreeNodeRecursion},
+    },
     config::ConfigOptions,
     physical_optimizer::PhysicalOptimizerRule,
     physical_plan::{ExecutionPlan, displayable},
@@ -50,18 +53,18 @@ impl PhysicalOptimizerRule for LeaderScanCheckRule {
             return Ok(plan);
         }
 
-        let bare = count_bare_new_empty_execs(&plan);
-        if bare == 0 {
+        let leader_scans = count_leader_scans(&plan)?;
+        if leader_scans == 0 {
             return Ok(plan);
         }
 
         // A NewEmptyExec left on the leader reads no files and silently returns no rows.
         log::error!(
-            "[trace_id {}] {bare} scan(s) left on the leader:\n{}",
+            "[trace_id {}] {leader_scans} scan(s) left on the leader:\n{}",
             self.trace_id,
             displayable(plan.as_ref()).indent(false)
         );
-        internal_err!("{bare} scan(s) left on the leader instead of the followers")
+        internal_err!("{leader_scans} scan(s) left on the leader instead of the followers")
     }
 
     fn name(&self) -> &str {
@@ -73,16 +76,17 @@ impl PhysicalOptimizerRule for LeaderScanCheckRule {
     }
 }
 
-pub(crate) fn count_bare_new_empty_execs(plan: &Arc<dyn ExecutionPlan>) -> usize {
-    if plan.is::<RemoteScanExec>() {
-        return 0;
-    }
-    let own = usize::from(plan.is::<NewEmptyExec>());
-    own + plan
-        .children()
-        .into_iter()
-        .map(count_bare_new_empty_execs)
-        .sum::<usize>()
+/// Counts the scans that run on the leader: those not under any `RemoteScanExec`.
+pub(crate) fn count_leader_scans(plan: &Arc<dyn ExecutionPlan>) -> Result<usize> {
+    let mut count = 0;
+    plan.apply(|node| {
+        if node.is::<RemoteScanExec>() {
+            return Ok(TreeNodeRecursion::Jump);
+        }
+        count += usize::from(node.is::<NewEmptyExec>());
+        Ok(TreeNodeRecursion::Continue)
+    })?;
+    Ok(count)
 }
 
 #[cfg(test)]
@@ -134,7 +138,7 @@ mod tests {
         file_id_lists.insert("t".into(), vec![]);
         let config = ConfigOptions::new();
         let plan = RemoteScanRule::new_test(file_id_lists, false).optimize(join, &config)?;
-        assert_eq!(count_bare_new_empty_execs(&plan), 1);
+        assert_eq!(count_leader_scans(&plan)?, 1);
 
         let err = LeaderScanCheckRule::new(String::new())
             .optimize(plan, &config)
