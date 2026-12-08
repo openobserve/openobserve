@@ -18,7 +18,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed, ref, watch } from "vue";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import type { BrowserCheck, BrowserCheckSchedule } from "@/types/synthetics";
-import { getCronIntervalDifferenceInSeconds } from "@/utils/queryUtils";
+import { getCronIntervalDifferenceInSeconds } from "@/utils/cronSchedule";
 import { useTimezoneOptions } from "@/composables/useTimezoneOptions";
 import { browserTimezone, savedBrowserTimezone } from "@/utils/timezoneAliases";
 import OInput from "@/lib/forms/Input/OInput.vue";

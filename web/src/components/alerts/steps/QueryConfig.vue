@@ -1815,12 +1815,11 @@ import { raw, useI18nTyped } from "@/types/i18n";
 import { useStore } from "vuex";
 import {
   convertMinutesToCron,
-  getCronIntervalDifferenceInSeconds,
   isAboveMinRefreshInterval,
-  describeCron,
   getImageURL,
   resolveBrowserTimezone,
 } from "@/utils/zincutils";
+import { describeCron, getCronIntervalDifferenceInSeconds } from "@/utils/cronSchedule";
 import useSqlSuggestions from "@/composables/useSuggestions";
 import { useSqlEditorDiagnostics } from "@/composables/useSqlEditorDiagnostics";
 import { useVrlPlaceholder } from "@/composables/useVrlPlaceholder";

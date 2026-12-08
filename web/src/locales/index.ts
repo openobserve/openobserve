@@ -17,11 +17,10 @@ import { ref, watch } from "vue";
 import { createI18n } from "vue-i18n"; // import from runtime only
 import { getLanguage } from "../utils/cookies";
 import { setBadgeTranslator } from "@/lib/core/Badge/badgeI18n";
+import enUsCore from "./languages/en-US.json?core";
 
-// Only the fallback locale (en-us) is bundled into the main chunk. Every other
-// language is code-split and loaded on demand via loadLocaleMessages() so we
-// don't ship every locale file to every user on first load.
-import enLocale from "./languages/en-US.json?without=serviceVersions,autoresolve,starterPacks,aiToolset,aiMemory,alertCalibration,statusPages,slackApp,deviceSources,correlation";
+// The entry carries only the en-us keys the shell names (?core); the rest of en-us loads after the
+// shell paints (loadLazyLocaleBlocks), and every page waits for it. Other languages load before mount.
 
 // Maps an i18n locale code to its source file name (without extension).
 // Exported so tests can assert it stays in sync with the files on disk — an
@@ -78,9 +77,7 @@ const i18n = createI18n({
   locale: getLocale(),
   fallbackLocale: "en-us",
   messages: {
-    "en-us": {
-      ...enLocale,
-    },
+    "en-us": enUsCore,
   },
 });
 
@@ -125,9 +122,20 @@ export const loadLocaleMessages = async (locale: string): Promise<void> => {
   i18n.global.mergeLocaleMessage(locale, messages.default);
 };
 
-/** Merges the en-US blocks the entry chunk leaves out; the app awaits it before the first render. */
-export const loadLazyLocaleBlocks = async (): Promise<void> => {
+let fullEnUs: Promise<void> | null = null;
+
+/** Loads the rest of en-US (base and split blocks) once; pages await it so they never show a raw key. */
+export const loadLazyLocaleBlocks = (): Promise<void> =>
+  (fullEnUs ??= loadFullEnUs().catch((error: unknown) => {
+    fullEnUs = null;
+    throw error;
+  }));
+
+const loadFullEnUs = async (): Promise<void> => {
   await Promise.all([
+    import("./languages/en-US.json?without=serviceVersions,autoresolve,starterPacks,aiToolset,aiMemory,alertCalibration,statusPages,slackApp,deviceSources,correlation").then(
+      (base) => i18n.global.mergeLocaleMessage("en-us", base.default),
+    ),
     import("./languages/en-US.json?block=serviceVersions").then((block) =>
       i18n.global.mergeLocaleMessage("en-us", { serviceVersions: block.default }),
     ),

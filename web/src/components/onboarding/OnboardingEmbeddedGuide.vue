@@ -85,6 +85,7 @@ import { toast } from "@/lib/feedback/Toast/useToast";
 import { createRumTokenMutation, rumTokensQuery } from "@/services/api_keys.queries";
 import analytics from "@/services/product_analytics";
 import { raw, useI18nTyped } from "@/types/i18n";
+import { loadPageComponent } from "@/router/lazyPage";
 
 const props = defineProps<{
   /** The guide's Data sources route; the host keys this component by it. */
@@ -126,8 +127,10 @@ const page = shallowRef<{
 const failed = ref(false);
 const leaf = target.matched[target.matched.length - 1];
 loadRouteLocation({ ...target, matched: [leaf] })
-  .then(() => {
-    const component = leaf.components?.default as (Component & { props?: unknown }) | undefined;
+  // Route pages are async-wrapped; the guide needs the real page and its declared props.
+  .then(() => loadPageComponent(leaf.components?.default))
+  .then((loaded) => {
+    const component = loaded as (Component & { props?: unknown }) | undefined;
     const given = leaf.props.default;
     if (!component) return;
     const declared = component.props;

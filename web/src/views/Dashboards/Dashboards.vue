@@ -606,7 +606,9 @@ import {
   computed,
   defineAsyncComponent,
   defineComponent,
+  onActivated,
   onBeforeUnmount,
+  onDeactivated,
   onMounted,
   onUnmounted,
   ref,
@@ -654,7 +656,7 @@ import { useAiDashboardEvents } from "@/composables/useAiDashboardEvents";
 import type { AiDashboardEvent } from "@/composables/useAiDashboardEvents";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { forbiddenState, type ForbiddenState } from "@/utils/featureGate";
-import { useShortcuts } from "@/lib/vue-shortcut-manager";
+import { useShortcuts } from "@/lib/vue-shortcut-manager/composables";
 import { focusSearchInput, isInputFocused } from "@/utils/keyboardShortcuts";
 import { useHomeDashboard } from "@/composables/useHomeDashboard";
 import analytics from "@/services/product_analytics";
@@ -1089,7 +1091,9 @@ export default defineComponent({
         if (switching) currentPage.value = 1;
         const { page: _page, ...carriedQuery } = route.query;
         const baseQuery = switching ? carriedQuery : route.query;
+        // A load that lands after the user left (the page is kept alive) must not navigate back here.
         const showFolder = (query: typeof route.query) =>
+          router.currentRoute.value.name === "dashboards" &&
           navigate({
             path: "/dashboards",
             query: {
@@ -1272,6 +1276,7 @@ export default defineComponent({
       ],
       ([intent, action]) => {
         if (
+          router.currentRoute.value.name !== "dashboards" ||
           action !== "add" ||
           typeof intent !== "string" ||
           intent === handledDashboardIntent ||
@@ -2085,37 +2090,73 @@ export default defineComponent({
       confirmBulkDelete.value = false;
     };
 
+    // False while MainLayout keeps the list alive behind another route.
+    const pageActive = ref(true);
+
     // ── Keyboard shortcuts ────────────────────────────────────────────────
-    useShortcuts([
-      {
-        id: "dashboardsListAdd",
-        handler: () => {
-          if (!isInputFocused()) addDashboard();
+    useShortcuts(
+      [
+        {
+          id: "dashboardsListAdd",
+          handler: () => {
+            if (!isInputFocused()) addDashboard();
+          },
         },
-      },
-      {
-        id: "dashboardsListImport",
-        handler: () => {
-          if (!isInputFocused()) importDashboard();
+        {
+          id: "dashboardsListImport",
+          handler: () => {
+            if (!isInputFocused()) importDashboard();
+          },
         },
-      },
-      {
-        id: "dashboardsListRefresh",
-        handler: () => {
-          if (isInputFocused()) return;
-          if (showPublicLinks.value) void publicLinksTableRef.value?.refreshLinks();
-          else refreshDashboards();
+        {
+          id: "dashboardsListRefresh",
+          handler: () => {
+            if (isInputFocused()) return;
+            if (showPublicLinks.value) void publicLinksTableRef.value?.refreshLinks();
+            else refreshDashboards();
+          },
         },
-      },
-      {
-        id: "dashboardsListFocusSearch",
-        handler: () => {
-          focusSearchInput(
-            showPublicLinks.value ? "dashboards-public-links-search" : "dashboard-search",
-          );
+        {
+          id: "dashboardsListFocusSearch",
+          handler: () => {
+            focusSearchInput(
+              showPublicLinks.value ? "dashboards-public-links-search" : "dashboard-search",
+            );
+          },
         },
-      },
-    ]);
+      ],
+      undefined,
+      { active: pageActive },
+    );
+
+    // Every visit used to remount and reload; a kept-alive return follows the URL's folder and refreshes the rows on screen.
+    let activations = 0;
+    onActivated(() => {
+      pageActive.value = true;
+      if (activations++ === 0 || !landingDecided) return;
+      const folder = typeof route.query.folder === "string" ? route.query.folder : "";
+      if (folder && folder !== activeFolderId.value) {
+        replaceFolderRoute = true;
+        activeFolderId.value = folder;
+        return;
+      }
+      const folderId = activeFolderId.value;
+      if (!folder) {
+        void router.replace({ query: { ...route.query, folder: folderId } });
+      }
+      if (!folderId || folderId === FAVORITES_FOLDER_ID || folderId === PUBLIC_LINKS_FOLDER_ID) {
+        return;
+      }
+      void loadDashboardsByFolderId(store, folderId, {
+        apply: (rows) => {
+          if (activeFolderId.value === folderId) dashboardList.value = rows || [];
+        },
+        loading,
+      }).catch(() => {});
+    });
+    onDeactivated(() => {
+      pageActive.value = false;
+    });
     return {
       t,
       oTableRef,

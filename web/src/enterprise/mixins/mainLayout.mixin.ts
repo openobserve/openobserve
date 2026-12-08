@@ -8,7 +8,7 @@ import {
   invalidateLoginData,
 } from "@/utils/zincutils";
 import { expireSession } from "@/utils/sessionServices";
-import organizationService from "@/services/organizations";
+import organizationService, { takeOrgList } from "@/services/organizations";
 import userService from "@/services/users";
 import { withDisambiguatedOrgLabels } from "@/utils/organizationLabel";
 import { assistantSignOut } from "@/utils/assistant/assistantSignOut";
@@ -58,8 +58,7 @@ const MainLayoutCloudMixin = {
      * Get default organization
      */
     const getDefaultOrganization = async (store: any) => {
-      await organizationService
-        .list(0, 100000, "id", false, "")
+      await (takeOrgList() ?? organizationService.list(0, 100000, "id", false, ""))
         .then((res: any) => {
           store.dispatch("setOrganizations", res.data.data);
           const localOrg: any = useLocalOrganization();

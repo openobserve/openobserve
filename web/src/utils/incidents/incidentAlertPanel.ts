@@ -17,7 +17,7 @@ import { raw, type I18nKey, type I18nText, type TranslateFn } from "@/types/i18n
 import type { AlertHistorySummaryRow } from "@/services/alerts.queries";
 import { isFiringOutcome } from "@/utils/alerts/runOutcome";
 import { formatTimestampInTimezone } from "@/utils/date";
-import { getCronIntervalInMinutes } from "@/utils/queryUtils";
+import { getCronIntervalInMinutes } from "@/utils/cronSchedule";
 import {
   incidentRangeEnd,
   incidentTime,

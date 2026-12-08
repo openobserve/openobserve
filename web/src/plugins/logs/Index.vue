@@ -130,7 +130,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       </FeatureLockExempt>
                     </template>
                     <template #no-stream>
-                      <LogsStreamQuickPicks :source="fieldSource" />
+                      <!-- No "pick a stream" card before the stream list has answered. -->
+                      <div
+                        v-if="streamListPending"
+                        data-test="logs-stream-list-skeleton"
+                        aria-busy="true"
+                        class="flex w-full flex-col gap-2 p-3"
+                      >
+                        <OSkeleton v-for="n in 6" :key="n" type="text" class="w-full" />
+                      </div>
+                      <LogsStreamQuickPicks v-else :source="fieldSource" />
                     </template>
                   </StreamFieldPanel>
                 </div>
@@ -140,7 +149,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   <div class="bg-card-glass-bg relative-position h-full w-full">
                     <div
                       v-if="
-                        !searchObj.loadingStream && noUserStreamsInOrg && searchObj.loading == false
+                        !streamListPending &&
+                        !searchObj.loadingStream &&
+                        noUserStreamsInOrg &&
+                        searchObj.loading == false
                       "
                       class="h-full max-lg:overflow-y-auto"
                     >
@@ -538,7 +550,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               />
               <LogsNoDataState
                 v-else-if="
-                  !searchObj.loadingStream && noUserStreamsInOrg && searchObj.loading == false
+                  !streamListPending &&
+                  !searchObj.loadingStream &&
+                  noUserStreamsInOrg &&
+                  searchObj.loading == false
                 "
                 data-test="logs-drill-down-no-streams-in-org-text"
               >
@@ -849,6 +864,7 @@ import useLogsFieldSource from "@/components/common/fieldPanel/useLogsFieldSourc
 import LogsStreamQuickPicks from "@/plugins/logs/LogsStreamQuickPicks.vue";
 import FeatureLockExempt from "@/components/common/FeatureLockExempt.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
+import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OSplitter from "@/lib/core/Splitter/OSplitter.vue";
@@ -924,7 +940,7 @@ import {
   searchTextReplacement,
 } from "@/composables/useLogs/freeTextSearch";
 import { isAutoRunActive, type RunContext } from "@/composables/useLogs/useAutoRun";
-import { useShortcuts } from "@/lib/vue-shortcut-manager";
+import { useShortcuts } from "@/lib/vue-shortcut-manager/composables";
 import {
   logsRowNavAnnouncement,
   nextJobRequestId,
@@ -966,6 +982,7 @@ export default defineComponent({
   name: "PageSearch",
   components: {
     SearchBar,
+    OSkeleton,
     StreamFieldPanel,
     LogsStreamQuickPicks,
     FeatureLockExempt,
@@ -1276,6 +1293,13 @@ export default defineComponent({
     const showJobScheduler = ref(false);
 
     const isLogsMounted = ref(false);
+    // False while MainLayout keeps the page alive behind another route.
+    const pageActive = ref(true);
+    // True until the first stream list answers, so no empty state shows for an org that has streams.
+    const streamListSettled = ref(false);
+    const streamListPending = computed(
+      () => !streamListSettled.value && !Array.isArray(searchObj.data.streamResults?.list),
+    );
 
     const expandedLogs = ref([]);
     const splitterModel = ref(90);
@@ -1458,11 +1482,23 @@ export default defineComponent({
     });
 
     onActivated(() => {
+      pageActive.value = true;
       registerBeforeAppReload();
+      registerAiContextHandler();
+      setupContextProvider();
       if (isLogsMounted.value) handleActivation();
     });
 
-    onDeactivated(unregisterBeforeAppReload);
+    onDeactivated(() => {
+      pageActive.value = false;
+      unregisterBeforeAppReload();
+      removeAiContextHandler();
+      cleanupContextProvider();
+    });
+    // A hidden page must not re-run its search on the refresh timer.
+    onBeforeUnmount(
+      autoRun.engine.registerRefreshPause(() => !pageActive.value, { replay: false }),
+    );
     onBeforeUnmount(() => {
       unregisterBeforeAppReload();
       stopHistoryRestore?.();
@@ -1501,6 +1537,7 @@ export default defineComponent({
         () => router.currentRoute.value.query.t,
       ],
       async ([type, seq, nonce], [prevType, prevSeq, prevNonce]) => {
+        if (router.currentRoute.value.name !== "logs") return;
         const requested = seq !== prevSeq;
         const runRequested = requested && logsReapplyRequest.value.run;
         // The run's own URL rewrite keeps the page type but drops `t`; only a new link re-applies.
@@ -1552,7 +1589,7 @@ export default defineComponent({
     watch(
       () => router.currentRoute.value.query.type,
       async (type) => {
-        if (type == "search_scheduler") {
+        if (type == "search_scheduler" && router.currentRoute.value.name === "logs") {
           searchObj.organizationIdetifier = router.currentRoute.value.query.org_identifier;
           searchObj.data.stream.selectedStream.value = router.currentRoute.value.query.stream;
           searchObj.data.stream.streamType = router.currentRoute.value.query.stream_type;
@@ -1933,7 +1970,7 @@ export default defineComponent({
             searchObj.meta.liveMode = savedAutoRun === "true";
           }
           await nextTick();
-          await getStreamList(false);
+          await getStreamList(false).finally(() => (streamListSettled.value = true));
           await nextTick();
           await updateGridColumns();
           await nextTick();
@@ -1942,6 +1979,7 @@ export default defineComponent({
         isLogsMounted.value = true;
       } catch (error) {
         console.error("Failed to setup logs tab:", error);
+        streamListSettled.value = true;
         searchObj.loading = false;
         searchObj.loadingStream = false;
       }
@@ -4880,77 +4918,82 @@ export default defineComponent({
     };
 
     // ── Keyboard shortcuts ────────────────────────────────────────────────
-    useShortcuts([
-      {
-        id: "logsRunQuery",
-        handler: () => {
-          searchBarRef.value?.handleRunQueryFn?.();
+    useShortcuts(
+      [
+        {
+          id: "logsRunQuery",
+          handler: () => {
+            searchBarRef.value?.handleRunQueryFn?.();
+          },
         },
-      },
-      {
-        id: "logsSearchHistory",
-        handler: () => showSearchHistoryfn(),
-      },
-      {
-        id: "logsFocusQuery",
-        handler: () => {
-          // The logs query editor is Monaco — focus its inner textarea.
-          const el = document.querySelector<HTMLElement>(
-            '[data-test="logs-search-bar-query-editor"] textarea, [data-test="logs-search-bar"] .monaco-editor textarea',
-          );
-          el?.focus();
+        {
+          id: "logsSearchHistory",
+          handler: () => showSearchHistoryfn(),
         },
-      },
-      {
-        id: "logsRefresh",
-        handler: () => {
-          if (isInputFocused()) return;
-          searchBarRef.value?.handleRunQueryFn?.();
+        {
+          id: "logsFocusQuery",
+          handler: () => {
+            // The logs query editor is Monaco — focus its inner textarea.
+            const el = document.querySelector<HTMLElement>(
+              '[data-test="logs-search-bar-query-editor"] textarea, [data-test="logs-search-bar"] .monaco-editor textarea',
+            );
+            el?.focus();
+          },
         },
-      },
-      {
-        id: "logsToggleHistogram",
-        handler: () => {
-          if (isInputFocused()) return;
-          searchObj.meta.showHistogram = !searchObj.meta.showHistogram;
+        {
+          id: "logsRefresh",
+          handler: () => {
+            if (isInputFocused()) return;
+            searchBarRef.value?.handleRunQueryFn?.();
+          },
         },
-      },
-      {
-        id: "logsToggleSidebar",
-        handler: () => {
-          searchObj.meta.showFields = !searchObj.meta.showFields;
+        {
+          id: "logsToggleHistogram",
+          handler: () => {
+            if (isInputFocused()) return;
+            searchObj.meta.showHistogram = !searchObj.meta.showHistogram;
+          },
         },
-      },
-      {
-        id: "logsSaveView",
-        handler: () => {
-          if (isInputFocused()) return;
-          (searchBarRef.value as any)?.fnSavedView?.();
+        {
+          id: "logsToggleSidebar",
+          handler: () => {
+            searchObj.meta.showFields = !searchObj.meta.showFields;
+          },
         },
-      },
-      {
-        id: "logsNextRow",
-        handler: (e?: KeyboardEvent) =>
-          (searchResultRef.value as any)?.stepLogRow?.(1, !!e?.repeat),
-      },
-      {
-        id: "logsPrevRow",
-        handler: (e?: KeyboardEvent) =>
-          (searchResultRef.value as any)?.stepLogRow?.(-1, !!e?.repeat),
-      },
-      {
-        id: "logsExport",
-        handler: () => {
-          if (autoRun.engine.isResultsStale()) return;
-          (searchBarRef.value as any)?.downloadLogs?.(
-            searchObj.data?.queryResults?.hits ?? [],
-            "csv",
-          );
+        {
+          id: "logsSaveView",
+          handler: () => {
+            if (isInputFocused()) return;
+            (searchBarRef.value as any)?.fnSavedView?.();
+          },
         },
-      },
-    ]);
+        {
+          id: "logsNextRow",
+          handler: (e?: KeyboardEvent) =>
+            (searchResultRef.value as any)?.stepLogRow?.(1, !!e?.repeat),
+        },
+        {
+          id: "logsPrevRow",
+          handler: (e?: KeyboardEvent) =>
+            (searchResultRef.value as any)?.stepLogRow?.(-1, !!e?.repeat),
+        },
+        {
+          id: "logsExport",
+          handler: () => {
+            if (autoRun.engine.isResultsStale()) return;
+            (searchBarRef.value as any)?.downloadLogs?.(
+              searchObj.data?.queryResults?.hits ?? [],
+              "csv",
+            );
+          },
+        },
+      ],
+      undefined,
+      { active: pageActive },
+    );
 
     return {
+      streamListPending,
       autoRun,
       rowNavAnnouncement: logsRowNavAnnouncement,
       isAutoRunOn,

@@ -862,7 +862,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script lang="ts">
-import { computed, defineComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  computed,
+  defineComponent,
+  onActivated,
+  onBeforeUnmount,
+  onDeactivated,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
 import type { AcceptableValue } from "reka-ui";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import useNotifications from "@/composables/useNotifications";
@@ -961,7 +970,7 @@ import { pickerSavedDate } from "@/utils/metrics/queryHistory";
 import type { ExplorerViewState } from "@/utils/metrics/explorerSavedView";
 import { operandStreamsOf, type MetricCard as MetricCardModel } from "@/utils/metrics/metricFamily";
 import analytics from "@/services/product_analytics";
-import { useShortcuts } from "@/lib/vue-shortcut-manager";
+import { useShortcuts } from "@/lib/vue-shortcut-manager/composables";
 import { isInputFocused } from "@/utils/keyboardShortcuts";
 
 /**
@@ -2142,6 +2151,7 @@ export default defineComponent({
     // before it — in practice /logs. A mode switch is a navigation the user
     // expects Back to undo, so it pushes; everything else still replaces.
     const syncUrlState = () => {
+      if (route.name !== "metrics") return;
       const query: Record<string, any> = { ...route.query };
       for (const key of MANAGED_PARAM_KEYS) delete query[key];
       Object.assign(query, linkMarker(route.query), managedFromState());
@@ -2643,6 +2653,20 @@ export default defineComponent({
     // `flush: "post"` so the new element is laid out when we read its clientWidth.
     watch(scrollRef, () => observeScrollWidth(), { flush: "post" });
 
+    // Kept alive behind another route: the grid stops fetching previews and resumes as it was.
+    const pageActive = ref(true);
+    let pausedBeforeHide = false;
+    onDeactivated(() => {
+      pageActive.value = false;
+      pausedBeforeHide = grid.paused.value;
+      grid.paused.value = true;
+    });
+    onActivated(() => {
+      if (pageActive.value) return;
+      pageActive.value = true;
+      grid.paused.value = pausedBeforeHide;
+    });
+
     onBeforeUnmount(() => {
       resizeObserver?.disconnect();
       resizeObserver = null;
@@ -2659,55 +2683,61 @@ export default defineComponent({
 
     // ── Keyboard shortcuts ────────────────────────────────────────────────
     // Keys and scope come from the "metrics" group in shortcutRegistry.ts.
-    useShortcuts([
-      {
-        // ⌘/Ctrl+Enter: an explicit Run in Visualize; elsewhere a grid refresh (there is no single query).
-        id: "metricsRunQuery",
-        handler: () =>
-          mode.value === "visualize" ? onVisualizeRun() : onRefresh({ manual: true }),
-      },
-      {
-        id: "metricsRefresh",
-        handler: () => {
-          if (isInputFocused()) return;
-          onRefresh({ manual: true });
+    useShortcuts(
+      [
+        {
+          // ⌘/Ctrl+Enter: an explicit Run in Visualize; elsewhere a grid refresh (there is no single query).
+          id: "metricsRunQuery",
+          handler: () =>
+            mode.value === "visualize" ? onVisualizeRun() : onRefresh({ manual: true }),
         },
-      },
-      {
-        id: "metricsFocusQuery",
-        handler: () => {
-          // Grid modes: the metric search box. Visualize: the PromQL editor.
-          const el = document.querySelector<HTMLElement>(
-            '[data-test="metrics-explorer-search"] input, [data-test="metrics-explorer-search"] textarea, [data-test="dashboard-panel-query-editor"] textarea, [data-test="dashboard-panel-query-editor"] .monaco-editor textarea',
-          );
-          el?.focus();
+        {
+          id: "metricsRefresh",
+          handler: () => {
+            if (isInputFocused()) return;
+            onRefresh({ manual: true });
+          },
         },
-      },
-      {
-        id: "metricsAddToDashboard",
-        handler: () => {
-          if (isInputFocused()) return;
-          // Visualize: add the single chart you built (validates first, then
-          // opens the add-to-dashboard dialog). Explore/Workspace: convert the
-          // pinned favourites into panels. In Explore with no favourites there
-          // is nothing to add, so this is a no-op — same as the toolbar, which
-          // shows the convert button only in Workspace with favourites.
-          if (mode.value === "visualize") {
-            visualizeRef.value?.onAddToDashboard?.();
-          } else {
-            openConvertToDashboard();
-          }
+        {
+          id: "metricsFocusQuery",
+          handler: () => {
+            // Grid modes: the metric search box. Visualize: the PromQL editor.
+            const el = document.querySelector<HTMLElement>(
+              '[data-test="metrics-explorer-search"] input, [data-test="metrics-explorer-search"] textarea, [data-test="dashboard-panel-query-editor"] textarea, [data-test="dashboard-panel-query-editor"] .monaco-editor textarea',
+            );
+            el?.focus();
+          },
         },
-      },
-      {
-        id: "metricsCopyUrl",
-        handler: () => {
-          if (isInputFocused()) return;
-          // Reuse ShareButton's short-URL + clipboard + toast flow.
-          document.querySelector<HTMLElement>('[data-test="metrics-explorer-share-btn"]')?.click();
+        {
+          id: "metricsAddToDashboard",
+          handler: () => {
+            if (isInputFocused()) return;
+            // Visualize: add the single chart you built (validates first, then
+            // opens the add-to-dashboard dialog). Explore/Workspace: convert the
+            // pinned favourites into panels. In Explore with no favourites there
+            // is nothing to add, so this is a no-op — same as the toolbar, which
+            // shows the convert button only in Workspace with favourites.
+            if (mode.value === "visualize") {
+              visualizeRef.value?.onAddToDashboard?.();
+            } else {
+              openConvertToDashboard();
+            }
+          },
         },
-      },
-    ]);
+        {
+          id: "metricsCopyUrl",
+          handler: () => {
+            if (isInputFocused()) return;
+            // Reuse ShareButton's short-URL + clipboard + toast flow.
+            document
+              .querySelector<HTMLElement>('[data-test="metrics-explorer-share-btn"]')
+              ?.click();
+          },
+        },
+      ],
+      undefined,
+      { active: pageActive },
+    );
 
     return {
       raw,

@@ -40,7 +40,7 @@ import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OSearchInput from "@/lib/forms/SearchInput/OSearchInput.vue";
 import OTruncatedText from "@/lib/core/Typography/OTruncatedText.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
-import { useShortcuts } from "@/lib/vue-shortcut-manager";
+import { useShortcuts } from "@/lib/vue-shortcut-manager/composables";
 import { copyToClipboard } from "@/utils/clipboard";
 import { orgCreatePending } from "@/utils/orgScopedRoutes";
 import { ORG_SWITCHER_MAX_FAVORITES, useOrgSwitcherPrefs } from "@/composables/useOrgSwitcherPrefs";

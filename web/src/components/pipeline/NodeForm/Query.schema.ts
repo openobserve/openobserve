@@ -13,7 +13,8 @@
 // `validateSqlQuery()` stays a pre-submit guard inside Query's onSubmit.
 
 import { z } from "zod";
-import { getCronIntervalDifferenceInSeconds, isAboveMinRefreshInterval } from "@/utils/zincutils";
+import { isAboveMinRefreshInterval } from "@/utils/zincutils";
+import { getCronIntervalDifferenceInSeconds } from "@/utils/cronSchedule";
 
 // Minimal translator type — Query passes vue-i18n's `t`. Falls back to the
 // literal key so the schema is usable without an i18n instance (tests). Accepts

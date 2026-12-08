@@ -285,11 +285,7 @@ import useProductAnalytics from "@/composables/rum/useProductAnalytics";
 import useSavedFunnels from "@/composables/rum/useSavedFunnels";
 import useNamedEvents from "@/composables/rum/useNamedEvents";
 import useFunnelQuickStarts from "@/composables/rum/useFunnelQuickStarts";
-import useFunnelDraft, {
-  emptyFunnel,
-  forwardFunnelLink,
-  hasDeletedStep,
-} from "@/composables/rum/useFunnelDraft";
+import useFunnelDraft, { emptyFunnel, hasDeletedStep } from "@/composables/rum/useFunnelDraft";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import {
   MAX_FUNNELS_PER_APP,
@@ -298,7 +294,7 @@ import {
 } from "@/utils/rum/productAnalyticsModel";
 import { funnelSql, storedFunnelScope, type FunnelDef } from "@/utils/rum/productAnalyticsQueries";
 
-defineOptions({ name: "SavedFunnelsPage", beforeRouteEnter: forwardFunnelLink });
+defineOptions({ name: "SavedFunnelsPage" });
 
 const MAX_SHOWN_STEPS = 4;
 

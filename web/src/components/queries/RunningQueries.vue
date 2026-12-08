@@ -119,7 +119,7 @@ import SummaryList from "./SummaryList.vue";
 import RunningQueriesFilters from "./RunningQueriesFilters.vue";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { forbiddenState, type ForbiddenState } from "@/utils/featureGate";
-import { useShortcuts } from "@/lib/vue-shortcut-manager";
+import { useShortcuts } from "@/lib/vue-shortcut-manager/composables";
 import { focusSearchInput, isInputFocused } from "@/utils/keyboardShortcuts";
 import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import useBreakpoint from "@/composables/useBreakpoint";

@@ -53,7 +53,7 @@ import {
 import K8sResourceTree from "./K8sResourceTree.vue";
 import { buildTree, clusterSeen, clusterStatsOf, clusterTone, nodeSummary } from "./k8sTree";
 import OButton from "@/lib/core/Button/OButton.vue";
-import { useShortcuts } from "@/lib/vue-shortcut-manager";
+import { useShortcuts } from "@/lib/vue-shortcut-manager/composables";
 import { buildPaletteItems, mergePaletteItems, type PaletteItem } from "./k8sPalette";
 import { usePaletteIndex } from "./usePaletteIndex";
 import { useKubernetesInventory, type K8sTime } from "./useKubernetesInventory";

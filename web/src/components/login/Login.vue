@@ -174,7 +174,7 @@ import OButton from "@/lib/core/Button/OButton.vue";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OForm from "@/lib/forms/Form/OForm.vue";
 import OFormInput from "@/lib/forms/Input/OFormInput.vue";
-import { openobserveRum } from "@openobserve/browser-rum";
+import { withRum } from "@/utils/rum/initBrowserRum";
 import { useReo } from "@/services/reodotdev_analytics";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { makeLoginSchema, loginDefaults, type LoginForm } from "./Login.schema";
@@ -380,13 +380,15 @@ export default defineComponent({
 
                 if (store.state.zoConfig?.rum?.enabled) {
                   // Set user information first
-                  openobserveRum.setUser({
-                    id: userInfo.email,
-                    name: userInfo.given_name + " " + userInfo.family_name,
-                    email: userInfo.email,
+                  withRum((rum) => {
+                    rum.setUser({
+                      id: userInfo.email,
+                      name: userInfo.given_name + " " + userInfo.family_name,
+                      email: userInfo.email,
+                    });
+                    // Now start session replay recording after user is identified
+                    rum.startSessionReplayRecording({ force: true });
                   });
-                  // Now start session replay recording after user is identified
-                  openobserveRum.startSessionReplayRecording({ force: true });
                 }
 
                 //check for redirect URI and redirect user to that page

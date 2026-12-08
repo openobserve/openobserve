@@ -280,7 +280,7 @@ import {
 import { COL, type OTableColumnDef, type OTableRowAction } from "@/lib/core/Table/OTable.types";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { copyToClipboard } from "@/utils/clipboard";
-import { useShortcuts } from "@/lib/vue-shortcut-manager";
+import { useShortcuts } from "@/lib/vue-shortcut-manager/composables";
 import { focusSearchInput, isInputFocused } from "@/utils/keyboardShortcuts";
 import syntheticsService from "@/services/synthetics";
 import analytics from "@/services/product_analytics";

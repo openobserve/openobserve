@@ -30,7 +30,7 @@ import { getIntlLocale } from "@/locales";
 import { formatTimestampInTimezone } from "@/utils/date";
 import { relativeTimeText } from "@/lib/core/Table/cells/relativeTime";
 import { resolveBrowserTimezone } from "@/utils/timezone";
-import { getCronIntervalInMinutes } from "@/utils/queryUtils";
+import { getCronIntervalInMinutes } from "@/utils/cronSchedule";
 import { isErrorOutcome } from "@/utils/alerts/runOutcome";
 import { isFiringNow } from "@/utils/alerts/firingAlerts";
 import { userLocalPart } from "./rcaCell";

@@ -15,11 +15,8 @@
 // Validation timing is owned by OForm; this file only describes WHAT is valid.
 
 import { z } from "zod";
-import {
-  isValidResourceName,
-  getCronIntervalDifferenceInSeconds,
-  isAboveMinRefreshInterval,
-} from "@/utils/zincutils";
+import { isValidResourceName, isAboveMinRefreshInterval } from "@/utils/zincutils";
+import { getCronIntervalDifferenceInSeconds } from "@/utils/cronSchedule";
 
 // Email-list regex (one or more emails separated by , or ;).
 export const reportEmailRegex =

@@ -522,11 +522,9 @@ import { useTheme } from "@/composables/useTheme";
 import { useEnterpriseUpgradeDialog } from "@/composables/useEnterpriseUpgradeDialog";
 import useBreakpoint from "@/composables/useBreakpoint";
 import ThemeSwitcher from "./ThemeSwitcher.vue";
-import EnterpriseUpgradeDialog from "./EnterpriseUpgradeDialog.vue";
 import OrganizationSelector from "./OrganizationSelector.vue";
 import SolutionSwitcher from "./SolutionSwitcher.vue";
 import { useSecurityAccess } from "@/composables/security/useSecurityAccess";
-import LinkedAccountsDialog from "./settings/LinkedAccountsDialog.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OShortcut from "@/lib/core/Shortcut/OShortcut.vue";
@@ -540,7 +538,6 @@ import { readSlackOrgConfig } from "@/utils/slackSettings";
 import ODropdown from "@/lib/overlay/Dropdown/ODropdown.vue";
 import SampleDataHeaderChip from "@/components/sampleData/SampleDataHeaderChip.vue";
 import StarterPackCatalogGate from "@/components/starterPacks/StarterPackCatalogGate.vue";
-import StarterPackHeaderChip from "@/components/starterPacks/StarterPackHeaderChip.vue";
 import { STARTER_PACKS_ENABLED } from "@/constants/starterPacks";
 import { hasSavedMatches } from "@/composables/starterPacks/useBrowserMatches";
 import { packCatalogOrg, packCatalogState } from "@/composables/starterPacks/usePackCatalog";
@@ -560,15 +557,18 @@ export default defineComponent({
     AssistantHeaderButton: defineAsyncComponent(
       () => import("@/components/ai-assistant/shell/AssistantHeaderButton.vue"),
     ),
+    // Dialogs and the catalog-gated chip are not on the first frame.
+    EnterpriseUpgradeDialog: defineAsyncComponent(() => import("./EnterpriseUpgradeDialog.vue")),
+    LinkedAccountsDialog: defineAsyncComponent(() => import("./settings/LinkedAccountsDialog.vue")),
+    StarterPackHeaderChip: defineAsyncComponent(
+      () => import("@/components/starterPacks/StarterPackHeaderChip.vue"),
+    ),
     OPageHeaderStatus,
     ThemeSwitcher,
-    EnterpriseUpgradeDialog,
     OrganizationSelector,
     SolutionSwitcher,
     SampleDataHeaderChip,
     StarterPackCatalogGate,
-    StarterPackHeaderChip,
-    LinkedAccountsDialog,
     OButton,
     OShortcut,
     OTruncatedText,

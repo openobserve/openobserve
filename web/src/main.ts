@@ -13,12 +13,17 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { configQuery, isFullConfigLoaded } from "@/services/config.queries";
+import { configFullQuery, configQuery, isFullConfigLoaded } from "@/services/config.queries";
+import { orgSettingsQuery } from "@/services/organizations.queries";
+import { prefetchOrgList } from "@/services/organizations";
+import { getDecodedUserInfo } from "@/utils/auth";
 import { createApp } from "vue";
 import { VueQueryPlugin } from "@tanstack/vue-query";
 import store from "./stores";
 import App from "./App.vue";
 import createRouter from "./router";
+import { prefetchPageChunk, whenFirstPageLoaded } from "./router/lazyPage";
+import { orgOverviewQuery } from "@/services/overview.queries";
 import i18n, {
   applyDocumentLocale,
   getLocale,
@@ -124,14 +129,23 @@ const getConfig = async () => {
 const PUBLIC_SHARE_PATH = /(?:^|\/)ai\/public\//;
 
 let assistantStarted = false;
+let markAppMounted: () => void = () => {};
+const appMounted = new Promise<void>((resolve) => (markAppMounted = resolve));
 
 // A public shared page never loads the runtime; leaving it for the app starts it then.
 function startAssistantOffPublicShare(uiVersion: string) {
   const start = () => {
     if (assistantStarted) return;
     assistantStarted = true;
-    // A failed chunk load leaves the assistant off; the rest of the app is unaffected.
-    initAssistant(uiVersion).catch((err) => console.error("Assistant runtime failed to load", err));
+    // After the first page paints, so its ~40 chunks never queue ahead of the layout's on a slow network.
+    void appMounted
+      .then(() => whenFirstPageLoaded(router))
+      .then(() =>
+        // A failed chunk load leaves the assistant off; the rest of the app is unaffected.
+        initAssistant(uiVersion).catch((err) =>
+          console.error("Assistant runtime failed to load", err),
+        ),
+      );
   };
   if (!PUBLIC_SHARE_PATH.test(window.location.pathname)) return start();
   const stop = router.afterEach((to) => {
@@ -181,7 +195,36 @@ async function initAssistant(uiVersion: string) {
   setAssistantTelemetryContext(assistantStore.telemetryContext(uiVersion));
 }
 
-getConfig();
+// The layout's first calls start once /config lands (the 401 handler reads sso_enabled), still before the layout chunk.
+const startLayoutCalls = () => {
+  if (getDecodedUserInfo() === null) return;
+  const to = router.resolve(router.options.history.location);
+  if (to.matched[0]?.path !== "/" || to.meta?.public) return;
+  prefetchOrgList();
+  const org = to.query.org_identifier;
+  if (typeof org !== "string" || !org) return;
+  void queryClient.prefetchQuery(orgSettingsQuery(org));
+  void queryClient.prefetchQuery(configFullQuery(org));
+};
+getConfig().finally(startLayoutCalls);
+
+// The page's chunks and Home's main call start with the layout, not after org settings and config; the page still renders in order.
+const startPageEarly = () => {
+  const route = router.currentRoute.value;
+  for (const r of route.matched) prefetchPageChunk(r.components?.default);
+  if (route.name !== "home") return;
+  const stop = store.watch(
+    (s) => s.selectedOrganization?.identifier as string | undefined,
+    (org) => {
+      if (!org) return;
+      stop();
+      if (router.currentRoute.value.name === "home") {
+        void queryClient.prefetchQuery(orgOverviewQuery(org));
+      }
+    },
+    { immediate: true },
+  );
+};
 
 // ===== Smart Stale Build Detection (Industry Standard) =====
 // Detects stale build errors (new deployment, old chunks deleted) and prompts user to refresh
@@ -274,10 +317,15 @@ window.addEventListener("vite:preloadError", async (event) => {
   }
 });
 
-// Load the active locale and the lazy en-US blocks before the first render; a failed
-// chunk falls back to the bundled en-us messages (no console noise) and the app still mounts.
-Promise.allSettled([loadLocaleMessages(activeLocale), loadLazyLocaleBlocks()]).finally(() => {
+// A non-English locale loads before the first render; en-us core is in the entry, so it mounts at once.
+// A failed chunk falls back to the en-us messages (no console noise) and the app still mounts.
+Promise.allSettled([loadLocaleMessages(activeLocale)]).finally(() => {
   app.mount("#app");
+  markAppMounted();
+  // After the layout chunk, so the rest of en-US never competes with the shell; pages await it.
+  const loadRest = () => void loadLazyLocaleBlocks().catch(() => {});
+  router.isReady().then(loadRest, loadRest);
+  router.isReady().then(startPageEarly, () => {});
   // reo.js is not needed to render, but the login callback identifies the user and then leaves the page.
   const startReo = () => void reoInit();
   if (/\/cb\/?$/.test(window.location.pathname)) startReo();

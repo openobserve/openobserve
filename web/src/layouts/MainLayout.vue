@@ -138,7 +138,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       </ODrawer>
 
       <div class="flex h-full min-h-0 min-w-0 flex-1">
-        <AssistantSkipLink />
+        <AssistantSkipLink v-if="extrasReady" />
         <!-- Main Panel -->
         <main
           data-test="main-content"
@@ -166,12 +166,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 @open="firstDataNotice.open"
                 @dismiss="firstDataNotice.dismiss"
               />
-              <!-- Enter-only fade, skipped on a return; the body's slide lives in OPageLayout so the header stays put. -->
+              <!-- Enter-only fade, skipped on a return. -->
               <FeatureLockBoundary :feature="lockedFeature">
                 <SecurityPageGate v-if="securityGated" />
                 <router-view v-else v-slot="{ Component }">
                   <OAccessBoundary>
-                    <keep-alive :include="KEPT_ALIVE_VIEWS" @vue:unmounted="forgetKeptViews">
+                    <keep-alive
+                      :include="KEPT_ALIVE_VIEWS"
+                      :max="5"
+                      @vue:unmounted="forgetKeptViews"
+                    >
                       <component
                         :is="Component"
                         :class="[routeEnterClass(Component), 'h-full']"
@@ -182,46 +186,48 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </router-view>
               </FeatureLockBoundary>
             </div>
+            <!-- Same box and skeleton as a loading page, so the hand-off to the page frame does not jump. -->
             <div
               v-else
               data-test="main-content-pending"
               aria-busy="true"
-              class="flex h-full flex-1 flex-col gap-3 overflow-hidden p-4"
+              :class="['o2-content-scroll h-full flex-1 overflow-y-auto', ASSISTANT_INSET_CLASSES]"
             >
-              <OSkeleton type="text" class="h-6 w-48" />
-              <OSkeleton class="h-8 w-full" />
-              <OSkeleton v-for="n in 8" :key="n" class="h-9 w-full" />
+              <RoutePageSkeleton class="h-full" />
             </div>
           </div>
         </main>
 
         <!-- A focus-mode route (onboarding) has no AI panel, as it has no header AI button. -->
-        <template v-if="!store.state.kioskMode && !focusMode">
+        <template v-if="extrasReady && !store.state.kioskMode && !focusMode">
           <AssistantSidebarHost />
           <AssistantWindowLayer v-if="store.state.printMode !== true" />
         </template>
       </div>
     </div>
 
-    <SampleDataWelcome />
+    <!-- Overlays wait for the first page's chunk so they never compete with it on a slow network. -->
+    <template v-if="extrasReady">
+      <SampleDataWelcome />
+      <!-- It checks once, on mount, before the page claims the session, so it stays off focus-mode pages (onboarding). -->
+      <CommunitySlackInvite v-if="!focusMode" />
+      <SampleDataTour />
+      <PredefinedThemes />
+      <ShortcutCheatsheet v-model:open="showShortcuts" />
+      <CommandPalette
+        v-model:open="commandPaletteOpen"
+        :links="navLinks"
+        :flat="store.state.solutionMode === 'security'"
+      />
+      <VersionCompareDrawerHost />
+    </template>
     <SampleDataRemoveDialog />
-    <SampleDataTour />
     <SampleDataProgressDock />
     <EditorDraftSignOutDialog
       v-model:open="signOutDraftsOpen"
       :count="signOutDraftCount"
       @confirm="performSignout"
     />
-    <!-- It checks once, on mount, before the page claims the session, so it stays off focus-mode pages (onboarding). -->
-    <CommunitySlackInvite v-if="!focusMode" />
-    <PredefinedThemes />
-    <ShortcutCheatsheet v-model:open="showShortcuts" />
-    <CommandPalette
-      v-model:open="commandPaletteOpen"
-      :links="navLinks"
-      :flat="store.state.solutionMode === 'security'"
-    />
-    <VersionCompareDrawerHost />
     <PaidOverageConsentDialog v-if="config.isCloud == 'true'" />
     <DashboardSaveConflictDialog
       v-if="dashboardSaveConflict.mounted"
@@ -246,7 +252,6 @@ import {
 } from "@/utils/featureGate";
 import { checkFeatureAccess, buildFeatureGateContext } from "@/utils/enterpriseFeatures";
 import AppHeader from "../components/Header.vue";
-import CommandPalette from "@/components/commandPalette/CommandPalette.vue";
 import { useRecentlyViewed } from "@/components/commandPalette/useRecentlyViewed";
 import { usePageVisitHistory } from "@/components/commandPalette/usePageVisitHistory";
 import OAccessBoundary from "@/components/access/OAccessBoundary.vue";
@@ -296,7 +301,6 @@ import MainLayoutOpenSourceMixin from "@/mixins/mainLayout.mixin";
 import MainLayoutCloudMixin from "@/enterprise/mixins/mainLayout.mixin";
 
 import ThemeSwitcher from "../components/ThemeSwitcher.vue";
-import PredefinedThemes from "../components/PredefinedThemes.vue";
 import { usePredefinedThemes } from "@/composables/usePredefinedThemes";
 import {
   isFirstLoginOf,
@@ -309,15 +313,12 @@ import { useSampleDataSession } from "@/composables/sampleData/useSampleDataSess
 import type { FirstSourceId } from "@/components/login/firstSourceOptions";
 import { flowsKnown, onboardingFlowOn, sampleDataFlowOn } from "@/utils/firstRunFlow";
 import CommunitySlackInvite from "@/components/CommunitySlackInvite.vue";
-import SampleDataWelcome from "@/components/sampleData/SampleDataWelcome.vue";
 import SampleDataRemoveDialog from "@/components/sampleData/SampleDataRemoveDialog.vue";
-import SampleDataTour from "@/components/sampleData/SampleDataTour.vue";
 import SampleDataProgressDock from "@/components/sampleData/SampleDataProgressDock.vue";
 import EditorDraftSignOutDialog from "@/components/common/drafts/EditorDraftSignOutDialog.vue";
 import { signOutDraftsToConfirm, signOutThroughLeaveGuards } from "@/utils/drafts/signOutFlow";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
-import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import { confirmLeave, releaseLeave } from "@/lib/forms/SaveBar/useLeaveGuard";
 import { switchOrganization, toOrganizationOption } from "@/utils/organizationSwitch";
 import useBreakpoint from "@/composables/useBreakpoint";
@@ -335,16 +336,15 @@ import {
   useFirstDataNotice,
   type OrgStreamList,
 } from "@/composables/firstEvent/useFirstDataNotice";
-import { openobserveRum } from "@openobserve/browser-rum";
-import { initBrowserRum } from "@/utils/rum/initBrowserRum";
+import { initBrowserRum, withRum } from "@/utils/rum/initBrowserRum";
 import useSearchWebSocket from "@/composables/useSearchWebSocket";
 import PaidOverageConsentDialog from "@/components/PaidOverageConsentDialog.vue";
 import WebinarBanner from "@/components/WebinarBanner.vue";
-import AnnouncementBanner from "@/components/announcements/AnnouncementBanner.vue";
 import PasswordExpiryBanner from "@/components/common/PasswordExpiryBanner.vue";
 import LicenseExpiryBanner from "@/enterprise/components/billings/LicenseExpiryBanner.vue";
 import LicenseSearchBanner from "@/enterprise/components/billings/LicenseSearchBanner.vue";
 import useRoutePrefetch from "@/composables/useRoutePrefetch";
+import { PageSkeleton as RoutePageSkeleton, whenFirstPageLoaded } from "@/router/lazyPage";
 import { toast, dismissAll } from "@/lib/feedback/Toast/useToast";
 import { purgeOrgQueries, queryClient } from "@/composables/query/queryClient";
 import {
@@ -352,13 +352,14 @@ import {
   markFullConfigLoaded,
   registerFullConfigLoader,
 } from "@/composables/useFullConfigLoad";
-import { useShortcuts, ShortcutCheatsheet } from "@/lib/vue-shortcut-manager";
+import { useShortcuts } from "@/lib/vue-shortcut-manager/composables";
 import { openPrimaryTimeRangePicker } from "@/utils/timeRangeShortcut";
 import { useHomeDashboard } from "@/composables/useHomeDashboard";
 import { isAutoObserveEnabled } from "@/components/autoobserve/autoObserveGate";
 
 // Back from a drill-out (Analytics to Session Viewer, Traces to a trace or its logs) must land on the same results without rerunning them.
-const KEPT_ALIVE_VIEWS = ["AppAnalytics", "AppTraces"];
+// The dashboard list and Metrics apply their URL on return; Logs stays out until it re-applies a changed URL (#16952).
+const KEPT_ALIVE_VIEWS = ["AppAnalytics", "AppTraces", "Dashboards", "MetricsExplorer"];
 const MODAL_OVERLAY =
   '[data-test="o-dialog-overlay"][data-state="open"], [data-test="o-drawer-overlay"][data-state="open"]';
 
@@ -382,9 +383,7 @@ export default defineComponent({
   mixins: [mainLayoutMixin],
   components: {
     AppHeader,
-    CommandPalette,
     WebinarBanner,
-    AnnouncementBanner,
     PasswordExpiryBanner,
     LicenseSearchBanner,
     LicenseExpiryBanner,
@@ -395,17 +394,13 @@ export default defineComponent({
     SlackIcon,
     ManagementIcon,
     ThemeSwitcher,
-    PredefinedThemes,
     PaidOverageConsentDialog,
-    ShortcutCheatsheet,
     CommunitySlackInvite,
-    SampleDataWelcome,
     SampleDataRemoveDialog,
-    SampleDataTour,
     SampleDataProgressDock,
     ODrawer,
     OButton,
-    OSkeleton,
+    RoutePageSkeleton,
     FirstDataNotice,
     EditorDraftSignOutDialog,
     FeatureLockBoundary,
@@ -427,6 +422,23 @@ export default defineComponent({
       () => import("@/components/ai-assistant/shell/AssistantSkipLink.vue"),
     ),
     HomeReturnBar: defineAsyncComponent(() => import("@/components/goto/HomeReturnBar.vue")),
+    // Overlays and late banners: not on the first frame, so they load after the shell.
+    CommandPalette: defineAsyncComponent(
+      () => import("@/components/commandPalette/CommandPalette.vue"),
+    ),
+    AnnouncementBanner: defineAsyncComponent(
+      () => import("@/components/announcements/AnnouncementBanner.vue"),
+    ),
+    PredefinedThemes: defineAsyncComponent(() => import("@/components/PredefinedThemes.vue")),
+    ShortcutCheatsheet: defineAsyncComponent(
+      () => import("@/lib/vue-shortcut-manager/ShortcutCheatsheet.vue"),
+    ),
+    SampleDataWelcome: defineAsyncComponent(
+      () => import("@/components/sampleData/SampleDataWelcome.vue"),
+    ),
+    SampleDataTour: defineAsyncComponent(
+      () => import("@/components/sampleData/SampleDataTour.vue"),
+    ),
   },
   methods: {
     navigateToDocs() {
@@ -485,12 +497,12 @@ export default defineComponent({
     const { t } = useI18nTyped();
     // Once, here: the mixin calls inject() and onMounted(), which outside setup() warn and do nothing.
     const layoutMixin = mainLayoutMixin.setup();
-    const {
-      enterClass: routeEnterClass,
-      forgetKeptViews,
-      entering: routeEntering,
-    } = useRouteEnterFade(router, KEPT_ALIVE_VIEWS);
-    provide(PAGE_ENTRANCE_KEY, routeEntering);
+    const { enterClass: routeEnterClass, forgetKeptViews } = useRouteEnterFade(
+      router,
+      KEPT_ALIVE_VIEWS,
+    );
+    // The route view's short fade is the only page entrance; a second body slide made each click feel slower.
+    provide(PAGE_ENTRANCE_KEY, () => false);
     const miniMode = ref(false);
     const signOutDraftsOpen = ref(false);
     const signOutDraftCount = ref(0);
@@ -516,7 +528,7 @@ export default defineComponent({
     const { getStreams, resetStreams } = useStreams(t);
     useSearchWebSocket();
     const { isOpen: isPredefinedThemesOpen, toggleThemes } = usePredefinedThemes();
-    const { prefetchRoute } = useRoutePrefetch();
+    const { prefetchRoute, warmUpRoutes } = useRoutePrefetch();
 
     const isMonacoEditorLoaded = ref(false);
     let customOrganization = Object.prototype.hasOwnProperty.call(
@@ -999,13 +1011,15 @@ export default defineComponent({
       ],
       ([identifier, name, subscriptionType, createdAt, rumEnabled]) => {
         if (!identifier || !rumEnabled) return;
-        openobserveRum.setAccount({
-          id: identifier,
-          name,
-          subscription_type: subscriptionType,
-          // Unix microseconds, the same unit as _timestamp.
-          created_at: createdAt || undefined,
-        });
+        withRum((rum) =>
+          rum.setAccount({
+            id: identifier,
+            name,
+            subscription_type: subscriptionType,
+            // Unix microseconds, the same unit as _timestamp.
+            created_at: createdAt || undefined,
+          }),
+        );
       },
       { immediate: true },
     );
@@ -1799,14 +1813,16 @@ export default defineComponent({
       if (store.state.zoConfig?.rum?.enabled == true) {
         const userInfo = store.state.userInfo;
         // Set user information first
-        openobserveRum.setUser({
-          id: userInfo.email,
-          name: userInfo.given_name + " " + userInfo.family_name,
-          email: userInfo.email,
+        withRum((rum) => {
+          rum.setUser({
+            id: userInfo.email,
+            name: userInfo.given_name + " " + userInfo.family_name,
+            email: userInfo.email,
+          });
+          // Start session replay recording after user is identified
+          // This handles cases where user refreshes the page or accesses app directly
+          rum.startSessionReplayRecording({ force: true });
         });
-        // Start session replay recording after user is identified
-        // This handles cases where user refreshes the page or accesses app directly
-        openobserveRum.startSessionReplayRecording({ force: true });
       }
     };
 
@@ -1852,9 +1868,19 @@ export default defineComponent({
      * Prefetch route module on menu hover
      * @param routePath - The route path from the menu link
      */
+    const extrasReady = ref(false);
+    void whenFirstPageLoaded(router).then(() => (extrasReady.value = true));
+
     const handleMenuHover = (routePath: string) => {
       prefetchRoute(routePath);
     };
+    // Warm the menu's pages in idle time once the menu is known, so a later click has its code already.
+    let warmStarted = false;
+    watchEffect(() => {
+      if (warmStarted || !navLinks.value.length) return;
+      warmStarted = true;
+      void warmUpRoutes(() => navLinks.value.map((l) => l.link).filter(Boolean));
+    });
 
     // Sync the user-clicked org with the selected org
     watch(
@@ -1953,6 +1979,7 @@ export default defineComponent({
       openShortcutsList,
       isPredefinedThemesOpen,
       handleMenuHover,
+      extrasReady,
     };
   },
   computed: {

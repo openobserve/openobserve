@@ -16,7 +16,7 @@
 import { createRouter, createWebHistory } from "vue-router";
 import { getDecodedUserInfo, getPath, mergeRoutes } from "@/utils/zincutils";
 import { gt } from "@/types/i18n";
-import { openobserveRum } from "@openobserve/browser-rum";
+import { setRumViewName } from "@/utils/rum/initBrowserRum";
 import config from "@/aws-exports";
 import { buildDocumentTitle } from "@/utils/orgSwitcherList";
 import { noteLanding } from "@/composables/useOrgSwitcherPrefs";
@@ -24,6 +24,7 @@ import { noteLanding } from "@/composables/useOrgSwitcherPrefs";
 import userCloudRoutes from "@/enterprise/composables/router";
 import userRoutes from "@/composables/shared/router";
 import useOSRoutes from "@/composables/router";
+import { wrapLazyRoutes, withMessagesRoutes } from "@/router/lazyPage";
 
 export default function (store: any) {
   let { parentRoutes, homeChildRoutes } = userRoutes();
@@ -54,6 +55,10 @@ export default function (store: any) {
   // Filter out catchall route from homeChildRoutes
   const catchAllRoute = homeChildRoutes.find((r: any) => r.path === "/:catchAll(.*)*");
   const nonCatchAllRoutes = homeChildRoutes.filter((r: any) => r.path !== "/:catchAll(.*)*");
+  // A lazy route component blocks the URL change until its chunk loads; the wrapper commits at once and shows a skeleton.
+  wrapLazyRoutes(nonCatchAllRoutes);
+  withMessagesRoutes(parentRoutes);
+  if (catchAllRoute) withMessagesRoutes([catchAllRoute]);
 
   const routes = [
     ...parentRoutes,
@@ -153,7 +158,7 @@ export default function (store: any) {
 
   // Route names keep RUM view names low-cardinality; paths embed entity ids.
   router.afterEach((to: any, from: any, failure: any) => {
-    if (!failure && to.name) openobserveRum.setViewName(String(to.name));
+    if (!failure && to.name) setRumViewName(String(to.name));
     if (failure) return;
     const organizations = store.state.organizations ?? [];
     applyDocumentTitle(to, organizations);

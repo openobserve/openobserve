@@ -812,12 +812,9 @@ import {
 import { useAiDashboardEvents } from "@/composables/useAiDashboardEvents";
 import type { AiDashboardEvent } from "@/composables/useAiDashboardEvents";
 import { useAssistantDashboardWrites } from "./assistantDashboardWrites";
-import {
-  getManager,
-  getShortcutDef,
-  resolveShortcutKeys,
-  useShortcuts,
-} from "@/lib/vue-shortcut-manager";
+import { getManager } from "@/lib/vue-shortcut-manager/manager";
+import { getShortcutDef, resolveShortcutKeys } from "@/lib/vue-shortcut-manager/shortcutRegistry";
+import { useShortcuts } from "@/lib/vue-shortcut-manager/composables";
 import { isInputFocused, isMacOS } from "@/utils/keyboardShortcuts";
 import useBreakpoint from "@/composables/useBreakpoint";
 import { queryClient } from "@/composables/query/queryClient";

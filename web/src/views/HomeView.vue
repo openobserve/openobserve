@@ -333,7 +333,7 @@ import {
 } from "@/views/home/homeState";
 import { useThreadUrlSync } from "@/views/home/useThreadUrl";
 import { isFullConfigLoaded } from "@/services/config.queries";
-import { useShortcuts } from "@/lib/vue-shortcut-manager";
+import { useShortcuts } from "@/lib/vue-shortcut-manager/composables";
 import { overviewFocusListening, requestOverviewFocus } from "@/composables/goto/goToRequests";
 import {
   useHomeContextProvider,

@@ -228,7 +228,7 @@ import OIcon from "@/lib/core/Icon/OIcon.vue";
 import { popToolsetForm, pushToolsetForm } from "./toolsetFormHistory";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import aiToolsetsService from "@/services/ai_toolsets";
-import { useShortcuts } from "@/lib/vue-shortcut-manager";
+import { useShortcuts } from "@/lib/vue-shortcut-manager/composables";
 import { aiToolsetPresetsQuery, aiToolsetsQuery } from "@/services/ai_toolsets.queries";
 import { aiToolsetKeys } from "@/services/ai_toolsets.querykeys";
 import { NORMAL_STALE_TIME } from "@/composables/query/cachePolicy";

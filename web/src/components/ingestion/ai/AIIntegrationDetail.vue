@@ -24,7 +24,7 @@ import useIngestion from "@/composables/useIngestion";
 import { basicIngestToken } from "@/composables/useCredentialSnippet";
 import { aiCategories } from "./data";
 import type { AICategory, AIIntegration } from "./data";
-import { getAICardRaw } from "./content";
+import { aiCardContentReady, getAICardRaw, loadAICardContent } from "./content";
 import { safeHttpUrl, type CardSubstitutions } from "./content/renderMarkdown";
 import { getRichCardContent } from "./content/richCard/registry";
 import AIIntegrationCard from "./content/AIIntegrationCard.vue";
@@ -39,6 +39,8 @@ const props = defineProps<{
   categorySlug: string;
   integrationSlug: string;
 }>();
+
+loadAICardContent().catch(() => {});
 
 const { t } = useI18nTyped();
 const store = useStore();
@@ -139,7 +141,7 @@ const agentGuideName = computed(
       />
     </OTabs>
     <CodingAgentSetup
-      v-if="activeTab === CODING_AGENT_TAB"
+      v-if="aiCardContentReady && activeTab === CODING_AGENT_TAB"
       :key="`agent-${integrationSlug}`"
       :subs="subs"
       :default-stream="agentDefaultStream"
@@ -163,7 +165,7 @@ const agentGuideName = computed(
       :logo-url-dark="integration.logoDark"
     />
     <AIIntegrationCard v-else-if="cardContent" :content="raw(cardContent)" :doc-url="docURL" />
-    <div v-else class="text-base">
+    <div v-else-if="aiCardContentReady" class="text-base">
       <CredentialCodeBlock slug="ai-integration" :content="aiContent" />
       <div class="pt-6 pb-2 font-bold">
         {{ t("ingestion.ai.viewDocsPrefix") }}

@@ -39,6 +39,7 @@ import {
   hasMetricsOverrideParams,
 } from "@/utils/metrics/metricsEditorParams";
 import { PA_ROUTES, redirectHeatmaps } from "@/utils/rum/productAnalyticsRoutes";
+import { forwardFunnelLink } from "@/utils/rum/funnelLinks";
 import { ALERT_LIST_ALL_FOLDERS } from "@/utils/alerts/alertListLink";
 import { PUBLIC_LINKS_FOLDER_ID } from "@/utils/dashboard/pseudoFolders";
 import { endSignedInSession } from "@/utils/drafts/signOutFlow";
@@ -270,7 +271,8 @@ function assistantRoute() {
 import useIngestionRoutes from "./useIngestionRoutes";
 import useEnterpriseRoutes from "./useEnterpriseRoutes";
 import useManagementRoutes from "./useManagementRoutes";
-import Login from "@/views/Login.vue";
+// Lazy: a signed-in load never shows it, and statically it pulls tables and forms into the entry.
+const Login = () => import("@/views/Login.vue");
 
 const Home = () => import("@/views/HomeView.vue");
 const ImportDashboard = () => import("@/views/Dashboards/ImportDashboard.vue");
@@ -1525,9 +1527,11 @@ const useRoutes = () => {
           path: "funnels",
           name: PA_ROUTES.funnels,
           component: SavedFunnelsPage,
-          beforeEnter(to: any, from: any, next: any) {
-            routeGuard(to, from, next);
-          },
+          // On the record, not the page: route pages are async-wrapped, which hides in-component guards.
+          beforeEnter: [
+            (to: any, from: any, next: any) => routeGuard(to, from, next),
+            forwardFunnelLink,
+          ],
         },
         {
           path: "funnels/build",

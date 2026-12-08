@@ -503,7 +503,8 @@ import { usePrebuiltDestinations } from "@/composables/usePrebuiltDestinations";
 import { renderTemplate, segmentClass } from "@/composables/alerts/useTemplatePreview";
 import { FORM_CONTEXT_KEY } from "@/lib/forms/Form/OForm.types";
 import { firstFieldError } from "@/lib/forms/Form/fieldError";
-import { convertMinutesToCron, getCronIntervalDifferenceInSeconds } from "@/utils/zincutils";
+import { convertMinutesToCron } from "@/utils/zincutils";
+import { getCronIntervalDifferenceInSeconds } from "@/utils/cronSchedule";
 
 export default defineComponent({
   name: "Step3AlertConditions",

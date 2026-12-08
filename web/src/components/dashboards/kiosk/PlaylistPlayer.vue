@@ -101,7 +101,7 @@ import { useRouter } from "vue-router";
 import { useQueries } from "@tanstack/vue-query";
 import OBanner from "@/lib/feedback/Banner/OBanner.vue";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
-import { useShortcuts } from "@/lib/vue-shortcut-manager";
+import { useShortcuts } from "@/lib/vue-shortcut-manager/composables";
 import PlaylistStrip from "@/components/dashboards/kiosk/PlaylistStrip.vue";
 import PlaylistHoldingCard from "@/components/dashboards/kiosk/PlaylistHoldingCard.vue";
 import { usePlaylistPlayer, type PlayerSlot } from "@/composables/dashboard/usePlaylistPlayer";

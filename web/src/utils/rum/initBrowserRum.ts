@@ -13,8 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { openobserveRum } from "@openobserve/browser-rum";
-import { openobserveLogs } from "@openobserve/browser-logs";
+import type { openobserveRum as RumSdk } from "@openobserve/browser-rum";
 import config from "@/aws-exports";
 import { shouldPropagateTracing } from "./tracingOrigin";
 import { isIgnoredNoise } from "./ignoredNoisePatterns";
@@ -53,11 +52,37 @@ const IGNORED_LOG_PATTERNS = [/ResizeObserver loop/i];
 
 let rumStarted = false;
 let logsStarted = false;
+let pendingViewName: string | undefined;
+let sdks: Promise<
+  [typeof import("@openobserve/browser-rum"), typeof import("@openobserve/browser-logs")]
+> | null = null;
 
-/** True once the RUM SDK has started in this page load. */
+// The SDKs are only downloaded once a config turns RUM on, so they stay off the startup path.
+const loadSdks = () =>
+  (sdks ??= Promise.all([import("@openobserve/browser-rum"), import("@openobserve/browser-logs")]));
+
+/** Runs `fn` with the RUM SDK, loading it on first use; callers check `rum.enabled` first. */
+export const withRum = (fn: (rum: typeof RumSdk) => void): void => {
+  loadSdks()
+    .then(([{ openobserveRum }]) => fn(openobserveRum))
+    .catch((error) => console.error("Failed to load the browser RUM SDK:", error));
+};
+
+/** Like `withRum`, but only when the SDK has already been requested, so ungated callers never download it. */
+export const ifRumLoaded = (fn: (rum: typeof RumSdk) => void): void => {
+  if (sdks) withRum(fn);
+};
+
+/** Names the current view; kept until the SDK loads so the first page is not reported by URL. */
+export const setRumViewName = (name: string): void => {
+  pendingViewName = name;
+  ifRumLoaded((rum) => rum.setViewName(name));
+};
+
+/** True once the RUM SDK has been asked to start in this page load. */
 export const isBrowserRumStarted = (): boolean => rumStarted;
 
-/** Starts the browser RUM and logs SDKs at most once per page load; returns whether RUM is on. Never throws. */
+/** Starts the browser RUM and logs SDKs at most once per page load; returns whether RUM will run. Never throws. */
 export const initBrowserRum = (
   rum: BrowserRumConfig | null | undefined,
   apiEndpoint: string,
@@ -71,15 +96,29 @@ export const initBrowserRum = (
   // Without a token or application id the SDK drops the init, and without a site it sends to its own default intake.
   const hasLogsSettings = Boolean(rum.client_token && rum.site);
   const hasRumSettings = hasLogsSettings && Boolean(rum.application_id);
-  if (!rumStarted && hasRumSettings) {
-    rumStarted = tryInit("RUM", () =>
-      startRumSdk(rum, apiEndpoint, version, apiVersion, insecureHTTP),
-    );
-  } else if (!rumStarted) {
+  const startRum = !rumStarted && hasRumSettings;
+  const startLogs = !logsStarted && hasLogsSettings;
+  if (!rumStarted && !hasRumSettings) {
     console.error("The RUM configuration lacks a client token, application id or site.");
   }
-  if (!logsStarted && hasLogsSettings) {
-    logsStarted = tryInit("logs", () => startLogsSdk(rum, version, apiVersion, insecureHTTP));
+  if (startRum) rumStarted = true;
+  if (startLogs) logsStarted = true;
+  if (startRum || startLogs) {
+    loadSdks()
+      .then(([{ openobserveRum }, { openobserveLogs }]) => {
+        if (startRum) {
+          rumStarted = tryInit("RUM", () =>
+            startRumSdk(openobserveRum, rum, apiEndpoint, version, apiVersion, insecureHTTP),
+          );
+          if (rumStarted && pendingViewName) openobserveRum.setViewName(pendingViewName);
+        }
+        if (startLogs) {
+          logsStarted = tryInit("logs", () =>
+            startLogsSdk(openobserveLogs, rum, version, apiVersion, insecureHTTP),
+          );
+        }
+      })
+      .catch((error) => console.error("Failed to load the browser RUM SDK:", error));
   }
   return rumStarted;
 };
@@ -100,6 +139,7 @@ const tryInit = (sdk: string, init: () => void): boolean => {
 };
 
 const startRumSdk = (
+  openobserveRum: typeof RumSdk,
   rum: BrowserRumConfig,
   apiEndpoint: string,
   version: string,
@@ -165,6 +205,7 @@ const startRumSdk = (
   });
 
 const startLogsSdk = (
+  openobserveLogs: (typeof import("@openobserve/browser-logs"))["openobserveLogs"],
   rum: BrowserRumConfig,
   version: string,
   apiVersion: string,

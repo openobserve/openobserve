@@ -427,7 +427,7 @@ import OAccessLock from "@/components/access/OAccessLock.vue";
 import OSpinner from "@/lib/feedback/Spinner/OSpinner.vue";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
 import { toast } from "@/lib/feedback/Toast/useToast";
-import { useShortcuts } from "@/lib/vue-shortcut-manager";
+import { useShortcuts } from "@/lib/vue-shortcut-manager/composables";
 import { isInputFocused } from "@/utils/keyboardShortcuts";
 import { raw, useI18nTyped, type I18nText } from "@/types/i18n";
 import FleetComponentPalette from "@/components/fleet/editor/FleetComponentPalette.vue";

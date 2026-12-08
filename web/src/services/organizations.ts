@@ -254,4 +254,20 @@ const organizations = {
   },
 };
 
+let startupList: ReturnType<typeof organizations.list> | null = null;
+
+/** Starts the org list with the entry, before the layout mounts; the layout takes it once. */
+export const prefetchOrgList = (): void => {
+  if (startupList) return;
+  startupList = organizations.list(0, 100000, "id", false, "");
+  startupList.catch(() => {});
+};
+
+/** The prefetched org list, once; null when none was started. */
+export const takeOrgList = () => {
+  const list = startupList;
+  startupList = null;
+  return list;
+};
+
 export default organizations;

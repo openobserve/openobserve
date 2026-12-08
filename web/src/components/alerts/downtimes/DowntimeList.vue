@@ -636,7 +636,7 @@ import {
 } from "@/services/downtimes.queries";
 import type { DowntimeCounts, DowntimeListItem, TargetModule } from "@/services/downtimes";
 import { getFoldersListByType } from "@/utils/commons";
-import { useShortcuts } from "@/lib/vue-shortcut-manager";
+import { useShortcuts } from "@/lib/vue-shortcut-manager/composables";
 import { focusSearchInput, isInputFocused } from "@/utils/keyboardShortcuts";
 import { useToast } from "@/lib/feedback/Toast/useToast";
 import { formatDuration, scheduleSentence } from "@/utils/downtimes/schedule";

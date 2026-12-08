@@ -283,7 +283,7 @@ import OInnerLoading from "@/lib/feedback/InnerLoading/OInnerLoading.vue";
 import OTooltip from "@/lib/overlay/Tooltip/OTooltip.vue";
 import OSeparator from "@/lib/core/Separator/OSeparator.vue";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
-import { useShortcuts } from "@/lib/vue-shortcut-manager";
+import { useShortcuts } from "@/lib/vue-shortcut-manager/composables";
 import { raw, useI18nTyped, type I18nKey, type I18nText } from "@/types/i18n";
 import type { FleetPipeline, FleetPipelineFleet } from "@/services/fleet";
 import FleetFlowList, { type FlowListItem } from "./FleetFlowList.vue";

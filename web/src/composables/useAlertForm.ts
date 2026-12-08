@@ -86,7 +86,8 @@ import {
   type SaveAlertContext,
 } from "@/utils/alerts/alertPayload";
 // Pure cron helpers — used by the cron save gate in runImperativeQueryChecks.
-import { getCronIntervalDifferenceInSeconds, isAboveMinRefreshInterval } from "@/utils/queryUtils";
+import { isAboveMinRefreshInterval } from "@/utils/queryUtils";
+import { getCronIntervalDifferenceInSeconds } from "@/utils/cronSchedule";
 import {
   getParser as getParserUtil,
   addHavingClauseToQuery,

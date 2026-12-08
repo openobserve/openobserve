@@ -13,12 +13,13 @@ You should have received a copy of the GNU Affero General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
+  <!-- Row-shaped and about as tall as a loaded card, so the cards below do not jump when data lands. -->
   <div
     v-if="view === 'loading'"
-    class="flex flex-col gap-2"
+    class="flex flex-col gap-3"
     :data-test="`overview-${section}-loading`"
   >
-    <OSkeleton v-for="i in 3" :key="i" class="h-4 w-full" />
+    <OSkeleton v-for="i in 6" :key="i" class="h-9 w-full" />
   </div>
   <OEmptyState
     v-else-if="view === 'error'"

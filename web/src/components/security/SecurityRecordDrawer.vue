@@ -14,7 +14,7 @@ import OTabs from "@/lib/navigation/Tabs/OTabs.vue";
 import OTab from "@/lib/navigation/Tabs/OTab.vue";
 import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import type { IconName } from "@/lib/core/Icon/OIcon.icons";
-import { useShortcuts } from "@/lib/vue-shortcut-manager";
+import { useShortcuts } from "@/lib/vue-shortcut-manager/composables";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import type { SeverityTone } from "@/utils/security/severity";
 

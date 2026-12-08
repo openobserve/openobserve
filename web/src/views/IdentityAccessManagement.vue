@@ -256,17 +256,12 @@ const sectionGroups = computed<SectionHubGroup[]>(() => {
   return groups;
 });
 
-// The rail is always shown, so the IAM root has no standalone landing — send it
-// to the first section (Users, always available). Also: non-meta users can't use
-// the quota section — bounce them to Users too.
+// The IAM root redirects to Users in its route record. Non-meta users can't use
+// the quota section, so bounce them to Users.
 watch(
   () => route.name,
   (name) => {
-    if (name === "iam") {
-      // .catch: in unit tests the mounted router may not register child routes;
-      // a rejected navigation must not surface as an unhandled error.
-      Promise.resolve(router.replace({ name: "users", query: orgQuery.value })).catch(() => {});
-    } else if (name === "quota" && !isMetaOrg.value) {
+    if (name === "quota" && !isMetaOrg.value) {
       Promise.resolve(router.push({ name: "users", query: orgQuery.value })).catch(() => {});
     }
   },

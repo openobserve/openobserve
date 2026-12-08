@@ -101,18 +101,91 @@ const fontLicensePlugin = {
 
 // `en-US.json?without=a,b` is the file without those top-level keys and `en-US.json?block=a` is key `a`
 // alone, so a block can leave the entry chunk while en-US.json stays the one translation source.
+// `en-US.json?core` is only the keys the entry and MainLayout code name, so the shell paints before the rest arrives.
+const EN_US_CORE_PLACEHOLDER = "__O2_EN_US_CORE__";
+let localeBlocksIsBuild = false;
+type GraphCtx = {
+  getModuleIds(): IterableIterator<string>;
+  getModuleInfo(id: string): {
+    code: string | null;
+    importedIds: readonly string[];
+    dynamicallyImportedIds: readonly string[];
+  } | null;
+};
+const enUsCoreMessages = (ctx: GraphCtx, file: string) => {
+  const all = JSON.parse(fs.readFileSync(file, "utf8"));
+  const ids = [...ctx.getModuleIds()];
+  const seen = new Set<string>();
+  const stack = ids.filter(
+    (m) => m.endsWith("/src/main.ts") || m.endsWith("/src/layouts/MainLayout.vue"),
+  );
+  // Async components the layout and header render early (banner, return bar, assistant button) need their keys too.
+  const early = (m: string) =>
+    m.includes("/src/layouts/MainLayout.vue") || m.includes("/src/components/Header.vue");
+  for (const m of ids.filter(early)) {
+    const code = ctx.getModuleInfo(m)?.code ?? "";
+    for (const [, spec] of code.matchAll(/import\(\s*["'`]([^"'`]+\.vue)["'`]/g)) {
+      const tail = spec.replace(/^(@\/|(\.\.?\/)+)/, "");
+      stack.push(
+        ...ids.filter((x) =>
+          x.endsWith(spec.startsWith("@/") ? `/src/${tail}` : `/${tail.split("/").pop()}`),
+        ),
+      );
+    }
+  }
+  while (stack.length) {
+    const id = stack.pop() as string;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    stack.push(...(ctx.getModuleInfo(id)?.importedIds ?? []));
+  }
+  const get = (path: string) =>
+    path.split(".").reduce((o: any, k) => (o && typeof o === "object" ? o[k] : undefined), all);
+  const core: Record<string, any> = {};
+  const put = (path: string, value: unknown) => {
+    const keys = path.split(".");
+    let o = core;
+    for (const k of keys.slice(0, -1)) o = o[k] = o[k] && typeof o[k] === "object" ? o[k] : {};
+    o[keys[keys.length - 1]] = value;
+  };
+  // A literal key, or the static prefix of a built one (`ns.a.${x}`, "ns.a." + x), keeps that subtree.
+  const keyRe = /["'`]([A-Za-z_$][\w$]*(?:\.[\w$-]+)*)(\.?)(["'`]|\$\{)/g;
+  for (const id of seen) {
+    if (id.includes("node_modules/")) continue;
+    const code = ctx.getModuleInfo(id)?.code ?? "";
+    for (const [, key, dot, end] of code.matchAll(keyRe)) {
+      if (!(key.split(".")[0] in all) || (!key.includes(".") && !dot && end !== "${")) continue;
+      const value = get(key);
+      if (value !== undefined) put(key, value);
+    }
+  }
+  return core;
+};
 const localeBlocksPlugin = {
   name: "locale-blocks",
   enforce: "pre" as const,
+  configResolved(config: { command: string }) {
+    localeBlocksIsBuild = config.command === "build";
+  },
   load(this: { addWatchFile(file: string): void }, id: string) {
     const [file, query = ""] = id.split("?");
     const params = new URLSearchParams(query);
     const block = params.get("block");
     const without = params.get("without");
-    if (!file.endsWith("/src/locales/languages/en-US.json") || (block ?? without) === null) {
+    const isCore = params.has("core");
+    if (
+      !file.endsWith("/src/locales/languages/en-US.json") ||
+      ((block ?? without) === null && !isCore)
+    ) {
       return null;
     }
     this.addWatchFile(file);
+    // Filled in renderChunk, once the whole module graph is known; dev and tests serve every key.
+    if (isCore) {
+      return localeBlocksIsBuild
+        ? JSON.stringify(EN_US_CORE_PLACEHOLDER)
+        : fs.readFileSync(file, "utf8");
+    }
     const messages = JSON.parse(fs.readFileSync(file, "utf8"));
     if (block !== null) {
       if (!(block in messages)) throw new Error(`en-US.json has no top-level key "${block}"`);
@@ -120,6 +193,13 @@ const localeBlocksPlugin = {
     }
     for (const key of without!.split(",")) delete messages[key];
     return JSON.stringify(messages);
+  },
+  renderChunk(this: GraphCtx, code: string) {
+    const placeholder = new RegExp(`(["'\`])${EN_US_CORE_PLACEHOLDER}\\1`);
+    if (!placeholder.test(code)) return null;
+    const file = path.resolve(__dirname, "src/locales/languages/en-US.json");
+    const core = JSON.stringify(JSON.stringify(enUsCoreMessages(this, file)));
+    return { code: code.replace(placeholder, () => `JSON.parse(${core})`), map: null };
   },
 };
 
@@ -287,7 +367,12 @@ export default defineConfig(({ mode }) => {
         output: {
           manualChunks: (() => {
             const byPackage: Record<string, string[]> = {
-              "o2cs-o2-rum": ["@openobserve/browser-logs", "@openobserve/browser-rum"],
+              "o2cs-o2-rum": [
+                "@openobserve/browser-logs",
+                "@openobserve/browser-rum",
+                "@openobserve/browser-rum-core",
+                "@openobserve/browser-core",
+              ],
               "o2cs-date-fns": ["date-fns", "date-fns-tz"],
               moment: ["moment", "moment-timezone"],
               lodash: ["lodash-es"],
@@ -308,7 +393,96 @@ export default defineConfig(({ mode }) => {
               "o2cs-node-polyfills": ["buffer", "process", "base64-js", "ieee754"],
             };
 
-            return (id: string) => {
+            type ModuleInfoFn = (id: string) => {
+              importedIds: readonly string[];
+              dynamicallyImportedIds?: readonly string[];
+              importers?: readonly string[];
+              code?: string | null;
+            } | null;
+            const staticClosure = (root: string | undefined, info: ModuleInfoFn) => {
+              const seen = new Set<string>();
+              const stack = root ? [root] : [];
+              while (stack.length) {
+                const id = stack.pop() as string;
+                if (seen.has(id)) continue;
+                seen.add(id);
+                stack.push(...(info(id)?.importedIds ?? []));
+              }
+              return seen;
+            };
+            let shellModules: Set<string> | null = null;
+            let entryModules: Set<string> | null = null;
+            // Top pages whose small static modules ship as a few files: on a slow link every extra file costs a round trip.
+            const TOP_PAGES: Record<string, string> = {
+              home: "/src/views/HomeView.vue",
+              logs: "/src/plugins/logs/Index.vue",
+              dash: "/src/views/Dashboards/Dashboards.vue",
+              metrics: "/src/plugins/metrics/explorer/MetricsExplorer.vue",
+              traces: "/src/plugins/traces/Index.vue",
+              alerts: "/src/components/alerts/AlertList.vue",
+            };
+            const SMALL_MODULE = 16 * 1024;
+            let pageGroup: Map<string, string> | null = null;
+            // Group = the exact set of top pages that reach a module, so a top page never loads code it does not need.
+            const buildPageGroups = (ids: string[], info: ModuleInfoFn) => {
+              const groups = new Map<string, string>();
+              const pinned = (m: string) => entryModules!.has(m) || shellModules!.has(m);
+              const reach = new Map<string, string[]>();
+              for (const [key, file] of Object.entries(TOP_PAGES)) {
+                const root = ids.find((m) => m.endsWith(file));
+                for (const m of staticClosure(root, info)) {
+                  if (!pinned(m)) reach.set(m, [...(reach.get(m) ?? []), key]);
+                }
+              }
+              // Split off what the rest of the app reaches without passing through a top page, so other routes skip top-page-only code.
+              const roots = Object.values(TOP_PAGES);
+              const isRoot = (m: string) => roots.some((r) => m.endsWith(r));
+              const shared = new Set<string>();
+              const stack = [...entryModules!, ...shellModules!].flatMap(
+                (m) => info(m)?.dynamicallyImportedIds ?? [],
+              );
+              const seen = new Set<string>();
+              while (stack.length) {
+                const m = stack.pop() as string;
+                if (seen.has(m) || isRoot(m)) continue;
+                seen.add(m);
+                if (reach.has(m)) shared.add(m);
+                const mi = info(m);
+                stack.push(...(mi?.importedIds ?? []), ...(mi?.dynamicallyImportedIds ?? []));
+              }
+              // Small vendor chunks most pages load anyway; never echarts, monaco or moment.
+              const vendor = (m: string) =>
+                ["lodash", "luxon", "o2cs-date-fns", "o2cs-node-polyfills"].some((c) =>
+                  byPackage[c].some((pkg) => m.includes(`node_modules/${pkg}/`)),
+                );
+              // Rollup pulls a grouped module's unassigned imports into its group, so a module joins only if every import is grouped, pinned or vendor.
+              const eligible = new Set(
+                [...reach.keys()].filter(
+                  (m) =>
+                    !m.includes("node_modules/") &&
+                    (info(m)?.code?.length ?? Infinity) < SMALL_MODULE,
+                ),
+              );
+              for (let changed = true; changed;) {
+                changed = false;
+                for (const m of eligible) {
+                  const deps = info(m)?.importedIds ?? [];
+                  if (deps.every((d) => eligible.has(d) || pinned(d) || vendor(d))) continue;
+                  eligible.delete(m);
+                  changed = true;
+                }
+              }
+              for (const [m, keys] of reach) {
+                if (eligible.has(m))
+                  groups.set(m, `pg-${keys.join("-")}${shared.has(m) ? "-x" : ""}`);
+              }
+              return groups;
+            };
+
+            return (
+              id: string,
+              meta: { getModuleIds: () => IterableIterator<string>; getModuleInfo: ModuleInfoFn },
+            ) => {
               // Monaco is one chunk, and has to be.
               //
               // `loadMonaco()` imports editor.api before editor.all.js because
@@ -329,13 +503,43 @@ export default defineConfig(({ mode }) => {
               // null and Ctrl+Space does nothing. Keeping every monaco module in
               // one chunk keeps its own import order intact.
               if (id.includes("node_modules/monaco-editor/")) return "monaco-editor";
+              // Shared helpers in a leaf chunk: elsewhere they drag a lazy chunk into the entry or make a vendor chunk import the app (cycle).
+              if (
+                id.includes("vite/preload-helper") ||
+                id.includes("rollup-plugin-node-polyfills/polyfills/global.js") ||
+                id === "\0commonjsHelpers.js"
+              )
+                return "o2cs-node-polyfills";
 
               for (const [chunk, packages] of Object.entries(byPackage)) {
                 if (packages.some((pkg) => id.includes(`node_modules/${pkg}/`))) {
                   return chunk;
                 }
               }
-              return undefined;
+
+              // All en-US parts are awaited before mount, so one file instead of a dozen round trips.
+              if (id.includes("/src/locales/languages/en-US.json") && !id.endsWith("?core"))
+                return "en-US";
+
+              // Everything MainLayout statically needs (and the entry does not) ships as two files: every page renders inside it, so nothing extra loads.
+              // The entry's own graph is pinned too, else rollup pulls it into the shell chunk as a dependency.
+              if (!shellModules || !entryModules) {
+                const ids = [...meta.getModuleIds()];
+                const main = ids.find((m) => m.endsWith("/src/main.ts"));
+                entryModules = staticClosure(main, meta.getModuleInfo);
+                if (main) entryModules.delete(main);
+                shellModules = staticClosure(
+                  ids.find((m) => m.endsWith("/src/layouts/MainLayout.vue")),
+                  meta.getModuleInfo,
+                );
+                for (const m of entryModules) shellModules.delete(m);
+              }
+              if (entryModules.has(id)) return "app";
+              if (shellModules.has(id)) {
+                return id.includes("node_modules/") ? "o2cs-shell-vendor" : "shell";
+              }
+              pageGroup ??= buildPageGroups([...meta.getModuleIds()], meta.getModuleInfo);
+              return pageGroup.get(id);
             };
           })(),
           chunkFileNames: ({ name }) => {

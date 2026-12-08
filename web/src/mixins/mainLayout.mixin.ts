@@ -1,6 +1,6 @@
 import { onActivated, onMounted, ref, Ref } from "vue";
 import { useStore } from "vuex";
-import organizationService from "@/services/organizations";
+import organizationService, { takeOrgList } from "@/services/organizations";
 import { useLocalOrganization } from "@/utils/zincutils";
 import { withDisambiguatedOrgLabels } from "@/utils/organizationLabel";
 
@@ -35,7 +35,9 @@ const MainLayoutOpenSourceMixin = {
      * Get default organization
      */
     const getDefaultOrganization = async () => {
-      await organizationService.os_list(0, 100000, "id", false, "", "default").then((res: any) => {
+      await (
+        takeOrgList() ?? organizationService.os_list(0, 100000, "id", false, "", "default")
+      ).then((res: any) => {
         store.dispatch("setOrganizations", res.data.data);
         const localOrg: any = useLocalOrganization();
         const labeledOrgs = withDisambiguatedOrgLabels(res.data.data);

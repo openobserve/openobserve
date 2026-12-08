@@ -22,9 +22,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     >
       <router-view></router-view>
       <OToastProvider />
-      <ConfirmDialogProvider />
-      <CreateAlertDialogProvider />
-      <UpdatePasswordDialog />
+      <template v-if="dialogsReady">
+        <ConfirmDialogProvider />
+        <CreateAlertDialogProvider />
+        <UpdatePasswordDialog />
+      </template>
     </TooltipProvider>
   </ConfigProvider>
 </template>
@@ -32,9 +34,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 <script lang="ts">
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
-import { defineAsyncComponent, onMounted, watch } from "vue";
+import { defineAsyncComponent, onMounted, ref, watch } from "vue";
 import { applyCurrentTheme } from "@/utils/themeManager";
 import { getLocale, isRtlLocale } from "@/locales";
+import { whenFirstPageLoaded } from "@/router/lazyPage";
 import { ConfigProvider, TooltipProvider } from "reka-ui";
 import { TOOLTIP_DELAY_MS, TOOLTIP_SKIP_DELAY_MS } from "@/lib/styles/motion";
 import OToastProvider from "@/lib/feedback/Toast/OToastProvider.vue";
@@ -64,6 +67,13 @@ export default {
     const router = useRouter();
     const creds = localStorage.getItem("creds");
     const layoutDirection: "rtl" | "ltr" = isRtlLocale(getLocale()) ? "rtl" : "ltr";
+    // Mounted once the first page has loaded, so their chunks never sit on the startup path.
+    const dialogsReady = ref(false);
+    onMounted(() =>
+      whenFirstPageLoaded(router).then(() => {
+        dialogsReady.value = true;
+      }),
+    );
     if (creds) {
       router.push("/logs");
     }
@@ -103,6 +113,7 @@ export default {
     return {
       store,
       layoutDirection,
+      dialogsReady,
       TOOLTIP_DELAY_MS,
       TOOLTIP_SKIP_DELAY_MS,
     };

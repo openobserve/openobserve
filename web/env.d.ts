@@ -21,6 +21,10 @@ declare module "*en-US.json?without=serviceVersions,autoresolve,starterPacks,aiT
   >;
   export default messages;
 }
+declare module "*en-US.json?core" {
+  const messages: Partial<typeof import("./src/locales/languages/en-US.json")>;
+  export default messages;
+}
 declare module "*en-US.json?block=serviceVersions" {
   const block: (typeof import("./src/locales/languages/en-US.json"))["serviceVersions"];
   export default block;
