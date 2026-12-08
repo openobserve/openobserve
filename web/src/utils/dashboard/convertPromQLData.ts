@@ -19,7 +19,7 @@ import echartsTokens from "echarts/lib/visual/tokens.js";
 import { formatUnitValue, getUnitValue } from "./convertDataIntoUnitValue";
 import { formatAxisTickValue } from "./axisTickFormat";
 import { applySeriesColorMappings, getContrastColor } from "./chartColorUtils";
-import { formatDate } from "./dateTimeUtils";
+import { bucketFormat, chartClockMs, formatBucketPointer, formatBucketTime } from "./dateTimeUtils";
 import { toZonedTime } from "date-fns-tz";
 import { calculateGridPositions } from "./calculateGridForSubPlot";
 import {
@@ -629,6 +629,24 @@ export const convertPromQLData = async (
         : new Date(value * 1000).toISOString().slice(0, -1),
     ];
   });
+  const sampleMs = xAxisData.map(([seconds]: [number]) => Math.round(seconds * 1000));
+  // Queries can set their own step and overlays interleave, so one grid stands only if every sample is on it.
+  const stepsMs = new Set<number>(
+    searchQueryData.flatMap((query: any, i: number) =>
+      query?.result?.length ? [Number(resultMetaData?.[i]?.[0]?.step) / 1000] : [],
+    ),
+  );
+  const stepMs = stepsMs.size === 1 ? [...stepsMs][0] : NaN;
+  const onGrid = stepMs > 0 && sampleMs.every((ms: number) => (ms - sampleMs[0]) % stepMs === 0);
+  // A sample is an instant, not a zone-aligned bucket, so its day is judged on the viewer's clock.
+  const timeFormat = bucketFormat(
+    xAxisData.map(([, chartTime]: [number, Date | string]) => chartClockMs(chartTime)),
+    onGrid ? stepMs : null,
+    { viewerZone: store.state.timezone, bucketOffsetMs: null },
+    sampleMs[0] ?? 0,
+  );
+  // A single-mode tooltip triggers on items, so ECharts does not snap its crosshair to a point.
+  const crosshairSnaps = panelSchema.config?.tooltip_mode !== "single";
 
   const legendConfig: any = {
     show: panelSchema.config?.show_legends,
@@ -836,7 +854,7 @@ export const convertPromQLData = async (
           seriesOverrides,
           (it: any) => it.data?.[1],
         );
-        return `${formatDate(date)} <br/> ${[...totals, ...shown].join("<br/>")}`;
+        return `${formatBucketTime(timeFormat, date)} <br/> ${[...totals, ...shown].join("<br/>")}`;
       },
       axisPointer: {
         show: true,
@@ -856,8 +874,7 @@ export const convertPromQLData = async (
                   panelSchema.config?.decimals,
                 ),
               );
-            const date = new Date(name.value);
-            return `${formatDate(date)}`;
+            return formatBucketPointer(timeFormat, name.value, crosshairSnaps);
           },
         },
       },
