@@ -53,6 +53,10 @@ vi.mock("@/services/search", async (importOriginal) => {
 });
 
 const getStreamMock = vi.hoisted(() => vi.fn());
+beforeEach(() => {
+  getStreamMock.mockReset();
+  getStreamMock.mockResolvedValue({});
+});
 vi.mock("@/composables/useStreams", () => ({
   default: () => ({ getStream: getStreamMock }),
 }));
@@ -2814,20 +2818,59 @@ describe("PreviewAlert - schema fetch failure logging", () => {
 });
 
 describe("PreviewAlert metric unit", () => {
-  it("uses the unit declared in metrics_meta for a metrics stream", async () => {
-    getStreamMock.mockResolvedValue({ metrics_meta: { unit: "bytes" } });
+  const mountMetric = async (name: string, selectedTab = "promql") => {
     const w = await mountComp({
-      formData: { ...baseFormData(), stream_name: "mem", stream_type: "metrics" },
+      selectedTab,
+      query: "up",
+      formData: { ...baseFormData(), stream_name: name, stream_type: "metrics" },
     });
+    // The chart is cloned before the stream lookup resolves; the unit must still reach it.
+    w.vm.refreshData();
     await flushPromises();
-    expect(w.vm.dashboardPanelData.data.config.unit).toBe("bytes");
+    await nextTick();
+    return w;
+  };
+  const rendered = (w: VueWrapper<any>) =>
+    w.findComponent({ name: "PanelSchemaRenderer" }).props("panelSchema").config;
+
+  it("charts a gauge in its declared unit", async () => {
+    getStreamMock.mockResolvedValue({ metrics_meta: { unit: "By", metric_type: "gauge" } });
+    const cfg = rendered(await mountMetric("mem_used"));
+    expect(cfg.unit).toBe("bytes");
   });
 
-  it("keeps numbers for a logs stream", async () => {
+  it("charts a counter as a rate, not the raw unit", async () => {
+    getStreamMock.mockResolvedValue({ metrics_meta: { unit: "By", metric_type: "counter" } });
+    const cfg = rendered(await mountMetric("net_sent_total"));
+    expect(cfg.unit).toBe("bps");
+  });
+
+  it("passes an unknown declared unit through as a custom unit", async () => {
+    getStreamMock.mockResolvedValue({ metrics_meta: { unit: "{request}", metric_type: "gauge" } });
+    const cfg = rendered(await mountMetric("queue_depth"));
+    expect(cfg.unit).toBe("custom");
+    expect(cfg.unit_custom).toBe("{request}");
+  });
+
+  it("keeps numbers outside a PromQL metrics preview", async () => {
+    getStreamMock.mockResolvedValue({ metrics_meta: { unit: "By", metric_type: "gauge" } });
+    expect(rendered(await mountMetric("mem_used", "custom")).unit).toBe("numbers");
     getStreamMock.mockClear();
-    const w = await mountComp();
+    const logs = await mountComp({ query: "up" });
+    logs.vm.refreshData();
     await flushPromises();
-    expect(w.vm.dashboardPanelData.data.config.unit).toBe("numbers");
+    expect(rendered(logs).unit).toBe("numbers");
     expect(getStreamMock).not.toHaveBeenCalled();
+  });
+
+  it("updates the chart when the stream changes", async () => {
+    getStreamMock.mockResolvedValue({ metrics_meta: { unit: "By", metric_type: "gauge" } });
+    const w = await mountMetric("mem_used");
+    getStreamMock.mockResolvedValue({ metrics_meta: { unit: "s", metric_type: "gauge" } });
+    await w.setProps({
+      formData: { ...baseFormData(), stream_name: "latency", stream_type: "metrics" },
+    });
+    await flushPromises();
+    expect(rendered(w).unit).toBe("seconds");
   });
 });
