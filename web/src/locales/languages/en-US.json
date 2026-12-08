@@ -37012,21 +37012,21 @@
     "checking": "Testing it on the last 24 hours…",
     "earlierSteps": "{count} earlier step | {count} earlier steps",
     "editPrompt": "Edit prompt",
-    "savedByAssistant": "The assistant saved this alert itself instead of drafting it",
+    "savedByAssistant": "@:{'brand.autobot'} saved this alert itself instead of drafting it",
     "openSaved": "Open",
     "failure": {
-      "unavailable": "The assistant isn't available right now",
-      "unavailableReason": "The assistant isn't available: {reason}",
-      "quota": "The assistant's usage limit is reached",
+      "unavailable": "@:{'brand.autobot'} isn't available right now",
+      "unavailableReason": "@:{'brand.autobot'} isn't available: {reason}",
+      "quota": "@:{'brand.autobot'}'s usage limit is reached",
       "stream": "The draft stopped before it finished",
       "streamReason": "The draft stopped before it finished: {reason}",
       "invalid": "The draft failed its checks twice: {reason} | The draft failed its checks twice: {reason}, and {count} more problem | The draft failed its checks twice: {reason}, and {count} more problems",
-      "noProposal": "The assistant ended without proposing an alert",
-      "expired": "The assistant stopped waiting for your answer, so this can no longer be created from here",
-      "notCreated": "The assistant couldn't create the alert",
-      "notCreatedReason": "The assistant couldn't create the alert: {reason}"
+      "noProposal": "@:{'brand.autobot'} ended without proposing an alert",
+      "expired": "@:{'brand.autobot'} stopped waiting for your answer, so this can no longer be created from here",
+      "notCreated": "@:{'brand.autobot'} couldn't create the alert",
+      "notCreatedReason": "@:{'brand.autobot'} couldn't create the alert: {reason}"
     },
-    "replyLabel": "Reply to the assistant",
+    "replyLabel": "Reply to @:{'brand.autobot'}",
     "replySend": "Send"
   },
   "createStarter": {
