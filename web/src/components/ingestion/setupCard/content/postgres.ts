@@ -31,6 +31,7 @@ import type {
   RichCardStep,
   RichCardStepVariant,
 } from "../types";
+import { applySubs } from "../subs";
 import {
   type CollectorPlace,
   collectorInstallStep,
@@ -41,6 +42,8 @@ import {
 } from "./otelShared";
 import { DB_SETUP_MODES, dbQuickInstallStep, dbUninstallExtra, manualOnly } from "./dbInstaller";
 import {
+  AZURE_PG_LOGS_PORTAL_URL,
+  AZURE_PG_LOGS_README_URL,
   DBM_CONTRIB_VERSION,
   PG_DBM_AUTO_EXPLAIN_CONF,
   PG_DBM_CHECK_LOGGING_SQL,
@@ -48,7 +51,9 @@ import {
   PG_DBM_CHECK_SQL,
   PG_DBM_SELF_HOSTED_CONF,
   PG_DOCKER_LOG_GLOB,
+  azurePgLogsDeployCommand,
   dbmVerifyStep,
+  pgAzureLogParamsCommands,
   pgDbmSetupConfig,
   pgLogSettingsDockerFlags,
   pgParamsAzCommands,
@@ -692,6 +697,9 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
   const H = hostings(t);
   const logTabs = H.filter((h) => h.logPath).map((h) => h.id);
   const networkTabs = H.filter((h) => !h.logPath).map((h) => h.id);
+  // Azure has no log file a collector can read, but its Diagnostic Settings pipeline delivers the same events.
+  const verifyLogTabs: PgHostingId[] = [...logTabs, "azure"];
+  const verifyNetworkTabs = networkTabs.filter((id) => id !== "azure");
   const containers = (h: PgHosting) => ({ containers: true, first: h.collectorFirst });
   const only = (h: PgHosting) => [h.id];
 
@@ -884,6 +892,50 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
     ).filter((v) => v.id.startsWith("linux-")),
   });
 
+  // Flexible Server never exposes its log file; Diagnostic Settings → Event Hub → a Function that emits the
+  // card's own filelog attribute names is the only route to deadlocks, slow statements and executed plans.
+  const azureLogsSteps: RichCardStep[] = [
+    {
+      id: "azure-logs-params",
+      hostings: ["azure"],
+      titleKey: "ingestion.setupCard.pgAzureLogsParamsTitle",
+      descriptionKey: "ingestion.setupCard.pgAzureLogsParamsDesc",
+      chip: { kind: "terminal", labelKey: "ingestion.setupCard.chipTerminal" },
+      completeOn: "copy",
+      collapsed: true,
+      code: bash(pgAzureLogParamsCommands()),
+    },
+    {
+      id: "azure-logs-deploy",
+      hostings: ["azure"],
+      titleKey: "ingestion.setupCard.pgAzureLogsDeployTitle",
+      descriptionKey: "ingestion.setupCard.pgAzureLogsDeployDesc",
+      chip: { kind: "terminal", labelKey: "ingestion.setupCard.chipTerminal" },
+      completeOn: "copy",
+      collapsed: true,
+      inputs: [
+        {
+          id: "azureLogsRg",
+          labelKey: "ingestion.setupCard.azureLogsRgLabel",
+          default: "rg-openobserve-postgres-logs",
+          placeholder: raw("rg-openobserve-postgres-logs"),
+        },
+        {
+          id: "azureLocation",
+          labelKey: "ingestion.setupCard.azureLocationLabel",
+          default: "eastus",
+          placeholder: raw("eastus"),
+          width: "sm",
+        },
+      ],
+      code: bash(applySubs(azurePgLogsDeployCommand(), subs)),
+      links: [
+        { id: "deploy-to-azure", label: raw("Deploy to Azure"), href: AZURE_PG_LOGS_PORTAL_URL },
+      ],
+      note: t("ingestion.setupCard.pgAzureLogsDeployNote"),
+    },
+  ];
+
   const dbmLinks = (deadlocks: boolean) => [
     { id: "activity", label: raw("Activity"), to: "/infra/databases/activity" },
     { id: "queries", label: raw("Queries"), to: "/infra/databases/queries" },
@@ -919,6 +971,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
     steps: [
       ...H.map(prepareStep),
       ...H.map(paramsStep),
+      ...azureLogsSteps,
       // Sits with the parameters because both edit postgresql.conf and share one restart.
       {
         id: "dbm-auto-explain",
@@ -955,7 +1008,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
       },
       {
         ...verifyDbm,
-        hostings: logTabs,
+        hostings: verifyLogTabs,
         titleKey: "ingestion.setupCard.pgVerifyLogTitle",
         pills: undefined,
         links: dbmLinks(true),
@@ -964,7 +1017,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
       {
         ...verifyDbm,
         id: "verify-dbm-network",
-        hostings: networkTabs,
+        hostings: verifyNetworkTabs,
         titleKey: "ingestion.setupCard.pgVerifyNetworkTitle",
         descriptionKey: "ingestion.setupCard.dbmVerifyNetworkDesc",
         // No Deadlocks link: no log reaches these hosts, so the page would stay empty.
@@ -981,5 +1034,8 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
     },
     extras: { uninstall: dbUninstallExtra() },
     docUrl: "https://openobserve.ai/blog/how-to-monitor-postgresql-performance",
+    docLinks: [
+      { label: t("ingestion.setupCard.pgAzureLogsDocLink"), url: AZURE_PG_LOGS_README_URL },
+    ],
   };
 }

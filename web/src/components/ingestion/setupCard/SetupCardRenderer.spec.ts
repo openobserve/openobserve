@@ -1906,6 +1906,13 @@ describe("SetupCardRenderer — step links", () => {
           { id: "blocking", label: "Blocked queries", to: "/infra/databases/blocking" },
         ],
       },
+      {
+        id: "deploy",
+        title: "Deploy",
+        completeOn: "copy",
+        code: { lang: "sh", raw: "echo" },
+        links: [{ id: "portal", label: "Deploy to Azure", href: "https://portal.example/#create" }],
+      },
     ],
   };
 
@@ -1943,5 +1950,17 @@ describe("SetupCardRenderer — step links", () => {
       path: "/infra/databases/blocking",
       query: { org_identifier: "acme" },
     });
+  });
+
+  it("renders an external link as a new-tab anchor and never routes for it", async () => {
+    const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
+    wrapper = mountLinked();
+    const link = wrapper.find('[data-test="ai-step-link-portal"]');
+    expect(link.element.tagName).toBe("A");
+    expect(link.attributes("href")).toBe("https://portal.example/#create");
+    expect(link.attributes("target")).toBe("_blank");
+    expect(link.attributes("rel")).toBe("noopener");
+    await link.trigger("click");
+    expect(push).not.toHaveBeenCalled();
   });
 });

@@ -1792,6 +1792,58 @@ export function pgParamsAzCommands(): string {
   ].join("\n");
 }
 
+/** Published by o2-datasource's upload-azure-templates workflow; the Function App runs straight from the zip next to it (WEBSITE_RUN_FROM_PACKAGE). */
+export const AZURE_PG_LOGS_TEMPLATE_URL =
+  "https://openobserve-datasources-bucket.s3.amazonaws.com/datasource/cloud/azure/postgres-logs-to-openobserve.json";
+export const AZURE_PG_LOGS_PORTAL_URL = `https://portal.azure.com/#create/Microsoft.Template/uri/${encodeURIComponent(AZURE_PG_LOGS_TEMPLATE_URL)}`;
+export const AZURE_PG_LOGS_README_URL =
+  "https://github.com/openobserve/o2-datasource/tree/main/azure/azure_postgresql_flexible_server";
+
+/** Parameters the Azure log pipeline needs, in the order Azure accepts them: `auto_explain.*` exists only after the library is preloaded and the server restarted. */
+export const PG_AZURE_LOG_PARAMS: readonly { name: string; value: string; why: string }[] = [
+  { name: "auto_explain.log_format", value: "json", why: "text yields no plan document" },
+  { name: "auto_explain.log_analyze", value: "on", why: "real row counts and duration per plan" },
+  { name: "auto_explain.log_timing", value: "off", why: "per-node timing is the expensive part" },
+  {
+    name: "auto_explain.log_min_duration",
+    value: "1000",
+    why: "ms; lower logs more plans and more volume",
+  },
+  {
+    name: "log_min_duration_statement",
+    value: "1000",
+    why: "ms; every line is billed through Event Hub, start high",
+  },
+  { name: "log_lock_waits", value: "on", why: "lock waits and the deadlock DETAIL block" },
+  { name: "compute_query_id", value: "on", why: "joins log rows to the top-query vantage" },
+];
+
+/** Azure's `shared_preload_libraries` is additive and a restart gate, so the preload and restart go first; `{azureRg}` / `{azureServer}` are card inputs. */
+export function pgAzureLogParamsCommands(): string {
+  const set = (name: string, value: string) =>
+    `az postgres flexible-server parameter set -g {azureRg} -s {azureServer} --name ${name} --value ${value}`;
+  return [
+    "# Append auto_explain to the current list: replacing it would drop pg_stat_statements.",
+    `${set("shared_preload_libraries", '"$(az postgres flexible-server parameter show -g {azureRg} -s {azureServer} --name shared_preload_libraries --query value -o tsv),auto_explain"')}`,
+    "# The auto_explain.* parameters exist only once the library is loaded, so restart before setting them:",
+    "az postgres flexible-server restart -g {azureRg} -n {azureServer}",
+    ...PG_AZURE_LOG_PARAMS.map((p) => `# ${p.why}\n${set(p.name, p.value)}`),
+  ].join("\n");
+}
+
+/** `{url}` / `{org}` are the card's own substitutions; the server id is read back from Azure so the user types nothing twice. */
+export function azurePgLogsDeployCommand(): string {
+  return `az group create --name {azureLogsRg} --location {azureLocation}
+az deployment group create -g {azureLogsRg} --name o2-pgflex \\
+  --template-uri ${AZURE_PG_LOGS_TEMPLATE_URL} \\
+  --parameters \\
+    o2Endpoint={url} \\
+    o2Organization={org} \\
+    o2Username='<your OpenObserve login>' \\
+    o2Password='<its password, or a service-account token>' \\
+    postgresServerResourceIds="[\\"$(az postgres flexible-server show -g {azureRg} -n {azureServer} --query id -o tsv)\\"]"`;
+}
+
 /** pg_stat_statements is a CloudNativePG managed extension: any `pg_stat_statements.*` parameter makes the operator preload it and CREATE EXTENSION in every database. */
 export function pgParamsCnpgYaml(): string {
   return `# spec.postgresql on your CloudNativePG Cluster resource. Setting a pg_stat_statements.* parameter

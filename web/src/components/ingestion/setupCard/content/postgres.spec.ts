@@ -35,6 +35,9 @@ import {
   pgParamsDockerFlags,
   pgParamsGcloudFlags,
   pgParamsRdsJson,
+  AZURE_PG_LOGS_PORTAL_URL,
+  AZURE_PG_LOGS_TEMPLATE_URL,
+  PG_AZURE_LOG_PARAMS,
 } from "./dbmShared";
 import { collectorInstallStep, writeConfigVariants } from "./otelShared";
 import postgresCard, { type PgHostingId } from "./postgres";
@@ -55,6 +58,9 @@ const TABS: PgHostingId[] = [
 ];
 const LOG_TABS: PgHostingId[] = ["self-hosted", "docker"];
 const NETWORK_TABS = TABS.filter((t) => !LOG_TABS.includes(t));
+/** Azure reads no log file, but its Diagnostic Settings pipeline delivers the same log events. */
+const VERIFY_LOG_TABS: PgHostingId[] = [...LOG_TABS, "azure"];
+const AZURE_LOG_STEPS = ["azure-logs-params", "azure-logs-deploy"];
 
 const visible = (c: RichCardContent, tab: PgHostingId): RichCardStep[] =>
   c.steps.filter((s) => !s.hostings || s.hostings.includes(tab));
@@ -97,6 +103,7 @@ describe("the Postgres card has one tab per hosting", () => {
     const expected = [
       sid(tab, "prepare"),
       sid(tab, "params"),
+      ...(tab === "azure" ? AZURE_LOG_STEPS : []),
       ...(LOG_TABS.includes(tab) ? ["dbm-auto-explain"] : []),
       sid(tab, "check"),
       ...(auto ? [sid(tab, "quick-install")] : []),
@@ -105,7 +112,7 @@ describe("the Postgres card has one tab per hosting", () => {
       sid(tab, "run"),
       ...(LOG_TABS.includes(tab) ? [sid(tab, "run-service")] : []),
       "verify",
-      LOG_TABS.includes(tab) ? "verify-dbm" : "verify-dbm-network",
+      VERIFY_LOG_TABS.includes(tab) ? "verify-dbm" : "verify-dbm-network",
     ];
     expect(ids(tab)).toEqual(expected);
   });
@@ -149,9 +156,10 @@ describe("log-file steps never leak into hostings without a readable log", () =>
       expect(dbm.code.raw).not.toContain("--log-path");
       expect(dbm.inputs).toBeUndefined();
     }
-    const verify = steps.find((s) => s.id === "verify-dbm-network")!;
-    expect(verify.links!.map((l) => l.id)).not.toContain("deadlocks");
-    expect(verify.descriptionKey).toBe("ingestion.setupCard.dbmVerifyNetworkDesc");
+    const pipeline = VERIFY_LOG_TABS.includes(tab);
+    const verify = steps.find((s) => s.id === (pipeline ? "verify-dbm" : "verify-dbm-network"))!;
+    expect(verify.links!.map((l) => l.id).includes("deadlocks")).toBe(pipeline);
+    if (!pipeline) expect(verify.descriptionKey).toBe("ingestion.setupCard.dbmVerifyNetworkDesc");
   });
 
   it.each(LOG_TABS)("%s: tails the log with its own path input", (tab) => {
@@ -714,5 +722,62 @@ describe("the last step opens the pages it names", () => {
       const install = visible(card, tab).find((s) => s.id === sid(tab, "install"))!;
       expect(install.descriptionKey).toBe("ingestion.setupCard.pgCollectorInstallDesc");
     }
+  });
+});
+
+describe("Azure ships its server log through Diagnostic Settings", () => {
+  const azure = visible(card, "azure");
+  const params = azure.find((s) => s.id === "azure-logs-params")!;
+  const deploy = azure.find((s) => s.id === "azure-logs-deploy")!;
+
+  it("fills the card's own URL and org into the deployment parameters", () => {
+    const code = firstCode(deploy);
+    expect(code).toContain(`o2Endpoint=${SUBS.url}`);
+    expect(code).toContain(`o2Organization=${SUBS.org}`);
+    expect(code).not.toMatch(/\{(url|org|token)\}/);
+  });
+
+  it("offers the two pipeline steps on the Azure tab only, right after the parameters", () => {
+    for (const tab of TABS.filter((t) => t !== "azure")) {
+      expect(ids(tab)).not.toEqual(expect.arrayContaining(AZURE_LOG_STEPS));
+    }
+    const order = ids("azure");
+    expect(order.indexOf("azure-logs-params")).toBe(order.indexOf("params-azure") + 1);
+    expect(order.indexOf("azure-logs-deploy")).toBe(order.indexOf("azure-logs-params") + 1);
+    expect(params.collapsed).toBe(true);
+    expect(deploy.collapsed).toBe(true);
+  });
+
+  it("preloads and restarts before any auto_explain parameter, and appends to the preload list", () => {
+    const code = params.code!.raw;
+    const restart = code.indexOf("flexible-server restart");
+    expect(code).toContain("--name shared_preload_libraries");
+    expect(code).toContain("--query value -o tsv),auto_explain");
+    expect(restart).toBeGreaterThan(0);
+    for (const p of PG_AZURE_LOG_PARAMS) {
+      expect(code.indexOf(`--name ${p.name} --value ${p.value}`)).toBeGreaterThan(restart);
+    }
+  });
+
+  it("deploys the published template against the tab's server and opens the portal form", () => {
+    const code = deploy.code!.raw;
+    expect(code).toContain(`--template-uri ${AZURE_PG_LOGS_TEMPLATE_URL}`);
+    expect(code).toContain("flexible-server show -g {azureRg} -n {azureServer} --query id");
+    expect(deploy.inputs!.map((i) => i.id)).toEqual(["azureLogsRg", "azureLocation"]);
+    expect(deploy.links).toEqual([
+      { id: "deploy-to-azure", label: "Deploy to Azure", href: AZURE_PG_LOGS_PORTAL_URL },
+    ]);
+    expect(AZURE_PG_LOGS_PORTAL_URL).toContain(encodeURIComponent(AZURE_PG_LOGS_TEMPLATE_URL));
+    expect(card.docLinks!.some((l) => l.url.includes("azure_postgresql_flexible_server"))).toBe(
+      true,
+    );
+  });
+
+  it("promises deadlocks on the Azure tab now that a log route exists", () => {
+    const verify = azure.find((s) => s.id === "verify-dbm")!;
+    expect(verify.links!.map((l) => l.id)).toContain("deadlocks");
+    expect(azure.map((s) => s.id)).not.toContain("verify-dbm-network");
+    expect(gt(card.hostings!.find((h) => h.id === "azure")!.descriptionKey!)).toContain("pipeline");
+    expect(azure.map((s) => s.id)).not.toContain("dbm-auto-explain");
   });
 });

@@ -166,7 +166,7 @@ export interface RichCardCode {
   dataTest?: string;
 }
 
-/** An in-app destination a step points at, e.g. the DBM page its data lands on. */
+/** A destination a step points at: the DBM page its data lands on, or a cloud console deploy page. */
 export interface RichCardStepLink {
   /** Stable id (also the link's data-test suffix). */
   id: string;
@@ -174,8 +174,10 @@ export interface RichCardStepLink {
   label?: I18nText;
   /** i18n key for the link text, translated by the renderer. */
   labelKey?: I18nKey;
-  /** Route path, e.g. "/infra/databases/blocking"; the renderer keeps the current org query. */
-  to: string;
+  /** In-app route path, e.g. "/infra/databases/blocking"; the renderer keeps the current org query. Exactly one of `to` / `href`. */
+  to?: string;
+  /** External URL, opened in a new tab. Exactly one of `to` / `href`. */
+  href?: string;
 }
 
 /**
