@@ -127,7 +127,6 @@ impl OpenApi for ApiDoc {
         (name = "Fleet", description = "Fleet Manager: OpAMP collector inventory (enterprise)"),
         (name = "Announcements", description = "Operator-authored announcement banners shown across organizations (enterprise)"),
         (name = "Alert Calibration", description = "Per-org alert calibration settings and on-demand runs (enterprise)"),
-        (name = "Telemetry Advisor", description = "Where telemetry volume goes and which streams and fields look unused (enterprise)"),
         (name = "Anomaly Detection", description = "Anomaly detection configs, model training and detection history (enterprise)"),
         (name = "Workflows", description = "Workflow authoring, drafts, runs and run history (enterprise)"),
         (name = "Security", description = "Security sources, OCSF packs, detections, cases and investigation (enterprise)"),
@@ -1217,9 +1216,6 @@ struct SlackSyntheticsRumPaths;
     openobserve_api_management::request::sourcemaps::translate_stacktrace,
     openobserve_api_management::request::sourcemaps::upload_maps,
     openobserve_api_management::request::status::zo_config,
-    openobserve_api_management::request::telemetry_advisor::get_advisor_config,
-    openobserve_api_management::request::telemetry_advisor::update_advisor_config,
-    openobserve_api_management::request::telemetry_advisor::run_advisor,
 ))]
 struct BulkSettingsPaths;
 

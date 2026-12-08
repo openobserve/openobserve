@@ -37,6 +37,17 @@ pub async fn get_usage(
     end_time: i64,
     local: bool,
 ) -> Result<Vec<json::Value>> {
+    get_usage_as(sql, start_time, end_time, local, SearchEventType::Other).await
+}
+
+/// As [`get_usage`], recorded in usage under `search_type` so readers can tell it apart.
+pub async fn get_usage_as(
+    sql: String,
+    start_time: i64,
+    end_time: i64,
+    local: bool,
+    search_type: SearchEventType,
+) -> Result<Vec<json::Value>> {
     let (clusters, regions) = if local {
         (vec!["local".into()], vec!["local".into()])
     } else {
@@ -60,7 +71,7 @@ pub async fn get_usage(
         regions,
         clusters,
         timeout: 0,
-        search_type: Some(SearchEventType::Other),
+        search_type: Some(search_type),
         search_event_context: None,
         use_cache: default_use_cache(),
         use_index: true,
