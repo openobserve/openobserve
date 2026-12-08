@@ -16,7 +16,7 @@
 export type RumSdk = typeof import("@openobserve/browser-rum").openobserveRum;
 export type LogsSdk = typeof import("@openobserve/browser-logs").openobserveLogs;
 
-// The SDK buffers 500 calls made before init; queueing the same number keeps what it records the same.
+// Like the SDK's own buffer for calls made before init, the queue keeps the latest 500.
 const MAX_QUEUED_CALLS = 500;
 
 const queue: Array<(rum: RumSdk) => void> = [];
@@ -28,7 +28,8 @@ export const callRum = (call: (rum: RumSdk) => void): void => {
     call(loadedRum);
     return;
   }
-  if (queue.length < MAX_QUEUED_CALLS) queue.push(call);
+  if (queue.length === MAX_QUEUED_CALLS) queue.shift();
+  queue.push(call);
 };
 
 /** Loads the SDKs, lets `start` init them, then replays the calls queued so far. Rejects if a chunk fails to load. */

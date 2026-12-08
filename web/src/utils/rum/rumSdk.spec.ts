@@ -94,13 +94,14 @@ describe("rumSdk", () => {
     consoleError.mockRestore();
   });
 
-  it("holds at most the 500 calls the SDK itself buffers before init", async () => {
+  it("keeps the latest 500 calls, as the SDK does for calls made before init", async () => {
     const { callRum, loadRumSdks } = await loadModule();
     for (let i = 0; i < 600; i++) callRum((sdk) => sdk.setViewName(String(i)));
 
     await loadRumSdks(() => {});
 
     expect(rum.setViewName).toHaveBeenCalledTimes(500);
-    expect(rum.setViewName).toHaveBeenLastCalledWith("499");
+    expect(rum.setViewName).toHaveBeenNthCalledWith(1, "100");
+    expect(rum.setViewName).toHaveBeenLastCalledWith("599");
   });
 });
