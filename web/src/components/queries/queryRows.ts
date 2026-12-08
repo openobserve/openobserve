@@ -44,6 +44,26 @@ const SOURCE_ALIASES = new Map<string, QuerySource>([
   ["searchjob", "search_job"],
 ]);
 
+/** Main's exec duration and query range thresholds in seconds, keyed by their `durationOptions` label. */
+export const EXEC_DURATION_THRESHOLDS = [
+  ["gt1s", 1],
+  ["gt5s", 5],
+  ["gt15s", 15],
+  ["gt30s", 30],
+  ["gt1m", 60],
+  ["gt5m", 300],
+  ["gt10m", 600],
+] as const;
+export const QUERY_RANGE_THRESHOLDS = [
+  ["gt5m", 300],
+  ["gt10m", 600],
+  ["gt15m", 900],
+  ["gt1h", 3_600],
+  ["gt1d", 86_400],
+  ["gt1w", 604_800],
+  ["gt1Month", 2_592_000],
+] as const;
+
 const DURATION_UNITS = [
   ["d", 86_400],
   ["h", 3_600],
@@ -90,6 +110,11 @@ export interface RowFilters {
   search: string;
   sources: QuerySource[];
   states: QueryStateKey[];
+  /** Keep queries whose exec duration since creation, measured at `nowMs`, is over this many seconds. */
+  minExec?: number | null;
+  /** Keep queries whose searched time range is over this many seconds. */
+  minRange?: number | null;
+  nowMs?: number;
 }
 
 const toSource = (searchType = ""): QuerySource =>
@@ -200,11 +225,17 @@ export const matchesSearch = (row: RunningQueryRow, search: string) => {
   return !needle || SEARCHED_FIELDS.some((f) => row[f].toLowerCase().includes(needle));
 };
 
+const matchesDurations = (row: RunningQueryRow, filters: Omit<RowFilters, "states">) =>
+  (!filters.minExec ||
+    runningSeconds(row.created_at, filters.nowMs ?? Date.now()) > filters.minExec) &&
+  (!filters.minRange || row.query_range > filters.minRange);
+
 export const scopeRows = (rows: RunningQueryRow[], filters: Omit<RowFilters, "states">) =>
   rows.filter(
     (row) =>
       (!filters.sources.length || filters.sources.includes(row.source)) &&
-      matchesSearch(row, filters.search),
+      matchesSearch(row, filters.search) &&
+      matchesDurations(row, filters),
   );
 
 /** Search and sources scope the list; the state chips then narrow it, OR'ed. */

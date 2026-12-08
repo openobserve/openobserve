@@ -115,7 +115,11 @@ describe("RunningQueries", () => {
             search_type: "dashboards",
             search_event_context: { folder_name: "Infra", dashboard_name: "K8s" },
           }),
-          status("t-queued", "org-a", "a@x.com", { status: "waiting", search_type: "alerts" }),
+          status("t-queued", "org-a", "a@x.com", {
+            status: "waiting",
+            started_at: 0,
+            search_type: "alerts",
+          }),
         ],
       },
     } as any);
@@ -155,6 +159,27 @@ describe("RunningQueries", () => {
     await flushPromises();
 
     expect((list().props("rows") as any[]).map((r) => r.trace_id)).toEqual(["t-queued"]);
+  });
+
+  it("narrows by the picked exec duration or query range, and clears them with the other filters", async () => {
+    const filters = wrapper.findComponent(RunningQueriesFilters);
+    filters.vm.$emit("update:minExec", 300);
+    await flushPromises();
+
+    expect((list().props("rows") as any[]).map((r) => r.trace_id)).toEqual(["t-old"]);
+    expect(filters.props("counts")).toEqual({ total: 1, processing: 1, waiting: 0 });
+    expect(list().props("filtered")).toBe(true);
+    expect(summary().props("rows")).toHaveLength(1);
+
+    filters.vm.$emit("update:minRange", 86_400);
+    await flushPromises();
+    expect(list().props("rows")).toEqual([]);
+
+    list().vm.$emit("clear:filters");
+    await flushPromises();
+    expect(filters.props("minExec")).toBeNull();
+    expect(filters.props("minRange")).toBeNull();
+    expect(list().props("rows")).toHaveLength(3);
   });
 
   it("groups by user and opens a query from a user's expanded row", async () => {

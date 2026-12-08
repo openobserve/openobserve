@@ -134,6 +134,36 @@ describe("queryRows", () => {
     ]);
   });
 
+  it("keeps queries over the picked exec duration and query range", () => {
+    const rows = [
+      toRow(status({ trace_id: "fresh", created_at: secondsAgo(20) })),
+      toRow(status({ trace_id: "slow", created_at: secondsAgo(400), started_at: secondsAgo(10) })),
+      toRow(
+        status({
+          trace_id: "queued",
+          status: "waiting",
+          created_at: secondsAgo(900),
+          started_at: 0,
+        }),
+      ),
+      toRow(
+        status({
+          trace_id: "wide",
+          created_at: secondsAgo(20),
+          query: { sql: "SELECT 1", start_time: secondsAgo(90_000), end_time: secondsAgo(0) },
+        }),
+      ),
+    ];
+    const ids = (minExec: number | null, minRange: number | null) =>
+      scopeRows(rows, { search: "", sources: [], minExec, minRange, nowMs: NOW_MS }).map(
+        (r) => r.trace_id,
+      );
+
+    expect(ids(null, null)).toEqual(["fresh", "slow", "queued", "wide"]);
+    expect(ids(300, null)).toEqual(["slow", "queued"]);
+    expect(ids(null, 86_400)).toEqual(["wide"]);
+  });
+
   it("ORs the state chips within the search and source scope", () => {
     const rows = [
       toRow(status({ trace_id: "fast" })),

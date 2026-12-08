@@ -191,18 +191,32 @@ const view = ref<QueryView>("all");
 const search = ref("");
 const sources = ref<QuerySource[]>([]);
 const states = ref<QueryStateKey[]>([]);
+const minExec = ref<number | null>(null);
+const minRange = ref<number | null>(null);
 
 const filtered = computed(
-  () => !!search.value.trim() || sources.value.length > 0 || states.value.length > 0,
+  () =>
+    !!search.value.trim() ||
+    sources.value.length > 0 ||
+    states.value.length > 0 ||
+    !!minExec.value ||
+    !!minRange.value,
 );
 
+const durationScope = computed(() => ({
+  minExec: minExec.value,
+  minRange: minRange.value,
+  nowMs: now.value,
+}));
+
 const scopedRows = computed(() =>
-  scopeRows(rows.value, { search: search.value, sources: sources.value }),
+  scopeRows(rows.value, { search: search.value, sources: sources.value, ...durationScope.value }),
 );
 
 const sourceCounts = computed(() => {
   const counts: Partial<Record<QuerySource, number>> = {};
-  for (const row of scopeRows(rows.value, { search: search.value, sources: [] })) {
+  const scope = { search: search.value, sources: [], ...durationScope.value };
+  for (const row of scopeRows(rows.value, scope)) {
     counts[row.source] = (counts[row.source] ?? 0) + 1;
   }
   return counts;
@@ -219,7 +233,12 @@ const counts = computed(() => {
 });
 
 const visibleRows = computed(() =>
-  filterRows(rows.value, { search: search.value, sources: sources.value, states: states.value }),
+  filterRows(rows.value, {
+    search: search.value,
+    sources: sources.value,
+    states: states.value,
+    ...durationScope.value,
+  }),
 );
 
 const userGroups = computed(() =>
@@ -230,6 +249,8 @@ const clearFilters = () => {
   search.value = "";
   sources.value = [];
   states.value = [];
+  minExec.value = null;
+  minRange.value = null;
 };
 
 const filterBindings = computed(() => ({
@@ -239,6 +260,8 @@ const filterBindings = computed(() => ({
   search: search.value,
   sources: sources.value,
   states: states.value,
+  minExec: minExec.value,
+  minRange: minRange.value,
   "onUpdate:view": (value: QueryView) => {
     view.value = value;
     analytics.track("query_management_tab_switched", { tab: value });
@@ -246,6 +269,8 @@ const filterBindings = computed(() => ({
   "onUpdate:search": (value: string) => (search.value = value),
   "onUpdate:sources": (value: QuerySource[]) => (sources.value = value),
   "onUpdate:states": (value: QueryStateKey[]) => (states.value = value),
+  "onUpdate:minExec": (value: number | null) => (minExec.value = value),
+  "onUpdate:minRange": (value: number | null) => (minRange.value = value),
 }));
 
 const refreshBindings = computed(() => ({

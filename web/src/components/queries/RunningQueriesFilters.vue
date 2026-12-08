@@ -31,8 +31,30 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         {{ t("queries.byUser") }}
       </OToggleGroupItem>
     </OToggleGroup>
+    <div class="w-38 shrink-0">
+      <OSelect
+        :model-value="field"
+        :options="fieldOptions"
+        :searchable="false"
+        size="sm"
+        data-test="running-queries-search-fields-select"
+        @update:model-value="pickField($event as SearchField)"
+      />
+    </div>
     <div class="min-w-0 flex-1 max-md:min-w-40 md:min-w-48">
+      <OSelect
+        v-if="field !== 'all'"
+        v-model="threshold"
+        :options="thresholdOptions"
+        :searchable="false"
+        clearable
+        size="sm"
+        width="full"
+        :placeholder="t('queries.selectOption')"
+        data-test="running-queries-duration-select"
+      />
       <OInput
+        v-else
         v-model="search"
         class="w-full"
         clearable
@@ -76,7 +98,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { raw, useI18nTyped } from "@/types/i18n";
 import OInput from "@/lib/forms/Input/OInput.vue";
 import OSelect from "@/lib/forms/Select/OSelect.vue";
@@ -86,10 +108,17 @@ import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
 import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import OStatStrip from "@/lib/data/StatStrip/OStatStrip.vue";
 import type { StatItem } from "@/lib/data/StatStrip/OStatStrip.types";
-import { QUERY_SOURCES, type QuerySource, type QueryStateKey } from "./queryRows";
+import {
+  EXEC_DURATION_THRESHOLDS,
+  QUERY_RANGE_THRESHOLDS,
+  QUERY_SOURCES,
+  type QuerySource,
+  type QueryStateKey,
+} from "./queryRows";
 import { useQuerySourceLabel } from "./useQuerySourceLabel";
 
 export type QueryView = "all" | "summary";
+type SearchField = "all" | "exec_duration" | "query_range";
 
 const props = defineProps<{
   /** Rows matching the search and source, which the state chips count. */
@@ -102,6 +131,8 @@ const view = defineModel<QueryView>("view", { required: true });
 const search = defineModel<string>("search", { required: true });
 const sources = defineModel<QuerySource[]>("sources", { required: true });
 const states = defineModel<QueryStateKey[]>("states", { required: true });
+const minExec = defineModel<number | null>("minExec", { default: null });
+const minRange = defineModel<number | null>("minRange", { default: null });
 
 const { t } = useI18nTyped();
 
@@ -117,6 +148,53 @@ const sourceOptions = computed<SelectOption[]>(() =>
     suffix: raw(props.sourceCounts[source] ?? 0),
   })),
 );
+
+const fieldOptions: SelectOption[] = [
+  { value: "all", label: t("queries.allFields") },
+  { value: "exec_duration", label: t("queries.duration") },
+  { value: "query_range", label: t("queries.queryRange") },
+];
+
+const field = ref<SearchField>(
+  minExec.value ? "exec_duration" : minRange.value ? "query_range" : "all",
+);
+
+// Like main, a new field starts empty, so a hidden search or threshold never keeps filtering.
+const pickField = (next: SearchField) => {
+  field.value = next;
+  search.value = "";
+  minExec.value = null;
+  minRange.value = null;
+};
+
+const DURATION_LABELS = {
+  gt1s: t("queries.durationOptions.gt1s"),
+  gt5s: t("queries.durationOptions.gt5s"),
+  gt15s: t("queries.durationOptions.gt15s"),
+  gt30s: t("queries.durationOptions.gt30s"),
+  gt1m: t("queries.durationOptions.gt1m"),
+  gt5m: t("queries.durationOptions.gt5m"),
+  gt10m: t("queries.durationOptions.gt10m"),
+  gt15m: t("queries.durationOptions.gt15m"),
+  gt1h: t("queries.durationOptions.gt1h"),
+  gt1d: t("queries.durationOptions.gt1d"),
+  gt1w: t("queries.durationOptions.gt1w"),
+  gt1Month: t("queries.durationOptions.gt1Month"),
+};
+
+const thresholdOptions = computed<SelectOption[]>(() =>
+  (field.value === "exec_duration" ? EXEC_DURATION_THRESHOLDS : QUERY_RANGE_THRESHOLDS).map(
+    ([key, seconds]) => ({ value: seconds, label: DURATION_LABELS[key] }),
+  ),
+);
+
+const threshold = computed<number | null>({
+  get: () => (field.value === "exec_duration" ? minExec.value : minRange.value),
+  set: (value) => {
+    if (field.value === "exec_duration") minExec.value = value;
+    else minRange.value = value;
+  },
+});
 
 const stateStats = computed<StatItem[]>(() => [
   {

@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { describe, expect, it } from "vitest";
 import store from "@/test/unit/helpers/store";
 import RunningQueriesFilters from "./RunningQueriesFilters.vue";
@@ -49,11 +49,15 @@ describe("RunningQueriesFilters", () => {
       },
     });
 
+  const sourceSelect = (wrapper: ReturnType<typeof mount>) =>
+    wrapper.findComponent('[data-test="running-queries-source-filter"]') as any;
+
   it("offers only sources with running queries, plus any already picked", () => {
     const options = (sources: string[]) =>
-      (mountFilters(sources).findComponent({ name: "OSelect" }).props("options") as any[]).map(
-        (o) => [o.value, String(o.suffix)],
-      );
+      (sourceSelect(mountFilters(sources)).props("options") as any[]).map((o) => [
+        o.value,
+        String(o.suffix),
+      ]);
 
     expect(options([])).toEqual([
       ["ui", "3"],
@@ -81,13 +85,76 @@ describe("RunningQueriesFilters", () => {
 
     wrapper.findComponent({ name: "OToggleGroup" }).vm.$emit("update:modelValue", "summary");
     wrapper.findComponent({ name: "OInput" }).vm.$emit("update:modelValue", "alice");
-    wrapper.findComponent({ name: "OSelect" }).vm.$emit("update:modelValue", ["ui"]);
+    sourceSelect(wrapper).vm.$emit("update:modelValue", ["ui"]);
     wrapper.findComponent({ name: "OStatStrip" }).vm.$emit("update:selectedKeys", ["waiting"]);
 
     expect(wrapper.emitted("update:view")).toEqual([["summary"]]);
     expect(wrapper.emitted("update:search")).toEqual([["alice"]]);
     expect(wrapper.emitted("update:sources")).toEqual([[["ui"]]]);
     expect(wrapper.emitted("update:states")).toEqual([[["waiting"]]]);
+  });
+});
+
+describe("RunningQueriesFilters search field", () => {
+  const mountFilters = (props: object = {}) =>
+    mount(RunningQueriesFilters, {
+      props: {
+        counts: { total: 0, processing: 0, waiting: 0 },
+        sourceCounts: {},
+        view: "all",
+        search: "abc",
+        sources: [],
+        states: [],
+        ...props,
+      } as any,
+      global: { plugins: [store] },
+    });
+  const fieldSelect = (wrapper: ReturnType<typeof mount>) =>
+    wrapper.findComponent('[data-test="running-queries-search-fields-select"]') as any;
+  const thresholdSelect = (wrapper: ReturnType<typeof mount>) =>
+    wrapper.findComponent('[data-test="running-queries-duration-select"]') as any;
+
+  it("swaps the search box for main's thresholds and clears the old filter", async () => {
+    const wrapper = mountFilters();
+    expect(thresholdSelect(wrapper).exists()).toBe(false);
+
+    fieldSelect(wrapper).vm.$emit("update:modelValue", "exec_duration");
+    await flushPromises();
+
+    expect(wrapper.emitted("update:search")).toEqual([[""]]);
+    expect(wrapper.find('[data-test="running-queries-search-input"]').exists()).toBe(false);
+    expect(
+      thresholdSelect(wrapper)
+        .props("options")
+        .map((o: any) => o.label),
+    ).toEqual([
+      "> 1 second",
+      "> 5 seconds",
+      "> 15 seconds",
+      "> 30 seconds",
+      "> 1 minute",
+      "> 5 minutes",
+      "> 10 minutes",
+    ]);
+
+    thresholdSelect(wrapper).vm.$emit("update:modelValue", 60);
+    expect(wrapper.emitted("update:minExec")).toEqual([[60]]);
+  });
+
+  it("offers query range thresholds and opens on the field of an applied threshold", async () => {
+    const wrapper = mountFilters({ minRange: 86_400 });
+
+    expect(fieldSelect(wrapper).props("modelValue")).toBe("query_range");
+    expect(thresholdSelect(wrapper).props("modelValue")).toBe(86_400);
+    expect(thresholdSelect(wrapper).props("options").at(-1)).toEqual({
+      value: 2_592_000,
+      label: "> 1 month",
+    });
+
+    fieldSelect(wrapper).vm.$emit("update:modelValue", "all");
+    await flushPromises();
+    expect(wrapper.emitted("update:minRange")).toEqual([[null]]);
+    expect(wrapper.find('[data-test="running-queries-search-input"]').exists()).toBe(true);
   });
 });
 
