@@ -310,6 +310,25 @@ describe("CompositeAlertForm in the sectioned editor", () => {
     expect(wrapper.text()).toContain(invalid);
   });
 
+  it("keeps red errors back while only one alert is picked, and shows them once Save was tried", async () => {
+    const { wrapper, formState } = mountSectioned(
+      draft({
+        children: [children[0]],
+        composite_condition: {
+          expression: "{id-a}",
+          warning_counts_as_firing: true,
+          stale_child_policy: "use_last_state",
+        },
+      }),
+    );
+    await flushPromises();
+    const invalid = i18n.global.t("alerts.composite.invalidExpression");
+    expect(wrapper.text()).not.toContain(invalid);
+    formState.submissionAttempts = 1;
+    await flushPromises();
+    expect(wrapper.text()).toContain(invalid);
+  });
+
   it.each<[AlertSettingId, string]>([
     ["compositeWarningCounts", "alerts-composite-warning-row"],
     ["compositeStalePolicy", "alerts-composite-stale-policy-row"],

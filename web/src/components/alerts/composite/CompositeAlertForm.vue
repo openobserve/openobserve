@@ -63,7 +63,7 @@ let validationSequence = 0;
 
 const draft = computed(() => props.modelValue as unknown as CompositeAlertDraft);
 const tierShows = useTierVisibility();
-// Problems wait for the first child or Save attempt; without an enclosing form they show at once.
+// Without an enclosing form, problems show at once.
 const enclosingForm = inject(FORM_CONTEXT_KEY, null);
 const submitAttempted = enclosingForm
   ? enclosingForm.useStore((s: { submissionAttempts: number }) => s.submissionAttempts > 0)
@@ -73,7 +73,11 @@ const selectedChildren = computed<CompositeChildOption[]>(() => {
   return children.map((child) => child as CompositeChildOption);
 });
 const selectedIds = computed(() => selectedChildren.value.map((child) => child.alert_id));
-const showProblems = computed(() => selectedIds.value.length > 0 || submitAttempted.value);
+// One picked alert is still a form in progress; its hint says what is missing, so red waits.
+const expressionTouched = ref(false);
+const showProblems = computed(
+  () => selectedIds.value.length > 1 || expressionTouched.value || submitAttempted.value,
+);
 const summaryExpression = computed(() => {
   const lettered = rawToLettered(
     draft.value.composite_condition.expression,
@@ -220,7 +224,10 @@ watch(
             :model-value="draft.composite_condition.expression"
             :selected-children="selectedChildren"
             :show-errors="showProblems"
-            @update:model-value="updateCondition({ expression: $event })"
+            @update:model-value="
+              expressionTouched = true;
+              updateCondition({ expression: $event });
+            "
           />
         </OSettingRow>
       </Teleport>
