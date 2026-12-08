@@ -11,7 +11,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const distDir = process.argv[2] ?? join(__dirname, "..", "dist");
 // A deliberate ceiling, edited only when the product accepts a larger entry. Growth per PR is judged by
 // scripts/bundle-delta.mjs against the base commit, not by this number.
-const ENTRY_CEILING_BYTES = 1_448_000;
+const ENTRY_CEILING_BYTES = 1_218_500;
 
 const html = readFileSync(join(distDir, "index.html"), "utf8");
 const gzipSizeOf = (asset) =>

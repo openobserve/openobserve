@@ -336,8 +336,8 @@ import {
   useFirstDataNotice,
   type OrgStreamList,
 } from "@/composables/firstEvent/useFirstDataNotice";
-import { openobserveRum } from "@openobserve/browser-rum";
 import { initBrowserRum } from "@/utils/rum/initBrowserRum";
+import { callRum } from "@/utils/rum/rumSdk";
 import useSearchWebSocket from "@/composables/useSearchWebSocket";
 import PaidOverageConsentDialog from "@/components/PaidOverageConsentDialog.vue";
 import WebinarBanner from "@/components/WebinarBanner.vue";
@@ -1000,13 +1000,15 @@ export default defineComponent({
       ],
       ([identifier, name, subscriptionType, createdAt, rumEnabled]) => {
         if (!identifier || !rumEnabled) return;
-        openobserveRum.setAccount({
-          id: identifier,
-          name,
-          subscription_type: subscriptionType,
-          // Unix microseconds, the same unit as _timestamp.
-          created_at: createdAt || undefined,
-        });
+        callRum((rum) =>
+          rum.setAccount({
+            id: identifier,
+            name,
+            subscription_type: subscriptionType,
+            // Unix microseconds, the same unit as _timestamp.
+            created_at: createdAt || undefined,
+          }),
+        );
       },
       { immediate: true },
     );
@@ -1742,7 +1744,7 @@ export default defineComponent({
             linksList.value = layoutMixin.leftNavigationLinks(linksList, t);
           }
 
-          // Before setConfig, so watchers that react to rum.enabled find the SDK running.
+          // Before setConfig, so watchers that react to rum.enabled find the SDK started or loading.
           initBrowserRum(res.data.rum, store.state.API_ENDPOINT);
           store.dispatch("setConfig", res.data);
           fullConfigOrg = orgIdentifier;
@@ -1800,14 +1802,16 @@ export default defineComponent({
       if (store.state.zoConfig?.rum?.enabled == true) {
         const userInfo = store.state.userInfo;
         // Set user information first
-        openobserveRum.setUser({
-          id: userInfo.email,
-          name: userInfo.given_name + " " + userInfo.family_name,
-          email: userInfo.email,
+        callRum((rum) => {
+          rum.setUser({
+            id: userInfo.email,
+            name: userInfo.given_name + " " + userInfo.family_name,
+            email: userInfo.email,
+          });
+          // Start session replay recording after user is identified
+          // This handles cases where user refreshes the page or accesses app directly
+          rum.startSessionReplayRecording({ force: true });
         });
-        // Start session replay recording after user is identified
-        // This handles cases where user refreshes the page or accesses app directly
-        openobserveRum.startSessionReplayRecording({ force: true });
       }
     };
 
