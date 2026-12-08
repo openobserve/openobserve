@@ -1589,6 +1589,7 @@ defineExpose({
   chartData,
   errorData,
   metaData,
+  resultMetaData: lastResultMetaData,
   seriesData,
   lastTriggeredAt,
 

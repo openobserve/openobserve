@@ -2140,7 +2140,7 @@
     "synthetic": "合成监控",
     "experience": "体验",
     "slos": "SLO",
-    "autoInvestigate": "@:{'brand.autoInvestigate'}",
+    "autoInvestigate": "@:{'brand.autoInvestigate'} (@:{'brand.aiSre'})",
     "reliability": "可靠性",
     "onCall": "值班",
     "response": "响应",
@@ -4182,7 +4182,7 @@
           "note": "高效跟踪和管理事件"
         },
         "sre_agent": {
-          "name": "@:{'brand.autoInvestigate'}",
+          "name": "@:{'brand.autoInvestigate'} (@:{'brand.aiSre'})",
           "note": "自动化 SRE 操作和见解"
         },
         "ai_assistant": {
@@ -8199,7 +8199,54 @@
     "redfishTroubleCertA": "该 BMC 使用自签名证书。请使用“自签名证书”选项（或设备文件中的 insecure_skip_verify）重新运行，或将 BMC 的 CA 添加到采集器的信任存储中。",
     "redfishTroubleTimeoutQ": "某个 BMC 超时或拒绝连接",
     "redfishTroubleTimeoutA": "检查采集器能否访问该 BMC 地址，以及两者之间是否允许 HTTPS（端口 443，除非你设置了其他端口）。",
-    "redfishUninstallLabel": "移除 Redfish 采集器"
+    "redfishUninstallLabel": "移除 Redfish 采集器",
+    "vmwareTagline": "通过 OpenTelemetry Collector 采集来自 vCenter Server 或独立 ESXi 主机的 CPU、内存、数据存储和 VM 指标，以及可选的 ESXi syslog。",
+    "vmwareRuntime": "Linux、Docker 或 Kubernetes",
+    "vmwareDashboardBadge": "vSphere 仪表盘",
+    "vmwareInstallTitle": "安装 vSphere 采集器",
+    "vmwareInstallDesc": "选择采集器的运行位置，输入 vCenter 地址和具有 **只读** 角色的用户，然后运行它生成的 **单条命令**。该命令会要求输入密码。",
+    "vmwareVcenterLabel": "vCenter 地址",
+    "vmwareVcenterHelp": "vCenter Server 或独立 ESXi 主机，例如 https://vcenter.example.com。独立 ESXi 主机不会提供集群或 vSAN 指标。",
+    "vmwareUsernameLabel": "用户名",
+    "vmwareUsernameHelp": "在 vCenter Server、集群及其下所有对象上具有内置只读角色的用户。",
+    "vmwareLoginRequired": "输入 vCenter 地址和用户名以查看命令。",
+    "vmwareVerifiedVariant": "受信任证书",
+    "vmwareSelfSignedVariant": "自签名证书",
+    "vmwareSelfSignedNote": "跳过验证 vCenter TLS 证书，因此登录请求会发送到该地址上应答的任何服务。仅在您信任的网络上使用。",
+    "vmwareSelfSignedInstallNote": "{platform} {tls}",
+    "vmwareLinuxInstallNote": "将采集器 0.166.0 安装为 `openobserve-vmware` 服务，并在 TCP 端口 1514 上监听 ESXi syslog；使用 `--syslog-port` 更改端口，或使用 `--no-syslog` 将其关闭。对于私有 CA，请添加 `--ca-file <path>`。要跳过密码提示，请导出 `VCENTER_PASSWORD`，然后运行 `sudo --preserve-env=VCENTER_PASSWORD ./install.sh`。",
+    "vmwareDockerInstallNote": "将采集器 0.166.0 作为 `openobserve-vmware` 容器运行，并在 TCP 端口 1514 上监听 ESXi syslog；使用 `--syslog-port` 更改端口，或使用 `--no-syslog` 将其关闭。对于私有 CA，请添加 `--ca-file <path>`。要跳过密码提示，请先导出 `VCENTER_PASSWORD`。",
+    "vmwareK8sInstallNote": "将采集器 0.166.0 应用到 `openobserve-vmware` 命名空间。请在终端中运行：该命令会要求输入密码，或者如果您先导出 `VCENTER_PASSWORD`，则会读取该变量。一旦 Secret 保存了该配置，生成的配置就会被删除。",
+    "vmwareManualHint": "更愿意自己编写采集器配置？请改用 [手动](#manual) 设置。",
+    "vmwareConfigTitle": "编写采集器配置",
+    "vmwareConfigDesc": "将此保存为 `config.yaml`。设置 vCenter 地址，以及一个在 vCenter Server、集群及其下所有对象上具有 **只读** 角色的用户。",
+    "vmwareConfigNote": "需要采集器 0.166.0 或更高版本：当用户具有内置只读角色时，旧版本会在每次抓取时重新登录，从而泄漏 vCenter 会话。默认会验证证书；对于自签名证书，请设置 `insecure_skip_verify: true`，或将 `ca_file` 指向您的 CA。如果不转发 ESXi syslog，请移除 `syslog` 接收器和日志流水线。",
+    "vmwareRunDesc": "使用上一步的配置启动采集器。密码来自 `VCENTER_PASSWORD`，绝不会来自文件。",
+    "vmwareRunNote": "在提示符处输入密码可避免其进入 shell 历史记录。",
+    "vmwareSyslogTitle": "转发 ESXi syslog（可选）",
+    "vmwareSyslogDesc": "在每台 ESXi 主机上运行以下命令，将其日志发送到采集器的 syslog 端口。将 `<collector>` 替换为采集器的地址；如果设置了其他端口，请更改 `1514`（这需要 ESXi 8.0 U2b 或更高版本）。`--loghost` 会替换主机的整个远程日志主机列表，因此请先运行 `esxcli system syslog config get`，然后将现有目标和此目标一起以逗号分隔传入。",
+    "vmwareSyslogNote": "RFC 5424 输出需要 ESXi 8.0 或更高版本；ESXi 7 仅发送 RFC 3164。避免使用 UDP，因为 ESXi 会将 UDP syslog 消息限制为 480 字节。日志会进入 `vmware_syslog` 数据流。",
+    "vmwareVerifyDesc": "首次采集后，轮询得到的指标会以 `vcenter_*` 数据流形式出现。当这些指标到达后，我们会将 **VMware vSphere** 仪表盘添加到您的默认文件夹。",
+    "vmwareVerifyNote": "某些磁盘指标需要更高的 vCenter 统计级别：主机磁盘延迟（级别 2 平均值，级别 3 最大值）、主机磁盘吞吐量（级别 4），以及 VM 磁盘延迟平均值和吞吐量（级别 2）。",
+    "pillVmwareHostCpu": "主机 CPU",
+    "pillVmwareHostMemory": "主机内存",
+    "pillVmwareVmCpu": "VM CPU",
+    "pillVmwareVmMemory": "VM 内存",
+    "pillVmwareDatastores": "数据存储",
+    "vmwareOpenDashboard": "打开 vSphere 仪表盘",
+    "vmwareFixTitle": "检查采集器日志",
+    "vmwareFixBody": "日志会指明 vCenter 登录失败、TLS 验证错误、地址无法访问，以及任何发送到 OpenObserve 的错误。",
+    "vmwareTroubleAuthQ": "日志显示“Cannot complete login”",
+    "vmwareTroubleAuthA": "用户名或密码错误，或者该用户在 vCenter Server 上缺少只读角色。请使用完整用户名，包括域。",
+    "vmwareTroubleCertQ": "日志显示“certificate signed by unknown authority”",
+    "vmwareTroubleCertA": "vCenter 使用自签名证书。请使用“自签名证书”选项重新运行，或通过 `--ca-file`（配置中的 `ca_file`）信任您的 CA。",
+    "vmwareTroubleSessionsQ": "vCenter 显示来自采集器的大量会话",
+    "vmwareTroubleSessionsA": "当用户具有内置只读角色时，低于 0.166.0 的采集器会在每次抓取时重新登录。请升级到 0.166.0 或更高版本。",
+    "vmwareTroubleDiskQ": "某些磁盘指标缺失",
+    "vmwareTroubleDiskA": "它们需要更高的 vCenter 统计级别：主机磁盘延迟平均值（级别 2）和最大值（级别 3）、主机磁盘吞吐量（级别 4）、VM 磁盘延迟平均值和吞吐量（级别 2）。",
+    "vmwareTroubleSyslogQ": "未收到 ESXi 日志",
+    "vmwareTroubleSyslogA": "检查主机能否访问采集器的 TCP syslog 端口，并确认已使用 `esxcli network firewall ruleset set -r syslog -e true` 启用防火墙规则。ESXi 7 仅发送 RFC 3164；请使用 ESXi 8.0 或更高版本。",
+    "vmwareUninstallLabel": "移除 vSphere 采集器"
   },
   "dashboard": {
     "panelDraft": {
@@ -8217,9 +8264,10 @@
       "keepDraft": "保留草稿",
       "addPanelDot": "添加面板 · 未保存的草稿",
       "panelDot": "此浏览器中有未保存的更改",
-      "panelActionsDot": "面板操作 · 未保存的草稿",
+      "panelActionsDot": "{title} 的操作 · 未保存的草稿",
       "keepFailed": "此浏览器的存储空间已满或不可用，无法保留草稿。请保存面板或放弃更改。",
-      "panelMissingOnSave": "此面板已不在仪表板中。请重新加载仪表板并再次添加。"
+      "panelMissingOnSave": "此面板已不在仪表板中。请重新加载仪表板并再次添加。",
+      "tabMissingOnSave": "此标签页在仪表盘上已不存在。请选择其他标签页后重试。"
     },
     "sortByClear": "清除排序",
     "sortByAsc": "升序排序",
@@ -10103,6 +10151,8 @@
       "addAnnotations": "添加注释",
       "dependentAdhocVariableWarning": "某些动态变量未应用，因为字段不在查询的数据流中。打开查询检查器查看用于渲染此面板的变量和查询的所有详细信息。",
       "refreshCacheReload": "刷新缓存并重新加载",
+      "editPanel": "编辑面板",
+      "actionsFor": "{title} 的操作",
       "exploreCreateAlert": "创建告警",
       "exploreAddToDashboard": "添加到仪表盘",
       "redirectingToLogs": "正在重定向到日志页面",
@@ -10731,8 +10781,8 @@
     "queryInspector": "查询检查器",
     "downloadAsCSV": "以 CSV 格式下载",
     "downloadAsJSON": "以 JSON 格式下载",
-    "goToLogs": "转到日志",
-    "moveToAnotherTab": "移至另一个选项卡",
+    "goToLogs": "前往日志",
+    "moveToAnotherTab": "移动到其他标签页",
     "deletePanelTitle": "删除面板",
     "deletePanelMessage": "您确定要删除面板 {name} 吗？",
     "movePanelTitle": "将面板移至另一个选项卡",
@@ -10953,8 +11003,7 @@
       "openAlert": "打开告警",
       "creditsUsedUp": "AI 额度已用完，因此未发送任何内容",
       "firstRun": {
-        "title": "暂无数据 · 发送您的第一批日志、指标或追踪",
-        "note": "服务一旦发送数据，主页便会自动填充：Now 和 Problems 无需告警即可显示。构建主页不消耗 AI。"
+        "title": "暂无数据 · 发送您的第一批日志、指标或追踪"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },
@@ -11218,22 +11267,22 @@
     "capabilities": {
       "query": {
         "title": "编写查询",
-        "description": "用于日志、追踪和 RUM 的 SQL，或用于指标的 PromQL。",
+        "description": "用于日志、追踪或指标的 SQL 或 PromQL。",
         "prompt": "帮我写一个查询"
       },
       "incident": {
         "title": "排查问题",
-        "description": "跨日志、追踪和告警进行根因分析 — 例如：\"为什么 gateway-5xx 会触发？\"",
+        "description": "对日志和追踪中的告警进行根因分析。",
         "prompt": "帮我调查一个事件"
       },
       "dashboard": {
         "title": "构建仪表盘",
-        "description": "来自一个主题，例如 “K8s 节点运行状况：CPU、内存、重启”。还会创建面板。",
+        "description": "根据主题生成仪表盘和面板。",
         "prompt": "帮我构建一个仪表板或面板"
       },
       "alert": {
         "title": "创建告警",
-        "description": "阈值或定时告警，以及摄取时的 VRL 流水线。",
+        "description": "告警和数据摄取时的 VRL 流水线。",
         "prompt": "帮我创建告警或流水线"
       }
     },
@@ -22755,7 +22804,8 @@
     },
     "visualizeLogsQuery": {
       "selectAllNotSupported": "可视化不支持SELECT * 查询。",
-      "fixErrorsAndRetry": "存在一些错误，请修复后重试"
+      "fixErrorsAndRetry": "存在一些错误，请修复后重试",
+      "histogramQueryUnavailable": "此图表暂时无法添加。请切换到日志，运行搜索，然后从可视化中添加。"
     },
     "buildQueryPage": {
       "validationErrors": "存在一些错误，请修复后重试",
@@ -35796,6 +35846,7 @@
     "offline": "当前离线，仍可查看最近访问。",
     "sourceUnavailable": "此资源类型当前不可用",
     "emptyHelp": "输入名称或 ID 搜索资源",
+    "askAutobot": "向 @:{'brand.autobot'} 提问：{question}",
     "globalShortcut": "打开全局搜索",
     "trigger": "搜索或跳转到…",
     "allTypes": "全部",
@@ -35920,6 +35971,7 @@
     "connectionPicker": {
       "whatIsMcp": "MCP 是一组工具集，用于将 AutoResolve 连接到系统（例如集群或代码托管平台），以便它能够读取系统并进行更改。",
       "docs": "工具集的工作原理",
+      "addToolset": "添加工具集",
       "chooseOne": "请至少选择一个 MCP。",
       "upTo": "最多 {mcps}",
       "noneYouCanUse": "没有你可以使用的 MCP。请在 IAM › 角色 中向管理员申请访问权限。",
@@ -36326,6 +36378,7 @@
     "greeting": "我们要调查什么？",
     "greetingNamed": "我们要调查什么，{name}？",
     "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
+    "homeTagline": "我是 {product}。我可以将告警、事件或错误激增追溯到其在日志、追踪和指标中的根因。",
     "placeholder": "描述出了什么问题，或粘贴告警或事件链接",
     "cards": {
       "whyAlertFired": {
@@ -36373,6 +36426,8 @@
       "undoUnconfirmed": "撤销已发送，但无法确认其结果。",
       "undoing": "正在撤销…",
       "undone": "已撤销 · {name} 已恢复",
+      "undoneCreate": "已撤销 · {name} 已删除",
+      "undoneMark": "已撤销",
       "you": "你"
     },
     "announce": {
@@ -36523,8 +36578,19 @@
         "tool": "始终允许 {tool}"
       },
       "seconds": "{count} 秒 | {count} 秒",
+      "summary": {
+        "after": "之后",
+        "disabled": "已禁用",
+        "enabled": "已启用",
+        "gone": "将从 {org} 中为所有人删除；无法撤销",
+        "goneNoOrg": "将为所有人删除；无法撤销",
+        "now": "当前",
+        "object": "{entity} {name}",
+        "what": "对象"
+      },
       "verb": {
         "create": "创建 {entity}",
+        "delete": "删除 {entity}",
         "pause": "暂停 {entity}",
         "resume": "恢复 {entity}",
         "update": "更新 {entity}"
@@ -36661,9 +36727,10 @@
     },
     "claim": {
       "name": "证据 {n}，{step}",
-      "notAvailable": "此视图中无证据",
-      "citation": "引用 {n}，查询 {n}，{rows}",
-      "range": "引用 {from} 至 {to}"
+      "sourceName": "来源 {n}：{title}",
+      "sourceRange": "来源 {from} 至 {to}",
+      "sources": "来源",
+      "sourcesCount": "来源（{count}）"
     },
     "client": {
       "copyManually": "复制失败。请选中文本后复制。",
@@ -36692,7 +36759,9 @@
           "dashboards": "仪表盘",
           "pipelines": "流水线",
           "streams": "数据流",
-          "agents": "智能体"
+          "agents": "智能体",
+          "page": "本页",
+          "recent": "最近"
         },
         "kind": {
           "alerts": "告警",
@@ -36745,6 +36814,8 @@
       "followUpAt": "继续追问 · 使用 {'@'} 添加上下文",
       "queued": "{count} 条已排队",
       "promptCap": "已达到消息上限 · {max} 个字符",
+      "promptCount": "{count} / {max} 个字符",
+      "promptOver": "超出 {over} 个字符。请缩短后再发送。 | 超出 {over} 个字符。请缩短后再发送。",
       "queuedEdit": "编辑",
       "steerPlaceholder": "引导本次运行",
       "strip": {
@@ -36765,8 +36836,11 @@
         "busyFor": "繁忙 · {s} 秒后可再次发送",
         "pasteInline": "粘贴到消息中",
         "runningQueues": "回答进行中 · Enter 加入队列",
-        "escToStop": "再次按 Esc 停止"
+        "escToStop": "再次按 Esc 停止",
+        "editing": "正在编辑消息 {n}"
       },
+      "editHelper": "正在编辑消息 {n}。发送会将其作为新消息添加，取消则会恢复您的草稿。",
+      "queueLabel": "将消息加入队列",
       "queuedSentence": "此回答完成后，将发送你的下一条消息。",
       "queuedAlreadySentence": "已有一条消息在排队。",
       "queue": {
@@ -37000,6 +37074,7 @@
       "addLogRow": "添加日志行到对话",
       "addPanel": "添加面板到对话",
       "addPreviewRow": "添加预览行到对话",
+      "addQuery": "将查询添加到聊天",
       "addRecord": "添加日志行到对话",
       "addSeries": "添加序列到对话",
       "addSpan": "添加 Span 到对话",
@@ -37052,6 +37127,7 @@
       "title": {
         "dependency": "依赖 · {name}",
         "emptyResult": "空结果 · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "设置数据摄取",
         "setUpTracing": "设置追踪"
       },
@@ -37494,7 +37570,7 @@
       "announceFailed": "回答失败：{title}。",
       "announceNeedsYou": "{product} 需要您：{title}。",
       "announceReady": "回答已就绪：{title}。",
-      "announceWorkingElsewhere": "正在另一个标签页中回答：{title}。",
+      "announceWorkingElsewhere": "正在另一个会话中回答：{title}。",
       "answeringName": "{product}，正在回答",
       "answeringNameOpen": "{product}，正在回答，已打开",
       "enterpriseName": "{product}，企业版和云版功能",
@@ -37571,7 +37647,7 @@
       "deleted": "对话已删除",
       "details": "详情",
       "download": "下载",
-      "exportMarkdown": "导出 Markdown",
+      "downloadAs": "下载 {format}",
       "downloadAll": "全部下载",
       "downloadFailed": "无法生成下载内容",
       "downloaded": "已下载",
@@ -37771,6 +37847,7 @@
       "firstVersion": "这是第一个版本",
       "imageRemoved": "已移除来自外部站点的图片",
       "latestVersion": "这是最新版本",
+      "loadingAnswer": "正在加载回答",
       "meta": "{who} · {time}",
       "more": "更多操作",
       "nextVersion": "下一个版本",
@@ -37778,6 +37855,8 @@
       "openImage": "打开图片 {name}",
       "previousVersion": "上一个版本",
       "regenerate": "重新生成",
+      "showLess": "收起",
+      "showMore": "显示更多",
       "tableName": "表格",
       "versionName": "版本 {n}，共 {count} 个",
       "versionOf": "{n} / {count}",
@@ -37794,7 +37873,18 @@
       "branchTitle": "{title} 的分支",
       "branchedFrom": "分支自",
       "branchFailed": "无法为此会话创建分支",
-      "newTag": "新"
+      "newTag": "新",
+      "helpful": "有帮助",
+      "notHelpful": "没有帮助",
+      "notHelpfulBecause": "没有帮助：{reason}",
+      "whatWentWrong": "哪里出了问题？",
+      "feedbackFailed": "无法保存你的反馈，请重试。",
+      "feedbackReason": {
+        "wrongData": "数据错误",
+        "wrongQuery": "查询错误",
+        "tooSlow": "太慢",
+        "other": "其他"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37867,7 +37957,8 @@
       "run": "运行",
       "running": "运行中… · {n} 秒",
       "stop": "停止",
-      "openAll": "在 {explorer} 中打开全部 {count} 个"
+      "openAll": "在 {explorer} 中打开全部 {count} 个",
+      "openRange": "在 {explorer} 中打开 · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -37945,6 +38036,7 @@
       "managerTitle": "共享链接",
       "never": "永不",
       "noStoredMessages": "此对话还没有已保存的消息，因此无法共享。",
+      "turnedOffForOrg": "你的组织已关闭此类链接。",
       "notSavedBlocked": "此对话的最新回答尚未保存，因此暂时无法共享。",
       "nothingToShare": "请先发送消息",
       "offline": "您已离线",
@@ -38047,8 +38139,8 @@
       "updated": "已用新消息更新"
     },
     "shell": {
-      "answeringElsewhere": "正在另一个标签页中回答",
-      "answeringElsewherePolling": "仍在另一个标签页中回答",
+      "answeringElsewhere": "正在另一个会话中回答",
+      "answeringElsewherePolling": "仍在另一个会话中回答",
       "answeringHerePolling": "仍在回答",
       "approvalElsewhere": "正在另一个标签页中等待您的批准",
       "approvalNotAnswerableHere": "正在另一个标签页中等待您的批准",
@@ -38209,7 +38301,17 @@
       "streams": "{count} 个数据流 | {count} 个数据流",
       "summary": "{count} 个步骤 | {count} 个步骤",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · 显示 {shown}/{total} 行"
+      "windowShowing": "{from} → {to} · 显示 {shown}/{total} 行",
+      "work": {
+        "listed": "已列出数据流",
+        "schema": "已读取 {stream} 的 schema",
+        "schemas": "已读取 {count} 个 schema | 已读取 {count} 个 schema",
+        "queries": "已运行 {count} 条查询 | 已运行 {count} 条查询",
+        "commands": "已运行 {count} 条命令 | 已运行 {count} 条命令",
+        "changes": "已进行 {count} 项更改 | 已进行 {count} 项更改",
+        "tools": "已使用 {count} 个工具 | 已使用 {count} 个工具",
+        "failed": "{count} 个步骤失败 | {count} 个步骤失败"
+      }
     },
     "strip": {
       "review": "审阅请求",
@@ -38217,7 +38319,6 @@
       "reviewLabel": "审阅"
     },
     "thread": {
-      "delete": "删除对话",
       "download": "下载",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38233,7 +38334,6 @@
       "windowsFull": "关闭一个对话以开始新对话",
       "newChatTitle": "新对话",
       "notSaved": "未保存",
-      "pin": "置顶",
       "rename": "重命名",
       "renameFailed": "无法重命名聊天",
       "renameLabel": "聊天标题",
@@ -38242,7 +38342,6 @@
       "thisChat": "此聊天",
       "renaming": "正在重命名…",
       "titleCounter": "{count}/200",
-      "unpin": "取消固定",
       "allChats": "所有聊天",
       "moreChats": "另外 {count} 个",
       "noOtherChats": "暂无其他聊天",
@@ -38361,7 +38460,7 @@
       "done": "已完成",
       "elapsedMinutes": "{m} 分 {s} 秒",
       "elapsedSeconds": "{n} 秒",
-      "elsewhere": "正在其他标签页中回答",
+      "elsewhere": "正在另一个会话中回答",
       "messageRestored": "您的消息已恢复",
       "moreRunning": "{label} 以及另外 {count} 项",
       "noResponse": "{n} 秒无响应",
@@ -38399,7 +38498,8 @@
       "dataAge": "{age}前的数据",
       "rerun": "重新运行",
       "stoppedAfter": "在第 {n} 步后停止，内容不完整 | 在第 {n} 步后停止，内容不完整",
-      "stoppedIncomplete": "已停止，内容不完整"
+      "stoppedIncomplete": "已停止，内容不完整",
+      "stoppedElsewhere": "已从另一个会话停止"
     },
     "voice": {
       "allowTitle": "允许使用麦克风",
@@ -38453,6 +38553,7 @@
         "ask": "提问",
         "inputName": "向 {product} 提问",
         "recentThreads": "最近对话",
+        "recentChatName": "{title}，{detail}",
         "askEmpty": "输入问题或附上图片进行提问",
         "askInWindow": "在浮动窗口中提问"
       },
@@ -38657,6 +38758,7 @@
       "summary": "摘要提示词",
       "full": "完整对话",
       "generating": "正在生成摘要…",
+      "preparing": "正在准备对话…",
       "partial": "已摘要 {total} 轮中最近的 {used} 轮",
       "partialCut": "已总结最新一轮的部分内容；该轮内容过长，无法完整包含",
       "disclaimer": "实验性功能。粘贴前请检查文本。密钥显示为 [redacted]。",
@@ -38685,7 +38787,8 @@
       "incident": "事件",
       "details": "详情",
       "repeated": "×{count}",
-      "repeatedName": "连续 {count} 次"
+      "repeatedName": "连续 {count} 次",
+      "noSteps": "此回答没有步骤"
     }
   },
   "llmObservability": {

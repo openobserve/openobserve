@@ -37,4 +37,31 @@ describe("useGreeting", () => {
     ).toBe("Rc");
     expect(useGreeting(() => "ada@example.com").displayName.value).toBe("Ada");
   });
+
+  it("ignores a given name that is the login email, as internal login stores it", () => {
+    expect(
+      useGreeting(
+        () => "automation@tester.ai",
+        () => "automation@tester.ai",
+      ).displayName.value,
+    ).toBe("Automation");
+  });
+
+  it("ignores a given name that holds an email address", () => {
+    expect(
+      useGreeting(
+        () => "rc.ops@example.com",
+        () => "someone@else.io",
+      ).displayName.value,
+    ).toBe("Rc");
+  });
+
+  it("ignores a given name equal to the email in another case", () => {
+    expect(
+      useGreeting(
+        () => "Ada@Example.com",
+        () => " ada@example.com ",
+      ).displayName.value,
+    ).toBe("Ada");
+  });
 });

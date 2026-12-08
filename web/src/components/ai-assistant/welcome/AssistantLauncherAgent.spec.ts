@@ -120,6 +120,15 @@ describe("AssistantLauncherAgent", () => {
     );
   });
 
+  it("says what each agent is for under its name, and why a locked one cannot be picked", () => {
+    const wrapper = setup();
+    const clause = (id: string) =>
+      option(wrapper, id).find('[data-test="assistant-launcher-agent-option-clause"]');
+    expect(clause("o2-ai").exists()).toBe(false);
+    expect(clause("sre").text()).toBe("Finds causes");
+    expect(clause("generate-query").text()).toBe("Not available");
+  });
+
   it("sets the picked agent, the default agent as null, and never a locked one", async () => {
     const wrapper = setup();
     await option(wrapper, "sre").trigger("click");

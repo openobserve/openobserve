@@ -50,6 +50,7 @@ export {
   isHomeAskShown,
   leaveFullTabHandoff,
   movedToTab,
+  newChatHandoffWaiting,
   pushFromThread,
   startingOver,
   startOverOnHost,
@@ -228,6 +229,8 @@ export {
   approvalNoun,
   approvalOutcomeOf,
   approvalTargetHref,
+  approvalTargetName,
+  approvalTargetNames,
   approvalTargetRoute,
   approvalTotal,
   approvalVerbText,
@@ -271,7 +274,7 @@ export interface AssistantWalkthroughHost {
   turnId: ComputedRef<string | null>;
   entry: ShallowRef<AssistantWalkthroughEntry | null>;
   toggle(turnId: string): void;
-  /** Moves an open pane to the running answer; a closed pane stays closed. */
+  /** Moves an open pane to a new answer; a closed pane stays closed. */
   follow(turnId: string): void;
   close(): void;
   /** Opens the pane on a cited answer and names the step it should ring. */

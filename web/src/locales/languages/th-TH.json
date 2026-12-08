@@ -2140,7 +2140,7 @@
     "synthetic": "การตรวจสอบสังเคราะห์ (Synthetics)",
     "experience": "ประสบการณ์ใช้งาน (Experience)",
     "slos": "SLOs",
-    "autoInvestigate": "@:{'brand.autoInvestigate'}",
+    "autoInvestigate": "@:{'brand.autoInvestigate'} (@:{'brand.aiSre'})",
     "reliability": "ความเสถียร (Reliability)",
     "onCall": "เวรประจำการ (On-Call)",
     "response": "การตอบสนอง",
@@ -4182,7 +4182,7 @@
           "note": "Track and manage incidents efficiently"
         },
         "sre_agent": {
-          "name": "@:{'brand.autoInvestigate'}",
+          "name": "@:{'brand.autoInvestigate'} (@:{'brand.aiSre'})",
           "note": "Automated SRE operations and insights"
         },
         "ai_assistant": {
@@ -8199,7 +8199,54 @@
     "redfishTroubleCertA": "BMC มีใบรับรองที่ลงนามเอง ให้เรียกใช้อีกครั้งด้วยตัวเลือกใบรับรองที่ลงนามเอง (หรือ insecure_skip_verify ในไฟล์อุปกรณ์) หรือเพิ่ม CA ของ BMC ไปยังที่เก็บความเชื่อถือของคอลเลกเตอร์",
     "redfishTroubleTimeoutQ": "BMC หมดเวลาหรือปฏิเสธการเชื่อมต่อ",
     "redfishTroubleTimeoutA": "ตรวจสอบว่าที่อยู่ BMC สามารถเข้าถึงได้จากคอลเลกเตอร์ และอนุญาต HTTPS (พอร์ต 443 เว้นแต่คุณจะกำหนดพอร์ตอื่น) ระหว่างกัน",
-    "redfishUninstallLabel": "ลบคอลเลกเตอร์ Redfish"
+    "redfishUninstallLabel": "ลบคอลเลกเตอร์ Redfish",
+    "vmwareTagline": "CPU, หน่วยความจำ, ดาต้าสโตร์ และเมทริกซ์ของ VM จาก vCenter Server หรือโฮสต์ ESXi แบบสแตนด์อโลน พร้อม syslog ของ ESXi แบบเลือกได้ ซึ่งรวบรวมด้วย OpenTelemetry Collector",
+    "vmwareRuntime": "Linux, Docker หรือ Kubernetes",
+    "vmwareDashboardBadge": "แดชบอร์ด vSphere",
+    "vmwareInstallTitle": "ติดตั้งคอลเลกเตอร์ vSphere",
+    "vmwareInstallDesc": "เลือกตำแหน่งที่คอลเลกเตอร์ทำงาน ป้อนที่อยู่ vCenter และผู้ใช้ **Read-only** จากนั้นเรียกใช้ **คำสั่งเดียว** ที่ระบบสร้างขึ้น คำสั่งดังกล่าวจะขอรหัสผ่าน",
+    "vmwareVcenterLabel": "ที่อยู่ vCenter",
+    "vmwareVcenterHelp": "vCenter Server หรือโฮสต์ ESXi แบบสแตนด์อโลน เช่น https://vcenter.example.com โฮสต์ ESXi แบบสแตนด์อโลนจะไม่มีเมทริกซ์ของคลัสเตอร์หรือ vSAN",
+    "vmwareUsernameLabel": "ชื่อผู้ใช้",
+    "vmwareUsernameHelp": "ผู้ใช้ที่มีบทบาท Read-only ในตัวบน vCenter Server, คลัสเตอร์ และทุกอย่างที่อยู่ภายใต้",
+    "vmwareLoginRequired": "ป้อนที่อยู่ vCenter และชื่อผู้ใช้เพื่อดูคำสั่ง",
+    "vmwareVerifiedVariant": "ใบรับรองที่เชื่อถือได้",
+    "vmwareSelfSignedVariant": "ใบรับรองที่ลงนามเอง",
+    "vmwareSelfSignedNote": "ข้ามการตรวจสอบใบรับรอง TLS ของ vCenter ทำให้การเข้าสู่ระบบไปยังสิ่งที่ตอบกลับมาที่ที่อยู่นั้น ใช้เฉพาะในเครือข่ายที่คุณเชื่อถือเท่านั้น",
+    "vmwareSelfSignedInstallNote": "{platform} {tls}",
+    "vmwareLinuxInstallNote": "ติดตั้งคอลเลกเตอร์ 0.166.0 เป็นบริการ `openobserve-vmware` และรับฟัง syslog ของ ESXi บนพอร์ต TCP 1514; ใช้ `--syslog-port` เพื่อเปลี่ยนพอร์ต หรือ `--no-syslog` เพื่อปิดการทำงาน สำหรับ CA ส่วนตัว ให้เพิ่ม `--ca-file <path>` หากต้องการข้ามการขอรหัสผ่าน ให้ export `VCENTER_PASSWORD` แล้วเรียกใช้ `sudo --preserve-env=VCENTER_PASSWORD ./install.sh`",
+    "vmwareDockerInstallNote": "เรียกใช้คอลเลกเตอร์ 0.166.0 เป็นคอนเทนเนอร์ `openobserve-vmware` และรับฟัง syslog ของ ESXi บนพอร์ต TCP 1514; ใช้ `--syslog-port` เพื่อเปลี่ยนพอร์ต หรือ `--no-syslog` เพื่อปิดการทำงาน สำหรับ CA ส่วนตัว ให้เพิ่ม `--ca-file <path>` หากต้องการข้ามการขอรหัสผ่าน ให้ export `VCENTER_PASSWORD` ก่อน",
+    "vmwareK8sInstallNote": "ปรับใช้คอลเลกเตอร์ 0.166.0 ในเนมสเปซ `openobserve-vmware` เรียกใช้ในเทอร์มินัล: คำสั่งจะขอรหัสผ่าน หรืออ่าน `VCENTER_PASSWORD` หากคุณ export ก่อน ไฟล์กำหนดค่าที่สร้างขึ้นจะถูกลบเมื่อ secret จัดเก็บค่าไว้แล้ว",
+    "vmwareManualHint": "ต้องการเขียนการกำหนดค่าคอลเลกเตอร์ด้วยตัวเองหรือไม่? ใช้การตั้งค่า [Manual](#manual) แทน",
+    "vmwareConfigTitle": "เขียนการกำหนดค่าคอลเลกเตอร์",
+    "vmwareConfigDesc": "บันทึกสิ่งนี้เป็น `config.yaml` ตั้งค่าที่อยู่ vCenter และผู้ใช้ที่มีบทบาท **Read-only** บน vCenter Server, คลัสเตอร์ และทุกอย่างที่อยู่ภายใต้",
+    "vmwareConfigNote": "ต้องใช้คอลเลกเตอร์ 0.166.0 หรือใหม่กว่า: เวอร์ชันเก่าจะเข้าสู่ระบบใหม่ทุกครั้งที่ดึงข้อมูลเมื่อผู้ใช้มีบทบาท Read-only ในตัว ซึ่งทำให้เซสชัน vCenter รั่วไหล ระบบจะตรวจสอบใบรับรองตามค่าเริ่มต้น; สำหรับใบรับรองที่ลงนามเอง ให้ตั้ง `insecure_skip_verify: true` หรือชี้ `ca_file` ไปยัง CA ของคุณ ลบตัวรับ `syslog` และไปป์ไลน์ล็อก หากคุณไม่ได้ส่งต่อ syslog ของ ESXi",
+    "vmwareRunDesc": "เริ่มคอลเลกเตอร์ด้วยการกำหนดค่าจากขั้นตอนก่อนหน้า รหัสผ่านมาจาก `VCENTER_PASSWORD` ไม่ใช่จากไฟล์",
+    "vmwareRunNote": "การพิมพ์รหัสผ่านที่พรอมต์จะไม่ทำให้รหัสผ่านถูกเก็บในประวัติเชลล์ของคุณ",
+    "vmwareSyslogTitle": "ส่งต่อ syslog ของ ESXi (ไม่บังคับ)",
+    "vmwareSyslogDesc": "เรียกใช้คำสั่งเหล่านี้บนโฮสต์ ESXi แต่ละเครื่องเพื่อส่งล็อกไปยังพอร์ต syslog ของคอลเลกเตอร์ แทนที่ `<collector>` ด้วยที่อยู่ของคอลเลกเตอร์ และเปลี่ยน `1514` หากคุณตั้งพอร์ตอื่น (ต้องใช้ ESXi 8.0 U2b หรือใหม่กว่า) `--loghost` จะแทนที่รายการโฮสต์ล็อกระยะไกลทั้งหมดของโฮสต์ ดังนั้นให้เรียกใช้ `esxcli system syslog config get` ก่อน แล้วส่งทั้งเป้าหมายที่มีอยู่และเป้าหมายนี้พร้อมกันโดยคั่นด้วยเครื่องหมายจุลภาค",
+    "vmwareSyslogNote": "เอาต์พุต RFC 5424 ต้องใช้ ESXi 8.0 หรือใหม่กว่า; ESXi 7 ส่งได้เฉพาะ RFC 3164 หลีกเลี่ยง UDP เนื่องจาก ESXi จำกัดข้อความ syslog ผ่าน UDP ไว้ที่ 480 ไบต์ ล็อกจะไปอยู่ในสตรีม `vmware_syslog`",
+    "vmwareVerifyDesc": "เมทริกซ์ที่ดึงมาเป็นระยะจะไปอยู่ในสตรีม `vcenter_*` หลังการเก็บรวบรวมครั้งแรก เมื่อข้อมูลมาถึง เราจะเพิ่มแดชบอร์ด **VMware vSphere** ไปยังโฟลเดอร์ Default ของคุณ",
+    "vmwareVerifyNote": "เมทริกซ์ดิสก์บางรายการต้องใช้ระดับสถิติของ vCenter ที่สูงขึ้น: ความหน่วงของดิสก์โฮสต์ (ค่าเฉลี่ยระดับ 2, ค่าสูงสุดระดับ 3), ทรูพุตของดิสก์โฮสต์ (ระดับ 4) และความหน่วงของดิสก์ VM เฉลี่ยกับทรูพุต (ระดับ 2)",
+    "pillVmwareHostCpu": "CPU โฮสต์",
+    "pillVmwareHostMemory": "หน่วยความจำโฮสต์",
+    "pillVmwareVmCpu": "CPU VM",
+    "pillVmwareVmMemory": "หน่วยความจำ VM",
+    "pillVmwareDatastores": "ดาต้าสโตร์",
+    "vmwareOpenDashboard": "เปิดแดชบอร์ด vSphere",
+    "vmwareFixTitle": "ตรวจสอบล็อกของคอลเลกเตอร์",
+    "vmwareFixBody": "ล็อกจะระบุถึงการเข้าสู่ระบบ vCenter ที่ล้มเหลว ข้อผิดพลาดในการตรวจสอบ TLS, ที่อยู่ที่ไม่สามารถเข้าถึงได้ และข้อผิดพลาดใด ๆ ในการส่งไปยัง OpenObserve",
+    "vmwareTroubleAuthQ": "ล็อกระบุว่า \"Cannot complete login\"",
+    "vmwareTroubleAuthA": "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง หรือผู้ใช้ไม่มีบทบาท Read-only บน vCenter Server ให้ใช้ชื่อผู้ใช้แบบเต็ม รวมถึงโดเมน",
+    "vmwareTroubleCertQ": "ล็อกระบุว่า \"certificate signed by unknown authority\"",
+    "vmwareTroubleCertA": "vCenter มีใบรับรองที่ลงนามเอง เรียกใช้อีกครั้งด้วยตัวเลือก Self-signed certificate หรือเชื่อถือ CA ของคุณด้วย `--ca-file` (`ca_file` ในการกำหนดค่า)",
+    "vmwareTroubleSessionsQ": "vCenter แสดงเซสชันจำนวนมากจากคอลเลกเตอร์",
+    "vmwareTroubleSessionsA": "คอลเลกเตอร์ที่เก่ากว่า 0.166.0 จะเข้าสู่ระบบใหม่ทุกครั้งที่ดึงข้อมูลเมื่อผู้ใช้มีบทบาท Read-only ในตัว อัปเกรดเป็น 0.166.0 หรือใหม่กว่า",
+    "vmwareTroubleDiskQ": "เมทริกซ์ดิสก์บางรายการหายไป",
+    "vmwareTroubleDiskA": "รายการเหล่านี้ต้องใช้ระดับสถิติของ vCenter ที่สูงขึ้น: ความหน่วงของดิสก์โฮสต์เฉลี่ย (ระดับ 2) และค่าสูงสุด (ระดับ 3), ทรูพุตของดิสก์โฮสต์ (ระดับ 4), ความหน่วงของดิสก์ VM เฉลี่ยและทรูพุต (ระดับ 2)",
+    "vmwareTroubleSyslogQ": "ไม่มีล็อกของ ESXi เข้ามา",
+    "vmwareTroubleSyslogA": "ตรวจสอบว่าโฮสต์สามารถเข้าถึงพอร์ต syslog TCP ของคอลเลกเตอร์ได้ และกฎไฟร์วอลล์เปิดใช้งานอยู่ด้วย `esxcli network firewall ruleset set -r syslog -e true` ESXi 7 ส่งได้เฉพาะ RFC 3164; ใช้ ESXi 8.0 หรือใหม่กว่า",
+    "vmwareUninstallLabel": "ลบคอลเลกเตอร์ vSphere"
   },
   "dashboard": {
     "panelDraft": {
@@ -8217,9 +8264,10 @@
       "keepDraft": "Keep draft",
       "addPanelDot": "Add panel · unsaved draft",
       "panelDot": "Unsaved changes in this browser",
-      "panelActionsDot": "Panel actions · unsaved draft",
+      "panelActionsDot": "การดำเนินการสำหรับ {title} · ฉบับร่างที่ยังไม่ได้บันทึก",
       "keepFailed": "The draft could not be kept because this browser's storage is full or unavailable. Save the panel or discard your changes.",
-      "panelMissingOnSave": "This panel no longer exists on the dashboard. Reload the dashboard and add it again."
+      "panelMissingOnSave": "This panel no longer exists on the dashboard. Reload the dashboard and add it again.",
+      "tabMissingOnSave": "แท็บนี้ไม่มีอยู่ในแดชบอร์ดอีกต่อไป โปรดเลือกแท็บอื่นแล้วลองอีกครั้ง"
     },
     "sortByClear": "Clear sorting",
     "sortByAsc": "Sort ascending",
@@ -10100,7 +10148,9 @@
       "exitAnnotationsMode": "Exit Annotations Mode",
       "addAnnotations": "Add Annotations",
       "dependentAdhocVariableWarning": "Some dynamic variables are not applied because the field is not present in the query's stream. Open Query Inspector to see all the details of the variables and queries executed to render this panel",
-      "refreshCacheReload": "Refresh Cache & Reload",
+      "refreshCacheReload": "รีเฟรชแคชและโหลดใหม่",
+      "editPanel": "แก้ไขพาเนล",
+      "actionsFor": "การดำเนินการสำหรับ {title}",
       "exploreCreateAlert": "สร้างการแจ้งเตือน",
       "exploreAddToDashboard": "เพิ่มไปยังแดชบอร์ด",
       "redirectingToLogs": "Redirecting to logs page",
@@ -10723,14 +10773,14 @@
     "refreshPanel": "Refresh Panel",
     "refreshToApplyVariables": "Refresh to apply latest variable changes",
     "refresh": "รีเฟรช",
-    "editLayout": "Edit Layout",
+    "editLayout": "แก้ไขเลย์เอาต์",
     "duplicate": "Duplicate",
-    "deletePanel": "Delete Panel",
-    "queryInspector": "Query Inspector",
+    "deletePanel": "ลบพาเนล",
+    "queryInspector": "ตัวตรวจสอบคิวรี",
     "downloadAsCSV": "Download as CSV",
     "downloadAsJSON": "Download as JSON",
-    "goToLogs": "Go To Logs",
-    "moveToAnotherTab": "Move To Another Tab",
+    "goToLogs": "ไปที่ล็อก",
+    "moveToAnotherTab": "ย้ายไปยังแท็บอื่น",
     "deletePanelTitle": "Delete Panel",
     "deletePanelMessage": "Are you sure you want to delete the {name} panel?",
     "movePanelTitle": "Move Panel to Another Tab",
@@ -10951,8 +11001,7 @@
       "openAlert": "เปิดการแจ้งเตือน",
       "creditsUsedUp": "เครดิต AI ถูกใช้หมดแล้ว จึงไม่ได้ส่งอะไรเลย",
       "firstRun": {
-        "title": "ยังไม่มีข้อมูล · ส่งล็อก เมทริกซ์ หรือเทรซชุดแรกของคุณ",
-        "note": "หน้าแรกจะเติมข้อมูลให้เองเมื่อมีบริการส่งข้อมูลเข้ามา: ตอนนี้และปัญหาโดยไม่มีการแจ้งเตือน การสร้างส่วนนี้ไม่ใช้ AI"
+        "title": "ยังไม่มีข้อมูล · ส่งล็อก เมทริกซ์ หรือเทรซชุดแรกของคุณ"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },
@@ -11216,22 +11265,22 @@
     "capabilities": {
       "query": {
         "title": "เขียนคิวรี",
-        "description": "SQL for logs, traces, RUM, or PromQL for metrics.",
+        "description": "SQL หรือ PromQL สำหรับล็อก เทรซ หรือเมทริกซ์",
         "prompt": "Help me write a query"
       },
       "incident": {
         "title": "ตรวจสอบปัญหา",
-        "description": "Root-cause across logs, traces, alerts — e.g. \"Why did gateway-5xx fire?\"",
+        "description": "การแจ้งเตือนเพื่อหาสาเหตุรากครอบคลุมล็อกและเทรซ",
         "prompt": "Help me investigate an incident"
       },
       "dashboard": {
         "title": "สร้างแดชบอร์ด",
-        "description": "From a topic — e.g. \"K8s node health: CPU, memory, restarts\". Also creates panels.",
+        "description": "แดชบอร์ดและพาเนลจากหัวข้อ",
         "prompt": "Help me build a dashboard or panel"
       },
       "alert": {
         "title": "สร้างการแจ้งเตือน",
-        "description": "Threshold or scheduled alerts, and ingest-time VRL pipelines.",
+        "description": "การแจ้งเตือนและไปป์ไลน์ VRL ขณะนำเข้าข้อมูล",
         "prompt": "Help me create an alert or pipeline"
       }
     },
@@ -22753,7 +22802,8 @@
     },
     "visualizeLogsQuery": {
       "selectAllNotSupported": "Select * query is not supported for visualization.",
-      "fixErrorsAndRetry": "There are some errors, please fix them and try again"
+      "fixErrorsAndRetry": "There are some errors, please fix them and try again",
+      "histogramQueryUnavailable": "ยังไม่สามารถเพิ่มแผนภูมินี้ได้ สลับไปที่ล็อก รันการค้นหา แล้วเพิ่มจาก Visualize"
     },
     "buildQueryPage": {
       "validationErrors": "There are some errors, please fix them and try again",
@@ -35794,6 +35844,7 @@
     "offline": "ออฟไลน์ ยังดูการเข้าชมล่าสุดได้",
     "sourceUnavailable": "ทรัพยากรประเภทนี้ไม่พร้อมใช้งาน",
     "emptyHelp": "ป้อนชื่อหรือ ID เพื่อค้นหา",
+    "askAutobot": "ถาม @:{'brand.autobot'}: {question}",
     "globalShortcut": "เปิดการค้นหาทั่วระบบ",
     "trigger": "ค้นหาหรือไปที่…",
     "allTypes": "ทั้งหมด",
@@ -35918,6 +35969,7 @@
     "connectionPicker": {
       "whatIsMcp": "MCP คือชุดเครื่องมือที่เชื่อมต่อ AutoResolve เข้ากับระบบ เช่น คลัสเตอร์หรือบริการโฮสต์โค้ด เพื่อให้สามารถอ่านข้อมูลและทำการเปลี่ยนแปลงได้.",
       "docs": "การทำงานของชุดเครื่องมือ",
+      "addToolset": "เพิ่มชุดเครื่องมือ",
       "chooseOne": "เลือก MCP อย่างน้อยหนึ่งรายการ",
       "upTo": "สูงสุด {mcps}",
       "noneYouCanUse": "ไม่มี MCP ที่คุณใช้งานได้ โปรดขอสิทธิ์การเข้าถึงจากผู้ดูแลระบบใน การจัดการสิทธิ์ (IAM) › บทบาท",
@@ -36324,6 +36376,7 @@
     "greeting": "เราควรตรวจสอบอะไรดี",
     "greetingNamed": "เราควรตรวจสอบอะไรดี {name}?",
     "tagline": "@:{'brand.autoInvestigate'} traces an alert, incident or error spike back to its cause across your logs, traces and metrics.",
+    "homeTagline": "ฉันคือ {product} ฉันสามารถสืบย้อนการแจ้งเตือน เหตุการณ์ขัดข้อง หรือข้อผิดพลาดที่พุ่งสูง กลับไปยังสาเหตุในล็อก เทรซ และเมทริกซ์ของคุณได้",
     "placeholder": "อธิบายสิ่งที่ผิดพลาด หรือวางลิงก์การแจ้งเตือนหรือเหตุการณ์ขัดข้อง",
     "cards": {
       "whyAlertFired": {
@@ -36371,6 +36424,8 @@
       "undoUnconfirmed": "ส่งคำสั่งเลิกทำแล้ว แต่ไม่สามารถยืนยันผลลัพธ์ได้",
       "undoing": "กำลังเลิกทำ…",
       "undone": "เลิกทำแล้ว · กู้คืน {name} แล้ว",
+      "undoneCreate": "เลิกทำแล้ว · ลบ {name} แล้ว",
+      "undoneMark": "เลิกทำแล้ว",
       "you": "คุณ"
     },
     "announce": {
@@ -36387,7 +36442,7 @@
       "closedRunning": "{product} ปิดแล้ว ยังคงตอบอยู่ในเบื้องหลัง.",
       "floated": "{title} เป็นหน้าต่างลอยแล้ว.",
       "madeRoom": "{title} ถูกย้ายไปยังถาดเพื่อให้มีพื้นที่ว่าง.",
-      "minimised": "{title} ย่อไปยังถาดแล้ว.",
+      "minimised": "ย่อ {title} ลงถาดแล้ว",
       "moveCancelled": "ยกเลิกการย้ายแล้ว.",
       "moveStarted": "กำลังย้าย {title}. ใช้ปุ่มลูกศรเพื่อย้าย. กด Enter เพื่อวางตำแหน่ง และกด Escape เพื่อคืนกลับ.",
       "narrower": "แคบลง.",
@@ -36521,8 +36576,19 @@
         "tool": "เสมอสำหรับ {tool}"
       },
       "seconds": "{count} วินาที | {count} วินาที",
+      "summary": {
+        "after": "หลังจากนั้น",
+        "disabled": "ปิดใช้งาน",
+        "enabled": "เปิดใช้งาน",
+        "gone": "หายไปสำหรับทุกคนใน {org}; ไม่สามารถย้อนกลับได้",
+        "goneNoOrg": "หายไปสำหรับทุกคน; ไม่สามารถย้อนกลับได้",
+        "now": "ตอนนี้",
+        "object": "{entity} {name}",
+        "what": "อะไร"
+      },
       "verb": {
         "create": "สร้าง {entity}",
+        "delete": "ลบ {entity}",
         "pause": "หยุดชั่วคราว {entity}",
         "resume": "ดำเนินการต่อ {entity}",
         "update": "อัปเดต {entity}"
@@ -36659,9 +36725,10 @@
     },
     "claim": {
       "name": "หลักฐาน {n}, {step}",
-      "notAvailable": "ไม่มีหลักฐานในมุมมองนี้",
-      "citation": "การอ้างอิง {n}, คิวรี {n}, {rows}",
-      "range": "การอ้างอิง {from} ถึง {to}"
+      "sourceName": "แหล่งที่มา {n}: {title}",
+      "sourceRange": "แหล่งที่มา {from} ถึง {to}",
+      "sources": "แหล่งที่มา",
+      "sourcesCount": "แหล่งที่มา ({count})"
     },
     "client": {
       "copyManually": "คัดลอกไม่ได้ โปรดเลือกข้อความแล้วคัดลอก.",
@@ -36690,7 +36757,9 @@
           "dashboards": "แดชบอร์ด",
           "pipelines": "ไปป์ไลน์",
           "streams": "สตรีม",
-          "agents": "เอเจนต์"
+          "agents": "เอเจนต์",
+          "page": "ในหน้านี้",
+          "recent": "ล่าสุด"
         },
         "kind": {
           "alerts": "การแจ้งเตือน",
@@ -36743,6 +36812,8 @@
       "followUpAt": "ถามคำถามต่อเนื่อง · {'@'} เพื่อเพิ่มบริบท",
       "queued": "{count} รายการในคิว",
       "promptCap": "ถึงขีดจำกัดข้อความแล้ว · {max} ตัวอักษร",
+      "promptCount": "{count} จาก {max} ตัวอักษร",
+      "promptOver": "ยาวเกิน {over} ตัวอักษร. ย่อให้สั้นลงเพื่อส่ง | ยาวเกิน {over} ตัวอักษร. ย่อให้สั้นลงเพื่อส่ง",
       "queuedEdit": "แก้ไข",
       "steerPlaceholder": "กำกับการทำงานนี้",
       "strip": {
@@ -36763,8 +36834,11 @@
         "busyFor": "ไม่ว่าง · ส่งอีกครั้งใน {s} วินาที",
         "pasteInline": "วางในข้อความ",
         "runningQueues": "กำลังสร้างคำตอบ · กด Enter เพื่อเข้าคิว",
-        "escToStop": "กด Esc อีกครั้งเพื่อหยุด"
+        "escToStop": "กด Esc อีกครั้งเพื่อหยุด",
+        "editing": "กำลังแก้ไขข้อความ {n}"
       },
+      "editHelper": "กำลังแก้ไขข้อความ {n} การส่งจะเพิ่มเป็นข้อความใหม่ และการยกเลิกจะนำฉบับร่างของคุณกลับมา",
+      "queueLabel": "จัดคิวข้อความ",
       "queuedSentence": "ข้อความถัดไปของคุณจะถูกส่งเมื่อคำตอบนี้เสร็จสิ้น",
       "queuedAlreadySentence": "มีข้อความหนึ่งรายการอยู่ในคิวแล้ว",
       "queue": {
@@ -36998,6 +37072,7 @@
       "addLogRow": "เพิ่มแถวล็อกไปยังแชต",
       "addPanel": "เพิ่มพาเนลไปยังแชต",
       "addPreviewRow": "เพิ่มแถวตัวอย่างไปยังแชต",
+      "addQuery": "เพิ่มคิวรีไปยังแชท",
       "addRecord": "เพิ่มแถวล็อกไปยังแชต",
       "addSeries": "เพิ่มซีรีส์ไปยังแชต",
       "addSpan": "เพิ่มสแปนไปยังแชต",
@@ -37050,6 +37125,7 @@
       "title": {
         "dependency": "การพึ่งพา · {name}",
         "emptyResult": "ผลลัพธ์ว่างเปล่า · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "ตั้งค่าการนำเข้าข้อมูล",
         "setUpTracing": "ตั้งค่าการติดตามเทรซ"
       },
@@ -37492,7 +37568,7 @@
       "announceFailed": "ตอบไม่สำเร็จ: {title}.",
       "announceNeedsYou": "{product} ต้องการคุณ: {title}.",
       "announceReady": "คำตอบพร้อมแล้ว: {title}.",
-      "announceWorkingElsewhere": "กำลังตอบในแท็บอื่น: {title}.",
+      "announceWorkingElsewhere": "กำลังตอบในเซสชันอื่น: {title}",
       "answeringName": "{product} กำลังตอบ",
       "answeringNameOpen": "{product} กำลังตอบ, เปิดอยู่",
       "enterpriseName": "{product} ฟีเจอร์ Enterprise และ Cloud",
@@ -37569,7 +37645,7 @@
       "deleted": "ลบแชทแล้ว",
       "details": "รายละเอียด",
       "download": "ดาวน์โหลด",
-      "exportMarkdown": "ส่งออก Markdown",
+      "downloadAs": "ดาวน์โหลด {format}",
       "downloadAll": "ดาวน์โหลดทั้งหมด",
       "downloadFailed": "ไม่สามารถสร้างไฟล์ดาวน์โหลดได้",
       "downloaded": "ดาวน์โหลดแล้ว",
@@ -37769,6 +37845,7 @@
       "firstVersion": "นี่คือเวอร์ชันแรก",
       "imageRemoved": "รูปภาพจากเว็บไซต์ภายนอกถูกลบออกแล้ว",
       "latestVersion": "นี่คือเวอร์ชันล่าสุด",
+      "loadingAnswer": "กำลังโหลดคำตอบ",
       "meta": "{who} · {time}",
       "more": "การดำเนินการเพิ่มเติม",
       "nextVersion": "เวอร์ชันถัดไป",
@@ -37776,6 +37853,8 @@
       "openImage": "เปิดรูปภาพ {name}",
       "previousVersion": "เวอร์ชันก่อนหน้า",
       "regenerate": "สร้างใหม่",
+      "showLess": "แสดงน้อยลง",
+      "showMore": "แสดงเพิ่มเติม",
       "tableName": "ตาราง",
       "versionName": "เวอร์ชัน {n} จาก {count}",
       "versionOf": "{n} จาก {count}",
@@ -37792,7 +37871,18 @@
       "branchTitle": "สาขาของ {title}",
       "branchedFrom": "แตกสาขาจาก",
       "branchFailed": "ไม่สามารถแตกสาขาแชตนี้ได้",
-      "newTag": "ใหม่"
+      "newTag": "ใหม่",
+      "helpful": "มีประโยชน์",
+      "notHelpful": "ไม่มีประโยชน์",
+      "notHelpfulBecause": "ไม่มีประโยชน์: {reason}",
+      "whatWentWrong": "เกิดปัญหาอะไร?",
+      "feedbackFailed": "ไม่สามารถบันทึกความคิดเห็นของคุณได้ ลองอีกครั้ง",
+      "feedbackReason": {
+        "wrongData": "ข้อมูลผิด",
+        "wrongQuery": "คิวรีผิด",
+        "tooSlow": "ช้าเกินไป",
+        "other": "อื่นๆ"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37865,7 +37955,8 @@
       "run": "เรียกใช้",
       "running": "กำลังเรียกใช้… · {n} วินาที",
       "stop": "หยุด",
-      "openAll": "เปิดใน {explorer} สำหรับทั้งหมด {count}"
+      "openAll": "เปิดใน {explorer} สำหรับทั้งหมด {count}",
+      "openRange": "เปิดใน {explorer} · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -37943,6 +38034,7 @@
       "managerTitle": "ลิงก์ที่แชร์",
       "never": "ไม่เคย",
       "noStoredMessages": "แชทนี้ยังไม่มีข้อความที่บันทึกไว้ จึงไม่สามารถแชร์ได้",
+      "turnedOffForOrg": "องค์กรของคุณปิดลิงก์ประเภทนี้ไว้",
       "notSavedBlocked": "คำตอบล่าสุดของแชทนี้ยังไม่ได้บันทึก จึงยังไม่สามารถแชร์ได้",
       "nothingToShare": "ส่งข้อความก่อน",
       "offline": "คุณออฟไลน์อยู่",
@@ -38045,8 +38137,8 @@
       "updated": "อัปเดตด้วยข้อความใหม่แล้ว"
     },
     "shell": {
-      "answeringElsewhere": "กำลังตอบในแท็บอื่น",
-      "answeringElsewherePolling": "ยังคงตอบอยู่ในแท็บอื่น",
+      "answeringElsewhere": "กำลังตอบในเซสชันอื่น",
+      "answeringElsewherePolling": "ยังคงตอบในเซสชันอื่นอยู่",
       "answeringHerePolling": "ยังคงตอบอยู่",
       "approvalElsewhere": "กำลังรอการอนุมัติจากคุณในแท็บอื่น",
       "approvalNotAnswerableHere": "กำลังรอการอนุมัติจากคุณในแท็บอื่น",
@@ -38117,10 +38209,10 @@
     },
     "window": {
       "dropSidebar": "ปักหมุดเป็นแถบด้านข้าง",
-      "dropTray": "ย่อเล็กสุด",
+      "dropTray": "ย่อหน้าต่าง",
       "gripMove": "ย้ายหรือปรับขนาด {title}",
       "gripResize": "ปรับขนาด {title}",
-      "minimise": "ย่อไปที่ถาดระบบ",
+      "minimise": "ย่อลงถาด",
       "moveKeyboard": "ย้ายด้วยแป้นพิมพ์",
       "moveModeHint": "ลูกศรย้าย · Shift+ลูกศรปรับขนาด · Enter วาง · Esc ยกเลิก",
       "name": "{product}, {title}",
@@ -38207,7 +38299,17 @@
       "streams": "{count} สตรีม | {count} สตรีม",
       "summary": "{count} ขั้นตอน | {count} ขั้นตอน",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · แสดง {shown} จาก {total} แถว"
+      "windowShowing": "{from} → {to} · แสดง {shown} จาก {total} แถว",
+      "work": {
+        "listed": "แสดงรายการสตรีม",
+        "schema": "อ่านสคีมาของ {stream}",
+        "schemas": "อ่านสคีมา {count} รายการ | อ่านสคีมา {count} รายการ",
+        "queries": "เรียกใช้ {count} คิวรี | เรียกใช้ {count} คิวรี",
+        "commands": "เรียกใช้ {count} คำสั่ง | เรียกใช้ {count} คำสั่ง",
+        "changes": "เปลี่ยนแปลง {count} รายการ | เปลี่ยนแปลง {count} รายการ",
+        "tools": "ใช้ {count} เครื่องมือ | ใช้ {count} เครื่องมือ",
+        "failed": "{count} ขั้นตอนล้มเหลว | {count} ขั้นตอนล้มเหลว"
+      }
     },
     "strip": {
       "review": "คำขอตรวจสอบ",
@@ -38215,7 +38317,6 @@
       "reviewLabel": "ตรวจสอบ"
     },
     "thread": {
-      "delete": "ลบแชต",
       "download": "ดาวน์โหลด",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38231,7 +38332,6 @@
       "windowsFull": "ปิดแชตเพื่อเริ่มแชตใหม่",
       "newChatTitle": "แชตใหม่",
       "notSaved": "ยังไม่ได้บันทึก",
-      "pin": "ปักหมุด",
       "rename": "เปลี่ยนชื่อ",
       "renameFailed": "ไม่สามารถเปลี่ยนชื่อแชตได้",
       "renameLabel": "ชื่อแชต",
@@ -38240,7 +38340,6 @@
       "thisChat": "แชตนี้",
       "renaming": "กำลังเปลี่ยนชื่อ…",
       "titleCounter": "{count}/200",
-      "unpin": "เลิกปักหมุด",
       "allChats": "แชททั้งหมด",
       "moreChats": "อีก {count} รายการ",
       "noOtherChats": "ยังไม่มีแชทอื่น",
@@ -38359,7 +38458,7 @@
       "done": "เสร็จสิ้น",
       "elapsedMinutes": "{m} นาที {s} วินาที",
       "elapsedSeconds": "{n} วินาที",
-      "elsewhere": "กำลังตอบในแท็บอื่น",
+      "elsewhere": "กำลังตอบในเซสชันอื่น",
       "messageRestored": "ข้อความของคุณถูกกู้คืนแล้ว",
       "moreRunning": "{label} และอีก {count} รายการ",
       "noResponse": "ไม่มีการตอบสนองเป็นเวลา {n} วินาที",
@@ -38397,7 +38496,8 @@
       "dataAge": "ข้อมูลจาก {age} ที่ผ่านมา",
       "rerun": "รันอีกครั้ง",
       "stoppedAfter": "หยุดหลัง {n} ขั้นตอน ยังไม่สมบูรณ์ | หยุดหลัง {n} ขั้นตอน ยังไม่สมบูรณ์",
-      "stoppedIncomplete": "หยุดแล้ว ยังไม่สมบูรณ์"
+      "stoppedIncomplete": "หยุดแล้ว ยังไม่สมบูรณ์",
+      "stoppedElsewhere": "หยุดจากเซสชันอื่น"
     },
     "voice": {
       "allowTitle": "อนุญาตไมโครโฟน",
@@ -38451,6 +38551,7 @@
         "ask": "ถาม",
         "inputName": "ถาม {product}",
         "recentThreads": "แชตล่าสุด",
+        "recentChatName": "{title}, {detail}",
         "askEmpty": "พิมพ์คำถามหรือแนบรูปภาพเพื่อถาม",
         "askInWindow": "ถามในหน้าต่างลอย"
       },
@@ -38655,6 +38756,7 @@
       "summary": "พรอมต์สรุป",
       "full": "บทสนทนาทั้งหมด",
       "generating": "กำลังสร้างสรุป…",
+      "preparing": "กำลังเตรียมบทสนทนา…",
       "partial": "สรุป {used} รอบล่าสุดจากทั้งหมด {total} รอบ",
       "partialCut": "สรุปบางส่วนของรอบล่าสุดแล้ว เนื่องจากยาวเกินกว่าจะรวมไว้ทั้งหมด",
       "disclaimer": "ฟีเจอร์ทดลอง ตรวจสอบข้อความก่อนวาง ข้อมูลลับจะแสดงเป็น [redacted]",
@@ -38683,7 +38785,8 @@
       "incident": "เหตุการณ์",
       "details": "รายละเอียด",
       "repeated": "×{count}",
-      "repeatedName": "{count} ครั้งติดต่อกัน"
+      "repeatedName": "{count} ครั้งติดต่อกัน",
+      "noSteps": "ไม่มีขั้นตอนสำหรับคำตอบนี้"
     }
   },
   "llmObservability": {

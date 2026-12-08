@@ -169,7 +169,7 @@
           "note": "4695c80e8845a826"
         },
         "sre_agent": {
-          "name": "32523b0fb5766b89",
+          "name": "124674b166276205",
           "note": "09578ed121a00fad"
         },
         "workload_management": {
@@ -747,22 +747,22 @@
     },
     "capabilities": {
       "alert": {
-        "description": "912e0545dc933b4f",
+        "description": "9004e70cb83a7138",
         "prompt": "0f10a6acd2d8c690",
         "title": "0fd0bf350a56af51"
       },
       "dashboard": {
-        "description": "7112ca06dd4aca3c",
+        "description": "0237980c798e8d39",
         "prompt": "c3aa4365dbe07716",
         "title": "2e0cd7e01420ba6a"
       },
       "incident": {
-        "description": "50ba2b326459159f",
+        "description": "877599ecccb0d6f8",
         "prompt": "08faaf406fc93ba1",
         "title": "8574f89cfa87db89"
       },
       "query": {
-        "description": "5733f91136e6e006",
+        "description": "a006ab4f42144b04",
         "prompt": "8328bbd65dcc42ee",
         "title": "419133b48084fd07"
       }
@@ -7801,6 +7801,8 @@
       "undoUnconfirmed": "c436c0295c6074f9",
       "undoing": "62daa93abbe81f32",
       "undone": "927a2c0234683a5e",
+      "undoneCreate": "f71d7f026aa4b679",
+      "undoneMark": "dcccf568dff915d9",
       "you": "bb0347a468d97e98"
     },
     "agent": {
@@ -7853,7 +7855,7 @@
       "keysOpen": "00356d9a8d78179b",
       "keysOpenMac": "1612b87cb783241c",
       "madeRoom": "1f38393a6b8d9f02",
-      "minimised": "58cbfb15450fc165",
+      "minimised": "391c32a9d16baaf5",
       "moveCancelled": "2a1ae41bd480e1dd",
       "moveStarted": "96da49f31be48158",
       "narrower": "2165401820829c0d",
@@ -8026,8 +8028,19 @@
       "seconds": "08cc4d4ec73f6979",
       "showLess": "94ea9b1d33a02975",
       "showMore": "f5c9bd131486e793",
+      "summary": {
+        "after": "7b68fe5510851da3",
+        "disabled": "75081b593d15cf6e",
+        "enabled": "92c1cdfdf4cb9cf6",
+        "gone": "6386fae3e0955860",
+        "goneNoOrg": "0f55d40f4add6fc3",
+        "now": "fe18013d93d22f4f",
+        "object": "0c29eae62d8eaa52",
+        "what": "f8cf83a76a98df2d"
+      },
       "verb": {
         "create": "9a71eeca55e0800a",
+        "delete": "c861c083040399fb",
         "pause": "cf3b79aa94940991",
         "resume": "c9941ea6c4afd14f",
         "update": "b754cf254928594a"
@@ -8133,10 +8146,11 @@
       "seriesCount": "41a7022af5e8a989"
     },
     "claim": {
-      "citation": "bf5e70c2f0805cc7",
       "name": "b637c116e629899b",
-      "notAvailable": "e02f33b7bd60a710",
-      "range": "9522e720b9ee2134"
+      "sourceName": "663c2e82e54a04d6",
+      "sourceRange": "eceaad3ba83cd402",
+      "sources": "caf85b0888d78f1f",
+      "sourcesCount": "e272f4426857358c"
     },
     "client": {
       "copyManually": "f12421508e2e3a32",
@@ -8158,6 +8172,7 @@
       "mode": "96696ebb5f8db57f",
       "partial": "13b9a6fa1c69a9cb",
       "partialCut": "d27989c2f4d923c7",
+      "preparing": "e6870401247c5837",
       "regenerate": "1651031bf58d8eea",
       "summary": "f2fc539527547c20",
       "summaryIdle": "a5c377c3c5d334ac",
@@ -8183,6 +8198,7 @@
       "draftRestored": "b22e11b3de90d4a1",
       "draftStayed": "bf9760d700d5f2f5",
       "draftStayedUnnamed": "b57a62930513511e",
+      "editHelper": "f1cbdb2bf591db4f",
       "followUp": "281428aba1d85c26",
       "followUpAt": "6c8a3003e2f52a78",
       "goToRequest": "59aa808f86c03579",
@@ -8199,7 +8215,9 @@
           "agents": "279b44d2ab4b40c0",
           "alerts": "f62e9267d196c761",
           "dashboards": "a53bcafb67d960df",
+          "page": "b5658fc8edda24f9",
           "pipelines": "d1a8fffeb935847e",
+          "recent": "690dbe9dc0993c42",
           "streams": "bfd297afbf9e7430"
         },
         "kind": {
@@ -8221,6 +8239,8 @@
       "placeholderAt": "52bbba9c29c1868e",
       "plus": "a51ec5e25959ad81",
       "promptCap": "fe1d29688bd8bf2b",
+      "promptCount": "9fbe29bedb7b98ed",
+      "promptOver": "af12068f9aef9ad0",
       "queue": {
         "count": "997fdbb81688e0e7",
         "editItem": "c233b4a38b503bdb",
@@ -8236,6 +8256,7 @@
         "tooLong": "8de040b259b6b89e",
         "waiting": "b813f0285ee81959"
       },
+      "queueLabel": "891d4ef2928cc35a",
       "queued": "a1602ae91079640e",
       "queuedAlreadySentence": "3c4ec434945d4a0e",
       "queuedEdit": "464c4ffd019e1e96",
@@ -8262,6 +8283,7 @@
         "busyFor": "46b15b0b12410e9e",
         "creditsOut": "b331a169c8b50bfa",
         "decideAbove": "3c482ca676d25d45",
+        "editing": "2ed3fdcf20eff5fe",
         "escToStop": "4a2089f79dbd3abf",
         "howToAllow": "d99b451283a8f8b8",
         "managePaid": "59b4407027c70a3a",
@@ -8490,6 +8512,7 @@
       "addLogRow": "29acd2b6936ca7c3",
       "addPanel": "b1ca4f74cead5cdc",
       "addPreviewRow": "b467eaf907d0ea7c",
+      "addQuery": "a27eb0e638ed30f1",
       "addRecord": "29acd2b6936ca7c3",
       "addSeries": "3085ec901d3d2c82",
       "addSpan": "a2abf555943deedc",
@@ -8542,6 +8565,7 @@
       "title": {
         "dependency": "225e79fc01d8a599",
         "emptyResult": "a0aec837c7cfb507",
+        "panel": "84f0c8d94d40dee4",
         "setUpIngestion": "88f92b006ef2267a",
         "setUpTracing": "bc1fead76b999a20"
       },
@@ -9009,7 +9033,7 @@
       "announceFailed": "985f2e1e61bfb805",
       "announceNeedsYou": "ec90ae5f0609ac35",
       "announceReady": "39470d614dec8881",
-      "announceWorkingElsewhere": "2b6fb0daa1199319",
+      "announceWorkingElsewhere": "30b7fe9865ee3714",
       "answeringName": "5745515c997954f4",
       "answeringNameOpen": "1c217dc46c036b1f",
       "enterpriseName": "caf9717da45c4f72",
@@ -9093,13 +9117,13 @@
       "details": "45989de49fb7f66d",
       "download": "d6eafe8235910042",
       "downloadAll": "f7917eced9c2ee69",
+      "downloadAs": "4428881edbfe658b",
       "downloadFailed": "4b30b4ae1c10c349",
       "downloaded": "f0b0738f75b8bcd1",
       "draftTag": "ebf12ef47cf575b3",
       "empty": {
         "title": "269208e48532e4b9"
       },
-      "exportMarkdown": "f93cda430095d243",
       "filter": {
         "active": "6952019eca473db0",
         "agent": "11b39c93777e8f1f",
@@ -9290,28 +9314,42 @@
       "editSend": "f6f4688ff23d50c6",
       "editedFrom": "a7221576c41998b6",
       "evaluatedStamp": "116cd45986d2aea2",
+      "feedbackFailed": "2ea7aec0d4ff4ec4",
+      "feedbackReason": {
+        "other": "f97e9da0e3b879f0",
+        "tooSlow": "2d5fdc2b8a263f48",
+        "wrongData": "f49da509078d05b1",
+        "wrongQuery": "08894835228fd7b3"
+      },
       "fenceSource": "2847c7dc34df72a8",
       "firstVersion": "7257c750f341527c",
+      "helpful": "63c432db3ebb9aec",
       "imageRemoved": "aefde6d5342eb489",
       "latestVersion": "e2777acf57d7aac3",
       "linkCopied": "d12860c21e78baa5",
       "linkCopiedOrg": "336160eda6eb2216",
       "linkCopiedPrivate": "c3fad3bb5d497d25",
       "linkCopiedPublic": "43089eaf1e1fd906",
+      "loadingAnswer": "398d26e30d0b370b",
       "meta": "96651cb3da70a13c",
       "metaHandoff": "55f5a5988050b3d2",
       "more": "f8d46c2570e70736",
       "newTag": "18fdd549b2ed367a",
       "nextVersion": "0671058c0f46bec7",
+      "notHelpful": "3c4ebf31165b926a",
+      "notHelpfulBecause": "40a7fa4060642765",
       "olderHidden": "953395eeb50bc395",
       "openImage": "2b904b2084f5f0f3",
       "previousVersion": "21d886b74bc1abe1",
       "regenerate": "1651031bf58d8eea",
       "shareAnswer": "4b71223f4968e16c",
+      "showLess": "94ea9b1d33a02975",
+      "showMore": "f5c9bd131486e793",
       "tableName": "16d1c9050a0b32e8",
       "toAgent": "efe9b09f1d9872d7",
       "versionName": "c1cff92cd0305aab",
       "versionOf": "03e1f091f4a7d472",
+      "whatWentWrong": "3f5cd5dde41c30ac",
       "you": "08b041935798fbf6"
     },
     "name": "5d514a6add88da16",
@@ -9380,6 +9418,7 @@
       "newTab": "e0af5c0bc2457475",
       "open": "cc4486877b96d0f2",
       "openAll": "55fff09ab5fe4a25",
+      "openRange": "9529d435e02a891e",
       "openShort": "ea2100dc89ae9fe2",
       "run": "00d60e31a4e6b834",
       "running": "2487a138c578df28",
@@ -9532,6 +9571,7 @@
       "title": "60647476605fc4d0",
       "toolsHidden": "f06626617707ca56",
       "tooltip": "706ed7b819f1b113",
+      "turnedOffForOrg": "01d0bb903684e0af",
       "updateBlocked": "95acbcca7726d78b",
       "updateBlockedRow": "81b8429322dc06ad",
       "updateFailed": "93e87fd41a423cfe",
@@ -9588,8 +9628,8 @@
       "updated": "ca0b8086a1fb04ea"
     },
     "shell": {
-      "answeringElsewhere": "3297490805202f0f",
-      "answeringElsewherePolling": "3f11a2c3d1d41c0e",
+      "answeringElsewhere": "9ad22bf2d35aea1c",
+      "answeringElsewherePolling": "0c0d2da0a6e15bbe",
       "answeringHerePolling": "f557926b88448958",
       "approvalElsewhere": "0d3a50cdc17c32e4",
       "approvalNotAnswerableHere": "0d3a50cdc17c32e4",
@@ -9729,7 +9769,17 @@
       "streams": "6b316042014bb82b",
       "summary": "f416070fb1b21e9c",
       "window": "0bcc686f9c37249f",
-      "windowShowing": "2bc83a36a23b58d0"
+      "windowShowing": "2bc83a36a23b58d0",
+      "work": {
+        "changes": "39dcb78a56d5dc09",
+        "commands": "caa5d85ac8be6a9b",
+        "failed": "4852ef6edbd49d24",
+        "listed": "2a4ed763fc93f0a9",
+        "queries": "118ce9642f38cea0",
+        "schema": "fd381d0f2c968bf3",
+        "schemas": "9c444ea1f21d872f",
+        "tools": "b42cc36a1729e688"
+      }
     },
     "strip": {
       "review": "dcea8abbdff03524",
@@ -9742,7 +9792,6 @@
       "autoresolveRun": "04972de08af29238",
       "copyForAgent": "d015b92c39b44e1e",
       "copyForAgentBusy": "81b8429322dc06ad",
-      "delete": "93291d9c41dd9a5c",
       "download": "d6eafe8235910042",
       "downloadJson": "db1a21a0bc2ef8fb",
       "downloadMarkdown": "0e52f6b9d02515c5",
@@ -9758,7 +9807,6 @@
       "noOtherChats": "6882d86d2465862c",
       "notSaved": "22b3467c1ba90e48",
       "openAutoresolveRun": "95fe7393c85ec788",
-      "pin": "ff1cee74414621d8",
       "rename": "3064d79a295cefe4",
       "renameChat": "26076241b3226d1d",
       "renameFailed": "91a61bc58bc87178",
@@ -9779,7 +9827,6 @@
         "newChat": "db18382a249e0206",
         "openAs": "34a5075c645d5510"
       },
-      "unpin": "ee3c716130546a45",
       "windowsFull": "591a8ce145a176e7"
     },
     "threadsBar": {
@@ -9909,7 +9956,7 @@
       "done": "11a6767d5674c7e4",
       "elapsedMinutes": "e431a0cff3d314bb",
       "elapsedSeconds": "8e6df4a0a8206bb4",
-      "elsewhere": "3297490805202f0f",
+      "elsewhere": "9ad22bf2d35aea1c",
       "messageRestored": "8726cf50d5b3002f",
       "moreRunning": "a9a76c951785608d",
       "noResponse": "fa11830cd41060d5",
@@ -9928,6 +9975,7 @@
       "stopLabel": "b47ee02196716f6e",
       "stopped": "1a4f630ac1b69fd0",
       "stoppedAfter": "79c20d535ba20f1c",
+      "stoppedElsewhere": "991b5eb22668c100",
       "stoppedIncomplete": "74d3025b846b4460",
       "stoppedWithSteps": "7405c8ba2346aacc",
       "stopping": "bbe8574175aba84f",
@@ -9991,6 +10039,7 @@
       "hide": "8cadd41b1af503c9",
       "incident": "36a606d4886552e8",
       "items": "736ad44ae2e3ff21",
+      "noSteps": "78196682177ee06c",
       "openAlert": "5fd56f8cb8c56fc0",
       "openDashboard": "803f2313cdf44275",
       "openIncident": "1fc6226b6383f5ea",
@@ -10011,6 +10060,7 @@
         "askInWindow": "0f5b4fa762cea481",
         "fixedOff": "47a1a337b0a78129",
         "inputName": "eaa24d67abe7f8dc",
+        "recentChatName": "e88df64ceecae45d",
         "recentThreads": "2ccfecbca1011bad"
       },
       "prefill": {
@@ -10098,10 +10148,10 @@
     "window": {
       "close": "8b9de9c0c0a0b3b3",
       "dropSidebar": "cd6d2afea57d4112",
-      "dropTray": "20f082e96e6f93f0",
+      "dropTray": "d72e311c4ddaf4ac",
       "gripMove": "2d5e8095c85cfeeb",
       "gripResize": "3f7d17de4b5625f6",
-      "minimise": "42b6fa40c6118446",
+      "minimise": "ab8c3af14fb614b6",
       "moveKeyboard": "45f78591dedca0c1",
       "moveModeHint": "2a37c5457abe16df",
       "name": "265fa0c08a5e6d91",
@@ -10141,6 +10191,7 @@
     },
     "greeting": "51b0dd8d87027b8e",
     "greetingNamed": "8f2bf6498c0afa52",
+    "homeTagline": "9a8ad221d6918261",
     "placeholder": "786d2c9bd6395091",
     "tagline": "c9d4d9fa252ea3b8"
   },
@@ -11412,6 +11463,7 @@
       "writeValueSet": "35c75c5dcadc0a5e"
     },
     "connectionPicker": {
+      "addToolset": "c43d62f83ab608fc",
       "chooseOne": "c7613929f2fcfd8e",
       "docs": "1812617253918394",
       "noneYet": "4a66760a89ea0711",
@@ -12381,6 +12433,7 @@
   "commandPalette": {
     "actions": "4759498ac2a719c6",
     "allTypes": "a52ace420f2175d0",
+    "askAutobot": "1721709ba7b4b5e8",
     "capped": "813d0befc1c9d4dd",
     "clearRecent": "4cf1529e6f624067",
     "emptyHelp": "1acfcac58d315783",
@@ -14844,14 +14897,16 @@
     "owner": "4b1b8aa3608a26da",
     "pagination": "7b3f674b625e7226",
     "panelContainer": {
+      "actionsFor": "bc0d30cf9fce2f2c",
       "addAnnotations": "cef84932bd0f98d2",
       "dependentAdhocVariableWarning": "a49d6008392505a5",
+      "editPanel": "dd2c3785b8e1c885",
       "exitAnnotationsMode": "f7926a15fd7336d3",
       "exploreAddToDashboard": "81c5e9c7bb53cc85",
       "exploreCreateAlert": "a7aa98743fde8426",
       "pleaseWait": "2dfd888fdd5e8018",
       "redirectingToLogs": "11687f03a8f7d474",
-      "refreshCacheReload": "2ac4f8a9601ba6c7",
+      "refreshCacheReload": "d1ddf06136da9a72",
       "showLegends": "c1954dafcf36b6b6"
     },
     "panelDraft": {
@@ -14864,13 +14919,14 @@
       "leaveMessageDiscardOnly": "15fc0972b15950bc",
       "leaveMessageNoDraft": "f52b2524789ebab9",
       "leaveTitle": "44e4660b5596bd91",
-      "panelActionsDot": "88466df69951dc76",
+      "panelActionsDot": "bd686a210065b8db",
       "panelDeleted": "a91c6bb862b8ecfd",
       "panelDot": "6a1c2a0d34bfca6c",
       "panelMissingOnSave": "3acc7cca019a070b",
       "restoreMessage": "5229790c9163ca91",
       "restoreTitle": "be738438f6ab898c",
       "startFresh": "652aceea790a47a6",
+      "tabMissingOnSave": "56fa4c649caddc1e",
       "variablesSkipped": "5a6241881d321fb2"
     },
     "panelError": "15ae393ab2332845",
@@ -17371,6 +17427,11 @@
     "pillSnmpTraffic": "8dc6240ec4657a7c",
     "pillSnmpTraps": "c81c3fb67315a30b",
     "pillSnmpUptime": "d63ab4711473b039",
+    "pillVmwareDatastores": "7b180047ed9121ac",
+    "pillVmwareHostCpu": "aee424d706820441",
+    "pillVmwareHostMemory": "4cc218b8e49a7bf8",
+    "pillVmwareVmCpu": "b36ef12b0d496ca9",
+    "pillVmwareVmMemory": "b61c89e1df7f366d",
     "redfishConfigDesc": "5b76fd6fa1d82524",
     "redfishConfigNote": "90fb26a088797bc1",
     "redfishConfigTitle": "1e2260346bbb085a",
@@ -17458,7 +17519,49 @@
     "snmpV3UserHelp": "580d9ff873e65392",
     "snmpV3UserLabel": "e3b89e9d33f88e52",
     "snmpVerifyDesc": "6310a8cfbfcc25d6",
-    "snmpVerifyNote": "170c7d8c6b0099ec"
+    "snmpVerifyNote": "170c7d8c6b0099ec",
+    "vmwareConfigDesc": "d1b639d5143998d9",
+    "vmwareConfigNote": "ed15cea558868ca7",
+    "vmwareConfigTitle": "aa92efd933fb4f40",
+    "vmwareDashboardBadge": "b15912c322c148c6",
+    "vmwareDockerInstallNote": "6d7dac893d1ac0ca",
+    "vmwareFixBody": "7e4cffdfc0a79e0b",
+    "vmwareFixTitle": "2e6615b06804581f",
+    "vmwareInstallDesc": "a55f4fa3780360f9",
+    "vmwareInstallTitle": "9dc91387dda74b67",
+    "vmwareK8sInstallNote": "deda4108e94a874a",
+    "vmwareLinuxInstallNote": "01fcada953f15479",
+    "vmwareLoginRequired": "7cd2cc65424d4cdc",
+    "vmwareManualHint": "aec2032db0f56a16",
+    "vmwareOpenDashboard": "313cb5223082f894",
+    "vmwareRunDesc": "1273d2dc5936f686",
+    "vmwareRunNote": "e7b19d4bfb4bf245",
+    "vmwareRuntime": "b26aa3c0869dd18b",
+    "vmwareSelfSignedInstallNote": "6f127f55182f7c12",
+    "vmwareSelfSignedNote": "c98813c10ef68807",
+    "vmwareSelfSignedVariant": "b2e7544234a685a4",
+    "vmwareSyslogDesc": "21c3228bf22739be",
+    "vmwareSyslogNote": "658414807039337c",
+    "vmwareSyslogTitle": "ccf445f7ee9c97dc",
+    "vmwareTagline": "237d17dec71b6985",
+    "vmwareTroubleAuthA": "3959920f8de3afd0",
+    "vmwareTroubleAuthQ": "47af1683393265ed",
+    "vmwareTroubleCertA": "ee3fee9df38313a8",
+    "vmwareTroubleCertQ": "d205e67f3d97d709",
+    "vmwareTroubleDiskA": "2e75af76919885f9",
+    "vmwareTroubleDiskQ": "a066c0684565b933",
+    "vmwareTroubleSessionsA": "b280db1c4688d38b",
+    "vmwareTroubleSessionsQ": "d0ff96a47b1df3b4",
+    "vmwareTroubleSyslogA": "8db833d0332460d5",
+    "vmwareTroubleSyslogQ": "09d2275d45181371",
+    "vmwareUninstallLabel": "21d14f629f98b2dd",
+    "vmwareUsernameHelp": "001e22fd3753d367",
+    "vmwareUsernameLabel": "e3b89e9d33f88e52",
+    "vmwareVcenterHelp": "3c4a751c2c7e3479",
+    "vmwareVcenterLabel": "c05357809183c2b4",
+    "vmwareVerifiedVariant": "7ba471fa23d24884",
+    "vmwareVerifyDesc": "cfd3453116eca0d4",
+    "vmwareVerifyNote": "8ef7df38f7c75aac"
   },
   "drillDown": {
     "atLeast": "e4acb4ebacae154a",
@@ -19453,7 +19556,6 @@
       },
       "creditsUsedUp": "cf24900416efbb46",
       "firstRun": {
-        "note": "020dfc704bf1512b",
         "title": "0402d7283d0d1f77"
       },
       "flapping": "6b44504d5f3f94c8",
@@ -23411,6 +23513,7 @@
     },
     "visualizeLogsQuery": {
       "fixErrorsAndRetry": "e0fa7e73ce02634d",
+      "histogramQueryUnavailable": "b4e74e45b3d57fdf",
       "selectAllNotSupported": "b803e03bfb4665f3"
     },
     "wildcardValuePopover": {
@@ -23578,7 +23681,7 @@
     "allSettings": "04d2e8f940a5c79c",
     "ariaCurrentPage": "2d08785a69ca2665",
     "ariaWithNotifications": "7fc82c75d66711e7",
-    "autoInvestigate": "32523b0fb5766b89",
+    "autoInvestigate": "124674b166276205",
     "autoobserve": "ad20fc33990fe784",
     "autoresolve": "464fc00eaabcf4f7",
     "billings": "3ac8bbca9a74cfbd",
@@ -27642,7 +27745,7 @@
     "custom": "494ca78f7374e46f",
     "dataViewCapped": "7325c4012766274e",
     "dataViewEmpty": "492230ebfdb52619",
-    "deletePanel": "94ef8739c0021cf6",
+    "deletePanel": "b16f6855b1334582",
     "deletePanelMessage": "7a2ebb2ec0d8f080",
     "deletePanelTitle": "94ef8739c0021cf6",
     "discard": "eb1a70e39274bb76",
@@ -27650,7 +27753,7 @@
     "downloadAsJSON": "359f1158464e1070",
     "dragToAxis": "d7aa3832895cf0c1",
     "duplicate": "02cdaabfca805d6a",
-    "editLayout": "6b609d9fa071727b",
+    "editLayout": "e73b0adc4bae0acd",
     "editPanel": "446f200921c160c1",
     "enrichmentTableAlertUnsupported": "e5b242ab1635882d",
     "exampleCharts": "b3f9eaceeae0fe6e",
@@ -27658,7 +27761,7 @@
     "filters": "546ebb8eb993ea56",
     "firstColumn": "3e287123e00c54be",
     "fullScreen": "674fe2acd0d5f47b",
-    "goToLogs": "7618d88e3e25763f",
+    "goToLogs": "5b5b4a6db73e402b",
     "hostmapEntity": "2ed3bb60c9af0477",
     "hostmapGroupBy": "956a51f6b098a41b",
     "hostmapValue": "8e37953d23daca5f",
@@ -27741,7 +27844,7 @@
     },
     "movePanelMessage": "719e8d8520b1bfe1",
     "movePanelTitle": "7e440e237e796720",
-    "moveToAnotherTab": "31a0861a4e117ff9",
+    "moveToAnotherTab": "2a77d64f40e91792",
     "name": "6d5d76df7c637511",
     "namePlaceholder": "e6b5834bf49efe92",
     "noData": "af75117dfbb0edb7",
@@ -27772,7 +27875,7 @@
     "previewData": "cec3a9b89b2e3913",
     "previewView": "bba9db4d6467fb35",
     "promQL": "b480c1c74e687b1a",
-    "queryInspector": "137ea027e182fe16",
+    "queryInspector": "cc5c1ceffa5c922d",
     "refresh": "0e91610117029a62",
     "refreshPanel": "ed13dfb15dd9127c",
     "refreshToApplyVariables": "313f2c3169259c79",

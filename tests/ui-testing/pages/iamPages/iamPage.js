@@ -518,7 +518,7 @@ export class IamPage {
      * Returns true when the SRE Agent system-account row is present in the
      * service accounts table. The SRE Agent row is identified by the
      * static `service-accounts-system-account-label` data-test (added on the
-     * "AI SRE Agent" label inside the email cell when row.is_system is true).
+     * system-account label inside the email cell when row.is_system is true).
      */
     async sreAgentSystemAccountExists() {
         return (await this.systemAccountLabel.count()) > 0;

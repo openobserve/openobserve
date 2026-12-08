@@ -19,6 +19,7 @@ import { ref } from "vue";
 import { gt } from "@/types/i18n";
 import { usePanelDrilldown } from "./usePanelDrilldown";
 import { filtersWhere } from "@/utils/dashboard/chartPointExplore";
+import { OTHERS_BREAKDOWN_VALUE } from "@/utils/dashboard/sqlProcessData";
 
 const appConfig = vi.hoisted(() => ({ isEnterprise: "false" }));
 vi.mock("@/aws-exports", () => ({ default: appConfig }));
@@ -55,6 +56,20 @@ vi.mock("@/composables/useParser", async (importOriginal) => {
         return parser;
       },
     }),
+  };
+});
+
+// Lets a spec make the WHERE scan throw once the menu has opened, as a failed chunk load would.
+const sqlComplexity = vi.hoisted(() => ({ throwFromCall: Infinity, calls: 0 }));
+vi.mock("@/utils/query/sqlComplexity", async (importOriginal) => {
+  const actual: any = await importOriginal();
+  return {
+    ...actual,
+    stripWherePredicate: (...args: any[]) => {
+      sqlComplexity.calls += 1;
+      if (sqlComplexity.calls >= sqlComplexity.throwFromCall) throw new Error("chunk failed");
+      return actual.stripWherePredicate(...args);
+    },
   };
 });
 
@@ -1263,6 +1278,149 @@ describe("usePanelDrilldown point menu", () => {
       deps.panelSchema.value.queries = [q];
       await api.explorePoint({ ...lineClick, seriesIndex: 0 });
       expect(String(api.pointExplore.value?.logs.detail)).toBe("00:05–00:10 · service=cart");
+    });
+  });
+
+  describe("issue #17437: View logs says when the panel filter is not applied", () => {
+    const NOTE = "panel filter not applied";
+    const customDeps = (sql: string) => {
+      const deps = makeDeps();
+      (deps.panelSchema.value.queries[0] as any).customQuery = true;
+      deps.panelSchema.value.queries[0].query = sql;
+      deps.metadata.value = { queries: [{ query: sql }] } as any;
+      return deps;
+    };
+    const logsDetail = async (deps: ReturnType<typeof makeDeps>) => {
+      const api = (lastApi = usePanelDrilldown(deps as any));
+      await api.explorePoint(lineClick);
+      await flushPromises();
+      expect(api.pointExplore.value?.logs.state).toBe("enabled");
+      return String(api.pointExplore.value?.logs.detail);
+    };
+    const schemaWhere = (where: string) =>
+      resultSchemaMock.mockResolvedValue({ data: { where_clause: where, where_by_stream: {} } });
+
+    it.each([
+      [
+        "a CTE",
+        `WITH t AS (SELECT * FROM "app" WHERE env = 'prod') SELECT histogram(_timestamp) AS x_axis_1, service AS breakdown_1 FROM t GROUP BY x_axis_1, breakdown_1`,
+      ],
+      [
+        "a subquery",
+        `SELECT histogram(_timestamp) AS x_axis_1, service AS breakdown_1 FROM (SELECT * FROM "app" WHERE env = 'prod') GROUP BY x_axis_1, breakdown_1`,
+      ],
+      [
+        "a UNION",
+        `SELECT histogram(_timestamp) AS x_axis_1, service AS breakdown_1 FROM "app" WHERE env = 'prod' GROUP BY x_axis_1, breakdown_1 UNION ALL SELECT histogram(_timestamp) AS x_axis_1, service AS breakdown_1 FROM "app" WHERE env = 'dev' GROUP BY x_axis_1, breakdown_1`,
+      ],
+    ])("notes it on %s panel, whose WHERE result_schema leaves empty", async (_, sql) => {
+      schemaWhere("");
+      expect(await logsDetail(customDeps(sql))).toContain(NOTE);
+      expect(resultSchemaMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("notes it when the result_schema lookup fails", async () => {
+      resultSchemaMock.mockRejectedValue(new Error("boom"));
+      const deps = customDeps(
+        `SELECT histogram(_timestamp) AS x_axis_1, service AS breakdown_1 FROM "app" WHERE env = 'prod' GROUP BY x_axis_1, breakdown_1`,
+      );
+      expect(await logsDetail(deps)).toContain(NOTE);
+    });
+
+    it("applies a plain query's WHERE with no note, and the drawer reads it from the cache", async () => {
+      schemaWhere("env = 'prod'");
+      const deps = customDeps(
+        `SELECT histogram(_timestamp) AS x_axis_1, service AS breakdown_1 FROM "app" WHERE env = 'prod' GROUP BY x_axis_1, breakdown_1`,
+      );
+      expect(await logsDetail(deps)).toBe("00:05–00:10 · service=cart");
+      await lastApi.ensureDrilldownSchema(0, true, 0);
+      expect(lastApi.panelBaseWhere.value).toBe("env = 'prod'");
+      expect(resultSchemaMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("notes it when result_schema returns no WHERE for a plain query that has one", async () => {
+      schemaWhere("");
+      const deps = customDeps(
+        `SELECT histogram(_timestamp) AS x_axis_1, service AS breakdown_1 FROM "app" WHERE env = 'prod' GROUP BY x_axis_1, breakdown_1`,
+      );
+      expect(await logsDetail(deps)).toContain(NOTE);
+    });
+
+    it("notes a subquery's inner WHERE even when result_schema returns the outer one", async () => {
+      schemaWhere("level = 'error'");
+      const deps = customDeps(
+        `SELECT histogram(_timestamp) AS x_axis_1, service AS breakdown_1 FROM (SELECT * FROM "app" WHERE env = 'prod') WHERE level = 'error' GROUP BY x_axis_1, breakdown_1`,
+      );
+      expect(await logsDetail(deps)).toContain(NOTE);
+    });
+
+    const deepSql = (where: string) =>
+      `SELECT histogram(_timestamp) AS x_axis_1, service AS breakdown_1, ${"(".repeat(14)}1${")".repeat(14)} AS deep FROM "app" WHERE ${where} GROUP BY x_axis_1, breakdown_1`;
+
+    it("trusts the server's WHERE for a query too deep to parse", async () => {
+      schemaWhere("env = 'prod'");
+      expect(await logsDetail(customDeps(deepSql("env = 'prod'")))).not.toContain(NOTE);
+    });
+
+    it("notes it for a query too deep to parse when the server returns no WHERE", async () => {
+      schemaWhere("");
+      expect(await logsDetail(customDeps(deepSql("env = 'prod'")))).toContain(NOTE);
+    });
+
+    it("keeps the open menu when the note's lookup throws", async () => {
+      let settle: (value: unknown) => void = () => undefined;
+      resultSchemaMock.mockReturnValue(new Promise((resolve) => (settle = resolve)));
+      const deps = customDeps(
+        `SELECT histogram(_timestamp) AS x_axis_1, service AS breakdown_1 FROM "app" WHERE env = 'prod' GROUP BY x_axis_1, breakdown_1`,
+      );
+      const api = (lastApi = usePanelDrilldown(deps as any));
+      await api.explorePoint(lineClick);
+      expect(menuOpen(deps)).toBe(true);
+      const callsBefore = sqlComplexity.calls;
+      sqlComplexity.throwFromCall = callsBefore + 1;
+      const unhandled = vi.fn();
+      process.on("unhandledRejection", unhandled);
+      try {
+        settle({ data: { where_clause: "", where_by_stream: {} } });
+        await flushPromises();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(sqlComplexity.calls).toBeGreaterThan(callsBefore);
+        expect(unhandled).not.toHaveBeenCalled();
+        expect(menuOpen(deps)).toBe(true);
+        expect(String(api.pointExplore.value?.logs.detail)).not.toContain(NOTE);
+      } finally {
+        process.off("unhandledRejection", unhandled);
+        sqlComplexity.throwFromCall = Infinity;
+      }
+    });
+
+    it("opens the menu before the result_schema lookup settles, then adds the note", async () => {
+      let settle: (value: unknown) => void = () => undefined;
+      resultSchemaMock.mockReturnValue(new Promise((resolve) => (settle = resolve)));
+      const deps = customDeps(
+        `SELECT histogram(_timestamp) AS x_axis_1, service AS breakdown_1 FROM (SELECT * FROM "app" WHERE env = 'prod') GROUP BY x_axis_1, breakdown_1`,
+      );
+      const api = (lastApi = usePanelDrilldown(deps as any));
+      await api.explorePoint(lineClick);
+      expect(menuOpen(deps)).toBe(true);
+      expect(String(api.pointExplore.value?.logs.detail)).not.toContain(NOTE);
+      settle({ data: { where_clause: "", where_by_stream: {} } });
+      await flushPromises();
+      expect(String(api.pointExplore.value?.logs.detail)).toContain(NOTE);
+    });
+
+    it("skips the lookup and the note for a query with no WHERE", async () => {
+      expect(await logsDetail(makeDeps())).not.toContain(NOTE);
+      expect(resultSchemaMock).not.toHaveBeenCalled();
+    });
+
+    it("notes the top-N 'others' segment as series not filtered", async () => {
+      const deps = makeDeps();
+      deps.panelData.value.options.series[0].originalSeriesName = OTHERS_BREAKDOWN_VALUE;
+      const api = (lastApi = usePanelDrilldown(deps as any));
+      await api.explorePoint({ ...lineClick, seriesName: OTHERS_BREAKDOWN_VALUE });
+      expect(api.pointExplore.value?.target.filters).toEqual([]);
+      expect(String(api.pointExplore.value?.logs.detail)).toContain("series not filtered");
     });
   });
 });

@@ -595,6 +595,7 @@ mod tests {
     use super::*;
     use crate::datafusion::{
         datasource::empty_table::NewEmptyTable, distributed::codec::get_physical_extension_codec,
+        physical_optimizer::leader_scan_check::has_empty_exec,
     };
 
     // DataFusion rejects an AggregateExec with neither grouping nor aggregates.
@@ -1209,18 +1210,6 @@ mod tests {
         }
     }
 
-    fn count_bare_new_empty_execs(plan: &Arc<dyn ExecutionPlan>) -> usize {
-        if plan.is::<RemoteScanExec>() {
-            return 0;
-        }
-        let own = usize::from(plan.is::<NewEmptyExec>());
-        own + plan
-            .children()
-            .into_iter()
-            .map(count_bare_new_empty_execs)
-            .sum::<usize>()
-    }
-
     // RightSemi/RightAnti/RightMark only come from swapping the left-side join, so they share its
     // SQL.
     fn join_type_queries(join_type: JoinType) -> Vec<String> {
@@ -1337,7 +1326,7 @@ mod tests {
                 "unhandled {join}: {context}"
             );
         }
-        assert_eq!(count_bare_new_empty_execs(&plan), 0, "{context}");
+        assert!(!has_empty_exec(&plan).unwrap(), "{context}");
         assert!(decode_every_remote_scan(&ctx, &plan) >= 2, "{context}");
         if let Err(e) = check_plan_tree_sanity(&plan, &ctx.state().config_options().optimizer) {
             panic!("{e}: {context}");

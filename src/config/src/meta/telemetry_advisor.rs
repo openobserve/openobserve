@@ -17,7 +17,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::self_reporting::{protected_streams::is_read_protected_stream, usage::is_system_stream};
+use super::{
+    self_reporting::{protected_streams::is_read_protected_stream, usage::is_system_stream},
+    stream::StreamType,
+};
 
 /// Measurements: volumes, field sizes, query references and run summaries.
 pub const FACTS_STREAM: &str = "_o2_advisor_facts";
@@ -31,6 +34,13 @@ pub const FREQUENCY_CHOICES_MINUTES: [i32; 4] = [360, 720, 1440, 10_080];
 pub const WINDOW_CHOICES_DAYS: [i32; 4] = [7, 30, 60, 90];
 /// How long one org's run may take, counted from its claim.
 pub const RUN_BUDGET_SECS: i64 = 3600;
+/// Every reader of query history keeps rows without a type: searches written before types existed.
+pub const SELF_SEARCH_FILTER: &str = "(search_type IS NULL OR search_type <> 'telemetry_advisor')";
+/// Stream types the Advisor lists and judges.
+pub const ANALYSED_STREAM_TYPES: [StreamType; 3] =
+    [StreamType::Logs, StreamType::Metrics, StreamType::Traces];
+/// Kinds of saved object no extractor reads, named in every judgment that rests on saved objects.
+pub const NOT_CHECKED_OBJECT_KINDS: [&str; 2] = ["anomaly_detection", "saved_views"];
 
 /// A partial config update: an absent field keeps its stored value, and a typo is refused.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, utoipa::ToSchema)]
@@ -56,10 +66,13 @@ pub struct RunResponse {
 }
 
 /// What a fact row records; append only, since stored rows carry the name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FactKind {
     RunSummary,
+    StreamVolume,
+    FieldRefs,
+    ObjectRefs,
 }
 
 /// One per run, written last, so its absence means the run did not finish.
@@ -75,6 +88,158 @@ pub struct RunSummary {
     pub duration_ms: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+}
+
+/// The columns every per-stream fact and finding row starts with.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RowHead {
+    pub _timestamp: i64,
+    pub run_id: String,
+    pub region: String,
+    pub stream_type: StreamType,
+    pub stream_name: String,
+}
+
+/// A stream's volume and use as of one run; `measured_at` stays old when a run copied it forward.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct StreamVolume {
+    pub measured_at: i64,
+    pub bytes: f64,
+    pub compressed_bytes: f64,
+    pub rows: i64,
+    pub data_from: i64,
+    pub data_to: i64,
+    pub bytes_per_day: f64,
+    pub rows_per_day: f64,
+    pub field_count: u64,
+    /// Searches that read the stream in the effective window.
+    pub query_count: u64,
+    /// Start of the last day with a search, 0 when none was seen.
+    pub last_queried_at: i64,
+    /// The effective window: the setting, the history read so far and the stream's age.
+    pub history_days: u32,
+    /// Checked saved objects that read the stream, parsed or matched as text.
+    pub object_refs: u64,
+}
+
+/// How a query uses a stream or a field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RefRole {
+    /// The query reads the stream; the row's field is empty.
+    Stream,
+    Filter,
+    /// Grouped, aggregated or sorted on.
+    Group,
+    Select,
+    /// The stream's searches whose text could not be parsed into fields.
+    Unparsed,
+    /// Searches past the per-day read limit; the row has no stream.
+    NotRead,
+}
+
+/// Searches of one day that used a field in one role; a reader takes each day's latest row set.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FieldRefs {
+    pub field: String,
+    pub role: RefRole,
+    /// Start of the day read, which is also the chunk the row belongs to.
+    pub day: i64,
+    pub queries: u64,
+}
+
+/// One saved object that reads a stream, as the last run found it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ObjectRef {
+    pub object_kind: String,
+    pub object_id: String,
+    pub object_name: String,
+    pub folder_id: String,
+    /// Fields its parsed queries name, comma-joined.
+    pub fields: String,
+    /// False when only an unparsed query names the stream.
+    pub parsed: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FindingKind {
+    UnusedStream,
+    IndexRemove,
+    FieldCount,
+}
+
+impl FindingKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::UnusedStream => "unused_stream",
+            Self::IndexRemove => "index_remove",
+            Self::FieldCount => "field_count",
+        }
+    }
+}
+
+impl std::str::FromStr for FindingKind {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "unused_stream" => Ok(Self::UnusedStream),
+            "index_remove" => Ok(Self::IndexRemove),
+            "field_count" => Ok(Self::FieldCount),
+            other => Err(format!("unknown finding kind {other}")),
+        }
+    }
+}
+
+/// A judgment of one run, recomputed every run.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct Finding {
+    pub kind: FindingKind,
+    /// `kind/stream_type/stream/field`, the key an ignore matches.
+    pub finding_key: String,
+    /// Empty for a finding about the whole stream.
+    pub field: String,
+    pub est_bytes_per_day: f64,
+    pub est_rows_per_day: f64,
+    pub window_days: u32,
+    pub evidence: String,
+    pub blind_spots: String,
+    /// Kinds of saved object the judgment could not check, comma-joined.
+    pub not_checked: String,
+    /// Saved-object queries in the org that could not be parsed.
+    pub unparsed_objects: u64,
+    pub measured_at: i64,
+}
+
+pub fn finding_key(
+    kind: FindingKind,
+    stream_type: StreamType,
+    stream: &str,
+    field: &str,
+) -> String {
+    format!("{}/{stream_type}/{stream}/{field}", kind.as_str())
+}
+
+/// A stored row: the head's columns, then the kind's own; a body key never shadows the head.
+pub fn stored_row<B: Serialize>(
+    head: &RowHead,
+    kind: Option<FactKind>,
+    body: &B,
+) -> serde_json::Value {
+    let mut row = serde_json::to_value(head).unwrap_or_default();
+    if let (Some(row), serde_json::Value::Object(body)) = (
+        row.as_object_mut(),
+        serde_json::to_value(body).unwrap_or_default(),
+    ) {
+        if let Some(kind) = kind {
+            row.insert("kind".to_string(), serde_json::json!(kind));
+        }
+        for (key, value) in body {
+            row.entry(key).or_insert(value);
+        }
+    }
+    row
 }
 
 pub fn is_advisor_stream(stream_name: &str) -> bool {
@@ -107,6 +272,42 @@ mod tests {
             stream::SESSION_REPLAY_RESOURCES_STREAM,
         },
     };
+
+    #[test]
+    fn the_self_search_filter_names_the_advisor_search_type() {
+        let name = crate::meta::search::SearchEventType::TelemetryAdvisor.to_string();
+        assert!(SELF_SEARCH_FILTER.contains(&format!("<> '{name}'")));
+    }
+
+    #[test]
+    fn a_stored_row_carries_the_head_the_kind_and_the_body() {
+        let head = RowHead {
+            _timestamp: 7,
+            run_id: "r1".into(),
+            region: "us".into(),
+            stream_type: StreamType::Logs,
+            stream_name: "app".into(),
+        };
+        let body = FieldRefs {
+            field: "level".into(),
+            role: RefRole::Filter,
+            day: 86_400_000_000,
+            queries: 3,
+        };
+        let row = stored_row(&head, Some(FactKind::FieldRefs), &body);
+        assert_eq!(row["kind"], "field_refs");
+        assert_eq!(row["stream_type"], "logs");
+        assert_eq!(row["role"], "filter");
+        assert_eq!(
+            serde_json::from_value::<FieldRefs>(row.clone()).unwrap(),
+            body
+        );
+        assert_eq!(serde_json::from_value::<RowHead>(row).unwrap(), head);
+        assert_eq!(
+            finding_key(FindingKind::IndexRemove, StreamType::Logs, "app", "k8s_pod"),
+            "index_remove/logs/app/k8s_pod"
+        );
+    }
 
     #[test]
     fn advisor_streams_carry_the_reserved_prefix() {

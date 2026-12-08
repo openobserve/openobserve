@@ -32,6 +32,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :anchor="quickAnchor"
       side="bottom"
       align="start"
+      :collision-padding="8"
       :z-index="zIndex"
       :aria-label="t('assistant.share.title')"
       :content-class="quickWidth"
@@ -45,7 +46,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :sid="sid"
         :share="current"
         :running="running"
-        :public-links="capability.publicLinks"
+        :public-links="publicLinks"
         :public-max-expiry-days="capability.publicMaxExpiryDays"
         :redact-attachments="redactAttachments"
         :has-attachments="attachments"
@@ -120,6 +121,7 @@ import ODropdownItem from "@/lib/overlay/Dropdown/ODropdownItem.vue";
 import OPopover from "@/lib/overlay/Popover/OPopover.vue";
 import type { ShareView } from "@/services/ai_chat_share";
 import { chatSharesQuery } from "@/services/ai_chat_share.queries";
+import { assistantSettingsQuery } from "@/services/assistant_settings.queries";
 import { useI18nTyped, type I18nKey } from "@/types/i18n";
 
 import AssistantShareQuick from "./AssistantShareQuick.vue";
@@ -185,6 +187,13 @@ const sharesRead = useQuery(() =>
       stored.value,
   }),
 );
+// Members read only `{enabled}` (null here), so only an admin's policy can hide the option up front.
+const policy = useQuery(() =>
+  Object.assign(assistantSettingsQuery(org.value), { enabled: !!org.value && open.value }),
+);
+const publicLinks = computed(
+  () => capability.value.publicLinks && policy.data.value?.public_sharing !== false,
+);
 const shares = computed<ShareView[]>(() => {
   const list = sharesRead.data.value ?? [];
   const fresh = created.value?.session_id === props.sid ? created.value : null;
@@ -226,7 +235,7 @@ const settingsProps = computed(() => ({
   share: anotherLink.value ? null : current.value,
   cancelable: anotherLink.value,
   running: running.value,
-  publicLinks: capability.value.publicLinks,
+  publicLinks: publicLinks.value,
   publicMaxExpiryDays: capability.value.publicMaxExpiryDays,
   redactAttachments: redactAttachments.value,
   hasAttachments: attachments.value,
