@@ -16,7 +16,7 @@
 import { maskedSpanEnd, stripCommentLines, stripSqlComments } from "@/utils/query/sqlComments";
 import { maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
 import type { ParsedSQLResult } from "@/ts/interfaces";
-import { unwrapStatement } from "@/utils/query/freeTextFilter";
+import { unwrapStatement } from "@/utils/query/sqlBrackets";
 
 export type TracesSqlShape = "spans" | "traces" | "rows";
 

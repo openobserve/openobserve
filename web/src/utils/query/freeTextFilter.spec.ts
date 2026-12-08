@@ -31,11 +31,11 @@ import {
   suggestRecovery,
   staysSqlStatement,
   tokenLimitsFromConfig,
-  unwrapStatement,
   type FreeTextContext,
   type StreamWithSchema,
   type TextSearchTarget,
 } from "@/utils/query/freeTextFilter";
+import { unwrapStatement } from "@/utils/query/sqlBrackets";
 import { addSpacesToOperators } from "@/utils/queryUtils";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 import useStreams from "@/composables/useStreams";

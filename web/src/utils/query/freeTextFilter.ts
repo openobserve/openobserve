@@ -20,6 +20,7 @@ import { addSpacesToOperators } from "@/utils/queryUtils";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
 import { maxParenDepth, SQL_PARSE_MAX_DEPTH } from "@/utils/query/sqlComplexity";
 import { maskedSpanEnd, stripCommentLines } from "@/utils/query/sqlComments";
+import { skipLeadingBrackets, unwrapStatement } from "@/utils/query/sqlBrackets";
 
 export { stripCommentLines };
 
@@ -407,18 +408,6 @@ export function looksLikeSqlStatement(raw: string, lookup?: StreamLookup): boole
   return !isSentenceShaped(text, lookup.fieldsOf(stream));
 }
 
-/** Strips outer brackets only when one pair wraps the whole text; `(a) > 0` and unclosed text stay as they are. */
-export function unwrapStatement(raw: string): string {
-  let text = raw;
-  for (;;) {
-    const open = skipTrivia(text, 0, false);
-    if (open === null || text[open] !== "(") return text;
-    const close = matchingBracket(text, open);
-    if (close === null || !onlyTriviaAfter(text, close + 1)) return text;
-    text = text.slice(open + 1, close);
-  }
-}
-
 // A bare keyword prefix, or one still followed by a FROM, is a keyword being typed; `w = 1` is a filter.
 export function isKeywordBeingTyped(text: string): boolean {
   const rest = KEYWORD_PREFIX.exec(text)?.[1];
@@ -678,38 +667,6 @@ function lex(raw: string, dashWords: boolean): Lexed[] | null {
     i = lexed.end;
   }
   return mergeCaseSpans(mergeParenSpans(tokens, raw), raw);
-}
-
-function matchingBracket(raw: string, open: number): number | null {
-  let depth = 0;
-  let i = open;
-  while (i < raw.length) {
-    const end = maskedSpanEnd(raw, i);
-    if (end !== null) {
-      i = end;
-      continue;
-    }
-    if (raw[i] === "(") depth++;
-    else if (raw[i] === ")" && --depth === 0) return i;
-    i++;
-  }
-  return null;
-}
-
-function skipLeadingBrackets(raw: string): string {
-  let i = 0;
-  for (;;) {
-    const next = skipTrivia(raw, i, false);
-    if (next === null) return raw.slice(i);
-    if (raw[next] !== "(") return raw.slice(next);
-    i = next + 1;
-  }
-}
-
-function onlyTriviaAfter(raw: string, i: number): boolean {
-  let j = skipTrivia(raw, i, false);
-  if (j !== null && raw[j] === ";") j = skipTrivia(raw, j + 1, false);
-  return j === raw.length;
 }
 
 function skipTrivia(raw: string, i: number, dashWords: boolean): number | null {
