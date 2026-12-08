@@ -1,7 +1,7 @@
 <!-- Copyright 2026 OpenObserve Inc. -->
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, useId, watch } from "vue";
 
 import OButton from "@/lib/core/Button/OButton.vue";
 import OInput from "@/lib/forms/Input/OInput.vue";
@@ -33,6 +33,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18nTyped();
+const previewLabelId = useId();
 let autoExpressionApplied = false;
 const advancedOpen = ref(false);
 
@@ -43,6 +44,12 @@ const effectiveExpression = computed(() =>
 );
 const validation = computed(() =>
   validateExpression(effectiveExpression.value, props.selectedChildren),
+);
+// A fresh composite has nothing to fault yet, so the error waits for a sub-alert or an expression.
+const showInvalid = computed(
+  () =>
+    !validation.value.valid &&
+    (props.selectedChildren.length > 0 || !!effectiveExpression.value.trim()),
 );
 const unusedChildren = computed(() =>
   props.selectedChildren.filter((child) =>
@@ -96,18 +103,21 @@ onMounted(maybeApplyDefault);
 
 <template>
   <section class="flex flex-col gap-3" data-test="alerts-composite-expression-builder">
-    <!-- Live render: operands as level-coloured pills, operators as muted text. -->
-    <div
-      class="border-border-default bg-surface-subtle rounded-default flex min-h-12 flex-wrap items-center gap-1.5 border p-3"
-      data-test="alerts-composite-expression-live"
-      aria-live="polite"
-    >
-      <CompositeExpressionPills
-        v-if="effectiveExpression.trim()"
-        :expression="effectiveExpression"
-        :children="selectedChildren"
-      />
-      <span v-else class="text-text-secondary">{{ t("alerts.composite.expressionEmpty") }}</span>
+    <!-- Read-only render of the expression. Unlabelled or empty it reads as a second input, so it
+         waits for an expression and carries a caption. -->
+    <div v-if="effectiveExpression.trim()" class="flex flex-col gap-1">
+      <span :id="previewLabelId" class="text-text-secondary text-xs">
+        {{ t("alerts.composite.expressionPreview") }}
+      </span>
+      <div
+        class="border-border-default bg-surface-subtle rounded-default flex min-h-12 flex-wrap items-center gap-1.5 border p-3"
+        data-test="alerts-composite-expression-live"
+        role="group"
+        :aria-labelledby="previewLabelId"
+        aria-live="polite"
+      >
+        <CompositeExpressionPills :expression="effectiveExpression" :children="selectedChildren" />
+      </div>
     </div>
 
     <!-- Lettered expression — the editable, human-readable form. -->
@@ -201,7 +211,7 @@ onMounted(maybeApplyDefault);
     </div>
 
     <div
-      v-if="!validation.valid"
+      v-if="showInvalid"
       class="text-status-error-text text-xs"
       data-test="alerts-composite-expression-error"
     >

@@ -95,4 +95,39 @@ describe("CompositeExpressionBuilder", () => {
       expect(control.attributes("tabindex") ?? "0").not.toBe("-1");
     }
   });
+
+  it("waits for a sub-alert or an expression before calling the draft invalid", async () => {
+    const wrapper = mountBuilder("", []);
+    expect(wrapper.find('[data-test="alerts-composite-expression-error"]').exists()).toBe(false);
+
+    await wrapper.setProps({ selectedChildren: selectedChildren.slice(0, 1) });
+    expect(wrapper.find('[data-test="alerts-composite-expression-error"]').text()).toBe(
+      i18n.global.t("alerts.composite.invalidExpression"),
+    );
+  });
+
+  it("shows one expression field until there is an expression to render", async () => {
+    const wrapper = mountBuilder("", []);
+    expect(wrapper.find('[data-test="alerts-composite-expression-live"]').exists()).toBe(false);
+
+    await wrapper.setProps({ modelValue: "{id-a} && {id-b}", selectedChildren });
+    expect(wrapper.find('[data-test="alerts-composite-expression-live"]').exists()).toBe(true);
+  });
+
+  it("names the rendered expression a preview, so it does not read as a second field", () => {
+    const wrapper = mountBuilder("{id-a} && {id-b}");
+    const live = wrapper.find('[data-test="alerts-composite-expression-live"]');
+    const caption = wrapper.find(`#${live.attributes("aria-labelledby")}`);
+
+    expect(caption.text()).toBe("Expression preview");
+  });
+
+  it("calls the alerts it combines sub-alerts", () => {
+    const wrapper = mountBuilder("{id-a} && {id-b}");
+
+    expect(wrapper.find('[data-test="alerts-composite-expression-unused"]').text()).toMatch(
+      /sub-alerts/,
+    );
+    expect(wrapper.text()).not.toMatch(/child/i);
+  });
 });
