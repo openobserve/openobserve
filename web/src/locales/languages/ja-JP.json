@@ -8217,7 +8217,7 @@
       "keepDraft": "下書きを残す",
       "addPanelDot": "パネルを追加 · 未保存の下書き",
       "panelDot": "このブラウザーに未保存の変更があります",
-      "panelActionsDot": "パネルの操作 · 未保存の下書き",
+      "panelActionsDot": "{title} の操作 · 未保存の下書き",
       "keepFailed": "このブラウザーのストレージがいっぱいか利用できないため、下書きを残せませんでした。パネルを保存するか、変更を破棄してください。",
       "panelMissingOnSave": "このパネルはダッシュボードに存在しなくなりました。ダッシュボードを再読み込みして、もう一度追加してください。"
     },
@@ -10103,6 +10103,8 @@
       "addAnnotations": "注釈を追加",
       "dependentAdhocVariableWarning": "一部の動的変数が適用されていません。フィールドがクエリのストリームに存在しないためです。このパネルをレンダリングするために実行された変数とクエリの詳細は、クエリインスペクタを開いて確認してください。",
       "refreshCacheReload": "キャッシュを更新して再読み込み",
+      "editPanel": "パネルを編集",
+      "actionsFor": "{title} の操作",
       "exploreCreateAlert": "アラートを作成",
       "exploreAddToDashboard": "ダッシュボードに追加",
       "redirectingToLogs": "ログページにリダイレクト中",
@@ -10728,11 +10730,11 @@
     "editLayout": "レイアウトを編集",
     "duplicate": "複製",
     "deletePanel": "パネルを削除",
-    "queryInspector": "クエリ・インスペクター",
+    "queryInspector": "クエリインスペクター",
     "downloadAsCSV": "CSV としてダウンロード",
     "downloadAsJSON": "JSON としてダウンロード",
-    "goToLogs": "ログに移動",
-    "moveToAnotherTab": "別のタブに移動",
+    "goToLogs": "ログへ移動",
+    "moveToAnotherTab": "別のタブへ移動",
     "deletePanelTitle": "パネルを削除",
     "deletePanelMessage": "{name} パネルを削除してもよろしいですか？",
     "movePanelTitle": "パネルを別のタブに移動",
@@ -11217,22 +11219,22 @@
     "capabilities": {
       "query": {
         "title": "クエリを作成",
-        "description": "ログ、トレース、メトリクス向けのSQLまたはPromQL。",
+        "description": "ログ、トレース、メトリクス向けの SQL または PromQL。",
         "prompt": "クエリの作成を手伝ってください"
       },
       "incident": {
         "title": "問題を調査",
-        "description": "ログとトレースからアラートの根本原因を分析。",
+        "description": "ログとトレースを横断してアラートの根本原因を特定。",
         "prompt": "インシデントの調査を手伝ってください"
       },
       "dashboard": {
         "title": "ダッシュボードを作成",
-        "description": "トピックからダッシュボードとパネルを作成。",
+        "description": "トピックからダッシュボードとパネルを生成。",
         "prompt": "ダッシュボードまたはパネルの作成を手伝ってください"
       },
       "alert": {
         "title": "アラートを作成",
-        "description": "アラートと取り込み時のVRLパイプライン。",
+        "description": "アラートと取り込み時の VRL パイプライン。",
         "prompt": "アラートまたはパイプラインの作成を手伝ってください"
       }
     },
@@ -36784,8 +36786,11 @@
         "busyFor": "混雑中 · {s} 秒後に再送信",
         "pasteInline": "メッセージに貼り付け",
         "runningQueues": "回答を実行中 · Enter でキューに追加",
-        "escToStop": "停止するには Esc を再度押してください"
+        "escToStop": "停止するには Esc を再度押してください",
+        "editing": "メッセージ {n} を編集中"
       },
+      "editHelper": "メッセージ {n} を編集中です。送信すると新しいメッセージとして追加され、キャンセルすると下書きに戻ります。",
+      "queueLabel": "メッセージをキューに追加",
       "queuedSentence": "次のメッセージはこの回答の完了後に送信されます。",
       "queuedAlreadySentence": "1 件のメッセージが既にキューにあります。",
       "queue": {
@@ -37019,6 +37024,7 @@
       "addLogRow": "ログ行をチャットに追加",
       "addPanel": "パネルをチャットに追加",
       "addPreviewRow": "プレビュー行をチャットに追加",
+      "addQuery": "クエリをチャットに追加",
       "addRecord": "ログ行をチャットに追加",
       "addSeries": "シリーズをチャットに追加",
       "addSpan": "スパンをチャットに追加",
@@ -37071,6 +37077,7 @@
       "title": {
         "dependency": "依存関係 · {name}",
         "emptyResult": "結果なし · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "取り込みを設定",
         "setUpTracing": "トレースを設定"
       },
@@ -37590,7 +37597,7 @@
       "deleted": "チャットを削除しました",
       "details": "詳細",
       "download": "ダウンロード",
-      "exportMarkdown": "Markdown をエクスポート",
+      "downloadAs": "{format} をダウンロード",
       "downloadAll": "すべてをダウンロード",
       "downloadFailed": "ダウンロードを作成できませんでした",
       "downloaded": "ダウンロードしました",
@@ -37790,6 +37797,7 @@
       "firstVersion": "これは最初のバージョンです",
       "imageRemoved": "外部サイトの画像は削除されました",
       "latestVersion": "これは最新バージョンです",
+      "loadingAnswer": "回答を読み込み中",
       "meta": "{who} · {time}",
       "more": "その他の操作",
       "nextVersion": "次のバージョン",
@@ -38082,7 +38090,7 @@
     },
     "shell": {
       "answeringElsewhere": "別のセッションで回答中",
-      "answeringElsewherePolling": "別のセッションで引き続き回答中",
+      "answeringElsewherePolling": "引き続き別のセッションで回答中",
       "answeringHerePolling": "引き続き回答中",
       "approvalElsewhere": "別のタブで承認を待っています",
       "approvalNotAnswerableHere": "別のタブで承認を待っています",
@@ -38261,7 +38269,6 @@
       "reviewLabel": "レビュー"
     },
     "thread": {
-      "delete": "チャットを削除",
       "download": "ダウンロード",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38277,7 +38284,6 @@
       "windowsFull": "新しいチャットを開始するにはチャットを閉じてください",
       "newChatTitle": "新規チャット",
       "notSaved": "未保存",
-      "pin": "ピン留め",
       "rename": "名前を変更",
       "renameFailed": "チャットの名前を変更できませんでした",
       "renameLabel": "チャットタイトル",
@@ -38286,7 +38292,6 @@
       "thisChat": "このチャット",
       "renaming": "名前を変更中…",
       "titleCounter": "{count}/200",
-      "unpin": "ピン留めを解除",
       "allChats": "すべてのチャット",
       "moreChats": "他 {count} 件",
       "noOtherChats": "他のチャットはまだありません",
@@ -38498,6 +38503,7 @@
         "ask": "質問",
         "inputName": "{product} に質問",
         "recentThreads": "最近のチャット",
+        "recentChatName": "{title}、{detail}",
         "askEmpty": "質問を入力するか、画像を添付して質問してください",
         "askInWindow": "フローティングウィンドウで質問"
       },
@@ -38702,6 +38708,7 @@
       "summary": "要約プロンプト",
       "full": "会話全体",
       "generating": "要約を生成中…",
+      "preparing": "会話を準備中…",
       "partial": "{total} 件中最新 {used} 件のターンを要約しました",
       "partialCut": "最新のターンの一部を要約しました。全体を含めるには長すぎます",
       "disclaimer": "試験的な機能です。貼り付ける前にテキストを確認してください。シークレットは [redacted] と表示されます。",
@@ -38730,7 +38737,8 @@
       "incident": "インシデント",
       "details": "詳細",
       "repeated": "×{count}",
-      "repeatedName": "{count} 回連続"
+      "repeatedName": "{count} 回連続",
+      "noSteps": "この回答にはステップがありません"
     }
   },
   "llmObservability": {

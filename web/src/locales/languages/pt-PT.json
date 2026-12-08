@@ -8217,7 +8217,7 @@
       "keepDraft": "Manter rascunho",
       "addPanelDot": "Adicionar painel · rascunho não guardado",
       "panelDot": "Alterações não guardadas neste navegador",
-      "panelActionsDot": "Ações do painel · rascunho não guardado",
+      "panelActionsDot": "Ações para {title} · rascunho não guardado",
       "keepFailed": "Não foi possível manter o rascunho porque o armazenamento deste navegador está cheio ou indisponível. Guarde o painel ou descarte as alterações.",
       "panelMissingOnSave": "Este painel já não existe no dashboard. Recarregue o dashboard e adicione-o novamente."
     },
@@ -10102,7 +10102,9 @@
       "exitAnnotationsMode": "Sair do Modo de Anotações",
       "addAnnotations": "Adicionar Anotações",
       "dependentAdhocVariableWarning": "Algumas variáveis dinâmicas não foram aplicadas porque o campo não está presente no stream da consulta. Abra o Inspetor de Consultas para ver todos os detalhes das variáveis e consultas executadas para renderizar este painel",
-      "refreshCacheReload": "Atualizar Cache e Recarregar",
+      "refreshCacheReload": "Atualizar cache e recarregar",
+      "editPanel": "Editar painel",
+      "actionsFor": "Ações para {title}",
       "exploreCreateAlert": "Criar alerta",
       "exploreAddToDashboard": "Adicionar ao dashboard",
       "redirectingToLogs": "A redirecionar para a página de logs",
@@ -10725,7 +10727,7 @@
     "refreshPanel": "Atualizar painel",
     "refreshToApplyVariables": "Atualize para aplicar as alterações de variáveis mais recentes",
     "refresh": "Atualizar",
-    "editLayout": "Editar layout",
+    "editLayout": "Editar disposição",
     "duplicate": "Duplicar",
     "deletePanel": "Eliminar painel",
     "queryInspector": "Inspetor de consultas",
@@ -11222,7 +11224,7 @@
       },
       "incident": {
         "title": "Investigar problemas",
-        "description": "Causa raiz de alertas em logs e traces.",
+        "description": "Alertas de causa raiz em logs e traces.",
         "prompt": "Ajude-me a investigar um incidente"
       },
       "dashboard": {
@@ -36784,8 +36786,11 @@
         "busyFor": "Ocupado · envie novamente em {s} s",
         "pasteInline": "Colar na mensagem",
         "runningQueues": "Resposta em curso · Enter adiciona à fila",
-        "escToStop": "Prima Esc novamente para parar"
+        "escToStop": "Prima Esc novamente para parar",
+        "editing": "A editar a mensagem {n}"
       },
+      "editHelper": "A editar a mensagem {n}. Enviar adiciona-a como uma nova mensagem e Cancelar recupera o seu rascunho.",
+      "queueLabel": "Colocar mensagem em fila",
       "queuedSentence": "A sua próxima mensagem é enviada quando esta resposta terminar.",
       "queuedAlreadySentence": "Já existe uma mensagem em fila.",
       "queue": {
@@ -37019,6 +37024,7 @@
       "addLogRow": "Adicionar linha de log ao chat",
       "addPanel": "Adicionar painel ao chat",
       "addPreviewRow": "Adicionar linha de pré-visualização ao chat",
+      "addQuery": "Adicionar consulta ao chat",
       "addRecord": "Adicionar linha de log ao chat",
       "addSeries": "Adicionar série ao chat",
       "addSpan": "Adicionar span ao chat",
@@ -37071,6 +37077,7 @@
       "title": {
         "dependency": "Dependência · {name}",
         "emptyResult": "Sem resultados · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "Configurar ingestão",
         "setUpTracing": "Configurar tracing"
       },
@@ -37590,7 +37597,7 @@
       "deleted": "Conversa eliminada",
       "details": "Detalhes",
       "download": "Transferir",
-      "exportMarkdown": "Exportar Markdown",
+      "downloadAs": "Transferir {format}",
       "downloadAll": "Transferir tudo",
       "downloadFailed": "Não foi possível preparar a transferência",
       "downloaded": "Transferido",
@@ -37790,6 +37797,7 @@
       "firstVersion": "Esta é a primeira versão",
       "imageRemoved": "Imagem de um site externo removida",
       "latestVersion": "Esta é a versão mais recente",
+      "loadingAnswer": "A carregar resposta",
       "meta": "{who} · {time}",
       "more": "Mais ações",
       "nextVersion": "Versão seguinte",
@@ -38261,7 +38269,6 @@
       "reviewLabel": "Rever"
     },
     "thread": {
-      "delete": "Eliminar conversa",
       "download": "Transferir",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38277,7 +38284,6 @@
       "windowsFull": "Feche uma conversa para iniciar outra",
       "newChatTitle": "Nova conversa",
       "notSaved": "Não guardada",
-      "pin": "Afixar",
       "rename": "Renomear",
       "renameFailed": "Não foi possível mudar o nome da conversa",
       "renameLabel": "Título da conversa",
@@ -38286,7 +38292,6 @@
       "thisChat": "Esta conversa",
       "renaming": "A alterar o nome…",
       "titleCounter": "{count}/200",
-      "unpin": "Desafixar",
       "allChats": "Todas as conversas",
       "moreChats": "mais {count}",
       "noOtherChats": "Ainda não existem outras conversas",
@@ -38498,6 +38503,7 @@
         "ask": "Perguntar",
         "inputName": "Pergunte ao {product}",
         "recentThreads": "Conversas recentes",
+        "recentChatName": "{title}, {detail}",
         "askEmpty": "Escreva uma pergunta ou anexe uma imagem para perguntar",
         "askInWindow": "Perguntar numa janela flutuante"
       },
@@ -38702,6 +38708,7 @@
       "summary": "Prompt de resumo",
       "full": "Conversa completa",
       "generating": "A gerar resumo…",
+      "preparing": "A preparar a conversa…",
       "partial": "Resumidas as últimas {used} de {total} interações",
       "partialCut": "Foi resumida parte do turno mais recente; é demasiado longo para ser incluído na íntegra",
       "disclaimer": "Experimental. Verifique o texto antes de o colar. Os segredos aparecem como [redacted].",
@@ -38730,7 +38737,8 @@
       "incident": "Incidente",
       "details": "Detalhes",
       "repeated": "×{count}",
-      "repeatedName": "{count} vezes seguidas"
+      "repeatedName": "{count} vezes seguidas",
+      "noSteps": "Sem passos para esta resposta"
     }
   },
   "llmObservability": {

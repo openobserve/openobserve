@@ -8217,7 +8217,7 @@
       "keepDraft": "Giữ bản nháp",
       "addPanelDot": "Thêm panel · bản nháp chưa lưu",
       "panelDot": "Có thay đổi chưa lưu trong trình duyệt này",
-      "panelActionsDot": "Thao tác panel · bản nháp chưa lưu",
+      "panelActionsDot": "Thao tác cho {title} · bản nháp chưa lưu",
       "keepFailed": "Không thể giữ bản nháp vì bộ nhớ của trình duyệt này đã đầy hoặc không khả dụng. Hãy lưu panel hoặc hủy thay đổi.",
       "panelMissingOnSave": "Panel này không còn tồn tại trên dashboard. Hãy tải lại dashboard và thêm lại panel."
     },
@@ -10102,7 +10102,9 @@
       "exitAnnotationsMode": "Thoát chế độ chú thích",
       "addAnnotations": "Thêm chú thích",
       "dependentAdhocVariableWarning": "Một số biến động không được áp dụng vì trường không có trong stream truy vấn. Mở Trình kiểm tra truy vấn để xem tất cả chi tiết về các biến và truy vấn đã thực thi để hiển thị panel này",
-      "refreshCacheReload": "Làm mới bộ nhớ đệm & Tải lại",
+      "refreshCacheReload": "Làm mới bộ nhớ đệm & tải lại",
+      "editPanel": "Chỉnh sửa panel",
+      "actionsFor": "Thao tác cho {title}",
       "exploreCreateAlert": "Tạo cảnh báo",
       "exploreAddToDashboard": "Thêm vào bảng điều khiển",
       "redirectingToLogs": "Đang chuyển hướng đến trang nhật ký",
@@ -10727,12 +10729,12 @@
     "refresh": "Làm mới",
     "editLayout": "Chỉnh sửa bố cục",
     "duplicate": "Nhân bản",
-    "deletePanel": "Xóa Panel",
+    "deletePanel": "Xóa panel",
     "queryInspector": "Trình kiểm tra truy vấn",
     "downloadAsCSV": "Tải xuống dạng CSV",
     "downloadAsJSON": "Tải xuống dạng JSON",
-    "goToLogs": "Đi đến Nhật ký",
-    "moveToAnotherTab": "Di chuyển đến Tab khác",
+    "goToLogs": "Chuyển đến Nhật ký",
+    "moveToAnotherTab": "Chuyển sang tab khác",
     "deletePanelTitle": "Xóa Panel",
     "deletePanelMessage": "Bạn có chắc chắn muốn xóa panel {name} không?",
     "movePanelTitle": "Di chuyển Panel đến Tab khác",
@@ -11222,7 +11224,7 @@
       },
       "incident": {
         "title": "Điều tra sự cố",
-        "description": "Nguyên nhân gốc của cảnh báo trên nhật ký và trace.",
+        "description": "Cảnh báo nguyên nhân gốc trên nhật ký và trace.",
         "prompt": "Giúp tôi điều tra một sự cố"
       },
       "dashboard": {
@@ -11232,7 +11234,7 @@
       },
       "alert": {
         "title": "Tạo cảnh báo",
-        "description": "Cảnh báo và pipeline VRL tại thời điểm thu thập.",
+        "description": "Cảnh báo và pipeline VRL tại thời điểm tiếp nhận.",
         "prompt": "Giúp tôi tạo cảnh báo hoặc pipeline"
       }
     },
@@ -36392,7 +36394,7 @@
       "closedRunning": "Đã đóng {product}. Vẫn đang trả lời ở chế độ nền.",
       "floated": "{title} giờ là cửa sổ nổi.",
       "madeRoom": "{title} đã được chuyển vào khay để tạo chỗ.",
-      "minimised": "{title} đã được thu nhỏ vào khay.",
+      "minimised": "{title} đã được thu nhỏ xuống khay.",
       "moveCancelled": "Đã hủy di chuyển.",
       "moveStarted": "Đang di chuyển {title}. Các phím mũi tên để di chuyển. Enter để đặt, Escape để trả về chỗ cũ.",
       "narrower": "Hẹp hơn.",
@@ -36784,8 +36786,11 @@
         "busyFor": "Đang bận · gửi lại sau {s} giây",
         "pasteInline": "Dán vào tin nhắn",
         "runningQueues": "Đang trả lời · Enter để xếp hàng",
-        "escToStop": "Nhấn Esc lần nữa để dừng"
+        "escToStop": "Nhấn Esc lần nữa để dừng",
+        "editing": "Đang chỉnh sửa tin nhắn {n}"
       },
+      "editHelper": "Đang chỉnh sửa tin nhắn {n}. Gửi sẽ thêm tin nhắn này dưới dạng tin nhắn mới, còn Hủy sẽ khôi phục bản nháp của bạn.",
+      "queueLabel": "Đưa tin nhắn vào hàng đợi",
       "queuedSentence": "Tin nhắn tiếp theo của bạn sẽ được gửi khi câu trả lời này hoàn tất.",
       "queuedAlreadySentence": "Đã có một tin nhắn trong hàng chờ.",
       "queue": {
@@ -37019,6 +37024,7 @@
       "addLogRow": "Thêm dòng nhật ký vào chat",
       "addPanel": "Thêm panel vào chat",
       "addPreviewRow": "Thêm dòng xem trước vào chat",
+      "addQuery": "Thêm truy vấn vào cuộc trò chuyện",
       "addRecord": "Thêm dòng nhật ký vào chat",
       "addSeries": "Thêm chuỗi vào chat",
       "addSpan": "Thêm span vào chat",
@@ -37071,6 +37077,7 @@
       "title": {
         "dependency": "Phụ thuộc · {name}",
         "emptyResult": "Kết quả trống · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "Thiết lập tiếp nhận dữ liệu",
         "setUpTracing": "Thiết lập trace"
       },
@@ -37513,7 +37520,7 @@
       "announceFailed": "Câu trả lời thất bại: {title}.",
       "announceNeedsYou": "{product} cần bạn: {title}.",
       "announceReady": "Câu trả lời đã sẵn sàng: {title}.",
-      "announceWorkingElsewhere": "Đang trả lời trong phiên khác: {title}.",
+      "announceWorkingElsewhere": "Đang trả lời trong một phiên khác: {title}.",
       "answeringName": "{product}, đang trả lời",
       "answeringNameOpen": "{product}, đang trả lời, mở",
       "enterpriseName": "{product}, tính năng Enterprise và Cloud",
@@ -37590,7 +37597,7 @@
       "deleted": "Đã xóa cuộc trò chuyện",
       "details": "Chi tiết",
       "download": "Tải xuống",
-      "exportMarkdown": "Xuất Markdown",
+      "downloadAs": "Tải xuống {format}",
       "downloadAll": "Tải xuống tất cả",
       "downloadFailed": "Không thể tạo tệp tải xuống",
       "downloaded": "Đã tải xuống",
@@ -37790,6 +37797,7 @@
       "firstVersion": "Đây là phiên bản đầu tiên",
       "imageRemoved": "Đã xóa hình ảnh từ trang bên ngoài",
       "latestVersion": "Đây là phiên bản mới nhất",
+      "loadingAnswer": "Đang tải câu trả lời",
       "meta": "{who} · {time}",
       "more": "Thêm thao tác",
       "nextVersion": "Phiên bản tiếp theo",
@@ -38081,8 +38089,8 @@
       "updated": "Đã cập nhật với tin nhắn mới"
     },
     "shell": {
-      "answeringElsewhere": "Đang trả lời trong phiên khác",
-      "answeringElsewherePolling": "Vẫn đang trả lời trong phiên khác",
+      "answeringElsewhere": "Đang trả lời trong một phiên khác",
+      "answeringElsewherePolling": "Vẫn đang trả lời trong một phiên khác",
       "answeringHerePolling": "Vẫn đang trả lời",
       "approvalElsewhere": "Đang chờ bạn phê duyệt trong tab khác",
       "approvalNotAnswerableHere": "Đang chờ bạn phê duyệt trong tab khác",
@@ -38261,7 +38269,6 @@
       "reviewLabel": "Xem xét"
     },
     "thread": {
-      "delete": "Xóa cuộc trò chuyện",
       "download": "Tải xuống",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38277,7 +38284,6 @@
       "windowsFull": "Đóng một cuộc trò chuyện để bắt đầu cuộc mới",
       "newChatTitle": "Cuộc trò chuyện mới",
       "notSaved": "Chưa lưu",
-      "pin": "Ghim",
       "rename": "Đổi tên",
       "renameFailed": "Không thể đổi tên cuộc trò chuyện",
       "renameLabel": "Tiêu đề cuộc trò chuyện",
@@ -38286,7 +38292,6 @@
       "thisChat": "Cuộc trò chuyện này",
       "renaming": "Đang đổi tên…",
       "titleCounter": "{count}/200",
-      "unpin": "Bỏ ghim",
       "allChats": "Tất cả cuộc trò chuyện",
       "moreChats": "Thêm {count}",
       "noOtherChats": "Chưa có cuộc trò chuyện nào khác",
@@ -38405,7 +38410,7 @@
       "done": "Xong",
       "elapsedMinutes": "{m} phút {s} giây",
       "elapsedSeconds": "{n} giây",
-      "elsewhere": "Đang trả lời trong phiên khác",
+      "elsewhere": "Đang trả lời trong một phiên khác",
       "messageRestored": "Tin nhắn của bạn đã được khôi phục",
       "moreRunning": "{label} và {count} mục khác",
       "noResponse": "Không có phản hồi trong {n} giây",
@@ -38498,6 +38503,7 @@
         "ask": "Hỏi",
         "inputName": "Hỏi {product}",
         "recentThreads": "Cuộc trò chuyện gần đây",
+        "recentChatName": "{title}, {detail}",
         "askEmpty": "Nhập câu hỏi hoặc đính kèm ảnh để hỏi",
         "askInWindow": "Hỏi trong cửa sổ nổi"
       },
@@ -38702,6 +38708,7 @@
       "summary": "Prompt tóm tắt",
       "full": "Toàn bộ cuộc trò chuyện",
       "generating": "Đang tạo bản tóm tắt…",
+      "preparing": "Đang chuẩn bị cuộc trò chuyện…",
       "partial": "Đã tóm tắt {used} lượt gần nhất trong {total} lượt",
       "partialCut": "Đã tóm tắt một phần lượt mới nhất; lượt này quá dài để đưa vào đầy đủ",
       "disclaimer": "Thử nghiệm. Hãy kiểm tra văn bản trước khi dán. Bí mật hiển thị là [redacted].",
@@ -38730,7 +38737,8 @@
       "incident": "Sự cố",
       "details": "Chi tiết",
       "repeated": "×{count}",
-      "repeatedName": "{count} lần liên tiếp"
+      "repeatedName": "{count} lần liên tiếp",
+      "noSteps": "Không có bước nào cho câu trả lời này"
     }
   },
   "llmObservability": {

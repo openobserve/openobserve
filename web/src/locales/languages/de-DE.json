@@ -8217,7 +8217,7 @@
       "keepDraft": "Entwurf behalten",
       "addPanelDot": "Panel hinzufügen · nicht gespeicherter Entwurf",
       "panelDot": "Nicht gespeicherte Änderungen in diesem Browser",
-      "panelActionsDot": "Panel-Aktionen · nicht gespeicherter Entwurf",
+      "panelActionsDot": "Aktionen für {title} · nicht gespeicherter Entwurf",
       "keepFailed": "Der Entwurf konnte nicht behalten werden, weil der Speicher dieses Browsers voll oder nicht verfügbar ist. Speichern Sie das Panel oder verwerfen Sie Ihre Änderungen.",
       "panelMissingOnSave": "Dieses Panel existiert nicht mehr im Dashboard. Laden Sie das Dashboard neu und fügen Sie es erneut hinzu."
     },
@@ -10103,6 +10103,8 @@
       "addAnnotations": "Anmerkungen hinzufügen",
       "dependentAdhocVariableWarning": "Einige dynamische Variablen wurden nicht angewendet, da das Feld im Stream der Abfrage nicht vorhanden ist. Öffnen Sie den Abfrageinspektor, um alle Details der Variablen und Abfragen zu sehen, die zum Rendern dieses Panels ausgeführt wurden.",
       "refreshCacheReload": "Cache aktualisieren & neu laden",
+      "editPanel": "Panel bearbeiten",
+      "actionsFor": "Aktionen für {title}",
       "exploreCreateAlert": "Alarm erstellen",
       "exploreAddToDashboard": "Zum Dashboard hinzufügen",
       "redirectingToLogs": "Weiterleitung zur Logs-Seite",
@@ -10728,11 +10730,11 @@
     "editLayout": "Layout bearbeiten",
     "duplicate": "Duplizieren",
     "deletePanel": "Panel löschen",
-    "queryInspector": "Abfrageinspektor",
+    "queryInspector": "Abfrage-Inspektor",
     "downloadAsCSV": "Als CSV herunterladen",
     "downloadAsJSON": "Als JSON herunterladen",
-    "goToLogs": "Zu Logs",
-    "moveToAnotherTab": "Zu einem anderen Tab wechseln",
+    "goToLogs": "Zu den Logs",
+    "moveToAnotherTab": "In einen anderen Tab verschieben",
     "deletePanelTitle": "Panel löschen",
     "deletePanelMessage": "Möchten Sie das Panel {name} wirklich löschen?",
     "movePanelTitle": "Panel auf eine andere Registerkarte verschieben",
@@ -11222,7 +11224,7 @@
       },
       "incident": {
         "title": "Probleme untersuchen",
-        "description": "Ursachen von Alarmen in Logs und Traces.",
+        "description": "Ursachenanalyse-Alarme über Logs und Traces hinweg.",
         "prompt": "Hilf mir, einen Vorfall zu untersuchen"
       },
       "dashboard": {
@@ -11232,7 +11234,7 @@
       },
       "alert": {
         "title": "Alarm erstellen",
-        "description": "Alarme und VRL-Pipelines bei der Aufnahme.",
+        "description": "Alarme und VRL-Pipelines zur Erfassungszeit.",
         "prompt": "Hilf mir, einen Alarm oder eine Pipeline zu erstellen"
       }
     },
@@ -36784,8 +36786,11 @@
         "busyFor": "Ausgelastet · erneut senden in {s} s",
         "pasteInline": "In die Nachricht einfügen",
         "runningQueues": "Antwort läuft · Enter reiht ein",
-        "escToStop": "Esc erneut drücken, um zu stoppen"
+        "escToStop": "Esc erneut drücken, um zu stoppen",
+        "editing": "Nachricht {n} wird bearbeitet"
       },
+      "editHelper": "Nachricht {n} wird bearbeitet. Senden fügt sie als neue Nachricht hinzu, Abbrechen stellt Ihren Entwurf wieder her.",
+      "queueLabel": "Nachricht einreihen",
       "queuedSentence": "Ihre nächste Nachricht wird gesendet, wenn diese Antwort abgeschlossen ist.",
       "queuedAlreadySentence": "Eine Nachricht ist bereits in der Warteschlange.",
       "queue": {
@@ -37019,6 +37024,7 @@
       "addLogRow": "Log-Zeile zum Chat hinzufügen",
       "addPanel": "Panel zum Chat hinzufügen",
       "addPreviewRow": "Vorschauzeile zum Chat hinzufügen",
+      "addQuery": "Abfrage zum Chat hinzufügen",
       "addRecord": "Log-Zeile zum Chat hinzufügen",
       "addSeries": "Zeitreihe zum Chat hinzufügen",
       "addSpan": "Span zum Chat hinzufügen",
@@ -37071,6 +37077,7 @@
       "title": {
         "dependency": "Abhängigkeit · {name}",
         "emptyResult": "Leere Ergebnisse · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "Datenerfassung einrichten",
         "setUpTracing": "Tracing einrichten"
       },
@@ -37590,7 +37597,7 @@
       "deleted": "Chat gelöscht",
       "details": "Details",
       "download": "Herunterladen",
-      "exportMarkdown": "Markdown exportieren",
+      "downloadAs": "{format} herunterladen",
       "downloadAll": "Alle herunterladen",
       "downloadFailed": "Der Download konnte nicht erstellt werden",
       "downloaded": "Heruntergeladen",
@@ -37790,6 +37797,7 @@
       "firstVersion": "Dies ist die erste Version",
       "imageRemoved": "Bild von einer externen Seite entfernt",
       "latestVersion": "Dies ist die neueste Version",
+      "loadingAnswer": "Antwort wird geladen",
       "meta": "{who} · {time}",
       "more": "Weitere Aktionen",
       "nextVersion": "Nächste Version",
@@ -38081,7 +38089,7 @@
       "updated": "Mit neuen Nachrichten aktualisiert"
     },
     "shell": {
-      "answeringElsewhere": "Antwortet in einer anderen Sitzung",
+      "answeringElsewhere": "Antwort in einer anderen Sitzung",
       "answeringElsewherePolling": "Antwortet weiterhin in einer anderen Sitzung",
       "answeringHerePolling": "Antwortet weiterhin",
       "approvalElsewhere": "Wartet in einem anderen Tab auf Ihre Genehmigung",
@@ -38156,7 +38164,7 @@
       "dropTray": "Minimieren",
       "gripMove": "{title} verschieben oder Größe ändern",
       "gripResize": "Größe von {title} ändern",
-      "minimise": "In den Infobereich minimieren",
+      "minimise": "In den Tray minimieren",
       "moveKeyboard": "Mit Tastatur verschieben",
       "moveModeHint": "Pfeiltasten verschieben · Umschalt+Pfeiltasten Größe ändern · Eingabetaste platzieren · Esc abbrechen",
       "name": "{product}, {title}",
@@ -38261,7 +38269,6 @@
       "reviewLabel": "Überprüfen"
     },
     "thread": {
-      "delete": "Chat löschen",
       "download": "Herunterladen",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38277,7 +38284,6 @@
       "windowsFull": "Einen Chat schließen, um einen neuen zu starten",
       "newChatTitle": "Neuer Chat",
       "notSaved": "Nicht gespeichert",
-      "pin": "Anheften",
       "rename": "Umbenennen",
       "renameFailed": "Chat konnte nicht umbenannt werden",
       "renameLabel": "Chat-Titel",
@@ -38286,7 +38292,6 @@
       "thisChat": "Dieser Chat",
       "renaming": "Wird umbenannt…",
       "titleCounter": "{count}/200",
-      "unpin": "Nicht mehr anheften",
       "allChats": "Alle Chats",
       "moreChats": "{count} weitere",
       "noOtherChats": "Noch keine weiteren Chats",
@@ -38405,7 +38410,7 @@
       "done": "Fertig",
       "elapsedMinutes": "{m} Min. {s} Sek.",
       "elapsedSeconds": "{n} Sek.",
-      "elsewhere": "Antwortet in einer anderen Sitzung",
+      "elsewhere": "Antwort in einer anderen Sitzung",
       "messageRestored": "Ihre Nachricht wurde wiederhergestellt",
       "moreRunning": "{label} und {count} weitere",
       "noResponse": "Keine Antwort seit {n} Sek.",
@@ -38498,6 +38503,7 @@
         "ask": "Fragen",
         "inputName": "{product} fragen",
         "recentThreads": "Letzte Chats",
+        "recentChatName": "{title}, {detail}",
         "askEmpty": "Geben Sie eine Frage ein oder hängen Sie ein Bild an, um zu fragen",
         "askInWindow": "In einem schwebenden Fenster fragen"
       },
@@ -38702,6 +38708,7 @@
       "summary": "Zusammenfassungs-Prompt",
       "full": "Gesamte Unterhaltung",
       "generating": "Zusammenfassung wird erstellt…",
+      "preparing": "Konversation wird vorbereitet…",
       "partial": "Die letzten {used} von {total} Runden zusammengefasst",
       "partialCut": "Ein Teil der neuesten Runde wurde zusammengefasst; sie ist zu lang, um sie vollständig aufzunehmen",
       "disclaimer": "Experimentell. Prüfen Sie den Text vor dem Einfügen. Geheimnisse erscheinen als [redacted].",
@@ -38730,7 +38737,8 @@
       "incident": "Vorfall",
       "details": "Details",
       "repeated": "×{count}",
-      "repeatedName": "{count}-mal in Folge"
+      "repeatedName": "{count}-mal in Folge",
+      "noSteps": "Keine Schritte für diese Antwort"
     }
   },
   "llmObservability": {

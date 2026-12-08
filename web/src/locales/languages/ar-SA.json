@@ -8217,7 +8217,7 @@
       "keepDraft": "الاحتفاظ بالمسودة",
       "addPanelDot": "إضافة لوحة · مسودة غير محفوظة",
       "panelDot": "تغييرات غير محفوظة في هذا المتصفح",
-      "panelActionsDot": "إجراءات اللوحة · مسودة غير محفوظة",
+      "panelActionsDot": "إجراءات {title} · مسودة غير محفوظة",
       "keepFailed": "تعذّر الاحتفاظ بالمسودة لأن مساحة تخزين هذا المتصفح ممتلئة أو غير متاحة. احفظ اللوحة أو تجاهل تغييراتك.",
       "panelMissingOnSave": "لم تعد هذه اللوحة موجودة في لوحة المعلومات. أعد تحميل لوحة المعلومات وأضفها مرة أخرى."
     },
@@ -10103,6 +10103,8 @@
       "addAnnotations": "إضافة تعليقات توضيحية",
       "dependentAdhocVariableWarning": "بعض المتغيرات الديناميكية لا تطبق لأن الحقل غير موجود في تدفق الاستعلام. افتح مفتش الاستعلامات لرؤية جميع تفاصيل المتغيرات والاستعلامات التي تم تنفيذها لعرض هذه اللوحة",
       "refreshCacheReload": "تحديث ذاكرة التخزين المؤقت وإعادة التحميل",
+      "editPanel": "تعديل اللوحة",
+      "actionsFor": "إجراءات {title}",
       "exploreCreateAlert": "إنشاء تنبيه",
       "exploreAddToDashboard": "إضافة إلى لوحة المعلومات",
       "redirectingToLogs": "إعادة التوجيه إلى صفحة السجلات",
@@ -10727,12 +10729,12 @@
     "refresh": "تحديث",
     "editLayout": "تعديل التخطيط",
     "duplicate": "تكرار",
-    "deletePanel": "حذف لوحة",
-    "queryInspector": "مراقب الاستعلام",
+    "deletePanel": "حذف اللوحة",
+    "queryInspector": "فاحص الاستعلام",
     "downloadAsCSV": "تحميل CSV",
     "downloadAsJSON": "تحميل JSON",
-    "goToLogs": "اذهب إلى السجلات",
-    "moveToAnotherTab": "الانتقال إلى تبويب آخر",
+    "goToLogs": "الانتقال إلى السجلات",
+    "moveToAnotherTab": "نقل إلى علامة تبويب أخرى",
     "deletePanelTitle": "حذف لوحة",
     "deletePanelMessage": "هل أنت متأكد من أنك تريد حذف اللوحة {name}؟",
     "movePanelTitle": "نقل اللوحة إلى تبويب آخر",
@@ -11222,17 +11224,17 @@
       },
       "incident": {
         "title": "التحقيق في المشكلات",
-        "description": "السبب الجذري للتنبيهات عبر السجلات والتتبعات.",
+        "description": "تحديد السبب الجذري للتنبيهات عبر السجلات والتتبعات.",
         "prompt": "ساعدني في التحقيق في حادث"
       },
       "dashboard": {
         "title": "إنشاء لوحة معلومات",
-        "description": "لوحات معلومات ولوحات انطلاقًا من موضوع.",
+        "description": "لوحات المعلومات واللوحات من موضوع.",
         "prompt": "ساعدني في بناء لوحة معلومات أو لوحة"
       },
       "alert": {
         "title": "إنشاء تنبيه",
-        "description": "التنبيهات ومسارات VRL وقت الاستقبال.",
+        "description": "التنبيهات ومسارات معالجة VRL أثناء الاستيعاب.",
         "prompt": "ساعدني في إنشاء تنبيه أو مسار معالجة"
       }
     },
@@ -36392,7 +36394,7 @@
       "closedRunning": "تم إغلاق {product}. لا يزال يرد في الخلفية.",
       "floated": "{title} أصبح الآن نافذة عائمة.",
       "madeRoom": "نُقل {title} إلى شريط الإشعارات لإفساح المجال.",
-      "minimised": "تم تصغير {title} إلى شريط الإشعارات.",
+      "minimised": "تم تصغير {title} إلى شريط النظام.",
       "moveCancelled": "تم إلغاء النقل.",
       "moveStarted": "جارٍ نقل {title}. تستخدم مفاتيح الأسهم لتحريكه. اضغط Enter لتثبيته، وEscape لإعادته.",
       "narrower": "أضيق.",
@@ -36784,8 +36786,11 @@
         "busyFor": "مشغول · أرسل مجددًا بعد {s} ث",
         "pasteInline": "لصق في الرسالة",
         "runningQueues": "الإجابة قيد التشغيل · Enter يضع الرسالة في قائمة الانتظار",
-        "escToStop": "اضغط Esc مجددًا للإيقاف"
+        "escToStop": "اضغط Esc مجددًا للإيقاف",
+        "editing": "تحرير الرسالة {n}"
       },
+      "editHelper": "تحرير الرسالة {n}. الإرسال يضيفها كرسالة جديدة، ويعيدك الإلغاء إلى مسودتك.",
+      "queueLabel": "إضافة الرسالة إلى قائمة الانتظار",
       "queuedSentence": "تُرسل رسالتك التالية عند انتهاء هذه الإجابة.",
       "queuedAlreadySentence": "هناك رسالة واحدة في قائمة الانتظار بالفعل.",
       "queue": {
@@ -37019,6 +37024,7 @@
       "addLogRow": "إضافة صف سجل إلى الدردشة",
       "addPanel": "إضافة لوحة إلى الدردشة",
       "addPreviewRow": "إضافة صف معاينة إلى الدردشة",
+      "addQuery": "إضافة استعلام إلى الدردشة",
       "addRecord": "إضافة صف سجل إلى الدردشة",
       "addSeries": "إضافة سلسلة إلى الدردشة",
       "addSpan": "إضافة الامتداد إلى الدردشة",
@@ -37071,6 +37077,7 @@
       "title": {
         "dependency": "التبعية · {name}",
         "emptyResult": "نتائج فارغة · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "إعداد الاستيعاب",
         "setUpTracing": "إعداد التتبع"
       },
@@ -37513,7 +37520,7 @@
       "announceFailed": "فشلت الإجابة: {title}.",
       "announceNeedsYou": "{product} بحاجة إليك: {title}.",
       "announceReady": "الإجابة جاهزة: {title}.",
-      "announceWorkingElsewhere": "جارٍ الإجابة في جلسة أخرى: {title}.",
+      "announceWorkingElsewhere": "جارٍ الرد في جلسة أخرى: {title}.",
       "answeringName": "{product}، قيد الإجابة",
       "answeringNameOpen": "{product}، قيد الإجابة، مفتوح",
       "enterpriseName": "{product}، ميزة في Enterprise وCloud",
@@ -37590,7 +37597,7 @@
       "deleted": "تم حذف المحادثة",
       "details": "التفاصيل",
       "download": "تنزيل",
-      "exportMarkdown": "تصدير Markdown",
+      "downloadAs": "تنزيل {format}",
       "downloadAll": "تنزيل الكل",
       "downloadFailed": "تعذّر إعداد التنزيل",
       "downloaded": "تم التنزيل",
@@ -37790,6 +37797,7 @@
       "firstVersion": "هذا هو الإصدار الأول",
       "imageRemoved": "تمت إزالة صورة من موقع خارجي",
       "latestVersion": "هذا هو الإصدار الأحدث",
+      "loadingAnswer": "جارٍ تحميل الإجابة",
       "meta": "{who} · {time}",
       "more": "مزيد من الإجراءات",
       "nextVersion": "الإصدار التالي",
@@ -38081,8 +38089,8 @@
       "updated": "تم التحديث برسائل جديدة"
     },
     "shell": {
-      "answeringElsewhere": "جارٍ الإجابة في جلسة أخرى",
-      "answeringElsewherePolling": "لا تزال الإجابة جارية في جلسة أخرى",
+      "answeringElsewhere": "جارٍ الرد في جلسة أخرى",
+      "answeringElsewherePolling": "لا يزال الرد جاريًا في جلسة أخرى",
       "answeringHerePolling": "لا تزال الإجابة جارية",
       "approvalElsewhere": "بانتظار موافقتك في علامة تبويب أخرى",
       "approvalNotAnswerableHere": "بانتظار موافقتك في علامة تبويب أخرى",
@@ -38156,7 +38164,7 @@
       "dropTray": "تصغير",
       "gripMove": "نقل {title} أو تغيير حجمه",
       "gripResize": "تغيير حجم {title}",
-      "minimise": "تصغير إلى علبة النظام",
+      "minimise": "تصغير إلى شريط النظام",
       "moveKeyboard": "تحريك باستخدام لوحة المفاتيح",
       "moveModeHint": "الأسهم للتحريك · Shift+الأسهم لتغيير الحجم · Enter للتثبيت · Esc للإلغاء",
       "name": "{product}، {title}",
@@ -38261,7 +38269,6 @@
       "reviewLabel": "مراجعة"
     },
     "thread": {
-      "delete": "حذف المحادثة",
       "download": "تنزيل",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38277,7 +38284,6 @@
       "windowsFull": "أغلق محادثة لبدء محادثة جديدة",
       "newChatTitle": "محادثة جديدة",
       "notSaved": "لم يتم الحفظ",
-      "pin": "تثبيت",
       "rename": "إعادة التسمية",
       "renameFailed": "تعذّرت إعادة تسمية الدردشة",
       "renameLabel": "عنوان الدردشة",
@@ -38286,7 +38292,6 @@
       "thisChat": "هذه الدردشة",
       "renaming": "جارٍ إعادة التسمية…",
       "titleCounter": "{count}/200",
-      "unpin": "إلغاء التثبيت",
       "allChats": "كل الدردشات",
       "moreChats": "{count} أخرى",
       "noOtherChats": "لا توجد دردشات أخرى بعد",
@@ -38405,7 +38410,7 @@
       "done": "تم",
       "elapsedMinutes": "{m} د {s} ث",
       "elapsedSeconds": "{n} ث",
-      "elsewhere": "جارٍ الإجابة في جلسة أخرى",
+      "elsewhere": "جارٍ الرد في جلسة أخرى",
       "messageRestored": "تمت استعادة رسالتك",
       "moreRunning": "{label} و{count} أخرى",
       "noResponse": "لا استجابة لمدة {n} ث",
@@ -38498,6 +38503,7 @@
         "ask": "اسأل",
         "inputName": "اسأل {product}",
         "recentThreads": "المحادثات الأخيرة",
+        "recentChatName": "{title}، {detail}",
         "askEmpty": "اكتب سؤالًا أو أرفق صورة للسؤال",
         "askInWindow": "اسأل في نافذة عائمة"
       },
@@ -38702,6 +38708,7 @@
       "summary": "موجّه الملخص",
       "full": "المحادثة كاملة",
       "generating": "جارٍ إنشاء الملخص…",
+      "preparing": "جارٍ تحضير المحادثة…",
       "partial": "تم تلخيص آخر {used} من {total} أدوار",
       "partialCut": "تم تلخيص جزء من أحدث دورة؛ فهي أطول من أن تُضمَّن كاملة",
       "disclaimer": "ميزة تجريبية. راجع النص قبل لصقه. تظهر الأسرار على شكل [redacted].",
@@ -38730,7 +38737,8 @@
       "incident": "حادث",
       "details": "التفاصيل",
       "repeated": "×{count}",
-      "repeatedName": "{count} مرة على التوالي"
+      "repeatedName": "{count} مرة على التوالي",
+      "noSteps": "لا توجد خطوات لهذه الإجابة"
     }
   },
   "llmObservability": {

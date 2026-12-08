@@ -8217,7 +8217,7 @@
       "keepDraft": "保留草稿",
       "addPanelDot": "新增面板 · 未儲存的草稿",
       "panelDot": "此瀏覽器中有未儲存的變更",
-      "panelActionsDot": "面板操作 · 未儲存的草稿",
+      "panelActionsDot": "{title} 的操作 · 未儲存的草稿",
       "keepFailed": "此瀏覽器的儲存空間已滿或無法使用，無法保留草稿。請儲存面板或捨棄變更。",
       "panelMissingOnSave": "此面板已不在儀表板中。請重新載入儀表板並再次新增。"
     },
@@ -10098,6 +10098,8 @@
       "addAnnotations": "新增註釋",
       "dependentAdhocVariableWarning": "部分動態變數未套用，因為該欄位不存在於查詢的串流中。開啟查詢檢查器以查看變數和執行以呈現此面板的查詢的所有詳細資訊。",
       "refreshCacheReload": "重新整理快取並重新載入",
+      "editPanel": "編輯面板",
+      "actionsFor": "{title} 的操作",
       "exploreCreateAlert": "建立警示",
       "exploreAddToDashboard": "新增至儀表板",
       "redirectingToLogs": "正在重新導向至日誌頁面",
@@ -11217,17 +11219,17 @@
       },
       "incident": {
         "title": "調查問題",
-        "description": "跨日誌與追蹤分析警示根因。",
+        "description": "跨日誌與追蹤的根因警示。",
         "prompt": "協助我調查事件"
       },
       "dashboard": {
         "title": "建立儀表板",
-        "description": "依主題建立儀表板與面板。",
+        "description": "從主題建立儀表板與面板。",
         "prompt": "協助我建立儀表板或面板"
       },
       "alert": {
         "title": "建立警示",
-        "description": "警示以及擷取階段的 VRL 管線。",
+        "description": "警示與擷取時 VRL 管線。",
         "prompt": "幫我建立警示或管線"
       }
     },
@@ -36779,8 +36781,11 @@
         "busyFor": "忙碌 · 請在 {s} 秒後再傳送",
         "pasteInline": "貼到訊息中",
         "runningQueues": "回答進行中 · 按 Enter 排入佇列",
-        "escToStop": "再按一次 Esc 停止"
+        "escToStop": "再按一次 Esc 停止",
+        "editing": "正在編輯訊息 {n}"
       },
+      "editHelper": "正在編輯訊息 {n}。傳送會將其新增為新訊息，取消則會還原您的草稿。",
+      "queueLabel": "將訊息加入佇列",
       "queuedSentence": "此回答完成後，您的下一則訊息就會送出。",
       "queuedAlreadySentence": "已有一則訊息在佇列中。",
       "queue": {
@@ -37014,6 +37019,7 @@
       "addLogRow": "將日誌列加入對話",
       "addPanel": "將面板加入對話",
       "addPreviewRow": "將預覽列加入對話",
+      "addQuery": "將查詢加入聊天",
       "addRecord": "將日誌列加入對話",
       "addSeries": "將序列加入對話",
       "addSpan": "將 Span 加入對話",
@@ -37066,6 +37072,7 @@
       "title": {
         "dependency": "相依性 · {name}",
         "emptyResult": "無結果 · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "設定資料擷取",
         "setUpTracing": "設定追蹤"
       },
@@ -37585,7 +37592,7 @@
       "deleted": "對話已刪除",
       "details": "詳細資料",
       "download": "下載",
-      "exportMarkdown": "匯出 Markdown",
+      "downloadAs": "下載 {format}",
       "downloadAll": "下載全部",
       "downloadFailed": "無法產生下載檔案",
       "downloaded": "已下載",
@@ -37785,6 +37792,7 @@
       "firstVersion": "這是最初版本",
       "imageRemoved": "已移除來自外部網站的圖片",
       "latestVersion": "這是最新版本",
+      "loadingAnswer": "正在載入回答",
       "meta": "{who} · {time}",
       "more": "更多操作",
       "nextVersion": "下一個版本",
@@ -38256,7 +38264,6 @@
       "reviewLabel": "審查"
     },
     "thread": {
-      "delete": "刪除對話",
       "download": "下載",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38272,7 +38279,6 @@
       "windowsFull": "關閉一個對話以開始新的對話",
       "newChatTitle": "新對話",
       "notSaved": "未儲存",
-      "pin": "釘選",
       "rename": "重新命名",
       "renameFailed": "無法重新命名對話",
       "renameLabel": "對話標題",
@@ -38281,7 +38287,6 @@
       "thisChat": "此對話",
       "renaming": "重新命名中…",
       "titleCounter": "{count}/200",
-      "unpin": "取消釘選",
       "allChats": "所有對話",
       "moreChats": "還有 {count} 個",
       "noOtherChats": "尚無其他對話",
@@ -38493,6 +38498,7 @@
         "ask": "提問",
         "inputName": "向 {product} 提問",
         "recentThreads": "最近的對話",
+        "recentChatName": "{title}，{detail}",
         "askEmpty": "輸入問題或附加圖片以提問",
         "askInWindow": "在浮動視窗中提問"
       },
@@ -38697,6 +38703,7 @@
       "summary": "摘要提示詞",
       "full": "完整對話",
       "generating": "正在產生摘要…",
+      "preparing": "正在準備對話…",
       "partial": "已摘要 {total} 輪中最近的 {used} 輪",
       "partialCut": "已摘要最新一輪的部分內容；該輪內容過長，無法完整納入",
       "disclaimer": "實驗性功能。貼上前請檢查文字。機密會顯示為 [redacted]。",
@@ -38725,7 +38732,8 @@
       "incident": "事件",
       "details": "詳細資料",
       "repeated": "×{count}",
-      "repeatedName": "連續 {count} 次"
+      "repeatedName": "連續 {count} 次",
+      "noSteps": "此回答沒有步驟"
     }
   },
   "llmObservability": {

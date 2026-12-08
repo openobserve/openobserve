@@ -8217,7 +8217,7 @@
       "keepDraft": "Zachowaj szkic",
       "addPanelDot": "Dodaj panel · niezapisany szkic",
       "panelDot": "Niezapisane zmiany w tej przeglądarce",
-      "panelActionsDot": "Akcje panelu · niezapisany szkic",
+      "panelActionsDot": "Akcje dla {title} · niezapisany szkic",
       "keepFailed": "Nie udało się zachować szkicu, ponieważ pamięć tej przeglądarki jest pełna lub niedostępna. Zapisz panel lub odrzuć zmiany.",
       "panelMissingOnSave": "Ten panel już nie istnieje na pulpicie. Wczytaj pulpit ponownie i dodaj go jeszcze raz."
     },
@@ -10103,6 +10103,8 @@
       "addAnnotations": "Dodaj adnotacje",
       "dependentAdhocVariableWarning": "Niektóre zmienne dynamiczne nie zostały zastosowane, ponieważ pole nie występuje w strumieniu zapytania. Otwórz inspektor zapytań, aby zobaczyć wszystkie szczegóły zmiennych i zapytań wykonanych w celu wyrenderowania tego panelu",
       "refreshCacheReload": "Odśwież pamięć podręczną i przeładuj",
+      "editPanel": "Edytuj panel",
+      "actionsFor": "Akcje dla {title}",
       "exploreCreateAlert": "Utwórz alert",
       "exploreAddToDashboard": "Dodaj do pulpitu",
       "redirectingToLogs": "Przekierowywanie do strony logów",
@@ -10732,7 +10734,7 @@
     "downloadAsCSV": "Pobierz jako CSV",
     "downloadAsJSON": "Pobierz jako JSON",
     "goToLogs": "Przejdź do logów",
-    "moveToAnotherTab": "Przenieś do innej zakładki",
+    "moveToAnotherTab": "Przenieś do innej karty",
     "deletePanelTitle": "Usuń panel",
     "deletePanelMessage": "Czy na pewno chcesz usunąć panel {name}?",
     "movePanelTitle": "Przenieś panel do innej zakładki",
@@ -11222,7 +11224,7 @@
       },
       "incident": {
         "title": "Zbadaj problemy",
-        "description": "Pierwotna przyczyna alertów w logach i trace.",
+        "description": "Alerty wskazujące przyczynę źródłową na podstawie logów i trace.",
         "prompt": "Pomóż mi zbadać incydent"
       },
       "dashboard": {
@@ -11232,7 +11234,7 @@
       },
       "alert": {
         "title": "Utwórz alert",
-        "description": "Alerty i potoki VRL w czasie ingestii.",
+        "description": "Alerty i potoki VRL uruchamiane podczas pozyskiwania danych.",
         "prompt": "Pomóż mi utworzyć alert lub potok"
       }
     },
@@ -36392,7 +36394,7 @@
       "closedRunning": "Zamknięto {product}. Nadal odpowiada w tle.",
       "floated": "{title} jest teraz oknem pływającym.",
       "madeRoom": "Przeniesiono {title} do zasobnika, aby zwolnić miejsce.",
-      "minimised": "Zminimalizowano {title} do zasobnika.",
+      "minimised": "{title} zminimalizowano do zasobnika.",
       "moveCancelled": "Anulowano przenoszenie.",
       "moveStarted": "Przenoszenie {title}. Klawisze strzałek przesuwają okno. Enter umieszcza je, Escape przywraca.",
       "narrower": "Węższe.",
@@ -36784,8 +36786,11 @@
         "busyFor": "Zajęte · wyślij ponownie za {s} s",
         "pasteInline": "Wklej do wiadomości",
         "runningQueues": "Odpowiedź w toku · Enter dodaje do kolejki",
-        "escToStop": "Naciśnij ponownie Esc, aby zatrzymać"
+        "escToStop": "Naciśnij ponownie Esc, aby zatrzymać",
+        "editing": "Edytowanie wiadomości {n}"
       },
+      "editHelper": "Edytowanie wiadomości {n}. Wyślij doda ją jako nową wiadomość, a Anuluj przywróci Twój szkic.",
+      "queueLabel": "Dodaj wiadomość do kolejki",
       "queuedSentence": "Twoja następna wiadomość zostanie wysłana po zakończeniu tej odpowiedzi.",
       "queuedAlreadySentence": "Jedna wiadomość jest już w kolejce.",
       "queue": {
@@ -37019,6 +37024,7 @@
       "addLogRow": "Dodaj wiersz logu do czatu",
       "addPanel": "Dodaj panel do czatu",
       "addPreviewRow": "Dodaj wiersz podglądu do czatu",
+      "addQuery": "Dodaj zapytanie do czatu",
       "addRecord": "Dodaj wiersz logu do czatu",
       "addSeries": "Dodaj serię do czatu",
       "addSpan": "Dodaj span do czatu",
@@ -37071,6 +37077,7 @@
       "title": {
         "dependency": "Zależność · {name}",
         "emptyResult": "Puste wyniki · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "Skonfiguruj pozyskiwanie danych",
         "setUpTracing": "Skonfiguruj tracing"
       },
@@ -37513,7 +37520,7 @@
       "announceFailed": "Nie udało się udzielić odpowiedzi: {title}.",
       "announceNeedsYou": "{product} wymaga Twojej uwagi: {title}.",
       "announceReady": "Odpowiedź gotowa: {title}.",
-      "announceWorkingElsewhere": "Trwa odpowiadanie w innej sesji: {title}.",
+      "announceWorkingElsewhere": "Odpowiadanie w innej sesji: {title}.",
       "answeringName": "{product}, odpowiada",
       "answeringNameOpen": "{product}, odpowiada, otwarty",
       "enterpriseName": "{product}, funkcja Enterprise i Cloud",
@@ -37590,7 +37597,7 @@
       "deleted": "Czat usunięty",
       "details": "Szczegóły",
       "download": "Pobierz",
-      "exportMarkdown": "Eksportuj Markdown",
+      "downloadAs": "Pobierz {format}",
       "downloadAll": "Pobierz wszystko",
       "downloadFailed": "Nie udało się utworzyć pliku do pobrania",
       "downloaded": "Pobrano",
@@ -37790,6 +37797,7 @@
       "firstVersion": "To pierwsza wersja",
       "imageRemoved": "Usunięto obraz z witryny zewnętrznej",
       "latestVersion": "To najnowsza wersja",
+      "loadingAnswer": "Wczytywanie odpowiedzi",
       "meta": "{who} · {time}",
       "more": "Więcej działań",
       "nextVersion": "Następna wersja",
@@ -38081,8 +38089,8 @@
       "updated": "Zaktualizowano o nowe wiadomości"
     },
     "shell": {
-      "answeringElsewhere": "Odpowiada w innej sesji",
-      "answeringElsewherePolling": "Nadal odpowiada w innej sesji",
+      "answeringElsewhere": "Odpowiadanie w innej sesji",
+      "answeringElsewherePolling": "Nadal trwa odpowiadanie w innej sesji",
       "answeringHerePolling": "Nadal odpowiada",
       "approvalElsewhere": "Oczekuje na Twoje zatwierdzenie w innej karcie",
       "approvalNotAnswerableHere": "Oczekuje na Twoje zatwierdzenie w innej karcie",
@@ -38261,7 +38269,6 @@
       "reviewLabel": "Przejrzyj"
     },
     "thread": {
-      "delete": "Usuń czat",
       "download": "Pobierz",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38277,7 +38284,6 @@
       "windowsFull": "Zamknij czat, aby rozpocząć nowy",
       "newChatTitle": "Nowy czat",
       "notSaved": "Nie zapisano",
-      "pin": "Przypnij",
       "rename": "Zmień nazwę",
       "renameFailed": "Nie udało się zmienić nazwy czatu",
       "renameLabel": "Tytuł czatu",
@@ -38286,7 +38292,6 @@
       "thisChat": "Ten czat",
       "renaming": "Zmienianie nazwy…",
       "titleCounter": "{count}/200",
-      "unpin": "Odepnij",
       "allChats": "Wszystkie czaty",
       "moreChats": "{count} więcej",
       "noOtherChats": "Brak innych czatów",
@@ -38405,7 +38410,7 @@
       "done": "Gotowe",
       "elapsedMinutes": "{m} min {s} s",
       "elapsedSeconds": "{n} s",
-      "elsewhere": "Odpowiada w innej sesji",
+      "elsewhere": "Odpowiadanie w innej sesji",
       "messageRestored": "Twoja wiadomość została przywrócona",
       "moreRunning": "{label} i {count} więcej",
       "noResponse": "Brak odpowiedzi przez {n} s",
@@ -38498,6 +38503,7 @@
         "ask": "Zapytaj",
         "inputName": "Zapytaj {product}",
         "recentThreads": "Ostatnie rozmowy",
+        "recentChatName": "{title}, {detail}",
         "askEmpty": "Wpisz pytanie lub załącz obraz, aby zapytać",
         "askInWindow": "Zapytaj w oknie pływającym"
       },
@@ -38702,6 +38708,7 @@
       "summary": "Prompt podsumowania",
       "full": "Cała rozmowa",
       "generating": "Generowanie podsumowania…",
+      "preparing": "Przygotowywanie rozmowy…",
       "partial": "Podsumowano ostatnie {used} z {total} tur",
       "partialCut": "Podsumowano część najnowszej tury; jest zbyt długa, by uwzględnić ją w całości",
       "disclaimer": "Funkcja eksperymentalna. Sprawdź tekst przed wklejeniem. Sekrety są widoczne jako [redacted].",
@@ -38730,7 +38737,8 @@
       "incident": "Incydent",
       "details": "Szczegóły",
       "repeated": "×{count}",
-      "repeatedName": "{count} razy z rzędu"
+      "repeatedName": "{count} razy z rzędu",
+      "noSteps": "Brak kroków dla tej odpowiedzi"
     }
   },
   "llmObservability": {

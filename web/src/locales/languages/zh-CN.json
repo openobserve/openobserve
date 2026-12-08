@@ -8217,7 +8217,7 @@
       "keepDraft": "保留草稿",
       "addPanelDot": "添加面板 · 未保存的草稿",
       "panelDot": "此浏览器中有未保存的更改",
-      "panelActionsDot": "面板操作 · 未保存的草稿",
+      "panelActionsDot": "{title} 的操作 · 未保存的草稿",
       "keepFailed": "此浏览器的存储空间已满或不可用，无法保留草稿。请保存面板或放弃更改。",
       "panelMissingOnSave": "此面板已不在仪表板中。请重新加载仪表板并再次添加。"
     },
@@ -10103,6 +10103,8 @@
       "addAnnotations": "添加注释",
       "dependentAdhocVariableWarning": "某些动态变量未应用，因为字段不在查询的数据流中。打开查询检查器查看用于渲染此面板的变量和查询的所有详细信息。",
       "refreshCacheReload": "刷新缓存并重新加载",
+      "editPanel": "编辑面板",
+      "actionsFor": "{title} 的操作",
       "exploreCreateAlert": "创建告警",
       "exploreAddToDashboard": "添加到仪表盘",
       "redirectingToLogs": "正在重定向到日志页面",
@@ -10731,8 +10733,8 @@
     "queryInspector": "查询检查器",
     "downloadAsCSV": "以 CSV 格式下载",
     "downloadAsJSON": "以 JSON 格式下载",
-    "goToLogs": "转到日志",
-    "moveToAnotherTab": "移至另一个选项卡",
+    "goToLogs": "前往日志",
+    "moveToAnotherTab": "移动到其他标签页",
     "deletePanelTitle": "删除面板",
     "deletePanelMessage": "您确定要删除面板 {name} 吗？",
     "movePanelTitle": "将面板移至另一个选项卡",
@@ -11222,7 +11224,7 @@
       },
       "incident": {
         "title": "排查问题",
-        "description": "跨日志和追踪分析告警根因。",
+        "description": "对日志和追踪中的告警进行根因分析。",
         "prompt": "帮我调查一个事件"
       },
       "dashboard": {
@@ -11232,7 +11234,7 @@
       },
       "alert": {
         "title": "创建告警",
-        "description": "告警以及摄取时的 VRL 流水线。",
+        "description": "告警和数据摄取时的 VRL 流水线。",
         "prompt": "帮我创建告警或流水线"
       }
     },
@@ -36784,8 +36786,11 @@
         "busyFor": "繁忙 · {s} 秒后可再次发送",
         "pasteInline": "粘贴到消息中",
         "runningQueues": "回答进行中 · Enter 加入队列",
-        "escToStop": "再次按 Esc 停止"
+        "escToStop": "再次按 Esc 停止",
+        "editing": "正在编辑消息 {n}"
       },
+      "editHelper": "正在编辑消息 {n}。发送会将其作为新消息添加，取消则会恢复您的草稿。",
+      "queueLabel": "将消息加入队列",
       "queuedSentence": "此回答完成后，将发送你的下一条消息。",
       "queuedAlreadySentence": "已有一条消息在排队。",
       "queue": {
@@ -37019,6 +37024,7 @@
       "addLogRow": "添加日志行到对话",
       "addPanel": "添加面板到对话",
       "addPreviewRow": "添加预览行到对话",
+      "addQuery": "将查询添加到聊天",
       "addRecord": "添加日志行到对话",
       "addSeries": "添加序列到对话",
       "addSpan": "添加 Span 到对话",
@@ -37071,6 +37077,7 @@
       "title": {
         "dependency": "依赖 · {name}",
         "emptyResult": "空结果 · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "设置数据摄取",
         "setUpTracing": "设置追踪"
       },
@@ -37590,7 +37597,7 @@
       "deleted": "对话已删除",
       "details": "详情",
       "download": "下载",
-      "exportMarkdown": "导出 Markdown",
+      "downloadAs": "下载 {format}",
       "downloadAll": "全部下载",
       "downloadFailed": "无法生成下载内容",
       "downloaded": "已下载",
@@ -37790,6 +37797,7 @@
       "firstVersion": "这是第一个版本",
       "imageRemoved": "已移除来自外部站点的图片",
       "latestVersion": "这是最新版本",
+      "loadingAnswer": "正在加载回答",
       "meta": "{who} · {time}",
       "more": "更多操作",
       "nextVersion": "下一个版本",
@@ -38261,7 +38269,6 @@
       "reviewLabel": "审阅"
     },
     "thread": {
-      "delete": "删除对话",
       "download": "下载",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38277,7 +38284,6 @@
       "windowsFull": "关闭一个对话以开始新对话",
       "newChatTitle": "新对话",
       "notSaved": "未保存",
-      "pin": "置顶",
       "rename": "重命名",
       "renameFailed": "无法重命名聊天",
       "renameLabel": "聊天标题",
@@ -38286,7 +38292,6 @@
       "thisChat": "此聊天",
       "renaming": "正在重命名…",
       "titleCounter": "{count}/200",
-      "unpin": "取消固定",
       "allChats": "所有聊天",
       "moreChats": "另外 {count} 个",
       "noOtherChats": "暂无其他聊天",
@@ -38498,6 +38503,7 @@
         "ask": "提问",
         "inputName": "向 {product} 提问",
         "recentThreads": "最近对话",
+        "recentChatName": "{title}，{detail}",
         "askEmpty": "输入问题或附上图片进行提问",
         "askInWindow": "在浮动窗口中提问"
       },
@@ -38702,6 +38708,7 @@
       "summary": "摘要提示词",
       "full": "完整对话",
       "generating": "正在生成摘要…",
+      "preparing": "正在准备对话…",
       "partial": "已摘要 {total} 轮中最近的 {used} 轮",
       "partialCut": "已总结最新一轮的部分内容；该轮内容过长，无法完整包含",
       "disclaimer": "实验性功能。粘贴前请检查文本。密钥显示为 [redacted]。",
@@ -38730,7 +38737,8 @@
       "incident": "事件",
       "details": "详情",
       "repeated": "×{count}",
-      "repeatedName": "连续 {count} 次"
+      "repeatedName": "连续 {count} 次",
+      "noSteps": "此回答没有步骤"
     }
   },
   "llmObservability": {

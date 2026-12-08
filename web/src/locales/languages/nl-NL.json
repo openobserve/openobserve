@@ -8217,7 +8217,7 @@
       "keepDraft": "Concept bewaren",
       "addPanelDot": "Paneel toevoegen · niet-opgeslagen concept",
       "panelDot": "Niet-opgeslagen wijzigingen in deze browser",
-      "panelActionsDot": "Paneelacties · niet-opgeslagen concept",
+      "panelActionsDot": "Acties voor {title} · niet-opgeslagen concept",
       "keepFailed": "Het concept kon niet worden bewaard omdat de opslag van deze browser vol of niet beschikbaar is. Sla het paneel op of verwijder je wijzigingen.",
       "panelMissingOnSave": "Dit paneel bestaat niet meer op het dashboard. Laad het dashboard opnieuw en voeg het opnieuw toe."
     },
@@ -10102,7 +10102,9 @@
       "exitAnnotationsMode": "Annotatiemodus verlaten",
       "addAnnotations": "Annotaties toevoegen",
       "dependentAdhocVariableWarning": "Sommige dynamische variabelen zijn niet toegepast omdat het veld niet aanwezig is in de stream van de query. Open de Query-inspecteur om alle details van de variabelen en uitgevoerde queries te zien die dit paneel renderen.",
-      "refreshCacheReload": "Cache vernieuwen & herladen",
+      "refreshCacheReload": "Cache vernieuwen en herladen",
+      "editPanel": "Paneel bewerken",
+      "actionsFor": "Acties voor {title}",
       "exploreCreateAlert": "Alarm aanmaken",
       "exploreAddToDashboard": "Toevoegen aan dashboard",
       "redirectingToLogs": "Doorverwijzen naar logpagina",
@@ -10725,14 +10727,14 @@
     "refreshPanel": "Paneel vernieuwen",
     "refreshToApplyVariables": "Vernieuwen om de laatste variabele wijzigingen toe te passen",
     "refresh": "Vernieuwen",
-    "editLayout": "Lay-out bewerken",
+    "editLayout": "Indeling bewerken",
     "duplicate": "Duplicaat",
     "deletePanel": "Paneel verwijderen",
-    "queryInspector": "Inspecteur voor zoekopdrachten",
+    "queryInspector": "Query-inspecteur",
     "downloadAsCSV": "Downloaden als CSV",
     "downloadAsJSON": "Downloaden als JSON",
-    "goToLogs": "Ga naar de logs",
-    "moveToAnotherTab": "Naar een ander tabblad verplaatsen",
+    "goToLogs": "Ga naar logs",
+    "moveToAnotherTab": "Verplaats naar een ander tabblad",
     "deletePanelTitle": "Paneel verwijderen",
     "deletePanelMessage": "Weet je zeker dat je het paneel {name} wilt verwijderen?",
     "movePanelTitle": "Paneel naar een ander tabblad verplaatsen",
@@ -11222,12 +11224,12 @@
       },
       "incident": {
         "title": "Onderzoek problemen",
-        "description": "Hoofdoorzaak van alarmen in logs en traces.",
+        "description": "Alarmen met oorzaakanalyse in logs en traces.",
         "prompt": "Help me incidenten te onderzoeken"
       },
       "dashboard": {
         "title": "Bouw een dashboard",
-        "description": "Dashboards en panelen vanuit een onderwerp.",
+        "description": "Dashboards en panelen op basis van een onderwerp.",
         "prompt": "Help me een dashboard of paneel te bouwen"
       },
       "alert": {
@@ -36392,7 +36394,7 @@
       "closedRunning": "{product} gesloten. Antwoordt nog op de achtergrond.",
       "floated": "{title} is nu een zwevend venster.",
       "madeRoom": "{title} is naar de lade verplaatst om ruimte te maken.",
-      "minimised": "{title} is geminimaliseerd naar de lade.",
+      "minimised": "{title} is geminimaliseerd naar het systeemvak.",
       "moveCancelled": "Verplaatsen geannuleerd.",
       "moveStarted": "Bezig met verplaatsen van {title}. Met de pijltjestoetsen verplaats je het. Enter plaatst het, Escape zet het terug.",
       "narrower": "Nauwer.",
@@ -36784,8 +36786,11 @@
         "busyFor": "Bezet · opnieuw verzenden over {s} s",
         "pasteInline": "In het bericht plakken",
         "runningQueues": "Antwoord loopt · Enter zet in wachtrij",
-        "escToStop": "Druk nogmaals op Esc om te stoppen"
+        "escToStop": "Druk nogmaals op Esc om te stoppen",
+        "editing": "Bericht {n} bewerken"
       },
+      "editHelper": "Je bewerkt bericht {n}. Verzenden voegt het toe als een nieuw bericht en Annuleren herstelt je concept.",
+      "queueLabel": "Bericht in wachtrij plaatsen",
       "queuedSentence": "Je volgende bericht wordt verzonden zodra dit antwoord klaar is.",
       "queuedAlreadySentence": "Er staat al één bericht in de wachtrij.",
       "queue": {
@@ -37019,6 +37024,7 @@
       "addLogRow": "Logregel aan chat toevoegen",
       "addPanel": "Paneel aan chat toevoegen",
       "addPreviewRow": "Voorbeeldregel aan chat toevoegen",
+      "addQuery": "Query aan chat toevoegen",
       "addRecord": "Logregel aan chat toevoegen",
       "addSeries": "Reeks aan chat toevoegen",
       "addSpan": "Span aan chat toevoegen",
@@ -37071,6 +37077,7 @@
       "title": {
         "dependency": "Afhankelijkheid · {name}",
         "emptyResult": "Lege resultaten · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "Ingestie instellen",
         "setUpTracing": "Tracing instellen"
       },
@@ -37590,7 +37597,7 @@
       "deleted": "Chat verwijderd",
       "details": "Details",
       "download": "Downloaden",
-      "exportMarkdown": "Markdown exporteren",
+      "downloadAs": "Downloaden als {format}",
       "downloadAll": "Alles downloaden",
       "downloadFailed": "Kon de download niet samenstellen",
       "downloaded": "Gedownload",
@@ -37790,6 +37797,7 @@
       "firstVersion": "Dit is de eerste versie",
       "imageRemoved": "Afbeelding van een externe site verwijderd",
       "latestVersion": "Dit is de nieuwste versie",
+      "loadingAnswer": "Antwoord laden",
       "meta": "{who} · {time}",
       "more": "Meer acties",
       "nextVersion": "Volgende versie",
@@ -38081,8 +38089,8 @@
       "updated": "Bijgewerkt met nieuwe berichten"
     },
     "shell": {
-      "answeringElsewhere": "Antwoordt in een andere sessie",
-      "answeringElsewherePolling": "Antwoordt nog in een andere sessie",
+      "answeringElsewhere": "Bezig met antwoorden in een andere sessie",
+      "answeringElsewherePolling": "Nog steeds bezig met antwoorden in een andere sessie",
       "answeringHerePolling": "Antwoordt nog",
       "approvalElsewhere": "Wacht op je goedkeuring in een ander tabblad",
       "approvalNotAnswerableHere": "Wacht op je goedkeuring in een ander tabblad",
@@ -38261,7 +38269,6 @@
       "reviewLabel": "Beoordelen"
     },
     "thread": {
-      "delete": "Chat verwijderen",
       "download": "Downloaden",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38277,7 +38284,6 @@
       "windowsFull": "Sluit een chat om een nieuwe te starten",
       "newChatTitle": "Nieuwe chat",
       "notSaved": "Niet opgeslagen",
-      "pin": "Vastzetten",
       "rename": "Hernoemen",
       "renameFailed": "Kan de chat niet hernoemen",
       "renameLabel": "Chattitel",
@@ -38286,7 +38292,6 @@
       "thisChat": "Deze chat",
       "renaming": "Hernoemen…",
       "titleCounter": "{count}/200",
-      "unpin": "Losmaken",
       "allChats": "Alle chats",
       "moreChats": "{count} meer",
       "noOtherChats": "Nog geen andere chats",
@@ -38405,7 +38410,7 @@
       "done": "Klaar",
       "elapsedMinutes": "{m} min {s} s",
       "elapsedSeconds": "{n} s",
-      "elsewhere": "Antwoordt in een andere sessie",
+      "elsewhere": "Bezig met antwoorden in een andere sessie",
       "messageRestored": "Je bericht is hersteld",
       "moreRunning": "{label} en nog {count}",
       "noResponse": "Geen reactie gedurende {n} s",
@@ -38498,6 +38503,7 @@
         "ask": "Vraag",
         "inputName": "Vraag {product}",
         "recentThreads": "Recente chats",
+        "recentChatName": "{title}, {detail}",
         "askEmpty": "Typ een vraag of voeg een afbeelding toe om te vragen",
         "askInWindow": "Vragen in een zwevend venster"
       },
@@ -38702,6 +38708,7 @@
       "summary": "Samenvattingsprompt",
       "full": "Volledig gesprek",
       "generating": "Samenvatting maken…",
+      "preparing": "Gesprek voorbereiden…",
       "partial": "Laatste {used} van {total} beurten samengevat",
       "partialCut": "Een deel van de nieuwste beurt is samengevat; die is te lang om volledig op te nemen",
       "disclaimer": "Experimenteel. Controleer de tekst voordat je hem plakt. Geheimen staan er als [redacted].",
@@ -38730,7 +38737,8 @@
       "incident": "Incident",
       "details": "Details",
       "repeated": "×{count}",
-      "repeatedName": "{count} keer op rij"
+      "repeatedName": "{count} keer op rij",
+      "noSteps": "Geen stappen voor dit antwoord"
     }
   },
   "llmObservability": {

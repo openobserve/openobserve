@@ -8217,7 +8217,7 @@
       "keepDraft": "Conserva la bozza",
       "addPanelDot": "Aggiungi pannello · bozza non salvata",
       "panelDot": "Modifiche non salvate in questo browser",
-      "panelActionsDot": "Azioni del pannello · bozza non salvata",
+      "panelActionsDot": "Azioni per {title} · bozza non salvata",
       "keepFailed": "Impossibile conservare la bozza perché lo spazio di archiviazione di questo browser è pieno o non disponibile. Salva il pannello o elimina le modifiche.",
       "panelMissingOnSave": "Questo pannello non esiste più nella dashboard. Ricarica la dashboard e aggiungilo di nuovo."
     },
@@ -10103,6 +10103,8 @@
       "addAnnotations": "Aggiungi annotazioni",
       "dependentAdhocVariableWarning": "Alcune variabili dinamiche non sono state applicate perché il campo non è presente nello stream della query. Apri l'Ispettore delle query per vedere tutti i dettagli delle variabili e delle query eseguite per visualizzare questo pannello.",
       "refreshCacheReload": "Aggiorna cache e ricarica",
+      "editPanel": "Modifica pannello",
+      "actionsFor": "Azioni per {title}",
       "exploreCreateAlert": "Crea avviso",
       "exploreAddToDashboard": "Aggiungi alla dashboard",
       "redirectingToLogs": "Reindirizzamento alla pagina dei log",
@@ -10728,7 +10730,7 @@
     "editLayout": "Modifica layout",
     "duplicate": "Duplica",
     "deletePanel": "Elimina pannello",
-    "queryInspector": "Ispettore delle query",
+    "queryInspector": "Ispettore query",
     "downloadAsCSV": "Scarica in formato CSV",
     "downloadAsJSON": "Scarica come JSON",
     "goToLogs": "Vai ai log",
@@ -11222,17 +11224,17 @@
       },
       "incident": {
         "title": "Analizza i problemi",
-        "description": "Causa principale degli avvisi in log e tracce.",
+        "description": "Avvisi di causa radice su log e tracce.",
         "prompt": "Aiutami a indagare sugli incidenti"
       },
       "dashboard": {
         "title": "Crea una dashboard",
-        "description": "Dashboard e pannelli a partire da un argomento.",
+        "description": "Dashboard e pannelli da un argomento.",
         "prompt": "Aiutami a creare una dashboard o un pannello"
       },
       "alert": {
         "title": "Crea un avviso",
-        "description": "Avvisi e pipeline VRL in fase di inserimento.",
+        "description": "Avvisi e pipeline VRL in fase di ingestione.",
         "prompt": "Aiutami a creare un avviso o una pipeline"
       }
     },
@@ -36392,7 +36394,7 @@
       "closedRunning": "{product} chiuso. Continua a rispondere in background.",
       "floated": "{title} è ora una finestra mobile.",
       "madeRoom": "{title} spostato nel tray per fare spazio.",
-      "minimised": "{title} ridotto a icona nel tray.",
+      "minimised": "{title} ridotto a icona nel vassoio di sistema.",
       "moveCancelled": "Spostamento annullato.",
       "moveStarted": "Spostamento di {title}. Le frecce lo spostano. Invio lo posiziona, Esc lo riporta indietro.",
       "narrower": "Più stretto.",
@@ -36784,8 +36786,11 @@
         "busyFor": "Occupato · invia di nuovo tra {s} s",
         "pasteInline": "Incolla nel messaggio",
         "runningQueues": "Risposta in corso · Invio accoda",
-        "escToStop": "Premi di nuovo Esc per interrompere"
+        "escToStop": "Premi di nuovo Esc per interrompere",
+        "editing": "Modifica messaggio {n}"
       },
+      "editHelper": "Modifica messaggio {n}. Invia lo aggiunge come nuovo messaggio, mentre Annulla ripristina la bozza.",
+      "queueLabel": "Metti in coda il messaggio",
       "queuedSentence": "Il tuo prossimo messaggio verrà inviato al termine di questa risposta.",
       "queuedAlreadySentence": "Un messaggio è già in coda.",
       "queue": {
@@ -37019,6 +37024,7 @@
       "addLogRow": "Aggiungi riga di log alla chat",
       "addPanel": "Aggiungi pannello alla chat",
       "addPreviewRow": "Aggiungi riga di anteprima alla chat",
+      "addQuery": "Aggiungi query alla chat",
       "addRecord": "Aggiungi riga di log alla chat",
       "addSeries": "Aggiungi serie alla chat",
       "addSpan": "Aggiungi span alla chat",
@@ -37071,6 +37077,7 @@
       "title": {
         "dependency": "Dipendenza · {name}",
         "emptyResult": "Nessun risultato · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "Configura l'ingestione",
         "setUpTracing": "Configura il tracciamento"
       },
@@ -37513,7 +37520,7 @@
       "announceFailed": "Risposta non riuscita: {title}.",
       "announceNeedsYou": "{product} ha bisogno di te: {title}.",
       "announceReady": "Risposta pronta: {title}.",
-      "announceWorkingElsewhere": "Sta rispondendo in un'altra sessione: {title}.",
+      "announceWorkingElsewhere": "Risposta in un'altra sessione: {title}.",
       "answeringName": "{product}, sta rispondendo",
       "answeringNameOpen": "{product}, sta rispondendo, aperto",
       "enterpriseName": "{product}, funzionalità Enterprise e Cloud",
@@ -37590,7 +37597,7 @@
       "deleted": "Chat eliminata",
       "details": "Dettagli",
       "download": "Scarica",
-      "exportMarkdown": "Esporta Markdown",
+      "downloadAs": "Scarica {format}",
       "downloadAll": "Scarica tutto",
       "downloadFailed": "Impossibile creare il download",
       "downloaded": "Scaricato",
@@ -37790,6 +37797,7 @@
       "firstVersion": "Questa è la prima versione",
       "imageRemoved": "Immagine rimossa da un sito esterno",
       "latestVersion": "Questa è la versione più recente",
+      "loadingAnswer": "Caricamento risposta",
       "meta": "{who} · {time}",
       "more": "Altre azioni",
       "nextVersion": "Versione successiva",
@@ -38082,7 +38090,7 @@
     },
     "shell": {
       "answeringElsewhere": "Risposta in un'altra sessione",
-      "answeringElsewherePolling": "Sta ancora rispondendo in un'altra sessione",
+      "answeringElsewherePolling": "Risposta ancora in corso in un'altra sessione",
       "answeringHerePolling": "Sta ancora rispondendo",
       "approvalElsewhere": "In attesa della tua approvazione in un'altra scheda",
       "approvalNotAnswerableHere": "In attesa della tua approvazione in un'altra scheda",
@@ -38156,7 +38164,7 @@
       "dropTray": "Riduci a icona",
       "gripMove": "Sposta o ridimensiona {title}",
       "gripResize": "Ridimensiona {title}",
-      "minimise": "Riduci a icona nell'area di notifica",
+      "minimise": "Riduci a icona nel vassoio di sistema",
       "moveKeyboard": "Sposta con la tastiera",
       "moveModeHint": "Frecce spostano · Shift+frecce ridimensionano · Invio posiziona · Esc annulla",
       "name": "{product}, {title}",
@@ -38261,7 +38269,6 @@
       "reviewLabel": "Revisione"
     },
     "thread": {
-      "delete": "Elimina chat",
       "download": "Scarica",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38277,7 +38284,6 @@
       "windowsFull": "Chiudi una chat per avviarne una nuova",
       "newChatTitle": "Nuova chat",
       "notSaved": "Non salvata",
-      "pin": "Fissa",
       "rename": "Rinomina",
       "renameFailed": "Impossibile rinominare la chat",
       "renameLabel": "Titolo della chat",
@@ -38286,7 +38292,6 @@
       "thisChat": "Questa chat",
       "renaming": "Rinomina in corso…",
       "titleCounter": "{count}/200",
-      "unpin": "Rimuovi dai fissati",
       "allChats": "Tutte le chat",
       "moreChats": "{count} altre",
       "noOtherChats": "Nessun'altra chat per ora",
@@ -38498,6 +38503,7 @@
         "ask": "Chiedi",
         "inputName": "Chiedi a {product}",
         "recentThreads": "Chat recenti",
+        "recentChatName": "{title}, {detail}",
         "askEmpty": "Scrivi una domanda o allega un'immagine per chiedere",
         "askInWindow": "Chiedi in una finestra flottante"
       },
@@ -38702,6 +38708,7 @@
       "summary": "Prompt di riepilogo",
       "full": "Conversazione completa",
       "generating": "Generazione del riepilogo…",
+      "preparing": "Preparazione della conversazione…",
       "partial": "Riepilogati gli ultimi {used} turni su {total}",
       "partialCut": "È stata riassunta parte del turno più recente; è troppo lungo per includerlo per intero",
       "disclaimer": "Sperimentale. Controlla il testo prima di incollarlo. I segreti appaiono come [redacted].",
@@ -38730,7 +38737,8 @@
       "incident": "Incidente",
       "details": "Dettagli",
       "repeated": "×{count}",
-      "repeatedName": "{count} volte di seguito"
+      "repeatedName": "{count} volte di seguito",
+      "noSteps": "Nessun passaggio per questa risposta"
     }
   },
   "llmObservability": {

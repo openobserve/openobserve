@@ -8217,7 +8217,7 @@
       "keepDraft": "Taslağı sakla",
       "addPanelDot": "Panel ekle · kaydedilmemiş taslak",
       "panelDot": "Bu tarayıcıda kaydedilmemiş değişiklikler var",
-      "panelActionsDot": "Panel işlemleri · kaydedilmemiş taslak",
+      "panelActionsDot": "{title} için işlemler · kaydedilmemiş taslak",
       "keepFailed": "Bu tarayıcının depolama alanı dolu veya kullanılamıyor olduğundan taslak saklanamadı. Paneli kaydedin veya değişikliklerinizi atın.",
       "panelMissingOnSave": "Bu panel artık panoda yok. Panoyu yeniden yükleyin ve paneli tekrar ekleyin."
     },
@@ -10102,7 +10102,9 @@
       "exitAnnotationsMode": "Açıklama Modundan Çık",
       "addAnnotations": "Açıklama Ekle",
       "dependentAdhocVariableWarning": "Bazı dinamik değişkenler uygulanmadı çünkü alan sorgunun akışında mevcut değil. Bu paneli oluşturmak için çalıştırılan değişkenler ve sorguların tüm ayrıntılarını görmek için Sorgu Denetçisi'ni açın.",
-      "refreshCacheReload": "Önbelleği Yenile ve Yeniden Yükle",
+      "refreshCacheReload": "Önbelleği yenile ve yeniden yükle",
+      "editPanel": "Paneli düzenle",
+      "actionsFor": "{title} için işlemler",
       "exploreCreateAlert": "Uyarı oluştur",
       "exploreAddToDashboard": "Gösterge panosuna ekle",
       "redirectingToLogs": "Günlük sayfasına yönlendiriliyor",
@@ -10725,14 +10727,14 @@
     "refreshPanel": "Paneli Yenile",
     "refreshToApplyVariables": "En son değişken değişikliklerini uygulamak için yenileyin",
     "refresh": "Yenile",
-    "editLayout": "Düzeni Düzenle",
+    "editLayout": "Düzeni düzenle",
     "duplicate": "Çoğalt",
-    "deletePanel": "Paneli Sil",
-    "queryInspector": "Sorgu Denetçisi",
+    "deletePanel": "Paneli sil",
+    "queryInspector": "Sorgu denetçisi",
     "downloadAsCSV": "CSV olarak indir",
     "downloadAsJSON": "JSON olarak indir",
-    "goToLogs": "Günlüklere Git",
-    "moveToAnotherTab": "Başka Sekmeye Taşı",
+    "goToLogs": "Günlüklere git",
+    "moveToAnotherTab": "Başka bir sekmeye taşı",
     "deletePanelTitle": "Paneli Sil",
     "deletePanelMessage": "{name} panelini silmek istediğinizden emin misiniz?",
     "movePanelTitle": "Paneli Başka Bir Sekmeye Taşı",
@@ -11222,7 +11224,7 @@
       },
       "incident": {
         "title": "Sorunları araştır",
-        "description": "Günlük ve izlerde uyarıların kök nedeni.",
+        "description": "Günlükler ve izler genelinde kök neden uyarıları.",
         "prompt": "Bir vakayı araştırmama yardım et"
       },
       "dashboard": {
@@ -11232,7 +11234,7 @@
       },
       "alert": {
         "title": "Uyarı oluştur",
-        "description": "Uyarılar ve alım zamanı VRL işlem hatları.",
+        "description": "Uyarılar ve veri alımı sırasında çalışan VRL işlem hatları.",
         "prompt": "Uyarı veya işlem hattı oluşturmama yardım et"
       }
     },
@@ -36392,7 +36394,7 @@
       "closedRunning": "{product} kapatıldı. Arka planda yanıtlamaya devam ediyor.",
       "floated": "{title} artık yüzen bir pencere.",
       "madeRoom": "{title} yer açmak için tepsiye taşındı.",
-      "minimised": "{title} tepsiye küçültüldü.",
+      "minimised": "{title} sistem tepsisine küçültüldü.",
       "moveCancelled": "Taşıma iptal edildi.",
       "moveStarted": "{title} taşınıyor. Ok tuşları taşır. Enter yerleştirir, Escape eski yerine koyar.",
       "narrower": "Daha dar.",
@@ -36784,8 +36786,11 @@
         "busyFor": "Meşgul · {s} sn sonra tekrar gönderin",
         "pasteInline": "İletiye yapıştır",
         "runningQueues": "Yanıt sürüyor · Enter kuyruğa alır",
-        "escToStop": "Durdurmak için Esc tuşuna tekrar basın"
+        "escToStop": "Durdurmak için Esc tuşuna tekrar basın",
+        "editing": "{n}. mesaj düzenleniyor"
       },
+      "editHelper": "{n}. mesaj düzenleniyor. Gönder onu yeni bir mesaj olarak ekler, İptal ise taslağınızı geri getirir.",
+      "queueLabel": "Mesajı kuyruğa al",
       "queuedSentence": "Sonraki mesajınız bu yanıt bitince gönderilir.",
       "queuedAlreadySentence": "Bir mesaj zaten kuyrukta.",
       "queue": {
@@ -37019,6 +37024,7 @@
       "addLogRow": "Sohbete günlük satırı ekle",
       "addPanel": "Sohbete panel ekle",
       "addPreviewRow": "Sohbete önizleme satırı ekle",
+      "addQuery": "Sohbete sorgu ekle",
       "addRecord": "Sohbete günlük satırı ekle",
       "addSeries": "Sohbete seri ekle",
       "addSpan": "Sohbete span ekle",
@@ -37071,6 +37077,7 @@
       "title": {
         "dependency": "Bağımlılık · {name}",
         "emptyResult": "Boş sonuçlar · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "Veri alımını kur",
         "setUpTracing": "İzlemeyi kur"
       },
@@ -37590,7 +37597,7 @@
       "deleted": "Sohbet silindi",
       "details": "Ayrıntılar",
       "download": "İndir",
-      "exportMarkdown": "Markdown olarak dışa aktar",
+      "downloadAs": "{format} indir",
       "downloadAll": "Tümünü indir",
       "downloadFailed": "İndirme oluşturulamadı",
       "downloaded": "İndirildi",
@@ -37790,6 +37797,7 @@
       "firstVersion": "Bu ilk sürüm",
       "imageRemoved": "Harici bir sitedeki görsel kaldırıldı",
       "latestVersion": "Bu en son sürüm",
+      "loadingAnswer": "Yanıt yükleniyor",
       "meta": "{who} · {time}",
       "more": "Diğer işlemler",
       "nextVersion": "Sonraki sürüm",
@@ -38081,8 +38089,8 @@
       "updated": "Yeni mesajlarla güncellendi"
     },
     "shell": {
-      "answeringElsewhere": "Başka bir oturumda yanıtlıyor",
-      "answeringElsewherePolling": "Hâlâ başka bir oturumda yanıtlıyor",
+      "answeringElsewhere": "Başka bir oturumda yanıtlanıyor",
+      "answeringElsewherePolling": "Hâlâ başka bir oturumda yanıtlanıyor",
       "answeringHerePolling": "Hâlâ yanıtlıyor",
       "approvalElsewhere": "Başka bir sekmede onayınız bekleniyor",
       "approvalNotAnswerableHere": "Başka bir sekmede onayınız bekleniyor",
@@ -38261,7 +38269,6 @@
       "reviewLabel": "İncele"
     },
     "thread": {
-      "delete": "Sohbeti sil",
       "download": "İndir",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38277,7 +38284,6 @@
       "windowsFull": "Yeni bir sohbet başlatmak için bir sohbeti kapatın",
       "newChatTitle": "Yeni sohbet",
       "notSaved": "Kaydedilmedi",
-      "pin": "Sabitle",
       "rename": "Yeniden adlandır",
       "renameFailed": "Sohbet yeniden adlandırılamadı",
       "renameLabel": "Sohbet başlığı",
@@ -38286,7 +38292,6 @@
       "thisChat": "Bu sohbet",
       "renaming": "Yeniden adlandırılıyor…",
       "titleCounter": "{count}/200",
-      "unpin": "Sabitlemeyi kaldır",
       "allChats": "Tüm sohbetler",
       "moreChats": "{count} tane daha",
       "noOtherChats": "Henüz başka sohbet yok",
@@ -38405,7 +38410,7 @@
       "done": "Tamamlandı",
       "elapsedMinutes": "{m} dk {s} sn",
       "elapsedSeconds": "{n} sn",
-      "elsewhere": "Başka bir oturumda yanıtlıyor",
+      "elsewhere": "Başka bir oturumda yanıtlanıyor",
       "messageRestored": "Mesajınız geri yüklendi",
       "moreRunning": "{label} ve {count} tane daha",
       "noResponse": "{n} sn boyunca yanıt yok",
@@ -38498,6 +38503,7 @@
         "ask": "Sor",
         "inputName": "{product} ürününe sor",
         "recentThreads": "Son sohbetler",
+        "recentChatName": "{title}, {detail}",
         "askEmpty": "Soru yazın veya sormak için bir görsel ekleyin.",
         "askInWindow": "Yüzen pencerede sor"
       },
@@ -38702,6 +38708,7 @@
       "summary": "Özet istemi",
       "full": "Tüm konuşma",
       "generating": "Özet oluşturuluyor…",
+      "preparing": "Sohbet hazırlanıyor…",
       "partial": "{total} turdan son {used} tanesi özetlendi",
       "partialCut": "En yeni turun bir kısmı özetlendi; tamamını eklemek için çok uzun",
       "disclaimer": "Deneysel. Yapıştırmadan önce metni kontrol edin. Gizli bilgiler [redacted] olarak görünür.",
@@ -38730,7 +38737,8 @@
       "incident": "Olay",
       "details": "Ayrıntılar",
       "repeated": "×{count}",
-      "repeatedName": "{count} kez üst üste"
+      "repeatedName": "{count} kez üst üste",
+      "noSteps": "Bu yanıt için adım yok"
     }
   },
   "llmObservability": {
