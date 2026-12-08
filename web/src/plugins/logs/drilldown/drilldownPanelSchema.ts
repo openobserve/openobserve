@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { chartColor, chartTextColor } from "@/utils/chartTheme";
+import { chartTextColor } from "@/utils/chartTheme";
 import { calculateWidthText } from "@/utils/dashboard/chartDimensionUtils";
 import { escapeHtml } from "@/utils/html";
 import type { DrillDownRange } from "./types";
@@ -59,7 +59,7 @@ interface SchemaOptions {
   barWidth?: number;
   /** Off while a menu opened from a bar is showing, so the hover tooltip cannot cover it. */
   hideTooltip?: boolean;
-  /** Formats share values (in percent) the same on the value axis, tooltip and pointer label. */
+  /** Formats share values (in percent) the same on the value axis and tooltip. */
   formatShare?: (percent: number) => string;
   /** Category labels a horizontal chart writes beside its bars. */
   labels?: string[];
@@ -120,39 +120,94 @@ const shareTooltip = (
 
 type Point = [number, number];
 
+interface TooltipSize {
+  contentSize: Point;
+  viewSize: Point;
+}
+
+interface Placement {
+  at: Point;
+  maxWidth: number;
+  size: Point;
+}
+
 // Tooltip offset from the pointer, in the pixels ECharts positions with.
 const TOOLTIP_GAP = 12;
 
-// Held still while the pointer stays on one category, beside it along that category, so a short move enters it to scroll.
+// About one share line with a short count ("● Selection: 14.5% (403)"); a 5-digit count still wraps.
+const READABLE_WIDTH = 160;
+
+// ECharts rewrites the tooltip's inline style on every show, so the cap is set again on each placement.
+const fitWidth = (dom: unknown, natural: Point, maxWidth: number): Point => {
+  if (natural[0] <= maxWidth || !(dom instanceof HTMLElement)) return natural;
+  Object.assign(dom.style, {
+    maxWidth: `${maxWidth}px`,
+    boxSizing: "border-box",
+    whiteSpace: "normal",
+    overflowWrap: "anywhere",
+  });
+  return [dom.offsetWidth, dom.offsetHeight];
+};
+
+// On the hovered row, so a sideways move enters it; out of the pointer's column, so moving to another row never crosses it.
+// Left of the pointer lies the label column, so the right side wins while it fits a share line.
+const besideRow = (point: Point, dom: unknown, size: TooltipSize): Placement => {
+  const roomRight = size.viewSize[0] - point[0] - TOOLTIP_GAP;
+  const roomLeft = point[0] - TOOLTIP_GAP;
+  const toRight =
+    size.contentSize[0] <= roomRight || roomRight >= Math.min(roomLeft, READABLE_WIDTH);
+  const maxWidth = toRight ? roomRight : roomLeft;
+  const fitted = fitWidth(dom, size.contentSize, maxWidth);
+  const x = toRight ? point[0] + TOOLTIP_GAP : point[0] - TOOLTIP_GAP - fitted[0];
+  return { at: [x, point[1] - TOOLTIP_GAP], maxWidth, size: fitted };
+};
+
+// Above the pointer, off the bin labels under the plot; below it only without room.
+const aboveBin = (point: Point, dom: unknown, size: TooltipSize): Placement => {
+  const maxWidth = size.viewSize[0];
+  const fitted = fitWidth(dom, size.contentSize, maxWidth);
+  const above = point[1] - TOOLTIP_GAP - fitted[1];
+  const y = above < 0 ? point[1] + TOOLTIP_GAP : above;
+  return { at: [point[0] - TOOLTIP_GAP, y], maxWidth, size: fitted };
+};
+
+const clampTo = (value: number, max: number) => Math.max(0, Math.min(value, max));
+
+const covers = ({ at, size }: Placement, point: Point) =>
+  point[0] >= at[0] &&
+  point[0] <= at[0] + size[0] &&
+  point[1] >= at[1] &&
+  point[1] <= at[1] + size[1];
+
+// Held still while the pointer stays on one category, so a short move enters it to scroll.
 const stickyTooltipPosition = (horizontal: boolean) => {
-  let anchor: { index: number; at: Point } | null = null;
+  const place = horizontal ? besideRow : aboveBin;
+  let held: (Placement & { index: number; view: Point }) | null = null;
   return (
     point: Point,
     params: unknown,
-    _dom: unknown,
+    dom: unknown,
     _rect: unknown,
-    size: { contentSize: Point; viewSize: Point },
+    size: TooltipSize,
   ): Point => {
     const first = (Array.isArray(params) ? params[0] : params) as
       { dataIndex?: number } | undefined;
     const index = first?.dataIndex ?? -1;
-    if (anchor?.index === index) return anchor.at;
-    const [width, height] = size.contentSize;
-    const [viewWidth, viewHeight] = size.viewSize;
-    const at: Point = horizontal
-      ? [
-          point[0] + TOOLTIP_GAP + width > viewWidth
-            ? point[0] - TOOLTIP_GAP - width
-            : point[0] + TOOLTIP_GAP,
-          point[1] - TOOLTIP_GAP,
-        ]
-      : [
-          point[0] - TOOLTIP_GAP,
-          point[1] + TOOLTIP_GAP + height > viewHeight
-            ? point[1] - TOOLTIP_GAP - height
-            : point[1] + TOOLTIP_GAP,
-        ];
-    anchor = { index, at };
+    // The held spot is dropped after a resize, and when the pointer is inside it: a shown tooltip takes the
+    // mouse, so a pointer reported inside it came back while it was hidden.
+    const sameView = held?.view[0] === size.viewSize[0] && held?.view[1] === size.viewSize[1];
+    if (held?.index === index && sameView && !covers(held, point)) {
+      fitWidth(dom, size.contentSize, held.maxWidth);
+      return held.at;
+    }
+    const placed = place(point, dom, size);
+    // Appended to the page body, the tooltip's y and a vertical chart's x stay in the chart through this clamp;
+    // an h-bar's x is already inside, by besideRow's width cap, which also keeps it off the pointer.
+    const at: Point = [
+      clampTo(placed.at[0], size.viewSize[0] - placed.size[0]),
+      clampTo(placed.at[1], size.viewSize[1] - placed.size[1]),
+    ];
+    held = { ...placed, at, index, view: size.viewSize };
     return at;
   };
 };
@@ -168,14 +223,10 @@ const customChartOptions = (options: SchemaOptions) => {
       ...custom.tooltip,
       formatter: (params: unknown) => shareTooltip(params, fmt, options),
       position: stickyTooltipPosition(options.type === "h-bar"),
-      axisPointer: {
-        type: "shadow",
-        label: {
-          show: true,
-          backgroundColor: chartColor("--color-chart-crosshair-bg"),
-          formatter: (p: { value?: unknown }) => label(p?.value),
-        },
-      },
+      // With a transition, ECharts throttles placement apart from the restyle that drops fitWidth's cap.
+      transitionDuration: 0,
+      // The tooltip names the category or bin in full; a pointer chip on the axis covers its tick label.
+      axisPointer: { type: "shadow", label: { show: false } },
     };
     // The converter's value axis is a plain object (x after h-bar swaps axes); its label is replaced whole.
     custom[options.type === "h-bar" ? "xAxis" : "yAxis"] = {

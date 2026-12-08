@@ -1341,7 +1341,7 @@ describe("LogsDrillDown", () => {
     expect(header).not.toContain("<");
   });
 
-  it("formats every share adaptively on the axis, tooltip and pointer", async () => {
+  it("formats every share adaptively on the axis and tooltip", async () => {
     mountDrillDown();
     await flushPromises();
     const config = (
@@ -1350,7 +1350,6 @@ describe("LogsDrillDown", () => {
           custom_chart_options: {
             tooltip: {
               formatter: (params: unknown) => string;
-              axisPointer: { label: { formatter: (p: { value: unknown }) => string } };
             };
             xAxis: { axisLabel: { formatter: (value: unknown) => string } };
           };
@@ -1359,7 +1358,6 @@ describe("LogsDrillDown", () => {
     ).config.custom_chart_options;
 
     expect(config.xAxis.axisLabel.formatter(0.0091)).toBe("0.0091%");
-    expect(config.tooltip.axisPointer.label.formatter({ value: 0.0091 })).toBe("0.0091%");
     expect(config.xAxis.axisLabel.formatter(97.34)).toBe("97.3%");
     expect(config.xAxis.axisLabel.formatter(0)).toBe("0%");
     const html = config.tooltip.formatter([
