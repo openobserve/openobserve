@@ -285,12 +285,22 @@ export function rcaUtcRange(startUs?: number, endUs?: number): I18nText {
   });
 }
 
-/** "Logs · checkout_api": the one-line title of an evidence entry. */
+const rcaObservation = (entry: RcaEvidenceEntry): string | undefined =>
+  entry.citations.find((citation) => citation.observation)?.observation;
+
 /** The claim an entry supports, else its source and result. */
 export const rcaEvidenceClaim = (entry: RcaEvidenceEntry): string =>
-  entry.citations.find((citation) => citation.observation)?.observation ??
-  `${rcaEvidenceTitle(entry)} · ${entry.result_summary}`;
+  rcaObservation(entry) ?? `${rcaEvidenceTitle(entry)} · ${entry.result_summary}`;
 
+/** A trail step leads with what was found and names its source below; with no claim, the source leads its result. */
+export const rcaEvidenceStep = (entry: RcaEvidenceEntry): { title: I18nText; detail: I18nText } => {
+  const observation = rcaObservation(entry);
+  return observation
+    ? { title: raw(observation), detail: rcaEvidenceTitle(entry) }
+    : { title: rcaEvidenceTitle(entry), detail: raw(entry.result_summary) };
+};
+
+/** "Logs · checkout_api": the one-line title of an evidence entry. */
 export function rcaEvidenceTitle(entry: RcaEvidenceEntry): I18nText {
   const target = rcaSignalLabel(entry.target);
   return entry.link.streams.length > 0

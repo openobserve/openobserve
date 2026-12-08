@@ -52,6 +52,7 @@ const ProfilesOtelCollector = () => import("@/components/ingestion/profiles/Otel
 const RUMWeb = () => import("@/components/ingestion/recommended/FrontendRumConfig.vue");
 const KubernetesConfig = () => import("@/components/ingestion/recommended/KubernetesConfig.vue");
 const GpuConfig = () => import("@/components/ingestion/recommended/GpuConfig.vue");
+const VmwareConfig = () => import("@/components/ingestion/recommended/VmwareConfig.vue");
 const LinuxConfig = () => import("@/components/ingestion/recommended/LinuxConfig.vue");
 const MacOSConfig = () => import("@/components/ingestion/recommended/MacOSConfig.vue");
 const OtelConfig = () => import("@/components/ingestion/recommended/OtelConfig.vue");
@@ -444,6 +445,14 @@ const useIngestionRoutes = () => {
               path: "gpu",
               name: "ingestFromGpu",
               component: GpuConfig,
+              beforeEnter(to: any, from: any, next: any) {
+                routeGuard(to, from, next);
+              },
+            },
+            {
+              path: "vmware",
+              name: "ingestFromVmware",
+              component: VmwareConfig,
               beforeEnter(to: any, from: any, next: any) {
                 routeGuard(to, from, next);
               },

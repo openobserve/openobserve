@@ -18,9 +18,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <div
     ref="rootRef"
     class="flex h-full max-h-full flex-col overflow-hidden"
-    aria-busy="true"
     data-test="logs-search-result-loading-skeleton"
   >
+    <span role="status" class="sr-only">{{ t("components.skeleton.loading") }}</span>
     <div
       class="border-card-glass-border bg-card-glass-bg flex h-9 shrink-0 items-center border-b max-md:h-auto max-md:min-h-9 max-md:flex-wrap max-md:gap-y-1 max-md:py-0.5"
       inert
@@ -99,11 +99,13 @@ import LogsHistogramSkeleton from "@/plugins/logs/LogsHistogramSkeleton.vue";
 import LogsTableSkeleton from "@/plugins/logs/LogsTableSkeleton.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
 import { searchState } from "@/composables/useLogs/searchState";
+import { useI18nTyped } from "@/types/i18n";
 
 const ROWS_PER_PAGE = [10, 25, 50, 100];
 // The container width below which SearchResult moves its actions into a menu.
 const NARROW_WIDTH = 700;
 
+const { t } = useI18nTyped();
 const { searchObj } = searchState();
 const { isMobile } = useBreakpoint();
 

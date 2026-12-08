@@ -9,9 +9,10 @@ export function useGreeting(
   const { t } = useI18nTyped();
 
   const displayName = computed(() => {
-    const given = (givenName() ?? "").trim();
-    if (given) return given;
     const raw = (email() ?? "").trim();
+    const given = (givenName() ?? "").trim();
+    // Internal login stores the email as the given name, so an address there is not a name.
+    if (given && !given.includes("@") && given.toLowerCase() !== raw.toLowerCase()) return given;
     if (!raw) return "";
     const local = raw.split("@")[0] ?? "";
     const first = local.split(/[._\-+]/).filter(Boolean)[0] ?? local;

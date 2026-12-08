@@ -100,13 +100,16 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           >
             <OTag
               v-for="pair in labelPairs(row.labels)"
-              :key="pair"
+              :key="pair.key"
               data-test="trigger-label-chip"
               variant="default-outline"
               class="max-w-full min-w-0"
             >
               <OTruncatedText :tooltip="hiddenLabels[row.created_at] ? false : undefined">
-                {{ pair }}
+                <span class="text-text-secondary">{{
+                  t("alerts.incidents.triggerLabelKey", { key: raw(pair.key) })
+                }}</span>
+                {{ raw(pair.value) }}
               </OTruncatedText>
             </OTag>
           </div>
@@ -379,10 +382,18 @@ export default defineComponent({
     const labelPairs = (labels?: Record<string, string> | null) =>
       Object.entries(labels ?? {})
         .sort(([a], [b]) => a.localeCompare(b))
-        .map(([key, value]) => `${key}=${value}`);
+        .map(([key, value]) => ({
+          key,
+          value,
+          text: t("alerts.incidents.triggerLabel", { key: raw(key), value: raw(value) }),
+        }));
 
     const labelsText = (labels?: Record<string, string> | null) =>
-      raw(labelPairs(labels).join(", "));
+      raw(
+        labelPairs(labels)
+          .map((pair) => String(pair.text))
+          .join(", "),
+      );
 
     // Whole chips first, then one cut to the room left (when readable), then "+N" for the rest.
     const rootEl = ref<HTMLElement | null>(null);

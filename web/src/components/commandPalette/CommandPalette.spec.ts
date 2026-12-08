@@ -9,8 +9,17 @@ import { raw } from "@/types/i18n";
 import resources from "@/services/resources";
 import type { ResourceSearchResponse } from "@/ts/interfaces/resources";
 import CommandPalette from "./CommandPalette.vue";
+import enUS from "@/locales/languages/en-US.json";
 
 vi.mock("@/services/resources", () => ({ default: { search: vi.fn() } }));
+// Whether the user has the assistant; the composable's own rule is pinned in its spec.
+const autobot = vi.hoisted(() => ({ available: true, open: vi.fn() }));
+vi.mock("@/composables/useAutobotAvailable", async () => {
+  const { computed, reactive } = await import("vue");
+  const state = reactive(autobot);
+  return { useAutobotAvailable: () => computed(() => state.available) };
+});
+vi.mock("@/composables/assistant", () => ({ openAssistant: autobot.open }));
 const wrappers: ReturnType<typeof mount>[] = [];
 const result: ResourceSearchResponse = {
   hits: Array.from({ length: 6 }, (_, i) => ({
@@ -86,6 +95,7 @@ beforeEach(() => {
   store.state.selectedOrganization.identifier = "acme";
   store.state.userInfo = { ...store.state.userInfo, email: "alice@example.invalid" };
   vi.mocked(resources.search).mockResolvedValue(result);
+  autobot.available = true;
 });
 afterEach(() => {
   wrappers.splice(0).forEach((w) => w.unmount());
@@ -490,6 +500,168 @@ describe("Command K palette", () => {
     expect(text).toContain("No matches");
     expect(text).not.toContain("Some results are unavailable");
     expect(text).not.toContain("This resource type is currently unavailable");
+  });
+  describe("a question nothing matches", () => {
+    const noHits: ResourceSearchResponse = {
+      hits: [],
+      sources: [{ type: "function", status: "complete", has_more: false }],
+      took_ms: 0,
+    };
+    const askRow = () =>
+      document.querySelector<HTMLElement>('[data-test="command-entry-ask-autobot"]');
+
+    it("offers to ask the assistant with the typed text, and Enter opens a new chat with it staged once the palette has closed", async () => {
+      vi.mocked(resources.search).mockResolvedValue(noHits);
+      const { wrapper } = await setup();
+      const input = await search("why is checkout slow");
+      expect(askRow()?.textContent?.trim()).toBe(`Ask ${enUS.brand.autobot}: why is checkout slow`);
+      expect(activeOption()).toBe(askRow());
+      expect(document.body.textContent).toContain("No matches");
+      key(input, "Enter");
+      await flushPromises();
+      expect(wrapper.emitted("update:open")?.at(-1)).toEqual([false]);
+      expect(autobot.open).not.toHaveBeenCalled();
+      await wrapper.setProps({ open: false });
+      await flushPromises();
+      expect(autobot.open).toHaveBeenCalledWith({
+        entryKind: "go_to_palette",
+        entryVerb: "ask",
+        objectKind: "none",
+        intent: "stage",
+        thread: "new",
+        payload: { chips: [], text: "why is checkout slow" },
+      });
+    });
+
+    it("asks from a click on the row too", async () => {
+      vi.mocked(resources.search).mockResolvedValue(noHits);
+      const { wrapper } = await setup();
+      await search("  top errors today ");
+      askRow()!.click();
+      await wrapper.setProps({ open: false });
+      await flushPromises();
+      expect(autobot.open).toHaveBeenCalledWith(
+        expect.objectContaining({ payload: { chips: [], text: "top errors today" } }),
+      );
+    });
+
+    it("offers no Ask row to a user without the assistant", async () => {
+      autobot.available = false;
+      vi.mocked(resources.search).mockResolvedValue(noHits);
+      await setup();
+      await search("why is checkout slow");
+      expect(askRow()).toBeNull();
+      expect(document.body.textContent).toContain("No matches");
+    });
+
+    it("offers no Ask row while something matches, or before anything is typed", async () => {
+      await setup();
+      expect(askRow()).toBeNull();
+      await search("payment");
+      expect(
+        document.querySelector('[data-test="command-entry-function:payment0"]'),
+      ).not.toBeNull();
+      expect(askRow()).toBeNull();
+    });
+  });
+  describe("a question addressed to the assistant's @ handle", () => {
+    const handle = `@${enUS.brand.autobot}`;
+    const askRow = () =>
+      document.querySelector<HTMLElement>('[data-test="command-entry-ask-autobot"]');
+    const options = () => document.querySelectorAll('[role="option"]');
+
+    it("lists only the Ask row, searches nothing, and Enter stages the question in a new chat", async () => {
+      const { wrapper } = await setup();
+      const input = await search(`${handle.toLowerCase()}   why is checkout slow `);
+      expect(askRow()?.textContent?.trim()).toBe(`Ask ${enUS.brand.autobot}: why is checkout slow`);
+      expect(options()).toHaveLength(1);
+      expect(activeOption()).toBe(askRow());
+      expect(resources.search).not.toHaveBeenCalled();
+      expect(document.body.textContent).not.toContain("No matches");
+      key(input, "Enter");
+      await wrapper.setProps({ open: false });
+      await flushPromises();
+      expect(autobot.open).toHaveBeenCalledWith({
+        entryKind: "go_to_palette",
+        entryVerb: "ask",
+        objectKind: "none",
+        intent: "stage",
+        thread: "new",
+        payload: { chips: [], text: "why is checkout slow" },
+      });
+    });
+
+    it("offers the row while the handle is typed, and with no question it just opens the assistant", async () => {
+      const { wrapper } = await setup();
+      let input: HTMLInputElement | undefined;
+      for (const partial of ["@", handle.slice(0, 4), handle]) {
+        input = await search(partial);
+        expect(askRow()?.textContent?.trim()).toBe(enUS.brand.askAutobot);
+        expect(options()).toHaveLength(1);
+        expect(activeOption()).toBe(askRow());
+      }
+      key(input!, "Enter");
+      await wrapper.setProps({ open: false });
+      await flushPromises();
+      expect(autobot.open).toHaveBeenCalledWith({
+        entryKind: "go_to_palette",
+        entryVerb: "ask",
+        objectKind: "none",
+        intent: "open",
+        thread: "current",
+      });
+      expect(resources.search).not.toHaveBeenCalled();
+    });
+
+    it("lists the assistant among the pages when its name is typed, and opens it from there", async () => {
+      const { wrapper } = await setup();
+      const pageRow = () =>
+        document.querySelector<HTMLElement>('[data-test="command-entry-autobot:"]');
+      expect(pageRow()).toBeNull();
+      await search(enUS.brand.autobot.slice(0, 5).toLowerCase());
+      expect(pageRow()?.textContent?.trim()).toBe(enUS.brand.askAutobot);
+      expect(pageRow()?.closest('[role="group"]')?.getAttribute("aria-label")).toBe("Pages");
+      expect(askRow()).toBeNull();
+      pageRow()!.click();
+      await wrapper.setProps({ open: false });
+      await flushPromises();
+      expect(autobot.open).toHaveBeenCalledWith(
+        expect.objectContaining({ intent: "open", thread: "current" }),
+      );
+    });
+
+    it("searches as usual for other @ words", async () => {
+      await setup();
+      await search(`${handle.slice(0, 4)} slow`);
+      expect(resources.search).toHaveBeenCalledTimes(1);
+      expect(askRow()).toBeNull();
+      await search(`${handle}x`);
+      expect(resources.search).toHaveBeenCalledTimes(2);
+      expect(askRow()).toBeNull();
+    });
+
+    it("searches as usual for a user without the assistant", async () => {
+      autobot.available = false;
+      await setup();
+      await search(`${handle} why`);
+      expect(resources.search).toHaveBeenCalledTimes(1);
+      expect(askRow()).toBeNull();
+      await search(enUS.brand.autobot.toLowerCase());
+      expect(document.querySelector('[data-test="command-entry-autobot:"]')).toBeNull();
+    });
+
+    it("drops the stale type counts and brings the search back once the handle is erased", async () => {
+      await setup();
+      await search("payment");
+      expect(typeChip("function").textContent).toContain("6+");
+      await search(`${handle} why`);
+      expect(typeChip("function").querySelector('[data-test="o-stat-card-value"]')).toBeNull();
+      await search("payment");
+      expect(
+        document.querySelector('[data-test="command-entry-function:payment0"]'),
+      ).not.toBeNull();
+      expect(askRow()).toBeNull();
+    });
   });
   it("keeps focus and state when a destination guard cancels navigation", async () => {
     const { wrapper, router } = await setup();

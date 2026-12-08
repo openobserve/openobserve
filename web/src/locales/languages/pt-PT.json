@@ -8217,7 +8217,7 @@
       "keepDraft": "Manter rascunho",
       "addPanelDot": "Adicionar painel · rascunho não guardado",
       "panelDot": "Alterações não guardadas neste navegador",
-      "panelActionsDot": "Ações do painel · rascunho não guardado",
+      "panelActionsDot": "Ações para {title} · rascunho não guardado",
       "keepFailed": "Não foi possível manter o rascunho porque o armazenamento deste navegador está cheio ou indisponível. Guarde o painel ou descarte as alterações.",
       "panelMissingOnSave": "Este painel já não existe no dashboard. Recarregue o dashboard e adicione-o novamente."
     },
@@ -10102,7 +10102,9 @@
       "exitAnnotationsMode": "Sair do Modo de Anotações",
       "addAnnotations": "Adicionar Anotações",
       "dependentAdhocVariableWarning": "Algumas variáveis dinâmicas não foram aplicadas porque o campo não está presente no stream da consulta. Abra o Inspetor de Consultas para ver todos os detalhes das variáveis e consultas executadas para renderizar este painel",
-      "refreshCacheReload": "Atualizar Cache e Recarregar",
+      "refreshCacheReload": "Atualizar cache e recarregar",
+      "editPanel": "Editar painel",
+      "actionsFor": "Ações para {title}",
       "exploreCreateAlert": "Criar alerta",
       "exploreAddToDashboard": "Adicionar ao dashboard",
       "redirectingToLogs": "A redirecionar para a página de logs",
@@ -10725,7 +10727,7 @@
     "refreshPanel": "Atualizar painel",
     "refreshToApplyVariables": "Atualize para aplicar as alterações de variáveis mais recentes",
     "refresh": "Atualizar",
-    "editLayout": "Editar layout",
+    "editLayout": "Editar disposição",
     "duplicate": "Duplicar",
     "deletePanel": "Eliminar painel",
     "queryInspector": "Inspetor de consultas",
@@ -10953,8 +10955,7 @@
       "openAlert": "Abrir alerta",
       "creditsUsedUp": "Os créditos de IA estão esgotados, por isso nada foi enviado",
       "firstRun": {
-        "title": "Ainda sem dados · envie os seus primeiros logs, métricas ou traces",
-        "note": "O Início preenche-se sozinho quando um serviço envia dados: Agora e Problemas sem alerta. A sua criação não usa IA."
+        "title": "Ainda sem dados · envie os seus primeiros logs, métricas ou traces"
       },
       "tabLabel": "@:{'brand.autobot'}"
     },
@@ -11218,22 +11219,22 @@
     "capabilities": {
       "query": {
         "title": "Escrever uma consulta",
-        "description": "SQL para logs, traces, RUM, ou PromQL para métricas.",
+        "description": "SQL ou PromQL para logs, traces ou métricas.",
         "prompt": "Ajude-me a escrever uma consulta"
       },
       "incident": {
         "title": "Investigar problemas",
-        "description": "Causa raiz entre logs, traces e alertas — por exemplo, \"Porque é que o gateway-5xx disparou?\"",
+        "description": "Alertas de causa raiz em logs e traces.",
         "prompt": "Ajude-me a investigar um incidente"
       },
       "dashboard": {
         "title": "Criar um dashboard",
-        "description": "De um tópico — por exemplo, “Estado do nó K8s: CPU, memória, reinícios”. Também cria painéis.",
+        "description": "Dashboards e painéis a partir de um tópico.",
         "prompt": "Ajude-me a criar um dashboard ou um painel"
       },
       "alert": {
         "title": "Criar um alerta",
-        "description": "Alertas de limite ou programados e pipelines de VRL no momento da ingestão.",
+        "description": "Alertas e pipelines VRL no momento da ingestão.",
         "prompt": "Ajude-me a criar um alerta ou pipeline"
       }
     },
@@ -11785,7 +11786,7 @@
       }
     },
     "dismiss": {
-      "button": "Ignorar…",
+      "button": "Ignorar",
       "title": "Ignorar constatação em {alert}",
       "alertFallback": "este alerta",
       "scopeUntil": "Oculta para todos em {org} até {date}; depois, volta a ser apresentada se continuar a falhar. Registada com o seu nome e motivo. Anule em Ignoradas.",
@@ -12958,6 +12959,8 @@
       "loadingCorrelatedTraces": "A carregar traces correlacionados...",
       "disambiguationChangedMessage": "A configuração de descoberta de serviços (campos de desambiguação) foi alterada após a criação deste incidente.",
       "noActivityYet": "Ainda sem atividade",
+      "noActiveDescription": "Todos os incidentes nesta organização estão resolvidos. Escolha Resolvidos ou Todos para os ver.",
+      "noActiveLoadedDescription": "Os últimos {count} incidentes estão todos resolvidos. Escolha Resolvidos ou Todos para os ver.",
       "eventsAndCommentsAppearHere": "Eventos e comentários aparecerão aqui",
       "scrollToTop": "Deslocar para o topo",
       "scrollToBottom": "Deslocar para o fim",
@@ -13077,9 +13080,9 @@
       "rawPayloadError": "Falha ao carregar o payload bruto deste alerta",
       "externalSourceTooltip": "Acionado por fonte(s) de alerta externa(s)",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "Dimensões",
-      "correlatedBySemanticGroups": "Dimensões",
-      "correlatedByAlertId": "ID do Alerta",
+      "correlatedByServiceDiscovery": "Mesmo serviço",
+      "correlatedBySemanticGroups": "Etiquetas partilhadas",
+      "correlatedByAlertId": "Mesmo alerta",
       "errorLoading": "Falha ao carregar incidentes",
       "statusUpdated": "Estado do incidente atualizado",
       "statusUpdateFailed": "Falha ao atualizar o estado do incidente",
@@ -13443,7 +13446,14 @@
         "justNow": "agora mesmo",
         "minuteAgo": "há {count} minuto | há {count} minutos",
         "hourAgo": "há {count} hora | há {count} horas",
-        "dayAgo": "há {count} dia | há {count} dias"
+        "dayAgo": "há {count} dia | há {count} dias",
+        "runSteps": "{badge} · {count} passo | {badge} · {count} passos",
+        "runAnalyzed": "Analisou o incidente",
+        "runAnalyzedAgain": "Analisou novamente o incidente",
+        "runAnalyzing": "A analisar o incidente",
+        "runReplaced": "Substituído por uma análise mais recente",
+        "showSteps": "Mostrar passos",
+        "hideSteps": "Ocultar passos"
       },
       "byAssistant": "Análise do incidente · por {product}",
       "rcaLight": {
@@ -13738,7 +13748,12 @@
       "liveQuietSome": "{quiet} de {total} alerta em silêncio agora | {quiet} de {total} alertas em silêncio agora",
       "linkedCase": "Caso associado | {n} casos associados",
       "linkedCaseUnavailable": "Caso indisponível",
-      "linkedCaseTip": "Escalado a partir de {n} casos de segurança"
+      "linkedCaseTip": "Escalado a partir de {n} casos de segurança",
+      "correlatedByFinding": "Descoberta do AutoObserve",
+      "triggerLabel": "{key}: {value}",
+      "triggerLabelKey": "{key}:",
+      "findingStreamType": "Tipo de stream",
+      "findingStreamName": "Nome do stream"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -15398,7 +15413,12 @@
     "siemDetection": {
       "notice": "Este alerta é uma deteção de Segurança. A consulta é compilada a partir da regra Sigma, por isso a regra, o stream e o agendamento são editados em Segurança, que mantém a regra e a consulta alinhadas.",
       "open": "Editar em Segurança"
-    }
+    },
+    "noAlertsThisFolder": "Sem alertas nesta pasta",
+    "noAlertsThisFolderDescription": "Esta pasta ainda não tem alertas. Pesquise em todas as pastas ou limpe o filtro para adicionar um aqui.",
+    "noAlertsThisFolderAddDescription": "Esta pasta ainda não tem alertas. Pesquise em todas as pastas ou adicione um aqui.",
+    "searchAllFoldersAction": "Pesquisar em todas as pastas",
+    "tileNoAlerts": "Sem alertas para contar aqui"
   },
   "alert_dependencies": {
     "actionOpen": "Abrir",
@@ -31202,7 +31222,9 @@
         "analyzed": "Análise concluída",
         "analysisFailed": "Análise interrompida",
         "by": "por {user}",
-        "now": "Agora"
+        "now": "Agora",
+        "analyzedRuns": "Análise concluída · {count} execução | Análise concluída · {count} execuções",
+        "runsFirstLast": "primeira às {first}, última às {last}"
       },
       "unfold": {
         "back": "A enviar dados novamente",
@@ -31242,7 +31264,8 @@
         "irregular": "{stream} é demasiado irregular para ter um nível habitual.",
         "noData": "O AutoObserve ainda não tem histórico de {stream}, por isso não tem nível habitual.",
         "approximate": "O nível habitual é aproximado: falta parte do seu histórico."
-      }
+      },
+      "copyId": "Copiar ID"
     }
   },
   "autoobserveLive": {
@@ -31412,7 +31435,8 @@
         "alertNotifyFailedNoCounts": "{monitor} disparou e as suas notificações falharam.",
         "alertStreamGone": "{monitor} continua a falhar porque o seu stream não existe",
         "alertFieldGone": "{monitor} continua a falhar porque um campo que utiliza não existe",
-        "other": "Encontrei algo que esta página ainda não consegue mostrar"
+        "other": "Encontrei algo que esta página ainda não consegue mostrar",
+        "quotedName": "“{name}”"
       },
       "detail": {
         "cell": "{check}: {state}",
@@ -31427,7 +31451,7 @@
       "neverFired": "Nunca disparou",
       "lastFired": "Último disparo {time}",
       "accept": "Aceitar",
-      "dismiss": "Dispensar…",
+      "dismiss": "Ignorar",
       "accepted": "Aceite nesta pré-visualização; nada foi enviado",
       "dismissed": "Dispensada nesta pré-visualização; nada foi enviado",
       "loading": "A carregar sugestões",
@@ -34420,7 +34444,7 @@
     "actions": {
       "openInLogs": "Abrir em Logs",
       "openInCalibration": "Abrir na Calibração de alertas",
-      "dismiss": "Dispensar…"
+      "dismiss": "Ignorar"
     },
     "note": {
       "reviewQuery": "Abre o editor de alertas na consulta. Nada é guardado até guardar.",
@@ -34720,7 +34744,7 @@
       "openInCalibration": "Abrir em Calibração de alertas",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "Perguntar aos administradores",
-      "dismiss": "Ignorar…",
+      "dismiss": "Ignorar",
       "markIntendedReport": "Marcar como relatório intencional",
       "reviewAndMarkIntendedReports": "Rever e marcar como relatórios intencionais",
       "undo": "Desfazer",
@@ -35773,6 +35797,7 @@
     "offline": "Sem ligação. As visitas recentes continuam disponíveis.",
     "sourceUnavailable": "Este tipo de recurso está indisponível",
     "emptyHelp": "Introduza um nome ou ID para pesquisar",
+    "askAutobot": "Perguntar ao @:{'brand.autobot'}: {question}",
     "globalShortcut": "Abrir pesquisa global",
     "trigger": "Pesquisar ou ir para…",
     "allTypes": "Todos",
@@ -35853,6 +35878,7 @@
       "worked": "Funcionou",
       "noChange": "Sem alterações",
       "cantFix": "Não é possível corrigir com estes MCPs",
+      "plansRefused": "Os planos não passaram nas verificações do OpenObserve",
       "notNeeded": "Já não é necessário",
       "worse": "Pior",
       "declined": "Recusado",
@@ -35866,8 +35892,7 @@
       "done": "Concluído",
       "held": "Em espera",
       "notRun": "Não executado",
-      "superseded": "Substituído",
-      "plansRefused": "Os planos não passaram nas verificações do OpenObserve"
+      "superseded": "Substituído"
     },
     "subtitle": "Escreva o que pretende que seja feito. Investiga, pergunta antes de qualquer alteração, avança e verifica.",
     "tabs": {
@@ -35897,6 +35922,7 @@
     "connectionPicker": {
       "whatIsMcp": "Um MCP é um conjunto de ferramentas que liga o AutoResolve a um sistema, como um cluster ou um serviço de alojamento de código, para que o possa ler e fazer alterações.",
       "docs": "Como funcionam os conjuntos de ferramentas",
+      "addToolset": "Adicionar um conjunto de ferramentas",
       "chooseOne": "Escolha pelo menos um MCP.",
       "upTo": "Até {mcps}",
       "noneYouCanUse": "Não há MCPs que possa utilizar. Peça acesso a um administrador em IAM › Funções.",
@@ -36000,11 +36026,11 @@
       "timeline": {
         "title": "Cronologia",
         "planned": "O agente propôs um plano",
+        "plannedNoOption": "O agente não propôs qualquer alteração",
         "optionBand": "{title} ({band})",
         "correctionOn": "Correção enviada por {name} em {option}: {kind}",
         "notFixedOn": "{option} não resolveu: {note}",
-        "attemptEnded": "Terminado: {result}",
-        "plannedNoOption": "O agente não propôs qualquer alteração"
+        "attemptEnded": "Terminado: {result}"
       },
       "evidence": {
         "started": "Iniciado por {name}",
@@ -36350,6 +36376,8 @@
       "undoUnconfirmed": "O pedido de desfazer foi enviado, mas não foi possível confirmar o resultado.",
       "undoing": "A desfazer…",
       "undone": "Desfeito · {name} restaurado",
+      "undoneCreate": "Desfeito · {name} eliminado",
+      "undoneMark": "Desfeito",
       "you": "você"
     },
     "announce": {
@@ -36500,8 +36528,19 @@
         "tool": "Sempre para {tool}"
       },
       "seconds": "{count} segundo | {count} segundos",
+      "summary": {
+        "after": "Depois",
+        "disabled": "Desativado",
+        "enabled": "Ativado",
+        "gone": "Desaparece para todos em {org}; não pode ser anulado",
+        "goneNoOrg": "Desaparece para todos; não pode ser anulado",
+        "now": "Agora",
+        "object": "{entity} {name}",
+        "what": "O quê"
+      },
       "verb": {
         "create": "Criar {entity}",
+        "delete": "Eliminar {entity}",
         "pause": "Pausar {entity}",
         "resume": "Retomar {entity}",
         "update": "Atualizar {entity}"
@@ -36638,9 +36677,10 @@
     },
     "claim": {
       "name": "Evidência {n}, {step}",
-      "notAvailable": "Evidência não disponível nesta vista",
-      "citation": "Citação {n}, consulta {n}, {rows}",
-      "range": "Citações {from} a {to}"
+      "sourceName": "Fonte {n}: {title}",
+      "sourceRange": "Fontes {from} a {to}",
+      "sources": "Fontes",
+      "sourcesCount": "Fontes ({count})"
     },
     "client": {
       "copyManually": "Não foi possível copiar. Selecione o texto e copie-o.",
@@ -36669,7 +36709,9 @@
           "dashboards": "Dashboards",
           "pipelines": "Pipelines",
           "streams": "Streams",
-          "agents": "Agentes"
+          "agents": "Agentes",
+          "page": "Nesta página",
+          "recent": "Recentes"
         },
         "kind": {
           "alerts": "alertas",
@@ -36722,6 +36764,8 @@
       "followUpAt": "Faça uma pergunta de seguimento · {'@'} para adicionar contexto",
       "queued": "{count} em fila",
       "promptCap": "Limite de mensagens atingido · {max} caracteres",
+      "promptCount": "{count} de {max} caracteres",
+      "promptOver": "{over} carácter a mais. Encurte-a para enviar. | {over} caracteres a mais. Encurte-a para enviar.",
       "queuedEdit": "Editar",
       "steerPlaceholder": "Orientar esta execução",
       "strip": {
@@ -36742,8 +36786,11 @@
         "busyFor": "Ocupado · envie novamente em {s} s",
         "pasteInline": "Colar na mensagem",
         "runningQueues": "Resposta em curso · Enter adiciona à fila",
-        "escToStop": "Prima Esc novamente para parar"
+        "escToStop": "Prima Esc novamente para parar",
+        "editing": "A editar a mensagem {n}"
       },
+      "editHelper": "A editar a mensagem {n}. Enviar adiciona-a como uma nova mensagem e Cancelar recupera o seu rascunho.",
+      "queueLabel": "Colocar mensagem em fila",
       "queuedSentence": "A sua próxima mensagem é enviada quando esta resposta terminar.",
       "queuedAlreadySentence": "Já existe uma mensagem em fila.",
       "queue": {
@@ -36977,6 +37024,7 @@
       "addLogRow": "Adicionar linha de log ao chat",
       "addPanel": "Adicionar painel ao chat",
       "addPreviewRow": "Adicionar linha de pré-visualização ao chat",
+      "addQuery": "Adicionar consulta ao chat",
       "addRecord": "Adicionar linha de log ao chat",
       "addSeries": "Adicionar série ao chat",
       "addSpan": "Adicionar span ao chat",
@@ -37029,6 +37077,7 @@
       "title": {
         "dependency": "Dependência · {name}",
         "emptyResult": "Sem resultados · {name}",
+        "panel": "{panel} · {dashboard}",
         "setUpIngestion": "Configurar ingestão",
         "setUpTracing": "Configurar tracing"
       },
@@ -37471,7 +37520,7 @@
       "announceFailed": "Resposta falhou: {title}.",
       "announceNeedsYou": "{product} precisa de si: {title}.",
       "announceReady": "Resposta pronta: {title}.",
-      "announceWorkingElsewhere": "A responder noutro separador: {title}.",
+      "announceWorkingElsewhere": "A responder noutra sessão: {title}.",
       "answeringName": "{product}, a responder",
       "answeringNameOpen": "{product}, a responder, aberto",
       "enterpriseName": "{product}, funcionalidade Enterprise e Cloud",
@@ -37548,7 +37597,7 @@
       "deleted": "Conversa eliminada",
       "details": "Detalhes",
       "download": "Transferir",
-      "exportMarkdown": "Exportar Markdown",
+      "downloadAs": "Transferir {format}",
       "downloadAll": "Transferir tudo",
       "downloadFailed": "Não foi possível preparar a transferência",
       "downloaded": "Transferido",
@@ -37748,6 +37797,7 @@
       "firstVersion": "Esta é a primeira versão",
       "imageRemoved": "Imagem de um site externo removida",
       "latestVersion": "Esta é a versão mais recente",
+      "loadingAnswer": "A carregar resposta",
       "meta": "{who} · {time}",
       "more": "Mais ações",
       "nextVersion": "Versão seguinte",
@@ -37755,6 +37805,8 @@
       "openImage": "Abrir imagem {name}",
       "previousVersion": "Versão anterior",
       "regenerate": "Regenerar",
+      "showLess": "Mostrar menos",
+      "showMore": "Mostrar mais",
       "tableName": "Tabela",
       "versionName": "Versão {n} de {count}",
       "versionOf": "{n} de {count}",
@@ -37771,7 +37823,18 @@
       "branchTitle": "Ramificação de {title}",
       "branchedFrom": "Ramificado a partir de",
       "branchFailed": "Não foi possível ramificar esta conversa",
-      "newTag": "Novo"
+      "newTag": "Novo",
+      "helpful": "Útil",
+      "notHelpful": "Não é útil",
+      "notHelpfulBecause": "Não é útil: {reason}",
+      "whatWentWrong": "O que correu mal?",
+      "feedbackFailed": "Não foi possível guardar o seu feedback. Tente novamente.",
+      "feedbackReason": {
+        "wrongData": "Dados errados",
+        "wrongQuery": "Consulta errada",
+        "tooSlow": "Demasiado lento",
+        "other": "Outro"
+      }
     },
     "name": "@:{'brand.autobot'}",
     "limit": {
@@ -37844,7 +37907,8 @@
       "run": "Executar",
       "running": "Em execução… · {n} s",
       "stop": "Parar",
-      "openAll": "Abrir em {explorer} para todos ({count})"
+      "openAll": "Abrir em {explorer} para todos ({count})",
+      "openRange": "Abrir em {explorer} · {range}"
     },
     "record": {
       "compacted": "Earlier context was summarised by @:{'brand.autobot'} at {time}",
@@ -37922,6 +37986,7 @@
       "managerTitle": "Links partilhados",
       "never": "Nunca",
       "noStoredMessages": "Esta conversa ainda não tem mensagens guardadas, pelo que não pode ser partilhada.",
+      "turnedOffForOrg": "A sua organização desativou este tipo de ligação.",
       "notSavedBlocked": "A resposta mais recente desta conversa não está guardada, pelo que ainda não pode ser partilhada.",
       "nothingToShare": "Envie primeiro uma mensagem",
       "offline": "Está offline",
@@ -38024,8 +38089,8 @@
       "updated": "Atualizado com novas mensagens"
     },
     "shell": {
-      "answeringElsewhere": "A responder noutro separador",
-      "answeringElsewherePolling": "Ainda a responder noutro separador",
+      "answeringElsewhere": "A responder noutra sessão",
+      "answeringElsewherePolling": "Ainda a responder noutra sessão",
       "answeringHerePolling": "Ainda a responder",
       "approvalElsewhere": "A aguardar a sua aprovação noutro separador",
       "approvalNotAnswerableHere": "A aguardar a sua aprovação noutro separador",
@@ -38186,7 +38251,17 @@
       "streams": "{count} stream | {count} streams",
       "summary": "{count} passo | {count} passos",
       "window": "{from} → {to}",
-      "windowShowing": "{from} → {to} · A mostrar {shown} de {total} linhas"
+      "windowShowing": "{from} → {to} · A mostrar {shown} de {total} linhas",
+      "work": {
+        "listed": "listou streams",
+        "schema": "leu o esquema de {stream}",
+        "schemas": "leu {count} esquema | leu {count} esquemas",
+        "queries": "executou {count} consulta | executou {count} consultas",
+        "commands": "executou {count} comando | executou {count} comandos",
+        "changes": "fez {count} alteração | fez {count} alterações",
+        "tools": "usou {count} ferramenta | usou {count} ferramentas",
+        "failed": "{count} passo falhou | {count} passos falharam"
+      }
     },
     "strip": {
       "review": "Pedido de revisão",
@@ -38194,7 +38269,6 @@
       "reviewLabel": "Rever"
     },
     "thread": {
-      "delete": "Eliminar conversa",
       "download": "Transferir",
       "downloadJson": "JSON",
       "downloadMarkdown": "Markdown",
@@ -38202,13 +38276,14 @@
       "historyUnavailable": "Histórico indisponível",
       "keepsAnswering": "“{title}” continua a responder",
       "loadToContinue": "Carregue a conversa para continuar",
+      "autoresolveRun": "Esta conversa é uma execução do AutoResolve. Acompanhe-a ou responda-lhe na página da execução.",
+      "openAutoresolveRun": "Abrir execução",
       "newAnnounce": "Nova conversa",
       "newChat": "Nova conversa",
       "alreadyNew": "Esta conversa já é nova",
       "windowsFull": "Feche uma conversa para iniciar outra",
       "newChatTitle": "Nova conversa",
       "notSaved": "Não guardada",
-      "pin": "Afixar",
       "rename": "Renomear",
       "renameFailed": "Não foi possível mudar o nome da conversa",
       "renameLabel": "Título da conversa",
@@ -38217,7 +38292,6 @@
       "thisChat": "Esta conversa",
       "renaming": "A alterar o nome…",
       "titleCounter": "{count}/200",
-      "unpin": "Desafixar",
       "allChats": "Todas as conversas",
       "moreChats": "mais {count}",
       "noOtherChats": "Ainda não existem outras conversas",
@@ -38234,8 +38308,6 @@
         "newChat": "Nova conversa",
         "openAs": "Abrir como"
       },
-      "autoresolveRun": "Esta conversa é uma execução do AutoResolve. Acompanhe-a ou responda-lhe na página da execução.",
-      "openAutoresolveRun": "Abrir execução",
       "copyForAgent": "Copiar para agente de código",
       "copyForAgentBusy": "Aguarde que a resposta termine"
     },
@@ -38338,7 +38410,7 @@
       "done": "Concluído",
       "elapsedMinutes": "{m} min {s} s",
       "elapsedSeconds": "{n} s",
-      "elsewhere": "A responder noutro separador",
+      "elsewhere": "A responder noutra sessão",
       "messageRestored": "A sua mensagem foi restaurada",
       "moreRunning": "{label} e mais {count}",
       "noResponse": "Sem resposta há {n} s",
@@ -38376,7 +38448,8 @@
       "dataAge": "Dados de há {age}",
       "rerun": "Executar novamente",
       "stoppedAfter": "Parado após {n} passo, incompleto | Parado após {n} passos, incompleto",
-      "stoppedIncomplete": "Parado, incompleto"
+      "stoppedIncomplete": "Parado, incompleto",
+      "stoppedElsewhere": "Parado noutra sessão"
     },
     "voice": {
       "allowTitle": "Permitir o microfone",
@@ -38430,6 +38503,7 @@
         "ask": "Perguntar",
         "inputName": "Pergunte ao {product}",
         "recentThreads": "Conversas recentes",
+        "recentChatName": "{title}, {detail}",
         "askEmpty": "Escreva uma pergunta ou anexe uma imagem para perguntar",
         "askInWindow": "Perguntar numa janela flutuante"
       },
@@ -38634,6 +38708,7 @@
       "summary": "Prompt de resumo",
       "full": "Conversa completa",
       "generating": "A gerar resumo…",
+      "preparing": "A preparar a conversa…",
       "partial": "Resumidas as últimas {used} de {total} interações",
       "partialCut": "Foi resumida parte do turno mais recente; é demasiado longo para ser incluído na íntegra",
       "disclaimer": "Experimental. Verifique o texto antes de o colar. Os segredos aparecem como [redacted].",
@@ -38662,7 +38737,8 @@
       "incident": "Incidente",
       "details": "Detalhes",
       "repeated": "×{count}",
-      "repeatedName": "{count} vezes seguidas"
+      "repeatedName": "{count} vezes seguidas",
+      "noSteps": "Sem passos para esta resposta"
     }
   },
   "llmObservability": {
@@ -39364,7 +39440,7 @@
     "revokeAll": "Revogar todas as ligações",
     "revokeAllOk": "Revogar todas",
     "revokeAllConfirm": "Revogar todas as ligações MCP em {org}? As pessoas terão de voltar a ligar as suas aplicações para continuarem a utilizá-las. Isto aplica-se a todas as regiões.",
-    "revokeAllHint": "Desliga todas as aplicações em {org}, em todas as regiões. Os tokens de acesso e as sessões iniciadas pelas próprias pessoas continuam a funcionar.",
+    "revokeAllHint": "Desliga todas as aplicações em {org}, em todas as regiões. Os tokens das aplicações deixam de funcionar de imediato; os tokens de conta de serviço e as sessões iniciadas pelos próprios utilizadores continuam a funcionar.",
     "revokeAllFailed": "Não foi possível revogar as ligações. Tente novamente.",
     "myApps": {
       "menuItem": "Aplicações ligadas",
@@ -39408,7 +39484,7 @@
     },
     "policy": {
       "mcpAccess": "Acesso MCP",
-      "mcpAccessOff": "Desativado: as aplicações ligadas e os tokens de acesso deixam de funcionar com MCP nesta organização. As sessões iniciadas pelas próprias pessoas continuam a funcionar.",
+      "mcpAccessOff": "Desativado: as aplicações ligadas e os tokens de conta de serviço deixam de funcionar com MCP nesta organização. As sessões iniciadas pelos próprios utilizadores continuam a funcionar.",
       "mcpAccessIsOff": "O MCP está desativado para esta organização.",
       "localApps": "Aplicações nos computadores das pessoas",
       "localAppsOff": "Desativado: as aplicações em execução nos computadores das pessoas, como os agentes de programação, não conseguem ligar-se.",
