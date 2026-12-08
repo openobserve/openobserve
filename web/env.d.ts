@@ -5,7 +5,7 @@ declare const __COMMIT_HASH__: string;
 declare const __BUILD_TIME__: number;
 
 // en-US.json minus the lazily loaded blocks, and each such block (locale-blocks plugin in vite.config.ts).
-declare module "*en-US.json?without=serviceVersions,autoresolve,starterPacks,aiToolset,aiMemory,alertCalibration,statusPages,slackApp,deviceSources,correlation" {
+declare module "*en-US.json?without=serviceVersions,autoresolve,starterPacks,aiToolset,aiMemory,alertCalibration,statusPages,slackApp,deviceSources,cicdSources,correlation" {
   const messages: Omit<
     typeof import("./src/locales/languages/en-US.json"),
     | "serviceVersions"
@@ -17,6 +17,7 @@ declare module "*en-US.json?without=serviceVersions,autoresolve,starterPacks,aiT
     | "statusPages"
     | "slackApp"
     | "deviceSources"
+    | "cicdSources"
     | "correlation"
   >;
   export default messages;
@@ -55,6 +56,10 @@ declare module "*en-US.json?block=slackApp" {
 }
 declare module "*en-US.json?block=deviceSources" {
   const block: (typeof import("./src/locales/languages/en-US.json"))["deviceSources"];
+  export default block;
+}
+declare module "*en-US.json?block=cicdSources" {
+  const block: (typeof import("./src/locales/languages/en-US.json"))["cicdSources"];
   export default block;
 }
 declare module "*en-US.json?block=correlation" {
