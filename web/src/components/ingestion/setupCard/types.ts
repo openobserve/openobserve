@@ -166,6 +166,18 @@ export interface RichCardCode {
   dataTest?: string;
 }
 
+/** An in-app destination a step points at, e.g. the DBM page its data lands on. */
+export interface RichCardStepLink {
+  /** Stable id (also the link's data-test suffix). */
+  id: string;
+  /** Link text. Omit when `labelKey` is set. */
+  label?: I18nText;
+  /** i18n key for the link text, translated by the renderer. */
+  labelKey?: I18nKey;
+  /** Route path, e.g. "/infra/databases/blocking"; the renderer keeps the current org query. */
+  to: string;
+}
+
 /**
  * One selectable alternative for a step's code — e.g. the install command for a
  * given OS/arch. When a step has `variants`, the card renders a small toggle and
@@ -268,6 +280,8 @@ export interface RichCardStep {
   note?: I18nText;
   /** Monospace pills rendered after the description (e.g. captured attributes). */
   pills?: I18nText[];
+  /** In-app links rendered after the pills — where to look once this step's data arrives. */
+  links?: RichCardStepLink[];
   /**
    * Button that performs this step (cloud-console flows). Rendered after the
    * step's own content and any `#step-<id>` slot.

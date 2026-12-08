@@ -31,7 +31,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 import { computed, h, inject, ref, watch, nextTick, type FunctionalComponent } from "vue";
 import { useStore } from "vuex";
 import { useTheme } from "@/composables/useTheme";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import analytics from "@/services/product_analytics";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -69,6 +69,7 @@ import {
   type RichCardMachine,
   type RichCardSetupMode,
   type RichCardStep,
+  type RichCardStepLink,
   type RichCardStepVariant,
   type RichCardStepVariantGroup,
   type RichCardStreamInput,
@@ -118,6 +119,7 @@ const emit = defineEmits<{
 }>();
 
 const route = useRoute();
+const router = useRouter();
 const store = useStore();
 const { t } = useI18nTyped();
 const { isDark } = useTheme();
@@ -498,6 +500,12 @@ const onStepAction = (step: RichCardStep, index: number) => {
   emit("step-action", step.action!.id);
   scrollToStep(nextStepIndex(index));
 };
+
+const linkLabel = (link: RichCardStepLink): I18nText =>
+  link.labelKey ? t(link.labelKey) : (link.label ?? raw(""));
+// Only the org travels: a `?hosting=` or step input in the query means nothing on the destination page.
+const onStepLink = (link: RichCardStepLink) =>
+  router.push({ path: link.to, query: { org_identifier: route.query.org_identifier } });
 
 // First not-done step is "active"; -1 once everything is done. OStepper's
 // model is 1-based step numbers (0 = none active, i.e. all done). A folded
@@ -1132,6 +1140,20 @@ function fireConfetti() {
 
               <div v-if="step.pills?.length" class="pill-list mt-2">
                 <OTag v-for="p in step.pills" :key="p" type="fieldTag" value="softsm">{{ p }}</OTag>
+              </div>
+              <div v-if="step.links?.length" class="mt-2 flex flex-wrap gap-2">
+                <OButton
+                  v-for="link in step.links"
+                  :key="link.id"
+                  variant="outline"
+                  size="xs"
+                  icon-right="arrow-right-alt"
+                  :title="linkLabel(link)"
+                  :data-test="`ai-step-link-${link.id}`"
+                  @click="onStepLink(link)"
+                >
+                  {{ linkLabel(link) }}
+                </OButton>
               </div>
             </StepFold>
 

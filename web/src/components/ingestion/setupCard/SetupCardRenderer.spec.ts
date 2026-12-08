@@ -1880,3 +1880,67 @@ describe("SetupCardRenderer — requireAll gating (VMware install step)", () => 
     expect(code).toContain("--vcenter 'https://vc.example.com' --username 'ro@vsphere.local'");
   });
 });
+
+describe("SetupCardRenderer — step links", () => {
+  let wrapper: VueWrapper<any>;
+
+  afterEach(async () => {
+    if (wrapper) wrapper.unmount();
+    vi.restoreAllMocks();
+    await router.push({ path: "/", query: {} });
+  });
+
+  const LINKED: RichCardContent = {
+    provider: { id: "demo-links", name: "Demo", tagline: "A demo.", logo: "", tone: "#000" },
+    steps: [
+      { id: "plain", title: "Plain", completeOn: "copy", code: { lang: "sh", raw: "echo" } },
+      {
+        id: "verify",
+        title: "Verify",
+        completeOn: "copy",
+        code: { lang: "sh", raw: "echo" },
+        pills: ["Activity"],
+        links: [
+          { id: "activity", label: "Activity", to: "/infra/databases/activity" },
+          { id: "blocking", label: "Blocked queries", to: "/infra/databases/blocking" },
+        ],
+      },
+    ],
+  };
+
+  const mountLinked = () =>
+    mount(SetupCardRenderer, {
+      props: { content: LINKED, subs: SUBS },
+      global: { plugins: [store, router], stubs: { FirstEventStatus: FirstEventStatusStub } },
+      attachTo: document.body,
+    });
+
+  it("renders a link button per entry, after the pills, and none on a step without links", () => {
+    wrapper = mountLinked();
+    const verify = wrapper.find('[data-test="ai-step-verify"]');
+    const links = verify.findAll('[data-test^="ai-step-link-"]');
+    expect(links.map((l) => l.attributes("data-test"))).toEqual([
+      "ai-step-link-activity",
+      "ai-step-link-blocking",
+    ]);
+    expect(links[0].text()).toContain("Activity");
+    expect(links[0].attributes("title")).toBe("Activity");
+    expect(wrapper.find('[data-test="ai-step-plain"] [data-test^="ai-step-link-"]').exists()).toBe(
+      false,
+    );
+  });
+
+  it("navigates to the link's path with only the org carried over from the query", async () => {
+    await router.push({
+      path: "/",
+      query: { org_identifier: "acme", hosting: "rds", port: "5432" },
+    });
+    const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
+    wrapper = mountLinked();
+    await wrapper.find('[data-test="ai-step-link-blocking"]').trigger("click");
+    expect(push).toHaveBeenCalledWith({
+      path: "/infra/databases/blocking",
+      query: { org_identifier: "acme" },
+    });
+  });
+});
