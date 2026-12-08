@@ -174,6 +174,27 @@ describe("initBrowserRum", () => {
     consoleError.mockRestore();
   });
 
+  it("reads RUM as on while the SDK chunk loads, and off again if it fails to load", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.doMock("@openobserve/browser-rum", () => {
+      throw new Error("chunk failed to load");
+    });
+    const { initBrowserRum, isBrowserRumStarted } = await import("./initBrowserRum");
+
+    expect(initBrowserRum(RUM, "")).toBe(true);
+    expect(isBrowserRumStarted()).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(isBrowserRumStarted()).toBe(false);
+    expect(consoleError).toHaveBeenCalledWith(
+      "Failed to load the browser RUM SDK:",
+      expect.any(Error),
+    );
+    expect(rumInit).not.toHaveBeenCalled();
+    consoleError.mockRestore();
+    vi.doMock("@openobserve/browser-rum", () => ({ openobserveRum: { init: rumInit } }));
+  });
+
   it.each([["client_token"], ["application_id"], ["site"]])(
     "does not start RUM without %s and starts it from a corrected config",
     async (field) => {

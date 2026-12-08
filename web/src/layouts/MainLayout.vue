@@ -1744,7 +1744,7 @@ export default defineComponent({
             linksList.value = layoutMixin.leftNavigationLinks(linksList, t);
           }
 
-          // Before setConfig, so watchers that react to rum.enabled find the SDK running.
+          // Before setConfig, so watchers that react to rum.enabled find the SDK started or loading.
           initBrowserRum(res.data.rum, store.state.API_ENDPOINT);
           store.dispatch("setConfig", res.data);
           fullConfigOrg = orgIdentifier;
