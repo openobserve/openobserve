@@ -2834,7 +2834,7 @@ export default defineComponent({
       tiers?.conceal("groupBy");
     };
 
-    // A query that groups is the user's own grouping: it opens one alert per group until the toggle is set by hand.
+    // A PromQL `by` opens one alert per series until set by hand; a typed SQL GROUP BY leaves the choice to the user.
     let queryGroupSetByHand = false;
     const onQueryGroupAnswer = (answer: unknown) => {
       queryGroupSetByHand = true;
@@ -2842,7 +2842,7 @@ export default defineComponent({
     };
     watch(
       () =>
-        localTab.value !== "custom" && groupQuestion.value.offered
+        localTab.value === "promql" && groupQuestion.value.offered
           ? groupQuestion.value.labels.join(",")
           : null,
       (key) => {

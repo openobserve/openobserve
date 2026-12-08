@@ -2676,6 +2676,26 @@ describe("QueryConfig.vue", () => {
       labels.forEach((label: string) => expect(wrapper.vm.groupEachLabel).toContain(label));
     });
 
+    it("typing GROUP BY on a new SQL alert keeps one alert and leaves the SQL as typed", async () => {
+      remount(
+        { ...sectioned, tab: "sql", sqlQuery: "SELECT * FROM t" },
+        {
+          query_condition: {
+            ...hostDefaults().query_condition,
+            type: "sql",
+            sql: "SELECT * FROM t",
+          },
+        },
+      );
+      await flushPromises();
+      const grouped = `SELECT payment_gateway, count(*) AS cnt FROM "payments" GROUP BY payment_gateway HAVING count(*) > 5`;
+      wrapper.vm.updateSqlQuery(grouped);
+      await flushPromises();
+      expect(wrapper.vm.groupQuestion.labels).toEqual(["payment_gateway"]);
+      expect(hostForm().state.values.query_condition.aggregation?.multi_alert ?? false).toBe(false);
+      expect(wrapper.emitted("update:sqlQuery")!.at(-1)).toEqual([grouped]);
+    });
+
     it("switching to one per row keeps the one-alert limit", async () => {
       remount(
         { ...sectioned, tab: "sql", sqlQuery: "SELECT * FROM t" },
