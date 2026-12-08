@@ -3647,7 +3647,7 @@ export default defineComponent({
               dashboardPanelData.data.config.table_dynamic_columns = true;
             }
 
-            // A chart load outside a panel run is never recorded, so the URL keeps the last shown query.
+            // A chart load outside a panel run never reports an executed run, so the URL keeps the last shown query.
             togglePanelRun = autoRun.openToggleChartRun(hasReusableData, () =>
               searchBarRef.value?.cancelVisualizeQueries?.(),
             );
@@ -4532,8 +4532,14 @@ export default defineComponent({
       autoRun.panelLoadingChanged(loading, surfaceErrors.length > 0);
     });
 
-    autoRun.setPanelConfigReader((surface) => {
-      const data = surface === "build" ? buildDashboardPanelData.data : dashboardPanelData.data;
+    autoRun.setPanelConfigReader((surface, drawn = false) => {
+      const data = drawn
+        ? surface === "build"
+          ? buildQueryPageRef.value?.panelEditorRef?.chartData
+          : visualizeChartData.value
+        : surface === "build"
+          ? buildDashboardPanelData.data
+          : dashboardPanelData.data;
       return {
         type: data?.type,
         config: data?.config,
