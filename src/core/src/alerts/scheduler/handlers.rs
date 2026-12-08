@@ -1259,7 +1259,8 @@ fn runs_metered_work(module: &db::scheduler::TriggerModule) -> bool {
         | M::SloBackfill
         | M::CompositeAlert
         | M::AlertCalibration
-        | M::AutoObserve => true,
+        | M::AutoObserve
+        | M::TelemetryAdvisor => true,
         // on-call checks its own entitlement per org; fleet and Slack sync meter nothing
         M::OncallEscalation | M::FleetRollout | M::OncallSlackSync => false,
     }
@@ -1290,6 +1291,7 @@ fn module_features(
         M::AnomalyDetection | M::Slo | M::SloBackfill => Some(&[Feature::AnomalyDetection]),
         M::Report => Some(&[Feature::Reports]),
         M::DerivedStream | M::Backfill => Some(&[Feature::Pipelines]),
+        M::TelemetryAdvisor => Some(&[Feature::TelemetryAdvisor]),
         // on-call checks its own entitlement per org; the rest belong to no contract feature
         M::OncallEscalation | M::OncallSlackSync | M::FleetRollout | M::QueryRecommendations => {
             None
