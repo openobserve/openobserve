@@ -208,7 +208,9 @@ pub type RwBTreeMap<K, V> = tokio::sync::RwLock<BTreeMap<K, V>>;
 // rename `credential_values` back to `llm_secrets`.
 // 194: create org_secrets and org_secret_backends, the secret store tables.
 // 195: create oncall_push_devices.
-pub const DB_SCHEMA_VERSION: u64 = 195;
+// 196: create mobile_pairing_codes.
+// 197: create mobile_sessions.
+pub const DB_SCHEMA_VERSION: u64 = 197;
 pub const DB_SCHEMA_KEY: &str = "/db_schema_version/";
 
 // global version variables

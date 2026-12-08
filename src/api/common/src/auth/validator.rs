@@ -4415,6 +4415,24 @@ CN5lTowpVXP2OIiiNTGa75Fj
         }
     }
 
+    /// A2a-R12: until the allow-list lands (A2b), an `o2m.` bearer opens no org route.
+    #[tokio::test]
+    async fn an_o2m_bearer_token_is_refused_on_org_routes() {
+        let req_data = RequestData {
+            route: None,
+            uri: "/api/default/oncall/my/devices".parse::<Uri>().unwrap(),
+            method: Method::GET,
+            headers: HeaderMap::new(),
+        };
+        let token = "Bearer o2m.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        let auth_info = AuthExtractor::bypass(token.to_string(), String::new());
+        match oo_validator(&req_data, &auth_info).await {
+            Err(AuthError::Unauthorized(_)) => {}
+            Err(other) => panic!("expected 401, got {other}"),
+            Ok(_) => panic!("a mobile token opened an org route"),
+        }
+    }
+
     /// The source pins what may reveal a locked license; files outside this list are not read.
     #[test]
     fn test_role_refused_sites_are_pinned_with_no_auth_error_after_their_role_check() {
