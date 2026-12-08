@@ -72,6 +72,7 @@ fn audit_entry(org: &str, applied: Applied) -> Option<AuditMessage> {
             trace_id: None,
         },
         delegated: None,
+        mobile: None,
         fleet_id: None,
         target: None,
     })

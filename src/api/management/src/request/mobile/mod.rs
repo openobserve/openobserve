@@ -50,6 +50,10 @@ use config::{
     meta::oncall::pairing::{LoginRequest, PairRequest, PairingError, TokenRequest},
 };
 #[cfg(feature = "enterprise")]
+use o2_enterprise::enterprise::common::auditor::{
+    AuditMessage, MobileAudit, Protocol, ResponseMeta,
+};
+#[cfg(feature = "enterprise")]
 use openobserve_api_common::auth::mobile::MobileAuth;
 #[cfg(any(feature = "enterprise", test))]
 use openobserve_api_common::auth::validator::AuthError;
@@ -154,6 +158,7 @@ pub(crate) struct Issued {
     access_token: String,
     refresh_token: String,
     user_email: String,
+    session_id: String,
 }
 
 /// Endpoint 4's gates, read before the password (A2b-R6).
@@ -171,6 +176,23 @@ struct LoginGates {
 enum LoginAnswer {
     Tokens(Issued),
     Refused(LoginRefusal),
+}
+
+#[cfg(feature = "enterprise")]
+impl LoginAnswer {
+    /// Endpoint 4's record of this answer: a sign-in or a refusal (A5-R4). [pure][no-fail]
+    fn audit(&self, req: &LoginRequest) -> AppRouteAudit {
+        match self {
+            Self::Tokens(issued) => AppRouteAudit::login(
+                MobileAuditEvent::SignedIn,
+                req,
+                Some(issued.session_id.clone()),
+            ),
+            Self::Refused(refusal) => {
+                AppRouteAudit::login(MobileAuditEvent::Refused(refusal.audit_reason()), req, None)
+            }
+        }
+    }
 }
 
 /// Why endpoint 4 issues nothing.
@@ -198,16 +220,184 @@ impl LoginRefusal {
             Self::PasswordResetRequired => coded(StatusCode::FORBIDDEN, "password_reset_required"),
         }
     }
+
+    /// The refusal as the audit record names it. [pure][no-fail]
+    #[cfg(feature = "enterprise")]
+    fn audit_reason(self) -> &'static str {
+        match self {
+            Self::NativeLoginDisabled => "native_login_disabled",
+            Self::InvalidCredentials => "invalid_credentials",
+            Self::Locked(_) => "locked",
+            Self::PasswordResetRequired => "password_reset_required",
+        }
+    }
 }
 
 /// What an endpoint 5 call ends in.
 #[cfg(any(feature = "enterprise", test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum RefreshAnswer {
-    Tokens(RefreshedTokens),
+    /// The new pair, and the session it rotated.
+    Tokens(RefreshedTokens, Box<MobileSession>),
     /// Unknown, superseded, expired or revoked: 401 `invalid_grant`.
     InvalidGrant,
     Proof(ProofError),
+}
+
+/// What an app route did, as its audit record names it (A5-R4).
+#[cfg(any(feature = "enterprise", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MobileAuditEvent {
+    Claimed,
+    Burned,
+    PickedUp,
+    SignedIn,
+    /// The reason endpoint 4 refused.
+    Refused(&'static str),
+    Refreshed,
+    SignedOut,
+}
+
+#[cfg(any(feature = "enterprise", test))]
+impl MobileAuditEvent {
+    /// The event's name in the record's body. [pure][no-fail]
+    fn name(self) -> &'static str {
+        match self {
+            Self::Claimed => "claimed",
+            Self::Burned => "burned",
+            Self::PickedUp => "picked_up",
+            Self::SignedIn => "signed_in",
+            Self::Refused(_) => "refused",
+            Self::Refreshed => "refreshed",
+            Self::SignedOut => "signed_out",
+        }
+    }
+
+    /// Why endpoint 4 refused, the record's `error_msg`. [pure][no-fail]
+    #[cfg(feature = "enterprise")]
+    fn refusal(self) -> Option<&'static str> {
+        match self {
+            Self::Refused(reason) => Some(reason),
+            Self::Claimed
+            | Self::Burned
+            | Self::PickedUp
+            | Self::SignedIn
+            | Self::Refreshed
+            | Self::SignedOut => None,
+        }
+    }
+
+    /// The method and `audited_path` of the route that records it. [pure][no-fail]
+    #[cfg(feature = "enterprise")]
+    fn route(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Claimed | Self::Burned | Self::PickedUp => ("POST", "mobile/v1/pair"),
+            Self::SignedIn | Self::Refused(_) => ("POST", "mobile/v1/login"),
+            Self::Refreshed => ("POST", "mobile/v1/token"),
+            Self::SignedOut => ("DELETE", "mobile/v1/session"),
+        }
+    }
+}
+
+/// An app route's record before the request's address and agent; named fields only (A5-R4).
+#[cfg(any(feature = "enterprise", test))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AppRouteAudit {
+    event: MobileAuditEvent,
+    user_email: String,
+    org_id: String,
+    code_id: Option<String>,
+    install_id: String,
+    /// Name, platform and app version, which only endpoints 3 and 4 carry.
+    device: Option<(String, i16, String)>,
+    /// The session acted on; `None` before one exists.
+    session_id: Option<String>,
+}
+
+#[cfg(any(feature = "enterprise", test))]
+impl AppRouteAudit {
+    /// Endpoint 3's record of `event` on `row`; only a pick-up has a session. [pure][no-fail]
+    fn pair(
+        event: MobileAuditEvent,
+        row: &PairingRow,
+        req: &PairRequest,
+        session_id: Option<String>,
+    ) -> Self {
+        Self {
+            event,
+            user_email: row.user_email.clone(),
+            org_id: row.org_id.clone(),
+            code_id: Some(row.id.clone()),
+            install_id: req.install_id.clone(),
+            device: Some((
+                req.device_name.clone(),
+                req.platform,
+                req.app_version.clone(),
+            )),
+            session_id,
+        }
+    }
+
+    /// Endpoint 4's record under the typed email (Q10). [pure][no-fail]
+    fn login(event: MobileAuditEvent, req: &LoginRequest, session_id: Option<String>) -> Self {
+        Self {
+            event,
+            user_email: req.email.clone(),
+            org_id: String::new(),
+            code_id: None,
+            install_id: req.install_id.clone(),
+            device: Some((
+                req.device_name.clone(),
+                req.platform,
+                req.app_version.clone(),
+            )),
+            session_id,
+        }
+    }
+
+    /// Endpoint 5 or 6's record of `session`. [pure][no-fail]
+    fn session(event: MobileAuditEvent, session: &MobileSession) -> Self {
+        Self {
+            event,
+            user_email: session.user_email.clone(),
+            org_id: String::new(),
+            code_id: None,
+            install_id: session.install_id.clone(),
+            device: None,
+            session_id: Some(session.id.clone()),
+        }
+    }
+
+    /// The body, named fields only: never a code, password, token or proof. [pure][no-fail]
+    fn body(&self) -> String {
+        let mut body = serde_json::json!({
+            "event": self.event.name(),
+            "install_id": self.install_id,
+        });
+        if let Some((device_name, platform, app_version)) = &self.device {
+            body["device_name"] = device_name.as_str().into();
+            body["platform"] = (*platform).into();
+            body["app_version"] = app_version.as_str().into();
+        }
+        body.to_string()
+    }
+}
+
+/// The caller's address and agent, as `audit_middleware` records them.
+#[cfg(feature = "enterprise")]
+struct AppCall {
+    login_ip: Option<String>,
+    user_agent: Option<String>,
+}
+
+#[cfg(feature = "enterprise")]
+impl AppCall {
+    fn new(ip: Option<RealIp>, headers: &HeaderMap) -> Self {
+        Self {
+            login_ip: ip.map(|ip| ip.0.to_string()),
+            user_agent: super::audit_user_agent(headers),
+        }
+    }
 }
 
 #[utoipa::path(
@@ -234,7 +424,7 @@ enum RefreshAnswer {
 pub async fn pair(ip: Option<Extension<RealIp>>, req: Request) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        pair_call(ip.map(|Extension(ip)| ip), req).await
+        pair_call(ip.map(|Extension(ip)| ip), req, &audit_app_route).await
     }
     #[cfg(not(feature = "enterprise"))]
     {
@@ -263,7 +453,7 @@ pub async fn pair(ip: Option<Extension<RealIp>>, req: Request) -> Response {
 pub async fn sign_out(req: Request) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        sign_out_call(req).await
+        sign_out_call(req, &audit_app_route).await
     }
     #[cfg(not(feature = "enterprise"))]
     {
@@ -296,7 +486,7 @@ pub async fn sign_out(req: Request) -> Response {
 pub async fn login(ip: Option<Extension<RealIp>>, req: Request) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        login_call(ip.map(|Extension(ip)| ip), req).await
+        login_call(ip.map(|Extension(ip)| ip), req, &audit_app_route).await
     }
     #[cfg(not(feature = "enterprise"))]
     {
@@ -328,7 +518,7 @@ pub async fn login(ip: Option<Extension<RealIp>>, req: Request) -> Response {
 pub async fn refresh_token(ip: Option<Extension<RealIp>>, req: Request) -> Response {
     #[cfg(feature = "enterprise")]
     {
-        refresh_call(ip.map(|Extension(ip)| ip), req).await
+        refresh_call(ip.map(|Extension(ip)| ip), req, &audit_app_route).await
     }
     #[cfg(not(feature = "enterprise"))]
     {
@@ -364,13 +554,18 @@ pub async fn admit_mobile_call(
 }
 
 #[cfg(feature = "enterprise")]
-async fn pair_call(ip: Option<RealIp>, req: Request) -> Response {
+async fn pair_call(
+    ip: Option<RealIp>,
+    req: Request,
+    write: &impl AsyncFn(AuditMessage),
+) -> Response {
     use o2_enterprise::enterprise::oncall::{mobile, service::is_org_member};
 
     if LIMITS.ip_over(ip) {
         return super::public_rate_limit::too_many_requests(MINUTE);
     }
     let path_and_query = path_and_query(req.extensions(), req.uri());
+    let call = AppCall::new(ip, req.headers());
     let (parts, body) = req.into_parts();
     let Some(body) = read_body(body).await else {
         return coded(StatusCode::BAD_REQUEST, "invalid_request");
@@ -397,26 +592,36 @@ async fn pair_call(ip: Option<RealIp>, req: Request) -> Response {
     }
     let member = async |org: &str, email: &str| is_org_member(org, email).await;
     let draw = config::meta::oncall::pairing::draw_match_number;
-    match pair_with_code(&pair, now, draw, member).await {
-        Ok(PairAnswer::Pending(match_number)) => Json(PairPending {
+    let (answer, named) = match pair_with_code(&pair, now, draw, member).await {
+        Ok(outcome) => outcome,
+        Err(e) => return internal_error("pair", &e),
+    };
+    let res = match answer {
+        PairAnswer::Pending(match_number) => Json(PairPending {
             status: "pending_approval".to_string(),
             match_number,
         })
         .into_response(),
-        Ok(PairAnswer::Tokens(issued)) => tokens_response(issued, "pair").await,
-        Ok(PairAnswer::Unusable) => coded(StatusCode::GONE, "code_unusable"),
-        Err(e) => internal_error("pair", &e),
-    }
+        PairAnswer::Tokens(issued) => tokens_response(issued, "pair").await,
+        PairAnswer::Unusable => coded(StatusCode::GONE, "code_unusable"),
+    };
+    record(named, &call, res.status(), write).await;
+    res
 }
 
 #[cfg(feature = "enterprise")]
-async fn login_call(ip: Option<RealIp>, req: Request) -> Response {
+async fn login_call(
+    ip: Option<RealIp>,
+    req: Request,
+    write: &impl AsyncFn(AuditMessage),
+) -> Response {
     use o2_enterprise::enterprise::oncall::mobile;
 
     if LIMITS.login_over(ip) {
         return super::public_rate_limit::too_many_requests(MINUTE);
     }
     let path_and_query = path_and_query(req.extensions(), req.uri());
+    let call = AppCall::new(ip, req.headers());
     let (parts, body) = req.into_parts();
     let Some(body) = read_body(body).await else {
         return coded(StatusCode::BAD_REQUEST, "invalid_request");
@@ -436,7 +641,11 @@ async fn login_call(ip: Option<RealIp>, req: Request) -> Response {
         now_secs,
     );
     if let Some(problem) = proof_problem(check) {
-        return (StatusCode::UNAUTHORIZED, Json(problem.body(now_secs))).into_response();
+        let refused = problem.body(now_secs);
+        let named = AppRouteAudit::login(MobileAuditEvent::Refused(refused.error), &login, None);
+        let res = (StatusCode::UNAUTHORIZED, Json(refused)).into_response();
+        record(Some(named), &call, res.status(), write).await;
+        return res;
     }
     let dex = o2_dex::config::get_config();
     let gates = LoginGates {
@@ -446,21 +655,32 @@ async fn login_call(ip: Option<RealIp>, req: Request) -> Response {
     let validate = async |email: &str, password: &str| {
         openobserve_api_common::auth::validator::validate_user(email, password).await
     };
-    match login_with(&login, gates, now, validate, password_reset_required).await {
-        Ok(LoginAnswer::Tokens(issued)) => tokens_response(issued, "login").await,
-        Ok(LoginAnswer::Refused(refusal)) => refusal.response(),
-        Err(e) => internal_error("login", &e),
-    }
+    let answer = match login_with(&login, gates, now, validate, password_reset_required).await {
+        Ok(answer) => answer,
+        Err(e) => return internal_error("login", &e),
+    };
+    let named = answer.audit(&login);
+    let res = match answer {
+        LoginAnswer::Tokens(issued) => tokens_response(issued, "login").await,
+        LoginAnswer::Refused(refusal) => refusal.response(),
+    };
+    record(Some(named), &call, res.status(), write).await;
+    res
 }
 
 #[cfg(feature = "enterprise")]
-async fn refresh_call(ip: Option<RealIp>, req: Request) -> Response {
+async fn refresh_call(
+    ip: Option<RealIp>,
+    req: Request,
+    write: &impl AsyncFn(AuditMessage),
+) -> Response {
     use o2_enterprise::enterprise::oncall::mobile;
 
     if LIMITS.token_over(ip) {
         return super::public_rate_limit::too_many_requests(MINUTE);
     }
     let path_and_query = path_and_query(req.extensions(), req.uri());
+    let call = AppCall::new(ip, req.headers());
     let (parts, body) = req.into_parts();
     let Some(body) = read_body(body).await else {
         return coded(StatusCode::BAD_REQUEST, "invalid_request");
@@ -482,7 +702,12 @@ async fn refresh_call(ip: Option<RealIp>, req: Request) -> Response {
         ))
     };
     match refresh_with(&token.refresh_token, now, proof).await {
-        Ok(RefreshAnswer::Tokens(pair)) => Json(pair).into_response(),
+        Ok(RefreshAnswer::Tokens(pair, session)) => {
+            let res = Json(pair).into_response();
+            let named = AppRouteAudit::session(MobileAuditEvent::Refreshed, &session);
+            record(Some(named), &call, res.status(), write).await;
+            res
+        }
         Ok(RefreshAnswer::InvalidGrant) => coded(StatusCode::UNAUTHORIZED, "invalid_grant"),
         Ok(RefreshAnswer::Proof(problem)) => {
             (StatusCode::UNAUTHORIZED, Json(problem.body(now_secs))).into_response()
@@ -492,10 +717,11 @@ async fn refresh_call(ip: Option<RealIp>, req: Request) -> Response {
 }
 
 #[cfg(feature = "enterprise")]
-async fn sign_out_call(req: Request) -> Response {
+async fn sign_out_call(req: Request, write: &impl AsyncFn(AuditMessage)) -> Response {
     use o2_enterprise::enterprise::oncall::{mobile, replicate::push_device_deleted};
 
     let path_and_query = path_and_query(req.extensions(), req.uri());
+    let call = AppCall::new(req.extensions().get::<RealIp>().copied(), req.headers());
     let (parts, body) = req.into_parts();
     let now = config::utils::time::now_micros();
     let now_secs = now / 1_000_000;
@@ -526,7 +752,12 @@ async fn sign_out_call(req: Request) -> Response {
         push_device_deleted(org, email, install).await;
     };
     match end_session(&session, now, publish).await {
-        Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Ok(_) => {
+            let res = StatusCode::NO_CONTENT.into_response();
+            let named = AppRouteAudit::session(MobileAuditEvent::SignedOut, &session);
+            record(Some(named), &call, res.status(), write).await;
+            res
+        }
         Err(e) => internal_error("sign_out", &e),
     }
 }
@@ -614,43 +845,57 @@ async fn orgs_of(user_email: &str) -> Result<Vec<OrgRef>, anyhow::Error> {
     )
 }
 
-/// Runs endpoint 3 once the proof holds. [strong: every write is one conditional update or txn]
+/// Runs endpoint 3 and names its state change (A5-R4). [strong: one conditional write or txn]
 #[cfg(any(feature = "enterprise", test))]
 async fn pair_with_code(
     req: &PairRequest,
     now: i64,
     draw: impl Fn() -> i16,
     member: impl AsyncFn(&str, &str) -> bool,
-) -> Result<PairAnswer, infra::errors::Error> {
+) -> Result<(PairAnswer, Option<AppRouteAudit>), infra::errors::Error> {
     use infra::table::mobile_pairing_codes as codes;
 
     let code_hash = hash_secret(&req.pairing_code);
     // A lost write means the code moved to a state that decides differently, so this ends.
     loop {
         let Some(row) = codes::get_by_hash(&code_hash).await? else {
-            return Ok(PairAnswer::Unusable);
+            return Ok((PairAnswer::Unusable, None));
         };
+        let changed = |event| Some(AppRouteAudit::pair(event, &row, req, None));
         let claim_key = row.claim.as_ref().map(|c| c.device_public_key.as_str());
         match claim_decision(state(&row, now), claim_key, &req.device_public_key) {
             ClaimDecision::Store => {
                 let number = draw();
                 if codes::claim(&row.id, &req.claim(), number, now).await? {
-                    return Ok(PairAnswer::Pending(number));
+                    let named = changed(MobileAuditEvent::Claimed);
+                    return Ok((PairAnswer::Pending(number), named));
                 }
             }
             ClaimDecision::Repeat => {
                 let number = row.match_number.ok_or_else(|| {
                     infra::errors::Error::Message(format!("code {} has no match number", row.id))
                 })?;
-                return Ok(PairAnswer::Pending(number));
+                return Ok((PairAnswer::Pending(number), None));
             }
             ClaimDecision::Burn => {
                 if codes::burn(&row.id, now).await? {
-                    return Ok(PairAnswer::Unusable);
+                    return Ok((PairAnswer::Unusable, changed(MobileAuditEvent::Burned)));
                 }
             }
-            ClaimDecision::Unusable => return Ok(PairAnswer::Unusable),
-            ClaimDecision::PickUp => return pick_up(&row, now, &member).await,
+            ClaimDecision::Unusable => return Ok((PairAnswer::Unusable, None)),
+            ClaimDecision::PickUp => {
+                let answer = pick_up(&row, now, &member).await?;
+                let named = match &answer {
+                    PairAnswer::Tokens(issued) => Some(AppRouteAudit::pair(
+                        MobileAuditEvent::PickedUp,
+                        &row,
+                        req,
+                        Some(issued.session_id.clone()),
+                    )),
+                    PairAnswer::Pending(_) | PairAnswer::Unusable => None,
+                };
+                return Ok((answer, named));
+            }
         }
     }
 }
@@ -681,10 +926,11 @@ async fn pick_up(
     let spent =
         infra::table::mobile_pairing_codes::spend_into_session(&row.id, &session, now).await?;
     Ok(match spent {
-        Some(_) => PairAnswer::Tokens(Issued {
+        Some(session_id) => PairAnswer::Tokens(Issued {
             access_token,
             refresh_token,
             user_email: session.user_email,
+            session_id,
         }),
         None => PairAnswer::Unusable,
     })
@@ -726,11 +972,12 @@ async fn login_with(
         &refresh_token,
         now,
     );
-    infra::table::mobile_sessions::issue_for_login(&session, now).await?;
+    let session_id = infra::table::mobile_sessions::issue_for_login(&session, now).await?;
     Ok(LoginAnswer::Tokens(Issued {
         access_token,
         refresh_token,
         user_email: session.user_email,
+        session_id,
     }))
 }
 
@@ -759,11 +1006,12 @@ async fn refresh_with(
             return Ok(RefreshAnswer::InvalidGrant);
         };
         if mobile_sessions::rotate(&session, &next, now).await? {
-            return Ok(RefreshAnswer::Tokens(RefreshedTokens {
+            let pair = RefreshedTokens {
                 access_token,
                 refresh_token,
                 expires_in: ACCESS_TTL_SECS,
-            }));
+            };
+            return Ok(RefreshAnswer::Tokens(pair, Box::new(next)));
         }
     }
 }
@@ -844,6 +1092,77 @@ fn internal_error(context: &str, e: &impl std::fmt::Display) -> Response {
     coded(StatusCode::INTERNAL_SERVER_ERROR, "internal_error")
 }
 
+/// The audit record of an app route call that answered `status` (A5-R4). [pure][no-fail]
+#[cfg(feature = "enterprise")]
+fn app_route_audit(
+    named: &AppRouteAudit,
+    call: &AppCall,
+    status: StatusCode,
+    now: i64,
+) -> AuditMessage {
+    let (http_method, http_path) = named.event.route();
+    let error_msg = named.event.refusal().map(str::to_string);
+    AuditMessage {
+        login_ip: call.login_ip.clone(),
+        user_agent: call.user_agent.clone(),
+        user_email: named.user_email.clone(),
+        org_id: named.org_id.clone(),
+        _timestamp: now,
+        protocol: Protocol::Http,
+        response_meta: ResponseMeta {
+            http_method: http_method.to_string(),
+            http_path: http_path.to_string(),
+            http_body: named.body(),
+            http_query_params: String::new(),
+            http_response_code: status.as_u16(),
+            error_msg,
+            trace_id: None,
+        },
+        delegated: None,
+        mobile: named.session_id.as_ref().map(|session_id| MobileAudit {
+            session_id: session_id.clone(),
+            install_id: named.install_id.clone(),
+        }),
+        fleet_id: None,
+        target: named.code_id.clone(),
+    }
+}
+
+/// Writes the record of `named` for the call's answer `status`; `None` writes nothing. [no-fail]
+#[cfg(feature = "enterprise")]
+async fn record(
+    named: Option<AppRouteAudit>,
+    call: &AppCall,
+    status: StatusCode,
+    write: &impl AsyncFn(AuditMessage),
+) {
+    if let Some(named) = named {
+        let now = config::utils::time::now_micros();
+        write(app_route_audit(&named, call, status, now)).await;
+    }
+}
+
+/// Hands `message` to `write` only while the audit trail is on (A5-R6). [no-fail]
+#[cfg(feature = "enterprise")]
+async fn write_app_route_audit(
+    enabled: bool,
+    message: AuditMessage,
+    write: impl AsyncFn(AuditMessage),
+) {
+    if enabled {
+        write(message).await;
+    }
+}
+
+/// The app routes' writer: the audit trail, behind its switch. [no-fail]
+#[cfg(feature = "enterprise")]
+async fn audit_app_route(message: AuditMessage) {
+    let enabled = o2_enterprise::enterprise::common::config::get_config()
+        .common
+        .audit_enabled;
+    write_app_route_audit(enabled, message, async |m| audit::audit(m).await).await;
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use std::cell::RefCell;
@@ -896,6 +1215,16 @@ pub(crate) mod tests {
     }
 
     async fn pair_as(code: &str, install: &str, key: &str, number: i16) -> PairAnswer {
+        pair_named(code, install, key, number).await.0
+    }
+
+    /// Endpoint 3's answer and the record it names, for a member of the code's org.
+    async fn pair_named(
+        code: &str,
+        install: &str,
+        key: &str,
+        number: i16,
+    ) -> (PairAnswer, Option<AppRouteAudit>) {
         pair_with_code(
             &request(code, install, key),
             now(),
@@ -1138,7 +1467,7 @@ pub(crate) mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(removed, PairAnswer::Unusable, "no longer a member");
+        assert_eq!(removed, (PairAnswer::Unusable, None), "no longer a member");
 
         let PairAnswer::Tokens(issued) = pair_as(&code, "i_1", "k1", 42).await else {
             panic!("the claim key picks up its tokens");
@@ -1289,7 +1618,7 @@ pub(crate) mod tests {
 
     fn pair_of(answer: RefreshAnswer) -> RefreshedTokens {
         match answer {
-            RefreshAnswer::Tokens(t) => t,
+            RefreshAnswer::Tokens(t, _) => t,
             other => panic!("no pair: {other:?}"),
         }
     }
@@ -1953,6 +2282,386 @@ pub(crate) mod tests {
                 .unwrap();
             assert_eq!(&body[..], br#"{"error":"invalid_token"}"#, "{auth:?}");
         }
+    }
+
+    /// A code row of `owner` in `org` whose code is `pc-secret`.
+    fn audit_row(org: &str, owner: &str) -> PairingRow {
+        PairingRow {
+            id: "c_1".into(),
+            org_id: org.into(),
+            code_hash: hash_secret("pc-secret"),
+            user_email: owner.into(),
+            created_at: 1,
+            expires_at: 2,
+            claim: None,
+            match_number: None,
+            approved_at: None,
+            burned_at: None,
+            spent_at: None,
+            spent_by_session: None,
+        }
+    }
+
+    /// A login request whose password is `pw-secret`.
+    fn audit_login(email: &str) -> LoginRequest {
+        let body = format!(
+            r#"{{"email":"{email}","password":"pw-secret","device_public_key":"k1",
+            "install_id":"i_1","platform":2,"device_name":"Pixel 8","app_version":"1.0.0"}}"#
+        );
+        parse_login_request(body.as_bytes()).unwrap()
+    }
+
+    /// A session `s_1` of `owner` on `i_1` issued with secret-looking tokens.
+    fn audit_session(owner: &str) -> MobileSession {
+        let device = SessionDevice::from(&audit_login(owner));
+        MobileSession::issue(
+            "s_1",
+            owner,
+            &device,
+            "o2m.access-secret",
+            "o2mr.refresh-secret",
+            1,
+        )
+    }
+
+    /// One record of each app route event, as endpoints 3-6 build them.
+    fn every_event() -> [AppRouteAudit; 7] {
+        use MobileAuditEvent::*;
+        let pair = request("pc-secret", "i_1", "k1");
+        let row = audit_row("acme", "ana@o2.ai");
+        let login = audit_login("ana@o2.ai");
+        let session = audit_session("ana@o2.ai");
+        [
+            AppRouteAudit::pair(Claimed, &row, &pair, None),
+            AppRouteAudit::pair(Burned, &row, &pair, None),
+            AppRouteAudit::pair(PickedUp, &row, &pair, Some("s_9".into())),
+            AppRouteAudit::login(SignedIn, &login, Some("s_1".into())),
+            AppRouteAudit::login(Refused("invalid_credentials"), &login, None),
+            AppRouteAudit::session(Refreshed, &session),
+            AppRouteAudit::session(SignedOut, &session),
+        ]
+    }
+
+    /// A5-R4: each app route's body holds its event, the install and, on 3 and 4, the device.
+    #[test]
+    fn test_each_app_route_body_names_only_its_fields() {
+        let device = |event: &str| {
+            serde_json::json!({"event": event, "install_id": "i_1", "device_name": "Pixel 8",
+                "platform": 2, "app_version": "1.0.0"})
+        };
+        let bare = |event: &str| serde_json::json!({"event": event, "install_id": "i_1"});
+        let want = [
+            device("claimed"),
+            device("burned"),
+            device("picked_up"),
+            device("signed_in"),
+            device("refused"),
+            bare("refreshed"),
+            bare("signed_out"),
+        ];
+        for (named, want) in every_event().iter().zip(want) {
+            let got: serde_json::Value = serde_json::from_str(&named.body()).unwrap();
+            assert_eq!(got, want, "{:?}", named.event);
+        }
+    }
+
+    /// A5-R4: endpoint 3 names a claim, a burn and a pick-up; a repeat or dead code, nothing.
+    #[tokio::test]
+    async fn test_pair_names_only_a_claim_a_burn_and_a_pick_up() {
+        use crate::request::oncall::pairing::tests::fresh_code;
+
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("t_mobile_audit_pair_{}", now());
+        let owner = format!("ana_{org}@o2.ai");
+        let named = |named: Option<AppRouteAudit>| {
+            named.map(|n| (n.event, n.code_id, n.user_email, n.org_id, n.install_id))
+        };
+        let code = fresh_code(&org, &owner).await;
+        let pc = code.pairing_code.as_str();
+        let of = |event, install: &str| {
+            Some((
+                event,
+                Some(code.code_id.clone()),
+                owner.clone(),
+                org.clone(),
+                install.to_string(),
+            ))
+        };
+
+        let (_, claimed) = pair_named(pc, "i_1", "k1", 42).await;
+        assert_eq!(named(claimed), of(MobileAuditEvent::Claimed, "i_1"));
+        let repeat = pair_named(pc, "i_1", "k1", 42).await;
+        assert_eq!(repeat, (PairAnswer::Pending(42), None), "a repeat");
+        infra::table::mobile_pairing_codes::approve(&code.code_id, now())
+            .await
+            .unwrap();
+        let (answer, picked_up) = pair_named(pc, "i_1", "k1", 42).await;
+        let PairAnswer::Tokens(issued) = answer else {
+            panic!("the claim key picks up");
+        };
+        let session = session_for(&issued).await;
+        assert_eq!(issued.session_id, session.id);
+        let picked_up = picked_up.unwrap();
+        assert_eq!(picked_up.session_id.as_ref(), Some(&session.id));
+        assert_eq!(
+            named(Some(picked_up)),
+            of(MobileAuditEvent::PickedUp, "i_1")
+        );
+        let (_, again) = pair_named(pc, "i_1", "k1", 42).await;
+        let again = again.map(|n| (n.event, n.session_id));
+        let want = (MobileAuditEvent::PickedUp, Some(session.id));
+        assert_eq!(
+            again,
+            Some(want),
+            "a repeat pick-up re-issues, so it is recorded"
+        );
+
+        let code = fresh_code(&org, &owner).await;
+        let pc = code.pairing_code.as_str();
+        pair_named(pc, "i_1", "k1", 42).await;
+        let (_, burned) = pair_named(pc, "i_2", "k2", 11).await;
+        assert_eq!(
+            burned.map(|n| (n.event, n.code_id, n.install_id)),
+            Some((MobileAuditEvent::Burned, Some(code.code_id), "i_2".into()))
+        );
+        let dead = pair_named(pc, "i_1", "k1", 42).await;
+        assert_eq!(dead, (PairAnswer::Unusable, None), "a burned code");
+    }
+
+    /// A5-R4: one record per event, with its route, account, target and session.
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_app_route_audit_fills_each_event_s_record() {
+        let call = AppCall {
+            login_ip: Some("198.51.100.7".into()),
+            user_agent: Some("O2App/1.0".into()),
+        };
+        let pair = ("POST", "mobile/v1/pair", "acme", Some("c_1"));
+        let login = ("POST", "mobile/v1/login", "", None);
+        let want = [
+            (pair, StatusCode::OK, None, None),
+            (pair, StatusCode::GONE, None, None),
+            (pair, StatusCode::OK, Some("s_9"), None),
+            (login, StatusCode::OK, Some("s_1"), None),
+            (
+                login,
+                StatusCode::UNAUTHORIZED,
+                None,
+                Some("invalid_credentials"),
+            ),
+            (
+                ("POST", "mobile/v1/token", "", None),
+                StatusCode::OK,
+                Some("s_1"),
+                None,
+            ),
+            (
+                ("DELETE", "mobile/v1/session", "", None),
+                StatusCode::NO_CONTENT,
+                Some("s_1"),
+                None,
+            ),
+        ];
+        for (named, ((method, path, org, target), status, session, error)) in
+            every_event().iter().zip(want)
+        {
+            let row = app_route_audit(named, &call, status, 7);
+            let why = format!("{:?}", named.event);
+            assert_eq!(row.user_email, "ana@o2.ai", "{why}");
+            assert_eq!(row.org_id, org, "{why}");
+            assert_eq!(row._timestamp, 7, "{why}");
+            assert_eq!(row.protocol, Protocol::Http, "{why}");
+            assert_eq!(row.login_ip.as_deref(), Some("198.51.100.7"), "{why}");
+            assert_eq!(row.user_agent.as_deref(), Some("O2App/1.0"), "{why}");
+            assert_eq!(row.response_meta.http_method, method, "{why}");
+            assert_eq!(row.response_meta.http_path, path, "{why}");
+            assert_eq!(row.response_meta.http_body, named.body(), "{why}");
+            assert_eq!(
+                row.response_meta.http_response_code,
+                status.as_u16(),
+                "{why}"
+            );
+            assert_eq!(row.response_meta.error_msg.as_deref(), error, "{why}");
+            assert_eq!(row.target.as_deref(), target, "{why}");
+            let mobile = row.mobile.map(|m| (m.session_id, m.install_id));
+            let want = session.map(|s| (s.to_string(), "i_1".to_string()));
+            assert_eq!(mobile, want, "{why}");
+            assert_eq!(row.delegated, None, "{why}");
+        }
+    }
+
+    /// A5-R4: no record holds the code, the password, either token or the proof.
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn test_an_app_route_record_never_holds_a_secret() {
+        let mut headers = HeaderMap::new();
+        for (name, value) in [
+            ("authorization", "Bearer o2m.access-secret"),
+            ("x-o2-proof", "proof-secret"),
+            ("x-o2-proof-timestamp", "1764633700"),
+            ("user-agent", "O2App/1.0"),
+        ] {
+            headers.insert(name, value.parse().unwrap());
+        }
+        let call = AppCall::new(None, &headers);
+        for named in every_event() {
+            let row = app_route_audit(&named, &call, StatusCode::OK, 7);
+            let stored = serde_json::to_string(&row).unwrap();
+            for secret in [
+                "pc-secret",
+                "pw-secret",
+                "access-secret",
+                "refresh-secret",
+                "proof-secret",
+            ] {
+                assert!(!stored.contains(secret), "{secret} in {stored}");
+            }
+        }
+    }
+
+    /// A5-R5: a 401 on 5 or 6 writes nothing; a refused login, by proof or password, writes one.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_a_401_on_token_or_sign_out_writes_nothing_and_a_refused_login_one() {
+        let rows = RefCell::new(Vec::new());
+        let write = async |m: AuditMessage| rows.borrow_mut().push(m);
+        let post = |uri: &str, body: String| {
+            Request::builder()
+                .method("POST")
+                .uri(uri)
+                .body(Body::from(body))
+                .unwrap()
+        };
+
+        let sign_out = Request::builder()
+            .method("DELETE")
+            .uri("/api/mobile/v1/session")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            sign_out_call(sign_out, &write).await.status(),
+            StatusCode::UNAUTHORIZED
+        );
+        if meta_store().await {
+            let token = post(
+                "/api/mobile/v1/token",
+                r#"{"refresh_token":"o2mr.unknown"}"#.into(),
+            );
+            let res = refresh_call(None, token, &write).await;
+            assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        }
+        assert!(rows.borrow().is_empty(), "no verified caller, no record");
+
+        let body = r#"{"email":"ana@o2.ai","password":"pw-secret","device_public_key":"k1",
+            "install_id":"i_1","platform":2,"device_name":"Pixel 8","app_version":"1.0.0"}"#;
+        let res = login_call(None, post("/api/mobile/v1/login", body.into()), &write).await;
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+
+        let req = audit_login("ana@o2.ai");
+        let wrong = async |_: &str, _: &str| {
+            Err::<TokenValidationResponse, _>(AuthError::Forbidden("Not allowed".into()))
+        };
+        let answer = login_with(&req, OPEN, now(), wrong, async |_| false)
+            .await
+            .unwrap();
+        let call = AppCall::new(None, &HeaderMap::new());
+        let res = match &answer {
+            LoginAnswer::Refused(refusal) => refusal.response(),
+            LoginAnswer::Tokens(_) => panic!("a wrong password signs nobody in"),
+        };
+        record(Some(answer.audit(&req)), &call, res.status(), &write).await;
+
+        let rows = rows.borrow();
+        let got: Vec<_> = rows
+            .iter()
+            .map(|row| {
+                (
+                    row.user_email.as_str(),
+                    row.response_meta.error_msg.as_deref(),
+                    row.response_meta.http_response_code,
+                    row.mobile.is_some(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("ana@o2.ai", Some("proof_invalid"), 401, false),
+                ("ana@o2.ai", Some("invalid_credentials"), 401, false),
+            ]
+        );
+    }
+
+    /// A5-R6: the writer hands nothing on while the audit trail is off.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_the_app_route_writer_writes_only_while_the_audit_trail_is_on() {
+        let rows = RefCell::new(Vec::new());
+        let call = AppCall::new(None, &HeaderMap::new());
+        let named = &every_event()[0];
+        for enabled in [false, true] {
+            let row = app_route_audit(named, &call, StatusCode::OK, 7);
+            write_app_route_audit(enabled, row, async |m| rows.borrow_mut().push(m)).await;
+        }
+        assert_eq!(rows.borrow().len(), 1);
+    }
+
+    /// A5-R4, R7: endpoints 4, 5 and 6 each record once, naming the session they acted on.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn test_sign_in_refresh_and_sign_out_each_record_their_session_once() {
+        if !meta_store().await {
+            return;
+        }
+        let rows = RefCell::new(Vec::new());
+        let write = async |m: AuditMessage| rows.borrow_mut().push(m);
+        let call = AppCall::new(None, &HeaderMap::new());
+        let owner = format!("ana_audit_{}@o2.ai", now());
+        let req = audit_login(&owner);
+        let signed_in = async |_: &str, _: &str| valid(&owner, true);
+
+        let answer = login_with(&req, OPEN, now(), signed_in, async |_| false)
+            .await
+            .unwrap();
+        record(Some(answer.audit(&req)), &call, StatusCode::OK, &write).await;
+        let LoginAnswer::Tokens(issued) = answer else {
+            panic!("the right password signs in");
+        };
+        let session = session_for(&issued).await;
+        let RefreshAnswer::Tokens(_, rotated) = refresh(&issued.refresh_token).await else {
+            panic!("a live refresh token rotates");
+        };
+        let named = AppRouteAudit::session(MobileAuditEvent::Refreshed, &rotated);
+        record(Some(named), &call, StatusCode::OK, &write).await;
+        end_session(&rotated, now(), async |_, _, _| {})
+            .await
+            .unwrap();
+        let named = AppRouteAudit::session(MobileAuditEvent::SignedOut, &rotated);
+        record(Some(named), &call, StatusCode::OK, &write).await;
+
+        let rows = rows.borrow();
+        let got: Vec<_> = rows
+            .iter()
+            .map(|row| {
+                let mobile = row.mobile.as_ref().unwrap();
+                (
+                    row.response_meta.http_path.as_str(),
+                    mobile.session_id.as_str(),
+                    mobile.install_id.as_str(),
+                )
+            })
+            .collect();
+        let id = session.id.as_str();
+        assert_eq!(
+            got,
+            [
+                ("mobile/v1/login", id, "i_1"),
+                ("mobile/v1/token", id, "i_1"),
+                ("mobile/v1/session", id, "i_1"),
+            ]
+        );
     }
 
     #[cfg(not(feature = "enterprise"))]

@@ -368,6 +368,7 @@ fn cancel_on_clear_audit(
         _timestamp: at,
         protocol: auditor::Protocol::Http,
         delegated: None,
+        mobile: None,
         fleet_id: None,
         target: None,
         response_meta: auditor::ResponseMeta {

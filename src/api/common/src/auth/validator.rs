@@ -101,6 +101,8 @@ pub enum AuthError {
     RoleRefused {
         user_email: String,
         message: String,
+        /// The app session an `o2m.` token resolved to; taken from the token, before its proof.
+        mobile: Option<super::mobile::MobileCaller>,
     },
     NotFound(String),
     /// Refused by the failed-login lockout rather than by the credential itself. Only the seconds
@@ -372,6 +374,7 @@ async fn authorize_validated(
             Err(AuthError::RoleRefused {
                 user_email: res.user_email,
                 message: "Unauthorized Access".to_string(),
+                mobile: None,
             })
         }
     } else {
@@ -1021,6 +1024,7 @@ fn user_route_response(
         Err(AuthError::RoleRefused {
             user_email: user.email,
             message: "Not allowed".to_string(),
+            mobile: None,
         })
     }
 }
@@ -1150,6 +1154,7 @@ pub async fn validate_credentials_ext(
         Err(AuthError::RoleRefused {
             user_email: user.email,
             message: "Not allowed".to_string(),
+            mobile: None,
         })
     }
 }

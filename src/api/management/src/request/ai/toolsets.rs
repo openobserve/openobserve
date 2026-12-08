@@ -1579,6 +1579,7 @@ async fn audit_discovery(
             trace_id: None,
         },
         delegated: None,
+        mobile: None,
         fleet_id: None,
         target: None,
     })

@@ -1953,6 +1953,7 @@ async fn emit_status_audit(org_id: &str, actor: &str, from: &str, to: &str) {
             _timestamp: config::utils::time::now_micros(),
             protocol: auditor::Protocol::Http,
             delegated: None,
+            mobile: None,
             fleet_id: None,
             target: None,
             response_meta: auditor::ResponseMeta {

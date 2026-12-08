@@ -78,14 +78,16 @@ use {
     config::utils::time::now_micros,
     o2_enterprise::enterprise::{
         common::{
-            auditor::{AuditMessage, AuditTarget, DelegatedAudit, Protocol, ResponseMeta},
+            auditor::{
+                AuditMessage, AuditTarget, DelegatedAudit, MobileAudit, Protocol, ResponseMeta,
+            },
             config::get_config as get_o2_config,
         },
         fleet::opamp,
         license::check_features,
         secret_store::handlers as secret_store,
     },
-    openobserve_api_common::auth::delegation::DelegatedCaller,
+    openobserve_api_common::auth::{delegation::DelegatedCaller, mobile::MobileCaller},
     openobserve_api_management::request::{
         ai, alert_calibration, annotation_queues, annotations, anomaly_detection, autoobserve,
         autoresolve, datasets, discovery, domain_management, eval_jobs, experiments, fleet, gen_ai,
@@ -131,6 +133,128 @@ const SECRETS_SEARCH_SUFFIXES: [&str; 2] = ["_around_multi", "traces/values/deta
 /// A rerouted request's original extensions, restored under the inner router's params and route.
 #[derive(Clone)]
 struct ReroutedExtensions(axum::http::Extensions);
+
+/// What `audit_middleware` reads from a request before its handler runs.
+#[cfg(feature = "enterprise")]
+struct CallAudit {
+    method: Method,
+    path: String,
+    route: Option<String>,
+    org_id: String,
+    query_params: String,
+    user_email: String,
+    content_type: Option<String>,
+    slack_event: Option<String>,
+    delegated: Option<DelegatedAudit>,
+    mobile: Option<MobileAudit>,
+    login_ip: Option<String>,
+    user_agent: Option<String>,
+}
+
+#[cfg(feature = "enterprise")]
+impl CallAudit {
+    /// The caller, address and audited path of the call in `parts`. [pure][no-fail]
+    fn new(parts: &Parts, route: Option<String>) -> Self {
+        let text = |name: &str| {
+            parts
+                .headers
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string)
+        };
+        let path = audited_path(&parts.uri);
+        let path_columns = path.split('/').collect::<Vec<&str>>();
+        let (audit_org, _) = audit_org_and_next(&path_columns);
+        let org_id = audit_org_id(audit_org);
+        Self {
+            method: parts.method.clone(),
+            route,
+            org_id,
+            query_params: resource_search_audit_query(&parts.uri),
+            user_email: text("user_id").unwrap_or_default(),
+            content_type: text(header::CONTENT_TYPE.as_str()),
+            slack_event: text(openobserve_api_management::request::ai::chat::SLACK_EVENT_HEADER),
+            delegated: parts
+                .extensions
+                .get::<DelegatedCaller>()
+                .map(|caller| DelegatedAudit {
+                    link_id: caller.link_id.clone(),
+                    jti: caller.jti.clone(),
+                }),
+            mobile: mobile_audit(parts.extensions.get::<MobileCaller>()),
+            login_ip: parts
+                .extensions
+                .get::<config::axum::middlewares::RealIp>()
+                .map(|ip| ip.0.to_string()),
+            user_agent: openobserve_api_management::request::audit_user_agent(&parts.headers),
+            path,
+        }
+    }
+
+    /// The call's audit row once its handler gave `answer`. [pure][no-fail]
+    fn message(self, body: Vec<u8>, answer: CallAnswer, now: i64) -> AuditMessage {
+        let slack_chat = delegated_chat_audit_body(
+            &self.method,
+            &self.path,
+            self.delegated.is_some(),
+            self.slack_event.as_deref(),
+            &body,
+        );
+        let protocol = if slack_chat.is_some() {
+            Protocol::Slack
+        } else {
+            Protocol::Http
+        };
+        let body = slack_chat.unwrap_or_else(|| {
+            audit_body(
+                &self.method,
+                &self.path,
+                self.route.as_deref(),
+                self.content_type.as_deref(),
+                body,
+            )
+        });
+        let security = answer
+            .touched_security
+            .then(|| o2_enterprise::enterprise::security::audit::SECURITY_TARGET.to_string());
+        AuditMessage {
+            login_ip: self.login_ip,
+            user_agent: self.user_agent,
+            user_email: self.user_email,
+            org_id: self.org_id,
+            _timestamp: now,
+            protocol,
+            response_meta: ResponseMeta {
+                http_method: self.method.to_string(),
+                http_path: config::axum::middlewares::mask_share_tokens(&self.path),
+                http_body: body,
+                http_query_params: self.query_params,
+                http_response_code: answer.status.as_u16(),
+                error_msg: answer.error_msg,
+                trace_id: answer.trace_id,
+            },
+            delegated: self.delegated,
+            mobile: self.mobile,
+            fleet_id: answer.named.as_ref().and_then(|n| n.fleet_id.clone()),
+            target: answer
+                .named
+                .map(|n| n.target)
+                .or(answer.outbound.map(|o| o.0))
+                .or(security),
+        }
+    }
+}
+
+/// What `audit_middleware` reads from the handler's answer.
+#[cfg(feature = "enterprise")]
+struct CallAnswer {
+    status: StatusCode,
+    error_msg: Option<String>,
+    named: Option<AuditTarget>,
+    outbound: Option<OutboundAudit>,
+    touched_security: bool,
+    trace_id: Option<String>,
+}
 
 /// Create CORS layer for axum
 pub fn cors_layer() -> CorsLayer {
@@ -523,9 +647,10 @@ pub async fn auth_middleware(request: Request, next: Next) -> Response {
             if let AuthError::RoleRefused {
                 user_email,
                 message,
+                mobile,
             } = &e
             {
-                audit_refusal(&parts, user_email, message).await;
+                audit_refusal(&parts, user_email, message, mobile.as_ref()).await;
             }
             let denial = route_denial(auth_info.feature, req_data.route.as_deref());
             return maybe_add_mcp_www_authenticate(
@@ -545,7 +670,13 @@ pub async fn auth_middleware(request: Request, next: Next) -> Response {
     // Outside oo_validator so the license gate holds with OpenFGA off and on bypass routes.
     if let Some(denied) = route_denial(auth_info.feature, req_data.route.as_deref()) {
         #[cfg(feature = "enterprise")]
-        audit_refusal(&parts, &result.user_email, LICENSE_DENIAL_AUDIT_MSG).await;
+        audit_refusal(
+            &parts,
+            &result.user_email,
+            LICENSE_DENIAL_AUDIT_MSG,
+            result.mobile.as_ref().map(|mobile| &mobile.caller),
+        )
+        .await;
         return denied;
     }
 
@@ -1127,11 +1258,16 @@ fn audit_org_id(audit_org: &str) -> String {
 
 /// Records a 403 the auth layer answers; `audit_middleware` sits inside it and never sees one.
 #[cfg(feature = "enterprise")]
-async fn audit_refusal(parts: &Parts, user_email: &str, error_msg: &str) {
+async fn audit_refusal(
+    parts: &Parts,
+    user_email: &str,
+    error_msg: &str,
+    mobile: Option<&MobileCaller>,
+) {
     if !get_o2_config().common.audit_enabled {
         return;
     }
-    if let Some(message) = refusal_audit(parts, user_email, error_msg, now_micros()) {
+    if let Some(message) = refusal_audit(parts, user_email, error_msg, mobile, now_micros()) {
         audit(message).await;
     }
 }
@@ -1142,6 +1278,7 @@ fn refusal_audit(
     parts: &Parts,
     user_email: &str,
     error_msg: &str,
+    mobile: Option<&MobileCaller>,
     now: i64,
 ) -> Option<AuditMessage> {
     let path = audited_path(&parts.uri);
@@ -1175,157 +1312,76 @@ fn refusal_audit(
             trace_id: None,
         },
         delegated: None,
+        mobile: mobile_audit(mobile),
         fleet_id: None,
         target: None,
+    })
+}
+
+/// The app install and session an `o2m.` call came from (A5-R2). [pure][no-fail]
+#[cfg(feature = "enterprise")]
+fn mobile_audit(caller: Option<&MobileCaller>) -> Option<MobileAudit> {
+    caller.map(|caller| MobileAudit {
+        session_id: caller.session_id.clone(),
+        install_id: caller.install_id.clone(),
     })
 }
 
 #[cfg(feature = "enterprise")]
 pub async fn audit_middleware(request: Request, next: Next) -> Response {
     let http_method = request.method().clone();
-    let method = http_method.to_string();
     let path = audited_path(request.uri());
-    let path_columns = path.split('/').collect::<Vec<&str>>();
-
-    let (audit_org, _) = audit_org_and_next(&path_columns);
-
     let route = matched_route(&request);
-    if get_o2_config().common.audit_enabled && !skips_audit(&http_method, &path, route.as_deref()) {
-        let query_params = resource_search_audit_query(request.uri());
-        let org_id = audit_org_id(audit_org);
-
-        let user_email = request
-            .headers()
-            .get("user_id")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("")
-            .to_string();
-
-        let content_type = request
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_string);
-        let slack_event = request
-            .headers()
-            .get(openobserve_api_management::request::ai::chat::SLACK_EVENT_HEADER)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_string);
-
-        let delegated =
-            request
-                .extensions()
-                .get::<DelegatedCaller>()
-                .map(|caller| DelegatedAudit {
-                    link_id: caller.link_id.clone(),
-                    jti: caller.jti.clone(),
-                });
-        let login_ip = request
-            .extensions()
-            .get::<config::axum::middlewares::RealIp>()
-            .map(|ip| ip.0.to_string());
-        let user_agent = openobserve_api_management::request::audit_user_agent(request.headers());
-
-        // Extract body
-        let (parts, body) = request.into_parts();
-        let (request, request_body) = if route.as_deref().is_some_and(is_secret_store_route) {
-            // The store's audit body is dropped anyway, so it streams to the handler unread.
-            (axum::http::Request::from_parts(parts, body), Vec::new())
-        } else {
-            let bytes = match to_bytes(body, usize::MAX).await {
-                Ok(b) => b,
-                Err(_) => {
-                    return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to read body")
-                        .into_response();
-                }
-            };
-            let request_body = bytes.to_vec();
-            (
-                axum::http::Request::from_parts(parts, Body::from(bytes)),
-                request_body,
-            )
-        };
-
-        // Call next
-        let (mut response, touched_security) =
-            o2_enterprise::enterprise::security::audit::tracked(next.run(request)).await;
-
-        let error_msg = response
-            .headers()
-            .get(ERROR_HEADER)
-            .and_then(|h| h.to_str().ok())
-            .map(|s| s.to_string());
-
-        // ERROR_HEADER is an internal detail channel for the auditor and must never reach a client.
-        response.headers_mut().remove(ERROR_HEADER);
-        let named = response.extensions_mut().remove::<AuditTarget>();
-        let outbound = response.extensions_mut().remove::<OutboundAudit>();
-        let trace_id = response
-            .extensions_mut()
-            .remove::<common::meta::http::AuditTraceId>()
-            .map(|t| t.0);
-
-        if audits_response(response.status(), outbound.as_ref()) {
-            let slack_chat = delegated_chat_audit_body(
-                &http_method,
-                &path,
-                delegated.is_some(),
-                slack_event.as_deref(),
-                &request_body,
-            );
-            let protocol = if slack_chat.is_some() {
-                Protocol::Slack
-            } else {
-                Protocol::Http
-            };
-            let body = slack_chat.unwrap_or_else(|| {
-                audit_body(
-                    &http_method,
-                    &path,
-                    route.as_deref(),
-                    content_type.as_deref(),
-                    request_body,
-                )
-            });
-
-            audit(AuditMessage {
-                login_ip,
-                user_agent,
-                user_email,
-                org_id,
-                _timestamp: now_micros(),
-                protocol,
-                response_meta: ResponseMeta {
-                    http_method: method,
-                    http_path: config::axum::middlewares::mask_share_tokens(&path),
-                    http_body: body,
-                    http_query_params: query_params,
-                    http_response_code: response.status().as_u16(),
-                    error_msg,
-                    trace_id,
-                },
-                delegated,
-                fleet_id: named.as_ref().and_then(|n| n.fleet_id.clone()),
-                target: named
-                    .map(|n| n.target)
-                    .or(outbound.map(|o| o.0))
-                    .or_else(|| {
-                        touched_security.then(|| {
-                            o2_enterprise::enterprise::security::audit::SECURITY_TARGET.to_string()
-                        })
-                    }),
-            })
-            .await;
-            if fleet_mutation(&http_method, &path) {
-                tokio::spawn(audit::flush());
-            }
-        }
-        response
-    } else {
+    if !get_o2_config().common.audit_enabled || skips_audit(&http_method, &path, route.as_deref()) {
         let mut response = next.run(request).await;
         response.headers_mut().remove(ERROR_HEADER);
-        response
+        return response;
     }
+    let (parts, body) = request.into_parts();
+    let call = CallAudit::new(&parts, route);
+    let (request, request_body) = if call.route.as_deref().is_some_and(is_secret_store_route) {
+        // The store's audit body is dropped anyway, so it streams to the handler unread.
+        (axum::http::Request::from_parts(parts, body), Vec::new())
+    } else {
+        let bytes = match to_bytes(body, usize::MAX).await {
+            Ok(b) => b,
+            Err(_) => {
+                return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to read body").into_response();
+            }
+        };
+        let request_body = bytes.to_vec();
+        (
+            axum::http::Request::from_parts(parts, Body::from(bytes)),
+            request_body,
+        )
+    };
+    let (mut response, touched_security) =
+        o2_enterprise::enterprise::security::audit::tracked(next.run(request)).await;
+    let error_msg = response
+        .headers()
+        .get(ERROR_HEADER)
+        .and_then(|h| h.to_str().ok())
+        .map(|s| s.to_string());
+    // ERROR_HEADER is an internal detail channel for the auditor and must never reach a client.
+    response.headers_mut().remove(ERROR_HEADER);
+    let answer = CallAnswer {
+        status: response.status(),
+        error_msg,
+        named: response.extensions_mut().remove::<AuditTarget>(),
+        outbound: response.extensions_mut().remove::<OutboundAudit>(),
+        touched_security,
+        trace_id: response
+            .extensions_mut()
+            .remove::<common::meta::http::AuditTraceId>()
+            .map(|t| t.0),
+    };
+    if audits_response(answer.status, answer.outbound.as_ref()) {
+        audit(call.message(request_body, answer, now_micros())).await;
+        if fleet_mutation(&http_method, &path) {
+            tokio::spawn(audit::flush());
+        }
+    }
+    response
 }
 
 #[cfg(not(feature = "enterprise"))]
@@ -5312,7 +5368,14 @@ mod tests {
             parts
         };
         let refused = parts(Method::DELETE, "/default/alerts/a1");
-        let row = refusal_audit(&refused, "viewer@example.com", "Unauthorized Access", 7).unwrap();
+        let row = refusal_audit(
+            &refused,
+            "viewer@example.com",
+            "Unauthorized Access",
+            None,
+            7,
+        )
+        .unwrap();
         assert_eq!(row.user_email, "viewer@example.com");
         assert_eq!(row.org_id, "default");
         assert_eq!(row._timestamp, 7);
@@ -5328,14 +5391,113 @@ mod tests {
         );
 
         let chat = parts(Method::POST, "/default/ai/chat");
-        assert!(refusal_audit(&chat, "viewer@example.com", "Forbidden", 7).is_none());
+        assert!(refusal_audit(&chat, "viewer@example.com", "Forbidden", None, 7).is_none());
         let stream = parts(Method::POST, "/default/_search_stream");
-        assert!(refusal_audit(&stream, "viewer@example.com", "Forbidden", 7).is_none());
+        assert!(refusal_audit(&stream, "viewer@example.com", "Forbidden", None, 7).is_none());
         let binding = parts(Method::POST, "/_meta/sso_bindings/allow");
         assert!(
-            refusal_audit(&binding, "viewer@example.com", "Forbidden", 7).is_some(),
+            refusal_audit(&binding, "viewer@example.com", "Forbidden", None, 7).is_some(),
             "a binding write refused before its handler is still audited"
         );
+    }
+
+    /// A5-R8: a role refusal of an `o2m.` call names its session and install; others none.
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_refused_mobile_call_s_record_names_its_session_and_install() {
+        let (parts, ()) = axum::http::Request::builder()
+            .method(Method::POST)
+            .uri("/acme/oncall/responses/resp_1/acknowledge")
+            .body(())
+            .unwrap()
+            .into_parts();
+        let caller = MobileCaller {
+            session_id: "s_1".into(),
+            install_id: "i_1".into(),
+        };
+        let row = refusal_audit(
+            &parts,
+            "ana@example.com",
+            "Unauthorized Access",
+            Some(&caller),
+            7,
+        );
+        let stored = serde_json::to_value(row.unwrap()).unwrap();
+        assert_eq!(
+            stored["mobile"],
+            serde_json::json!({"session_id": "s_1", "install_id": "i_1"})
+        );
+        let row = refusal_audit(&parts, "ana@example.com", "Unauthorized Access", None, 7);
+        let stored = serde_json::to_value(row.unwrap()).unwrap();
+        assert!(stored.get("mobile").is_none(), "{stored}");
+    }
+
+    /// A5-R2: the middleware's row of an `o2m.` call names its session and install; others none.
+    #[cfg(feature = "enterprise")]
+    #[test]
+    fn a_mobile_call_s_record_names_its_session_and_install() {
+        let answer = || CallAnswer {
+            status: StatusCode::OK,
+            error_msg: None,
+            named: None,
+            outbound: None,
+            touched_security: false,
+            trace_id: None,
+        };
+        let parts = |caller: Option<MobileCaller>| {
+            let (mut parts, ()) = axum::http::Request::builder()
+                .method(Method::POST)
+                .uri("/acme/oncall/responses/resp_1/acknowledge")
+                .header("user_id", "ana@example.com")
+                .body(())
+                .unwrap()
+                .into_parts();
+            if let Some(caller) = caller {
+                parts.extensions.insert(caller);
+            }
+            parts
+        };
+        let caller = MobileCaller {
+            session_id: "s_1".into(),
+            install_id: "i_1".into(),
+        };
+        let row = CallAudit::new(&parts(Some(caller)), None).message(Vec::new(), answer(), 7);
+        assert_eq!(row.user_email, "ana@example.com");
+        let stored = serde_json::to_value(&row).unwrap();
+        assert_eq!(
+            stored["mobile"],
+            serde_json::json!({"session_id": "s_1", "install_id": "i_1"})
+        );
+        let row = CallAudit::new(&parts(None), None).message(Vec::new(), answer(), 7);
+        let stored = serde_json::to_value(&row).unwrap();
+        assert!(stored.get("mobile").is_none(), "{stored}");
+    }
+
+    /// A5-R5: a proof-failed `o2m.` call is a 401 before `audit_middleware`, with no caller set.
+    #[cfg(feature = "enterprise")]
+    #[tokio::test]
+    async fn a_proof_failed_mobile_call_never_reaches_the_audit_layer() {
+        let (mut parts, ()) = axum::http::Request::builder()
+            .method(Method::POST)
+            .uri("/acme/oncall/responses/resp_1/acknowledge")
+            .body(())
+            .unwrap()
+            .into_parts();
+        let auth = openobserve_api_common::auth::mobile::MobileAuth {
+            caller: MobileCaller {
+                session_id: "s_1".into(),
+                install_id: "i_1".into(),
+            },
+            device_public_key: "k1".into(),
+            access_token: "o2m.unproven".into(),
+            prev_pending: false,
+        };
+        let refused = admit_mobile(&mut parts, Body::from("{}"), auth)
+            .await
+            .unwrap_err();
+        assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+        assert!(parts.extensions.get::<MobileCaller>().is_none());
+        assert!(!audits_response(refused.status(), None));
     }
 
     #[test]
@@ -5354,9 +5516,25 @@ mod tests {
         );
     }
 
-    /// A5-R1 in A2b: endpoint 8's payload key and endpoint 3's pairing code never reach the audit.
+    /// A5-R1: the app's keys, codes and tokens are redacted; its ids and public key stay.
     #[test]
     fn the_app_s_payload_key_and_pairing_code_are_redacted() {
+        for (field, redacted) in [
+            ("payload_key", true),
+            ("payloadKey", true),
+            ("pairing_code", true),
+            ("pairing-code", true),
+            ("access_token", true),
+            ("refresh_token", true),
+            ("push_token", true),
+            ("device_public_key", false),
+            ("install_id", false),
+            ("registration_id", false),
+            ("match_number", false),
+            ("code_id", false),
+        ] {
+            assert_eq!(is_secret_field(field), redacted, "{field}");
+        }
         for (method, path, body, field) in [
             (
                 Method::PUT,
@@ -5374,6 +5552,22 @@ mod tests {
             let stored: Value = serde_json::from_str(&audited(method, path, body)).unwrap();
             assert_eq!(stored[field], "[REDACTED]", "{path}: {stored}");
         }
+        let register = serde_json::json!({
+            "platform": 2, "device_type": "phone", "push_token": "t-1", "payload_key": "pk-1",
+            "device_name": "Pixel 8", "os_version": "Android 15", "app_version": "1.0.0",
+            "sound": "default", "ring_through": 1, "critical_alerts": true,
+            "health": {"notifications": "granted"},
+        });
+        let stored: Value = serde_json::from_str(&audited(
+            Method::PUT,
+            "api/acme/oncall/my/devices/i_1",
+            &register.to_string(),
+        ))
+        .unwrap();
+        let mut want = register;
+        want["push_token"] = "[REDACTED]".into();
+        want["payload_key"] = "[REDACTED]".into();
+        assert_eq!(stored, want);
     }
 
     #[test]
@@ -7548,6 +7742,7 @@ mod tests {
         let role = || AuthError::RoleRefused {
             user_email: "viewer@example.com".to_string(),
             message: "Unauthorized Access".to_string(),
+            mobile: None,
         };
         let (status, body) = refusal_parts(role(), true).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
@@ -7573,6 +7768,7 @@ mod tests {
         let role = || AuthError::RoleRefused {
             user_email: "editor@example.com".to_string(),
             message: "Unauthorized Access".to_string(),
+            mobile: None,
         };
         let refused = (StatusCode::FORBIDDEN, AUTORESOLVE_REFUSAL.to_string());
         let bare = (StatusCode::FORBIDDEN, "Unauthorized Access".to_string());
