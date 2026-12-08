@@ -624,7 +624,10 @@ function optionOf(hit: ResourceHit): MentionOption[] {
       const route: RouteTarget = {
         name: "alertDetail",
         params: { alert_id: id },
-        query: { folder: hit.route_ref.folder_id || hit.folder_id || "default" },
+        query: {
+          org_identifier: props.org,
+          folder: hit.route_ref.folder_id || hit.folder_id || "default",
+        },
       };
       const ref = { id, route };
       return [option("alert", id, raw(nameOf(hit) ?? id), folderOf(hit), ref, nameOf(hit))];

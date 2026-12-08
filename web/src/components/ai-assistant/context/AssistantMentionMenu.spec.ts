@@ -548,7 +548,11 @@ describe("AssistantMentionMenu", () => {
           type: "alert",
           ...common,
           id: "a1",
-          route: { name: "alertDetail", params: { alert_id: "a1" }, query: { folder: "default" } },
+          route: {
+            name: "alertDetail",
+            params: { alert_id: "a1" },
+            query: { org_identifier: ORG, folder: "default" },
+          },
         },
         provenance: "mention",
         sent: "whitelist",
@@ -790,7 +794,11 @@ describe("AssistantMentionMenu", () => {
       ref: {
         type: "alert",
         id: "a2",
-        route: { name: "alertDetail", params: { alert_id: "a2" }, query: { folder: "f2" } },
+        route: {
+          name: "alertDetail",
+          params: { alert_id: "a2" },
+          query: { org_identifier: ORG, folder: "f2" },
+        },
       },
     });
   });
