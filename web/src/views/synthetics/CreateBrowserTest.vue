@@ -93,28 +93,13 @@ import {
   makeBrowserCheckSaveSchema,
 } from "@/components/synthetics/CreateBrowserTest.schema";
 import { CHROME_UI_LABELS, SETUP_QUERY_PARAM } from "@/constants/synthetics";
+import { loggableError } from "@/utils/loggableError";
 import { getFoldersListByType } from "@/utils/commons";
 import { selectSyntheticsFolder, withCheckFolder } from "@/utils/synthetics/selectFolder";
 import { syntheticsEditRoute, syntheticsListRoute } from "@/utils/synthetics/routes";
 import syntheticsService from "@/services/synthetics";
-import { loggableError, type SecretBind } from "@/services/secrets";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { templateBindingError } from "@/utils/alerts/templateBindingError";
-import SecretSaveRefusal from "@/views/Secrets/SecretSaveRefusal.vue";
-import SecretBindBox from "@/views/Secrets/SecretBindBox.vue";
-import {
-  refusalFrom,
-  useSecretConsumer,
-  useSecretPickerShown,
-  type SecretRefusal,
-} from "@/views/Secrets/useSecretConsumer";
-import {
-  checkRefTexts,
-  secureNames,
-  stepUrlRefusal,
-  urlRefRefusal,
-  type UrlRefusal,
-} from "@/utils/synthetics/writeOnly";
 import { useEditorDraft } from "@/composables/useEditorDraft";
 import {
   deleteEditorDraft,
@@ -893,41 +878,6 @@ const browserDraft = useEditorDraft<BrowserTestDraft>({
   leaveOnRouteUpdate: (to, from) => to.params.id !== from.params.id,
 });
 
-const secretRefusal = ref<SecretRefusal | null>(null);
-// `store_ready` is the latched gate: only then does the server refuse write-only names in a URL.
-const writeOnlyLive = useSecretPickerShown();
-const secretConsumer = useSecretConsumer(
-  computed(() => (store.state as any).selectedOrganization?.identifier ?? ""),
-  ref("synthetics_check" as const),
-  computed(() => (writeOnlyLive.value ? checkRefTexts(check.value) : [])),
-  computed(() => check.value.url),
-  computed(() => props.editId ?? ""),
-);
-
-/** First-use pins and allowlist options for refs typed or picked into this check (§3.6.1). */
-async function secretBindsBody(): Promise<{ secret_binds?: SecretBind[] }> {
-  await secretConsumer.loadPicked(props.editId ?? "").catch(() => undefined);
-  const binds = await secretConsumer.binds();
-  return binds.length ? { secret_binds: binds } : {};
-}
-
-const urlRefusalText = (refusal: UrlRefusal): string => {
-  const params = { name: refusal.name, code: raw(refusal.code) };
-  return refusal.kind === "secret"
-    ? t("secrets.checkFields.urlSecretBrowser", params)
-    : t("secrets.checkFields.urlSecureVariableBrowser", params);
-};
-
-/** A URL never carries a secret or a write-only placeholder: run results show the full URL. */
-const secretFieldErrors = computed((): Record<string, string> => {
-  const refusal = urlRefRefusal(
-    check.value.url ?? "",
-    secureNames(check.value),
-    writeOnlyLive.value,
-  );
-  return refusal ? { url: urlRefusalText(refusal) } : {};
-});
-
 /** A changed secret the draft did not keep is flagged on its field until it is typed again. */
 const reentryErrors = computed<Record<string, string>>(() =>
   Object.fromEntries(
@@ -1060,21 +1010,6 @@ async function persist(after: "stay" | "exit" | "leaveDialog"): Promise<boolean>
     toast({ variant: "error", message: t("common.editorDraft.reenterBeforeSave") });
     return false;
   }
-  if (secretFieldErrors.value.url) {
-    validationErrors.value = { ...secretFieldErrors.value };
-    currentStep.value = 2;
-    toast({ variant: "error", message: raw(secretFieldErrors.value.url) });
-    return false;
-  }
-  const stepRefusal = stepUrlRefusal(check.value, writeOnlyLive.value);
-  if (stepRefusal) {
-    const message = urlRefusalText(stepRefusal.refusal);
-    journeyFieldIssues.value = [{ path: ["journey", stepRefusal.index, "value"], message }];
-    currentStep.value = 1;
-    toast({ variant: "error", message: raw(message) });
-    return false;
-  }
-  secretRefusal.value = null;
   const toValidate = {
     name: check.value.name,
     url: check.value.url,
@@ -1164,21 +1099,17 @@ async function persist(after: "stay" | "exit" | "leaveDialog"): Promise<boolean>
   // The payload drops the template without a destination; read now, the user can edit during the save.
   const sentNullTemplate = !check.value.notifications?.destinations?.length;
   try {
-    const payload = {
-      ...apiPayload.value,
-      ...(secretConsumer.hasRef.value ? await secretBindsBody() : {}),
-    };
     if (props.editId) {
       await saveMonitor.mutateAsync({
         id: props.editId,
-        payload,
+        payload: apiPayload.value,
         folderId: check.value.folder,
       });
       dismiss();
       toast({ variant: "success", message: t("synthetics.newCheck.updated") });
     } else {
       await saveMonitor.mutateAsync({
-        payload,
+        payload: apiPayload.value,
         folderId: check.value.folder,
       });
       dismiss();
@@ -1207,11 +1138,6 @@ async function persist(after: "stay" | "exit" | "leaveDialog"): Promise<boolean>
     }
     if (mapReferencedSaveConflict(err)) return false;
     if (mapCompositionSaveError(err)) return false;
-    const refusal = refusalFrom(err);
-    if (refusal) {
-      secretRefusal.value = refusal;
-      return false;
-    }
     const templateError = templateBindingError(err);
     if (templateError && (check.value.template ?? null) === submittedTemplate) {
       validationErrors.value = { ...validationErrors.value, template: templateError };
@@ -1226,7 +1152,7 @@ async function persist(after: "stay" | "exit" | "leaveDialog"): Promise<boolean>
     return false;
   } finally {
     isSaving.value = false;
-    // The editor stays mounted, so its observer would keep the submitted write-only values.
+    // The editor stays mounted, so its observer would keep the submitted check credentials.
     saveMonitor.reset();
   }
 }
@@ -2407,7 +2333,7 @@ function onClearResults() {
               :destinations="destinations"
               :folders="pickerFolders"
               :folders-loading="foldersLoading"
-              :validation-errors="{ ...validationErrors, ...reentryErrors, ...secretFieldErrors }"
+              :validation-errors="{ ...validationErrors, ...reentryErrors }"
               :variable-suggestions="variableSuggestions"
               :allow-private-locations="privateLocationsEnabled"
               :target-hint="targetHint"
@@ -2445,19 +2371,6 @@ function onClearResults() {
             }
           "
         />
-
-        <div
-          v-if="secretRefusal || secretConsumer.toBind.value.length"
-          class="px-page-edge flex shrink-0 flex-col gap-3 pt-3"
-        >
-          <SecretBindBox
-            v-if="secretConsumer.toBind.value.length"
-            v-model:pins="secretConsumer.pins.value"
-            v-model:allow="secretConsumer.allow.value"
-            :items="secretConsumer.toBind.value"
-          />
-          <SecretSaveRefusal v-if="secretRefusal" :refusal="secretRefusal" />
-        </div>
 
         <!-- Sticky footer — tab-aware, always visible -->
         <div

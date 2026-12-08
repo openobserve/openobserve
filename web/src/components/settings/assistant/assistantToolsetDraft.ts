@@ -137,7 +137,6 @@ export function toolsetFormOfDraft(draft: unknown): ToolsetFormValues {
   if (draft.kind === "mcp" || draft.kind === "skill") values.kind = draft.kind;
   values.description = str(draft.description);
   values.region_only = draft.region_only === true;
-  values.automation_allowed = draft.automation_allowed === true;
   const skill = isRecord(draft.skill) ? draft.skill : {};
   values.skill = { content: str(skill.content) };
   const mcp = isRecord(draft.mcp) ? draft.mcp : {};

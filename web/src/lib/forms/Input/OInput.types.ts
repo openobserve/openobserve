@@ -89,8 +89,6 @@ export interface InputProps {
   name?: string;
   /** HTML autocomplete */
   autocomplete?: string;
-  /** HTML spellcheck; a string so an absent prop leaves the browser default. */
-  spellcheck?: "true" | "false";
   /**
    * Semantic field width — controls how wide the component renders.
    * Defaults to `"full"` (fills the container).
