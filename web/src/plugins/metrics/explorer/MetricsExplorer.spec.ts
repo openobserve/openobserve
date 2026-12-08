@@ -482,6 +482,53 @@ describe("MetricsExplorer wiring", () => {
     });
   });
 
+  describe("the search row fits a column narrowed by a side panel", () => {
+    // A docked side panel narrows this column without changing the viewport, and the labels'
+    // widths change with the locale, so the row wraps on its own width and the field floors at its content.
+    const row = (w: any) => w.find('[data-test="metrics-explorer-search-row"]');
+    const search = (w: any) => w.findComponent('[data-test="metrics-explorer-search"]');
+    const withUtility = (classes: string[], utility: RegExp) =>
+      classes.filter((c) => utility.test(c.split(":").pop() as string));
+
+    it("wraps at every width, with no breakpoint turning the wrap off", () => {
+      const classes = row(mountExplorer()).classes();
+      expect(classes).toContain("flex-wrap");
+      expect(withUtility(classes, /^flex-nowrap$/)).toEqual([]);
+    });
+
+    it("floors the search at its own content, with a few characters of text beside the toggle", () => {
+      const field = search(mountExplorer());
+      expect(withUtility(field.classes(), /^min-w-/)).toEqual(["min-w-auto"]);
+      const attrs = field.vm.$attrs;
+      expect(attrs["input-attrs"] ?? attrs.inputAttrs).toEqual({ size: 5 });
+    });
+
+    it("drops the scope toggle to icons only when the row is too narrow for any locale's labels", () => {
+      const wrapper = mountExplorer();
+      expect(row(wrapper).classes()).toContain("@container/metrics-toolbar");
+      for (const option of ["hide-empty", "show-all"]) {
+        const label = wrapper.find(`[data-test="metrics-explorer-${option}"] span`);
+        expect(label.classes().sort()).toEqual([
+          "@max-[18rem]/metrics-toolbar:sr-only",
+          "lg:@max-[19.25rem]/metrics-toolbar:sr-only",
+        ]);
+      }
+    });
+
+    it("scrolls a chip strip wider than a narrow row inside its own track", () => {
+      const wrapper = mountExplorer();
+      for (const group of ["usage-filter", "sort"]) {
+        const classes = wrapper.find(`[data-test="metrics-explorer-${group}"]`).classes();
+        expect(classes).toEqual(
+          expect.arrayContaining([
+            "@max-[24rem]/metrics-toolbar:max-w-full",
+            "@max-[24rem]/metrics-toolbar:overflow-x-auto",
+          ]),
+        );
+      }
+    });
+  });
+
   describe("the toolbar refresh control", () => {
     it("is a labeled 'Refresh' button, not an icon-only control", () => {
       // Icon-only refresh was easy to miss next to the date picker; the control
