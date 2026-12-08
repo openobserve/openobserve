@@ -1917,7 +1917,7 @@ import useNotifications from "@/composables/useNotifications";
 import histogram_svg from "../../assets/images/common/histogram_image.svg";
 import { allSelectionFieldsHaveAlias } from "@/utils/query/visualizationUtils";
 import { quoteSqlIdentifierIfNeeded } from "@/utils/query/sqlIdentifiers";
-import { isExplainQuery, isSqlQuery } from "@/utils/query/sqlUtils";
+import { isExplainQuery } from "@/utils/query/sqlUtils";
 import {
   applyDownloadRange,
   downloadRangeWindow,
@@ -1925,7 +1925,11 @@ import {
   sqlLimitOf,
 } from "@/utils/logs/downloadRange";
 import { isSchemaBackedField } from "@/utils/logs/interestingFields";
-import { appendConjunct, looksLikeSqlStatement } from "@/utils/query/freeTextFilter";
+import {
+  appendConjunct,
+  looksLikeSqlStatement,
+  staysSqlStatement,
+} from "@/utils/query/freeTextFilter";
 import { buildFilterContext, isFilterHeld } from "@/composables/useLogs/freeTextSearch";
 import { useFreeTextPreview } from "@/composables/useLogs/useFreeTextPreview";
 import { useSqlEditorDiagnostics } from "@/composables/useSqlEditorDiagnostics";
@@ -3101,7 +3105,7 @@ export default defineComponent({
       // removed the SELECT/WITH prefix). Set sqlModeEditTransition so the
       // Index.vue watcher preserves the remaining filter expression instead of
       // clearing the editor.
-      if (value.trim() !== "" && searchObj.meta.sqlMode === true && !isSqlQuery(value)) {
+      if (value.trim() !== "" && searchObj.meta.sqlMode === true && !staysSqlStatement(value)) {
         searchObj.meta.sqlModeEditTransition = true;
         searchObj.meta.sqlMode = false;
         searchObj.data.filterErrMsg = "";

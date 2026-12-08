@@ -18,6 +18,7 @@ import {
   appendConjunct,
   DEFAULT_TOKEN_LIMITS,
   isAuthoredStatement,
+  isKeywordBeingTyped,
   looksLikeSqlStatement,
   materializeFreeText,
   phrasePlan,
@@ -28,7 +29,9 @@ import {
   streamTextTarget,
   stripCommentLines,
   suggestRecovery,
+  staysSqlStatement,
   tokenLimitsFromConfig,
+  unwrapStatement,
   type FreeTextContext,
   type StreamWithSchema,
   type TextSearchTarget,
@@ -1021,10 +1024,31 @@ describe("freeTextFilter", () => {
       ["explain select * from s"],
       ["EXPLAIN ANALYZE VERBOSE select level from s"],
       ["-- plan\nexplain analyze select * from s"],
+      ['( SELECT * FROM "s" )'],
+      ["((select level from s));"],
+      ["(select * from s where msg = ')') -- done"],
     ])("%s is an authored statement and flips", (raw) => {
       expect(isAuthoredStatement(raw)).toBe(true);
       expect(looksLikeSqlStatement(raw, lookup)).toBe(true);
       expect(looksLikeSqlStatement(raw)).toBe(true);
+    });
+
+    it.each([
+      ['(SELECT count(*) FROM "s") > 0'],
+      ['((SELECT count(*) FROM "s") > 0)'],
+      ['(SELECT count(*) FROM "s" WHERE x'],
+      ["(level='error') OR x"],
+      ["(select_count > 5)"],
+    ])("%s is not a statement", (raw) => {
+      expect(isAuthoredStatement(raw)).toBe(false);
+      expect(looksLikeSqlStatement(raw)).toBe(false);
+    });
+
+    it("unwraps only brackets around the whole text", () => {
+      expect(unwrapStatement("( (select 1) ) ;")).toBe("select 1");
+      expect(unwrapStatement("(select 1) union (select 2)")).toBe("(select 1) union (select 2)");
+      expect(unwrapStatement("(select ')')")).toBe("select ')'");
+      expect(unwrapStatement("(select 1")).toBe("(select 1");
     });
 
     it("keeps a filter on a field named explain in filter mode", () => {
@@ -1520,4 +1544,34 @@ describe("freeTextFilter", () => {
       );
     });
   });
+});
+
+describe("isKeywordBeingTyped", () => {
+  it.each(["S", " se ", "Expl", "w", 's * FROM "default"', 'selec * from "default" WHERE a = 1'])(
+    "reads %j as a keyword being typed",
+    (text) => expect(isKeywordBeingTyped(text)).toBe(true),
+  );
+
+  it.each(["w = 1", "exp(duration) > 1", "explain = 'x'", "e = 'from'", '* FROM "default"'])(
+    "reads %j as a filter",
+    (text) => expect(isKeywordBeingTyped(text)).toBe(false),
+  );
+});
+
+describe("staysSqlStatement", () => {
+  it.each([
+    "(",
+    " (( ",
+    "( SEL",
+    "( /* c */ SEL",
+    "( -- note",
+    '( SELECT * FROM "default" )',
+    '(SELECT * FROM "default") U',
+    "((select 1) ORD",
+  ])("keeps SQL Mode on for %j", (text) => expect(staysSqlStatement(text)).toBe(true));
+
+  it.each(["(level = 'error')", "(w = 1)", "duration > 5", "-- note"])(
+    "turns SQL Mode off for %j",
+    (text) => expect(staysSqlStatement(text)).toBe(false),
+  );
 });

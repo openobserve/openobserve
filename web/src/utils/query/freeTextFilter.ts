@@ -89,6 +89,9 @@ const NUMERIC_LITERAL = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
 
 const NO_FIELDS: ReadonlySet<string> = new Set();
 
+const KEYWORD_PREFIX =
+  /^\s*(?:s|se|sel|sele|selec|w|wi|wit|e|ex|exp|expl|expla|explai|explain)(?![\w$])([\s\S]*)$/i;
+
 const PREDICATE_OPERATORS = new Set([
   "=",
   "!=",
@@ -384,22 +387,50 @@ export function quoteFreeTextPhrase(raw: string): string {
 }
 
 export function isAuthoredStatement(raw: string): boolean {
-  const word = leadingWord(raw);
+  const text = unwrapStatement(raw);
+  const word = leadingWord(text);
   if (word === "select" || word === "with") return true;
   if (word !== "explain") return false;
   // A bare "explain" is a field name; only a plan keyword after it makes a statement.
-  const start = skipTrivia(raw, 0, false);
+  const start = skipTrivia(text, 0, false);
   return (
-    start !== null && /^explain\s+(?:analyze|verbose|format|select|with)\b/i.test(raw.slice(start))
+    start !== null && /^explain\s+(?:analyze|verbose|format|select|with)\b/i.test(text.slice(start))
   );
 }
 
 export function looksLikeSqlStatement(raw: string, lookup?: StreamLookup): boolean {
   if (!isAuthoredStatement(raw)) return false;
   if (!lookup) return true;
-  const stream = fromStreamName(raw);
+  const text = unwrapStatement(raw);
+  const stream = fromStreamName(text);
   if (stream === null || !lookup.hasStream(stream)) return false;
-  return !isSentenceShaped(raw, lookup.fieldsOf(stream));
+  return !isSentenceShaped(text, lookup.fieldsOf(stream));
+}
+
+/** Strips outer brackets only when one pair wraps the whole text; `(a) > 0` and unclosed text stay as they are. */
+export function unwrapStatement(raw: string): string {
+  let text = raw;
+  for (;;) {
+    const open = skipTrivia(text, 0, false);
+    if (open === null || text[open] !== "(") return text;
+    const close = matchingBracket(text, open);
+    if (close === null || !onlyTriviaAfter(text, close + 1)) return text;
+    text = text.slice(open + 1, close);
+  }
+}
+
+// A bare keyword prefix, or one still followed by a FROM, is a keyword being typed; `w = 1` is a filter.
+export function isKeywordBeingTyped(text: string): boolean {
+  const rest = KEYWORD_PREFIX.exec(text)?.[1];
+  if (rest === undefined) return false;
+  return !rest.trim() || /\bfrom\b/i.test(rest.replace(/'(?:[^']|'')*'/g, "''"));
+}
+
+// While SQL Mode is on, a statement inside leading brackets keeps it on even before the `)` is typed.
+export function staysSqlStatement(text: string): boolean {
+  const body = skipLeadingBrackets(text);
+  if (!body.trim()) return /^\s*\(/.test(text);
+  return isAuthoredStatement(body) || isKeywordBeingTyped(body);
 }
 
 export function tokenLimitsFromConfig(
@@ -647,6 +678,38 @@ function lex(raw: string, dashWords: boolean): Lexed[] | null {
     i = lexed.end;
   }
   return mergeCaseSpans(mergeParenSpans(tokens, raw), raw);
+}
+
+function matchingBracket(raw: string, open: number): number | null {
+  let depth = 0;
+  let i = open;
+  while (i < raw.length) {
+    const end = maskedSpanEnd(raw, i);
+    if (end !== null) {
+      i = end;
+      continue;
+    }
+    if (raw[i] === "(") depth++;
+    else if (raw[i] === ")" && --depth === 0) return i;
+    i++;
+  }
+  return null;
+}
+
+function skipLeadingBrackets(raw: string): string {
+  let i = 0;
+  for (;;) {
+    const next = skipTrivia(raw, i, false);
+    if (next === null) return raw.slice(i);
+    if (raw[next] !== "(") return raw.slice(next);
+    i = next + 1;
+  }
+}
+
+function onlyTriviaAfter(raw: string, i: number): boolean {
+  let j = skipTrivia(raw, i, false);
+  if (j !== null && raw[j] === ";") j = skipTrivia(raw, j + 1, false);
+  return j === raw.length;
 }
 
 function skipTrivia(raw: string, i: number, dashWords: boolean): number | null {
