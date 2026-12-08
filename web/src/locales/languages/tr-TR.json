@@ -4983,8 +4983,8 @@
       "failedToUnblock": "Engel kaldırılamadı.",
       "organizationUpdated": "Kuruluş başarıyla güncellendi.",
       "organizationAdded": "Kuruluş başarıyla eklendi.",
-      "organizationCreated": "Organization created",
-      "organizationReady": "{name} is ready to use.\nID: {identifier}",
+      "organizationCreated": "Kuruluş oluşturuldu",
+      "organizationReady": "{name} kullanıma hazır.\nID: {identifier}",
       "requestCompleted": "İstek başarıyla tamamlandı.",
       "apiKeyCopied": "API Anahtarı Başarıyla Kopyalandı!",
       "apiKeyCopyError": "API Anahtarı kopyalanırken hata oluştu."
@@ -5387,8 +5387,7 @@
     "removeNamedFromFavorites": "{name} öğesini sık kullanılanlardan kaldır",
     "favoritesLimitReached": "En fazla {max} sık kullanılan",
     "manageOrganizations": "Kuruluşları yönet",
-    "switchToIt": "Ona geç",
-    "switchToNamed": "Switch to {name}",
+    "switchToNamed": "{name} kuruluşuna geç",
     "switchToNewFailed": "Yeni kuruluş henüz listede değil. Listeyi yenileyin ve kendi satırından geçiş yapın."
   },
   "template": {

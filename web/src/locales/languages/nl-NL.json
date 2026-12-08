@@ -4983,8 +4983,8 @@
       "failedToUnblock": "Deblokkeren mislukt.",
       "organizationUpdated": "Organisatie succesvol bijgewerkt.",
       "organizationAdded": "Organisatie succesvol toegevoegd.",
-      "organizationCreated": "Organization created",
-      "organizationReady": "{name} is ready to use.\nID: {identifier}",
+      "organizationCreated": "Organisatie aangemaakt",
+      "organizationReady": "{name} is klaar voor gebruik.\nID: {identifier}",
       "requestCompleted": "Verzoek succesvol voltooid.",
       "apiKeyCopied": "API-sleutel succesvol gekopieerd!",
       "apiKeyCopyError": "Fout bij het kopiëren van API-sleutel."
@@ -5387,8 +5387,7 @@
     "removeNamedFromFavorites": "{name} verwijderen uit favorieten",
     "favoritesLimitReached": "Maximaal {max} favorieten",
     "manageOrganizations": "Organisaties beheren",
-    "switchToIt": "Ernaar overschakelen",
-    "switchToNamed": "Switch to {name}",
+    "switchToNamed": "Overschakelen naar {name}",
     "switchToNewFailed": "De nieuwe organisatie staat nog niet in de lijst. Vernieuw de lijst en schakel over via de rij ervan."
   },
   "template": {

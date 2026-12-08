@@ -4983,8 +4983,8 @@
       "failedToUnblock": "Bỏ chặn thất bại.",
       "organizationUpdated": "Cập nhật tổ chức thành công.",
       "organizationAdded": "Thêm tổ chức thành công.",
-      "organizationCreated": "Organization created",
-      "organizationReady": "{name} is ready to use.\nID: {identifier}",
+      "organizationCreated": "Đã tạo tổ chức",
+      "organizationReady": "{name} đã sẵn sàng để sử dụng.\nID: {identifier}",
       "requestCompleted": "Yêu cầu hoàn thành thành công.",
       "apiKeyCopied": "Đã sao chép khóa API thành công!",
       "apiKeyCopyError": "Lỗi khi sao chép khóa API."
@@ -5387,8 +5387,7 @@
     "removeNamedFromFavorites": "Xóa {name} khỏi yêu thích",
     "favoritesLimitReached": "Tối đa {max} mục yêu thích",
     "manageOrganizations": "Quản lý tổ chức",
-    "switchToIt": "Chuyển sang",
-    "switchToNamed": "Switch to {name}",
+    "switchToNamed": "Chuyển sang {name}",
     "switchToNewFailed": "Tổ chức mới chưa có trong danh sách. Hãy làm mới danh sách và chuyển từ hàng của tổ chức đó."
   },
   "template": {

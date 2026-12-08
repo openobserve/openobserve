@@ -4983,8 +4983,8 @@
       "failedToUnblock": "Entsperren fehlgeschlagen.",
       "organizationUpdated": "Organisation erfolgreich aktualisiert.",
       "organizationAdded": "Organisation erfolgreich hinzugefügt.",
-      "organizationCreated": "Organization created",
-      "organizationReady": "{name} is ready to use.\nID: {identifier}",
+      "organizationCreated": "Organisation erstellt",
+      "organizationReady": "{name} ist einsatzbereit.\nID: {identifier}",
       "requestCompleted": "Anfrage erfolgreich abgeschlossen.",
       "apiKeyCopied": "API-Schlüssel erfolgreich kopiert!",
       "apiKeyCopyError": "Fehler beim Kopieren des API-Schlüssels."
@@ -5387,8 +5387,7 @@
     "removeNamedFromFavorites": "{name} aus Favoriten entfernen",
     "favoritesLimitReached": "Bis zu {max} Favoriten",
     "manageOrganizations": "Organisationen verwalten",
-    "switchToIt": "Zu dieser wechseln",
-    "switchToNamed": "Switch to {name}",
+    "switchToNamed": "Zu {name} wechseln",
     "switchToNewFailed": "Die neue Organisation ist noch nicht in der Liste. Aktualisieren Sie die Liste und wechseln Sie über ihre Zeile."
   },
   "template": {

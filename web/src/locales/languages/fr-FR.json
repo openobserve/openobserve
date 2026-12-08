@@ -4983,8 +4983,8 @@
       "failedToUnblock": "Échec du déblocage.",
       "organizationUpdated": "Organisation mise à jour avec succès.",
       "organizationAdded": "Organisation ajoutée avec succès.",
-      "organizationCreated": "Organization created",
-      "organizationReady": "{name} is ready to use.\nID: {identifier}",
+      "organizationCreated": "Organisation créée",
+      "organizationReady": "{name} est prête à être utilisée.\nID : {identifier}",
       "requestCompleted": "Requête terminée avec succès.",
       "apiKeyCopied": "Clé API copiée avec succès !",
       "apiKeyCopyError": "Erreur lors de la copie de la clé API."
@@ -5387,8 +5387,7 @@
     "removeNamedFromFavorites": "Retirer {name} des favoris",
     "favoritesLimitReached": "Jusqu'à {max} favoris",
     "manageOrganizations": "Gérer les organisations",
-    "switchToIt": "Basculer vers celle-ci",
-    "switchToNamed": "Switch to {name}",
+    "switchToNamed": "Basculer vers {name}",
     "switchToNewFailed": "La nouvelle organisation n'est pas encore dans la liste. Actualisez la liste et basculez depuis sa ligne."
   },
   "template": {
