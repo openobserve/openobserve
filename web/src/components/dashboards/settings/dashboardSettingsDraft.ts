@@ -15,6 +15,11 @@
 
 import { inject, provide, reactive, watch, type InjectionKey } from "vue";
 import { getLoadedDashboardVersion } from "@/utils/commons";
+import {
+  readEditorDraft,
+  writeEditorDraft,
+  type EditorDraftScope,
+} from "@/utils/drafts/editorDraftStore";
 import type { AddSettingVariableForm } from "./AddSettingVariable.schema";
 import type { GeneralSettingsForm } from "./GeneralSettings.schema";
 
@@ -232,4 +237,13 @@ export const dashboardSettingsBase = (
       name: tab.name,
     })),
   };
+};
+
+/** A kept General draft holds the whole form, so a title saved elsewhere replaces its untouched old name; a drafted rename stays. */
+export const renameInSettingsDraft = (scope: EditorDraftScope, from: string, to: string) => {
+  const draft = readEditorDraft<DashboardSettingsDraft>(scope);
+  const general = draft?.data?.general;
+  if (!draft || !general || general.values.name !== from) return;
+  general.values.name = to;
+  writeEditorDraft(scope, draft);
 };
