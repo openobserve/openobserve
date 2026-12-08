@@ -124,6 +124,34 @@ describe.each([
   });
 });
 
+describe("a histogram zone named by a dashboard variable", () => {
+  it.each([
+    ["builder", applyAutoSQLTimeSeries, false],
+    ["custom SQL", applyCustomSQLTimeSeries, true],
+  ] as const)("%s: reads the zone from the executed SQL", (_, apply, customQuery) => {
+    const opts = options();
+    apply(
+      opts,
+      panel(customQuery, ZONED_SQL.replace("'America/New_York'", "'$tz'")),
+      store("UTC"),
+      {
+        queries: [
+          {
+            timeRangeGap: { seconds: 0 },
+            query: ZONED_SQL.replace("'America/New_York'", "'Asia/Kolkata'"),
+          },
+        ],
+      },
+      { value: null },
+    );
+    expect(
+      opts.series[0].data.map((point: unknown) =>
+        format((point as [Date, number])[0], "MM-dd HH:mm"),
+      ),
+    ).toEqual(["10-28 18:30", "10-29 18:30"]);
+  });
+});
+
 describe("builder histogram time zone argument", () => {
   it("reads the zone from the field's third argument", () => {
     const opts = options();

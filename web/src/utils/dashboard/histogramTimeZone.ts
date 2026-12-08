@@ -76,7 +76,7 @@ const literalTimeZone = (value: unknown): string | null => {
 };
 
 /** Milliseconds east of UTC, resolved like the backend's parse_timezone_to_offset_at. */
-const zoneOffsetMs = (zone: string, referenceMs: number): number => {
+export const zoneOffsetMs = (zone: string, referenceMs: number): number => {
   const fixed = fixedOffsetSeconds(zone);
   return fixed !== null ? fixed * 1000 : getTimezoneOffset(zone, new Date(referenceMs));
 };
@@ -97,9 +97,16 @@ export const sqlHistogramTimeZone = (sql: unknown): string | null => {
 export const sqlHistogramHasTimeZone = (sql: unknown): boolean =>
   sqlHistogramTimeZone(sql) !== null;
 
-/** A builder histogram's zone argument, falling back to the zone named in its generated SQL. */
-export const histogramTimeZone = (zoneArg: unknown, sql: unknown): string | null =>
-  literalTimeZone(zoneArg) ?? sqlHistogramTimeZone(sql);
+/** A builder histogram's zone argument, else the zone in the executed SQL (variables filled in), else in the saved SQL. */
+export const histogramTimeZone = (
+  zoneArg: unknown,
+  executedSql: unknown,
+  savedSql: unknown,
+): string | null =>
+  literalTimeZone(zoneArg) ??
+  sqlHistogramTimeZone(
+    typeof executedSql === "string" && executedSql !== "" ? executedSql : savedSql,
+  );
 
 /** The backend shifts every bucket by the zone's single offset at the query end, so the key is shifted back by that same offset. */
 export const histogramKeyToChartDate = (

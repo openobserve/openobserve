@@ -104,7 +104,11 @@ export const applyAutoSQLTimeSeries = (
       // if no then create new datetime object and get in milliseconds using getTime method
       const timeStringCache: any = {};
       const bucketZone = field
-        ? histogramTimeZone(field?.args?.[2]?.value, panelSchema.queries[0].query)
+        ? histogramTimeZone(
+            field?.args?.[2]?.value,
+            metadata?.queries?.[0]?.query,
+            panelSchema.queries[0].query,
+          )
         : null;
       options?.series?.forEach((seriesObj: any) => {
         // if value field is not present in the data than use null
@@ -356,7 +360,11 @@ export const applyCustomSQLTimeSeries = (
     const isTimeStampData = isTimeStamp(sample, null);
 
     if (isTimeSeriesData || isTimeStampData) {
-      const bucketZone = histogramTimeZone(null, panelSchema.queries[0].query);
+      const bucketZone = histogramTimeZone(
+        null,
+        metadata?.queries?.[0]?.query,
+        panelSchema.queries[0].query,
+      );
       options?.series?.forEach((seriesObj: any) => {
         // if value field is not present in the data than use null
         if (isTimeSeriesData) {
