@@ -38743,8 +38743,7 @@
       "copyQuery": "쿼리 복사",
       "seriesCount": "{count}개 시리즈",
       "meta": "{range} · {series}",
-      "name": "{title}, {series}",
-      "legend": "시리즈"
+      "name": "{title}, {series}"
     },
     "steer": {
       "sent": "전송됨 · 에이전트가 다음 단계에서 읽습니다",

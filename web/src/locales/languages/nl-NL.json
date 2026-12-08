@@ -38743,8 +38743,7 @@
       "copyQuery": "Query kopiëren",
       "seriesCount": "{count} reeksen",
       "meta": "{range} · {series}",
-      "name": "{title}, {series}",
-      "legend": "Reeksen"
+      "name": "{title}, {series}"
     },
     "steer": {
       "sent": "Verstuurd · de agent leest het bij de volgende stap",

@@ -38741,8 +38741,7 @@
       "copyQuery": "คัดลอกคิวรี",
       "seriesCount": "{count} ซีรีส์",
       "meta": "{range} · {series}",
-      "name": "{title}, {series}",
-      "legend": "ซีรีส์"
+      "name": "{title}, {series}"
     },
     "steer": {
       "sent": "ส่งแล้ว · เอเจนต์จะอ่านในขั้นตอนถัดไป",

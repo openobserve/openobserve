@@ -38743,8 +38743,7 @@
       "copyQuery": "نسخ الاستعلام",
       "seriesCount": "{count} سلسلة",
       "meta": "{range} · {series}",
-      "name": "{title}, {series}",
-      "legend": "السلاسل"
+      "name": "{title}, {series}"
     },
     "steer": {
       "sent": "أُرسلت · يقرؤها الوكيل في خطوته التالية",

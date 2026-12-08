@@ -38738,8 +38738,7 @@
       "copyQuery": "複製查詢",
       "seriesCount": "{count} 個序列",
       "meta": "{range} · {series}",
-      "name": "{title}, {series}",
-      "legend": "序列"
+      "name": "{title}, {series}"
     },
     "steer": {
       "sent": "已傳送 · 代理程式會在下一步讀取",

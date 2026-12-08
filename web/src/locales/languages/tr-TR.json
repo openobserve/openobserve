@@ -38743,8 +38743,7 @@
       "copyQuery": "Sorguyu kopyala",
       "seriesCount": "{count} seri",
       "meta": "{range} · {series}",
-      "name": "{title}, {series}",
-      "legend": "Seriler"
+      "name": "{title}, {series}"
     },
     "steer": {
       "sent": "Gönderildi · ajan bir sonraki adımda okur",

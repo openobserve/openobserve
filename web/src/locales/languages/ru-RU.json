@@ -38743,8 +38743,7 @@
       "copyQuery": "Скопировать запрос",
       "seriesCount": "{count} серий",
       "meta": "{range} · {series}",
-      "name": "{title}, {series}",
-      "legend": "Серии"
+      "name": "{title}, {series}"
     },
     "steer": {
       "sent": "Отправлено · агент прочитает на следующем шаге",

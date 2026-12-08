@@ -38743,8 +38743,7 @@
       "copyQuery": "クエリをコピー",
       "seriesCount": "{count} シリーズ",
       "meta": "{range} · {series}",
-      "name": "{title}、{series}",
-      "legend": "シリーズ"
+      "name": "{title}、{series}"
     },
     "steer": {
       "sent": "送信済み · エージェントは次のステップで読みます",

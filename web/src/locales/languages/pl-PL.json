@@ -38743,8 +38743,7 @@
       "copyQuery": "Kopiuj zapytanie",
       "seriesCount": "{count} serii",
       "meta": "{range} · {series}",
-      "name": "{title}, {series}",
-      "legend": "Serie"
+      "name": "{title}, {series}"
     },
     "steer": {
       "sent": "Wysłano · agent przeczyta ją w następnym kroku",

@@ -38741,8 +38741,7 @@
       "copyQuery": "Copy query",
       "seriesCount": "{count} series",
       "meta": "{range} · {series}",
-      "name": "{title}, {series}",
-      "legend": "Series"
+      "name": "{title}, {series}"
     },
     "steer": {
       "sent": "Sent · the agent reads it at its next step",

@@ -38743,8 +38743,7 @@
       "copyQuery": "Copia query",
       "seriesCount": "{count} serie",
       "meta": "{range} · {series}",
-      "name": "{title}, {series}",
-      "legend": "Serie"
+      "name": "{title}, {series}"
     },
     "steer": {
       "sent": "Inviato · l’agente lo legge al passo successivo",

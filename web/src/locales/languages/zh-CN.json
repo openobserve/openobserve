@@ -38743,8 +38743,7 @@
       "copyQuery": "复制查询",
       "seriesCount": "{count} 个序列",
       "meta": "{range} · {series}",
-      "name": "{title}, {series}",
-      "legend": "序列"
+      "name": "{title}, {series}"
     },
     "steer": {
       "sent": "已发送 · 智能体会在下一步读取",
