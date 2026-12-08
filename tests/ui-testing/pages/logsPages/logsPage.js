@@ -124,8 +124,8 @@ export class LogsPage {
         this.yearSelector = (year) => `[data-test="year-selector-${year}"]`;
         this.startTimeField = '[data-test="datetime-start-time"]';
         this.endTimeField = '[data-test="datetime-end-time"]';
-        this.startTimeInput = '[data-test="datetime-start-time"] input[type="time"]';
-        this.endTimeInput = '[data-test="datetime-end-time"] input[type="time"]';
+        this.startTimeInput = '[data-test="datetime-start-time"] input';
+        this.endTimeInput = '[data-test="datetime-end-time"] input';
         this.showQueryToggle = '[data-test="logs-search-bar-show-query-toggle-btn"]';
         this.fieldListCollapseButton = '[data-test="logs-search-field-list-collapse-btn"]';
         this.savedViewsButton = '[data-test="logs-search-bar-utilities-menu-btn"]';
@@ -7389,33 +7389,23 @@ export class LogsPage {
     }
 
     async clickTimeCell() {
-        // Post-UX-revamp: time input is a native <input type="time"> inside datetime-start-time
-        const timeInput = this.page.locator('[data-test="datetime-start-time"] input[type="time"]').first();
+        const timeInput = this.page.locator(this.startTimeInput).first();
         await timeInput.waitFor({ state: 'visible', timeout: 5000 });
         return await timeInput.click();
     }
 
+    /** Types into the Start time field and presses Enter, which is when the field reads what was typed. */
     async fillTimeCellWithInvalidValue(value) {
-        // Use fill() with the value and rely on the component's validation to surface
-        // the error state, rather than bypassing browser validation via evaluate().
-        const timeInput = this.page.locator('[data-test="datetime-start-time"] input[type="time"]').first();
+        const timeInput = this.page.locator(this.startTimeInput).first();
         await timeInput.waitFor({ state: 'visible', timeout: 5000 });
-        const currentValue = await timeInput.inputValue().catch(() => '');
-        await timeInput.fill('');
         await timeInput.fill(value);
-        // Verify the input reflects the attempted value (or its best-effort parse)
-        const newValue = await timeInput.inputValue().catch(() => '');
-        if (newValue !== value) {
-            // Browser rejected or parsed the value — that's the expected error path
-            return { rejected: true, originalValue: currentValue, newValue };
-        }
-        return { rejected: false, originalValue: currentValue, newValue };
+        await timeInput.press('Enter');
     }
 
-    async expectErrorIconVisible() {
-        // O2 OInput error state uses data-test="o-input-error" scoped to the datetime container
-        const errorIcon = this.page.locator('[data-test="datetime-start-time"] [data-test="o-input-error"]').first();
-        return await expect(errorIcon).toBeVisible({ timeout: 5000 });
+    /** The Start time field keeps a time it cannot read and says why below it. */
+    async expectStartTimeErrorVisible(message = 'Enter a time as HH:MM:SS.') {
+        const error = this.page.locator(`${this.startTimeField} [role="alert"]`).first();
+        await expect(error).toHaveText(message, { timeout: 5000 });
     }
 
     async expectResultErrorDetailsButtonVisible() {
@@ -12485,7 +12475,7 @@ export class LogsPage {
             '[data-test="end-time-input"]',
             '[data-test="start-time-field"] input',
             '[data-test="end-time-field"] input',
-            'input[type="time"]',
+            this.startTimeInput,
             '[aria-label*="time" i] input',
             '[aria-label*="Time" i]',
         ];
