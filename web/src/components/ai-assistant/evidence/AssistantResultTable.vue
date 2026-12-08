@@ -65,6 +65,9 @@ const WHOLE = /^-?\d+$/;
 
 // A number naming something is no count to group: year 2026, port 8080, code 10002.
 const IDENTIFIER_KEY = /(?:^|[^a-z\d])(?:id|port|year|code|status|pid|uid)$/i;
+// camelCase names split into words too, so `userId` and `httpStatus` read as `user_Id` and `http_Status`.
+const isIdentifierKey = (key: string) =>
+  IDENTIFIER_KEY.test(key.replace(/([a-z\d])([A-Z])/g, "$1_$2"));
 
 // Text columns cut at this width with an ellipsis; a count is sized to its longest value, never cut.
 const TEXT_WIDTH = 160;
@@ -208,7 +211,7 @@ function cellOf(key: string, value: string | undefined): string {
   if (props.format) return props.format(key, value);
   // A count past 2^53 would print other digits, so it stays as sent.
   const n = Number(value);
-  const count = numeric.value.has(key) && !IDENTIFIER_KEY.test(key);
+  const count = numeric.value.has(key) && !isIdentifierKey(key);
   return props.groupCounts && count && WHOLE.test(value) && Number.isSafeInteger(n)
     ? formatCount(n)
     : value;

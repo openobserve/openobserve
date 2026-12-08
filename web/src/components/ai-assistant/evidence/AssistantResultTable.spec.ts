@@ -135,6 +135,8 @@ describe("AssistantResultTable", () => {
             code: "10002",
             http_status: "500",
             user_id: "10002",
+            userId: "1234567",
+            httpStatus: "404",
             paid: "10002",
             requests: "10002",
           },
@@ -147,7 +149,17 @@ describe("AssistantResultTable", () => {
     });
     await flushPromises();
     const cells = wrapper.findAll("tbody td").map((td) => td.text());
-    expect(cells).toEqual(["2026", "8080", "10002", "500", "10002", "10,002", "10,002"]);
+    expect(cells).toEqual([
+      "2026",
+      "8080",
+      "10002",
+      "500",
+      "10002",
+      "1234567",
+      "404",
+      "10,002",
+      "10,002",
+    ]);
     wrapper.unmount();
   });
 });
