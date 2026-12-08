@@ -269,6 +269,7 @@ describe("ViewPanel", () => {
               "variablesData",
               "width",
               "searchType",
+              "allowPointExplore",
             ],
             emits: [
               "error",
@@ -439,6 +440,27 @@ describe("ViewPanel", () => {
       expect(wrapper.vm.maxQueryRangeWarning).toBe("");
       expect(wrapper.find('[data-test="panel-max-duration-warning"]').exists()).toBe(false);
       expect(wrapper.find('[data-test="panel-notice-chip-function-error"]').exists()).toBe(true);
+    });
+
+    it("passes the renderer's flame graph notice to the header chips", async () => {
+      wrapper = createWrapper({}, { PanelErrorButtons });
+      wrapper.vm.chartData = mockDashboardPanelData.data;
+      await flushPromises();
+      const notice = {
+        skippedRows: 3,
+        stackField: "stack",
+        valueField: "samples",
+        drawnRows: 6,
+        largestFirst: true,
+        ignoredQueries: 0,
+        queryIndex: 0,
+        capped: false,
+      };
+      wrapper
+        .findComponent('[data-test="dashboard-viewpanel-panel-schema-renderer"]')
+        .vm.$emit("flame-graph-notice-update", notice);
+      await flushPromises();
+      expect(wrapper.findComponent(PanelErrorButtons).props("flameGraphNotice")).toEqual(notice);
     });
 
     it("closes the view and opens the editor on the fix for Edit function and Use Top N", async () => {
@@ -1033,6 +1055,21 @@ describe("ViewPanel", () => {
 
       expect(wrapper.vm.showLegendsDialog).toBe(false);
       expect(popup.props("open")).toBe(false);
+    });
+  });
+
+  describe("point menu", () => {
+    const renderer = () =>
+      wrapper.findComponent('[data-test="dashboard-viewpanel-panel-schema-renderer"]');
+
+    it.each([
+      [undefined, false],
+      [true, true],
+    ])("allowPointExplore %s gives the chart's point menu %s", async (allow, expected) => {
+      wrapper = createWrapper(allow === undefined ? {} : { allowPointExplore: allow });
+      wrapper.vm.chartData = mockDashboardPanelData.data;
+      await wrapper.vm.$nextTick();
+      expect(renderer().props("allowPointExplore")).toBe(expected);
     });
   });
 

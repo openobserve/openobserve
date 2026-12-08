@@ -74,6 +74,7 @@ use crate::{
 };
 
 const NOT_FOUND: &str = "Shared chat not found";
+const SHARING_NOT_ENABLED: &str = "Chat sharing is not enabled";
 const MIN_EXPIRY_SECS: i64 = 60;
 const MAX_EXPIRY_SECS: i64 = 365 * DAY_SECS;
 const DAY_SECS: i64 = 24 * 60 * 60;
@@ -597,10 +598,11 @@ pub async fn create(
     Path((org_id, session_id)): Path<(String, String)>,
     in_req: axum::extract::Request,
 ) -> Response {
-    let user_email = match guard(&in_req).and_then(|email| require_json(&in_req).map(|_| email)) {
-        Ok(email) => email,
-        Err(resp) => return resp,
-    };
+    let user_email =
+        match share_guard(&in_req).and_then(|email| require_json(&in_req).map(|_| email)) {
+            Ok(email) => email,
+            Err(resp) => return resp,
+        };
     let req: CreateShareRequest = match read_body(in_req).await {
         Ok(req) => req,
         Err(resp) => return resp,
@@ -694,7 +696,7 @@ pub async fn list_for_chat(
     Path((org_id, session_id)): Path<(String, String)>,
     in_req: axum::extract::Request,
 ) -> Response {
-    let user_email = match guard(&in_req) {
+    let user_email = match share_guard(&in_req) {
         Ok(email) => email,
         Err(resp) => return resp,
     };
@@ -748,7 +750,7 @@ pub async fn list_mine(
     Query(params): Query<ListSharesParams>,
     in_req: axum::extract::Request,
 ) -> Response {
-    let user_email = match guard(&in_req) {
+    let user_email = match share_guard(&in_req) {
         Ok(email) => email,
         Err(resp) => return resp,
     };
@@ -812,10 +814,11 @@ pub async fn update(
     Path((org_id, share_id)): Path<(String, String)>,
     in_req: axum::extract::Request,
 ) -> Response {
-    let user_email = match guard(&in_req).and_then(|email| require_json(&in_req).map(|_| email)) {
-        Ok(email) => email,
-        Err(resp) => return resp,
-    };
+    let user_email =
+        match share_guard(&in_req).and_then(|email| require_json(&in_req).map(|_| email)) {
+            Ok(email) => email,
+            Err(resp) => return resp,
+        };
     let req: UpdateShareRequest = match read_body(in_req).await {
         Ok(req) => req,
         Err(resp) => return resp,
@@ -892,7 +895,7 @@ pub async fn revoke(
     Path((org_id, share_id)): Path<(String, String)>,
     in_req: axum::extract::Request,
 ) -> Response {
-    let user_email = match guard(&in_req) {
+    let user_email = match share_guard(&in_req) {
         Ok(email) => email,
         Err(resp) => return resp,
     };
@@ -955,7 +958,7 @@ pub async fn get_shared(
     Query(params): Query<SharedChatParams>,
     in_req: axum::extract::Request,
 ) -> Response {
-    if let Err(resp) = guard(&in_req) {
+    if let Err(resp) = share_guard(&in_req) {
         return resp;
     }
     let served = match resolve(&token, Some(&org_id), false).await {
@@ -1004,10 +1007,11 @@ pub async fn fork(
     Path((org_id, token)): Path<(String, String)>,
     in_req: axum::extract::Request,
 ) -> Response {
-    let user_email = match guard(&in_req).and_then(|email| require_json(&in_req).map(|_| email)) {
-        Ok(email) => email,
-        Err(resp) => return resp,
-    };
+    let user_email =
+        match share_guard(&in_req).and_then(|email| require_json(&in_req).map(|_| email)) {
+            Ok(email) => email,
+            Err(resp) => return resp,
+        };
     // The route grants reading the share; continuing it is a chat of the caller's own.
     if !check_permissions(
         &org_id,
@@ -1386,6 +1390,15 @@ pub(super) fn guard(in_req: &axum::extract::Request) -> Result<String, Response>
     Ok(email)
 }
 
+/// [`guard`], and chat sharing on; `ZO_AI_CHAT_SHARING_ENABLED` is the kill switch of every share.
+fn share_guard(in_req: &axum::extract::Request) -> Result<String, Response> {
+    let email = guard(in_req)?;
+    if !config::get_config().ai_chat_sharing.enabled {
+        return Err(sharing_not_enabled());
+    }
+    Ok(email)
+}
+
 async fn read_body<T: serde::de::DeserializeOwned>(
     in_req: axum::extract::Request,
 ) -> Result<T, Response> {
@@ -1739,7 +1752,8 @@ async fn share_views(
 }
 
 fn public_links_enabled() -> bool {
-    config::get_config().public_ai_chat.enabled
+    let cfg = config::get_config();
+    cfg.ai_chat_sharing.enabled && cfg.public_ai_chat.enabled
 }
 
 /// The longest expiry a public link may have, in seconds.
@@ -1793,6 +1807,12 @@ fn is_json(headers: &HeaderMap) -> bool {
 
 fn not_found() -> Response {
     error::not_found(NOT_FOUND)
+}
+
+fn sharing_not_enabled() -> Response {
+    AiErrorEnvelope::new(AiErrorCode::NotEnabled, SHARING_NOT_ENABLED)
+        .with("reason", "sharing_disabled")
+        .into_response()
 }
 
 fn unavailable() -> Response {
@@ -2663,6 +2683,40 @@ mod tests {
                 "{entry} skips the org's sharing switch"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn every_share_endpoint_refuses_while_sharing_is_off() {
+        let src = include_str!("shares.rs");
+        for entry in [
+            "pub async fn create(",
+            "pub async fn list_for_chat(",
+            "pub async fn list_mine(",
+            "pub async fn update(",
+            "pub async fn revoke(",
+            "pub async fn get_shared(",
+            "pub async fn fork(",
+        ] {
+            let start = src.find(entry).expect(entry);
+            let body = src[start..].split("\n}\n").next().unwrap();
+            assert!(
+                body.contains("share_guard(&in_req)"),
+                "{entry} skips the sharing switch"
+            );
+        }
+        let start = src.find("pub async fn get_public(").unwrap();
+        let body = src[start..].split("\n}\n").next().unwrap();
+        assert!(body.contains("!public_links_enabled()"));
+        if !config::get_config().ai_chat_sharing.enabled {
+            assert!(!public_links_enabled());
+        }
+        let resp = sharing_not_enabled();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let body = axum::body::to_bytes(resp.into_body(), 1024).await.unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["code"], "not_enabled");
+        assert_eq!(body["reason"], "sharing_disabled");
+        assert_eq!(body["message"], SHARING_NOT_ENABLED);
     }
 
     #[tokio::test]

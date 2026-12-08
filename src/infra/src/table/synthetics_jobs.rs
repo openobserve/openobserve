@@ -33,7 +33,6 @@ use zeroize::Zeroizing;
 
 use super::{
     entity::synthetics_jobs::{Column, Entity},
-    synthetics_environments,
     synthetics_probe_tokens::token_sha256,
 };
 use crate::errors;
@@ -251,19 +250,12 @@ pub async fn enqueue<C: ConnectionTrait>(
     p: EnqueueParams<'_>,
 ) -> Result<String, errors::Error> {
     let id = svix_ksuid::Ksuid::new(None, None).to_string();
-    // Pins the job to the environment life it was scheduled for; a recreated env is a new life.
-    let env_incarnation = match p.env {
-        Some(env) => synthetics_environments::get_by_id(conn, p.org_id, env)
-            .await?
-            .map(|record| record.incarnation()),
-        None => None,
-    };
     let sql = r#"
         INSERT INTO synthetics_jobs
             (id, synthetics_id, synthetics_name, org_id, location, env, pool,
              scheduled_ts, valid_until, status, dispatch_attempts, run_id, browser_devices,
-             steps_configured, metadata, env_incarnation)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, 0, $10, $11, $12, $13, $14)
+             steps_configured, metadata)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, 0, $10, $11, $12, $13)
         ON CONFLICT (synthetics_id, location, scheduled_ts, COALESCE(env, '')) DO NOTHING
     "#;
 
@@ -288,7 +280,6 @@ pub async fn enqueue<C: ConnectionTrait>(
                 .unwrap_or(Value::from(None::<String>)),
             Value::from(p.steps_configured),
             Value::from(p.metadata),
-            Value::from(env_incarnation),
         ],
     ))
     .await?;
@@ -1212,12 +1203,11 @@ mod tests {
         db.execute(backend.build(&schema.create_table_from_entity(Entity)))
             .await
             .unwrap();
-        for table in [
-            schema.create_table_from_entity(super::super::entity::synthetics_environments::Entity),
-            schema.create_table_from_entity(super::super::synthetics_env_retired::Entity),
-        ] {
-            db.execute(backend.build(&table)).await.unwrap();
-        }
+        db.execute(backend.build(
+            &schema.create_table_from_entity(super::super::entity::synthetics_environments::Entity),
+        ))
+        .await
+        .unwrap();
         // The FK to `synthetics_runs` is absent on purpose: sqlite ignores FKs without the pragma.
         db.execute_unprepared(&dedup_index_sql(backend))
             .await
@@ -1469,37 +1459,6 @@ mod tests {
             row.lease_expires_at,
             Some(SCHEDULED_TS + ceiling * 1_000_000)
         );
-    }
-
-    #[tokio::test]
-    async fn a_job_copies_the_incarnation_of_its_environment() {
-        let db = jobs_db().await;
-        let mut env = super::super::synthetics_environments::SyntheticsEnvironmentRecord {
-            id: "org1/prod".into(),
-            org_id: "org1".into(),
-            name: "prod".into(),
-            description: String::new(),
-            owner: None,
-            is_global: false,
-            created_at: 42,
-            updated_at: 42,
-        };
-        super::super::synthetics_environments::add(&db, &mut env)
-            .await
-            .unwrap();
-        let mut scoped = browser_params(1);
-        scoped.env = Some("org1/prod");
-        let mut gone = browser_params(1);
-        gone.env = Some("org1/deleted");
-        for (p, expected) in [
-            (scoped, Some(env.incarnation())),
-            (gone, None),
-            (browser_params(1), None),
-        ] {
-            let id = enqueue(&db, p).await.unwrap();
-            let row = Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
-            assert_eq!(row.env_incarnation, expected);
-        }
     }
 
     fn browser_params(steps_configured: i32) -> EnqueueParams<'static> {

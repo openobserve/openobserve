@@ -74,7 +74,6 @@ import { useStore } from "vuex";
 import { useRouter, useRoute } from "vue-router";
 import config from "@/aws-exports";
 import useIsMetaOrg from "@/composables/useIsMetaOrg";
-import { useOrgRole } from "@/composables/useOrgRole";
 import { deniedOrgAdmin, isOrgAdmin } from "@/utils/orgAdmin";
 import {
   checkFeatureAccess,
@@ -88,7 +87,7 @@ import { PAGE_ACTIONS_SLOT_ID } from "./pageActionsSlot";
 import { SAVE_BAR_SLOT_ID } from "./saveBarSlot";
 
 // Org-wide AI settings; members keep their own notes in the assistant panel.
-const ADMIN_ONLY_ROUTES = new Set<unknown>(["assistantSettings", "aiToolsets", "aiMemory"]);
+const ADMIN_ONLY_ROUTES = new Set<unknown>(["aiToolsets", "aiMemory"]);
 
 export default defineComponent({
   name: "AppSettings",
@@ -101,7 +100,6 @@ export default defineComponent({
   setup() {
     const { t } = useI18nTyped();
     const store = useStore();
-    const { isRoot } = useOrgRole();
     const router: any = useRouter();
     const route = useRoute();
 
@@ -120,9 +118,6 @@ export default defineComponent({
       telephonySettings: "telephony",
       storageSettings: "storageSettings",
       cipherKeys: "cipher-keys",
-      secrets: "secrets",
-      secretStoreStatus: "secret_store_status",
-      assistantSettings: "autobot",
       aiToolsets: "ai_toolsets",
       aiMemory: "ai_memory",
       license: "license",
@@ -150,7 +145,6 @@ export default defineComponent({
       "domain_management",
       "password_policy",
       "slack",
-      "autobot",
     ]);
     const isConstrainedSection = computed(() => CONSTRAINED_SECTIONS.has(activeSection.value));
     // Pages without a header of their own that put buttons in the shell's header.
@@ -288,9 +282,6 @@ export default defineComponent({
         isOrgAdmin(store.state);
       const aiToolsetsLicenseLocked =
         aiToolsetsLicense === "locked" || aiAssistantLicense === "locked";
-      const aiAssistantAccess = checkFeatureAccess("aiAssistant", featureGateCtx);
-      const autobotVisible =
-        aiAssistantLicense !== "hidden" && aiAssistantAccess.visible && isOrgAdmin(store.state);
       const byobLicense = featureState(z?.features, "byob");
       const oncallLicense = menuState(z?.features, "oncall", z?.oncall_enabled !== false);
       const alertsLocked = featureState(z?.features, "alerts") === "locked";
@@ -323,27 +314,6 @@ export default defineComponent({
           visible: cipherKeysEnabled(z),
           dataTest: "management-cipher-key-tab",
           group: "Access & Security",
-        },
-        {
-          key: "secrets",
-          label: t("secrets.title"),
-          description: t("secrets.navDesc"),
-          icon: "lock",
-          to: { name: "secrets", query: { org_identifier: org } },
-          // The store API exists only in enterprise builds.
-          visible: config.isEnterprise == "true",
-          dataTest: "management-secrets-tab",
-          group: "Access & Security",
-        },
-        {
-          key: "secret_store_status",
-          label: t("secrets.rootStatus.title"),
-          description: t("secrets.rootStatus.navDesc"),
-          icon: "dns",
-          to: { name: "secretStoreStatus", query: { org_identifier: org } },
-          visible: config.isEnterprise == "true" && meta && isRoot.value,
-          dataTest: "management-secret-store-status-tab",
-          group: "Operations",
         },
         {
           key: "regex_patterns",
@@ -535,19 +505,6 @@ export default defineComponent({
           visible: isCloud && meta,
           dataTest: "organization-management-tab",
           group: "Account",
-        },
-        {
-          key: "autobot",
-          label: t("brand.autobot"),
-          description: t("settings.autobotDesc"),
-          icon: "assistant-spark",
-          to: { name: "assistantSettings", query: { org_identifier: org } },
-          visible: autobotVisible,
-          locked: !aiAssistantAccess.allowed,
-          lockedMessage: aiAssistantAccess.message,
-          licenseLocked: aiAssistantLicense === "locked",
-          dataTest: "autobot-settings-tab",
-          group: "Assistant",
         },
         {
           key: "ai_toolsets",

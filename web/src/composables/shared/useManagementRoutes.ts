@@ -98,21 +98,12 @@ const useManagementRoutes = () => {
     },
   ];
 
-  routes[0].children.push(
-    withLicenseFeature("ai_assistant", {
-      path: "assistant",
-      name: "assistantSettings",
-      component: () => import("@/components/settings/AutobotSettings.vue"),
-      meta: { titleKey: "brand.autobot" },
-      beforeEnter: withFeatureGate("aiAssistant", routeGuard),
-    }),
-  );
-  // Old tab links: toolsets and memory have their own pages; pure Cloud registers neither.
+  // Old assistant settings links: toolsets and memory have their own pages; pure Cloud registers neither.
   const selfHosted = config.isEnterprise == "true" || config.isCloud != "true";
   routes[0].children.push({
-    path: "assistant/:tab",
+    path: "assistant/:tab?",
     redirect: (to: any) => ({
-      name: (selfHosted && ASSISTANT_TAB_PAGES.get(to.params.tab)) || "assistantSettings",
+      name: (selfHosted && ASSISTANT_TAB_PAGES.get(to.params.tab)) || "general",
       params: {},
       query: to.query,
     }),
@@ -314,25 +305,6 @@ const useManagementRoutes = () => {
           name: "license",
           component: () => import("@/components/settings/License.vue"),
           beforeEnter: withFeatureGate("license", routeGuard),
-        },
-        {
-          path: "secrets",
-          name: "secrets",
-          component: () => import("@/views/Secrets/SecretsPage.vue"),
-          meta: {
-            keepAlive: true,
-            titleKey: "secrets.title",
-          },
-          beforeEnter: withFeatureGate("secrets", routeGuard),
-        },
-        {
-          path: "secret_store_status",
-          name: "secretStoreStatus",
-          component: () => import("@/views/Secrets/SecretStoreStatusPage.vue"),
-          meta: {
-            titleKey: "secrets.rootStatus.title",
-          },
-          beforeEnter: withFeatureGate("secrets", routeGuard),
         },
       ],
     );

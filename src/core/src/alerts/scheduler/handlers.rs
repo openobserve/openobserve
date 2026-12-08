@@ -1070,6 +1070,9 @@ pub async fn handle_triggers(
             handle_oncall_slack_sync_triggers(trigger).await
         }
         db::scheduler::TriggerModule::AutoObserve => handle_autoobserve_triggers(trigger).await,
+        db::scheduler::TriggerModule::TelemetryAdvisor => {
+            super::telemetry_advisor::handle_triggers(trace_id, trigger).await
+        }
     }
 }
 
@@ -2764,21 +2767,6 @@ pub(crate) async fn page_for_alert_firing(
     }
     let group_dimensions = alert_identity(alert, rows).await;
     page_for_alert_identity(trace_id, alert, &group_dimensions).await;
-}
-
-/// The destinations a firing would page through; a manual trigger checks its sender's use on them.
-#[cfg(feature = "enterprise")]
-pub(crate) async fn page_destinations_for_firing(
-    alert: &config::meta::alerts::alert::Alert,
-    rows: &[config::utils::json::Map<String, config::utils::json::Value>],
-) -> Result<Vec<String>, anyhow::Error> {
-    let groups = alert_identity(alert, rows).await;
-    o2_enterprise::enterprise::oncall::escalation::page_destinations_for_alert_groups(
-        &alert.org_id,
-        alert.oncall_team.as_deref(),
-        &groups,
-    )
-    .await
 }
 
 /// Why this firing's page was withheld, when it would have reached a team under a valid license.
@@ -10751,6 +10739,7 @@ mod tests {
             group: None,
             fields: vec!["service".to_string()],
             is_workload_type: false,
+            is_location: false,
         }]
     }
 

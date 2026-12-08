@@ -92,6 +92,7 @@ pub fn is_feature_writer_stream(stream_name: &str) -> bool {
         || stream_name.starts_with(crate::meta::service_identity::SERVICE_SIGNALS_STREAM_PREFIX)
         || stream_name == SESSION_REPLAY_RESOURCES_STREAM
         || crate::meta::ai_factory::is_ai_factory_stream(stream_name)
+        || crate::meta::telemetry_advisor::is_advisor_stream(stream_name)
 }
 
 /// Outcome of a single scheduled evaluation — "did it fire?".
@@ -287,6 +288,8 @@ pub enum TriggerDataType {
     CompositeAlert,
     #[serde(rename = "alert_calibration")]
     AlertCalibration,
+    #[serde(rename = "telemetry_advisor")]
+    TelemetryAdvisor,
 }
 
 impl TriggerDataType {
@@ -2105,6 +2108,10 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&TriggerDataType::AlertCalibration).unwrap(),
             "\"alert_calibration\""
+        );
+        assert_eq!(
+            serde_json::to_string(&TriggerDataType::TelemetryAdvisor).unwrap(),
+            "\"telemetry_advisor\""
         );
         assert_eq!(
             serde_json::to_string(&TriggerDataType::CachedReport).unwrap(),

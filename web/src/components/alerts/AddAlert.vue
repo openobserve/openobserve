@@ -215,7 +215,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :key="`${warning.key}-${index}`"
           dense
           :variant="warning.level === 'info' ? 'info' : 'warning'"
-          :content="t(`alerts.prefill.warnings.${warning.key}`, warning.params ?? {})"
+          :content="prefillWarningText(warning, t)"
           :data-test="`add-alert-prefill-warning-${warning.key}`"
         />
       </div>
@@ -771,6 +771,7 @@ import AnomalyDataPreview from "@/components/anomaly_detection/AnomalyDataPrevie
 import AnomalyAlerting from "@/components/anomaly_detection/steps/AnomalyAlerting.vue";
 import AnomalySummary from "@/components/anomaly_detection/AnomalySummary.vue";
 import { useAlertForm, defaultAlertValue, type AlertFormEmit } from "@/composables/useAlertForm";
+import { prefillWarningText } from "@/utils/alerts/alertPrefill";
 import { useAlertEditorDraft } from "@/composables/alerts/useAlertEditorDraft";
 import { useCalibrationHandoff } from "@/composables/alerts/useCalibrationHandoff";
 import EditorDraftDialogs from "@/components/common/drafts/EditorDraftDialogs.vue";
@@ -1087,7 +1088,13 @@ export default defineComponent({
     const activeFolderName = computed(() => {
       const folders = alertForm.store.state.organizationData.foldersByType?.alerts ?? [];
       const found = folders.find((f: any) => f.folderId === alertForm.activeFolderId.value);
-      return found?.name ?? "default";
+      // The edited alert's GET names its folder before the folder list has loaded.
+      const loaded = alertForm.formData.value;
+      const loadedName =
+        loaded?.folder_id && loaded.folder_id === alertForm.activeFolderId.value
+          ? loaded.folder_name
+          : undefined;
+      return found?.name ?? loadedName ?? "default";
     });
     // Opened straight from an alert's page, the folder list may not be loaded, which read as "default".
     onMounted(() => {
@@ -1227,6 +1234,7 @@ export default defineComponent({
 
     return {
       raw,
+      prefillWarningText,
       siemDetectionId,
       openInSecurity,
       ...alertForm,

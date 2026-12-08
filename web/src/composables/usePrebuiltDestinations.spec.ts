@@ -42,8 +42,7 @@ vi.mock("vue-i18n", async () => {
   };
 });
 
-vi.mock("vuex", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("vuex")>()),
+vi.mock("vuex", () => ({
   useStore: vi.fn(() => ({
     state: {
       selectedOrganization: { identifier: "test-org" },
@@ -133,7 +132,6 @@ vi.mock("@/utils/prebuilt-templates", async (importOriginal) => {
 
 import { toast } from "@/lib/feedback/Toast/useToast";
 import { usePrebuiltDestinations, type SlackSetupMetadata } from "./usePrebuiltDestinations";
-import type { SecretBind } from "@/services/secrets";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -488,42 +486,6 @@ describe("usePrebuiltDestinations", () => {
   // createDestination
   // -------------------------------------------------------------------------
   describe("createDestination", () => {
-    it.each([
-      ["create", "slack"],
-      ["create", "email"],
-      ["update", "slack"],
-      ["update", "email"],
-    ])("includes secret binds in a prebuilt %s %s payload", async (op, type) => {
-      const binds: SecretBind[] = [
-        {
-          secret_id: "s1",
-          allow_this_consumer: true,
-          pin: ["notify.example.com"],
-          expected_policy_rev: "rev-9",
-        },
-      ];
-      const creds = type === "email" ? { recipients: "ops@example.com" } : makeSlackCredentials();
-      const { createDestination, updateDestination } = usePrebuiltDestinations();
-      const mock = op === "create" ? mockDestCreate : mockDestUpdate;
-      mock.mockResolvedValue({ data: {} });
-      if (op === "create") {
-        await createDestination(type, "ops-notice", creds, {}, false, undefined, undefined, binds);
-      } else {
-        await updateDestination(
-          type,
-          "old-notice",
-          "ops-notice",
-          creds,
-          {},
-          false,
-          undefined,
-          undefined,
-          binds,
-        );
-      }
-      expect(mock.mock.calls[0][0].data.secret_binds).toEqual(binds);
-    });
-
     it("calls alertDestinationService.create with correct org_identifier", async () => {
       mockDestCreate.mockResolvedValue({ data: {} });
 
