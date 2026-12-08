@@ -277,6 +277,15 @@ describe("CustomDateTimePicker.vue", () => {
       expect(wrapper.emitted("update:modelValue")?.at(-1)).toEqual(["24h"]);
     });
 
+    it.each([0, 1.5, ""])("keeps the saved count on the button when %s is typed", (typed) => {
+      wrapper = createWrapper({ modelValue: "12h" });
+      const vm = wrapper.vm as any;
+
+      vm.picker.data.selectedDate.relative.value = typed;
+
+      expect(vm.getTrimmedDisplayValue()).toBe("Past 12 Hours");
+    });
+
     it("does not emit an empty or non-positive custom value", () => {
       wrapper = createWrapper({ modelValue: "12h" });
       const vm = wrapper.vm as any;

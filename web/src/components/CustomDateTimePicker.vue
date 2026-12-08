@@ -245,15 +245,23 @@ const updateCustomValue = (value: string | number) => {
   emit("update:modelValue", `${count}${picker.data.selectedDate.relative.period}`);
 };
 
+// A typed 0 or decimal is never saved, so the button keeps showing the saved count instead.
+const shownCount = () => {
+  const typed = picker.data.selectedDate.relative.value;
+  if (Number.isInteger(typed) && typed >= 1) return typed;
+  const saved = Number(props.modelValue?.match(/\d+/)?.[0]);
+  return Number.isInteger(saved) && saved >= 1 ? saved : typed;
+};
+
 // Display the current selected offset
 const getDisplayValue = () => {
-  const count = picker.data.selectedDate.relative.value;
+  const count = shownCount();
   const key = agoKeys[picker.data.selectedDate.relative.period as PeriodKey] ?? agoKeys.m;
   return t(key, { count }, count);
 };
 
 const getTrimmedDisplayValue = () => {
-  const count = picker.data.selectedDate.relative.value;
+  const count = shownCount();
   const key = pastKeys[picker.data.selectedDate.relative.period as PeriodKey] ?? pastKeys.m;
   return t(key, { count }, count);
 };
