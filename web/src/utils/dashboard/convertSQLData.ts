@@ -49,7 +49,7 @@ import {
 } from "./heatmapDefaults";
 import { sharedHeatmapTimeAxis } from "./heatmapTimeAxis";
 import { applyPieDonutLegendLayout } from "./legendConfiguration";
-import { isTimeSeries, isTimeStamp } from "./dateTimeUtils";
+import { isTimeSeries, isTimeStamp, sharedBucketFormat } from "./dateTimeUtils";
 import { fitStackedAxisBounds } from "./stackTotals";
 import { mergeBarTrackMax, pinBarTrackAxesPerCell } from "./barTrack";
 import { breakdownValueLabel, categoryAxisLabel } from "./sqlProcessData";
@@ -738,6 +738,13 @@ export const convertMultiSQLData = async (
   }
   if (mergedSeriesLimit && options[0]) {
     options[0].extras = { ...options[0].extras, ...mergedSeriesLimit };
+  }
+  // The frame's tooltip names every query's points, so it shortens a time only as far as all of them allow.
+  const frameLabel = options.length > 1 ? options[0]?.extras?.bucketLabel : undefined;
+  if (frameLabel) {
+    frameLabel.format = sharedBucketFormat(
+      options.flatMap((opt: any) => opt?.extras?.bucketLabel?.format ?? []),
+    );
   }
 
   // C3: X-axis merge + reindex for time-series charts

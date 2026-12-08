@@ -34,6 +34,9 @@ vi.mock("@/utils/dashboard/chartDimensionUtils", () => ({
 
 vi.mock("@/utils/dashboard/dateTimeUtils", () => ({
   formatDate: vi.fn(() => "2024-01-15 10:00:00"),
+  bucketFormat: vi.fn(() => ({})),
+  formatBucketTime: vi.fn(() => "2024-01-15 10:00:00"),
+  formatBucketPointer: vi.fn(() => "2024-01-15 10:00:00"),
   isTimeSeries: vi.fn(() => false),
   isTimeStamp: vi.fn(() => false),
 }));
