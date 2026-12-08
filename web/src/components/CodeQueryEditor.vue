@@ -420,6 +420,11 @@ export default defineComponent({
       type: Boolean,
       default: false,
     },
+    /** Replaces Monaco's generic "Cannot edit in read-only editor" bubble. */
+    readOnlyMessage: {
+      type: String as unknown as PropType<I18nText>,
+      default: undefined,
+    },
     textPreview: {
       type: Boolean,
       default: false,
@@ -999,6 +1004,7 @@ export default defineComponent({
         },
         minimap: { enabled: false },
         readOnly: props.readOnly,
+        readOnlyMessage: props.readOnlyMessage ? { value: props.readOnlyMessage } : undefined,
         renderValidationDecorations: "on",
         // Monaco defaults strings to 'off', which is why field-VALUE completion
         // used to need a forced hide/re-trigger to appear at all.
