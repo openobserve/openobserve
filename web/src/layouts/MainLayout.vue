@@ -1660,6 +1660,9 @@ export default defineComponent({
             defaultSettings.ai_rca_thread_tool_output,
           data_retention: orgSettings?.data?.data?.data_retention,
           resolved_data_retention: orgSettings?.data?.resolved_data_retention,
+          // Left unset when absent: General's mobile-app section owns the defaults.
+          oncall_lock_screen: orgSettings?.data?.data?.oncall_lock_screen,
+          oncall_require_unlock: orgSettings?.data?.data?.oncall_require_unlock,
         });
 
         if (

@@ -567,6 +567,22 @@ mod tests {
         assert!(back.pages_anyone(AlertPriority::P1));
     }
 
+    /// A6-R1: a policy stored with the old P1 default reads back unchanged, without Push.
+    #[test]
+    fn test_a_stored_policy_keeps_its_channels_after_the_default_changed() {
+        use config::meta::oncall::Channel;
+
+        let mut stored =
+            EscalationPolicy::default_for_team("pol_1", "default", "team_1", "rot_primary", None);
+        let old = vec![Channel::Email, Channel::Sms, Channel::Voice];
+        for rung in stored.rungs.iter_mut().filter(|r| !r.channels.is_empty()) {
+            rung.channels.retain(|c| *c != Channel::Push);
+        }
+        let back = to_policy(model(&serde_json::to_string(&stored.rungs).unwrap()));
+        assert_eq!(back.rung(AlertPriority::P1).unwrap().channels, old);
+        assert_eq!(back.rung(AlertPriority::P2).unwrap().channels, old);
+    }
+
     #[test]
     fn test_invalidate_org_drops_only_that_orgs_policies() {
         let policy = |org: &str| {

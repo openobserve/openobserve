@@ -17,6 +17,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
 
 import OnCallActivityTimeline from "@/components/oncall/OnCallActivityTimeline.vue";
+import ActivityTimeline from "@/components/shared/ActivityTimeline.vue";
 import i18n from "@/locales";
 import store from "@/test/unit/helpers/store";
 import type { OnCallResponseEvent } from "@/ts/interfaces/oncall";
@@ -209,5 +210,57 @@ describe("OnCallActivityTimeline", () => {
       .find('[data-test="oncall-response-note-input"]')
       .element.closest(".pt-2");
     expect(composer?.className).not.toContain("sticky");
+  });
+
+  /// A6-R10: kinds 14 and 15 have their own label, icon and colour; an unknown kind reads "Event".
+  describe("phone and newer kinds", () => {
+    const extra = [
+      {
+        kind: "device_receipt",
+        at: OPENED + 60_000_000,
+        actor: "o2-engine",
+        body: "Rang on Pixel 8, 3 s after sending",
+      },
+      {
+        kind: "push_stops_warning",
+        at: OPENED + 70_000_000,
+        actor: "o2-engine",
+        body: "Phones stop ringing for pages soon: the push licence ends",
+      },
+      {
+        kind: "from_a_newer_release",
+        at: OPENED + 80_000_000,
+        actor: "o2-engine",
+        body: "something a newer server said",
+      },
+    ] as unknown as OnCallResponseEvent[];
+    const mountWith = (showAll: boolean) =>
+      mount(OnCallActivityTimeline, {
+        props: { events: [...events, ...extra], commentText: "", openedAt: OPENED, showAll },
+        global: { plugins: [i18n, store] },
+      });
+
+    it.each([
+      [0, "Phone receipt", "phone-iphone", "var(--color-blue-500)"],
+      [1, "Mobile app licence", "warning", "var(--color-amber-500)"],
+      [2, "Event", "circle", "var(--color-grey-500)"],
+    ])("names extra kind %i", async (index, label, icon, colour) => {
+      const wrapper = mountWith(true);
+      await flushPromises();
+      const feed = wrapper.findComponent(ActivityTimeline);
+      expect(feed.props("getEventBadgeText")(extra[index])).toBe(label);
+      expect(feed.props("getEventIcon")(extra[index])).toBe(icon);
+      expect(feed.props("getEventBadgeColor")(extra[index])).toBe(colour);
+    });
+
+    it("shows all three with their bodies even with system activity hidden", async () => {
+      const wrapper = mountWith(false);
+      await flushPromises();
+      const text = wrapper.text();
+      expect(text).toContain("Rang on Pixel 8, 3 s after sending");
+      expect(text).toContain("Phones stop ringing for pages soon");
+      expect(text).toContain("Something a newer server said");
+      expect(text).not.toContain("oncall.eventKind");
+    });
   });
 });

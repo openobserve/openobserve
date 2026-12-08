@@ -161,6 +161,10 @@ export const oncallKeys = {
   /** Every member's contact; a provider change moves `phone_provider_available` on all of them. */
   contactsAll: (org: string) => orgKey(org, "oncall", "contacts"),
   contact: (org: string, userEmail: string) => orgKey(org, "oncall", "contacts", userEmail),
+  myDevices: (org: string) => orgKey(org, "oncall", "my", "devices"),
+  /** An admin's read of one member's phones. */
+  memberDevices: (org: string, userEmail: string) =>
+    orgKey(org, "oncall", "members", userEmail, "devices"),
   /** One QR pairing code the signed-in user created; polled while its dialog is open. */
   pairing: (org: string, codeId: string) => orgKey(org, "oncall", "my", "pairing", codeId),
   telephony: (org: string) => orgKey(org, "oncall", "telephony"),

@@ -23,7 +23,7 @@ use config::meta::oncall::{DeviceView, RegisterRequest};
 #[cfg(any(feature = "enterprise", test))]
 use config::meta::oncall::{
     PushDevice, RegisterNotice, RegisterRefusal, open_payload_key, pairing::PairingError,
-    parse_register_request, register_plan, seal_payload_key,
+    parse_register_request, register_plan, seal_payload_key, signs_out_at,
 };
 use openobserve_api_common::auth::mobile::MobileCaller;
 #[cfg(feature = "enterprise")]
@@ -487,7 +487,11 @@ async fn save_own_device(call: RegisterCall<'_>) -> Response {
                     RegisterAction::Email(notice) => send_register_email(&device, notice).await,
                 }
             }
-            MetaHttpResponse::json(DeviceView::from(&device, now))
+            // A retry of endpoint 8 is an update, so a failed read here loses nothing.
+            match device_view(&device, now).await {
+                Ok(view) => MetaHttpResponse::json(view),
+                Err(e) => super::internal_error("put_device", &e),
+            }
         }
         Ok(Err(refusal)) => refusal.response(),
         Err(e) => super::internal_error("put_device", &e),
@@ -617,18 +621,32 @@ async fn send_device_email(
     }
 }
 
-/// `owner`'s devices in `org_id` as the routes show them.
+/// `owner`'s devices in `org_id` as the routes show them. [strong: reads only]
 #[cfg(any(feature = "enterprise", test))]
 async fn device_views(
     org_id: &str,
     owner: &str,
     now: i64,
 ) -> Result<Vec<DeviceView>, infra::errors::Error> {
-    Ok(infra::table::oncall_push_devices::list_for(org_id, owner)
-        .await?
-        .iter()
-        .map(|d| DeviceView::from(d, now))
-        .collect())
+    let mut views = Vec::new();
+    for device in infra::table::oncall_push_devices::list_for(org_id, owner).await? {
+        views.push(device_view(&device, now).await?);
+    }
+    Ok(views)
+}
+
+/// `device`'s view, its sign-out read from its linked session (A6-R4). [strong: reads only]
+#[cfg(any(feature = "enterprise", test))]
+async fn device_view(device: &PushDevice, now: i64) -> Result<DeviceView, infra::errors::Error> {
+    let session = match &device.session_id {
+        Some(id) => infra::table::mobile_sessions::get(id).await?,
+        None => None,
+    };
+    Ok(DeviceView::from(
+        device,
+        signs_out_at(session.as_ref(), now),
+        now,
+    ))
 }
 
 /// Deletes the row and, when `ends`, the install's session here. [weak: a retry ends the session]
@@ -1030,6 +1048,50 @@ pub(crate) mod tests {
         assert_eq!(views[0].registration_id, format!("{org}_1"));
         let json = serde_json::to_string(&DeviceList { devices: views }).unwrap();
         for secret in ["sess-secret", "tok-secret", "key-secret", "pub-secret"] {
+            assert!(!json.contains(secret), "{secret} in {json}");
+        }
+    }
+
+    /// A6-R4: each device carries its loudness and its session's sign-out, and still no secret.
+    #[tokio::test]
+    async fn test_a_list_shows_loudness_and_sign_out_without_secrets() {
+        use crate::request::mobile::tests::{paired, session_for};
+
+        if !meta_store().await {
+            return;
+        }
+        let org = format!("t_devices_signout_{}", config::utils::time::now_micros());
+        let owner = format!("ana_{org}@o2.ai");
+        let session = session_for(&paired(&org, &owner, "i_1", "k1").await).await;
+        let signed_in = PushDevice {
+            session_id: Some(session.id.clone()),
+            verified_at: Some(5),
+            ring_through: 3,
+            ..device(&format!("{org}_1"), &org, &owner, "i_1")
+        };
+        let signed_out = PushDevice {
+            session_id: Some("gone".into()),
+            ..device(&format!("{org}_2"), &org, &owner, "i_2")
+        };
+        for d in [&signed_in, &signed_out] {
+            infra::table::oncall_push_devices::put_replica(d)
+                .await
+                .unwrap();
+        }
+
+        let views = device_views(&org, &owner, 10).await.unwrap();
+
+        let by_install = |id: &str| views.iter().find(|v| v.install_id == id).unwrap();
+        assert_eq!(
+            (by_install("i_1").not_loud, by_install("i_1").signs_out_at),
+            (true, Some(session.refresh_expires_at))
+        );
+        assert_eq!(
+            (by_install("i_2").not_loud, by_install("i_2").signs_out_at),
+            (false, None)
+        );
+        let json = serde_json::to_string(&DeviceList { devices: views }).unwrap();
+        for secret in ["push_token", "payload_key", "session_id", &session.id] {
             assert!(!json.contains(secret), "{secret} in {json}");
         }
     }
@@ -1496,7 +1558,7 @@ pub(crate) mod tests {
             let (device, _) = register_as(&org, "i_1", Some(&caller), body.as_bytes(), true)
                 .await
                 .unwrap();
-            DeviceView::from(&device, 0).registration_id
+            DeviceView::from(&device, None, 0).registration_id
         };
 
         let first = registration_id(register_body(&with_key(1))).await;

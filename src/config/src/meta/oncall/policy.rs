@@ -492,7 +492,8 @@ impl EscalationPolicy {
     /// P4 and P5 page nobody: they are recorded and shown, and the agent still
     /// investigates them.
     ///
-    /// P1 and P2 default to Email, SMS and voice, P3 to Email; stored policies keep their channels.
+    /// P1 and P2 default to Email, push, SMS and voice, P3 to Email; stored policies keep their
+    /// channels.
     pub fn default_for_team(
         id: impl Into<String>,
         org_id: impl Into<String>,
@@ -534,7 +535,7 @@ impl EscalationPolicy {
                         LadderStep::new(5 * m, deeper()),
                         LadderStep::new(15 * m, deeper()),
                     ],
-                    channels: vec![Channel::Email, Channel::Sms, Channel::Voice],
+                    channels: vec![Channel::Email, Channel::Push, Channel::Sms, Channel::Voice],
                 },
                 PriorityRung {
                     priority: P2,
@@ -547,7 +548,7 @@ impl EscalationPolicy {
                     .into_iter()
                     .flatten()
                     .collect(),
-                    channels: vec![Channel::Email, Channel::Sms, Channel::Voice],
+                    channels: vec![Channel::Email, Channel::Push, Channel::Sms, Channel::Voice],
                 },
                 PriorityRung {
                     priority: P3,
@@ -915,13 +916,14 @@ mod tests {
         }
     }
 
-    /// D14: new teams are woken by phone at P1 and P2; the whole-team fallback stays Email only.
+    /// D14, MP-14: new teams ring the app and the phone at P1 and P2; the fallback stays Email
+    /// only.
     #[test]
     fn test_default_channels_per_priority() {
         use Channel::*;
         let defaults: &[(AlertPriority, &[Channel])] = &[
-            (AlertPriority::P1, &[Email, Sms, Voice]),
-            (AlertPriority::P2, &[Email, Sms, Voice]),
+            (AlertPriority::P1, &[Email, Push, Sms, Voice]),
+            (AlertPriority::P2, &[Email, Push, Sms, Voice]),
             (AlertPriority::P3, &[Email]),
             (AlertPriority::P4, &[]),
             (AlertPriority::P5, &[]),

@@ -18,7 +18,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   <div data-test="oncall-mobile-row">
     <OnCallReachRow :label="t('oncall.mobileTitle')" icon="phone-iphone">
       <template #value>
-        <OText variant="meta">{{ t("oncall.mobileHint") }}</OText>
+        <OText
+          v-if="devicesRead.isError.value"
+          variant="meta"
+          data-test="oncall-mobile-load-failed"
+        >
+          {{ t("oncall.devicesLoadFailed") }}
+        </OText>
+        <OText v-else-if="!devices.length" variant="meta">{{ t("oncall.mobileHint") }}</OText>
       </template>
       <template #action>
         <OButton variant="outline" size="xs" data-test="oncall-mobile-add" @click="open = true">
@@ -26,19 +33,79 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         </OButton>
       </template>
     </OnCallReachRow>
+    <OnCallDeviceList
+      v-if="devices.length"
+      :devices="devices"
+      can-test
+      :busy="testing"
+      @test="sendTest"
+      @remove="remove"
+    />
     <OnCallAddPhoneDialog v-model:open="open" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
+import { useStore } from "vuex";
+import { useMutation, useQuery } from "@tanstack/vue-query";
 
 import OnCallAddPhoneDialog from "@/components/oncall/OnCallAddPhoneDialog.vue";
+import OnCallDeviceList from "@/components/oncall/OnCallDeviceList.vue";
 import OnCallReachRow from "@/components/oncall/OnCallReachRow.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
 import OText from "@/lib/core/Typography/OText.vue";
-import { useI18nTyped } from "@/types/i18n";
+import { toast } from "@/lib/feedback/Toast/useToast";
+import {
+  deleteMyDeviceMutation,
+  myDevicesQuery,
+  testMyDeviceMutation,
+} from "@/services/oncall.queries";
+import type { DeviceView } from "@/ts/interfaces/oncall";
+import { raw, useI18nTyped } from "@/types/i18n";
+import { pairingRefusalOf } from "@/utils/oncall";
 
 const { t } = useI18nTyped();
+const store = useStore();
+const orgId = computed<string>(() => store.state.selectedOrganization?.identifier ?? "");
 const open = ref(false);
+const testing = ref<string | null>(null);
+
+const devicesRead = useQuery(() =>
+  Object.assign(myDevicesQuery(orgId.value), { enabled: !!orgId.value }),
+);
+const devices = computed(() => devicesRead.data.value ?? []);
+
+const testWrite = useMutation(() => testMyDeviceMutation(orgId.value));
+const removeWrite = useMutation(() => deleteMyDeviceMutation(orgId.value));
+
+async function sendTest(device: DeviceView) {
+  const name = raw(device.device_name);
+  testing.value = device.install_id;
+  try {
+    await testWrite.mutateAsync(device.install_id);
+    toast({ variant: "success", message: t("oncall.deviceTestSent", { device: name }) });
+  } catch (err: unknown) {
+    const refusal = pairingRefusalOf(err);
+    const message =
+      refusal === "device_disabled"
+        ? t("oncall.deviceTestDisabled", { device: name })
+        : refusal === "push_off"
+          ? t("oncall.deviceTestPushOff")
+          : t("oncall.deviceTestFailed", { device: name });
+    toast({ variant: "error", message });
+  } finally {
+    testing.value = null;
+  }
+}
+
+async function remove(device: DeviceView) {
+  const name = raw(device.device_name);
+  try {
+    await removeWrite.mutateAsync(device.install_id);
+    toast({ variant: "success", message: t("oncall.deviceRemoved", { device: name }) });
+  } catch {
+    toast({ variant: "error", message: t("oncall.deviceRemoveFailed", { device: name }) });
+  }
+}
 </script>
