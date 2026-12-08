@@ -841,19 +841,6 @@
     ]
   },
   {
-    "Name": "Latitude & Longitude Coordinates",
-    "Regex": "(?i)((?:(?:N|W|S|E)\\s?\\d+\\s?°\\s?\\d+\\.?\\d*\\s?\\'?\\s?\\d*\\.?\\,?\\d*?\\\"?\\s?){1,2}|(?:\\d+\\s?°\\s?\\d+\\s?\\'?\\s?\\d+\\.?\\,?\\d{0,}?\\\"?\\s?(?:N|W|S|E)\\s?){1,2}|(?:[-+]?(?:[0-8]?\\d+\\.\\d{4,}|90(?:\\.0+)?),\\s*[-+]?(?:180(?:\\.0+)?|(?:(?:1[0-7]\\d)|(?:[1-9]?\\d))(?:\\.\\d+)?))|(?:@\\d+\\.\\d{4,},\\d+.\\d{4,},\\d+z))",
-    "plural_name": true,
-    "Description": null,
-    "Rarity": 0.7,
-    "URL": "https://www.google.com/maps/place/",
-    "Tags": [
-      "Geo-location",
-      "Lat & Long",
-      "Coords"
-    ]
-  },
-  {
     "Name": "Dogecoin (DOGE) Wallet Address",
     "Regex": "(D{1}[5-9A-HJ-NP-U]{1}[1-9A-HJ-NP-Za-km-z]{32})",
     "plural_name": false,
