@@ -16,7 +16,8 @@
 import config from "@/aws-exports";
 import { routeGuard } from "@/utils/zincutils";
 import type { RouteLocation } from "vue-router";
-import { AI_HOME_TAB, HOME_TAB_QUERY_KEY } from "@/composables/assistant/pure";
+// eslint-disable-next-line no-restricted-imports -- the pure barrel's side-effect imports would land in the entry chunk
+import { AI_HOME_TAB, HOME_TAB_QUERY_KEY } from "@/composables/assistant/fullThreadRoute";
 import { featureState, withLicenseFeature } from "@/utils/featureGate";
 import store from "@/stores";
 import {
