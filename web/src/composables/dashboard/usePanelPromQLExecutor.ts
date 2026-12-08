@@ -17,13 +17,15 @@ import { markRaw } from "vue";
 import type { StreamEnd } from "@/composables/useStreamingSearch";
 import { generateTraceContext } from "@/utils/zincutils";
 import { createPromQLChunkProcessor } from "./promqlChunkProcessor";
-import { computeStepSeconds } from "@/utils/metrics/metricDefaults";
+import { computeStepSeconds, defaultPromqlStepSeconds } from "@/utils/metrics/metricDefaults";
 import { promqlSeriesCap } from "@/utils/dashboard/convertStateTimelineData";
 import { isRowTimeline } from "@/utils/dashboard/chartTypeGroups";
 import { HEATMAP_MAX_COLUMNS } from "@/utils/dashboard/heatmapDefaults";
 import { parseSearchError } from "@/utils/query/searchError";
 import { gt } from "@/types/i18n";
 import { convertOffsetToSeconds } from "@/utils/dashboard/dateTimeUtils";
+import { SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
+import { placeholderNamesIn } from "@/utils/dashboard/variables/variablesUtils";
 import {
   formulaInputs,
   isFormulaQuery,
@@ -40,6 +42,9 @@ const FIXED_OFFSET_MS: Record<string, number> = {
   w: 604_800_000,
 };
 
+// Bare seconds, or number-unit pairs in the descending order the query_range handler requires.
+const ONE_DURATION = /^(?=\d)(\d+|(\d+y)?(\d+w)?(\d+d)?(\d+h)?(\d+m)?(\d+s)?(\d+ms)?)$/;
+
 // `seconds` holds MILLISECONDS, matching the SQL executor's timeRangeGap shape.
 const fixedTimeRangeGap = (offSet: string, endTime: number) => {
   const ms = (FIXED_OFFSET_MS[offSet?.slice(-1)] ?? 0) * parseInt(offSet?.slice(0, -1));
@@ -49,12 +54,24 @@ const fixedTimeRangeGap = (offSet: string, endTime: number) => {
 
 type QueryPlan = { query: string; skip: boolean; error?: string };
 
+// `intervalSeconds` is set when this module picked the step, so the intervals can follow it.
+type StepPlan = { step: string; intervalSeconds?: number; error?: string; variables?: any[] };
+
+// A variable used in both the query and its Step Value is listed once.
+const withStepVariables = (variables: any[], step: StepPlan) => [
+  ...variables,
+  ...(step.variables ?? []).filter(
+    (v) => !variables.some((it) => it.type === v.type && it.name === v.name),
+  ),
+];
+
 // A hidden query is never sent: a formula embeds its inputs' text instead.
-const planQueries = (queries: any[], texts: string[]): QueryPlan[] => {
+const planQueries = (queries: any[], texts: string[], steps: StepPlan[]): QueryPlan[] => {
   const inputs = formulaInputs(queries, texts);
   const refs = queryRefs(queries);
   return queries.map((it, i) => {
     if (it.config?.hide) return { query: texts[i], skip: true };
+    if (steps[i].error) return { query: texts[i], skip: true, error: steps[i].error };
     if (!isFormulaQuery(it)) return { query: texts[i], skip: false };
     const out = substituteFormula(texts[i], inputs, refs[i]);
     return "error" in out
@@ -104,13 +121,73 @@ export const usePanelPromQLExecutor = (ctx: {
     removeTraceId,
   } = ctx;
 
-  const resolveQueryText = async (query: any, startISOTimestamp: any, endISOTimestamp: any) => {
+  // A state timeline needs samples over time, so it ignores a stored instant setting.
+  const queryTypeOf = (query: any) =>
+    isRowTimeline(panelSchema.value?.type) ? "range" : query.config?.query_type || "range";
+
+  // Step Value may name dashboard variables; a list, 'All' or an unknown name cannot be one step.
+  const substituteStep = (
+    value: unknown,
+    startISOTimestamp: any,
+    endISOTimestamp: any,
+  ): StepPlan | null => {
+    const text = String(value ?? "").trim();
+    // "0" is the panel schema's way of saying no step is set.
+    if (!text || text === "0") return null;
+    const { query, metadata } = replaceQueryValue(
+      text,
+      startISOTimestamp,
+      endISOTimestamp,
+      "promql",
+    );
+    const step = String(query).trim();
+    // A variable left empty sets no step, as an empty field does.
+    if (!step || step === "0") return null;
+    // A Step Value without variables is the server's to parse, as before.
+    if (ONE_DURATION.test(step) || placeholderNamesIn(text).length === 0) {
+      return { step, variables: metadata };
+    }
+    const all = gt("dashboard.variableQueryValueSelector.all");
+    const error = gt("dashboard.stepValueNotOneDuration", {
+      text,
+      value: step.replaceAll(SELECT_ALL_VALUE, all),
+    });
+    return { step, variables: metadata, error };
+  };
+
+  // A range query's default step is sent explicitly, so the intervals can be sized to it.
+  const planStep = (query: any, startISOTimestamp: any, endISOTimestamp: any): StepPlan => {
+    const explicit =
+      substituteStep(query.config?.step_value, startISOTimestamp, endISOTimestamp) ??
+      substituteStep(panelSchema.value.config?.step_value, startISOTimestamp, endISOTimestamp);
+    if (explicit) return explicit;
+    // Both are MICROSECONDS: the loader's Dates are built from the pickers' µs epoch.
+    const rangeMicros = endISOTimestamp - startISOTimestamp;
+    // ~256 server points times a histogram's buckets is enough cells to make ECharts fall over.
+    const heatmapSeconds =
+      panelSchema.value?.type === "heatmap"
+        ? computeStepSeconds(rangeMicros / 1_000_000, HEATMAP_MAX_COLUMNS)
+        : undefined;
+    // One evaluation has no steps for a window to cover, so its intervals stay width-based.
+    if (queryTypeOf(query) === "instant")
+      return { step: heatmapSeconds ? `${heatmapSeconds}s` : "0" };
+    const seconds = heatmapSeconds ?? defaultPromqlStepSeconds(rangeMicros);
+    return { step: `${seconds}s`, intervalSeconds: seconds };
+  };
+
+  const resolveQueryText = async (
+    query: any,
+    startISOTimestamp: any,
+    endISOTimestamp: any,
+    intervalSeconds: number | undefined,
+  ) => {
     const isFormula = isFormulaQuery(query);
     const { query: query1, metadata: metadata1 } = replaceQueryValue(
       isFormula ? query.config.formula : query.query,
       startISOTimestamp,
       endISOTimestamp,
       panelSchema.value.queryType,
+      intervalSeconds,
     );
     // Ad-hoc filters reach a formula through its inputs; on the formula text they break the parse.
     if (isFormula) return { query: query1, variables: metadata1 || [] };
@@ -167,12 +244,22 @@ export const usePanelPromQLExecutor = (ctx: {
       }[] = [];
 
       const queries: any[] = panelSchema.value.queries;
+      const steps = queries.map((it) => planStep(it, startISOTimestamp, endISOTimestamp));
       const resolved = await Promise.all(
-        queries.map((it) => resolveQueryText(it, startISOTimestamp, endISOTimestamp)),
+        queries.map(async (it, i) => {
+          const text = await resolveQueryText(
+            it,
+            startISOTimestamp,
+            endISOTimestamp,
+            steps[i].intervalSeconds,
+          );
+          return { ...text, variables: withStepVariables(text.variables, steps[i]) };
+        }),
       );
       const plans = planQueries(
         queries,
         resolved.map((r) => r.query),
+        steps,
       );
       // Kept across responses, or another query's success would clear it.
       const planError = { message: plans.find((plan) => plan.error)?.error ?? "", code: "" };
@@ -238,38 +325,6 @@ export const usePanelPromQLExecutor = (ctx: {
             const query = plans[panelQueryIndex].query;
             const variables = resolved[panelQueryIndex].variables;
 
-            // "0" is not a step — it is the panel schema's way of saying "no step
-            // set, let the server decide", and it is what a dashboard panel
-            // carries by default. Normalising it to `undefined` here is safe: the
-            // fallback at the end sends "0" anyway.
-            const explicitStep = (value?: string) => {
-              const trimmed = value?.trim();
-              return trimmed && trimmed !== "0" ? trimmed : undefined;
-            };
-
-            const queryStepValue = explicitStep(it.config?.step_value);
-            const panelStepValue = explicitStep(panelSchema.value.config?.step_value);
-
-            // A heatmap's cost is COLUMNS x ROWS, and `step: "0"` hands the column
-            // count to the backend — which returns ~300 points regardless of
-            // range. Against a multi-bucket histogram that is enough cells to make
-            // ECharts fall over. So a heatmap without an explicit step gets one
-            // that bounds the columns (applies to EVERY heatmap). An explicit
-            // `step_value` still wins.
-            const isHeatmap = panelSchema.value?.type === "heatmap";
-            const heatmapStepValue =
-              isHeatmap && !queryStepValue && !panelStepValue
-                ? `${computeStepSeconds(
-                    // MICROSECONDS. `selectedTimeObj` carries Dates built from the
-                    // microsecond epoch the pickers emit, so the `.getTime()` values
-                    // `usePanelDataLoader` derives keep that magnitude — see the
-                    // matching `__range_seconds` conversion in
-                    // usePanelVariableSubstitution. Divide by 1e6 to get seconds.
-                    (endISOTimestamp - startISOTimestamp) / 1_000_000,
-                    HEATMAP_MAX_COLUMNS,
-                  )}s`
-                : undefined;
-
             // if aborted, return
             if (abortControllerRef?.signal?.aborted) {
               // Set partial data flag on abort
@@ -309,15 +364,8 @@ export const usePanelPromQLExecutor = (ctx: {
                   query: query,
                   start_time: streamStart,
                   end_time: streamEnd,
-                  step: queryStepValue
-                    ? queryStepValue
-                    : panelStepValue
-                      ? panelStepValue
-                      : (heatmapStepValue ?? "0"),
-                  // A state timeline needs samples over time, so it ignores a stored instant setting.
-                  query_type: isRowTimeline(panelSchema.value?.type)
-                    ? "range"
-                    : it.config.query_type || "range",
+                  step: steps[panelQueryIndex].step,
+                  query_type: queryTypeOf(it),
                 },
                 type: "promql" as const,
                 traceId: traceId,

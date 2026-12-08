@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { ref } from "vue";
 import { SQL_PANEL_ROW_LIMIT, usePanelVariableSubstitution } from "./usePanelVariableSubstitution";
 import { SELECT_ALL_VALUE } from "@/utils/dashboard/constants";
-import { computePercentileWindow } from "@/utils/metrics/metricDefaults";
+import { computePercentileWindow, defaultPromqlStepSeconds } from "@/utils/metrics/metricDefaults";
 
 // Mock utilities that have heavy dependencies (vuex, services, async parser)
 vi.mock("@/utils/query/sqlUtils", () => ({
@@ -1077,5 +1077,89 @@ describe("$__interval row cap", () => {
 
   it("leaves PromQL intervals sized to the panel width", () => {
     expect(intervalFor(1500, SIX_HOURS_US, "promql").interval).toBe("15s");
+  });
+});
+
+describe("PromQL intervals derived from the step", () => {
+  const WEEK_US = 7 * 24 * 60 * 60 * 1_000_000;
+
+  const intervalsFor = (width: number, rangeUs: number, stepSeconds?: number) => {
+    const inst = usePanelVariableSubstitution({
+      panelSchema: makePanelSchema(),
+      variablesData: makeVariablesData(),
+      chartPanelRef: makeChartPanelRef(width),
+      store: makeStore(),
+      log,
+    });
+    const { query } = inst.replaceQueryValue(
+      "$__interval|$__interval_ms|$__rate_interval",
+      0,
+      rangeUs,
+      "promql",
+      stepSeconds,
+    );
+    return String(query);
+  };
+
+  it("sizes $__interval and $__rate_interval to cover the step at any panel width", () => {
+    // 7d without a Step Value: the server steps 39m, so each window must span 39m plus one scrape.
+    for (const width of [400, 1000, 2400]) {
+      expect(intervalsFor(width, WEEK_US, 2340), `width=${width}`).toBe("39m|2340000ms|39m15s");
+    }
+  });
+
+  it("keeps the 4 x scrape floor when the step is short", () => {
+    expect(intervalsFor(1000, 3_600_000_000, 10)).toBe("10s|10000ms|1m");
+  });
+
+  it("stays sized to the panel width without a step", () => {
+    expect(intervalsFor(1000, WEEK_US)).toBe("10m|600000ms|10m15s");
+  });
+
+  it("still agrees with the card's computePercentileWindow at short ranges", () => {
+    const { replaceQueryValue } = makeComposable();
+    for (const rangeSeconds of [900, 3600, 21600]) {
+      const rangeUs = rangeSeconds * 1_000_000;
+      const step = defaultPromqlStepSeconds(rangeUs);
+      const panel = String(
+        replaceQueryValue("x[$__percentile_interval]", 0, rangeUs, "promql", step).query,
+      ).replace(/^x\[|\]$/g, "");
+      expect(panel, `range=${rangeSeconds}s`).toBe(computePercentileWindow(rangeSeconds, 120, 15));
+    }
+  });
+});
+
+describe("variables used only in Step Value", () => {
+  const promqlPanel = (panelStep: string | null, queryStep: string | null = null) =>
+    ref({
+      queryType: "promql",
+      config: { step_value: panelStep },
+      queries: [{ query: "rate(x[5m])", config: { step_value: queryStep } }],
+    });
+  const bucket = (value: string) => ({
+    name: "bucket",
+    type: "custom",
+    value,
+    isVariablePartialLoaded: true,
+  });
+
+  it.each([
+    ["panel", promqlPanel("$bucket")],
+    ["query", promqlPanel("0", "$bucket")],
+  ])("makes the panel depend on a variable in the %s Step Value", (_level, panelSchema) => {
+    const variablesData = makeVariablesData([bucket("5m")]);
+    const inst = usePanelVariableSubstitution({
+      panelSchema,
+      variablesData,
+      chartPanelRef: makeChartPanelRef(),
+      store: makeStore(),
+      log,
+    });
+    expect(inst.getDependentVariablesData()?.map((v: any) => v.name)).toEqual(["bucket"]);
+    expect(inst.replaceQueryValue("$bucket", 0, 3_600_000_000, "promql").query).toBe("5m");
+
+    variablesData.value.values = [bucket("1h")];
+    expect(inst.variablesDataUpdated()).toBe(true);
+    expect(inst.replaceQueryValue("$bucket", 0, 3_600_000_000, "promql").query).toBe("1h");
   });
 });

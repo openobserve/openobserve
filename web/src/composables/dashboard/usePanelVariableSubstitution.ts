@@ -131,8 +131,11 @@ export const usePanelVariableSubstitution = ({
   // currently dependent variables data snapshot (mirrors the initialisation in usePanelDataLoader)
   let currentDependentVariablesData = JSON.parse(
     JSON.stringify(
-      getVariablesReferencedInQueries(variablesData?.value?.values, panelSchema.value.queries) ??
-        [],
+      getVariablesReferencedInQueries(
+        variablesData?.value?.values,
+        panelSchema.value.queries,
+        panelSchema.value.config,
+      ) ?? [],
     ),
   );
 
@@ -157,7 +160,11 @@ export const usePanelVariableSubstitution = ({
   // Data accessors
 
   const getDependentVariablesData = () =>
-    getVariablesReferencedInQueries(variablesData.value?.values, panelSchema.value.queries);
+    getVariablesReferencedInQueries(
+      variablesData.value?.values,
+      panelSchema.value.queries,
+      panelSchema.value.config,
+    );
 
   const getDynamicVariablesData = () => {
     const adHocVariables = variablesData.value?.values
@@ -449,6 +456,7 @@ export const usePanelVariableSubstitution = ({
     startISOTimestamp: any,
     endISOTimestamp: any,
     queryType: any,
+    stepSeconds?: number,
   ) => {
     // Normalize spaces inside variable syntax before replacement
     query = normalizeVariableSyntax(query);
@@ -478,17 +486,15 @@ export const usePanelVariableSubstitution = ({
         : 0;
 
     const formattedInterval = formatIntervalAtLeast(__interval, minIntervalMs);
-
-    // calculate rate interval in seconds
-    // we need formatted interval value in seconds
-    const __rate_interval: any = Math.max(
-      getTimeInSecondsBasedOnUnit(formattedInterval.value, formattedInterval.unit) + scrapeInterval,
-      4 * scrapeInterval,
-    );
-
-    //get interval in ms
-    const __interval_ms =
-      getTimeInSecondsBasedOnUnit(formattedInterval.value, formattedInterval.unit) * 1000;
+    // A sent step replaces the width, so each `[$__rate_interval]` window spans its whole step.
+    const interval = stepSeconds
+      ? { seconds: stepSeconds, text: formatRateInterval(stepSeconds) }
+      : {
+          seconds: getTimeInSecondsBasedOnUnit(formattedInterval.value, formattedInterval.unit),
+          text: `${formattedInterval.value}${formattedInterval.unit}`,
+        };
+    const __rate_interval: any = Math.max(interval.seconds + scrapeInterval, 4 * scrapeInterval);
+    const __interval_ms = interval.seconds * 1000;
 
     // calculate range in seconds (total time range of the dashboard)
     // Note: startISOTimestamp and endISOTimestamp are in microseconds (from API)
@@ -520,7 +526,7 @@ export const usePanelVariableSubstitution = ({
       },
       {
         name: "__interval",
-        value: `${formattedInterval.value}${formattedInterval.unit}`,
+        value: interval.text,
       },
       {
         name: "__rate_interval",

@@ -9028,6 +9028,7 @@
     "promqlSeriesLimitTooltip": "The most series drawn per query. Extra series are dropped and the panel says how many it shows. The server limit of {max} still applies.",
     "stepValueTooltipInfo": "If not specified, the step value from Panel Configuration will be used.",
     "stepValueExample": "Eg: {example}",
+    "stepValueNotOneDuration": "Step Value {text} must resolve to one duration, got {value}",
     "trellisYAxisScale": "Trellis Y-axis scale",
     "trellisYAxisScaleShared": "Shared",
     "trellisYAxisScaleIndependent": "Independent",

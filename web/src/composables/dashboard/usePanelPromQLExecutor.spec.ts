@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { ref } from "vue";
 import { usePanelPromQLExecutor } from "./usePanelPromQLExecutor";
+import { usePanelVariableSubstitution } from "./usePanelVariableSubstitution";
 import { HEATMAP_MAX_COLUMNS } from "@/utils/dashboard/heatmapDefaults";
 import { createPromQLChunkProcessor } from "./promqlChunkProcessor";
 
@@ -16,6 +17,12 @@ vi.mock("@/utils/zincutils", () => ({
     traceId: "mock-trace-id",
     traceparent: "mock-traceparent",
   })),
+  escapeSingleQuotes: vi.fn((s: string) => s.replace(/'/g, "''")),
+}));
+
+vi.mock("@/utils/query/sqlUtils", () => ({
+  addLabelsToSQlQuery: vi.fn(async (query: string) => query),
+  getStreamFromQuery: vi.fn(async () => "test_stream"),
 }));
 
 vi.mock("./promqlChunkProcessor", () => ({
@@ -131,7 +138,8 @@ describe("usePanelPromQLExecutor", () => {
       await executePromQL(0, 300_000_000, null);
 
       expect(replaceQueryValue).toHaveBeenCalledTimes(1);
-      expect(replaceQueryValue).toHaveBeenCalledWith("up", 0, 300_000_000, "promql");
+      // The last argument is the step the intervals follow: 300s over 256 points rounds to 1s.
+      expect(replaceQueryValue).toHaveBeenCalledWith("up", 0, 300_000_000, "promql", 1);
     });
 
     it("calls applyDynamicVariables after replaceQueryValue", async () => {
@@ -240,14 +248,14 @@ describe("usePanelPromQLExecutor", () => {
       expect(payload.queryReq.step).toBe("1m");
     });
 
-    it("falls back to step '0' when neither query nor panel has step_value", async () => {
+    it("sends the server's default step when neither query nor panel has step_value", async () => {
       const { ctx, fetchQueryDataWithHttpStream } = makeCtx();
 
       const { executePromQL } = usePanelPromQLExecutor(ctx);
       await executePromQL(0, 300_000_000, null);
 
       const [payload] = fetchQueryDataWithHttpStream.mock.calls[0];
-      expect(payload.queryReq.step).toBe("0");
+      expect(payload.queryReq.step).toBe("1s");
     });
 
     it("includes correct metadata in payload meta", async () => {
@@ -460,12 +468,12 @@ describe("the heatmap column cap", () => {
     expect(await stepFor(US["7d"])).toBeGreaterThan(await stepFor(US["6h"]));
   });
 
-  it("leaves a non-heatmap panel on the server default", async () => {
+  it("leaves a non-heatmap panel on the server's default step", async () => {
     const panelSchema = makePanelSchema(); // type: line
     const { ctx, fetchQueryDataWithHttpStream } = makeCtx({ panelSchema });
     const { executePromQL } = usePanelPromQLExecutor(ctx as any);
     await executePromQL(1_700_000_000_000_000, 1_700_000_000_000_000 + US["24h"], null);
-    expect(fetchQueryDataWithHttpStream.mock.calls[0][0].queryReq.step).toBe("0");
+    expect(fetchQueryDataWithHttpStream.mock.calls[0][0].queryReq.step).toBe("300s");
   });
 
   it("an explicit step_value still wins", async () => {
@@ -931,7 +939,7 @@ describe("formulas and hidden queries", () => {
     expect(payloads).toHaveLength(1);
     expect(payloads[0].queryReq.query).toBe("((x) * 2) + (x)");
     expect(payloads[0].queryReq.query_type).toBe("range");
-    expect(payloads[0].queryReq.step).toBe("0");
+    expect(payloads[0].queryReq.step).toBe("1s");
   });
 
   it("sends neither formula of a cycle and reports it", async () => {
@@ -1032,5 +1040,227 @@ describe("a PromQL stream cut short before [[DONE]]", () => {
     expect(state.loading).toBe(false);
     expect(state.isPartialData).toBe(true);
     expect(saveCurrentStateToCache).not.toHaveBeenCalled();
+  });
+});
+
+describe("the step a panel without a Step Value sends", () => {
+  const START_US = 1_700_000_000_000_000;
+  const WEEK_US = 7 * 86_400_000_000;
+
+  const run = async (panelType: string, queryConfig: object = {}) => {
+    const panelSchema = makePanelSchema([{ query: "up", config: queryConfig }]);
+    (panelSchema.value as any).type = panelType;
+    const { ctx, fetchQueryDataWithHttpStream, replaceQueryValue } = makeCtx({ panelSchema });
+    await usePanelPromQLExecutor(ctx as any).executePromQL(START_US, START_US + WEEK_US, null);
+    return {
+      step: fetchQueryDataWithHttpStream.mock.calls[0][0].queryReq.step,
+      // The query's own substitution; a Step Value is substituted in a call of its own.
+      intervalStep: replaceQueryValue.mock.calls.find((call: any[]) => call[0] === "up")?.[4],
+    };
+  };
+
+  it("sends the server's own default step and sizes the intervals to it", async () => {
+    // 7d / 256 points, rounded like promql::round_step: 2362s down to whole minutes.
+    expect(await run("line")).toEqual({ step: "2340s", intervalStep: 2340 });
+  });
+
+  it("keeps a heatmap's column step and sizes the intervals to it", async () => {
+    const { step, intervalStep } = await run("heatmap");
+    expect(step).toBe(`${Math.ceil(WEEK_US / 1_000_000 / HEATMAP_MAX_COLUMNS)}s`);
+    expect(intervalStep).toBe(Math.ceil(WEEK_US / 1_000_000 / HEATMAP_MAX_COLUMNS));
+  });
+
+  it("leaves an instant query on the server default, with width-based intervals", async () => {
+    expect(await run("line", { query_type: "instant" })).toEqual({
+      step: "0",
+      intervalStep: undefined,
+    });
+  });
+
+  it("keeps an instant heatmap's column step but its width-based intervals", async () => {
+    expect(await run("heatmap", { query_type: "instant" })).toEqual({
+      step: `${Math.ceil(WEEK_US / 1_000_000 / HEATMAP_MAX_COLUMNS)}s`,
+      intervalStep: undefined,
+    });
+  });
+
+  it("sends an explicit Step Value as the step and keeps width-based intervals", async () => {
+    expect(await run("line", { step_value: "5m" })).toEqual({
+      step: "5m",
+      intervalStep: undefined,
+    });
+    expect(await run("heatmap", { step_value: "300" })).toEqual({
+      step: "300",
+      intervalStep: undefined,
+    });
+  });
+});
+
+describe("Step Value and dashboard variables, end to end through the substitution", () => {
+  const START_US = 1_700_000_000_000_000;
+  const HOUR_US = 3_600_000_000;
+  const WEEK_US = 7 * 86_400_000_000;
+
+  const setup = (opts: {
+    panelStep?: string | null;
+    queryStep?: string | null;
+    query?: string;
+    variables?: any[];
+    width?: number;
+  }) => {
+    const panelSchema = ref({
+      id: "panel-1",
+      title: "Step",
+      type: "line",
+      queryType: "promql",
+      config: { step_value: opts.panelStep ?? "0" },
+      queries: [
+        {
+          query: opts.query ?? "rate(x[$__rate_interval])",
+          config: { step_value: opts.queryStep },
+        },
+      ],
+    });
+    const variablesData = ref({ values: opts.variables ?? [] });
+    const store = {
+      state: {
+        selectedOrganization: { identifier: "test-org" },
+        zoConfig: { max_dashboard_series: 100 },
+        organizationData: { organizationSettings: { scrape_interval: 15 } },
+      },
+    };
+    const substitution = usePanelVariableSubstitution({
+      panelSchema,
+      variablesData,
+      chartPanelRef: ref({ offsetWidth: opts.width ?? 1000 }),
+      store,
+      log: () => {},
+    });
+    const made = makeCtx({
+      panelSchema,
+      store,
+      replaceQueryValue: substitution.replaceQueryValue,
+    } as any);
+    const execute = async (rangeUs = HOUR_US) => {
+      made.fetchQueryDataWithHttpStream.mockClear();
+      await usePanelPromQLExecutor(made.ctx as any).executePromQL(
+        START_US,
+        START_US + rangeUs,
+        null,
+      );
+      return made.fetchQueryDataWithHttpStream.mock.calls.map((c: any[]) => c[0].queryReq);
+    };
+    return { ...made, substitution, variablesData, execute };
+  };
+
+  const seconds = (duration: string) =>
+    [...duration.matchAll(/(\d+)([dhms])/g)].reduce(
+      (total, m) => total + Number(m[1]) * { d: 86_400, h: 3_600, m: 60, s: 1 }[m[2] as "s"],
+      0,
+    );
+
+  it("rates over at least the sent step plus one scrape for a 7d range, at any width", async () => {
+    for (const width of [400, 1000, 2400]) {
+      const [req] = await setup({ width }).execute(WEEK_US);
+      const window = req.query.match(/\[(.+)\]/)[1];
+      expect(req.step).toBe("2340s");
+      expect(seconds(window), `width=${width}`).toBeGreaterThanOrEqual(2340 + 15);
+    }
+  });
+
+  const bucket = (value: unknown, multiSelect = false) => ({
+    name: "bucket",
+    type: "custom",
+    value,
+    multiSelect,
+    isVariablePartialLoaded: true,
+  });
+
+  it.each([
+    ["panel", { panelStep: "$bucket" }],
+    ["query", { queryStep: "${bucket}" }],
+  ])("sends the variable's value as the %s step", async (_level, steps) => {
+    const { execute } = setup({ ...steps, variables: [bucket("5m")] });
+    const [req] = await execute();
+    expect(req.step).toBe("5m");
+  });
+
+  it("re-runs with the new step when the variable changes", async () => {
+    const { execute, substitution, variablesData } = setup({
+      panelStep: "$bucket",
+      query: "rate(x[$bucket])",
+      variables: [bucket("5m")],
+    });
+    expect((await execute())[0]).toMatchObject({ step: "5m", query: "rate(x[5m])" });
+
+    variablesData.value.values = [bucket("1h")];
+    expect(substitution.variablesDataUpdated()).toBe(true);
+    expect((await execute())[0]).toMatchObject({ step: "1h", query: "rate(x[1h])" });
+  });
+
+  it("shows a readable error instead of sending several values as the step", async () => {
+    const { execute, state } = setup({
+      panelStep: "$bucket",
+      variables: [bucket(["5m", "1h"], true)],
+    });
+    expect(await execute()).toEqual([]);
+    expect(state.errorDetail.message).toBe(
+      "Step Value $bucket must resolve to one duration, got 5m|1h",
+    );
+  });
+
+  it("names 'All' in the error instead of its internal value", async () => {
+    const { execute, state } = setup({
+      queryStep: "$bucket",
+      variables: [bucket(null, true)],
+    });
+    expect(await execute()).toEqual([]);
+    expect(state.errorDetail.message).toBe(
+      "Step Value $bucket must resolve to one duration, got All",
+    );
+  });
+
+  it("shows the readable error for a variable the dashboard does not have", async () => {
+    const { execute, state } = setup({ panelStep: "$bukcet", variables: [bucket("5m")] });
+    expect(await execute()).toEqual([]);
+    expect(state.errorDetail.message).toBe(
+      "Step Value $bukcet must resolve to one duration, got $bukcet",
+    );
+  });
+
+  it("refuses units out of the descending order the server parses", async () => {
+    const { execute, state } = setup({ panelStep: "$bucket", variables: [bucket("30m1h")] });
+    expect(await execute()).toEqual([]);
+    expect(state.errorDetail.message).toBe(
+      "Step Value $bucket must resolve to one duration, got 30m1h",
+    );
+    const ordered = setup({ panelStep: "$bucket", variables: [bucket("1h30m")] });
+    expect((await ordered.execute())[0].step).toBe("1h30m");
+  });
+
+  it.each(["", "0"])(
+    "falls back to the default step when the variable resolves to %j",
+    async (value) => {
+      const { execute, state } = setup({ panelStep: "$bucket", variables: [bucket(value)] });
+      const [req] = await execute();
+      // 1h over 256 points rounds to 10s, as with no Step Value at all.
+      expect(req.step).toBe("10s");
+      expect(state.errorDetail.message).toBe("");
+    },
+  );
+
+  it("lists a variable used only in Step Value with the query's variables", async () => {
+    const { execute, state } = setup({ panelStep: "$bucket", variables: [bucket("5m")] });
+    await execute();
+    expect(state.metadata.queries[0].variables).toContainEqual({
+      type: "variable",
+      name: "bucket",
+      value: "5m",
+    });
+  });
+
+  it("sends a literal Step Value trimmed, with no check of its own", async () => {
+    const { execute } = setup({ panelStep: " 2m " });
+    expect((await execute())[0].step).toBe("2m");
   });
 });
