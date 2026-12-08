@@ -113,26 +113,18 @@ impl ScalarUDFImpl for RegexpMatchesFunc {
 
         let is_scalar = len.is_none();
         let inferred_length = len.unwrap_or(1);
-        let values_have_data = match &args.args[0] {
-            ColumnarValue::Scalar(value) => !value.is_null(),
-            ColumnarValue::Array(values) => values.null_count() < values.len(),
-        };
-        let mut arrays = Vec::with_capacity(args.args.len());
-        for (index, arg) in args.args.into_iter().enumerate() {
-            // All-null batches with multiple rows currently skip regex compilation.
-            let length = if index == 1
-                && inferred_length > 1
-                && values_have_data
-                && matches!(arg, ColumnarValue::Scalar(_))
-            {
-                1
-            } else {
-                inferred_length
-            };
-            arrays.push(arg.into_array(length)?);
-        }
+        let args = args
+            .args
+            .into_iter()
+            .enumerate()
+            .map(|(index, arg)| match arg {
+                // A scalar pattern stays one row so the batch compiles it once.
+                ColumnarValue::Scalar(_) if index == 1 => arg.into_array(1),
+                arg => arg.into_array(inferred_length),
+            })
+            .collect::<Result<Vec<_>>>()?;
 
-        let result = regexp_matches_func(&arrays)?;
+        let result = regexp_matches_func(&args)?;
         if is_scalar {
             let scaler = ScalarValue::try_from_array(&result, 0)?;
             Ok(ColumnarValue::Scalar(scaler))
@@ -158,19 +150,9 @@ pub fn regexp_matches<T: OffsetSizeTrait>(args: &[ArrayRef]) -> Result<ArrayRef>
     let values = as_generic_string_array::<T>(&args[0])?;
     let regex = as_generic_string_array::<T>(&args[1])?;
 
-    // Scalar is a single regex pattern
-    // Check if the regex pattern is a scalar
     let is_scalar_pattern = regex.len() == 1;
-
-    // Precompile the regex if it's scalar
-    let scalar_regex = if is_scalar_pattern && !regex.is_null(0) {
-        Some(
-            Regex::new(regex.value(0))
-                .map_err(|e| DataFusionError::Execution(format!("Invalid regex pattern: {e}")))?,
-        )
-    } else {
-        None
-    };
+    // Compiled on the first non-null row, so an all-null batch never rejects the pattern.
+    let mut scalar_regex = None;
 
     let mut list_builder = ListBuilder::new(GenericStringBuilder::<T>::new());
 
@@ -184,12 +166,13 @@ pub fn regexp_matches<T: OffsetSizeTrait>(args: &[ArrayRef]) -> Result<ArrayRef>
         let value = values.value(i);
 
         let row_regex;
-        let re = if let Some(re) = &scalar_regex {
+        let re = if !is_scalar_pattern {
+            row_regex = compile_regex(regex.value(i))?;
+            &row_regex
+        } else if let Some(re) = &scalar_regex {
             re
         } else {
-            row_regex = Regex::new(regex.value(i))
-                .map_err(|e| DataFusionError::Execution(format!("Invalid regex pattern: {e}")))?;
-            &row_regex
+            scalar_regex.insert(compile_regex(regex.value(0))?)
         };
 
         let mut has_match = false;
@@ -238,6 +221,11 @@ pub fn regexp_matches<T: OffsetSizeTrait>(args: &[ArrayRef]) -> Result<ArrayRef>
     }
 
     Ok(Arc::new(list_builder.finish()))
+}
+
+fn compile_regex(pattern: &str) -> Result<Regex> {
+    Regex::new(pattern)
+        .map_err(|e| DataFusionError::Execution(format!("Invalid regex pattern: {e}")))
 }
 
 #[cfg(test)]
