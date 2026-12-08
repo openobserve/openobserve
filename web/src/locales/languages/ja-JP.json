@@ -10961,7 +10961,7 @@
       "logs": "ログを送信",
       "logsDesc": "{product1}、{product2}、{product3}、{product4}など",
       "traces": "トレースを送信",
-      "tracesDesc": "{product1} / {product2} / {product3} 分散トレーシング",
+      "tracesDesc": "{product1} from any {product2} SDK or collector",
       "metrics": "メトリクスを送信",
       "metricsDesc": "{product1}、{product2}、{product3}など",
       "or": "または:",
@@ -18469,7 +18469,7 @@
       "title": "{product} へのトレース送信を始めましょう",
       "description": "この組織にはまだトレースストリームが見つかりません。サービスを計装すると、トレースがここに自動的に表示されます。",
       "otlp": "{product} 経由でトレースを送信",
-      "otlpDesc": "{product1}、{product2}、および任意の {product3} 互換 SDK",
+      "otlpDesc": "{product1} from any {product2} SDK or collector",
       "otelCollectorDesc": "すべてのテレメトリ信号を {product} 経由でルーティング",
       "or": "または:"
     },

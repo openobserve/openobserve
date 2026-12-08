@@ -10961,7 +10961,7 @@
       "logs": "Wyślij logi",
       "logsDesc": "{product1}, {product2}, {product3}, {product4} i więcej",
       "traces": "Wyślij trace",
-      "tracesDesc": "{product1} / {product2} / {product3} rozproszone śledzenie",
+      "tracesDesc": "{product1} from any {product2} SDK or collector",
       "metrics": "Wyślij metryki",
       "metricsDesc": "{product1}, {product2}, {product3} i więcej",
       "or": "Lub:",
@@ -18469,7 +18469,7 @@
       "title": "Zacznij wysyłać trace do {product}",
       "description": "Nie znaleziono jeszcze strumieni trace w tej organizacji. Zainstrumentuj swoje usługi, a trace pojawią się tutaj automatycznie.",
       "otlp": "Wyślij trace przez {product}",
-      "otlpDesc": "{product1}, {product2} oraz dowolne SDK kompatybilne z {product3}",
+      "otlpDesc": "{product1} from any {product2} SDK or collector",
       "otelCollectorDesc": "Kieruj wszystkie sygnały telemetryczne przez {product}",
       "or": "Lub:"
     },

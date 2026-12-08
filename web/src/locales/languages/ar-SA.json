@@ -10961,7 +10961,7 @@
       "logs": "إرسال السجلات",
       "logsDesc": "{product1}، {product2}، {product3}، {product4} والمزيد",
       "traces": "أرسل التتبعات",
-      "tracesDesc": "{product1} / {product2} / {product3} التتبع الموزع",
+      "tracesDesc": "{product1} from any {product2} SDK or collector",
       "metrics": "إرسالها",
       "metricsDesc": "{product1}، {product2}، {product3} & المزيد",
       "or": "أو:",
@@ -18469,7 +18469,7 @@
       "title": "ابدأ بإرسال التتبعات إلى {product}",
       "description": "لم يتم العثور على أي تدفقات تتبع في هذه المؤسسة حتى الآن. قم بتسجيل خدماتك وستظهر التتبعات تلقائيا هنا.",
       "otlp": "أرسل التتبعات عبر {product}",
-      "otlpDesc": "{product1}، {product2} وأي SDK متوافق مع {product3}",
+      "otlpDesc": "{product1} from any {product2} SDK or collector",
       "otelCollectorDesc": "توجيه جميع إشارات التليمترية عبر {product}",
       "or": "أو:"
     },

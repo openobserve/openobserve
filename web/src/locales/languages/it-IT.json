@@ -10961,7 +10961,7 @@
       "logs": "Invia log",
       "logsDesc": "{product1}, {product2}, {product3}, {product4} e altri",
       "traces": "Invia tracce",
-      "tracesDesc": "{product1} / {product2} / {product3} tracciamento distribuito",
+      "tracesDesc": "{product1} from any {product2} SDK or collector",
       "metrics": "Invia metriche",
       "metricsDesc": "{product1}, {product2}, {product3} e altri",
       "or": "Oppure:",
@@ -18469,7 +18469,7 @@
       "title": "Inizia a inviare tracce a {product}",
       "description": "Nessuno stream di tracce trovato in questa organizzazione. Strumenta i tuoi servizi e le tracce appariranno qui automaticamente.",
       "otlp": "Invia tracce via {product}",
-      "otlpDesc": "{product1}, {product2} e qualsiasi SDK compatibile con {product3}",
+      "otlpDesc": "{product1} from any {product2} SDK or collector",
       "otelCollectorDesc": "Instrada tutti i segnali di telemetria tramite {product}",
       "or": "Oppure:"
     },

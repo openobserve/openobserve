@@ -10956,7 +10956,7 @@
       "logs": "傳送日誌",
       "logsDesc": "{product1}、{product2}、{product3}、{product4} 等",
       "traces": "傳送追蹤",
-      "tracesDesc": "{product1} / {product2} / {product3} 分散式追蹤",
+      "tracesDesc": "{product1} from any {product2} SDK or collector",
       "metrics": "傳送指標",
       "metricsDesc": "{product1}、{product2}、{product3} 及更多",
       "or": "或：",
@@ -18464,7 +18464,7 @@
       "title": "開始傳送追蹤資料到 {product}",
       "description": "此組織中尚未找到任何追蹤串流。對您的服務進行檢測後，追蹤將自動顯示於此處。",
       "otlp": "透過 {product} 傳送追蹤資料",
-      "otlpDesc": "{product1}、{product2} 及任何與 {product3} 相容的 SDK",
+      "otlpDesc": "{product1} from any {product2} SDK or collector",
       "otelCollectorDesc": "將所有遙測訊號透過 {product} 路由",
       "or": "或："
     },
