@@ -36,7 +36,7 @@ vi.mock("@/services/settings", async (importOriginal) => {
   const { overlayServiceMock } = await import("@/test/unit/helpers/mockService");
   return overlayServiceMock(await importOriginal(), {
     default: {
-      getSetting: vi.fn(),
+      listSettings: vi.fn(),
       setOrgSetting: vi.fn(),
       deleteOrgSetting: vi.fn().mockResolvedValue({}),
     },
@@ -356,7 +356,7 @@ describe("HomeView org home dashboard tab", () => {
     store.state.zoConfig = { ai_enabled: false };
     localStorage.clear();
     resetPrefsForTests();
-    useHomeDashboard(gt).homeDashboard.value = null;
+    useHomeDashboard(gt).homeDashboards.value = [];
   });
 
   afterEach(() => {
@@ -365,7 +365,7 @@ describe("HomeView org home dashboard tab", () => {
     }
     vi.clearAllTimers();
     localStorage.clear();
-    useHomeDashboard(gt).homeDashboard.value = null;
+    useHomeDashboard(gt).homeDashboards.value = [];
     queryClient.clear();
   });
 
@@ -407,59 +407,67 @@ describe("HomeView org home dashboard tab", () => {
   };
 
   it("renders one tab for the home dashboard after the static tabs", async () => {
-    useHomeDashboard(gt).homeDashboard.value = {
-      dashboardId: "abc",
-      folderId: "default",
-      label: "Payments Health",
-    };
+    useHomeDashboard(gt).homeDashboards.value = [
+      {
+        dashboardId: "abc",
+        folderId: "default",
+        label: "Payments Health",
+      },
+    ];
     wrapper = createWrapper();
     await wrapper.vm.$nextTick();
     expect(wrapper.find('[data-test="home-tab-dash:default:abc"]').exists()).toBe(true);
   });
 
-  it("renders no dashboard tab when homeDashboard is null", async () => {
-    useHomeDashboard(gt).homeDashboard.value = null;
+  it("renders no dashboard tab when nothing is pinned", async () => {
+    useHomeDashboard(gt).homeDashboards.value = [];
     wrapper = createWrapper();
     await wrapper.vm.$nextTick();
     expect(wrapper.find('[data-test^="home-tab-dash:"]').exists()).toBe(false);
   });
 
   it("renders PinnedDashboardTab when the dash: tab is active", async () => {
-    useHomeDashboard(gt).homeDashboard.value = {
-      dashboardId: "abc",
-      folderId: "default",
-      label: "Payments Health",
-    };
+    useHomeDashboard(gt).homeDashboards.value = [
+      {
+        dashboardId: "abc",
+        folderId: "default",
+        label: "Payments Health",
+      },
+    ];
     wrapper = createWrapper();
     wrapper.vm.activeHomeTab = "dash:default:abc";
     await flushPromises();
     expect(wrapper.findComponent({ name: "PinnedDashboardTab" }).exists()).toBe(true);
   });
 
-  const pinIn = (folderId: string, dashboardId = "abc") => ({
-    data: { setting_value: { dashboardId, folderId, label: "X" } },
-  });
+  const pinsAnswer = (pins: unknown) => ({ data: { home_dashboards: { setting_value: pins } } });
+  const pinIn = (folderId: string, dashboardId = "abc") =>
+    pinsAnswer([{ dashboardId, folderId, label: "X" }]);
 
   it("clears the home dashboard and falls back to first tab when a fresh read confirms the pin", async () => {
     const hd = useHomeDashboard(gt);
-    hd.homeDashboard.value = { dashboardId: "abc", folderId: "default", label: "Payments Health" };
-    (settingsService.getSetting as any).mockResolvedValue(pinIn("default"));
+    hd.homeDashboards.value = [
+      { dashboardId: "abc", folderId: "default", label: "Payments Health" },
+    ];
+    (settingsService.listSettings as any).mockResolvedValue(pinIn("default"));
     wrapper = createWrapper();
     wrapper.vm.activeHomeTab = "dash:default:abc";
     await flushPromises();
     wrapper.findComponent({ name: "PinnedDashboardTab" }).vm.$emit("unavailable", "abc", "default");
     await flushPromises();
-    expect(hd.homeDashboard.value).toBeNull();
+    expect(hd.homeDashboards.value).toEqual([]);
     expect(wrapper.vm.activeHomeTab).not.toBe("dash:default:abc");
   });
 
   it("toasts when the pinned dashboard is reported unavailable", async () => {
-    useHomeDashboard(gt).homeDashboard.value = {
-      dashboardId: "abc",
-      folderId: "default",
-      label: "Payments Health",
-    };
-    (settingsService.getSetting as any).mockResolvedValue(pinIn("default"));
+    useHomeDashboard(gt).homeDashboards.value = [
+      {
+        dashboardId: "abc",
+        folderId: "default",
+        label: "Payments Health",
+      },
+    ];
+    (settingsService.listSettings as any).mockResolvedValue(pinIn("default"));
     wrapper = createWrapper();
     wrapper.vm.activeHomeTab = "dash:default:abc";
     await flushPromises();
@@ -469,28 +477,24 @@ describe("HomeView org home dashboard tab", () => {
     expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ variant: "error" }));
   });
 
-  it("re-syncs the home_dashboard setting when the pinned tab is activated", async () => {
-    (settingsService.getSetting as any).mockClear();
-    (settingsService.getSetting as any).mockResolvedValue(pinIn("A"));
-    useHomeDashboard(gt).homeDashboard.value = { dashboardId: "abc", folderId: "B", label: "X" };
+  it("re-reads the pins when the pinned tab is activated", async () => {
+    (settingsService.listSettings as any).mockClear();
+    (settingsService.listSettings as any).mockResolvedValue(pinIn("A"));
+    useHomeDashboard(gt).homeDashboards.value = [{ dashboardId: "abc", folderId: "B", label: "X" }];
     wrapper = createWrapper();
     wrapper.vm.activeHomeTab = "dash:B:abc";
     await flushPromises();
-    expect(settingsService.getSetting).toHaveBeenCalledWith(
-      "test-org",
-      "home_dashboard",
-      undefined,
-    );
+    expect(settingsService.listSettings).toHaveBeenCalledWith("test-org", undefined, "ui");
   });
 
   it("re-reads the pin in the background on each switch without holding the tab back", async () => {
     const pin = { dashboardId: "abc", folderId: "A", label: "X" };
-    queryClient.setQueryData(settingKeys.one("test-org", "home_dashboard"), pin);
-    useHomeDashboard(gt).homeDashboard.value = { ...pin };
-    (settingsService.getSetting as any).mockResolvedValue(pinIn("A"));
+    queryClient.setQueryData(settingKeys.category("test-org", "ui"), pinsAnswer([pin]).data);
+    useHomeDashboard(gt).homeDashboards.value = [{ ...pin }];
+    (settingsService.listSettings as any).mockResolvedValue(pinIn("A"));
     wrapper = createWrapper();
     await flushPromises();
-    (settingsService.getSetting as any).mockClear();
+    (settingsService.listSettings as any).mockClear();
     for (let i = 0; i < 3; i++) {
       wrapper.vm.activeHomeTab = "overview";
       await flushPromises();
@@ -499,12 +503,12 @@ describe("HomeView org home dashboard tab", () => {
       expect(wrapper.findComponent({ name: "PinnedDashboardTab" }).exists()).toBe(true);
       await flushPromises();
     }
-    expect(settingsService.getSetting).toHaveBeenCalledTimes(3);
+    expect(settingsService.listSettings).toHaveBeenCalledTimes(3);
   });
 
   it("drops a pin cleared on another device when Home is revisited on another tab", async () => {
-    useHomeDashboard(gt).homeDashboard.value = { dashboardId: "abc", folderId: "A", label: "X" };
-    (settingsService.getSetting as any).mockRejectedValue({ response: { status: 404 } });
+    useHomeDashboard(gt).homeDashboards.value = [{ dashboardId: "abc", folderId: "A", label: "X" }];
+    (settingsService.listSettings as any).mockResolvedValue({ data: {} });
     wrapper = createWrapper();
     await flushPromises();
 
@@ -514,8 +518,8 @@ describe("HomeView org home dashboard tab", () => {
 
   it("ignores a late failure from the tab of the folder the pin moved out of", async () => {
     const pin = { dashboardId: "abc", folderId: "A", label: "X" };
-    useHomeDashboard(gt).homeDashboard.value = { ...pin };
-    (settingsService.getSetting as any).mockResolvedValue(pinIn("A"));
+    useHomeDashboard(gt).homeDashboards.value = [{ ...pin }];
+    (settingsService.listSettings as any).mockResolvedValue(pinIn("A"));
     wrapper = createWrapper();
     wrapper.vm.activeHomeTab = "dash:A:abc";
     await flushPromises();
@@ -524,17 +528,17 @@ describe("HomeView org home dashboard tab", () => {
     wrapper.findComponent({ name: "PinnedDashboardTab" }).vm.$emit("unavailable", "abc", "B");
     await flushPromises();
 
-    expect(useHomeDashboard(gt).homeDashboard.value?.folderId).toBe("A");
+    expect(useHomeDashboard(gt).homeDashboards.value[0]?.folderId).toBe("A");
     expect(wrapper.vm.activeHomeTab).toBe("dash:A:abc");
-    expect(settingsService.deleteOrgSetting).not.toHaveBeenCalled();
+    expect(settingsService.setOrgSetting).not.toHaveBeenCalled();
     expect(toastSpy).not.toHaveBeenCalled();
   });
 
   it("follows a pin moved elsewhere when the cached folder fails, instead of deleting it", async () => {
     const stale = { dashboardId: "abc", folderId: "B", label: "X" };
-    queryClient.setQueryData(settingKeys.one("test-org", "home_dashboard"), stale);
-    (settingsService.getSetting as any).mockResolvedValue(pinIn("A"));
-    useHomeDashboard(gt).homeDashboard.value = { ...stale };
+    queryClient.setQueryData(settingKeys.category("test-org", "ui"), pinsAnswer([stale]).data);
+    (settingsService.listSettings as any).mockResolvedValue(pinIn("A"));
+    useHomeDashboard(gt).homeDashboards.value = [{ ...stale }];
     wrapper = createWrapper();
     wrapper.vm.activeHomeTab = "dash:B:abc";
     await flushPromises();
@@ -543,30 +547,30 @@ describe("HomeView org home dashboard tab", () => {
     wrapper.findComponent({ name: "PinnedDashboardTab" }).vm.$emit("unavailable", "abc", "B");
     await flushPromises();
 
-    expect(useHomeDashboard(gt).homeDashboard.value?.folderId).toBe("A");
+    expect(useHomeDashboard(gt).homeDashboards.value[0]?.folderId).toBe("A");
     expect(wrapper.vm.activeHomeTab).toBe("dash:A:abc");
     expect(wrapper.findComponent({ name: "PinnedDashboardTab" }).props("folderId")).toBe("A");
-    expect(settingsService.deleteOrgSetting).not.toHaveBeenCalled();
+    expect(settingsService.setOrgSetting).not.toHaveBeenCalled();
     expect(toastSpy).not.toHaveBeenCalled();
   });
 
   it("leaves the pinned tab without deleting anything when the pin was cleared elsewhere", async () => {
     const pin = { dashboardId: "abc", folderId: "A", label: "X" };
-    useHomeDashboard(gt).homeDashboard.value = { ...pin };
-    (settingsService.getSetting as any).mockRejectedValue({ response: { status: 404 } });
+    useHomeDashboard(gt).homeDashboards.value = [{ ...pin }];
+    (settingsService.listSettings as any).mockResolvedValue({ data: {} });
     wrapper = createWrapper();
     wrapper.vm.activeHomeTab = "dash:A:abc";
     await flushPromises();
 
-    expect(useHomeDashboard(gt).homeDashboard.value).toBeNull();
+    expect(useHomeDashboard(gt).homeDashboards.value).toEqual([]);
     expect(wrapper.vm.activeHomeTab).toBe("overview");
     expect(wrapper.findComponent({ name: "PinnedDashboardTab" }).exists()).toBe(false);
-    expect(settingsService.deleteOrgSetting).not.toHaveBeenCalled();
+    expect(settingsService.setOrgSetting).not.toHaveBeenCalled();
   });
 
   it("leaves the pinned tab when the pin was replaced by another dashboard elsewhere", async () => {
-    useHomeDashboard(gt).homeDashboard.value = { dashboardId: "abc", folderId: "A", label: "X" };
-    (settingsService.getSetting as any).mockResolvedValue(pinIn("A", "xyz"));
+    useHomeDashboard(gt).homeDashboards.value = [{ dashboardId: "abc", folderId: "A", label: "X" }];
+    (settingsService.listSettings as any).mockResolvedValue(pinIn("A", "xyz"));
     wrapper = createWrapper();
     wrapper.vm.activeHomeTab = "dash:A:abc";
     await flushPromises();
@@ -578,13 +582,13 @@ describe("HomeView org home dashboard tab", () => {
   describe("a saved pinned tab restored on mount", () => {
     const loadPin = async (folderId: string) => {
       queryClient.clear();
-      (settingsService.getSetting as any).mockResolvedValueOnce(pinIn(folderId));
+      (settingsService.listSettings as any).mockResolvedValueOnce(pinIn(folderId));
       await useHomeDashboard(gt).load("test-org");
     };
 
     it("opens the pin's current folder after the dashboard moved", async () => {
       await loadPin("A");
-      (settingsService.getSetting as any).mockResolvedValue(pinIn("A"));
+      (settingsService.listSettings as any).mockResolvedValue(pinIn("A"));
       localStorage.setItem("o2_home_active_tab", "dash:B:abc");
       wrapper = createWrapper();
       await flushPromises();
@@ -596,7 +600,7 @@ describe("HomeView org home dashboard tab", () => {
     it("recovers from an out-of-band move once the stale folder fails, keeping the pin", async () => {
       await loadPin("B");
       let answer: (v: unknown) => void = () => {};
-      (settingsService.getSetting as any).mockReturnValue(new Promise((r) => (answer = r)));
+      (settingsService.listSettings as any).mockReturnValue(new Promise((r) => (answer = r)));
       localStorage.setItem("o2_home_active_tab", "dash:B:abc");
       wrapper = createWrapper();
       await flushPromises();
@@ -607,25 +611,27 @@ describe("HomeView org home dashboard tab", () => {
       await flushPromises();
 
       expect(wrapper.vm.activeHomeTab).toBe("dash:A:abc");
-      expect(useHomeDashboard(gt).homeDashboard.value?.folderId).toBe("A");
-      expect(settingsService.deleteOrgSetting).not.toHaveBeenCalled();
+      expect(useHomeDashboard(gt).homeDashboards.value[0]?.folderId).toBe("A");
+      expect(settingsService.setOrgSetting).not.toHaveBeenCalled();
     });
   });
 
   it("does NOT toast when the pin is closed deliberately via the ×", async () => {
     const hd = useHomeDashboard(gt);
-    hd.homeDashboard.value = {
-      dashboardId: "abc",
-      folderId: "default",
-      label: "Payments Health",
-    };
+    hd.homeDashboards.value = [
+      {
+        dashboardId: "abc",
+        folderId: "default",
+        label: "Payments Health",
+      },
+    ];
     wrapper = createWrapper();
     wrapper.vm.activeHomeTab = "usage";
     await wrapper.vm.$nextTick();
     toastSpy.mockClear();
     await wrapper.find('[data-test="home-tab-close-dash:default:abc"]').trigger("click");
     await wrapper.vm.$nextTick();
-    expect(hd.homeDashboard.value).toBeNull();
+    expect(hd.homeDashboards.value).toEqual([]);
     expect(toastSpy).not.toHaveBeenCalled();
   });
 
@@ -635,11 +641,13 @@ describe("HomeView org home dashboard tab", () => {
     // the tab it's about to remove. Start focused on a DIFFERENT tab so a
     // spurious activation would show up in activeHomeTab.
     const hd = useHomeDashboard(gt);
-    hd.homeDashboard.value = {
-      dashboardId: "abc",
-      folderId: "default",
-      label: "Payments Health",
-    };
+    hd.homeDashboards.value = [
+      {
+        dashboardId: "abc",
+        folderId: "default",
+        label: "Payments Health",
+      },
+    ];
     wrapper = createWrapper();
     wrapper.vm.activeHomeTab = "usage";
     await wrapper.vm.$nextTick();
@@ -649,7 +657,7 @@ describe("HomeView org home dashboard tab", () => {
     await closeBtn.trigger("click");
     await wrapper.vm.$nextTick();
 
-    expect(hd.homeDashboard.value).toBeNull();
+    expect(hd.homeDashboards.value).toEqual([]);
     // Never flipped to the dashboard tab on the way out.
     expect(wrapper.vm.activeHomeTab).toBe("usage");
   });
@@ -660,9 +668,9 @@ describe("HomeView org home dashboard tab", () => {
 
     const startPendingLoad = async () => {
       queryClient.clear();
-      (settingsService.getSetting as any).mockResolvedValueOnce({ data: null });
+      (settingsService.listSettings as any).mockResolvedValueOnce({ data: {} });
       await useHomeDashboard(gt).load("another-org");
-      (settingsService.getSetting as any).mockReturnValueOnce(new Promise((r) => (answer = r)));
+      (settingsService.listSettings as any).mockReturnValueOnce(new Promise((r) => (answer = r)));
       void useHomeDashboard(gt).load("test-org");
     };
 
@@ -678,7 +686,7 @@ describe("HomeView org home dashboard tab", () => {
       expect(wrapper.findComponent({ name: "PinnedDashboardTab" }).exists()).toBe(false);
       expect(wrapper.find('[data-test="overview-tab"]').exists()).toBe(false);
 
-      answer({ data: { setting_value: PINNED } });
+      answer(pinsAnswer([PINNED]));
       await flushPromises();
       expect(wrapper.vm.activeHomeTab).toBe("dash:default:abc");
       expect(wrapper.findComponent({ name: "PinnedDashboardTab" }).exists()).toBe(true);
@@ -691,7 +699,7 @@ describe("HomeView org home dashboard tab", () => {
       await flushPromises();
       expect(wrapper.vm.activeHomeTab).toBe("dash:old:abc");
 
-      answer({ data: { setting_value: PINNED } });
+      answer(pinsAnswer([PINNED]));
       await flushPromises();
       expect(wrapper.vm.activeHomeTab).toBe("dash:default:abc");
       expect(wrapper.findComponent({ name: "PinnedDashboardTab" }).props("folderId")).toBe(
@@ -704,7 +712,7 @@ describe("HomeView org home dashboard tab", () => {
       await startPendingLoad();
       wrapper = createWrapper();
       await flushPromises();
-      answer({ data: null });
+      answer({ data: {} });
       await flushPromises();
       expect(wrapper.vm.activeHomeTab).toBe("overview");
       expect(wrapper.find('[data-test="overview-tab"]').exists()).toBe(true);
@@ -718,12 +726,165 @@ describe("HomeView org home dashboard tab", () => {
       await startPendingLoad();
       wrapper = createWrapper();
       await flushPromises();
-      answer({ data: { setting_value: PINNED } });
+      answer(pinsAnswer([PINNED]));
       await flushPromises();
       expect(wrapper.vm.tabOrder.map((t: any) => t.id)).toEqual([
         "dash:default:abc",
         "overview",
         "usage",
+      ]);
+    });
+  });
+  describe("several pinned dashboards", () => {
+    // The mocked settings API answers from `stored`, so later tests must not inherit it.
+    afterEach(() => {
+      (settingsService.listSettings as any).mockReset();
+      (settingsService.setOrgSetting as any).mockReset();
+    });
+
+    let stored: unknown;
+    const serve = (value: unknown) => {
+      stored = value;
+      (settingsService.listSettings as any).mockImplementation(async () => pinsAnswer(stored));
+      (settingsService.setOrgSetting as any).mockImplementation(
+        async (_org: string, _key: string, next: unknown) => {
+          stored = next;
+          return {};
+        },
+      );
+    };
+    const A = { dashboardId: "a", folderId: "default", label: "A" };
+    const B = { dashboardId: "b", folderId: "f2", label: "B" };
+
+    it("renders one closable tab per pinned dashboard, in pin order", async () => {
+      serve([]);
+      const hd = useHomeDashboard(gt);
+      await hd.load("test-org", true);
+      await hd.pinHomeDashboard("test-org", A);
+      await hd.pinHomeDashboard("test-org", B);
+      wrapper = createWrapper();
+      await flushPromises();
+      expect(wrapper.vm.tabOrder.map((tab: any) => tab.id)).toEqual([
+        "overview",
+        "usage",
+        "dash:default:a",
+        "dash:f2:b",
+      ]);
+      expect(wrapper.find('[data-test="home-tab-close-dash:default:a"]').exists()).toBe(true);
+      expect(wrapper.find('[data-test="home-tab-close-dash:f2:b"]').exists()).toBe(true);
+    });
+
+    it("closing one pinned tab unpins only that dashboard", async () => {
+      serve([A, B]);
+      await useHomeDashboard(gt).load("test-org", true);
+      wrapper = createWrapper();
+      wrapper.vm.activeHomeTab = "dash:f2:b";
+      await flushPromises();
+      await wrapper.find('[data-test="home-tab-close-dash:default:a"]').trigger("click");
+      await flushPromises();
+      expect(stored).toEqual([B]);
+      expect(wrapper.find('[data-test="home-tab-dash:default:a"]').exists()).toBe(false);
+      expect(wrapper.vm.activeHomeTab).toBe("dash:f2:b");
+    });
+
+    it("drops only the pin whose dashboard is gone", async () => {
+      serve([A, B]);
+      await useHomeDashboard(gt).load("test-org", true);
+      wrapper = createWrapper();
+      wrapper.vm.activeHomeTab = "dash:default:a";
+      await flushPromises();
+      wrapper.findComponent({ name: "PinnedDashboardTab" }).vm.$emit("unavailable", "a", "default");
+      await flushPromises();
+      expect(stored).toEqual([B]);
+      expect(wrapper.find('[data-test="home-tab-dash:f2:b"]').exists()).toBe(true);
+      expect(wrapper.vm.activeHomeTab).toBe("overview");
+    });
+
+    it("a viewer who may not save drops a deleted dashboard's pin for good, with no permission error", async () => {
+      // An id no other test pins: once its unpin is refused, this session keeps it hidden.
+      const gone = { dashboardId: "deleted", folderId: "default", label: "Deleted" };
+      serve([gone, B]);
+      (settingsService.setOrgSetting as any).mockRejectedValue({ response: { status: 403 } });
+      await useHomeDashboard(gt).load("test-org", true);
+      wrapper = createWrapper();
+      wrapper.vm.activeHomeTab = "dash:default:deleted";
+      await flushPromises();
+      toastSpy.mockClear();
+
+      wrapper
+        .findComponent({ name: "PinnedDashboardTab" })
+        .vm.$emit("unavailable", "deleted", "default");
+      await flushPromises();
+
+      expect(settingsService.setOrgSetting).toHaveBeenCalledWith(
+        "test-org",
+        "home_dashboards",
+        [B],
+        "ui",
+        undefined,
+        { silentForbidden: true },
+      );
+      expect(stored).toEqual([gone, B]);
+      expect(wrapper.find('[data-test="home-tab-dash:default:deleted"]').exists()).toBe(false);
+      expect(wrapper.vm.activeHomeTab).toBe("overview");
+      expect(toastSpy).toHaveBeenCalledTimes(1);
+      expect(toastSpy).not.toHaveBeenCalledWith(
+        expect.objectContaining({ message: expect.stringMatching(/permission/i) }),
+      );
+
+      await useHomeDashboard(gt).load("test-org", true);
+      await flushPromises();
+      expect(wrapper.find('[data-test="home-tab-dash:default:deleted"]').exists()).toBe(false);
+    });
+
+    it("checks a second pinned tab reported unavailable while the first is still being checked", async () => {
+      serve([A, B]);
+      await useHomeDashboard(gt).load("test-org", true);
+      wrapper = createWrapper();
+      wrapper.vm.activeHomeTab = "dash:default:a";
+      await flushPromises();
+      let release: () => void = () => {};
+      const held = new Promise<void>((r) => (release = r));
+      (settingsService.listSettings as any).mockImplementation(async () => {
+        await held;
+        return pinsAnswer(stored);
+      });
+
+      wrapper.findComponent({ name: "PinnedDashboardTab" }).vm.$emit("unavailable", "a", "default");
+      wrapper.vm.activeHomeTab = "dash:f2:b";
+      await flushPromises();
+      wrapper.findComponent({ name: "PinnedDashboardTab" }).vm.$emit("unavailable", "b", "f2");
+      release();
+      await flushPromises();
+
+      expect(stored).toEqual([A]);
+      expect(wrapper.find('[data-test="home-tab-dash:f2:b"]').exists()).toBe(false);
+      expect(wrapper.find('[data-test="home-tab-dash:default:a"]').exists()).toBe(true);
+    });
+
+    it("opens a saved pinned tab, other than the first pin, in its pin's current folder", async () => {
+      serve([A, { ...B, folderId: "moved" }]);
+      await useHomeDashboard(gt).load("test-org", true);
+      localStorage.setItem("o2_home_active_tab", "dash:f2:b");
+      wrapper = createWrapper();
+      await flushPromises();
+      expect(wrapper.vm.activeHomeTab).toBe("dash:moved:b");
+    });
+
+    it("keeps a moved pin at its saved place in the tab order", async () => {
+      serve([A, { ...B, folderId: "moved" }]);
+      await useHomeDashboard(gt).load("test-org", true);
+      localStorage.setItem(
+        "o2_home_tab_order",
+        JSON.stringify(["dash:f2:b", "overview", "usage", "dash:default:a"]),
+      );
+      wrapper = createWrapper();
+      await flushPromises();
+      expect(wrapper.vm.tabOrder.map((tab: any) => tab.id)).toEqual([
+        "dash:moved:b",
+        "overview",
+        "usage",
+        "dash:default:a",
       ]);
     });
   });

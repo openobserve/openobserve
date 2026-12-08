@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
+import { describe, expect, it, beforeEach, afterEach, onTestFinished, vi } from "vitest";
 import { mount, flushPromises, type VueWrapper } from "@vue/test-utils";
 import store from "@/test/unit/helpers/store";
 import router from "@/test/unit/helpers/router";
@@ -273,15 +273,16 @@ describe("HomeView", () => {
   });
 
   describe("a pinned home dashboard", () => {
-    const { homeDashboard } = useHomeDashboard(i18n.global.t as never);
+    const { homeDashboards } = useHomeDashboard(i18n.global.t as never);
     const TAB = "dash:default:d1";
+    const PIN = { folderId: "default", dashboardId: "d1", label: raw("Pinned") };
 
     beforeEach(() => {
       setFlag(false);
-      homeDashboard.value = { folderId: "default", dashboardId: "d1", label: raw("Pinned") };
+      homeDashboards.value = [PIN];
     });
     afterEach(() => {
-      homeDashboard.value = null;
+      homeDashboards.value = [];
     });
 
     it("should show a lock on the pinned tab when dashboards are locked", async () => {
@@ -313,7 +314,10 @@ describe("HomeView", () => {
     });
 
     it("tracks an unpin from the tab's close button once the pin is cleared", async () => {
-      vi.spyOn(settings, "deleteOrgSetting").mockResolvedValue({} as never);
+      vi.spyOn(settings, "listSettings").mockResolvedValue({
+        data: { home_dashboards: { setting_value: [PIN] } },
+      } as never);
+      vi.spyOn(settings, "setOrgSetting").mockResolvedValue({} as never);
       wrapper = mountHome();
       await flushPromises();
       vi.mocked(analytics.track).mockClear();
@@ -325,7 +329,10 @@ describe("HomeView", () => {
     });
 
     it("does not track an unpin the server refused", async () => {
-      vi.spyOn(settings, "deleteOrgSetting").mockRejectedValue({ response: { status: 500 } });
+      vi.spyOn(settings, "listSettings").mockResolvedValue({
+        data: { home_dashboards: { setting_value: [PIN] } },
+      } as never);
+      vi.spyOn(settings, "setOrgSetting").mockRejectedValue({ response: { status: 500 } });
       wrapper = mountHome();
       await flushPromises();
       vi.mocked(analytics.track).mockClear();
@@ -636,6 +643,14 @@ describe("HomeView", () => {
     });
 
     it("should not wrap a pinned dashboard tab in the first-data panel", async () => {
+      const pin = { dashboardId: "abc", folderId: "default", label: raw("Pinned") };
+      useHomeDashboard(i18n.global.t as never).homeDashboards.value = [pin];
+      vi.spyOn(settings, "listSettings").mockResolvedValue({
+        data: { home_dashboards: { setting_value: [pin] } },
+      } as never);
+      onTestFinished(() => {
+        useHomeDashboard(i18n.global.t as never).homeDashboards.value = [];
+      });
       panel.layout = "status";
       wrapper = mountHome();
       await flushPromises();
@@ -1323,7 +1338,7 @@ describe("HomeView", () => {
     describe("a saved pinned tab", () => {
       const PINNED = "dash:default:abc";
       const activeTab = () => (wrapper.vm as unknown as { activeHomeTab: string }).activeHomeTab;
-      const { homeDashboard } = useHomeDashboard((key: string) => key);
+      const { homeDashboards } = useHomeDashboard((key: string) => key);
 
       beforeEach(() => {
         localStorage.setItem(
@@ -1336,7 +1351,7 @@ describe("HomeView", () => {
 
       afterEach(() => {
         pinRead.controlled = false;
-        homeDashboard.value = null;
+        homeDashboards.value = [];
       });
 
       it("stays held behind the skeleton until the pin arrives", async () => {
@@ -1344,7 +1359,7 @@ describe("HomeView", () => {
         await resolveKey("k1");
         expect(activeTab()).toBe(PINNED);
         expect(has("home-skeleton-stub")).toBe(true);
-        homeDashboard.value = { dashboardId: "abc", folderId: "default", label: "Pinned" };
+        homeDashboards.value = [{ dashboardId: "abc", folderId: "default", label: "Pinned" }];
         await flushPromises();
         expect(activeTab()).toBe(PINNED);
         expect(has("home-skeleton-stub")).toBe(false);

@@ -270,7 +270,7 @@ import OPageLayout from "@/lib/core/PageLayout/OPageLayout.vue";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
 import useBreakpoint from "@/composables/useBreakpoint";
 import PinnedDashboardTab from "@/views/PinnedDashboardTab.vue";
-import { useHomeDashboard } from "@/composables/useHomeDashboard";
+import { useHomeDashboard, type HomeDashboard } from "@/composables/useHomeDashboard";
 import { useLicenseLock } from "@/composables/useFeatureLock";
 import { toast } from "@/lib/feedback/Toast/useToast";
 import FirstDataPanel from "@/components/ingestion/FirstDataPanel.vue";
@@ -467,8 +467,15 @@ export default defineComponent({
     // A tab named in the URL holds for this visit only, so it never becomes the saved tab.
     const forcedTab = ref<string | null>(requestedTab());
 
-    const { homeDashboard, clearHomeDashboard, updateLabel, isLoadedFor, load } =
-      useHomeDashboard(t);
+    const {
+      homeDashboards,
+      isHome,
+      unpinHomeDashboard,
+      forgetHomeDashboards,
+      updateLabel,
+      isLoadedFor,
+      load,
+    } = useHomeDashboard(t);
     const { locked: dashboardsLocked, lockedReason: dashboardsLockedReason } =
       useLicenseLock("dashboards");
     const { lockedReason: aiLockedReason } = useLicenseLock("ai_assistant");
@@ -497,6 +504,9 @@ export default defineComponent({
         readsHistory: aiReadsHistory.value,
       }),
     );
+    const pinTabId = (pin: HomeDashboard) => `dash:${pin.folderId}:${pin.dashboardId}`;
+    const pinOf = (dashboardId: string) =>
+      homeDashboards.value.find((pin) => pin.dashboardId === dashboardId);
     const DEFAULT_TABS = computed(() => {
       const tabs: { id: string; label: string; closable?: boolean }[] = [];
       if (aiMode.value !== "hidden") tabs.push({ id: "ai", label: t("home.agent.tabLabel") });
@@ -504,13 +514,8 @@ export default defineComponent({
       // hidden) in a build that doesn't unlock them (see OverviewTab.vue).
       tabs.push({ id: "overview", label: t("home.tabOverview") });
       tabs.push({ id: "usage", label: t("home.tabUsage") });
-      // Append the org home dashboard as a single tab (if set).
-      if (homeDashboard.value) {
-        tabs.push({
-          id: `dash:${homeDashboard.value.folderId}:${homeDashboard.value.dashboardId}`,
-          label: homeDashboard.value.label,
-          closable: true,
-        });
+      for (const pin of homeDashboards.value) {
+        tabs.push({ id: pinTabId(pin), label: pin.label, closable: true });
       }
       return tabs;
     });
@@ -528,9 +533,12 @@ export default defineComponent({
 
     // Remove the pin and recover the active tab. Shared by the "dashboard is
     // gone" path (onPinnedUnavailable) and the deliberate close (onCloseTab).
-    function removeHomePin() {
+    function removeHomePin(dashboardId: string, gone = false) {
       const org = store.state.selectedOrganization?.identifier;
-      const cleared = clearHomeDashboard(org);
+      // A gone dashboard's pin is upkeep, so it leaves the screen even when this user may not save that.
+      const cleared = gone
+        ? forgetHomeDashboards(org, [dashboardId])
+        : unpinHomeDashboard(org, dashboardId);
       // Active tab no longer exists in the recomputed set → fall back to first.
       if (!DEFAULT_TABS.value.find((tb) => tb.id === activeHomeTab.value)) {
         activeHomeTab.value = firstTab();
@@ -538,30 +546,30 @@ export default defineComponent({
       return cleared;
     }
 
-    let verifyingPin = false;
+    const verifyingPins = new Set<string>();
 
     // The pinned dashboard could not be loaded (deleted / inaccessible). Clear
     // the pin and tell the user why — distinct from a deliberate close.
     async function onPinnedUnavailable(dashboardId: string, folderId: string) {
       const org = store.state.selectedOrganization?.identifier;
-      if (!org || verifyingPin) return;
-      verifyingPin = true;
+      if (!org || verifyingPins.has(dashboardId)) return;
+      verifyingPins.add(dashboardId);
       try {
         await load(org, true);
       } finally {
-        verifyingPin = false;
+        verifyingPins.delete(dashboardId);
       }
       const failed = `dash:${folderId}:${dashboardId}`;
-      const pin = homeDashboard.value;
-      if (pin?.dashboardId !== dashboardId) return;
-      const pinTab = `dash:${pin.folderId}:${pin.dashboardId}`;
+      const pin = pinOf(dashboardId);
+      if (!pin) return;
+      const pinTab = pinTabId(pin);
       // The pin is org-wide, so it is only deleted when a fresh read still names the folder that failed; a late failure from a replaced tab must not.
       if (pinTab !== failed) {
         if (activeHomeTab.value === failed) activeHomeTab.value = pinTab;
         return;
       }
       if (activeHomeTab.value !== failed) return;
-      removeHomePin();
+      void removeHomePin(dashboardId, true);
       toast({
         variant: "error",
         message: t("dashboard.homePinUnavailable"),
@@ -570,10 +578,11 @@ export default defineComponent({
 
     function onCloseTab(id: string) {
       if (!id.startsWith("dash:")) return;
+      const { dashboardId } = parsePinnedTabId(id);
       // Deliberate unpin — no error toast.
-      void removeHomePin().then(() => {
+      void removeHomePin(dashboardId).then(() => {
         // A failed clear restores the pin, so only a cleared one counts.
-        if (!homeDashboard.value)
+        if (!isHome(dashboardId))
           analytics.track("home_dashboard_unpinned", { source: "home_tab" });
       });
     }
@@ -592,7 +601,7 @@ export default defineComponent({
     let savedOrder: string[] = [];
     function loadTabOrder() {
       const ordered = savedOrder
-        .map((id) => DEFAULT_TABS.value.find((tab) => tab.id === id))
+        .map((id) => DEFAULT_TABS.value.find((tab) => tab.id === pinTabFor(id)))
         .filter(Boolean) as { id: string; label: string }[];
       DEFAULT_TABS.value.forEach((tab) => {
         if (!ordered.find((o) => o.id === tab.id)) ordered.push(tab);
@@ -617,12 +626,10 @@ export default defineComponent({
       },
     );
 
-    // The tab id carries the folder, so a saved tab for the pinned dashboard takes the pin's current folder.
+    // The tab id carries the folder, so a saved tab for a pinned dashboard takes that pin's current folder.
     function pinTabFor(id: string) {
-      const pin = homeDashboard.value;
-      if (!pin || !id.startsWith("dash:")) return id;
-      if (parsePinnedTabId(id).dashboardId !== pin.dashboardId) return id;
-      return `dash:${pin.folderId}:${pin.dashboardId}`;
+      const pin = id.startsWith("dash:") ? pinOf(parsePinnedTabId(id).dashboardId) : undefined;
+      return pin ? pinTabId(pin) : id;
     }
 
     const isAvailableTab = (id: string) => DEFAULT_TABS.value.some((tb) => tb.id === id);
@@ -798,18 +805,15 @@ export default defineComponent({
       revalidatePin();
     });
 
-    // The tab id carries the folder, so a re-read that moved, replaced or dropped the pin must move the open tab with it.
-    watch(homeDashboard, (pin) => {
+    // The tab id carries the folder, so a re-read that moved or dropped the open pin must move the open tab with it.
+    watch(homeDashboards, () => {
       if (pinnedTabPending.value || !activeHomeTab.value.startsWith("dash:")) return;
-      if (!pin || pin.dashboardId !== parsePinnedTabId(activeHomeTab.value).dashboardId) {
-        activeHomeTab.value = firstTab();
-        return;
-      }
-      const nextId = `dash:${pin.folderId}:${pin.dashboardId}`;
+      const pin = pinOf(parsePinnedTabId(activeHomeTab.value).dashboardId);
+      const nextId = pin ? pinTabId(pin) : firstTab();
       if (activeHomeTab.value !== nextId) activeHomeTab.value = nextId;
     });
 
-    if (homeDashboard.value && !pinnedTabPending.value) revalidatePin();
+    if (homeDashboards.value.length && !pinnedTabPending.value) revalidatePin();
 
     // Drag-to-reorder — OTabs reports the move (dragged id → target id + which
     // side of the target) and we apply it to our own ordered list, then persist.
