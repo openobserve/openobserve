@@ -1358,6 +1358,23 @@ describe("inline mention tokens", () => {
       expect(composerUi(sid).tokenCard).toBeNull();
     });
 
+    it("keeps the card on its token while text is typed before it", async () => {
+      const { wrapper, textarea, sid } = await picked();
+      const token = () =>
+        wrapper.get('[data-test="assistant-composer-token-layer"] [data-mention-chip]').element;
+      vi.spyOn(token(), "getClientRects").mockReturnValue([
+        { left: 10, right: 80, top: 0, bottom: 20 },
+      ] as unknown as DOMRectList);
+      field(textarea()).dispatchEvent(new MouseEvent("pointermove", { clientX: 20, clientY: 10 }));
+      expect(composerUi(sid).tokenCard?.anchor).toBe(token());
+      field(textarea()).setRangeText("so ", 0, 0, "end");
+      await textarea().trigger("input");
+      await flushPromises();
+      expect(field(textarea()).value).toBe("so what is on @checkout ");
+      expect(composerUi(sid).tokenCard?.anchor).toBe(token());
+      expect(composerUi(sid).tokenCard?.anchor.isConnected).toBe(true);
+    });
+
     it("opens with the caret on the token, and closes when the caret moves off it", async () => {
       const { textarea, store, sid } = await picked();
       vi.useFakeTimers();

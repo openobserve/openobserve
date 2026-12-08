@@ -16,7 +16,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 <template>
   <span data-test="assistant-mention-text"
-    ><template v-for="part in parts" :key="part.start"
+    ><template v-for="part in parts" :key="part.chipId ?? part.start"
       ><span
         v-if="part.token && variant === 'layer'"
         :class="[MENTION_TOKEN_CLASS, '-mx-0.5 px-0.5']"
