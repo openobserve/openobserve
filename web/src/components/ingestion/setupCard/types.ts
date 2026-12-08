@@ -114,6 +114,31 @@ export interface RichCardHosting {
   description?: I18nText;
   /** i18n key for that line, translated by the renderer. */
   descriptionKey?: I18nKey;
+  /** One line beside the machine picker: which machine should host the collector for this hosting. */
+  placementHint?: I18nText;
+  /** i18n key for the placement hint, translated by the renderer. */
+  placementHintKey?: I18nKey;
+  /** Machine pre-selected when this tab opens, unless the user already picked one on this card. */
+  defaultMachine?: string;
+}
+
+/**
+ * One entry of the card's machine picker (see RichCardContent.machines): where
+ * the collector runs. Its `id` is the variant id the grouped steps carry, so
+ * picking a machine is the same as picking that variant on every grouped step.
+ */
+export interface RichCardMachine {
+  id: string;
+  /** Picker label. Omit when `labelKey` is set. */
+  label?: I18nText;
+  /** i18n key for the picker label, translated by the renderer. */
+  labelKey?: I18nKey;
+  /** Optional resolved icon URL shown before the label (e.g. an OS logo). */
+  icon?: string;
+  /** Invert the icon in dark mode — for monochrome black glyphs. */
+  iconInvertDark?: boolean;
+  /** Setup modes this machine supports; omitted = every mode. */
+  modes?: SetupMode[];
 }
 
 export interface RichCardChip {
@@ -447,6 +472,14 @@ export interface RichCardContent {
    * step consider only the steps of the selected tab.
    */
   hostings?: RichCardHosting[];
+  /**
+   * Card-level "where will the collector run?" picker. Its value IS the shared
+   * variant selection of `machineGroup`, so grouped steps follow it and render
+   * no toggle of their own; a machine's `modes` gates the setup-mode toggle.
+   */
+  machines?: RichCardMachine[];
+  /** The variant group the machine picker drives (default "os"). */
+  machineGroup?: string;
   /** Omitted by cards with nothing to ingest (e.g. MCP) — no `detectionAnchor` then. */
   detect?: RichCardDetect;
   /** When set, the card shows a stream-name input (see RichCardStreamInput). */

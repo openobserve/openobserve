@@ -395,6 +395,52 @@ describe("the collector container variants are opt-in", () => {
   });
 });
 
+describe("where the collector runs is asked once, at the top", () => {
+  const machineIds = card.machines!.map((m) => m.id);
+
+  it.each(TABS)("%s: the picker's ids are exactly the install step's variant ids", (tab) => {
+    const install = visible(card, tab).find((s) => s.id === sid(tab, "install"))!;
+    expect(machineIds.sort()).toEqual(variantIds(install).sort());
+  });
+
+  it("offers the one-command path only where install.sh can run: Linux and macOS", () => {
+    const modes = Object.fromEntries(card.machines!.map((m) => [m.id, m.modes]));
+    expect(modes).toEqual({
+      "linux-amd64": undefined,
+      "linux-arm64": undefined,
+      "darwin-arm64": undefined,
+      "darwin-amd64": undefined,
+      "windows-amd64": ["manual"],
+      docker: ["manual"],
+      kubernetes: ["manual"],
+    });
+  });
+
+  it("tells every hosting where to put the collector", () => {
+    for (const h of card.hostings!) {
+      expect(h.placementHintKey, `${h.id} needs a placement hint`).toBeDefined();
+    }
+  });
+
+  it("pre-selects the container that matches a Docker or Kubernetes hosting", () => {
+    const def = Object.fromEntries(card.hostings!.map((h) => [h.id, h.defaultMachine]));
+    expect(def.docker).toBe("docker");
+    expect(def.kubernetes).toBe("kubernetes");
+    for (const tab of TABS.filter((t) => t !== "docker" && t !== "kubernetes")) {
+      expect(def[tab]).toBeUndefined();
+    }
+  });
+
+  it("carries the install step's labels and icons, so the picker and the step show the same machines", () => {
+    const install = visible(card, "self-hosted").find((s) => s.id === "install")!;
+    for (const m of card.machines!) {
+      const v = install.variants!.find((x) => x.id === m.id)!;
+      expect(m.label).toBe(v.label);
+      expect(m.icon).toBe(v.icon);
+    }
+  });
+});
+
 describe("the role step", () => {
   it.each(TABS)("%s: creates the role, grants pg_monitor and the extension in one block", (tab) => {
     const prepare = visible(card, tab).find((s) => s.id === sid(tab, "prepare"))!;

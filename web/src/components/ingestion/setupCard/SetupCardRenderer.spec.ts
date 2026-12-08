@@ -29,6 +29,7 @@ import { SETUP_STEPS_HOST } from "./stepsHost";
 import { SETUP_CARD_ONBOARDING, type RichCardContent, type SetupCardPresets } from "./types";
 import OCodeBlock from "@/lib/core/Code/OCodeBlock.vue";
 import OToggleGroup from "@/lib/core/ToggleGroup/OToggleGroup.vue";
+import OToggleGroupItem from "@/lib/core/ToggleGroup/OToggleGroupItem.vue";
 import OStep from "@/lib/navigation/Stepper/OStep.vue";
 import OStepper from "@/lib/navigation/Stepper/OStepper.vue";
 import linuxCard from "./content/linux";
@@ -1488,6 +1489,106 @@ describe("SetupCardRenderer — hosting tabs", () => {
     await router.push({ path: "/", query: { hosting: "nope" } });
     wrapper = mountCard(HOSTED);
     expect(stepIds()).toContain("logging");
+  });
+
+  describe("machine picker", () => {
+    const MACHINES: RichCardContent = {
+      ...HOSTED,
+      hostings: [
+        { ...HOSTED.hostings![0], placementHint: "Usually the database server itself." },
+        {
+          ...HOSTED.hostings![1],
+          placementHint: "A VM in the same VPC.",
+          defaultMachine: "docker",
+        },
+      ],
+      machines: [
+        { id: "linux", label: "Linux", icon: "/linux.png" },
+        { id: "docker", label: "Docker", modes: ["manual"] },
+      ],
+      steps: HOSTED.steps.map((s) =>
+        s.id === "run"
+          ? {
+              ...s,
+              variantGroup: "os",
+              variants: [
+                { id: "linux", label: "Linux", code: { lang: "bash", raw: "run --linux" } },
+                { id: "docker", label: "Docker", code: { lang: "bash", raw: "docker run app" } },
+              ],
+            }
+          : s,
+      ),
+    };
+    const picker = () => wrapper.find('[data-test="setup-card-machines"]');
+    const pickMachine = (id: string) =>
+      picker().findComponent(OToggleGroup).vm.$emit("update:modelValue", id);
+    const hint = () => wrapper.find('[data-test="setup-card-placement-hint"]');
+    const modeItem = (id: string) =>
+      wrapper
+        .find('[data-test="ai-setup-mode-tabs"]')
+        .findAllComponents(OToggleGroupItem)
+        .find((c) => c.props("value") === id)!;
+    const stepCode = (id: string) =>
+      wrapper.find(`[data-test="ai-step-${id}"]`).findComponent(OCodeBlock).props("code");
+
+    it("renders the picker with the tab's placement hint and leaves a card without machines alone", () => {
+      wrapper = mountCard(HOSTED);
+      expect(picker().exists()).toBe(false);
+      wrapper.unmount();
+
+      wrapper = mountCard(MACHINES);
+      expect(picker().text()).toContain("Where will the collector run?");
+      expect(picker().find('[data-test="setup-card-machine-linux"] img').attributes("src")).toBe(
+        "/linux.png",
+      );
+      expect(hint().text()).toBe("Usually the database server itself.");
+    });
+
+    it("drives the grouped steps' code and hides their own toggle", async () => {
+      wrapper = mountCard(MACHINES);
+      await pickMode("manual");
+      const run = () => wrapper.find('[data-test="ai-step-run"]');
+      expect(run().find('[data-test="ai-variant-tabs"]').exists()).toBe(false);
+      expect(stepCode("run")).toBe("run --linux");
+      pickMachine("docker");
+      await flushPromises();
+      expect(stepCode("run")).toBe("docker run app");
+    });
+
+    it("disables the installer path for a manual-only machine and switches to the manual steps", async () => {
+      wrapper = mountCard(MACHINES);
+      expect(stepIds()).toContain("quick");
+      expect(modeItem("auto").props("disabled")).toBe(false);
+      pickMachine("docker");
+      await flushPromises();
+      expect(modeItem("auto").props("disabled")).toBe(true);
+      expect(wrapper.find('[data-test="ai-setup-mode-reason"]').text()).toContain(
+        "one-command installer needs a Linux or macOS host",
+      );
+      expect(stepIds()).toEqual(["grant", "logging", "run", "verify"]);
+      // Back on a machine that supports it, the user's earlier choice (automatic) returns.
+      pickMachine("linux");
+      await flushPromises();
+      expect(wrapper.find('[data-test="ai-setup-mode-reason"]').exists()).toBe(false);
+      expect(stepIds()).toEqual(["grant", "logging", "quick", "verify"]);
+    });
+
+    it("applies a tab's default machine on first visit but never over an explicit pick", async () => {
+      wrapper = mountCard(MACHINES);
+      await pickMode("manual");
+      expect(stepCode("run")).toBe("run --linux");
+      await pickHosting("rds");
+      expect(stepCode("run")).toBe("docker run app");
+      expect(hint().text()).toBe("A VM in the same VPC.");
+      wrapper.unmount();
+
+      wrapper = mountCard(MACHINES);
+      await pickMode("manual");
+      pickMachine("linux");
+      await flushPromises();
+      await pickHosting("rds");
+      expect(stepCode("run")).toBe("run --linux");
+    });
   });
 });
 

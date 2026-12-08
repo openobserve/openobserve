@@ -27,6 +27,7 @@ import type {
   RichCardContent,
   RichCardHosting,
   RichCardInput,
+  RichCardMachine,
   RichCardStep,
   RichCardStepVariant,
 } from "../types";
@@ -221,6 +222,7 @@ function hostings(t: TranslateFn): PgHosting[] {
         labelKey: "ingestion.setupCard.hostingSelfHosted",
         icon: getImageURL("images/common/linux.svg"),
         descriptionKey: "ingestion.setupCard.pgHostingSelfHostedDesc",
+        placementHintKey: "ingestion.setupCard.pgPlacementSelfHosted",
       },
       hostId: "host",
       hostDefault: "localhost",
@@ -258,6 +260,8 @@ function hostings(t: TranslateFn): PgHosting[] {
         label: raw("Docker"),
         icon: tool.docker,
         descriptionKey: "ingestion.setupCard.pgHostingDockerDesc",
+        placementHintKey: "ingestion.setupCard.pgPlacementDocker",
+        defaultMachine: "docker",
       },
       hostId: "host",
       hostDefault: "localhost",
@@ -301,6 +305,8 @@ ${pgLogSettingsDockerFlags()}`),
         label: raw("Kubernetes"),
         icon: k8sLogo,
         descriptionKey: "ingestion.setupCard.pgHostingKubernetesDesc",
+        placementHintKey: "ingestion.setupCard.pgPlacementKubernetes",
+        defaultMachine: "kubernetes",
       },
       hostId: "k8sHost",
       hostDefault: "postgres-rw.default.svc",
@@ -353,6 +359,7 @@ ${pgLogSettingsDockerFlags()}`),
         label: raw("Amazon RDS"),
         icon: aws,
         descriptionKey: "ingestion.setupCard.pgHostingRdsDesc",
+        placementHintKey: "ingestion.setupCard.pgPlacementAws",
       },
       "rdsHost",
       "mydb.abc123xyz.us-east-1.rds.amazonaws.com",
@@ -386,6 +393,7 @@ aws rds reboot-db-instance --db-instance-identifier {rdsInstance}`),
         label: raw("Amazon Aurora"),
         icon: aws,
         descriptionKey: "ingestion.setupCard.pgHostingAuroraDesc",
+        placementHintKey: "ingestion.setupCard.pgPlacementAws",
       },
       "auroraHost",
       "mydb-instance-1.abc123xyz.us-east-1.rds.amazonaws.com",
@@ -419,6 +427,7 @@ aws rds reboot-db-instance --db-instance-identifier {auroraInstance}`),
         label: raw("Google Cloud SQL"),
         icon: gcp,
         descriptionKey: "ingestion.setupCard.pgHostingCloudSqlDesc",
+        placementHintKey: "ingestion.setupCard.pgPlacementGcp",
       },
       "cloudSqlHost",
       "10.20.30.40",
@@ -444,6 +453,7 @@ gcloud sql instances patch {cloudSqlInstance} \\
         label: raw("AlloyDB"),
         icon: gcp,
         descriptionKey: "ingestion.setupCard.pgHostingAlloydbDesc",
+        placementHintKey: "ingestion.setupCard.pgPlacementGcp",
       },
       "alloydbHost",
       "10.20.30.40",
@@ -483,6 +493,7 @@ gcloud alloydb instances update {alloydbInstance} \\
         label: raw("Azure Database"),
         icon: getImageURL("images/ingestion/azure.png"),
         descriptionKey: "ingestion.setupCard.pgHostingAzureDesc",
+        placementHintKey: "ingestion.setupCard.pgPlacementAzure",
       },
       "azureHost",
       "myserver.postgres.database.azure.com",
@@ -571,6 +582,27 @@ EOF
 kubectl -n ${K8S_NAMESPACE} rollout restart deployment/${COLLECTOR_NAME}`,
   };
 };
+
+// install.sh is a systemd/launchd script, so the one-command path exists only on Linux and macOS.
+const MANUAL_ONLY_MACHINES = new Set(["windows-amd64", "docker", "kubernetes"]);
+
+/** The picker's ids ARE the "os" variant ids, taken from the install step so the two can never drift. */
+const collectorMachines = (t: TranslateFn): RichCardMachine[] =>
+  (collectorInstallStep(t, DBM_CONTRIB_VERSION, { containers: true }).variants ?? []).flatMap(
+    (v) =>
+      "variants" in v
+        ? []
+        : [
+            {
+              id: v.id,
+              label: v.label,
+              labelKey: v.labelKey,
+              icon: v.icon,
+              iconInvertDark: v.iconInvertDark,
+              modes: MANUAL_ONLY_MACHINES.has(v.id) ? ["manual" as const] : undefined,
+            },
+          ],
+  );
 
 export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): RichCardContent {
   const H = hostings(t);
@@ -730,6 +762,7 @@ export default function postgresCard(subs: CardSubstitutions, t: TranslateFn): R
       metaBadges: [t("common.metrics"), t("common.logs")],
     },
     hostings: H.map((h) => h.tab),
+    machines: collectorMachines(t),
     setupModes: DB_SETUP_MODES,
     steps: [
       ...H.map(prepareStep),

@@ -18,6 +18,11 @@
 //                 link straight to a hosting.
 //   P1 inputs     The endpoint typed on a managed tab flows into the psql
 //                 command; a stale command is the most-copied wrong thing.
+//   P0 machine    "Where will the collector run?" is asked once, at the top.
+//                 install.sh only runs on Linux/macOS, so picking Windows must
+//                 disable the Automatic path and show the Windows install
+//                 command; a Kubernetes-hosted database pre-selects the
+//                 in-cluster collector.
 //
 // DATA DEPENDENCY: none. The card is static content; nothing is ingested.
 
@@ -90,6 +95,27 @@ test.describe('Database Monitoring — Postgres setup card', () => {
     await card.navigate({ query: { hosting: 'rds' } });
     await card.expectHostingSelected('rds');
     await expect(card.checkStep).toBeVisible();
+  });
+
+  test('P0: picking Windows disables Automatic and shows the Windows install command', {
+    tag: ['@dbm', '@ingestion', '@P0', '@all'],
+  }, async () => {
+    await card.navigate();
+    await expect(card.machines).toBeVisible();
+    await expect(card.placementHint).not.toBeEmpty();
+    await card.selectMachine('windows-amd64');
+    await expect(card.modeAuto).toBeDisabled();
+    await expect(card.step('self-hosted', 'install')).toBeVisible();
+    await expect(card.stepCode('self-hosted', 'install')).toContainText('windows');
+  });
+
+  test('P0: a Kubernetes-hosted database pre-selects the in-cluster collector', {
+    tag: ['@dbm', '@ingestion', '@P0', '@all'],
+  }, async () => {
+    await card.navigate({ query: { hosting: 'kubernetes' } });
+    await card.expectMachineSelected('kubernetes');
+    await expect(card.placementHint).toContainText('cluster');
+    await expect(card.stepCode('kubernetes', 'install')).toContainText('kubectl');
   });
 
   test('P1: the RDS endpoint typed into the role step flows into its psql command', {

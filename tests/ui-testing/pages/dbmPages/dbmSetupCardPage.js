@@ -37,6 +37,10 @@ export class DbmSetupCardPage {
     this.hostingDesc = page.locator('[data-test="setup-card-hosting-desc"]');
     this.modeToggle = page.locator('[data-test="ai-setup-mode-tabs"]');
     this.modeManual = page.locator('[data-test="ai-setup-mode-manual"]');
+    this.modeAuto = page.locator('[data-test="ai-setup-mode-auto"]');
+    // "Where will the collector run?" — one card-level picker that drives the "os" variants below.
+    this.machines = page.locator('[data-test="setup-card-machines"]');
+    this.placementHint = page.locator('[data-test="setup-card-placement-hint"]');
 
     // Log-file steps: only the tabs where a collector can tail the server log.
     this.autoExplainStep = page.locator('[data-test="ai-step-dbm-auto-explain"]');
@@ -46,6 +50,20 @@ export class DbmSetupCardPage {
 
   hostingTab(id) {
     return this.page.locator(`[data-test="setup-card-hosting-${id}"]`);
+  }
+
+  machine(id) {
+    return this.page.locator(`[data-test="setup-card-machine-${id}"]`);
+  }
+
+  async selectMachine(id) {
+    await this.machine(id).click();
+    await this.expectMachineSelected(id);
+  }
+
+  // The machine picker is a toggle group, so its pressed state is aria-pressed, not the tab bar's data-state.
+  async expectMachineSelected(id) {
+    await expect(this.machine(id)).toHaveAttribute('aria-pressed', 'true');
   }
 
   /** Step id for `base` on `tab` — the base id alone on self-hosted. */

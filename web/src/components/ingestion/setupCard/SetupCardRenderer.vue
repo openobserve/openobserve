@@ -66,6 +66,7 @@ import {
   type RichCardContent,
   type RichCardHosting,
   type RichCardInput,
+  type RichCardMachine,
   type RichCardSetupMode,
   type RichCardStep,
   type RichCardStepVariant,
@@ -173,6 +174,7 @@ const selectedHosting = computed(() => hostings.value.find((hs) => hs.id === hos
 const selectHosting = (id: unknown) => {
   if (String(id) === hosting.value) return;
   hosting.value = String(id);
+  applyDefaultMachine();
   emit("hosting-change", hosting.value);
 };
 const inHosting = (section: { hostings?: string[] }) =>
@@ -181,6 +183,39 @@ const hostingLabel = (hs: RichCardHosting): I18nText =>
   hs.labelKey ? t(hs.labelKey) : (hs.label ?? raw(""));
 const hostingDescription = (hs?: RichCardHosting): I18nText =>
   hs?.descriptionKey ? t(hs.descriptionKey) : (hs?.description ?? raw(""));
+const placementHint = (hs?: RichCardHosting): I18nText =>
+  hs?.placementHintKey ? t(hs.placementHintKey) : (hs?.placementHint ?? raw(""));
+
+// ── machine picker (optional) ────────────────────────────────────────────────
+// The picker IS the shared variant selection of `machineGroup`, so grouped steps follow it without their own toggle.
+const machines = computed(() => props.content.machines ?? []);
+const machineGroup = computed(() => props.content.machineGroup ?? "os");
+// A tab's default machine applies only until the user has chosen one themselves.
+const machinePicked = ref(false);
+const machine = computed<string | undefined>(() =>
+  machines.value.length
+    ? (variantSel.value[machineGroup.value] ?? machines.value[0]?.id)
+    : undefined,
+);
+const selectedMachine = computed(() => machines.value.find((m) => m.id === machine.value));
+const selectMachine = (id: unknown) => {
+  machinePicked.value = true;
+  selectVariant(machineGroup.value, id);
+};
+// The pick is written into the shared selection, so the picker and its steps cannot disagree on a first variant.
+function applyDefaultMachine() {
+  if (machinePicked.value || !machines.value.length) return;
+  const wanted = selectedHosting.value?.defaultMachine;
+  const next = machines.value.some((m) => m.id === wanted)
+    ? wanted
+    : (variantSel.value[machineGroup.value] ?? machines.value[0]?.id);
+  if (next && next !== variantSel.value[machineGroup.value])
+    selectVariant(machineGroup.value, next);
+}
+const machineLabel = (m: RichCardMachine): I18nText =>
+  m.labelKey ? t(m.labelKey) : (m.label ?? raw(""));
+const hidesOwnToggle = (step: RichCardStep) =>
+  !!machines.value.length && step.variantGroup === machineGroup.value;
 
 // ── setup mode (optional) ────────────────────────────────────────────────────
 // Completion and the active step read visibleSteps, so a hidden mode's or hosting's steps never block progress.
@@ -190,11 +225,19 @@ const hasAutoPath = computed(() =>
   props.content.steps.some((s) => s.mode === "auto" && inHosting(s)),
 );
 const showModeToggle = computed(() => !!props.content.setupModes?.length && hasAutoPath.value);
-const effectiveMode = computed<SetupMode | undefined>(() =>
-  !hasAutoPath.value && props.content.setupModes?.some((m) => m.id === "manual")
-    ? "manual"
-    : setupMode.value,
+const modeAllowed = (id: SetupMode) =>
+  !selectedMachine.value?.modes || selectedMachine.value.modes.includes(id);
+const machineBlocksMode = computed(() =>
+  (props.content.setupModes ?? []).some((m) => !modeAllowed(m.id)),
 );
+const effectiveMode = computed<SetupMode | undefined>(() => {
+  const modes = props.content.setupModes ?? [];
+  if (!hasAutoPath.value && modes.some((m) => m.id === "manual")) return "manual";
+  if (setupMode.value && !modeAllowed(setupMode.value)) {
+    return modes.find((m) => modeAllowed(m.id))?.id ?? setupMode.value;
+  }
+  return setupMode.value;
+});
 const inMode = (step: RichCardStep) =>
   !props.content.setupModes?.length || !step.mode || step.mode === effectiveMode.value;
 const visibleSteps = computed(() => props.content.steps.filter((s) => inMode(s) && inHosting(s)));
@@ -398,6 +441,7 @@ const activeVariant = (step: RichCardStep): RichCardStepVariant | undefined => {
 const selectVariant = (key: string, variantId: unknown) => {
   variantSel.value = { ...variantSel.value, [key]: String(variantId) };
 };
+applyDefaultMachine();
 const displayCode = (step: RichCardStep) =>
   step.variants?.length ? activeVariant(step)?.code : step.code;
 // copy writes `raw`, so a token block shown before the token is known hands out a 401 credential
@@ -769,6 +813,42 @@ function fireConfetti() {
         </p>
       </div>
 
+      <!-- Machine picker — one answer drives every grouped step and gates the installer path -->
+      <div v-if="machines.length" class="mb-5" data-test="setup-card-machines">
+        <p class="text-text-secondary mb-2 text-xs">
+          {{ t("ingestion.setupCard.machinePickerLabel") }}
+        </p>
+        <div class="variant-tabs mb-0">
+          <OToggleGroup :model-value="machine" @update:model-value="selectMachine">
+            <OToggleGroupItem
+              v-for="m in machines"
+              :key="m.id"
+              :value="m.id"
+              size="sm"
+              :data-test="`setup-card-machine-${m.id}`"
+            >
+              <template v-if="m.icon" #icon-left>
+                <img
+                  :src="m.icon"
+                  alt=""
+                  aria-hidden="true"
+                  class="variant-icon"
+                  :class="{ 'variant-icon-invert': m.iconInvertDark }"
+                />
+              </template>
+              {{ machineLabel(m) }}
+            </OToggleGroupItem>
+          </OToggleGroup>
+        </div>
+        <p
+          v-if="placementHint(selectedHosting)"
+          class="text-text-secondary mt-2 text-sm"
+          data-test="setup-card-placement-hint"
+        >
+          {{ placementHint(selectedHosting) }}
+        </p>
+      </div>
+
       <div
         v-if="showModeToggle"
         ref="setupModeTabs"
@@ -781,11 +861,23 @@ function fireConfetti() {
             :key="m.id"
             :value="m.id"
             size="sm"
+            :disabled="!modeAllowed(m.id)"
+            focusable-unavailable
+            :tooltip="
+              modeAllowed(m.id) ? undefined : t('ingestion.setupCard.modeNeedsOtherMachine')
+            "
             :data-test="`ai-setup-mode-${m.id}`"
           >
             {{ setupModeLabel(m) }}
           </OToggleGroupItem>
         </OToggleGroup>
+        <p
+          v-if="machineBlocksMode"
+          class="text-text-secondary mt-2 text-xs"
+          data-test="ai-setup-mode-reason"
+        >
+          {{ t("ingestion.setupCard.modeNeedsOtherMachine") }}
+        </p>
       </div>
 
       <!-- Steps — lib OStepper in expanded (checklist) mode: all panels visible,
@@ -848,7 +940,9 @@ function fireConfetti() {
                  code block below. Hidden on follower steps (variantToggle:false),
                  which instead follow their group's selection. -->
               <div
-                v-if="step.variants?.length && step.variantToggle !== false"
+                v-if="
+                  step.variants?.length && step.variantToggle !== false && !hidesOwnToggle(step)
+                "
                 class="variant-tabs"
                 data-test="ai-variant-tabs"
               >
