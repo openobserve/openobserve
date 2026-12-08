@@ -63,6 +63,7 @@
                       type="number"
                       :min="1"
                       :aria-label="t('common.duration')"
+                      @update:model-value="updateCustomValue"
                     />
                   </div>
                   <div class="flex flex-col">
@@ -236,6 +237,12 @@ const setRelativeDate = (period: RelativePeriod, item: number) => {
 const updateCustomPeriod = (newPeriod: SelectModelValue | string) => {
   picker.data.selectedDate.relative.label = getPeriodLabelFromValue(newPeriod);
   emit("update:modelValue", `${picker.data.selectedDate.relative.value}${newPeriod}`);
+};
+
+const updateCustomValue = (value: string | number) => {
+  const count = Number(value);
+  if (value === "" || !Number.isInteger(count) || count < 1) return;
+  emit("update:modelValue", `${count}${picker.data.selectedDate.relative.period}`);
 };
 
 // Display the current selected offset
