@@ -2719,4 +2719,170 @@ describe("ServiceGraph.vue - Cache Invalidation & Data Refresh", () => {
       expect(wrapper.vm.selectedNode.service_type).toBe("database");
     });
   });
+
+  describe("chart event cost", () => {
+    const frame = () => new Promise((r) => setTimeout(r, 40));
+
+    // A stand-in ECharts instance: graph nodes keep [x, y] layouts, tree nodes {x, y}.
+    const makeChart = (layouts: Array<[number, number] | { x: number; y: number }>) => {
+      const handlers: Record<string, Array<(p?: any) => void>> = {};
+      const zrHandlers: Record<string, (e: any) => void> = {};
+      const identity = (x: number, y: number) => [x, y];
+      const dom = document.createElement("div");
+      const seriesGroup: any = {
+        type: "group",
+        transformCoordToLocal: identity,
+        children: () => [],
+      };
+      const nodeEl = { type: "group", parent: seriesGroup };
+      const getItemLayout = vi.fn((i: number) => layouts[i]);
+      const data = {
+        count: () => layouts.length,
+        getItemLayout,
+        getName: (i: number) => ["service-a", "service-b"][i],
+        get: () => 1000,
+        getItemGraphicEl: () => nodeEl,
+      };
+      const chart = {
+        getZr: () => ({
+          on: (name: string, fn: (e: any) => void) => (zrHandlers[name] = fn),
+          off: vi.fn(),
+          storage: { getRoots: () => [] },
+        }),
+        getDom: () => dom,
+        getModel: () => ({ getSeriesByIndex: () => ({ getData: () => data }) }),
+        on: (name: string, fn: () => void) => (handlers[name] ||= []).push(fn),
+        off: (name: string, fn: () => void) =>
+          (handlers[name] = (handlers[name] || []).filter((h) => h !== fn)),
+        dispatchAction: vi.fn(),
+        setOption: vi.fn(),
+      };
+      const fire = (name: string, payload?: any) =>
+        (handlers[name] || []).forEach((fn) => fn(payload));
+      const move = (x: number, y: number) => zrHandlers.mousemove({ offsetX: x, offsetY: y });
+      return { chart, dom, fire, move, getItemLayout };
+    };
+
+    // A prop, not the shared store, so instances other tests left mounted do not re-render.
+    const mountWith = async (chart: any, props = {}) => {
+      wrapper = createWrapper({}, props, {
+        ChartRenderer: defineComponent({
+          setup(_, { expose }) {
+            expose({ chart });
+            return () => h("div");
+          },
+        }),
+      });
+      await flushPromises();
+      wrapper.vm.chartKey++;
+      await flushPromises();
+      await new Promise((r) => setTimeout(r, 400));
+    };
+
+    it("clears the pan-blocking cursor when it is armed, not on every render", async () => {
+      const fake = makeChart([]);
+      await mountWith(fake.chart);
+      const cursorCalls = () =>
+        fake.chart.dispatchAction.mock.calls.filter(([a]) => a.type === "takeGlobalCursor");
+      const before = cursorCalls().length;
+
+      fake.fire("finished");
+      fake.fire("globalcursortaken", { key: "dataZoomSelect", dataZoomSelectActive: false });
+      expect(cursorCalls()).toHaveLength(before);
+
+      fake.fire("globalcursortaken", { key: "dataZoomSelect", dataZoomSelectActive: true });
+      expect(cursorCalls()).toHaveLength(before + 1);
+      expect(cursorCalls().at(-1)![0]).toEqual({
+        type: "takeGlobalCursor",
+        key: "dataZoomSelect",
+        dataZoomSelectActive: false,
+      });
+    });
+
+    it("applies one edge restyle per dispatch and skips the node already shown", async () => {
+      const fake = makeChart([
+        [0, 0],
+        [100, 0],
+      ]);
+      await mountWith(fake.chart, { vizType: "graph" });
+      fake.chart.setOption.mockClear();
+
+      fake.fire("mouseover", { dataType: "node", data: { id: "service-a" } });
+      fake.fire("mouseout", { dataType: "node" });
+      fake.fire("mouseover", { dataType: "node", data: { id: "service-b" } });
+      await frame();
+
+      expect(fake.chart.setOption).toHaveBeenCalledTimes(1);
+      const [option, flags] = fake.chart.setOption.mock.calls[0];
+      expect(flags).toEqual({ notMerge: false, lazyUpdate: false });
+      expect(option.series[0].links).toEqual([
+        {
+          source: "service-a",
+          target: "service-b",
+          tooltip: { show: false },
+          lineStyle: { width: 4, type: "dashed", opacity: 1 },
+        },
+      ]);
+
+      fake.fire("mouseout", { dataType: "node" });
+      fake.fire("mouseover", { dataType: "node", data: { id: "service-b" } });
+      await frame();
+      expect(fake.chart.setOption).toHaveBeenCalledTimes(1);
+    });
+
+    it("hides a graph edge tooltip on mouse move without hit-testing the nodes", async () => {
+      const fake = makeChart([
+        [0, 0],
+        [100, 0],
+      ]);
+      await mountWith(fake.chart, { vizType: "graph" });
+      const tooltip = fake.dom.lastElementChild as HTMLElement;
+
+      fake.fire("mouseover", {
+        dataType: "edge",
+        data: { source: "service-a", target: "service-b" },
+        event: { offsetX: 50, offsetY: 0 },
+      });
+      expect(tooltip.style.display).toBe("block");
+
+      fake.move(50, 0);
+      await new Promise((r) => setTimeout(r, 150));
+      expect(tooltip.style.display).toBe("none");
+      expect(fake.getItemLayout).not.toHaveBeenCalled();
+    });
+
+    it("keeps the tree tooltip content while the pointer stays on one node", async () => {
+      const fake = makeChart([
+        { x: 0, y: 0 },
+        { x: 400, y: 0 },
+      ]);
+      await mountWith(fake.chart);
+      const tooltip = fake.dom.lastElementChild as HTMLElement;
+
+      fake.move(0, 0);
+      const content = tooltip.firstChild;
+      expect(tooltip.innerHTML).toContain("service-a");
+      await frame();
+      fake.move(5, 5);
+      await frame();
+
+      expect(tooltip.style.display).toBe("block");
+      expect(tooltip.firstChild).toBe(content);
+    });
+
+    it("does not refetch when the picker re-stamps the same relative window", async () => {
+      wrapper = createWrapper();
+      await flushPromises();
+      const loadedKey = wrapper.vm.chartKey;
+
+      mockSearchObj.data.datetime.startTime = Date.now() - 3500000;
+      mockSearchObj.data.datetime.endTime = Date.now();
+      await flushPromises();
+      expect(wrapper.vm.chartKey).toBe(loadedKey);
+
+      mockSearchObj.data.datetime.relativeTimePeriod = "1h";
+      await flushPromises();
+      expect(wrapper.vm.chartKey).toBe(loadedKey + 1);
+    });
+  });
 });
