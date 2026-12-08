@@ -91,6 +91,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :loading="!menuReady"
         :mini-mode="miniMode"
         @menu-hover="handleMenuHover"
+        @focusin="prefetchMenuTarget"
+        @pointerdown="prefetchMenuTarget"
       />
 
       <!-- Not seamless: the scrim gives tap-outside-to-close a target. -->
@@ -133,6 +135,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             :flat="store.state.solutionMode === 'security'"
             :visible="true"
             @menu-hover="handleMenuHover"
+            @focusin="prefetchMenuTarget"
+            @pointerdown="prefetchMenuTarget"
           />
         </div>
       </ODrawer>
@@ -166,7 +170,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 @open="firstDataNotice.open"
                 @dismiss="firstDataNotice.dismiss"
               />
-              <!-- Enter-only fade, skipped on a return; the body's slide lives in OPageLayout so the header stays put. -->
+              <!-- Enter-only fade, skipped on a return. -->
               <FeatureLockBoundary :feature="lockedFeature">
                 <SecurityPageGate v-if="securityGated" />
                 <router-view v-else v-slot="{ Component }">
@@ -182,15 +186,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 </router-view>
               </FeatureLockBoundary>
             </div>
+            <!-- Same box and skeleton as a loading page, so the hand-off to the page frame does not jump. -->
             <div
               v-else
               data-test="main-content-pending"
-              class="flex h-full flex-1 flex-col gap-3 overflow-hidden p-4"
+              :class="['o2-content-scroll h-full flex-1 overflow-y-auto', ASSISTANT_INSET_CLASSES]"
             >
-              <span role="status" class="sr-only">{{ t("components.skeleton.loading") }}</span>
-              <OSkeleton type="text" class="h-6 w-48" aria-hidden="true" />
-              <OSkeleton class="h-8 w-full" aria-hidden="true" />
-              <OSkeleton v-for="n in 8" :key="n" class="h-9 w-full" aria-hidden="true" />
+              <RoutePageSkeleton class="h-full" />
             </div>
           </div>
         </main>
@@ -318,7 +320,6 @@ import EditorDraftSignOutDialog from "@/components/common/drafts/EditorDraftSign
 import { signOutDraftsToConfirm, signOutThroughLeaveGuards } from "@/utils/drafts/signOutFlow";
 import ODrawer from "@/lib/overlay/Drawer/ODrawer.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
-import OSkeleton from "@/lib/feedback/Skeleton/OSkeleton.vue";
 import { confirmLeave, releaseLeave } from "@/lib/forms/SaveBar/useLeaveGuard";
 import { switchOrganization, toOrganizationOption } from "@/utils/organizationSwitch";
 import useBreakpoint from "@/composables/useBreakpoint";
@@ -346,6 +347,7 @@ import PasswordExpiryBanner from "@/components/common/PasswordExpiryBanner.vue";
 import LicenseExpiryBanner from "@/enterprise/components/billings/LicenseExpiryBanner.vue";
 import LicenseSearchBanner from "@/enterprise/components/billings/LicenseSearchBanner.vue";
 import useRoutePrefetch from "@/composables/useRoutePrefetch";
+import RoutePageSkeleton from "@/layouts/RoutePageSkeleton.vue";
 import { toast, dismissAll } from "@/lib/feedback/Toast/useToast";
 import { purgeOrgQueries, queryClient } from "@/composables/query/queryClient";
 import {
@@ -406,7 +408,7 @@ export default defineComponent({
     SampleDataProgressDock,
     ODrawer,
     OButton,
-    OSkeleton,
+    RoutePageSkeleton,
     FirstDataNotice,
     EditorDraftSignOutDialog,
     FeatureLockBoundary,
@@ -486,12 +488,12 @@ export default defineComponent({
     const { t } = useI18nTyped();
     // Once, here: the mixin calls inject() and onMounted(), which outside setup() warn and do nothing.
     const layoutMixin = mainLayoutMixin.setup();
-    const {
-      enterClass: routeEnterClass,
-      forgetKeptViews,
-      entering: routeEntering,
-    } = useRouteEnterFade(router, KEPT_ALIVE_VIEWS);
-    provide(PAGE_ENTRANCE_KEY, routeEntering);
+    const { enterClass: routeEnterClass, forgetKeptViews } = useRouteEnterFade(
+      router,
+      KEPT_ALIVE_VIEWS,
+    );
+    // The route view's short fade is the only page entrance; a second body slide made each click feel slower.
+    provide(PAGE_ENTRANCE_KEY, () => false);
     const miniMode = ref(false);
     const signOutDraftsOpen = ref(false);
     const signOutDraftCount = ref(0);
@@ -1864,6 +1866,13 @@ export default defineComponent({
       prefetchRoute(routePath);
     };
 
+    // Keyboard focus and the press itself start the download too, ahead of the click.
+    const prefetchMenuTarget = (event: Event) => {
+      const href = (event.target as Element | null)?.closest?.("a[href]")?.getAttribute("href");
+      const base = router.options.history.base;
+      if (href) prefetchRoute(href.startsWith(base) ? href.slice(base.length) || "/" : href);
+    };
+
     // Sync the user-clicked org with the selected org
     watch(
       selectedOrg,
@@ -1961,6 +1970,7 @@ export default defineComponent({
       openShortcutsList,
       isPredefinedThemesOpen,
       handleMenuHover,
+      prefetchMenuTarget,
     };
   },
   computed: {
