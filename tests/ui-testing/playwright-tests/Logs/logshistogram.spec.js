@@ -347,7 +347,6 @@ test.describe("Logs histogram for a range under 10 seconds", () => {
     expect(xs.slice(1).map((x, i) => x - xs[i]).filter((d) => d !== 1000), 'Precondition: zero-fill drew contiguous 1 s buckets').toEqual([]);
     expect(buckets.filter(([, y]) => y > 0), 'Precondition: each row sits in its own 1 s bucket').toEqual(ROW_OFFSETS.mid.map((off) => [start + off, 1]));
 
-    test.fail(true, 'openobserve#17656 (open): the zero-fill anchors on the next minute, so buckets run past the range end');
     expect(xs.filter((x) => x < start || x >= start + SPAN_MS), 'every bucket lies inside the selected range').toEqual([]);
     expect(xs, 'the range-start bucket is drawn').toContain(start);
   });
@@ -359,7 +358,6 @@ test.describe("Logs histogram for a range under 10 seconds", () => {
     const buckets = await pm.logsActionsPage.openOneSecondWindow(pm.logsPage, STREAM, start, SPAN_MS, 2);
     expect(buckets.filter(([, y]) => y > 0), 'Precondition: each row sits in its own 1 s bucket').toEqual(ROW_OFFSETS.minute59.map((off) => [start + off, 1]));
 
-    test.fail(true, 'openobserve#17656 (open): minute :59 makes the zero-fill anchor invalid, so no empty bucket is drawn');
     const xs = buckets.map(([x]) => x);
     expect(xs.slice(1).map((x, i) => x - xs[i]).filter((d) => d !== 1000), 'empty buckets fill the gaps at 1 s steps').toEqual([]);
     expect(buckets.length, 'one bucket per second of the range').toBeGreaterThanOrEqual(8);
