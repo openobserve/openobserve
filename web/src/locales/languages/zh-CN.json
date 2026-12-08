@@ -18143,6 +18143,7 @@
       "values": "字段值",
       "rum": "RUM",
       "insights": "洞察",
+      "telemetryAdvisor": "Telemetry Advisor",
       "other": "其他"
     },
     "noUser": "无用户"

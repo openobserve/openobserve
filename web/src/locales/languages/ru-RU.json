@@ -18143,6 +18143,7 @@
       "values": "Значения полей",
       "rum": "RUM",
       "insights": "Аналитика",
+      "telemetryAdvisor": "Telemetry Advisor",
       "other": "Другое"
     },
     "noUser": "Нет пользователя"

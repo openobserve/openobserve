@@ -18141,6 +18141,7 @@
       "values": "Field values",
       "rum": "RUM",
       "insights": "Insights",
+      "telemetryAdvisor": "Telemetry Advisor",
       "other": "Other"
     },
     "noUser": "No user"

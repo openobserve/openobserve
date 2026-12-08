@@ -61,6 +61,7 @@ describe("queryRows", () => {
     expect(toRow(status({ search_type: "_values" })).source).toBe("values");
     expect(toRow(status({ search_type: "derivedstream" })).source).toBe("derived_stream");
     expect(toRow(status({ search_type: "searchjob" })).source).toBe("search_job");
+    expect(toRow(status({ search_type: "telemetry_advisor" })).source).toBe("telemetry_advisor");
     expect(toRow(status({ search_type: "constructor" })).source).toBe("other");
     expect(toRow(status({ search_type: "future_kind" })).source).toBe("other");
     expect(toRow(status({ search_type: undefined })).source).toBe("other");
@@ -109,21 +110,28 @@ describe("queryRows", () => {
     expect(shortDuration(0)).toBe("0s");
   });
 
-  it("searches user, org, trace id, SQL and source, case-insensitively", () => {
+  it("searches user, org, trace id, SQL, source, work group and stream type", () => {
     const rows = [
       toRow(
         status({
           trace_id: "abc",
+          stream_type: "traces",
           query: { sql: "SELECT * FROM nginx", start_time: 0, end_time: 0 },
         }),
       ),
-      toRow(status({ trace_id: "def", user_id: "b@x.com" })),
+      toRow(status({ trace_id: "def", user_id: "b@x.com", work_group: "long" })),
     ];
 
     expect(scopeRows(rows, { search: "NGINX", sources: [] }).map((r) => r.trace_id)).toEqual([
       "abc",
     ]);
     expect(scopeRows(rows, { search: "b@x", sources: [] }).map((r) => r.trace_id)).toEqual(["def"]);
+    expect(scopeRows(rows, { search: "LONG", sources: [] }).map((r) => r.trace_id)).toEqual([
+      "def",
+    ]);
+    expect(scopeRows(rows, { search: "traces", sources: [] }).map((r) => r.trace_id)).toEqual([
+      "abc",
+    ]);
   });
 
   it("ORs the state chips within the search and source scope", () => {

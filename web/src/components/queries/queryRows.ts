@@ -30,6 +30,7 @@ export const QUERY_SOURCES = [
   "values",
   "rum",
   "insights",
+  "telemetry_advisor",
   "other",
 ] as const;
 
@@ -184,7 +185,15 @@ export const timestampText = (micros: number, timezone?: string): string => {
 
 export const matchesState = (row: RunningQueryRow, key: QueryStateKey) => row.status === key;
 
-const SEARCHED_FIELDS = ["user_id", "org_id", "trace_id", "sql", "source_detail"] as const;
+const SEARCHED_FIELDS = [
+  "user_id",
+  "org_id",
+  "trace_id",
+  "sql",
+  "source_detail",
+  "work_group",
+  "stream_type",
+] as const;
 
 export const matchesSearch = (row: RunningQueryRow, search: string) => {
   const needle = search.trim().toLowerCase();

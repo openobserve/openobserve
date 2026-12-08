@@ -31,6 +31,7 @@ export function useQuerySourceLabel(): (source: QuerySource) => I18nText {
     values: t("queries.sourceTypes.values"),
     rum: t("queries.sourceTypes.rum"),
     insights: t("queries.sourceTypes.insights"),
+    telemetry_advisor: t("queries.sourceTypes.telemetryAdvisor"),
     other: t("queries.sourceTypes.other"),
   };
 

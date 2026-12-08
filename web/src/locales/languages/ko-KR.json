@@ -18143,6 +18143,7 @@
       "values": "필드 값",
       "rum": "RUM",
       "insights": "인사이트",
+      "telemetryAdvisor": "Telemetry Advisor",
       "other": "기타"
     },
     "noUser": "사용자 없음"
