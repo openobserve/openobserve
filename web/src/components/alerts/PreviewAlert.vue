@@ -69,6 +69,8 @@ import { promRulePreviewQuery } from "@/services/alerts.queries";
 import { queryClient } from "@/composables/query/queryClient";
 import { b64EncodeUnicode, smartDecodeVrlFunction } from "@/utils/zincutils";
 import OIcon from "@/lib/core/Icon/OIcon.vue";
+import useStreams from "@/composables/useStreams";
+import { normalizeDeclaredUnit, toO2Unit } from "@/utils/metrics/metricDefaults";
 
 let dashboardPanelData: any = null;
 
@@ -166,6 +168,7 @@ onBeforeMount(() => {
   dashboardPanelData.data.queries[0].fields.stream = props.formData.stream_name;
   dashboardPanelData.data.queries[0].fields.stream_type = props.formData.stream_type;
   dashboardPanelData.data.queries[0].customQuery = true;
+  void applyMetricUnit();
 });
 
 const chartPanelRef = ref(null);
@@ -179,6 +182,27 @@ const evaluationStatus = ref<{
 const { t } = useI18nTyped();
 
 const store = useStore();
+
+const { getStream } = useStreams(t);
+
+// A metrics stream declares its unit in metrics_meta; logs and traces keep plain numbers.
+const applyMetricUnit = async () => {
+  const { stream_name: name, stream_type: type } = props.formData;
+  const config = dashboardPanelData.data.config;
+  config.unit = "numbers";
+  config.unit_custom = null;
+  if (type !== "metrics" || !name) return;
+  const stream = await getStream(name, type, false).catch(() => null);
+  const declared = normalizeDeclaredUnit(stream?.metrics_meta?.unit);
+  if (!declared || props.formData.stream_name !== name) return;
+  const { unit, unitCustom } = toO2Unit(declared);
+  config.unit = unit;
+  config.unit_custom = unitCustom;
+};
+watch(
+  () => [props.formData.stream_name, props.formData.stream_type],
+  () => void applyMetricUnit(),
+);
 
 // Computed property to determine if histogram should be used
 // For SQL/custom with aggregations (GROUP BY), we should use histogram

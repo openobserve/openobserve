@@ -52,6 +52,11 @@ vi.mock("@/services/search", async (importOriginal) => {
   });
 });
 
+const getStreamMock = vi.hoisted(() => vi.fn());
+vi.mock("@/composables/useStreams", () => ({
+  default: () => ({ getStream: getStreamMock }),
+}));
+
 // Imported after the mock above so it resolves to the mocked module.
 import searchService from "@/services/search";
 
@@ -2805,5 +2810,24 @@ describe("PreviewAlert - schema fetch failure logging", () => {
     const { warn, err } = await failSchema({ response: { status: 500 } });
     expect(err).toHaveBeenCalledWith("Failed to fetch query schema:", expect.anything());
     expect(warn).not.toHaveBeenCalledWith("Failed to fetch query schema:", expect.anything());
+  });
+});
+
+describe("PreviewAlert metric unit", () => {
+  it("uses the unit declared in metrics_meta for a metrics stream", async () => {
+    getStreamMock.mockResolvedValue({ metrics_meta: { unit: "bytes" } });
+    const w = await mountComp({
+      formData: { ...baseFormData(), stream_name: "mem", stream_type: "metrics" },
+    });
+    await flushPromises();
+    expect(w.vm.dashboardPanelData.data.config.unit).toBe("bytes");
+  });
+
+  it("keeps numbers for a logs stream", async () => {
+    getStreamMock.mockClear();
+    const w = await mountComp();
+    await flushPromises();
+    expect(w.vm.dashboardPanelData.data.config.unit).toBe("numbers");
+    expect(getStreamMock).not.toHaveBeenCalled();
   });
 });
