@@ -1573,18 +1573,54 @@ describe("SetupCardRenderer — hosting tabs", () => {
       expect(stepIds()).toEqual(["grant", "logging", "quick", "verify"]);
     });
 
-    it("applies a tab's default machine on first visit but never over an explicit pick", async () => {
+    it("applies a tab's default machine every time the tab opens, even after an explicit pick", async () => {
       wrapper = mountCard(MACHINES);
       await pickMode("manual");
       expect(stepCode("run")).toBe("run --linux");
       await pickHosting("rds");
       expect(stepCode("run")).toBe("docker run app");
       expect(hint().text()).toBe("A VM in the same VPC.");
-      wrapper.unmount();
+      pickMachine("linux");
+      await flushPromises();
+      expect(stepCode("run")).toBe("run --linux");
+      // No default on the first tab, so the explicit pick travels with the user.
+      await pickHosting("self");
+      expect(stepCode("run")).toBe("run --linux");
+      await pickHosting("rds");
+      expect(stepCode("run")).toBe("docker run app");
+    });
 
-      wrapper = mountCard(MACHINES);
+    const SUBSET: RichCardContent = {
+      ...MACHINES,
+      hostings: [
+        { ...MACHINES.hostings![0], machines: ["docker", "linux"] },
+        { ...MACHINES.hostings![1], defaultMachine: undefined, machines: ["linux"] },
+      ],
+      machines: [...MACHINES.machines!, { id: "k8s", label: "Kubernetes" }],
+    };
+    const pickerIds = () =>
+      picker()
+        .findAllComponents(OToggleGroupItem)
+        .map((c) => c.props("value"));
+
+    it("renders only the tab's machines, in the tab's order, and opens on the first of them", async () => {
+      wrapper = mountCard(SUBSET);
+      expect(pickerIds()).toEqual(["docker", "linux"]);
+      await pickMode("manual");
+      expect(stepCode("run")).toBe("docker run app");
+      await pickHosting("rds");
+      expect(pickerIds()).toEqual(["linux"]);
+    });
+
+    it("keeps the current machine across tabs that offer it and falls back to the tab's first when not", async () => {
+      wrapper = mountCard(SUBSET);
       await pickMode("manual");
       pickMachine("linux");
+      await flushPromises();
+      await pickHosting("rds");
+      expect(stepCode("run")).toBe("run --linux");
+      await pickHosting("self");
+      pickMachine("docker");
       await flushPromises();
       await pickHosting("rds");
       expect(stepCode("run")).toBe("run --linux");

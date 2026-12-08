@@ -118,7 +118,9 @@ export interface RichCardHosting {
   placementHint?: I18nText;
   /** i18n key for the placement hint, translated by the renderer. */
   placementHintKey?: I18nKey;
-  /** Machine pre-selected when this tab opens, unless the user already picked one on this card. */
+  /** Machine ids this tab offers, in display order; omitted = every card machine, card order. */
+  machines?: string[];
+  /** Machine selected whenever this tab opens; the user can re-pick afterwards. */
   defaultMachine?: string;
 }
 

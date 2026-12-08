@@ -190,27 +190,31 @@ const placementHint = (hs?: RichCardHosting): I18nText =>
 // The picker IS the shared variant selection of `machineGroup`, so grouped steps follow it without their own toggle.
 const machines = computed(() => props.content.machines ?? []);
 const machineGroup = computed(() => props.content.machineGroup ?? "os");
-// A tab's default machine applies only until the user has chosen one themselves.
-const machinePicked = ref(false);
+// A tab lists the machines that make sense for it; a tab without a list offers every card machine.
+const tabMachines = computed(() => {
+  const ids = selectedHosting.value?.machines;
+  return ids ? ids.flatMap((id) => machines.value.filter((m) => m.id === id)) : machines.value;
+});
 const machine = computed<string | undefined>(() =>
   machines.value.length
-    ? (variantSel.value[machineGroup.value] ?? machines.value[0]?.id)
+    ? (variantSel.value[machineGroup.value] ?? tabMachines.value[0]?.id)
     : undefined,
 );
 const selectedMachine = computed(() => machines.value.find((m) => m.id === machine.value));
-const selectMachine = (id: unknown) => {
-  machinePicked.value = true;
-  selectVariant(machineGroup.value, id);
-};
-// The pick is written into the shared selection, so the picker and its steps cannot disagree on a first variant.
+const selectMachine = (id: unknown) => selectVariant(machineGroup.value, id);
+// A tab's default wins on entry; otherwise the current machine stays unless the tab does not offer it.
 function applyDefaultMachine() {
-  if (machinePicked.value || !machines.value.length) return;
+  if (!machines.value.length) return;
+  const offered = tabMachines.value.map((m) => m.id);
+  const current = variantSel.value[machineGroup.value];
   const wanted = selectedHosting.value?.defaultMachine;
-  const next = machines.value.some((m) => m.id === wanted)
-    ? wanted
-    : (variantSel.value[machineGroup.value] ?? machines.value[0]?.id);
-  if (next && next !== variantSel.value[machineGroup.value])
-    selectVariant(machineGroup.value, next);
+  const next =
+    wanted && offered.includes(wanted)
+      ? wanted
+      : current && offered.includes(current)
+        ? current
+        : offered[0];
+  if (next && next !== current) selectVariant(machineGroup.value, next);
 }
 const machineLabel = (m: RichCardMachine): I18nText =>
   m.labelKey ? t(m.labelKey) : (m.label ?? raw(""));
@@ -821,7 +825,7 @@ function fireConfetti() {
         <div class="variant-tabs mb-0">
           <OToggleGroup :model-value="machine" @update:model-value="selectMachine">
             <OToggleGroupItem
-              v-for="m in machines"
+              v-for="m in tabMachines"
               :key="m.id"
               :value="m.id"
               size="sm"

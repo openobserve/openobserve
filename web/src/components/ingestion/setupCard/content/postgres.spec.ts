@@ -431,6 +431,31 @@ describe("where the collector runs is asked once, at the top", () => {
     }
   });
 
+  it.each(TABS)("%s: offers only machines the card and its install step both know", (tab) => {
+    const offered = card.hostings!.find((h) => h.id === tab)!.machines ?? machineIds;
+    const install = visible(card, tab).find((s) => s.id === sid(tab, "install"))!;
+    expect(new Set(offered).size).toBe(offered.length);
+    for (const id of offered) {
+      expect(machineIds).toContain(id);
+      expect(variantIds(install)).toContain(id);
+    }
+  });
+
+  it("lists the matching container first on the Docker and Kubernetes tabs", () => {
+    const offered = Object.fromEntries(card.hostings!.map((h) => [h.id, h.machines]));
+    expect(offered.docker?.[0]).toBe("docker");
+    expect(offered.kubernetes?.[0]).toBe("kubernetes");
+  });
+
+  it("offers a Kubernetes collector only where the database can be reached from a cluster", () => {
+    const offered = Object.fromEntries(card.hostings!.map((h) => [h.id, h.machines]));
+    expect(offered["self-hosted"]).not.toContain("kubernetes");
+    expect(offered.docker).not.toContain("kubernetes");
+    for (const tab of TABS.filter((t) => !["self-hosted", "docker", "kubernetes"].includes(t))) {
+      expect(offered[tab]).toBeUndefined();
+    }
+  });
+
   it("carries the install step's labels and icons, so the picker and the step show the same machines", () => {
     const install = visible(card, "self-hosted").find((s) => s.id === "install")!;
     for (const m of card.machines!) {

@@ -223,6 +223,7 @@ function hostings(t: TranslateFn): PgHosting[] {
         icon: getImageURL("images/common/linux.svg"),
         descriptionKey: "ingestion.setupCard.pgHostingSelfHostedDesc",
         placementHintKey: "ingestion.setupCard.pgPlacementSelfHosted",
+        machines: SELF_HOSTED_MACHINES,
       },
       hostId: "host",
       hostDefault: "localhost",
@@ -261,6 +262,7 @@ function hostings(t: TranslateFn): PgHosting[] {
         icon: tool.docker,
         descriptionKey: "ingestion.setupCard.pgHostingDockerDesc",
         placementHintKey: "ingestion.setupCard.pgPlacementDocker",
+        machines: DOCKER_MACHINES,
         defaultMachine: "docker",
       },
       hostId: "host",
@@ -306,6 +308,7 @@ ${pgLogSettingsDockerFlags()}`),
         icon: k8sLogo,
         descriptionKey: "ingestion.setupCard.pgHostingKubernetesDesc",
         placementHintKey: "ingestion.setupCard.pgPlacementKubernetes",
+        machines: KUBERNETES_MACHINES,
         defaultMachine: "kubernetes",
       },
       hostId: "k8sHost",
@@ -585,6 +588,11 @@ kubectl -n ${K8S_NAMESPACE} rollout restart deployment/${COLLECTOR_NAME}`,
 
 // install.sh is a systemd/launchd script, so the one-command path exists only on Linux and macOS.
 const MANUAL_ONLY_MACHINES = new Set(["windows-amd64", "docker", "kubernetes"]);
+const HOST_MACHINES = ["linux-amd64", "linux-arm64", "darwin-arm64", "darwin-amd64", "windows-amd64"];
+// A database outside a cluster is not watched from one; a cluster is watched from inside it or a VM.
+const SELF_HOSTED_MACHINES = [...HOST_MACHINES, "docker"];
+const DOCKER_MACHINES = ["docker", ...HOST_MACHINES];
+const KUBERNETES_MACHINES = ["kubernetes", "linux-amd64", "linux-arm64"];
 
 /** The picker's ids ARE the "os" variant ids, taken from the install step so the two can never drift. */
 const collectorMachines = (t: TranslateFn): RichCardMachine[] =>

@@ -109,6 +109,16 @@ test.describe('Database Monitoring — Postgres setup card', () => {
     await expect(card.stepCode('self-hosted', 'install')).toContainText('windows');
   });
 
+  test('P0: a Docker-hosted database pre-selects the Docker collector and offers no Kubernetes one', {
+    tag: ['@dbm', '@ingestion', '@P0', '@all'],
+  }, async () => {
+    await card.navigate();
+    await card.selectHosting('docker');
+    await card.expectMachineSelected('docker');
+    await expect(card.machine('kubernetes')).toHaveCount(0);
+    await expect(card.modeAuto).toBeDisabled();
+  });
+
   test('P0: a Kubernetes-hosted database pre-selects the in-cluster collector', {
     tag: ['@dbm', '@ingestion', '@P0', '@all'],
   }, async () => {
