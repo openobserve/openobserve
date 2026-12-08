@@ -53,18 +53,17 @@ impl PhysicalOptimizerRule for LeaderScanCheckRule {
             return Ok(plan);
         }
 
-        let leader_scans = count_leader_scans(&plan)?;
-        if leader_scans == 0 {
+        if !has_empty_exec(&plan)? {
             return Ok(plan);
         }
 
         // A NewEmptyExec left on the leader reads no files and silently returns no rows.
         log::error!(
-            "[trace_id {}] {leader_scans} scan(s) left on the leader:\n{}",
+            "[trace_id {}] scan left on the leader:\n{}",
             self.trace_id,
             displayable(plan.as_ref()).indent(false)
         );
-        internal_err!("{leader_scans} scan(s) left on the leader instead of the followers")
+        internal_err!("a scan was left on the leader instead of the followers")
     }
 
     fn name(&self) -> &str {
@@ -76,17 +75,21 @@ impl PhysicalOptimizerRule for LeaderScanCheckRule {
     }
 }
 
-/// Counts the scans that run on the leader: those not under any `RemoteScanExec`.
-pub(crate) fn count_leader_scans(plan: &Arc<dyn ExecutionPlan>) -> Result<usize> {
-    let mut count = 0;
+/// Whether a `NewEmptyExec` runs on the leader, i.e. is not under any `RemoteScanExec`.
+pub(crate) fn has_empty_exec(plan: &Arc<dyn ExecutionPlan>) -> Result<bool> {
+    let mut found = false;
     plan.apply(|node| {
         if node.is::<RemoteScanExec>() {
             return Ok(TreeNodeRecursion::Jump);
         }
-        count += usize::from(node.is::<NewEmptyExec>());
-        Ok(TreeNodeRecursion::Continue)
+        found = node.is::<NewEmptyExec>();
+        Ok(if found {
+            TreeNodeRecursion::Stop
+        } else {
+            TreeNodeRecursion::Continue
+        })
     })?;
-    Ok(count)
+    Ok(found)
 }
 
 #[cfg(test)]
@@ -138,13 +141,13 @@ mod tests {
         file_id_lists.insert("t".into(), vec![]);
         let config = ConfigOptions::new();
         let plan = RemoteScanRule::new_test(file_id_lists, false).optimize(join, &config)?;
-        assert_eq!(count_leader_scans(&plan)?, 1);
+        assert!(has_empty_exec(&plan)?);
 
         let err = LeaderScanCheckRule::new(String::new())
             .optimize(plan, &config)
             .unwrap_err();
         assert!(
-            err.to_string().contains("1 scan(s) left on the leader"),
+            err.to_string().contains("a scan was left on the leader"),
             "{err}"
         );
         Ok(())
