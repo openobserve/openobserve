@@ -83,27 +83,20 @@ test.describe("Logs uses the stream type of the stream it shows (#16952)", () =>
       await pm.logsPage.waitForSearchResultRows(60000);
       await pm.logsPage.expectNoQueryInFlight(60000);
 
-      const sent = pm.logsPage.trackSearchRequests();
+      const sent = pm.logsPage.trackSearchRequests({ stream: STREAM });
       await selectLogsViewMode(page, "drilldown");
       await expect
-        .poll(() => sent.filter((r) => r.searchType === "insights").length, {
+        .poll(() => pm.logsPage.drillDownSearches(sent, STREAM).length, {
           timeout: 60000,
-          message: "Drill down must send its insight searches",
+          message: "Drill down must send its searches",
         })
         .toBeGreaterThan(0);
-      await expect
-        .poll(
-          () =>
-            sent.filter((r) => r.searchType === "insights" && !r.done).length,
-          { timeout: 60000, message: "insight searches must finish" },
-        )
-        .toBe(0);
+      await pm.logsPage.expectTrackedSearchesSettled(sent);
 
-      const insights = sent.filter((r) => r.searchType === "insights");
       expect(
-        insights.map((r) => r.type),
-        "every insight search must carry the traces type",
-      ).toEqual(insights.map(() => "traces"));
+        sent.map((r) => r.type),
+        "every search on the stream must carry the traces type",
+      ).toEqual(sent.map(() => "traces"));
       await expect(pm.logsPage.searchStreamNotFoundMessage()).toHaveCount(0);
     },
   );
