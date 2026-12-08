@@ -249,4 +249,31 @@ describe("multi-query category merge", () => {
       ],
     });
   });
+
+  it("bar on time buckets with an empty bucket: still merges chronologically, empty last", async () => {
+    const timeRows = [
+      [
+        { cat: "2024-01-01T01:00:00", v1: 1 },
+        { cat: "2024-01-01T03:00:00", v1: 3 },
+      ],
+      [
+        { cat: "2024-01-01T00:00:00", v2: 10 },
+        { cat: "", v2: 5 },
+        { cat: "2024-01-01T02:00:00", v2: 20 },
+      ],
+    ];
+    expect(await run("bar", timeRows)).toMatchObject({
+      categories: [
+        "2024-01-01T00:00:00",
+        "2024-01-01T01:00:00",
+        "2024-01-01T02:00:00",
+        "2024-01-01T03:00:00",
+        "(empty)",
+      ],
+      data: [
+        [null, 1, null, 3, null],
+        [10, null, 20, null, 5],
+      ],
+    });
+  });
 });

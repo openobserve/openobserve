@@ -905,6 +905,21 @@ describe("TableRenderer", () => {
       ]);
     });
 
+    it("guards a column header a spreadsheet would run as a formula", () => {
+      const data = {
+        columns: [
+          { name: "link", label: '=HYPERLINK("http://x","y")', field: "link" },
+          { name: "count", label: "Count", field: "count" },
+        ],
+        rows: [{ link: "a", count: 1 }],
+      };
+      wrapper = createWrapper({ data });
+
+      wrapper.vm.downloadTableAsCSV("test");
+
+      expect(capturedCsv.split("\n")[0]).toBe('"\'=HYPERLINK(""http://x"",""y"")",Count');
+    });
+
     it("should fall back to name when field is not defined", () => {
       const data = {
         columns: [

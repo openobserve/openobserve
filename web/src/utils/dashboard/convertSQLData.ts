@@ -52,7 +52,7 @@ import { applyPieDonutLegendLayout } from "./legendConfiguration";
 import { isTimeSeries, isTimeStamp } from "./dateTimeUtils";
 import { fitStackedAxisBounds } from "./stackTotals";
 import { mergeBarTrackMax, pinBarTrackAxesPerCell } from "./barTrack";
-import { breakdownValueLabel } from "./sqlProcessData";
+import { breakdownValueLabel, categoryAxisLabel } from "./sqlProcessData";
 import { createDistinctSeriesColor, getAreaStyleOverride } from "./colorPalette";
 import {
   TRELLIS_VALUE_LABEL_ROW_PX,
@@ -768,14 +768,22 @@ export const convertMultiSQLData = async (
 
     // Categories keep query 1's ORDER BY order; only time buckets from later queries need re-sorting into place.
     const unionXAxis = Array.from(mergedXAxisSet);
+    // A NULL or "" bucket must not hide that the rest of the axis is time.
+    const emptyBucketLabels = [categoryAxisLabel(null), categoryAxisLabel("")];
+    const isEmptyBucket = (v: unknown) =>
+      v === null || v === undefined || v === "" || emptyBucketLabels.includes(v as string);
+    const filledXAxis = unionXAxis.filter((v: unknown) => !isEmptyBucket(v));
     const isTimeAxis =
       !isHorizontal &&
-      unionXAxis.length > 0 &&
-      (isTimeSeries(unionXAxis) || isTimeStamp(unionXAxis, null));
+      filledXAxis.length > 0 &&
+      (isTimeSeries(filledXAxis) || isTimeStamp(filledXAxis, null));
     const mergedXAxis = isTimeAxis
-      ? unionXAxis.sort((a: any, b: any) =>
-          typeof a === "number" ? a - b : String(a).localeCompare(String(b)),
-        )
+      ? [
+          ...filledXAxis.sort((a: any, b: any) =>
+            typeof a === "number" ? a - b : String(a).localeCompare(String(b)),
+          ),
+          ...unionXAxis.filter(isEmptyBucket),
+        ]
       : unionXAxis;
 
     // Optimization: skip reindexing if merged === original Q1 xAxis

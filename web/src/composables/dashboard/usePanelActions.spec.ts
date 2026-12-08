@@ -1414,6 +1414,18 @@ describe("usePanelActions", () => {
           "text/csv",
         );
       });
+
+      it("guards a column header a spreadsheet would run as a formula", async () => {
+        const deps = groupDeps([{ '=HYPERLINK("http://x","y")': 1 }]);
+
+        await usePanelDownload(deps as any).downloadDataAsCSV("header");
+
+        expect(downloadFile).toHaveBeenCalledWith(
+          "header.csv",
+          '"\'=HYPERLINK(""http://x"",""y"")"\r\n1',
+          "text/csv",
+        );
+      });
     });
   });
 });

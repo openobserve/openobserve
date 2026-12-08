@@ -181,6 +181,12 @@ export const usePanelSQLExecutor = (ctx: {
     };
   };
 
+  // A query without its own stream type runs against the first query's stream type.
+  const streamTypeOfQuery = (panelQueryIndex: number): string =>
+    panelSchema.value.queries?.[panelQueryIndex]?.fields?.stream_type ??
+    panelSchema.value.queries?.[0]?.fields?.stream_type ??
+    "logs";
+
   const getDataThroughStreaming = async (
     query: string,
     it: any,
@@ -415,7 +421,7 @@ export const usePanelSQLExecutor = (ctx: {
           continue;
         }
 
-        const pageType = it.fields?.stream_type;
+        const pageType = streamTypeOfQuery(panelQueryIndex);
 
         state.loading = true;
 
@@ -885,7 +891,6 @@ export const usePanelSQLExecutor = (ctx: {
     startISOTimestamp: any,
     endISOTimestamp: any,
     abortControllerRef: any,
-    fallbackPageType?: string,
   ) => {
     // Bumped before the pre-fetch early return so it also supersedes in-flight streams.
     const runToken = ++sqlRunToken;
@@ -947,7 +952,7 @@ export const usePanelSQLExecutor = (ctx: {
     // Phase 1: Process all queries and build flat arrays
     const allSearchRequests: any[] = [];
     const allMetadata: any[] = [];
-    const allStreamTypes: (string | undefined)[] = [];
+    const allStreamTypes: string[] = [];
 
     for (const [panelQueryIndex, it] of panelSchema.value.queries.entries()) {
       // Skip empty queries (e.g. a query slot the user hasn't filled in).
@@ -956,7 +961,7 @@ export const usePanelSQLExecutor = (ctx: {
       if (!it.query?.trim()) {
         continue;
       }
-      const queryStreamType: string | undefined = it.fields?.stream_type ?? fallbackPageType;
+      const queryStreamType = streamTypeOfQuery(panelQueryIndex);
 
       if (it.config?.time_shift && it.config?.time_shift?.length > 0) {
         // Expand time-shift query into N+1 entries (original + N shifts)
@@ -1106,7 +1111,7 @@ export const usePanelSQLExecutor = (ctx: {
     }
 
     // Phase 3: one multi-stream call per stream type, since the endpoint applies its type to every query.
-    const groups: { streamType: string | undefined; indexes: number[] }[] = [];
+    const groups: { streamType: string; indexes: number[] }[] = [];
     allStreamTypes.forEach((streamType, index) => {
       const group = groups.find((existing) => existing.streamType === streamType);
       if (group) group.indexes.push(index);
@@ -1138,6 +1143,8 @@ export const usePanelSQLExecutor = (ctx: {
     let pendingGroups = groups.length;
     // One stream cut before `[[DONE]]` leaves the panel incomplete, whatever the other streams did.
     let anyGroupCutShort = false;
+    // A failed stream's error must outlive the other streams' results, and a panel missing one stream's data is never cached.
+    let anyGroupFailed = false;
     const groupProgress: number[] = groups.map(() => 0);
 
     groups.forEach((group, groupIndex) => {
@@ -1159,7 +1166,7 @@ export const usePanelSQLExecutor = (ctx: {
         if (pendingGroups > 0) return;
         state.loading = false;
         state.isPartialData = anyGroupCutShort;
-        if (!anyGroupCutShort) saveCurrentStateToCache();
+        if (!anyGroupCutShort && !anyGroupFailed) saveCurrentStateToCache();
       };
 
       const payload: any = {
@@ -1270,7 +1277,7 @@ export const usePanelSQLExecutor = (ctx: {
                   state.resultMetaData[queryIndex].hits = state.data[queryIndex];
                 }
               }
-              state.errorDetail = { message: "", code: "" };
+              if (!anyGroupFailed) state.errorDetail = { message: "", code: "" };
             }
 
             if (response.type === "search_response") {
@@ -1284,7 +1291,7 @@ export const usePanelSQLExecutor = (ctx: {
                   ...results,
                 };
               }
-              state.errorDetail = { message: "", code: "" };
+              if (!anyGroupFailed) state.errorDetail = { message: "", code: "" };
             }
 
             if (response.type === "error") {
@@ -1303,7 +1310,8 @@ export const usePanelSQLExecutor = (ctx: {
               finishRunIfLastGroup();
             }
           },
-          error: (errorPayload: any, errorResponse: any) => {
+          error: (errorPayload: unknown, errorResponse: unknown) => {
+            anyGroupFailed = true;
             markGroupFinished();
             handleSearchError(errorPayload, errorResponse);
             // Another stream type is still streaming into this panel.
@@ -1403,7 +1411,7 @@ export const usePanelSQLExecutor = (ctx: {
         isPagination: false,
         traceId,
         org_id: store?.state?.selectedOrganization?.identifier,
-        pageType: panelSchema.value.queries?.[queryMeta.panelQueryIndex ?? 0]?.fields?.stream_type,
+        pageType: streamTypeOfQuery(queryMeta.panelQueryIndex ?? 0),
         searchType: searchType.value ?? "dashboards",
         meta: {
           currentQueryIndex: queryIndex,

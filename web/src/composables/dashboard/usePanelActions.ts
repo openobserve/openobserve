@@ -564,7 +564,7 @@ export function usePanelDownload({
       : columns.sort();
 
     return [
-      headers.join(","),
+      headers.map(wrapCsvValue).join(","),
       ...rows.map((row) => headers.map((key) => wrapCsvValue(row[key] ?? "")).join(",")),
     ].join("\r\n");
   };
