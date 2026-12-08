@@ -80,19 +80,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       :title="t('queries.detailsTitle')"
       data-test="list-schema-dialog"
     >
-      <template #header-right>
-        <div v-if="details" class="flex items-center gap-2">
-          <OTag type="queryStatus" :value="detailsFinished ? 'finished' : details.status" />
-          <OButton
-            v-if="!detailsFinished"
-            variant="outline-destructive"
-            size="sm"
-            data-test="running-queries-details-cancel-btn"
-            @click="requestCancel([toTarget(details)], true)"
-          >
-            {{ t("queries.cancelQueryAction") }}
-          </OButton>
-        </div>
+      <template v-if="details" #header-left>
+        <OTag type="queryStatus" :value="detailsFinished ? 'finished' : details.status" />
+      </template>
+      <template v-if="details && !detailsFinished" #header-right>
+        <OButton
+          variant="outline-destructive"
+          size="sm"
+          data-test="running-queries-details-cancel-btn"
+          @click="requestCancel([toTarget(details)], true)"
+        >
+          {{ t("queries.cancelQueryAction") }}
+        </OButton>
       </template>
       <RunningQueryDetails v-if="details" :query="details" :now="detailsNow" />
       <!-- Inside the drawer so its scrim stacks above the drawer, not under it. -->
