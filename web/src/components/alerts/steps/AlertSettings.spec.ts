@@ -22,7 +22,7 @@
 
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { mount, flushPromises } from "@vue/test-utils";
-import { defineComponent, nextTick } from "vue";
+import { defineComponent, nextTick, ref } from "vue";
 import { createStore } from "vuex";
 import { z } from "zod";
 import i18n from "@/locales";
@@ -138,6 +138,15 @@ function mountDescendant(
 
 const hostForm = (host: any) => (host.findComponent({ name: "OForm" }).vm as any).form;
 
+// A new alert's schedule as defaultAlertValue() seeds it: every field still follows the period.
+const NEW_ALERT_TRIGGER = {
+  period: 10,
+  frequency: 10,
+  silence: 10,
+  frequency_type: "minutes",
+  cron: "",
+};
+
 describe("AlertSettings — descendant (binds into ancestor OForm) mode", () => {
   it("does NOT render its own <OForm> — the fields bind into the parent", () => {
     const host = mountDescendant();
@@ -251,7 +260,7 @@ describe("AlertSettings — descendant (binds into ancestor OForm) mode", () => 
     // timezone / silence). The ancestor AddAlert listens to @update:trigger and
     // writes the whole trigger_condition into the ONE form (setFieldValue), so
     // the visible silence field auto-fills.
-    const host = mountDescendant("false");
+    const host = mountDescendant("false", { trigger_condition: NEW_ALERT_TRIGGER });
     const step = host.findComponent(AlertSettings);
 
     (step.vm as any).handlePeriodChange("15");
@@ -268,7 +277,7 @@ describe("AlertSettings — descendant (binds into ancestor OForm) mode", () => 
   });
 
   it("period with no even cron step: emits an empty cron", () => {
-    const host = mountDescendant("false");
+    const host = mountDescendant("false", { trigger_condition: NEW_ALERT_TRIGGER });
     const step = host.findComponent(AlertSettings);
 
     (step.vm as any).handlePeriodChange("300");
@@ -314,6 +323,126 @@ describe("AlertSettings — descendant (binds into ancestor OForm) mode", () => 
     ]) {
       expect(host.find(`[data-test="${dt}"]`).exists()).toBe(true);
     }
+  });
+});
+
+describe("AlertSettings — the look back window moves only the fields that follow it", () => {
+  const NOTE = '[data-test="alert-settings-silence-lookback-note"]';
+  const saved = {
+    period: 15,
+    frequency: 5,
+    silence: 30,
+    frequency_type: "minutes",
+    cron: "*/5 * * * *",
+    timezone: "UTC",
+  };
+
+  const mountLookBack = (trigger: Record<string, any>, beingUpdated = false) => {
+    const Host = defineComponent({
+      components: { OForm, AlertSettings },
+      setup() {
+        const formRef = ref<any>(null);
+        return {
+          formRef,
+          schema: parentSchema,
+          defaultValues: { trigger_condition: trigger, destinations: [], creates_incident: false },
+          formData: makeFormData({ trigger_condition: trigger }),
+          beingUpdated,
+          // AddAlert's updateTriggerCondition: the emitted trigger replaces the form's.
+          onTrigger: (next: any) => formRef.value.form.setFieldValue("trigger_condition", next),
+        };
+      },
+      template: `
+        <OForm ref="formRef" :schema="schema" :default-values="defaultValues" @submit="() => {}">
+          <AlertSettings
+            :form-data="formData"
+            is-real-time="false"
+            :being-updated="beingUpdated"
+            @update:trigger="onTrigger"
+          />
+        </OForm>
+      `,
+    });
+    return mount(Host, { global: { plugins: [makeStore(), i18n] } });
+  };
+  const setPeriod = (host: any, value: string) =>
+    (host.findComponent(AlertSettings).vm as any).handlePeriodChange(value);
+  const trigger = (host: any) => hostForm(host).state.values.trigger_condition;
+
+  it("leaves a saved alert's Check every, cron and Cooldown alone", () => {
+    const host = mountLookBack(saved, true);
+
+    setPeriod(host, "20");
+
+    expect(trigger(host)).toMatchObject({
+      period: "20",
+      frequency: 5,
+      cron: "*/5 * * * *",
+      silence: 30,
+    });
+  });
+
+  it("moves only the fields of a new alert that still equal the old look back window", () => {
+    const host = mountLookBack({ ...saved, silence: 15 });
+
+    setPeriod(host, "20");
+
+    expect(trigger(host)).toMatchObject({ frequency: 5, cron: "*/5 * * * *", silence: 20 });
+  });
+
+  it("keeps the expression of a cron schedule", () => {
+    const host = mountLookBack({
+      ...saved,
+      frequency: 15,
+      silence: 15,
+      frequency_type: "cron",
+      cron: "0 9 * * *",
+    });
+
+    setPeriod(host, "20");
+
+    expect(trigger(host)).toMatchObject({ frequency: 15, cron: "0 9 * * *", silence: 20 });
+  });
+
+  it("keeps following the look back window through a cleared field", () => {
+    const host = mountLookBack({ ...saved, frequency: 15, silence: 15, cron: "" });
+
+    setPeriod(host, "");
+    setPeriod(host, "20");
+
+    expect(trigger(host)).toMatchObject({ frequency: 20, silence: 20 });
+  });
+
+  // Typed for real: the field writes the new period only after the listener has read the old one.
+  it.each([
+    ["moves the fields of a new alert that still equal the old window", false, 5, 20],
+    ["leaves a saved alert's schedule alone", true, 15, 15],
+  ])("%s, when the window is typed into its field", async (_case, beingUpdated, freq, silence) => {
+    const host = mountLookBack(
+      { ...saved, frequency: beingUpdated ? 15 : 5, silence: 15 },
+      beingUpdated,
+    );
+    const input = host.find('[data-test="alert-settings-period-input-field"]');
+
+    await input.setValue("20");
+    await input.trigger("blur");
+    await flushPromises();
+
+    expect(Number(trigger(host).period)).toBe(20);
+    expect(trigger(host)).toMatchObject({ frequency: freq, silence });
+  });
+
+  it("says so under Cooldown, with the value, until the user changes it", async () => {
+    const host = mountLookBack({ ...saved, silence: 15 });
+    expect(host.find(NOTE).exists()).toBe(false);
+
+    setPeriod(host, "20");
+    await flushPromises();
+    expect(host.find(NOTE).text()).toBe("Set to 20 to match the look back window");
+
+    hostForm(host).setFieldValue("trigger_condition.silence", 25);
+    await flushPromises();
+    expect(host.find(NOTE).exists()).toBe(false);
   });
 });
 

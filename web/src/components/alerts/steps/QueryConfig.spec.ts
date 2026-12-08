@@ -1785,6 +1785,29 @@ describe("QueryConfig.vue", () => {
       expect(hostForm().state.isValid).toBe(false);
     });
 
+    it("says under Check every, with the value, that the look back window set it, until the user changes it", async () => {
+      const NOTE = '[data-test="alert-check-every-lookback-note"]';
+      expect(host.find(NOTE).exists()).toBe(false);
+
+      // AddAlert's wiring: the form holds the trigger and hands it back as the triggerCondition prop.
+      const lookBack = async (minutes: number) => {
+        const tc = { ...hostDefaults().trigger_condition, period: minutes, frequency: minutes };
+        hostForm().setFieldValue("trigger_condition", tc);
+        hostForm().setFieldValue("_ui.matchedLookBack", { frequency: minutes });
+        await setQCProps({ triggerCondition: tc });
+        await flushPromises();
+      };
+
+      await lookBack(20);
+      expect(host.find(NOTE).text()).toBe("Set to 20 to match the look back window");
+      await lookBack(120);
+      expect(host.find(NOTE).text()).toBe("Set to 2 to match the look back window");
+
+      hostForm().setFieldValue("trigger_condition.frequency", 5);
+      await flushPromises();
+      expect(host.find(NOTE).exists()).toBe(false);
+    });
+
     // ── "Check every": DISPLAY vs STORED separation ─────────────────────────
     // trigger_condition.frequency ALWAYS holds MINUTES (alertPayload sends it
     // raw; frequency_type is 'minutes' for BOTH the minutes and hours display
