@@ -16,6 +16,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { convertPanelData } from "./convertPanelData";
 import { buildFoldedStackTree, convertFlameGraphPanelData } from "./convertFlameGraphPanelData";
+import { buildPanelNotices } from "./panelNotices";
+import { gt } from "@/types/i18n";
 
 vi.mock("./convertCustomChartData", () => ({
   prepareCustomChartRun: vi.fn(),
@@ -141,5 +143,93 @@ describe("convertFlameGraphPanelData", () => {
     const result = await convert(panel(), [[{ a: 1 }]]);
     expect(result.root).toBeNull();
     expect(result.stackField).toBeNull();
+  });
+
+  it("builds a 20,000-frame stack without running out of call stack", () => {
+    const frames = Array.from({ length: 20_000 }, (_, i) => `f${i}`);
+    const { root } = buildFoldedStackTree(
+      [{ stack: frames.join(";"), samples: 5 }],
+      "stack",
+      "samples",
+    );
+    let depth = 0;
+    for (let node = root?.children?.[0]; node; node = node.children?.[0]) depth += 1;
+    expect(depth).toBe(20_000);
+    expect(root?.total).toBe(5);
+  });
+
+  it("reports the rows a value field without numbers skipped, naming both fields", async () => {
+    const result = await convert(panel({ flame_graph_value_field: "stack" }), [rows]);
+    expect(result.root).toBeNull();
+    expect(result.extras.flameGraphNotice).toMatchObject({
+      skippedRows: rows.length,
+      stackField: "stack",
+      valueField: "stack",
+    });
+  });
+
+  it("counts the visible queries after the first, which the flame graph does not draw", () => {
+    const two = panel();
+    two.queries.push({ ...two.queries[0], config: {} }, {
+      ...two.queries[0],
+      config: { hide: true },
+    } as any);
+    expect(
+      convertFlameGraphPanelData(two, [rows, rows, rows]).extras.flameGraphNotice,
+    ).toMatchObject({
+      ignoredQueries: 1,
+    });
+    expect(convertFlameGraphPanelData(panel(), [rows]).extras.flameGraphNotice.ignoredQueries).toBe(
+      0,
+    );
+  });
+
+  it("reports rows with no folded stacks as having no stack column", () => {
+    const grouped = panel();
+    grouped.queries[0].query =
+      'SELECT "msg", count(*) AS value FROM "fg_nostack" GROUP BY "msg" ORDER BY value DESC';
+    const result = convertFlameGraphPanelData(grouped, [[{ msg: "hello", value: 1 }]]);
+    expect(result.root).toBeNull();
+    expect(result.extras.flameGraphNotice).toMatchObject({ stackField: null, skippedRows: 1 });
+    const [chip] = buildPanelNotices({ flameGraphNotice: result.extras.flameGraphNotice }, gt);
+    expect(String(chip.body)).toContain("No column holds folded stacks");
+  });
+
+  it.each([
+    ["ORDER BY value DESC", true],
+    ["ORDER BY VALUE DESC", true],
+    ["ORDER BY value DESC OFFSET 10", false],
+    ["ORDER BY value DESC LIMIT 5 OFFSET 2", false],
+    ["ORDER BY value ASC", false],
+    ["ORDER BY value", false],
+    ["ORDER BY stack DESC", false],
+    ["ORDER BY _timestamp DESC", false],
+    ["", false],
+  ])(
+    "keeps the largest stacks first only when sorted by the value column, descending: %s",
+    (orderBy, largestFirst) => {
+      const sorted = panel();
+      sorted.queries[0].query += ` ${orderBy}`;
+      expect(convertFlameGraphPanelData(sorted, [rows]).extras.flameGraphNotice.largestFirst).toBe(
+        largestFirst,
+      );
+    },
+  );
+
+  it("is never largest first when each row counts once", () => {
+    const counted = panel();
+    counted.queries[0].query = 'SELECT stack FROM "demo_app" ORDER BY value DESC';
+    const notice = convertFlameGraphPanelData(counted, [[{ stack: "a;b" }]]).extras
+      .flameGraphNotice;
+    expect(notice).toMatchObject({ valueField: null, largestFirst: false });
+  });
+
+  it("counts the drawn rows without the skipped ones, on the first visible query", () => {
+    const hiddenFirst = panel();
+    hiddenFirst.queries.unshift({ ...hiddenFirst.queries[0], config: { hide: true } } as any);
+    const withBad = [...rows, { stack: "", value: 3 }];
+    expect(
+      convertFlameGraphPanelData(hiddenFirst, [[], withBad]).extras.flameGraphNotice,
+    ).toMatchObject({ queryIndex: 1, drawnRows: rows.length, skippedRows: 1 });
   });
 });

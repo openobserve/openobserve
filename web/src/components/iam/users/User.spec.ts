@@ -59,6 +59,9 @@ vi.mock("@/services/iam", async (importOriginal) => {
   return automockService(await importOriginal());
 });
 vi.mock("@/services/product_analytics");
+// The router lazy-loads these on its first navigation; a cold import took 3-5s in CI and timed tests out.
+vi.mock("@/layouts/MainLayout.vue", () => ({ default: { template: "<div />" } }));
+vi.mock("@/views/HomeView.vue", () => ({ default: { template: "<div />" } }));
 
 // Mock aws-exports config
 vi.mock("@/aws-exports", () => ({

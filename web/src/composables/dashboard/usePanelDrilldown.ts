@@ -351,6 +351,13 @@ export function usePanelDrilldown({
     };
   };
 
+  // A query-numbered series answers to the name its drilldowns were saved against.
+  const clickedMatchName = (params: any) => {
+    const index = params?.seriesIndex;
+    const series = index !== undefined ? panelData.value?.options?.series?.[index] : undefined;
+    return series?._matchName ?? params?.seriesName;
+  };
+
   const seriesDrilldownVariables = (params: any) => {
     const value = Array.isArray(params?.value)
       ? params.value[params.value.length - 1]
@@ -366,7 +373,7 @@ export function usePanelDrilldown({
     return {
       __name: NAMED_ITEM_TYPES.includes(panelSchema.value.type)
         ? drilldownItemName(params)
-        : params?.seriesName,
+        : clickedMatchName(params),
       __value: value,
       __axisValue: params?.value?.[0] ?? drilldownItemName(params),
       // Tiles of the same name sit under different parents, so the path tells them apart.
@@ -902,10 +909,11 @@ export function usePanelDrilldown({
   const customColumnsCache = new Map<string, Map<string, string>>();
 
   // A custom SQL field is named by its result alias; only the query says which column it reads.
-  const customQueryColumns = async (queryIndex: number): Promise<Map<string, string>> => {
-    const sql =
-      metadata?.value?.queries?.[queryIndex]?.query ??
-      panelSchema.value?.queries?.[queryIndex]?.query;
+  const customQueryColumns = async (
+    queryIndex: number,
+    resultIndex: number,
+  ): Promise<Map<string, string>> => {
+    const sql = executedQuery(queryIndex, resultIndex);
     if (!sql) return new Map();
     const cached = customColumnsCache.get(sql);
     if (cached) return cached;
@@ -921,15 +929,19 @@ export function usePanelDrilldown({
     return columns;
   };
 
+  // The tables a custom query reads; a builder query reads its stream and its joins, so it never parses.
+  const customQueryFrom = async (sql: string): Promise<unknown> => {
+    if (!sql) return null;
+    if (!parser) await importSqlParser();
+    return parseSelectColumns(sql)?.from;
+  };
+
   // A builder join or a custom SQL JOIN; either way the executed SQL reads more than one table.
   const queryJoinsStreams = async (queryIndex: number, resultIndex: number): Promise<boolean> => {
-    if (panelSchema.value?.queries?.[queryIndex]?.joins?.length) return true;
-    const sql =
-      metadata?.value?.queries?.[resultIndex]?.query ??
-      panelSchema.value?.queries?.[queryIndex]?.query;
-    if (!sql) return false;
-    if (!parser) await importSqlParser();
-    const from = parseSelectColumns(sql)?.from;
+    const query = panelSchema.value?.queries?.[queryIndex];
+    if (query?.joins?.length) return true;
+    if (!query?.customQuery) return false;
+    const from = await customQueryFrom(executedQuery(queryIndex, resultIndex));
     return Array.isArray(from) && from.length > 1;
   };
 
@@ -942,10 +954,11 @@ export function usePanelDrilldown({
     const sql = executedQuery(queryIndex, resultIndex);
     const { predicate, count } = topLevelWherePredicate(sql);
     if (!count) return { where: "", applied: true };
-    if (!parser) await importSqlParser();
-    const from = parseSelectColumns(sql)?.from;
-    const oneStream =
-      Array.isArray(from) && from.length === 1 && !!from[0]?.table && !from[0]?.expr;
+    const query = panelSchema.value?.queries?.[queryIndex];
+    const from = query?.customQuery ? await customQueryFrom(sql) : null;
+    const oneStream = query?.customQuery
+      ? Array.isArray(from) && from.length === 1 && !!from[0]?.table && !from[0]?.expr
+      : !query?.joins?.length;
     return predicate && oneStream
       ? { where: predicate, applied: true }
       : { where: "", applied: false };
@@ -996,12 +1009,17 @@ export function usePanelDrilldown({
   }> => {
     const { range, shiftUs } = pointQueryRange(resultIndex);
     if (family === "category") return range ?? calculateTimeRange(null, intervalMicro.value);
+    // A shifted series is drawn moved forward by its shift, so the clicked bucket moves back.
+    const unshift = (r: { startTime: number; endTime: number }) => ({
+      startTime: r.startTime - shiftUs,
+      endTime: r.endTime - shiftUs,
+    });
     // A PromQL stacked bar names its bucket by the time it carries; see promqlPointUs below.
     const stackedPromqlTime =
       panelSchema.value?.queryType === "promql" && Array.isArray(pointSeries(params)?._timestamps);
-    // An h-bar label is the raw histogram key, which no shift has moved.
+    // An h-bar label is the primary query's histogram key; a shifted twin's bar sits on it by position.
     if (isHorizontalBarChart(panelSchema.value.type) && !stackedPromqlTime) {
-      return calculateTimeRange(labelTimestamp(params?.name), intervalMicro.value);
+      return unshift(await calculateTimeRange(labelTimestamp(params?.name), intervalMicro.value));
     }
     // A PromQL point is computed from the samples in the look-back before it, not a bucket after it.
     const pointUs =
@@ -1014,9 +1032,7 @@ export function usePanelDrilldown({
       return { ...promqlPointWindow(pointUs - shiftUs, expression), lookBack: true };
     }
     const clicked = await clickedTimeRange(params);
-    if (family !== "time") return clicked;
-    // A shifted series is drawn moved forward by its shift, so the clicked bucket moves back.
-    return { startTime: clicked.startTime - shiftUs, endTime: clicked.endTime - shiftUs };
+    return family === "time" ? unshift(clicked) : clicked;
   };
 
   const sliceText = (target: PointTarget): I18nText => {
@@ -1048,6 +1064,8 @@ export function usePanelDrilldown({
     const availability = logsAvailability({
       queryType: panelSchema.value?.queryType,
       streamType: target.streamType,
+      stream: target.stream,
+      filters: target.filters,
       joinsStreams,
       isLocked: licenseLocks.isLocked,
     });
@@ -1198,7 +1216,6 @@ export function usePanelDrilldown({
         "",
     );
 
-  // Fills the point section for a click on a supported chart; false where the chart has none.
   const visibleQueries = (schema: { queries?: Array<{ config?: { hide?: boolean } }> }) =>
     (schema?.queries ?? []).filter((query) => !query?.config?.hide).length;
 
@@ -1211,6 +1228,7 @@ export function usePanelDrilldown({
     return label ? raw(label) : t("common.queryNumber", { index: queryIndex + 1 });
   };
 
+  // Fills the point section for a click; false when the click has none or a newer click took over.
   const preparePointExplore = async (params: any): Promise<boolean> => {
     pointRequest += 1;
     const request = pointRequest;
@@ -1251,7 +1269,9 @@ export function usePanelDrilldown({
       return false;
     }
     const customColumns =
-      !isPromql && query?.customQuery ? await customQueryColumns(queryIndex) : undefined;
+      !isPromql && query?.customQuery
+        ? await customQueryColumns(queryIndex, resultIndex)
+        : undefined;
     const rows = data.value?.[resultIndex];
     const seriesLabels: Record<string, string> | undefined = isPromql
       ? (pointTag(params, "_labels") ?? {})
@@ -1276,6 +1296,7 @@ export function usePanelDrilldown({
     const promql = isPromql ? executedQuery(queryIndex, resultIndex) : undefined;
     const target: PointTarget = {
       queryIndex,
+      resultIndex,
       stream: isPromql
         ? promqlMetricName(promql, seriesLabels) || (query?.fields?.stream ?? "")
         : (query?.fields?.stream ?? ""),
@@ -1516,7 +1537,7 @@ export function usePanelDrilldown({
           }
           const seriesName = isPieOrDonut
             ? drilldownParams[0]?.name
-            : drilldownParams[0]?.seriesName;
+            : clickedMatchName(drilldownParams[0]);
 
           if (isRowTimeline(chartType)) {
             Object.assign(
@@ -1662,7 +1683,7 @@ export function usePanelDrilldown({
               ? segment.__name
               : clickedSeries
                 ? clickedSeries.originalSeriesName
-                : drilldownParams[0]?.seriesName;
+                : clickedMatchName(drilldownParams[0]);
           const breakdownValue = uniqueSeriesName;
           const isOthersBucket = breakdownValue === OTHERS_BREAKDOWN_VALUE;
 
@@ -2024,6 +2045,7 @@ export function usePanelDrilldown({
   const resetDrilldownSchema = () => {
     schemaCache.clear();
     schemaInFlight.clear();
+    customColumnsCache.clear();
     applyDrilldownSchema(EMPTY_SCHEMA);
   };
 
@@ -2031,9 +2053,13 @@ export function usePanelDrilldown({
   // shared refs. Concurrent callers of the same query share the in-flight promise; a repeat
   // click on a query already fetched hits the cache. `queryIndex` selects the multi-query cell.
   // `needWhere` fetches the panel WHERE even with cross-linking off; chart clicks need only links.
-  const ensureDrilldownSchema = async (queryIndex = 0, needWhere = false): Promise<void> => {
+  const ensureDrilldownSchema = async (
+    queryIndex = 0,
+    needWhere = false,
+    resultIndex = queryIndex,
+  ): Promise<void> => {
     const query =
-      metadata.value?.queries?.[queryIndex]?.query ||
+      metadata.value?.queries?.[resultIndex]?.query ||
       panelSchema.value?.queries?.[queryIndex]?.query ||
       "";
     // result_schema errors for non-logs streams (metrics, traces, enrichment_tables).
@@ -2110,12 +2136,18 @@ export function usePanelDrilldown({
     { deep: true },
   );
 
+  /** Empties the point rows, and drops a lookup still running for an earlier point. */
+  const clearPointExplore = () => {
+    pointRequest += 1;
+    pointExplore.value = null;
+  };
+
   /** Fills the right-click menu's point rows; true when one shows, though a fast correlation miss
    * can still clear it afterwards. */
   const explorePoint = async (params: any): Promise<boolean> => {
     // Only a series item is a data point; an annotation marker or empty space has none.
     if (!params || (params.componentType ?? "series") !== "series") {
-      pointExplore.value = null;
+      clearPointExplore();
       return false;
     }
     return (await preparePointExplore(params)) && !!pointExplore.value;
@@ -2126,6 +2158,7 @@ export function usePanelDrilldown({
     crossLinksData,
     pointExplore,
     explorePoint,
+    clearPointExplore,
     onChartClick,
     openDrilldown,
     drilldownLockedReason,

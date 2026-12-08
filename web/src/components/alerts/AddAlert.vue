@@ -215,7 +215,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :key="`${warning.key}-${index}`"
           dense
           :variant="warning.level === 'info' ? 'info' : 'warning'"
-          :content="t(`alerts.prefill.warnings.${warning.key}`, warning.params ?? {})"
+          :content="prefillWarningText(warning, t)"
           :data-test="`add-alert-prefill-warning-${warning.key}`"
         />
       </div>
@@ -771,6 +771,7 @@ import AnomalyDataPreview from "@/components/anomaly_detection/AnomalyDataPrevie
 import AnomalyAlerting from "@/components/anomaly_detection/steps/AnomalyAlerting.vue";
 import AnomalySummary from "@/components/anomaly_detection/AnomalySummary.vue";
 import { useAlertForm, defaultAlertValue, type AlertFormEmit } from "@/composables/useAlertForm";
+import { prefillWarningText } from "@/utils/alerts/alertPrefill";
 import { useAlertEditorDraft } from "@/composables/alerts/useAlertEditorDraft";
 import { useCalibrationHandoff } from "@/composables/alerts/useCalibrationHandoff";
 import EditorDraftDialogs from "@/components/common/drafts/EditorDraftDialogs.vue";
@@ -1233,6 +1234,7 @@ export default defineComponent({
 
     return {
       raw,
+      prefillWarningText,
       siemDetectionId,
       openInSecurity,
       ...alertForm,

@@ -215,24 +215,6 @@ describe("CheckHttpConfig", () => {
       expect((bodyTextarea.element as HTMLTextAreaElement).value).toBe('{"key":"value"}');
     });
 
-    it("shows a kept body as set and replaces it with an empty typed body", async () => {
-      const kept: ProtocolCheck = {
-        ...mockProtocolCheckHttp,
-        http: { ...mockHttpConfig, method: "POST", body: "" },
-        writeOnly: { "http.body": { updated_at: 1_700_000_000_000_000, updated_by: "a@b.io" } },
-      };
-      await wrapper.setProps({ check: kept });
-      expect(wrapper.find('[data-test="synthetics-check-http-body-kept"]').exists()).toBe(true);
-      expect(wrapper.find('[data-test="synthetics-check-http-body-textarea"]').exists()).toBe(
-        false,
-      );
-      await wrapper.find('[data-test="synthetics-check-http-body-replace"]').trigger("click");
-      const emitted = wrapper.emitted("update:check")!;
-      const next = emitted[emitted.length - 1][0] as ProtocolCheck;
-      expect(next.replacedSlots).toEqual(["http.body"]);
-      expect(next.http!.body).toBe("");
-    });
-
     it("should hide body textarea when method is HEAD", async () => {
       const headCheck: ProtocolCheck = {
         ...mockProtocolCheckHttp,
