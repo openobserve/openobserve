@@ -150,7 +150,7 @@ pub async fn merge_profiles(
         (status = 500, description = "Failure")
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
+        ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Profiles", "operation": "list"}))
     )
 )]

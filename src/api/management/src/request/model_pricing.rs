@@ -605,7 +605,7 @@ fn map_set_error(e: anyhow::Error) -> Response {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "LLM", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": true, "description": "Refresh built-in LLM model pricing from upstream", "category": "llm", "readOnlyHint": false}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn refresh_built_in(

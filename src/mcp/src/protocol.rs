@@ -2158,8 +2158,8 @@ mod tests {
         let secrets = ["hookpath", "Zx81kQ", "huntertwo", "shapelesssecret"];
         let json_body = json!({"url": hook, "note": format!("sent {bearer}")}).to_string();
         let text_body = format!("rejected {bearer} for {hook}");
-        let (lookup, mut around, mut header_sets) = (lookup_tool(), lookup_tool(), lookup_tool());
-        around.name = "SearchAround".to_string();
+        let (lookup, mut search, mut header_sets) = (lookup_tool(), lookup_tool(), lookup_tool());
+        search.name = "SearchSQL".to_string();
         header_sets.name = "ListHeaderSets".to_string();
         let oversized_cookies = json!({
             "set-cookie": ["shapelesssecret"],
@@ -2206,7 +2206,7 @@ mod tests {
             // Over-limit bodies the filter cuts; list normalization drops the `set-cookie` key
             // itself.
             let (case, tool, body) = if detail == DetailLevel::Summary {
-                ("oversized search, cut by the filter", &around, &oversized)
+                ("oversized search, cut by the filter", &search, &oversized)
             } else {
                 (
                     "oversized set-cookie, unwrapped into items",

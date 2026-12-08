@@ -2739,7 +2739,7 @@ mod tests {
     }
 
     // Writes the rule must keep out of MCP; some only exist in enterprise or cloud builds.
-    const MUST_OPT_OUT: [&str; 39] = [
+    const MUST_OPT_OUT: [&str; 56] = [
         "SetPaidOverageStatus",
         "SetQuotaUsageLimit",
         "CreateRoles",
@@ -2779,6 +2779,23 @@ mod tests {
         "AcceptOrganizationInvite",
         "CreateOrganization",
         "UpdateOrganizationUserIngestToken",
+        "SyntheticsJobLease",
+        "SyntheticsJobAck",
+        "LogsIngestionJson",
+        "StreamDelete",
+        "SetFleetDesired",
+        "CreateFleetToken",
+        "RevokeFleetToken",
+        "ReplaceRemoteTaskAuthSecret",
+        "RevokeRemoteTaskAuthSecret",
+        "ReplaceRemoteTaskHeaderSecret",
+        "RevokeRemoteTaskHeaderSecret",
+        "RotateRemoteTaskSigningSecret",
+        "RevokeRemoteTaskSigningSecret",
+        "ActivateRemoteTaskSigningCandidate",
+        "EndRemoteTaskSigningGrace",
+        "JiraDestinationSetup",
+        "SetAnnouncementsConfig",
     ];
     // Present in every build, so their absence means the rule or the spec changed.
     const OSS_OPT_OUT: [&str; 6] = [
@@ -3662,14 +3679,6 @@ mod tests {
                 );
             }
         }
-        // A POST is not destructive by method; revoking disconnects the token's collectors.
-        let revoke_path = "/api/{org_id}/fleet/tokens/{id}/revoke";
-        let revoke = &spec["paths"][revoke_path]["post"]["x-o2-mcp"];
-        let extension = serde_json::from_value::<McpExtension>(revoke.clone()).ok();
-        assert!(
-            ToolClass::of("post", revoke_path, extension.as_ref()).destructive,
-            "{revoke}"
-        );
         for (path, method) in [
             ("/api/{org_id}/fleet/rollouts", "post"),
             ("/api/{org_id}/fleet/rollouts/{id}", "patch"),

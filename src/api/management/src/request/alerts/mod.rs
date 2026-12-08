@@ -4742,7 +4742,7 @@ async fn retrain_anomaly_alert(org_id: &str, alert_id: String, user_id: &str) ->
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Alerts", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Move alerts to another folder", "category": "alerts"}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn move_alerts(

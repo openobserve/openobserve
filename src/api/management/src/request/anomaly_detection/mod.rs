@@ -809,7 +809,7 @@ pub async fn delete_config(Path((org_id, anomaly_id)): Path<(String, String)>) -
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Start training the model for an anomaly detection config", "category": "anomaly_detection"})),
+        ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "create"}))
     )
 )]
@@ -859,7 +859,7 @@ pub async fn train_model(
         (status = 500, description = "Internal Server Error", content_type = "application/json", body = MetaHttpResponse),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Cancel in-progress training for an anomaly detection config", "category": "anomaly_detection", "requires_confirmation": true})),
+        ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Anomaly Detection", "operation": "delete"}))
     )
 )]

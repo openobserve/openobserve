@@ -207,7 +207,7 @@ async fn require_scorer_provider_visibility(
         (status = 400, description = "Payload is malformed or over a workbench limit", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
+        ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Playground", "operation": "create"}))
     )
 )]
@@ -252,7 +252,7 @@ pub async fn share_playground_snapshot(
         (status = 404, description = "Snapshot not found", body = ()),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true})),
+        ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Playground", "operation": "get"}))
     )
 )]

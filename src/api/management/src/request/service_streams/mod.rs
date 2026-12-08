@@ -547,7 +547,7 @@ pub async fn get_identity_config(
     ),
     security(("Authorization" = [])),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
+        ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Service Streams", "operation": "update"}))
     )
 )]

@@ -366,7 +366,7 @@ pub struct MoveSlosRequestBody {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "SLOs", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 #[tracing::instrument(skip_all, fields(org_id = %org_id))]

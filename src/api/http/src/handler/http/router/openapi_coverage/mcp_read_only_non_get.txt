@@ -11,9 +11,7 @@ all PreviewFleetDesired
 ent PreviewLlmJudgeOutputSchema
 all ProfilesMerge
 all ProfilesSeries
-all PrometheusParseTree
 all SearchHistory
-all SearchPartition
 all SearchSQL
 all TestModelMatch
 all ValidateCompositeAlert

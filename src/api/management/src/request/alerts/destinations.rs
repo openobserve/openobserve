@@ -366,7 +366,7 @@ async fn send_test_request(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Destinations", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn jira_setup(

@@ -557,7 +557,7 @@ pub async fn archive_annotation_queue_items(
         (status = 400, description = "Bad Request", body = ()),
         (status = 404, description = "Annotation Queue not found", body = ()),
     ),
-    extensions(("x-o2-mcp" = json!({"enabled": true, "requires_confirmation": true, "readOnlyHint": false})), ("x-o2-ratelimit" = json!({"module": "AnnotationQueues", "operation": "delete"}))),
+    extensions(("x-o2-mcp" = json!({"enabled": false})), ("x-o2-ratelimit" = json!({"module": "AnnotationQueues", "operation": "delete"}))),
 )]
 pub async fn clear_annotation_queue_items(
     Path((org_id, queue_id)): Path<(String, String)>,

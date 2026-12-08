@@ -90,7 +90,7 @@ use crate::service::auth::UserEmail;
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Search Jobs", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Submit async search job", "category": "search"}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn submit_job(
@@ -272,13 +272,7 @@ pub async fn submit_job(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Search Jobs", "operation": "list"})),
-        ("x-o2-mcp" = json!({
-            "enabled": true,
-            "readOnlyHint": true,
-            "description": "List all search jobs",
-            "category": "search",
-            "summary_fields": ["id", "org_id", "stream_type", "stream_names", "status", "created_at"]
-        }))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn list_status(Path(org_id): Path<String>) -> Response {
@@ -339,7 +333,7 @@ pub async fn list_status(Path(org_id): Path<String>) -> Response {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Search Jobs", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get search job status", "category": "search"}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn get_status(
@@ -400,7 +394,7 @@ pub async fn get_status(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Search Jobs", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Cancel a running search job", "category": "search"}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn cancel_job(
@@ -463,7 +457,7 @@ pub async fn cancel_job(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Search Jobs", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get search job results", "category": "search"}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn get_job_result(
@@ -553,7 +547,7 @@ pub async fn get_job_result(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Search Jobs", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete a search job", "category": "search", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn delete_job(
@@ -618,7 +612,7 @@ pub async fn delete_job(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Search Jobs", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Retry a failed search job", "category": "search"}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn retry_job(

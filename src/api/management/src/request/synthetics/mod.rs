@@ -1949,7 +1949,7 @@ pub async fn delete_synthetics_bulk(
         (status = 500, description = "Error", content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false})),
+        ("x-o2-mcp" = json!({"enabled": false})),
         ("x-o2-ratelimit" = json!({"module": "Synthetics", "operation": "update"}))
     )
 )]
@@ -2383,7 +2383,7 @@ async fn settle_config_error(
         (status = 500, description = "Error",   content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn job_lease(
@@ -2443,7 +2443,7 @@ pub async fn job_lease(
         (status = 500, description = "Error",   content_type = "application/json", body = Object),
     ),
     extensions(
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn job_ack(

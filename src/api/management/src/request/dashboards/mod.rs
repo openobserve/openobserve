@@ -417,7 +417,7 @@ pub async fn delete_dashboard_bulk(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Dashboards", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Move dashboard to another folder", "category": "dashboards"}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn move_dashboard(
@@ -469,7 +469,7 @@ pub async fn move_dashboard(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Dashboards", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Move multiple dashboards to folder", "category": "dashboards"}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn move_dashboards(

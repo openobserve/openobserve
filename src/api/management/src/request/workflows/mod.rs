@@ -540,7 +540,7 @@ pub struct MoveWorkflowsRequestBody {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Workflows", "operation": "update"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn move_workflows(
@@ -888,7 +888,7 @@ pub async fn update_workflows(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Workflows", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn test_workflow(
@@ -966,7 +966,7 @@ pub async fn test_workflow(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Workflows", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn trigger_workflow(

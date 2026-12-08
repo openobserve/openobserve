@@ -483,7 +483,7 @@ pub async fn search(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Search", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Search logs around a timestamp. Note: in summary mode only took/hits/total/from/size/columns/scan_size/function_error are returned; rows are never capped, so `size` is what controls how many records you get around the key.", "category": "search"}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn around_v1(
@@ -757,7 +757,7 @@ pub async fn around_v2(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Search", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get distinct values for a field", "category": "search"}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn values(
@@ -1565,7 +1565,7 @@ pub(crate) async fn security_scope_admits(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Search", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get search partitions then you can call _search api by partitions to give the result looks faster", "category": "search"}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn search_partition(

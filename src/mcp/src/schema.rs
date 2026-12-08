@@ -72,11 +72,8 @@ const SEARCH_REMOVED_FIELD_PATHS: &[&str] = &[
     "/properties/request_body/properties/query/properties/track_total_hits",
 ];
 
-const TOOLS_WITH_REMOVED_FIELD_PATHS: &[(&str, &[&str])] = &[
-    ("SearchSQL", SEARCH_REMOVED_FIELD_PATHS),
-    ("SearchAround", SEARCH_REMOVED_FIELD_PATHS),
-    ("SearchAroundV2", SEARCH_REMOVED_FIELD_PATHS),
-];
+const TOOLS_WITH_REMOVED_FIELD_PATHS: &[(&str, &[&str])] =
+    &[("SearchSQL", SEARCH_REMOVED_FIELD_PATHS)];
 
 /// Check if a tool needs schema simplification
 pub fn needs_schema_simplification(tool_name: &str) -> bool {
@@ -617,47 +614,6 @@ mod tests {
         assert!(
             q.get("start_time").is_some(),
             "start_time should be preserved"
-        );
-    }
-
-    #[test]
-    fn test_remove_internal_fields_from_search_around() {
-        let schema = json!({
-            "type": "object",
-            "properties": {
-                "is_ui_histogram": {"type": "boolean"},
-                "request_body": {
-                    "type": "object",
-                    "properties": {
-                        "search_event_context": {"type": "object"},
-                        "query": {
-                            "type": "object",
-                            "properties": {
-                                "sql": {"type": "string"},
-                                "track_total_hits": {"type": "boolean"}
-                            }
-                        }
-                    }
-                }
-            }
-        });
-
-        let simplified = simplify_schema("SearchAround", schema);
-        assert!(simplified["properties"].get("is_ui_histogram").is_none());
-        assert!(
-            simplified["properties"]["request_body"]["properties"]
-                .get("search_event_context")
-                .is_none()
-        );
-        assert!(
-            simplified["properties"]["request_body"]["properties"]["query"]["properties"]
-                .get("track_total_hits")
-                .is_none()
-        );
-        assert!(
-            simplified["properties"]["request_body"]["properties"]["query"]["properties"]
-                .get("sql")
-                .is_some()
         );
     }
 

@@ -1179,50 +1179,13 @@ mod tests {
         }
         // User changes are opted out of MCP in every edition.
         assert!(tools.iter().all(|tool| tool.name != "UserUpdate"));
-        for (name, fields) in [
-            ("CreateAlert", &["name", "folder_id"][..]),
-            (
-                "SetFleetDesired",
-                &["config", "version", "verify", "auto_rollback"][..],
-            ),
-        ] {
-            let tool = tools
-                .iter()
-                .find(|tool| tool.name == name)
-                .unwrap_or_else(|| panic!("{name} is not an MCP tool"));
-            let body = &tool.input_schema["properties"]["request_body"];
-            for field in fields {
-                assert!(
-                    body["properties"].get(field).is_some(),
-                    "{name} cannot express {field}"
-                );
-            }
-        }
-
-        // A body naming only some of the optional fields must pass request validation.
-        let set_desired = openobserve_mcp::tools::get_tool_metadata("SetFleetDesired").unwrap();
-        for optional in [
-            serde_json::json!({"verify": true}),
-            serde_json::json!({"auto_rollback": true}),
-        ] {
-            let mut body = serde_json::json!({"config": "c", "version": 1});
-            body.as_object_mut()
-                .unwrap()
-                .extend(optional.as_object().unwrap().clone());
-            let arguments = serde_json::json!({
-                "org_id": "default",
-                "fleet_id": "f",
-                "request_body": body,
-            });
-            let result = openobserve_mcp::tools::get_shared_http_client()
-                .execute_tool_call(&set_desired, &arguments)
-                .await;
-            if let Err(error) = result {
-                assert!(
-                    !format!("{error:?}").starts_with("Validation"),
-                    "SetFleetDesired refused {body}: {error}"
-                );
-            }
+        let tool = tools
+            .iter()
+            .find(|tool| tool.name == "CreateAlert")
+            .expect("CreateAlert is not an MCP tool");
+        let body = &tool.input_schema["properties"]["request_body"];
+        for field in ["name", "folder_id"] {
+            assert!(body["properties"].get(field).is_some(), "{field}");
         }
     }
 

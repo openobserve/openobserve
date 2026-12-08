@@ -177,7 +177,7 @@ pub async fn schema(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Streams", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Create a new stream", "category": "streams"}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn create(
@@ -488,7 +488,7 @@ pub async fn delete_fields(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Streams", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete a stream", "category": "streams", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn delete(

@@ -103,7 +103,7 @@ pub async fn get(Path((org_id, key)): Path<(String, String)>) -> Response {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Key Values", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Set key-value pair", "category": "kv-store"}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn set(Path((org_id, key)): Path<(String, String)>, body: Bytes) -> Response {
@@ -156,7 +156,7 @@ pub async fn set(Path((org_id, key)): Path<(String, String)>, body: Bytes) -> Re
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Key Values", "operation": "delete"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Delete key-value pair", "category": "kv-store", "requires_confirmation": true}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn delete(Path((org_id, key)): Path<(String, String)>) -> Response {

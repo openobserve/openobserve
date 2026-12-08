@@ -272,7 +272,7 @@ async fn save_config(mut body: serde_json::Value) -> Response {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Settings", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get active announcement banners", "category": "system"}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn get_announcements(Path(org_id): Path<String>) -> Response {
@@ -344,7 +344,7 @@ pub async fn get_announcements(Path(org_id): Path<String>) -> Response {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Settings", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Get authored announcement banner config", "category": "system"}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn get_announcements_config(Path(org_id): Path<String>) -> Response {
@@ -397,7 +397,7 @@ pub async fn get_announcements_config(Path(org_id): Path<String>) -> Response {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Settings", "operation": "create"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": false, "description": "Configure announcement banners", "category": "system"}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn set_announcements_config(

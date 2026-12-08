@@ -1406,7 +1406,7 @@ fn validate_range_window(start: i64, end: i64) -> Result<(), String> {
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Metrics", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true, "description": "Format PromQL query", "category": "metrics"}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn format_query_get(
@@ -1475,7 +1475,7 @@ pub async fn format_query_post(
     ),
     extensions(
         ("x-o2-ratelimit" = json!({"module": "Metrics", "operation": "get"})),
-        ("x-o2-mcp" = json!({"enabled": true, "readOnlyHint": true}))
+        ("x-o2-mcp" = json!({"enabled": false}))
     )
 )]
 pub async fn parse_tree(
