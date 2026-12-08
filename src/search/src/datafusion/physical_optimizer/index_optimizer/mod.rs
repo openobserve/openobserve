@@ -41,6 +41,8 @@ mod select;
 mod topn;
 mod utils;
 
+pub use utils::narrows_time_range;
+
 use crate::datafusion::{
     distributed::remote_scan::remote_scan_exec::RemoteScanExec,
     physical_optimizer::index_optimizer::{

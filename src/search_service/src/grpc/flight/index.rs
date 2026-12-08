@@ -27,7 +27,8 @@ use proto::cluster_rpc::IndexInfo;
 use super::scan::StreamSearchSettings;
 use crate::{
     datafusion::physical_optimizer::index_optimizer::{
-        FollowerIndexOptimizerRule, index::IndexRule, rewrite_match::RewriteMatchPhysical,
+        FollowerIndexOptimizerRule, index::IndexRule, narrows_time_range,
+        rewrite_match::RewriteMatchPhysical,
     },
     index::IndexCondition,
 };
@@ -94,6 +95,7 @@ pub(super) fn apply_index_rules(
         index_rule = index_rule.without_match_all();
     }
     let original_plan = Arc::clone(&plan);
+    let narrows_time = narrows_time_range(&original_plan, time_range);
     // a skipped rule leaves no condition and cannot optimize, which also drops the leader's mode
     let plan = if index_info.use_index {
         index_rule.optimize(plan, ctx.state().config_options())?
@@ -122,9 +124,10 @@ pub(super) fn apply_index_rules(
 
     {
         let mut index_optimizer_rule = index_optimizer_rule_ref.lock();
-        *index_optimizer_rule =
-            index_optimize_mode_for_stream(stream_type, index_optimizer_rule.take())
-                .filter(|mode| !settings.reads_redacted(mode));
+        // index modes read the whole request range and ignore a tighter row filter
+        let mode = index_optimizer_rule.take().filter(|_| !narrows_time);
+        *index_optimizer_rule = index_optimize_mode_for_stream(stream_type, mode)
+            .filter(|mode| !settings.reads_redacted(mode));
     }
 
     let rewrite_match_rule = RewriteMatchPhysical::new(
@@ -256,6 +259,157 @@ mod tests {
             index.mode,
             Some(IndexOptimizeMode::SimpleHistogram(..))
         ));
+    }
+
+    #[tokio::test]
+    async fn test_apply_index_rules_drops_aggregate_mode_for_narrower_time_filter() {
+        const REQUEST: &str = "_timestamp >= 1000000 AND _timestamp < 2000000";
+        let settings = StreamSearchSettings {
+            index_fields: vec!["service".to_string()],
+            ..Default::default()
+        };
+        let top_n = || IndexInfo {
+            use_index: true,
+            index_optimize_mode: Some(
+                IndexOptimizeMode::SimpleTopN(vec!["service".to_string()], 10, true).into(),
+            ),
+            ..Default::default()
+        };
+
+        for (filter, kept) in [
+            (REQUEST.to_string(), true),
+            (
+                "_timestamp >= 500000 AND _timestamp < 3000000".to_string(),
+                true,
+            ),
+            (format!("{REQUEST} AND _timestamp >= 1500000"), false),
+            (format!("{REQUEST} AND _timestamp < 1500000"), false),
+        ] {
+            let count = format!("SELECT count(*) FROM default WHERE {filter}");
+            let (_, index) =
+                plan_with_settings(&count, (1_000_000, 2_000_000), &settings, &index_on()).await;
+            assert_eq!(
+                index.mode == Some(IndexOptimizeMode::SimpleCount),
+                kept,
+                "{count}"
+            );
+
+            let top = format!(
+                "SELECT service, count(*) AS c FROM default WHERE {filter} \
+                 GROUP BY service ORDER BY c DESC LIMIT 10"
+            );
+            let (_, index) =
+                plan_with_settings(&top, (1_000_000, 2_000_000), &settings, &top_n()).await;
+            assert_eq!(index.mode.is_some(), kept, "{top}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_apply_index_rules_select_mode_follows_time_filter() {
+        for (extra, kept) in [("", true), (" AND _timestamp >= 1500000", false)] {
+            let (_, index) = plan_with_settings(
+                &format!(
+                    "SELECT * FROM default WHERE _timestamp >= 1000000 AND _timestamp < 2000000{extra} \
+                     ORDER BY _timestamp DESC LIMIT 10"
+                ),
+                (1_000_000, 2_000_000),
+                &StreamSearchSettings::default(),
+                &index_on(),
+            )
+            .await;
+            assert_eq!(
+                index.mode == Some(IndexOptimizeMode::SimpleSelect(10, false)),
+                kept,
+                "{extra}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_apply_index_rules_drops_histogram_mode_for_narrower_time_filter() {
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("_timestamp", DataType::Int64, false),
+            Field::new("service", DataType::Utf8, false),
+        ]));
+        let (start_time, end_time) = (1757401694060000, 1757402594060000);
+        let state = SessionStateBuilder::new()
+            .with_config(SessionConfig::new().with_target_partitions(12))
+            .with_runtime_env(Arc::new(RuntimeEnvBuilder::new().build().unwrap()))
+            .with_default_features()
+            .with_optimizer_rule(Arc::new(RewriteHistogram::new(
+                start_time, end_time, 60, None,
+            )))
+            .build();
+        let ctx = SessionContext::new_with_state(state);
+        ctx.register_table(
+            "default",
+            Arc::new(NewEmptyTable::new("default", schema.clone())),
+        )
+        .unwrap();
+        ctx.register_udf(histogram::HISTOGRAM_UDF.clone());
+        let request = format!("_timestamp >= {start_time} AND _timestamp < {end_time}");
+
+        for (filter, kept) in [
+            (request.clone(), true),
+            (
+                format!("{request} AND _timestamp >= {}", start_time - 3_600_000_000),
+                true,
+            ),
+            (
+                format!("{request} AND _timestamp >= {}", start_time + 300_000_000),
+                false,
+            ),
+        ] {
+            for sql in [
+                format!(
+                    "SELECT histogram(_timestamp) AS ts, count(*) AS cnt FROM default \
+                     WHERE {filter} GROUP BY ts"
+                ),
+                format!(
+                    "SELECT histogram(_timestamp) AS ts, service, count(*) AS cnt FROM default \
+                     WHERE {filter} GROUP BY ts, service"
+                ),
+            ] {
+                let logical_plan = ctx.state().create_logical_plan(&sql).await.unwrap();
+                let physical_plan = ctx
+                    .state()
+                    .create_physical_plan(&logical_plan)
+                    .await
+                    .unwrap();
+                let (_, index) = apply_index_rules(
+                    physical_plan,
+                    &ctx,
+                    &schema,
+                    StreamType::Logs,
+                    (start_time, end_time),
+                    &StreamSearchSettings {
+                        index_fields: vec!["service".to_string()],
+                        ..Default::default()
+                    },
+                    &index_on(),
+                )
+                .unwrap();
+                assert_eq!(index.mode.is_some(), kept, "{sql}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_apply_index_rules_narrower_time_filter_keeps_index_condition() {
+        let settings = StreamSearchSettings {
+            index_fields: vec!["service".to_string()],
+            ..Default::default()
+        };
+        let (_, index) = plan_with_settings(
+            "SELECT count(*) FROM default WHERE service = 'a' \
+             AND _timestamp >= 1000000 AND _timestamp < 2000000 AND _timestamp >= 1500000",
+            (1_000_000, 2_000_000),
+            &settings,
+            &index_on(),
+        )
+        .await;
+        assert_eq!(index.mode, None);
+        assert!(index.condition.is_some());
     }
 
     fn index_on() -> IndexInfo {

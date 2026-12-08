@@ -15,16 +15,32 @@
 
 use std::sync::Arc;
 
+use config::TIMESTAMP_COL_NAME;
 use datafusion::{
     common::tree_node::TreeNode,
+    logical_expr::Operator,
+    physical_expr::{
+        PhysicalExpr, expressions::Literal, split_conjunction, utils::collect_columns,
+    },
     physical_plan::{
         ExecutionPlan,
         aggregates::{AggregateExec, AggregateInputMode},
+        expressions::BinaryExpr,
+        filter::FilterExec,
         limit::GlobalLimitExec,
     },
+    scalar::ScalarValue,
 };
 
-use crate::datafusion::physical_optimizer::utils::is_count_rows_aggregate;
+use crate::datafusion::physical_optimizer::utils::{
+    get_column_name, is_column, is_count_rows_aggregate, is_value,
+};
+
+/// Inclusive lower or exclusive upper `_timestamp` bound.
+enum TimeBound {
+    Lower(i64),
+    Upper(i64),
+}
 
 // check if the plan contains join, union, interleave, unnest, partial sort(use for streaming
 // table), bounded window agg, window agg
@@ -63,8 +79,62 @@ pub fn aggregate_input_drops_rows(aggregate: &AggregateExec) -> bool {
             .unwrap_or(true)
 }
 
+/// Whether the plan filters `_timestamp` tighter than the request range the index counts over.
+pub fn narrows_time_range(plan: &Arc<dyn ExecutionPlan>, time_range: (i64, i64)) -> bool {
+    plan.exists(|node| {
+        Ok(node
+            .downcast_ref::<FilterExec>()
+            .is_some_and(|filter| predicate_narrows(filter.predicate(), time_range)))
+    })
+    .unwrap_or(true)
+}
+
 fn limits_rows(node: &Arc<dyn ExecutionPlan>) -> bool {
     node.fetch().is_some() || node.downcast_ref::<GlobalLimitExec>().is_some()
+}
+
+/// A conjunct on `_timestamp` that is not a plain comparison cannot be bounded, so it narrows.
+fn predicate_narrows(predicate: &Arc<dyn PhysicalExpr>, time_range: (i64, i64)) -> bool {
+    split_conjunction(predicate).into_iter().any(|conjunct| {
+        if !collect_columns(conjunct)
+            .iter()
+            .any(|column| column.name() == TIMESTAMP_COL_NAME)
+        {
+            return false;
+        }
+        match timestamp_bound(conjunct) {
+            Some(TimeBound::Lower(lower)) => lower > time_range.0,
+            Some(TimeBound::Upper(upper)) => upper < time_range.1,
+            None => true,
+        }
+    })
+}
+
+fn timestamp_bound(expr: &Arc<dyn PhysicalExpr>) -> Option<TimeBound> {
+    let binary = expr.downcast_ref::<BinaryExpr>()?;
+    let (column, op, value) = if is_value(binary.right()) {
+        (binary.left(), *binary.op(), binary.right())
+    } else {
+        (binary.right(), binary.op().swap()?, binary.left())
+    };
+    if !is_column(column) || get_column_name(column) != TIMESTAMP_COL_NAME || !is_value(value) {
+        return None;
+    }
+    let value = literal_i64(value)?;
+    match op {
+        Operator::GtEq => Some(TimeBound::Lower(value)),
+        Operator::Gt => Some(TimeBound::Lower(value.saturating_add(1))),
+        Operator::Lt => Some(TimeBound::Upper(value)),
+        Operator::LtEq => Some(TimeBound::Upper(value.saturating_add(1))),
+        _ => None,
+    }
+}
+
+fn literal_i64(expr: &Arc<dyn PhysicalExpr>) -> Option<i64> {
+    match expr.downcast_ref::<Literal>()?.value() {
+        ScalarValue::Int64(Some(value)) => Some(*value),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -97,6 +167,46 @@ pub mod tests {
         let plan = empty_plan();
         assert!(!is_complex_plan(&plan));
         assert_eq!(plan.children().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn test_narrows_time_range_bounds() {
+        use datafusion::prelude::SessionContext;
+
+        use crate::datafusion::datasource::empty_table::NewEmptyTable;
+
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("_timestamp", DataType::Int64, false),
+            Field::new("name", DataType::Utf8, false),
+        ]));
+        let ctx = SessionContext::new();
+        ctx.register_table("t", Arc::new(NewEmptyTable::new("t", schema)))
+            .unwrap();
+        let range = (1_000_000, 2_000_000);
+
+        for (filter, narrows) in [
+            ("name = 'a'", false),
+            ("_timestamp >= 1000000 AND _timestamp < 2000000", false),
+            ("_timestamp > 999999 AND _timestamp <= 1999999", false),
+            ("1000000 <= _timestamp AND 2000000 > _timestamp", false),
+            ("_timestamp >= 1000001", true),
+            ("_timestamp > 1000000", true),
+            ("_timestamp < 1999999", true),
+            ("_timestamp <= 1999998", true),
+            ("1500000 <= _timestamp", true),
+            ("_timestamp != 1500000", true),
+            ("_timestamp BETWEEN 1200000 AND 1800000", true),
+            (
+                "_timestamp >= 1000000 AND name = 'a' AND _timestamp < 1500000",
+                true,
+            ),
+            ("_timestamp + 1 > 1500000", true),
+        ] {
+            let sql = format!("SELECT * FROM t WHERE {filter}");
+            let logical = ctx.state().create_logical_plan(&sql).await.unwrap();
+            let plan = ctx.state().create_physical_plan(&logical).await.unwrap();
+            assert_eq!(narrows_time_range(&plan, range), narrows, "{sql}");
+        }
     }
 
     // get the first final aggregate plan from bottom to top
