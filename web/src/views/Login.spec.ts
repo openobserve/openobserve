@@ -82,7 +82,10 @@ import * as zincutils from "@/utils/zincutils";
 import config from "@/aws-exports";
 import { expireSession } from "@/utils/sessionServices";
 
+const invitationListLoaded = vi.hoisted(() => vi.fn());
+
 vi.mock("@/components/iam/users/InvitationList.vue", async () => {
+  invitationListLoaded();
   const { h } = await import("vue");
   return {
     __esModule: true,
@@ -1297,6 +1300,16 @@ describe("Login.vue", () => {
       config.isCloud = "false";
     });
 
+    it("does not show the invitation list when none are pending", async () => {
+      (usersService.getPendingInvites as any).mockResolvedValue({ data: { data: [] } });
+      wrapper = mount(LoginPage, { global: { plugins: [store, router] } });
+      await wrapper.vm.getDefaultOrganization();
+      await flushPromises();
+
+      expect(wrapper.find('[data-test="invitation-list"]').exists()).toBe(false);
+      expect(invitationListLoaded).not.toHaveBeenCalled();
+    });
+
     it("loads and shows the invitation list for a user with no organizations", async () => {
       (usersService.getPendingInvites as any).mockResolvedValue({ data: { data: [{ id: "1" }] } });
       wrapper = mount(LoginPage, { global: { plugins: [store, router] } });
@@ -1306,15 +1319,7 @@ describe("Login.vue", () => {
       await vi.waitFor(() =>
         expect(wrapper.find('[data-test="invitation-list"]').exists()).toBe(true),
       );
-    });
-
-    it("does not show the invitation list when none are pending", async () => {
-      (usersService.getPendingInvites as any).mockResolvedValue({ data: { data: [] } });
-      wrapper = mount(LoginPage, { global: { plugins: [store, router] } });
-      await wrapper.vm.getDefaultOrganization();
-      await flushPromises();
-
-      expect(wrapper.find('[data-test="invitation-list"]').exists()).toBe(false);
+      expect(invitationListLoaded).toHaveBeenCalledTimes(1);
     });
   });
 });
