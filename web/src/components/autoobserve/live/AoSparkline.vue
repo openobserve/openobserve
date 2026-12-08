@@ -69,6 +69,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
             <stop offset="0" stop-color="currentColor" stop-opacity="0.22" />
             <stop offset="1" stop-color="currentColor" stop-opacity="0" />
           </linearGradient>
+          <!-- The band stops where the shading starts, so the two never stack into one dark block. -->
+          <mask :id="maskId" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100">
+            <rect x="0" y="0" width="100" height="100" fill="white" />
+            <rect
+              v-for="(r, i) in shaded"
+              :key="`m${i}`"
+              :x="r.x"
+              y="0"
+              :width="r.width"
+              height="100"
+              fill="black"
+            />
+          </mask>
         </defs>
         <rect
           v-for="(r, i) in shaded"
@@ -77,7 +90,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           y="0"
           :width="r.width"
           height="100"
-          class="text-status-error-text dark:[fill-opacity:0.24]"
+          class="text-status-error-text dark:[fill-opacity:0.12]"
           fill="currentColor"
           fill-opacity="0.08"
           data-test="ao-sparkline-highlight"
@@ -85,7 +98,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         <path
           v-if="shape.band"
           :d="shape.band"
-          class="text-text-secondary dark:[fill-opacity:0.3]"
+          :mask="shaded.length ? `url(#${maskId})` : undefined"
+          class="text-text-secondary dark:[fill-opacity:0.18]"
           fill="currentColor"
           fill-opacity="0.12"
           data-test="ao-sparkline-band"
@@ -196,6 +210,7 @@ const TOP = 12;
 const BOTTOM = 92;
 
 const fillId = useId();
+const maskId = useId();
 
 const measured = computed(() => props.series.filter((p) => p.v != null));
 
@@ -226,18 +241,19 @@ const span = computed(() => {
   return { from, width: to - from || 1 };
 });
 
+// The scale fits the data and the usual level; a wide band is clipped at the top, never flattening the line.
 const top = computed(
   () =>
     Math.max(
       0,
       ...measured.value.map((p) => p.v as number),
       ...props.expected.flatMap((p) => (p.v == null ? [] : [p.v])),
-      ...props.band.map((p) => p.upper),
     ) || 1,
 );
 
 const xOf = (time: number) => 2 + (96 * (time - span.value.from)) / span.value.width;
 const yOf = (value: number) => BOTTOM - ((BOTTOM - TOP) * value) / top.value;
+const bandY = (value: number) => yOf(Math.min(value, top.value));
 
 const at = (x: number, y: number) => `${x.toFixed(2)},${y.toFixed(2)}`;
 
@@ -288,8 +304,8 @@ const shape = computed(() => {
   const band = bandRuns(props.band)
     .map((run) =>
       [
-        ...run.map((p, i) => `${i ? "L" : "M"}${at(xOf(p.t), yOf(p.upper))}`),
-        ...[...run].reverse().map((p) => `L${at(xOf(p.t), yOf(p.lower))}`),
+        ...run.map((p, i) => `${i ? "L" : "M"}${at(xOf(p.t), bandY(p.upper))}`),
+        ...[...run].reverse().map((p) => `L${at(xOf(p.t), bandY(p.lower))}`),
         "Z",
       ].join(" "),
     )

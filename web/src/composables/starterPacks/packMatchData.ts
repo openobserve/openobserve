@@ -15,6 +15,7 @@
 
 import config from "@/aws-exports";
 import { toStreamsByType } from "@/composables/alerts/useAlertLibrary";
+import { queryClient } from "@/composables/query/queryClient";
 import { readQuery } from "@/composables/query/readQuery";
 import { isOwnedStream } from "@/composables/sampleData/useSampleDataPresence";
 import { streamNameListQuery, streamSchemaQuery } from "@/services/stream.queries";
@@ -44,6 +45,8 @@ import type { PackDashboard, PackRepair, PackSavedView, StarterPack } from "./ty
 
 const FILE_READS_AT_ONCE = 8;
 const FORCED_READ_GAP_MS = 30_000;
+// One Home check over many streams on a slow server runs about this long, so a schema read since is current.
+const SCHEMA_CURRENT_MS = 2 * 60_000;
 const STREAM_TYPES = ["metrics", "logs", "traces"];
 
 interface StreamRow {
@@ -93,6 +96,11 @@ const loadDoc = (dashboard: PackDashboard) => {
 const columnsOf = (schema: any): string[] =>
   ((schema?.schema ?? []) as Array<{ name: string }>).map((column) => column.name);
 
+const readRecently = (org: string, type: string, name: string): boolean =>
+  Date.now() -
+    (queryClient.getQueryState(streamSchemaQuery(org, name, type).queryKey)?.dataUpdatedAt ?? 0) <
+  SCHEMA_CURRENT_MS;
+
 export const inBatches = async <T, R>(
   values: T[],
   read: (value: T) => Promise<R>,
@@ -127,9 +135,13 @@ export const readSchemaColumns = async (
   force = false,
 ): Promise<string[]> => {
   const first = columnsOf(await readQuery(streamSchemaQuery(org, name, type), force));
-  if (first.length || force) return first;
+  if (first.length || force || readRecently(org, type, name)) return first;
   return columnsOf(await readQuery(streamSchemaQuery(org, name, type), true));
 };
+
+/** Re-reads a schema unless this page read it in the last two minutes, so one check asks each stream once. */
+export const readCurrentColumns = (org: string, type: string, name: string) =>
+  readSchemaColumns(org, type, name, !readRecently(org, type, name));
 
 /** Never forced, so a scan over many streams does not re-read a cached empty schema. */
 export const readCachedColumns = async (org: string, type: string, name: string) =>
@@ -185,6 +197,7 @@ const refreshMissingFields = async (org: string, items: MatchItem[], facts: Matc
     for (const row of located as LocatedStream[]) {
       const key = `${org}/${schemaKey(row.type, row.name)}`;
       if (facts.nowMs - (lastForced.get(key) ?? 0) < FORCED_READ_GAP_MS) continue;
+      if (readRecently(org, row.type, row.name)) continue;
       stale.set(schemaKey(row.type, row.name), row);
     }
   }

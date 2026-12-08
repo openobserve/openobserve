@@ -11785,7 +11785,7 @@
       }
     },
     "dismiss": {
-      "button": "숨기기…",
+      "button": "닫기",
       "title": "{alert}의 발견 사항 숨기기",
       "alertFallback": "이 알림",
       "scopeUntil": "{org}의 모든 사용자에게 {date}까지 숨겨지며, 이후에도 계속 실패하면 다시 표시됩니다. 이름과 사유가 기록됩니다. 숨김에서 되돌릴 수 있습니다.",
@@ -12958,6 +12958,8 @@
       "loadingCorrelatedTraces": "연관된 트레이스 로드 중...",
       "disambiguationChangedMessage": "이 인시던트가 생성된 후 서비스 검색 구성(식별 필드)이 변경되었습니다.",
       "noActivityYet": "아직 활동이 없습니다",
+      "noActiveDescription": "이 조직의 모든 인시던트가 해결되었습니다. 확인하려면 해결됨 또는 전체를 선택하세요.",
+      "noActiveLoadedDescription": "최근 {count}개 인시던트가 모두 해결되었습니다. 확인하려면 해결됨 또는 전체를 선택하세요.",
       "eventsAndCommentsAppearHere": "이벤트와 댓글이 여기에 표시됩니다",
       "scrollToTop": "맨 위로 스크롤",
       "scrollToBottom": "맨 아래로 스크롤",
@@ -13077,9 +13079,9 @@
       "rawPayloadError": "이 알림의 원시 페이로드를 불러오지 못했습니다",
       "externalSourceTooltip": "외부 알림 소스에 의해 트리거됨",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "차원",
-      "correlatedBySemanticGroups": "차원",
-      "correlatedByAlertId": "알림 ID",
+      "correlatedByServiceDiscovery": "동일 서비스",
+      "correlatedBySemanticGroups": "공유 레이블",
+      "correlatedByAlertId": "동일 알림",
       "errorLoading": "인시던트 로드 실패",
       "statusUpdated": "인시던트 상태가 업데이트되었습니다",
       "statusUpdateFailed": "인시던트 상태를 업데이트하지 못했습니다.",
@@ -13443,7 +13445,14 @@
         "justNow": "방금",
         "minuteAgo": "{count}분 전 | {count}분 전",
         "hourAgo": "{count}시간 전 | {count}시간 전",
-        "dayAgo": "{count}일 전 | {count}일 전"
+        "dayAgo": "{count}일 전 | {count}일 전",
+        "runSteps": "{badge} · {count}단계 | {badge} · {count}단계",
+        "runAnalyzed": "인시던트를 분석했습니다",
+        "runAnalyzedAgain": "인시던트를 다시 분석했습니다",
+        "runAnalyzing": "인시던트 분석 중",
+        "runReplaced": "최신 분석으로 대체됨",
+        "showSteps": "단계 표시",
+        "hideSteps": "단계 숨기기"
       },
       "byAssistant": "인시던트 분석 · {product} 제공",
       "rcaLight": {
@@ -13738,7 +13747,12 @@
       "liveQuietSome": "{total}개 알림 중 {quiet}개가 현재 조용함 | {total}개 알림 중 {quiet}개가 현재 조용함",
       "linkedCase": "연결된 케이스 | 연결된 케이스 {n}개",
       "linkedCaseUnavailable": "케이스 사용 불가",
-      "linkedCaseTip": "보안 케이스 {n}개에서 에스컬레이션됨"
+      "linkedCaseTip": "보안 케이스 {n}개에서 에스컬레이션됨",
+      "correlatedByFinding": "AutoObserve 발견 사항",
+      "triggerLabel": "{key}: {value}",
+      "triggerLabelKey": "{key}:",
+      "findingStreamType": "스트림 유형",
+      "findingStreamName": "스트림 이름"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -15398,7 +15412,12 @@
     "siemDetection": {
       "notice": "이 알림은 보안 탐지입니다. 쿼리는 Sigma 규칙에서 컴파일되므로 규칙, 스트림, 일정은 보안에서 편집하며, 이를 통해 규칙과 쿼리가 항상 일치하도록 유지됩니다.",
       "open": "보안에서 편집"
-    }
+    },
+    "noAlertsThisFolder": "이 폴더에 알림이 없습니다",
+    "noAlertsThisFolderDescription": "이 폴더에는 아직 알림이 없습니다. 모든 폴더를 검색하거나 필터를 지우고 여기에 추가하세요.",
+    "noAlertsThisFolderAddDescription": "이 폴더에는 아직 알림이 없습니다. 모든 폴더를 검색하거나 여기에 추가하세요.",
+    "searchAllFoldersAction": "모든 폴더 검색",
+    "tileNoAlerts": "여기에 집계할 알림이 없습니다"
   },
   "alert_dependencies": {
     "actionOpen": "열기",
@@ -31202,7 +31221,9 @@
         "analyzed": "분석 완료",
         "analysisFailed": "분석 중단됨",
         "by": "{user}에 의해",
-        "now": "지금"
+        "now": "지금",
+        "analyzedRuns": "분석 완료 · {count}회 실행 | 분석 완료 · {count}회 실행",
+        "runsFirstLast": "처음 {first}, 마지막 {last}"
       },
       "unfold": {
         "back": "데이터 다시 전송 중",
@@ -31242,7 +31263,8 @@
         "irregular": "{stream}은(는) 평소 수준을 정하기에 너무 불규칙합니다.",
         "noData": "AutoObserve에 아직 {stream}의 이력이 없어 평소 수준이 없습니다.",
         "approximate": "평소 수준은 근사치입니다: 일부 이력이 누락되었습니다."
-      }
+      },
+      "copyId": "ID 복사"
     }
   },
   "autoobserveLive": {
@@ -31412,7 +31434,8 @@
         "alertNotifyFailedNoCounts": "{monitor}이(가) 발생했고 알림이 실패했습니다.",
         "alertStreamGone": "{monitor}이(가) 해당 스트림이 존재하지 않아 계속 실패합니다",
         "alertFieldGone": "{monitor}이(가) 사용하는 필드가 존재하지 않아 계속 실패합니다",
-        "other": "이 페이지에서 아직 표시할 수 없는 항목을 발견했습니다"
+        "other": "이 페이지에서 아직 표시할 수 없는 항목을 발견했습니다",
+        "quotedName": "“{name}”"
       },
       "detail": {
         "cell": "{check}: {state}",
@@ -31427,7 +31450,7 @@
       "neverFired": "발생한 적 없음",
       "lastFired": "마지막 발생: {time}",
       "accept": "수락",
-      "dismiss": "무시…",
+      "dismiss": "닫기",
       "accepted": "이 미리보기에서 수락되었으며 아무것도 전송되지 않았습니다",
       "dismissed": "이 미리보기에서 무시되었으며 아무것도 전송되지 않았습니다",
       "loading": "제안 불러오는 중",
@@ -34420,7 +34443,7 @@
     "actions": {
       "openInLogs": "로그에서 열기",
       "openInCalibration": "알림 캘리브레이션에서 열기",
-      "dismiss": "무시…"
+      "dismiss": "닫기"
     },
     "note": {
       "reviewQuery": "쿼리 위치에서 알림 편집기를 엽니다. 저장하기 전까지는 변경 사항이 저장되지 않습니다.",
@@ -34720,7 +34743,7 @@
       "openInCalibration": "알림 캘리브레이션에서 열기",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "관리자에게 문의",
-      "dismiss": "무시…",
+      "dismiss": "닫기",
       "markIntendedReport": "의도된 보고서로 표시",
       "reviewAndMarkIntendedReports": "검토 후 의도된 보고서로 표시",
       "undo": "실행 취소",

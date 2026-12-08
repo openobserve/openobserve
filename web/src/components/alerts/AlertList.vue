@@ -290,6 +290,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     class="max-md:order-last"
                     data-test="alert-list-summary"
                     @update:selected-keys="onStateFiltersUpdate"
+                    @pointerover="showDashReason"
+                    @focusin="showDashReason"
+                    @pointerleave="dashTip = null"
+                    @focusout="dashTip = null"
+                  />
+                  <OTooltip
+                    :anchor="dashTip?.el ?? null"
+                    :open="!!dashTip"
+                    :content="dashTip?.reason"
+                    side="bottom"
+                    data-test="alert-list-summary-dash-reason"
                   />
                 </div>
               </template>
@@ -1027,6 +1038,52 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       @click="stateFilters = []"
                     >
                       {{ t("alerts.showAllAlerts") }}
+                    </OButton>
+                  </template>
+                </OEmptyState>
+                <OEmptyState
+                  v-else-if="emptyFolderElsewhere"
+                  size="block"
+                  preset="no-alerts"
+                  variant="neutral"
+                  :title="t('alerts.noAlertsThisFolder')"
+                  :description="
+                    t(
+                      stateFilters.length
+                        ? 'alerts.noAlertsThisFolderDescription'
+                        : 'alerts.noAlertsThisFolderAddDescription',
+                    )
+                  "
+                >
+                  <template #actions>
+                    <OButton
+                      v-if="stateFilters.length"
+                      variant="outline"
+                      size="md"
+                      icon-left="format-list-bulleted"
+                      data-test="alert-list-empty-show-all"
+                      @click="stateFilters = []"
+                    >
+                      {{ t("alerts.showAllAlerts") }}
+                    </OButton>
+                    <OButton
+                      variant="outline"
+                      size="md"
+                      icon-left="search"
+                      data-test="alert-list-empty-search-all-folders"
+                      @click="searchAcrossFolders = true"
+                    >
+                      {{ t("alerts.searchAllFoldersAction") }}
+                    </OButton>
+                    <OButton
+                      v-if="!stateFilters.length"
+                      variant="outline"
+                      size="md"
+                      icon-left="add"
+                      data-test="alert-list-empty-new-alert"
+                      @click="showAddUpdateFn({})"
+                    >
+                      {{ t("emptyState.noAlerts.action") }}
                     </OButton>
                   </template>
                 </OEmptyState>
@@ -2133,6 +2190,23 @@ export default defineComponent({
     // empty (no data at all) every tile shows a muted "—"; once there IS data,
     // real counts show — including a legitimate "0". The `max` gives each state
     // tile a proportion bar (its share of the total).
+    // The shared strip gives a tile no reason of its own, so a "—" value says why through this page's tooltip.
+    const LIVE_TILES = ["firing", "acknowledged", "error", "notify-failed"];
+    const dashTip = ref<{ el: HTMLElement; reason: I18nText } | null>(null);
+    const showDashReason = (event: Event) => {
+      const tile = (event.target as Element | null)?.closest?.("[data-test^='alert-summary-']");
+      const value = tile?.querySelector<HTMLElement>('[data-test="o-stat-card-value"]');
+      if (!tile || !value || value.textContent?.trim() !== "—") {
+        dashTip.value = null;
+        return;
+      }
+      const key = String(tile.getAttribute("data-test")).replace("alert-summary-", "");
+      const unknown = listLoadFailed.value || (statusUnavailable.value && LIVE_TILES.includes(key));
+      dashTip.value = {
+        el: value,
+        reason: t(unknown ? "alerts.statusUnavailableTitle" : "alerts.tileNoAlerts"),
+      };
+    };
     const summaryStats = computed<StatItem[]>(() => {
       const c = stateCounts.value;
       const hasData = c.total > 0;
@@ -2301,6 +2375,16 @@ export default defineComponent({
         !(filterQuery.value || searchQuery.value || levelFilter.value || tagFilter.value.length) &&
         displayedAlerts.value.length === 0 &&
         (filteredResults.value?.length ?? 0) > 0,
+    );
+    // An empty folder, where the org has other folders, may only mean its alerts live elsewhere.
+    const emptyFolderElsewhere = computed(
+      () =>
+        activeTab.value === "all" &&
+        !(filterQuery.value || searchQuery.value || levelFilter.value) &&
+        !searchAcrossFolders.value &&
+        !listLoadFailed.value &&
+        (filteredResults.value?.length ?? 0) === 0 &&
+        (store.state.organizationData.foldersByType?.alerts?.length ?? 0) > 1,
     );
     // A tile over a folder with no alerts at all still reads as first run.
     const listFiltered = computed(
@@ -5171,8 +5255,11 @@ export default defineComponent({
       goToSlo,
       stateCounts,
       summaryStats,
+      dashTip,
+      showDashReason,
       stateFilters,
       stateFilterEmptied,
+      emptyFolderElsewhere,
       listFiltered,
       statusErrorEmpty,
       noTemplatesEmpty,

@@ -11785,7 +11785,7 @@
       }
     },
     "dismiss": {
-      "button": "Negeren…",
+      "button": "Sluiten",
       "title": "Bevinding negeren voor {alert}",
       "alertFallback": "dit alarm",
       "scopeUntil": "Verborgen voor iedereen in {org} tot {date}, daarna weer getoond als het nog steeds faalt. Vastgelegd met je naam en reden. Ongedaan maken via Genegeerd.",
@@ -12958,6 +12958,8 @@
       "loadingCorrelatedTraces": "Gecorreleerde traces laden...",
       "disambiguationChangedMessage": "De service discovery-configuratie (disambiguatievelden) is gewijzigd nadat dit incident is aangemaakt.",
       "noActivityYet": "Nog geen activiteit",
+      "noActiveDescription": "Elk incident in deze organisatie is opgelost. Kies Opgelost of Alles om ze te zien.",
+      "noActiveLoadedDescription": "De laatste {count} incidenten zijn allemaal opgelost. Kies Opgelost of Alles om ze te zien.",
       "eventsAndCommentsAppearHere": "Gebeurtenissen en opmerkingen verschijnen hier",
       "scrollToTop": "Naar boven scrollen",
       "scrollToBottom": "Naar beneden scrollen",
@@ -13077,9 +13079,9 @@
       "rawPayloadError": "Kan de ruwe payload voor dit alarm niet laden",
       "externalSourceTooltip": "Geactiveerd door externe alertbron(nen)",
       "triggerSourceAutoObserve": "AutoObserve",
-      "correlatedByServiceDiscovery": "Dimensies",
-      "correlatedBySemanticGroups": "Dimensies",
-      "correlatedByAlertId": "Alarm-ID",
+      "correlatedByServiceDiscovery": "Zelfde service",
+      "correlatedBySemanticGroups": "Gedeelde labels",
+      "correlatedByAlertId": "Zelfde alarm",
       "errorLoading": "Het laden van incidenten is mislukt",
       "statusUpdated": "Incidentstatus bijgewerkt",
       "statusUpdateFailed": "Het bijwerken van de incidentstatus is mislukt",
@@ -13443,7 +13445,14 @@
         "justNow": "zojuist",
         "minuteAgo": "{count} minuut geleden | {count} minuten geleden",
         "hourAgo": "{count} uur geleden | {count} uur geleden",
-        "dayAgo": "{count} dag geleden | {count} dagen geleden"
+        "dayAgo": "{count} dag geleden | {count} dagen geleden",
+        "runSteps": "{badge} · {count} stap | {badge} · {count} stappen",
+        "runAnalyzed": "Incident geanalyseerd",
+        "runAnalyzedAgain": "Incident opnieuw geanalyseerd",
+        "runAnalyzing": "Incident wordt geanalyseerd",
+        "runReplaced": "Vervangen door een nieuwere analyse",
+        "showSteps": "Stappen tonen",
+        "hideSteps": "Stappen verbergen"
       },
       "byAssistant": "Incidentanalyse · door {product}",
       "rcaLight": {
@@ -13738,7 +13747,12 @@
       "liveQuietSome": "{quiet} van {total} alarm nu stil | {quiet} van {total} alarmen nu stil",
       "linkedCase": "Gekoppelde case | {n} gekoppelde cases",
       "linkedCaseUnavailable": "Case niet beschikbaar",
-      "linkedCaseTip": "Geëscaleerd vanuit {n} beveiligingscases"
+      "linkedCaseTip": "Geëscaleerd vanuit {n} beveiligingscases",
+      "correlatedByFinding": "AutoObserve-bevinding",
+      "triggerLabel": "{key}: {value}",
+      "triggerLabelKey": "{key}:",
+      "findingStreamType": "Streamtype",
+      "findingStreamName": "Streamnaam"
     },
     "alertDetails": {
       "sql": "SQL",
@@ -15398,7 +15412,12 @@
     "siemDetection": {
       "notice": "Dit alarm is een Security-detectie. De query wordt gecompileerd uit de Sigma-regel, dus regel, stream en schema bewerk je in Security, zodat regel en query gelijk blijven.",
       "open": "Bewerken in Security"
-    }
+    },
+    "noAlertsThisFolder": "Geen alarmen in deze map",
+    "noAlertsThisFolderDescription": "Deze map heeft nog geen alarmen. Doorzoek alle mappen of wis het filter om er hier een toe te voegen.",
+    "noAlertsThisFolderAddDescription": "Deze map heeft nog geen alarmen. Doorzoek alle mappen of voeg er hier een toe.",
+    "searchAllFoldersAction": "Alle mappen doorzoeken",
+    "tileNoAlerts": "Geen alarmen om hier te tellen"
   },
   "alert_dependencies": {
     "actionOpen": "Openen",
@@ -31202,7 +31221,9 @@
         "analyzed": "Analyse voltooid",
         "analysisFailed": "Analyse gestopt",
         "by": "door {user}",
-        "now": "Nu"
+        "now": "Nu",
+        "analyzedRuns": "Analyse voltooid · {count} uitvoering | Analyse voltooid · {count} uitvoeringen",
+        "runsFirstLast": "eerste om {first}, laatste om {last}"
       },
       "unfold": {
         "back": "Verzendt weer gegevens",
@@ -31242,7 +31263,8 @@
         "irregular": "{stream} is te onregelmatig voor een gebruikelijk niveau.",
         "noData": "AutoObserve heeft nog geen geschiedenis voor {stream}, dus die heeft geen gebruikelijk niveau.",
         "approximate": "Het gebruikelijke niveau is bij benadering: een deel van de geschiedenis ontbreekt."
-      }
+      },
+      "copyId": "ID kopiëren"
     }
   },
   "autoobserveLive": {
@@ -31412,7 +31434,8 @@
         "alertNotifyFailedNoCounts": "{monitor} is afgegaan en de meldingen zijn mislukt.",
         "alertStreamGone": "{monitor} faalt steeds omdat de stream niet bestaat",
         "alertFieldGone": "{monitor} faalt steeds omdat een veld dat het gebruikt niet bestaat",
-        "other": "Ik heb iets gevonden dat deze pagina nog niet kan tonen"
+        "other": "Ik heb iets gevonden dat deze pagina nog niet kan tonen",
+        "quotedName": "“{name}”"
       },
       "detail": {
         "cell": "{check}: {state}",
@@ -31427,7 +31450,7 @@
       "neverFired": "Nooit afgegaan",
       "lastFired": "Laatst afgegaan {time}",
       "accept": "Accepteren",
-      "dismiss": "Negeren…",
+      "dismiss": "Negeren",
       "accepted": "Geaccepteerd in deze preview; er is niets verzonden",
       "dismissed": "Genegeerd in deze preview; er is niets verzonden",
       "loading": "Suggesties laden",
@@ -34420,7 +34443,7 @@
     "actions": {
       "openInLogs": "Openen in Logs",
       "openInCalibration": "Openen in Alarmkalibratie",
-      "dismiss": "Negeren…"
+      "dismiss": "Sluiten"
     },
     "note": {
       "reviewQuery": "Opent de alarmeditor bij de query. Er wordt niets opgeslagen tot je opslaat.",
@@ -34720,7 +34743,7 @@
       "openInCalibration": "Openen in Alarmkalibratie",
       "askAi": "@:{'brand.askAutobot'}",
       "askAdmins": "Vraag beheerders",
-      "dismiss": "Negeren…",
+      "dismiss": "Sluiten",
       "markIntendedReport": "Markeren als bedoeld rapport",
       "reviewAndMarkIntendedReports": "Beoordelen en als bedoelde rapporten markeren",
       "undo": "Ongedaan maken",
