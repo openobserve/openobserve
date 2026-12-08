@@ -10836,7 +10836,8 @@
       "panelFilterNotApplied": "panel filter not applied",
       "tracesForService": "Traces for service {service} · {slice}",
       "metricsForService": "Metrics for service {service} · {slice}",
-      "findingService": "Finding the service for this point…"
+      "findingService": "Finding the service for this point…",
+      "joinedStreams": "Joined streams can't be scoped to one stream's logs"
     },
     "traceExplorer": {
       "title": "Traces Explorer",

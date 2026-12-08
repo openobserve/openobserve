@@ -195,9 +195,11 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-for="m in metricItems"
           :key="m.idx"
           :style="metricZoneStyle(m)"
+          data-test="dashboard-metric-zone"
           @mouseenter="hoveredMetricIdx = m.idx"
           @mouseleave="hoveredMetricIdx = null"
           @click="onMetricZoneClick(m, $event)"
+          @contextmenu="onMetricZoneContextMenu(m, $event)"
         >
           <OTooltip v-if="m.fullLabel" :content="m.fullLabel" />
           <OButton
@@ -371,11 +373,18 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                 :data-test="`point-menu-item-${item.id}-lock`"
               />
               <OIcon
-                v-else
+                v-else-if="item.state === 'pending'"
                 size="sm"
                 class="shrink-0"
                 name="hourglass-empty"
                 :data-test="`point-menu-item-${item.id}-pending`"
+              />
+              <OIcon
+                v-else
+                size="sm"
+                class="shrink-0"
+                :name="item.icon"
+                :data-test="`point-menu-item-${item.id}-unavailable`"
               />
               <span class="flex min-w-0 flex-col gap-0.5">
                 <span class="select-none">{{ item.label }}</span>
@@ -2621,6 +2630,7 @@ export default defineComponent({
       drilldownArray,
       pointExplore,
       explorePoint,
+      metricPointHasRows,
       clearPointExplore,
       onChartClick,
       openDrilldown,
@@ -2768,6 +2778,21 @@ export default defineComponent({
           offsetX: (m.layout?.left ?? 0) + event.offsetX,
           offsetY: (m.layout?.top ?? 0) + event.offsetY,
         },
+      });
+    };
+    // The zone covers the value too, so its right-click opens the point menu for that cell.
+    const onMetricZoneContextMenu = (m: { idx: number }, event: MouseEvent) => {
+      const point = { componentType: "series", seriesType: "custom", seriesIndex: m.idx };
+      if (!pointMenuAllowed.value || !metricPointHasRows(point)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      return onChartDomContextMenu({
+        x: event.clientX,
+        y: event.clientY,
+        value: NaN,
+        seriesIndex: m.idx,
+        alertable: false,
+        point,
       });
     };
 
@@ -3237,6 +3262,7 @@ export default defineComponent({
       metricCopiedIdx,
       copyMetricItem,
       onMetricZoneClick,
+      onMetricZoneContextMenu,
       downloadDataAsCSV,
       downloadDataAsJSON,
       getPanelCsvData: (title: string) => {
