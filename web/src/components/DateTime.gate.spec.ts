@@ -52,6 +52,9 @@ describe("DateTime validity gate", () => {
 
   const customField = () => el<HTMLInputElement>("date-time-custom-value-field")!;
 
+  const timeInput = (testId: string) =>
+    document.body.querySelector<HTMLInputElement>(`[data-test="${testId}"] input`)!;
+
   const typeCustom = async (value: string) => {
     customField().value = value;
     customField().dispatchEvent(new Event("input", { bubbles: true }));
@@ -107,10 +110,188 @@ describe("DateTime validity gate", () => {
     await openMenu(wrapper!);
     wrapper!.vm.selectTab("absolute");
     await flushPromises();
-    const inputOf = (testId: string) =>
-      document.body.querySelector<HTMLInputElement>(`[data-test="${testId}"] input`);
-    expect(inputOf("datetime-start-time")?.getAttribute("aria-label")).toBe("Start time");
-    expect(inputOf("datetime-end-time")?.getAttribute("aria-label")).toBe("End time");
+    expect(timeInput("datetime-start-time").getAttribute("aria-label")).toBe("Start time");
+    expect(timeInput("datetime-end-time").getAttribute("aria-label")).toBe("End time");
+  });
+
+  describe("24-hour time fields", () => {
+    const FIELDS = [
+      ["Start time", "datetime-start-time", "startTime"],
+      ["End time", "datetime-end-time", "endTime"],
+    ] as const;
+
+    // A browser fires input on every key and change only when the field commits.
+    const typeTime = async (testId: string, text: string, commit = true) => {
+      const input = timeInput(testId);
+      input.value = text;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      if (commit) input.dispatchEvent(new Event("change", { bubbles: true }));
+      await flushPromises();
+    };
+
+    const timeField = (testId: string) =>
+      wrapper!
+        .findAllComponents({ name: "OTime" })
+        .find((field) => field.attributes("data-test") === testId)!;
+
+    const applyButton = () => el<HTMLButtonElement>("date-time-apply-btn")!;
+
+    const openAbsolute = async () => {
+      create({ autoApply: false, queryRangeRestrictionInHour: 0 });
+      await openMenu(wrapper!);
+      await setAbsolute("2026/10/07 16:04:51", "2026/10/07 16:19:51");
+    };
+
+    // Applies the draft, then opens the panel again over that applied absolute range.
+    const reopenOverApplied = async () => {
+      await openAbsolute();
+      applyButton().click();
+      await flushPromises();
+      await openMenu(wrapper!);
+    };
+
+    const closePanel = () => {
+      wrapper!.vm.menuOpen = false;
+      wrapper!.vm.onMenuOpenChange(false);
+    };
+
+    it.each([
+      ["Start time", "datetime-start-time", "16:04:51"],
+      ["End time", "datetime-end-time", "16:19:51"],
+    ])(
+      "shows %s as 24-hour HH:MM:SS text, not the locale's AM/PM field",
+      async (_, testId, shown) => {
+        await openAbsolute();
+
+        expect(timeField(testId).props()).toMatchObject({
+          format24: true,
+          placeholder: "HH:MM:SS",
+        });
+        expect(timeInput(testId).type).toBe("text");
+        expect(timeInput(testId).value).toBe(shown);
+      },
+    );
+
+    it.each(FIELDS)(
+      "blocks Apply while %s holds a time it cannot read, then applies the fixed time",
+      async (_, testId, key) => {
+        await openAbsolute();
+        await typeTime(testId, "25:00");
+
+        expect(timeInput(testId).value).toBe("25:00");
+        expect(document.body.textContent).toContain("Enter a time as HH:MM:SS.");
+        expect(applyButton().disabled).toBe(true);
+
+        await typeTime(testId, "16:10:00");
+        expect(applyButton().disabled).toBe(false);
+        applyButton().click();
+        await flushPromises();
+        expect(lastChange(wrapper!)[key]).toBe(micros("2026-10-07T16:10:00Z"));
+      },
+    );
+
+    it("does not hold a relative Apply on a refused absolute field", async () => {
+      await openAbsolute();
+      await typeTime("datetime-start-time", "25:00");
+      expect(applyButton().disabled).toBe(true);
+
+      wrapper!.vm.selectTab("relative");
+      await flushPromises();
+      expect(applyButton().disabled).toBe(false);
+    });
+
+    const outsidePointerdown = async (target: Element) => {
+      target.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+      await flushPromises();
+    };
+
+    const DISMISSALS = [
+      ["Escape", () => press(timeInput("datetime-start-time"), "Escape")],
+      ["a click outside", () => outsidePointerdown(document.body)],
+      [
+        "Run query",
+        () => outsidePointerdown(document.body.appendChild(document.createElement("button"))),
+      ],
+    ] as const;
+
+    const TYPED = [
+      ["14:00:00", "2026-10-07T14:00:00Z"],
+      ["13:00", "2026-10-07T13:00:00Z"],
+      ["1300", "2026-10-07T13:00:00Z"],
+      ["9:05:00", "2026-10-07T09:05:00Z"],
+    ] as const;
+
+    // Typed but not yet committed; jsdom, unlike a browser, fires no change when the field blurs.
+    const typeWithoutCommit = async (testId: string, text: string) => {
+      const input = timeInput(testId);
+      input.focus();
+      const blur = input.blur.bind(input);
+      input.blur = () => {
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        blur();
+      };
+      await typeTime(testId, text, false);
+    };
+
+    it.each(
+      TYPED.flatMap(([typed, at]) => DISMISSALS.map(([how, dismiss]) => [typed, how, at, dismiss])),
+    )(
+      "applies %s typed into Start over a relative range when %s closes the panel",
+      async (typed, _, at, dismiss) => {
+        create({ autoApply: true, queryRangeRestrictionInHour: 0, defaultRelativeTime: "1d" });
+        await openMenu(wrapper!);
+        wrapper!.vm.selectTab("absolute");
+        await flushPromises();
+        // reka starts listening for outside pointerdowns one task after the panel opens.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        await typeWithoutCommit("datetime-start-time", typed);
+
+        await dismiss();
+        expect(wrapper!.vm.menuOpen).toBe(false);
+        expect(lastChange(wrapper!)).toMatchObject({
+          valueType: "absolute",
+          startTime: micros(at),
+        });
+        expect(changes(wrapper!).filter((c) => c.startTime === micros(at))).toHaveLength(1);
+      },
+    );
+
+    it("drops a refused entry's block when the panel opens again", async () => {
+      await reopenOverApplied();
+      await typeTime("datetime-start-time", "25:00");
+      expect(applyButton().disabled).toBe(true);
+      closePanel();
+      await flushPromises();
+
+      await openMenu(wrapper!);
+      expect(wrapper!.vm.selectedType).toBe("absolute");
+      expect(timeInput("datetime-start-time").value).toBe("16:04:51");
+      expect(document.body.textContent).not.toContain("Enter a time as");
+      expect(applyButton().disabled).toBe(false);
+    });
+
+    it("shows fresh fields when the panel opens again before the old ones unmount", async () => {
+      await reopenOverApplied();
+      await typeTime("datetime-start-time", "25:00");
+      closePanel();
+
+      await openMenu(wrapper!);
+      expect(timeInput("datetime-start-time").value).toBe("16:04:51");
+      expect(document.body.textContent).not.toContain("Enter a time as");
+      expect(applyButton().disabled).toBe(false);
+    });
+
+    it("drops a refusal that a closing field reports after the close handler ran", async () => {
+      await reopenOverApplied();
+      const start = timeField("datetime-start-time");
+      closePanel();
+      // A blur that follows the dismissal commits the field's refused text only now.
+      start.vm.$emit("invalid", true);
+      await flushPromises();
+
+      await openMenu(wrapper!);
+      expect(applyButton().disabled).toBe(false);
+    });
   });
 
   it("disables Apply for a range that ends before it starts", async () => {
