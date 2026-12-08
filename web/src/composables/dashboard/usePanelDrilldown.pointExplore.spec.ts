@@ -59,6 +59,20 @@ vi.mock("@/composables/useParser", async (importOriginal) => {
   };
 });
 
+// Lets a spec make the WHERE scan throw once the menu has opened, as a failed chunk load would.
+const sqlComplexity = vi.hoisted(() => ({ throwFromCall: Infinity, calls: 0 }));
+vi.mock("@/utils/query/sqlComplexity", async (importOriginal) => {
+  const actual: any = await importOriginal();
+  return {
+    ...actual,
+    stripWherePredicate: (...args: any[]) => {
+      sqlComplexity.calls += 1;
+      if (sqlComplexity.calls >= sqlComplexity.throwFromCall) throw new Error("chunk failed");
+      return actual.stripWherePredicate(...args);
+    },
+  };
+});
+
 const field = (alias: string, name: string, extra: Record<string, unknown> = {}) => ({
   alias,
   args: [{ type: "field", value: { field: name } }],
@@ -1338,6 +1352,46 @@ describe("usePanelDrilldown point menu", () => {
         `SELECT histogram(_timestamp) AS x_axis_1, service AS breakdown_1 FROM (SELECT * FROM "app" WHERE env = 'prod') WHERE level = 'error' GROUP BY x_axis_1, breakdown_1`,
       );
       expect(await logsDetail(deps)).toContain(NOTE);
+    });
+
+    const deepSql = (where: string) =>
+      `SELECT histogram(_timestamp) AS x_axis_1, service AS breakdown_1, ${"(".repeat(14)}1${")".repeat(14)} AS deep FROM "app" WHERE ${where} GROUP BY x_axis_1, breakdown_1`;
+
+    it("trusts the server's WHERE for a query too deep to parse", async () => {
+      schemaWhere("env = 'prod'");
+      expect(await logsDetail(customDeps(deepSql("env = 'prod'")))).not.toContain(NOTE);
+    });
+
+    it("notes it for a query too deep to parse when the server returns no WHERE", async () => {
+      schemaWhere("");
+      expect(await logsDetail(customDeps(deepSql("env = 'prod'")))).toContain(NOTE);
+    });
+
+    it("keeps the open menu when the note's lookup throws", async () => {
+      let settle: (value: unknown) => void = () => undefined;
+      resultSchemaMock.mockReturnValue(new Promise((resolve) => (settle = resolve)));
+      const deps = customDeps(
+        `SELECT histogram(_timestamp) AS x_axis_1, service AS breakdown_1 FROM "app" WHERE env = 'prod' GROUP BY x_axis_1, breakdown_1`,
+      );
+      const api = (lastApi = usePanelDrilldown(deps as any));
+      await api.explorePoint(lineClick);
+      expect(menuOpen(deps)).toBe(true);
+      const callsBefore = sqlComplexity.calls;
+      sqlComplexity.throwFromCall = callsBefore + 1;
+      const unhandled = vi.fn();
+      process.on("unhandledRejection", unhandled);
+      try {
+        settle({ data: { where_clause: "", where_by_stream: {} } });
+        await flushPromises();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(sqlComplexity.calls).toBeGreaterThan(callsBefore);
+        expect(unhandled).not.toHaveBeenCalled();
+        expect(menuOpen(deps)).toBe(true);
+        expect(String(api.pointExplore.value?.logs.detail)).not.toContain(NOTE);
+      } finally {
+        process.off("unhandledRejection", unhandled);
+        sqlComplexity.throwFromCall = Infinity;
+      }
     });
 
     it("opens the menu before the result_schema lookup settles, then adds the note", async () => {

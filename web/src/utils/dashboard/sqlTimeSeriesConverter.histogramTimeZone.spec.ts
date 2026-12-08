@@ -19,7 +19,11 @@ import {
   applyAutoSQLTimeSeries,
   applyCustomSQLTimeSeries,
 } from "@/utils/dashboard/sqlTimeSeriesConverter";
-import { sqlHistogramHasTimeZone, sqlHistogramTimeZone } from "@/utils/dashboard/histogramTimeZone";
+import {
+  histogramKeyToChartDate,
+  sqlHistogramHasTimeZone,
+  sqlHistogramTimeZone,
+} from "@/utils/dashboard/histogramTimeZone";
 
 const DAY_KEYS = ["2025-10-29T00:00:00", "2025-10-30T00:00:00"];
 
@@ -134,6 +138,64 @@ describe("builder histogram time zone argument", () => {
         format((point as [Date, number])[0], "MM-dd HH:mm"),
       ),
     ).toEqual(["10-29 04:00", "10-30 04:00"]);
+  });
+});
+
+describe("a zoned histogram across a DST change", () => {
+  it.each([
+    ["builder", applyAutoSQLTimeSeries, false],
+    ["custom SQL", applyCustomSQLTimeSeries, true],
+  ] as const)(
+    "%s: shifts every bucket back by the zone's offset at the query end, as the backend does",
+    (_, apply, customQuery) => {
+      const opts = options();
+      opts.xAxis[0].data = ["2026-10-30T00:00:00", "2026-11-02T00:00:00"];
+      apply(
+        opts,
+        panel(customQuery, ZONED_SQL),
+        store("UTC"),
+        {
+          queries: [
+            {
+              timeRangeGap: { seconds: 0 },
+              startTime: Date.UTC(2026, 9, 30) * 1000,
+              endTime: Date.UTC(2026, 10, 2) * 1000,
+            },
+          ],
+        },
+        { value: null },
+      );
+      expect(
+        opts.series[0].data.map((point: unknown) =>
+          format((point as [Date, number])[0], "MM-dd HH:mm"),
+        ),
+      ).toEqual(["10-30 05:00", "11-02 05:00"]);
+    },
+  );
+});
+
+describe("histogram zone names resolve like the backend", () => {
+  const at = (zone: string, key: string) =>
+    format(
+      histogramKeyToChartDate(
+        key,
+        sqlHistogramTimeZone(`histogram(_timestamp, '1 hour', '${zone}')`),
+        "UTC",
+        0,
+        0,
+      ),
+      "MM-dd HH:mm",
+    );
+
+  it.each([
+    ["CST", "2026-10-30T08:00:00", "10-30 00:00"],
+    ["cst", "2026-10-30T08:00:00", "10-30 00:00"],
+    ["+05:30", "2026-10-30T05:30:00", "10-30 00:00"],
+    ["-07:00", "2026-10-29T17:00:00", "10-30 00:00"],
+    ["UTC", "2026-10-30T00:00:00", "10-30 00:00"],
+    ["Asia/Kolkata", "2026-10-30T05:30:00", "10-30 00:00"],
+  ])("%s", (zone, key, expected) => {
+    expect(at(zone, key)).toBe(expected);
   });
 });
 

@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { fromZonedTime, toZonedTime } from "date-fns-tz";
+import { getTimezoneOffset, toZonedTime } from "date-fns-tz";
 
 const topLevelArgs = (sql: string, openParenIdx: number): string[] => {
   let depth = 0;
@@ -43,7 +43,24 @@ const topLevelArgs = (sql: string, openParenIdx: number): string[] => {
   return args;
 };
 
-const isKnownTimeZone = (zone: string): boolean => {
+// Mirrors parse_timezone_to_offset_opt in src/config/src/utils/time.rs, including its CST and per-part minute arithmetic.
+const fixedOffsetSeconds = (zone: string): number | null => {
+  let sign: number;
+  let time: string;
+  if (zone.startsWith("+")) [sign, time] = [1, zone.slice(1)];
+  else if (zone.startsWith("-")) [sign, time] = [-1, zone.slice(1)];
+  else if (zone.toLowerCase() === "cst") [sign, time] = [1, "08:00"];
+  else if (zone.toLowerCase() === "utc" || zone === "") [sign, time] = [0, "00:00"];
+  else return null;
+  let seconds = 0;
+  for (const part of time.split(":")) {
+    if (!/^[+-]?\d+$/.test(part)) return null;
+    seconds = seconds * 60 + Number(part) * 60;
+  }
+  return sign * seconds;
+};
+
+const isNamedTimeZone = (zone: string): boolean => {
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: zone });
     return true;
@@ -54,11 +71,14 @@ const isKnownTimeZone = (zone: string): boolean => {
 
 const literalTimeZone = (value: unknown): string | null => {
   if (typeof value !== "string") return null;
-  const zone = value
-    .trim()
-    .replace(/^(['"])(.*)\1$/, "$2")
-    .trim();
-  return zone !== "" && isKnownTimeZone(zone) ? zone : null;
+  const zone = value.trim().replace(/^(['"])(.*)\1$/, "$2");
+  return fixedOffsetSeconds(zone) !== null || isNamedTimeZone(zone) ? zone : null;
+};
+
+/** Milliseconds east of UTC, resolved like the backend's parse_timezone_to_offset_at. */
+const zoneOffsetMs = (zone: string, referenceMs: number): number => {
+  const fixed = fixedOffsetSeconds(zone);
+  return fixed !== null ? fixed * 1000 : getTimezoneOffset(zone, new Date(referenceMs));
 };
 
 /** The explicit zone of the first `histogram(field, interval, time_zone)` call, or null when it buckets in UTC. */
@@ -81,14 +101,26 @@ export const sqlHistogramHasTimeZone = (sql: unknown): boolean =>
 export const histogramTimeZone = (zoneArg: unknown, sql: unknown): string | null =>
   literalTimeZone(zoneArg) ?? sqlHistogramTimeZone(sql);
 
-/** A zoned bucket key is wall-clock time in its own zone, so it is placed at its real instant and shown in the viewer's zone like the axis. */
+/** The backend shifts every bucket by the zone's single offset at the query end, so the key is shifted back by that same offset. */
 export const histogramKeyToChartDate = (
   key: string,
   bucketZone: string | null,
   viewerZone: string,
-  offsetMs: number,
+  gapMs: number,
+  referenceMs: number,
 ): Date => {
+  const keyMs = new Date(key + "Z").getTime();
   const instantMs =
-    bucketZone === null ? new Date(key + "Z").getTime() : fromZonedTime(key, bucketZone).getTime();
-  return toZonedTime(instantMs + offsetMs, viewerZone);
+    bucketZone === null ? keyMs : keyMs - zoneOffsetMs(bucketZone, referenceMs || keyMs);
+  return toZonedTime(instantMs + gapMs, viewerZone);
+};
+
+/** The instant the backend resolves a named zone's offset at: the query end, else its start (both in microseconds). */
+export const histogramReferenceMs = (
+  query: { startTime?: unknown; endTime?: unknown } | undefined,
+) => {
+  const end = Number(query?.endTime ?? 0);
+  const start = Number(query?.startTime ?? 0);
+  const micros = end > 0 ? end : start;
+  return Number.isFinite(micros) && micros > 0 ? micros / 1000 : 0;
 };

@@ -946,19 +946,19 @@ export function usePanelDrilldown({
   };
 
   // result_schema gives no WHERE for a CTE, subquery or set operation; only a plain SELECT's is kept.
-  const plainSelect = async (sql: string): Promise<boolean> => {
+  const selectShape = async (sql: string): Promise<"plain" | "nested" | "unparsed"> => {
     if (!parser) await importSqlParser();
     const ast = parseSelectColumns(sql);
-    if (!ast) return false;
+    if (!ast) return "unparsed";
     const from = ast.from;
-    return (
+    const plain =
       !ast.with &&
       !ast._next &&
       !ast.set_op &&
       Array.isArray(from) &&
       from.length === 1 &&
-      !from[0]?.expr
-    );
+      !from[0]?.expr;
+    return plain ? "plain" : "nested";
   };
 
   // A logs panel's WHERE comes from result_schema, which a failed lookup, a non-plain query or an unparsed SELECT leaves incomplete.
@@ -968,7 +968,10 @@ export function usePanelDrilldown({
     await ensureDrilldownSchema(queryIndex, true, resultIndex);
     if (schemaFailed) return true;
     if (!panelSchema.value?.queries?.[queryIndex]?.customQuery) return false;
-    if (!(await plainSelect(sql))) return true;
+    const shape = await selectShape(sql);
+    if (shape === "nested") return true;
+    // Without a parse the server's WHERE is trusted, as before the note existed.
+    if (shape === "unparsed") return !panelBaseWhere.value;
     return topLevelWherePredicate(sql).count > 0 && !panelBaseWhere.value;
   };
 
@@ -1377,7 +1380,7 @@ export function usePanelDrilldown({
     };
     if (traces.state === "pending" || metrics.state === "pending") correlatePoint(request, target);
     if (logs.state === "enabled" && !isPromql && !joinsStreams && target.streamType === "logs") {
-      noteDroppedFilter(request, target);
+      noteDroppedFilter(request, target).catch(() => undefined);
     }
     return true;
   };

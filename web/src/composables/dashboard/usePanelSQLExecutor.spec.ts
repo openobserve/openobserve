@@ -1911,7 +1911,13 @@ describe("usePanelSQLExecutor", () => {
         query("SELECT * FROM c", "metrics"),
       ]);
       const { ctx, state, fetchQueryDataWithHttpStream } = makeCtx({ panelSchema });
-      ctx.handleSearchError = vi.fn();
+      ctx.handleSearchError = usePanelSearchHandlers({
+        state,
+        processApiError: vi.fn(),
+        saveCurrentStateToCache: vi.fn(),
+        loadData: vi.fn(),
+        removeTraceId: vi.fn(),
+      }).handleSearchError;
       const { executeMultiSQL } = usePanelSQLExecutor(ctx);
       await executeMultiSQL(0, 300_000_000);
 
@@ -1923,6 +1929,32 @@ describe("usePanelSQLExecutor", () => {
       streams[0][1].error(streams[0][0], { content: { message: "boom" } });
 
       expect(state.loadingProgressPercentage).toBe((100 + 60 + 0) / 3);
+      expect(state.loading).toBe(true);
+      expect(state.isPartialData).toBe(true);
+    });
+
+    it("multi-query per stream type: the real error handler's reset is undone after the last group errors", async () => {
+      const panelSchema = makePanelSchema([
+        query("SELECT * FROM a", "logs"),
+        query("SELECT * FROM b", "traces"),
+      ]);
+      const { ctx, state, fetchQueryDataWithHttpStream } = makeCtx({ panelSchema });
+      ctx.handleSearchError = usePanelSearchHandlers({
+        state,
+        processApiError: vi.fn(),
+        saveCurrentStateToCache: vi.fn(),
+        loadData: vi.fn(),
+        removeTraceId: vi.fn(),
+      }).handleSearchError;
+      const { executeMultiSQL } = usePanelSQLExecutor(ctx);
+      await executeMultiSQL(0, 300_000_000);
+
+      const streams = fetchQueryDataWithHttpStream.mock.calls;
+      await streams[0][1].complete(streams[0][0], end(true));
+      streams[1][1].error(streams[1][0], { content: { message: "boom" } });
+
+      expect(state.loading).toBe(false);
+      expect(state.isPartialData).toBe(true);
     });
 
     it("runs a query whose stream type is empty against the first query's stream type", async () => {

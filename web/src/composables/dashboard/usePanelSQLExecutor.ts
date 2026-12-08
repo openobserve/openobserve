@@ -1146,6 +1146,10 @@ export const usePanelSQLExecutor = (ctx: {
     // A failed stream's error must outlive the other streams' results, and a panel missing one stream's data is never cached.
     let anyGroupFailed = false;
     const groupProgress: number[] = groups.map(() => 0);
+    const showCombinedProgress = () => {
+      state.loadingProgressPercentage =
+        groupProgress.reduce((sum, percent) => sum + percent, 0) / groupProgress.length;
+    };
 
     groups.forEach((group, groupIndex) => {
       const traceId = traceIds[groupIndex];
@@ -1160,10 +1164,7 @@ export const usePanelSQLExecutor = (ctx: {
         pendingGroups--;
         // A failed or cut stream sends no final progress, which would hold the combined bar back.
         groupProgress[groupIndex] = 100;
-        if (pendingGroups > 0) {
-          state.loadingProgressPercentage =
-            groupProgress.reduce((sum, percent) => sum + percent, 0) / groupProgress.length;
-        }
+        if (pendingGroups > 0) showCombinedProgress();
       };
       const finishRunIfLastGroup = (cutShort = false) => {
         if (cutShort && !groupFinished) anyGroupCutShort = true;
@@ -1305,8 +1306,7 @@ export const usePanelSQLExecutor = (ctx: {
             // Each multi-query stream averages its own queries server-side; average across the streams too.
             if (response.type === "event_progress") {
               groupProgress[groupIndex] = response?.content?.percent ?? 0;
-              state.loadingProgressPercentage =
-                groupProgress.reduce((sum, percent) => sum + percent, 0) / groupProgress.length;
+              showCombinedProgress();
               state.isPartialData = true;
             }
 
@@ -1317,10 +1317,17 @@ export const usePanelSQLExecutor = (ctx: {
           error: (errorPayload: unknown, errorResponse: unknown) => {
             anyGroupFailed = true;
             markGroupFinished();
+            const wasPartial = state.isPartialData;
+            // handleSearchError resets the whole panel's loading, progress and partial state.
             handleSearchError(errorPayload, errorResponse);
-            // Another stream type is still streaming into this panel.
-            if (pendingGroups > 0) state.loading = true;
-            if (pendingGroups === 0) state.isPartialData = anyGroupCutShort;
+            if (pendingGroups > 0) {
+              // Another stream type is still streaming into this panel.
+              state.loading = true;
+              state.isPartialData = wasPartial;
+              showCombinedProgress();
+            } else {
+              state.isPartialData = anyGroupCutShort;
+            }
           },
           complete: async (_payload: unknown, end?: StreamEnd) => {
             finishRunIfLastGroup(end?.partial === true);

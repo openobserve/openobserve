@@ -27,8 +27,8 @@ const store = {
 
 const byService = { label: "Service", alias: "svc", column: "svc", args: [] };
 
-const query = (alias: string, breakdown: any[] = []) => ({
-  query: "SELECT 1",
+const query = (alias: string, breakdown: any[] = [], sql = "SELECT 1") => ({
+  query: sql,
   customQuery: false,
   fields: {
     stream: "default",
@@ -47,12 +47,13 @@ const run = async (
   data: any[][],
   periods: string[] = ["", ""],
   breakdown: any[] = [],
+  sqls: string[] = ["SELECT 1", "SELECT 1"],
 ) => {
   const panel = {
     id: "p",
     type,
     queryType: "sql",
-    queries: [query("v1", breakdown), query("v2", breakdown)],
+    queries: [query("v1", breakdown, sqls[0]), query("v2", breakdown, sqls[1])],
     config: {},
   };
   const result: any = await convertMultiSQLData(
@@ -64,7 +65,7 @@ const run = async (
     { value: [[], []] },
     {
       queries: periods.map((periodAsStr, i) => ({
-        query: "SELECT 1",
+        query: sqls[i],
         startTime: 1704067200000000,
         endTime: 1704068400000000,
         timeRangeGap: { seconds: 0, periodAsStr },
@@ -85,6 +86,8 @@ const run = async (
     options,
   };
 };
+
+const ORDERED = ['SELECT cat, count(*) AS v1 FROM "t" GROUP BY cat ORDER BY v1 DESC', "SELECT 1"];
 
 const twoQueries = () => [
   [
@@ -193,14 +196,18 @@ describe("multi-query category merge", () => {
     expect(html).toContain("<strong>Total (Query 2) : 30.00</strong>");
   });
 
-  it("bar: keeps query 1's category order and appends query 2's new categories", async () => {
-    expect(await run("bar", twoQueries())).toMatchObject({
+  it("bar: keeps query 1's ORDER BY order and appends query 2's new categories", async () => {
+    expect(await run("bar", twoQueries(), ["", ""], [], ORDERED)).toMatchObject({
       categories: ["b", "a", "c"],
       data: [
         [2, 1, null],
         [null, 10, 30],
       ],
     });
+  });
+
+  it("bar: without an ORDER BY, text categories sort as before", async () => {
+    expect((await run("bar", twoQueries())).categories).toEqual(["a", "b", "c"]);
   });
 
   it("bar: numeric-looking categories keep the query's ORDER BY, not text order", async () => {
@@ -216,7 +223,7 @@ describe("multi-query category merge", () => {
         { cat: "2", v2: 20 },
       ],
     ];
-    expect(await run("bar", ordered)).toMatchObject({
+    expect(await run("bar", ordered, ["", ""], [], ORDERED)).toMatchObject({
       categories: ["9", "2", "10", "100"],
       data: [
         [1, 2, 3, 4],
@@ -227,30 +234,20 @@ describe("multi-query category merge", () => {
 
   const rows = (key: string, cats: unknown[]) => cats.map((cat, i) => ({ cat, [key]: i + 1 }));
 
-  it.each([
-    ["status codes", [200, 500], [200, 404, 500], [200, 404, 500]],
-    ["numbers", [1, 3, 5], [2, 4], [1, 2, 3, 4, 5]],
-    ["descending numbers", [5, 3, 1], [4], [5, 4, 3, 1]],
-    [
-      "dates",
-      ["2024-01-01", "2024-01-03"],
-      ["2024-01-02"],
-      ["2024-01-01", "2024-01-02", "2024-01-03"],
-    ],
-    [
-      "epoch ms",
-      [1704067200000, 1704240000000],
-      [1704153600000],
-      [1704067200000, 1704153600000, 1704240000000],
-    ],
-  ])("bar: query 2's %s join query 1's sorted order in place", async (_, q1, q2, expected) => {
-    const { categories } = await run("bar", [rows("v1", q1), rows("v2", q2)]);
-    expect(categories.map(String)).toEqual(expected.map(String));
+  it("bar: without an ORDER BY, query 2's categories sort into place", async () => {
+    const { categories } = await run("bar", [rows("v1", [200, 500]), rows("v2", [404])]);
+    expect(categories.map(String)).toEqual(["200", "404", "500"]);
   });
 
-  it("bar: a non-monotonic string order is kept, with query 2's extras last", async () => {
-    const { categories } = await run("bar", [rows("v1", ["c", "a", "b"]), rows("v2", ["d", "a"])]);
-    expect(categories).toEqual(["c", "a", "b", "d"]);
+  it("bar: with an ORDER BY, query 1's order stays even when it looks sorted", async () => {
+    const { categories } = await run(
+      "bar",
+      [rows("v1", [200, 404]), rows("v2", [301])],
+      ["", ""],
+      [],
+      ORDERED,
+    );
+    expect(categories.map(String)).toEqual(["200", "404", "301"]);
   });
 
   it("bar on time buckets: merges both queries chronologically", async () => {

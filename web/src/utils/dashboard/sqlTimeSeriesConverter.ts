@@ -22,7 +22,11 @@ import { escapeHtml } from "@/utils/html";
 import { createSeriesOverrideLookup } from "./seriesOverrides";
 import { sortTooltipParams } from "./tooltipSort";
 import { stackTotalRows } from "./stackTotals";
-import { histogramKeyToChartDate, histogramTimeZone } from "./histogramTimeZone";
+import {
+  histogramKeyToChartDate,
+  histogramReferenceMs,
+  histogramTimeZone,
+} from "./histogramTimeZone";
 
 type TimeAxisValue = Date | number;
 
@@ -118,6 +122,7 @@ export const applyAutoSQLTimeSeries = (
                 bucketZone,
                 store.state.timezone,
                 gap,
+                histogramReferenceMs(metadata?.queries?.[0]),
               );
               timeStringCache[xKey] = x;
             }
@@ -363,6 +368,7 @@ export const applyCustomSQLTimeSeries = (
               bucketZone,
               store.state.timezone,
               gap,
+              histogramReferenceMs(metadata?.queries?.[0]),
             ),
             it ?? null,
           ]);

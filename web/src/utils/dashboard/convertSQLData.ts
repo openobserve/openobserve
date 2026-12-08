@@ -53,6 +53,7 @@ import { isTimeSeries, isTimeStamp } from "./dateTimeUtils";
 import { fitStackedAxisBounds } from "./stackTotals";
 import { mergeBarTrackMax, pinBarTrackAxesPerCell } from "./barTrack";
 import { breakdownValueLabel, categoryAxisLabel } from "./sqlProcessData";
+import { hasTopLevelOrderBy } from "./sqlOrderBy";
 import { createDistinctSeriesColor, getAreaStyleOverride } from "./colorPalette";
 import {
   TRELLIS_VALUE_LABEL_ROW_PX,
@@ -344,41 +345,6 @@ const mergeSeriesLimits = (
       total: addCommasToNumber(seriesLimit.total),
     }),
   };
-};
-
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}/;
-
-const numericKey = (v: unknown): number | null => {
-  if (typeof v !== "number" && typeof v !== "string") return null;
-  if (typeof v === "string" && v.trim() === "") return null;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : null;
-};
-
-const dateKey = (v: unknown): number | null => {
-  if (typeof v !== "string" || !ISO_DATE.test(v)) return null;
-  const ms = Date.parse(v);
-  return Number.isFinite(ms) ? ms : null;
-};
-
-// Later queries' categories join query 1's order in place when that order is a sort, else they trail it.
-const sortedLikeFirstQuery = (
-  union: unknown[],
-  firstQuery: unknown[],
-  isEmptyBucket: (v: unknown) => boolean,
-): unknown[] => {
-  const filled = union.filter((v) => !isEmptyBucket(v));
-  const key = [numericKey, dateKey].find((k) => filled.every((v) => k(v) !== null));
-  if (!key || firstQuery.length < 2) return union;
-  const keys = firstQuery.map((v) => key(v) as number);
-  const rising = keys.every((k, i) => i === 0 || keys[i - 1] <= k);
-  const falling = keys.every((k, i) => i === 0 || keys[i - 1] >= k);
-  if (!rising && !falling) return union;
-  const sign = rising ? 1 : -1;
-  return [
-    ...filled.sort((a, b) => sign * ((key(a) as number) - (key(b) as number))),
-    ...union.filter(isEmptyBucket),
-  ];
 };
 
 export const convertMultiSQLData = async (
@@ -801,8 +767,11 @@ export const convertMultiSQLData = async (
       xData.forEach((v: any) => mergedXAxisSet.add(v));
     });
 
-    // Categories keep query 1's ORDER BY order; only time buckets from later queries need re-sorting into place.
+    // Categories keep query 1's ORDER BY order; without one they sort, and time buckets always sort.
     const unionXAxis = Array.from(mergedXAxisSet);
+    const firstQuerySql =
+      metadata?.queries?.[0]?.query ??
+      panelSchema.queries?.[metadata?.queries?.[0]?.panelQueryIndex ?? 0]?.query;
     // A NULL or "" bucket must not hide that the rest of the axis is time.
     const emptyBucketLabels = [categoryAxisLabel(null), categoryAxisLabel("")];
     const isEmptyBucket = (v: unknown) =>
@@ -819,13 +788,14 @@ export const convertMultiSQLData = async (
           ),
           ...unionXAxis.filter(isEmptyBucket),
         ]
-      : isHorizontal
+      : isHorizontal || hasTopLevelOrderBy(String(firstQuerySql ?? ""))
         ? unionXAxis
-        : sortedLikeFirstQuery(
-            unionXAxis,
-            originalXAxes[0].filter((v: unknown) => !isEmptyBucket(v)),
-            isEmptyBucket,
-          );
+        : [
+            ...filledXAxis.sort((a: any, b: any) =>
+              typeof a === "number" ? a - b : String(a).localeCompare(String(b)),
+            ),
+            ...unionXAxis.filter(isEmptyBucket),
+          ];
 
     // Optimization: skip reindexing if merged === original Q1 xAxis
     const q1Unchanged =
