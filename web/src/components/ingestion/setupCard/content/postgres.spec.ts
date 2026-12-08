@@ -538,6 +538,24 @@ describe("the role step", () => {
     expect(String(prepare.note)).toContain("failed to explain statement: permission denied");
   });
 
+  it("connects self-hosted psql with the host and port the later steps use", () => {
+    const psql = visible(card, "self-hosted")
+      .find((s) => s.id === "prepare")!
+      .variants!.find((v) => v.id === "psql") as RichCardStepVariant;
+    expect(psql.code.raw).toContain('psql -h {host} -p {port} -U postgres -c "');
+    expect(psql.inputs!.map((i) => i.id)).toEqual(["host", "port"]);
+    expect(psql.inputs![0].helpKey).toBe("ingestion.setupCard.pgHostIdentityHelp");
+  });
+
+  it("names the host as the instance identity on the tabs that default to a local alias", () => {
+    const hostHelp = (tab: string, id: string) =>
+      visible(card, tab)
+        .find((s) => s.id === sid(tab, "configure"))!
+        .inputs!.find((i) => i.id === id)!.helpKey;
+    expect(hostHelp("self-hosted", "host")).toBe("ingestion.setupCard.pgHostIdentityHelp");
+    expect(hostHelp("docker", "dockerHost")).toBe("ingestion.setupCard.pgDockerHostHelp");
+  });
+
   it("connects the managed tabs over TLS with the admin login", () => {
     const psql = visible(card, "rds")
       .find((s) => s.id === "prepare-rds")!

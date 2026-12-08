@@ -248,6 +248,14 @@ function hostings(t: TranslateFn): PgHosting[] {
     };
   };
 
+  // The host value doubles as the instance name every DBM page groups by, so its help says so.
+  const selfConn = {
+    hostId: "host",
+    hostDefault: "localhost",
+    hostLabelKey: "ingestion.setupCard.postgresqlHostLabel" as const,
+    hostHelpKey: "ingestion.setupCard.pgHostIdentityHelp" as const,
+  };
+
   return [
     {
       id: "self-hosted",
@@ -259,9 +267,7 @@ function hostings(t: TranslateFn): PgHosting[] {
         placementHintKey: "ingestion.setupCard.pgPlacementSelfHosted",
         machines: SELF_HOSTED_MACHINES,
       },
-      hostId: "host",
-      hostDefault: "localhost",
-      hostLabelKey: "ingestion.setupCard.postgresqlHostLabel",
+      ...selfConn,
       sslmode: "disable",
       logPath: {
         id: "logpath",
@@ -273,7 +279,8 @@ function hostings(t: TranslateFn): PgHosting[] {
         id: "psql",
         label: raw("psql"),
         icon: tool.terminal,
-        connect: "psql -h localhost -U postgres",
+        inputs: endpointInputs(selfConn),
+        connect: "psql -h {host} -p {port} -U postgres",
         note: t("ingestion.setupCard.postgresSuperuserNote"),
       },
       prepare: { descriptionKey: "ingestion.setupCard.pgPrepareDesc" },
