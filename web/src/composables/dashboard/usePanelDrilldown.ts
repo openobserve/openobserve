@@ -45,7 +45,11 @@ import {
   stateTimelineSourceRecord,
 } from "@/utils/dashboard/convertStateTimelineData";
 import { isFlowChart, isRowTimeline } from "@/utils/dashboard/chartTypeGroups";
-import { NULL_BREAKDOWN_VALUE, OTHERS_BREAKDOWN_VALUE } from "@/utils/dashboard/sqlProcessData";
+import {
+  NULL_BREAKDOWN_VALUE,
+  OTHERS_BREAKDOWN_VALUE,
+  categoryAxisLabel,
+} from "@/utils/dashboard/sqlProcessData";
 import { boxplotDrilldownSeries, boxplotDrilldownTime } from "@/utils/dashboard/convertBoxplotData";
 import { barGaugeDrilldownSeries } from "@/utils/dashboard/convertBarGaugeData";
 import { hostmapDrilldownSeries, hostmapEntityColumn } from "@/utils/dashboard/convertHostmapData";
@@ -813,7 +817,10 @@ export function usePanelDrilldown({
       : undefined;
 
   // A PromQL pie slice or plain h-bar is one series of its own, so its tags sit on the data item.
-  const pointTag = (params: any, key: "_labels" | "_panelQueryIndex" | "_resultIndex") => {
+  const pointTag = (
+    params: any,
+    key: "_labels" | "_panelQueryIndex" | "_resultIndex" | "_queryIndex",
+  ) => {
     const item = params?.data;
     // A PromQL heatmap cell is [column, row, value]; its row names the series it came from.
     const rows = pointSeries(params)?._rows;
@@ -823,10 +830,11 @@ export function usePanelDrilldown({
   };
 
   // A SQL series' _queryIndex counts drawn results; hidden queries still run, so the host maps it.
+  // A bar gauge draws every query's bars in one series, so each bar carries its own.
   const sqlSeriesOrigin = (
     params: any,
   ): { resultIndex: number; panelQueryIndex: number } | null => {
-    const position = pointSeries(params)?._queryIndex;
+    const position = pointTag(params, "_queryIndex");
     if (panelSchema.value?.queryType === "promql" || typeof position !== "number") return null;
     const resultIndex = sqlResultIndex ? sqlResultIndex(position) : position;
     if (resultIndex === undefined) return null;
@@ -839,6 +847,20 @@ export function usePanelDrilldown({
     params?.data && typeof params.data === "object" && "rawName" in params.data
       ? params.data.rawName
       : String(params?.name ?? "");
+
+  // A dial drawn as "(null)" or "(empty)" keeps rawName "" for its blank label, a whitespace one its own.
+  const dialLabel = (params: any): unknown => {
+    const rawName = params?.data?.rawName;
+    if (typeof rawName !== "string") return params?.name;
+    if (rawName !== "") return rawName;
+    return params?.name === categoryAxisLabel(null) ? null : "";
+  };
+
+  const clickedLabel = (params: any): unknown => {
+    const type = panelSchema.value?.type;
+    if (type === "funnel") return funnelStage(params);
+    return type === "gauge" || type === "bar-gauge" ? dialLabel(params) : params?.name;
+  };
 
   const pointQueryIndex = (params: any): number | null => {
     const queries = panelSchema.value?.queries ?? [];
@@ -894,7 +916,7 @@ export function usePanelDrilldown({
   const pointClick = (params: any, family: PointFamily, query: any): PointClick => {
     if (family !== "heatmap") {
       return {
-        name: panelSchema.value?.type === "funnel" ? funnelStage(params) : params?.name,
+        name: clickedLabel(params),
         seriesValue: clickedSeriesName(params),
         // A tile keeps its raw path when a level stands in for NULL or "".
         path: params?.data?.rawPath ?? params?.data?.path,
@@ -1104,6 +1126,9 @@ export function usePanelDrilldown({
       isLocked: licenseLocks.isLocked,
     });
     if (availability.kind === "locked") return lockedItem(availability.feature);
+    if (availability.kind === "joinsStreams") {
+      return { state: "unavailable", detail: t("panel.pointExplore.joinedStreams") };
+    }
     if (availability.kind === "blocked") return hiddenItem;
     const extra = filterDropped ? [t("panel.pointExplore.panelFilterNotApplied")] : [];
     return { state: "enabled", detail: pointDetail(target, extra) };
@@ -1276,7 +1301,9 @@ export function usePanelDrilldown({
         isLocked: licenseLocks.isLocked,
       });
     const family =
-      allowPointExplore?.value && !treeBlocked ? pointFamily(schema?.type, pointTimeAxis()) : null;
+      allowPointExplore?.value && !treeBlocked
+        ? pointFamily(schema?.type, pointTimeAxis(), schema?.queryType)
+        : null;
     if (!family) {
       pointExplore.value = null;
       return false;
@@ -2201,11 +2228,39 @@ export function usePanelDrilldown({
     return (await preparePointExplore(params)) && !!pointExplore.value;
   };
 
+  /** Whether a right-click on a metric value can list any point row. A value has no group-by, so this
+   * is known before any lookup, and the browser keeps its own menu where ours would be empty. */
+  const metricPointHasRows = (params: any): boolean => {
+    const schema = panelSchema.value;
+    if (
+      !allowPointExplore?.value ||
+      !pointFamily(schema?.type, pointTimeAxis(), schema?.queryType)
+    ) {
+      return false;
+    }
+    const fields = schema?.queries?.[pointQueryIndex(params) ?? 0]?.fields;
+    const input = {
+      queryType: schema?.queryType,
+      streamType: fields?.stream_type || "logs",
+      stream: fields?.stream ?? "",
+      filters: [],
+      hasGroupValues: false,
+      correlationEnabled: correlationEnabled(),
+      isLocked: licenseLocks.isLocked,
+    };
+    return (
+      logsAvailability(input).kind !== "blocked" ||
+      tracesAvailability(input).kind !== "blocked" ||
+      metricsAvailability(input).kind !== "blocked"
+    );
+  };
+
   return {
     drilldownArray,
     crossLinksData,
     pointExplore,
     explorePoint,
+    metricPointHasRows,
     clearPointExplore,
     onChartClick,
     openDrilldown,
