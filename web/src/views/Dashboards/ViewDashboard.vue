@@ -608,6 +608,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :folderName="folderNameFromFolderId"
           :selectedDateForViewPanel="selectedDate"
           :allowAlertCreation="true"
+          :allowPointExplore="!store.state.printMode && !kioskMode"
           @onDeletePanel="onDeletePanel"
           @onMovePanel="onMovePanel"
           @updated:data-zoom="onDataZoom"

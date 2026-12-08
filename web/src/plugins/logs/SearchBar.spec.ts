@@ -1818,8 +1818,8 @@ describe("SearchBar.vue Actual Component Methods", () => {
           componentInstance.searchObj.data.stream.selectedStream.length > 1
         ) {
           componentInstance.notify({
-            type: "negative",
-            message: "Please enable SQL mode or select a single stream to use timechart",
+            type: "warning",
+            message: "Please enable SQL mode to use timechart",
           });
           return;
         }
@@ -2168,15 +2168,15 @@ describe("SearchBar.vue Actual Component Methods", () => {
   });
 
   // Test 105: onLogsVisualizeToggleUpdate with invalid state
-  it("should notify error for invalid visualize state", () => {
+  it("should warn with the SQL-mode reason for invalid visualize state", () => {
     componentInstance.searchObj.meta.sqlMode = false;
     componentInstance.searchObj.data.stream.selectedStream = ["stream1", "stream2"];
 
     componentInstance.onLogsVisualizeToggleUpdate("visualize");
 
     expect(componentInstance.notify).toHaveBeenCalledWith({
-      type: "negative",
-      message: "Please enable SQL mode or select a single stream to use timechart",
+      type: "warning",
+      message: "Please enable SQL mode to use timechart",
     });
   });
 

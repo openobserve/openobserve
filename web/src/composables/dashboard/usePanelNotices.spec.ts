@@ -72,6 +72,8 @@ describe("usePanelNotices", () => {
       sankeyNotice: { returnLinks: 2, skippedRows: 1 },
       treemapNotice: null,
       funnelNotice: null,
+      flameGraphNotice: null,
+      boxplotNotice: null,
       serverPartial: true,
       rowsCapped: true,
       serverPartialReasons: ["Warn: results are capped to meet default limit"],
@@ -100,6 +102,34 @@ describe("usePanelNotices", () => {
 
     notices.resetNotices();
     expect(notices.noticeProps.value.funnelNotice).toBeNull();
+  });
+
+  it("passes the flame graph's notice to PanelErrorButtons and clears it on reset", () => {
+    const notices = usePanelNotices(() => "UTC");
+    const flame = {
+      skippedRows: 3,
+      stackField: "stack",
+      valueField: null,
+      drawnRows: 9,
+      largestFirst: false,
+      ignoredQueries: 0,
+      queryIndex: 0,
+    };
+    notices.handleFlameGraphNoticeUpdate(flame);
+    expect(notices.noticeProps.value.flameGraphNotice).toEqual(flame);
+
+    notices.resetNotices();
+    expect(notices.noticeProps.value.flameGraphNotice).toBeNull();
+  });
+
+  it("passes the box plot's notice to PanelErrorButtons and clears it on reset", () => {
+    const notices = usePanelNotices(() => "UTC");
+    const boxplot = { rawRows: 10000, resultIndex: 0, capped: true };
+    notices.handleBoxplotNoticeUpdate(boxplot);
+    expect(notices.noticeProps.value.boxplotNotice).toEqual(boxplot);
+
+    notices.resetNotices();
+    expect(notices.noticeProps.value.boxplotNotice).toBeNull();
   });
 
   it("passes the maps region join to PanelErrorButtons and clears it on reset", () => {

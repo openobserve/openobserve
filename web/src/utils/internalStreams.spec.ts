@@ -16,7 +16,9 @@
 import { describe, expect, it } from "vitest";
 import {
   USER_SOURCED_STREAM_NAMES,
+  isSystemStreamName,
   isUserDataStream,
+  isUserDataStreamName,
   summaryHasUserData,
   userDataStreams,
 } from "./internalStreams";
@@ -99,5 +101,34 @@ describe("internalStreams", () => {
     expect(summaryHasUserData({ streams: {} })).toBe(false);
     expect(summaryHasUserData(undefined)).toBe(false);
     expect(summaryHasUserData(null)).toBe(false);
+  });
+
+  it("marks by name the streams is_system_stream marks, by org as usage.rs does", () => {
+    for (const name of [
+      "_o2_alert_calibration_digests",
+      "_anomalies",
+      "triggers",
+      "usage",
+      "_rumdata",
+    ])
+      expect(isSystemStreamName("acme", name)).toBe(true);
+    for (const name of [
+      "audit",
+      "errors",
+      "self_profiles",
+      "auto_investigate_decisions",
+      "checkout",
+    ])
+      expect(isSystemStreamName("acme", name)).toBe(false);
+    for (const name of ["audit", "errors", "self_profiles", "auto_investigate_decisions"])
+      expect(isSystemStreamName("_meta", name)).toBe(true);
+  });
+
+  it("keeps user-sourced streams as user data when known only by name", () => {
+    expect(isUserDataStreamName("acme", "_rumdata", "logs")).toBe(true);
+    expect(isUserDataStreamName("acme", "_o2_ai_chat_events", "logs")).toBe(false);
+    expect(isUserDataStreamName("acme", "_o2_dbm_server", "logs")).toBe(true);
+    expect(isUserDataStreamName("acme", "traces_service_graph_edges", "traces")).toBe(false);
+    expect(isUserDataStreamName("acme", "checkout", "logs")).toBe(true);
   });
 });

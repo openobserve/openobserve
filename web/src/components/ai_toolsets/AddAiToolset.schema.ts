@@ -30,15 +30,10 @@ export const AI_TOOLSET_NAME_MAX = 64;
 // free-form and optional (a blank starter row is valid — only non-empty rows are
 // persisted on save). `visible` is the per-row password-visibility UI flag; it is
 // form-owned bookkeeping excluded from the saved payload.
-// `set` and `replaced` track a write-only value the server kept; never sent as is.
-const setMetaSchema = z.object({ updated_at: z.number(), updated_by: z.string() });
-
 export const secretRowSchema = z.object({
   key: z.string().optional(),
   value: z.string().optional(),
   visible: z.boolean().optional(),
-  set: setMetaSchema.optional(),
-  replaced: z.boolean().optional(),
 });
 
 // Saved toolsets keep legacy names (names are immutable), so the name rule only gates a create.
@@ -57,7 +52,6 @@ export const makeAddAiToolsetSchema = (
       kind: z.string().min(1, t("aiToolset.kindRequired")),
       description: z.string().optional(),
       region_only: z.boolean().optional(),
-      automation_allowed: z.boolean().optional(),
 
       // Validated only when kind === "mcp" (see superRefine); number inputs emit strings.
       mcp: z.object({
