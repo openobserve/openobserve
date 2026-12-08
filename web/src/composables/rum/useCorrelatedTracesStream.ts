@@ -16,7 +16,7 @@
 import { useStore } from "vuex";
 import type { TranslateFn } from "@/types/i18n";
 import useStreams from "@/composables/useStreams";
-import useHttpStreaming from "@/composables/useStreamingSearch";
+import useHttpStreaming, { type StreamEnd } from "@/composables/useStreamingSearch";
 import searchService from "@/services/search";
 import {
   TRACE_IDS_PER_GET_REQUEST,
@@ -24,6 +24,7 @@ import {
   type TraceTimeRange,
 } from "@/ts/interfaces/traces/traceTimeRange.types";
 import { generateTraceContext } from "@/utils/zincutils";
+import { searchFailed } from "@/utils/searchComplete";
 import { chunkItems, mapWithConcurrency } from "@/utils/rum/batching";
 import { normalizeTraceId, RUM_CORRELATION_TRACES_STREAM } from "@/utils/rum/fields";
 
@@ -291,10 +292,8 @@ export default function useCorrelatedTracesStream(t: TranslateFn) {
               };
               return (_payload: any, response: any) => {
                 const results = response?.content?.results;
-                // A partial answer or a function error keeps the hits it has, but a miss from it is not clean.
-                if (outcome && (results?.is_partial || results?.function_error?.length)) {
-                  outcome.failed = true;
-                }
+                // A partial, function-error or query-error answer keeps its hits, but a miss from it is not clean.
+                if (outcome && searchFailed(results)) outcome.failed = true;
                 const ownIndex =
                   typeof results?.query_index === "number" ? results.query_index : null;
                 if (response?.type === "search_response_metadata") {
@@ -310,7 +309,11 @@ export default function useCorrelatedTracesStream(t: TranslateFn) {
               if (outcome) outcome.failed = true;
               resolve();
             },
-            complete: () => resolve(),
+            complete: (_payload: unknown, end?: StreamEnd) => {
+              // A body cut before the completion marker may have dropped hits.
+              if (outcome && end?.partial === true) outcome.failed = true;
+              resolve();
+            },
             reset: () => {},
           },
         )?.catch?.(() => {

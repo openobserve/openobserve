@@ -529,6 +529,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                   :shortcuts-active="shortcutsActive"
                   :trace-id-prop="extractedTraceId || ''"
                   :stream-name-prop="foundTraceStream || ''"
+                  :partial-prop="traceSpansPartial"
                   :span-list-prop="traceSpanList"
                   :start-time-prop="computedTraceStartTime"
                   :end-time-prop="computedTraceEndTime"
@@ -1034,6 +1035,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
               :shortcuts-active="shortcutsActive"
               :trace-id-prop="extractedTraceId || ''"
               :stream-name-prop="foundTraceStream || ''"
+              :partial-prop="traceSpansPartial"
               :span-list-prop="traceSpanList"
               :start-time-prop="computedTraceStartTime"
               :end-time-prop="computedTraceEndTime"
@@ -1227,7 +1229,7 @@ import {
   type SubjectButton,
 } from "@/composables/useMetricSubjectButtons";
 import { filterByIntent, pickDefaultIntent, type IntentId } from "@/utils/metrics/metricIntent";
-import useHttpStreaming from "@/composables/useStreamingSearch";
+import useHttpStreaming, { type StreamEnd } from "@/composables/useStreamingSearch";
 import useStreams from "@/composables/useStreams";
 import useCorrelatedTracesStream, {
   type TraceLocationsOutcome,
@@ -1242,6 +1244,7 @@ import {
   withServerDataCheck,
 } from "./metricDataCheck";
 import { streamTraceRows } from "./correlationStream";
+import { searchFailed } from "@/utils/searchComplete";
 import TraceDetails from "@/plugins/traces/TraceDetails.vue";
 import TracesSearchResultList from "@/plugins/traces/components/TracesSearchResultList.vue";
 import OButton from "@/lib/core/Button/OButton.vue";
@@ -1533,6 +1536,7 @@ const extractedTraceId = ref<string | null>(null);
 const foundTraceStream = ref<string | null>(null);
 const traceCorrelationMode = ref<"direct" | "dimension-based" | null>(null);
 const traceSpanList = ref<any[]>([]);
+const traceSpansPartial = ref(false);
 const tracesForDimensions = ref<any[]>([]); // Traces found via dimension-based correlation
 
 // Computed properties for trace time range
@@ -3282,6 +3286,7 @@ const fetchTraceInStream = async (
 ) => {
   const traceMeta = await fetchTraceMeta(streamName, traceId, startTime, endTime, signal);
   if (!traceMeta) return null;
+  let partial = traceMeta.partial;
   const spans = await streamTraceRows<any>({
     org: currentOrgIdentifier.value,
     sql: `SELECT * FROM "${streamName}" WHERE trace_id = ${quoteSqlLiteral(traceId)} ORDER BY start_time`,
@@ -3290,21 +3295,26 @@ const fetchTraceInStream = async (
     size: 2500,
     signal,
     keepPartial: true,
+    onPartial: () => (partial = true),
   });
-  return spans.length ? { traceMeta, spans, stream: streamName } : null;
+  if (spans.length) return { traceMeta, spans, stream: streamName, partial };
+  // An incomplete read that found nothing is unknown, not missing.
+  if (partial) throw new Error(t("correlation.tracesErrorDetails"));
+  return null;
 };
 
-/** First `traces/latest_stream` row for `traceId` in `streamName`, or null; an error or abort rejects. */
+/** The bounds of `traceId` in the window from `traces/latest_stream`, or null; an error, abort or incomplete miss rejects. */
 const fetchTraceMeta = (
   streamName: string,
   traceId: string,
   startTime: number,
   endTime: number,
   signal: AbortSignal,
-): Promise<any | null> =>
+): Promise<{ start_time: number; end_time: number; partial: boolean } | null> =>
   new Promise((resolve, reject) => {
     const requestId = getUUID().replace(/-/g, "");
-    let first: any = null;
+    let bounds: { start_time: number; end_time: number } | null = null;
+    let incomplete = false;
     const cancel = () => {
       cancelStreamQueryBasedOnRequestId({
         trace_id: requestId,
@@ -3325,6 +3335,9 @@ const fetchTraceMeta = (
             end_time: endTime,
             from: 0,
             size: 1,
+            // A time sort stops at the newest partition holding the trace and bounds it there;
+            // a duration sort reads every partition and summarises the trace over the whole window.
+            sort_by: "duration",
           },
           type: "traces",
           traceId: requestId,
@@ -3332,15 +3345,20 @@ const fetchTraceMeta = (
         },
         {
           data: (_: any, response: any) => {
-            first ??= response?.content?.results?.hits?.[0] ?? null;
+            if (searchFailed(response?.content?.results)) incomplete = true;
+            const hit = response?.content?.results?.hits?.[0];
+            if (hit) bounds ??= { start_time: hit.start_time, end_time: hit.end_time };
           },
           error: (_: any, err: any) => {
             done();
             reject(err);
           },
-          complete: () => {
+          complete: (_: any, end?: StreamEnd) => {
             done();
-            resolve(first);
+            if (end?.partial) incomplete = true;
+            if (bounds) resolve({ ...bounds, partial: incomplete });
+            else if (incomplete) reject(new Error(t("correlation.tracesErrorDetails")));
+            else resolve(null);
           },
           reset: () => {},
         },
@@ -3354,7 +3372,7 @@ const fetchTraceMeta = (
 /**
  * Fetch traces via dimension-based correlation using HTTP streaming (/latest_stream)
  */
-const fetchTracesByDimensions = (): Promise<any[]> => {
+const fetchTracesByDimensions = (signal: AbortSignal): Promise<any[]> => {
   if (!sortedTraceStreams.value.length) {
     return Promise.resolve([]);
   }
@@ -3386,6 +3404,18 @@ const fetchTracesByDimensions = (): Promise<any[]> => {
   const accumulated: any[] = [];
 
   return new Promise((resolve, reject) => {
+    const cancel = () => {
+      cancelStreamQueryBasedOnRequestId({ trace_id: traceId, org_id: currentOrgIdentifier.value });
+      if (currentTracesStreamTraceId === traceId) currentTracesStreamTraceId = null;
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    if (signal.aborted) return cancel();
+    signal.addEventListener("abort", cancel, { once: true });
+    // A newer search may own the shared id by the time this one ends.
+    const done = () => {
+      signal.removeEventListener("abort", cancel);
+      if (currentTracesStreamTraceId === traceId) currentTracesStreamTraceId = null;
+    };
     (async () => {
       try {
         await fetchQueryDataWithHttpStream(
@@ -3410,18 +3440,18 @@ const fetchTracesByDimensions = (): Promise<any[]> => {
               }
             },
             error: (_: any, err: any) => {
-              currentTracesStreamTraceId = null;
+              done();
               reject(err);
             },
             complete: () => {
-              currentTracesStreamTraceId = null;
+              done();
               resolve(accumulated);
             },
             reset: () => {},
           },
         );
       } catch (e) {
-        currentTracesStreamTraceId = null;
+        done();
         reject(e);
       }
     })();
@@ -3530,6 +3560,7 @@ const loadCorrelatedTraces = async () => {
   foundTraceStream.value = null;
   traceCorrelationMode.value = null;
   traceSpanList.value = [];
+  traceSpansPartial.value = false;
   tracesForDimensions.value = [];
 
   try {
@@ -3546,17 +3577,18 @@ const loadCorrelatedTraces = async () => {
       if (!isCurrent()) return;
       if (traceData) {
         traceSpanList.value = traceData.spans;
+        traceSpansPartial.value = traceData.partial;
         foundTraceStream.value = traceData.stream;
       } else {
         // Trace ID found but no spans - fall back to dimension-based
         traceCorrelationMode.value = "dimension-based";
-        const traces = await fetchTracesByDimensions();
+        const traces = await fetchTracesByDimensions(controller.signal);
         if (isCurrent()) tracesForDimensions.value = traces;
       }
     } else {
       // No trace_id found - use dimension-based correlation
       traceCorrelationMode.value = "dimension-based";
-      const traces = await fetchTracesByDimensions();
+      const traces = await fetchTracesByDimensions(controller.signal);
       if (isCurrent()) tracesForDimensions.value = traces;
     }
   } catch (err: any) {

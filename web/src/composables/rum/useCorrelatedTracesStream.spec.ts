@@ -776,7 +776,7 @@ describe("useCorrelatedTracesStream", () => {
     });
 
     // A probe answers with its hits (and no more than that), the metadata event carrying the extra fields.
-    const mockProbeAnswer = (hitIds: string[], extra: Record<string, unknown>) => {
+    const mockProbeAnswer = (hitIds: string[], extra: Record<string, unknown>, cut = false) => {
       mockFetchQueryDataWithHttpStream.mockImplementation((args: any, handlers: any) => {
         handlers.data(null, {
           type: "search_response_metadata",
@@ -786,18 +786,20 @@ describe("useCorrelatedTracesStream", () => {
           type: "search_response_hits",
           content: { results: { hits: hitIds.map((id) => ({ trace_id: id })) } },
         });
-        handlers.complete();
+        handlers.complete(null, cut ? { type: "end", traceId: "t", partial: true } : undefined);
         return Promise.resolve();
       });
     };
 
     it.each([
-      ["is_partial", { is_partial: true }],
-      ["a function_error list", { function_error: ["a function failed"] }],
+      ["is_partial", { is_partial: true }, false],
+      ["a function_error list", { function_error: ["a function failed"] }, false],
+      ["a query error", { error: "query failed" }, false],
+      ["a stream cut short", {}, true],
     ])(
       "fails when a probe answers with %s, and a miss from it is not clean",
-      async (_name, extra) => {
-        mockProbeAnswer([], extra);
+      async (_name, extra, cut) => {
+        mockProbeAnswer([], extra, cut);
         const { resolveTraceLocationsBulk } = useCorrelatedTracesStream(t);
         const outcome = { failed: false, streams: [] as string[] };
 

@@ -837,7 +837,7 @@ describe("TelemetryCorrelationDashboard.vue", () => {
 
     it("should return empty array when traceStreams is empty", async () => {
       wrapper = createWrapper({ traceStreams: [] });
-      const result = await wrapper.vm.fetchTracesByDimensions();
+      const result = await wrapper.vm.fetchTracesByDimensions(new AbortController().signal);
       expect(result).toEqual([]);
     });
 
@@ -852,7 +852,7 @@ describe("TelemetryCorrelationDashboard.vue", () => {
         ],
       });
 
-      await wrapper.vm.fetchTracesByDimensions();
+      await wrapper.vm.fetchTracesByDimensions(new AbortController().signal);
 
       // The metric existence probes share the endpoint; only the traces read counts here.
       const traceCalls = mockFetchQueryDataWithHttpStream.mock.calls.filter(
@@ -881,7 +881,7 @@ describe("TelemetryCorrelationDashboard.vue", () => {
         ],
       });
 
-      await wrapper.vm.fetchTracesByDimensions();
+      await wrapper.vm.fetchTracesByDimensions(new AbortController().signal);
 
       const callArg = mockFetchQueryDataWithHttpStream.mock.calls[0][0];
       // Identifiers and values are escaped via buildSqlCondition (F2/F38)
@@ -905,7 +905,7 @@ describe("TelemetryCorrelationDashboard.vue", () => {
         ],
       });
 
-      await wrapper.vm.fetchTracesByDimensions();
+      await wrapper.vm.fetchTracesByDimensions(new AbortController().signal);
 
       const callArg = mockFetchQueryDataWithHttpStream.mock.calls[0][0];
       expect(callArg.queryReq.filter).toContain(
@@ -929,7 +929,7 @@ describe("TelemetryCorrelationDashboard.vue", () => {
         ],
       });
 
-      await wrapper.vm.fetchTracesByDimensions();
+      await wrapper.vm.fetchTracesByDimensions(new AbortController().signal);
 
       const callArg = mockFetchQueryDataWithHttpStream.mock.calls[0][0];
       expect(callArg.queryReq.filter).toBe("\"service\" = 'a'' OR 1=1 --'");
@@ -946,7 +946,7 @@ describe("TelemetryCorrelationDashboard.vue", () => {
         traceStreams: [{ stream_name: "traces", stream_type: "traces", filters: {} }],
       });
 
-      const result = await wrapper.vm.fetchTracesByDimensions();
+      const result = await wrapper.vm.fetchTracesByDimensions(new AbortController().signal);
 
       expect(Array.isArray(result)).toBe(true);
       expect(result).toHaveLength(1);
@@ -966,9 +966,9 @@ describe("TelemetryCorrelationDashboard.vue", () => {
       });
 
       // First call — sets currentTracesStreamTraceId
-      wrapper.vm.fetchTracesByDimensions();
+      wrapper.vm.fetchTracesByDimensions(new AbortController().signal);
       // Second call — should cancel first before starting
-      await wrapper.vm.fetchTracesByDimensions();
+      await wrapper.vm.fetchTracesByDimensions(new AbortController().signal);
 
       expect(mockCancelStreamQueryBasedOnRequestId).toHaveBeenCalledOnce();
     });
@@ -1168,20 +1168,40 @@ describe("TelemetryCorrelationDashboard.vue", () => {
     const WITH_ID = { body: `query done [trace_id ${TRACE_ID}]` };
     const UUID_ID = "550e8400-e29b-41d4-a716-446655440000";
     const SPAN = { span_id: "s1", trace_id: TRACE_ID, start_time: 1e18 };
+    // A time-sorted latest_stream stops at the newest partition holding the trace (LATER);
+    // a duration-sorted one summarises the whole window (WHOLE) for a trace in two partitions.
+    const LATER = { trace_id: "any", start_time: 1e18, end_time: 1e18 + 1e9 };
+    const WHOLE = { trace_id: "any", start_time: 1e18 - 6e10, end_time: 1e18 + 1e9 };
 
     // `holds` lists the streams whose latest_stream and span reads find the trace.
-    const serveStreams = (holds: string[], spansFail = false) =>
+    const serveStreams = (
+      holds: string[],
+      {
+        spansFail = false,
+        boundsPartial = false,
+        boundsCut = false,
+        twoPartitions = false,
+        spansPartial = undefined as "empty" | "with rows" | undefined,
+      } = {},
+    ) =>
       mockFetchQueryDataWithHttpStream.mockImplementation((payload: any, handlers: any) => {
         const req = payload.queryReq;
+        const partial = {
+          type: "search_response_metadata",
+          content: { results: { hits: [], is_partial: true } },
+        };
         if (payload.type === "traces" && req.filter?.startsWith("trace_id=")) {
+          if (boundsPartial) handlers.data(payload, partial);
           if (holds.includes(req.stream_name)) {
-            const hit = { trace_id: "any", start_time: 1e18, end_time: 1e18 + 1e9 };
+            const hit = twoPartitions && req.sort_by === "duration" ? WHOLE : LATER;
             handlers.data(payload, { content: { results: { hits: [hit] } } });
           }
+          if (boundsCut) return handlers.complete(payload, { type: "end", partial: true });
         } else if (payload.type === "search" && payload.pageType === "traces") {
           if (spansFail) return handlers.error(payload, new Error("span read failed"));
+          if (spansPartial) handlers.data(payload, partial);
           const stream = /FROM "([^"]+)"/.exec(req.query.sql)?.[1] ?? "";
-          if (holds.includes(stream)) {
+          if (holds.includes(stream) && spansPartial !== "empty") {
             handlers.data(payload, {
               type: "search_response_hits",
               content: { results: { hits: [SPAN] } },
@@ -1280,6 +1300,60 @@ describe("TelemetryCorrelationDashboard.vue", () => {
         want: { mode: "direct", stream: null, error: true, locator: true },
       },
       {
+        name: "an incomplete bounds read that found nothing shows the error state, not the dimension list",
+        traceStreams: [{ stream_name: "traces", stream_type: "traces", filters: {} }],
+        record: WITH_ID,
+        holds: [],
+        located: null,
+        boundsPartial: true,
+        want: { mode: "direct", stream: null, error: true, locator: false },
+      },
+      {
+        name: "an incomplete span read that found nothing shows the error state, not the dimension list",
+        traceStreams: [],
+        record: WITH_ID,
+        holds: ["otel"],
+        located: "otel",
+        spansPartial: "empty" as const,
+        want: { mode: "direct", stream: null, error: true, locator: true },
+      },
+      {
+        name: "an incomplete span read that found spans shows them with the partial warning",
+        traceStreams: [],
+        record: WITH_ID,
+        holds: ["otel"],
+        located: "otel",
+        spansPartial: "with rows" as const,
+        want: { mode: "direct", stream: "otel", error: false, locator: true, partial: true },
+      },
+      {
+        name: "incomplete bounds with a hit show the trace with the partial warning",
+        traceStreams: [],
+        record: WITH_ID,
+        holds: ["otel"],
+        located: "otel",
+        boundsPartial: true,
+        want: { mode: "direct", stream: "otel", error: false, locator: true, partial: true },
+      },
+      {
+        name: "a trace in two partitions reads spans over its whole-window bounds",
+        traceStreams: [],
+        record: WITH_ID,
+        holds: ["otel"],
+        located: "otel",
+        twoPartitions: true,
+        want: { mode: "direct", stream: "otel", error: false, locator: true },
+      },
+      {
+        name: "a bounds read cut short that found nothing shows the error state",
+        traceStreams: [{ stream_name: "traces", stream_type: "traces", filters: {} }],
+        record: WITH_ID,
+        holds: [],
+        located: null,
+        boundsCut: true,
+        want: { mode: "direct", stream: null, error: true, locator: false },
+      },
+      {
         name: "no trace id in the record: dimension list, no lookup",
         traceStreams: [{ stream_name: "traces", stream_type: "traces", filters: {} }],
         record: { body: "no id here" },
@@ -1289,7 +1363,7 @@ describe("TelemetryCorrelationDashboard.vue", () => {
       },
     ])("$name", async (row) => {
       const id = row.traceId ?? TRACE_ID;
-      serveStreams(row.holds, row.spansFail);
+      serveStreams(row.holds, row);
       locate(row.located, row.locatorFails);
       wrapper = createWrapper({
         externalActiveTab: "traces",
@@ -1313,15 +1387,21 @@ describe("TelemetryCorrelationDashboard.vue", () => {
       if (row.want.stream) {
         expect(vm.traceSpanList).toEqual([SPAN]);
         expect(details.attributes("stream-name-prop")).toBe(row.want.stream);
+        expect(details.attributes("partial-prop")).toBe(String(Boolean(row.want.partial)));
         // Bounds come from latest_stream and spans from _search_stream, never the one-shot APIs.
         const lookup = streamingCalls("traces").find(
           (p: any) => p.queryReq.stream_name === row.want.stream,
         );
-        expect(lookup.queryReq.filter).toBe(`trace_id='${id}'`);
-        const spans = streamingCalls("search").map((p: any) => p.queryReq.query.sql);
-        expect(spans).toContain(
+        expect(lookup.queryReq).toMatchObject({ filter: `trace_id='${id}'`, size: 1 });
+        const spans = streamingCalls("search").map((p: any) => p.queryReq.query);
+        expect(spans.map((q: any) => q.sql)).toContain(
           `SELECT * FROM "${row.want.stream}" WHERE trace_id = '${id}' ORDER BY start_time`,
         );
+        const bounds = row.twoPartitions ? WHOLE : LATER;
+        expect([spans.at(-1).start_time, spans.at(-1).end_time]).toEqual([
+          Math.floor(bounds.start_time / 1000) - 10000,
+          Math.ceil(bounds.end_time / 1000) + 10000,
+        ]);
       } else {
         expect(details.exists()).toBe(false);
       }
@@ -1350,6 +1430,29 @@ describe("TelemetryCorrelationDashboard.vue", () => {
       expect(wrapper.vm.tracesError).toBeNull();
       const readStreams = streamingCalls("traces").map((p: any) => p.queryReq.stream_name);
       expect(readStreams).not.toContain("first");
+
+      // A restart also cancels a dimension search the older load left running.
+      const served = mockFetchQueryDataWithHttpStream.getMockImplementation()!;
+      mockFetchQueryDataWithHttpStream.mockImplementation((payload: any, handlers: any) =>
+        payload.type === "traces" && !payload.queryReq.filter?.startsWith("trace_id=")
+          ? undefined
+          : served(payload, handlers),
+      );
+      locate("second");
+      await wrapper.setProps({
+        traceStreams: [{ stream_name: "traces", stream_type: "traces", filters: {} }],
+        availableDimensions: { body: "no id here" },
+      });
+      void wrapper.vm.loadCorrelatedTraces();
+      await flushPromises();
+      const dimensionSearch = streamingCalls("traces").at(-1);
+      expect(dimensionSearch.queryReq.filter).not.toMatch(/^trace_id=/);
+      await wrapper.setProps({ availableDimensions: WITH_ID });
+      await flushPromises();
+      expect(mockCancelStreamQueryBasedOnRequestId).toHaveBeenCalledWith(
+        expect.objectContaining({ trace_id: dimensionSearch.traceId }),
+      );
+      expect(wrapper.vm.foundTraceStream).toBe("second");
     });
   });
 
