@@ -279,7 +279,7 @@ import {
   useAssistantStore,
   type RouteTarget,
 } from "@/composables/assistant";
-import { agentName, agentReason, chipOpenQuery } from "@/composables/assistant/pure";
+import { agentIdOf, agentName, agentReason, chipOpenQuery } from "@/composables/assistant/pure";
 import { onOverviewFocusRequest } from "@/composables/goto/goToRequests";
 import useBreakpoint from "@/composables/useBreakpoint";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -832,6 +832,24 @@ watch(
     focusField(true);
     const query = { ...route.query };
     delete query.focus;
+    void router.replace({ query }).catch(() => undefined);
+  },
+  { immediate: true },
+);
+
+// Arriving with `agent=<id>` (the Reliability investigate menu item) picks that agent once it can answer, then drops the key.
+watch(
+  () => {
+    const wanted = agentIdOf(route.query.agent);
+    return wanted && capability.value.agents?.some((row) => row.id === wanted && row.available)
+      ? wanted
+      : null;
+  },
+  (wanted) => {
+    if (!wanted) return;
+    if (!props.fixedAgent) agent.value = wanted;
+    const query = { ...route.query };
+    delete query.agent;
     void router.replace({ query }).catch(() => undefined);
   },
   { immediate: true },

@@ -187,7 +187,7 @@ describe("AssistantHomeTab", () => {
       note.element,
     );
     expect(note.element.nextElementSibling).toBe(
-      wrapper.get('[data-test="assistant-capability-cards"]').element,
+      wrapper.get('[data-test="assistant-capability-cards"]').element.parentElement,
     );
     expect(note.classes()).toEqual(expect.arrayContaining(["mx-auto", "w-full", "max-w-174"]));
     expect(note.text()).toContain("No data yet");
@@ -222,11 +222,13 @@ describe("AssistantHomeTab", () => {
     await flushPromises();
     const below = wrapper.getComponent({ name: "AssistantNewChatBelow" });
     expect(below.classes()).toEqual(expect.arrayContaining(["mx-auto", "max-w-174"]));
-    const cards = wrapper.get('[data-test="assistant-capability-cards"]');
-    expect(wrapper.get('[data-test="launcher-stub"]').element.nextElementSibling).toBe(
-      cards.element,
-    );
-    expect(cards.element.nextElementSibling).toBe(below.element);
+    // The cards share a cell with the hidden other set, so the cell is what sits in the column.
+    const cell = wrapper.get('[data-test="assistant-capability-cards"]').element.parentElement;
+    expect(wrapper.get('[data-test="launcher-stub"]').element.nextElementSibling).toBe(cell);
+    expect(cell?.nextElementSibling).toBe(below.element);
+    const reserve = wrapper.get('[data-test="assistant-capability-cards-reserve"]');
+    expect(reserve.classes()).toContain("invisible");
+    expect(reserve.attributes("aria-hidden")).toBe("true");
     expect(wrapper.findComponent({ name: "AssistantChatSearch" }).exists()).toBe(false);
     expect(wrapper.find('[data-test="assistant-home-examples"]').exists()).toBe(false);
     below.vm.$emit("ask", "What can you do?");
@@ -418,7 +420,9 @@ describe("AssistantHomeTab", () => {
   it("offers four capability cards that fill the Ask box with their prompt and agent, and no dashboards section", async () => {
     const wrapper = mountTab();
     await flushPromises();
-    const cards = wrapper.findAll('[data-test^="assistant-capability-"][type="button"]');
+    const cards = wrapper.findAll(
+      '[data-test="assistant-capability-cards"] [data-test^="assistant-capability-"][type="button"]',
+    );
     expect(cards.map((card) => card.attributes("data-test"))).toEqual([
       "assistant-capability-query",
       "assistant-capability-incident",
@@ -439,11 +443,22 @@ describe("AssistantHomeTab", () => {
     await flushPromises();
     const ids = () =>
       wrapper
-        .findAll('[data-test^="assistant-capability-"][type="button"]')
+        .findAll(
+          '[data-test="assistant-capability-cards"] [data-test^="assistant-capability-"][type="button"]',
+        )
         .map((card) => card.attributes("data-test"));
+    const hint = () => wrapper.get('[data-test="launcher-stub"]').attributes("data-placeholder");
     expect(ids()).toEqual(INVESTIGATE_CARDS.map((card) => `assistant-capability-${card.id}`));
+    const tagline = () => wrapper.get('[data-test="assistant-home-tagline"]').text();
+    const greeting = () => wrapper.get('[data-test="agent-home-greeting"]').text();
+    const homeGreeting = greeting();
+    expect(hint()).toBeTruthy();
+    expect(tagline()).toContain(`I'm ${enUS.brand.autoInvestigate}. I can trace an alert`);
     await wrapper.getComponent({ name: "AssistantLauncher" }).setData({ agent: "o2-ai" });
     expect(ids()).toEqual(CAPABILITY_CARDS.map((card) => `assistant-capability-${card.id}`));
+    expect(hint()).toBeUndefined();
+    expect(tagline()).toContain("I can write your");
+    expect(greeting()).toBe(homeGreeting);
   });
 
   it("in investigate mode fixes the agent, lists investigations, shows investigate cards and no packs or recent chats", async () => {
@@ -470,7 +485,9 @@ describe("AssistantHomeTab", () => {
     expect(launcher.attributes("data-agent")).toBe("sre");
     expect(launcher.attributes("data-placeholder")).toBe(enUS.autoInvestigate.placeholder);
     const ids = wrapper
-      .findAll('[data-test^="assistant-capability-"][type="button"]')
+      .findAll(
+        '[data-test="assistant-capability-cards"] [data-test^="assistant-capability-"][type="button"]',
+      )
       .map((card) => card.attributes("data-test"));
     expect(ids).toEqual(INVESTIGATE_CARDS.map((card) => `assistant-capability-${card.id}`));
     expect(wrapper.find('[data-test="pack-offer-stub"]').exists()).toBe(false);

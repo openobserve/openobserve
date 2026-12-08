@@ -45,7 +45,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         :data-test="investigate ? 'auto-investigate-main' : 'assistant-home-main'"
       >
         <AssistantHomeHero
-          :keypath="investigate ? 'autoInvestigate.tagline' : undefined"
+          :keypath="tagline"
+          :product="investigating && !investigate ? t('brand.autoInvestigate') : undefined"
+          :reserve="taglineReserve"
           :class="['mx-auto w-full', entering && RISE.greeting]"
         >
           <AgentHomeGreeting :investigate="investigate" />
@@ -60,16 +62,26 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           v-else
           ref="launcher"
           :fixed-agent="investigate ? 'sre' : undefined"
-          :ask-placeholder="investigate ? t('autoInvestigate.placeholder') : undefined"
+          :ask-placeholder="investigating ? t('autoInvestigate.placeholder') : undefined"
           :class="HOME_COLUMN_CLASS"
         />
         <AgentHomeNoDataNote v-if="noData" :org="org" :class="HOME_COLUMN_CLASS" />
-        <AssistantCapabilityCards
-          v-if="state === 'ai' && !offReason"
-          :cards="investigate || launcher?.agent === 'sre' ? INVESTIGATE_CARDS : CAPABILITY_CARDS"
-          :class="HOME_COLUMN_CLASS"
-          @select="(prompt, agent) => launcher?.fill(prompt, agent)"
-        />
+        <!-- Both card sets share one cell, so switching agents keeps the taller set's height and nothing moves -->
+        <div v-if="state === 'ai' && !offReason" :class="[HOME_COLUMN_CLASS, 'grid']">
+          <AssistantCapabilityCards
+            :cards="investigating ? INVESTIGATE_CARDS : CAPABILITY_CARDS"
+            class="col-start-1 row-start-1"
+            @select="(prompt, agent) => launcher?.fill(prompt, agent)"
+          />
+          <AssistantCapabilityCards
+            v-if="!investigate"
+            :cards="investigating ? CAPABILITY_CARDS : INVESTIGATE_CARDS"
+            class="invisible col-start-1 row-start-1"
+            aria-hidden="true"
+            inert
+            data-test="assistant-capability-cards-reserve"
+          />
+        </div>
         <StarterPackCatalogGate v-if="packsShown && !investigate" :org="org">
           <StarterPackOffer
             :key="org"
@@ -177,6 +189,19 @@ const entering = ref(true);
 onDeactivated(() => (entering.value = false));
 
 const launcher = ref<InstanceType<typeof AssistantLauncher> | null>(null);
+// Picking the SRE agent in the pill switches Home's tagline, hint and cards; the greeting stays Home's.
+const investigating = computed(() => props.investigate || launcher.value?.agent === "sre");
+// Home keeps its tagline's shape with the agent's name and job swapped, so the hero does not reflow on a pick.
+const tagline = computed(() => {
+  if (props.investigate) return "autoInvestigate.tagline";
+  return investigating.value ? "autoInvestigate.homeTagline" : undefined;
+});
+const taglineReserve = computed(() => {
+  if (props.investigate) return undefined;
+  return investigating.value
+    ? { keypath: "assistant.welcome.tagline" }
+    : { keypath: "autoInvestigate.homeTagline", product: t("brand.autoInvestigate") };
+});
 
 function focusAsk(): void {
   void nextTick(() => launcher.value?.focusAsk?.());
