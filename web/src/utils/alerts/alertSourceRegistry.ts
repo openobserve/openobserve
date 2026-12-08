@@ -152,7 +152,7 @@ export const ALERT_SOURCES: Record<string, AlertSourceDefinition> = {
     id: "assistant",
     labelKey: "alerts.prefill.sources.assistant.label",
     toastKey: "alerts.prefill.sources.assistant.toast",
-    icon: "auto-awesome",
+    icon: "assistant-spark",
     // The drafted query holds the condition and the trigger already says how many rows fire it.
     defaultThreshold: "count",
     showQueryPreview: true,

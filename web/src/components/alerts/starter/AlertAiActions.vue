@@ -29,7 +29,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     v-if="phase === 'idle'"
     variant="primary"
     size="sm"
-    icon-left="auto-awesome"
+    icon-left="assistant-spark"
     :disabled="!prompt.trim()"
     data-test="alert-starter-ai-draft"
     @click="ai.start(prompt)"

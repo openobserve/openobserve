@@ -35,4 +35,4 @@ export type StarterScope =
   | { kind: "service"; service: string; dimensions: Record<string, string> }
   | { kind: "stream"; streamType: "logs" | "metrics" | "traces"; streamName: string };
 
-export const PANE_ICON = { ai: "auto-awesome", library: "menu-book" } as const;
+export const PANE_ICON = { ai: "assistant-spark", library: "menu-book" } as const;
