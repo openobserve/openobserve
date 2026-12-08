@@ -128,7 +128,6 @@ export function tokenAround(
   return mentionRanges(text, chips).find((r) => r.start < caret && caret <= r.end) ?? null;
 }
 
-/** The `@query` before the caret, spaces and all; `ended` matched nothing, so a query grown from it stays shut. */
 /** The query that matched nothing while the text still holds it; once erased or sent, retyping opens the menu. */
 export function heldEndedMention(
   text: string,
@@ -137,6 +136,7 @@ export function heldEndedMention(
   return ended && text.startsWith(`@${ended.query}`, ended.at) ? ended : null;
 }
 
+/** The `@query` before the caret, spaces and all; `ended` matched nothing, so a query grown from it stays shut. */
 export function typedMention(
   text: string,
   caret: number,
