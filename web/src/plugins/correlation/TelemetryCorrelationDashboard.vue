@@ -261,7 +261,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       </template>
                     </template>
                   </template>
-                  <div v-else-if="noDataListedStreams.length === 0" class="px-2 pt-3 text-center">
+                  <div
+                    v-else-if="noDataListedStreams.length === 0 && !emptyScope"
+                    class="px-2 pt-3 text-center"
+                  >
                     <OIcon name="info" size="sm" class="me-1 align-middle" />
                     {{ t("search.noResult") }}
                   </div>
@@ -275,7 +278,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
                 <!-- Footer: selected count -->
                 <div
-                  v-if="listedMetricCount > 0"
+                  v-if="listedMetricCount > 0 && !emptyScope"
                   class="border-card-glass-border flex items-center gap-x-2 gap-y-1 border-t border-solid p-3 text-xs font-normal @max-[16rem]/metric-sidebar:flex-col @max-[16rem]/metric-sidebar:items-start"
                 >
                   <span class="shrink-0">{{
@@ -460,6 +463,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                       {{ t("correlation.noMetricStreamsForServiceDescription") }}
                     </div>
                   </div>
+                  <OEmptyState
+                    v-else-if="emptyScope"
+                    size="inline"
+                    icon="search-off"
+                    class="h-full"
+                    :title="t(emptyScope.titleKey, { service: titleName })"
+                    :description="
+                      t('correlation.scopeMetricsElsewhere', { tab: t(emptyScope.otherLabelKey) })
+                    "
+                    data-test="telemetry-correlation-empty-scope"
+                  />
                   <div
                     v-else
                     class="flex h-[calc(100vh-7.5rem)] flex-col items-center justify-center py-20"
@@ -777,7 +791,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     </template>
                   </template>
                 </template>
-                <div v-else-if="noDataListedStreams.length === 0" class="px-2 pt-3 text-center">
+                <div
+                  v-else-if="noDataListedStreams.length === 0 && !emptyScope"
+                  class="px-2 pt-3 text-center"
+                >
                   <OIcon name="info" size="sm" class="me-1 align-middle" />
                   {{ t("search.noResult") }}
                 </div>
@@ -791,7 +808,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
               <!-- Footer: selected count -->
               <div
-                v-if="listedMetricCount > 0"
+                v-if="listedMetricCount > 0 && !emptyScope"
                 class="border-card-glass-border flex items-center gap-x-2 gap-y-1 border-t border-solid p-3 text-xs font-normal @max-[16rem]/metric-sidebar:flex-col @max-[16rem]/metric-sidebar:items-start"
               >
                 <span class="shrink-0">{{
@@ -976,6 +993,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     {{ t("correlation.noMetricStreamsForServiceDescription") }}
                   </div>
                 </div>
+                <OEmptyState
+                  v-else-if="emptyScope"
+                  size="inline"
+                  icon="search-off"
+                  class="h-full"
+                  :title="t(emptyScope.titleKey, { service: titleName })"
+                  :description="
+                    t('correlation.scopeMetricsElsewhere', { tab: t(emptyScope.otherLabelKey) })
+                  "
+                  data-test="telemetry-correlation-empty-scope"
+                />
                 <div v-else class="flex h-full flex-col items-center justify-center py-20">
                   <div class="mb-2 text-base font-medium opacity-90">
                     {{ t("correlation.noMetrics") }}
@@ -1195,7 +1223,7 @@ import { ref, computed, watch, defineAsyncComponent, provide, nextTick, onUnmoun
 import { useStore } from "vuex";
 import { useRouter } from "vue-router";
 import { useLicenseLock } from "@/composables/useFeatureLock";
-import { useI18nTyped, raw, type I18nText } from "@/types/i18n";
+import { useI18nTyped, raw, type I18nKey, type I18nText } from "@/types/i18n";
 import useNotifications from "@/composables/useNotifications";
 import useTraces from "@/composables/useTraces";
 import {
@@ -1208,6 +1236,7 @@ import {
   getDefaultMetricSelections,
   type MetricGroupDefinition,
   DEFAULT_METRIC_GROUP_DEFINITIONS,
+  DEFAULT_SELECTION_LIMIT,
   K8S_METRIC_GROUP_DEFINITIONS,
   NODE_PATTERNS,
   POD_PATTERNS,
@@ -1513,7 +1542,8 @@ const PANEL_CACHE_DURATION = 5 * 60 * 1000; // 5 minutes cache duration
 let streamChangeDebounceTimeout: any = null; // Debounce timeout for batching multiple hide/unhide operations
 const STREAM_CHANGE_DEBOUNCE_MS = 300; // 300ms debounce delay
 let wasEmptyBeforeChange = false; // Track if we're transitioning from empty state
-let suppressNextStreamReload = false; // Set when a full reload is already scheduled (e.g. chip click)
+// The selection a scope switch set while scheduling its own reload; the watcher skips only that one.
+let reloadedSelection: StreamInfo[] | null = null;
 
 // Trace correlation state
 const tracesLoading = ref(false);
@@ -1659,7 +1689,7 @@ const selectedMetricStreams = ref<StreamInfo[]>(
   (() => {
     const unique = getUniqueStreams(sortedMetricStreams.value);
     const defaults = getDefaultMetricSelections(groupDefs.value, unique);
-    return defaults.length > 0 ? defaults : unique.slice(0, 6);
+    return defaults.length > 0 ? defaults : unique.slice(0, DEFAULT_SELECTION_LIMIT);
   })(),
 );
 
@@ -2023,6 +2053,11 @@ const applyDefaultScopeFilter = (streams: StreamInfo[]): StreamInfo[] =>
     ? streams.filter((s) => streamMatchesPatterns(s.stream_name, POD_PATTERNS))
     : applyScopeFilter(streams);
 
+const scopedStreams = computed(() => applyScopeFilter(uniqueMetricStreams.value));
+const scopedListedStreams = computed(() =>
+  scopedStreams.value.filter((s) => !noDataStreamNames.value.has(s.stream_name)),
+);
+
 const streamsForActivePill = computed<StreamInfo[]>(() => {
   const scoped = applyDefaultScopeFilter(uniqueMetricStreams.value);
   return filterByIntent(
@@ -2033,9 +2068,24 @@ const streamsForActivePill = computed<StreamInfo[]>(() => {
   );
 });
 
-const applyActivePill = () => {
+// Gated to Log detail, whose Pods and Nodes tabs list metrics the defaults may not name.
+const fallsBackToListed = computed(() => props.sourceType === "logs" && isNestedGroupMode.value);
+// Cleared once the user ticks or unticks a metric, so a data check never overrides their choice.
+let selectionIsDefault = true;
+
+const defaultMetricSelection = (): StreamInfo[] => {
   autoHiddenStreams.clear();
-  selectedMetricStreams.value = withoutNoDataStreams(streamsForActivePill.value);
+  const picked = withoutNoDataStreams(streamsForActivePill.value);
+  if (picked.length > 0 || !fallsBackToListed.value) return picked;
+  // In the sidebar's order, so the ticks sit at the top of the list.
+  return groupMetricsByCategory(scopedListedStreams.value, effectiveGroupDefs.value)
+    .groups.flatMap((g) => g.streams)
+    .slice(0, DEFAULT_SELECTION_LIMIT);
+};
+
+const applyActivePill = () => {
+  selectionIsDefault = true;
+  selectedMetricStreams.value = defaultMetricSelection();
 };
 
 let lastIntentInitKey: string | null = null;
@@ -2092,12 +2142,7 @@ const listedMetricCount = computed(
   () => uniqueMetricStreams.value.filter((s) => !noDataStreamNames.value.has(s.stream_name)).length,
 );
 const scopedListedNames = computed(
-  () =>
-    new Set(
-      applyScopeFilter(uniqueMetricStreams.value)
-        .filter((s) => !noDataStreamNames.value.has(s.stream_name))
-        .map((s) => s.stream_name),
-    ),
+  () => new Set(scopedListedStreams.value.map((s) => s.stream_name)),
 );
 const scopedSelectedCount = computed(
   () =>
@@ -2105,7 +2150,7 @@ const scopedSelectedCount = computed(
 );
 
 const allMetricsNoData = computed(() => {
-  const scoped = applyScopeFilter(uniqueMetricStreams.value);
+  const scoped = scopedStreams.value;
   return (
     selectedMetricStreams.value.length === 0 &&
     scoped.length > 0 &&
@@ -2117,6 +2162,19 @@ const allNoDataDescription = computed(() => {
   const range = formatTimeRange(props.timeRange);
   const scope = contextChips.value.map((chip) => `${chip.label} ${chip.value}`).join(", ");
   return scope ? t("correlation.allNoDataScope", { scope, window: range }) : range;
+});
+
+const EMPTY_SCOPE_TITLE: Record<string, I18nKey> = {
+  pods: "correlation.noPodMetrics",
+  nodes: "correlation.noNodeMetrics",
+};
+// Pods and Nodes split the streams between them, so a tab with none points to the other one.
+const emptyScope = computed(() => {
+  const titleKey = EMPTY_SCOPE_TITLE[activeOuterTab.value];
+  if (!isNestedGroupMode.value || !titleKey) return null;
+  if (scopedStreams.value.length > 0) return null;
+  const other = groupDefs.value.find((g) => g.children && g.id !== activeOuterTab.value);
+  return other ? { titleKey, otherLabelKey: other.labelKey } : null;
 });
 
 const droppedTabDimensions = computed(() =>
@@ -2215,6 +2273,7 @@ const selectAllInGroup = (groupId: string) => {
   const alreadySelected = new Set(selectedMetricStreams.value.map((s) => s.stream_name));
   const toAdd = groupStreams.filter((s) => !alreadySelected.has(s.stream_name));
   if (toAdd.length === 0) return;
+  selectionIsDefault = false;
   selectedMetricStreams.value = [...selectedMetricStreams.value, ...toAdd];
 };
 
@@ -2223,6 +2282,7 @@ const deselectAllInGroup = (groupId: string) => {
   const groupStreamNames = new Set(
     groupedFilteredMetricStreams.value.byGroup[groupId].map((s) => s.stream_name),
   );
+  selectionIsDefault = false;
   selectedMetricStreams.value = selectedMetricStreams.value.filter(
     (s) => !groupStreamNames.has(s.stream_name),
   );
@@ -2364,6 +2424,7 @@ const currentTimeObj = computed(() => {
 
 // Toggle metric stream selection
 const toggleMetricStream = (stream: StreamInfo) => {
+  selectionIsDefault = false;
   autoHiddenStreams.delete(stream.stream_name);
   const index = selectedMetricStreams.value.findIndex((s) => s.stream_name === stream.stream_name);
 
@@ -2503,6 +2564,7 @@ watch(
 
 const applyNoDataResult = (names: Set<string>) => {
   noDataStreamNames.value = names;
+  if (fallsBackToListed.value && selectionIsDefault) return refreshDefaultSelection();
   const restored = [...autoHiddenStreams.values()].filter((s) => !names.has(s.stream_name));
   for (const s of restored) autoHiddenStreams.delete(s.stream_name);
   const kept = withoutNoDataStreams(selectedMetricStreams.value);
@@ -2513,6 +2575,15 @@ const applyNoDataResult = (names: Set<string>) => {
     // The empty state must not wait out the reload debounce behind charts already drawn.
     if (next.length === 0) clearMetricDashboards();
   }
+};
+
+// A default selection follows each answer, so an emptied one falls back and a hidden one returns.
+const refreshDefaultSelection = () => {
+  const next = defaultMetricSelection();
+  const current = new Set(selectedMetricStreams.value.map((s) => s.stream_name));
+  if (next.length === current.size && next.every((s) => current.has(s.stream_name))) return;
+  selectedMetricStreams.value = next;
+  if (next.length === 0) clearMetricDashboards();
 };
 
 interface ServerDataCheck {
@@ -3515,6 +3586,12 @@ watch(
 watch(
   selectedMetricStreams,
   (newStreams, oldStreams) => {
+    if (newStreams === reloadedSelection) {
+      reloadedSelection = null;
+      clearTimeout(streamChangeDebounceTimeout);
+      streamChangeDebounceTimeout = null;
+      return;
+    }
     // Skip if this is the initial load (already handled by isOpen watcher)
     if (!oldStreams || !initialLoadCompleted.value) {
       return;
@@ -3552,7 +3629,6 @@ watch(
       // without this the last-deselected metric's chart would linger.
       if (currentStreams.length === 0) {
         clearMetricDashboards();
-        suppressNextStreamReload = false;
         return;
       }
 
@@ -3570,11 +3646,6 @@ watch(
       // If no dashboard or transitioning from empty, do full reload
       if (!dashboardData.value || wasEmptyBeforeChange || currentPanels.length === 0) {
         wasEmptyBeforeChange = false;
-        // Skip if a full reload is already scheduled (e.g. by onChipClick → applyDimensionChanges)
-        if (suppressNextStreamReload) {
-          suppressNextStreamReload = false;
-          return;
-        }
         if (isOpen.value && currentStreams.length > 0) {
           dashboardData.value = null;
           loadDashboard();
@@ -3610,10 +3681,7 @@ watch(
       }
 
       if (isOpen.value && currentStreams.length > 0) {
-        if (suppressNextStreamReload) {
-          // A full reload is already scheduled (e.g. by onChipClick → applyDimensionChanges)
-          suppressNextStreamReload = false;
-        } else if (panelsToRemove.length > 0) {
+        if (panelsToRemove.length > 0) {
           // If panels need to be removed, do full reload
           dashboardData.value = null;
           nextTick(() => {
@@ -3639,8 +3707,8 @@ watch(
     // Apply the same logic as onChipClick for subject selection
     if (newSubject) {
       pinSubject(newSubject, oldSubject);
-      suppressNextStreamReload = true;
       applyActivePill();
+      reloadedSelection = selectedMetricStreams.value;
       dashboardData.value = null;
       applyDimensionChanges();
     }
