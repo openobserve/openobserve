@@ -29,6 +29,8 @@ pub enum AckSource {
     Slack,
     Oncall,
     Incident,
+    /// The mobile app, by its lock-screen acknowledge or an `o2m.` call.
+    Mobile,
     /// A source from a newer release; the original label is not kept.
     #[serde(other)]
     Unknown,
@@ -275,6 +277,7 @@ mod tests {
             (AckSource::Slack, "slack"),
             (AckSource::Oncall, "oncall"),
             (AckSource::Incident, "incident"),
+            (AckSource::Mobile, "mobile"),
         ] {
             assert_eq!(serde_json::to_value(source).unwrap(), json!(text));
         }
@@ -317,7 +320,7 @@ mod tests {
 
     #[test]
     fn a_source_from_a_newer_release_decodes_as_unknown() {
-        let source: AckSource = serde_json::from_value(json!("mobile")).unwrap();
+        let source: AckSource = serde_json::from_value(json!("watch")).unwrap();
         assert_eq!(source, AckSource::Unknown);
         assert_eq!(serde_json::to_value(source).unwrap(), json!("unknown"));
     }

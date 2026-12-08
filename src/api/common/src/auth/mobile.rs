@@ -48,6 +48,7 @@ const MOBILE_SCOPE: &[MobileRoute] = &[
     route("GET", &[Param, Lit("oncall"), Lit("my"), Lit("devices")]),
     route("PUT", &[Param, Lit("oncall"), Lit("my"), Lit("devices"), INSTALL_ID]),
     route("DELETE", &[Param, Lit("oncall"), Lit("my"), Lit("devices"), INSTALL_ID]),
+    route("POST", &[Param, Lit("oncall"), Lit("my"), Lit("devices"), INSTALL_ID, Lit("test")]),
 ];
 
 /// Set only by the validator; a request extension, so a client can never supply it.
@@ -64,6 +65,13 @@ pub struct MobileAuth {
     pub access_token: String,
     /// The session still holds a previous refresh token, which this call's first use ends.
     pub prev_pending: bool,
+}
+
+/// Why a person may not act in an org from the app's own routes (A4-R11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemberRefusal {
+    NotMember,
+    Blocked,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,6 +128,17 @@ pub async fn validate_mobile(
     Err(super::validator::AuthError::Unauthorized(
         "Unauthorized Access".to_string(),
     ))
+}
+
+/// The membership and blocked checks `admit` runs, for a route that names no org. [strong: reads]
+#[cfg(feature = "enterprise")]
+pub async fn member_refusal(org: &str, email: &str) -> Option<MemberRefusal> {
+    let Some(user) = user_of(Some(org), email).await else {
+        return Some(MemberRefusal::NotMember);
+    };
+    super::validator::blocked_external(&user)
+        .await
+        .then_some(MemberRefusal::Blocked)
 }
 
 /// Whether an `o2m.` token may call `method` on `path` (relative to `/api`). [pure][no-fail]
@@ -478,6 +497,8 @@ mod tests {
             (Method::GET, "acme/oncall/responses/escalation", false),
             (Method::PUT, "acme/oncall/my/devices/i_1", true),
             (Method::PUT, "acme/oncall/my/devices/pairing", false),
+            (Method::POST, "acme/oncall/my/devices/i_1/test", true),
+            (Method::POST, "acme/oncall/my/devices/pairing/test", false),
             (Method::DELETE, "acme/oncall/my/devices/pairing", false),
             (Method::GET, "acme/oncall/my/devices/", false),
             (Method::GET, "organizations/", false),

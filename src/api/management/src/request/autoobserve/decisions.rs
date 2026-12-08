@@ -426,7 +426,7 @@ pub async fn list_decisions(
 }
 
 pub(crate) fn decision_source(delegated: Option<&DelegatedCaller>, headers: &HeaderMap) -> Source {
-    match ack_source(delegated, headers) {
+    match ack_source(delegated, None, headers) {
         AckSource::Slack => Source::Slack,
         AckSource::Ui => Source::Ui,
         _ => Source::Api,

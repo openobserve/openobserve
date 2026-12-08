@@ -26,7 +26,10 @@ use config::meta::alerts::ack::{
     AckConflict, AckListResponse, AckRequest, AckResponse, AckSource, ActRefusal,
     ProblemAckRequest, UnackRequest, UnackResponse,
 };
-use openobserve_api_common::{auth::delegation::DelegatedCaller, extractors::Headers};
+use openobserve_api_common::{
+    auth::{delegation::DelegatedCaller, mobile::MobileCaller},
+    extractors::Headers,
+};
 use openobserve_core::{
     alerts::ack::{self, AckError, Act, Groups, Problem, Verb},
     auth::UserEmail,
@@ -75,7 +78,7 @@ pub async fn ack_alert(
     {
         return resp;
     }
-    let source = ack_source(delegated.as_deref(), &headers);
+    let source = ack_source(delegated.as_deref(), None, &headers);
     let groups = if req.all_groups {
         Groups::All
     } else {
@@ -136,7 +139,7 @@ pub async fn unack_alert(
     {
         return resp;
     }
-    let source = ack_source(delegated.as_deref(), &headers);
+    let source = ack_source(delegated.as_deref(), None, &headers);
     let groups = Groups::One {
         group_key: req.group_key,
         firing_started_at: req.firing_started_at,
@@ -192,7 +195,7 @@ pub async fn ack_incident(
         Ok(false) => Verb::Acknowledge,
         Err(resp) => return resp,
     };
-    let source = ack_source(delegated.as_deref(), &headers);
+    let source = ack_source(delegated.as_deref(), None, &headers);
     incident_verb(org_id, incident_id, &user_email.user_id, verb, source).await
 }
 
@@ -233,7 +236,7 @@ pub async fn unack_incident(
     {
         return resp;
     }
-    let source = ack_source(delegated.as_deref(), &headers);
+    let source = ack_source(delegated.as_deref(), None, &headers);
     incident_verb(
         org_id,
         incident_id,
@@ -290,8 +293,15 @@ pub async fn list_alert_acks(
     }
 }
 
-/// `slack` for a `slack_action` token, `ui` for the web's session cookie, `api` otherwise.
-pub(crate) fn ack_source(delegated: Option<&DelegatedCaller>, headers: &HeaderMap) -> AckSource {
+/// `mobile` for the app, `slack` for a `slack_action` token, `ui` for the web's cookie, else `api`.
+pub(crate) fn ack_source(
+    delegated: Option<&DelegatedCaller>,
+    app: Option<&MobileCaller>,
+    headers: &HeaderMap,
+) -> AckSource {
+    if app.is_some() {
+        return AckSource::Mobile;
+    }
     if let Some(caller) = delegated {
         // An assistant token is an agent turn, not a Slack button press.
         return if caller.is_slack_action() {
@@ -430,26 +440,43 @@ mod tests {
     #[test]
     fn the_source_is_slack_for_a_slack_action_caller_ui_for_a_session_and_api_otherwise() {
         let headers = session();
-        assert_eq!(ack_source(None, &HeaderMap::new()), AckSource::Api);
-        assert_eq!(ack_source(None, &headers), AckSource::Ui);
+        assert_eq!(ack_source(None, None, &HeaderMap::new()), AckSource::Api);
+        assert_eq!(ack_source(None, None, &headers), AckSource::Ui);
         let slack = caller(SCOPE_SLACK_ACTION);
-        assert_eq!(ack_source(Some(&slack), &headers), AckSource::Slack);
+        assert_eq!(ack_source(Some(&slack), None, &headers), AckSource::Slack);
         let mut other = HeaderMap::new();
         other.insert(
             header::COOKIE,
             HeaderValue::from_static("not_auth_tokens=1"),
         );
-        assert_eq!(ack_source(None, &other), AckSource::Api);
+        assert_eq!(ack_source(None, None, &other), AckSource::Api);
+    }
+
+    /// A4-R13: the app's `o2m.` caller is `mobile`, whatever else the request carries.
+    #[test]
+    fn the_source_is_mobile_for_the_app() {
+        let app = MobileCaller {
+            session_id: "s_1".into(),
+            install_id: "i_1".into(),
+        };
+        assert_eq!(
+            ack_source(None, Some(&app), &HeaderMap::new()),
+            AckSource::Mobile
+        );
+        assert_eq!(ack_source(None, Some(&app), &session()), AckSource::Mobile);
     }
 
     #[test]
     fn an_assistant_delegated_caller_is_api_not_slack() {
         let assistant = caller(SCOPE_ASSISTANT);
         assert_eq!(
-            ack_source(Some(&assistant), &HeaderMap::new()),
+            ack_source(Some(&assistant), None, &HeaderMap::new()),
             AckSource::Api
         );
-        assert_eq!(ack_source(Some(&assistant), &session()), AckSource::Api);
+        assert_eq!(
+            ack_source(Some(&assistant), None, &session()),
+            AckSource::Api
+        );
     }
 
     #[cfg(feature = "enterprise")]
@@ -461,16 +488,16 @@ mod tests {
         let none = HeaderMap::new();
         let slack = caller(SCOPE_SLACK_ACTION);
         assert_eq!(
-            source_of(ack_source(Some(&slack), &none)),
+            source_of(ack_source(Some(&slack), None, &none)),
             MuteSource::Slack
         );
         let assistant = caller(SCOPE_ASSISTANT);
         assert_eq!(
-            source_of(ack_source(Some(&assistant), &none)),
+            source_of(ack_source(Some(&assistant), None, &none)),
             MuteSource::Api
         );
         assert_eq!(
-            source_of(ack_source(None, &session())),
+            source_of(ack_source(None, None, &session())),
             MuteSource::Openobserve
         );
     }

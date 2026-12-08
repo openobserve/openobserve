@@ -49,7 +49,7 @@ const CONFIG: &str = "oncall";
 
 /// Open to any member of the org: gating the verbs behind admin locks out whoever holds the pager.
 #[cfg(feature = "enterprise")]
-const RESPONSES: &str = "oncall_responses";
+pub(crate) const RESPONSES: &str = "oncall_responses";
 
 /// The org's own phone provider account is an org setting, so it takes the settings lock.
 #[cfg(feature = "enterprise")]
@@ -86,7 +86,7 @@ const ACK_UNLICENSED: &str =
 
 /// A second lock behind `route_permissions`, which is first-match-wins and silently shadowable.
 #[cfg(feature = "enterprise")]
-async fn allowed(org_id: &str, user_id: &str, resource: &str, permission: &str) -> bool {
+pub(crate) async fn allowed(org_id: &str, user_id: &str, resource: &str, permission: &str) -> bool {
     check_permissions(
         org_id, org_id, user_id, resource, permission, None, true, false, false,
     )
@@ -715,7 +715,7 @@ async fn page_problem(
 
 /// [`page_problem`] for an ack verb, so that a refusal names the verb refused.
 #[cfg(feature = "enterprise")]
-async fn page_problem_for(
+pub(crate) async fn page_problem_for(
     org_id: &str,
     response_id: &str,
     actor: &str,
@@ -818,7 +818,7 @@ fn responded_to(after: &config::meta::oncall::Response) {
 
 /// Acknowledges a page's problem as `actor`; a page whose alert is gone is stopped on its own.
 #[cfg(feature = "enterprise")]
-async fn acknowledge_page(
+pub(crate) async fn acknowledge_page(
     org_id: &str,
     response_id: &str,
     problem: Option<&openobserve_core::alerts::ack::Problem>,
@@ -860,6 +860,17 @@ async fn acknowledge_page(
     act(problem, actor, verb, source)
         .await
         .map_err(error_response)
+}
+
+/// Q3: the app's hand-off releases the ack as `mobile`; every other caller's as `oncall`. [pure]
+#[cfg_attr(not(feature = "enterprise"), allow(dead_code))]
+fn hand_off_source(
+    app: Option<&openobserve_api_common::auth::mobile::MobileCaller>,
+) -> config::meta::alerts::ack::AckSource {
+    match app {
+        Some(_) => config::meta::alerts::ack::AckSource::Mobile,
+        None => config::meta::alerts::ack::AckSource::Oncall,
+    }
 }
 
 #[utoipa::path(
@@ -2915,7 +2926,7 @@ pub async fn resolve_response(
         );
         // Closed first, so a failed clear is retried by resolving the closed page again.
         if let Some(p) = problem.as_ref() {
-            let source = ack_source(delegated.as_deref(), &headers);
+            let source = ack_source(delegated.as_deref(), None, &headers);
             let closed_at = record
                 .closed_at
                 .unwrap_or_else(config::utils::time::now_micros);
@@ -3262,6 +3273,9 @@ pub async fn acknowledge_response(
     #[cfg(feature = "enterprise")] delegated: Option<
         axum::Extension<openobserve_api_common::auth::delegation::DelegatedCaller>,
     >,
+    #[cfg(feature = "enterprise")] app: Option<
+        axum::Extension<openobserve_api_common::auth::mobile::MobileCaller>,
+    >,
     #[cfg(feature = "enterprise")] headers: axum::http::HeaderMap,
     body: axum::body::Bytes,
 ) -> Response {
@@ -3289,7 +3303,7 @@ pub async fn acknowledge_response(
             Ok(false) => {}
             Err(e) => return crate::request::alerts::ack::error_response(e),
         }
-        let source = ack_source(delegated.as_deref(), &headers);
+        let source = ack_source(delegated.as_deref(), app.as_deref(), &headers);
         match acknowledge_page(
             &org_id,
             &response_id,
@@ -3366,7 +3380,7 @@ pub async fn unacknowledge_response(
             Ok(false) => {}
             Err(e) => return error_response(e),
         }
-        let source = ack_source(delegated.as_deref(), &headers);
+        let source = ack_source(delegated.as_deref(), None, &headers);
         // A page whose alert is gone holds no acknowledgement but its own, so there is nothing to
         // clear.
         let ack = match problem.as_ref() {
@@ -3510,6 +3524,9 @@ pub async fn unsnooze_response(
 pub async fn handoff_response(
     Path((org_id, response_id)): Path<(String, String)>,
     #[cfg(feature = "enterprise")] Headers(user_email): Headers<UserEmail>,
+    #[cfg(feature = "enterprise")] app: Option<
+        axum::Extension<openobserve_api_common::auth::mobile::MobileCaller>,
+    >,
     ValidatedJson(body): ValidatedJson<HandoffRequest>,
 ) -> Response {
     #[cfg(feature = "enterprise")]
@@ -3551,7 +3568,7 @@ pub async fn handoff_response(
             && let Err(e) = openobserve_core::alerts::ack::release_for_hand_off(
                 problem,
                 &user_email.user_id,
-                config::meta::alerts::ack::AckSource::Oncall,
+                hand_off_source(app.as_deref()),
             )
             .await
         {
@@ -6280,6 +6297,20 @@ pub async fn delete_telephony(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A4-R13, Q3: a hand-off from the app records `mobile`; any other caller keeps `oncall`.
+    #[test]
+    fn test_a_hand_off_from_the_app_records_mobile() {
+        use config::meta::alerts::ack::AckSource;
+        use openobserve_api_common::auth::mobile::MobileCaller;
+
+        let app = MobileCaller {
+            session_id: "s_1".into(),
+            install_id: "i_1".into(),
+        };
+        assert_eq!(hand_off_source(Some(&app)), AckSource::Mobile);
+        assert_eq!(hand_off_source(None), AckSource::Oncall);
+    }
 
     /// A typed refusal keeps its own status even when its text says "unique".
     #[cfg(feature = "enterprise")]
