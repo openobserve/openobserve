@@ -425,7 +425,7 @@ describe("mergeIncremental", () => {
 
   it("keeps committed turns, replaces a grown turn and appends new ones", () => {
     const cached = foldTurns([seqTurn("a", 1, 2), seqTurn("b", 3, 4)], t);
-    cached.messages[1].feedback = "thumbs_up";
+    cached.messages[1].feedback = { rating: "up" };
     const merged = mergeIncremental(cached, 4, [seqTurn("b2", 3, 6), seqTurn("c", 7, 8)], t);
     expect(merged.messages.map((m) => m.content)).toEqual([
       "a",
@@ -435,7 +435,7 @@ describe("mergeIncremental", () => {
       "c",
       "re c",
     ]);
-    expect(merged.messages[1].feedback).toBe("thumbs_up");
+    expect(merged.messages[1].feedback).toEqual({ rating: "up" });
     expect(merged.spans.map((s) => s.first_seq)).toEqual([1, 3, 7]);
   });
 
@@ -723,6 +723,24 @@ describe("projectRecord turn versions", () => {
       ["assistant", "cart"],
     ]);
     expect(messages[1].versions?.map((v) => String(v.content))).toEqual(["first"]);
+  });
+
+  it("carries the reader's stored vote onto each answer version it was cast on", () => {
+    const [first, second, third] = wire.turns;
+    const voted = {
+      ...wire,
+      turns: [
+        { ...first, feedback: { rating: "down", comment: "too_slow", by: "a@b", at: 3 } },
+        { ...second, feedback: { rating: "up", by: "a@b", at: 4 } },
+        third,
+      ],
+    };
+    const turns = parseChatDetail(voted).turns ?? [];
+    const messages = projectRecord(turns, "owner", { timezone: "UTC", scrubModels: false });
+    expect(messages[1].feedback).toEqual({ rating: "up" });
+    expect(messages[1].versions?.[0].feedback).toEqual({ rating: "down", comment: "too_slow" });
+    expect(messages[3]).not.toHaveProperty("feedback");
+    expect(messages[0]).not.toHaveProperty("feedback");
   });
 
   it("keeps every attempt in an export, which lists turns as stored", () => {

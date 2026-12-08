@@ -30,6 +30,41 @@ describe("OTextarea", () => {
     expect([...frame.children].map((el) => el.tagName)).toEqual(["P", "TEXTAREA", "P"]);
   });
 
+  it("renders the same markup as before the underlay slot when none is given", () => {
+    wrapper = mount(OTextarea, {
+      props: { id: "t", autogrow: true, maxRows: 6, modelValue: "hi" },
+      attrs: { "data-test": "box" },
+      slots: { header: "<p>h</p>", footer: "<p>f</p>" },
+    });
+    expect(wrapper.html()).toMatchInlineSnapshot(`
+      "<div data-test="box" class="flex flex-col gap-1 w-full">
+        <!-- Label -->
+        <!--v-if-->
+        <!-- Textarea wrapper -->
+        <div class="flex items-stretch w-full rounded-default border transition-[color,background-color,border-color,box-shadow] duration-150 ring-offset-1 ring-offset-surface-base bg-input-bg border-input-border hover:border-input-border-hover focus-within:border-input-border-focus flex-col">
+          <p>h</p><textarea id="t" rows="1" data-test="box-field" style="overflow: auto; max-height: calc(6lh + 1rem);" class="min-w-0 flex-1 bg-transparent outline-none text-input-text placeholder:text-input-placeholder disabled:cursor-not-allowed px-3 py-2 text-sm min-h-0 resize-none" value="hi"></textarea>
+          <p>f</p>
+        </div><!-- Bottom row: helpText / error / counter -->
+        <!--v-if-->
+      </div>"
+    `);
+  });
+
+  it("draws the underlay in a positioned box with the textarea, the text on top", () => {
+    wrapper = mount(OTextarea, {
+      attrs: { "data-test": "box" },
+      slots: { header: "<p>h</p>", underlay: '<div data-testid="under">u</div>' },
+    });
+    const textarea = wrapper.get("textarea").element;
+    const box = textarea.parentElement!;
+    expect(box.getAttribute("data-test")).toBe("box-underlay");
+    expect(box.classList).toContain("relative");
+    expect([...box.children].map((el) => el.tagName)).toEqual(["DIV", "TEXTAREA"]);
+    expect(box.firstElementChild!.getAttribute("data-testid")).toBe("under");
+    expect(textarea.classList).toContain("relative");
+    expect(box.parentElement!.className).toContain("border");
+  });
+
   it("keeps the row layout when no frame slot is given", () => {
     wrapper = mount(OTextarea);
     expect(wrapper.find("textarea").element.parentElement!.className).not.toContain("flex-col");

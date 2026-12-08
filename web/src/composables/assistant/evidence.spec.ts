@@ -145,6 +145,37 @@ describe("stepsOf", () => {
     );
   });
 
+  it("keeps a failed step's whole error body for its open row and its sentence for the title", () => {
+    const body = '{"code":10002,"message":"Service unavailable","trace_id":"4bf92f3577b34da6"}';
+    const [step] = stepsOf(
+      answer([
+        {
+          type: "tool_call",
+          tool: "SearchSQL",
+          call_id: "e2",
+          stepState: "failed",
+          resultMessage: `Error 503: ${body} token=hunter22`,
+        },
+      ]),
+      "acme",
+    );
+    expect(step.error).toBe(`Error 503: ${body} token=[redacted]`);
+    expect(step.errorLine).toBe(`${body} token=[redacted]`);
+    const [plain] = stepsOf(
+      answer([
+        {
+          type: "tool_call",
+          tool: "SearchSQL",
+          call_id: "e3",
+          stepState: "failed",
+          resultMessage: `Error 503: ${body}`,
+        },
+      ]),
+      "acme",
+    );
+    expect(plain.errorLine).toBe("Service unavailable");
+  });
+
   it("keeps a policy refusal out of the trail; it renders as its notice", () => {
     const facts = stepsOf(
       answer([

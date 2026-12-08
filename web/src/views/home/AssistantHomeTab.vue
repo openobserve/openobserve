@@ -63,6 +63,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           :ask-placeholder="investigate ? t('autoInvestigate.placeholder') : undefined"
           :class="HOME_COLUMN_CLASS"
         />
+        <AgentHomeNoDataNote v-if="noData" :org="org" :class="HOME_COLUMN_CLASS" />
         <AssistantCapabilityCards
           v-if="state === 'ai' && !offReason"
           :cards="investigate || launcher?.agent === 'sre' ? INVESTIGATE_CARDS : CAPABILITY_CARDS"
@@ -118,12 +119,15 @@ import { useI18nTyped } from "@/types/i18n";
 
 import AgentHomeAskNote from "./AgentHomeAskNote.vue";
 import AgentHomeGreeting from "./AgentHomeGreeting.vue";
+import AgentHomeNoDataNote from "./AgentHomeNoDataNote.vue";
 import { HOME_RAIL_CLASS } from "./homeState";
 import { useAgentHomeState } from "./useAgentHomeState";
 
 const props = defineProps<{
   /** The Investigate page: SRE-only Ask box, investigations rail, no packs or recent chats. */
   investigate?: boolean;
+  /** The org holds none of the user's data yet, so a note under the Ask box offers to add some. */
+  noData?: boolean;
 }>();
 // A default slot replaces the main column (a hosted thread); the rail's Close then goes to the host.
 const emit = defineEmits<{ "close-rail": [] }>();

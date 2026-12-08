@@ -91,6 +91,10 @@ export interface ComposerUi {
   status: { seq: number; text: I18nText } | null;
   cap: { text: I18nText; at: number } | null;
   cleared: ClearedNotice | null;
+  /** The inline mention whose card shows, and the drawn token it sits on. */
+  tokenCard: { chipId: string; anchor: Element } | null;
+  /** The pointer is on that card, so leaving the token does not close it. */
+  tokenCardHovered: boolean;
 }
 
 /** What a control inside the composer needs to know about the composer's own width. */
@@ -133,7 +137,13 @@ export function composerPopoverClass(tight: boolean): string {
 export function composerUi(sid: string): ComposerUi {
   let state = states.get(sid);
   if (!state) {
-    states.set(sid, { status: null, cap: null, cleared: null });
+    states.set(sid, {
+      status: null,
+      cap: null,
+      cleared: null,
+      tokenCard: null,
+      tokenCardHovered: false,
+    });
     state = states.get(sid)!;
   }
   return state;

@@ -17,7 +17,14 @@ import { describe, expect, it } from "vitest";
 
 import { b64DecodeUnicode } from "@/utils/formatters";
 
-import { epochMs, explorerOf, explorerTarget, streamTypeOf, whereClauseOf } from "./explorerRoutes";
+import {
+  epochMs,
+  explorerOf,
+  explorerTarget,
+  sqlStatements,
+  streamTypeOf,
+  whereClauseOf,
+} from "./explorerRoutes";
 
 const FROM = 1_760_000_000_000;
 const TO = 1_760_000_900_000;
@@ -168,5 +175,55 @@ describe("whereClauseOf / streamTypeOf", () => {
     expect(streamTypeOf(7)).toBeUndefined();
     const route = explorerTarget({ ...sql, streamType: "logs&use_cache=false" }, "logs", "1");
     expect(route.query!.stream_type).toBe("logs");
+  });
+});
+
+describe("sqlStatements", () => {
+  it("cuts a text at each top-level semicolon, dropping the separators and comment-only tails", () => {
+    expect(
+      sqlStatements(
+        "-- errors per service\nSELECT service FROM logs;\n\nSELECT count(*) FROM traces; -- done",
+      ),
+    ).toEqual(["-- errors per service\nSELECT service FROM logs", "SELECT count(*) FROM traces"]);
+  });
+
+  it("never cuts inside a literal, a quoted name, a comment or parentheses", () => {
+    const one = [
+      "SELECT * FROM t WHERE msg = 'a;b'",
+      'SELECT "a;b" FROM t',
+      "SELECT * FROM t -- a; b\nWHERE x = 1",
+      "SELECT * FROM t /* a; b */ WHERE x = 1",
+      "SELECT * FROM t WHERE id IN (SELECT id FROM u; )",
+    ];
+    for (const text of one) expect(sqlStatements(text)).toEqual([text]);
+  });
+
+  it("never cuts inside a dollar-quoted literal or a nested comment, as the search parser reads them", () => {
+    const one = [
+      "SELECT $$a;b$$ AS msg FROM logs;",
+      "SELECT $tag$a;$$;b$tag$ AS msg FROM logs",
+      "SELECT * FROM t /* a /* b; */ c; */ WHERE x = 1",
+      "SELECT a$b, 'x' FROM t WHERE c = 1",
+    ];
+    for (const text of one) expect(sqlStatements(text)).toEqual([text]);
+    expect(sqlStatements("SELECT a$x FROM t; SELECT b$x FROM u")).toEqual([
+      "SELECT a$x FROM t",
+      "SELECT b$x FROM u",
+    ]);
+    expect(sqlStatements("SELECT 1; /* a /* b */")).toEqual(["SELECT 1; /* a /* b */"]);
+    expect(whereClauseOf("SELECT * FROM t WHERE msg = $$a  -- b$$ /* x /* y */ */ LIMIT 1")).toBe(
+      "msg = $$a  -- b$$",
+    );
+  });
+
+  it("keeps a text with one statement as written, its own semicolon included", () => {
+    expect(sqlStatements("SELECT 1;\n")).toEqual(["SELECT 1;\n"]);
+    expect(sqlStatements("SELECT 1; -- one")).toEqual(["SELECT 1; -- one"]);
+  });
+
+  it("keeps the text whole when a quote or comment never closes", () => {
+    const text = "SELECT 'open; SELECT 2";
+    expect(sqlStatements(text)).toEqual([text]);
+    expect(sqlStatements("SELECT 1; /* open")).toEqual(["SELECT 1; /* open"]);
   });
 });
