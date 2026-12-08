@@ -104,7 +104,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           size="sm"
           @click="importAlert"
           data-test="alert-import"
-          icon-left="upload-file"
+          icon-left="file-import"
         >
           <template v-if="!isCompactToolbar">{{ t(`dashboard.import`) }}</template>
           <OTooltip
@@ -1168,7 +1168,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     <OButton
                       variant="outline"
                       size="lg"
-                      icon-left="upload-file"
+                      icon-left="file-import"
                       data-test="alert-list-empty-import"
                       @click="importAlert"
                     >
@@ -1184,6 +1184,36 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                     >
                       {{ t("emptyState.noAlerts.action") }}
                     </OButton>
+                  </template>
+                  <template v-if="showSetupSteps" #extra>
+                    <OStepper
+                      :model-value="setupStep"
+                      class="w-full max-w-xl"
+                      data-test="alert-list-setup-steps"
+                    >
+                      <OStep :name="1" :title="t('alerts.setupSteps.template')" done />
+                      <OStep
+                        :name="2"
+                        :title="t('alerts.setupSteps.destination')"
+                        :done="destinations.length > 0"
+                      >
+                        <div class="flex flex-col items-center gap-2 pt-1">
+                          <p class="text-text-secondary m-0 text-xs">
+                            {{ t("alerts.alertSettings.noDestinationNote") }}
+                          </p>
+                          <OButton
+                            variant="outline"
+                            size="sm"
+                            icon-left="add"
+                            data-test="alert-list-setup-new-destination"
+                            @click="routeTo('alertDestinations')"
+                          >
+                            {{ t("alert_destinations.add") }}
+                          </OButton>
+                        </div>
+                      </OStep>
+                      <OStep :name="3" :title="t('alerts.setupSteps.alert')" />
+                    </OStepper>
                   </template>
                 </OEmptyState>
               </template>
@@ -1517,6 +1547,8 @@ import {
 import sloService from "@/services/slos";
 import { templatesQuery } from "@/services/alert_templates.queries";
 import OEmptyState from "@/lib/core/EmptyState/OEmptyState.vue";
+import OStepper from "@/lib/navigation/Stepper/OStepper.vue";
+import OStep from "@/lib/navigation/Stepper/OStep.vue";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import analytics from "@/services/product_analytics";
 import config from "@/aws-exports";
@@ -1668,6 +1700,8 @@ export default defineComponent({
       () => import("@/components/ai-assistant/entry/AiEntryButton.vue"),
     ),
     OEmptyState,
+    OStepper,
+    OStep,
     ConfirmDialog,
     ImportAlert,
     FolderList,
@@ -2392,6 +2426,17 @@ export default defineComponent({
         !!(filterQuery.value || searchQuery.value || levelFilter.value || tagFilter.value.length) ||
         stateFilterEmptied.value,
     );
+    // An alert notifies no one until a destination exists, so first run lays out what comes before it.
+    // Only All reads the whole folder, and a list not yet read (or forbidden) claims no step.
+    const showSetupSteps = computed(
+      () =>
+        activeTab.value === "all" &&
+        !listFiltered.value &&
+        !allAlerts.value.length &&
+        templatesRead.value &&
+        destinationsRead.value,
+    );
+    const setupStep = computed(() => (destinations.value.length ? 3 : 2));
     // The live tiles read "—" while run state is unknown, so a table they emptied is a failure, not "nothing firing".
     const statusErrorEmpty = computed(
       () =>
@@ -2737,7 +2782,9 @@ export default defineComponent({
     });
 
     const destinations = ref([]);
+    const destinationsRead = ref(false);
     const templates = ref([0]);
+    const templatesRead = ref(false);
     const selectedAlertIds = ref<string[]>([]);
     const selectedAlerts = computed({
       get: () =>
@@ -3719,8 +3766,10 @@ export default defineComponent({
         .then(() => queryClient.fetchQuery(options))
         .then((list: any) => {
           destinations.value = list as any;
+          destinationsRead.value = true;
         })
         .catch((err: { response?: { status?: number } }) => {
+          destinationsRead.value = false;
           if (err?.response?.status === 403) return;
           toast({
             variant: "error",
@@ -3745,8 +3794,10 @@ export default defineComponent({
         .then(() => queryClient.fetchQuery(options))
         .then((list: any) => {
           templates.value = list;
+          templatesRead.value = true;
         })
         .catch((err: { response?: { status?: number } }) => {
+          templatesRead.value = false;
           if (err?.response?.status === 403) return;
           toast({
             variant: "error",
@@ -5259,6 +5310,8 @@ export default defineComponent({
       showDashReason,
       stateFilters,
       stateFilterEmptied,
+      showSetupSteps,
+      setupStep,
       emptyFolderElsewhere,
       listFiltered,
       statusErrorEmpty,
