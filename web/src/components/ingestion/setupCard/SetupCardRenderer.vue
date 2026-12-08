@@ -931,6 +931,25 @@ function fireConfetti() {
             <!-- A `collapsed` step folds everything below its description; the
                  status bar further down always stays outside the fold. -->
             <StepFold :step="step">
+              <!-- Links come first: a console/page shortcut must not hide under a long command and note -->
+              <div v-if="step.links?.length" class="mb-2 flex flex-wrap gap-2">
+                <OButton
+                  v-for="link in step.links"
+                  :key="link.id"
+                  :as="link.href ? 'a' : 'button'"
+                  :href="link.href"
+                  :target="link.href ? '_blank' : undefined"
+                  :rel="link.href ? 'noopener' : undefined"
+                  variant="outline"
+                  size="xs"
+                  icon-right="arrow-right-alt"
+                  :title="linkLabel(link)"
+                  :data-test="`ai-step-link-${link.id}`"
+                  @click="onStepLink(link)"
+                >
+                  {{ linkLabel(link) }}
+                </OButton>
+              </div>
               <!-- Per-step inputs (e.g. host/port) — fill {id} in this step's code -->
               <div
                 v-if="step.inputs?.length"
@@ -1142,24 +1161,6 @@ function fireConfetti() {
 
               <div v-if="step.pills?.length" class="pill-list mt-2">
                 <OTag v-for="p in step.pills" :key="p" type="fieldTag" value="softsm">{{ p }}</OTag>
-              </div>
-              <div v-if="step.links?.length" class="mt-2 flex flex-wrap gap-2">
-                <OButton
-                  v-for="link in step.links"
-                  :key="link.id"
-                  :as="link.href ? 'a' : 'button'"
-                  :href="link.href"
-                  :target="link.href ? '_blank' : undefined"
-                  :rel="link.href ? 'noopener' : undefined"
-                  variant="outline"
-                  size="xs"
-                  icon-right="arrow-right-alt"
-                  :title="linkLabel(link)"
-                  :data-test="`ai-step-link-${link.id}`"
-                  @click="onStepLink(link)"
-                >
-                  {{ linkLabel(link) }}
-                </OButton>
               </div>
             </StepFold>
 

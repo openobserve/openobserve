@@ -1923,7 +1923,7 @@ describe("SetupCardRenderer — step links", () => {
       attachTo: document.body,
     });
 
-  it("renders a link button per entry, after the pills, and none on a step without links", () => {
+  it("renders a link button per entry, ahead of inputs and code, and none on a step without links", () => {
     wrapper = mountLinked();
     const verify = wrapper.find('[data-test="ai-step-verify"]');
     const links = verify.findAll('[data-test^="ai-step-link-"]');
