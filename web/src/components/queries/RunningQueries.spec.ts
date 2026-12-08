@@ -337,17 +337,52 @@ describe("RunningQueries", () => {
     });
     expect(wrapper.find('[data-test="running-queries-details-cancel-btn"]').exists()).toBe(true);
 
+    const seenAt = wrapper.findComponent(RunningQueryDetails).props("now");
     vi.mocked(SearchService.get_running_queries).mockResolvedValue({ data: { status: [] } } as any);
-    await (wrapper.vm as any).$.setupState.refresh();
+    vi.spyOn(Date, "now").mockReturnValue(seenAt + 60_000);
+    wrapper.findComponent(RunningQueriesRefresh).vm.$emit("refresh");
     await flushPromises();
 
     expect(wrapper.findComponent(RunningQueryDetails).exists()).toBe(true);
     expect(wrapper.find('[data-test="running-queries-details-cancel-btn"]').exists()).toBe(false);
+    expect(wrapper.findComponent(RunningQueryDetails).props("now")).toBe(seenAt);
+    vi.restoreAllMocks();
+  });
 
-    const stoppedAt = wrapper.findComponent(RunningQueryDetails).props("now");
-    (wrapper.vm as any).$.setupState.now = stoppedAt + 60_000;
+  it("measures durations at the last fetch, so they hold still between refreshes", async () => {
+    const fetchedAt = list().props("now");
+    vi.spyOn(Date, "now").mockReturnValue(fetchedAt + 60_000);
+    expect(list().props("now")).toBe(fetchedAt);
+
+    wrapper.findComponent(RunningQueriesRefresh).vm.$emit("refresh");
     await flushPromises();
-    expect(wrapper.findComponent(RunningQueryDetails).props("now")).toBe(stoppedAt);
+    expect(list().props("now")).toBe(fetchedAt + 60_000);
+    vi.restoreAllMocks();
+  });
+
+  it("tracks no cancel and keeps the selection's view when every cancel fails", async () => {
+    vi.mocked(SearchService.cancel_running_queries).mockResolvedValue({
+      data: [
+        { trace_id: "t-old", is_success: false },
+        { trace_id: "t-queued", is_success: false },
+      ],
+    } as any);
+    list().vm.$emit("update:selectedIds", ["org-b/t-old", "org-a/t-queued"]);
+    summary().vm.$emit("update:selectedIds", ["a@x.com"]);
+    await flushPromises();
+
+    list().vm.$emit("cancel:selected");
+    await flushPromises();
+    dialog().vm.$emit("update:ok");
+    wrapper.findComponent(RunningQueriesFilters).vm.$emit("update:view", "summary");
+    await flushPromises();
+
+    expect(analytics.track).not.toHaveBeenCalledWith(
+      "query_management_queries_cancelled",
+      expect.anything(),
+    );
+    expect(list().props("selectedIds")).toEqual([]);
+    expect(summary().props("selectedIds")).toEqual(["a@x.com"]);
   });
 
   it("confirms a cancel from the details drawer inside the drawer, above it", async () => {

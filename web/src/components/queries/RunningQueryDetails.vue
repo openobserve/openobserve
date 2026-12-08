@@ -1,4 +1,4 @@
-﻿<!-- Copyright 2026 OpenObserve Inc.
+<!-- Copyright 2026 OpenObserve Inc.
 
 This program is free software: you can redistribute it and/or modify
 it under the terms of the GNU Affero General Public License as published by
@@ -48,7 +48,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
         {{ timestampText(query.end_time, store.state.timezone) || EMPTY }}
       </ODescriptionItem>
       <ODescriptionItem :label="t('queries.queryRange')">
-        {{ durationFormatter(query.query_range) }}
+        {{ query.start_time || query.end_time ? durationFormatter(query.query_range) : EMPTY }}
       </ODescriptionItem>
       <ODescriptionItem :label="t('queries.scanRecords')">
         {{ countValue(query.records) }}
@@ -60,8 +60,12 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <ODescriptionItem :label="t('queries.compressedSize')">
         {{ sizeValue(query.compressed_size) }}
       </ODescriptionItem>
-      <ODescriptionItem :label="t('queries.streamType')">{{ query.stream_type }}</ODescriptionItem>
-      <ODescriptionItem :label="t('queries.workGroup')">{{ query.work_group }}</ODescriptionItem>
+      <ODescriptionItem :label="t('queries.streamType')">
+        {{ query.stream_type || EMPTY }}
+      </ODescriptionItem>
+      <ODescriptionItem :label="t('queries.workGroup')">
+        {{ query.work_group || EMPTY }}
+      </ODescriptionItem>
       <ODescriptionItem :label="t('queries.traceId')">
         <span class="font-mono text-xs" data-test="running-queries-details-trace-id">
           {{ query.trace_id }}

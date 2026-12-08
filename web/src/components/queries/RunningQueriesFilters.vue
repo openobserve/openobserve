@@ -35,6 +35,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
       <OInput
         v-model="search"
         class="w-full"
+        clearable
         :placeholder="t('queries.searchAll')"
         data-test="running-queries-search-input"
       >

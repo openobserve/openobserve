@@ -114,7 +114,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useStore } from "vuex";
 import { useMutation, useQuery } from "@tanstack/vue-query";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
@@ -180,12 +180,8 @@ const refresh = () => {
   runningQueries.refetch();
 };
 
-// Running durations tick every second without refetching.
-const now = ref(Date.now());
-const clock = setInterval(() => {
-  now.value = Date.now();
-}, 1000);
-onUnmounted(() => clearInterval(clock));
+// Durations are measured at the last fetch, so they change only on refresh.
+const now = computed(() => runningQueries.dataUpdatedAt.value || Date.now());
 
 const rows = computed<RunningQueryRow[]>(() =>
   (runningQueries.data.value ?? []).map(toRow).sort((a, b) => a.created_at - b.created_at),
@@ -265,7 +261,7 @@ const refreshBindings = computed(() => ({
 // Details keep the last copy of a query that has finished, so the drawer does not empty under the reader.
 const details = ref<RunningQueryRow | null>(null);
 const detailsOpen = ref(false);
-// When the open query leaves the list, its clock stops at the last time it was seen running.
+// When the open query leaves the list, its durations stay at the last fetch that still listed it.
 const detailsLastSeen = ref(0);
 const detailsFinished = computed(
   () => !!details.value && !rows.value.some((row) => row.row_key === details.value?.row_key),
@@ -277,12 +273,12 @@ watch(rows, (next) => {
   if (!fresh) return;
 
   details.value = fresh;
-  detailsLastSeen.value = Date.now();
+  detailsLastSeen.value = now.value;
 });
 
 const openDetails = (row: RunningQueryRow) => {
   details.value = row;
-  detailsLastSeen.value = Date.now();
+  detailsLastSeen.value = now.value;
   detailsOpen.value = true;
   analytics.track("query_management_query_details_opened");
 };
@@ -350,6 +346,7 @@ const cancelSelectedUsers = () => {
 const confirmCancel = async () => {
   const targets = pendingCancel.value;
   const origin = cancelOrigin.value;
+  const cancelView = view.value;
   cancelDialogOpen.value = false;
 
   let results: CancelQueryResult[];
@@ -367,10 +364,12 @@ const confirmCancel = async () => {
   const failed = new Set(results.filter((r) => !r.is_success).map((r) => r.trace_id));
   const cancelled = targets.filter((target) => !failed.has(target.trace_id));
 
-  analytics.track("query_management_queries_cancelled", {
-    count: cancelled.length,
-    view: view.value,
-  });
+  if (cancelled.length) {
+    analytics.track("query_management_queries_cancelled", {
+      count: cancelled.length,
+      view: cancelView,
+    });
+  }
   if (failed.size && targets.length === 1) {
     toast({ variant: "error", message: t("queries.cancelQueryFailed") });
   } else if (failed.size) {
@@ -386,7 +385,7 @@ const confirmCancel = async () => {
   }
 
   if (origin === "selection") {
-    if (view.value === "all") selectedQueryKeys.value = [];
+    if (cancelView === "all") selectedQueryKeys.value = [];
     else selectedUserIds.value = [];
   }
 
@@ -411,6 +410,4 @@ useShortcuts([
     },
   },
 ]);
-
-defineExpose({ rows, visibleRows, userGroups, pendingCancel, confirmCancel });
 </script>
