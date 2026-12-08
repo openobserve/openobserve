@@ -35,7 +35,7 @@ const bodyId = useId();
 
 <!-- Folded by default; v-show keeps the slots steps teleport into mounted. -->
 <template>
-  <div class="border-border-default border-t py-1.5" :data-test="dataTest">
+  <div class="border-border-default scroll-mt-12 border-t py-1.5" :data-test="dataTest">
     <button
       type="button"
       class="text-text-heading hover:bg-tabs-hover-bg rounded-default flex w-full min-w-0 items-center gap-1.5 py-1 text-start text-sm"

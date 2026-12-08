@@ -302,6 +302,26 @@ describe("AddAlert — saves main's form allowed", () => {
     );
   });
 
+  it("shows the failed SQL check inline under the query, as main did", async () => {
+    vi.mocked(searchService.search).mockRejectedValueOnce({
+      response: { status: 500, data: { message: "upstream down" } },
+    });
+    wrapper = mountAlert();
+    await flushPromises();
+    seedValidScheduled(wrapper.vm.form);
+    wrapper.vm.form.setFieldValue("query_condition.type", "sql");
+    wrapper.vm.form.setFieldValue(
+      "query_condition.sql",
+      'SELECT count(*) AS total FROM "_rundata"',
+    );
+
+    await save();
+
+    expect(wrapper.vm.sqlQueryErrorMsg).toBe(
+      i18n.global.t("alerts.messages.sqlValidationRequestFailed"),
+    );
+  });
+
   it("checks the stored SQL on an edit that keeps it, as main did, then saves", async () => {
     wrapper = mountAlert({
       isUpdated: true,

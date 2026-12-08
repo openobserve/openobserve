@@ -304,7 +304,9 @@ const described = (name: string, label: I18nText): Partial<Option> => {
   if (!detail) return {};
   const params = { name: label, type: detail.type, target: detail.target };
   const facts = [detail.type, detail.target].filter((fact): fact is I18nText => !!fact);
-  if (typeof detail.usedBy === "number") {
+  // A suggested row already leads with its own alert count, so the org-wide one would repeat it.
+  const isSuggested = props.suggested?.some((s) => s.name === name);
+  if (typeof detail.usedBy === "number" && !isSuggested) {
     facts.push(t("alerts.form.destination.usedBy", { count: detail.usedBy }, detail.usedBy));
   }
   const usage =

@@ -96,6 +96,12 @@ describe("AnomalyAlerting - rendering", () => {
     expect(info.attributes("aria-label")).toContain("_anomalies");
   });
 
+  it("names the record-only switch for screen readers", async () => {
+    const w = await mountComp({ config: makeConfig({ alert_enabled: true }) });
+    const btn = w.find('[data-test="anomaly-notifications-row"] [role="switch"]');
+    expect(btn.attributes("aria-label")).toBe("Record only");
+  });
+
   it("notes that no destination is notified when alerting is on with none", async () => {
     const w = await mountComp({
       config: makeConfig({ alert_enabled: true, alert_destination_ids: [] }),

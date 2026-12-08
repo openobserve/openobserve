@@ -612,3 +612,16 @@ describe("AlertTargetsSelect — checkbox list", () => {
     expect(list(wrapper).exists()).toBe(false);
   });
 });
+
+describe("AlertTargetsSelect list-mode usage text", () => {
+  it("shows the alert count once for a suggested destination row", () => {
+    const wrapper = createWrapper({
+      destinationOptions: ["chat"],
+      describe: { chat: { type: "Slack webhook", target: null, usedBy: 1 } },
+      suggested: [{ name: "chat", alertCount: 1 }],
+      list: true,
+    });
+    const meta = wrapper.get('[data-test="alert-destinations-list-option-meta"]').text();
+    expect(meta.match(/Used by 1 alert/gi)?.length).toBe(1);
+  });
+});

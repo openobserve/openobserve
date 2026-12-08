@@ -744,6 +744,7 @@ export const SHORTCUT_REGISTRY: ShortcutGroup[] = [
       {
         id: "alertsCreate",
         keys: ["n", "shift+n"],
+        display: "n",
         descriptionKey: "shortcuts.actions.alertsCreate",
       },
       { id: "alertsImport", key: "i", descriptionKey: "shortcuts.actions.alertsImport" },

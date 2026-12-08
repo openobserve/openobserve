@@ -565,24 +565,29 @@ describe("AddAlert (OForm owner)", () => {
       it.each([
         ["a 500", { response: { status: 500, data: { message: "upstream down" } } }],
         ["a network error", new Error("Network Error")],
-      ])("blocks the save, not a SQL error, when the check hits %s", async (_, failure) => {
-        vi.mocked(searchService.search).mockRejectedValueOnce(failure);
-        wrapper = mountAlert();
-        await flushPromises();
-        seedSql(wrapper.vm.form, 'SELECT count(*) AS total FROM "_rundata"');
+      ])(
+        "blocks the save and says inline that the check could not run, on %s",
+        async (_, failure) => {
+          vi.mocked(searchService.search).mockRejectedValueOnce(failure);
+          wrapper = mountAlert();
+          await flushPromises();
+          seedSql(wrapper.vm.form, 'SELECT count(*) AS total FROM "_rundata"');
 
-        await wrapper.vm.form.handleSubmit();
-        await flushPromises();
+          await wrapper.vm.form.handleSubmit();
+          await flushPromises();
 
-        expect(wrapper.vm.sqlQueryErrorMsg).toBe("");
-        expect(toast).toHaveBeenCalledWith(
-          expect.objectContaining({
-            variant: "error",
-            message: i18n.global.t("alerts.messages.sqlValidationRequestFailed"),
-          }),
-        );
-        expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
-      });
+          expect(wrapper.vm.sqlQueryErrorMsg).toBe(
+            i18n.global.t("alerts.messages.sqlValidationRequestFailed"),
+          );
+          expect(toast).toHaveBeenCalledWith(
+            expect.objectContaining({
+              variant: "error",
+              message: i18n.global.t("alerts.messages.sqlValidationRequestFailed"),
+            }),
+          );
+          expect(alertsService.create_by_alert_id).not.toHaveBeenCalled();
+        },
+      );
 
       it("sends no save request when the SQL check cannot run", async () => {
         vi.mocked(searchService.search).mockRejectedValueOnce(new Error("Network Error"));

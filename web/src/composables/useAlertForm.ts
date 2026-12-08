@@ -2765,6 +2765,9 @@ export function useAlertForm(
     if (verdict === "function_error") return blockOnQuery();
     // Like main, a check that could not run blocks the save rather than letting unchecked SQL through.
     if (verdict === "request_failed") {
+      // Main showed the failed check under the query too, so the reason stays after the toast fades.
+      sqlQueryErrorMsg.value = t("alerts.messages.sqlValidationRequestFailed");
+      focusSqlError();
       return blockOnQuery(t("alerts.messages.sqlValidationRequestFailed"));
     }
     return "passed";

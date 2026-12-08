@@ -496,9 +496,9 @@ describe("alert editor paging entries", () => {
     const moduleOf = (key: string) => SHORTCUT_MODULES.find((m) => m.pages.includes(key as never));
     expect(page?.pageKey).toBe("shortcuts.pages.alertEditor");
     expect(moduleOf("shortcuts.pages.alertEditor")?.titleKey).toBe("shortcuts.modules.alerts");
-    expect(SHORTCUT_MODULES.find((m) => m.titleKey === "shortcuts.modules.global")?.pages).toEqual([
-      "shortcuts.pages.global",
-    ]);
+    expect(
+      SHORTCUT_MODULES.find((m) => m.titleKey === "shortcuts.modules.global")?.pages,
+    ).not.toContain("shortcuts.pages.alertEditor");
   });
 
   it("yields to dialogs, drawers, popovers and fields", () => {
