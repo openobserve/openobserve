@@ -2187,6 +2187,14 @@ const refreshData = () => {
     return;
   }
 
+  // A stream-type switch clears the stream; SQL and builder queries 400 without one. PromQL names its metric itself.
+  if (
+    props.selectedTab !== "promql" &&
+    (!props.formData.stream_name || !props.formData.stream_type)
+  ) {
+    return;
+  }
+
   const new_relative_time = previewMinutes();
   const windowCount = windowCountQuery();
   selfBucketed.value = !!windowCount;

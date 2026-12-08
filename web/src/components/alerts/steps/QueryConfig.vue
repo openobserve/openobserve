@@ -215,6 +215,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
                           <UnifiedQueryEditor
                             ref="inlineQueryEditorRef"
                             data-test-prefix="alert-inline-sql"
+                            reserve-ai-button
                             :languages="localTab === 'promql' ? ['promql'] : ['sql']"
                             :default-language="localTab === 'promql' ? 'promql' : 'sql'"
                             :query="localTab === 'sql' ? localSqlQuery : editorPromqlQuery"
@@ -758,9 +759,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
           <template v-if="isRealTime === 'false'">
             <Teleport :to="sectionTargets?.watchWindow" :disabled="!sectionTargets?.watchWindow">
               <AlertWindowPhrase
-                v-if="
-                  localTab === 'sql' || (!isForecastMode && (promqlCondition || isPromRuleMode))
-                "
+                v-if="localTab === 'sql' || !isForecastMode"
                 ref="periodFieldRef"
                 keypath="alerts.form.window.queryReads"
                 class="text-text-body text-sm leading-8.5"

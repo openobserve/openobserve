@@ -2190,6 +2190,12 @@ describe("QueryConfig.vue", () => {
       return !!form.state.isValid;
     };
 
+    it("shows the Period for a PromQL alert with no condition, as main did", async () => {
+      const h = mountMetrics({ promqlCondition: null });
+      await flushPromises();
+      expect(h.findComponent({ name: "AlertWindowPhrase" }).exists()).toBe(true);
+    });
+
     it("promql: empty operator blocks submit (§4 restore)", async () => {
       const h = mountMetrics({ promqlCondition: { operator: "", value: 5 } });
       await flushPromises();

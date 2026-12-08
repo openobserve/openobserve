@@ -543,6 +543,24 @@ describe("PreviewAlert - fetchQuerySchema stream guard", () => {
     w.unmount();
   });
 
+  it("runs no builder preview while a stream-type switch has cleared the stream", async () => {
+    const formData = baseFormData() as any;
+    formData.stream_name = "";
+    formData.stream_type = "metrics";
+    const w = await mountComp({
+      query: 'SELECT count(*) FROM "old_logs"',
+      selectedTab: "custom",
+      isAggregationEnabled: false,
+      formData,
+    });
+
+    w.vm.refreshData();
+    await flushPromises();
+
+    expect(w.vm.chartData).toEqual({});
+    w.unmount();
+  });
+
   it("does not call result_schema when stream_type is missing", async () => {
     const formData = baseFormData() as any;
     formData.stream_type = "";
