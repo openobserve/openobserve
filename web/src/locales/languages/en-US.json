@@ -4983,6 +4983,8 @@
       "failedToUnblock": "Failed to unblock.",
       "organizationUpdated": "Organization updated successfully.",
       "organizationAdded": "Organization added successfully.",
+      "organizationCreated": "Organization created",
+      "organizationReady": "{name} is ready to use.\nID: {identifier}",
       "requestCompleted": "Request completed successfully.",
       "apiKeyCopied": "API Key Copied Successfully!",
       "apiKeyCopyError": "Error while copy API Key."
@@ -5386,6 +5388,7 @@
     "favoritesLimitReached": "Up to {max} favorites",
     "manageOrganizations": "Manage organizations",
     "switchToIt": "Switch to it",
+    "switchToNamed": "Switch to {name}",
     "switchToNewFailed": "The new organization is not in the list yet. Refresh the list and switch from its row."
   },
   "template": {

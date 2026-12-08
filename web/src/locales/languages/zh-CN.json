@@ -4983,6 +4983,8 @@
       "failedToUnblock": "解除封禁失败。",
       "organizationUpdated": "组织更新成功。",
       "organizationAdded": "组织添加成功。",
+      "organizationCreated": "Organization created",
+      "organizationReady": "{name} is ready to use.\nID: {identifier}",
       "requestCompleted": "请求完成成功。",
       "apiKeyCopied": "API 密钥复制成功！",
       "apiKeyCopyError": "复制 API 密钥时出错。"
@@ -5386,6 +5388,7 @@
     "favoritesLimitReached": "最多 {max} 个收藏",
     "manageOrganizations": "管理组织",
     "switchToIt": "切换到该组织",
+    "switchToNamed": "Switch to {name}",
     "switchToNewFailed": "新组织尚未出现在列表中。请刷新列表，然后从其所在行切换。"
   },
   "template": {

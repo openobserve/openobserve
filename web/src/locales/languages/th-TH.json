@@ -4983,6 +4983,8 @@
       "failedToUnblock": "เลิกบล็อกไม่สำเร็จ",
       "organizationUpdated": "Organization updated successfully.",
       "organizationAdded": "Organization added successfully.",
+      "organizationCreated": "Organization created",
+      "organizationReady": "{name} is ready to use.\nID: {identifier}",
       "requestCompleted": "Request completed successfully.",
       "apiKeyCopied": "API Key Copied Successfully!",
       "apiKeyCopyError": "Error while copy API Key."
@@ -5386,6 +5388,7 @@
     "favoritesLimitReached": "สูงสุด {max} รายการโปรด",
     "manageOrganizations": "จัดการองค์กร",
     "switchToIt": "สลับไปที่องค์กรนี้",
+    "switchToNamed": "Switch to {name}",
     "switchToNewFailed": "องค์กรใหม่ยังไม่อยู่ในรายการ โปรดรีเฟรชรายการแล้วสลับจากแถวขององค์กรนั้น"
   },
   "template": {

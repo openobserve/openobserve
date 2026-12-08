@@ -4983,6 +4983,8 @@
       "failedToUnblock": "فشل إلغاء الحظر.",
       "organizationUpdated": "تم تحديث المؤسسة بنجاح.",
       "organizationAdded": "أضاف المؤسسة بنجاح.",
+      "organizationCreated": "Organization created",
+      "organizationReady": "{name} is ready to use.\nID: {identifier}",
       "requestCompleted": "تم الانتهاء من الطلب بنجاح.",
       "apiKeyCopied": "تم نسخ API المفتاح بنجاح!",
       "apiKeyCopyError": "خطأ أثناء نسخ API المفتاح."
@@ -5386,6 +5388,7 @@
     "favoritesLimitReached": "حتى {max} من المفضلة",
     "manageOrganizations": "إدارة المؤسسات",
     "switchToIt": "التبديل إليها",
+    "switchToNamed": "Switch to {name}",
     "switchToNewFailed": "المؤسسة الجديدة ليست في القائمة بعد. حدّث القائمة وبدّل إليها من صفها."
   },
   "template": {

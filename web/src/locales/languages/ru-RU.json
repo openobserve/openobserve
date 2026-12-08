@@ -4983,6 +4983,8 @@
       "failedToUnblock": "Не удалось разблокировать.",
       "organizationUpdated": "Организация успешно обновлена.",
       "organizationAdded": "Организация успешно добавлена.",
+      "organizationCreated": "Organization created",
+      "organizationReady": "{name} is ready to use.\nID: {identifier}",
       "requestCompleted": "Запрос успешно выполнен.",
       "apiKeyCopied": "Ключ API успешно скопирован!",
       "apiKeyCopyError": "Ошибка при копировании ключа API."
@@ -5386,6 +5388,7 @@
     "favoritesLimitReached": "До {max} в избранном",
     "manageOrganizations": "Управление организациями",
     "switchToIt": "Переключиться на неё",
+    "switchToNamed": "Switch to {name}",
     "switchToNewFailed": "Новая организация ещё не в списке. Обновите список и переключитесь из её строки."
   },
   "template": {
