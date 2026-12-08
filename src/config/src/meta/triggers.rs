@@ -63,6 +63,8 @@ pub enum TriggerModule {
     /// AutoObserve engine tick: one job per region in the `_meta` org, region-local.
     // Stored by number, so the value is explicit and a variant added above cannot move it.
     AutoObserve = 13,
+    /// Telemetry Advisor run: one job per enabled org, only in the region running the scheduler.
+    TelemetryAdvisor = 14,
 }
 
 impl TriggerModule {
@@ -73,7 +75,8 @@ impl TriggerModule {
             | Self::AlertCalibration
             | Self::FleetRollout
             | Self::OncallSlackSync
-            | Self::AutoObserve => true,
+            | Self::AutoObserve
+            | Self::TelemetryAdvisor => true,
             Self::Report
             | Self::Alert
             | Self::DerivedStream
@@ -89,7 +92,7 @@ impl TriggerModule {
     /// Exhaustive; a hidden module's rows are stored realtime, which every older shared pull skips.
     pub fn hidden_from_older_pullers(&self) -> bool {
         match self {
-            Self::AutoObserve => true,
+            Self::AutoObserve | Self::TelemetryAdvisor => true,
             Self::Report
             | Self::Alert
             | Self::DerivedStream
@@ -124,6 +127,7 @@ impl std::fmt::Display for TriggerModule {
             Self::FleetRollout => write!(f, "fleet_rollout"),
             Self::OncallSlackSync => write!(f, "oncall_slack_sync"),
             Self::AutoObserve => write!(f, "autoobserve"),
+            Self::TelemetryAdvisor => write!(f, "telemetry_advisor"),
         }
     }
 }
@@ -462,6 +466,11 @@ mod tests {
         );
         assert_eq!(TriggerModule::AutoObserve as i32, 13);
         assert_eq!(TriggerModule::AutoObserve.to_string(), "autoobserve");
+        assert_eq!(TriggerModule::TelemetryAdvisor as i32, 14);
+        assert_eq!(
+            TriggerModule::TelemetryAdvisor.to_string(),
+            "telemetry_advisor"
+        );
     }
 
     #[test]
@@ -482,6 +491,7 @@ mod tests {
             TriggerModule::FleetRollout,
             TriggerModule::OncallSlackSync,
             TriggerModule::AutoObserve,
+            TriggerModule::TelemetryAdvisor,
         ]
         .map(|m| m as i32);
         let distinct: std::collections::HashSet<_> = taken.iter().collect();
@@ -499,6 +509,19 @@ mod tests {
         assert!(TriggerModule::AutoObserve.completes_by_claim());
         assert!(TriggerModule::AutoObserve.hidden_from_older_pullers());
         assert!(!TriggerModule::Alert.hidden_from_older_pullers());
+    }
+
+    #[test]
+    fn telemetry_advisor_is_pulled_only_by_its_own_lane_and_completes_by_claim() {
+        let module = TriggerModule::TelemetryAdvisor;
+        let encoded = serde_json::to_string(&module).unwrap();
+        assert_eq!(encoded, r#""TelemetryAdvisor""#);
+        assert_eq!(
+            serde_json::from_str::<TriggerModule>(&encoded).unwrap(),
+            module
+        );
+        assert!(module.hidden_from_older_pullers());
+        assert!(module.completes_by_claim());
     }
 
     #[test]

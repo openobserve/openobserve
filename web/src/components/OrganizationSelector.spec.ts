@@ -228,6 +228,20 @@ describe("OrganizationSelector", () => {
         rows.map((_, index) => String(index + 1)),
       );
     });
+
+    it("pins the flex classes that keep the org ID at its floor beside a long name", async () => {
+      const long = "Northwind Global Observability Platform Team Production Eu1";
+      await mountSelector([org("3Momi9HSu5RxBvPDwQPXiifjBAv", long)]);
+      await openMenu();
+      const cell = $('[role="gridcell"][id$="-name"]')!;
+      const [name, id] = cell.querySelectorAll<HTMLElement>('[data-test="o-truncated-text"]');
+      // jsdom lays nothing out, so this pins only the class contract; the org-switcher e2e spec proves the layout.
+      expect([...id.classList]).toEqual(
+        expect.arrayContaining(["grow", "shrink-0", "basis-20", "max-w-max"]),
+      );
+      expect(name.classList).not.toContain("flex-none");
+      expect(name.classList).toContain("min-w-0");
+    });
   });
 
   describe("keyboard", () => {

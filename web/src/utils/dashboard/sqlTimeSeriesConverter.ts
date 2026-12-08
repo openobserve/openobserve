@@ -189,7 +189,7 @@ export const applyAutoSQLTimeSeries = (
         options.xAxis[0].max = toZonedTime(queryEndMs + timeGap, store.state.timezone);
       }
 
-      const seriesOverrides = createSeriesOverrideLookup(panelSchema?.config);
+      const seriesOverrides = createSeriesOverrideLookup(panelSchema?.config, () => options.series);
       options.tooltip.formatter = function (name: any) {
         // show tooltip for hovered panel only for other we only need axis so just return empty string
 
@@ -422,7 +422,7 @@ export const applyCustomSQLTimeSeries = (
         options.xAxis[0].max = toZonedTime(queryEndMs + timeGap, store.state.timezone);
       }
 
-      const seriesOverrides = createSeriesOverrideLookup(panelSchema?.config);
+      const seriesOverrides = createSeriesOverrideLookup(panelSchema?.config, () => options.series);
       options.tooltip.formatter = function (name: any) {
         try {
           // if (

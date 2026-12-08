@@ -177,6 +177,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
     </div>
   </div>
   <ConfirmDialog
+    :nested="insideOverlay"
     :title="confirmDialogMeta.title"
     :message="confirmDialogMeta.message"
     @update:ok="confirmDialogMeta.onConfirm()"
@@ -206,6 +207,7 @@ import TestFunction from "@/components/functions/TestFunction.vue";
 import FunctionsToolbar from "@/components/functions/FunctionsToolbar.vue";
 import FullViewContainer from "@/components/functions/FullViewContainer.vue";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
+import { injectOverlayDepth } from "@/lib/overlay/Dialog/dialogStacking";
 import { useRouter } from "vue-router";
 import { useReo } from "@/services/reodotdev_analytics";
 import { toast } from "@/lib/feedback/Toast/useToast";
@@ -319,6 +321,8 @@ export default defineComponent({
     const router = useRouter();
     const { isMobile } = useBreakpoint();
     const { track } = useReo();
+    // Embedded in a node drawer, whose scrim already dims the page; the Functions page is not.
+    const insideOverlay = injectOverlayDepth() > 0;
 
     // let beingUpdated: boolean = false;
     const disableColor: any = ref("");
@@ -737,6 +741,7 @@ export default defineComponent({
       closeAddFunction,
       functionDraft,
       confirmDialogMeta,
+      insideOverlay,
       transformTypeOptions,
       resetConfirmDialog,
       cancelAddFunction,

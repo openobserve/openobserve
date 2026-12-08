@@ -252,6 +252,20 @@ pub async fn init() -> Result<(), anyhow::Error> {
     let existing_model_version = existing_meta
         .as_ref()
         .map(|existing_meta_model| existing_meta_model.version.clone());
+    // Taken before the new model replaces it: deletes validate against a model with these types.
+    let retired_store_model = existing_meta
+        .as_ref()
+        .filter(|existing| holds_retired_secret_store_types(&existing.version))
+        .map(|existing| (existing.store_id.clone(), existing.model_id.clone()));
+    // The version is saved only after cleanup, so a failed sweep is retried on the next start.
+    if let Some((store_id, model_id)) = &retired_store_model
+        && let Err(e) = delete_retired_secret_store_tuples(store_id, model_id).await
+    {
+        dist_lock::unlock(&locker)
+            .await
+            .expect("Failed to release lock");
+        return Err(e);
+    }
 
     match db::ofga::set_ofga_model(existing_meta).await {
         Ok((store_id, latest_model_version, matched)) => {
@@ -654,6 +668,31 @@ fn all_org_ownership_keys(pending: &PendingMigrations) -> Vec<&'static str> {
     keys
 }
 
+/// Only models 0.0.71 to 0.0.73 defined the first secret store's tuple types, so only an upgrade
+/// from them runs the sweep, once, before the new version is saved.
+fn holds_retired_secret_store_types(existing: &str) -> bool {
+    let at_least = |v| version_compare::compare_to(existing, v, version_compare::Cmp::Ge);
+    let below = version_compare::compare_to(existing, "0.0.74", version_compare::Cmp::Lt);
+    at_least("0.0.71").unwrap_or(false) && below.unwrap_or(false)
+}
+
+/// Runs against the existing store before the new model is written; re-runnable.
+async fn delete_retired_secret_store_tuples(
+    store_id: &str,
+    model_id: &str,
+) -> Result<(), anyhow::Error> {
+    if store_id.is_empty() {
+        return Ok(());
+    }
+    o2_openfga::config::OFGA_STORE_ID.insert("store_id".to_owned(), store_id.to_owned());
+    let model_id = (!model_id.is_empty()).then_some(model_id);
+    let deleted = o2_openfga::authorizer::authz::delete_retired_secret_store_tuples(model_id)
+        .await
+        .map_err(|e| anyhow::anyhow!("removing retired secret store tuples failed: {e}"))?;
+    log::info!("[OFGA:Local] removed {deleted} tuples of the retired secret store types");
+    Ok(())
+}
+
 fn pending_migrations(latest: &str, existing: &str) -> PendingMigrations {
     let mut pending = PendingMigrations::default();
 
@@ -857,6 +896,7 @@ fn pending_migrations(latest: &str, existing: &str) -> PendingMigrations {
         pending.ownership_repair = true;
         pending.profiles = true;
     }
+    // `telemetry_advisor` (0.0.74), like `alert_calibration`, uses explicit grants only.
     // `security` (0.0.64) and `autoresolve` use explicit grants only; 0.0.67 drops
     // `autoflow_connection`. Per-toolset `ai_toolsets` grants are written lazily: no back-fill.
     // 0.0.65 (`logs_unredacted`) also relies on explicit grants only.
@@ -1132,5 +1172,15 @@ mod tests {
         );
         assert!(!pending_migrations("0.0.62", "0.0.62").incident_integrations);
         assert!(!pending_migrations("0.0.61", "0.0.60").incident_integrations);
+    }
+
+    #[test]
+    fn retired_secret_store_sweep_runs_only_from_models_that_defined_the_types() {
+        for version in ["0.0.71", "0.0.72", "0.0.73"] {
+            assert!(holds_retired_secret_store_types(version), "{version}");
+        }
+        for version in ["0.0.5", "0.0.69", "0.0.70", "0.0.74", "0.0.80", "garbage"] {
+            assert!(!holds_retired_secret_store_types(version), "{version}");
+        }
     }
 }

@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { describe, expect, it, vi, beforeEach, onTestFinished } from "vitest";
 import { flushPromises, shallowMount } from "@vue/test-utils";
 import { ref } from "vue";
 import { createStore } from "vuex";
@@ -66,6 +66,7 @@ vi.mock("vue-router", () => ({
 }));
 
 import DashboardLogDrawer from "@/components/dashboards/DashboardLogDrawer.vue";
+import patternsService from "@/services/patterns";
 import { b64DecodeUnicodeSafe } from "@/utils/zincutils";
 import ExplorerResultRow from "@/components/dashboards/pointExplorer/ExplorerResultRow.vue";
 import {
@@ -717,6 +718,84 @@ describe("DashboardLogDrawer streaming search", () => {
     await flushPromises();
     await state(wrapper).loadSurrounding({ _timestamp: 20 });
     expect(state(wrapper).surroundEvents.map((e: any) => e._timestamp)).toEqual([10, 20, 30, 40]);
+  });
+
+  it("moving on before an event's insights land never shows them, nor cancels the next event's surrounding events", async () => {
+    const pending: Record<"histogram" | "surround", any[]> = { histogram: [], surround: [] };
+    stream.reply = (req, h) => {
+      const sql: string = req.queryReq.query.sql;
+      if (sql.includes("histogram(")) pending.histogram.push([req, h]);
+      else if (sql.includes("ORDER BY _timestamp ASC")) pending.surround.push([req, h]);
+      else {
+        h.data(req, hits([{ _timestamp: 100 }, { _timestamp: 200 }]));
+        h.complete(req, {});
+      }
+    };
+    const patterns: Array<(value: unknown) => void> = [];
+    (patternsService as any).extractPatterns = vi.fn(
+      () => new Promise((resolve) => patterns.push(resolve)),
+    );
+    onTestFinished(() => delete (patternsService as any).extractPatterns);
+    const wrapper = mountIt();
+    await flushPromises();
+    const [first, second] = state(wrapper).events;
+    state(wrapper).openEventDetail(first);
+    state(wrapper).openEventDetail(second);
+    await flushPromises();
+
+    // The second event's insights land first; the first event's patterns answer last.
+    const [req, h] = pending.histogram[1];
+    h.data(req, hits([{ zo_key: "2026-01-01T00:00:00", zo_cnt: 5 }]));
+    h.complete(req, {});
+    patterns[1]({ data: { patterns: [{ template: "second" }] } });
+    await flushPromises();
+    patterns[0]({ data: { patterns: [{ template: "first" }] } });
+    await flushPromises();
+
+    expect(state(wrapper).insightPatterns.map((p: any) => p.template)).toEqual(["second"]);
+    expect(state(wrapper).timeline).toHaveLength(1);
+    expect(pending.surround).toHaveLength(1);
+    expect(cancelStreamQueryBasedOnRequestId).not.toHaveBeenCalledWith(
+      expect.objectContaining({ trace_id: pending.surround[0][0].traceId }),
+    );
+  });
+
+  it("moving on while an event's surrounding events load never shows them for the next event", async () => {
+    const surround: any[] = [];
+    stream.reply = (req, h) => {
+      const sql: string = req.queryReq.query.sql;
+      if (sql.includes("ORDER BY _timestamp ASC")) surround.push([req, h]);
+      else if (sql.includes("histogram(")) h.complete(req, {});
+      else {
+        h.data(req, hits([{ _timestamp: 25 }, { _timestamp: 200 }]));
+        h.complete(req, {});
+      }
+    };
+    const patterns: Array<(value: unknown) => void> = [];
+    (patternsService as any).extractPatterns = vi.fn(
+      () => new Promise((resolve) => patterns.push(resolve)),
+    );
+    onTestFinished(() => delete (patternsService as any).extractPatterns);
+    const wrapper = mountIt();
+    await flushPromises();
+    const [first, second] = state(wrapper).events;
+    state(wrapper).openEventDetail(first);
+    await flushPromises();
+    patterns[0]({ data: { patterns: [] } });
+    await flushPromises();
+    expect(surround).toHaveLength(1);
+
+    state(wrapper).openEventDetail(second);
+    await flushPromises();
+    expect(state(wrapper).surroundLoading).toBe(false);
+    // The first event's window holds it at row 25, which would turn the pager to page 2.
+    const [req, h] = surround[0];
+    h.data(req, hits(Array.from({ length: 30 }, (_, i) => ({ _timestamp: i + 1 }))));
+    h.complete(req, {});
+    await flushPromises();
+
+    expect(state(wrapper).surroundEvents).toEqual([]);
+    expect(state(wrapper).surroundPage).toBe(0);
   });
 
   it("closing the drawer cancels the search still running", async () => {

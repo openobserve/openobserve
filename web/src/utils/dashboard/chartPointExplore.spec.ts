@@ -336,7 +336,7 @@ describe("treeOpensPointMenu", () => {
   const tree = (streamType: string, queries: any[] = [{}]) => ({
     type: "treemap",
     queryType: "sql",
-    queries: queries.map((q) => ({ fields: { stream_type: streamType }, ...q })),
+    queries: queries.map((q) => ({ fields: { stream: "app", stream_type: streamType }, ...q })),
   });
   const ctx = { correlationEnabled: false, isLocked: () => false };
 
@@ -428,7 +428,7 @@ describe("fieldPredicate / filtersWhere", () => {
 });
 
 describe("logsAvailability", () => {
-  const unlocked = () => false;
+  const base = { stream: "app", filters: [], isLocked: () => false };
 
   it.each([
     [{ queryType: "sql", streamType: "logs" }, { kind: "enabled" }],
@@ -439,12 +439,34 @@ describe("logsAvailability", () => {
     [{ queryType: "sql", streamType: "logs", joinsStreams: true }, { kind: "blocked" }],
     [{ queryType: "sql", streamType: "logs", joinsStreams: false }, { kind: "enabled" }],
   ])("%o gives %o", (input, expected) => {
-    expect(logsAvailability({ ...input, isLocked: unlocked })).toEqual(expected);
+    expect(logsAvailability({ ...base, ...input })).toEqual(expected);
+  });
+
+  // The drawer refuses these names, so the menu must not offer what it cannot open.
+  it.each([
+    ["a stream with a dash", { stream: "app-logs" }, { kind: "blocked" }],
+    ["no stream", { stream: "" }, { kind: "blocked" }],
+    [
+      "a field starting with a digit",
+      { filters: [{ field: "5xx_count", value: 3 }] },
+      { kind: "blocked" },
+    ],
+    ["a dotted field", { filters: [{ field: "k8s.pod", value: "a" }] }, { kind: "enabled" }],
+    ["a plain field", { filters: [{ field: "service", value: null }] }, { kind: "enabled" }],
+  ])("%s: %o", (_name, input, expected) => {
+    expect(logsAvailability({ ...base, queryType: "sql", streamType: "logs", ...input })).toEqual(
+      expected,
+    );
   });
 
   it("is locked while logs is license-locked", () => {
     expect(
-      logsAvailability({ queryType: "sql", streamType: "logs", isLocked: (k) => k === "logs" }),
+      logsAvailability({
+        ...base,
+        queryType: "sql",
+        streamType: "logs",
+        isLocked: (k) => k === "logs",
+      }),
     ).toEqual({ kind: "locked", feature: "logs" });
   });
 });
@@ -474,8 +496,25 @@ describe("tracesAvailability", () => {
       tracesAvailability({ ...base, streamType: "traces", isLocked: (k) => k === "traces" }),
     ).toEqual({ kind: "locked", feature: "traces" });
     expect(
+      tracesAvailability({ ...base, streamType: "logs", isLocked: (k) => k === "traces" }),
+    ).toEqual({ kind: "locked", feature: "traces" });
+    expect(
       tracesAvailability({ ...base, streamType: "logs", isLocked: (k) => k === "correlation" }),
     ).toEqual({ kind: "locked", feature: "correlation" });
+  });
+
+  it.each([
+    [
+      "PromQL without correlation",
+      { queryType: "promql", streamType: "metrics", correlationEnabled: false },
+    ],
+    ["a logs chart with no group-by values", { streamType: "logs", hasGroupValues: false }],
+    ["a build without correlation", { streamType: "logs", correlationEnabled: false }],
+    ["an enrichment table chart", { streamType: "enrichment_tables" }],
+  ])("shows no lock on %s, which could not open traces even with the licence", (_name, input) => {
+    expect(tracesAvailability({ ...base, ...input, isLocked: () => true })).toEqual({
+      kind: "blocked",
+    });
   });
 });
 
