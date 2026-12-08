@@ -45,6 +45,7 @@ import dotenv from "dotenv";
 import fs from "fs-extra";
 import { visualizer } from "rollup-plugin-visualizer";
 import "dotenv/config";
+import { entryReportPlugin } from "./scripts/entryReportPlugin";
 
 import istanbul from "vite-plugin-istanbul";
 import monacoEditorPlugin from "vite-plugin-monaco-editor";
@@ -230,6 +231,7 @@ export default defineConfig(({ mode }) => {
       vue(),
       localeBlocksPlugin,
       fontLicensePlugin,
+      process.env.ENTRY_REPORT === "true" && entryReportPlugin(__dirname),
       debugFilterPlugin,
       process.env.VITE_COVERAGE === "true" &&
         istanbul({
