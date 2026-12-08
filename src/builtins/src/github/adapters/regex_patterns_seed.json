@@ -895,7 +895,7 @@
   },
   {
     "Name": "Phone Number",
-    "Regex": "(\\s*(?:\\+?(\\d{1,3}))?[-. (]*(\\d{3})[-. )]*(\\d{3})[-. ]*(\\d{4})(?: *x(\\d+))?\\s*)",
+    "Regex": "(\\+\\d{7,15}\\b|(?:\\+\\d{1,3}[-. ]?)?(?:\\(\\d{3}\\)[-. ]?|\\b\\d{3}[-. ])\\d{3}[-. ]\\d{4}\\b(?: *x\\d+)?)",
     "plural_name": false,
     "Description": null,
     "Rarity": 0.5,
@@ -924,37 +924,6 @@
       "SSN",
       "Social Security Number",
       "Bug Bounty"
-    ]
-  },
-  {
-    "Name": "Bitly Secret Key",
-    "Regex": "([0-9a-f]{40})",
-    "plural_name": false,
-    "Description": null,
-    "Exploit": "Use the command below to verify that the secret key is valid:\n  $ curl \"https://api-ssl.bitly.com/v3/shorten?access_token=SECRET_KEY_HERE&longUrl=https://www.google.com\"\n",
-    "Rarity": 0.5,
-    "URL": null,
-    "Tags": [
-      "Bug Bounty",
-      "Credentials",
-      "API Keys",
-      "Bitly"
-    ]
-  },
-  {
-    "Name": "Visual Studio App Center API Token",
-    "Regex": "([0-9a-f]{40})",
-    "plural_name": false,
-    "Description": null,
-    "Rarity": 0.5,
-    "Exploit": null,
-    "URL": null,
-    "Tags": [
-      "Identifiers",
-      "API Keys",
-      "Bug Bounty",
-      "Visual Studio",
-      "Microsoft"
     ]
   },
   {

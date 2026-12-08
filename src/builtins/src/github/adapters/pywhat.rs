@@ -350,7 +350,7 @@ mod tests {
     #[test]
     fn test_embedded_patterns_parse_without_network() {
         let patterns = PyWhatAdapter::embedded_built_in_patterns();
-        assert_eq!(patterns.len(), 98);
+        assert_eq!(patterns.len(), 96);
         assert!(
             patterns
                 .iter()
