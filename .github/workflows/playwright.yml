@@ -582,8 +582,7 @@ jobs:
         if: steps.tooling.outputs.present == 'true'
         with:
           node-version: 24
-          cache: npm
-          cache-dependency-path: web/package-lock.json
+          package-manager-cache: false
       - if: steps.tooling.outputs.present == 'true'
         run: cd web && npm ci
       - name: Build the base web and write its entry report
